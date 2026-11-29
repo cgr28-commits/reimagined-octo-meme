@@ -90,7 +90,7 @@
   box-shadow: 0 10px 30px -10px rgba(47, 191, 74, 0.55);
 }
 .bc-page .bc-btn-primary:hover {
-  background: #3fd05a;
+  background: #2fbf4a;
   box-shadow: 0 16px 40px -12px rgba(47, 191, 74, 0.7);
   transform: translateY(-1px);
 }
@@ -580,7 +580,7 @@ html:root:root:root:root:root:root body main.bc-page .bc-btn-primary {
   font-weight: 700 !important;
   border: 0 !important;
 }
-html:root:root:root:root:root:root body main.bc-page .bc-btn-primary:hover { background: #3fd05a !important; }
+html:root:root:root:root:root:root body main.bc-page .bc-btn-primary:hover { background: #2fbf4a !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-btn-ghost { color: #fff !important; -webkit-text-fill-color: #fff; }
 html:root:root:root:root:root:root body main.bc-page .bc-link { color: #e9dcc0 !important; }
 
