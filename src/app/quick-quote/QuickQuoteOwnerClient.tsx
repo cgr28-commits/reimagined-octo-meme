@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import AddressInput from "@/components/AddressInput";
 import { ownerFareBreakdownLines, type OwnerFareBreakdown } from "@/lib/owner-fare-breakdown";
+import CombinedAirportAccessSelector from "@/components/CombinedAirportAccessSelector";
 import ExpressDropOffSelector from "@/components/ExpressDropOffSelector";
 import {
   airportLabel,
@@ -27,6 +28,7 @@ import {
   type QuickQuoteVehicleChoice,
 } from "../../../shared/quick-quote";
 import {
+  combinedFreeAlternativeAvailable,
   composeFareWithExpressDropOff,
   expressDropOffBreakdownLabel,
   resolveExpressDropOff,
@@ -1456,7 +1458,44 @@ export default function QuickQuoteOwnerClient() {
             </details>
           ) : null}
 
-          {expressSelection.eligible && expressSelection.airportCode ? (
+          {expressSelection.eligible && expressSelection.airportCode && expressSelection.legs.length > 1 ? (
+            <CombinedAirportAccessSelector
+              airportCode={expressSelection.airportCode}
+              totalFeeGbp={expressSelection.feeIfSelectedGbp}
+              allowFreeAlternative={combinedFreeAlternativeAvailable(expressSelection.legs)}
+              selected={expressDropOffSelected}
+              removalAcknowledged={expressRemovalAck}
+              requireAcknowledgement={expressAckRequired}
+onSelectedChange={(selected) => {
+                setExpressDropOffSelected(selected);
+                setExpressAckRequired(false);
+                clearBookingLink();
+                if (calculatedFareAmount != null) {
+                  const next = applyQuickQuoteManualDiscount(
+                    calculatedFareAmount,
+                    discountType,
+                    discountValue,
+                  );
+                  const fee = resolveExpressDropOff({
+                    airportCode: draft.airportCode || null,
+                    fromAirport: draft.fromAirport,
+                    returnJourney: draft.returnJourney,
+                    selected,
+                  }).feeGbp;
+                  const composed = composeFareWithExpressDropOff({
+                    transferFareGbp: next.customerFare,
+                    expressDropOffFeeGbp: fee,
+                  });
+                  setFareAmount(composed.totalGbp);
+                  setFareLabel(formatQuickQuoteAmount(composed.totalGbp));
+                }
+              }}
+              onRemovalAcknowledgedChange={(ack) => {
+                setExpressRemovalAck(ack);
+                if (ack) setExpressAckRequired(false);
+              }}
+            />
+          ) : expressSelection.eligible && expressSelection.airportCode ? (
             <ExpressDropOffSelector
               airportCode={expressSelection.airportCode as ExpressDropOffAirportCode}
               service={expressSelection.service ?? "drop-off"}
