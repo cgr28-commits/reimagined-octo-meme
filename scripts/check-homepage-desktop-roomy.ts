@@ -54,7 +54,7 @@ console.log("\n=== 3. The roomy layout is homepage-only, desktop-only, first ste
     .filter((line) => (line.includes("{") || line.endsWith(",")) && !line.startsWith("@") && !line.startsWith("/*"));
   assert.ok(selectorLines.length >= 20, `expected the roomy selectors, found ${selectorLines.length}`);
   // The one all-device rule: "Airport Transfers" in green in the homepage heading.
-  const greenHeading = "html:root:root:root:root:root:root:root:root main > section.homepage-hero #homepage-booking-intro > h1 [data-hero-green] { color: #2fbf4a !important; }";
+  const greenHeading = "html:root:root:root:root:root:root:root:root main > section.homepage-hero #homepage-booking-intro > h1 [data-hero-green] { color: #45d704 !important; }"; // bright green (owner, 30 Nov 2026)
   assert.ok(css.includes(greenHeading), "Airport Transfers is green on every device");
   for (const line of selectorLines.filter((l) => l !== greenHeading)) {
     assert.ok(line.startsWith(scope), `every rule must be scoped to the roomy homepage hero: ${line.slice(0, 120)}`);

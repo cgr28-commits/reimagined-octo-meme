@@ -1,47 +1,88 @@
 /*
- * Desktop homepage hero (1200px and wider) — two-column layout (owner request, 27 Nov 2026).
- * Left ~55%: heading, intro, benefits and Google rating. Right ~45%: the existing quote calculator.
- * One continuous airport photograph runs behind both columns under a navy overlay.
+ * Desktop quote hero (1200px and wider) — two-column layout on the homepage (owner, 27 Nov 2026)
+ * and on every page that uses the same hero and quote calculator (owner, 30 Nov 2026).
+ * Left ~55%: the page's own heading, intro, benefits and Google rating. Right ~45%: the existing
+ * quote calculator. Backgrounds are not standardised: the homepage keeps its full-width photo,
+ * airport/town/station/events pages keep their own photo (blended into the navy), and pages with a
+ * plain navy hero keep it.
  *
- * Layout only: no markup, wording, fields, pricing or behaviour changes. The calculator is the same
+ * Layout only: no wording, fields, pricing or behaviour changes. The calculator is the same
  * component; its wrapper (#quote) uses display: contents so its existing children can sit in the
- * hero grid. Scoped to the homepage first step (section[data-desktop-roomy], no quote results or
- * checkout showing) at 1200px+, so phones, tablets and later booking steps are untouched.
+ * hero grid. Scoped to section[data-desktop-split] (set by HeroSlideshow) on the first step (no
+ * quote results or checkout showing) at 1200px+, so phones, tablets and later booking steps are
+ * untouched.
  * Loaded after desktop-home-premium.css; same layer and selector style so it can override it.
  */
 @media (min-width: 1200px) {
 @layer base {
-  /* ---------- Continuous background: one photo behind both columns ---------- */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) {
+  /* ---------- Homepage: one continuous photo behind both columns ---------- */
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split][data-desktop-roomy]:not([data-design3-town-hero]):not(:has([data-quote-results], [data-checkout-aside])) {
     background: #071c38 !important;
   }
   /* The existing hero photo layer is switched back on for desktop, full width. */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-media {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split][data-desktop-roomy]:not([data-design3-town-hero]):not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-media {
     display: block !important;
     background: #071c38 !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-media > picture {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split][data-desktop-roomy]:not([data-design3-town-hero]):not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-media > picture {
     display: block !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-media .homepage-hero-photo {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split][data-desktop-roomy]:not([data-design3-town-hero]):not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-media .homepage-hero-photo {
     object-position: 62% 40% !important;
   }
   /* Navy overlay: stronger behind the text on the left, lighter behind the calculator, solid navy
      only at the very bottom edge so the next section joins without a seam. No vertical divider. */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-media > .homepage-hero-scrim {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split][data-desktop-roomy]:not([data-design3-town-hero]):not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-media > .homepage-hero-scrim {
     display: block !important;
     background:
       linear-gradient(90deg, rgba(4, 22, 46, 0.8) 0%, rgba(4, 22, 46, 0.62) 30%, rgba(4, 22, 46, 0.3) 58%, rgba(4, 22, 46, 0.24) 100%),
       linear-gradient(180deg, rgba(4, 22, 46, 0.3) 0%, rgba(4, 22, 46, 0) 26%, rgba(4, 22, 46, 0) 62%, rgba(7, 28, 56, 0.6) 86%, #071c38 100%) !important;
   }
   /* The old narrow right-hand image is replaced by the full-width photograph. */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside]))::before {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split][data-desktop-roomy]:not([data-design3-town-hero]):not(:has([data-quote-results], [data-checkout-aside]))::before {
     content: none !important;
     display: none !important;
   }
 
+  /* ---------- Airport, town, station and events pages: their own photo, blended ----------
+     Each page keeps its own image (--design3-hero-image). It sits behind the calculator and the
+     right of the text, kept at its own shape (cover, centred), and fades into the navy towards the
+     left and bottom, so there is no edge or divider. Never wider than 1440px, so it is not stretched. */
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split][data-design3-town-hero]:not(:has([data-quote-results], [data-checkout-aside]))::before {
+    content: "" !important;
+    display: block !important;
+    position: absolute !important;
+    top: 0 !important;
+    bottom: 0 !important;
+    right: 0 !important;
+    left: auto !important;
+    width: min(72%, 1440px) !important;
+    height: auto !important;
+    aspect-ratio: auto !important;
+    opacity: 1 !important;
+    z-index: 0;
+    pointer-events: none;
+    background: var(--design3-hero-image-lg, var(--design3-hero-image)) center 38% / cover no-repeat !important;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.45) 26%, #000 52%), linear-gradient(180deg, #000 0%, #000 70%, transparent 100%) !important;
+    -webkit-mask-composite: source-in !important;
+            mask-image: linear-gradient(90deg, transparent 0%, rgba(0, 0, 0, 0.45) 26%, #000 52%), linear-gradient(180deg, #000 0%, #000 70%, transparent 100%) !important;
+            mask-composite: intersect !important;
+  }
+  /* Navy overlay over the photo so the text and card stay readable (same tone as the homepage). */
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split][data-design3-town-hero]:not(:has([data-quote-results], [data-checkout-aside]))::after {
+    content: "" !important;
+    position: absolute !important;
+    inset: 0 !important;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      linear-gradient(90deg, rgba(4, 22, 46, 0.55) 0%, rgba(4, 22, 46, 0.35) 45%, rgba(4, 22, 46, 0.22) 100%),
+      linear-gradient(180deg, rgba(4, 22, 46, 0.25) 0%, rgba(4, 22, 46, 0) 30%, rgba(7, 28, 56, 0) 70%, rgba(7, 28, 56, 0.6) 100%) !important;
+  }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split][data-design3-town-hero]:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout { position: relative; z-index: 1; }
+
   /* ---------- Two-column grid (about 55% / 45%) ---------- */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) .homepage-hero-layout {
     display: grid !important;
     grid-template-columns: minmax(0, 55fr) minmax(0, 45fr) !important;
     grid-template-rows: auto auto minmax(0, 1fr) auto !important;
@@ -57,12 +98,12 @@
     padding-bottom: clamp(2rem, 5vh, 3.5rem) !important;
   }
   /* The quote wrapper steps out of the way so its existing children join the hero grid. */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote {
     display: contents !important;
   }
 
   /* Left column: heading and intro. */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro {
     grid-column: 1 !important;
     grid-row: 1 !important;
     align-self: start !important;
@@ -72,7 +113,7 @@
        when the card grows (date/time, return and other conditional fields). */
     margin-top: clamp(3.5rem, 10vh, 6.5rem) !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 {
     font-family: var(--font-manrope), system-ui, -apple-system, "Segoe UI", sans-serif !important;
     font-weight: 800 !important;
     letter-spacing: -0.03em !important;
@@ -84,8 +125,8 @@
     white-space: normal !important;
     max-width: 100% !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 * { white-space: normal !important; }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 * { white-space: normal !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p {
     max-width: 36rem !important;
     margin-left: 0 !important;
     margin-right: 0 !important;
@@ -95,7 +136,7 @@
   }
 
   /* Left column: benefits (2 x 2) and the Google rating. Same elements, new place. */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] {
     grid-column: 1 !important;
     grid-row: 2 !important;
     align-self: start !important;
@@ -110,36 +151,36 @@
     border: 0 !important;
     box-shadow: none !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefits-list] {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefits-list] {
     display: grid !important;
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     gap: 0.9rem 1.5rem !important;
     column-gap: 1.5rem !important;
     flex: none !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefits-list] > li {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefits-list] > li {
     display: flex !important;
     align-items: center !important;
     gap: 0.7rem !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefits-list] > li strong {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefits-list] > li strong {
     white-space: normal !important;
     font-size: 1rem !important;
     color: #ffffff !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefits-reviews] {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefits-reviews] {
     margin: 0 !important;
     padding: 0 !important;
     border: 0 !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefits-reviews] [data-reviews-panel] {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefits-reviews] [data-reviews-panel] {
     width: fit-content !important;
     max-width: 100% !important;
   }
 
   /* Right column: the existing calculator, translucent white card (same component). */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) > .homepage-hero-layout > #quote > [data-quote-presentation="homepage"],
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) > .homepage-hero-layout > #quote > [data-quote-presentation="homepage"],
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] {
     grid-column: 2 !important;
     grid-row: 1 / span 3 !important;
     align-self: start !important;
@@ -153,7 +194,7 @@
   }
 
   /* "Popular" journey links: centred under both columns, unchanged. */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > nav[data-more-journeys] {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > nav[data-more-journeys] {
     grid-column: 1 / -1 !important;
     grid-row: 4 !important;
     justify-self: center !important;
@@ -163,42 +204,42 @@
   /* ---------- Calculator fields: same fields, re-flowed for the narrower right column ----------
      The wide-card grid placements are ignored once the container is a wrapping flex row, so every
      existing field (including conditional ones) keeps working; only the arrangement changes. */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] {
     display: flex !important;
     flex-wrap: wrap !important;
     align-items: flex-end !important;
     gap: 0.75rem 1rem !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] > * { order: 5; flex: 1 1 100% !important; min-width: 0 !important; width: auto !important; max-width: 100% !important; }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] > :first-child { order: 0; }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] [data-homepage-quote-scroll] > div:has(> div > label[for="pickup"]) { order: 1; flex: 1 1 100% !important; }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] [data-homepage-quote-scroll] > div:has(> div > label[for="dropoff"]) { order: 2; flex: 1 1 100% !important; margin-top: -1rem !important; }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] [data-homepage-quote-scroll] > button { order: 1; position: relative !important; inset: auto !important; transform: none !important; flex: 0 0 2.25rem !important; width: 2.25rem !important; height: 2.25rem !important; margin: -1.125rem 1rem -1.125rem auto !important; z-index: 5; align-self: flex-end !important; }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] [data-homepage-quote-scroll] > div:first-child { order: 3; position: static !important; flex: 1 1 100% !important; width: auto !important; }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] #quote-section-schedule { order: 4; flex: 1 1 100% !important; }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] #passenger-luggage-section > div { order: 6; flex: 1 1 calc(50% - 0.5rem) !important; }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] #homepage-quote-requirements { order: 8; margin: 0 !important; }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] [data-quote-price-action] { order: 7; flex: 1 1 100% !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] > * { order: 5; flex: 1 1 100% !important; min-width: 0 !important; width: auto !important; max-width: 100% !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] > :first-child { order: 0; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] [data-homepage-quote-scroll] > div:has(> div > label[for="pickup"]) { order: 1; flex: 1 1 100% !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] [data-homepage-quote-scroll] > div:has(> div > label[for="dropoff"]) { order: 2; flex: 1 1 100% !important; margin-top: -1rem !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] [data-homepage-quote-scroll] > button { order: 1; position: relative !important; inset: auto !important; transform: none !important; flex: 0 0 2.25rem !important; width: 2.25rem !important; height: 2.25rem !important; margin: -1.125rem 1rem -1.125rem auto !important; z-index: 5; align-self: flex-end !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] [data-homepage-quote-scroll] > div:first-child { order: 3; position: static !important; flex: 1 1 100% !important; width: auto !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] #quote-section-schedule { order: 4; flex: 1 1 100% !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] #passenger-luggage-section > div { order: 6; flex: 1 1 calc(50% - 0.5rem) !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] #homepage-quote-requirements { order: 8; margin: 0 !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] [data-quote-price-action] { order: 7; flex: 1 1 100% !important; }
 
   /* Card heading: title on its own line, airport quick-pick buttons on a wrapping row beneath. */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] > [data-desktop-card-head] {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] > [data-desktop-card-head] {
     display: flex !important;
     flex-wrap: wrap !important;
     align-items: center !important;
     gap: 0.75rem 1rem !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] > [data-desktop-card-head] > [data-desktop-card-head-title] {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] > [data-desktop-card-head] > [data-desktop-card-head-title] {
     flex: 1 1 100% !important;
     white-space: nowrap !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] > [data-desktop-card-head] > [data-quick-picks-head] {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] > [data-desktop-card-head] > [data-quick-picks-head] {
     flex: 1 1 100% !important;
     margin-left: 0 !important;
     flex-wrap: wrap !important;
     gap: 0.5rem !important;
     width: 100% !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] > [data-desktop-card-head] > [data-quick-picks-head] > button[data-quick-pick] {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] > [data-desktop-card-head] > [data-quick-picks-head] > button[data-quick-pick] {
     flex: 1 1 0 !important;
     min-width: 0 !important;
     padding-left: 0.4rem !important;
@@ -207,24 +248,24 @@
     justify-content: center !important;
     white-space: nowrap !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] > [data-desktop-card-head] > [data-quick-picks-head] { flex-wrap: nowrap !important; gap: 0.375rem !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] > [data-desktop-card-head] > [data-quick-picks-head] { flex-wrap: nowrap !important; gap: 0.375rem !important; }
 
   /* Slightly shorter fields and padding so the whole card fits a laptop screen. */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) { --roomy-field: clamp(3rem, 6vh, 3.375rem); }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) { --roomy-field: clamp(3rem, 6vh, 3.375rem); }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] {
     padding: clamp(1.125rem, 2.4vh, 1.5rem) clamp(1.25rem, 2vw, 2rem) clamp(1rem, 2vh, 1.25rem) !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] { row-gap: 0.75rem !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] { row-gap: 0.75rem !important; }
 
   /* Conditional extras keep their place after the main fields. */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] :is([data-event-transfer-choice], [data-homepage-capacity-check]) { order: 9 !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] :is([data-event-transfer-choice], [data-homepage-capacity-check]) { order: 9 !important; }
 
   /* Readability over the lighter overlay: a soft shadow on the intro and benefit text. */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p,
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefits-list] > li strong {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p,
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-desktop-benefits-list] > li strong {
     text-shadow: 0 1px 10px rgba(1, 18, 38, 0.75), 0 1px 2px rgba(1, 18, 38, 0.6) !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-reviews-panel] {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > aside[data-desktop-quote-benefits] [data-reviews-panel] {
     background: rgba(1, 22, 44, 0.72) !important;
     -webkit-backdrop-filter: blur(6px);
             backdrop-filter: blur(6px);
@@ -232,8 +273,8 @@
 
   /* Get My Fixed Price: the site's original green gradient, without the large glow or text shadow;
      the resting (not yet complete) state uses the same look, as it did before. */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote button[data-get-fixed-price],
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form button[data-get-fixed-price]:is(:disabled, :not(:disabled)) {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote button[data-get-fixed-price],
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form button[data-get-fixed-price]:is(:disabled, :not(:disabled)) {
     background: var(--matni-cta, linear-gradient(180deg, #45d704 0%, #19b003 45%, #08a201 62%, #008a01 100%)) !important;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(3, 30, 12, 0.22), 0 6px 14px -10px rgba(3, 40, 16, 0.55) !important;
     text-shadow: none !important;
@@ -241,26 +282,26 @@
     letter-spacing: 0.005em !important;
     transition: background 160ms ease, box-shadow 160ms ease, transform 160ms ease !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote button[data-get-fixed-price]:not(:disabled):hover {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote button[data-get-fixed-price]:not(:disabled):hover {
     background: var(--matni-cta, linear-gradient(180deg, #45d704 0%, #19b003 45%, #08a201 62%, #008a01 100%)) !important;
     filter: brightness(0.94);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 4px rgba(3, 30, 12, 0.25), 0 8px 18px -10px rgba(3, 40, 16, 0.6) !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote button[data-get-fixed-price]:not(:disabled):active { transform: translateY(1px) !important; }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote button[data-get-fixed-price]::before,
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote button[data-get-fixed-price]::after { background: none !important; box-shadow: none !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote button[data-get-fixed-price]:not(:disabled):active { transform: translateY(1px) !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote button[data-get-fixed-price]::before,
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote button[data-get-fixed-price]::after { background: none !important; box-shadow: none !important; }
 
   /* Date and time (shown once both addresses and the party are chosen): two per row in the
      narrower card. Return journeys put the return date and time on a second row, so no box is
      squeezed and dates are never cut off. */
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] #quote-section-schedule,
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields]:has(#returnDate) #quote-section-schedule {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] #quote-section-schedule,
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields]:has(#returnDate) #quote-section-schedule {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
     column-gap: 1rem !important;
     row-gap: 0.75rem !important;
     align-items: end !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] #quote-section-schedule > div:not(:empty):has(#returnDate) {
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] #quote-section-schedule > div:not(:empty):has(#returnDate) {
     grid-column: 1 / -1 !important;
     grid-row: 2 !important;
     display: grid !important;
@@ -268,6 +309,21 @@
     column-gap: 1rem !important;
     align-items: end !important;
   }
-  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] #quote-section-schedule label { white-space: nowrap !important; }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form [data-homepage-quote-fields] #quote-section-schedule label { white-space: nowrap !important; }
+
+  /* Pages other than the homepage: their own (longer) H1 at a size that fits the left column. */
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])):not([data-desktop-roomy]:not([data-design3-town-hero])) #homepage-booking-intro > h1 {
+    font-size: clamp(2.3rem, 1.9vw + 1rem, 3.35rem) !important;
+    line-height: 1.08 !important;
+  }
+
+  /* The existing dashed plane-trail accent sits in the space above the heading, not across it. */
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro::after {
+    top: -3.25rem !important;
+    right: 0 !important;
+    left: auto !important;
+    width: min(18rem, 60%) !important;
+  }
+  html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > p { text-wrap: pretty; margin-top: 1.1rem !important; }
 }
 }

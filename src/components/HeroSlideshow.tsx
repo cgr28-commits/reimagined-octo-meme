@@ -120,13 +120,20 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
   const introMore = introSplit ? introSplit[2] : "";
   // Design 3 town/airport heroes use the compact ::before photo (homepage geometry), not this layer.
   const photoAllViewports = Boolean(heroImageSrc) && !design3TownHero;
+  // Desktop (1200px+) uses the 1280px copy of the same photo when the 960px one is passed.
+  const design3HeroImageLarge = design3HeroImageUrl?.replace(/-960\.(webp|avif|jpg)$/, "-1280.$1");
   const design3ImageStyle =
     design3TownHero && design3HeroImageUrl
-      ? ({ ["--design3-hero-image" as string]: `url("${design3HeroImageUrl}")` } as CSSProperties)
+      ? ({
+          ["--design3-hero-image" as string]: `url("${design3HeroImageUrl}")`,
+          ["--design3-hero-image-lg" as string]: `url("${design3HeroImageLarge}")`,
+        } as CSSProperties)
       : undefined;
   return (
     <section
       data-desktop-roomy={desktopRoomy ? "" : undefined}
+      // Every page with this hero: two-column quote layout on desktops 1200px+ (desktop-home-twocolumn.css).
+      data-desktop-split=""
       data-design3-town-hero={design3TownHero ? "" : undefined}
       style={design3ImageStyle}
       className="homepage-hero relative max-w-full overflow-x-clip overflow-y-hidden bg-navy pt-16 md:pt-28"
