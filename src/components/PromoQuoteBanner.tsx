@@ -28,7 +28,7 @@ export default function PromoQuoteBanner({ config, className = "" }: { config: P
     <aside
       data-promo-quote-banner
       aria-label={`${pct} discount code`}
-      className={`rounded-2xl border-2 border-emerald bg-[#effaf1] px-4 py-3.5 text-[#071c38] shadow-[0_6px_20px_rgba(47,191,74,0.18)] ${className}`}
+      className={`rounded-2xl border-2 border-emerald bg-[#effaf1] px-4 py-3.5 text-[#071c38] shadow-[0_6px_20px_rgba(69, 215, 4,0.18)] ${className}`}
     >
       {signedUp && !open ? (
         <p className="text-sm leading-snug">

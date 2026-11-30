@@ -109,15 +109,15 @@ html[data-mobile-d3] main[data-tap-page] .tap-action-label,
 html[data-mobile-light] main[data-tap-page] .tap-action-icon,
 html[data-mobile-d3] main[data-tap-page] .tap-action-icon,
 [data-tap-page] .tap-action-icon {
-  color: #2fbf4a !important;
-  -webkit-text-fill-color: #2fbf4a !important;
+  color: #45d704 !important;
+  -webkit-text-fill-color: #45d704 !important;
 }
 
 html[data-mobile-light] main[data-tap-page] .tap-action-icon svg,
 html[data-mobile-d3] main[data-tap-page] .tap-action-icon svg,
 [data-tap-page] .tap-action-icon svg {
-  color: #2fbf4a !important;
-  stroke: #2fbf4a !important;
+  color: #45d704 !important;
+  stroke: #45d704 !important;
 }
 
 html[data-mobile-light] main[data-tap-page] .tap-footer-link,
@@ -140,8 +140,8 @@ html[data-mobile-d3] main[data-tap-page] .tap-back,
 html[data-mobile-light] main[data-tap-page] .tap-back:hover,
 html[data-mobile-d3] main[data-tap-page] .tap-back:hover,
 [data-tap-page] .tap-back:hover {
-  color: #2fbf4a !important;
-  -webkit-text-fill-color: #2fbf4a !important;
+  color: #45d704 !important;
+  -webkit-text-fill-color: #45d704 !important;
 }
 
 /* Tip form headings stay white on the dark card. */
@@ -181,8 +181,8 @@ html[data-mobile-d3] main[data-tap-page] .tap-tip-amount:hover,
 html[data-mobile-light] main[data-tap-page] .tap-tip-amount-active,
 html[data-mobile-d3] main[data-tap-page] .tap-tip-amount-active,
 [data-tap-page] .tap-tip-amount-active {
-  background-color: #2fbf4a !important;
-  border-color: #2fbf4a !important;
+  background-color: #45d704 !important;
+  border-color: #45d704 !important;
   color: #071c38 !important;
   -webkit-text-fill-color: #071c38 !important;
 }
@@ -191,8 +191,8 @@ html[data-mobile-d3] main[data-tap-page] .tap-tip-amount-active,
 html[data-mobile-light] main[data-tap-page] .tap-tip-selected,
 html[data-mobile-d3] main[data-tap-page] .tap-tip-selected,
 [data-tap-page] .tap-tip-selected {
-  color: #2fbf4a !important;
-  -webkit-text-fill-color: #2fbf4a !important;
+  color: #45d704 !important;
+  -webkit-text-fill-color: #45d704 !important;
 }
 
 /*
@@ -221,7 +221,7 @@ html[data-mobile-light] main[data-tap-page] .tap-tip-pay,
 html[data-mobile-d3] main[data-tap-page] .tap-tip-pay,
 html:root:root[data-mobile-d3] main[data-tap-page] .tap-tip-pay,
 [data-tap-page] .tap-tip-pay {
-  background-color: #2fbf4a !important;
+  background-color: #45d704 !important;
   border: 0 !important;
   color: #071c38 !important;
   -webkit-text-fill-color: #071c38 !important;
@@ -246,7 +246,7 @@ html[data-mobile-d3] main[data-tap-page] .tap-tip-input::placeholder,
 html[data-mobile-light] main[data-tap-page] .tap-tip-input:focus,
 html[data-mobile-d3] main[data-tap-page] .tap-tip-input:focus,
 [data-tap-page] .tap-tip-input:focus {
-  border-color: #2fbf4a !important;
+  border-color: #45d704 !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

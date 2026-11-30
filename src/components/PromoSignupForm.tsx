@@ -123,7 +123,7 @@ export default function PromoSignupForm({ source, validityDays, percentLabel, of
           type="checkbox"
           checked={marketing}
           onChange={(e) => setMarketing(e.target.checked)}
-          className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-[#2fbf4a]"
+          className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-[#45d704]"
         />
         <label htmlFor={consentId} className={`cursor-pointer text-xs leading-snug ${dark ? "text-white/80" : "text-navy/75"}`}>
           {PROMO_MARKETING_CONSENT_WORDING}

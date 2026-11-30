@@ -7,7 +7,7 @@
   --bc-midnight: #040d1b;
   --bc-gold: #c8ad79;
   --bc-gold-soft: #e9dcc0;
-  --bc-emerald: #2fbf4a;
+  --bc-emerald: #45d704;
   --bc-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -87,11 +87,11 @@
 .bc-page .bc-btn-primary {
   background: var(--bc-emerald);
   color: var(--bc-midnight);
-  box-shadow: 0 10px 30px -10px rgba(47, 191, 74, 0.55);
+  box-shadow: 0 10px 30px -10px rgba(69, 215, 4, 0.55);
 }
 .bc-page .bc-btn-primary:hover {
-  background: #2fbf4a;
-  box-shadow: 0 16px 40px -12px rgba(47, 191, 74, 0.7);
+  background: #45d704;
+  box-shadow: 0 16px 40px -12px rgba(69, 215, 4, 0.7);
   transform: translateY(-1px);
 }
 .bc-page .bc-btn-primary svg {
@@ -204,7 +204,7 @@
   overflow: hidden;
   background:
     radial-gradient(120% 80% at 80% 10%, rgba(200, 173, 121, 0.22), transparent 55%),
-    radial-gradient(90% 70% at 10% 100%, rgba(47, 191, 74, 0.08), transparent 60%),
+    radial-gradient(90% 70% at 10% 100%, rgba(69, 215, 4, 0.08), transparent 60%),
     linear-gradient(155deg, #0c2a52 0%, #071c38 45%, #040d1b 100%);
 }
 .bc-page .bc-placeholder--midnight {
@@ -285,7 +285,7 @@
 .bc-page .bc-enquiry {
   background:
     radial-gradient(70% 50% at 100% 0%, rgba(200, 173, 121, 0.1), transparent 60%),
-    radial-gradient(60% 50% at 0% 100%, rgba(47, 191, 74, 0.07), transparent 60%),
+    radial-gradient(60% 50% at 0% 100%, rgba(69, 215, 4, 0.07), transparent 60%),
     linear-gradient(180deg, #071c38 0%, #040d1b 100%);
 }
 .bc-page .bc-form-card {
@@ -350,7 +350,7 @@
 }
 .bc-page .bc-chip input:checked + span {
   border-color: var(--bc-emerald);
-  background: rgba(47, 191, 74, 0.14);
+  background: rgba(69, 215, 4, 0.14);
   color: #fff;
 }
 .bc-page .bc-segment input:focus-visible + span,
@@ -508,7 +508,7 @@ html:root:root:root:root:root:root body main.bc-page > section.bc-bg-white {
 html:root:root:root:root:root:root body main.bc-page > section.bc-enquiry {
   background:
     radial-gradient(70% 50% at 100% 0%, rgba(200, 173, 121, 0.1), transparent 60%),
-    radial-gradient(60% 50% at 0% 100%, rgba(47, 191, 74, 0.07), transparent 60%),
+    radial-gradient(60% 50% at 0% 100%, rgba(69, 215, 4, 0.07), transparent 60%),
     linear-gradient(180deg, #071c38 0%, #040d1b 100%) !important;
 }
 html:root:root:root:root:root:root body main.bc-page :is(h1, h2, h3, h4, legend, summary) {
@@ -552,7 +552,7 @@ html:root:root:root:root:root:root body main.bc-page .bc-c-n65 { color: rgba(7, 
 html:root:root:root:root:root:root body main.bc-page .bc-c-gold { color: #c8ad79 !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-c-gold-soft { color: #e9dcc0 !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-c-gold-deep { color: #8a6f3c !important; }
-html:root:root:root:root:root:root body main.bc-page .bc-c-em { color: #2fbf4a !important; }
+html:root:root:root:root:root:root body main.bc-page .bc-c-em { color: #45d704 !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-c-label { color: #dce4ee !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-c-err { color: #ffb4ab !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-c-err-soft { color: #ffd7d2 !important; }
@@ -574,13 +574,13 @@ html:root:root:root:root:root:root body main.bc-page .bc-pill::before { content:
 
 /* Buttons */
 html:root:root:root:root:root:root body main.bc-page .bc-btn-primary {
-  background: #2fbf4a !important;
+  background: #45d704 !important;
   color: #040d1b !important;
   -webkit-text-fill-color: #040d1b;
   font-weight: 700 !important;
   border: 0 !important;
 }
-html:root:root:root:root:root:root body main.bc-page .bc-btn-primary:hover { background: #2fbf4a !important; }
+html:root:root:root:root:root:root body main.bc-page .bc-btn-primary:hover { background: #45d704 !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-btn-ghost { color: #fff !important; -webkit-text-fill-color: #fff; }
 html:root:root:root:root:root:root body main.bc-page .bc-link { color: #e9dcc0 !important; }
 
@@ -600,9 +600,9 @@ html:root:root:root:root:root:root body main.bc-page .bc-input::placeholder {
 }
 html:root:root:root:root:root:root body main.bc-page .bc-input:hover { border-color: rgba(255, 255, 255, 0.3) !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-input:focus {
-  border-color: #2fbf4a !important;
+  border-color: #45d704 !important;
   background-color: rgba(255, 255, 255, 0.08) !important;
-  box-shadow: 0 0 0 3px rgba(47, 191, 74, 0.25) !important;
+  box-shadow: 0 0 0 3px rgba(69, 215, 4, 0.25) !important;
 }
 html:root:root:root:root:root:root body main.bc-page .bc-input[aria-invalid="true"] { border-color: #ff8a80 !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-select {
@@ -619,8 +619,8 @@ html:root:root:root:root:root:root body main.bc-page .bc-chip > span {
   border: 1px solid rgba(255, 255, 255, 0.18) !important;
 }
 html:root:root:root:root:root:root body main.bc-page .bc-chip input:checked + span {
-  border-color: #2fbf4a !important;
-  background: rgba(47, 191, 74, 0.16) !important;
+  border-color: #45d704 !important;
+  background: rgba(69, 215, 4, 0.16) !important;
   color: #fff !important;
   -webkit-text-fill-color: #fff;
 }

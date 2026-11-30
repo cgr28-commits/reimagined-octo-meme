@@ -76,7 +76,7 @@ export function addressFieldShellClass(options: {
   const base =
     "rounded-[0.75rem] border bg-white/[0.14] transition-[border-color,box-shadow] duration-150";
   const focusGlow =
-    "focus-within:border-emerald focus-within:ring-2 focus-within:ring-emerald/50 focus-within:shadow-[0_0_0_3px_rgba(47,191,74,0.22)]";
+    "focus-within:border-emerald focus-within:ring-2 focus-within:ring-emerald/50 focus-within:shadow-[0_0_0_3px_rgba(69, 215, 4,0.22)]";
   if (options.hasError) {
     return `${base} border-red-400/70 ring-1 ring-red-400/35`;
   }
@@ -84,7 +84,7 @@ export function addressFieldShellClass(options: {
     return `${base} border-emerald/75 ring-1 ring-emerald/45 ${focusGlow}`;
   }
   if (options.isActiveUi) {
-    return `${base} border-emerald ring-2 ring-emerald/50 shadow-[0_0_0_3px_rgba(47,191,74,0.22)]`;
+    return `${base} border-emerald ring-2 ring-emerald/50 shadow-[0_0_0_3px_rgba(69, 215, 4,0.22)]`;
   }
   if (options.isComplete) {
     return `${base} border-emerald/60 ${focusGlow}`;

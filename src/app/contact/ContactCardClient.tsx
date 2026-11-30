@@ -72,7 +72,7 @@ export default function ContactCardClient() {
     <main data-customer-standalone data-brand-green className="relative min-h-dvh w-full max-w-full overflow-x-clip bg-navy">
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-0 overflow-hidden bg-[radial-gradient(ellipse_at_top,_rgba(47,191,74,0.14),_transparent_55%),radial-gradient(ellipse_at_bottom,_rgba(12,42,82,0.9),_transparent_60%)]"
+        className="pointer-events-none absolute inset-0 overflow-hidden bg-[radial-gradient(ellipse_at_top,_rgba(69, 215, 4,0.14),_transparent_55%),radial-gradient(ellipse_at_bottom,_rgba(12,42,82,0.9),_transparent_60%)]"
       />
 
       <div className="relative mx-auto flex min-h-dvh w-full max-w-md flex-col px-4 pb-12 pt-8 sm:px-6">
@@ -154,7 +154,7 @@ export default function ContactCardClient() {
           <div className="contact-fade-up-delay-2 mt-6 flex min-w-0 flex-col gap-3">
             <Link
               href="/#quote"
-              className="flex min-w-0 items-center gap-4 rounded-2xl bg-emerald px-5 py-4 text-navy shadow-[0_12px_40px_rgba(47,191,74,0.22)] transition-colors hover:bg-emerald-light active:opacity-95"
+              className="flex min-w-0 items-center gap-4 rounded-2xl bg-emerald px-5 py-4 text-navy shadow-[0_12px_40px_rgba(69, 215, 4,0.22)] transition-colors hover:bg-emerald-light active:opacity-95"
             >
               <ActionIcon tone="onEmerald">
                 <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">

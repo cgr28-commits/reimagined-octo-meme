@@ -29,7 +29,7 @@ export const NAME_BOARD_DEFAULTS: NameBoardSettings = {
 
 export const NAME_BOARD_COLOURS = {
   navy: "#071C38",
-  emerald: "#2FBF4A",
+  emerald: "#45D704",
   white: "#FFFFFF",
 } as const;
 
