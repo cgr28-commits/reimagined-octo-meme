@@ -1,0 +1,1502 @@
+[
+  {
+    "id": "local-bfs-oneway",
+    "tag": "old",
+    "prefilled": {
+      "pickup": "",
+      "dropoff": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK"
+    },
+    "addresses": {
+      "pickup": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+      "dropoff": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK"
+    },
+    "vehicles": {
+      "Saloon": {
+        "price": "53",
+        "text": "Saloon 1–4 passengers 2 suitcases + 2 small bags Comfortable for most airport trips £53 Selected"
+      },
+      "Estate": {
+        "price": "63",
+        "text": "Estate 1–4 passengers 4 suitcases + 2 small bags More boot space for extra luggage, golf bags or buggies £63 Select"
+      }
+    },
+    "resultsText": "Get Your Fixed Quote ✓ Journey (completed): change your journey 2 Vehicle 3 Details & payment Choose your vehicle Fixed prices, confirmed before you pay. Step 1 — Journey details Step 2 — Your quote Wednesday 13 January 2027 Free cancellation 24+ hours before pickup Book with confidence 100% refund if cancelled 24+ hours before pickup ★★★★★ 5.0 · 19 Google reviews Secure online booking Vehicle options Saloon 1–4 passengers 2 suitcases + 2 small bags Comfortable for most airport trips £53 Selected Estate 1–4 passengers 4 suitcases + 2 small bags More boot space for extra luggage, golf bags or buggies £63 Select Business Class ON REQUEST Up to 3 passengers 2 suitcases Send a request and we’ll confirm a price by email Request a quote Select 7 Seater Minibus Up to 7 passengers For families and groups travelling together £88 Select YOUR JOURNEY Edit journey Belfast City Hall Pickup · Donegall Square N, Belfast BT1 5GS Belfast International Airport Drop-off · Airport Rd, Aldergrove BT29 4AB Wed, 13 Jan 2027 · 12:00 One way 2 passengers · 1 suitcase View route Fixed price, confirmed before you pay Up to 10 minutes’ complimentary waiting at pickup Free cancellation up to 24 hours before pickup Saloon Your current total £53 Secure your booking today for just £11 (20% deposit) View price breakdown Continue to booking details Email quote Email Enquiry Start a new quote",
+    "breakdown": "Belfast City Hall Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK Belfast International Airport Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK PICKUP 13 Jan 2027 · 12:00 Saloon · 2 passengers · 1 suitcase Fixed price, confirmed before you pay Your pickup: up to 10 minutes complimentary waiting Outbound BFS drop-off: Free Airport Access — £0 Edit journey Hide price breakdown Journey fare £53 Airport services Not added ✓ You’ve avoided the Express Drop-Off charge Total to pay Secure booking £53 100% Refund — Cancel 24+ Hours Before Pickup I agree to the Terms & Conditions, Cancellation Policy and Privacy Policy. Send me occasional offers and travel updates (optional) Your transfer is reserved for your selected pickup time. Choose how you'd like to pay Pay a deposit 20% TODAY £11.00 today £42.00 by card 7 days before Pay in Full Online £53.00 today Nothing to pay on the day To pay, please add your full name, a valid mobile number and a valid email address, and tick to agree to the terms. Pay £53.00 & Confirm Booking Secure payment by Stripe Email my quote Start over",
+    "ok": true,
+    "calls": [
+      {
+        "request": {
+          "vehicleType": "Standard Saloon (1–4 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 53,
+          "amountLabel": "£53",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Standard Saloon (1–4 passengers)",
+          "premiumApplied": false,
+          "returnJourney": false,
+          "journeyFareGbp": 53,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 0,
+          "outboundOneWayBeforeAccessGbp": 53,
+          "outboundFixedGbp": 0,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Saloon",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 54.6575,
+            "dropoffLng": -6.2158,
+            "airportCode": "BFS",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 16.1,
+            "routeDurationMinutes": 25.1,
+            "distanceKm": 25.83,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 306,
+              "pricing": 306,
+              "fare": 455,
+              "availability": 0,
+              "settings": 455,
+              "total": 455
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjA1NywicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJTdGFuZGFyZCBTYWxvb24gKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6NTMsImFpcnBvcnRGaXhlZENvc3RzR2JwIjowLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjAsInRyYW5zZmVyQW1vdW50R2JwIjo1MywiZGlzdGFuY2VLbSI6MjUuODM0LCJkdXJhdGlvbk1pbnV0ZXMiOjI1LjEzMTY2NjY2NjY2NjY2OH0.m1BCkdpQXENgvTK3HHyQ21z0Lyiv95hhVrE5nLtIOs8",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 53,
+            "depositGbp": 25,
+            "cashDueGbp": 28
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 63,
+          "amountLabel": "£63",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "premiumApplied": false,
+          "returnJourney": false,
+          "journeyFareGbp": 63,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 0,
+          "outboundOneWayBeforeAccessGbp": 63,
+          "outboundFixedGbp": 0,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Saloon",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 54.6575,
+            "dropoffLng": -6.2158,
+            "airportCode": "BFS",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 16.1,
+            "routeDurationMinutes": 25.1,
+            "distanceKm": 25.83,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 386,
+              "pricing": 386,
+              "fare": 525,
+              "availability": 0,
+              "settings": 525,
+              "total": 525
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjA1NywicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJFc3RhdGUgQ2FyICgx4oCTNCBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjEyOjAwIiwicmV0dXJuSm91cm5leSI6ZmFsc2UsInJldHVybkRhdGUiOiIiLCJyZXR1cm5UaW1lIjoiIiwiam91cm5leUZhcmVHYnAiOjYzLCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6MCwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6NjMsImRpc3RhbmNlS20iOjI1LjgzNCwiZHVyYXRpb25NaW51dGVzIjoyNS4xMzE2NjY2NjY2NjY2Njh9.3D5b8tVvysjgt1i5gcvQaBqn8_lTMvLRJu3-faE1f2M",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 63,
+            "depositGbp": 25,
+            "cashDueGbp": 38
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Minibus (5–7 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 87.8,
+          "amountLabel": "£87.80",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Minibus (5–7 passengers)",
+          "premiumApplied": false,
+          "returnJourney": false,
+          "journeyFareGbp": 87.8,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 0,
+          "outboundOneWayBeforeAccessGbp": 87.8,
+          "outboundFixedGbp": 0,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Minibus",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 54.6575,
+            "dropoffLng": -6.2158,
+            "airportCode": "BFS",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 16.1,
+            "routeDurationMinutes": 25.1,
+            "distanceKm": 25.83,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 394,
+              "pricing": 394,
+              "fare": 540,
+              "availability": 0,
+              "settings": 540,
+              "total": 540
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjA1NywicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJNaW5pYnVzICg14oCTNyBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjEyOjAwIiwicmV0dXJuSm91cm5leSI6ZmFsc2UsInJldHVybkRhdGUiOiIiLCJyZXR1cm5UaW1lIjoiIiwiam91cm5leUZhcmVHYnAiOjg3LjgsImFpcnBvcnRGaXhlZENvc3RzR2JwIjowLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjAsInRyYW5zZmVyQW1vdW50R2JwIjo4Ny44LCJkaXN0YW5jZUttIjoyNS44MzQsImR1cmF0aW9uTWludXRlcyI6MjUuMTMxNjY2NjY2NjY2NjY4fQ.i9Hj6poIs74_gZ2-l8JSd-mPX5kaly-__wDsq_dSXGk",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 87.8,
+            "depositGbp": 26.8,
+            "cashDueGbp": 61
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      }
+    ],
+    "blocked": [
+      "GET www.googletagmanager.com/gtag/js",
+      "POST reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events",
+      "POST reimagined-octo-meme.cgr28.workers.dev/quote-leads"
+    ]
+  },
+  {
+    "id": "local-bfs-return",
+    "tag": "old",
+    "prefilled": {
+      "pickup": "",
+      "dropoff": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK"
+    },
+    "addresses": {
+      "pickup": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+      "dropoff": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK"
+    },
+    "vehicles": {
+      "Saloon": {
+        "price": "101",
+        "text": "Saloon 1–4 passengers 2 suitcases + 2 small bags Comfortable for most airport trips £101 Selected"
+      },
+      "Estate": {
+        "price": "120",
+        "text": "Estate 1–4 passengers 4 suitcases + 2 small bags More boot space for extra luggage, golf bags or buggies £120 Select"
+      }
+    },
+    "resultsText": "Get Your Fixed Quote ✓ Journey (completed): change your journey 2 Vehicle 3 Details & payment Choose your vehicle Fixed prices, confirmed before you pay. Step 1 — Journey details Step 2 — Your quote Wednesday 13 January 2027 Free cancellation 24+ hours before pickup Book with confidence 100% refund if cancelled 24+ hours before pickup ★★★★★ 5.0 · 19 Google reviews Secure online booking Vehicle options Saloon 1–4 passengers 2 suitcases + 2 small bags Comfortable for most airport trips £101 Selected Estate 1–4 passengers 4 suitcases + 2 small bags More boot space for extra luggage, golf bags or buggies £120 Select Business Class ON REQUEST Up to 3 passengers 2 suitcases Send a request and we’ll confirm a price by email Request a quote Select 7 Seater Minibus Up to 7 passengers For families and groups travelling together £167 Select OPTIONAL UPGRADE Meet & Greet at arrivals BELFAST INTERNATIONAL · RETURN PICKUP Your driver meets you inside the terminal with a name board and helps with your luggage. +£19 Add Meet & Greet Return journey fare £106.30 Return Booking Discount −£5.30 Outbound airport charge Not added Return airport charge Not added Total promotional saving £5.30 Amount payable £101 YOUR JOURNEY Edit journey Belfast City Hall Pickup · Donegall Square N, Belfast BT1 5GS Belfast International Airport Drop-off · Airport Rd, Aldergrove BT29 4AB Wed, 13 Jan 2027 · 12:00 Return 2 passengers · 1 suitcase Return Wed, 20 Jan 2027 · flight lands 15:00 View route Fixed price, confirmed before you pay Up to 10 minutes’ complimentary waiting at pickup Free cancellation up to 24 hours before pickup Flight monitoring includedAdd your flight number at the next step so we can track your arrival. Saloon Your current total £101 Secure your booking today for just £20 (20% deposit) View price breakdown Continue to booking details Email quote Email Enquiry Start a new quote",
+    "breakdown": "Belfast City Hall Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK Belfast International Airport Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK OUTBOUND 13 Jan 2027 · 12:00 RETURN · FLIGHT LANDS 20 Jan 2027 · 15:00 Saloon · 2 passengers · 1 suitcase Fixed price, confirmed before you pay Outbound pickup: up to 10 minutes complimentary waiting Return airport pickup: up to 60 minutes complimentary waiting from your flight’s actual landing time, with a valid flight number Outbound BFS drop-off: Free Airport Access — £0 · Return BFS pick-up: Free Airport Access — £0 Edit journey Hide price breakdown Return journey fare £106.30 Return Booking Discount −£5.30 Outbound airport charge Not added Return airport charge Not added Total promotional saving £5.30 Total to pay Secure booking £101 100% Refund — Cancel 24+ Hours Before Pickup I agree to the Terms & Conditions, Cancellation Policy and Privacy Policy. Send me occasional offers and travel updates (optional) Your transfer is reserved for your selected pickup time. Choose how you'd like to pay Pay a deposit 20% TODAY £20.00 today £81.00 by card 7 days before Pay in Full Online £101.00 today Nothing to pay on the day To pay, please add your full name, a valid mobile number and a valid email address, and tick to agree to the terms. Pay £101.00 & Confirm Booking Secure payment by Stripe Email my quote Start over",
+    "ok": true,
+    "calls": [
+      {
+        "request": {
+          "vehicleType": "Minibus (5–7 passengers)",
+          "returnJourney": true,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 166.82,
+          "amountLabel": "£166.82",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Minibus (5–7 passengers)",
+          "premiumApplied": false,
+          "returnJourney": true,
+          "journeyFareGbp": 166.82,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 0,
+          "outboundOneWayBeforeAccessGbp": 87.8,
+          "returnOneWayBeforeAccessGbp": 87.8,
+          "outboundFixedGbp": 0,
+          "returnFixedGbp": 0,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Minibus",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 54.6575,
+            "dropoffLng": -6.2158,
+            "airportCode": "BFS",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": true,
+            "routeMiles": 16.1,
+            "routeDurationMinutes": 25.1,
+            "distanceKm": 25.83,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 126,
+              "pricing": 126,
+              "fare": 145,
+              "availability": 0,
+              "settings": 145,
+              "total": 145
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjA2OSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJNaW5pYnVzICg14oCTNyBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjEyOjAwIiwicmV0dXJuSm91cm5leSI6dHJ1ZSwicmV0dXJuRGF0ZSI6IjIwMjctMDEtMjAiLCJyZXR1cm5UaW1lIjoiMTU6MDAiLCJqb3VybmV5RmFyZUdicCI6MTY2LjgyLCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6MCwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MTY2LjgyLCJkaXN0YW5jZUttIjoyNS44MzQsImR1cmF0aW9uTWludXRlcyI6MjUuMTMxNjY2NjY2NjY2NjY4fQ.k9rjywTpdlpBOu47wIymCGJuGQmguTvNko_cj_KMQc8",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 166.82,
+            "depositGbp": 50.82,
+            "cashDueGbp": 116
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "returnJourney": true,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 119.7,
+          "amountLabel": "£119.70",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "premiumApplied": false,
+          "returnJourney": true,
+          "journeyFareGbp": 119.7,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 0,
+          "outboundOneWayBeforeAccessGbp": 63,
+          "returnOneWayBeforeAccessGbp": 63,
+          "outboundFixedGbp": 0,
+          "returnFixedGbp": 0,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Saloon",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 54.6575,
+            "dropoffLng": -6.2158,
+            "airportCode": "BFS",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 16.1,
+            "routeDurationMinutes": 25.1,
+            "distanceKm": 25.83,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 501,
+              "pricing": 501,
+              "fare": 516,
+              "availability": 0,
+              "settings": 516,
+              "total": 516
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjA3MCwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJFc3RhdGUgQ2FyICgx4oCTNCBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjEyOjAwIiwicmV0dXJuSm91cm5leSI6dHJ1ZSwicmV0dXJuRGF0ZSI6IjIwMjctMDEtMjAiLCJyZXR1cm5UaW1lIjoiMTU6MDAiLCJqb3VybmV5RmFyZUdicCI6MTE5LjcsImFpcnBvcnRGaXhlZENvc3RzR2JwIjowLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjAsInRyYW5zZmVyQW1vdW50R2JwIjoxMTkuNywiZGlzdGFuY2VLbSI6MjUuODM0LCJkdXJhdGlvbk1pbnV0ZXMiOjI1LjEzMTY2NjY2NjY2NjY2OH0.ON8HZ5yRxMsHDbk9iT74DeP-OExkYaRwnTpJSES7Yks",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 119.7,
+            "depositGbp": 36.7,
+            "cashDueGbp": 83
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Standard Saloon (1–4 passengers)",
+          "returnJourney": true,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 100.7,
+          "amountLabel": "£100.70",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Standard Saloon (1–4 passengers)",
+          "premiumApplied": false,
+          "returnJourney": true,
+          "journeyFareGbp": 100.7,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 0,
+          "outboundOneWayBeforeAccessGbp": 53,
+          "returnOneWayBeforeAccessGbp": 53,
+          "outboundFixedGbp": 0,
+          "returnFixedGbp": 0,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Saloon",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 54.6575,
+            "dropoffLng": -6.2158,
+            "airportCode": "BFS",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 16.1,
+            "routeDurationMinutes": 25.1,
+            "distanceKm": 25.83,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 432,
+              "pricing": 432,
+              "fare": 588,
+              "availability": 0,
+              "settings": 588,
+              "total": 588
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjA3MCwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJTdGFuZGFyZCBTYWxvb24gKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5Ijp0cnVlLCJyZXR1cm5EYXRlIjoiMjAyNy0wMS0yMCIsInJldHVyblRpbWUiOiIxNTowMCIsImpvdXJuZXlGYXJlR2JwIjoxMDAuNywiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjAsIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MCwidHJhbnNmZXJBbW91bnRHYnAiOjEwMC43LCJkaXN0YW5jZUttIjoyNS44MzQsImR1cmF0aW9uTWludXRlcyI6MjUuMTMxNjY2NjY2NjY2NjY4fQ.ZAPtYGzTjHrfTYA5twGbrZUEfta1GBccAsNX0XfXdeU",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 100.7,
+            "depositGbp": 30.7,
+            "cashDueGbp": 70
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      }
+    ],
+    "blocked": [
+      "GET www.googletagmanager.com/gtag/js",
+      "POST reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events",
+      "POST reimagined-octo-meme.cgr28.workers.dev/quote-leads"
+    ]
+  },
+  {
+    "id": "local-bfs-night-oneway",
+    "tag": "old",
+    "prefilled": {
+      "pickup": "",
+      "dropoff": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK"
+    },
+    "addresses": {
+      "pickup": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+      "dropoff": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK"
+    },
+    "vehicles": {
+      "Saloon": {
+        "price": "64",
+        "text": "Saloon 1–4 passengers 2 suitcases + 2 small bags Comfortable for most airport trips £64 Selected"
+      },
+      "Estate": {
+        "price": "76",
+        "text": "Estate 1–4 passengers 4 suitcases + 2 small bags More boot space for extra luggage, golf bags or buggies £76 Select"
+      }
+    },
+    "resultsText": "Get Your Fixed Quote ✓ Journey (completed): change your journey 2 Vehicle 3 Details & payment Choose your vehicle Fixed prices, confirmed before you pay. Step 1 — Journey details Step 2 — Your quote Wednesday 13 January 2027 Free cancellation 24+ hours before pickup Book with confidence 100% refund if cancelled 24+ hours before pickup ★★★★★ 5.0 · 19 Google reviews Secure online booking Vehicle options Saloon 1–4 passengers 2 suitcases + 2 small bags Comfortable for most airport trips £64 Selected Estate 1–4 passengers 4 suitcases + 2 small bags More boot space for extra luggage, golf bags or buggies £76 Select Business Class ON REQUEST Up to 3 passengers 2 suitcases Send a request and we’ll confirm a price by email Request a quote Select 7 Seater Minibus Up to 7 passengers For families and groups travelling together £105 Select YOUR JOURNEY Edit journey Belfast City Hall Pickup · Donegall Square N, Belfast BT1 5GS Belfast International Airport Drop-off · Airport Rd, Aldergrove BT29 4AB Wed, 13 Jan 2027 · 02:30 One way 2 passengers · 1 suitcase View route Fixed price, confirmed before you pay Up to 10 minutes’ complimentary waiting at pickup Free cancellation up to 24 hours before pickup Saloon Your current total £64 Secure your booking today for just £13 (20% deposit) View price breakdown Continue to booking details Email quote Email Enquiry Start a new quote",
+    "breakdown": "Belfast City Hall Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK Belfast International Airport Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK PICKUP 13 Jan 2027 · 02:30 Saloon · 2 passengers · 1 suitcase Fixed price, confirmed before you pay Your pickup: up to 10 minutes complimentary waiting Outbound BFS drop-off: Free Airport Access — £0 Edit journey Hide price breakdown Journey fare £64 Airport services Not added ✓ You’ve avoided the Express Drop-Off charge Total to pay Secure booking £64 100% Refund — Cancel 24+ Hours Before Pickup I agree to the Terms & Conditions, Cancellation Policy and Privacy Policy. Send me occasional offers and travel updates (optional) Your transfer is reserved for your selected pickup time. Choose how you'd like to pay Pay a deposit 20% TODAY £13.00 today £51.00 by card 7 days before Pay in Full Online £64.00 today Nothing to pay on the day To pay, please add your full name, a valid mobile number and a valid email address, and tick to agree to the terms. Pay £64.00 & Confirm Booking Secure payment by Stripe Email my quote Start over",
+    "ok": true,
+    "calls": [
+      {
+        "request": {
+          "vehicleType": "Standard Saloon (1–4 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "02:30"
+        },
+        "response": {
+          "ok": true,
+          "amount": 63.6,
+          "amountLabel": "£63.60",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Standard Saloon (1–4 passengers)",
+          "premiumApplied": true,
+          "returnJourney": false,
+          "journeyFareGbp": 63.6,
+          "nightWeekendSurchargeGbp": 10.6,
+          "airportFixedCostsGbp": 0,
+          "outboundOneWayBeforeAccessGbp": 63.6,
+          "outboundFixedGbp": 0,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Saloon",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 54.6575,
+            "dropoffLng": -6.2158,
+            "airportCode": "BFS",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": true,
+            "routeMiles": 16.1,
+            "routeDurationMinutes": 25.1,
+            "distanceKm": 25.83,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 123,
+              "pricing": 123,
+              "fare": 231,
+              "availability": 0,
+              "settings": 231,
+              "total": 231
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjA4MiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJTdGFuZGFyZCBTYWxvb24gKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMDI6MzAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6NjMuNiwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjAsIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MTAuNiwidHJhbnNmZXJBbW91bnRHYnAiOjYzLjYsImRpc3RhbmNlS20iOjI1LjgzNCwiZHVyYXRpb25NaW51dGVzIjoyNS4xMzE2NjY2NjY2NjY2Njh9.TCmYGeSQaHA7hkrDYEVerV2Q7p4qn9NY2ZbKCPMaYZs",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 63.6,
+            "depositGbp": 25.6,
+            "cashDueGbp": 38
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "02:30"
+        },
+        "response": {
+          "ok": true,
+          "amount": 75.6,
+          "amountLabel": "£75.60",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "premiumApplied": true,
+          "returnJourney": false,
+          "journeyFareGbp": 75.6,
+          "nightWeekendSurchargeGbp": 12.6,
+          "airportFixedCostsGbp": 0,
+          "outboundOneWayBeforeAccessGbp": 75.6,
+          "outboundFixedGbp": 0,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Saloon",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 54.6575,
+            "dropoffLng": -6.2158,
+            "airportCode": "BFS",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": true,
+            "routeMiles": 16.1,
+            "routeDurationMinutes": 25.1,
+            "distanceKm": 25.83,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 145,
+              "pricing": 145,
+              "fare": 261,
+              "availability": 0,
+              "settings": 261,
+              "total": 261
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjA4MiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJFc3RhdGUgQ2FyICgx4oCTNCBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjAyOjMwIiwicmV0dXJuSm91cm5leSI6ZmFsc2UsInJldHVybkRhdGUiOiIiLCJyZXR1cm5UaW1lIjoiIiwiam91cm5leUZhcmVHYnAiOjc1LjYsImFpcnBvcnRGaXhlZENvc3RzR2JwIjowLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjEyLjYsInRyYW5zZmVyQW1vdW50R2JwIjo3NS42LCJkaXN0YW5jZUttIjoyNS44MzQsImR1cmF0aW9uTWludXRlcyI6MjUuMTMxNjY2NjY2NjY2NjY4fQ.N-1LC3Lgj5TWiPzO_BomXH9ZiL0qRu_L0n5Nl5bPbGA",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 75.6,
+            "depositGbp": 25.6,
+            "cashDueGbp": 50
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Minibus (5–7 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "02:30"
+        },
+        "response": {
+          "ok": true,
+          "amount": 105.36,
+          "amountLabel": "£105.36",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Minibus (5–7 passengers)",
+          "premiumApplied": true,
+          "returnJourney": false,
+          "journeyFareGbp": 105.36,
+          "nightWeekendSurchargeGbp": 17.56,
+          "airportFixedCostsGbp": 0,
+          "outboundOneWayBeforeAccessGbp": 105.36,
+          "outboundFixedGbp": 0,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Minibus",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 54.6575,
+            "dropoffLng": -6.2158,
+            "airportCode": "BFS",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 16.1,
+            "routeDurationMinutes": 25.1,
+            "distanceKm": 25.83,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 389,
+              "pricing": 389,
+              "fare": 412,
+              "availability": 0,
+              "settings": 412,
+              "total": 412
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjA4MiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJNaW5pYnVzICg14oCTNyBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjAyOjMwIiwicmV0dXJuSm91cm5leSI6ZmFsc2UsInJldHVybkRhdGUiOiIiLCJyZXR1cm5UaW1lIjoiIiwiam91cm5leUZhcmVHYnAiOjEwNS4zNiwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjAsIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MTcuNTYsInRyYW5zZmVyQW1vdW50R2JwIjoxMDUuMzYsImRpc3RhbmNlS20iOjI1LjgzNCwiZHVyYXRpb25NaW51dGVzIjoyNS4xMzE2NjY2NjY2NjY2Njh9.XFY83W7jHwdizRCw4nIRtpidkDrIkT-obnvKkWholfM",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 105.36,
+            "depositGbp": 32.36,
+            "cashDueGbp": 73
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      }
+    ],
+    "blocked": [
+      "GET www.googletagmanager.com/gtag/js",
+      "POST reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events",
+      "POST reimagined-octo-meme.cgr28.workers.dev/quote-leads"
+    ]
+  },
+  {
+    "id": "belfast-to-dublin-airport-oneway",
+    "tag": "old",
+    "prefilled": {
+      "pickup": "",
+      "dropoff": "Dublin Airport, Co. Dublin, Ireland"
+    },
+    "addresses": {
+      "pickup": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+      "dropoff": "Dublin Airport, Co. Dublin, Ireland"
+    },
+    "vehicles": {
+      "Saloon": {
+        "price": "234",
+        "text": "Saloon 1–4 passengers 2 suitcases + 2 small bags Comfortable for most airport trips £234 Selected"
+      },
+      "Estate": {
+        "price": "244",
+        "text": "Estate 1–4 passengers 4 suitcases + 2 small bags More boot space for extra luggage, golf bags or buggies £244 Select"
+      }
+    },
+    "resultsText": "Get Your Fixed Quote ✓ Journey (completed): change your journey 2 Vehicle 3 Details & payment Choose your vehicle Fixed prices, confirmed before you pay. Step 1 — Journey details Step 2 — Your quote Wednesday 13 January 2027 Free cancellation 24+ hours before pickup Book with confidence 100% refund if cancelled 24+ hours before pickup ★★★★★ 5.0 · 19 Google reviews Secure online booking Vehicle options Saloon 1–4 passengers 2 suitcases + 2 small bags Comfortable for most airport trips £234 Selected Estate 1–4 passengers 4 suitcases + 2 small bags More boot space for extra luggage, golf bags or buggies £244 Select Business Class ON REQUEST Up to 3 passengers 2 suitcases Send a request and we’ll confirm a price by email Request a quote Select 7 Seater Minibus Up to 7 passengers For families and groups travelling together £339 Select YOUR JOURNEY Edit journey Belfast City Hall Pickup · Donegall Square N, Belfast BT1 5GS Dublin Airport Drop-off · Co. Dublin, Ireland Wed, 13 Jan 2027 · 12:00 One way 2 passengers · 1 suitcase View route Fixed price, confirmed before you pay Up to 10 minutes’ complimentary waiting at pickup Free cancellation up to 24 hours before pickup Saloon Your current total £234 Secure your booking today for just £47 (20% deposit) View price breakdown Continue to booking details Email quote Email Enquiry Start a new quote",
+    "breakdown": "Belfast City Hall Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK Dublin Airport Dublin Airport, Co. Dublin, Ireland PICKUP 13 Jan 2027 · 12:00 Saloon · 2 passengers · 1 suitcase Fixed price, confirmed before you pay Your pickup: up to 10 minutes complimentary waiting Dublin Airport drop-off is included in your transfer price. M1 tolls (£4) are included. Edit journey Hide price breakdown Journey fare £230 Airport / barrier charges +£4 Total to pay Secure booking £234 100% Refund — Cancel 24+ Hours Before Pickup I agree to the Terms & Conditions, Cancellation Policy and Privacy Policy. Send me occasional offers and travel updates (optional) Your transfer is reserved for your selected pickup time. Choose how you'd like to pay Pay a deposit 20% TODAY £47.00 today £187.00 by card 7 days before Pay in Full Online £234.00 today Nothing to pay on the day To pay, please add your full name, a valid mobile number and a valid email address, and tick to agree to the terms. Pay £234.00 & Confirm Booking Secure payment by Stripe Email my quote Start over",
+    "ok": true,
+    "calls": [
+      {
+        "request": {
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 243.65,
+          "amountLabel": "£243.65",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "premiumApplied": false,
+          "returnJourney": false,
+          "journeyFareGbp": 239.65,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 4,
+          "outboundOneWayBeforeAccessGbp": 243.65,
+          "outboundFixedGbp": 4,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Saloon",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Dublin Airport, Co. Dublin, Ireland",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 53.4264,
+            "dropoffLng": -6.2499,
+            "airportCode": "DUB",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": true,
+            "routeMiles": 98.6,
+            "routeDurationMinutes": 110.5,
+            "distanceKm": 158.73,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 122,
+              "pricing": 122,
+              "fare": 142,
+              "availability": 0,
+              "settings": 142,
+              "total": 142
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjA5MywicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6IkVzdGF0ZSBDYXIgKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6MjM5LjY1LCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6NCwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MjQzLjY1LCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.2jfeOpqElOGoyzh0_bYEvaAd-pQLx31SvIAIr9SPlH0",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 243.65,
+            "depositGbp": 73.65,
+            "cashDueGbp": 170
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Minibus (5–7 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 339.11,
+          "amountLabel": "£339.11",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Minibus (5–7 passengers)",
+          "premiumApplied": false,
+          "returnJourney": false,
+          "journeyFareGbp": 335.11,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 4,
+          "outboundOneWayBeforeAccessGbp": 339.11,
+          "outboundFixedGbp": 4,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Minibus",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Dublin Airport, Co. Dublin, Ireland",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 53.4264,
+            "dropoffLng": -6.2499,
+            "airportCode": "DUB",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 98.6,
+            "routeDurationMinutes": 110.5,
+            "distanceKm": 158.73,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 329,
+              "pricing": 329,
+              "fare": 474,
+              "availability": 0,
+              "settings": 474,
+              "total": 474
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjA5NCwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6Ik1pbmlidXMgKDXigJM3IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6MzM1LjExLCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6NCwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MzM5LjExLCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.-nwazBB10DovXRJ4kLOd_WEfP2RxYsrKMu37-t40TQQ",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 339.11,
+            "depositGbp": 102.11,
+            "cashDueGbp": 237
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Standard Saloon (1–4 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 234.4,
+          "amountLabel": "£234.40",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Standard Saloon (1–4 passengers)",
+          "premiumApplied": false,
+          "returnJourney": false,
+          "journeyFareGbp": 230.4,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 4,
+          "outboundOneWayBeforeAccessGbp": 234.4,
+          "outboundFixedGbp": 4,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Saloon",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Dublin Airport, Co. Dublin, Ireland",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 53.4264,
+            "dropoffLng": -6.2499,
+            "airportCode": "DUB",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 98.6,
+            "routeDurationMinutes": 110.5,
+            "distanceKm": 158.73,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 397,
+              "pricing": 397,
+              "fare": 559,
+              "availability": 0,
+              "settings": 559,
+              "total": 559
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjA5NCwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6IlN0YW5kYXJkIFNhbG9vbiAoMeKAkzQgcGFzc2VuZ2VycykiLCJwYXNzZW5nZXJzIjoyLCJzdWl0Y2FzZXMiOjEsIm91dGJvdW5kRGF0ZSI6IjIwMjctMDEtMTMiLCJvdXRib3VuZFRpbWUiOiIxMjowMCIsInJldHVybkpvdXJuZXkiOmZhbHNlLCJyZXR1cm5EYXRlIjoiIiwicmV0dXJuVGltZSI6IiIsImpvdXJuZXlGYXJlR2JwIjoyMzAuNCwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjQsIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MCwidHJhbnNmZXJBbW91bnRHYnAiOjIzNC40LCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.xBlERz1RnE8l7lYW53VhEwNZRtTRg_ZT1tQlqfxDDXg",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 234.4,
+            "depositGbp": 70.4,
+            "cashDueGbp": 164
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      }
+    ],
+    "blocked": [
+      "GET www.googletagmanager.com/gtag/js",
+      "POST reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events",
+      "POST reimagined-octo-meme.cgr28.workers.dev/quote-leads"
+    ]
+  },
+  {
+    "id": "dublin-airport-to-belfast-oneway",
+    "tag": "old",
+    "prefilled": {
+      "pickup": "Dublin Airport, Co. Dublin, Ireland",
+      "dropoff": ""
+    },
+    "addresses": {
+      "pickup": "Dublin Airport, Co. Dublin, Ireland",
+      "dropoff": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK"
+    },
+    "vehicles": {
+      "Saloon": {
+        "price": "239",
+        "text": "Saloon 1–4 passengers 2 suitcases + 2 small bags Comfortable for most airport trips £239 Selected"
+      },
+      "Estate": {
+        "price": "249",
+        "text": "Estate 1–4 passengers 4 suitcases + 2 small bags More boot space for extra luggage, golf bags or buggies £249 Select"
+      }
+    },
+    "resultsText": "Get Your Fixed Quote ✓ Journey (completed): change your journey 2 Vehicle 3 Details & payment Choose your vehicle Fixed prices, confirmed before you pay. Step 1 — Journey details Step 2 — Your quote Wednesday 13 January 2027 Free cancellation 24+ hours before pickup Book with confidence 100% refund if cancelled 24+ hours before pickup ★★★★★ 5.0 · 19 Google reviews Secure online booking Vehicle options Saloon 1–4 passengers 2 suitcases + 2 small bags Comfortable for most airport trips £239 Selected Estate 1–4 passengers 4 suitcases + 2 small bags More boot space for extra luggage, golf bags or buggies £249 Select Business Class ON REQUEST Up to 3 passengers 2 suitcases Send a request and we’ll confirm a price by email Request a quote Select 7 Seater Minibus Up to 7 passengers For families and groups travelling together £344 Select OPTIONAL UPGRADE Meet & Greet at arrivals DUBLIN AIRPORT Your driver meets you inside the terminal with a name board and helps with your luggage. +£25 Add Meet & Greet YOUR JOURNEY Edit journey Dublin Airport Pickup · Co. Dublin, Ireland Belfast City Hall Drop-off · Donegall Square N, Belfast BT1 5GS Wed, 13 Jan 2027 · flight lands 12:00 One way 2 passengers · 1 suitcase View route Fixed price, confirmed before you pay Up to 60 minutes’ complimentary waiting from your flight’s actual landing time Free cancellation up to 24 hours before pickup Flight monitoring includedAdd your flight number at the next step so we can track your arrival. Saloon Your current total £239 Secure your booking today for just £48 (20% deposit) View price breakdown Continue to booking details Email quote Email Enquiry Start a new quote",
+    "breakdown": "Dublin Airport Dublin Airport, Co. Dublin, Ireland Belfast City Hall Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK PICKUP · FLIGHT LANDS 13 Jan 2027 · 12:00 Saloon · 2 passengers · 1 suitcase Fixed price, confirmed before you pay Your airport pickup: up to 60 minutes complimentary waiting from your flight’s actual landing time, with a valid flight number Dublin Airport pickup/parking (£5) and M1 tolls (£4) are included in your transfer price. Your driver will meet you in Arrivals. Edit journey Hide price breakdown Journey fare £230 Airport / barrier charges +£9 Total to pay Secure booking £239 100% Refund — Cancel 24+ Hours Before Pickup I agree to the Terms & Conditions, Cancellation Policy and Privacy Policy. Send me occasional offers and travel updates (optional) Your transfer is reserved for your selected pickup time. Choose how you'd like to pay Pay a deposit 20% TODAY £48.00 today £191.00 by card 7 days before Pay in Full Online £239.00 today Nothing to pay on the day To pay, please add your full name, a valid mobile number and a valid email address, and tick to agree to the terms. Pay £239.00 & Confirm Booking Secure payment by Stripe Email my quote Start over",
+    "ok": true,
+    "calls": [
+      {
+        "request": {
+          "vehicleType": "Minibus (5–7 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 344.11,
+          "amountLabel": "£344.11",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Minibus (5–7 passengers)",
+          "premiumApplied": false,
+          "returnJourney": false,
+          "journeyFareGbp": 335.11,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 9,
+          "outboundOneWayBeforeAccessGbp": 344.11,
+          "outboundFixedGbp": 9,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Minibus",
+          "diagnostics": {
+            "pickupAddress": "Dublin Airport, Co. Dublin, Ireland",
+            "dropoffAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "pickupLat": 53.4264,
+            "pickupLng": -6.2499,
+            "dropoffLat": 54.5966472,
+            "dropoffLng": -5.9300676999999995,
+            "airportCode": "DUB",
+            "fromAirport": true,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 98.9,
+            "routeDurationMinutes": 111,
+            "distanceKm": 159.17,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 366,
+              "pricing": 366,
+              "fare": 382,
+              "availability": 0,
+              "settings": 382,
+              "total": 382
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjEwNCwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpVVTFfMXBKWlowZ1IzdlF2TDdHcWowVSIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSm9VS0NMRllJWVVnUkNLU3RvSnNfa2dvIiwicGlja3VwQWRkcmVzcyI6IkR1YmxpbiBBaXJwb3J0LCBDby4gRHVibGluLCBJcmVsYW5kIiwiZHJvcG9mZkFkZHJlc3MiOiJCZWxmYXN0IENpdHkgSGFsbCwgRG9uZWdhbGwgU3F1YXJlIE4sIEJlbGZhc3QgQlQxIDVHUywgVUsiLCJ2ZWhpY2xlVHlwZSI6Ik1pbmlidXMgKDXigJM3IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6MzM1LjExLCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6OSwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MzQ0LjExLCJkaXN0YW5jZUttIjoxNTkuMTc0NCwiZHVyYXRpb25NaW51dGVzIjoxMTEuMDAzMzMzMzMzMzMzMzN9.dD603VYjKV3TwQL9LMBAU1CsC3v-sWeKJyIAAwnRuVs",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 344.11,
+            "depositGbp": 104.11,
+            "cashDueGbp": 240
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Standard Saloon (1–4 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 239.4,
+          "amountLabel": "£239.40",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Standard Saloon (1–4 passengers)",
+          "premiumApplied": false,
+          "returnJourney": false,
+          "journeyFareGbp": 230.4,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 9,
+          "outboundOneWayBeforeAccessGbp": 239.4,
+          "outboundFixedGbp": 9,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Saloon",
+          "diagnostics": {
+            "pickupAddress": "Dublin Airport, Co. Dublin, Ireland",
+            "dropoffAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "pickupLat": 53.4264,
+            "pickupLng": -6.2499,
+            "dropoffLat": 54.5966472,
+            "dropoffLng": -5.9300676999999995,
+            "airportCode": "DUB",
+            "fromAirport": true,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 98.9,
+            "routeDurationMinutes": 111,
+            "distanceKm": 159.17,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 404,
+              "pricing": 404,
+              "fare": 563,
+              "availability": 0,
+              "settings": 563,
+              "total": 563
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjEwNSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpVVTFfMXBKWlowZ1IzdlF2TDdHcWowVSIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSm9VS0NMRllJWVVnUkNLU3RvSnNfa2dvIiwicGlja3VwQWRkcmVzcyI6IkR1YmxpbiBBaXJwb3J0LCBDby4gRHVibGluLCBJcmVsYW5kIiwiZHJvcG9mZkFkZHJlc3MiOiJCZWxmYXN0IENpdHkgSGFsbCwgRG9uZWdhbGwgU3F1YXJlIE4sIEJlbGZhc3QgQlQxIDVHUywgVUsiLCJ2ZWhpY2xlVHlwZSI6IlN0YW5kYXJkIFNhbG9vbiAoMeKAkzQgcGFzc2VuZ2VycykiLCJwYXNzZW5nZXJzIjoyLCJzdWl0Y2FzZXMiOjEsIm91dGJvdW5kRGF0ZSI6IjIwMjctMDEtMTMiLCJvdXRib3VuZFRpbWUiOiIxMjowMCIsInJldHVybkpvdXJuZXkiOmZhbHNlLCJyZXR1cm5EYXRlIjoiIiwicmV0dXJuVGltZSI6IiIsImpvdXJuZXlGYXJlR2JwIjoyMzAuNCwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjksIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MCwidHJhbnNmZXJBbW91bnRHYnAiOjIzOS40LCJkaXN0YW5jZUttIjoxNTkuMTc0NCwiZHVyYXRpb25NaW51dGVzIjoxMTEuMDAzMzMzMzMzMzMzMzN9.Kv3gfXbDNT4zT-msE79c-q2Hvm5puQxC40Ug2WDgYOw",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 239.4,
+            "depositGbp": 72.4,
+            "cashDueGbp": 167
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 248.65,
+          "amountLabel": "£248.65",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "premiumApplied": false,
+          "returnJourney": false,
+          "journeyFareGbp": 239.65,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 9,
+          "outboundOneWayBeforeAccessGbp": 248.65,
+          "outboundFixedGbp": 9,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Saloon",
+          "diagnostics": {
+            "pickupAddress": "Dublin Airport, Co. Dublin, Ireland",
+            "dropoffAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "pickupLat": 53.4264,
+            "pickupLng": -6.2499,
+            "dropoffLat": 54.5966472,
+            "dropoffLng": -5.9300676999999995,
+            "airportCode": "DUB",
+            "fromAirport": true,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 98.9,
+            "routeDurationMinutes": 111,
+            "distanceKm": 159.17,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 449,
+              "pricing": 449,
+              "fare": 599,
+              "availability": 0,
+              "settings": 599,
+              "total": 599
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjEwNSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpVVTFfMXBKWlowZ1IzdlF2TDdHcWowVSIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSm9VS0NMRllJWVVnUkNLU3RvSnNfa2dvIiwicGlja3VwQWRkcmVzcyI6IkR1YmxpbiBBaXJwb3J0LCBDby4gRHVibGluLCBJcmVsYW5kIiwiZHJvcG9mZkFkZHJlc3MiOiJCZWxmYXN0IENpdHkgSGFsbCwgRG9uZWdhbGwgU3F1YXJlIE4sIEJlbGZhc3QgQlQxIDVHUywgVUsiLCJ2ZWhpY2xlVHlwZSI6IkVzdGF0ZSBDYXIgKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6MjM5LjY1LCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6OSwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MjQ4LjY1LCJkaXN0YW5jZUttIjoxNTkuMTc0NCwiZHVyYXRpb25NaW51dGVzIjoxMTEuMDAzMzMzMzMzMzMzMzN9.hfRF_ybHLWO40SjUoVBdP2vBJekQxIBbn6SWquFhubA",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 248.65,
+            "depositGbp": 74.65,
+            "cashDueGbp": 174
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      }
+    ],
+    "blocked": [
+      "GET www.googletagmanager.com/gtag/js",
+      "POST reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events",
+      "POST reimagined-octo-meme.cgr28.workers.dev/quote-leads"
+    ]
+  },
+  {
+    "id": "belfast-to-dublin-airport-return",
+    "tag": "old",
+    "prefilled": {
+      "pickup": "",
+      "dropoff": "Dublin Airport, Co. Dublin, Ireland"
+    },
+    "addresses": {
+      "pickup": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+      "dropoff": "Dublin Airport, Co. Dublin, Ireland"
+    },
+    "vehicles": {
+      "Saloon": {
+        "price": "451",
+        "text": "Saloon 1–4 passengers 2 suitcases + 2 small bags Comfortable for most airport trips £451 Selected"
+      },
+      "Estate": {
+        "price": "468",
+        "text": "Estate 1–4 passengers 4 suitcases + 2 small bags More boot space for extra luggage, golf bags or buggies £468 Select"
+      }
+    },
+    "resultsText": "Get Your Fixed Quote ✓ Journey (completed): change your journey 2 Vehicle 3 Details & payment Choose your vehicle Fixed prices, confirmed before you pay. Step 1 — Journey details Step 2 — Your quote Wednesday 13 January 2027 Free cancellation 24+ hours before pickup Book with confidence 100% refund if cancelled 24+ hours before pickup ★★★★★ 5.0 · 19 Google reviews Secure online booking Vehicle options Saloon 1–4 passengers 2 suitcases + 2 small bags Comfortable for most airport trips £451 Selected Estate 1–4 passengers 4 suitcases + 2 small bags More boot space for extra luggage, golf bags or buggies £468 Select Business Class ON REQUEST Up to 3 passengers 2 suitcases Send a request and we’ll confirm a price by email Request a quote Select 7 Seater Minibus Up to 7 passengers For families and groups travelling together £650 Select Return journey fare £461.04 Return Booking Discount −£23.04 Airport / barrier charges +£13 Total promotional saving £23.04 Amount payable £451 YOUR JOURNEY Edit journey Belfast City Hall Pickup · Donegall Square N, Belfast BT1 5GS Dublin Airport Drop-off · Co. Dublin, Ireland Wed, 13 Jan 2027 · 12:00 Return 2 passengers · 1 suitcase Return Wed, 20 Jan 2027 · flight lands 15:00 View route Fixed price, confirmed before you pay Up to 10 minutes’ complimentary waiting at pickup Free cancellation up to 24 hours before pickup Flight monitoring includedAdd your flight number at the next step so we can track your arrival. Saloon Your current total £451 Secure your booking today for just £90 (20% deposit) View price breakdown Continue to booking details Email quote Email Enquiry Start a new quote",
+    "breakdown": "Belfast City Hall Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK Dublin Airport Dublin Airport, Co. Dublin, Ireland OUTBOUND 13 Jan 2027 · 12:00 RETURN · FLIGHT LANDS 20 Jan 2027 · 15:00 Saloon · 2 passengers · 1 suitcase Fixed price, confirmed before you pay Outbound pickup: up to 10 minutes complimentary waiting Return airport pickup: up to 60 minutes complimentary waiting from your flight’s actual landing time, with a valid flight number Dublin Airport drop-off is included in your transfer price. M1 tolls (£4) are included. Dublin Airport pickup/parking (£5) and M1 tolls (£4) are included in your transfer price. Your driver will meet you in Arrivals. Edit journey Hide price breakdown Return journey fare £461.04 Return Booking Discount −£23.04 Airport / barrier charges +£13 Total promotional saving £23.04 Total to pay Secure booking £451 100% Refund — Cancel 24+ Hours Before Pickup I agree to the Terms & Conditions, Cancellation Policy and Privacy Policy. Send me occasional offers and travel updates (optional) Your transfer is reserved for your selected pickup time. Choose how you'd like to pay Pay a deposit 20% TODAY £90.00 today £361.00 by card 7 days before Pay in Full Online £451.00 today Nothing to pay on the day To pay, please add your full name, a valid mobile number and a valid email address, and tick to agree to the terms. Pay £451.00 & Confirm Booking Secure payment by Stripe Email my quote Start over",
+    "ok": true,
+    "calls": [
+      {
+        "request": {
+          "vehicleType": "Minibus (5–7 passengers)",
+          "returnJourney": true,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 649.71,
+          "amountLabel": "£649.71",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Minibus (5–7 passengers)",
+          "premiumApplied": false,
+          "returnJourney": true,
+          "journeyFareGbp": 636.71,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 13,
+          "outboundOneWayBeforeAccessGbp": 339.11,
+          "returnOneWayBeforeAccessGbp": 344.11,
+          "outboundFixedGbp": 4,
+          "returnFixedGbp": 9,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Minibus",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Dublin Airport, Co. Dublin, Ireland",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 53.4264,
+            "dropoffLng": -6.2499,
+            "airportCode": "DUB",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 98.6,
+            "routeDurationMinutes": 110.5,
+            "distanceKm": 158.73,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 342,
+              "pricing": 342,
+              "fare": 369,
+              "availability": 0,
+              "settings": 369,
+              "total": 369
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjExNiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6Ik1pbmlidXMgKDXigJM3IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5Ijp0cnVlLCJyZXR1cm5EYXRlIjoiMjAyNy0wMS0yMCIsInJldHVyblRpbWUiOiIxNTowMCIsImpvdXJuZXlGYXJlR2JwIjo2MzYuNzEsImFpcnBvcnRGaXhlZENvc3RzR2JwIjoxMywibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6NjQ5LjcxLCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.UGrOwPsAH5uMCMy9mrWzmJpS0tZE19Yx6Dlnu-Gn-Kk",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 649.71,
+            "depositGbp": 195.71,
+            "cashDueGbp": 454
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Standard Saloon (1–4 passengers)",
+          "returnJourney": true,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 450.76,
+          "amountLabel": "£450.76",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Standard Saloon (1–4 passengers)",
+          "premiumApplied": false,
+          "returnJourney": true,
+          "journeyFareGbp": 437.76,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 13,
+          "outboundOneWayBeforeAccessGbp": 234.4,
+          "returnOneWayBeforeAccessGbp": 239.4,
+          "outboundFixedGbp": 4,
+          "returnFixedGbp": 9,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Saloon",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Dublin Airport, Co. Dublin, Ireland",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 53.4264,
+            "dropoffLng": -6.2499,
+            "airportCode": "DUB",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 98.6,
+            "routeDurationMinutes": 110.5,
+            "distanceKm": 158.73,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 327,
+              "pricing": 327,
+              "fare": 476,
+              "availability": 0,
+              "settings": 476,
+              "total": 476
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjExNiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6IlN0YW5kYXJkIFNhbG9vbiAoMeKAkzQgcGFzc2VuZ2VycykiLCJwYXNzZW5nZXJzIjoyLCJzdWl0Y2FzZXMiOjEsIm91dGJvdW5kRGF0ZSI6IjIwMjctMDEtMTMiLCJvdXRib3VuZFRpbWUiOiIxMjowMCIsInJldHVybkpvdXJuZXkiOnRydWUsInJldHVybkRhdGUiOiIyMDI3LTAxLTIwIiwicmV0dXJuVGltZSI6IjE1OjAwIiwiam91cm5leUZhcmVHYnAiOjQzNy43NiwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjEzLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjAsInRyYW5zZmVyQW1vdW50R2JwIjo0NTAuNzYsImRpc3RhbmNlS20iOjE1OC43MzE5LCJkdXJhdGlvbk1pbnV0ZXMiOjExMC40OTgzMzMzMzMzMzMzMn0.ESygzaBAsXL9wD6h7pvIUQPud1NS_t12S43qSgPPNzs",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 450.76,
+            "depositGbp": 135.76,
+            "cashDueGbp": 315
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "returnJourney": true,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 468.34,
+          "amountLabel": "£468.34",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "premiumApplied": false,
+          "returnJourney": true,
+          "journeyFareGbp": 455.34,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 13,
+          "outboundOneWayBeforeAccessGbp": 243.65,
+          "returnOneWayBeforeAccessGbp": 248.65,
+          "outboundFixedGbp": 4,
+          "returnFixedGbp": 9,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Saloon",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Dublin Airport, Co. Dublin, Ireland",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 53.4264,
+            "dropoffLng": -6.2499,
+            "airportCode": "DUB",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 98.6,
+            "routeDurationMinutes": 110.5,
+            "distanceKm": 158.73,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 346,
+              "pricing": 346,
+              "fare": 511,
+              "availability": 0,
+              "settings": 511,
+              "total": 511
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE3NjExNiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6IkVzdGF0ZSBDYXIgKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5Ijp0cnVlLCJyZXR1cm5EYXRlIjoiMjAyNy0wMS0yMCIsInJldHVyblRpbWUiOiIxNTowMCIsImpvdXJuZXlGYXJlR2JwIjo0NTUuMzQsImFpcnBvcnRGaXhlZENvc3RzR2JwIjoxMywibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6NDY4LjM0LCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.bMJ1XhNJh2F9ywaGKXzJjBuD3ifyGTl7K7wqWhUh6-I",
+          "minimumBookingNoticeHours": 12,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 468.34,
+            "depositGbp": 141.34,
+            "cashDueGbp": 327
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      }
+    ],
+    "blocked": [
+      "GET www.googletagmanager.com/gtag/js",
+      "POST reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events",
+      "POST reimagined-octo-meme.cgr28.workers.dev/quote-leads"
+    ]
+  }
+]
