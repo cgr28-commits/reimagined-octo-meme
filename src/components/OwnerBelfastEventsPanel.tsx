@@ -24,6 +24,12 @@ import {
   postOwnerBelfastEventAction,
   type BelfastEventOwnerAction,
 } from "@/lib/belfast-events-api";
+import OwnerEventsAutomationCard from "./OwnerEventsAutomationCard";
+
+/** Added by the weekly automation and not yet edited by the owner. */
+function isAutomatic(r: BelfastEventRecord): boolean {
+  return r.managedBy === "automation" && !r.automation?.ownerEdited;
+}
 
 type Props = { ownerKey: string };
 type Filter = "upcoming" | "drafts" | "past" | "all";
@@ -219,7 +225,14 @@ export default function OwnerBelfastEventsPanel({ ownerKey }: Props) {
             ) : (
               <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold text-white/80">New event</span>
             )}
+            {record && isAutomatic(record) ? <span className="rounded-full bg-sky-400/15 px-2.5 py-1 text-xs font-semibold text-sky-200">Added automatically</span> : null}
+            {record?.listingHidden ? <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold text-white/70">Hidden from listings</span> : null}
           </div>
+          {record && isAutomatic(record) ? (
+            <p className="mt-2 rounded-xl border border-sky-300/20 bg-sky-400/10 p-3 text-sm text-white/80">
+              Added by the weekly automation after checking {record.automation?.officialUrls?.length ? "the official page" : "official pages"}. If you change or unpublish it, the automation will leave it alone from then on.
+            </p>
+          ) : null}
           <h2 className="mt-2 text-lg font-bold text-white">{record ? record.title : "Add a Belfast event"}</h2>
           <p className="mt-1 text-sm text-white/60">
             Write the summary yourself. Do not copy text or use images from ticket sites or venues.
@@ -377,6 +390,7 @@ export default function OwnerBelfastEventsPanel({ ownerKey }: Props) {
 
   return (
     <div className="space-y-4" data-bespoke-owner-panel>
+      <OwnerEventsAutomationCard ownerKey={ownerKey} />
       <p className="rounded-xl border border-white/10 bg-white/[0.04] p-3 text-sm text-white/75">
         Public Belfast events page is switched <strong className="text-white">{publicEnabled ? "on" : "off"}</strong>. Only events you approve and publish are shown.
       </p>
@@ -415,6 +429,8 @@ export default function OwnerBelfastEventsPanel({ ownerKey }: Props) {
               <span className="flex flex-wrap items-center gap-2">
                 <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusBadge(e.status)}`}>{BELFAST_EVENT_STATUS_LABELS[e.status]}</span>
                 <span className="text-xs text-white/55">{BELFAST_EVENT_CATEGORY_SINGULAR[e.category]}</span>
+                {isAutomatic(e) ? <span className="rounded-full bg-sky-400/15 px-2 py-0.5 text-xs font-semibold text-sky-200">Automatic</span> : null}
+                {e.listingHidden ? <span className="rounded-full bg-white/10 px-2 py-0.5 text-xs font-semibold text-white/70">Hidden</span> : null}
               </span>
               <span className="mt-2 block text-base font-bold text-white">{e.title}</span>
               <span className="mt-1 block text-sm text-white/65">

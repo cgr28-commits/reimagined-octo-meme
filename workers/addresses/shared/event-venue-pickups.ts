@@ -39,6 +39,9 @@ function isSpecificPickup(name: string): boolean {
 
 export function publishedVenuePickup(event: BelfastEventRecord, today: string): EventVenuePickup | null {
   if (event.status !== "published") return null;
+  // Events published by the weekly automation never change fares (owner, 1 Dec 2026): no venue
+  // collection premium and no schedule requirement unless the owner takes the event over.
+  if (event.managedBy === "automation" && !event.automation?.ownerEdited) return null;
   const venueNames = [event.venueName, ...(mapNames[event.venueId] ?? [])]
     .map(name => name.trim()).filter(name => isSpecificPickup(name.split(",")[0]));
   const point = event.pickupPoint?.trim();
