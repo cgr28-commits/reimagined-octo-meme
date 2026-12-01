@@ -1,6 +1,6 @@
 /*
  * Owner Dashboard → Name Board.
- * Self-contained styles (brand: navy #071C38, emerald #2FBF4A, white) so the
+ * Self-contained styles (brand: navy #071C38, emerald #45D704, white) so the
  * full-screen board never depends on page chrome or third-party assets.
  */
 
@@ -83,9 +83,9 @@
 }
 
 .nameInput:focus-visible {
-  outline: 3px solid #2fbf4a;
+  outline: 3px solid #45d704;
   outline-offset: 2px;
-  border-color: #2fbf4a;
+  border-color: #45d704;
 }
 
 .nameInput[aria-invalid="true"] {
@@ -138,8 +138,8 @@
 }
 
 .segment[aria-pressed="true"] {
-  border-color: #2fbf4a;
-  background: rgba(47, 191, 74, 0.14);
+  border-color: #45d704;
+  background: rgba(69, 215, 4, 0.14);
 }
 
 .segment:focus-visible,
@@ -147,7 +147,7 @@
 .primaryButton:focus-visible,
 .secondaryButton:focus-visible,
 .boardButton:focus-visible {
-  outline: 3px solid #2fbf4a;
+  outline: 3px solid #45d704;
   outline-offset: 2px;
 }
 
@@ -186,7 +186,7 @@
 .checkbox {
   width: 1.6rem;
   height: 1.6rem;
-  accent-color: #2fbf4a;
+  accent-color: #45d704;
   flex-shrink: 0;
   cursor: pointer;
 }
@@ -213,14 +213,14 @@
   margin-top: 1rem;
   border: 0;
   border-radius: 1rem;
-  background: #2fbf4a;
+  background: #45d704;
   color: #071c38;
   font: inherit;
   font-size: 1.25rem;
   font-weight: 800;
   letter-spacing: 0.01em;
   cursor: pointer;
-  box-shadow: 0 10px 30px rgba(47, 191, 74, 0.25);
+  box-shadow: 0 10px 30px rgba(69, 215, 4, 0.25);
 }
 
 .primaryButton:active {
@@ -283,7 +283,7 @@
   --board-bg: #071c38;
   --board-fg: #ffffff;
   --board-muted: rgba(255, 255, 255, 0.72);
-  --board-rule: #2fbf4a;
+  --board-rule: #45d704;
   position: absolute;
   inset: 0;
   box-sizing: border-box;
@@ -330,7 +330,7 @@
 }
 
 .wordmarkNi {
-  color: #2fbf4a;
+  color: #45d704;
 }
 
 .nameBox {
@@ -368,7 +368,7 @@
   align-items: center;
   padding: 0.35em 1.1em;
   border-radius: 999px;
-  background: #2fbf4a;
+  background: #45d704;
   color: #071c38;
   font-weight: 800;
   letter-spacing: 0.2em;
@@ -472,8 +472,8 @@
 }
 
 .exitButton {
-  background: #2fbf4a;
-  border-color: #2fbf4a;
+  background: #45d704;
+  border-color: #45d704;
   color: #071c38;
   opacity: 1;
 }

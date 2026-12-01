@@ -60,7 +60,7 @@ completion.
 - Prefer responsive sizing, `max-width`, line-height and `text-wrap: balance` / intentional structure
   over brittle hardcoded `<br>` that break at other widths. On very narrow screens, graceful wrap is
   fine; never clip or force horizontal scroll for copy.
-- Brand palette: deep navy `#071C38`, emerald `#2FBF4A`, white / readable neutrals on dark surfaces.
+- Brand palette: deep navy `#071C38`, bright green `#45D704` (owner decision, 30 Nov 2026: one bright green throughout; darker greens only for small text on white, button depth and hover), white / readable neutrals on dark surfaces.
   Cormorant for display headings; clean sans for supporting copy. Keep effects restrained.
 - Watch Safari/WebKit specifically for `-webkit-text-fill-color` inheritance (a fill set on a dark
   parent can make navy labels invisible on white buttons even when `color` is correct).
