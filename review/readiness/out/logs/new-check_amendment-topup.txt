@@ -1,0 +1,25 @@
+    '    proposed.suitcases = suitcases;\n' +
+    '  }\n' +
+    '  if (body.childSeats !== undefined) {\n' +
+    '    const childSeats = Math.floor(Number(body.childSeats));\n' +
+    '    if (!Number.isFinite(childSeats) || childSeats < 0 || childSeats > 2) {\n' +
+    '      return { ok: false, error: "Child seats must be 0, 1, or 2." };\n' +
+    '    }\n' +
+    '    proposed.childSeats = childSeats;\n' +
+    '  }\n' +
+    '  if (body.childSeatNotes !== undefined) {\n' +
+    '    proposed.childSeatNotes = String(body.childSeatNotes ?? "").trim().slice(0, 200);\n' +
+    '  }\n' +
+    '  if (body.flightNumber !== undefined) {\n' +
+    '    proposed.flightNumber = String(body.flightNumber ?? "").trim().toUpperCase().slice(0, 16);\n' +
+    '  }\n' +
+    '  if (body.mobileNumber !== undefined) {\n' +
+    '    const mobile = String(body.mobileNumber ?? "").trim();\n' +
+    '    if (mobile.length < 7) {\n' +
+    '      return { ok: false, error: "Please enter a valid mobil'... 36541 more characters,
+  expected: /calculateAuthoritativeWebsiteQuote/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

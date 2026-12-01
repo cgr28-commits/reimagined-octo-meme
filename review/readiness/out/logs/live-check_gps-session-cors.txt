@@ -1,0 +1,25 @@
+    'async function parseJsonResponse<T>(response: Response): Promise<T> {\n' +
+    '  const payload = await response.json().catch(() => null);\n' +
+    '  if (!response.ok) {\n' +
+    '    const message =\n' +
+    '      payload && typeof payload === "object" && "error" in payload\n' +
+    '        ? String((payload as { error?: unknown }).error)\n' +
+    '        : "Request failed";\n' +
+    '    throw new Error(message);\n' +
+    '  }\n' +
+    '\n' +
+    '  return payload as T;\n' +
+    '}\n' +
+    '\n' +
+    'export async function fetchPublicTrack(token: string): Promise<PublicTrackResponse> {\n' +
+    '  if (isDemoTrackToken(token)) {\n' +
+    '    return getDemoTrackResponse(token);\n' +
+    '  }\n' +
+    '\n' +
+    '  const response = await fetch(`${WORKER_BASE}/track/${encodeURIComponent(token)}`, '... 31059 more characters,
+  expected: /"X-Driver-Key":\s*driverKey/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

@@ -1,0 +1,25 @@
+    '}\n' +
+    '\n' +
+    'function RefundDiagnosticView({ report }: { report: RefundDiagnosticsReport }) {\n' +
+    '  const latest = report.latestRefundOperation;\n' +
+    '  return (\n' +
+    '    <div className="mt-3 rounded-xl border border-amber-400/25 bg-amber-500/10 p-3">\n' +
+    '      <p className="text-sm font-semibold text-amber-100">Refund diagnostics (read-only)</p>\n' +
+    '      <p className="mt-1 text-xs text-amber-100/70">\n' +
+    '        Owner-only. No access keys, SumUp API keys, or card details are shown.\n' +
+    '      </p>\n' +
+    '      <dl className="mt-3 grid gap-2 text-xs text-white/80 sm:grid-cols-2">\n' +
+    '        <div>\n' +
+    '          <dt className="text-white/40">REFUND_COORDINATOR configured</dt>\n' +
+    '          <dd className="mt-0.5 font-semibold text-white">\n' +
+    '            {yesNo(report.coordinatorConfigured)}\n' +
+    '          </dd>\n' +
+    '        </div>\n' +
+    '        <div>\n' +
+    '          <dt className="'... 120924 more characters,
+  expected: /postDriverLocation/,
+  operator: 'doesNotMatch',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

@@ -1,0 +1,25 @@
+=== 2. Fit search ===
+OK  binary search finds the largest size that fits and stays cheap
+
+=== 3. Local-only storage + Reset ===
+OK  saves to one localStorage key, survives corrupt/blocked storage, Reset clears
+
+=== 4. Honest device messaging ===
+OK  no promises about iOS landscape, brightness, wake lock or fullscreen
+
+=== 5. Brand colours ===
+OK  navy / emerald / white, safe areas, dvh, orientation-aware, no external CSS
+
+=== 6. Privacy: name never leaves the device ===
+OK  no network, analytics, URL, title, console, cookie or sessionStorage use
+
+=== 7. Access: signed-in dashboard / driver portal only, no public route ===
+OK  owner (More → Name Board / booking) and accepted drivers only; no public route; no new API
+
+=== 8. Accessible controls ===
+OK  labelled input, error alert, dialog semantics, focus handling, Escape, pressed states
+
+=== 9. Regression: existing dashboard tools unchanged ===
+OK  existing tabs, order, default, panels and public routes untouched
+
+All 9 name board checks passed.

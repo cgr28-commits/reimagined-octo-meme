@@ -1,0 +1,13 @@
+=== Shared selected-state tokens ===
+OK  one shared dark-emerald selected class, not a bright-green fill
+
+=== Primary CTAs and step indicator stay distinct ===
+OK  CTAs stay solid emerald; step pills keep the restrained active treatment
+
+=== Quote flow controls use the shared class ===
+OK  journey, airport, party, return, child-seat and access options share the class
+
+=== Intentionally not using the dark selected fill ===
+OK  light-theme access cards, amber free-access, and auto vehicle stay separate
+
+All quote selected-state checks passed.

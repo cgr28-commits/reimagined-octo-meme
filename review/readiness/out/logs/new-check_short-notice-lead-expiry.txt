@@ -1,0 +1,25 @@
+OK  Windows: under 2h blocked, exactly 2h short notice, exactly 12h normal
+OK  GMT and BST boundaries use London pickup time, and expiry is one elapsed hour
+OK  Configurable notice and lead time move the boundaries
+OK  Lead time cannot be saved at or above the notice period
+OK  Under the lead time is rejected and does not create a request
+OK  Exactly the lead time creates a short-notice request with a 15-minute deadline
+OK  A normal advance booking is not forced into short notice
+Short-notice request expired {"reference":"MATNI-SN-20260615090000-LI7O","at":"2026-06-15T09:30:01.000Z"}
+OK  Pending request expires once, emails once, and cannot be accepted or paid
+OK  An accepted request does not expire afterwards
+FAIL  Expiry email, consent, and unchanged return discount
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+0.05 !== 0
+
+    at <anonymous> (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-short-notice-lead-expiry.ts:444:14)
+    at check (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-short-notice-lead-expiry.ts:78:5)
+    at main (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-short-notice-lead-expiry.ts:394:5) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: 0.05,
+  expected: 0,
+  operator: 'strictEqual',
+  diff: 'simple'
+}

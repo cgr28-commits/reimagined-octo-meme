@@ -1,0 +1,25 @@
+    '              <Link href="/tours/belfast-city/" className="text-emerald hover:underline">\n' +
+    '                Belfast city tour\n' +
+    '              </Link>{" "}\n' +
+    '              ·{" "}\n' +
+    '              <Link href="/tours/giants-causeway/" className="text-emerald hover:underline">\n' +
+    '                Giant&apos;s Causeway tour\n' +
+    '              </Link>{" "}\n' +
+    '              ·{" "}\n' +
+    '              <Link href="/tours/" className="text-emerald hover:underline">\n' +
+    '                All day trips\n' +
+    '              </Link>\n' +
+    '            </p>\n' +
+    '          </section>\n' +
+    '\n' +
+    '          <section className="mt-12 rounded-2xl border border-emerald/30 bg-emerald/10 px-6 py-8 text-center sm:px-10">\n' +
+    '            <h2 className="text-lg font-bold text-white">Book your Belfast cruise transfer</h2>\n' +
+    '            <p className="mx-auto mt-3 max-w-lg text-sm leading-relaxed text-white/75">\n' +
+    '              Get your fixed price online with the quote tool at the top of this page, or message\n' +
+    '              us with the ship, date and destination and we&apos;ll arrange it for '... 507 more characters,
+  expected: /LANDING_PAGE_MAIN_CLASS/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

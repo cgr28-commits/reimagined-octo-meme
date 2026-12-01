@@ -1,0 +1,25 @@
+    '  origin: string | null,\n' +
+    '  env?: {\n' +
+    '    OWNER_ACCESS_KEY?: string;\n' +
+    '    DRIVER_ACCESS_KEY?: string;\n' +
+    '    GOOGLE_PLACES_API_KEY?: string;\n' +
+    '    GETADDRESS_API_KEY?: string;\n' +
+    '    TRACKING_STORE?: KVNamespace;\n' +
+    '    CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE?: string;\n' +
+    '    QUOTE_RECEIPT_SECRET?: string;\n' +
+    '  },\n' +
+    '): Promise<Response> {\n' +
+    '  if (request.method === "OPTIONS") {\n' +
+    '    return new Response(null, { status: 204, headers: corsHeaders(origin) });\n' +
+    '  }\n' +
+    '  if (request.method !== "POST") {\n' +
+    '    return json({ error: "Method not allowed" }, 405, origin);\n' +
+    '  }\n' +
+    '\n' +
+    '  let body: Record<string'... 32403 more characters,
+  expected: /Valid browser OSRM metrics are priced immediately/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

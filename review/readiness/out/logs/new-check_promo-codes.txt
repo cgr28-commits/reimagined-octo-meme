@@ -1,0 +1,24 @@
+✓ code format, normalisation and generation
+✓ one customer = one mailbox (Gmail dots, +tags, googlemail)
+✓ owner settings validation rejects out-of-range values
+✓ excluded dates: 14 Dec – 5 Jan by default, inclusive, either leg of a return
+✓ Black Friday: 15% from Fri 27 Nov 00:00 until Mon 30 Nov 23:59 UK, then back to 10%
+(node:4246) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+✓ Black Friday codes: issued at 15%, unused 10% codes raised on request, used/in-checkout codes untouched
+✓ £100 minimum is compared in pence
+✗ automatic 5% return discount is retired; legacy records keep their price
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+0.05 !== 0
+
+    at <anonymous> (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-promo-codes.ts:220:12)
+    at check (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-promo-codes.ts:83:11)
+    at main (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-promo-codes.ts:219:9) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: 0.05,
+  expected: 0,
+  operator: 'strictEqual',
+  diff: 'simple'
+}

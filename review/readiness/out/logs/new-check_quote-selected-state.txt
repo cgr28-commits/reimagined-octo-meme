@@ -1,0 +1,25 @@
+    '  margin-bottom: 0.45rem;\n' +
+    '  font-size: 0.6875rem;\n' +
+    '  font-weight: 650;\n' +
+    '  letter-spacing: 0.1em;\n' +
+    '  text-transform: uppercase;\n' +
+    '  color: var(--color-ink-secondary);\n' +
+    '}\n' +
+    '\n' +
+    '.quote-flow .form-label {\n' +
+    '  color: #d7e0ec;\n' +
+    '}\n' +
+    '\n' +
+    '/* A price or image change must not drag the page away from Vehicle options. */\n' +
+    '#quote-results-summary,\n' +
+    '#quote-results-summary * {\n' +
+    '  overflow-anchor: none;\n' +
+    '}\n' +
+    '\n' +
+    '/* Quote / boo'... 721834 more characters,
+  expected: /--quote-selected-border: #3ebf55/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

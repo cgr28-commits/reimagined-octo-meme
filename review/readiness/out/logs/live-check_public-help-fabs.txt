@@ -1,0 +1,25 @@
+    '        <SiteOfflineGate>\n' +
+    '          <div className="relative w-full max-w-full overflow-x-clip">\n' +
+    '            {children}\n' +
+    '          </div>\n' +
+    '          {/* Outside the overflow clip so position:fixed is viewport-relative on mobile */}\n' +
+    '          <GoogleAdsTag />\n' +
+    '          <AdsAttributionCapture />\n' +
+    '          <AdFraudMonitor />\n' +
+    '          <SiteHashScroll />\n' +
+    '          <WhatsAppQrFloating />\n' +
+    '          <CookieConsent />\n' +
+    '          <PromoPopup />\n' +
+    '          <ChristmasWelcome />\n' +
+    '        </SiteOfflineGate>\n' +
+    '        <PreventHorizontalScroll />\n' +
+    '      </body>\n' +
+    '    </html>\n' +
+    '  );\n' +
+    '}\n',
+  expected: /QuoteAssistant/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

@@ -1,0 +1,25 @@
+    ^
+
+AssertionError [ERR_ASSERTION]: The input did not match the regular expression /shadow-\[0_0_0_3px_rgba\(47,191,74,0\.22\)\]/. Input:
+
+'rounded-[0.75rem] border bg-white/[0.14] transition-[border-color,box-shadow] duration-150 border-emerald ring-2 ring-emerald/50 shadow-[0_0_0_3px_rgba(69,215,4,0.22)]'
+
+    at assert (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-quote-step-highlight.ts:45:8)
+    at Object.<anonymous> (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-quote-step-highlight.ts:116:56)
+    at Module._compile (node:internal/modules/cjs/loader:1781:14)
+    at Object.transformer (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/node_modules/tsx/dist/register-B1c7OH6V.cjs:22:2188)
+    at Module.load (node:internal/modules/cjs/loader:1505:32)
+    at Function._load (node:internal/modules/cjs/loader:1309:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:254:19)
+    at loadCJSModuleWithModuleLoad (node:internal/modules/esm/translators:335:3)
+    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:235:7)
+    at ModuleJob.run (node:internal/modules/esm/module_job:343:25) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: 'rounded-[0.75rem] border bg-white/[0.14] transition-[border-color,box-shadow] duration-150 border-emerald ring-2 ring-emerald/50 shadow-[0_0_0_3px_rgba(69,215,4,0.22)]',
+  expected: /shadow-\[0_0_0_3px_rgba\(47,191,74,0\.22\)\]/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

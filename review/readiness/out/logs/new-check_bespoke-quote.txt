@@ -1,0 +1,25 @@
+=== KV index minimisation ===
+=== Quote creation, editing, quotation email ===
+=== Resend quotation (new link, once per click) ===
+=== Customer privacy (public view) ===
+=== Requests for listed Belfast events ===
+=== Concurrent owner actions ===
+=== Customer emails are skipped while the public service is off ===
+=== Expiry sweep ===
+=== Email delivery visibility ===
+=== Safe manual resend ===
+=== Preview email allowlist ===
+=== Email templates ===
+=== Isolation guards ===
+AssertionError [ERR_ASSERTION]: The input did not match the regular expression /"returnJourneyDiscountRate": 0\n/. Input:
+
+'{\n  "returnJourneyDiscountRate": 0.05\n}\n'
+
+    at main (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-bespoke-quote.ts:1055:10) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: '{\n  "returnJourneyDiscountRate": 0.05\n}\n',
+  expected: /"returnJourneyDiscountRate": 0\n/,
+  operator: 'match',
+  diff: 'simple'
+}

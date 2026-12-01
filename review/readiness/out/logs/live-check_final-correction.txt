@@ -1,0 +1,16 @@
+✓ Max online passengers is 4 (private Saloon / Estate)
+✓ Public fleet is Saloon / Estate for up to 4 — no public Minibus
+✓ FAQs state up to 4 passengers and 24h cancel
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+true !== false
+
+    at <anonymous> (/home/runner/work/reimagined-octo-meme/live/scripts/check-final-correction-pass.ts:194:12)
+    at async main (/home/runner/work/reimagined-octo-meme/live/scripts/check-final-correction-pass.ts:165:3) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: true,
+  expected: false,
+  operator: 'strictEqual',
+  diff: 'simple'
+}

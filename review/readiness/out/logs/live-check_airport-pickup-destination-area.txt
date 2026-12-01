@@ -1,0 +1,25 @@
+
+=== Quote notification cannot report an automatic £ ===
+
+OK  DUB → BT71 quote-lead is a complete fixed-price quote
+OK  DUB → Belfast quote-lead still counts as a complete fixed price
+OK  Belfast → DUB quote-lead is unchanged (airport drop-off)
+OK  Owner email still sends for DUB → Newry
+OK  Owner email still sends for DUB → Belfast
+
+=== Fare rules unchanged (Estate configured uplift, 5% return) ===
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+7 !== 10
+
+    at <anonymous> (/home/runner/work/reimagined-octo-meme/live/scripts/check-airport-pickup-destination-area.ts:458:12)
+    at check (/home/runner/work/reimagined-octo-meme/live/scripts/check-airport-pickup-destination-area.ts:63:26)
+    at main (/home/runner/work/reimagined-octo-meme/live/scripts/check-airport-pickup-destination-area.ts:454:9) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: 7,
+  expected: 10,
+  operator: 'strictEqual',
+  diff: 'simple'
+}

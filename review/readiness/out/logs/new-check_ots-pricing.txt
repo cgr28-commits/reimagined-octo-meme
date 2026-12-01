@@ -1,0 +1,25 @@
+[79/100] BHD-to-lisburn-10 Market Sq… skipped — No quote returned by our pricing engine
+[80/100] DUB-to-carrickfergus-10 Marine Hi… skipped — No quote returned by our pricing engine
+[81/100] BFS-to-belfast-city-centre-12 Donegall … skipped — No quote returned by our pricing engine
+[82/100] BFS-to-carrickfergus-10 Marine Hi… skipped — No quote returned by our pricing engine
+[83/100] DUB-from-enniskillen-10 East Brid… skipped — No quote returned by our pricing engine
+[84/100] BFS-from-banbridge-3 Newry Stre… skipped — No quote returned by our pricing engine
+[85/100] BHD-from-armagh-2 English St… skipped — No quote returned by our pricing engine
+[86/100] p2p-23… fail — Our price is £7.00 above OTS — should be ~£8–£10 below
+[87/100] p2p-33… pass — £12.00 below OTS (target £8–£10)
+[88/100] p2p-35… fail — Only £5.00 below OTS — expected ~£8–£10 below
+[89/100] p2p-5… fail — Our price is £1.00 above OTS — should be ~£8–£10 below
+[90/100] p2p-39… fail — Only £4.00 below OTS — expected ~£8–£10 below
+[91/100] p2p-13… fail — £13.00 below OTS — more than £12 under target band
+[92/100] p2p-41… fail — Only £4.00 below OTS — expected ~£8–£10 below
+[93/100] p2p-34… fail — Only £4.00 below OTS — expected ~£8–£10 below
+[94/100] p2p-43… fail — Only £4.00 below OTS — expected ~£8–£10 below
+[95/100] p2p-44… pass — £6.00 below OTS (target £8–£10)
+[96/100] p2p-18… pass — £12.00 below OTS (target £8–£10)
+[97/100] p2p-20… pass — £11.00 below OTS (target £8–£10)
+[98/100] p2p-10… fail — Only £4.00 below OTS — expected ~£8–£10 below
+[99/100] p2p-1… fail — Our price is £6.00 above OTS — should be ~£8–£10 below
+[100/100] p2p-25… fail — Our price is £6.00 above OTS — should be ~£8–£10 below
+
+Report written to /home/runner/work/reimagined-octo-meme/reimagined-octo-meme/reports/ots-pricing-2026-12-01.json
+Summary: 4 pass / 11 fail / 0 error / 85 skipped

@@ -1,0 +1,13 @@
+AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+
+  assert.ok(start >= 0)
+
+    at preflightCall (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-minibus-availability.ts:526:12)
+    at main (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-minibus-availability.ts:530:17) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}

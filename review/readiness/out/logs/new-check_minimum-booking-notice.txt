@@ -1,0 +1,25 @@
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+true !== false
+
+    at <anonymous> (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-minimum-booking-notice.ts:119:10)
+    at check (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-minimum-booking-notice.ts:42:5)
+    at main (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-minimum-booking-notice.ts:112:1)
+    at assert (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-minimum-booking-notice.ts:463:6)
+    at Object.<anonymous> (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-minimum-booking-notice.ts:463:11)
+    at Module._compile (node:internal/modules/cjs/loader:1781:14)
+    at Object.transformer (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/node_modules/tsx/dist/register-B1c7OH6V.cjs:22:2188)
+    at Module.load (node:internal/modules/cjs/loader:1505:32)
+    at Function._load (node:internal/modules/cjs/loader:1309:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:254:19) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: true,
+  expected: false,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

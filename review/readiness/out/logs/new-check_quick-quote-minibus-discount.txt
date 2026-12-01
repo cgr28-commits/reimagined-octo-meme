@@ -1,0 +1,25 @@
+    ^
+
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+45 !== 44
+
+    at <anonymous> (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-quick-quote-minibus-discount.ts:134:10)
+    at check (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-quick-quote-minibus-discount.ts:36:5)
+    at assert (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-quick-quote-minibus-discount.ts:99:1)
+    at Object.<anonymous> (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-quick-quote-minibus-discount.ts:274:66)
+    at Module._compile (node:internal/modules/cjs/loader:1781:14)
+    at Object.transformer (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/node_modules/tsx/dist/register-B1c7OH6V.cjs:22:2188)
+    at Module.load (node:internal/modules/cjs/loader:1505:32)
+    at Function._load (node:internal/modules/cjs/loader:1309:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:254:19)
+    at loadCJSModuleWithModuleLoad (node:internal/modules/esm/translators:335:3) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: 45,
+  expected: 44,
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

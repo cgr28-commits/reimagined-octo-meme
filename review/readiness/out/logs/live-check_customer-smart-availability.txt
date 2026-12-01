@@ -1,0 +1,25 @@
+    '  </div>;\n' +
+    '  return <HeroSlideshow\n' +
+    '    heading="Your saved quote"\n' +
+    '    intro="Your journey details are filled in below."\n' +
+    '    belowIntro={summary}\n' +
+    '    journey={{\n' +
+    '      airportCode: j.airportCode || "",\n' +
+    '      direction: j.isFromAirport ? "from-airport" : "to-airport",\n' +
+    '      addressHint: j.isFromAirport ? j.dropoffLabel : j.pickupLabel,\n' +
+    '    }}\n' +
+    '    restore={{\n' +
+    '      quote,\n' +
+    '      journeyIntent: j.isAirportTrip ? j.isFromAirport ? "from-airport" : "to-airport" : "address-to-address",\n' +
+    '      pickupPlace: place(true),\n' +
+    '      dropoffPlace: place(false),\n' +
+    '      dropoffHint: j.dropoffLabel,\n' +
+    '    }}\n' +
+    '  />;\n' +
+    '}\n',
+  expected: /createPaymentCheckout/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

@@ -1,0 +1,25 @@
+    '    answer:\n' +
+    '      "Please send the ship name, arrival or departure date and expected time, passenger numbers, luggage, and any onward flight details. That lets us plan the meeting point and a realistic departure.",\n' +
+    '  },\n' +
+    '  {\n' +
+    '    question: "How many passengers can travel?",\n' +
+    '    answer:\n' +
+    '      "Saloon and Estate carry up to 4 passengers, subject to luggage capacity. Choose up to seven passengers in the quote tool to request the 7 Seater Minibus for larger groups, subject to availability.",\n' +
+    '  },\n' +
+    '  {\n' +
+    '    question: "Can I book a Belfast Cruise Terminal transfer to the airport?",\n' +
+    '    answer:\n' +
+    '      "Yes. Enter Belfast Cruise Terminal and your airport in the quote tool for a fixed price to Belfast International, George Best Belfast City or Dublin Airport. Choose a pickup time that leaves a generous gap after disembarkation.",\n' +
+    '  },\n' +
+    '  {\n' +
+    '    question: "Do you offer private tours from the cruise port?",\n' +
+    '    answer:\n' +
+    `      "Yes. We run private day tours from Belfast Cruise Terminal in your own car with a local driver — a half-day Belfast city tour or a full day to the Giant's Causeway — timed around your all-aboard time. See our Day Trips page for routes and prices.",\n` +
+    '  },\n' +
+    '] as const;\n',
+  expected: /Enquire about 7 Seater Minibus availability/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

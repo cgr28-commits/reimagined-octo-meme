@@ -1,0 +1,25 @@
+    `      "Hi, I'd like to enquire about a private Game of Thrones filming locations day trip.",\n` +
+    '    image: withBasePath("/images/tours/game-of-thrones.webp"),\n' +
+    '    socialImage: "/images/tours/game-of-thrones.jpg",\n' +
+    '    imageAlt: "Dark Hedges tree-lined avenue in County Antrim",\n' +
+    '    faqs: [\n' +
+    '      {\n' +
+    '        question: "How much is a private Game of Thrones tour from Belfast?",\n' +
+    '        answer:\n' +
+    '          "From £395 per car for a full day (around 8 hours) with your own driver, for up to 4 passengers. Any attraction entry is extra.",\n' +
+    '      },\n' +
+    '      {\n' +
+    '        question: "Which filming locations do you visit?",\n' +
+    '        answer:\n' +
+    `          "Usually the Dark Hedges, Ballintoy Harbour, Cushendun Caves and Dunluce Castle. Tell us your favourites and we'll plan the route around them.",\n` +
+    '      },\n' +
+    '      {\n' +
+    `        question: "Can we add the Giant's Causeway?",\n` +
+    '        answer:\n' +
+    '          "Yes. The Causeway is close to several filming locations, so i'... 3733 more characters,
+  expected: /mourne-mountains/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

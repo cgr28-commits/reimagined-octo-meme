@@ -1,0 +1,25 @@
+✓ Pickup date/time formatting keeps wall clock and adds UK local time
+✓ Tracking window uses London local pickup across DST
+✓ Calendar slots keep Europe/London wall-clock datetimes
+✓ Autumn DST calendar end time stays on London wall clock
+AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+false !== true
+
+    at <anonymous> (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-uk-time.ts:169:12)
+    at check (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-uk-time.ts:26:3)
+    at main (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-uk-time.ts:163:3)
+    at assert (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-uk-time.ts:180:1)
+    at Object.<anonymous> (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-uk-time.ts:183:2)
+    at Module._compile (node:internal/modules/cjs/loader:1781:14)
+    at Object.transformer (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/node_modules/tsx/dist/register-B1c7OH6V.cjs:22:2188)
+    at Module.load (node:internal/modules/cjs/loader:1505:32)
+    at Function._load (node:internal/modules/cjs/loader:1309:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:254:19) {
+  generatedMessage: true,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: 'strictEqual',
+  diff: 'simple'
+}

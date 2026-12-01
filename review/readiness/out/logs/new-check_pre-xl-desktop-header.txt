@@ -1,0 +1,25 @@
+    '          <div className="desktop-shell mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-x-6 gap-y-1 px-4 py-2 text-xs font-medium text-white/55 sm:justify-between sm:px-6 sm:text-sm lg:max-w-[1400px] lg:px-10 xl:px-12">\n' +
+    '            <p className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">\n' +
+    '              <span className="text-emerald/90">Licensed &amp; insured</span>\n' +
+    '              <span className="text-white/20" aria-hidden>\n' +
+    '                ·\n' +
+    '              </span>\n' +
+    '              <span className="text-emerald/90">Flight tracking</span>\n' +
+    '              <span className="text-white/20" aria-hidden>\n' +
+    '                ·\n' +
+    '              </span>\n' +
+    '              <span className="text-emerald/90">Secure card payment</span>\n' +
+    '            </p>\n' +
+    '            <p className="hidden text-white/40 lg:block">Book online 24/7 across Northern Ireland</p>\n' +
+    '          </div>\n' +
+    '        </div>\n' +
+    '\n' +
+    '        <div className="desktop-shell mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-1.5 sm:px-6 md:py-3 lg:grid lg:max-w-[1400px] lg:grid-cols-[auto_minmax(0,1fr)_auto] lg:items-center lg:gap-x-6 lg:px-10 xl:gap-x-8 xl:px-12">\n' +
+    '          <Link\n' +
+    '            hr'... 7471 more characters,
+  expected: /rounded-full border border-white\/20[\s\S]*Manage Your Booking/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

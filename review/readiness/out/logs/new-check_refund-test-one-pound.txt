@@ -1,0 +1,25 @@
+    '\n' +
+    'export async function getPaidBookingRecordByManageToken(\n' +
+    '  store: KVNamespace,\n' +
+    '  token: string,\n' +
+    '): Promise<PaidBookingRecord | null> {\n' +
+    '  const normalized = normalizeManageBookingToken(token);\n' +
+    '  if (!normalized) return null;\n' +
+    '  const paymentReference = await store.get(paidBookingManageTokenKey(normalized));\n' +
+    '  if (!paymentReference?.trim()) return null;\n' +
+    '  return getPaidBookingRecord(store, paymentReference.trim());\n' +
+    '}\n' +
+    '\n' +
+    '/**\n' +
+    ' * Resolve a Manage Booking lookup key: prefer MAT-####, fall back to SumUp / payment ref.\n' +
+    ' */\n' +
+    'export async function resolvePaidBookingForCustomerLookup(\n' +
+    '  store: KVNamespace,\n' +
+    '  rawReference: string,\n' +
+    '): P'... 21548 more characters,
+  expected: /!record\.isRefundTest/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

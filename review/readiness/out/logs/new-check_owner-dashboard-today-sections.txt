@@ -1,0 +1,25 @@
+    '                result.paymentEmailError ? ` (${result.paymentEmailError})` : ""\n' +
+    '              }. Copy the payment link below and send it by WhatsApp.`,\n' +
+    '              payUrl: result.payUrl,\n' +
+    '            },\n' +
+    '      }));\n' +
+    '    } catch (err) {\n' +
+    '      setQuoteNoticeById((prev) => ({\n' +
+    '        ...prev,\n' +
+    '        [job.id]: {\n' +
+    '          tone: "error",\n' +
+    '          text: err instanceof Error ? err.message : "Could not send the price",\n' +
+    '        },\n' +
+    '      }));\n' +
+    '    } finally {\n' +
+    '      setBusyId("");\n' +
+    '    }\n' +
+    '  }\n' +
+    '\n' +
+    '  asy'... 22846 more characters,
+  expected: /setAwaitingOpen\(true\)/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v22.23.5

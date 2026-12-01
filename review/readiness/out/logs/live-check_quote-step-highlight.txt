@@ -1,0 +1,25 @@
+    '  quoteFareRequestKey,\n' +
+    '  quoteFareVehiclesToRequest,\n' +
+    '} from "@/lib/quote-fare-request";\n' +
+    'import {\n' +
+    '  validatePersonalQuoteCode,\n' +
+    '  type PersonalQuotePublicSummary,\n' +
+    '} from "@/lib/personal-quote-api";\n' +
+    'import { DEFAULT_SAVE_QUOTE_SETTINGS, normalizeSaveQuoteSettings } from "../../shared/save-quote-settings";\n' +
+    'import type { SavedQuotePublicSummary } from "../../shared/saved-quote";\n' +
+    'import { resolveWorkerBaseUrl as savedQuoteWorkerBaseUrl } from "@/lib/worker-api";\n' +
+    'import SaveQuoteModal from "@/components/SaveQuoteModal";\n' +
+    '\n' +
+    'import QuoteAirportBenefits from "@/components/QuoteAirportBenefits";\n' +
+    'import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";\n' +
+    'import QuoteResultShowcase, {\n' +
+    '  preloadQuoteResultVehicleImages,\n' +
+    '} from "@/components/QuoteResultShowcase";\n' +
+    'import QuoteVehicleCategories from "@/components/QuoteVehicleCategories";\n' +
+    'impo'... 457724 more characters,
+  expected: /quoteStep >= 2\s*\? "COMPLETE YOUR BOOKING"\s*: presentation === "homepage"\s*\? "Get Your Fixed Quote"/,
+  operator: 'match',
+  diff: 'simple'
+}
+
+Node.js v22.23.5
