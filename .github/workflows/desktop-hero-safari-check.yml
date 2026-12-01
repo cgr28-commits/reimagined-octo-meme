@@ -1,0 +1,85 @@
+# Temporary readiness review for the desktop quote layout (scratch branch only; never merged).
+# Builds the preview branch and the live code (main) for production, then compares them:
+# all check:* scripts, customer-facing browser regression tests, and genuine pricing from the
+# live pricing Worker. No bookings, payments, saved quotes, emails, WhatsApp or tracking events
+# are created: browser tests intercept writes, and the pricing check blocks every write except
+# the read-only price and availability calls.
+name: Desktop hero readiness review
+"on":
+  push:
+    branches: [claude/desktop-hero-safari-check]
+permissions:
+  contents: write # only to save the review results onto this scratch branch
+jobs:
+  readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm --prefix workers/addresses ci
+      - name: Production build (preview branch)
+        run: for a in 1 2 3; do GITHUB_PAGES=true npm run build && exit 0; sleep $((a*15)); done; exit 1
+      - name: Production build (live code, main)
+        run: |
+          git fetch --depth=1 origin main
+          git worktree add ../live FETCH_HEAD
+          cd ../live && npm ci && npm --prefix workers/addresses ci
+          for a in 1 2 3; do GITHUB_PAGES=true npm run build && exit 0; sleep $((a*15)); done; exit 1
+      - name: Worker typecheck and dry-run build (preview branch)
+        run: npm --prefix workers/addresses run build
+      - run: npm install --no-save --package-lock=false playwright@1.58.2 && (cd ../live && npm install --no-save --package-lock=false playwright@1.58.2)
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Serve both builds
+        run: |
+          (cd out && python3 -m http.server 3000 > /tmp/new.log 2>&1 &)
+          (cd ../live/out && python3 -m http.server 3001 > /tmp/live.log 2>&1 &)
+          for p in 3000 3001; do for i in $(seq 1 30); do curl -sf http://127.0.0.1:$p/ >/dev/null && break; sleep 1; done; done
+      - name: Genuine pricing (live Worker), live code then preview
+        if: always()
+        run: |
+          mkdir -p test-results/readiness/pricing
+          BASE=http://127.0.0.1:3001 TAG=live OUT=test-results/readiness/pricing node review/readiness/genuine-pricing.mjs
+          BASE=http://127.0.0.1:3000 TAG=new OUT=test-results/readiness/pricing node review/readiness/genuine-pricing.mjs
+      - name: Customer-facing browser regression tests (both trees)
+        if: always()
+        run: |
+          R="$GITHUB_WORKSPACE/test-results/readiness"; mkdir -p "$R"
+          TESTS="check-homepage-booking-browser.mjs check-save-my-quote-browser.mjs check-booking-conversion-browser.mjs check-booking-funnel-browser.cjs check-booking-meet-greet-browser.mjs check-checkout-loading-browser.mjs check-cookie-banner-browser.mjs check-cork-transfer-pages-browser.mjs check-greater-belfast-ireland-browser.mjs check-hub-quote-browser.mjs check-long-distance-tiers-browser.mjs check-mobile-result-action-browser.cjs check-payment-confirmation-browser.mjs check-postcode-pricing-browser.cjs check-quote-calculator-browser.cjs check-quote-request-recovery-browser.mjs check-terminal-access-browser.mjs check-deferred-quote-flights-browser.cjs"
+          for tree in new live; do
+            dir=$([ $tree = new ] && echo "$GITHUB_WORKSPACE" || echo "$GITHUB_WORKSPACE/../live"); port=3000
+            # several tests hard-code port 3000, so serve this tree's build there while its tests run
+            pkill -f "http.server 3000" || true; sleep 1
+            (cd "$dir/out" && python3 -m http.server 3000 > /tmp/serve-$tree.log 2>&1 &)
+            for i in $(seq 1 30); do curl -sf http://127.0.0.1:3000/ >/dev/null && break; sleep 1; done
+            : > "$R/browser-$tree.tsv"
+            for t in $TESTS; do
+              [ -f "$dir/scripts/$t" ] || { printf '%s\tmissing\n' "$t" >> "$R/browser-$tree.tsv"; continue; }
+              (cd "$dir" && TEST_BASE_URL=http://127.0.0.1:$port timeout 900 node --import tsx scripts/$t > "$R/br-$tree-$t.log" 2>&1); code=$?
+              printf '%s\t%s\n' "$t" "$code" >> "$R/browser-$tree.tsv"
+            done
+            (cd "$dir" && PLAYWRIGHT_BROWSER=webkit TEST_BASE_URL=http://127.0.0.1:$port timeout 900 node --import tsx scripts/check-homepage-booking-browser.mjs > "$R/br-$tree-webkit-homepage-booking.log" 2>&1); printf 'webkit:check-homepage-booking-browser.mjs\t%s\n' $? >> "$R/browser-$tree.tsv"
+          done
+      - name: All check scripts (both trees)
+        if: always()
+        run: |
+          review/readiness/run-checks.sh "$PWD" "$PWD/test-results/readiness/checks-new"
+          review/readiness/run-checks.sh "$PWD/../live" "$PWD/test-results/readiness/checks-live"
+      - name: Compare preview with live
+        if: always()
+        run: python3 review/readiness/compare.py
+      - name: Save results onto this scratch branch
+        if: always()
+        run: |
+          mkdir -p review/readiness/out
+          cp -r test-results/readiness/summary.txt test-results/readiness/pricing test-results/readiness/checks-new/results.tsv review/readiness/out/ 2>/dev/null || true
+          cp test-results/readiness/checks-live/results.tsv review/readiness/out/results-live.tsv 2>/dev/null || true
+          cp test-results/readiness/browser-*.tsv review/readiness/out/ 2>/dev/null || true
+          mkdir -p review/readiness/out/logs && cp test-results/readiness/br-*.log review/readiness/out/logs/ 2>/dev/null || true
+          for c in $(awk -F'\t' '$2!=0{print $1}' test-results/readiness/checks-new/results.tsv 2>/dev/null); do f=${c//:/_}; tail -25 test-results/readiness/checks-new/$f.log > review/readiness/out/logs/new-$f.txt 2>/dev/null; tail -25 test-results/readiness/checks-live/$f.log > review/readiness/out/logs/live-$f.txt 2>/dev/null; done
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add review/readiness/out && git commit -m "Readiness review results [skip ci]" && git push origin HEAD:claude/desktop-hero-safari-check
