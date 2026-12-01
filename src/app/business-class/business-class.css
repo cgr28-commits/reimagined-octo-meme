@@ -654,3 +654,59 @@ html:root:root:root:root:root:root body main.bc-page .bc-form-card p:not([role="
   color: rgba(255, 255, 255, 0.64) !important;
 }
 }
+
+/* ---------- Desktop two-column layout (owner, 1 Dec 2026) ----------
+   Desktops 1200px+ use the site's shared two-column desktop appearance: the page heading, intro
+   and buttons on the left (~55%) and the existing executive enquiry form on the right (~45%), over
+   the same hero photograph. The form is the same component (not the instant quote calculator).
+   Phones and tablets are unchanged: the hero slot is hidden below 1200px and the form stays in the
+   enquiry section. On desktops the enquiry section keeps its wording, steps and links, and its
+   form column is hidden so the form only appears once. */
+.bc-page .bc-hero__enquiry {
+  display: none;
+}
+@media (min-width: 1200px) {
+  .bc-page .bc-hero > .relative {
+    display: grid;
+    grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+    align-items: start;
+    column-gap: 3.5rem;
+    padding-top: 10rem;
+  }
+  /* The heading stays in view beside the (taller) enquiry form while scrolling through it. */
+  .bc-page .bc-hero > .relative > .max-w-\[52rem\] {
+    max-width: 44rem;
+    position: sticky;
+    top: 10rem;
+    padding-top: 2.5rem;
+  }
+  .bc-page .bc-hero .bc-hero__title {
+    font-size: clamp(3rem, 4.6vw, 5rem);
+  }
+  .bc-page .bc-hero__enquiry {
+    display: block;
+    min-width: 0;
+    max-width: 38rem;
+    justify-self: end;
+    width: 100%;
+  }
+  /* Shade: stronger behind the text on the left, lighter behind the form, as on the shared pages. */
+  .bc-page .bc-hero__shade {
+    background:
+      linear-gradient(90deg, rgba(4, 13, 27, 0.9) 0%, rgba(4, 13, 27, 0.7) 40%, rgba(4, 13, 27, 0.45) 70%, rgba(4, 13, 27, 0.5) 100%),
+      linear-gradient(0deg, rgba(4, 13, 27, 0.95) 0%, rgba(4, 13, 27, 0) 40%),
+      linear-gradient(180deg, rgba(4, 13, 27, 0.65) 0%, rgba(4, 13, 27, 0) 22%);
+  }
+  .bc-page .bc-hero .bc-scroll-cue {
+    display: none;
+  }
+  .bc-page .bc-enquiry__form {
+    display: none;
+  }
+  .bc-page .bc-enquiry .lg\:col-span-5 {
+    grid-column: 2 / span 10;
+  }
+  .bc-page .bc-enquiry .lg\:col-span-5 > .lg\:sticky {
+    position: static;
+  }
+}

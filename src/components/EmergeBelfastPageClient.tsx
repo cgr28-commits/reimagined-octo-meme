@@ -56,7 +56,7 @@ export default function EmergeBelfastPageClient() {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
   return (
-    <div className="emerge-page">
+    <div className="emerge-page" data-desktop-split-page="emerge">
       {/* Hero */}
       <section className="emerge-hero relative overflow-hidden pb-16 pt-36 md:pt-32">
         <div className="emerge-hero-beams" aria-hidden="true" />
