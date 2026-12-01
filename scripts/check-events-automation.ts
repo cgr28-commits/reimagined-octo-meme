@@ -402,6 +402,60 @@ async function main() {
     assert.ok(feedFetches > 0 && pageFetches > 0);
   });
 
+  console.log("=== Safe stop and redirects ===");
+  await test("an allowance/limit error stops the update safely, emails the owner and changes no events", async () => {
+    const { kv: kv2, store: realStore } = memoryKv();
+    const failing = new Proxy(realStore as object, {
+      get(target, prop) {
+        if (prop === "put") {
+          return async (key: string, value: string, opts?: unknown) => {
+            if (key.startsWith("evauto:run:") && key.endsWith(":progress") && JSON.parse(value).next > 0) throw new Error("KV put() limit exceeded for the day.");
+            return (target as { put: (k: string, v: string, o?: unknown) => Promise<void> }).put(key, value, opts);
+          };
+        }
+        return (target as Record<string | symbol, unknown>)[prop];
+      },
+    }) as unknown as KVNamespace;
+    const env2 = { TRACKING_STORE: failing, EVENTS_AUTOMATION: "1", EVENTS_FEED_URL: FEED_URL, EVENTS_HUB_PUBLIC: "1" } as never;
+    const wk = new Date(NOW.getTime() + 86400_000);
+    feed = feedFor("2027-01-04", wk, [twoDoor]);
+    const n = emails.length;
+    let last = "";
+    let t = wk.getTime() + 40 * 60_000;
+    for (let i = 0; i < 10 && last !== "stopped-safely"; i += 1, t += 5 * 60_000) last = await runEventsAutomationTick(env2, new Date(t), deps);
+    assert.equal(last, "stopped-safely");
+    assert.equal(emails.length, n + 1, "one email, not one per tick");
+    assert.match(emails.at(-1)!.body, /allowance appears to be used up/);
+    assert.ok(![...kv2.keys()].some((k) => k.startsWith("bevt:")), "no events written");
+    assert.ok(!kv2.has("evauto:run"), "run cleared so it does not retry every five minutes");
+  });
+  await test("a redirect from an official page to a non-official site is not accepted as evidence", async () => {
+    const { kv: kv3, store: s3 } = memoryKv();
+    const redirecting = {
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith(FEED_URL)) return fakeFetch(input, init);
+        const res = new Response(officialText, { status: 200, headers: { "content-type": "text/html" } });
+        Object.defineProperty(res, "url", { value: "https://www.ticketmaster.ie/redirected" });
+        return res;
+      },
+      sendEmail: deps.sendEmail,
+    };
+    const env3 = { TRACKING_STORE: s3, EVENTS_AUTOMATION: "1", EVENTS_FEED_URL: FEED_URL, EVENTS_HUB_PUBLIC: "1" } as never;
+    const wk = new Date(NOW.getTime() + 86400_000);
+    feed = feedFor("2027-01-11", wk, [twoDoor]);
+    let t = wk.getTime() + 40 * 60_000;
+    for (let i = 0; i < 12; i += 1, t += 5 * 60_000) if ((await runEventsAutomationTick(env3, new Date(t), redirecting)) === "finished") break;
+    assert.ok(![...kv3.keys()].some((k) => k.startsWith("bevt:")), "nothing published from a redirected page");
+    // Control: the same page served without the redirect does publish, so the test is meaningful.
+    const { kv: kv4, store: s4 } = memoryKv();
+    const env4 = { TRACKING_STORE: s4, EVENTS_AUTOMATION: "1", EVENTS_FEED_URL: FEED_URL, EVENTS_HUB_PUBLIC: "1" } as never;
+    feed = feedFor("2027-01-12", wk, [twoDoor]);
+    t = wk.getTime() + 40 * 60_000;
+    for (let i = 0; i < 12; i += 1, t += 5 * 60_000) if ((await runEventsAutomationTick(env4, new Date(t), deps)) === "finished") break;
+    assert.ok([...kv4.keys()].some((k) => k.startsWith("bevt:")), "control run publishes");
+  });
+
   console.log("=== Owner Dashboard controls ===");
   const call = async (method: string, body?: unknown, owner = "owner-key-123", e: unknown = env) => {
     const res = await handleEventsAutomationRoute(new Request("https://w.example/owner/events-automation", { method, headers: { "Content-Type": "application/json", ...(owner ? { "X-Owner-Key": owner } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }), e as never, null, NOW);

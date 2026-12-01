@@ -84,6 +84,9 @@ const RUN_STALE_MS = 12 * 3600_000;
 const FEED_CHECK_EVERY_MS = 30 * 60_000;
 /** Official pages checked per 5-minute tick (keeps each cron run small). */
 const PAGES_PER_TICK = 4;
+/** Safe stop after this many failed steps in one update, or at once on an allowance/limit error. */
+const MAX_STEP_ERRORS = 3;
+const QUOTA_ERROR = /exceed|quota|limit|too many|rate|\b429\b|\b1015\b|billing/i;
 const PAGE_TEXT_MAX = 80_000;
 const PAGE_HTML_MAX = 600_000;
 
@@ -151,6 +154,8 @@ async function fetchPageText(deps: EventsAutomationDeps, url: string): Promise<s
       signal: controller.signal,
     });
     if (!res.ok) return null;
+    // A redirect to a different, non-official site is not evidence from the official page.
+    if (res.url && !isOfficialSourceUrl(res.url)) return null;
     const type = res.headers.get("content-type") ?? "";
     if (!/text\/html|text\/plain|application\/xhtml/.test(type)) return null;
     const html = (await res.text()).slice(0, PAGE_HTML_MAX);
@@ -421,10 +426,23 @@ export async function runEventsAutomationTick(env: EventsAutomationEnv, now = ne
     await putJson(store, K.run, run);
     return run.step;
   } catch (error) {
-    run.errors.push(error instanceof Error ? error.message : String(error));
+    const message = error instanceof Error ? error.message : String(error);
+    run.errors.push(message);
     run.leaseUntil = undefined;
-    await putJson(store, K.run, run);
     console.error("Events automation step failed", error);
+    // Safe stop: an allowance/limit error, or repeated failures, ends this update and emails the
+    // owner instead of retrying every five minutes. Nothing already published is changed.
+    if (QUOTA_ERROR.test(message) || run.errors.length >= MAX_STEP_ERRORS) {
+      try {
+        await finishRun(env, deps, store, run, { state: "failed", created: [], updated: [], hidden: [], ownerReview: [], unverified: [], errors: [QUOTA_ERROR.test(message) ? `A Cloudflare service allowance appears to be used up (${message}). The update was stopped safely; nothing further was changed and no charges are made by this automation.` : `Stopped safely after repeated errors (${message}). Nothing further was changed.`] }, now);
+        return "stopped-safely";
+      } catch (stopError) {
+        console.error("Events automation could not record its safe stop", stopError);
+        await sendOwnerEmail(env, deps, "Weekly events update stopped", `The weekly events update hit an error and was stopped (${message}). Your Events page is unchanged.`);
+        return "error";
+      }
+    }
+    await putJson(store, K.run, run).catch(() => undefined);
     return "error";
   }
 }
