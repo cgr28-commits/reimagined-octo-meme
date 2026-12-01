@@ -5,7 +5,7 @@ OK  Lead time cannot be saved at or above the notice period
 OK  Under the lead time is rejected and does not create a request
 OK  Exactly the lead time creates a short-notice request with a 15-minute deadline
 OK  A normal advance booking is not forced into short notice
-Short-notice request expired {"reference":"MATNI-SN-20260615090000-LI7O","at":"2026-06-15T09:30:01.000Z"}
+Short-notice request expired {"reference":"MATNI-SN-20260615090000-115D","at":"2026-06-15T09:30:01.000Z"}
 OK  Pending request expires once, emails once, and cannot be accepted or paid
 OK  An accepted request does not expire afterwards
 FAIL  Expiry email, consent, and unchanged return discount

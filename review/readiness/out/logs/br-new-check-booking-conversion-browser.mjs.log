@@ -1,0 +1,12 @@
+PASS 320 quote height undefined → 1256.03125 payment choices, acknowledgement, navigation, no overflow
+PASS 360 quote height undefined → 1188.234375 payment choices, acknowledgement, navigation, no overflow
+PASS 375 quote height undefined → 1152.453125 payment choices, acknowledgement, navigation, no overflow
+PASS 390 quote height undefined → 1114.4375 payment choices, acknowledgement, navigation, no overflow
+PASS 1280 quote height undefined → 730.984375 payment choices, acknowledgement, navigation, no overflow
+PASS airport collection 320
+PASS airport collection 390
+PASS airport collection 1280
+PASS collection on return leg
+PASS eligibility 100 true
+PASS eligibility 10 true
+PASS eligibility 68 false

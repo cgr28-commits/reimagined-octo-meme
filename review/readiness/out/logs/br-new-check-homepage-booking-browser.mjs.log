@@ -1,18 +1,45 @@
-node:internal/modules/run_main:123
-    triggerUncaughtException(
-    ^
-
-browserType.launch: Executable doesn't exist at /home/runner/.cache/ms-playwright/chromium_headless_shell-1208/chrome-headless-shell-linux64/chrome-headless-shell
-╔═════════════════════════════════════════════════════════════════════════╗
-║ Looks like Playwright Test or Playwright was just installed or updated. ║
-║ Please run the following command to download new browsers:              ║
-║                                                                         ║
-║     npx playwright install                                              ║
-║                                                                         ║
-║ <3 Playwright Team                                                      ║
-╚═════════════════════════════════════════════════════════════════════════╝
-    at /home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-homepage-booking-browser.mjs:17:54 {
-  name: 'Error'
-}
-
-Node.js v22.23.5
+PASS 320px: fresh Select defaults, exact options, disabled CTA, side-by-side layout
+PASS 320px: missing either selection prevents quote; None accepted as numeric 0
+PASS 320px: visible vehicle options retain images, selected summary artwork is visible and no horizontal overflow
+PASS 320px: schedule required before fare; dates and customer inputs persist; changed schedule invalidates fare and requires a fresh quote; no payment or booking writes
+PASS 320px: return fields visible; invalid return ordering fails validation and no payment is initiated
+PASS 320px: 7-Seater unavailable blocks 5–7 passenger quote without removing options
+PASS 320px: 5+ requires explicit prior capacity confirmation; party edits reset it
+PASS 320px: no horizontal overflow
+PASS 320px: selected Dublin Airport terminal is preserved in pickup and drop-off
+PASS 360px: fresh Select defaults, exact options, disabled CTA, side-by-side layout
+PASS 360px: missing either selection prevents quote; None accepted as numeric 0
+PASS 360px: visible vehicle options retain images, selected summary artwork is visible and no horizontal overflow
+PASS 360px: schedule required before fare; dates and customer inputs persist; changed schedule invalidates fare and requires a fresh quote; no payment or booking writes
+PASS 360px: return fields visible; invalid return ordering fails validation and no payment is initiated
+PASS 360px: 7-Seater unavailable blocks 5–7 passenger quote without removing options
+PASS 360px: 5+ requires explicit prior capacity confirmation; party edits reset it
+PASS 360px: no horizontal overflow
+PASS 360px: selected Dublin Airport terminal is preserved in pickup and drop-off
+PASS 375px: fresh Select defaults, exact options, disabled CTA, side-by-side layout
+PASS 375px: missing either selection prevents quote; None accepted as numeric 0
+PASS 375px: visible vehicle options retain images, selected summary artwork is visible and no horizontal overflow
+PASS 375px: schedule required before fare; dates and customer inputs persist; changed schedule invalidates fare and requires a fresh quote; no payment or booking writes
+PASS 375px: return fields visible; invalid return ordering fails validation and no payment is initiated
+PASS 375px: 7-Seater unavailable blocks 5–7 passenger quote without removing options
+PASS 375px: 5+ requires explicit prior capacity confirmation; party edits reset it
+PASS 375px: no horizontal overflow
+PASS 375px: selected Dublin Airport terminal is preserved in pickup and drop-off
+PASS 390px: fresh Select defaults, exact options, disabled CTA, side-by-side layout
+PASS 390px: missing either selection prevents quote; None accepted as numeric 0
+PASS 390px: visible vehicle options retain images, selected summary artwork is visible and no horizontal overflow
+PASS 390px: schedule required before fare; dates and customer inputs persist; changed schedule invalidates fare and requires a fresh quote; no payment or booking writes
+PASS 390px: return fields visible; invalid return ordering fails validation and no payment is initiated
+PASS 390px: 7-Seater unavailable blocks 5–7 passenger quote without removing options
+PASS 390px: 5+ requires explicit prior capacity confirmation; party edits reset it
+PASS 390px: no horizontal overflow
+PASS 390px: selected Dublin Airport terminal is preserved in pickup and drop-off
+PASS 1280px: fresh Select defaults, exact options, disabled CTA, side-by-side layout
+PASS 1280px: missing either selection prevents quote; None accepted as numeric 0
+PASS 1280px: visible vehicle options retain images, selected summary artwork is visible and no horizontal overflow
+PASS 1280px: schedule required before fare; dates and customer inputs persist; changed schedule invalidates fare and requires a fresh quote; no payment or booking writes
+PASS 1280px: return fields visible; invalid return ordering fails validation and no payment is initiated
+PASS 1280px: 7-Seater unavailable blocks 5–7 passenger quote without removing options
+PASS 1280px: 5+ requires explicit prior capacity confirmation; party edits reset it
+PASS 1280px: no horizontal overflow
+PASS 1280px: selected Dublin Airport terminal is preserved in pickup and drop-off

@@ -1,9 +1,53 @@
 == ALL CHECK SCRIPTS ==
-total 179 | pass on preview 129 | pass on live 131
+total 179 | pass on preview 128 | pass on live 130
 different outcome: ['check:owner-name-board', 'check:quote-selected-state']
-fail on both (pre-existing): ['check:a2a-personalised-quote', 'check:address-autocomplete-quota', 'check:airport-hero-images', 'check:airport-page-hero', 'check:airport-pickup-destination-area', 'check:airport-pickup-flight', 'check:amendment-topup', 'check:bespoke-quote', 'check:bot-knowledge', 'check:business-class-minimum', 'check:company-voice-journey-messages', 'check:cruise-terminal', 'check:customer-booking-reference', 'check:customer-smart-availability', 'check:final-correction', 'check:gps-ingestion', 'check:gps-session-cors', 'check:greater-belfast-area', 'check:homepage-desktop-roomy', 'check:homepage-hero-ctas', 'check:homepage-mobile-quote-ui', 'check:homepage-premium-cards', 'check:landing-hero-media', 'check:minibus-availability', 'check:minimum-booking-notice', 'check:ots-pricing', 'check:owner-daily-driver-layout', 'check:owner-dashboard-today-sections', 'check:owner-mobile-ui', 'check:owner-safer-journey-buttons', 'check:pr435-price-consistency', 'check:pre-xl-desktop-header', 'check:promo-codes', 'check:public-help-fabs', 'check:public-nav-no-landline', 'check:quick-quote-knocknagoney-e2e', 'check:quick-quote-minibus-discount', 'check:quick-quote-roi-manual', 'check:quote-daylight-contrast', 'check:quote-flight-booking-stage', 'check:quote-funnel-analytics', 'check:quote-step-highlight', 'check:refund-ops', 'check:refund-test-one-pound', 'check:short-notice-lead-expiry', 'check:smart-ops', 'check:town-landing-pages', 'check:uk-time']
+fail on both (pre-existing): ['check:a2a-personalised-quote', 'check:address-autocomplete-quota', 'check:airport-hero-images', 'check:airport-page-hero', 'check:airport-pickup-destination-area', 'check:airport-pickup-flight', 'check:amendment-topup', 'check:bespoke-quote', 'check:bot-knowledge', 'check:business-class-minimum', 'check:company-voice-journey-messages', 'check:cruise-terminal', 'check:customer-booking-reference', 'check:customer-smart-availability', 'check:final-correction', 'check:gps-ingestion', 'check:gps-session-cors', 'check:greater-belfast-area', 'check:homepage-desktop-roomy', 'check:homepage-hero-ctas', 'check:homepage-mobile-quote-ui', 'check:homepage-premium-cards', 'check:landing-hero-media', 'check:minibus-availability', 'check:minimum-booking-notice', 'check:ots-pricing', 'check:owner-daily-driver-layout', 'check:owner-dashboard-today-sections', 'check:owner-mobile-ui', 'check:owner-name-board-browser', 'check:owner-safer-journey-buttons', 'check:pr435-price-consistency', 'check:pre-xl-desktop-header', 'check:promo-codes', 'check:public-help-fabs', 'check:public-nav-no-landline', 'check:quick-quote-knocknagoney-e2e', 'check:quick-quote-minibus-discount', 'check:quick-quote-roi-manual', 'check:quote-daylight-contrast', 'check:quote-flight-booking-stage', 'check:quote-funnel-analytics', 'check:quote-step-highlight', 'check:refund-ops', 'check:refund-test-one-pound', 'check:short-notice-lead-expiry', 'check:smart-ops', 'check:town-landing-pages', 'check:uk-time']
 
 == GENUINE PRICING (live Worker) ==
-pricing comparison error: [Errno 2] No such file or directory: 'test-results/readiness/pricing/live-genuine-pricing.json'
+local-bfs-oneway: live ok=False preview ok=True | Worker responses identical=False | vehicle prices identical=False | breakdown identical=False
+   prices shown: {'Saloon': '£53', 'Estate': '£63'}
+   worker: Standard Saloon (1–4 passengers) {"ok": true, "amount": 53, "journeyFareGbp": 53, "airportFixedCostsGbp": 0, "nightWeekendSurchargeGbp": 0, "returnJourney": false, "vehicleType": "Standard Saloon (1\u20134 passengers)"}
+   worker: Estate Car (1–4 passengers) {"ok": true, "amount": 63, "journeyFareGbp": 63, "airportFixedCostsGbp": 0, "nightWeekendSurchargeGbp": 0, "returnJourney": false, "vehicleType": "Estate Car (1\u20134 passengers)"}
+   worker: Minibus (5–7 passengers) {"ok": true, "amount": 87.8, "journeyFareGbp": 87.8, "airportFixedCostsGbp": 0, "nightWeekendSurchargeGbp": 0, "returnJourney": false, "vehicleType": "Minibus (5\u20137 passengers)"}
+   breakdown (preview):  Journey fare £53 Airport services Not added ✓ You’ve avoided the Express Drop-Off charge Total to pay Secure booking £53 
+   blocked writes: ['POST reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events', 'POST reimagined-octo-meme.cgr28.workers.dev/quote-leads']
+local-bfs-return: live ok=False preview ok=True | Worker responses identical=False | vehicle prices identical=False | breakdown identical=False
+   prices shown: {'Saloon': '£101', 'Estate': '£120'}
+   worker: Estate Car (1–4 passengers) {"ok": true, "amount": 119.7, "journeyFareGbp": 119.7, "airportFixedCostsGbp": 0, "nightWeekendSurchargeGbp": 0, "returnJourney": true, "vehicleType": "Estate Car (1\u20134 passengers)"}
+   worker: Standard Saloon (1–4 passengers) {"ok": true, "amount": 100.7, "journeyFareGbp": 100.7, "airportFixedCostsGbp": 0, "nightWeekendSurchargeGbp": 0, "returnJourney": true, "vehicleType": "Standard Saloon (1\u20134 passengers)"}
+   worker: Minibus (5–7 passengers) {"ok": true, "amount": 166.82, "journeyFareGbp": 166.82, "airportFixedCostsGbp": 0, "nightWeekendSurchargeGbp": 0, "returnJourney": true, "vehicleType": "Minibus (5\u20137 passengers)"}
+   breakdown (preview):  Return journey fare £106.30 Return Booking Discount −£5.30 Outbound airport charge Not added Return airport charge Not added Total promotional saving £5.30 Total to pay Secure booking £101 
+   blocked writes: ['POST reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events', 'POST reimagined-octo-meme.cgr28.workers.dev/quote-leads']
+local-bfs-night-oneway: live ok=False preview ok=True | Worker responses identical=False | vehicle prices identical=False | breakdown identical=False
+   prices shown: {'Saloon': '£64', 'Estate': '£76'}
+   worker: Minibus (5–7 passengers) {"ok": true, "amount": 105.36, "journeyFareGbp": 105.36, "airportFixedCostsGbp": 0, "nightWeekendSurchargeGbp": 17.56, "returnJourney": false, "vehicleType": "Minibus (5\u20137 passengers)"}
+   worker: Estate Car (1–4 passengers) {"ok": true, "amount": 75.6, "journeyFareGbp": 75.6, "airportFixedCostsGbp": 0, "nightWeekendSurchargeGbp": 12.6, "returnJourney": false, "vehicleType": "Estate Car (1\u20134 passengers)"}
+   worker: Standard Saloon (1–4 passengers) {"ok": true, "amount": 63.6, "journeyFareGbp": 63.6, "airportFixedCostsGbp": 0, "nightWeekendSurchargeGbp": 10.6, "returnJourney": false, "vehicleType": "Standard Saloon (1\u20134 passengers)"}
+   breakdown (preview):  Journey fare £64 Airport services Not added ✓ You’ve avoided the Express Drop-Off charge Total to pay Secure booking £64 
+   blocked writes: ['POST reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events', 'POST reimagined-octo-meme.cgr28.workers.dev/quote-leads']
+belfast-to-dublin-airport-oneway: live ok=False preview ok=True | Worker responses identical=False | vehicle prices identical=False | breakdown identical=False
+   prices shown: {'Saloon': '£234', 'Estate': '£244'}
+   worker: Standard Saloon (1–4 passengers) {"ok": true, "amount": 234.4, "journeyFareGbp": 230.4, "airportFixedCostsGbp": 4, "nightWeekendSurchargeGbp": 0, "returnJourney": false, "vehicleType": "Standard Saloon (1\u20134 passengers)"}
+   worker: Minibus (5–7 passengers) {"ok": true, "amount": 339.11, "journeyFareGbp": 335.11, "airportFixedCostsGbp": 4, "nightWeekendSurchargeGbp": 0, "returnJourney": false, "vehicleType": "Minibus (5\u20137 passengers)"}
+   worker: Estate Car (1–4 passengers) {"ok": true, "amount": 243.65, "journeyFareGbp": 239.65, "airportFixedCostsGbp": 4, "nightWeekendSurchargeGbp": 0, "returnJourney": false, "vehicleType": "Estate Car (1\u20134 passengers)"}
+   breakdown (preview):  Journey fare £230 Airport / barrier charges +£4 Total to pay Secure booking £234 
+   blocked writes: ['POST reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events', 'POST reimagined-octo-meme.cgr28.workers.dev/quote-leads']
+dublin-airport-to-belfast-oneway: live ok=False preview ok=True | Worker responses identical=False | vehicle prices identical=False | breakdown identical=False
+   prices shown: {'Saloon': '£239', 'Estate': '£249'}
+   worker: Minibus (5–7 passengers) {"ok": true, "amount": 344.11, "journeyFareGbp": 335.11, "airportFixedCostsGbp": 9, "nightWeekendSurchargeGbp": 0, "returnJourney": false, "vehicleType": "Minibus (5\u20137 passengers)"}
+   worker: Estate Car (1–4 passengers) {"ok": true, "amount": 248.65, "journeyFareGbp": 239.65, "airportFixedCostsGbp": 9, "nightWeekendSurchargeGbp": 0, "returnJourney": false, "vehicleType": "Estate Car (1\u20134 passengers)"}
+   worker: Standard Saloon (1–4 passengers) {"ok": true, "amount": 239.4, "journeyFareGbp": 230.4, "airportFixedCostsGbp": 9, "nightWeekendSurchargeGbp": 0, "returnJourney": false, "vehicleType": "Standard Saloon (1\u20134 passengers)"}
+   breakdown (preview):  Journey fare £230 Airport / barrier charges +£9 Total to pay Secure booking £239 
+   blocked writes: ['POST reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events', 'POST reimagined-octo-meme.cgr28.workers.dev/quote-leads']
+belfast-to-dublin-airport-return: live ok=False preview ok=True | Worker responses identical=False | vehicle prices identical=False | breakdown identical=False
+   prices shown: {'Saloon': '£451', 'Estate': '£468'}
+   worker: Estate Car (1–4 passengers) {"ok": true, "amount": 468.34, "journeyFareGbp": 455.34, "airportFixedCostsGbp": 13, "nightWeekendSurchargeGbp": 0, "returnJourney": true, "vehicleType": "Estate Car (1\u20134 passengers)"}
+   worker: Minibus (5–7 passengers) {"ok": true, "amount": 649.71, "journeyFareGbp": 636.71, "airportFixedCostsGbp": 13, "nightWeekendSurchargeGbp": 0, "returnJourney": true, "vehicleType": "Minibus (5\u20137 passengers)"}
+   worker: Standard Saloon (1–4 passengers) {"ok": true, "amount": 450.76, "journeyFareGbp": 437.76, "airportFixedCostsGbp": 13, "nightWeekendSurchargeGbp": 0, "returnJourney": true, "vehicleType": "Standard Saloon (1\u20134 passengers)"}
+   breakdown (preview):  Return journey fare £461.04 Return Booking Discount −£23.04 Airport / barrier charges +£13 Total promotional saving £23.04 Total to pay Secure booking £451 
+   blocked writes: ['POST reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events', 'POST reimagined-octo-meme.cgr28.workers.dev/quote-leads']
 
 == BROWSER REGRESSION TESTS ==
+browser-new.tsv check-homepage-booking-browser.mjs	0
+browser-new.tsv check-save-my-quote-browser.mjs	0
+browser-new.tsv check-booking-conversion-browser.mjs	0

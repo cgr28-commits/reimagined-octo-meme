@@ -1,0 +1,9 @@
+PASS booking click and contact focus at 320
+PASS booking click and contact focus at 360
+PASS booking click and contact focus at 375
+PASS booking click and contact focus at 390
+PASS booking click and contact focus at 1440
+page.waitForResponse: Timeout 10000ms exceeded while waiting for event "response"
+    at main (/home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-booking-funnel-browser.cjs:74:10) {
+  name: 'TimeoutError'
+}

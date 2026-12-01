@@ -1,0 +1,88 @@
+[
+  {
+    "id": "local-bfs-oneway",
+    "tag": "live",
+    "prefilled": {
+      "pickup": "",
+      "dropoff": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK"
+    },
+    "ok": false,
+    "error": "locator.click: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator('[role=option]').filter({ hasText: 'City Hall' }).first()\n",
+    "calls": [],
+    "blocked": [
+      "GET www.googletagmanager.com/gtag/js"
+    ]
+  },
+  {
+    "id": "local-bfs-return",
+    "tag": "live",
+    "prefilled": {
+      "pickup": "",
+      "dropoff": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK"
+    },
+    "ok": false,
+    "error": "locator.click: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator('[role=option]').filter({ hasText: 'City Hall' }).first()\n",
+    "calls": [],
+    "blocked": [
+      "GET www.googletagmanager.com/gtag/js",
+      "POST reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events"
+    ]
+  },
+  {
+    "id": "local-bfs-night-oneway",
+    "tag": "live",
+    "prefilled": {
+      "pickup": "",
+      "dropoff": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK"
+    },
+    "ok": false,
+    "error": "locator.click: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator('[role=option]').filter({ hasText: 'City Hall' }).first()\n",
+    "calls": [],
+    "blocked": [
+      "GET www.googletagmanager.com/gtag/js"
+    ]
+  },
+  {
+    "id": "belfast-to-dublin-airport-oneway",
+    "tag": "live",
+    "prefilled": {
+      "pickup": "",
+      "dropoff": "Dublin Airport, Co. Dublin, Ireland"
+    },
+    "ok": false,
+    "error": "locator.click: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator('[role=option]').filter({ hasText: 'City Hall' }).first()\n",
+    "calls": [],
+    "blocked": [
+      "GET www.googletagmanager.com/gtag/js"
+    ]
+  },
+  {
+    "id": "dublin-airport-to-belfast-oneway",
+    "tag": "live",
+    "prefilled": {
+      "pickup": "Dublin Airport, Co. Dublin, Ireland",
+      "dropoff": ""
+    },
+    "ok": false,
+    "error": "locator.click: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator('[role=option]').filter({ hasText: 'City Hall' }).first()\n",
+    "calls": [],
+    "blocked": [
+      "GET www.googletagmanager.com/gtag/js"
+    ]
+  },
+  {
+    "id": "belfast-to-dublin-airport-return",
+    "tag": "live",
+    "prefilled": {
+      "pickup": "",
+      "dropoff": "Dublin Airport, Co. Dublin, Ireland"
+    },
+    "ok": false,
+    "error": "locator.click: Timeout 30000ms exceeded.\nCall log:\n  - waiting for locator('[role=option]').filter({ hasText: 'City Hall' }).first()\n",
+    "calls": [],
+    "blocked": [
+      "GET www.googletagmanager.com/gtag/js",
+      "POST reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events"
+    ]
+  }
+]

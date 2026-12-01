@@ -1,0 +1,12 @@
+=== 1. Fit without clipping on iPhone sizes ===
+    iphone-se-landscape: short 170px · typical 105px · long 50px · one-long-word 67px · two-line 51px · max-length 39px
+    iphone-15-landscape: short 218px · typical 126px · long 55px · one-long-word 86px · two-line 65px · max-length 44px
+    iphone-15-pro-max-landscape: short 238px · typical 138px · long 60px · one-long-word 33px · two-line 71px · max-length 48px
+    iphone-15-portrait: short 100px · typical 84px · long 43px · one-long-word 80px · two-line 32px · max-length 47px
+OK  all names fit inside the board on 4 iPhone viewports, with no overlap of brand, welcome or controls
+
+=== 2. Responds to rotation while open ===
+page.setViewportSize: Protocol error (Browser.setWindowBounds): To resize minimized/maximized/fullscreen window, restore it to normal state first.
+    at main (/home/runner/work/reimagined-octo-meme/live/scripts/check-owner-name-board-browser.ts:301:18) {
+  name: 'Error'
+}
