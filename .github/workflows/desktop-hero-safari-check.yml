@@ -31,24 +31,11 @@ jobs:
         run: |
           (cd ../old/out && python3 -m http.server 3000 > /tmp/old.log 2>&1 &)
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:3000/ >/dev/null && break; sleep 1; done
-      - name: Crawl previous production build and live site
-        if: always()
-        run: |
-          BASE=http://127.0.0.1:3000 TAG=old OUT=test-results/prod node review/prod/prod-verify.mjs
-          BASE=https://www.myairporttaxini.co.uk TAG=prod OUT=test-results/prod node review/prod/prod-verify.mjs
-      - name: Genuine pricing on the live site (and previous build for comparison)
-        if: always()
-        run: |
-          set +e
-          BASE=https://www.myairporttaxini.co.uk TAG=prod OUT=test-results/prod/pricing node review/readiness/genuine-pricing.mjs
-          BASE=http://127.0.0.1:3000 TAG=old OUT=test-results/prod/pricing node review/readiness/genuine-pricing.mjs
-          true
-      - name: Compare
-        if: always()
-        run: OUT=test-results/prod python3 review/prod/prod-compare.py
+      - name: Link lists on pages whose link hash differed
+        run: node review/prod/links.mjs
       - name: Save results onto this scratch branch
         if: always()
         run: |
-          mkdir -p review/prod/out && cp -r test-results/prod/* review/prod/out/ 2>/dev/null || true
+          true
           git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add review/prod/out && git commit -m "Production verification results [skip ci]" && git push origin HEAD:claude/desktop-hero-safari-check
