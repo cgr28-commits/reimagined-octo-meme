@@ -211,7 +211,11 @@ export function normaliseUrl(url: string): string {
   try {
     const u = new URL(url);
     u.hash = "";
-    for (const key of [...u.searchParams.keys()]) if (/^(utm_|fbclid|gclid|ref)/i.test(key)) u.searchParams.delete(key);
+    const drop: string[] = [];
+    u.searchParams.forEach((_value, key) => {
+      if (/^(utm_|fbclid|gclid|ref)/i.test(key)) drop.push(key);
+    });
+    for (const key of drop) u.searchParams.delete(key);
     return `${u.hostname.toLowerCase().replace(/^www\./, "")}${u.pathname.replace(/\/+$/, "")}${u.search}`;
   } catch {
     return url.trim().toLowerCase();
