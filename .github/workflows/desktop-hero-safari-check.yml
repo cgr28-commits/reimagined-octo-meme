@@ -22,7 +22,7 @@ jobs:
           git fetch --depth=1 origin rollback/pre-desktop-layout-2026-12-01
           git worktree add ../old FETCH_HEAD
           cd ../old && npm ci
-          for a in 1 2 3; do GITHUB_PAGES=true npm run build && exit 0; sleep $((a*15)); done; exit 1
+          for a in 1 2 3; do GITHUB_PAGES=true npm run build && break; sleep $((a*15)); done; node scripts/fix-github-pages-paths.mjs
       - run: npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium
       - name: Wait until the live site serves the new layout
         run: |

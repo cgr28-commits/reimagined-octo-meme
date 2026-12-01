@@ -13,5 +13,5 @@ for (const [tag, base] of [["old", "http://127.0.0.1:3000"], ["prod", "https://w
 }
 await b.close();
 const lines = [];
-for (const u of pages) { const o = out[`old ${u}`], p = out[`prod ${u}`]; const ro = o.filter(x => !p.includes(x)), rp = p.filter(x => !o.includes(x)); lines.push(`${u}: old ${o.length} links, prod ${p.length} | only old: ${JSON.stringify(ro.slice(0,8))} | only prod: ${JSON.stringify(rp.slice(0,8))} | same set, different order: ${!ro.length && !rp.length && o.length === p.length}`); }
+for (const u of pages) { const o = out[`old ${u}`], p = out[`prod ${u}`]; const ro = o.filter(x => !p.includes(x)), rp = p.filter(x => !o.includes(x)); lines.push(u === "/business-class/" ? `FULL ${u}\n old: ${JSON.stringify(o)}\n prod: ${JSON.stringify(p)}` : "");lines.push(`${u}: old ${o.length} links, prod ${p.length} | only old: ${JSON.stringify(ro.slice(0,8))} | only prod: ${JSON.stringify(rp.slice(0,8))} | identical (same hrefs, same order): ${JSON.stringify(o) === JSON.stringify(p)}`); }
 fs.mkdirSync("review/prod/out", { recursive: true }); fs.writeFileSync("review/prod/out/links.txt", lines.join("\n") + "\n"); console.log(lines.join("\n"));
