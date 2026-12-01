@@ -43,11 +43,20 @@ jobs:
         if: always()
         run: |
           mkdir -p test-results/readiness/pricing
-          BASE=http://127.0.0.1:3001 TAG=live OUT=test-results/readiness/pricing node review/readiness/genuine-pricing.mjs
-          BASE=http://127.0.0.1:3000 TAG=new OUT=test-results/readiness/pricing node review/readiness/genuine-pricing.mjs
+          set +e
+          # The pricing Worker only answers browser requests from allowed origins (localhost:3000),
+          # so each build is served on port 3000 in turn.
+          for tree in live new; do
+            dir=$([ $tree = new ] && echo "$GITHUB_WORKSPACE" || echo "$GITHUB_WORKSPACE/../live")
+            pkill -f "http.server 300" || true; sleep 1
+            (cd "$dir/out" && python3 -m http.server 3000 > /tmp/pricing-$tree.log 2>&1 &)
+            for i in $(seq 1 30); do curl -sf http://127.0.0.1:3000/ >/dev/null && break; sleep 1; done
+            BASE=http://127.0.0.1:3000 TAG=$tree OUT=test-results/readiness/pricing node review/readiness/genuine-pricing.mjs
+          done
       - name: Customer-facing browser regression tests (both trees)
         if: always()
         run: |
+          set +e
           R="$GITHUB_WORKSPACE/test-results/readiness"; mkdir -p "$R"
           TESTS="check-homepage-booking-browser.mjs check-save-my-quote-browser.mjs check-booking-conversion-browser.mjs check-booking-funnel-browser.cjs check-booking-meet-greet-browser.mjs check-checkout-loading-browser.mjs check-cookie-banner-browser.mjs check-cork-transfer-pages-browser.mjs check-greater-belfast-ireland-browser.mjs check-hub-quote-browser.mjs check-long-distance-tiers-browser.mjs check-mobile-result-action-browser.cjs check-payment-confirmation-browser.mjs check-postcode-pricing-browser.cjs check-quote-calculator-browser.cjs check-quote-request-recovery-browser.mjs check-terminal-access-browser.mjs check-deferred-quote-flights-browser.cjs"
           for tree in new live; do
