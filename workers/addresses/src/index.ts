@@ -426,6 +426,7 @@ import {
   runBespokeExpirySweep,
 } from "./bespoke-quote-handlers";
 import { handleBelfastEventsRoute, isBelfastEventsPath } from "./belfast-events-handlers";
+import { handleEventsAutomationRoute, isEventsAutomationPath, runEventsAutomationTick } from "./events-automation";
 export { WhatsAppReplyRunner } from "./whatsapp-reply-runner";
 import {
   coordinatorClaim,
@@ -800,6 +801,8 @@ type Env = {
   WHATSAPP_FOLLOW_UP_MINUTES?: string;
   /** Anthropic API key (Worker secret) — WhatsApp assistant answers customer questions. */
   ANTHROPIC_API_KEY?: string;
+  /** "1" switches on the weekly events automation (owner approval required; see events-automation.ts). */
+  EVENTS_AUTOMATION?: string;
   /**
    * Shared secret fonio sends on every /voice/* request
    * (Authorization: Bearer … or X-Voice-Secret). Worker secret only.
@@ -5480,6 +5483,9 @@ export default {
     if (isBelfastEventsPath(url.pathname)) {
       return handleBelfastEventsRoute(request, env, origin);
     }
+    if (isEventsAutomationPath(url.pathname)) {
+      return handleEventsAutomationRoute(request, env, origin);
+    }
 
     if (/^\/(api\/)?owner\/private-gps-test$/.test(url.pathname)) {
       return handlePrivateGpsTest(request, env, origin);
@@ -7311,6 +7317,14 @@ export default {
     // Four-hour customer journey reminders use the existing five-minute trigger.
     // Other scheduled work keeps its existing hourly cadence.
     if (!cron || cron === "*/5 * * * *") {
+      // Weekly events automation: applies the events list the owner's Claude scheduled task commits
+      // to the events-feed branch (checked every 30 min; one small step per tick). No paid services.
+      // Off unless EVENTS_AUTOMATION = "1". Never touches pricing, bookings or owner-entered events.
+      ctx.waitUntil(
+        runEventsAutomationTick(env, new Date(event.scheduledTime)).catch((error) =>
+          console.error("Events automation tick failed", error instanceof Error ? error.message : error),
+        ),
+      );
       ctx.waitUntil(runStripeHoldCaptures(env, new Date(event.scheduledTime)));
       ctx.waitUntil(
         retryApprovedShortNoticeCaptures(env, new Date(event.scheduledTime)).catch((error) =>

@@ -1,0 +1,39 @@
+name: Events automation checks
+
+# Runs on pull requests that touch the events listings, the weekly events automation or the shared
+# fare rules that read published events. Read-only: no deploy, no secrets, no network calls.
+"on":
+  pull_request:
+    paths:
+      - "shared/belfast-events.ts"
+      - "shared/events-automation.ts"
+      - "shared/event-venue-pickups.ts"
+      - "workers/addresses/src/events-automation.ts"
+      - "workers/addresses/src/belfast-events-handlers.ts"
+      - "src/components/OwnerBelfastEventsPanel.tsx"
+      - "src/components/OwnerEventsAutomationCard.tsx"
+      - "scripts/check-events-automation.ts"
+      - "scripts/check-belfast-events.ts"
+      - "docs/events-weekly-research-task.md"
+      - ".github/workflows/events-automation-checks.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Weekly events automation (feed rules + simulated weekly runs, no paid services)
+        run: npx tsx scripts/check-events-automation.ts
+      - name: Events listings and requests
+        run: npx tsx scripts/check-belfast-events.ts
+      - name: Event venue fares unchanged
+        run: npx tsx scripts/check-special-date-fares.ts
