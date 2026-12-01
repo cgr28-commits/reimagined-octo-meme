@@ -60,6 +60,7 @@ name: Deploy Pages Preview
       - claude/hub-hero-align
       - claude/desktop-premium
       - claude/confidence-google-badge
+      - claude/integration-desktop-events
       # claude/owner-dashboard-mobile now deploys to the isolated staging account instead
       # (deploy-dashboard-staging.yml), because this preview Worker shares the live KV store.
 
