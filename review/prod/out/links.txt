@@ -1,11 +1,24 @@
-/: old 94 links, prod 94 | only old: ["/tours/giants-causeway/","/tours/"] | only prod: ["./tours/giants-causeway/","./tours/"] | same set, different order: false
-/belfast-grand-central-station-taxi/: old 64 links, prod 64 | only old: ["/terms/"] | only prod: ["../terms/"] | same set, different order: false
-/tours/giants-causeway/: old 13 links, prod 13 | only old: ["/tours/","/tours/belfast-city/","/tours/belfast-city/","/tours/belfast-city/","/tours/belfast-city/#book","/tours/game-of-thrones/","/tours/game-of-thrones/","/tours/game-of-thrones/"] | only prod: ["../../tours/","../../tours/belfast-city/","../../tours/belfast-city/","../../tours/belfast-city/","../../tours/belfast-city/#book","../../tours/game-of-thrones/","../../tours/game-of-thrones/","../../tours/game-of-thrones/"] | same set, different order: false
-/tours/belfast-city/: old 13 links, prod 13 | only old: ["/tours/","/tours/giants-causeway/","/tours/giants-causeway/","/tours/giants-causeway/","/tours/giants-causeway/#book","/tours/game-of-thrones/","/tours/game-of-thrones/","/tours/game-of-thrones/"] | only prod: ["../../tours/","../../tours/giants-causeway/","../../tours/giants-causeway/","../../tours/giants-causeway/","../../tours/giants-causeway/#book","../../tours/game-of-thrones/","../../tours/game-of-thrones/","../../tours/game-of-thrones/"] | same set, different order: false
-/tours/game-of-thrones/: old 13 links, prod 13 | only old: ["/tours/","/tours/giants-causeway/","/tours/giants-causeway/","/tours/giants-causeway/","/tours/giants-causeway/#book","/tours/belfast-city/","/tours/belfast-city/","/tours/belfast-city/"] | only prod: ["../../tours/","../../tours/giants-causeway/","../../tours/giants-causeway/","../../tours/giants-causeway/","../../tours/giants-causeway/#book","../../tours/belfast-city/","../../tours/belfast-city/","../../tours/belfast-city/"] | same set, different order: false
-/tours/antrim-coast/: old 13 links, prod 13 | only old: ["/tours/","/tours/giants-causeway/","/tours/giants-causeway/","/tours/giants-causeway/","/tours/giants-causeway/#book","/tours/belfast-city/","/tours/belfast-city/","/tours/belfast-city/"] | only prod: ["../../tours/","../../tours/giants-causeway/","../../tours/giants-causeway/","../../tours/giants-causeway/","../../tours/giants-causeway/#book","../../tours/belfast-city/","../../tours/belfast-city/","../../tours/belfast-city/"] | same set, different order: false
-/cancellation/: old 3 links, prod 3 | only old: ["/terms/"] | only prod: ["../terms/"] | same set, different order: false
-/contact/: old 8 links, prod 8 | only old: ["/contact/email/"] | only prod: ["../contact/email/"] | same set, different order: false
-/belfast-cruise-terminal-transfers/: old 25 links, prod 25 | only old: ["/contact/","/tours/belfast-city/","/tours/giants-causeway/","/tours/","/contact/"] | only prod: ["../contact/","../tours/belfast-city/","../tours/giants-causeway/","../tours/","../contact/"] | same set, different order: false
-/business-class/: old 12 links, prod 11 | only old: ["/contact/","/terms/","/contact/"] | only prod: ["../contact/","../terms/"] | same set, different order: false
-/events/: old 36 links, prod 36 | only old: ["/contact/"] | only prod: ["../contact/"] | same set, different order: false
+
+/: old 94 links, prod 94 | only old: [] | only prod: [] | identical (same hrefs, same order): true
+
+/belfast-grand-central-station-taxi/: old 64 links, prod 64 | only old: [] | only prod: [] | identical (same hrefs, same order): true
+
+/tours/giants-causeway/: old 13 links, prod 13 | only old: [] | only prod: [] | identical (same hrefs, same order): true
+
+/tours/belfast-city/: old 13 links, prod 13 | only old: [] | only prod: [] | identical (same hrefs, same order): true
+
+/tours/game-of-thrones/: old 13 links, prod 13 | only old: [] | only prod: [] | identical (same hrefs, same order): true
+
+/tours/antrim-coast/: old 13 links, prod 13 | only old: [] | only prod: [] | identical (same hrefs, same order): true
+
+/cancellation/: old 3 links, prod 3 | only old: [] | only prod: [] | identical (same hrefs, same order): true
+
+/contact/: old 8 links, prod 8 | only old: [] | only prod: [] | identical (same hrefs, same order): true
+
+/belfast-cruise-terminal-transfers/: old 25 links, prod 25 | only old: [] | only prod: [] | identical (same hrefs, same order): true
+FULL /business-class/
+ old: ["#executive-quote","#bc-services","/photo-credits/","#executive-quote","../contact/","https://wa.me/447549815538?text=Hi%2C%20I'd%20like%20some%20help.","/#quote","/transfers/belfast-to-dublin-airport/","/transfers/dublin-airport-to-belfast/","../terms/","/privacy/","../contact/"]
+ prod: ["#executive-quote","#bc-services","/photo-credits/","#executive-quote","../contact/","https://wa.me/447549815538?text=Hi%2C%20I'd%20like%20some%20help.","/#quote","/transfers/belfast-to-dublin-airport/","/transfers/dublin-airport-to-belfast/","../terms/","/privacy/"]
+/business-class/: old 12 links, prod 11 | only old: [] | only prod: [] | identical (same hrefs, same order): false
+
+/events/: old 36 links, prod 36 | only old: [] | only prod: [] | identical (same hrefs, same order): true
