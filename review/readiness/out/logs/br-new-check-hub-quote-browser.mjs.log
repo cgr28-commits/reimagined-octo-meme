@@ -1,0 +1,8 @@
+PASS chromium 390px /airports/dublin/: quote link, prefill, Select defaults, compact layout, required collection schedule, confirmed total preserved into booking, booking details and back preservation
+PASS chromium 390px /locations/newtownabbey-airport-taxis/: quote link, prefill, Select defaults, compact layout
+PASS chromium 390px /transfers/belfast-to-belfast-city/: quote link, prefill, Select defaults, compact layout, required collection schedule, confirmed total preserved into booking, booking details and back preservation
+PASS chromium 390px /transfers/dublin-airport-to-belfast/: quote link, prefill, Select defaults, compact layout, required collection schedule, confirmed total preserved into booking, booking details and back preservation
+PASS chromium 1280px /airports/dublin/: quote link, prefill, Select defaults, compact layout, required collection schedule, confirmed total preserved into booking, booking details and back preservation
+PASS chromium 1280px /locations/newtownabbey-airport-taxis/: quote link, prefill, Select defaults, compact layout
+PASS chromium 1280px /transfers/belfast-to-belfast-city/: quote link, prefill, Select defaults, compact layout, required collection schedule, confirmed total preserved into booking, booking details and back preservation
+PASS chromium 1280px /transfers/dublin-airport-to-belfast/: quote link, prefill, Select defaults, compact layout, required collection schedule, confirmed total preserved into booking, booking details and back preservation

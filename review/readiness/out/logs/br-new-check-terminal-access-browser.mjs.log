@@ -1,0 +1,14 @@
+node:internal/modules/run_main:123
+    triggerUncaughtException(
+    ^
+
+locator.selectOption: Error: Element is not a <select> element
+Call log:
+  - waiting for locator('#quote-section-passengers')
+    - locator resolved to <output aria-live="polite" data-d2-stepper-value="true" id="quote-section-passengers" aria-labelledby="quote-section-passengers-label">1</output>
+  - attempting select option action
+    - waiting for element to be visible and enabled
+
+    at /home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-terminal-access-browser.mjs:62:51
+
+Node.js v22.23.5

@@ -1,0 +1,30 @@
+locator.click: Timeout 30000ms exceeded.
+Call log:
+  - waiting for getByRole('button', { name: 'Get My Fixed Price' })
+    - locator resolved to <button type="button" data-get-fixed-price="true" aria-describedby="homepage-quote-requirements" class="btn-primary min-h-12 w-full rounded-xl text-base">Get My Fixed Price</button>
+  - attempting click action
+    2 × waiting for element to be visible, enabled and stable
+      - element is visible, enabled and stable
+      - scrolling into view if needed
+      - done scrolling
+      - <p>…</p> from <div class="cookie-wall" data-cookie-consent-overlay="true">…</div> subtree intercepts pointer events
+    - retrying click action
+    - waiting 20ms
+    2 × waiting for element to be visible, enabled and stable
+      - element is visible, enabled and stable
+      - scrolling into view if needed
+      - done scrolling
+      - <p>…</p> from <div class="cookie-wall" data-cookie-consent-overlay="true">…</div> subtree intercepts pointer events
+    - retrying click action
+      - waiting 100ms
+    58 × waiting for element to be visible, enabled and stable
+       - element is visible, enabled and stable
+       - scrolling into view if needed
+       - done scrolling
+       - <p>…</p> from <div class="cookie-wall" data-cookie-consent-overlay="true">…</div> subtree intercepts pointer events
+     - retrying click action
+       - waiting 500ms
+
+    at /home/runner/work/reimagined-octo-meme/reimagined-octo-meme/scripts/check-deferred-quote-flights-browser.cjs:32:72 {
+  name: 'TimeoutError'
+}

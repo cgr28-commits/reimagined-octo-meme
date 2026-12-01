@@ -1,0 +1,8 @@
+{"direction":"belfast-to-cork","width":390,"section":{"x":11,"y":45.375,"width":353,"height":522.046875},"header":{"x":0,"y":0,"width":375,"height":61},"heading":{"x":23,"y":57.375,"width":1,"height":22.09375},"scrollY":200,"href":"http://127.0.0.1:3000/transfers/belfast-to-cork/#quote"}
+PASS 390px belfast-to-cork: hero, layout, quote navigation below header, new Select form, FAQs, reciprocal link, no overflow/errors/live writes
+{"direction":"cork-to-belfast","width":390,"section":{"x":11,"y":45.375,"width":353,"height":522.046875},"header":{"x":0,"y":0,"width":375,"height":61},"heading":{"x":23,"y":57.375,"width":1,"height":22.09375},"scrollY":200,"href":"http://127.0.0.1:3000/transfers/cork-to-belfast/#quote"}
+PASS 390px cork-to-belfast: hero, layout, quote navigation below header, new Select form, FAQs, reciprocal link, no overflow/errors/live writes
+{"direction":"belfast-to-cork","width":1280,"section":null,"header":{"x":0,"y":0,"width":1265,"height":137.890625},"heading":{"x":742.140625,"y":135.96875,"width":197.15625,"height":23.40625},"scrollY":100,"href":"http://127.0.0.1:3000/transfers/belfast-to-cork/#quote"}
+PASS 1280px belfast-to-cork: hero, layout, quote navigation below header, new Select form, FAQs, reciprocal link, no overflow/errors/live writes
+{"direction":"cork-to-belfast","width":1280,"section":null,"header":{"x":0,"y":0,"width":1265,"height":137.890625},"heading":{"x":742.140625,"y":135.96875,"width":197.15625,"height":23.40625},"scrollY":100,"href":"http://127.0.0.1:3000/transfers/cork-to-belfast/#quote"}
+PASS 1280px cork-to-belfast: hero, layout, quote navigation below header, new Select form, FAQs, reciprocal link, no overflow/errors/live writes

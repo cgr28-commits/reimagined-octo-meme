@@ -1,0 +1,26 @@
+fatal: not a tree object: 6fd400514e3f4b9920142c24018434ad306188a3
+Isolated failure state: {"api":[],"failures":[],"settings":{"schemaVersion":1,"bfsMinimumSaloonFareGbp":45,"bhdMinimumSaloonFareGbp":0,"version":1,"saloonFormula":{"enabled":false,"startingChargeGbp":10,"ratePerMileGbp":2.2,"minimumFareGbp":30},"postcodeRules":[],"postcodePricingEnabled":false,"derryCorridor":{"enabled":false,"bfsSaloonFareGbp":159,"belfastSaloonFareGbp":169},"updatedAt":"1970-01-01T00:00:00.000Z","saloon":{"minimumFareGbp":29,"floorMiles":4,"knots":[{"miles":4,"fareGbp":29},{"miles":6,"fareGbp":32},{"miles":8,"fareGbp":35},{"miles":10,"fareGbp":38},{"miles":12,"fareGbp":41},{"miles":15,"fareGbp":46},{"miles":20,"fareGbp":53},{"miles":25,"fareGbp":60},{"miles":30,"fareGbp":67},{"miles":35,"fareGbp":74},{"miles":40,"fareGbp":81},{"miles":50,"fareGbp":96},{"miles":60,"fareGbp":115},{"miles":70,"fareGbp":135},{"miles":80,"fareGbp":157},{"miles":90,"fareGbp":181},{"miles":100,"fareGbp":210}]},"estate":{"upliftGbp":7},"minibus":{"publicEnabled":false,"requestQuote":false,"multiplier":1.55},"executive":{"requestQuote":false,"instantFromMiles":50,"publicEnabled":true,"multiplier":1.5,"minimumFareGbp":75},"returnDiscount":{"rate":0.05},"dublinAirportFareAdjustment":{"rate":0},"evening":{"enabled":false,"surchargeRate":0,"startMinutes":1080,"endMinutes":1320},"specialDateFares":[{"name":"Garth Brooks","enabled":true,"start":"2027-05-21T00:00","end":"2027-05-23T23:59","annual":false,"direction":"to","venue":"Boucher Road","rate":0.25},{"name":"New Year","enabled":true,"start":"2026-12-31T00:00","end":"2027-01-01T23:59","annual":true,"direction":"all","venue":"","rate":0.5}],"christmas":{"enabled":true,"surchargeRate":0.2,"startMonthDay":"12-14","endMonthDay":"12-31"},"night":{"enabled":true,"surchargeRate":0.1,"startMinutes":1320,"endMinutes":360},"weekend":{"enabled":true,"surchargeRate":0.1,"days":[0,6]},"terminalAccess":{"bfsGbp":5,"bhdGbp":4},"meetGreet":{"bfsGbp":15,"bhdGbp":15,"dubGbp":25},"meetGreetEmail":{"enabled":{"BFS":false,"BHD":false,"DUB":false},"enabledSince":{}},"bankHoliday":{"sharesWeekendSurcharge":true,"daytimeExtraSurcharge":false},"surchargeStacking":"highest_applicable","profitability":{"targetHourlyEarningsGbp":40,"minimumSaloonOneWayGbp":38,"dieselPricePerLitreGbp":2,"vehicleMpg":null,"wearAllowancePerMileGbp":0.1,"positioningChargeEnabled":false,"positioningFreeMiles":4,"positioningRatePerMileGbp":1,"positioningA2aEnabled":false,"positioningA2aFreeMiles":4,"positioningA2aRatePerMileGbp":0.5}},"page":null}
+Error: Command failed: git archive --format=tar 6fd400514e3f4b9920142c24018434ad306188a3 src shared workers/addresses/src workers/addresses/shared workers/addresses/tsconfig.json tsconfig.json next.config.ts package.json postcss.config.mjs
+fatal: not a tree object: 6fd400514e3f4b9920142c24018434ad306188a3
+
+    at genericNodeError (node:internal/errors:983:15)
+    at wrappedFn (node:internal/errors:537:14)
+    at checkExecSyncError (node:child_process:916:11)
+    at Object.execFileSync (node:child_process:952:15)
+    at exports.startLegacyHarness (/home/runner/work/reimagined-octo-meme/live/scripts/postcode-legacy-harness.cjs:46:20)
+    at main (/home/runner/work/reimagined-octo-meme/live/scripts/check-postcode-pricing-browser.cjs:40:60)
+    at Object.<anonymous> (/home/runner/work/reimagined-octo-meme/live/scripts/check-postcode-pricing-browser.cjs:173:6)
+    at Module._compile (node:internal/modules/cjs/loader:1781:14)
+    at Object.transformer (/home/runner/work/reimagined-octo-meme/live/node_modules/tsx/dist/register-B1c7OH6V.cjs:22:2188)
+    at Module.load (node:internal/modules/cjs/loader:1505:32) {
+  status: 128,
+  signal: null,
+  output: [
+    null,
+    <Buffer >,
+    <Buffer 66 61 74 61 6c 3a 20 6e 6f 74 20 61 20 74 72 65 65 20 6f 62 6a 65 63 74 3a 20 36 66 64 34 30 30 35 31 34 65 33 66 34 62 39 39 32 30 31 34 32 63 32 34 ... 17 more bytes>
+  ],
+  pid: 34193,
+  stdout: <Buffer >,
+  stderr: <Buffer 66 61 74 61 6c 3a 20 6e 6f 74 20 61 20 74 72 65 65 20 6f 62 6a 65 63 74 3a 20 36 66 64 34 30 30 35 31 34 65 33 66 34 62 39 39 32 30 31 34 32 63 32 34 ... 17 more bytes>
+}

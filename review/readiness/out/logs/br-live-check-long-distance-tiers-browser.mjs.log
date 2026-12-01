@@ -1,0 +1,2 @@
+PASS 390px: add, edit, discard, reviewed preview-only save, reload, existing tiers preserved, invalid fare blocked, no overflow or live writes
+PASS 1280px: add, edit, discard, reviewed preview-only save, reload, existing tiers preserved, invalid fare blocked, no overflow or live writes

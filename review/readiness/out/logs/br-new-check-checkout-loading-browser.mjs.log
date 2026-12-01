@@ -1,0 +1,16 @@
+{"width":390,"scenario":"success","method":"FULL_ONLINE","feedbackMs":32,"totalMs":996,"payments":1}
+{"width":390,"scenario":"success","method":"DEPOSIT_CASH","feedbackMs":31,"totalMs":995,"payments":1}
+{"width":390,"scenario":"slow","method":"FULL_ONLINE","feedbackMs":33,"totalMs":9143,"payments":1}
+{"width":390,"scenario":"slow","method":"DEPOSIT_CASH","feedbackMs":31,"totalMs":9145,"payments":1}
+{"width":390,"scenario":"uncertain","method":"FULL_ONLINE","feedbackMs":30,"totalMs":1556,"payments":1}
+{"width":390,"scenario":"uncertain","method":"DEPOSIT_CASH","feedbackMs":31,"totalMs":1554,"payments":1}
+{"width":390,"scenario":"rejected","method":"FULL_ONLINE","feedbackMs":30,"totalMs":1364,"payments":1}
+{"width":390,"scenario":"rejected","method":"DEPOSIT_CASH","feedbackMs":30,"totalMs":1362,"payments":1}
+{"width":1440,"scenario":"success","method":"FULL_ONLINE","feedbackMs":53,"totalMs":1393,"payments":1}
+{"width":1440,"scenario":"success","method":"DEPOSIT_CASH","feedbackMs":42,"totalMs":1372,"payments":1}
+{"width":1440,"scenario":"slow","method":"FULL_ONLINE","feedbackMs":43,"totalMs":9387,"payments":1}
+{"width":1440,"scenario":"slow","method":"DEPOSIT_CASH","feedbackMs":45,"totalMs":9376,"payments":1}
+{"width":1440,"scenario":"uncertain","method":"FULL_ONLINE","feedbackMs":41,"totalMs":1624,"payments":1}
+{"width":1440,"scenario":"uncertain","method":"DEPOSIT_CASH","feedbackMs":60,"totalMs":1638,"payments":1}
+{"width":1440,"scenario":"rejected","method":"FULL_ONLINE","feedbackMs":54,"totalMs":1397,"payments":1}
+{"width":1440,"scenario":"rejected","method":"DEPOSIT_CASH","feedbackMs":56,"totalMs":1405,"payments":1}

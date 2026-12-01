@@ -1,0 +1,2 @@
+PASS 390px: direct visit/loading/pending/error cannot show success; verified paid/deposit show MAT number, payment reference and correct balances; no overflow
+PASS 1280px: direct visit/loading/pending/error cannot show success; verified paid/deposit show MAT number, payment reference and correct balances; no overflow

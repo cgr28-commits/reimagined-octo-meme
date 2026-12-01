@@ -68,15 +68,15 @@
             "distanceKm": 25.83,
             "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
             "stageMs": {
-              "route": 776,
-              "pricing": 776,
-              "fare": 992,
+              "route": 651,
+              "pricing": 651,
+              "fare": 835,
               "availability": 0,
-              "settings": 992,
-              "total": 992
+              "settings": 835,
+              "total": 835
             }
           },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDg3MSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJTdGFuZGFyZCBTYWxvb24gKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6NTMsImFpcnBvcnRGaXhlZENvc3RzR2JwIjowLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjAsInRyYW5zZmVyQW1vdW50R2JwIjo1MywiZGlzdGFuY2VLbSI6MjUuODM0LCJkdXJhdGlvbk1pbnV0ZXMiOjI1LjEzMTY2NjY2NjY2NjY2OH0.MLw0Pf6o1J4TG4ZHIzPo-UH0Atoxr2brKj9mcxrqaDM",
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODE2MiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJTdGFuZGFyZCBTYWxvb24gKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6NTMsImFpcnBvcnRGaXhlZENvc3RzR2JwIjowLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjAsInRyYW5zZmVyQW1vdW50R2JwIjo1MywiZGlzdGFuY2VLbSI6MjUuODM0LCJkdXJhdGlvbk1pbnV0ZXMiOjI1LjEzMTY2NjY2NjY2NjY2OH0.vVVjP-WtLYxh-6SgwBeDRqVl6EYRtAPNxoNk7N7aULQ",
           "minimumBookingNoticeHours": 3,
           "minibusMinimumBookingNoticeHours": 12,
           "depositCash": {
@@ -140,15 +140,15 @@
             "distanceKm": 25.83,
             "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
             "stageMs": {
-              "route": 787,
-              "pricing": 787,
-              "fare": 1040,
+              "route": 665,
+              "pricing": 665,
+              "fare": 876,
               "availability": 0,
-              "settings": 1040,
-              "total": 1040
+              "settings": 876,
+              "total": 876
             }
           },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDg3MSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJFc3RhdGUgQ2FyICgx4oCTNCBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjEyOjAwIiwicmV0dXJuSm91cm5leSI6ZmFsc2UsInJldHVybkRhdGUiOiIiLCJyZXR1cm5UaW1lIjoiIiwiam91cm5leUZhcmVHYnAiOjYzLCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6MCwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6NjMsImRpc3RhbmNlS20iOjI1LjgzNCwiZHVyYXRpb25NaW51dGVzIjoyNS4xMzE2NjY2NjY2NjY2Njh9.tQTJc09H2s8aK-PVuxECiWx44Lp6v106H1bwllB3FxY",
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODE2MywicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJFc3RhdGUgQ2FyICgx4oCTNCBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjEyOjAwIiwicmV0dXJuSm91cm5leSI6ZmFsc2UsInJldHVybkRhdGUiOiIiLCJyZXR1cm5UaW1lIjoiIiwiam91cm5leUZhcmVHYnAiOjYzLCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6MCwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6NjMsImRpc3RhbmNlS20iOjI1LjgzNCwiZHVyYXRpb25NaW51dGVzIjoyNS4xMzE2NjY2NjY2NjY2Njh9.XIyJqnCZReq1KoMIItaGyehb75ZjpJPxHkPQb_8vNkU",
           "minimumBookingNoticeHours": 3,
           "minibusMinimumBookingNoticeHours": 12,
           "depositCash": {
@@ -206,21 +206,21 @@
             "fromAirport": false,
             "airportCodeSource": "addresses",
             "routeMetricsSource": "worker",
-            "routeReused": false,
+            "routeReused": true,
             "routeMiles": 16.1,
             "routeDurationMinutes": 25.1,
             "distanceKm": 25.83,
             "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
             "stageMs": {
-              "route": 664,
-              "pricing": 664,
-              "fare": 872,
+              "route": 653,
+              "pricing": 653,
+              "fare": 890,
               "availability": 0,
-              "settings": 872,
-              "total": 872
+              "settings": 890,
+              "total": 890
             }
           },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDg3MSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJNaW5pYnVzICg14oCTNyBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjEyOjAwIiwicmV0dXJuSm91cm5leSI6ZmFsc2UsInJldHVybkRhdGUiOiIiLCJyZXR1cm5UaW1lIjoiIiwiam91cm5leUZhcmVHYnAiOjg3LjgsImFpcnBvcnRGaXhlZENvc3RzR2JwIjowLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjAsInRyYW5zZmVyQW1vdW50R2JwIjo4Ny44LCJkaXN0YW5jZUttIjoyNS44MzQsImR1cmF0aW9uTWludXRlcyI6MjUuMTMxNjY2NjY2NjY2NjY4fQ.OBNOyl-rjYyC2Q4JLM3jVz-NLcSMasHaOXSEErw8AxI",
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODE2MywicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJNaW5pYnVzICg14oCTNyBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjEyOjAwIiwicmV0dXJuSm91cm5leSI6ZmFsc2UsInJldHVybkRhdGUiOiIiLCJyZXR1cm5UaW1lIjoiIiwiam91cm5leUZhcmVHYnAiOjg3LjgsImFpcnBvcnRGaXhlZENvc3RzR2JwIjowLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjAsInRyYW5zZmVyQW1vdW50R2JwIjo4Ny44LCJkaXN0YW5jZUttIjoyNS44MzQsImR1cmF0aW9uTWludXRlcyI6MjUuMTMxNjY2NjY2NjY2NjY4fQ.Srx9ZpnvIVmGLJeZ-WROcTM8uCLDXwuiz5CIWCh5k0Q",
           "minimumBookingNoticeHours": 3,
           "minibusMinimumBookingNoticeHours": 12,
           "depositCash": {
@@ -274,80 +274,6 @@
     "calls": [
       {
         "request": {
-          "vehicleType": "Estate Car (1–4 passengers)",
-          "returnJourney": true,
-          "passengers": 2,
-          "outboundDate": "2027-01-13",
-          "outboundTime": "12:00"
-        },
-        "response": {
-          "ok": true,
-          "amount": 119.7,
-          "amountLabel": "£119.70",
-          "preserveBfsMinimumPence": false,
-          "currency": "GBP",
-          "vehicleType": "Estate Car (1–4 passengers)",
-          "premiumApplied": false,
-          "returnJourney": true,
-          "journeyFareGbp": 119.7,
-          "nightWeekendSurchargeGbp": 0,
-          "airportFixedCostsGbp": 0,
-          "outboundOneWayBeforeAccessGbp": 63,
-          "returnOneWayBeforeAccessGbp": 63,
-          "outboundFixedGbp": 0,
-          "returnFixedGbp": 0,
-          "source": "website-pricing-engine",
-          "needsLuggageCapacityConfirmation": false,
-          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
-          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
-          "vehicleChoice": "Saloon",
-          "diagnostics": {
-            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
-            "dropoffAddress": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK",
-            "pickupLat": 54.5966472,
-            "pickupLng": -5.9300676999999995,
-            "dropoffLat": 54.6575,
-            "dropoffLng": -6.2158,
-            "airportCode": "BFS",
-            "fromAirport": false,
-            "airportCodeSource": "addresses",
-            "routeMetricsSource": "worker",
-            "routeReused": false,
-            "routeMiles": 16.1,
-            "routeDurationMinutes": 25.1,
-            "distanceKm": 25.83,
-            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
-            "stageMs": {
-              "route": 810,
-              "pricing": 810,
-              "fare": 950,
-              "availability": 0,
-              "settings": 950,
-              "total": 950
-            }
-          },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDg4NCwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJFc3RhdGUgQ2FyICgx4oCTNCBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjEyOjAwIiwicmV0dXJuSm91cm5leSI6dHJ1ZSwicmV0dXJuRGF0ZSI6IjIwMjctMDEtMjAiLCJyZXR1cm5UaW1lIjoiMTU6MDAiLCJqb3VybmV5RmFyZUdicCI6MTE5LjcsImFpcnBvcnRGaXhlZENvc3RzR2JwIjowLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjAsInRyYW5zZmVyQW1vdW50R2JwIjoxMTkuNywiZGlzdGFuY2VLbSI6MjUuODM0LCJkdXJhdGlvbk1pbnV0ZXMiOjI1LjEzMTY2NjY2NjY2NjY2OH0.gfBomGcDc688ez8RVfi-FT_xpGVUEkoQKbofh5HBH6c",
-          "minimumBookingNoticeHours": 3,
-          "minibusMinimumBookingNoticeHours": 12,
-          "depositCash": {
-            "enabled": false,
-            "eligible": false,
-            "percent": 30,
-            "minimumGbp": 25,
-            "totalFare": 119.7,
-            "depositGbp": 36.7,
-            "cashDueGbp": 83
-          },
-          "ownerAvailability": {
-            "state": "available",
-            "blocked": false,
-            "code": null,
-            "customerMessage": null
-          }
-        }
-      },
-      {
-        "request": {
           "vehicleType": "Standard Saloon (1–4 passengers)",
           "returnJourney": true,
           "passengers": 2,
@@ -392,15 +318,15 @@
             "distanceKm": 25.83,
             "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
             "stageMs": {
-              "route": 722,
-              "pricing": 722,
-              "fare": 1222,
+              "route": 678,
+              "pricing": 678,
+              "fare": 823,
               "availability": 0,
-              "settings": 1222,
-              "total": 1222
+              "settings": 823,
+              "total": 823
             }
           },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDg4NCwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJTdGFuZGFyZCBTYWxvb24gKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5Ijp0cnVlLCJyZXR1cm5EYXRlIjoiMjAyNy0wMS0yMCIsInJldHVyblRpbWUiOiIxNTowMCIsImpvdXJuZXlGYXJlR2JwIjoxMDAuNywiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjAsIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MCwidHJhbnNmZXJBbW91bnRHYnAiOjEwMC43LCJkaXN0YW5jZUttIjoyNS44MzQsImR1cmF0aW9uTWludXRlcyI6MjUuMTMxNjY2NjY2NjY2NjY4fQ.yDoWFjEtoO6HTT44hHSCF71Tc2XBpYTcnPtLJH9lJmo",
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODE3NiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJTdGFuZGFyZCBTYWxvb24gKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5Ijp0cnVlLCJyZXR1cm5EYXRlIjoiMjAyNy0wMS0yMCIsInJldHVyblRpbWUiOiIxNTowMCIsImpvdXJuZXlGYXJlR2JwIjoxMDAuNywiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjAsIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MCwidHJhbnNmZXJBbW91bnRHYnAiOjEwMC43LCJkaXN0YW5jZUttIjoyNS44MzQsImR1cmF0aW9uTWludXRlcyI6MjUuMTMxNjY2NjY2NjY2NjY4fQ.Kb7yilp8r92UXGqsCsOL1UnibFQNEuijZqnzBzXC8yE",
           "minimumBookingNoticeHours": 3,
           "minibusMinimumBookingNoticeHours": 12,
           "depositCash": {
@@ -411,6 +337,80 @@
             "totalFare": 100.7,
             "depositGbp": 30.7,
             "cashDueGbp": 70
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "returnJourney": true,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 119.7,
+          "amountLabel": "£119.70",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "premiumApplied": false,
+          "returnJourney": true,
+          "journeyFareGbp": 119.7,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 0,
+          "outboundOneWayBeforeAccessGbp": 63,
+          "returnOneWayBeforeAccessGbp": 63,
+          "outboundFixedGbp": 0,
+          "returnFixedGbp": 0,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Saloon",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 54.6575,
+            "dropoffLng": -6.2158,
+            "airportCode": "BFS",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": true,
+            "routeMiles": 16.1,
+            "routeDurationMinutes": 25.1,
+            "distanceKm": 25.83,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 686,
+              "pricing": 686,
+              "fare": 867,
+              "availability": 0,
+              "settings": 867,
+              "total": 867
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODE3NiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJFc3RhdGUgQ2FyICgx4oCTNCBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjEyOjAwIiwicmV0dXJuSm91cm5leSI6dHJ1ZSwicmV0dXJuRGF0ZSI6IjIwMjctMDEtMjAiLCJyZXR1cm5UaW1lIjoiMTU6MDAiLCJqb3VybmV5RmFyZUdicCI6MTE5LjcsImFpcnBvcnRGaXhlZENvc3RzR2JwIjowLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjAsInRyYW5zZmVyQW1vdW50R2JwIjoxMTkuNywiZGlzdGFuY2VLbSI6MjUuODM0LCJkdXJhdGlvbk1pbnV0ZXMiOjI1LjEzMTY2NjY2NjY2NjY2OH0.uH09puPP_kBXqhUcJ0IBR7fHuSyjro8LA7ZJvvoLvhg",
+          "minimumBookingNoticeHours": 3,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 119.7,
+            "depositGbp": 36.7,
+            "cashDueGbp": 83
           },
           "ownerAvailability": {
             "state": "available",
@@ -466,15 +466,15 @@
             "distanceKm": 25.83,
             "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
             "stageMs": {
-              "route": 712,
-              "pricing": 712,
-              "fare": 1310,
+              "route": 685,
+              "pricing": 685,
+              "fare": 898,
               "availability": 0,
-              "settings": 1310,
-              "total": 1310
+              "settings": 898,
+              "total": 898
             }
           },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDg4NCwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJNaW5pYnVzICg14oCTNyBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjEyOjAwIiwicmV0dXJuSm91cm5leSI6dHJ1ZSwicmV0dXJuRGF0ZSI6IjIwMjctMDEtMjAiLCJyZXR1cm5UaW1lIjoiMTU6MDAiLCJqb3VybmV5RmFyZUdicCI6MTY2LjgyLCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6MCwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MTY2LjgyLCJkaXN0YW5jZUttIjoyNS44MzQsImR1cmF0aW9uTWludXRlcyI6MjUuMTMxNjY2NjY2NjY2NjY4fQ.YWIPYIlk5U2t431jnHUE0kFsbATrDYgqvbc1ygYKBnE",
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODE3NiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJNaW5pYnVzICg14oCTNyBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjEyOjAwIiwicmV0dXJuSm91cm5leSI6dHJ1ZSwicmV0dXJuRGF0ZSI6IjIwMjctMDEtMjAiLCJyZXR1cm5UaW1lIjoiMTU6MDAiLCJqb3VybmV5RmFyZUdicCI6MTY2LjgyLCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6MCwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MTY2LjgyLCJkaXN0YW5jZUttIjoyNS44MzQsImR1cmF0aW9uTWludXRlcyI6MjUuMTMxNjY2NjY2NjY2NjY4fQ.umUksWDa3Mv4kF8OaOMNYChjt9BV1TCH0eq9l1odcKE",
           "minimumBookingNoticeHours": 3,
           "minibusMinimumBookingNoticeHours": 12,
           "depositCash": {
@@ -528,78 +528,6 @@
     "calls": [
       {
         "request": {
-          "vehicleType": "Minibus (5–7 passengers)",
-          "returnJourney": false,
-          "passengers": 2,
-          "outboundDate": "2027-01-13",
-          "outboundTime": "02:30"
-        },
-        "response": {
-          "ok": true,
-          "amount": 105.36,
-          "amountLabel": "£105.36",
-          "preserveBfsMinimumPence": false,
-          "currency": "GBP",
-          "vehicleType": "Minibus (5–7 passengers)",
-          "premiumApplied": true,
-          "returnJourney": false,
-          "journeyFareGbp": 105.36,
-          "nightWeekendSurchargeGbp": 17.56,
-          "airportFixedCostsGbp": 0,
-          "outboundOneWayBeforeAccessGbp": 105.36,
-          "outboundFixedGbp": 0,
-          "source": "website-pricing-engine",
-          "needsLuggageCapacityConfirmation": false,
-          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
-          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
-          "vehicleChoice": "Minibus",
-          "diagnostics": {
-            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
-            "dropoffAddress": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK",
-            "pickupLat": 54.5966472,
-            "pickupLng": -5.9300676999999995,
-            "dropoffLat": 54.6575,
-            "dropoffLng": -6.2158,
-            "airportCode": "BFS",
-            "fromAirport": false,
-            "airportCodeSource": "addresses",
-            "routeMetricsSource": "worker",
-            "routeReused": false,
-            "routeMiles": 16.1,
-            "routeDurationMinutes": 25.1,
-            "distanceKm": 25.83,
-            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
-            "stageMs": {
-              "route": 917,
-              "pricing": 917,
-              "fare": 1087,
-              "availability": 0,
-              "settings": 1087,
-              "total": 1087
-            }
-          },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDg5NiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJNaW5pYnVzICg14oCTNyBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjAyOjMwIiwicmV0dXJuSm91cm5leSI6ZmFsc2UsInJldHVybkRhdGUiOiIiLCJyZXR1cm5UaW1lIjoiIiwiam91cm5leUZhcmVHYnAiOjEwNS4zNiwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjAsIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MTcuNTYsInRyYW5zZmVyQW1vdW50R2JwIjoxMDUuMzYsImRpc3RhbmNlS20iOjI1LjgzNCwiZHVyYXRpb25NaW51dGVzIjoyNS4xMzE2NjY2NjY2NjY2Njh9.5WCxo4XBvDIZurUhoXGpYC29dIck5arxlSBdwigU0iY",
-          "minimumBookingNoticeHours": 3,
-          "minibusMinimumBookingNoticeHours": 12,
-          "depositCash": {
-            "enabled": false,
-            "eligible": false,
-            "percent": 30,
-            "minimumGbp": 25,
-            "totalFare": 105.36,
-            "depositGbp": 32.36,
-            "cashDueGbp": 73
-          },
-          "ownerAvailability": {
-            "state": "available",
-            "blocked": false,
-            "code": null,
-            "customerMessage": null
-          }
-        }
-      },
-      {
-        "request": {
           "vehicleType": "Estate Car (1–4 passengers)",
           "returnJourney": false,
           "passengers": 2,
@@ -636,21 +564,21 @@
             "fromAirport": false,
             "airportCodeSource": "addresses",
             "routeMetricsSource": "worker",
-            "routeReused": true,
+            "routeReused": false,
             "routeMiles": 16.1,
             "routeDurationMinutes": 25.1,
             "distanceKm": 25.83,
             "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
             "stageMs": {
-              "route": 909,
-              "pricing": 909,
-              "fare": 1111,
+              "route": 691,
+              "pricing": 691,
+              "fare": 1219,
               "availability": 0,
-              "settings": 1111,
-              "total": 1111
+              "settings": 1219,
+              "total": 1219
             }
           },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDg5NiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJFc3RhdGUgQ2FyICgx4oCTNCBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjAyOjMwIiwicmV0dXJuSm91cm5leSI6ZmFsc2UsInJldHVybkRhdGUiOiIiLCJyZXR1cm5UaW1lIjoiIiwiam91cm5leUZhcmVHYnAiOjc1LjYsImFpcnBvcnRGaXhlZENvc3RzR2JwIjowLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjEyLjYsInRyYW5zZmVyQW1vdW50R2JwIjo3NS42LCJkaXN0YW5jZUttIjoyNS44MzQsImR1cmF0aW9uTWludXRlcyI6MjUuMTMxNjY2NjY2NjY2NjY4fQ.nSrbCIELzyrzFG2qmhValOPUnKyZkDC8gn2WF-2eNJk",
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODE4OCwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJFc3RhdGUgQ2FyICgx4oCTNCBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjAyOjMwIiwicmV0dXJuSm91cm5leSI6ZmFsc2UsInJldHVybkRhdGUiOiIiLCJyZXR1cm5UaW1lIjoiIiwiam91cm5leUZhcmVHYnAiOjc1LjYsImFpcnBvcnRGaXhlZENvc3RzR2JwIjowLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjEyLjYsInRyYW5zZmVyQW1vdW50R2JwIjo3NS42LCJkaXN0YW5jZUttIjoyNS44MzQsImR1cmF0aW9uTWludXRlcyI6MjUuMTMxNjY2NjY2NjY2NjY4fQ.OWzhd_2h44xsBK9cmjaPPLdBKikymaONevfm8CknBbI",
           "minimumBookingNoticeHours": 3,
           "minibusMinimumBookingNoticeHours": 12,
           "depositCash": {
@@ -714,15 +642,15 @@
             "distanceKm": 25.83,
             "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
             "stageMs": {
-              "route": 918,
-              "pricing": 918,
-              "fare": 1148,
+              "route": 703,
+              "pricing": 703,
+              "fare": 1255,
               "availability": 0,
-              "settings": 1148,
-              "total": 1148
+              "settings": 1255,
+              "total": 1255
             }
           },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDg5NiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJTdGFuZGFyZCBTYWxvb24gKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMDI6MzAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6NjMuNiwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjAsIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MTAuNiwidHJhbnNmZXJBbW91bnRHYnAiOjYzLjYsImRpc3RhbmNlS20iOjI1LjgzNCwiZHVyYXRpb25NaW51dGVzIjoyNS4xMzE2NjY2NjY2NjY2Njh9.Mp4aBt39-Ds3Qz8q6vTF2GgtNYA4-eQiQuRD7SGnADE",
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODE4OCwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJTdGFuZGFyZCBTYWxvb24gKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMDI6MzAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6NjMuNiwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjAsIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MTAuNiwidHJhbnNmZXJBbW91bnRHYnAiOjYzLjYsImRpc3RhbmNlS20iOjI1LjgzNCwiZHVyYXRpb25NaW51dGVzIjoyNS4xMzE2NjY2NjY2NjY2Njh9.zXV3HckTatKnEfD5YKmCAynlZqCTiIMWNMQvc3Tmqjo",
           "minimumBookingNoticeHours": 3,
           "minibusMinimumBookingNoticeHours": 12,
           "depositCash": {
@@ -733,6 +661,78 @@
             "totalFare": 63.6,
             "depositGbp": 25.6,
             "cashDueGbp": 38
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Minibus (5–7 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "02:30"
+        },
+        "response": {
+          "ok": true,
+          "amount": 105.36,
+          "amountLabel": "£105.36",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Minibus (5–7 passengers)",
+          "premiumApplied": true,
+          "returnJourney": false,
+          "journeyFareGbp": 105.36,
+          "nightWeekendSurchargeGbp": 17.56,
+          "airportFixedCostsGbp": 0,
+          "outboundOneWayBeforeAccessGbp": 105.36,
+          "outboundFixedGbp": 0,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Minibus",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 54.6575,
+            "dropoffLng": -6.2158,
+            "airportCode": "BFS",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": true,
+            "routeMiles": 16.1,
+            "routeDurationMinutes": 25.1,
+            "distanceKm": 25.83,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 706,
+              "pricing": 706,
+              "fare": 1299,
+              "availability": 0,
+              "settings": 1299,
+              "total": 1299
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODE4OCwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSnk0ZEtzakpWWUVnUm50YW9UQzRVNWd3IiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiQmVsZmFzdCBJbnRlcm5hdGlvbmFsIEFpcnBvcnQsIEFpcnBvcnQgUmQsIEFsZGVyZ3JvdmUgQlQyOSA0QUIsIFVLIiwidmVoaWNsZVR5cGUiOiJNaW5pYnVzICg14oCTNyBwYXNzZW5nZXJzKSIsInBhc3NlbmdlcnMiOjIsInN1aXRjYXNlcyI6MSwib3V0Ym91bmREYXRlIjoiMjAyNy0wMS0xMyIsIm91dGJvdW5kVGltZSI6IjAyOjMwIiwicmV0dXJuSm91cm5leSI6ZmFsc2UsInJldHVybkRhdGUiOiIiLCJyZXR1cm5UaW1lIjoiIiwiam91cm5leUZhcmVHYnAiOjEwNS4zNiwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjAsIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MTcuNTYsInRyYW5zZmVyQW1vdW50R2JwIjoxMDUuMzYsImRpc3RhbmNlS20iOjI1LjgzNCwiZHVyYXRpb25NaW51dGVzIjoyNS4xMzE2NjY2NjY2NjY2Njh9.fhAohth9w9EtRbFCxNOTkyIIEDSKZxCN0Pnos_GUVug",
+          "minimumBookingNoticeHours": 3,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 105.36,
+            "depositGbp": 32.36,
+            "cashDueGbp": 73
           },
           "ownerAvailability": {
             "state": "available",
@@ -774,6 +774,78 @@
     "breakdown": "Belfast City Hall Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK Dublin Airport Dublin Airport, Co. Dublin, Ireland PICKUP 13 Jan 2027 · 12:00 Saloon · 2 passengers · 1 suitcase Fixed price, confirmed before you pay Your pickup: up to 10 minutes complimentary waiting Dublin Airport drop-off is included in your transfer price. M1 tolls (£4) are included. Edit journey Hide price breakdown Journey fare £230 Airport / barrier charges +£4 Total to pay Secure booking £234 100% Refund — Cancel 24+ Hours Before Pickup I agree to the Terms & Conditions, Cancellation Policy and Privacy Policy. Send me occasional offers and travel updates (optional) Your transfer is reserved for your selected pickup time. Choose how you'd like to pay Pay a deposit 20% TODAY £47.00 today £187.00 by card 7 days before Pay in Full Online £234.00 today Nothing to pay on the day To pay, please add your full name, a valid mobile number and a valid email address, and tick to agree to the terms. Pay £234.00 & Confirm Booking Secure payment by Stripe Email my quote Start over",
     "ok": true,
     "calls": [
+      {
+        "request": {
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 243.65,
+          "amountLabel": "£243.65",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Estate Car (1–4 passengers)",
+          "premiumApplied": false,
+          "returnJourney": false,
+          "journeyFareGbp": 239.65,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 4,
+          "outboundOneWayBeforeAccessGbp": 243.65,
+          "outboundFixedGbp": 4,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Saloon",
+          "diagnostics": {
+            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "dropoffAddress": "Dublin Airport, Co. Dublin, Ireland",
+            "pickupLat": 54.5966472,
+            "pickupLng": -5.9300676999999995,
+            "dropoffLat": 53.4264,
+            "dropoffLng": -6.2499,
+            "airportCode": "DUB",
+            "fromAirport": false,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": false,
+            "routeMiles": 98.6,
+            "routeDurationMinutes": 110.5,
+            "distanceKm": 158.73,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 789,
+              "pricing": 789,
+              "fare": 955,
+              "availability": 0,
+              "settings": 955,
+              "total": 955
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODE5OSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6IkVzdGF0ZSBDYXIgKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6MjM5LjY1LCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6NCwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MjQzLjY1LCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.Mc7dfZ1cj84zOpCnFa7dwaR11QenmZk9clODQsqbZRM",
+          "minimumBookingNoticeHours": 3,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 243.65,
+            "depositGbp": 73.65,
+            "cashDueGbp": 170
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
       {
         "request": {
           "vehicleType": "Standard Saloon (1–4 passengers)",
@@ -818,15 +890,15 @@
             "distanceKm": 158.73,
             "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
             "stageMs": {
-              "route": 578,
-              "pricing": 578,
-              "fare": 764,
+              "route": 747,
+              "pricing": 747,
+              "fare": 942,
               "availability": 0,
-              "settings": 764,
-              "total": 764
+              "settings": 942,
+              "total": 942
             }
           },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDkwNiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6IlN0YW5kYXJkIFNhbG9vbiAoMeKAkzQgcGFzc2VuZ2VycykiLCJwYXNzZW5nZXJzIjoyLCJzdWl0Y2FzZXMiOjEsIm91dGJvdW5kRGF0ZSI6IjIwMjctMDEtMTMiLCJvdXRib3VuZFRpbWUiOiIxMjowMCIsInJldHVybkpvdXJuZXkiOmZhbHNlLCJyZXR1cm5EYXRlIjoiIiwicmV0dXJuVGltZSI6IiIsImpvdXJuZXlGYXJlR2JwIjoyMzAuNCwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjQsIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MCwidHJhbnNmZXJBbW91bnRHYnAiOjIzNC40LCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.WB2dY6qlM-EHnzvzn86zPVTGaZasIowpokJe_wbBVr4",
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODE5OSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6IlN0YW5kYXJkIFNhbG9vbiAoMeKAkzQgcGFzc2VuZ2VycykiLCJwYXNzZW5nZXJzIjoyLCJzdWl0Y2FzZXMiOjEsIm91dGJvdW5kRGF0ZSI6IjIwMjctMDEtMTMiLCJvdXRib3VuZFRpbWUiOiIxMjowMCIsInJldHVybkpvdXJuZXkiOmZhbHNlLCJyZXR1cm5EYXRlIjoiIiwicmV0dXJuVGltZSI6IiIsImpvdXJuZXlGYXJlR2JwIjoyMzAuNCwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjQsIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MCwidHJhbnNmZXJBbW91bnRHYnAiOjIzNC40LCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.JnxNKYhBuqQDO1HlzpyXIz2_A9mX5KzIGQRy4k0xtEA",
           "minimumBookingNoticeHours": 3,
           "minibusMinimumBookingNoticeHours": 12,
           "depositCash": {
@@ -890,15 +962,15 @@
             "distanceKm": 158.73,
             "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
             "stageMs": {
-              "route": 570,
-              "pricing": 570,
-              "fare": 789,
+              "route": 762,
+              "pricing": 762,
+              "fare": 917,
               "availability": 0,
-              "settings": 789,
-              "total": 789
+              "settings": 917,
+              "total": 917
             }
           },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDkwNiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6Ik1pbmlidXMgKDXigJM3IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6MzM1LjExLCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6NCwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MzM5LjExLCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.q7elBUQecjhLXlijGVGHMFc-h_mKwQ_CCypJVMGsDgI",
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODE5OSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6Ik1pbmlidXMgKDXigJM3IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6MzM1LjExLCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6NCwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MzM5LjExLCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.2JOyy5PVeXygxzBTmTOGmzAoCNW-3l2QO7JkaLP-wxY",
           "minimumBookingNoticeHours": 3,
           "minibusMinimumBookingNoticeHours": 12,
           "depositCash": {
@@ -909,78 +981,6 @@
             "totalFare": 339.11,
             "depositGbp": 102.11,
             "cashDueGbp": 237
-          },
-          "ownerAvailability": {
-            "state": "available",
-            "blocked": false,
-            "code": null,
-            "customerMessage": null
-          }
-        }
-      },
-      {
-        "request": {
-          "vehicleType": "Estate Car (1–4 passengers)",
-          "returnJourney": false,
-          "passengers": 2,
-          "outboundDate": "2027-01-13",
-          "outboundTime": "12:00"
-        },
-        "response": {
-          "ok": true,
-          "amount": 243.65,
-          "amountLabel": "£243.65",
-          "preserveBfsMinimumPence": false,
-          "currency": "GBP",
-          "vehicleType": "Estate Car (1–4 passengers)",
-          "premiumApplied": false,
-          "returnJourney": false,
-          "journeyFareGbp": 239.65,
-          "nightWeekendSurchargeGbp": 0,
-          "airportFixedCostsGbp": 4,
-          "outboundOneWayBeforeAccessGbp": 243.65,
-          "outboundFixedGbp": 4,
-          "source": "website-pricing-engine",
-          "needsLuggageCapacityConfirmation": false,
-          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
-          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
-          "vehicleChoice": "Saloon",
-          "diagnostics": {
-            "pickupAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
-            "dropoffAddress": "Dublin Airport, Co. Dublin, Ireland",
-            "pickupLat": 54.5966472,
-            "pickupLng": -5.9300676999999995,
-            "dropoffLat": 53.4264,
-            "dropoffLng": -6.2499,
-            "airportCode": "DUB",
-            "fromAirport": false,
-            "airportCodeSource": "addresses",
-            "routeMetricsSource": "worker",
-            "routeReused": true,
-            "routeMiles": 98.6,
-            "routeDurationMinutes": 110.5,
-            "distanceKm": 158.73,
-            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
-            "stageMs": {
-              "route": 539,
-              "pricing": 539,
-              "fare": 828,
-              "availability": 0,
-              "settings": 828,
-              "total": 828
-            }
-          },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDkwNiwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6IkVzdGF0ZSBDYXIgKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6MjM5LjY1LCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6NCwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MjQzLjY1LCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.P6A6NK_4bQIj8zzHUnkgq6v3SmjGQ8FS3AtrXi-CrYU",
-          "minimumBookingNoticeHours": 3,
-          "minibusMinimumBookingNoticeHours": 12,
-          "depositCash": {
-            "enabled": false,
-            "eligible": false,
-            "percent": 30,
-            "minimumGbp": 25,
-            "totalFare": 243.65,
-            "depositGbp": 73.65,
-            "cashDueGbp": 170
           },
           "ownerAvailability": {
             "state": "available",
@@ -1024,78 +1024,6 @@
     "calls": [
       {
         "request": {
-          "vehicleType": "Minibus (5–7 passengers)",
-          "returnJourney": false,
-          "passengers": 2,
-          "outboundDate": "2027-01-13",
-          "outboundTime": "12:00"
-        },
-        "response": {
-          "ok": true,
-          "amount": 344.11,
-          "amountLabel": "£344.11",
-          "preserveBfsMinimumPence": false,
-          "currency": "GBP",
-          "vehicleType": "Minibus (5–7 passengers)",
-          "premiumApplied": false,
-          "returnJourney": false,
-          "journeyFareGbp": 335.11,
-          "nightWeekendSurchargeGbp": 0,
-          "airportFixedCostsGbp": 9,
-          "outboundOneWayBeforeAccessGbp": 344.11,
-          "outboundFixedGbp": 9,
-          "source": "website-pricing-engine",
-          "needsLuggageCapacityConfirmation": false,
-          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
-          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
-          "vehicleChoice": "Minibus",
-          "diagnostics": {
-            "pickupAddress": "Dublin Airport, Co. Dublin, Ireland",
-            "dropoffAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
-            "pickupLat": 53.4264,
-            "pickupLng": -6.2499,
-            "dropoffLat": 54.5966472,
-            "dropoffLng": -5.9300676999999995,
-            "airportCode": "DUB",
-            "fromAirport": true,
-            "airportCodeSource": "addresses",
-            "routeMetricsSource": "worker",
-            "routeReused": false,
-            "routeMiles": 98.9,
-            "routeDurationMinutes": 111,
-            "distanceKm": 159.17,
-            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
-            "stageMs": {
-              "route": 785,
-              "pricing": 785,
-              "fare": 951,
-              "availability": 0,
-              "settings": 951,
-              "total": 951
-            }
-          },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDkxNywicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpVVTFfMXBKWlowZ1IzdlF2TDdHcWowVSIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSm9VS0NMRllJWVVnUkNLU3RvSnNfa2dvIiwicGlja3VwQWRkcmVzcyI6IkR1YmxpbiBBaXJwb3J0LCBDby4gRHVibGluLCBJcmVsYW5kIiwiZHJvcG9mZkFkZHJlc3MiOiJCZWxmYXN0IENpdHkgSGFsbCwgRG9uZWdhbGwgU3F1YXJlIE4sIEJlbGZhc3QgQlQxIDVHUywgVUsiLCJ2ZWhpY2xlVHlwZSI6Ik1pbmlidXMgKDXigJM3IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6MzM1LjExLCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6OSwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MzQ0LjExLCJkaXN0YW5jZUttIjoxNTkuMTc0NCwiZHVyYXRpb25NaW51dGVzIjoxMTEuMDAzMzMzMzMzMzMzMzN9.yasNF2HnnDYpLi35RJkJWMQ8lUOvFONZILICvXrNBbU",
-          "minimumBookingNoticeHours": 3,
-          "minibusMinimumBookingNoticeHours": 12,
-          "depositCash": {
-            "enabled": false,
-            "eligible": false,
-            "percent": 30,
-            "minimumGbp": 25,
-            "totalFare": 344.11,
-            "depositGbp": 104.11,
-            "cashDueGbp": 240
-          },
-          "ownerAvailability": {
-            "state": "available",
-            "blocked": false,
-            "code": null,
-            "customerMessage": null
-          }
-        }
-      },
-      {
-        "request": {
           "vehicleType": "Estate Car (1–4 passengers)",
           "returnJourney": false,
           "passengers": 2,
@@ -1132,21 +1060,21 @@
             "fromAirport": true,
             "airportCodeSource": "addresses",
             "routeMetricsSource": "worker",
-            "routeReused": false,
+            "routeReused": true,
             "routeMiles": 98.9,
             "routeDurationMinutes": 111,
             "distanceKm": 159.17,
             "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
             "stageMs": {
-              "route": 970,
-              "pricing": 970,
-              "fare": 1128,
+              "route": 920,
+              "pricing": 920,
+              "fare": 1168,
               "availability": 0,
-              "settings": 1128,
-              "total": 1128
+              "settings": 1168,
+              "total": 1168
             }
           },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDkxNywicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpVVTFfMXBKWlowZ1IzdlF2TDdHcWowVSIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSm9VS0NMRllJWVVnUkNLU3RvSnNfa2dvIiwicGlja3VwQWRkcmVzcyI6IkR1YmxpbiBBaXJwb3J0LCBDby4gRHVibGluLCBJcmVsYW5kIiwiZHJvcG9mZkFkZHJlc3MiOiJCZWxmYXN0IENpdHkgSGFsbCwgRG9uZWdhbGwgU3F1YXJlIE4sIEJlbGZhc3QgQlQxIDVHUywgVUsiLCJ2ZWhpY2xlVHlwZSI6IkVzdGF0ZSBDYXIgKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6MjM5LjY1LCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6OSwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MjQ4LjY1LCJkaXN0YW5jZUttIjoxNTkuMTc0NCwiZHVyYXRpb25NaW51dGVzIjoxMTEuMDAzMzMzMzMzMzMzMzN9.g_QxiEAN1tErXdf42GM_XKLSTRhKsRBSlW4CFIwunXw",
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODIxMCwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpVVTFfMXBKWlowZ1IzdlF2TDdHcWowVSIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSm9VS0NMRllJWVVnUkNLU3RvSnNfa2dvIiwicGlja3VwQWRkcmVzcyI6IkR1YmxpbiBBaXJwb3J0LCBDby4gRHVibGluLCBJcmVsYW5kIiwiZHJvcG9mZkFkZHJlc3MiOiJCZWxmYXN0IENpdHkgSGFsbCwgRG9uZWdhbGwgU3F1YXJlIE4sIEJlbGZhc3QgQlQxIDVHUywgVUsiLCJ2ZWhpY2xlVHlwZSI6IkVzdGF0ZSBDYXIgKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6MjM5LjY1LCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6OSwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MjQ4LjY1LCJkaXN0YW5jZUttIjoxNTkuMTc0NCwiZHVyYXRpb25NaW51dGVzIjoxMTEuMDAzMzMzMzMzMzMzMzN9.FTSLCyiqbDp3fYum1JOyA0XY54Qjr8dqE6hcqJ_4P9U",
           "minimumBookingNoticeHours": 3,
           "minibusMinimumBookingNoticeHours": 12,
           "depositCash": {
@@ -1210,15 +1138,15 @@
             "distanceKm": 159.17,
             "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
             "stageMs": {
-              "route": 853,
-              "pricing": 853,
-              "fare": 1015,
+              "route": 891,
+              "pricing": 891,
+              "fare": 1173,
               "availability": 0,
-              "settings": 1015,
-              "total": 1015
+              "settings": 1173,
+              "total": 1173
             }
           },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDkxOCwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpVVTFfMXBKWlowZ1IzdlF2TDdHcWowVSIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSm9VS0NMRllJWVVnUkNLU3RvSnNfa2dvIiwicGlja3VwQWRkcmVzcyI6IkR1YmxpbiBBaXJwb3J0LCBDby4gRHVibGluLCBJcmVsYW5kIiwiZHJvcG9mZkFkZHJlc3MiOiJCZWxmYXN0IENpdHkgSGFsbCwgRG9uZWdhbGwgU3F1YXJlIE4sIEJlbGZhc3QgQlQxIDVHUywgVUsiLCJ2ZWhpY2xlVHlwZSI6IlN0YW5kYXJkIFNhbG9vbiAoMeKAkzQgcGFzc2VuZ2VycykiLCJwYXNzZW5nZXJzIjoyLCJzdWl0Y2FzZXMiOjEsIm91dGJvdW5kRGF0ZSI6IjIwMjctMDEtMTMiLCJvdXRib3VuZFRpbWUiOiIxMjowMCIsInJldHVybkpvdXJuZXkiOmZhbHNlLCJyZXR1cm5EYXRlIjoiIiwicmV0dXJuVGltZSI6IiIsImpvdXJuZXlGYXJlR2JwIjoyMzAuNCwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjksIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MCwidHJhbnNmZXJBbW91bnRHYnAiOjIzOS40LCJkaXN0YW5jZUttIjoxNTkuMTc0NCwiZHVyYXRpb25NaW51dGVzIjoxMTEuMDAzMzMzMzMzMzMzMzN9._LByeO8vbgqKdHlbM3iXBq79_ptDrg4OQQD2OlNa4KY",
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODIxMCwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpVVTFfMXBKWlowZ1IzdlF2TDdHcWowVSIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSm9VS0NMRllJWVVnUkNLU3RvSnNfa2dvIiwicGlja3VwQWRkcmVzcyI6IkR1YmxpbiBBaXJwb3J0LCBDby4gRHVibGluLCBJcmVsYW5kIiwiZHJvcG9mZkFkZHJlc3MiOiJCZWxmYXN0IENpdHkgSGFsbCwgRG9uZWdhbGwgU3F1YXJlIE4sIEJlbGZhc3QgQlQxIDVHUywgVUsiLCJ2ZWhpY2xlVHlwZSI6IlN0YW5kYXJkIFNhbG9vbiAoMeKAkzQgcGFzc2VuZ2VycykiLCJwYXNzZW5nZXJzIjoyLCJzdWl0Y2FzZXMiOjEsIm91dGJvdW5kRGF0ZSI6IjIwMjctMDEtMTMiLCJvdXRib3VuZFRpbWUiOiIxMjowMCIsInJldHVybkpvdXJuZXkiOmZhbHNlLCJyZXR1cm5EYXRlIjoiIiwicmV0dXJuVGltZSI6IiIsImpvdXJuZXlGYXJlR2JwIjoyMzAuNCwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjksIm5pZ2h0V2Vla2VuZFN1cmNoYXJnZUdicCI6MCwidHJhbnNmZXJBbW91bnRHYnAiOjIzOS40LCJkaXN0YW5jZUttIjoxNTkuMTc0NCwiZHVyYXRpb25NaW51dGVzIjoxMTEuMDAzMzMzMzMzMzMzMzN9.W-ULElYLmu3W1s2yyCSGeD6iR0iqxw9hUwb2NWy_IZw",
           "minimumBookingNoticeHours": 3,
           "minibusMinimumBookingNoticeHours": 12,
           "depositCash": {
@@ -1229,6 +1157,78 @@
             "totalFare": 239.4,
             "depositGbp": 72.4,
             "cashDueGbp": 167
+          },
+          "ownerAvailability": {
+            "state": "available",
+            "blocked": false,
+            "code": null,
+            "customerMessage": null
+          }
+        }
+      },
+      {
+        "request": {
+          "vehicleType": "Minibus (5–7 passengers)",
+          "returnJourney": false,
+          "passengers": 2,
+          "outboundDate": "2027-01-13",
+          "outboundTime": "12:00"
+        },
+        "response": {
+          "ok": true,
+          "amount": 344.11,
+          "amountLabel": "£344.11",
+          "preserveBfsMinimumPence": false,
+          "currency": "GBP",
+          "vehicleType": "Minibus (5–7 passengers)",
+          "premiumApplied": false,
+          "returnJourney": false,
+          "journeyFareGbp": 335.11,
+          "nightWeekendSurchargeGbp": 0,
+          "airportFixedCostsGbp": 9,
+          "outboundOneWayBeforeAccessGbp": 344.11,
+          "outboundFixedGbp": 9,
+          "source": "website-pricing-engine",
+          "needsLuggageCapacityConfirmation": false,
+          "nightWeekendSurchargeLabel": "Evening 12% / Night 20% / Weekend 10% surcharge",
+          "nightWeekendSurchargeExplanation": "A 70% Christmas surcharge applies to pickups from 23 December to 26 December. A 12% Evening surcharge applies between 17:00 and 22:00. A 20% Night surcharge applies between 22:00 and 06:00. A 10% Weekend surcharge applies all day Sunday and Saturday. Event and special date fares apply on qualifying journeys. Times are Europe/London. When periods overlap, only the highest surcharge applies to each leg’s base vehicle fare; fixed airport charges are excluded.",
+          "vehicleChoice": "Minibus",
+          "diagnostics": {
+            "pickupAddress": "Dublin Airport, Co. Dublin, Ireland",
+            "dropoffAddress": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+            "pickupLat": 53.4264,
+            "pickupLng": -6.2499,
+            "dropoffLat": 54.5966472,
+            "dropoffLng": -5.9300676999999995,
+            "airportCode": "DUB",
+            "fromAirport": true,
+            "airportCodeSource": "addresses",
+            "routeMetricsSource": "worker",
+            "routeReused": true,
+            "routeMiles": 98.9,
+            "routeDurationMinutes": 111,
+            "distanceKm": 159.17,
+            "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
+            "stageMs": {
+              "route": 901,
+              "pricing": 901,
+              "fare": 1220,
+              "availability": 0,
+              "settings": 1220,
+              "total": 1220
+            }
+          },
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODIxMSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpVVTFfMXBKWlowZ1IzdlF2TDdHcWowVSIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSm9VS0NMRllJWVVnUkNLU3RvSnNfa2dvIiwicGlja3VwQWRkcmVzcyI6IkR1YmxpbiBBaXJwb3J0LCBDby4gRHVibGluLCBJcmVsYW5kIiwiZHJvcG9mZkFkZHJlc3MiOiJCZWxmYXN0IENpdHkgSGFsbCwgRG9uZWdhbGwgU3F1YXJlIE4sIEJlbGZhc3QgQlQxIDVHUywgVUsiLCJ2ZWhpY2xlVHlwZSI6Ik1pbmlidXMgKDXigJM3IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5IjpmYWxzZSwicmV0dXJuRGF0ZSI6IiIsInJldHVyblRpbWUiOiIiLCJqb3VybmV5RmFyZUdicCI6MzM1LjExLCJhaXJwb3J0Rml4ZWRDb3N0c0dicCI6OSwibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6MzQ0LjExLCJkaXN0YW5jZUttIjoxNTkuMTc0NCwiZHVyYXRpb25NaW51dGVzIjoxMTEuMDAzMzMzMzMzMzMzMzN9.lCZ0b576ezU_92fnbYcabT32s9aLq0c849UxvNLzQ44",
+          "minimumBookingNoticeHours": 3,
+          "minibusMinimumBookingNoticeHours": 12,
+          "depositCash": {
+            "enabled": false,
+            "eligible": false,
+            "percent": 30,
+            "minimumGbp": 25,
+            "totalFare": 344.11,
+            "depositGbp": 104.11,
+            "cashDueGbp": 240
           },
           "ownerAvailability": {
             "state": "available",
@@ -1272,7 +1272,7 @@
     "calls": [
       {
         "request": {
-          "vehicleType": "Estate Car (1–4 passengers)",
+          "vehicleType": "Standard Saloon (1–4 passengers)",
           "returnJourney": true,
           "passengers": 2,
           "outboundDate": "2027-01-13",
@@ -1280,18 +1280,18 @@
         },
         "response": {
           "ok": true,
-          "amount": 468.34,
-          "amountLabel": "£468.34",
+          "amount": 450.76,
+          "amountLabel": "£450.76",
           "preserveBfsMinimumPence": false,
           "currency": "GBP",
-          "vehicleType": "Estate Car (1–4 passengers)",
+          "vehicleType": "Standard Saloon (1–4 passengers)",
           "premiumApplied": false,
           "returnJourney": true,
-          "journeyFareGbp": 455.34,
+          "journeyFareGbp": 437.76,
           "nightWeekendSurchargeGbp": 0,
           "airportFixedCostsGbp": 13,
-          "outboundOneWayBeforeAccessGbp": 243.65,
-          "returnOneWayBeforeAccessGbp": 248.65,
+          "outboundOneWayBeforeAccessGbp": 234.4,
+          "returnOneWayBeforeAccessGbp": 239.4,
           "outboundFixedGbp": 4,
           "returnFixedGbp": 9,
           "source": "website-pricing-engine",
@@ -1316,15 +1316,15 @@
             "distanceKm": 158.73,
             "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
             "stageMs": {
-              "route": 987,
-              "pricing": 987,
-              "fare": 1355,
+              "route": 635,
+              "pricing": 635,
+              "fare": 782,
               "availability": 0,
-              "settings": 1355,
-              "total": 1355
+              "settings": 782,
+              "total": 782
             }
           },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDkyOSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6IkVzdGF0ZSBDYXIgKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5Ijp0cnVlLCJyZXR1cm5EYXRlIjoiMjAyNy0wMS0yMCIsInJldHVyblRpbWUiOiIxNTowMCIsImpvdXJuZXlGYXJlR2JwIjo0NTUuMzQsImFpcnBvcnRGaXhlZENvc3RzR2JwIjoxMywibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6NDY4LjM0LCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.KXbLW-m0gnwNa85laeBYQUpM9TQlK4DfPClQByFs2lE",
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODIyMSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6IlN0YW5kYXJkIFNhbG9vbiAoMeKAkzQgcGFzc2VuZ2VycykiLCJwYXNzZW5nZXJzIjoyLCJzdWl0Y2FzZXMiOjEsIm91dGJvdW5kRGF0ZSI6IjIwMjctMDEtMTMiLCJvdXRib3VuZFRpbWUiOiIxMjowMCIsInJldHVybkpvdXJuZXkiOnRydWUsInJldHVybkRhdGUiOiIyMDI3LTAxLTIwIiwicmV0dXJuVGltZSI6IjE1OjAwIiwiam91cm5leUZhcmVHYnAiOjQzNy43NiwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjEzLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjAsInRyYW5zZmVyQW1vdW50R2JwIjo0NTAuNzYsImRpc3RhbmNlS20iOjE1OC43MzE5LCJkdXJhdGlvbk1pbnV0ZXMiOjExMC40OTgzMzMzMzMzMzMzMn0.OMqvvtrABIWqP0hZc6ULBbztkM010PlkZLOcdmz_I8k",
           "minimumBookingNoticeHours": 3,
           "minibusMinimumBookingNoticeHours": 12,
           "depositCash": {
@@ -1332,9 +1332,9 @@
             "eligible": false,
             "percent": 30,
             "minimumGbp": 25,
-            "totalFare": 468.34,
-            "depositGbp": 141.34,
-            "cashDueGbp": 327
+            "totalFare": 450.76,
+            "depositGbp": 135.76,
+            "cashDueGbp": 315
           },
           "ownerAvailability": {
             "state": "available",
@@ -1390,15 +1390,15 @@
             "distanceKm": 158.73,
             "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
             "stageMs": {
-              "route": 955,
-              "pricing": 955,
-              "fare": 1396,
+              "route": 654,
+              "pricing": 654,
+              "fare": 840,
               "availability": 0,
-              "settings": 1396,
-              "total": 1396
+              "settings": 840,
+              "total": 840
             }
           },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDkyOSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6Ik1pbmlidXMgKDXigJM3IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5Ijp0cnVlLCJyZXR1cm5EYXRlIjoiMjAyNy0wMS0yMCIsInJldHVyblRpbWUiOiIxNTowMCIsImpvdXJuZXlGYXJlR2JwIjo2MzYuNzEsImFpcnBvcnRGaXhlZENvc3RzR2JwIjoxMywibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6NjQ5LjcxLCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.id2fe3kKx35mbZ4wET8IG2w35OmMADeNQJicivJO8V0",
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODIyMSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6Ik1pbmlidXMgKDXigJM3IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5Ijp0cnVlLCJyZXR1cm5EYXRlIjoiMjAyNy0wMS0yMCIsInJldHVyblRpbWUiOiIxNTowMCIsImpvdXJuZXlGYXJlR2JwIjo2MzYuNzEsImFpcnBvcnRGaXhlZENvc3RzR2JwIjoxMywibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6NjQ5LjcxLCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.OBpX9ITckJE6NL20R1fM3pgSrw3zuJSr6OihBOi2mzM",
           "minimumBookingNoticeHours": 3,
           "minibusMinimumBookingNoticeHours": 12,
           "depositCash": {
@@ -1420,7 +1420,7 @@
       },
       {
         "request": {
-          "vehicleType": "Standard Saloon (1–4 passengers)",
+          "vehicleType": "Estate Car (1–4 passengers)",
           "returnJourney": true,
           "passengers": 2,
           "outboundDate": "2027-01-13",
@@ -1428,18 +1428,18 @@
         },
         "response": {
           "ok": true,
-          "amount": 450.76,
-          "amountLabel": "£450.76",
+          "amount": 468.34,
+          "amountLabel": "£468.34",
           "preserveBfsMinimumPence": false,
           "currency": "GBP",
-          "vehicleType": "Standard Saloon (1–4 passengers)",
+          "vehicleType": "Estate Car (1–4 passengers)",
           "premiumApplied": false,
           "returnJourney": true,
-          "journeyFareGbp": 437.76,
+          "journeyFareGbp": 455.34,
           "nightWeekendSurchargeGbp": 0,
           "airportFixedCostsGbp": 13,
-          "outboundOneWayBeforeAccessGbp": 234.4,
-          "returnOneWayBeforeAccessGbp": 239.4,
+          "outboundOneWayBeforeAccessGbp": 243.65,
+          "returnOneWayBeforeAccessGbp": 248.65,
           "outboundFixedGbp": 4,
           "returnFixedGbp": 9,
           "source": "website-pricing-engine",
@@ -1464,15 +1464,15 @@
             "distanceKm": 158.73,
             "workerHost": "reimagined-octo-meme.cgr28.workers.dev",
             "stageMs": {
-              "route": 903,
-              "pricing": 903,
-              "fare": 1429,
+              "route": 611,
+              "pricing": 611,
+              "fare": 826,
               "availability": 0,
-              "settings": 1429,
-              "total": 1429
+              "settings": 826,
+              "total": 826
             }
           },
-          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2NDkyOSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6IlN0YW5kYXJkIFNhbG9vbiAoMeKAkzQgcGFzc2VuZ2VycykiLCJwYXNzZW5nZXJzIjoyLCJzdWl0Y2FzZXMiOjEsIm91dGJvdW5kRGF0ZSI6IjIwMjctMDEtMTMiLCJvdXRib3VuZFRpbWUiOiIxMjowMCIsInJldHVybkpvdXJuZXkiOnRydWUsInJldHVybkRhdGUiOiIyMDI3LTAxLTIwIiwicmV0dXJuVGltZSI6IjE1OjAwIiwiam91cm5leUZhcmVHYnAiOjQzNy43NiwiYWlycG9ydEZpeGVkQ29zdHNHYnAiOjEzLCJuaWdodFdlZWtlbmRTdXJjaGFyZ2VHYnAiOjAsInRyYW5zZmVyQW1vdW50R2JwIjo0NTAuNzYsImRpc3RhbmNlS20iOjE1OC43MzE5LCJkdXJhdGlvbk1pbnV0ZXMiOjExMC40OTgzMzMzMzMzMzMzMn0.JCBK-7L3K_eu5cdNmpL6uMxoedaF8cQsbVB8NKEFkCs",
+          "quoteReceipt": "v4-optional-terminal-access.eyJwcmVzZXJ2ZUJmc01pbmltdW1QZW5jZSI6ZmFsc2UsImV4cCI6MTc5NjE2ODIyMSwicHJpY2luZ1ZlcnNpb24iOjMzNiwicGlja3VwUGxhY2VJZCI6IkNoSUpvVUtDTEZZSVlVZ1JDS1N0b0pzX2tnbyIsImRyb3BvZmZQbGFjZUlkIjoiQ2hJSlVVMV8xcEpaWjBnUjN2UXZMN0dxajBVIiwicGlja3VwQWRkcmVzcyI6IkJlbGZhc3QgQ2l0eSBIYWxsLCBEb25lZ2FsbCBTcXVhcmUgTiwgQmVsZmFzdCBCVDEgNUdTLCBVSyIsImRyb3BvZmZBZGRyZXNzIjoiRHVibGluIEFpcnBvcnQsIENvLiBEdWJsaW4sIElyZWxhbmQiLCJ2ZWhpY2xlVHlwZSI6IkVzdGF0ZSBDYXIgKDHigJM0IHBhc3NlbmdlcnMpIiwicGFzc2VuZ2VycyI6Miwic3VpdGNhc2VzIjoxLCJvdXRib3VuZERhdGUiOiIyMDI3LTAxLTEzIiwib3V0Ym91bmRUaW1lIjoiMTI6MDAiLCJyZXR1cm5Kb3VybmV5Ijp0cnVlLCJyZXR1cm5EYXRlIjoiMjAyNy0wMS0yMCIsInJldHVyblRpbWUiOiIxNTowMCIsImpvdXJuZXlGYXJlR2JwIjo0NTUuMzQsImFpcnBvcnRGaXhlZENvc3RzR2JwIjoxMywibmlnaHRXZWVrZW5kU3VyY2hhcmdlR2JwIjowLCJ0cmFuc2ZlckFtb3VudEdicCI6NDY4LjM0LCJkaXN0YW5jZUttIjoxNTguNzMxOSwiZHVyYXRpb25NaW51dGVzIjoxMTAuNDk4MzMzMzMzMzMzMzJ9.Z95TwGTd0d7xCIYFYcpYM-e7MJSbUOg5_ab4UoA-cMI",
           "minimumBookingNoticeHours": 3,
           "minibusMinimumBookingNoticeHours": 12,
           "depositCash": {
@@ -1480,9 +1480,9 @@
             "eligible": false,
             "percent": 30,
             "minimumGbp": 25,
-            "totalFare": 450.76,
-            "depositGbp": 135.76,
-            "cashDueGbp": 315
+            "totalFare": 468.34,
+            "depositGbp": 141.34,
+            "cashDueGbp": 327
           },
           "ownerAvailability": {
             "state": "available",

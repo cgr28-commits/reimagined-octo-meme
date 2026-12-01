@@ -3,7 +3,7 @@
 ✓ owner settings validation rejects out-of-range values
 ✓ excluded dates: 14 Dec – 5 Jan by default, inclusive, either leg of a return
 ✓ Black Friday: 15% from Fri 27 Nov 00:00 until Mon 30 Nov 23:59 UK, then back to 10%
-(node:12601) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+(node:37375) ExperimentalWarning: SQLite is an experimental feature and might change at any time
 (Use `node --trace-warnings ...` to show where the warning was created)
 ✓ Black Friday codes: issued at 15%, unused 10% codes raised on request, used/in-checkout codes untouched
 ✓ £100 minimum is compared in pence
