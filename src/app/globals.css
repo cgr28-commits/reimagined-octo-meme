@@ -2855,7 +2855,9 @@ body:has(.cookie-consent-banner--modal) {
   }
   :is(.homepage-hero, [data-hub-quote]):has([data-checkout-aside]) .homepage-hero-layout {
     display: block !important; max-width: 80rem !important; margin-inline: auto;
-    padding: calc(var(--co-header) + 1.75rem) 2.5rem 3.5rem !important; min-height: 0 !important;
+    /* The booking header takes its own space in the page, so only a normal gap is needed here
+       (it previously added the header height again, leaving an empty band above the title). */
+    padding: 2rem 2.5rem 3.5rem !important; min-height: 0 !important;
   }
   :is(.homepage-hero, [data-hub-quote]):has([data-checkout-aside]) .homepage-hero-quote { max-width: none !important; width: 100% !important; margin: 0 !important; padding: 0 !important; }
   main:has(> :is(.homepage-hero, [data-hub-quote]) [data-checkout-aside]) > section:not(:is(.homepage-hero, [data-hub-quote])) { display: none; }
@@ -3840,6 +3842,9 @@ body:has(.cookie-consent-banner--modal) {
   /* The booking header takes its own space in the page, so only a normal gap is needed here
      (it previously added the header height again, leaving an empty band above the title). */
   :is(.homepage-hero, [data-hub-quote]):has(.quote-flow[data-quote-results="ready"]) .homepage-hero-layout { padding: 2rem 2.5rem 3.5rem !important; }
+  /* Saved-quote page: its summary banner sits in that top space, so keep the original room for it. */
+  :is(.homepage-hero, [data-hub-quote]):has([data-saved-quote-summary]):has(.quote-flow[data-quote-results="ready"]) .homepage-hero-layout { padding-top: calc(var(--co-header) + 2rem) !important; }
+  :is(.homepage-hero, [data-hub-quote]):has([data-saved-quote-summary]):has([data-checkout-aside]) .homepage-hero-layout { padding-top: calc(var(--co-header) + 1.75rem) !important; }
   :is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"] > div:first-child > ol { display: none !important; }
   :is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"] > div:first-child { margin: 0 0 1.4rem !important; }
   :is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"] [data-results-desktop-bar] { display: block !important; }
@@ -3931,6 +3936,9 @@ body:has(.cookie-consent-banner--modal) {
   /* On short laptops the page reserves 4rem for the 5.25rem booking header, so cover the
      difference and keep a 1.25rem gap (it previously added the whole header height again). */
   :is(.homepage-hero, [data-hub-quote]):has(.quote-flow[data-quote-results="ready"]) .homepage-hero-layout { padding-top: calc(var(--co-header) - 4rem + 1.25rem) !important; }
+  :is(.homepage-hero, [data-hub-quote]):has([data-checkout-aside]) .homepage-hero-layout { padding-top: calc(var(--co-header) - 4rem + 1.25rem) !important; }
+  :is(.homepage-hero, [data-hub-quote]):has([data-saved-quote-summary]):has(.quote-flow[data-quote-results="ready"]) .homepage-hero-layout { padding-top: calc(var(--co-header) + 1.25rem) !important; }
+  :is(.homepage-hero, [data-hub-quote]):has([data-saved-quote-summary]):has([data-checkout-aside]) .homepage-hero-layout { padding-top: calc(var(--co-header) + 1.75rem) !important; }
   :is(.homepage-hero, [data-hub-quote]) [data-results-desktop-title] { font-size: 1.85rem; }
   :is(.homepage-hero, [data-hub-quote]) .quote-flow[data-quote-results="ready"] > div:first-child { margin-bottom: 1rem !important; }
   :is(.homepage-hero, [data-hub-quote]) [data-quote-result-card] [data-results-journey] { padding-top: 1.05rem !important; padding-bottom: 0.8rem !important; }
