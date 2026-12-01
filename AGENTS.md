@@ -69,6 +69,31 @@ completion.
 - Scope visual refactors to the surfaces in the request; do not make broad site-wide CSS changes
   without identifying their effects.
 
+## Desktop quote layout (permanent design requirement — owner, 1 Dec 2026)
+Every public page with the instant quote calculator uses the **shared two-column desktop layout**
+on screens 1200px and wider: the page's own heading, intro and benefits on the left (~55%), the
+existing calculator on the right (~45%), over the page's own imagery. This is a standing
+requirement for existing and future pages; no page may go back to the old desktop quote layout.
+
+- **Build quote pages on `HeroSlideshow`.** It marks its section `data-desktop-split` and
+  `src/app/desktop-home-twocolumn.css` (imported in `src/app/layout.tsx`) lays it out. New hub,
+  airport, town, route, event and campaign pages inherit the layout automatically. Keep each page's
+  own imagery, headings, wording and quote configuration (journey props, page type, passenger limits).
+- **A page that builds its own hero** must mark its wrapper `data-desktop-split-page="<name>"` and
+  add matching 1200px+ rules: EMERGE Belfast (`EmergeBelfastPageClient`, rules in
+  `desktop-home-twocolumn.css`) and Business Class (`/business-class/`, rules in `business-class.css`;
+  it keeps its **executive enquiry form**, never the instant quote calculator).
+- **Phones and tablets are not affected.** All layout rules are inside `@media (min-width: 1200px)`.
+  When quote results or checkout show, the calculator goes full width (first step only is split).
+- **Exempt (not landing pages, noindex):** the owner Quick Quote tool, the return-offer booking step
+  (`/book/`), `/book-quote/`, checkout and payment pages. They keep their own layout.
+- **Regression guard:** `npm run check:desktop-quote-layout` (`scripts/check-desktop-quote-layout.ts`)
+  runs before every GitHub Pages build (live and preview) and fails if a calculator is placed outside
+  the shared layout, the marker or stylesheet is removed, or the legacy `LocationQuoteSection`
+  wrapper is used again. Do not weaken or skip it; add a new exemption only with owner approval.
+- Layout only: this requirement never changes pricing, booking, checkout, SEO content or tracking,
+  and the SEO stability freeze above still applies.
+
 ## Cursor Cloud specific instructions
 
 ### What this repo is
