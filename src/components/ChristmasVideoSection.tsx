@@ -101,7 +101,7 @@ export default function ChristmasVideoSection({ initiallyLive }: { initiallyLive
                 className="group absolute inset-0 flex items-center justify-center bg-gradient-to-t from-navy/55 via-navy/10 to-transparent focus-visible:outline-none"
                 aria-label="Play the Christmas video (with sound)"
               >
-                <span className="relative flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-full bg-emerald text-white shadow-[0_10px_30px_-6px_rgba(69, 215, 4,0.7)] ring-4 ring-white/85 transition-transform duration-200 group-hover:scale-105 group-focus-visible:ring-[#E2C275] motion-reduce:transition-none md:h-24 md:w-24">
+                <span className="relative flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-full bg-emerald text-white shadow-[0_10px_30px_-6px_rgba(69,215,4,0.7)] ring-4 ring-white/85 transition-transform duration-200 group-hover:scale-105 group-focus-visible:ring-[#E2C275] motion-reduce:transition-none md:h-24 md:w-24">
                   <span
                     aria-hidden="true"
                     className="absolute inset-0 rounded-full ring-2 ring-[#E2C275]/70 motion-safe:animate-ping motion-safe:[animation-duration:2.4s]"
