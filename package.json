@@ -194,6 +194,7 @@
     "check:owner-name-board": "npx tsx scripts/check-owner-name-board.ts",
     "check:owner-name-board-browser": "npx tsx scripts/check-owner-name-board-browser.ts",
     "check:belfast-events": "npx tsx scripts/check-belfast-events.ts",
+    "check:events-automation": "npx tsx scripts/check-events-automation.ts",
     "check:availability-indicator": "npx tsx scripts/check-availability-indicator.ts"
   },
   "dependencies": {

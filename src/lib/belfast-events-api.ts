@@ -105,3 +105,41 @@ export async function submitBespokeRequest(payload: Record<string, unknown>): Pr
   }
   return { ok: true, reference: data.reference, duplicate: data.duplicate };
 }
+
+/** Owner Dashboard: weekly events automation status and controls (owner key in the header only). */
+export type EventsAutomationStatus = {
+  active: boolean;
+  settings: { enabled: boolean; horizonDays: number; updatedAt?: string };
+  feed: { lastAppliedRunId: string | null; lastError: string | null; lastCheckedAt: string | null };
+  run: { id: string; trigger: string; feedRunId: string; startedAt: string; step: string; checked: number; total: number } | null;
+  checkRequested: boolean;
+  runs: Array<{
+    runId: string;
+    trigger: string;
+    startedAt: string;
+    finishedAt?: string;
+    state: string;
+    created: unknown[];
+    updated: unknown[];
+    hidden: unknown[];
+    ownerReview: Array<{ title: string; note: string }>;
+    unverified: Array<{ title: string; reason: string }>;
+    errors: string[];
+    upcoming: { belfast: number; dublin: number };
+    feedRunId?: string;
+  }>;
+  audit: Array<{ at: string; action: string; eventId?: string; runId?: string; after?: { title?: string; date?: string } }>;
+};
+
+export async function fetchEventsAutomation(ownerKey: string): Promise<EventsAutomationStatus> {
+  const response = await fetch(`${WORKER_BASE}/owner/events-automation`, { headers: ownerHeaders(ownerKey), cache: "no-store" });
+  return parse(response);
+}
+
+export async function postEventsAutomation(
+  ownerKey: string,
+  body: { action: "save-settings"; enabled: boolean } | { action: "check-now" } | { action: "stop-run" },
+): Promise<{ ok: boolean; message?: string }> {
+  const response = await fetch(`${WORKER_BASE}/owner/events-automation`, { method: "POST", headers: ownerHeaders(ownerKey), body: JSON.stringify(body) });
+  return parse(response);
+}

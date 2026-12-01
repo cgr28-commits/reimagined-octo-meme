@@ -138,6 +138,34 @@ export type BelfastEventRecord = {
   createdAt: string;
   updatedAt: string;
   publishedAt?: string;
+  /**
+   * Set only by the weekly events automation (owner, 1 Dec 2026). Events without it were entered by
+   * the owner and are never changed automatically. See shared/events-automation.ts.
+   */
+  managedBy?: "automation";
+  /** PRIVATE automation details (never public). */
+  automation?: EventAutomationMeta;
+  /**
+   * Hidden from the public listings (e.g. an automatically cancelled event). The record and its id
+   * are kept, so existing links keep working.
+   */
+  listingHidden?: boolean;
+};
+
+/** PRIVATE bookkeeping kept on events created by the weekly automation. */
+export type EventAutomationMeta = {
+  /** Stable key for matching the same event in later weeks (venue + normalised title + first date). */
+  sourceKey: string;
+  /** Links several performances of the same show (up to three dates are listed separately). */
+  seriesId?: string;
+  /** Long runs (e.g. a pantomime): every performance date; the listing shows the next one. */
+  performances?: string[];
+  /** Official pages the details were checked against. */
+  officialUrls: string[];
+  lastVerifiedAt: string;
+  lastRunId: string;
+  /** The owner edited or changed the status of this event: the automation leaves it alone from then on. */
+  ownerEdited?: boolean;
 };
 
 /** What the website may show. No private notes, no source, no version. */
@@ -331,9 +359,15 @@ export function applyBelfastEventAction(
   now = new Date(),
 ): BelfastEventActionResult {
   const at = now.toISOString();
+  // Any owner change to an automatically managed event hands it back to the owner: the weekly
+  // automation never edits it again, and an owner status change makes it visible again.
+  const ownerTakeover: Partial<BelfastEventRecord> =
+    record.managedBy === "automation" && record.automation
+      ? { automation: { ...record.automation, ownerEdited: true }, listingHidden: undefined }
+      : {};
   const next = (patch: Partial<BelfastEventRecord>): BelfastEventActionResult => ({
     ok: true,
-    record: { ...record, ...patch, version: record.version + 1, updatedAt: at },
+    record: { ...record, ...ownerTakeover, ...patch, version: record.version + 1, updatedAt: at },
   });
   switch (action.type) {
     case "save": {
@@ -379,6 +413,7 @@ export function applyBelfastEventAction(
 /** Public projection, or null when the event must not be shown (drafts, past events). */
 export function toBelfastEventPublic(record: BelfastEventRecord, now = new Date()): BelfastEventPublic | null {
   if (record.status === "draft") return null;
+  if (record.listingHidden) return null;
   if (record.date < todayInLondon(now)) return null;
   return {
     id: record.id,
