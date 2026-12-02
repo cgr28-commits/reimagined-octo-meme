@@ -20,7 +20,7 @@ async function declineCookies(p) {
   if (await btn.count()) { await btn.click(); await p.waitForTimeout(600); return "declined:" + btns.join("|"); }
   return "no-decline-button:" + btns.join("|");
 }
-for (const [w, h] of [[1440, 900], [1280, 800], [1024, 768], [768, 1024], [390, 844]]) {
+for (const [w, h] of []) {
   const [ctx, p] = await page(w, h);
   await p.goto(`${DESK}/business-class/`, { waitUntil: "networkidle" });
   await p.waitForTimeout(1000);
@@ -51,7 +51,7 @@ for (const [w, h] of [[1440, 900], [1280, 800], [1024, 768], [768, 1024], [390, 
   log(`bc-${w}`, { cookie, ...ts, landing });
   await ctx.close();
 }
-for (const [base, name] of [[DESK, "preview"], [LIVE, "live"]]) {
+for (const [base, name] of []) {
   const [ctx, p] = await page(1440, 900);
   const r = await p.goto(`${base}/events/emerge-belfast-taxi/`);
   log(`emerge-${name}`, r?.status());
@@ -60,13 +60,13 @@ for (const [base, name] of [[DESK, "preview"], [LIVE, "live"]]) {
 for (const [base, name] of [[P404, "fix"], [LIVE, "live"]]) {
   for (const path of ["/no-such-page/", "/airports/no/such/page/"]) {
     const [ctx, p] = await page(390, 844);
-    const css = [];
+    const css = []; const errs = []; p.on("pageerror", (e) => errs.push(String(e).slice(0, 160)));
     p.on("response", (res) => { if (res.url().includes(".css")) css.push(res.status()); });
     const r = await p.goto(base + path, { waitUntil: "networkidle" });
     await declineCookies(p);
-    const styled = await p.evaluate(() => ({ bodyFont: getComputedStyle(document.body).fontFamily.slice(0, 40), bg: getComputedStyle(document.body).backgroundColor, h1: document.querySelector("h1")?.textContent?.trim().slice(0, 60) }));
+    const styled = await p.evaluate(() => ({ bodyFont: getComputedStyle(document.body).fontFamily.slice(0, 40), bg: getComputedStyle(document.body).backgroundColor, h1: document.querySelector("h1")?.textContent?.trim().slice(0, 60), text: document.body.innerText.replace(/\s+/g, " ").slice(0, 300) }));
     await p.screenshot({ path: `review/pv2/out/404-${name}${path.replace(/\//g, "_")}.png` });
-    log(`404-${name}${path}`, { status: r?.status(), css, ...styled });
+    log(`404-${name}${path}`, { status: r?.status(), css, errs, ...styled });
     await ctx.close();
   }
 }
