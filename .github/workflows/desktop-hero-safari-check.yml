@@ -1,40 +1,23 @@
-# Temporary production verification (scratch branch only; never merged). GENUINE checks against the
-# live site: Stripe provider status (read-only), one saved quote emailed to the business's own
-# bookings@ mailbox (labelled as a test), reopening it, real Safari and WebKit layout/journey checks.
-# No booking, payment, WhatsApp or customer message; Google tag hits and lead/ad-fraud beacons blocked.
-name: Production verification (Safari, saved quotes, Stripe readiness)
+# Temporary review (scratch branch only; never merged): compare the desktop-layout preview with the live site.
+name: Desktop layout preview vs live
 "on":
   push:
     branches: [claude/desktop-hero-safari-check]
 permissions:
-  contents: write # only to save results onto this scratch branch
+  contents: write
 jobs:
-  verify:
-    runs-on: macos-latest
-    timeout-minutes: 60
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm init -y >/dev/null && npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install chromium webkit
-      - run: python3 -m pip install --break-system-packages selenium || python3 -m pip install selenium
-      - run: sudo safaridriver --enable
-      - name: Status (read-only)
-        if: always()
-        run: OUT=test-results/prod2 node review/prod2/prod-status.mjs
-      - name: Saved quote create, reopen and attribution (genuine)
-        if: always()
-        run: OUT=test-results/prod2 node review/prod2/prod-saved.mjs
-      - name: WebKit phone and tablet (genuine)
-        if: always()
-        run: OUT=test-results/prod2 node review/prod2/prod-webkit.mjs
-      - name: Real Safari desktop layout and quote journey (genuine)
-        if: always()
-        run: OUT=test-results/prod2 python3 review/prod2/prod-safari.py
-      - name: Save results onto this scratch branch
-        if: always()
+      - run: npm init -y >/dev/null && npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium
+      - run: PREV=https://claude-desktop-layout-emerge.my-airport-taxi-ni-preview.pages.dev node review/pv/preview-compare.mjs
+      - if: always()
         run: |
-          mkdir -p review/prod2/out && cp -r test-results/prod2/* review/prod2/out/ 2>/dev/null || true
+          mkdir -p review/pv/out && cp -r test-results/pv/* review/pv/out/ 2>/dev/null || true
           git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add review/prod2/out && git commit -m "Production verification results [skip ci]" && git push origin HEAD:claude/desktop-hero-safari-check
+          git add review/pv/out && git commit -m "Preview comparison results [skip ci]" && git push origin HEAD:claude/desktop-hero-safari-check
