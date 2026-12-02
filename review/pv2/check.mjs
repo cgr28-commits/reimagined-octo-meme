@@ -58,7 +58,7 @@ for (const [base, name] of []) {
   await ctx.close();
 }
 for (const [base, name] of [[P404, "fix"], [LIVE, "live"]]) {
-  for (const path of ["/no-such-page/", "/airports/no/such/page/"]) {
+  for (const path of (name === "fix" ? ["/no-such-page/", "/airports/x/", "/airports/no/such/page/", "/a/b/c/d/e/f/", "/no-such-page.html"] : ["/airports/no/such/page/"])) {
     const [ctx, p] = await page(390, 844);
     const css = []; const errs = []; p.on("pageerror", (e) => errs.push(String(e).slice(0, 160)));
     p.on("response", (res) => { if (res.url().includes(".css")) css.push(res.status()); });
@@ -66,7 +66,10 @@ for (const [base, name] of [[P404, "fix"], [LIVE, "live"]]) {
     await declineCookies(p);
     const styled = await p.evaluate(() => ({ bodyFont: getComputedStyle(document.body).fontFamily.slice(0, 40), bg: getComputedStyle(document.body).backgroundColor, h1: document.querySelector("h1")?.textContent?.trim().slice(0, 60), text: document.body.innerText.replace(/\s+/g, " ").slice(0, 300) }));
     await p.screenshot({ path: `review/pv2/out/404-${name}${path.replace(/\//g, "_")}.png` });
-    log(`404-${name}${path}`, { status: r?.status(), css, errs, ...styled });
+    let home = null;
+    const back = p.getByRole("link", { name: /back to home/i }).first();
+    if (await back.count()) { await back.click(); await p.waitForLoadState("networkidle"); home = { url: p.url(), h1: (await p.locator("h1").first().textContent())?.trim().slice(0, 50) }; }
+    log(`404-${name}${path}`, { status: r?.status(), css, errs, ...styled, text: styled.text.slice(0, 80), home });
     await ctx.close();
   }
 }
