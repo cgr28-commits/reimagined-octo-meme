@@ -12,10 +12,20 @@ async function page(w, h) {
   await ctx.route("**/*", (r) => (BLOCK.test(r.request().url()) ? r.abort() : r.continue()));
   return [ctx, await ctx.newPage()];
 }
+async function declineCookies(p) {
+  const wall = p.locator("[data-cookie-consent-overlay]");
+  if (!(await wall.count())) return "none";
+  const btns = await wall.locator("button").allTextContents();
+  const btn = wall.locator("button").filter({ hasText: /reject|decline|essential|necessary|only/i }).first();
+  if (await btn.count()) { await btn.click(); await p.waitForTimeout(600); return "declined:" + btns.join("|"); }
+  return "no-decline-button:" + btns.join("|");
+}
 for (const [w, h] of [[1440, 900], [1280, 800], [1024, 768], [768, 1024], [390, 844]]) {
   const [ctx, p] = await page(w, h);
   await p.goto(`${DESK}/business-class/`, { waitUntil: "networkidle" });
-  await p.waitForTimeout(2500);
+  await p.waitForTimeout(1000);
+  const cookie = await declineCookies(p);
+  await p.waitForTimeout(2000);
   const ts = await p.evaluate(() => ({
     widgets: document.querySelectorAll(".cf-turnstile, [data-turnstile], iframe[src*='challenges.cloudflare']").length,
     iframes: document.querySelectorAll("iframe[src*='challenges.cloudflare']").length,
@@ -32,7 +42,7 @@ for (const [w, h] of [[1440, 900], [1280, 800], [1024, 768], [768, 1024], [390, 
       return { formTop: r ? Math.round(r.top) : null, inView: r ? r.top >= 0 && r.top < innerHeight : false, focusedInForm: !!(f && a && f.contains(a)), hash: location.hash, inHero: !!f?.closest("[data-desktop-split-slot]") };
     });
   }
-  log(`bc-${w}`, { ...ts, landing });
+  log(`bc-${w}`, { cookie, ...ts, landing });
   await ctx.close();
 }
 for (const [base, name] of [[DESK, "preview"], [LIVE, "live"]]) {
@@ -47,6 +57,7 @@ for (const [base, name] of [[P404, "fix"], [LIVE, "live"]]) {
     const css = [];
     p.on("response", (res) => { if (res.url().includes(".css")) css.push(res.status()); });
     const r = await p.goto(base + path, { waitUntil: "networkidle" });
+    await declineCookies(p);
     const styled = await p.evaluate(() => ({ bodyFont: getComputedStyle(document.body).fontFamily.slice(0, 40), bg: getComputedStyle(document.body).backgroundColor, h1: document.querySelector("h1")?.textContent?.trim().slice(0, 60) }));
     await p.screenshot({ path: `review/pv2/out/404-${name}${path.replace(/\//g, "_")}.png` });
     log(`404-${name}${path}`, { status: r?.status(), css, ...styled });
