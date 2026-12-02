@@ -1,23 +1,26 @@
-# Temporary review (scratch branch only; never merged): compare the desktop-layout preview with the live site.
-name: Desktop layout preview vs live
+# Temporary review (scratch branch only; never merged): DRY RUN of the events automation's own
+# verification code on a genuine research feed, fetching the real official pages. Writes nothing.
+name: Events automation dry run
 "on":
   push:
     branches: [claude/desktop-hero-safari-check]
 permissions:
   contents: write
 jobs:
-  compare:
+  dryrun:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm init -y >/dev/null && npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium
-      - run: PREV=https://claude-desktop-layout-emerge.my-airport-taxi-ni-preview.pages.dev node review/pv/preview-compare.mjs
+      - run: |
+          git fetch --depth=1 origin claude/events-automation && git worktree add ../ev FETCH_HEAD
+          cd ../ev && npm ci --ignore-scripts && mkdir -p review/evdry && cp $GITHUB_WORKSPACE/review/evdry/* review/evdry/
+          npx tsx review/evdry/dryrun.ts review/evdry/feed.json
       - if: always()
         run: |
-          mkdir -p review/pv/out && cp -r test-results/pv/* review/pv/out/ 2>/dev/null || true
+          mkdir -p review/evdry/out && cp -r ../ev/review/evdry/out/* review/evdry/out/ 2>/dev/null || true
           git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add review/pv/out && git commit -m "Preview comparison results [skip ci]" && git push origin HEAD:claude/desktop-hero-safari-check
+          git add review/evdry/out && git commit -m "Events dry run results [skip ci]" && git push origin HEAD:claude/desktop-hero-safari-check
