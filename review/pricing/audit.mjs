@@ -27,7 +27,7 @@ const cases = [
 ];
 out.quotes = [];
 for (const c of cases) {
-  const body = { pickupAddress: c.pickupAddress, dropoffAddress: c.dropoffAddress, fromAirport: c.fromAirport, airportCode: c.airportCode, returnJourney: false, journeyMode: "one-way", outboundDate: MON, outboundTime: c.t, passengers: 2, suitcases: 1, vehicleChoice: c.v };
+  const body = { pickupAddress: c.pickupAddress, dropoffAddress: c.dropoffAddress, fromAirport: c.fromAirport, airportCode: c.airportCode, returnJourney: false, journeyMode: "one-way", outboundDate: MON, outboundTime: c.t, passengers: 2, suitcases: 1, vehicleChoice: c.v, quoteProtocol: "optional-terminal-access-v4" };
   try {
     const r = await fetch(`${WORKER}/quote/calculate`, { method: "POST", headers: H, body: JSON.stringify(body) });
     const j = await r.json();
