@@ -1,0 +1,55 @@
+{
+  "gclid": "TEST-CLAUDE-CHECK-2026-12-02",
+  "storedAttribution": "{\"gclid\":\"TEST-CLAUDE-CHECK-2026-12-02\",\"utm_source\":\"google\",\"utm_medium\":\"cpc\",\"utm_campaign\":\"claude-test\"}",
+  "checkoutText": "Belfast City Hall Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK Belfast International Airport Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK PICKUP 13 Jan 2027 · 12:00 Saloon · 2 passengers · 1 suitcase Fixed price, confirmed before you pay Your pickup: up to 10 minutes complimentary waiting Outbound BFS drop-off: Free Airport Access — £0 Edit journey View price breakdown Total to pay Secure booking £53 100% Refund — Cancel 24+ Hours Before Pickup I agree to the Terms & Conditions, Cancellation Policy and Privacy Policy. Send me occasional offers and travel upda",
+  "payButton": {
+    "text": "Pay £53.00 & Confirm Booking",
+    "disabled": false
+  },
+  "saveRequest": {
+    "channel": "email",
+    "measurementConsent": "accepted",
+    "attribution": {
+      "gclid": "TEST-CLAUDE-CHECK-2026-12-02",
+      "utm_source": "google",
+      "utm_medium": "cpc",
+      "utm_campaign": "claude-test",
+      "ad_click": "google"
+    },
+    "journey": {
+      "pickup": "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+      "dropoff": "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK",
+      "date": "2027-01-13",
+      "time": "12:00"
+    }
+  },
+  "saveResponse": {
+    "status": 200,
+    "reference": "MAT-261202-2251-D329",
+    "emailSent": true,
+    "quoteUrl": "https://www.myairporttaxini.co.uk/quote/#t=7664a3fa0ff49e3562d598562a88f16c10c12aa48785ec4c"
+  },
+  "modalText": "Your price of £53 is held until Wed, 9 Dec 2026, 22:51. No obligation to book. Your quote has been emailed to bookings@myairporttaxini.co.uk. Reference: MAT-261202-2251-D329 Fixed price: £53 Price held until: Wed, 9 Dec 2026, 22:51 Book now at £53Return to My QuoteContinue to Booking Sending your qu",
+  "blockedA": [
+    "POST https://reimagined-octo-meme.cgr28.workers.dev/ad-fraud/events",
+    "GET https://www.googletagmanager.com/gtag/js",
+    "POST https://reimagined-octo-meme.cgr28.workers.dev/quote-leads"
+  ],
+  "reopened": {
+    "url": "/book-quote/?id=5da2f35dab5e471829d6391b4eddb6cc001a7eee5071f388",
+    "summary": "",
+    "results": false,
+    "checkout": false,
+    "sessionAttribution": null
+  },
+  "reopenedCheckout": {
+    "checkout": false,
+    "text": ""
+  },
+  "reopenErrors": [
+    "Failed to load resource: net::ERR_FAILED"
+  ],
+  "blockedB": [
+    "GET https://www.googletagmanager.com/gtag/js"
+  ]
+}

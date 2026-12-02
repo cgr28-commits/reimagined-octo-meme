@@ -1,0 +1,35 @@
+{
+  "providerStatus": {
+    "status": 200,
+    "body": {
+      "paymentProvider": "stripe",
+      "secretKey": "rk_live_… (live)",
+      "publishableKey": "pk_live_… (live)",
+      "webhookSecret": "set",
+      "everyoneUsesStripe": true
+    }
+  },
+  "savedQuoteSettings": {
+    "status": 200,
+    "body": {
+      "enabled": true,
+      "popupEnabled": true,
+      "popupDelaySeconds": 10,
+      "validityDays": 7,
+      "emailEnabled": true,
+      "whatsappEnabled": true
+    }
+  },
+  "stripeJs": 200,
+  "site": {
+    "status": 200,
+    "split": true
+  },
+  "pricingPublic": {
+    "status": 200,
+    "keys": [
+      "ok",
+      "config"
+    ]
+  }
+}

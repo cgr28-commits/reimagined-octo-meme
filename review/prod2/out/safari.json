@@ -1,0 +1,251 @@
+{
+  "pages": [
+    {
+      "h1": "Belfast & Dublin Airport Transfers",
+      "h1Visible": true,
+      "path": "/",
+      "viewport": 1440,
+      "cols": "683.65625px 559.359375px",
+      "h1Fill": "rgb(255, 255, 255)",
+      "split": true,
+      "card": [
+        806,
+        559
+      ],
+      "overflowX": false,
+      "heroImg": true,
+      "cardInView": true,
+      "beforeImg": true,
+      "ua": "like Gecko) Version/27.2 Safari/605.1.15"
+    },
+    {
+      "h1": "Airport transfers",
+      "h1Visible": true,
+      "path": "/airports/",
+      "viewport": 1440,
+      "cols": "683.65625px 559.359375px",
+      "h1Fill": "rgb(255, 255, 255)",
+      "split": true,
+      "card": [
+        806,
+        559
+      ],
+      "overflowX": false,
+      "heroImg": true,
+      "cardInView": true,
+      "beforeImg": false,
+      "ua": "like Gecko) Version/27.2 Safari/605.1.15"
+    },
+    {
+      "h1": "Belfast International Airport Taxi & Transfers",
+      "h1Visible": true,
+      "path": "/airports/belfast-international/",
+      "viewport": 1440,
+      "cols": "683.65625px 559.359375px",
+      "h1Fill": "rgb(255, 255, 255)",
+      "split": true,
+      "card": [
+        806,
+        559
+      ],
+      "overflowX": false,
+      "heroImg": null,
+      "cardInView": true,
+      "beforeImg": true,
+      "ua": "like Gecko) Version/27.2 Safari/605.1.15"
+    },
+    {
+      "h1": "Belfast City Airport Taxi & Transfers",
+      "h1Visible": true,
+      "path": "/airports/belfast-city/",
+      "viewport": 1440,
+      "cols": "683.65625px 559.359375px",
+      "h1Fill": "rgb(255, 255, 255)",
+      "split": true,
+      "card": [
+        806,
+        559
+      ],
+      "overflowX": false,
+      "heroImg": null,
+      "cardInView": true,
+      "beforeImg": true,
+      "ua": "like Gecko) Version/27.2 Safari/605.1.15"
+    },
+    {
+      "h1": "Dublin Airport Transfers to & from Northern Ireland",
+      "h1Visible": true,
+      "path": "/airports/dublin/",
+      "viewport": 1440,
+      "cols": "683.65625px 559.359375px",
+      "h1Fill": "rgb(255, 255, 255)",
+      "split": true,
+      "card": [
+        806,
+        559
+      ],
+      "overflowX": false,
+      "heroImg": null,
+      "cardInView": true,
+      "beforeImg": true,
+      "ua": "like Gecko) Version/27.2 Safari/605.1.15"
+    },
+    {
+      "h1": "Airport Taxi Locations Across Northern Ireland",
+      "h1Visible": true,
+      "path": "/locations/",
+      "viewport": 1440,
+      "cols": "683.65625px 559.359375px",
+      "h1Fill": "rgb(255, 255, 255)",
+      "split": true,
+      "card": [
+        806,
+        559
+      ],
+      "overflowX": false,
+      "heroImg": true,
+      "cardInView": true,
+      "beforeImg": false,
+      "ua": "like Gecko) Version/27.2 Safari/605.1.15"
+    },
+    {
+      "h1": "Lisburn Airport Taxi & Airport Transfers",
+      "h1Visible": true,
+      "path": "/locations/lisburn-airport-taxis/",
+      "viewport": 1440,
+      "cols": "683.65625px 559.359375px",
+      "h1Fill": "rgb(255, 255, 255)",
+      "split": true,
+      "card": [
+        806,
+        559
+      ],
+      "overflowX": false,
+      "heroImg": null,
+      "cardInView": true,
+      "beforeImg": true,
+      "ua": "like Gecko) Version/27.2 Safari/605.1.15"
+    },
+    {
+      "h1": "Belfast to Dublin Airport Taxi & Private Transfer",
+      "h1Visible": true,
+      "path": "/transfers/belfast-to-dublin-airport/",
+      "viewport": 1440,
+      "cols": "683.65625px 559.359375px",
+      "h1Fill": "rgb(255, 255, 255)",
+      "split": true,
+      "card": [
+        806,
+        559
+      ],
+      "overflowX": false,
+      "heroImg": true,
+      "cardInView": true,
+      "beforeImg": false,
+      "ua": "like Gecko) Version/27.2 Safari/605.1.15"
+    },
+    {
+      "h1": "Dublin Airport to Belfast Taxi & Private Transfer",
+      "h1Visible": true,
+      "path": "/transfers/dublin-airport-to-belfast/",
+      "viewport": 1440,
+      "cols": "683.65625px 559.359375px",
+      "h1Fill": "rgb(255, 255, 255)",
+      "split": true,
+      "card": [
+        806,
+        559
+      ],
+      "overflowX": false,
+      "heroImg": true,
+      "cardInView": true,
+      "beforeImg": false,
+      "ua": "like Gecko) Version/27.2 Safari/605.1.15"
+    },
+    {
+      "h1": "Private Long-Distance Transfers from Anywhere in Greater Bel",
+      "h1Visible": true,
+      "path": "/long-distance-transfers/",
+      "viewport": 1440,
+      "cols": "683.65625px 559.359375px",
+      "h1Fill": "rgb(255, 255, 255)",
+      "split": true,
+      "card": [
+        806,
+        559
+      ],
+      "overflowX": false,
+      "heroImg": true,
+      "cardInView": true,
+      "beforeImg": false,
+      "ua": "like Gecko) Version/27.2 Safari/605.1.15"
+    },
+    {
+      "h1": "Belfast Grand Central Station Taxi Transfers",
+      "h1Visible": true,
+      "path": "/belfast-grand-central-station-taxi/",
+      "viewport": 1440,
+      "cols": "683.65625px 559.359375px",
+      "h1Fill": "rgb(255, 255, 255)",
+      "split": true,
+      "card": [
+        806,
+        559
+      ],
+      "overflowX": false,
+      "heroImg": null,
+      "cardInView": true,
+      "beforeImg": true,
+      "ua": "like Gecko) Version/27.2 Safari/605.1.15"
+    },
+    {
+      "h1": "Taxis to Events & Concerts",
+      "h1Visible": true,
+      "path": "/events/",
+      "viewport": 1440,
+      "cols": "683.65625px 559.359375px",
+      "h1Fill": "rgb(255, 255, 255)",
+      "split": true,
+      "card": [
+        806,
+        559
+      ],
+      "overflowX": false,
+      "heroImg": null,
+      "cardInView": true,
+      "beforeImg": true,
+      "ua": "like Gecko) Version/27.2 Safari/605.1.15"
+    },
+    {
+      "h1": "Belfast Cruise Terminal Transfers",
+      "h1Visible": true,
+      "path": "/belfast-cruise-terminal-transfers/",
+      "viewport": 1440,
+      "cols": "683.65625px 559.359375px",
+      "h1Fill": "rgb(255, 255, 255)",
+      "split": true,
+      "card": [
+        806,
+        559
+      ],
+      "overflowX": false,
+      "heroImg": true,
+      "cardInView": true,
+      "beforeImg": false,
+      "ua": "like Gecko) Version/27.2 Safari/605.1.15"
+    }
+  ],
+  "journey": {
+    "suggestionShown": true,
+    "addresses": [
+      "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK",
+      "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK"
+    ],
+    "results": "Get Your Fixed Quote \u2713 Journey (completed): change your journey 2 Vehicle 3 Details & payment Choose your vehicle Fixed prices, confirmed before you pay. Step 1 \u2014 Journey details Step 2 \u2014 Your quote Wednesday 13 January 2027 Free cancellation 24+ hours before pickup Book with confidence 100% refund if cancelled 24+ hours before pickup \u2605\u2605\u2605\u2605\u2605 5.0 \u00b7 19 Google reviews Secure online booking Vehicle options Saloon 1\u20134 passengers 2 suitcases + 2 small bags Comfortable for most airport trips \u00a3101 Selected Estate 1\u20134 passengers 4 suitcases + 2 small bags More boot space for extra luggage, golf bags or buggies \u00a3120 Select Business Class ON REQUEST Up to 3 passengers 2 suitcases Send a request and we\u2019ll confirm a price by email Request a quote Select 7 Seater Minibus Up to 7 passengers For families and groups travelling together \u00a3167 Select OPTIONAL UPGRADE Meet & Greet at arrivals BELFAST INTERNAT",
+    "checkout": "Belfast City Hall Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK Belfast International Airport Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK OUTBOUND 13 Jan 2027 \u00b7 12:00 RETURN \u00b7 FLIGHT LANDS 20 Jan 2027 \u00b7 15:00 Saloon \u00b7 2 passengers \u00b7 1 suitcase Fixed price, confirmed before you pay Outbound pickup: up to 10 minutes complimentary waiting Return airport pickup: up to 60 minutes complimentary waiting from your flight\u2019s actual landing time, with a valid flight number Outbound BFS drop-off: Free Airport Access \u2014 \u00a30 \u00b7 Return BFS pick-up: Free Airport Access \u2014 \u00a30 Edit journey Hide price breakdown Return journey fare \u00a3106.30 Return Booking Discount \u2212\u00a35.30 Outbound airport charge Not added Return airport charge Not added Total promotional saving \u00a35.30 Total to pay Secure booking \u00a3101 100% Refund \u2014 Cancel 24+ Hours Before Pickup I agree to the Terms & Conditions, Cancellation Policy and Privacy Policy. Send me occasional offers and travel updates (optional) Your transfer is reserved for your selected pickup time. Choose how you'd like to pay Pay a deposit 20% TODAY \u00a320.00 today \u00a381.00 by card 7 days before Pay in Full Online \u00a3101.00 today Nothing to pay on t",
+    "payButton": [
+      "Pay \u00a3101.00 & Confirm Booking",
+      false
+    ]
+  }
+}
