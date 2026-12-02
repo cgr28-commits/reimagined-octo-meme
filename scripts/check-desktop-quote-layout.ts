@@ -97,8 +97,21 @@ if (!/data-desktop-split-page="emerge"/.test(read("src/components/EmergeBelfastP
 if (!/data-desktop-split-page="business-class"/.test(read("src/app/business-class/page.tsx"))) {
   fail("Business Class page lost its data-desktop-split-page marker.");
 }
-if (!/<div className="bc-hero__enquiry"[^>]*>\s*<ExecutiveQuoteForm \/>/.test(read("src/app/business-class/page.tsx"))) {
+// The hero copy must say it is the hero copy, so only the visible copy loads spam protection and the
+// page's quote links reach the visible form on desktops.
+if (!/<div className="bc-hero__enquiry"[^>]*>\s*<ExecutiveQuoteForm placement="hero" \/>/.test(read("src/app/business-class/page.tsx"))) {
   fail("Business Class hero no longer holds the executive enquiry form for desktops.");
+}
+{
+  const form = read("src/components/business-class/ExecutiveQuoteForm.tsx");
+  // Two copies of the form are on the page; only the visible one may load Cloudflare spam protection.
+  if (!/isVisibleCopy && <TurnstileWidget/.test(form)) {
+    fail("ExecutiveQuoteForm loads Cloudflare spam protection in both copies (it must load only in the visible copy).");
+  }
+  // On desktops the page's quote links must lead to the visible form beside the heading.
+  if (!/placement !== "hero" \|\| !desktopSplit/.test(form) || !/\[data-desktop-split-slot\] \[data-bc-executive-quote-form\]/.test(form)) {
+    fail("ExecutiveQuoteForm no longer sends desktop quote links to the visible hero form.");
+  }
 }
 if (!/\.emerge-page\[data-desktop-split-page\][^{]*> #quote\s*\{[^}]*grid-column:\s*2/.test(twoColumnCss)) {
   fail("desktop-home-twocolumn.css no longer places the EMERGE Belfast calculator in the right-hand column.");

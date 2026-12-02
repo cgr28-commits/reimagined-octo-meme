@@ -18,6 +18,7 @@ import type { SelectedPlace } from "@/lib/selected-place";
 import { SITE } from "@/lib/data";
 import { TERMS_LAST_UPDATED } from "@/lib/terms";
 import { BESPOKE_TURNSTILE_ACTION, TURNSTILE_SITE_KEY } from "@/lib/bespoke-public";
+import { BUSINESS_CLASS_ENQUIRY_ANCHOR } from "@/lib/business-class-page-content";
 import { BespokeRequestError, submitBespokeRequest } from "@/lib/belfast-events-api";
 import { BUSINESS_CLASS_MAX_PASSENGERS } from "../../../shared/passenger-limits";
 
@@ -161,8 +162,20 @@ const hint = "mt-1.5 block text-sm bc-c-w60";
 const errorText = "mt-1.5 block text-sm font-medium bc-c-err";
 const legend = "font-display text-2xl font-medium bc-c-w sm:text-[1.75rem]";
 
-export default function ExecutiveQuoteForm() {
+/** Width at which the page shows the enquiry form beside the hero heading (shared desktop layout). */
+const DESKTOP_SPLIT_QUERY = "(min-width: 1200px)";
+const ENQUIRY_HASH = `#${BUSINESS_CLASS_ENQUIRY_ANCHOR}`;
+
+/**
+ * The Business Class page holds two copies of this form: one in the hero (shown on desktops 1200px+)
+ * and one in the enquiry section (shown on phones and tablets). CSS shows exactly one of them;
+ * `placement` says which copy this is, so only the visible copy loads Cloudflare spam protection.
+ */
+export default function ExecutiveQuoteForm({ placement = "section" }: { placement?: "hero" | "section" } = {}) {
   const uid = useId();
+  // null until the first client render: neither copy loads spam protection before we know which one shows.
+  const [desktopSplit, setDesktopSplit] = useState<boolean | null>(null);
+  const isVisibleCopy = desktopSplit !== null && (placement === "hero" ? desktopSplit : !desktopSplit);
   const id = (name: string) => `bc-${uid.replace(/:/g, "")}-${name}`;
   const [fields, setFields] = useState<Fields>(INITIAL);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -179,6 +192,41 @@ export default function ExecutiveQuoteForm() {
   const onlineAvailable = Boolean(TURNSTILE_SITE_KEY);
 
   useEffect(() => setMinDate(todayLocalIso()), []);
+
+  useEffect(() => {
+    const mq = window.matchMedia(DESKTOP_SPLIT_QUERY);
+    const sync = () => setDesktopSplit(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+
+  // Desktops: the page's "request a quote" links point at the enquiry section, whose form copy is
+  // hidden there, so send them to the visible form beside the heading instead. Phones and tablets
+  // keep the normal link behaviour.
+  useEffect(() => {
+    if (placement !== "hero" || !desktopSplit) return;
+    const heroForm = () => document.querySelector<HTMLFormElement>("[data-desktop-split-slot] [data-bc-executive-quote-form]");
+    const goToForm = (smooth: boolean) => {
+      const form = heroForm();
+      if (!form) return false;
+      // Land just below the site header, which stays at the top of the screen on desktops.
+      const headerBottom = Math.max(0, document.querySelector("header")?.getBoundingClientRect().bottom ?? 0);
+      const top = form.getBoundingClientRect().top + window.scrollY - headerBottom - 16;
+      window.scrollTo({ top: Math.max(0, top), behavior: smooth ? "smooth" : "auto" });
+      form.querySelector<HTMLElement>("input, select, textarea")?.focus({ preventScroll: true });
+      return true;
+    };
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = (event.target as Element | null)?.closest?.("a[href]");
+      if (!link || link.getAttribute("href") !== ENQUIRY_HASH) return;
+      if (goToForm(true)) event.preventDefault();
+    };
+    document.addEventListener("click", onClick);
+    if (window.location.hash === ENQUIRY_HASH) goToForm(false);
+    return () => document.removeEventListener("click", onClick);
+  }, [placement, desktopSplit]);
 
   useEffect(() => {
     if ((!reference && !emailPrepared) || !successRef.current) return;
@@ -579,7 +627,7 @@ export default function ExecutiveQuoteForm() {
 
       <div className="mt-8 space-y-5">
         {onlineAvailable ? (
-          <TurnstileWidget siteKey={TURNSTILE_SITE_KEY} action={BESPOKE_TURNSTILE_ACTION} onToken={setToken} resetSignal={resetSignal} />
+          isVisibleCopy && <TurnstileWidget siteKey={TURNSTILE_SITE_KEY} action={BESPOKE_TURNSTILE_ACTION} onToken={setToken} resetSignal={resetSignal} />
         ) : (
           <p className="text-sm leading-relaxed bc-c-w65" role="note">
             Sending opens your email app with your enquiry ready to go to {SITE.email}. Prefer to talk? See our{" "}

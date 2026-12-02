@@ -192,7 +192,7 @@ export default function BusinessClassPage() {
                 two-column desktop layout, owner 1 Dec 2026). Hidden on phones and tablets, which keep
                 the form in the enquiry section below. */}
             <div className="bc-hero__enquiry" data-desktop-split-slot>
-              <ExecutiveQuoteForm />
+              <ExecutiveQuoteForm placement="hero" />
             </div>
           </div>
           {hero.kind === "licensed" && hero.credit ? (
