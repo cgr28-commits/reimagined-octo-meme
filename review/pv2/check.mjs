@@ -26,6 +26,12 @@ for (const [w, h] of [[1440, 900], [1280, 800], [1024, 768], [768, 1024], [390, 
   await p.waitForTimeout(1000);
   const cookie = await declineCookies(p);
   await p.waitForTimeout(2000);
+  const xmas = p.locator("[data-christmas-welcome]");
+  if (await xmas.count()) {
+    const close = xmas.locator('button[aria-label*="lose" i], button:has-text("Close"), button:has-text("No thanks"), button:has-text("Not now")').first();
+    if (await close.count()) await close.click(); else await p.keyboard.press("Escape");
+    await p.waitForTimeout(800);
+  }
   const ts = await p.evaluate(() => ({
     widgets: document.querySelectorAll(".cf-turnstile, [data-turnstile], iframe[src*='challenges.cloudflare']").length,
     iframes: document.querySelectorAll("iframe[src*='challenges.cloudflare']").length,
