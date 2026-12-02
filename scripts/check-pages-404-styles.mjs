@@ -29,10 +29,13 @@ try {
   assert.match(notFound, /src="\/_next\/static\/chunks\/main\.js"/, "404 scripts must stay root-absolute");
   assert.match(notFound, /src="\/images\/logo\.png"/, "404 images must stay root-absolute");
   assert.doesNotMatch(notFound, /"\.\.?\/_next\//, "404 must not contain relative _next links");
+  assert.match(notFound, /<head><base href="\/"\/>/, "404 must resolve runtime chunks from the site root");
+  assert.equal(notFound.match(/<base /g).length, 1, "exactly one base element");
   console.log("OK  404.html keeps root-absolute assets (styled at any URL depth)");
 
   const home = readFileSync(join(work, "out/index.html"), "utf8");
   assert.match(home, /href="\.\/_next\/static\/css\/app\.css"/);
+  assert.doesNotMatch(home, /<base /, "normal pages get no base element");
   const nested = readFileSync(join(work, "out/airports/belfast/index.html"), "utf8");
   assert.match(nested, /href="\.\.\/\.\.\/_next\/static\/css\/app\.css"/);
   assert.match(nested, /src="\.\.\/\.\.\/images\/logo\.png"/);

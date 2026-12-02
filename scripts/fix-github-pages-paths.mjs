@@ -81,8 +81,15 @@ function walk(dir) {
     const relativePath = relative(root, path).replace(/\\/g, "/");
     // GitHub Pages serves out/404.html for a missing URL at ANY depth (e.g. /a/b/c/),
     // so relative "./_next/" links would break there and the page loads unstyled.
-    // Keep its root-absolute links: the site is always served from the domain root.
+    // Keep its root-absolute links (the site is always served from the domain root) and
+    // add <base href="/"> so the shared webpack runtime, whose chunk path is relativised
+    // in its own JS file, also resolves from the root instead of the requested URL.
     if (relativePath === NOT_FOUND_PAGE) {
+      const html = readFileSync(path, "utf8");
+      if (!/<base\s/i.test(html)) {
+        const withBase = html.replace(/<head([^>]*)>/i, '<head$1><base href="/"/>');
+        if (withBase !== html) writeFileSync(path, withBase);
+      }
       continue;
     }
     const prefix = getRelativePrefix(relativePath);
