@@ -10,6 +10,7 @@ import { join, relative } from "node:path";
 import { writeGitHubPagesLegacyRedirects } from "../src/lib/transfer-legacy-redirects.mjs";
 
 const root = "out";
+const NOT_FOUND_PAGE = "404.html";
 
 const sitemapPath = join(root, "sitemap.xml");
 if (!existsSync(sitemapPath)) {
@@ -78,6 +79,12 @@ function walk(dir) {
     }
 
     const relativePath = relative(root, path).replace(/\\/g, "/");
+    // GitHub Pages serves out/404.html for a missing URL at ANY depth (e.g. /a/b/c/),
+    // so relative "./_next/" links would break there and the page loads unstyled.
+    // Keep its root-absolute links: the site is always served from the domain root.
+    if (relativePath === NOT_FOUND_PAGE) {
+      continue;
+    }
     const prefix = getRelativePrefix(relativePath);
     const replacements = buildReplacements(prefix);
 
