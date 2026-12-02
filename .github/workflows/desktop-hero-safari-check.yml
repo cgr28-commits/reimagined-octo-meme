@@ -1,24 +1,18 @@
-# Temporary scratch-branch job (never merged). Read-only pricing audit against the live Worker:
-# GET /pricing/public and POST /quote/calculate only (same calls as scripts/check-approved-profitability-routes.ts).
-# No bookings, payments, saved quotes, emails or tracking.
-name: Pricing audit (read-only)
+# Temporary scratch-branch job (never merged). Read-only preview checks; analytics beacons blocked; no submissions.
+name: Preview checks (read-only)
 "on":
   push:
     branches: [claude/desktop-hero-safari-check]
 permissions:
   contents: read
 jobs:
-  audit:
+  check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node review/pricing/audit.mjs
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: pricing-audit
-          path: review/pricing/out
+      - run: npm init -y >/dev/null && npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium
+      - run: mkdir -p review/pv2/out && node review/pv2/check.mjs
