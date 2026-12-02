@@ -68,7 +68,13 @@ for (const [base, name] of [[P404, "fix"], [LIVE, "live"]]) {
     await p.screenshot({ path: `review/pv2/out/404-${name}${path.replace(/\//g, "_")}.png` });
     let home = null;
     const back = p.getByRole("link", { name: /back to home/i }).first();
-    if (await back.count()) { await back.click(); await p.waitForLoadState("networkidle"); home = { url: p.url(), h1: (await p.locator("h1").first().textContent())?.trim().slice(0, 50) }; }
+    const xm = p.locator("[data-christmas-welcome]");
+    if (await xm.count()) { const c = xm.locator('button[aria-label*="lose" i], button:has-text("Close")').first(); if (await c.count()) await c.click().catch(() => {}); else await p.keyboard.press("Escape"); await p.waitForTimeout(500); }
+    if (await back.count()) {
+      const href = await back.getAttribute("href");
+      try { await back.click({ timeout: 8000 }); await p.waitForURL((u) => !u.pathname.includes("no") && !u.pathname.includes("/a/b") && !u.pathname.includes("/x/"), { timeout: 10000 }); } catch (e) { home = { href, err: String(e).slice(0, 120) }; }
+      if (!home) home = { href, url: p.url(), h1: (await p.locator("h1").first().textContent())?.trim().slice(0, 50) };
+    }
     log(`404-${name}${path}`, { status: r?.status(), css, errs, ...styled, text: styled.text.slice(0, 80), home });
     await ctx.close();
   }
