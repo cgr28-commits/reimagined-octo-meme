@@ -1,8 +1,8 @@
-# Temporary post-deploy verification for the desktop quote layout (scratch branch only; never merged).
-# Compares the live site with a build of the previous production commit (rollback branch), page by page,
-# and runs genuine quotes against the live site. Read-only: no bookings, payments, saved quotes,
-# emails, WhatsApp or analytics hits (all writes except price/availability lookups are blocked).
-name: Desktop layout production verification
+# Temporary production verification (scratch branch only; never merged). GENUINE checks against the
+# live site: Stripe provider status (read-only), one saved quote emailed to the business's own
+# bookings@ mailbox (labelled as a test), reopening it, real Safari and WebKit layout/journey checks.
+# No booking, payment, WhatsApp or customer message; Google tag hits and lead/ad-fraud beacons blocked.
+name: Production verification (Safari, saved quotes, Stripe readiness)
 "on":
   push:
     branches: [claude/desktop-hero-safari-check]
@@ -10,32 +10,31 @@ permissions:
   contents: write # only to save results onto this scratch branch
 jobs:
   verify:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    runs-on: macos-14
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build previous production (rollback point)
-        run: |
-          git fetch --depth=1 origin rollback/pre-desktop-layout-2026-12-01
-          git worktree add ../old FETCH_HEAD
-          cd ../old && npm ci
-          for a in 1 2 3; do GITHUB_PAGES=true npm run build && break; sleep $((a*15)); done; node scripts/fix-github-pages-paths.mjs
-      - run: npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium
-      - name: Wait until the live site serves the new layout
-        run: |
-          for i in $(seq 1 60); do curl -s https://www.myairporttaxini.co.uk/ | grep -q 'data-desktop-split' && { echo live-new; exit 0; }; sleep 20; done; echo "new layout not visible on live site"; exit 1
-      - name: Serve previous production build
-        run: |
-          (cd ../old/out && python3 -m http.server 3000 > /tmp/old.log 2>&1 &)
-          for i in $(seq 1 30); do curl -sf http://127.0.0.1:3000/ >/dev/null && break; sleep 1; done
-      - name: Link lists on pages whose link hash differed
-        run: node review/prod/links.mjs
+      - run: npm init -y >/dev/null && npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install chromium webkit
+      - run: python3 -m pip install --break-system-packages selenium || python3 -m pip install selenium
+      - run: sudo safaridriver --enable
+      - name: Status (read-only)
+        if: always()
+        run: OUT=test-results/prod2 node review/prod2/prod-status.mjs
+      - name: Saved quote create, reopen and attribution (genuine)
+        if: always()
+        run: OUT=test-results/prod2 node review/prod2/prod-saved.mjs
+      - name: WebKit phone and tablet (genuine)
+        if: always()
+        run: OUT=test-results/prod2 node review/prod2/prod-webkit.mjs
+      - name: Real Safari desktop layout and quote journey (genuine)
+        if: always()
+        run: OUT=test-results/prod2 python3 review/prod2/prod-safari.py
       - name: Save results onto this scratch branch
         if: always()
         run: |
-          true
+          mkdir -p review/prod2/out && cp -r test-results/prod2/* review/prod2/out/ 2>/dev/null || true
           git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add review/prod/out && git commit -m "Production verification results [skip ci]" && git push origin HEAD:claude/desktop-hero-safari-check
+          git add review/prod2/out && git commit -m "Production verification results [skip ci]" && git push origin HEAD:claude/desktop-hero-safari-check
