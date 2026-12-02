@@ -10,7 +10,7 @@ permissions:
   contents: write # only to save results onto this scratch branch
 jobs:
   verify:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
