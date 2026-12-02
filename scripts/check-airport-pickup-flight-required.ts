@@ -11,6 +11,7 @@ import {
   FLIGHT_NUMBER_FORMAT_ERROR,
   getAirportPickupFlightNumberBlockers,
   isValidFlightNumberFormat,
+  missingAirportCollectionFlight,
   requiresOutboundAirportPickupFlight,
   requiresReturnAirportPickupFlight,
 } from "../shared/flight-lookup";
@@ -228,7 +229,8 @@ console.log("\nAll airport-pickup flight requirement checks passed.");
 // Owner (Nov 2026): flight numbers are optional at booking; a typed one must be valid,
 // and the missing collection leg is reported so we can ask for it afterwards.
 {
-  const { getAirportPickupFlightNumberBlockers: blockers, missingAirportCollectionFlight } = await import("../shared/flight-lookup");
+  // Static import (top-level await is not supported when tsx runs this file as CommonJS).
+  const blockers = getAirportPickupFlightNumberBlockers;
   const fromAirport = { fromAirport: true, isAirportTrip: true, isAirportToAirport: false };
   if (blockers({ airportContext: fromAirport, flightNumber: "", allowMissing: true }).length !== 0) throw new Error("blank flight must not block when allowMissing");
   if (blockers({ airportContext: fromAirport, flightNumber: "12", allowMissing: true }).length === 0) throw new Error("invalid flight must still block");
