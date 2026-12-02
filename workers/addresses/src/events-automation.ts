@@ -81,9 +81,20 @@ const AUDIT_PREFIX = "evauto:audit:";
 const HISTORY_PREFIX = "evauto:runs:";
 const LEASE_MS = 4 * 60_000;
 const RUN_STALE_MS = 12 * 3600_000;
-const FEED_CHECK_EVERY_MS = 30 * 60_000;
-/** Official pages checked per 5-minute tick (keeps each cron run small). */
-const PAGES_PER_TICK = 4;
+/**
+ * How often the feed is checked. The research task publishes on Monday mornings, so Monday and
+ * Tuesday (London) are checked every 30 minutes and other days every 6 hours. This keeps routine
+ * KV writes to roughly 15 a day on quiet days (Workers Free plan: 1,000 KV writes a day for the
+ * whole account, shared with bookings).
+ */
+const FEED_CHECK_BUSY_MS = 30 * 60_000;
+const FEED_CHECK_QUIET_MS = 6 * 3600_000;
+/**
+ * Official pages checked per 5-minute tick. One page per tick keeps each cron run well inside the
+ * Workers Free plan's 10 ms CPU limit (fetch waiting time does not count; reading the page does).
+ * About 40 events take roughly 3½ hours on a Monday.
+ */
+const PAGES_PER_TICK = 1;
 /** Safe stop after this many failed steps in one update, or at once on an allowance/limit error. */
 const MAX_STEP_ERRORS = 3;
 const QUOTA_ERROR = /exceed|quota|limit|too many|rate|\b429\b|\b1015\b|billing/i;
@@ -362,7 +373,9 @@ export async function runEventsAutomationTick(env: EventsAutomationEnv, now = ne
   if (!run) {
     const settings = await loadAutomationSettings(store);
     const manual = Boolean(await store.get(K.request));
-    const dueCheck = settings.enabled && now.getTime() - (state.lastFeedCheckAt ?? 0) >= FEED_CHECK_EVERY_MS;
+    const { weekday: checkDay } = londonWeekday(now);
+    const checkEvery = checkDay === "Mon" || checkDay === "Tue" ? FEED_CHECK_BUSY_MS : FEED_CHECK_QUIET_MS;
+    const dueCheck = settings.enabled && now.getTime() - (state.lastFeedCheckAt ?? 0) >= checkEvery;
     if (!manual && !dueCheck) return "idle";
     if (manual) await store.delete(K.request);
     state.lastFeedCheckAt = now.getTime();

@@ -456,6 +456,64 @@ async function main() {
     assert.ok([...kv4.keys()].some((k) => k.startsWith("bevt:")), "control run publishes");
   });
 
+  await test("feed check cadence: every 30 minutes on Mondays and Tuesdays, every 6 hours on other days", async () => {
+    let feedFetches = 0;
+    const counting = {
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).startsWith(FEED_URL)) feedFetches += 1;
+        return fakeFetch(input, init);
+      },
+      sendEmail: deps.sendEmail,
+    };
+    const checkAt = async (iso: string) => {
+      const { store: s } = memoryKv();
+      const e = { TRACKING_STORE: s, EVENTS_AUTOMATION: "1", EVENTS_FEED_URL: FEED_URL, EVENTS_HUB_PUBLIC: "1" } as never;
+      const t0 = new Date(iso);
+      await s.put("evauto:state", JSON.stringify({ lastRollDay: todayInLondon(t0), lastFeedCheckAt: t0.getTime() }));
+      feedFetches = 0;
+      await runEventsAutomationTick(e, new Date(t0.getTime() + 31 * 60_000), counting);
+      const after31m = feedFetches;
+      await runEventsAutomationTick(e, new Date(t0.getTime() + 5 * 3600_000), counting);
+      const after5h = feedFetches;
+      return { after31m, after5h };
+    };
+    const monday = await checkAt("2026-12-07T09:00:00Z");
+    assert.equal(monday.after31m, 1, "Monday: checked again after 30 minutes");
+    const wednesday = await checkAt("2026-12-09T09:00:00Z");
+    assert.equal(wednesday.after31m, 0, "Wednesday: not checked again after 30 minutes");
+    assert.equal(wednesday.after5h, 0, "Wednesday: not checked again within 6 hours");
+    const { store: s6 } = memoryKv();
+    const e6 = { TRACKING_STORE: s6, EVENTS_AUTOMATION: "1", EVENTS_FEED_URL: FEED_URL, EVENTS_HUB_PUBLIC: "1" } as never;
+    const t6 = new Date("2026-12-09T09:00:00Z");
+    await s6.put("evauto:state", JSON.stringify({ lastRollDay: todayInLondon(t6), lastFeedCheckAt: t6.getTime() }));
+    feedFetches = 0;
+    await runEventsAutomationTick(e6, new Date(t6.getTime() + 6 * 3600_000 + 60_000), counting);
+    assert.equal(feedFetches, 1, "Wednesday: checked again after 6 hours");
+  });
+  await test("one official page is read per 5-minute tick (stays inside the free plan's CPU limit)", async () => {
+    const { store: s7 } = memoryKv();
+    const e7 = { TRACKING_STORE: s7, EVENTS_AUTOMATION: "1", EVENTS_FEED_URL: FEED_URL, EVENTS_HUB_PUBLIC: "1" } as never;
+    let pageFetches = 0;
+    const counting = {
+      fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (!String(input).startsWith(FEED_URL)) pageFetches += 1;
+        return fakeFetch(input, init);
+      },
+      sendEmail: deps.sendEmail,
+    };
+    const wk = new Date(NOW.getTime() + 2 * 86400_000);
+    feed = feedFor("2027-01-13", wk, [twoDoor, weekOneEvents[3]]);
+    await s7.put("evauto:check-request", "x");
+    let t = wk.getTime() + 60_000;
+    assert.equal(await runEventsAutomationTick(e7, new Date(t), counting), "started");
+    for (let i = 0; i < 3; i += 1) {
+      t += 5 * 60_000;
+      const before = pageFetches;
+      const r = await runEventsAutomationTick(e7, new Date(t), counting);
+      assert.ok(pageFetches - before <= 1, `at most one page per tick (tick ${i + 1}: ${r})`);
+    }
+  });
+
   console.log("=== Owner Dashboard controls ===");
   const call = async (method: string, body?: unknown, owner = "owner-key-123", e: unknown = env) => {
     const res = await handleEventsAutomationRoute(new Request("https://w.example/owner/events-automation", { method, headers: { "Content-Type": "application/json", ...(owner ? { "X-Owner-Key": owner } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) }), e as never, null, NOW);

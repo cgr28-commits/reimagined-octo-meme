@@ -33,7 +33,18 @@ professional sport (Ulster and Leinster rugby, Ireland internationals, Windsor P
 Belfast Giants, big boxing nights), pantomime and big theatre runs, major comedy, festivals,
 Christmas markets, New Year events and major exhibitions. No limit on the number; soonest first.
 For EVERY event, open the official venue or organiser page (never ticket resellers, listings or news
-sites, Wikipedia or social media) and confirm the name, venue and every date there. Only include
+sites, Wikipedia or social media) and confirm the name, venue and every date there.
+Where to find official pages:
+- Venue sites first, e.g. ssearenabelfast.com/events/..., goh.co.uk/whats-on/..., ulster.rugby,
+  belfastgiants.com. For 3Arena Dublin, search "3arena.ie/events" plus the act's name: its event
+  pages are at 3arena.ie/events/<act>.
+- If the venue page cannot be found or opened, use the promoter's own page that names the venue and
+  date: MCD (mcd.ie/artists/<act>), Aiken Promotions (aikenpromotions.com), or the artist's own
+  official website tour page. Live Nation and Ticketmaster pages are ticket sellers: do not use them.
+- If neither confirms the name, venue and date, put the event in "skipped" with the reason. Never
+  use a listings, news or tourism page instead.
+Use the event name exactly as the official page shows it (for example "The Pogues", not "The
+Pogues - Greatest Hits Tour" unless the page says that), because the website re-checks the name. Only include
 confirmed events. Give a start time only if that page states the show or kick-off time (doors times
 are not start times). Mark cancelled/postponed only if the page says so. Record 2–4 short exact
 quotes from the page (the name line, the date line, the time line) as "evidence".
