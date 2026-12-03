@@ -147,7 +147,7 @@ export default function BusinessClassPage() {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceLd) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} />
       <Header />
-      <main className="bc-page overflow-x-clip bc-bg-midnight" data-business-class-page>
+      <main className="bc-page overflow-x-clip bc-bg-midnight" data-business-class-page data-desktop-split-page="business-class">
         {/* ---------------- Hero ---------------- */}
         <section className="bc-hero relative isolate flex min-h-[100svh] items-end overflow-hidden" aria-labelledby="bc-hero-title">
           <div className="bc-hero__media absolute inset-0 -z-10">
@@ -187,6 +187,12 @@ export default function BusinessClassPage() {
                 </a>
                 <a href="#bc-services" className="bc-btn-ghost">{BC_HERO.secondaryCta}</a>
               </div>
+            </div>
+            {/* Desktops 1200px+ only: the existing executive enquiry form beside the heading (shared
+                two-column desktop layout, owner 1 Dec 2026). Hidden on phones and tablets, which keep
+                the form in the enquiry section below. */}
+            <div className="bc-hero__enquiry" data-desktop-split-slot>
+              <ExecutiveQuoteForm placement="hero" />
             </div>
           </div>
           {hero.kind === "licensed" && hero.credit ? (
@@ -381,7 +387,7 @@ export default function BusinessClassPage() {
                 </div>
               </div>
             </div>
-            <div className="min-w-0 lg:col-span-7">
+            <div className="bc-enquiry__form min-w-0 lg:col-span-7">
               <ExecutiveQuoteForm />
             </div>
           </div>

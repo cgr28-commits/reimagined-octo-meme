@@ -136,6 +136,7 @@
     "check:public-nav-no-landline": "npx tsx scripts/check-public-nav-no-landline.ts",
     "check:contact-email": "npx tsx scripts/check-contact-email.ts",
     "check:homepage-desktop-roomy": "npx tsx scripts/check-homepage-desktop-roomy.ts",
+    "check:desktop-quote-layout": "npx tsx scripts/check-desktop-quote-layout.ts",
     "check:preview-tracking": "npx tsx scripts/check-preview-tracking.ts",
     "check:refund-ops": "npx tsx scripts/check-refund-ops.ts",
     "check:refund-leg-cancel": "npx tsx scripts/check-refund-leg-cancel.ts",

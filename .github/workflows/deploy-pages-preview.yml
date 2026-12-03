@@ -179,6 +179,8 @@ jobs:
           cache: npm
 
       - run: npm ci
+      - name: Desktop quote layout guard (shared two-column layout on every quote page)
+        run: npx tsx scripts/check-desktop-quote-layout.ts
 
       - name: Build static site (preview)
         env:
