@@ -7,6 +7,11 @@ const log = (k, v) => console.log("RESULT", k, JSON.stringify(v));
 const H = { "Content-Type": "application/json", Origin: LIVE, "User-Agent": "Mozilla/5.0 MyAirportTaxiNI-dev" };
 const q = await fetch(`${WORKER}/quote/calculate`, { method: "POST", headers: H, body: JSON.stringify({ pickupAddress: "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK", dropoffAddress: "Belfast International Airport (BFS), Airport Rd, Belfast BT29 4AB, UK", fromAirport: false, airportCode: "BFS", returnJourney: false, journeyMode: "one-way", outboundDate: "2027-01-11", outboundTime: "10:00", passengers: 2, suitcases: 1, vehicleChoice: "Saloon", quoteProtocol: "optional-terminal-access-v4" }) }).then((r) => r.json());
 log("quote-city-bfs", { ok: q.ok, amount: q.amount });
+const ev = await fetch(`${WORKER}/events/public`, { headers: { Accept: "application/json", Origin: LIVE } }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
+const list = ev.body?.events ?? ev.body ?? [];
+log("events-public", { status: ev.status, count: Array.isArray(list) ? list.length : null, earliest: Array.isArray(list) ? list.map((e) => e.date).sort()[0] : null, automated: Array.isArray(list) ? list.filter((e) => e.managedBy === "automation" || e.automated).length : null });
+const pc = await fetch(`${WORKER}/pricing/public`, { headers: H }).then((r) => r.json());
+log("pricing-public", { ok: pc.ok, estate: pc.config?.estate, venuePickups: (pc.config?.eventVenuePickups ?? []).length });
 const browser = await chromium.launch();
 async function open(w, h, url) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h } });
