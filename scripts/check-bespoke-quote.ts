@@ -1049,7 +1049,7 @@ async function main(): Promise<void> {
     assert.ok(!read(`.github/workflows/${wf}`).includes("bespoke-preview"), `${wf} must not deploy the preview config`);
   }
   // Live pricing constants untouched.
-  assert.match(read("shared/universal-distance-pricing.ts"), /UNIVERSAL_ESTATE_PREMIUM_GBP = 7;/);
+  assert.match(read("shared/universal-distance-pricing.ts"), /UNIVERSAL_ESTATE_PREMIUM_GBP = 10;/);
   assert.match(read("shared/universal-distance-pricing.ts"), /minibusMultiplier \?\? 1\.55/);
   // 5% return discount retired by the owner (Nov 2026, replaced by email promo codes).
   assert.match(read("shared/return-journey-discount-rate.json"), /"returnJourneyDiscountRate": 0\n/);

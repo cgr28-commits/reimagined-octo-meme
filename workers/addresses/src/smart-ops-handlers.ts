@@ -3,6 +3,8 @@
  * Customer quote responses are never rewritten here.
  */
 
+import { ownerPricingEngineOptions } from "../shared/owner-pricing-config";
+import { getOwnerPricingSettings } from "./owner-pricing-store";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { listPaidBookingsForTripRange } from "./paid-booking-store";
 import type { PaidBookingRecord } from "../shared/paid-booking-record";
@@ -60,6 +62,19 @@ import {
 export type SmartOpsEnv = DriverAuthEnv & {
   TRACKING_STORE: KVNamespace;
 };
+
+/**
+ * Owner Dashboard Estate supplement for Smart Return calculations (never hardcoded here).
+ * Returns undefined if the settings cannot be read, so the shared fallback applies.
+ */
+async function configuredEstatePremiumGbp(store?: KVNamespace): Promise<number | undefined> {
+  if (!store) return undefined;
+  try {
+    return ownerPricingEngineOptions(await getOwnerPricingSettings(store)).estatePremiumGbp;
+  } catch {
+    return undefined;
+  }
+}
 
 function unauthorized(): { error: string; status: number } {
   return { error: "Unauthorized", status: 401 };
@@ -440,6 +455,7 @@ export async function handleOwnerEvaluateSmartOps(
     parents,
     config,
     forceEnabled: true,
+    estatePremiumGbp: await configuredEstatePremiumGbp(env.TRACKING_STORE),
   });
   const previous = occupied.find((job) => job.id === availability.diagnostics.previousBookingId);
   const next = occupied.find((job) => job.id === availability.diagnostics.nextBookingId);
@@ -548,6 +564,7 @@ export async function handleOwnerEmptyLegsPreview(request: Request, env: SmartOp
     shadow,
     fromYmd: range.fromYmd,
     toYmd: range.toYmd,
+    estatePremiumGbp: await configuredEstatePremiumGbp(env.TRACKING_STORE),
   });
 
   if (format === "csv") {
@@ -672,6 +689,7 @@ export async function recordQuoteShadowSafely(input: {
       liveQuoted: input.liveQuoted,
       liveAmountGbp: input.liveAmountGbp,
       normalJourneyFareGbp: input.liveAmountGbp,
+      estatePremiumGbp: await configuredEstatePremiumGbp(input.store),
     });
     await appendSmartShadowRecord(input.store, record);
   } catch {

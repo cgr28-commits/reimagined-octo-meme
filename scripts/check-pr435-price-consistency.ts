@@ -3,6 +3,9 @@
  * Run: npx tsx scripts/check-pr435-price-consistency.ts
  */
 import assert from "node:assert/strict";
+import { listTerminalAccessVisits } from "../shared/meet-greet";
+import { resolveAirportToAirportFeeLines } from "../shared/airport-fixed-costs";
+import { DEFAULT_TERMINAL_ACCESS_FEES } from "../shared/terminal-access-config";
 import {
   calculateAirportToAirportQuote,
   calculateQuote,
@@ -143,10 +146,23 @@ console.log("\n=== A2A with pence (BFS↔BHD destination surcharge) ===");
     miles(17),
   )!;
   assert.equal(a2a.journeyFareGbp, calculateUniversalSaloonJourneyFareGbp(17));
-  assert.equal(a2a.airportFixedCostsGbp, 9);
-  assert.equal(a2a.amount, roundGbp(a2a.journeyFareGbp! + 9));
+  // Optional terminal access (24 Oct 2026, owner-approved): BFS/BHD access is not in the quoted
+  // fare; the customer chooses terminal (fee from the Owner Dashboard) or the free area at checkout.
+  assert.equal(a2a.airportFixedCostsGbp, 0);
+  assert.equal(a2a.amount, roundGbp(a2a.journeyFareGbp!));
   assertAmountParts(a2a, "A2A");
-  console.log(`OK  A2A amount £${a2a.amount}`);
+  const visits = listTerminalAccessVisits({ isAirportToAirport: true, pickupAirportCode: "BFS", dropoffAirportCode: "BHD" });
+  assert.deepEqual(
+    visits.map((v) => `${v.airportCode} ${v.service}`),
+    ["BFS pick-up", "BHD drop-off"],
+    "terminal access is offered at both airport ends",
+  );
+  assert.deepEqual(DEFAULT_TERMINAL_ACCESS_FEES, { bfsGbp: 5, bhdGbp: 4 });
+  // Quotes made before the change keep their embedded £5 + £4 (server-side legacy protocol only).
+  const legacy = resolveAirportToAirportFeeLines({ legacyNiAccess: true, pickupAirportCode: "BFS", dropoffAirportCode: "BHD" });
+  assert.equal(legacy.reduce((sum, line) => sum + line.originalAmountGbp, 0), 9);
+  assert.equal(resolveAirportToAirportFeeLines({ pickupAirportCode: "BFS", dropoffAirportCode: "BHD" }).length, 0);
+  console.log(`OK  A2A amount £${a2a.amount} (terminal access optional at checkout; legacy £9 preserved)`);
 }
 
 console.log("\n=== Saloon vs Estate configured uplift before fixed costs ===");

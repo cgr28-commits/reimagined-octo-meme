@@ -58,6 +58,8 @@ export function evaluateSmartOpsShadow(input: {
   liveQuoted: boolean;
   liveAmountGbp?: number;
   normalJourneyFareGbp?: number;
+  /** Owner Dashboard Estate supplement (GBP) for the Smart Return comparison. */
+  estatePremiumGbp?: number | null;
   now?: Date;
 }): SmartShadowRecord {
   const availability = evaluateSmartAvailability({
@@ -88,6 +90,7 @@ export function evaluateSmartOpsShadow(input: {
     config: input.config,
     now: input.now,
     forceEnabled: true,
+    estatePremiumGbp: input.estatePremiumGbp,
   });
 
   return {

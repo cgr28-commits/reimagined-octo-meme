@@ -163,10 +163,13 @@ async function main() {
   check("Weekend premium uses UK calendar weekday, not server local TZ", () => {
     // Saturday in UK
     assert.equal(isTripPremiumDateTime("2026-03-28", "10:00"), true);
-    // Monday after 06:30 — not premium
+    // Night window 22:00–06:00 (owner-confirmed 3 Dec 2026): Monday 06:00 onwards is not night.
     assert.equal(isTripPremiumDateTime("2026-03-30", "07:00"), false);
-    // Monday before 06:30 — premium
-    assert.equal(isTripPremiumDateTime("2026-03-30", "06:00"), true);
+    assert.equal(isTripPremiumDateTime("2026-03-30", "06:00"), false);
+    // Monday 05:59 is still night (premium)
+    assert.equal(isTripPremiumDateTime("2026-03-30", "05:59"), true);
+    // Monday 22:00 starts the night window
+    assert.equal(isTripPremiumDateTime("2026-03-30", "22:00"), true);
   });
 
   check("UTC ISO vs London wall-clock display both avoid GMT/BST", () => {

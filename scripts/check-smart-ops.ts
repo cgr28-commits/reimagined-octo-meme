@@ -547,6 +547,32 @@ console.log("\n=== L. Estate remains the configured uplift above Saloon ===");
     assert.equal(estate.smartJourneyFareGbp - saloon.smartJourneyFareGbp, UNIVERSAL_ESTATE_PREMIUM_GBP);
   }
   assert.equal(estate.normalJourneyFareGbp - saloon.normalJourneyFareGbp, UNIVERSAL_ESTATE_PREMIUM_GBP);
+
+  // Owner Dashboard Estate supplement is used when supplied (never a hardcoded value).
+  for (const configured of [0, 12.5, 15]) {
+    const fromDashboard = evaluateSmartReturn({
+      request: {
+        pickupLabel: "Dublin Airport",
+        dropoffLabel: "Belfast City Centre",
+        pickup: DUB,
+        dropoff: BELFAST,
+        tripDate: MONDAY,
+        tripTime: "12:30",
+        normalJourneyFareGbp: 230,
+        vehicle: "Estate",
+      },
+      parents: [dubParent],
+      config,
+      now: NOW,
+      forceEnabled: true,
+      estatePremiumGbp: configured,
+    });
+    assert.equal(fromDashboard.estatePremiumGbp, configured, `dashboard Estate £${configured} used`);
+    assert.equal(fromDashboard.normalJourneyFareGbp - saloon.normalJourneyFareGbp, configured);
+  }
+  assert.doesNotMatch(read("shared/smart-return.ts"), /fare: journeyGbp \+ UNIVERSAL_ESTATE_PREMIUM_GBP/);
+  const smartHandlers = read("workers/addresses/src/smart-ops-handlers.ts");
+  assert.equal((smartHandlers.match(/estatePremiumGbp: await configuredEstatePremiumGbp\(/g) || []).length, 3, "Worker passes dashboard Estate to all Smart Return callers");
   console.log("OK  L");
 }
 

@@ -542,6 +542,7 @@ function buildPostDropoffOpportunity(input: {
   previewConfig: SmartOpsConfig;
   liveConfig: SmartOpsConfig;
   now: Date;
+  estatePremiumGbp?: number | null;
 }): EmptyLegOpportunity {
   const { parent, previewConfig, liveConfig, now } = input;
   const ready = nextAvailableFrom(parent, previewConfig);
@@ -638,6 +639,7 @@ function buildPostDropoffOpportunity(input: {
     config: previewConfig,
     now,
     forceEnabled: true,
+    estatePremiumGbp: input.estatePremiumGbp,
   });
 
   const priced = decision.eligible && decision.finalSmartFareGbp != null;
@@ -777,6 +779,8 @@ export function buildEmptyLegsPreviewReport(input: {
   now?: Date;
   /** When true, only long-distance / Dublin-style parents (default true for DUB focus). */
   longDistanceOnly?: boolean;
+  /** Owner Dashboard Estate supplement (GBP). */
+  estatePremiumGbp?: number | null;
 }): EmptyLegsPreviewReport {
   const now = input.now ?? new Date();
   const previewConfig = buildEmptyLegsPreviewConfig(input.liveConfig);
@@ -806,6 +810,7 @@ export function buildEmptyLegsPreviewReport(input: {
         previewConfig,
         liveConfig: input.liveConfig,
         now,
+        estatePremiumGbp: input.estatePremiumGbp,
       }),
     );
     opportunities.push(buildPrePickupOpportunity({ parent, previewConfig }));
