@@ -10,7 +10,7 @@
  *   20 → £53, 25 → £60, 30 → £67, 35 → £74, 40 → £81
  *   50 → £96, 60 → £115, 70 → £135, 80 → £157, 90 → £181, 100 → £210
  *
- * Estate = final rounded Saloon + the configured uplift (default £7, never rounded separately).
+ * Estate = final rounded Saloon + the configured uplift (fallback £10, never rounded separately).
  * Minibus = Estate × multiplier, rounded to the nearest penny only
  * (no nearest-£5 rounding).
  * Airport Express / access charges are NOT included here — add after.
