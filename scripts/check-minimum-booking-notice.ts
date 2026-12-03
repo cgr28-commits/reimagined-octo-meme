@@ -13,6 +13,7 @@ import {
   minimumNoticeRequestHeading,
 } from "../shared/booking-notice";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
+import { isOvernightSubmissionForSameDayPickup } from "../shared/approval-policy";
 import { buildShortNoticePaymentLinkEmail } from "../shared/short-notice-payment-email";
 import { buildShortNoticeAlternativeOfferEmail } from "../shared/short-notice-alternative-email";
 import { buildShortNoticeDeclineEmail } from "../shared/short-notice-decline-email";
@@ -110,14 +111,39 @@ check("Central notice constant is 12 and not scattered as a magic cutoff", () =>
 });
 
 check("11h59m is short-notice; 12h00 and 12h01m are normal", () => {
+  // 20:00 pickup puts the 12-hour boundary at 08:00, outside the 23:00–07:00 overnight window,
+  // so this checks the 12-hour notice rule on its own.
   const date = "2026-06-15";
-  const time = "14:00";
+  const time = "20:00";
+  for (const offset of [11 + 59 / 60, 12, 12 + 1 / 60]) {
+    assert.equal(isOvernightSubmissionForSameDayPickup(date, pickupOffsetNow(date, time, offset)), false);
+  }
   const now1159 = pickupOffsetNow(date, time, 11 + 59 / 60);
   const now1200 = pickupOffsetNow(date, time, 12);
   const now1201 = pickupOffsetNow(date, time, 12 + 1 / 60);
   assert.equal(isWithinMinimumBookingNotice(date, time, now1159), true);
   assert.equal(isWithinMinimumBookingNotice(date, time, now1200), false);
   assert.equal(isWithinMinimumBookingNotice(date, time, now1201), false);
+});
+
+check("Overnight rule (owner, 18 Nov 2026) is independent of the 12-hour notice", () => {
+  // 02:00 submission for a 16:00 pickup the same day: 14h notice (≥12h) but overnight → owner approval.
+  const date = "2026-06-15";
+  const overnight = pickupOffsetNow(date, "16:00", 14);
+  assert.equal(isOvernightSubmissionForSameDayPickup(date, overnight), true);
+  assert.equal(isWithinMinimumBookingNotice(date, "16:00", overnight), true);
+  // Same pickup submitted at 07:00 (still 9h notice) is short notice by the 12-hour rule only.
+  const morning = pickupOffsetNow(date, "16:00", 9);
+  assert.equal(isOvernightSubmissionForSameDayPickup(date, morning), false);
+  assert.equal(isWithinMinimumBookingNotice(date, "16:00", morning), true);
+  // 01:00 submission for a pickup the NEXT day at 20:00 (43h): overnight, but not same day → normal.
+  const nextDayOvernight = pickupOffsetNow("2026-06-16", "20:00", 43);
+  assert.equal(isOvernightSubmissionForSameDayPickup("2026-06-16", nextDayOvernight), false);
+  assert.equal(isWithinMinimumBookingNotice("2026-06-16", "20:00", nextDayOvernight), false);
+  // 22:00 submission for a 12:00 pickup next day (14h): not overnight yet → normal.
+  const lateEvening = pickupOffsetNow("2026-06-16", "12:00", 14);
+  assert.equal(isOvernightSubmissionForSameDayPickup("2026-06-16", lateEvening), false);
+  assert.equal(isWithinMinimumBookingNotice("2026-06-16", "12:00", lateEvening), false);
 });
 
 check("Midnight and BST spring-forward still use elapsed UK time", () => {
@@ -151,10 +177,18 @@ await checkAsync("Server forces short-notice under 12h even with no unavailable 
 
 await checkAsync("Exactly 12h with no unavailable period uses normal payment", async () => {
   const store = memoryKv({ "booking:settings": { unavailablePeriods: [] } });
-  const now = pickupOffsetNow("2026-06-15", "14:00", 12);
-  const notice = await shouldForceShortNotice(store, sampleBooking(), now);
+  // 20:00 pickup: 12h before is 08:00, outside the overnight window (checked separately below).
+  const now = pickupOffsetNow("2026-06-15", "20:00", 12);
+  const notice = await shouldForceShortNotice(store, sampleBooking({ tripTime: "20:00" }), now);
   assert.equal(notice.shortNotice, false);
   assert.equal(notice.underMinimumNotice, false);
+});
+
+await checkAsync("Overnight same-day submission goes to owner approval even with 12h+ notice", async () => {
+  const store = memoryKv({ "booking:settings": { unavailablePeriods: [] } });
+  const now = pickupOffsetNow("2026-06-15", "14:00", 12);
+  const notice = await shouldForceShortNotice(store, sampleBooking(), now);
+  assert.equal(notice.shortNotice, true);
 });
 
 await checkAsync("Create request under 12h stores quoted price and PENDING-equivalent status", async () => {

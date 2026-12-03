@@ -169,8 +169,10 @@ check("5. Valid coordinates outside the boundary → manual quote (out-of-area)"
   assert.equal(isWithinGreaterBelfastGeofence(54.175, -6.34), false);
   assert.equal(isStandardInstantPickup(newry), false);
   assert.equal(isOutOfAreaPickup(newry), true);
+  // Owner rules (confirmed 3 Dec 2026): Newry → Dublin Airport stays a personalised quote;
+  // Dublin Airport → Newry is instant (airport pickups to any NI address, since 19 Sep 2026).
   assert.equal(needsManualQuoteApproval(newry, dub), true);
-  assert.equal(needsManualQuoteApproval(dub, newry), true);
+  assert.equal(needsManualQuoteApproval(dub, newry), false);
   assert.equal(classifyPickupArea(newry).reason, "outside_geofence");
 });
 

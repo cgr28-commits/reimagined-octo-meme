@@ -20,7 +20,7 @@ import { DEFAULT_EXECUTIVE_MULTIPLIER } from "./executive-vehicle";
 import { roundGbp } from "./gbp";
 
 /** Code default when the owner has not saved an Estate uplift. Owner settings override this. */
-export const UNIVERSAL_ESTATE_PREMIUM_GBP = 7;
+export const UNIVERSAL_ESTATE_PREMIUM_GBP = 10;
 export const UNIVERSAL_SALOON_MINIMUM_GBP = 29;
 export const UNIVERSAL_SALOON_FLOOR_MILES = 4;
 

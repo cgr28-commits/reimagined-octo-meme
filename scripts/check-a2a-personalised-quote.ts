@@ -135,19 +135,32 @@ assert.equal(isA2aQuotePayable(approved, new Date("2026-08-26T12:05:00.000Z")), 
 assert.equal(isA2aQuotePayable(approved, new Date("2026-08-26T12:11:00.000Z")), false);
 console.log("OK  payable within validity; not after expiry");
 
-console.log("\n=== Pure A2A gated ===");
-const city = place({
-  formattedAddress: "Belfast City Hall, Belfast BT1 5GS, UK",
-  countryCode: "GB",
-  postalCode: "BT1 5GS",
-});
-const boucher = place({
-  formattedAddress: "Boucher Playing Fields, Belfast BT12 6HR, UK",
-  countryCode: "GB",
-  postalCode: "BT12 6HR",
-});
-assert.equal(needsManualQuoteApproval(city, boucher), true);
-console.log("OK  Boucher↔city centre needs personalised quote");
+console.log("\n=== Short Belfast journeys are instant (not A2A-gated) ===");
+// Short Belfast address-to-address journeys get an instant quote (Greater Belfast → anywhere in
+// Ireland is instant since 13 Oct 2026; owner confirmed keeping short Belfast instant quotes, 3 Dec 2026).
+const city = {
+  ...place({
+    formattedAddress: "2 Donegall Square N, Belfast BT1 5GS, UK",
+    countryCode: "GB",
+    postalCode: "BT1 5GS",
+    lat: 54.5966,
+    lng: -5.9301,
+  }),
+  streetNumber: "2",
+} as SelectedPlace;
+const boucher = {
+  ...place({
+    formattedAddress: "10 Boucher Road, Belfast BT12 6HR, UK",
+    countryCode: "GB",
+    postalCode: "BT12 6HR",
+    lat: 54.585,
+    lng: -5.959,
+  }),
+  streetNumber: "10",
+} as SelectedPlace;
+assert.equal(needsManualQuoteApproval(city, boucher), false);
+assert.equal(needsManualQuoteApproval(boucher, city), false);
+console.log("OK  Boucher Road ↔ city centre gets an instant quote");
 
 console.log("\n=== Counter-offer detection + email wording ===");
 {

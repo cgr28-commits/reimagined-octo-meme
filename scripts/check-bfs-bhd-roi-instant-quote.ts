@@ -178,8 +178,8 @@ console.log("=== NI fare regression fixtures (existing engine, unchanged formula
 
 /**
  * Locked amounts from calculateQuote — must not drift after eligibility change.
- * Main ed67b1f8 and cookie branch 96bd35fb both use the existing £7 Estate
- * uplift. The former Estate fixtures still assumed £10; no fare code changed.
+ * These run without Owner Dashboard settings, so Estate uses the fallback
+ * uplift: £10 (owner-approved 3 Dec 2026, matching the live dashboard value).
  */
 const NI_FIXTURES: Array<{
   name: string;
@@ -207,7 +207,7 @@ const NI_FIXTURES: Array<{
     fromAirport: false,
     vehicle: ESTATE_VEHICLE,
     distanceKm: 20 * 1.609344,
-    expectedAmount: 60,
+    expectedAmount: 63,
   },
   {
     name: "BHD → Belfast City Hall ~4 mi Saloon",
@@ -225,7 +225,7 @@ const NI_FIXTURES: Array<{
     fromAirport: false,
     vehicle: ESTATE_VEHICLE,
     distanceKm: 4 * 1.609344,
-    expectedAmount: 36,
+    expectedAmount: 39,
   },
   {
     name: "BFS → Derry ~70 mi Saloon weekday",
@@ -252,7 +252,7 @@ const NI_FIXTURES: Array<{
     fromAirport: false,
     vehicle: ESTATE_VEHICLE,
     distanceKm: 38 * 1.609344,
-    expectedAmount: 85,
+    expectedAmount: 88,
   },
 ];
 

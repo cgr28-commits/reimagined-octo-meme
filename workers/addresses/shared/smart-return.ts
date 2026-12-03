@@ -163,13 +163,27 @@ export function computeSmartReturnFloors(
   return { linkedMinGbp, standaloneMinGbp };
 }
 
-function estateAdjusted(journeyGbp: number, vehicle?: string | null): {
+/**
+ * Estate uplift for Smart Return. Uses the Owner Dashboard Estate supplement passed in by the
+ * caller (ownerPricingEngineOptions(...).estatePremiumGbp); UNIVERSAL_ESTATE_PREMIUM_GBP is only
+ * the fallback when the dashboard settings are unavailable.
+ */
+function estateAdjusted(
+  journeyGbp: number,
+  vehicle: string | null | undefined,
+  configuredEstatePremiumGbp?: number | null,
+): {
   fare: number;
   premium: number;
 } {
   const isEstate = String(vehicle || "").toLowerCase().includes("estate");
   if (!isEstate) return { fare: journeyGbp, premium: 0 };
-  return { fare: journeyGbp + UNIVERSAL_ESTATE_PREMIUM_GBP, premium: UNIVERSAL_ESTATE_PREMIUM_GBP };
+  const configured = Number(configuredEstatePremiumGbp);
+  const premium =
+    configuredEstatePremiumGbp != null && Number.isFinite(configured) && configured >= 0
+      ? configured
+      : UNIVERSAL_ESTATE_PREMIUM_GBP;
+  return { fare: journeyGbp + premium, premium };
 }
 
 export function smartReturnIsReleased(
@@ -193,12 +207,14 @@ export function evaluateSmartReturn(input: {
   config: SmartOpsConfig;
   now?: Date;
   forceEnabled?: boolean;
+  /** Owner Dashboard Estate supplement (GBP). Falls back to UNIVERSAL_ESTATE_PREMIUM_GBP. */
+  estatePremiumGbp?: number | null;
 }): SmartReturnDecision {
   const now = input.now ?? new Date();
   const fees = Number(input.request.airportFixedCostsGbp) || 0;
   const access = Number(input.request.airportAccessChargeGbp) || 0;
   const base = Math.max(0, Number(input.request.normalJourneyFareGbp) || 0);
-  const estate = estateAdjusted(base, input.request.vehicle);
+  const estate = estateAdjusted(base, input.request.vehicle, input.estatePremiumGbp);
   const floors = computeSmartReturnFloors(base, 0, input.config);
   const disabled: SmartReturnDecision = {
     eligible: false,
