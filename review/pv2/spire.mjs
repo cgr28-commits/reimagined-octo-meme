@@ -29,10 +29,34 @@ async function pick(idx, text, want) {
   if (await target.count()) { await target.locator("button").first().click({ timeout: 5000 }).catch(async (e) => { console.log("CLICKERR", String(e).slice(0, 200)); await target.click({ force: true }); }); }
   await p.waitForTimeout(2500);
 }
-await pick(0, "Belfast City Hall", "Donegall Square");
+async function state(label) {
+  const txt = await p.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
+  const m = txt.match(/Add a house number[^.]*\.[^.]*\./);
+  const price = txt.match(/£\s?\d+(\.\d\d)?/g);
+  console.log("STATE", label, "| warning:", m ? m[0] : "none", "| values:", JSON.stringify(await inputs.evaluateAll((els) => els.map((e) => e.value))), "| prices:", JSON.stringify((price || []).slice(0, 4)));
+}
+async function getPrice(label) {
+  const btn = p.getByRole("button", { name: /Get My Fixed Price/i }).first();
+  if (await btn.count()) { await btn.click({ timeout: 5000 }).catch((e) => console.log("BTNERR", String(e).slice(0, 120))); await p.waitForTimeout(4000); }
+  await state(label);
+}
+// Scenario A: exactly his journey, fresh taps
+await pick(0, "City Hall Belfast", "City Hall");
 await pick(2, "The Spire Dublin", "O'Connell Street Upper");
-const txt = await p.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
-const m = txt.match(/Add a house number[^.]*\.[^.]*\./); console.log("WARNING", m ? m[0] : "none");
-console.log("VALUES", JSON.stringify(await inputs.evaluateAll((els) => els.map((e) => e.value))));
-await p.screenshot({ path: "review/pv2/out/spire.png", fullPage: false });
+await state("A-before");
+await getPrice("A-after-button");
+// Scenario B: swap
+await p.goto(`${LIVE}/events/`, { waitUntil: "networkidle" });
+await p.waitForTimeout(800);
+await pick(0, "The Spire Dublin", "O'Connell Street Upper");
+await pick(2, "City Hall Belfast", "City Hall");
+const swap = p.locator('button[aria-label*="wap" i]').first();
+console.log("SWAP", await swap.count());
+if (await swap.count()) { await swap.click(); await p.waitForTimeout(1500); }
+await state("B-after-swap");
+await getPrice("B-after-button");
+// Scenario C: reload (restored state)
+await p.reload({ waitUntil: "networkidle" }); await p.waitForTimeout(1500);
+await state("C-after-reload");
+await getPrice("C-after-button");
 await b.close();
