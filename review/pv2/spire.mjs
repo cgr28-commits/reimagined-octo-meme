@@ -1,9 +1,9 @@
 // Reproduce: events page, City Hall -> The Spire. Read-only: no quote saved, no booking. Analytics blocked.
-import { chromium } from "playwright";
+import { chromium, webkit, devices } from "playwright";
 const LIVE = "https://www.myairporttaxini.co.uk";
 const BLOCK = /googletagmanager|google-analytics|googleadservices|doubleclick|clarity\.ms|facebook|\/quote-leads|\/track|beacon/i;
-const b = await chromium.launch();
-const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+const b = await webkit.launch();
+const ctx = await b.newContext({ ...devices["iPhone 15"] });
 await ctx.route("**/*", (r) => (BLOCK.test(r.request().url()) ? r.abort() : r.continue()));
 const p = await ctx.newPage();
 p.on("response", async (res) => {
@@ -21,12 +21,12 @@ const inputs = p.locator('input[role="combobox"], input[autocomplete="off"][plac
 console.log("INPUTS", await inputs.count(), JSON.stringify(await inputs.evaluateAll((els) => els.map((e) => e.getAttribute("placeholder")))));
 async function pick(idx, text, want) {
   const inp = inputs.nth(idx);
-  await inp.click(); await inp.fill(""); await inp.type(text, { delay: 60 });
+  await inp.tap(); await inp.fill(""); await inp.type(text, { delay: 60 });
   await p.waitForTimeout(2500);
   const opts = p.locator('[role="listbox"] [role="option"]');
   console.log("OPTIONS for", text, JSON.stringify(await opts.allTextContents()));
   const target = want ? opts.filter({ hasText: want }).first() : opts.first();
-  if (await target.count()) { await target.locator("button").first().click({ timeout: 5000 }).catch(async (e) => { console.log("CLICKERR", String(e).slice(0, 200)); await target.click({ force: true }); }); }
+  if (await target.count()) { await target.locator("button").first().tap({ timeout: 5000 }).catch(async (e) => { console.log("CLICKERR", String(e).slice(0, 200)); await target.click({ force: true }); }); }
   await p.waitForTimeout(2500);
 }
 async function state(label) {
@@ -56,18 +56,4 @@ await pick(0, "City Hall Belfast", "City Hall");
 await pick(2, "The Spire Dublin", "O'Connell Street Upper");
 await state("A-before");
 await getPrice("A-after-button");
-// Scenario B: swap
-await p.goto(`${LIVE}/events/`, { waitUntil: "networkidle" });
-await p.waitForTimeout(800);
-await pick(0, "The Spire Dublin", "O'Connell Street Upper");
-await pick(2, "City Hall Belfast", "City Hall");
-const swap = p.locator('button[aria-label*="wap" i]').first();
-console.log("SWAP", await swap.count());
-if (await swap.count()) { await swap.click(); await p.waitForTimeout(1500); }
-await state("B-after-swap");
-await getPrice("B-after-button");
-// Scenario C: reload (restored state)
-await p.reload({ waitUntil: "networkidle" }); await p.waitForTimeout(1500);
-await state("C-after-reload");
-await getPrice("C-after-button");
 await b.close();
