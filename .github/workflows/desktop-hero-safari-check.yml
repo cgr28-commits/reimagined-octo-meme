@@ -1,5 +1,5 @@
 # Temporary scratch-branch job (never merged). Read-only preview checks; analytics beacons blocked; no submissions.
-name: Preview checks (read-only)
+name: Production verification (read-only)
 "on":
   push:
     branches: [claude/desktop-hero-safari-check]
@@ -15,4 +15,4 @@ jobs:
         with:
           node-version: 22
       - run: npm init -y >/dev/null && npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium
-      - run: mkdir -p review/pv2/out && node review/pv2/check.mjs
+      - run: mkdir -p review/pv2/out && node review/pv2/prod.mjs
