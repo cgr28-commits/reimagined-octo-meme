@@ -35,10 +35,21 @@ async function state(label) {
   const price = txt.match(/£\s?\d+(\.\d\d)?/g);
   console.log("STATE", label, "| warning:", m ? m[0] : "none", "| values:", JSON.stringify(await inputs.evaluateAll((els) => els.map((e) => e.value))), "| prices:", JSON.stringify((price || []).slice(0, 4)));
 }
+async function setDate() {
+  const d = p.locator('input[type="date"]').first(); const t = p.locator('input[type="time"]').first();
+  console.log("DATEINPUTS", await d.count(), await t.count());
+  if (await d.count()) await d.fill("2027-03-17").catch((e) => console.log("DATEERR", String(e).slice(0, 100)));
+  if (await t.count()) await t.fill("12:00").catch((e) => console.log("TIMEERR", String(e).slice(0, 100)));
+  await p.waitForTimeout(800);
+}
 async function getPrice(label) {
+  await setDate();
   const btn = p.getByRole("button", { name: /Get My Fixed Price/i }).first();
   if (await btn.count()) { await btn.click({ timeout: 5000 }).catch((e) => console.log("BTNERR", String(e).slice(0, 120))); await p.waitForTimeout(4000); }
   await state(label);
+  const vis = await p.evaluate(() => [...document.querySelectorAll("[role=alert],[role=status],[aria-live]")].map((e) => e.textContent.trim().replace(/\s+/g, " ")).filter(Boolean).slice(0, 5));
+  console.log("ALERTS", label, JSON.stringify(vis));
+  await p.screenshot({ path: `review/pv2/out/${label}.png` });
 }
 // Scenario A: exactly his journey, fresh taps
 await pick(0, "City Hall Belfast", "City Hall");

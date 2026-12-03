@@ -14,4 +14,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm init -y >/dev/null && npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium && node review/pv2/spire.mjs
+      - run: npm init -y >/dev/null && npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium && node review/pv2/spire.mjs; ls review/pv2/out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: spire
+          path: review/pv2/out
