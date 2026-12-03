@@ -9,7 +9,7 @@ const p = await ctx.newPage();
 p.on("response", async (res) => {
   const u = res.url();
   if (/workers\.dev\/addresses|\/places|autocomplete|details/i.test(u)) {
-    let body = ""; try { body = (await res.text()).slice(0, 1500); } catch {}
+    let body = ""; try { body = (await res.body()).toString().slice(0, 1500); } catch (e) { body = "ERR " + e; }
     console.log("NET", res.status(), u.replace(/key=[^&]+/, "key=…").slice(0, 200), "\n   ", body.replace(/\s+/g, " "));
   }
 });
@@ -19,17 +19,18 @@ const xm = p.locator("[data-christmas-welcome]"); if (await xm.count()) { const 
 await p.waitForTimeout(800);
 const inputs = p.locator('input[role="combobox"], input[autocomplete="off"][placeholder]');
 console.log("INPUTS", await inputs.count(), JSON.stringify(await inputs.evaluateAll((els) => els.map((e) => e.getAttribute("placeholder")))));
-async function pick(idx, text) {
+async function pick(idx, text, want) {
   const inp = inputs.nth(idx);
   await inp.click(); await inp.fill(""); await inp.type(text, { delay: 60 });
   await p.waitForTimeout(2500);
   const opts = p.locator('[role="listbox"] [role="option"]');
   console.log("OPTIONS for", text, JSON.stringify(await opts.allTextContents()));
-  if (await opts.count()) { await opts.first().locator("button, [role=button], div").first().click().catch(async () => { await opts.first().click(); }); }
+  const target = want ? opts.filter({ hasText: want }).first() : opts.first();
+  if (await target.count()) { await target.locator("button").first().click({ timeout: 5000 }).catch(async (e) => { console.log("CLICKERR", String(e).slice(0, 200)); await target.click({ force: true }); }); }
   await p.waitForTimeout(2500);
 }
-await pick(0, "Belfast City Hall");
-await pick(1, "The Spire Dublin");
+await pick(0, "Belfast City Hall", "Donegall Square");
+await pick(2, "The Spire Dublin", "Spire");
 const txt = await p.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
 const m = txt.match(/Add a house number[^.]*\.[^.]*\./); console.log("WARNING", m ? m[0] : "none");
 console.log("VALUES", JSON.stringify(await inputs.evaluateAll((els) => els.map((e) => e.value))));
