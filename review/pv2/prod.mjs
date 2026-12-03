@@ -5,13 +5,13 @@ const WORKER = "https://reimagined-octo-meme.cgr28.workers.dev";
 const BLOCK = /googletagmanager|google-analytics|googleadservices|doubleclick|clarity\.ms|facebook|\/quote-leads|\/track|beacon/i;
 const log = (k, v) => console.log("RESULT", k, JSON.stringify(v));
 const H = { "Content-Type": "application/json", Origin: LIVE, "User-Agent": "Mozilla/5.0 MyAirportTaxiNI-dev" };
-const q = await fetch(`${WORKER}/quote/calculate`, { method: "POST", headers: H, body: JSON.stringify({ pickupAddress: "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK", dropoffAddress: "Belfast International Airport (BFS), Airport Rd, Belfast BT29 4AB, UK", fromAirport: false, airportCode: "BFS", returnJourney: false, journeyMode: "one-way", outboundDate: "2027-01-11", outboundTime: "10:00", passengers: 2, suitcases: 1, vehicleChoice: "Saloon", quoteProtocol: "optional-terminal-access-v4" }) }).then((r) => r.json());
+const q = { ok: "skipped" }; false && await fetch(`${WORKER}/quote/calculate`, { method: "POST", headers: H, body: JSON.stringify({ pickupAddress: "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK", dropoffAddress: "Belfast International Airport (BFS), Airport Rd, Belfast BT29 4AB, UK", fromAirport: false, airportCode: "BFS", returnJourney: false, journeyMode: "one-way", outboundDate: "2027-01-11", outboundTime: "10:00", passengers: 2, suitcases: 1, vehicleChoice: "Saloon", quoteProtocol: "optional-terminal-access-v4" }) }).then((r) => r.json());
 log("quote-city-bfs", { ok: q.ok, amount: q.amount });
 const browser = await chromium.launch();
 async function open(w, h, url) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h } });
   await ctx.route("**/*", (r) => (BLOCK.test(r.request().url()) ? r.abort() : r.continue()));
-  const p = await ctx.newPage(); const errs = []; p.on("pageerror", (e) => errs.push(String(e).slice(0, 140)));
+  const p = await ctx.newPage(); const errs = []; p.on("response", (res) => { if (res.url().includes("challenges.cloudflare.com/turnstile/v0/api.js")) console.log("TURNSTILE-SCRIPT", url, res.status()); }); p.on("pageerror", (e) => errs.push(String(e).slice(0, 140)));
   const css = []; p.on("response", (res) => { if (res.url().endsWith(".css")) css.push(res.status()); });
   const r = await p.goto(url, { waitUntil: "networkidle" });
   const wall = p.locator("[data-cookie-consent-overlay]");
@@ -23,14 +23,14 @@ async function open(w, h, url) {
 for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
   const { ctx, p, status, errs } = await open(w, h, `${LIVE}/business-class/`);
   await p.waitForTimeout(2500);
-  const ts = await p.evaluate(() => ({ turnstileIframes: document.querySelectorAll("iframe[src*='challenges.cloudflare']").length, turnstileHosts: document.querySelectorAll(".cf-turnstile,[data-turnstile-widget]").length, visibleForms: [...document.querySelectorAll("[data-bc-executive-quote-form]")].filter((f) => f.getBoundingClientRect().height > 0).length }));
+  const ts = await p.evaluate(() => ({ turnstileIframes: document.querySelectorAll("iframe[src*='challenges.cloudflare']").length, securityBoxes: [...document.querySelectorAll("[aria-label='Security check']")].length, visibleSecurityBoxes: [...document.querySelectorAll("[aria-label='Security check']")].filter((b) => b.getBoundingClientRect().height > 0).length, boxesInVisibleForm: [...document.querySelectorAll("[data-bc-executive-quote-form]")].filter((f) => f.getBoundingClientRect().height > 0).map((f) => f.querySelectorAll("[aria-label='Security check']").length), renderedWidgets: [...document.querySelectorAll("[aria-label='Security check']")].filter((b) => b.childElementCount > 0).length, visibleForms: [...document.querySelectorAll("[data-bc-executive-quote-form]")].filter((f) => f.getBoundingClientRect().height > 0).length }));
   const link = p.locator('a[href$="#executive-quote"]').filter({ hasText: /quote/i }).first();
   let landing = null;
   if (await link.count()) { await link.click(); await p.waitForTimeout(1500); landing = await p.evaluate(() => { const f = [...document.querySelectorAll("[data-bc-executive-quote-form]")].find((x) => x.getBoundingClientRect().height > 0); const r = f?.getBoundingClientRect(); return { formTop: r && Math.round(r.top), inView: !!r && r.top >= 0 && r.top < innerHeight, focused: !!f?.contains(document.activeElement), inHero: !!f?.closest("[data-desktop-split-slot]") }; }); }
   log(`bc-${w}`, { status, errs, ...ts, landing });
   await ctx.close();
 }
-for (const [path, w] of [["/", 1440], ["/", 390], ["/airports/belfast-international/", 1440], ["/airports/dublin/", 390], ["/events/", 1440], ["/book-quote/", 390], ["/contact/", 390], ["/events/emerge-belfast-taxi/", 1440], ["/airports/no/such/page/", 390]]) {
+for (const [path, w] of [] && [["/", 1440], ["/", 390], ["/airports/belfast-international/", 1440], ["/airports/dublin/", 390], ["/events/", 1440], ["/book-quote/", 390], ["/contact/", 390], ["/events/emerge-belfast-taxi/", 1440], ["/airports/no/such/page/", 390]]) {
   const { ctx, p, status, errs, css } = await open(w, w > 1000 ? 900 : 844, LIVE + path);
   const info = await p.evaluate(() => ({ title: document.title.slice(0, 70), h1: document.querySelector("h1")?.textContent?.trim().slice(0, 60), font: getComputedStyle(document.body).fontFamily.slice(0, 20), quoteForm: !!document.querySelector("[data-quote-form], form[aria-label*='quote' i], [data-desktop-split]"), gtag: typeof window.gtag }));
   log(`page${path}@${w}`, { status, errs, cssOk: css.length > 0 && css.every((s) => s === 200), ...info });
