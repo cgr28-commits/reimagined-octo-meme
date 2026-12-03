@@ -66,6 +66,7 @@
     "check:sumup-booking-conversion": "npx tsx scripts/check-sumup-booking-conversion.ts",
     "check:emerge-belfast": "npx tsx scripts/check-emerge-belfast-page.ts",
     "check:technical-seo": "npx tsx scripts/check-technical-seo.ts",
+    "check:pages-404-styles": "node scripts/check-pages-404-styles.mjs",
     "check:journey-tracking": "npx tsx scripts/check-journey-tracking.ts",
     "check:driver-portal-permissions": "npx tsx scripts/check-driver-portal-permissions.ts",
     "check:driver-pay-ledger": "npx tsx scripts/check-driver-pay-ledger.ts",
