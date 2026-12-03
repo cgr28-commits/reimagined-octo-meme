@@ -30,7 +30,7 @@ async function pick(idx, text, want) {
   await p.waitForTimeout(2500);
 }
 await pick(0, "Belfast City Hall", "Donegall Square");
-await pick(2, "The Spire Dublin", "Spire");
+await pick(2, "The Spire Dublin", "O'Connell Street Upper");
 const txt = await p.evaluate(() => document.body.innerText.replace(/\s+/g, " "));
 const m = txt.match(/Add a house number[^.]*\.[^.]*\./); console.log("WARNING", m ? m[0] : "none");
 console.log("VALUES", JSON.stringify(await inputs.evaluateAll((els) => els.map((e) => e.value))));
