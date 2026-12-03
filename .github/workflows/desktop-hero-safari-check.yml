@@ -1,5 +1,5 @@
 # Temporary scratch-branch job (never merged). Read-only: GET /pricing/public + POST /quote/calculate only.
-name: Production verification (read-only)
+name: Reproduce Spire address issue (read-only)
 "on":
   push:
     branches: [claude/desktop-hero-safari-check]
@@ -14,4 +14,4 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm init -y >/dev/null && npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium && node review/pv2/prod.mjs
+      - run: npm init -y >/dev/null && npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium && node review/pv2/spire.mjs
