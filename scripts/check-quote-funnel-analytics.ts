@@ -22,6 +22,7 @@ import {
 import {
   ADS_EVENT_QUOTE_GENERATED,
   DEFAULT_QUOTE_CONVERSION_LABEL,
+  DEFAULT_PURCHASE_CONVERSION_LABEL,
   getGoogleAdsConfig,
 } from "../src/lib/google-ads";
 import { trackRequestQuoteConversion } from "../src/lib/google-ads-client";
@@ -132,7 +133,15 @@ assert.equal(ADS_EVENT_QUOTE_GENERATED, "quote_generated");
 assert.match(DEFAULT_QUOTE_CONVERSION_LABEL, /^_hcX/);
 const config = getGoogleAdsConfig();
 assert.ok(config.quoteSendTo.includes(DEFAULT_QUOTE_CONVERSION_LABEL));
-assert.equal(config.purchaseSendTo, "");
+// Paid Booking purchase conversion is live (owner confirmed keeping it, 3 Dec 2026): its own
+// label, never the quote label. Double counting is guarded in check:conversion-tracking
+// (one purchase per transaction ID) and the Worker sets transaction_id = booking reference.
+assert.ok(config.purchaseSendTo.endsWith(`/${DEFAULT_PURCHASE_CONVERSION_LABEL}`));
+assert.notEqual(DEFAULT_PURCHASE_CONVERSION_LABEL, DEFAULT_QUOTE_CONVERSION_LABEL);
+{
+  const finalize = readFileSync(join(process.cwd(), "workers/addresses/src/finalize-paid-checkout.ts"), "utf8");
+  assert.match(finalize, /transactionId: bookingReference,/, "purchase transaction_id must be the stable booking reference");
+}
 
 const beforeQuote = gtagCalls.length;
 trackRequestQuoteConversion({
