@@ -164,7 +164,22 @@ console.log("OK  single submit button; no hard-coded £0.50 / remaining submit; 
 
 const panel = read("src/components/OwnerPaidBookingsPanel.tsx");
 assert.match(panel, /\/owner\/refund-test\//);
-console.log("OK  owner dashboard links to Refund Test (not public nav)");
+// Restored 4 Dec 2026 (owner): one link, only in the owner-only Job admin view (mode "admin",
+// rendered only for the signed-in owner) — never in the driver or day views.
+const linkIdx = panel.indexOf('data-owner-refund-test-link="true"');
+assert.ok(linkIdx > 0, "owner Refund Test link present");
+assert.match(panel.slice(Math.max(0, linkIdx - 400), linkIdx), /\{mode === "admin" \? \(/);
+assert.equal(panel.split("/owner/refund-test/").length - 1, 1, "exactly one link");
+const driverPage = read("src/app/driver/DriverPageClient.tsx");
+assert.match(driverPage, /isOwnerView && savedKey && ownerToolTab === "admin"[\s\S]{0,300}mode="admin"/);
+// Server guards that keep the test from touching real customers.
+const testHandlers = read("workers/addresses/src/refund-test-handlers.ts");
+assert.match(testHandlers, /if \(!record\.isRefundTest\)/);
+assert.match(testHandlers, /ownerAuthorized\(request, env\)/);
+const refundHandlersSrc = read("workers/addresses/src/refund-handlers.ts");
+assert.match(refundHandlersSrc, /const suppressCustomerEmails = record\.isRefundTest === true;/);
+assert.match(refundHandlersSrc, /refundTestRequested && existing && !existing\.isRefundTest/);
+console.log("OK  owner-only dashboard link to Refund Test; test refunds never reach real customers");
 
 const record = read("shared/paid-booking-record.ts");
 assert.match(record, /isRefundTest\?: boolean/);
