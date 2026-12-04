@@ -188,6 +188,24 @@ async function main() {
     const plan = buildChangePlan([ownerRecord()], [verified()], opts);
     assert.deepEqual(plan.map((p) => p.kind), ["unchanged"]);
   });
+  await test("same show listed by hand under another venue spelling and link → owner review, no duplicate", () => {
+    // Owner decision 4 Dec 2026: no duplicate event publishing.
+    const manual = ownerRecord({ venueId: "other", venueName: "SSE Arena", venueArea: "Titanic Quarter, Belfast BT3", officialUrl: "https://example.com/giants" });
+    const plan = buildChangePlan([manual], [verified()], opts);
+    assert.equal(plan.filter((p) => p.kind === "create").length, 0);
+    assert.deepEqual(plan.map((p) => p.kind), ["owner-review"]);
+    assert.match((plan[0] as { note: string }).note, /possible duplicate/);
+  });
+  await test("an existing listing with the same title and date is never copied as \"-auto\"", () => {
+    const sameSlug = ownerRecord({ id: "belfast-giants-v-cardiff-devils-" + d(4), venueId: "other", venueName: "Somewhere Else", officialUrl: undefined });
+    const plan = buildChangePlan([sameSlug], [verified()], opts);
+    assert.equal(plan.filter((p) => p.kind === "create").length, 0);
+    assert.ok(!plan.some((p) => p.kind === "create" && /-auto$/.test(p.record.id)));
+  });
+  await test("a different show on the same date still publishes", () => {
+    const plan = buildChangePlan([ownerRecord()], [verified({ title: "Disney On Ice", officialUrl: "https://www.theo2belfast.com/events/disney-on-ice" })], opts);
+    assert.equal(plan.filter((p) => p.kind === "create").length, 1);
+  });
   const auto = (over: Partial<BelfastEventRecord> = {}): BelfastEventRecord =>
     ({ ...ownerRecord({ id: "auto-1", version: 1, managedBy: "automation", automation: { sourceKey: "the-o2-belfast|belfast-cardiff-devils-giants", officialUrls: [], lastVerifiedAt: "", lastRunId: "old" }, ...over }) });
   await test("automatic event: time change is updated; pickup point and high-demand % kept", () => {
