@@ -1,5 +1,5 @@
 # Temporary scratch-branch job (never merged). Read-only: GET /pricing/public + POST /quote/calculate only.
-name: Production verification after #1099 (read-only)
+name: Production verification after #1100 (read-only)
 "on":
   push:
     branches: [claude/desktop-hero-safari-check]
@@ -18,6 +18,7 @@ jobs:
       - run: node review/pricing/estate-preview.mjs
         env:
           WORKER: https://reimagined-octo-meme.cgr28.workers.dev
+      - run: node review/pricing/promo-live.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
