@@ -1,5 +1,5 @@
 # Temporary scratch-branch job (never merged). Read-only: GET /pricing/public + POST /quote/calculate only.
-name: Estate pricing examples (read-only)
+name: Downings live fare (read-only)
 "on":
   push:
     branches: [claude/desktop-hero-safari-check]
@@ -14,7 +14,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node review/pricing/estate.mjs
+      - run: node review/pricing/downings.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
