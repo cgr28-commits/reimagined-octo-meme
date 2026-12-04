@@ -322,12 +322,17 @@ check("configured Estate uplift is applied before final whole-pound rounding", (
     pricing,
   )!;
   assert.equal(saloon.journeyFareGbp, roundGbp(29 * 1.1));
-  const estateBeforeRound = roundGbp((29 + uplift) * 1.1);
+  // Owner decision 4 Dec 2026: the Estate supplement is a flat amount added after journey
+  // surcharges (never surcharged itself): 29 × 1.1 + 10.6 = 42.50, not (29 + 10.6) × 1.1.
+  const estateBeforeRound = roundGbp(29 * 1.1 + uplift);
   assert.equal(estate.journeyFareGbp, estateBeforeRound);
+  assert.notEqual(estate.journeyFareGbp, roundGbp((29 + uplift) * 1.1));
   assert.equal(calculateUniversalEstateJourneyFareGbp(29, uplift), 29 + uplift);
+  // Whole-pound rounding still happens once, on the total (not on Saloon then + uplift).
   const payable = roundCustomerPayableGbp(estate.journeyFareGbp!);
   const upliftAfterWholePound = roundCustomerPayableGbp(saloon.journeyFareGbp!) + uplift;
-  assert.notEqual(payable, roundCustomerPayableGbp(upliftAfterWholePound));
+  assert.notEqual(payable, upliftAfterWholePound);
+  assert.equal(payable, roundCustomerPayableGbp(saloon.journeyFareGbp! + uplift));
   const breakdown = composeWebsiteFareBreakdown({
     journeyFareBeforeAirportAccessGbp: estate.journeyFareGbp!,
   });

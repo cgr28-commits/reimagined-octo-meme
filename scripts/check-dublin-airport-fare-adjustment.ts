@@ -76,7 +76,12 @@ for (const rate of [0, 0.1, 0.2]) {
     const from = quoteDub(vehicle, rate, false, true)!;
     const base = quoteDub(vehicle, 0, false, false)!;
     const baseFrom = quoteDub(vehicle, 0, false, true)!;
-    const adjusted = rate === 0 ? base.journeyFareGbp! : roundGbp(base.journeyFareGbp! * (1 + rate));
+    // Owner decision 4 Dec 2026: the Estate supplement (dashboard, £10 here) is flat and added
+    // after the Dublin adjustment, so only the Saloon part of the Estate fare is adjusted.
+    const flat = vehicle === ESTATE ? 10 : 0;
+    const adjusted = rate === 0
+      ? base.journeyFareGbp!
+      : roundGbp((base.journeyFareGbp! - flat) * (1 + rate) + flat);
     assert.equal(one.journeyFareGbp, adjusted, `${vehicle} one-way journey at ${rate}`);
     assert.equal(one.airportFixedCostsGbp, base.airportFixedCostsGbp);
     assert.equal(one.amount, roundGbp(adjusted + base.airportFixedCostsGbp!));

@@ -203,18 +203,25 @@ export function buildOwnerFareBreakdown(input: {
       ? "airport-transfer"
       : "address-to-address";
 
+  // Estate: the configured flat supplement is added after Dublin/minimum/surcharges,
+  // matching calculateQuote (it is never surcharged or Dublin-adjusted).
+  const estateFlat = input.vehicleType === "Estate Car (1–4 passengers)";
+  const estateSupplement = estateFlat && Number(engine.estatePremiumGbp) > 0 ? Number(engine.estatePremiumGbp) : 0;
+  const fareVehicleType = estateFlat ? "Standard Saloon (1–4 passengers)" : input.vehicleType;
+
   const legFor = (leg: "outbound" | "return", fromAirportLeg: boolean): OwnerFareBreakdownLeg => {
-    const vehicleFare = universal.journeyFareGbp;
+    const vehicleFare = estateFlat ? universal.saloonGbp : universal.journeyFareGbp;
     const afterDublin = journeyType === "airport-transfer"
       ? dublinAirportJourneyFareGbp(vehicleFare, isDub, dublinRate)
       : vehicleFare;
     const afterMinimum = journeyType === "airport-transfer" && airport
-      ? applyBfsMinimumFare(afterDublin, input.vehicleType, [airport], input.pricing)
+      ? applyBfsMinimumFare(afterDublin, fareVehicleType, [airport], input.pricing)
       : afterDublin;
-    const legVehicleFare = roundGbp(afterMinimum + positioning);
+    const surchargeBase = roundGbp(afterMinimum + positioning);
+    const legVehicleFare = roundGbp(surchargeBase + estateSupplement);
     const schedule = legSchedule(input.schedule, leg === "return");
     const surcharge = applyTripPremium(
-      legVehicleFare,
+      surchargeBase,
       schedule,
       journeyType === "address-to-address" ? undefined : AIRPORT_TRIP_PREMIUM_RATE,
       { pricing: input.pricing ?? undefined },
@@ -231,7 +238,7 @@ export function buildOwnerFareBreakdown(input: {
     return {
       leg,
       baseJourneyFareGbp: universal.saloonGbp,
-      vehicleSupplementGbp: roundGbp(vehicleFare - universal.saloonGbp),
+      vehicleSupplementGbp: estateFlat ? roundGbp(estateSupplement) : roundGbp(vehicleFare - universal.saloonGbp),
       dublinAirportAdjustmentGbp: roundGbp(afterDublin - vehicleFare),
       minimumFareUpliftGbp: roundGbp(afterMinimum - afterDublin),
       driveToPickupChargeGbp: positioning,

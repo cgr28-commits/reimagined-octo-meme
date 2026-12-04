@@ -218,12 +218,13 @@ function withOneWayBeforeAccess(
   returnFixedGbp: number,
   premiumRate?: number,
   returnOneWayJourneyGbp?: number,
+  flatSupplementPerLegGbp = 0,
 ): QuoteResult {
   const outbound = applyTripPremium(
     oneWayJourneyGbp,
     legSchedule(schedule, false),
     premiumRate,
-    { pricing },
+    { pricing, flatSupplementPerLegGbp },
   );
   const outboundFixed = roundGbp(Math.max(0, outboundFixedGbp));
   const next: QuoteResult = {
@@ -236,7 +237,7 @@ function withOneWayBeforeAccess(
     returnOneWayJourneyGbp ?? oneWayJourneyGbp,
     legSchedule(schedule, true),
     premiumRate,
-    { pricing },
+    { pricing, flatSupplementPerLegGbp },
   );
   const returnFixed = roundGbp(Math.max(0, returnFixedGbp));
   return {
@@ -253,6 +254,27 @@ function quoteEngineOptions(pricing?: QuotePricingConfig) {
     minibusMultiplier:
       configured.minibusMultiplier ?? VEHICLE_MULTIPLIERS["Minibus (5–7 passengers)"] ?? 1.55,
     estatePremiumGbp: configured.estatePremiumGbp ?? UNIVERSAL_ESTATE_PREMIUM_GBP,
+  };
+}
+
+const ESTATE_VEHICLE = "Estate Car (1–4 passengers)" as const;
+const SALOON_VEHICLE = "Standard Saloon (1–4 passengers)" as const;
+
+/**
+ * Estate is priced exactly like a Saloon (mileage, minimum fares, Dublin adjustment,
+ * drive charge, surcharges) and then the Owner Dashboard Estate supplement is added
+ * per leg after surcharges and before the return discount (owner decision, 4 Dec 2026).
+ * Airport charges stay separate. Every other vehicle is unchanged.
+ */
+function flatEstatePricing(
+  vehicleType: (typeof VEHICLE_TYPES)[number],
+  engine: ReturnType<typeof quoteEngineOptions>,
+): { fareVehicle: (typeof VEHICLE_TYPES)[number]; supplementGbp: number } {
+  if (vehicleType !== ESTATE_VEHICLE) return { fareVehicle: vehicleType, supplementGbp: 0 };
+  const supplement = Number(engine.estatePremiumGbp);
+  return {
+    fareVehicle: SALOON_VEHICLE,
+    supplementGbp: Number.isFinite(supplement) && supplement > 0 ? supplement : 0,
   };
 }
 
@@ -695,8 +717,9 @@ export function calculatePointToPointQuote(
 
   void airportCode;
   const engine = quoteEngineOptions(pricing);
+  const { fareVehicle, supplementGbp } = flatEstatePricing(vehicleType, engine);
   const roadMiles = universalDrivingMilesFromKm(routeMetrics.distanceKm);
-  const universal = calculateUniversalJourneyFareGbp(roadMiles, vehicleType, {
+  const universal = calculateUniversalJourneyFareGbp(roadMiles, fareVehicle, {
     minibusMultiplier: engine.minibusMultiplier,
     executiveMultiplier: engine.executiveMultiplier,
     estatePremiumGbp: engine.estatePremiumGbp,
@@ -714,14 +737,14 @@ export function calculatePointToPointQuote(
     universal,
     normalPositioningCharge,
     roadMiles,
-    vehicleType,
+    fareVehicle,
     engine,
   );
   const positioningCharge = corridor ? 0 : normalPositioningCharge;
   // Whole-pound addition only: with the charge OFF (0) fares are byte-identical.
   const oneWay = (corridor ?? universal).journeyFareGbp + positioningCharge;
   const vehicleMultiplier = VEHICLE_MULTIPLIERS[vehicleType] ?? 1;
-  const vehicleAdjustment = (corridor ?? universal).vehicleAdjustmentGbp;
+  const vehicleAdjustment = supplementGbp > 0 ? supplementGbp : (corridor ?? universal).vehicleAdjustmentGbp;
 
   const premium = applyTripPremium(
     oneWay,
@@ -730,7 +753,7 @@ export function calculatePointToPointQuote(
       returnJourney,
     },
     undefined,
-    { pricing },
+    { pricing, flatSupplementPerLegGbp: supplementGbp },
   );
 
   const tollOut = Math.max(0, roundGbp(Number(options.tollAllowance?.outboundGbp) || 0));
@@ -769,6 +792,9 @@ export function calculatePointToPointQuote(
     pricing,
     tollOut,
     tollBack,
+    undefined,
+    undefined,
+    supplementGbp,
   );
 }
 
@@ -827,8 +853,9 @@ export function calculateQuote(
   }
 
   const engine = quoteEngineOptions(pricing);
+  const { fareVehicle, supplementGbp } = flatEstatePricing(vehicleType, engine);
   const roadMiles = universalDrivingMilesFromKm(routeMetrics.distanceKm);
-  const universal = calculateUniversalJourneyFareGbp(roadMiles, vehicleType, {
+  const universal = calculateUniversalJourneyFareGbp(roadMiles, fareVehicle, {
     minibusMultiplier: engine.minibusMultiplier,
     executiveMultiplier: engine.executiveMultiplier,
     estatePremiumGbp: engine.estatePremiumGbp,
@@ -849,7 +876,7 @@ export function calculateQuote(
           universal,
           requestedPositioningCharge,
           roadMiles,
-          vehicleType,
+          fareVehicle,
           engine,
         )
       : null;
@@ -861,11 +888,13 @@ export function calculateQuote(
         engine.dublinAirportFareAdjustmentRate,
       );
   const matchedArea = matchAreaFromAddress(trimmedAddress);
-  const { vehicleMultiplier, vehicleAdjustment } = getAirportVehiclePricingMeta(
+  const airportVehicleMeta = getAirportVehiclePricingMeta(
     vehicleType,
     (corridor ?? universal).saloonGbp,
     airportCode,
   );
+  const vehicleMultiplier = airportVehicleMeta.vehicleMultiplier;
+  const vehicleAdjustment = supplementGbp > 0 ? supplementGbp : airportVehicleMeta.vehicleAdjustment;
 
   // Direction-aware fixed costs only (DUB/LDY). BFS/BHD address↔airport = £0.
   // No legacy embed/strip — journey fare is pure distance.
@@ -883,17 +912,17 @@ export function calculateQuote(
     enabled: pricing?.saloonFormula?.enabled === true ? false : pricing?.postcodePricingEnabled,
     rules: pricing?.postcodeRules,
     context: { address: trimmedAddress, airportCode, fromAirport },
-    vehicle: vehicleType, estateSupplement: engine.estatePremiumGbp,
+    vehicle: fareVehicle, estateSupplement: engine.estatePremiumGbp,
     returnJourney, outboundFixed, returnFixed,
   });
   // The corridor fare already covers the drive to and from Derry.
   const positioningCharge = corridor ? 0 : requestedPositioningCharge;
   // Whole-pound addition only: with the charge OFF (0) fares are byte-identical.
   const outboundFare =
-    applyBfsMinimumFare(postcode.outbound ?? oneWayFare, vehicleType, minimumAirportCodes, pricing) +
+    applyBfsMinimumFare(postcode.outbound ?? oneWayFare, fareVehicle, minimumAirportCodes, pricing) +
     (postcode.outbound == null ? positioningCharge : 0);
   const inboundFare =
-    applyBfsMinimumFare(postcode.inbound ?? oneWayFare, vehicleType, minimumAirportCodes, pricing) +
+    applyBfsMinimumFare(postcode.inbound ?? oneWayFare, fareVehicle, minimumAirportCodes, pricing) +
     (postcode.inbound == null ? positioningCharge : 0);
   const pricedSchedule = {
     ...schedule,
@@ -905,7 +934,7 @@ export function calculateQuote(
     outboundFare,
     { ...pricedSchedule, returnJourney },
     AIRPORT_TRIP_PREMIUM_RATE,
-    { pricing, returnOneWayFare: inboundFare },
+    { pricing, returnOneWayFare: inboundFare, flatSupplementPerLegGbp: supplementGbp },
   );
   const composed = composeFareWithAirportFixedCosts({
     journeyOneWayGbp: oneWayFare,
@@ -924,7 +953,7 @@ export function calculateQuote(
     {
       amount,
       ...(corridor ? { corridorSaloonFareGbp: corridor.saloonGbp } : {}),
-      preserveBfsMinimumPence: bfsMinimumHasPence(vehicleType, minimumAirportCodes, pricing, [postcode.outbound ?? oneWayFare, ...(returnJourney ? [postcode.inbound ?? oneWayFare] : [])]),
+      preserveBfsMinimumPence: bfsMinimumHasPence(fareVehicle, minimumAirportCodes, pricing, [postcode.outbound ?? oneWayFare, ...(returnJourney ? [postcode.inbound ?? oneWayFare] : [])]),
       area: matchedArea,
       areaSurcharge: Math.round(roadMiles * 10) / 10,
       airportBase: UNIVERSAL_SALOON_MINIMUM_GBP,
@@ -948,6 +977,7 @@ export function calculateQuote(
     returnFixed,
     AIRPORT_TRIP_PREMIUM_RATE,
     inboundFare,
+    supplementGbp,
   );
 }
 
@@ -1032,10 +1062,11 @@ export function calculateAirportToAirportQuote(
   // apply 5% return (base only) and Night & Weekend once at this top level so
   // A2A is never surcharged twice. Airport fixed costs stay undiscounted.
   const engine = quoteEngineOptions(pricing);
+  const { fareVehicle, supplementGbp } = flatEstatePricing(vehicleType, engine);
   const underlyingOneWay = calculatePointToPointQuote(
     pickup,
     dropoff,
-    vehicleType,
+    fareVehicle,
     false,
     {},
     routeMetrics,
@@ -1047,7 +1078,7 @@ export function calculateAirportToAirportQuote(
     return null;
   }
 
-  const a2aVehicleFare = applyBfsMinimumFare(underlyingOneWay.amount, vehicleType, [pickupCode, dropoffCode], pricing);
+  const a2aVehicleFare = applyBfsMinimumFare(underlyingOneWay.amount, fareVehicle, [pickupCode, dropoffCode], pricing);
   const a2aFixed = (pickupAirport: string, dropoffAirport: string) => {
     if (!isExecutiveVehicle(vehicleType)) {
       return getAirportToAirportFixedCostGbp(pickupAirport, dropoffAirport);
@@ -1065,7 +1096,7 @@ export function calculateAirportToAirportQuote(
     a2aVehicleFare,
     { ...schedule, returnJourney },
     AIRPORT_TRIP_PREMIUM_RATE,
-    { pricing },
+    { pricing, flatSupplementPerLegGbp: supplementGbp },
   );
   const composed = composeFareWithAirportFixedCosts({
     journeyOneWayGbp: a2aVehicleFare,
@@ -1084,7 +1115,8 @@ export function calculateAirportToAirportQuote(
     {
       ...underlyingOneWay,
       amount,
-      preserveBfsMinimumPence: bfsMinimumHasPence(vehicleType, [pickupCode, dropoffCode], pricing, [underlyingOneWay.amount]),
+      preserveBfsMinimumPence: bfsMinimumHasPence(fareVehicle, [pickupCode, dropoffCode], pricing, [underlyingOneWay.amount]),
+      ...(supplementGbp > 0 ? { vehicleAdjustment: supplementGbp } : {}),
       // Combined genuine fixed costs (not a town-zone surcharge).
       areaSurcharge: roundedFixed,
       airportBase: a2aVehicleFare,
@@ -1100,6 +1132,8 @@ export function calculateAirportToAirportQuote(
     outboundFixed,
     returnFixed,
     AIRPORT_TRIP_PREMIUM_RATE,
+    undefined,
+    supplementGbp,
   );
 }
 
