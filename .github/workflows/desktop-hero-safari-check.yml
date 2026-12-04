@@ -1,5 +1,5 @@
 # Temporary scratch-branch job (never merged). Read-only: GET /pricing/public + POST /quote/calculate only.
-name: Estate preview vs live (read-only)
+name: Production verification after #1099 (read-only)
 "on":
   push:
     branches: [claude/desktop-hero-safari-check]
@@ -14,9 +14,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node review/pricing/estate-preview.mjs
-        env:
-          WORKER: https://reimagined-octo-meme-sa-preview.cgr28.workers.dev
+      - run: npm init -y >/dev/null && npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium && node review/pv2/prod.mjs
       - run: node review/pricing/estate-preview.mjs
         env:
           WORKER: https://reimagined-octo-meme.cgr28.workers.dev
