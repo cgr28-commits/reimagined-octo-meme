@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { SERVED_AIRPORTS } from "../shared/served-airports";
+import { roundGbp } from "../shared/gbp";
 import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import { resolveExpressDropOff } from "../shared/express-drop-off";
@@ -277,16 +278,30 @@ async function main() {
       assert.equal(checkouts, again);
     });
 
-    await check("return booking: combined outward + return vehicle fare discounted; airport charges not", async () => {
+    await check("return booking: a promo code is refused on top of the 5% return discount (owner, 4 Dec 2026)", async () => {
       now += 60_000;
       const q = await quoteFor(dub, true);
       const code = await issue("promo.return@example.com");
-      const expected = composeWebsiteFareBreakdown({ ...q.base, promoCode: { code, discountRate: 0.1, minimumVehicleFareGbp: 100 } });
-      assert.equal(expected.promoEligibleVehicleFareGbp, q.quote.journeyFareGbp);
-      assert.ok(Math.abs(expected.promoCodeSavingGbp - q.quote.journeyFareGbp! * 0.1) < 1);
-      const result = await request(q, "promo.return@example.com", expected.finalAmountPayableGbp, code);
-      assert.equal(lastCheckoutAmount, expected.finalAmountPayableGbp);
-      assert.ok(result.checkoutId);
+      const withCode = composeWebsiteFareBreakdown({ ...q.base, promoCode: { code, discountRate: 0.1, minimumVehicleFareGbp: 100 } });
+      const without = composeWebsiteFareBreakdown({ ...q.base });
+      assert.ok(without.returnJourneySavingGbp > 0, "the 5% return discount is kept");
+      assert.equal(withCode.promoCodeStatus, "not_with_return_discount");
+      assert.equal(withCode.finalAmountPayableGbp, without.finalAmountPayableGbp);
+      const before = checkouts;
+      // Even a client that sends the discounted amount gets no payment page and no stacked saving.
+      const stacked = roundGbp(without.finalAmountPayableGbp - roundGbp(q.quote.journeyFareGbp! * 0.1));
+      await assert.rejects(
+        request(q, "promo.return@example.com", stacked, code),
+        (e) => isPaymentPromoRejectedError(e) && e.promoReason === "not_combinable" && /5% return-booking discount/.test(e.message),
+      );
+      assert.equal(checkouts, before, "no payment page created");
+      // The code is not used up: the same customer can still use it on a one-way booking.
+      const one = await quoteFor(dub, false);
+      const oneExpected = composeWebsiteFareBreakdown({ ...one.base, promoCode: { code, discountRate: 0.1, minimumVehicleFareGbp: 100 } });
+      assert.equal(oneExpected.promoCodeStatus, "applied");
+      const ok = await request(one, "promo.return@example.com", oneExpected.finalAmountPayableGbp, code);
+      assert.ok(ok.checkoutId);
+      assert.equal(lastCheckoutAmount, oneExpected.finalAmountPayableGbp);
     });
 
     await check("short-notice request (owner approval / card hold): discounted amount held, code held until decided", async () => {

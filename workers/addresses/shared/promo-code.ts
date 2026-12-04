@@ -120,6 +120,22 @@ export const PROMO_REQUEST_RATE_LIMITED_MESSAGE =
   "Too many requests. Please wait a while before trying again.";
 export const PROMO_INVALID_EMAIL_MESSAGE = "Please enter a valid email address.";
 
+/**
+ * Owner decision, 4 Dec 2026: promo codes do not stack with the standard 5% return-booking
+ * discount. Only change this with the owner's explicit authorisation.
+ */
+export const PROMO_CODES_STACK_WITH_RETURN_DISCOUNT = false;
+
+/** True when a promo code must be refused because the booking already gets the return discount. */
+export function promoBlockedByReturnDiscount(returnJourney: boolean, returnDiscountRate: number | null | undefined): boolean {
+  if (PROMO_CODES_STACK_WITH_RETURN_DISCOUNT) return false;
+  const rate = Number(returnDiscountRate);
+  return Boolean(returnJourney) && Number.isFinite(rate) && rate > 0;
+}
+
+export const PROMO_NOT_WITH_RETURN_DISCOUNT_MESSAGE =
+  "Promo codes can't be combined with the 5% return-booking discount. Your return booking already includes that saving.";
+
 export type PromoRejectReason =
   | "disabled"
   | "not_found"
