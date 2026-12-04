@@ -133,10 +133,13 @@ const estateNight = quote(
 assert.ok(estateDay && estateNight);
 assert.equal(estateDay.amount, calculateUniversalEstateJourneyFareGbp(weekdayFare));
 assert.equal(estateDay.amount, weekdayFare + UNIVERSAL_ESTATE_PREMIUM_GBP);
-assert.equal(estateNight.amount, roundGbp(estateDay.amount * 1.1));
-assert.equal(roundGbp(estateNight.amount - estateDay.amount), roundGbp(estateDay.amount * 0.1));
+// Owner decision 4 Dec 2026: the Estate supplement is flat and added after the surcharge,
+// so the 10% night surcharge applies to the Saloon part only.
+assert.equal(estateNight.amount, roundGbp(weekdayFare * 1.1 + UNIVERSAL_ESTATE_PREMIUM_GBP));
+assert.equal(roundGbp(estateNight.amount - estateDay.amount), roundGbp(weekdayFare * 0.1));
+assert.notEqual(estateNight.amount, roundGbp(estateDay.amount * 1.1));
 console.log(
-  `OK  Estate £${estateDay.amount} = Saloon £${weekdayFare} + £${UNIVERSAL_ESTATE_PREMIUM_GBP} before surcharge; night £${estateNight.amount}`,
+  `OK  Estate £${estateDay.amount} = Saloon £${weekdayFare} + £${UNIVERSAL_ESTATE_PREMIUM_GBP}; night £${estateNight.amount} (supplement added after surcharge)`,
 );
 
 console.log("\n=== Airport pickup vs drop-off (BFS, no fixed costs) ===");

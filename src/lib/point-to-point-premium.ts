@@ -173,6 +173,12 @@ export type ApplyTripPremiumOptions = {
    * `oneWay × 2` return calculation.
    */
   returnOneWayFare?: number;
+  /**
+   * Flat per-leg supplement (the Owner Dashboard Estate supplement) added AFTER the
+   * time-of-day / weekend / Christmas surcharge and BEFORE the return discount.
+   * It is never surcharged. 0 / omitted leaves every fare unchanged.
+   */
+  flatSupplementPerLegGbp?: number;
 };
 
 export function applyTripPremium(
@@ -206,7 +212,13 @@ export function applyTripPremium(
     premiumAmount += returnFare * rateForLeg(true);
   }
 
-  const vehicleJourneyTotal = outboundFare + (schedule.returnJourney ? returnFare : 0) + premiumAmount;
+  const supplement =
+    Number.isFinite(options?.flatSupplementPerLegGbp) && (options?.flatSupplementPerLegGbp ?? 0) > 0
+      ? (options?.flatSupplementPerLegGbp as number)
+      : 0;
+  const vehicleJourneyTotal =
+    outboundFare + (schedule.returnJourney ? returnFare : 0) + premiumAmount +
+    supplement * (schedule.returnJourney ? 2 : 1);
   const total = schedule.returnJourney
     ? applyReturnJourneyDiscount(vehicleJourneyTotal, returnRate)
     : vehicleJourneyTotal;
