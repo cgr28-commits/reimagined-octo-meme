@@ -31,6 +31,7 @@ import {
   formatReturnOfferPercent,
 } from "./return-offer";
 import { businessClassFlooredPayableGbp } from "./business-class-minimum";
+import { promoBlockedByReturnDiscount } from "./promo-code";
 
 function roundGbp(amount: number): number {
   return Math.round(Number(amount) * 100) / 100;
@@ -148,7 +149,7 @@ export type WebsiteFareBreakdown = {
   /** Vehicle fare the promo was assessed on (journey fare, both legs, excl. airport charges). */
   promoEligibleVehicleFareGbp: number;
   /** "applied" | "below_minimum" when a code was supplied; "none" otherwise. */
-  promoCodeStatus: "applied" | "below_minimum" | "none";
+  promoCodeStatus: "applied" | "below_minimum" | "not_with_return_discount" | "none";
 };
 
 /**
@@ -283,7 +284,13 @@ export function composeWebsiteFareBreakdown(
   let promoCodeStatus: WebsiteFareBreakdown["promoCodeStatus"] = "none";
   const promo = input.promoCode;
   const promoRate = Number(promo?.discountRate);
-  if (promo && promo.code && Number.isFinite(promoRate) && promoRate > 0 && promoRate < 1) {
+  if (
+    promo && promo.code && Number.isFinite(promoRate) && promoRate > 0 && promoRate < 1 &&
+    returnJourneySavingGbp > 0 && promoBlockedByReturnDiscount(returnJourney, returnRate)
+  ) {
+    // Owner decision 4 Dec 2026: never stack a promo code on the 5% return discount.
+    promoCodeStatus = "not_with_return_discount";
+  } else if (promo && promo.code && Number.isFinite(promoRate) && promoRate > 0 && promoRate < 1) {
     const minimumPence = Math.round(roundGbp(Number(promo.minimumVehicleFareGbp) || 0) * 100);
     if (Math.round(promoEligibleVehicleFareGbp * 100) < minimumPence) {
       promoCodeStatus = "below_minimum";

@@ -427,6 +427,8 @@ import {
   type PublicPromoConfig,
 } from "@/lib/promo-api";
 import {
+  PROMO_CODES_STACK_WITH_RETURN_DISCOUNT,
+  PROMO_NOT_WITH_RETURN_DISCOUNT_MESSAGE,
   normalizePromoCode,
   promoBlackoutFor,
   promoBlackoutMessage,
@@ -5012,6 +5014,10 @@ function QuoteCard({
     if (Number(currentServerFareParts?.emptyRunSavingGbp) > 0) {
       return "Your special price already includes a saving, so a promo code can't be added to this booking.";
     }
+    // Owner decision 4 Dec 2026: no promo code on top of the 5% return discount.
+    if (openWebsiteFareBreakdown.returnJourneySavingGbp > 0 && !PROMO_CODES_STACK_WITH_RETURN_DISCOUNT) {
+      return PROMO_NOT_WITH_RETURN_DISCOUNT_MESSAGE;
+    }
     return null;
   }
 
@@ -5102,6 +5108,7 @@ function QuoteCard({
           })()
         : null;
     const belowMinimum = appliedPromo && breakdown.promoCodeStatus === "below_minimum";
+    const notWithReturn = appliedPromo && breakdown.promoCodeStatus === "not_with_return_discount";
     // A date changed after the code was applied: keep the code, explain why it isn't counted.
     const blackoutNotice = appliedPromo ? promoBlackoutNotice() : null;
     return (
@@ -5117,7 +5124,9 @@ function QuoteCard({
         message={
           blackoutNotice
             ? blackoutNotice
-            : belowMinimum
+            : notWithReturn
+              ? PROMO_NOT_WITH_RETURN_DISCOUNT_MESSAGE
+              : belowMinimum
               ? promoRejectMessage("minimum_fare", appliedPromo ?? undefined)
               : promoMessage
         }

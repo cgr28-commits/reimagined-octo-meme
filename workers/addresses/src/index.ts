@@ -609,7 +609,13 @@ import { handlePromoRequest, isPromoPath } from "./promo-handlers";
 import { handleChristmasVideoRequest, isChristmasVideoPath } from "./christmas-video-stats";
 import { savedQuotePricingFor } from "./owner-pricing-store";
 import { promoDb, runPromoRetention } from "./promo-store";
-import { normalizePromoCode, promoRejectMessage, type PromoTerms } from "../shared/promo-code";
+import {
+  PROMO_NOT_WITH_RETURN_DISCOUNT_MESSAGE,
+  normalizePromoCode,
+  promoBlockedByReturnDiscount,
+  promoRejectMessage,
+  type PromoTerms,
+} from "../shared/promo-code";
 import {
   PROMO_RESERVATION_MS,
   checkPromoForWebsiteBooking,
@@ -3504,18 +3510,28 @@ async function handlePaymentRequest(
         });
         if (special?.applied) emptyRunAppliedToFare = true;
       }
+      const promoReturnBlocked = promoBlockedByReturnDiscount(
+        Boolean(booking.returnJourney),
+        ownerPricingEngineOptions(pricing).returnDiscountRate,
+      );
       const promoCheck = await checkPromoForWebsiteBooking(env, {
         code: promoCodeRequested,
         bookingEmail: booking.customerEmail,
-        otherOfferApplied: returnOfferDiscountRate > 0 || emptyRunAppliedToFare,
+        otherOfferApplied:
+          returnOfferDiscountRate > 0 ||
+          emptyRunAppliedToFare ||
+          // Owner decision 4 Dec 2026: no promo code on top of the 5% return discount.
+          promoReturnBlocked,
         journeyDates: [booking.tripDate, booking.returnJourney ? booking.returnDate : null],
       });
       if (!promoCheck.ok) {
         return json(
           {
             error:
-              promoCheck.message ??
-              promoRejectMessage(promoCheck.reason, { minimumVehicleFareGbp: promoCheck.minimumVehicleFareGbp }),
+              promoCheck.reason === "not_combinable" && promoReturnBlocked && returnOfferDiscountRate <= 0 && !emptyRunAppliedToFare
+                ? PROMO_NOT_WITH_RETURN_DISCOUNT_MESSAGE
+                : promoCheck.message ??
+                  promoRejectMessage(promoCheck.reason, { minimumVehicleFareGbp: promoCheck.minimumVehicleFareGbp }),
             code: "promo_rejected",
             promoReason: promoCheck.reason,
           },
@@ -3552,11 +3568,12 @@ async function handlePaymentRequest(
     });
 
     if (promoTerms && breakdown.promoCodeStatus !== "applied") {
+      const notWithReturn = breakdown.promoCodeStatus === "not_with_return_discount";
       return json(
         {
-          error: promoRejectMessage("minimum_fare", promoTerms),
+          error: notWithReturn ? PROMO_NOT_WITH_RETURN_DISCOUNT_MESSAGE : promoRejectMessage("minimum_fare", promoTerms),
           code: "promo_rejected",
-          promoReason: "minimum_fare",
+          promoReason: notWithReturn ? "not_combinable" : "minimum_fare",
           promoEligibleVehicleFareGbp: breakdown.promoEligibleVehicleFareGbp,
         },
         409,

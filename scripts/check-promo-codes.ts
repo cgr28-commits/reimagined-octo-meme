@@ -23,6 +23,8 @@ import {
   publicPromoConfig,
   promoMeetsMinimum,
   validatePromoSettingsInput,
+  PROMO_CODES_STACK_WITH_RETURN_DISCOUNT,
+  promoBlockedByReturnDiscount,
 } from "../shared/promo-code";
 import { composeWebsiteFareBreakdown, customerFacingFareBreakdown } from "../shared/website-fare-breakdown";
 import { formatCustomerPromoPricingLines, promoFieldsFromFareBreakdown } from "../shared/website-promo-pricing";
@@ -259,7 +261,7 @@ async function main() {
     assert.equal(b.totalPromotionalSavingGbp, 16);
   });
 
-  await check("return: combined outward + return fare is discounted, airport charges never", () => {
+  await check("return: a promo code never stacks with the 5% return discount (owner, 4 Dec 2026)", () => {
     const b = composeWebsiteFareBreakdown({
       journeyFareBeforeAirportAccessGbp: 300,
       airportFixedCostsGbp: 13,
@@ -268,11 +270,24 @@ async function main() {
       returnJourney: true,
       promoCode: terms,
     });
-    // The 300 already has the restored 5% return discount in it (#1014); the breakdown shows that
-    // saving (315.79 → 300) separately. The promo is assessed on the 300; airport charges never.
+    // The 300 already has the 5% return discount in it (#1014): 315.79 → 300. The promo code is
+    // refused, so the customer pays the return-discounted fare plus airport charges, nothing less.
+    assert.equal(PROMO_CODES_STACK_WITH_RETURN_DISCOUNT, false);
     assert.equal(b.returnJourneySavingGbp, 15.79);
-    assert.equal(b.promoCodeSavingGbp, 30);
-    assert.equal(b.finalAmountPayableGbp, 300 + 13 + 10 - 30);
+    assert.equal(b.promoCodeStatus, "not_with_return_discount");
+    assert.equal(b.promoCodeSavingGbp, 0);
+    assert.equal(b.finalAmountPayableGbp, 300 + 13 + 10);
+    assert.notEqual(b.finalAmountPayableGbp, 300 + 13 + 10 - 30);
+    assert.equal(b.totalPromotionalSavingGbp, 15.79);
+    // The rule sits in one place, used by the server checkout and the quote form.
+    assert.equal(promoBlockedByReturnDiscount(true, 0.05), true);
+    assert.equal(promoBlockedByReturnDiscount(false, 0.05), false);
+    assert.equal(promoBlockedByReturnDiscount(true, 0), false);
+    const worker = readFileSync("workers/addresses/src/index.ts", "utf8");
+    assert.match(worker, /promoReturnBlocked,/);
+    assert.match(worker, /PROMO_NOT_WITH_RETURN_DISCOUNT_MESSAGE/);
+    const card = readFileSync("src/components/QuoteCard.tsx", "utf8");
+    assert.match(card, /returnJourneySavingGbp > 0 && !PROMO_CODES_STACK_WITH_RETURN_DISCOUNT/);
   });
 
   await check("minimum vehicle fare £100: exactly £100 qualifies, £99 does not", () => {
