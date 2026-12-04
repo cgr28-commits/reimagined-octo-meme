@@ -17,6 +17,8 @@ const list = ev.body?.events ?? ev.body ?? [];
 log("events-public", { status: ev.status, count: Array.isArray(list) ? list.length : null, earliest: Array.isArray(list) ? list.map((e) => e.date).sort()[0] : null, automated: Array.isArray(list) ? list.filter((e) => e.managedBy === "automation" || e.automated).length : null });
 const pc = await fetch(`${WORKER}/pricing/public`, { headers: H }).then((r) => r.json());
 log("pricing-public", { ok: pc.ok, estate: pc.config?.estate, venuePickups: (pc.config?.eventVenuePickups ?? []).length });
+const terms = await fetch(`${LIVE}/terms/`).then((r) => r.text());
+log("terms-check", { welcome10: /10% welcome code/i.test(terms), oneCode: /One code per customer/.test(terms), returnDiscount5: /5%/.test(terms) });
 const browser = await chromium.launch();
 async function open(w, h, url) {
   const ctx = await browser.newContext({ viewport: { width: w, height: h } });
