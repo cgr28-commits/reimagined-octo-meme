@@ -215,10 +215,11 @@ async function main() {
     assert.equal(promoMeetsMinimum(99.995, 100), true, "rounds to £100.00");
   });
 
-  /* --------------------------------------------------------------- 5% retired */
-  await check("automatic 5% return discount is retired; legacy records keep their price", () => {
-    assert.equal(RETURN_JOURNEY_DISCOUNT_RATE, 0);
-    assert.equal(getWebsiteReturnJourneyFare(100), 200, "return = two full journeys");
+  /* ------------------------------------- 5% return discount restored (#1014, 18 Nov 2026) */
+  await check("5% return discount is active again; records stamped 0% keep their price", () => {
+    // Retired 16 Nov (#991), restored 18 Nov 2026 (#1014); owner confirmed keeping it, 3 Dec 2026.
+    assert.equal(RETURN_JOURNEY_DISCOUNT_RATE, 0.05);
+    assert.equal(getWebsiteReturnJourneyFare(100), 190, "return = two journeys less 5%");
     assert.equal(getWebsiteReturnJourneyFare(100, LEGACY_RETURN_JOURNEY_DISCOUNT_RATE), 190);
     assert.equal(returnDiscountRateForRecord({}), 0.05, "unstamped (older) record = 5% it was quoted with");
     assert.equal(returnDiscountRateForRecord({ returnDiscountRate: 0 }), 0);
@@ -229,10 +230,13 @@ async function main() {
     assert.equal(after, 200);
   });
 
-  await check("live owner pricing ignores an old stored 5%; legacy saved quotes get it back", () => {
+  await check("live owner pricing keeps 5%; a 0% stored during the retirement is restored", () => {
+    // Since #1014 (18 Nov 2026) the retirement is off: a stored 5% stays 5%, and a 0% left over
+    // from 16–18 Nov is lifted back to the restored 5%.
     const stored = { ...defaultOwnerPricingSettings(), returnDiscount: { rate: 0.05 } };
     const live = retireReturnBookingDiscount(stored);
-    assert.equal(live.returnDiscount.rate, 0);
+    assert.equal(live.returnDiscount.rate, 0.05);
+    assert.equal(retireReturnBookingDiscount({ ...stored, returnDiscount: { rate: 0 } }).returnDiscount.rate, 0.05);
     // Other pricing untouched (Christmas, minimums, Estate, airport fees).
     assert.deepEqual({ ...live, returnDiscount: stored.returnDiscount }, stored);
     assert.equal(savedQuotePricingFor(live, {}).returnDiscount.rate, 0.05);
@@ -264,7 +268,9 @@ async function main() {
       returnJourney: true,
       promoCode: terms,
     });
-    assert.equal(b.returnJourneySavingGbp, 0, "no automatic return discount any more");
+    // The 300 already has the restored 5% return discount in it (#1014); the breakdown shows that
+    // saving (315.79 → 300) separately. The promo is assessed on the 300; airport charges never.
+    assert.equal(b.returnJourneySavingGbp, 15.79);
     assert.equal(b.promoCodeSavingGbp, 30);
     assert.equal(b.finalAmountPayableGbp, 300 + 13 + 10 - 30);
   });
@@ -555,8 +561,10 @@ async function main() {
     await check("public config hides nothing personal and reflects the owner switch", async () => {
       const res = await call("/promo/config");
       const json = (await res.json()) as { config: Record<string, unknown> };
-      assert.deepEqual(Object.keys(json.config).sort(), ["blackoutDates", "discountPercentLabel", "discountRate", "enabled", "minimumVehicleFareGbp", "popupDelaySeconds", "popupEnabled", "validityDays", "welcomeVideoMode"]);
+      assert.deepEqual(Object.keys(json.config).sort(), ["blackoutDates", "discountPercentLabel", "discountRate", "enabled", "journeyBefore", "minimumVehicleFareGbp", "popupDelaySeconds", "popupEnabled", "validityDays", "welcomeVideoMode"]);
       assert.equal(json.config.enabled, true);
+      // journeyBefore (#1083, 26 Nov 2026) is a travel-date limit, not personal data.
+      assert.ok(json.config.journeyBefore === null || /^\d{4}-\d{2}-\d{2}$/.test(String(json.config.journeyBefore)));
     });
 
     let issuedCode = "";
@@ -664,7 +672,11 @@ async function main() {
       const dates = await call("/owner/promo/settings", { blackoutDates: [{ from: "2027-07-11", to: "2027-07-13", label: "Twelfth" }] }, auth);
       assert.equal(dates.status, 200);
       const cfgDates = (await (await call("/promo/config")).json()) as { config: { blackoutDates: unknown } };
-      assert.deepEqual(cfgDates.config.blackoutDates, [{ from: "2027-07-11", to: "2027-07-13", label: "Twelfth" }]);
+      // Since #1082 (26 Nov 2026) the public list also shows the "journeys before 1 June 2027" limit.
+      assert.deepEqual(cfgDates.config.blackoutDates, [
+        { from: "2027-07-11", to: "2027-07-13", label: "Twelfth" },
+        { from: "2027-06-01", to: "2099-12-31", label: "after the offer period" },
+      ]);
       await call("/owner/promo/settings", { blackoutDates: DEFAULT_PROMO_SETTINGS.blackoutDates }, auth);
       const off = await call("/owner/promo/settings", { enabled: false }, auth);
       assert.equal(off.status, 200);

@@ -282,7 +282,13 @@ function run() {
   assert.match(ownerModal, /re-priced on the server/i);
 
   console.log("=== 9. Customer cannot supply authoritative amended price ===");
-  assert.match(amendHandlers, /calculateAuthoritativeWebsiteQuote/);
+  // Since 743ff066 (25 Nov 2026) amendments price through the saved-quote builder, which measures
+  // the new route server-side and runs the authoritative website engine.
+  assert.match(amendHandlers, /buildAuthoritativeSavedQuotePricing\(/);
+  assert.match(
+    fs.readFileSync(path.join(root, "workers/addresses/src/saved-quote-handlers.ts"), "utf8"),
+    /export async function buildAuthoritativeSavedQuotePricing[\s\S]*?calculateAuthoritativeWebsiteQuote\(/,
+  );
   assert.match(amendHandlers, /Client amount \/ authoritativeFare \/ newFare are ignored/);
   assert.doesNotMatch(amendHandlers, /newFare\s*=\s*(Number\()?body\.(amount|newFare|authoritativeFare)/);
   assert.doesNotMatch(amendHandlers, /amount:\s*body\.amount/);

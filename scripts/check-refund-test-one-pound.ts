@@ -55,7 +55,11 @@ console.log("OK  refund-test list syncs SumUp totals before showing remaining");
 
 const store = read("workers/addresses/src/paid-booking-store.ts");
 assert.match(store, /listRefundTestPaidBookings/);
-assert.match(store, /!record\.isRefundTest/);
+// Since 42225f6c (30 Oct 2026) the lists use one helper that excludes £1 refund tests and
+// amendment fixtures; check the store uses it and that it still catches refund-test records.
+assert.match(store, /\.filter\(\(record\) => !isOwnerOperationalTestBooking\(record\)\)/);
+assert.match(read("shared/upcoming-jobs.ts"), /if \(booking\.isRefundTest === true\) return true;/);
+assert.match(read("shared/upcoming-jobs.ts"), /ref\.startsWith\("REFUND-TEST-"\)/);
 console.log("OK  test bookings excluded from normal upcoming/recent lists");
 
 const upcoming = read("shared/upcoming-jobs.ts");

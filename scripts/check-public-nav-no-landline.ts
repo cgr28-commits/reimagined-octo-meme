@@ -50,24 +50,30 @@ assert.doesNotMatch(mobileNav, /07549 815538/);
 assert.doesNotMatch(mobileNav, /07549 815538/);
 assert.doesNotMatch(header, /href=\{`tel:\$\{SITE\.landline\}`\}/);
 assert.doesNotMatch(header, /Call \{SITE\.landlineDisplay\}/);
-// Owner request (Nov 2026): office landline in the desktop header and a mobile Call button.
-assert.match(header, /data-header-call[\s\S]*SITE\.officeLandlineDisplay/);
-assert.match(header, /data-mobile-header-call/);
+// Owner decision 17 Nov 2026 (live with #1009): the phone number appears only on the Contact page
+// ("Business Line"), not in the header on any device. (Supersedes the 8 Nov header Call button.)
+assert.doesNotMatch(header, /CallUsButton|data-header-call|data-mobile-header-call|tel:/);
+assert.doesNotMatch(header, /officeLandlineDisplay/);
+const contactCard = read("src/app/contact/ContactCardClient.tsx");
+assert.match(contactCard, /Business Line/);
+assert.match(contactCard, /SITE\.officeLandlineDisplay/);
 assert.match(data, /officeLandline:\s*"\+442896022952"/);
 
 const desktopCtasStart = header.indexOf("Desktop/laptop CTAs");
 assert.ok(desktopCtasStart > 0);
 const desktopCtas = header.slice(desktopCtasStart, header.indexOf("Mobile only", desktopCtasStart));
 assert.match(desktopCtas, /Get a Quote/);
-assert.match(desktopCtas, /Manage Your Booking/);
-assert.match(desktopCtas, /tel:\$\{SITE\.officeLandline\}/);
+// Manage Your Booking moved from the header bar to a footer button (1e5daa99, 8 Nov 2026).
+assert.match(read("src/components/Footer.tsx"), /data-footer-manage-booking[\s\S]*Manage Your Booking/);
+assert.doesNotMatch(desktopCtas, /tel:/);
 console.log("OK  mobile + desktop nav keep Quote / WhatsApp / Contact / Manage Booking; no Call CTA");
 
 // Owner request (Nov 2026): 07549 is WhatsApp only; the only number to call is 028 9602 2952.
-assert.doesNotMatch(footer, /tel:\$\{SITE\.landline\}/);
-assert.match(footer, /tel:\$\{SITE\.officeLandline\}/);
-assert.match(footer, /SITE\.landlineDisplay/);
-assert.match(footer, /WhatsApp only/);
+// Final owner decision (17 Nov 2026): the footer shows email, WhatsApp @belfasttaxi and a Contact
+// link; no phone number at all (the Business Line is on the Contact page only).
+assert.doesNotMatch(footer, /tel:/);
+assert.doesNotMatch(footer, /SITE\.landlineDisplay|officeLandlineDisplay/);
+assert.match(footer, /data-footer-contact-link/);
 assert.doesNotMatch(footer, /Call or WhatsApp/);
 assert.doesNotMatch(footer, /Call us|Call \{SITE\.landlineDisplay\}/);
 assert.match(footer, /WhatsApp @\{SITE\.whatsappUsername\}/);
@@ -75,10 +81,10 @@ assert.match(footer, /SITE\.email/);
 console.log("OK  footer has email, WhatsApp, and a quiet business line");
 
 assert.doesNotMatch(contact, /tel:\$\{SITE\.landline\}/);
-// Owner request (17 Nov 2026): no telephone number on the Contact page; an email contact page
-// instead (see scripts/check-contact-email.ts).
-assert.doesNotMatch(contact, /tel:\$\{SITE\.officeLandline\}/);
-assert.doesNotMatch(contact, /officeLandlineDisplay/);
+// Owner decision later on 17 Nov 2026 (supersedes "no number on Contact"): the Contact page is the
+// one place showing "Business Line — 028 9602 2952" as click-to-call.
+assert.match(contact, /tel:\$\{SITE\.officeLandline\}/);
+assert.match(contact, /Business Line/);
 assert.match(contact, /SITE\.landlineDisplay/);
 assert.match(contact, /WhatsApp only/);
 assert.doesNotMatch(contact, /Call or WhatsApp/);
