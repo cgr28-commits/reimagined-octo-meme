@@ -336,14 +336,19 @@ check("Smart Availability rest-of-day does not hard-block under-12h checkout", (
   assert.match(card, /!isMinimumNoticeRequest &&/);
   assert.match(card, /!smartAvailabilityBlocked \|\| isMinimumNoticeRequest/);
   assert.match(card, /Book Now — /);
-  assert.match(card, /Need a quick answer\? WhatsApp us/);
+  // WhatsApp help moved into a pop-up button on 17 Oct 2026 (3689b5eb).
+  assert.match(card, /aria-label="Need help\? WhatsApp us"/);
   assert.match(card, /ShortNoticeCheckoutNotice/);
-  assert.match(read("src/components/ShortNoticeCheckoutNotice.tsx"), /minimumNoticeRequestHeading/);
+  // Quote-screen heading switched to the positive "book now" copy on 11 Nov 2026 (4698dc99).
+  assert.match(read("src/components/ShortNoticeCheckoutNotice.tsx"), /tooSoonRequestHeading\(\)/);
   assert.match(index, /isWithinMinimumBookingNotice\(/);
   assert.match(index, /settings\.minimumBookingNoticeHours/);
   assert.match(preflight, /isWithinMinimumBookingNotice\(/);
   assert.match(preflight, /minimumBookingNoticeHours/);
-  assert.match(saved, /isCustomerSmartAvailabilityBlockMessage\(error\) && !isMinimumNoticeRequest/);
+  // Since 13 Nov 2026 (6fe0fb5a / ddc36429) the saved-quote page no longer books itself: a held
+  // price opens the payment page (book-quote), which keeps the guard below.
+  assert.match(saved, /held\.bookingUrl/);
+  assert.doesNotMatch(saved, /isCustomerSmartAvailabilityBlockMessage|createCheckout|\/bookings\//);
   assert.match(bookQuote, /isCustomerSmartAvailabilityBlockMessage\(error\) && !isMinimumNoticeRequest/);
 });
 
@@ -375,7 +380,8 @@ check("Quote / owner / payment wiring keeps fare visible and delays SumUp", () =
   assert.match(pay, /shortNoticeToken/);
   assert.match(accept, /Accept alternative time/);
   assert.match(accept, /Decline alternative/);
-  assert.match(saved, /Book Now — /);
+  // Saved-quote page shows "Book at £X" and hands off to book-quote (13 Nov 2026 redesign).
+  assert.match(saved, /Book at \{quote\.heldPrice\.amountLabel\}/);
   assert.doesNotMatch(saved, /window\.location\.href = checkout\.whatsappUrl/);
   assert.match(bookQuote, /Book Now — /);
   assert.doesNotMatch(bookQuote, /window\.location\.href = checkout\.whatsappUrl/);

@@ -1,6 +1,7 @@
 /**
  * ROI Quick Quote / Personal Quote parity + manual price / validity.
- * Downings (Donegal) → BHD must price at £273 for 117 miles / 155 minutes.
+ * Downings (Donegal) → BHD must price at £259 for 117 miles / 155 minutes (code-default
+ * Saloon curve, no dashboard settings; £273 before the 16 Sep 2026 curve update).
  * Run: npx tsx scripts/check-quick-quote-roi-manual-price.ts
  */
 
@@ -67,10 +68,11 @@ check("QQ + Personal Quote AddressInputs use airportCode=\"A2A\"", () => {
   assert.match(qq, /resolveAirportTransferIntent/);
 });
 
-check("Main Quote / Quick Quote engine / Personal Quote all return £273", () => {
+check("Main Quote / Quick Quote engine / Personal Quote all return £259", () => {
+  // £259 = Saloon distance curve for 117 mi since aa8271c0 (16 Sep 2026); was £273 when written.
   const main = calculateQuote(PICKUP, "BHD", SALOON, false, {}, METRICS, false);
   assert.ok(main);
-  assert.equal(main.amount, 273);
+  assert.equal(main.amount, 259);
 
   const qq = calculateAuthoritativeWebsiteQuote({
     airportCode: "BHD",
@@ -87,7 +89,7 @@ check("Main Quote / Quick Quote engine / Personal Quote all return £273", () =>
     maxPassengers: 4,
   });
   assert.equal(qq.ok, true);
-  if (qq.ok) assert.equal(qq.amount, 273);
+  if (qq.ok) assert.equal(qq.amount, 259);
 
   const pickupPlace = selectedPlaceFromParts({
     placeId: "ChIJ_downings_test",
@@ -110,7 +112,7 @@ check("Main Quote / Quick Quote engine / Personal Quote all return £273", () =>
     routeMetrics: METRICS,
   });
   assert.ok(personal);
-  assert.equal(personal.amount, 273);
+  assert.equal(personal.amount, 259);
 });
 
 check("Manual £273 no discount + no-expiry validity helpers", () => {
@@ -259,7 +261,9 @@ check("Owner auth required for manual create; price source audit tags", () => {
   assert.match(store, /without a KV expiration|No time limit/i);
 
   const book = read("src/app/book-quote/BookQuoteCustomerClient.tsx");
-  assert.match(book, /no expiry date/);
+  // No-expiry quotes show no "held until" date. Wording changed in e84edf16 (4 Nov 2026,
+  // branded quote pages) from "no expiry date" to "Fixed price · no hidden extras".
+  assert.match(book, /expiresAt == null \|\| quote\.expiresAt === ""\s*\?\s*"Fixed price · no hidden extras"/);
 });
 
 check("Shared quick-quote mirrors stay in sync after sync:worker-shared", () => {

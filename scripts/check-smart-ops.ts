@@ -1082,9 +1082,12 @@ console.log("\n=== Scenario M. Booking created >90 days earlier still conflicts 
   });
   assert.equal(decision.available, false);
   const handlers = read("workers/addresses/src/smart-ops-handlers.ts");
+  const smartStore = read("workers/addresses/src/smart-ops-store.ts");
   assert.match(handlers, /listPaidBookingsForTripRange/);
-  assert.match(handlers, /listUpcomingPaidBookings/);
+  // The upcoming-bookings read moved into smart-ops-store.ts; still never "created since".
+  assert.match(smartStore, /listUpcomingPaidBookings/);
   assert.doesNotMatch(handlers, /listPaidBookingsCreatedSince/);
+  assert.doesNotMatch(smartStore, /listPaidBookingsCreatedSince/);
   console.log("OK  Scenario M");
 }
 

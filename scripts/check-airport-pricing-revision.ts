@@ -94,7 +94,9 @@ console.log("OK  Live estate premium uses the configured uplift (default £10)")
   const dubCity = calculateQuote(cityHall, "DUB", SALOON, false, {}, dubM);
   const bfsCity = calculateQuote(cityHall, "BFS", SALOON, false, {}, bfsM);
   assert.equal(dubCity?.amount, 208, "DUB Belfast centre drop-off = £204 + £4 M1");
-  assert.equal(bfsCity?.amount, 44, "BFS City Hall 14 mi → £44");
+  // £44 on the distance curve, lifted to the £45 Belfast International minimum Saloon fare
+  // (fallback when dashboard settings are unavailable; owner-confirmed £45, 3 Dec 2026).
+  assert.equal(bfsCity?.amount, 45, "BFS City Hall 14 mi → £45 minimum");
   console.log(`OK  DUB City Hall £${dubCity?.amount}; BFS City Hall £${bfsCity?.amount}`);
 }
 
@@ -124,8 +126,9 @@ console.log("OK  Live estate premium uses the configured uplift (default £10)")
   assert.equal(weekday.premiumApplied, false);
   assert.ok(weekend);
   assert.equal(weekend.premiumApplied, true);
-  assert.equal(weekday.amount, 44);
-  assert.equal(weekend.amount, 48.4);
+  // £44 curve fare lifted to the £45 Belfast International minimum (code fallback, owner-confirmed).
+  assert.equal(weekday.amount, 45);
+  assert.equal(weekend.amount, 49.5);
   console.log(
     `OK  Airport weekday £${weekday.amount}; Saturday +10% £${weekend.amount}`,
   );
@@ -160,8 +163,9 @@ console.log(`OK  A2A still requires route metrics (sample £${a2a.amount})`);
   const bfsEstate = calculateQuote(cityHall, "BFS", ESTATE, false, {}, m);
   const minibus = calculateQuote(cityHall, "BFS", MINIBUS, false, {}, m);
   assert.ok(minibus && minibus.amount > (bfsEstate?.amount ?? 0));
-  assert.equal(bfsCity?.amount, 44);
-  assert.equal(bfsEstate?.amount, calculateUniversalEstateJourneyFareGbp(44));
+  // £45 Belfast International minimum Saloon (code fallback); Estate minimum = £45 + Estate uplift.
+  assert.equal(bfsCity?.amount, 45);
+  assert.equal(bfsEstate?.amount, calculateUniversalEstateJourneyFareGbp(45));
   console.log(`OK  Minibus still prices above estate (£${minibus.amount} > £${bfsEstate?.amount})`);
 }
 

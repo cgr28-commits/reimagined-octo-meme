@@ -130,9 +130,11 @@ check("Return engine discount stays inside calculated fare; manual discount is s
   if (!ret.ok) return;
 
   // Return discount applies to the journey fare only; BFS fixed costs stay £0.
-  // One-way Saloon ~14 mi = £44; return = 5% off £88 + Saturday 10% on the return leg.
-  assert.equal(oneWay.amount, 44);
-  assert.equal(ret.amount, 83.6);
+  // One-way Saloon ~14 mi is £44 on the distance curve, lifted to the £45 Belfast International
+  // minimum Saloon fare (fallback when dashboard settings are unavailable; owner-confirmed £45,
+  // 3 Dec 2026). Return = 5% off £90.
+  assert.equal(oneWay.amount, 45);
+  assert.equal(ret.amount, 85.5);
   assert.equal(ret.amount, getWebsiteReturnJourneyFare(oneWay.amount));
 
   // Manual 15% is applied AFTER the return-discounted calculated fare — not instead of it.
@@ -246,9 +248,13 @@ check("Quick Quote UI wires Minibus + discount (not public Live Quote)", () => {
   assert.match(qq, /formatReturnJourneyDiscountPercent/);
 
   const quoteCard = read("src/components/QuoteCard.tsx");
-  // Public Live Quote must not gain a new Owner-style Minibus vehicle toggle from this work
-  assert.doesNotMatch(quoteCard, /vehicleChoice/);
+  // Public Live Quote must not gain the Owner-style Minibus passenger toggle or manual discount.
+  // (The public card now sends vehicleChoice "Minibus"/"Saloon" to the Worker so the customer's
+  // own vehicle selection is priced server-side — that is the public vehicle selector, not the
+  // owner toggle.)
+  assert.doesNotMatch(quoteCard, /QUICK_QUOTE_MINIBUS_PASSENGER_OPTIONS/);
   assert.doesNotMatch(quoteCard, /applyQuickQuoteManualDiscount/);
+  assert.doesNotMatch(quoteCard, /Optional discount/);
 
   const handlers = read("workers/addresses/src/quick-quote-handlers.ts");
   assert.match(handlers, /applyQuickQuoteManualDiscount/);

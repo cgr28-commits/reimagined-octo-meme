@@ -111,8 +111,10 @@ assertSourceContains("src/app/manage-booking/ManageBookingClient.tsx", [
   "token",
   "Review Changes",
 ]);
+// Shown as a prominent "Your booking number" since #603 (e9be1801, 11 Oct 2026).
 assertSourceContains("src/app/booking-confirmed/BookingConfirmedClient.tsx", [
-  "Booking reference:",
+  "Your booking number",
+  "customerReference",
 ]);
 assertSourceContains("workers/addresses/src/finalize-paid-checkout.ts", [
   "customerReference",

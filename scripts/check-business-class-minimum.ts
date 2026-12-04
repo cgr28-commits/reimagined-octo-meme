@@ -22,7 +22,7 @@ import {
   checkoutAmountsMatch,
   resolveSumUpChargeAmountGbp,
 } from "../shared/open-website-payment-fares";
-import { UNIVERSAL_ESTATE_PREMIUM_GBP, calculateUniversalJourneyFareGbp } from "../shared/universal-distance-pricing";
+import { UNIVERSAL_ESTATE_PREMIUM_GBP, calculateUniversalJourneyFareGbp, universalDrivingMilesFromKm } from "../shared/universal-distance-pricing";
 import { calculateQuote } from "../src/lib/quote";
 
 const EXECUTIVE = "Executive Saloon (1–4 passengers)";
@@ -174,7 +174,9 @@ assert.equal(payable({ journey: 50, minimum: 75 }), 75);
 assert.equal(payable({ journey: 50, minimum: 90 }), 90);
 assert.equal(payable({ journey: 50, minimum: 75 }), 75);
 assert.equal(payable({ journey: 110, minimum: 90 }), 110);
-assert.equal(payable({ journey: 60, access: 5, minimum: 75 }), 75);
+// Since ac02470a (24 Oct 2026, optional airport access) the minimum applies to the fare before
+// airport access; the chosen access charge is added on top: max(60, 75) + 5 = 80.
+assert.equal(payable({ journey: 60, access: 5, minimum: 75 }), 80);
 assert.equal(payable({ journey: 80, access: 5, minimum: 75 }), 85);
 assert.equal(payable({ journey: 50, returnJourney: true, minimum: 75 }), 143);
 assert.equal(payable({ journey: 50, vehicle: "other", minimum: 90 }), 50);
@@ -203,10 +205,18 @@ const minibus = calculateQuote("Belfast City Hall", "BFS", MINIBUS, false, sched
 const executiveQuote = calculateQuote("Belfast City Hall", "BFS", EXECUTIVE, false, schedule, route, true);
 assert.ok(saloon && estate && minibus && executiveQuote);
 assert.equal(estate.amount, saloon.amount + 10);
-assert.equal(minibus.journeyFareGbp, roundGbp((estate.journeyFareGbp ?? 0) * 1.55));
+// The £45 Belfast International minimum (23 Oct 2026) lifts Saloon/Estate on this short route;
+// Minibus is deliberately outside that floor and stays Estate distance fare × 1.55.
+assert.equal(
+  minibus.journeyFareGbp,
+  calculateUniversalJourneyFareGbp(universalDrivingMilesFromKm(route.distanceKm), MINIBUS).journeyFareGbp,
+);
+assert.ok((minibus.journeyFareGbp ?? 0) > (estate.journeyFareGbp ?? 0));
+// Business Class = Saloon distance fare × 1.5 (the Belfast International Saloon minimum does not
+// apply to it; Business Class has its own minimum, checked in the breakdown below).
 assert.equal(
   executiveQuote.journeyFareGbp,
-  roundGbp((saloon.journeyFareGbp ?? 0) * 1.5),
+  roundGbp(calculateUniversalJourneyFareGbp(universalDrivingMilesFromKm(route.distanceKm), SALOON).saloonGbp * 1.5),
 );
 assert.ok((executiveQuote.outboundOneWayBeforeAccessGbp ?? 0) > 0);
 
@@ -295,10 +305,12 @@ const returnBreakdown = composeWebsiteFareBreakdown({
   returnOneWayBeforeAccessGbp: 50,
   returnDiscountRate: 0.05,
 });
+// Each leg is lifted to £75 before airport access (ac02470a, 24 Oct 2026); the 5% return
+// discount is applied once; the £5 + £5 access charges are added on top and never discounted.
 const returnOnce = roundCustomerPayableGbp(150 * 0.95);
 assert.equal(returnOnce, 143);
-assert.equal(returnBreakdown.finalAmountPayableGbp, returnOnce);
-assert.notEqual(returnBreakdown.finalAmountPayableGbp, roundCustomerPayableGbp(returnOnce * 0.95));
+assert.equal(returnBreakdown.finalAmountPayableGbp, returnOnce + 10);
+assert.notEqual(returnBreakdown.finalAmountPayableGbp, roundCustomerPayableGbp(returnOnce * 0.95) + 10);
 assert.equal(returnBreakdown.airportAccessChargeGbp, 10);
 assert.notEqual(returnBreakdown.finalAmountPayableGbp, 150 + 10);
 
@@ -310,15 +322,16 @@ const oneWayWithAccess = composeWebsiteFareBreakdown({
   outboundOneWayBeforeAccessGbp: 60,
   returnDiscountRate: 0.05,
 });
-assert.equal(oneWayWithAccess.finalAmountPayableGbp, 75);
+// £75 minimum on the fare, then the £5 access the customer chose (ac02470a): £80, charged once.
+assert.equal(oneWayWithAccess.finalAmountPayableGbp, 80);
 assert.equal(oneWayWithAccess.airportAccessChargeGbp, 5);
-assert.notEqual(oneWayWithAccess.finalAmountPayableGbp, 60 + 5 + 5);
-assert.equal(checkoutAmountsMatch(75, oneWayWithAccess.finalAmountPayableGbp), true);
+assert.notEqual(oneWayWithAccess.finalAmountPayableGbp, 75 + 5 + 5);
+assert.equal(checkoutAmountsMatch(80, oneWayWithAccess.finalAmountPayableGbp), true);
 assert.equal(
-  resolveSumUpChargeAmountGbp(75, oneWayWithAccess.finalAmountPayableGbp),
+  resolveSumUpChargeAmountGbp(80, oneWayWithAccess.finalAmountPayableGbp),
   oneWayWithAccess.finalAmountPayableGbp,
 );
-assert.equal(resolveSumUpChargeAmountGbp(80, oneWayWithAccess.finalAmountPayableGbp), null);
+assert.equal(resolveSumUpChargeAmountGbp(75, oneWayWithAccess.finalAmountPayableGbp), null);
 
 const confirmedBooking = {
   status: "confirmed",
