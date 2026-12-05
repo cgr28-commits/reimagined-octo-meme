@@ -611,6 +611,29 @@ export function buildChangePlan(
         continue;
       }
       if (v.cancelled) continue; // never list a cancelled event
+      // Owner decision 4 Dec 2026: never publish a duplicate. A listing for (nearly) the same title
+      // on the same date in the same city — e.g. added by hand or by the weekly Chrome task under
+      // a different venue spelling or link — goes to owner review instead of a second listing.
+      const sameSlug = belfastEventSlug(v.title, g.date);
+      const lookalike = pool.find(
+        (r) =>
+          (r.date === g.date || r.automation?.performances?.includes(g.date)) &&
+          cityOf(r) === city &&
+          (r.id === sameSlug || titleSimilarity(r.title, v.title) >= 0.85),
+      );
+      if (lookalike) {
+        if (!touched.has(lookalike.id)) {
+          touched.add(lookalike.id);
+          plan.push({
+            kind: "owner-review",
+            id: lookalike.id,
+            title: lookalike.title,
+            city: cityOf(lookalike),
+            note: `possible duplicate: the official listing shows "${v.title}" at ${v.venueName} on ${g.date}; not added again`,
+          });
+        }
+        continue;
+      }
       const input = {
         title: v.title,
         category: v.category,
@@ -626,9 +649,8 @@ export function buildChangePlan(
       };
       const valid = validateBelfastEventInput(input);
       if (!valid.ok) continue;
-      let id = belfastEventSlug(v.title, g.date);
-      if (pool.some((r) => r.id === id)) id = `${id}-auto`.slice(0, 120);
-      if (pool.some((r) => r.id === id)) continue;
+      const id = sameSlug;
+      if (pool.some((r) => r.id === id)) continue; // never a "-auto" copy of an existing listing
       const record: BelfastEventRecord = {
         schemaVersion: BELFAST_EVENT_SCHEMA_VERSION,
         id,
