@@ -33,6 +33,8 @@ export type StripeRefundTestEnv = DriverAuthEnv & {
 
 export type StripeRefundTestRefund = {
   id: string;
+  /** The page's request id for the attempt that created this refund. */
+  opId?: string;
   amountGbp: number;
   status: string;
   createdAt: string;
@@ -168,6 +170,78 @@ type StripeIntent = {
   latest_charge?: { amount_refunded?: number } | string | null;
   livemode?: boolean;
 };
+
+type StripeRefund = {
+  id: string;
+  amount: number;
+  status: string;
+  payment_intent?: string | null;
+  metadata?: Record<string, string>;
+  livemode?: boolean;
+};
+
+/** Refund request ids come from the page (crypto.randomUUID-style): letters, digits, dashes. */
+export function isRefundTestOpId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9-]{16,64}$/.test(value);
+}
+
+/** Same attempt → same key, so Stripe replays the original refund instead of making a second. */
+export function refundTestIdempotencyKey(reference: string, opId: string): string {
+  return `refund-test-refund:${reference}:${opId}`;
+}
+
+/**
+ * The refund this attempt already created, if any. Looks it up in Stripe itself (not only our
+ * own record), so it still works if the Worker lost Stripe's reply before saving anything, and
+ * after Stripe's 24-hour idempotency window.
+ */
+async function findRefundForAttempt(
+  fetcher: Fetcher,
+  key: string,
+  record: StripeRefundTestRecord,
+  opId: string,
+): Promise<StripeRefund | null> {
+  const listed = await stripeTest<{ data?: StripeRefund[] }>(fetcher, key, "GET", "/refunds", {
+    payment_intent: record.paymentIntentId,
+    limit: 100,
+  });
+  return (
+    (listed.data ?? []).find(
+      (r) =>
+        r.metadata?.refund_test_op_id === opId &&
+        r.metadata?.reference === record.reference &&
+        (r.payment_intent == null || r.payment_intent === record.paymentIntentId),
+    ) ?? null
+  );
+}
+
+async function saveRefund(
+  fetcher: Fetcher,
+  key: string,
+  store: KVNamespace,
+  record: StripeRefundTestRecord,
+  refund: StripeRefund,
+  opId: string,
+  at: Date,
+): Promise<StripeRefundTestRecord> {
+  const previous = record.refunds.find((r) => r.id === refund.id);
+  const withRefund: StripeRefundTestRecord = {
+    ...record,
+    refunds: [
+      ...record.refunds.filter((r) => r.id !== refund.id),
+      {
+        id: refund.id,
+        opId,
+        amountGbp: gbp(refund.amount),
+        status: refund.status,
+        createdAt: previous?.createdAt ?? at.toISOString(),
+      },
+    ],
+  };
+  const after = await syncFromStripe(fetcher, key, withRefund);
+  await writeRecord(store, after);
+  return after;
+}
 
 async function syncFromStripe(
   fetcher: Fetcher,
@@ -316,31 +390,61 @@ export async function handleStripeRefundTestRequest(
 
     if (action === "refund") {
       const reference = String(body.reference ?? "").trim();
+      // One request id per refund attempt, created by the page and kept (with the payment and
+      // amount) until the page sees Stripe's answer. A retry after a lost reply sends the same id.
+      const opId = String(body.opId ?? "").trim();
+      if (!isRefundTestOpId(opId)) {
+        return json({ error: "Missing refund request id. Reload the page and try again.", refundSent: false }, 400, origin);
+      }
       const record = await readRecord(store, reference);
-      if (!record) return json({ error: "Refund Test record not found." }, 404, origin);
+      if (!record) return json({ error: "Refund Test record not found.", refundSent: false }, 404, origin);
+      if (!record.paymentIntentId) {
+        return json({ error: "This test payment has no payment record yet.", refundSent: false }, 409, origin);
+      }
+      const requestedPence = body.amount === null || body.amount === undefined || body.amount === "" ? null : pence(Number(body.amount));
+
+      // 1. Has this attempt already reached Stripe? Check before any balance check, so a retry of
+      //    a refund that used up the whole balance returns that refund instead of "nothing left".
+      const existing = await findRefundForAttempt(fetcher, key, record, opId);
+      if (existing) {
+        if (requestedPence !== null && existing.amount !== requestedPence) {
+          return json(
+            {
+              error: `This refund request was already used for £${gbp(existing.amount).toFixed(2)}. Start a separate refund for a different amount.`,
+              refundSent: true,
+              refundId: existing.id,
+            },
+            409,
+            origin,
+          );
+        }
+        const after = await saveRefund(fetcher, key, store, record, existing, opId, now());
+        return json(
+          { ok: true, environment: "stripe-test", record: after, refundId: existing.id, refundedGbp: gbp(existing.amount), replayed: true },
+          200,
+          origin,
+        );
+      }
+
+      // 2. New attempt: check the amount against what is left, then ask Stripe once. The
+      //    Idempotency-Key and metadata carry the same id, so a retry finds this refund.
       const synced = await syncFromStripe(fetcher, key, record);
       const check = validateStripeTestRefundAmount(synced, body.amount);
-      if (!check.ok) return json({ error: check.error, record: synced }, 400, origin);
-      if (!synced.paymentIntentId) return json({ error: "This test payment has no payment record yet." }, 409, origin);
-      const opId = String(body.opId ?? "").trim().slice(0, 64) || `${Date.now()}`;
-      const refund = await stripeTest<{ id: string; amount: number; status: string }>(
+      if (!check.ok) return json({ error: check.error, record: synced, refundSent: false }, 400, origin);
+      const refund = await stripeTest<StripeRefund>(
         fetcher,
         key,
         "POST",
         "/refunds",
-        { payment_intent: synced.paymentIntentId, amount: pence(check.amountGbp), metadata: { refund_test: "1", environment: "stripe-test" } },
-        `refund-test-refund:${reference}:${opId}`,
+        {
+          payment_intent: record.paymentIntentId,
+          amount: pence(check.amountGbp),
+          metadata: { refund_test: "1", environment: "stripe-test", reference, refund_test_op_id: opId },
+        },
+        refundTestIdempotencyKey(reference, opId),
       );
-      const withRefund: StripeRefundTestRecord = {
-        ...synced,
-        refunds: [
-          ...synced.refunds.filter((r) => r.id !== refund.id),
-          { id: refund.id, amountGbp: gbp(refund.amount), status: refund.status, createdAt: now().toISOString() },
-        ],
-      };
-      const after = await syncFromStripe(fetcher, key, withRefund);
-      await writeRecord(store, after);
-      return json({ ok: true, environment: "stripe-test", record: after, refundedGbp: gbp(refund.amount) }, 200, origin);
+      const after = await saveRefund(fetcher, key, store, synced, refund, opId, now());
+      return json({ ok: true, environment: "stripe-test", record: after, refundId: refund.id, refundedGbp: gbp(refund.amount), replayed: false }, 200, origin);
     }
 
     return json({ error: "Not found" }, 404, origin);

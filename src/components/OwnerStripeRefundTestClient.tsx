@@ -8,8 +8,16 @@ import {
   listStripeRefundTests,
   refundStripeRefundTest,
   startStripeRefundTest,
+  type RefundTestCallError,
   type StripeRefundTestRecord,
 } from "@/lib/refund-test-stripe-api";
+import {
+  attemptToSend,
+  discardRefundTestAttempt,
+  finishRefundTestAttempt,
+  pendingRefundTestAttempt,
+  type RefundTestAttempt,
+} from "@/lib/refund-test-attempts";
 
 const OWNER_KEY_STORAGE = "matni-owner-key";
 
@@ -33,6 +41,11 @@ export default function OwnerStripeRefundTestClient() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [amounts, setAmounts] = useState<Record<string, string>>({});
+  // Re-read unfinished refund attempts from localStorage after each change.
+  const [, setAttemptsVersion] = useState(0);
+  const bumpAttempts = () => setAttemptsVersion((v) => v + 1);
+  const pendingFor = (reference: string): RefundTestAttempt | null =>
+    typeof window === "undefined" ? null : pendingRefundTestAttempt(window.localStorage, reference);
 
   const load = useCallback(async (key: string) => {
     setError("");
@@ -111,26 +124,65 @@ export default function OwnerStripeRefundTestClient() {
     }
   }
 
-  async function refund(record: StripeRefundTestRecord) {
-    const raw = (amounts[record.reference] ?? "").trim();
-    const amount = raw === "" ? null : Number(raw);
-    if (amount !== null && (!Number.isFinite(amount) || amount <= 0)) {
-      setError("Enter a refund amount above £0, or leave it blank to refund the rest.");
-      return;
-    }
+  async function send(attempt: RefundTestAttempt) {
     setBusy(true);
     setError("");
+    setMessage("");
     try {
-      const opId = `${record.reference}-${Date.now()}`;
-      const result = await refundStripeRefundTest(savedKey, record.reference, amount, opId);
-      setMessage(`Test refund of ${money(Number((result as { refundedGbp?: number }).refundedGbp ?? 0))} done. No real money moved.`);
-      setAmounts((current) => ({ ...current, [record.reference]: "" }));
-      await load(savedKey);
+      const result = await refundStripeRefundTest(savedKey, attempt.reference, attempt.amountPence, attempt.opId);
+      finishRefundTestAttempt(window.localStorage, attempt.reference, attempt.opId);
+      setMessage(
+        result.replayed
+          ? `Stripe already had this refund (${result.refundId}, ${money(result.refundedGbp ?? 0)}). Nothing extra was refunded.`
+          : `Test refund ${result.refundId} of ${money(result.refundedGbp ?? 0)} done. No real money moved.`,
+      );
+      setAmounts((current) => ({ ...current, [attempt.reference]: "" }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Test refund failed.");
+      const e = err as RefundTestCallError;
+      if (e.status !== undefined && e.refundSent === false) {
+        // The server is sure nothing reached Stripe: this attempt is over.
+        finishRefundTestAttempt(window.localStorage, attempt.reference, attempt.opId);
+        setError(e.message);
+      } else {
+        setError(
+          `${e.message} We don't know yet whether Stripe made this refund. Press "Retry this refund": it sends the same request, so it cannot refund twice.`,
+        );
+      }
     } finally {
+      bumpAttempts();
       setBusy(false);
+      await load(savedKey);
     }
+  }
+
+  async function refund(record: StripeRefundTestRecord) {
+    const pending = pendingFor(record.reference);
+    if (pending) {
+      await send(pending);
+      return;
+    }
+    const remainingPence = Math.round(record.amountGbp * 100) - Math.round(record.refundedGbp * 100);
+    const raw = (amounts[record.reference] ?? "").trim();
+    const amountPence = raw === "" ? remainingPence : Math.round(Number(raw) * 100);
+    const wholePence = raw === "" || Math.abs(Number(raw) * 100 - amountPence) < 1e-6;
+    if (!Number.isFinite(amountPence) || amountPence <= 0 || !wholePence) {
+      setError("Enter a refund amount above £0 in pounds and pence, or leave it blank to refund the rest.");
+      return;
+    }
+    const attempt = attemptToSend(window.localStorage, {
+      reference: record.reference,
+      paymentIntentId: record.paymentIntentId,
+      amountPence,
+    });
+    bumpAttempts();
+    await send(attempt);
+  }
+
+  function startSeparate(reference: string) {
+    discardRefundTestAttempt(window.localStorage, reference);
+    bumpAttempts();
+    setError("");
+    setMessage("The unfinished refund was set aside. Your next refund will be a new, separate request.");
   }
 
   return (
@@ -238,30 +290,75 @@ export default function OwnerStripeRefundTestClient() {
                           <p className="mt-1 text-sm text-white/70">
                             Paid {money(record.amountGbp)} · refunded {money(record.refundedGbp)} · left {money(remaining)}
                           </p>
-                          {record.status !== "pending" && remaining > 0 ? (
-                            <div className="mt-3 flex flex-wrap items-end gap-2">
-                              <label className="text-sm text-white">
-                                Refund amount (blank = the rest)
-                                <input
-                                  inputMode="decimal"
-                                  value={amounts[record.reference] ?? ""}
-                                  onChange={(event) =>
-                                    setAmounts((current) => ({ ...current, [record.reference]: event.target.value }))
-                                  }
-                                  placeholder={remaining.toFixed(2)}
-                                  className="mt-1 block w-32 rounded-xl border border-white/15 bg-navy px-3 py-2 text-white"
-                                />
-                              </label>
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void refund(record)}
-                                className="min-h-11 rounded-xl border border-sky-300/60 px-4 py-2 text-sm font-bold text-sky-100 disabled:opacity-60"
-                              >
-                                Refund in test mode
-                              </button>
-                            </div>
+                          {record.refunds.length > 0 ? (
+                            <ul className="mt-2 space-y-1 text-xs text-white/70" aria-label="Refunds">
+                              {record.refunds.map((r) => (
+                                <li key={r.id} data-refund-id={r.id}>
+                                  {r.id} · {money(r.amountGbp)} · {r.status}
+                                </li>
+                              ))}
+                            </ul>
                           ) : null}
+                          {(() => {
+                            const pending = pendingFor(record.reference);
+                            if (pending) {
+                              return (
+                                <div
+                                  data-refund-attempt={pending.opId}
+                                  className="mt-3 rounded-xl p-3"
+                                  style={{ background: "#fff4d6", border: "2px solid #d99a00" }}
+                                >
+                                  <p className="text-sm" style={{ color: "#3a2a00", WebkitTextFillColor: "#3a2a00" }}>
+                                    Unfinished refund of {money(pending.amountPence / 100)} (request {pending.opId.slice(0, 8)}…).
+                                    Retrying sends the same request, so it cannot refund twice.
+                                  </p>
+                                  <div className="mt-2 flex flex-wrap gap-2">
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => void refund(record)}
+                                      className="min-h-11 rounded-xl bg-sky-400 px-4 py-2 text-sm font-bold text-navy disabled:opacity-60"
+                                    >
+                                      Retry this refund
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busy}
+                                      onClick={() => startSeparate(record.reference)}
+                                      className="min-h-11 rounded-xl border border-white/30 px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+                                    >
+                                      Start a separate refund
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            }
+                            if (record.status === "pending" || remaining <= 0) return null;
+                            return (
+                              <div className="mt-3 flex flex-wrap items-end gap-2">
+                                <label className="text-sm text-white">
+                                  Refund amount (blank = the rest)
+                                  <input
+                                    inputMode="decimal"
+                                    value={amounts[record.reference] ?? ""}
+                                    onChange={(event) =>
+                                      setAmounts((current) => ({ ...current, [record.reference]: event.target.value }))
+                                    }
+                                    placeholder={remaining.toFixed(2)}
+                                    className="mt-1 block w-32 rounded-xl border border-white/15 bg-navy px-3 py-2 text-white"
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void refund(record)}
+                                  className="min-h-11 rounded-xl border border-sky-300/60 px-4 py-2 text-sm font-bold text-sky-100 disabled:opacity-60"
+                                >
+                                  Refund in test mode
+                                </button>
+                              </div>
+                            );
+                          })()}
                         </li>
                       );
                     })}

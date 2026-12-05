@@ -51,6 +51,7 @@ function fakeStripe() {
   let sessionPaid = false;
   let failNext: "throw" | "500" | null = null;
   const idempotent = new Map<string, string>();
+  const refunds: Array<Record<string, unknown>> = [];
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
@@ -84,10 +85,23 @@ function fakeStripe() {
     if (url.includes("/payment_intents/pi_test123")) {
       return ok({ id: "pi_test123", amount: 100, status: "succeeded", livemode: false, latest_charge: { amount_refunded: amountRefunded } });
     }
+    if (url.includes("/refunds?") && method === "GET") {
+      return ok({ data: refunds, livemode: false });
+    }
     if (url.endsWith("/refunds") && method === "POST") {
       const amount = Number(/amount=(\d+)/.exec(body)?.[1] ?? 0);
       amountRefunded += amount;
-      const text = JSON.stringify({ id: `re_test_${calls.length}`, amount, status: "succeeded", livemode: false });
+      const form = new URLSearchParams(body);
+      const refund = {
+        id: `re_test_${calls.length}`,
+        amount,
+        status: "succeeded",
+        livemode: false,
+        payment_intent: "pi_test123",
+        metadata: { reference: form.get("metadata[reference]") ?? "", refund_test_op_id: form.get("metadata[refund_test_op_id]") ?? "" },
+      };
+      refunds.push(refund);
+      const text = JSON.stringify(refund);
       if (key) idempotent.set(key, text);
       return new Response(text, { status: 200 });
     }
@@ -202,13 +216,13 @@ async function main() {
   assert.equal(confirmed.record.status, "paid");
 
   // Partial, over-limit, then the rest.
-  const part = (await (await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.4, opId: "a" } }), e, null, deps)).json()) as {
+  const part = (await (await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.4, opId: "op-aaaaaaaaaaaaaaaa" } }), e, null, deps)).json()) as {
     record: { refundedGbp: number; status: string };
   };
   assert.equal(part.record.refundedGbp, 0.4);
   assert.equal(part.record.status, "partially_refunded");
   // Duplicate submit (same operation id, e.g. a double tap or a retried request): one refund only.
-  const dup = (await (await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.4, opId: "a" } }), e, null, deps)).json()) as {
+  const dup = (await (await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.4, opId: "op-aaaaaaaaaaaaaaaa" } }), e, null, deps)).json()) as {
     record: { refundedGbp: number; refunds: unknown[] };
   };
   assert.equal(s.refundedPence(), 40, "Stripe refunded once");
@@ -217,22 +231,22 @@ async function main() {
   // Interrupted / failed Stripe requests: clean error, nothing recorded, safe to retry.
   for (const mode of ["throw", "500"] as const) {
     s.failNextRefund(mode);
-    const failed = await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.1, opId: `f-${mode}` } }), e, null, deps);
+    const failed = await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.1, opId: `op-fail-${mode}-xxxxxxxx` } }), e, null, deps);
     assert.equal(failed.status, 502, `failed Stripe request (${mode}) → 502`);
     const stored = JSON.parse(data.get(`${STRIPE_REFUND_TEST_PREFIX}${created.reference}`)!) as { refundedGbp: number; refunds: unknown[] };
     assert.equal(stored.refundedGbp, 0.4, "record unchanged after a failed request");
     assert.equal(stored.refunds.length, 1);
   }
   // A second partial refund (multiple partials).
-  const second = (await (await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.1, opId: "a2" } }), e, null, deps)).json()) as {
+  const second = (await (await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.1, opId: "op-aaaaaaaaaaaaaaa2" } }), e, null, deps)).json()) as {
     record: { refundedGbp: number; refunds: unknown[]; status: string };
   };
   assert.equal(second.record.refundedGbp, 0.5);
   assert.equal(second.record.refunds.length, 2);
   assert.equal(second.record.status, "partially_refunded");
-  const over = await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.51, opId: "b" } }), e, null, deps);
+  const over = await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.51, opId: "op-bbbbbbbbbbbbbbbb" } }), e, null, deps);
   assert.equal(over.status, 400, "cannot refund more than is left");
-  const rest = (await (await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: null, opId: "c" } }), e, null, deps)).json()) as {
+  const rest = (await (await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: null, opId: "op-cccccccccccccccc" } }), e, null, deps)).json()) as {
     record: { refundedGbp: number; status: string };
   };
   assert.equal(rest.record.refundedGbp, 1);
