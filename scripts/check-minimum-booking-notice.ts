@@ -454,8 +454,10 @@ check("Owner approve/decline and alternative responses claim the KV decision loc
   assert.match(store, /shortNoticeDecisionKey/);
   assert.match(booking, /short-notice:decision:/);
   assert.match(handlers, /claimOpenDecisionOrConflict/);
-  assert.match(handlers, /claimOpenDecisionOrConflict\(env\.TRACKING_STORE, reference, "approve"\)/);
-  assert.match(handlers, /claimOpenDecisionOrConflict\(env\.TRACKING_STORE, reference, "decline"\)/);
+  // Since #923 (12 Nov 2026, approval deadlines) these calls pass the response deadline as a
+  // fourth argument and span several lines; the lock is still claimed for approve and decline.
+  assert.match(handlers, /claimOpenDecisionOrConflict\(\s*env\.TRACKING_STORE,\s*reference,\s*"approve",/);
+  assert.match(handlers, /claimOpenDecisionOrConflict\(\s*env\.TRACKING_STORE,\s*reference,\s*"decline",/);
   assert.match(handlers, /claimOpenDecisionOrConflict\(env\.TRACKING_STORE, existing\.reference, "approve"\)/);
   assert.match(handlers, /claimOpenDecisionOrConflict\(env\.TRACKING_STORE, existing\.reference, "decline"\)/);
 
