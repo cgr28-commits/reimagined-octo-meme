@@ -1152,13 +1152,14 @@ async function handleInboundMessage(
           }
         }
         conversation.addressListsShown = { ...conversation.addressListsShown, [field]: listsShown + 1 };
-        conversation.addressCheck = { ...check, tag: newWhatsAppAddressCheckTag(field) };
+        const taggedCheck: WhatsAppAddressCheck = { ...check, tag: newWhatsAppAddressCheckTag(field) };
+        conversation.addressCheck = taggedCheck;
         conversation.stage = "collecting";
         await store.put(conversationKey(phone), JSON.stringify(conversation), {
           expirationTtl: CONVERSATION_TTL_SECONDS,
         });
         logEvent("whatsapp_address_check", phone, { options: check.options.length });
-        const prompt = buildWhatsAppAddressPrompt(conversation.addressCheck);
+        const prompt = buildWhatsAppAddressPrompt(taggedCheck);
         await reply(env, phone, prompt.text, prompt.buttons, prompt.list);
         return;
       }
