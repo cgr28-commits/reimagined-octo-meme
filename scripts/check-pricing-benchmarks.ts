@@ -186,8 +186,10 @@ function exact(actual: number, target: number, label: string) {
 
 exact(rows[0].newS, 30, "City Hall → BHD S");
 exact(rows[0].newE, rows[0].targetE, "City Hall → BHD E");
-exact(rows[1].newS, 44, "City Hall → BFS S");
-exact(rows[1].newE, 54, "City Hall → BFS E");
+// Belfast International £45 Saloon minimum (owner, 23 Oct 2026) lifts the £44 curve fare;
+// Estate = £45 + the £10 supplement added after the minimum (#1099).
+exact(rows[1].newS, 45, "City Hall → BFS S");
+exact(rows[1].newE, 55, "City Hall → BFS E");
 exact(rows[2].newS, 208, "City Hall → DUB S");
 exact(rows[2].newE, 218, "City Hall → DUB E");
 exact(rows[3].newS, rows[3].targetS, "Newry S");
@@ -262,11 +264,12 @@ assert.equal(
 {
   const m = metricsForMiles(14, 25);
   const oneWay = calculateQuote(hall, "BFS", SALOON, false, {}, m);
-  assert.equal(oneWay?.amount, 44);
+  // £45 Belfast International minimum (owner, 23 Oct 2026) per leg, then 5% on the journey once.
+  assert.equal(oneWay?.amount, 45);
   const ret = calculateQuote(hall, "BFS", SALOON, true, {}, m);
-  assert.equal(roundGbp(getReturnJourneyFare(44)), 83.6);
-  // Journey £44 × 1.9 = £83.60; fixed costs £0
-  assert.equal(ret?.amount, 83.6, "BFS return: 5% on journey only; no fixed-cost add-on");
+  assert.equal(roundGbp(getReturnJourneyFare(45)), 85.5);
+  // Journey £45 × 1.9 = £85.50; fixed costs £0
+  assert.equal(ret?.amount, 85.5, "BFS return: 5% on journey only; no fixed-cost add-on");
 }
 
 assert.equal(selectVehicleForParty(2, 2), SALOON);
