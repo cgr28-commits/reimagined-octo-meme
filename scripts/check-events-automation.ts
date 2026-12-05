@@ -202,6 +202,32 @@ async function main() {
     assert.equal(plan.filter((p) => p.kind === "create").length, 0);
     assert.ok(!plan.some((p) => p.kind === "create" && /-auto$/.test(p.record.id)));
   });
+  await test("recurring performances: three dates → three linked listings, none flagged as duplicates", () => {
+    const plan = buildChangePlan([], [verified({ dates: [d(4), d(5), d(6)] })], opts);
+    assert.deepEqual(plan.map((p) => p.kind), ["create", "create", "create"]);
+    assert.equal(plan.filter((p) => p.kind === "owner-review").length, 0);
+  });
+  await test("recurring performances: an existing listing for night one does not block nights two and three", () => {
+    const plan = buildChangePlan([ownerRecord()], [verified({ dates: [d(4), d(5), d(6)] })], opts);
+    assert.deepEqual(plan.map((p) => p.kind), ["unchanged", "create", "create"]);
+  });
+  await test("a long run with an existing automatic listing is updated, not reported as a duplicate", () => {
+    const run = ownerRecord({ id: "auto-run", version: 1, managedBy: "automation", automation: { sourceKey: "x", performances: [d(4), d(5), d(6), d(7)], officialUrls: [], lastVerifiedAt: "", lastRunId: "old" } });
+    const plan = buildChangePlan([run], [verified({ dates: [d(4), d(5), d(6), d(7)], isRun: true })], opts);
+    assert.equal(plan.filter((p) => p.kind === "create" || p.kind === "owner-review").length, 0);
+  });
+  await test("same title in a different city on the same date is a separate event", () => {
+    const dublin = ownerRecord({ id: "dublin-one", venueId: "other", venueName: "3Arena", venueArea: "North Wall Quay, Dublin 1", officialUrl: "https://example.ie/x" });
+    const plan = buildChangePlan([dublin], [verified()], opts);
+    assert.equal(plan.filter((p) => p.kind === "create").length, 1);
+  });
+  await test("a different fixture sharing words, same date, still publishes", () => {
+    // e.g. a double-header: same team, different opponent — a separate event, not a duplicate.
+    const other = ownerRecord({ title: "Belfast Giants v Sheffield Steelers", venueId: "other", venueName: "Dundonald Ice Bowl", venueArea: "Dundonald, Belfast BT16", officialUrl: "https://example.com/steelers" });
+    const plan = buildChangePlan([other], [verified()], opts);
+    assert.equal(plan.filter((p) => p.kind === "create").length, 1);
+    assert.equal(plan.filter((p) => p.kind === "owner-review").length, 0);
+  });
   await test("a different show on the same date still publishes", () => {
     const plan = buildChangePlan([ownerRecord()], [verified({ title: "Disney On Ice", officialUrl: "https://www.theo2belfast.com/events/disney-on-ice" })], opts);
     assert.equal(plan.filter((p) => p.kind === "create").length, 1);
