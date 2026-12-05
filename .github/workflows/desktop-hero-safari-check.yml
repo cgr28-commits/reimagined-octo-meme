@@ -17,7 +17,7 @@ jobs:
         run: |
           for w in reimagined-octo-meme-sa-preview reimagined-octo-meme; do
             echo "== $w"
-            curl -sS -H "Authorization: Bearer $CF_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/$w/secrets" \
-              | jq -r '"success=\(.success)", (.result // [] | .[] | "RESULT \(.name)"), (.errors // [] | .[] | "ERR \(.code) \(.message)")' \
-              | grep -E "success|STRIPE|OWNER_ACCESS|ERR" || true
+            curl -sS -H "Authorization: Bearer $CF_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/$w/settings" \
+              | jq -r '"success=\(.success)", (.result.bindings // [] | .[] | "RESULT \(.type) \(.name)"), (.errors // [] | .[] | "ERR \(.code) \(.message)")' \
+              | grep -E "success|STRIPE|ERR" || true
           done
