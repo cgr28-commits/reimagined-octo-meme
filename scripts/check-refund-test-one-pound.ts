@@ -71,10 +71,15 @@ assert.match(index, /paid-bookings-refund-test-checkout/);
 assert.match(index, /handleRefundTestCheckoutRequest/);
 console.log("OK  Worker routes wired");
 
+// Owner decision 5 Dec 2026: /owner/refund-test/ is the Stripe test-mode page; the £1 SumUp
+// tool lives on /owner/refund-test/sumup/ for refunding existing SumUp test bookings only.
 const page = read("src/app/owner/refund-test/page.tsx");
-assert.match(page, /OwnerRefundTestClient/);
+assert.match(page, /OwnerStripeRefundTestClient/);
 assert.match(page, /robots/);
-console.log("OK  owner refund-test page present");
+const legacyPage = read("src/app/owner/refund-test/sumup/page.tsx");
+assert.match(legacyPage, /OwnerRefundTestClient/);
+assert.match(legacyPage, /index: false/);
+console.log("OK  owner refund-test pages present (Stripe test mode + legacy SumUp refunds)");
 
 console.log("=== Refund Test UI safety (single submit) ===");
 
@@ -129,7 +134,15 @@ console.log("=== Refund Test UI safety (single submit) ===");
 }
 
 const ui = read("src/components/OwnerRefundTestClient.tsx");
-assert.match(ui, /LIVE SUMUP TEST — REAL £1 PAYMENT AND REAL REFUND/);
+// Legacy page (5 Dec 2026): real-money warning kept; new SumUp test payments switched off
+// in the page and refused by the Worker (410) — refunds of existing test bookings still work.
+assert.match(ui, /LEGACY SUMUP TEST BOOKINGS — REAL MONEY · REFUNDS ONLY/);
+assert.match(ui, /const SUMUP_TEST_CHECKOUT_ENABLED: boolean = false;/);
+assert.match(ui, /\{SUMUP_TEST_CHECKOUT_ENABLED \? \(/);
+const legacyHandlers = read("workers/addresses/src/refund-test-handlers.ts");
+assert.match(legacyHandlers, /export const SUMUP_REFUND_TEST_CHECKOUT_ENABLED: boolean = false;/);
+assert.match(legacyHandlers, /if \(!SUMUP_REFUND_TEST_CHECKOUT_ENABLED\) return jsonResponse\(/);
+assert.match(legacyHandlers, /410,/);
 assert.match(ui, /createRefundTestCheckout/);
 assert.match(ui, /issueRefundTestRefund/);
 assert.match(ui, /fetchRefundDiagnostics/);

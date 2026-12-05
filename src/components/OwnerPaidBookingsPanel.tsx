@@ -3003,9 +3003,9 @@ export default function OwnerPaidBookingsPanel({
             data-owner-refund-test-link="true"
             className="font-semibold text-white/75 underline underline-offset-2 hover:text-white"
           >
-            Refund Test (owner-only, £1 test payment)
+            Refund Test (Stripe test mode, no real money)
           </a>
-          . Test bookings only. Never refunds or notifies a real customer.
+          . Test payments only. Never refunds or notifies a real customer.
         </p>
       ) : null}
     </section>

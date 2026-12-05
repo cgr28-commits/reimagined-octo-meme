@@ -38,6 +38,9 @@ import {
   trackingStoreConfigured,
 } from "./tracking-store";
 
+/** Switched off 5 Dec 2026 (owner): new test payments use Stripe test mode instead. */
+export const SUMUP_REFUND_TEST_CHECKOUT_ENABLED: boolean = false;
+
 /** Hard-coded live test charge — never taken from the browser. */
 export const REFUND_TEST_AMOUNT_GBP = 1;
 
@@ -143,6 +146,19 @@ export async function handleRefundTestCheckoutRequest(
       origin,
     );
   }
+
+  // Owner decision 5 Dec 2026: the Refund Test now runs on Stripe TEST mode
+  // (refund-test-stripe.ts). No new real £1 SumUp payments are created. Existing SumUp
+  // test bookings can still be listed and refunded, and live SumUp refunds are untouched.
+  if (!SUMUP_REFUND_TEST_CHECKOUT_ENABLED) return jsonResponse(
+    {
+      error:
+        "The £1 SumUp test payment is switched off. Use the Stripe test-mode Refund Test (no real money).",
+      code: "sumup_refund_test_retired",
+    },
+    410,
+    origin,
+  );
 
   const apiKey = env.SUMUP_API_KEY?.trim() ?? "";
   const merchantCode = env.SUMUP_MERCHANT_CODE?.trim() ?? "";

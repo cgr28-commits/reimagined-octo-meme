@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import OwnerRefundTestClient from "@/components/OwnerRefundTestClient";
+import OwnerStripeRefundTestClient from "@/components/OwnerStripeRefundTestClient";
 import { SITE } from "@/lib/data";
 
 export const metadata: Metadata = {
-  title: `£1 SumUp refund test | ${SITE.name}`,
-  description: "Owner-only live £1 SumUp refund smoke test. Not for customers.",
+  title: `Refund Test (Stripe test mode) | ${SITE.name}`,
+  description: "Owner-only refund test in Stripe test mode. No real money. Not for customers.",
   robots: {
     index: false,
     follow: false,
@@ -15,5 +15,5 @@ export const metadata: Metadata = {
 };
 
 export default function OwnerRefundTestPage() {
-  return <OwnerRefundTestClient />;
+  return <OwnerStripeRefundTestClient />;
 }
