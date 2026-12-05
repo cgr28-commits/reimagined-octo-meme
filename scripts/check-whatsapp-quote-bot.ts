@@ -62,6 +62,10 @@ import {
 } from "../workers/addresses/src/whatsapp-handlers";
 import {
   buildWhatsAppAddressPrompt,
+  buildWhatsAppStaleAddressTapReply,
+  isStaleWhatsAppAddressTap,
+  newWhatsAppAddressCheckTag,
+  parseWhatsAppAddressTap,
   hasFullPostcode,
   parseWhatsAppAddressReply,
   whatsAppAddressFieldToCheck,
@@ -848,6 +852,32 @@ async function main() {
     assert.equal(parseWhatsAppAddressReply("address 9", three), null);
     assert.equal(parseWhatsAppAddressReply("actually it's 9 Glen Manor Road", one), null);
 
+    // Tagged lists (5 Dec 2026): each check's buttons carry its tag, so a tap on an older
+    // list can't change an address that was already chosen (Sara's chat).
+    const tag = newWhatsAppAddressCheckTag("pickupAddress", () => 0);
+    assert.equal(tag, "paaaa");
+    assert.match(newWhatsAppAddressCheckTag("dropoffAddress"), /^d[a-z0-9]{4}$/);
+    const tagged = { ...three, tag: "pab3d" };
+    const pt = buildWhatsAppAddressPrompt(tagged);
+    assert.equal(pt.list?.rows[0]?.id, "txt:address 1 ~pab3d");
+    assert.equal(pt.list?.rows.at(-1)?.id, "txt:address none ~pab3d");
+    assert.deepEqual(parseWhatsAppAddressReply("address 2 ~pab3d", tagged), { kind: "pick", option: three.options[1] });
+    assert.deepEqual(parseWhatsAppAddressTap("address 1 ~pab3d"), { text: "address 1", tag: "pab3d", field: "pickupAddress" });
+    assert.deepEqual(parseWhatsAppAddressTap("address none ~dq7k2"), { text: "address none", tag: "dq7k2", field: "dropoffAddress" });
+    assert.deepEqual(parseWhatsAppAddressTap("address 3"), { text: "address 3" });
+    assert.equal(parseWhatsAppAddressTap("2"), null, "typed numbers aren't taps");
+    assert.equal(parseWhatsAppAddressTap("address 3 please"), null);
+    assert.equal(isStaleWhatsAppAddressTap({ text: "address 1", tag: "pab3d" }, tagged), false, "this list's own tap");
+    assert.equal(isStaleWhatsAppAddressTap({ text: "address 1", tag: "pzzzz" }, tagged), true, "an older list");
+    assert.equal(isStaleWhatsAppAddressTap({ text: "address 1", tag: "pab3d" }, undefined), true, "nothing waiting");
+    assert.equal(isStaleWhatsAppAddressTap({ text: "address 1" }, undefined), true, "untagged, nothing waiting");
+    assert.equal(isStaleWhatsAppAddressTap({ text: "address 1" }, tagged), false, "untagged old-style list still answers");
+    const kept = buildWhatsAppStaleAddressTapReply(
+      { stage: "confirming", draft: { pickupAddress: "Grand Central Station, Belfast BT12 5DR" } } as never,
+      { text: "address 1", tag: "pab3d", field: "pickupAddress" },
+    );
+    assert.match(kept, /from earlier[\s\S]*kept your pickup address[\s\S]*Grand Central Station[\s\S]*Reply \*YES\*/);
+
     assert.equal(whatsAppDraftToQuoteBody({ pickupAddress: "x", pickupPlaceId: "p1" } as never).pickupPlaceId, "p1");
     assert.equal("pickupPlaceId" in whatsAppDraftToQuoteBody({ pickupAddress: "x" } as never), false);
   }
@@ -960,6 +990,14 @@ async function main() {
       c = convo("447700900401");
       assert.equal(c.draft.passengers, 2);
       assert.equal(c.draft.pickupPlaceId, "gm");
+
+      // A tap on the old list after the address was chosen changes nothing (Sara, 5 Dec 2026).
+      await processWhatsAppWebhook(tapped("a4", "txt:address none ~pzzzz", "447700900401"), aenv);
+      c = convo("447700900401");
+      assert.equal(c.draft.pickupAddress, "7 Glen Manor Rd, Glengormley, Newtownabbey BT36 5DS");
+      assert.equal(c.draft.pickupPlaceId, "gm");
+      assert.match(bodyOf(sentMsgs.at(-1)!), /That list was from earlier/);
+      assert.doesNotMatch(bodyOf(sentMsgs.at(-1)!), /Tap below to fill in/, "no quote form for a stale tap");
 
       // Several matches: numbered full addresses + "Choose address" list with "None of these".
       await processWhatsAppWebhook(said("b1", "From 12 Main Street to Dublin Airport tomorrow at 9am", "447700900402"), aenv);
