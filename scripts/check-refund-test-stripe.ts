@@ -49,12 +49,23 @@ function fakeStripe() {
   const calls: Call[] = [];
   let amountRefunded = 0;
   let sessionPaid = false;
+  let failNext: "throw" | "500" | null = null;
+  const idempotent = new Map<string, string>();
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = init?.method ?? "GET";
     const headers = (init?.headers ?? {}) as Record<string, string>;
     const body = String(init?.body ?? "");
     calls.push({ url, method, auth: headers.Authorization ?? "", body });
+    if (failNext && url.endsWith("/refunds")) {
+      const mode = failNext;
+      failNext = null;
+      if (mode === "throw") throw new Error("network interrupted");
+      return new Response(JSON.stringify({ error: { message: "Stripe is temporarily unavailable" } }), { status: 500 });
+    }
+    // Stripe replays the first response for a repeated Idempotency-Key.
+    const key = headers["Idempotency-Key"];
+    if (key && idempotent.has(key)) return new Response(idempotent.get(key)!, { status: 200 });
     const ok = (payload: unknown) => new Response(JSON.stringify(payload), { status: 200 });
     if (!url.startsWith("https://api.stripe.com/v1/")) throw new Error(`Unexpected external call: ${url}`);
     if (url.endsWith("/checkout/sessions") && method === "POST") {
@@ -76,7 +87,9 @@ function fakeStripe() {
     if (url.endsWith("/refunds") && method === "POST") {
       const amount = Number(/amount=(\d+)/.exec(body)?.[1] ?? 0);
       amountRefunded += amount;
-      return ok({ id: `re_test_${calls.length}`, amount, status: "succeeded", livemode: false });
+      const text = JSON.stringify({ id: `re_test_${calls.length}`, amount, status: "succeeded", livemode: false });
+      if (key) idempotent.set(key, text);
+      return new Response(text, { status: 200 });
     }
     return new Response(JSON.stringify({ error: { message: "not found" } }), { status: 404 });
   }) as typeof fetch;
@@ -90,6 +103,10 @@ function fakeStripe() {
     pay: () => {
       sessionPaid = true;
     },
+    failNextRefund: (mode: "throw" | "500") => {
+      failNext = mode;
+    },
+    refundedPence: () => amountRefunded,
   };
 }
 
@@ -190,14 +207,37 @@ async function main() {
   };
   assert.equal(part.record.refundedGbp, 0.4);
   assert.equal(part.record.status, "partially_refunded");
-  const over = await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.61, opId: "b" } }), e, null, deps);
+  // Duplicate submit (same operation id, e.g. a double tap or a retried request): one refund only.
+  const dup = (await (await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.4, opId: "a" } }), e, null, deps)).json()) as {
+    record: { refundedGbp: number; refunds: unknown[] };
+  };
+  assert.equal(s.refundedPence(), 40, "Stripe refunded once");
+  assert.equal(dup.record.refundedGbp, 0.4);
+  assert.equal(dup.record.refunds.length, 1, "duplicate not recorded twice");
+  // Interrupted / failed Stripe requests: clean error, nothing recorded, safe to retry.
+  for (const mode of ["throw", "500"] as const) {
+    s.failNextRefund(mode);
+    const failed = await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.1, opId: `f-${mode}` } }), e, null, deps);
+    assert.equal(failed.status, 502, `failed Stripe request (${mode}) → 502`);
+    const stored = JSON.parse(data.get(`${STRIPE_REFUND_TEST_PREFIX}${created.reference}`)!) as { refundedGbp: number; refunds: unknown[] };
+    assert.equal(stored.refundedGbp, 0.4, "record unchanged after a failed request");
+    assert.equal(stored.refunds.length, 1);
+  }
+  // A second partial refund (multiple partials).
+  const second = (await (await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.1, opId: "a2" } }), e, null, deps)).json()) as {
+    record: { refundedGbp: number; refunds: unknown[]; status: string };
+  };
+  assert.equal(second.record.refundedGbp, 0.5);
+  assert.equal(second.record.refunds.length, 2);
+  assert.equal(second.record.status, "partially_refunded");
+  const over = await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: 0.51, opId: "b" } }), e, null, deps);
   assert.equal(over.status, 400, "cannot refund more than is left");
   const rest = (await (await handleStripeRefundTestRequest(req("refund", { body: { reference: created.reference, amount: null, opId: "c" } }), e, null, deps)).json()) as {
     record: { refundedGbp: number; status: string };
   };
   assert.equal(rest.record.refundedGbp, 1);
   assert.equal(rest.record.status, "refunded");
-  console.log("OK  £1 test checkout → confirm → partial → over-limit refused → rest refunded");
+  console.log("OK  £1 test checkout → confirm → partial → duplicate ignored → failures safe → second partial → over-limit refused → rest refunded");
 
   // Isolation: only api.stripe.com was called (no email, calendar, Ads, WhatsApp), only with the
   // test key, and only the separate prefix was written.
