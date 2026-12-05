@@ -141,15 +141,17 @@ export default function OwnerStripeRefundTestClient() {
         className="min-h-screen overflow-x-clip bg-navy pb-16 pt-[calc(4.75rem+env(safe-area-inset-top))] md:pt-[calc(4.5rem+env(safe-area-inset-top))]"
       >
         <div className="mx-auto max-w-3xl px-4 sm:px-6 min-[64rem]:px-8">
+          {/* Inline colours: readable in both the dark and the light (mobile) owner themes. */}
           <div
             role="status"
             data-test-mode-banner="true"
-            className="mb-6 rounded-2xl border-2 border-dashed border-sky-300/70 bg-sky-400/15 p-4"
+            className="mb-6 rounded-2xl p-4"
+            style={{ background: "#0b3a66", border: "2px dashed #7cc4ff" }}
           >
-            <p className="text-sm font-bold uppercase tracking-wider text-sky-100">
+            <p className="text-sm font-bold uppercase tracking-wider" style={{ color: "#ffffff", WebkitTextFillColor: "#ffffff" }}>
               Test mode · no real money
             </p>
-            <p className="mt-2 text-sm text-white/85">
+            <p className="mt-2 text-sm" style={{ color: "#e6f2ff", WebkitTextFillColor: "#e6f2ff" }}>
               Payments and refunds here run in Stripe test mode with Stripe&apos;s test card. Nothing is
               charged or refunded for real, no customer is contacted, and nothing reaches your bookings,
               reports or Google Ads.
@@ -223,7 +225,13 @@ export default function OwnerStripeRefundTestClient() {
                         <li key={record.reference} className="rounded-2xl border border-white/10 bg-white/5 p-4">
                           <div className="flex flex-wrap items-baseline justify-between gap-2">
                             <p className="font-semibold text-white">
-                              {record.reference} <span className="ml-1 rounded bg-sky-400/20 px-1.5 py-0.5 text-xs font-bold uppercase text-sky-100">Test</span>
+                              {record.reference}{" "}
+                              <span
+                                className="ml-1 rounded px-1.5 py-0.5 text-xs font-bold uppercase"
+                                style={{ background: "#0b3a66", color: "#ffffff", WebkitTextFillColor: "#ffffff" }}
+                              >
+                                Test
+                              </span>
                             </p>
                             <p className="text-sm text-white/70">{STATUS_LABEL[record.status]}</p>
                           </div>
