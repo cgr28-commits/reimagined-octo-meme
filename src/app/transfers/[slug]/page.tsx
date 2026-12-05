@@ -314,8 +314,8 @@ export default async function TransferRoutePage({ params }: Props) {
               <div className="mt-6 flex flex-col gap-4 border-t border-navy/10 pt-5 sm:flex-row sm:items-center sm:justify-between">
                 {quoteFirstLede ? (
                   <p className="text-navy">
-                    <span className="block text-xs font-semibold uppercase tracking-wider text-navy/60">Fixed price from</span>
-                    <span className="text-3xl font-extrabold text-emerald">£241</span>
+                    <span className="block text-xs font-semibold uppercase tracking-wider text-navy/60">Fixed price</span>
+                    <span className="text-3xl font-extrabold text-emerald">Instant quote</span>
                     <span className="mt-1 block text-sm text-navy/70">Enter your address in the quote box for your exact price.</span>
                   </p>
                 ) : null}
@@ -333,7 +333,7 @@ export default async function TransferRoutePage({ params }: Props) {
               <>
                 <p className="mt-4 text-lg leading-relaxed text-white/80">{quoteFirstLede}</p>
                 <p className="mt-3 text-base font-semibold text-emerald">
-                  From £241. Enter your address below for your exact fixed price.
+                  Enter your address below for your exact fixed price.
                 </p>
               </>
             ) : (
