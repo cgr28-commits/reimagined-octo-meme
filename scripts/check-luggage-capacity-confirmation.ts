@@ -294,16 +294,17 @@ async function main() {
     assert.doesNotMatch(showcase, /data-luggage-capacity-confirmation/);
     assert.match(showcase, /5\+ suitcases/);
     // Approved capacities: Saloon 2 standard 23kg suitcases + 2 small bags;
-    // Estate 4 large suitcases + 2 small bags. Public cards omit weight labels.
+    // Estate 4 large suitcases + 2 small bags. Owner, 5 Dec 2026: show exactly this wording on
+    // every customer-facing channel (the 23kg label is now shown on the cards too).
     assert.equal(vehicleFitsParty(SALOON_VEHICLE, 4, 2), true);
     assert.equal(vehicleFitsParty(SALOON_VEHICLE, 4, 3), false);
     assert.equal(vehicleFitsParty(ESTATE_VEHICLE, 4, 4), true);
     assert.equal(vehicleFitsParty(ESTATE_VEHICLE, 4, 5), false);
-    assert.match(showcase, /4 suitcases \+ <span className="whitespace-nowrap">2 small bags<\/span>/);
-    assert.match(showcase, /2 suitcases \+ <span className="whitespace-nowrap">2 small bags<\/span>/);
+    assert.match(showcase, /4 large suitcases \+ <span className="whitespace-nowrap">2 small bags<\/span>/);
+    assert.match(showcase, /2 standard 23kg suitcases \+ <span className="whitespace-nowrap">2 small bags<\/span>/);
     const categories = read("src/components/QuoteVehicleCategories.tsx");
-    assert.match(categories, /SALOON_LUGGAGE_CAPACITY = <>2 suitcases \+ <span className="whitespace-nowrap">2 small bags<\/span>/);
-    assert.match(categories, /ESTATE_LUGGAGE_CAPACITY = <>4 suitcases \+ <span className="whitespace-nowrap">2 small bags<\/span>/);
+    assert.match(categories, /SALOON_LUGGAGE_CAPACITY = <>2 standard 23kg suitcases \+ <span className="whitespace-nowrap">2 small bags<\/span>/);
+    assert.match(categories, /ESTATE_LUGGAGE_CAPACITY = <>4 large suitcases \+ <span className="whitespace-nowrap">2 small bags<\/span>/);
   });
 
   check("12. Luggage quantity does not block SumUp", () => {
