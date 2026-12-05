@@ -30,8 +30,8 @@ import { QuoteCrownIcon, QuoteLuggageIcon } from "@/components/quote-vehicle-lin
  * Card wording only. Saloon and Business Class still fit 2 suitcases
  * (23kg) plus 2 small hand-luggage bags; that capacity is not changed here.
  */
-const SALOON_LUGGAGE_CAPACITY = <>2 suitcases + <span className="whitespace-nowrap">2 small bags</span></>;
-const ESTATE_LUGGAGE_CAPACITY = <>4 suitcases + <span className="whitespace-nowrap">2 small bags</span></>;
+const SALOON_LUGGAGE_CAPACITY = <>2 standard 23kg suitcases + <span className="whitespace-nowrap">2 small bags</span></>;
+const ESTATE_LUGGAGE_CAPACITY = <>4 large suitcases + <span className="whitespace-nowrap">2 small bags</span></>;
 
 /** Card wording (owner, 13 Nov 2026). Booking records and emails keep EXECUTIVE_CUSTOMER_CAPACITY. */
 const BUSINESS_CLASS_CARD_CAPACITY = `Up to ${BUSINESS_CLASS_MAX_PASSENGERS} passengers`;

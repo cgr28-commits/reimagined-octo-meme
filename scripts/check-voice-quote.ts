@@ -72,8 +72,9 @@ if (ok.ok) {
   assert.doesNotMatch(home, /60 minutes/);
   assert.match(home, /held for 2 hours/);
 }
-assert.match(voiceVehicleSentence("Estate Car (1–4 passengers)", 3), /Estate.*extra luggage/);
-assert.match(voiceVehicleSentence("Standard Saloon (1–4 passengers)", 2), /Saloon.*2 suitcases/);
+// Owner wording, 5 Dec 2026 (same on every channel).
+assert.equal(voiceVehicleSentence("Estate Car (1–4 passengers)", 3), "With 3 suitcases that's for an Estate car, which takes 4 large suitcases and 2 small bags.");
+assert.equal(voiceVehicleSentence("Standard Saloon (1–4 passengers)", 2), "That's for a Saloon car, which takes 2 standard 23kg suitcases and 2 small bags.");
 const cases = voiceQuoteDraft({ pickup: "a", dropoff: "b", date: "2026-11-14", time: "10:00", passengers: 2, suitcases: 6 }, now);
 assert.ok(!cases.ok && /more than four suitcases/.test(cases.say));
 console.log("OK  spoken price: right waiting time, vehicle for the luggage, no surcharge wording");

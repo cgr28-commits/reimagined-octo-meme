@@ -76,7 +76,7 @@ export default function CorkTransferLanding({ direction }: { direction: CorkTran
             </section>
             <section className={cardClass}>
               <h2 className="text-xl font-bold text-white sm:text-2xl">Match the vehicle to your party and baggage</h2>
-              <p className="mt-4 leading-relaxed text-white/75">Enter every passenger and suitcase before selecting a vehicle. Saloon suits up to four passengers with up to two standard suitcases. Estate offers extra luggage space for a smaller party with more bags. For a larger group, choose a 7-Seater Minibus when the quote offers one. Availability and capacity restrictions still apply.</p>
+              <p className="mt-4 leading-relaxed text-white/75">Enter every passenger and suitcase before selecting a vehicle. Saloon suits up to four passengers with 2 standard 23kg suitcases + 2 small bags. Estate offers extra luggage space for a smaller party with more bags. For a larger group, choose a 7-Seater Minibus when the quote offers one. Availability and capacity restrictions still apply.</p>
               <p className="mt-3 leading-relaxed text-white/75">If you have oversized baggage or select 5+ suitcases, confirm the capacity with us before booking. Child or booster seats are requested subject to availability.</p>
             </section>
             <section className="rounded-2xl border border-emerald/30 bg-emerald/10 p-5 sm:p-7">

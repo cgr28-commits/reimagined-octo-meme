@@ -241,11 +241,11 @@ export function voiceVehicleSentence(vehicleLabel: string | undefined, suitcases
   if (/business|executive/i.test(label)) return "That's for our Business Class car.";
   if (/estate/i.test(label)) {
     return suitcases >= 3
-      ? `With ${suitcases} suitcases that's for an Estate car, so there's room for the extra luggage.`
-      : "That's for an Estate car, with extra room for luggage.";
+      ? `With ${suitcases} suitcases that's for an Estate car, which takes 4 large suitcases and 2 small bags.`
+      : "That's for an Estate car, which takes 4 large suitcases and 2 small bags.";
   }
   if (/minibus|7.?seat/i.test(label)) return "That's for our 7-seater.";
-  return "That's for a Saloon car, which takes up to 2 suitcases and 2 small bags.";
+  return "That's for a Saloon car, which takes 2 standard 23kg suitcases and 2 small bags.";
 }
 
 export function voiceQuoteSay(input: {

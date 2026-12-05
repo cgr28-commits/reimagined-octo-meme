@@ -104,7 +104,8 @@ check("unsuitable vehicles stay visible and cannot be selected or priced", () =>
   assert.match(categories, /suitableVehicleTypesForParty/);
   assert.match(categories, /py-1\.5/);
   assert.doesNotMatch(categories, /min-h-\[7\.75rem\]/);
-  assert.match(categories, /SALOON_LUGGAGE_CAPACITY = "2 standard suitcases \(23kg\)"/);
+  // Owner wording, 5 Dec 2026.
+  assert.match(categories, /SALOON_LUGGAGE_CAPACITY = <>2 standard 23kg suitcases \+ <span className="whitespace-nowrap">2 small bags<\/span><\/>/);
   assert.doesNotMatch(categories, /hand luggage/);
   assert.equal(vehicleFitsParty(SALOON_VEHICLE, 4, 2), true);
   assert.match(categories, /disabled=\{!fits\}/);

@@ -25,7 +25,7 @@ export const DERRY_TRANSFER_PAGE = {
     },
     {
       title: "Choosing your vehicle",
-      text: "Enter every passenger and suitcase before choosing. A Saloon takes up to four passengers with two suitcases and two small bags. An Estate takes up to four passengers with more luggage. Business Class and the 7 Seater Minibus are on request and subject to availability.",
+      text: "Enter every passenger and suitcase before choosing. A Saloon takes up to four passengers with 2 standard 23kg suitcases + 2 small bags. An Estate takes up to four passengers with more luggage. Business Class and the 7 Seater Minibus are on request and subject to availability.",
     },
   ],
   airportTitle: "Heading to or from an airport?",
