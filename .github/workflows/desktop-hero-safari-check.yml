@@ -1,5 +1,5 @@
-# Temporary scratch-branch job (never merged). Read-only: GET /pricing/public + POST /quote/calculate only.
-name: Dublin starting fares (read-only)
+# Temporary scratch-branch job (never merged). Read-only: lists Worker secret NAMES only (never values).
+name: Worker secret names (read-only)
 "on":
   push:
     branches: [claude/desktop-hero-safari-check]
@@ -8,15 +8,16 @@ permissions:
 jobs:
   audit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: node review/pricing/dub-from.mjs
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: spire
-          path: review/pv2/out
+      - name: Worker secret names (names only)
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          for w in reimagined-octo-meme-sa-preview reimagined-octo-meme; do
+            echo "== $w"
+            curl -sS -H "Authorization: Bearer $CF_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT/workers/scripts/$w/secrets" \
+              | jq -r '"success=\(.success)", (.result // [] | .[] | "RESULT \(.name)"), (.errors // [] | .[] | "ERR \(.code) \(.message)")' \
+              | grep -E "success|STRIPE|OWNER_ACCESS|ERR" || true
+          done
