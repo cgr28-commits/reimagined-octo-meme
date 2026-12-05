@@ -1,5 +1,5 @@
 # Temporary scratch-branch job (never merged). Read-only: GET /pricing/public + POST /quote/calculate only.
-name: Production verification after #1100 (read-only)
+name: Production verification after #1102 (read-only)
 "on":
   push:
     branches: [claude/desktop-hero-safari-check]
