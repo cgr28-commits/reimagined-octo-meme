@@ -47,6 +47,7 @@ jobs:
     outputs:
       worker_ready: ${{ steps.worker.outputs.url != '' }}
       stripe_set: ${{ steps.worker.outputs.stripe_set }}
+      worker_url: ${{ steps.worker.outputs.url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -256,3 +257,32 @@ jobs:
           printf '%s' "$SANDBOX_SECRET_KEY" | npx --yes wrangler@3.109.0 secret put STRIPE_SECRET_KEY --name "$PREVIEW_WORKER_NAME" >/dev/null
           printf '%s' "$SANDBOX_PUBLISHABLE_KEY" | npx --yes wrangler@3.109.0 secret put STRIPE_PUBLISHABLE_KEY --name "$PREVIEW_WORKER_NAME" >/dev/null
           echo "::notice::Stripe sandbox keys added to the preview Worker. Test cards can now be used."
+
+      # Golf Transfers (6 Dec 2026): a sandbox webhook endpoint for the preview Worker, so payment
+      # confirmations and webhook retries are tested exactly as on the live site. The signing secret
+      # goes straight from Stripe's answer into the preview Worker; it is never printed or stored.
+      - name: Stripe sandbox webhook for the preview Worker (staging account only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.STAGING_ACCOUNT_ID }}
+          SANDBOX_SECRET_KEY: ${{ secrets.STAGING_STRIPE_SECRET_KEY }}
+          WORKER_URL: ${{ needs.preview.outputs.worker_url }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SANDBOX_SECRET_KEY:-}" ] || [ -z "${WORKER_URL:-}" ]; then echo "::notice::No sandbox key or Worker URL: webhook not set."; exit 0; fi
+          printf '%s' "$SANDBOX_SECRET_KEY" | grep -Eq '^(sk|rk)_test_' || { echo "::error::Not a Stripe TEST key."; exit 1; }
+          ENDPOINT="${WORKER_URL%/}/payments/stripe-webhook"
+          case "$ENDPOINT" in https://reimagined-octo-meme-bespoke-preview.*) ;; *) echo "::error::Unexpected preview Worker URL."; exit 1;; esac
+          # One endpoint per preview URL: remove an older one (its secret cannot be read again), then create it.
+          for id in $(curl -fsS -u "$SANDBOX_SECRET_KEY:" "https://api.stripe.com/v1/webhook_endpoints?limit=100" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{for(const e of JSON.parse(d).data)if(e.url===process.argv[1])console.log(e.id)})' "$ENDPOINT"); do
+            curl -fsS -u "$SANDBOX_SECRET_KEY:" -X DELETE "https://api.stripe.com/v1/webhook_endpoints/$id" >/dev/null
+          done
+          SECRET="$(curl -fsS -u "$SANDBOX_SECRET_KEY:" https://api.stripe.com/v1/webhook_endpoints \
+            -d url="$ENDPOINT" -d "enabled_events[]=checkout.session.completed" -d "enabled_events[]=checkout.session.async_payment_succeeded" \
+            -d "enabled_events[]=checkout.session.expired" -d "enabled_events[]=checkout.session.async_payment_failed" -d description="MATNI bespoke preview (sandbox)" \
+            | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>process.stdout.write(JSON.parse(d).secret||""))')"
+          [ -n "$SECRET" ] || { echo "::error::Stripe did not return a webhook secret."; exit 1; }
+          echo "::add-mask::$SECRET"
+          cd "$RUNNER_TEMP"
+          printf '%s' "$SECRET" | npx --yes wrangler@3.109.0 secret put STRIPE_WEBHOOK_SECRET --name "$PREVIEW_WORKER_NAME" >/dev/null
+          echo "::notice::Stripe sandbox webhook set for the preview Worker."
