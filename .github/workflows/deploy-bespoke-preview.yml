@@ -21,6 +21,8 @@
 # The website is behind a private link (scripts/bespoke-preview-gate.js) and is noindex.
 
 name: Deploy Bespoke Preview (isolated account)
+# The run title shows the Resend test mode, so the owner can see it before approving.
+run-name: "Deploy Bespoke Preview — resend_test=${{ inputs.resend_test || 'off' }}"
 
 "on":
   workflow_dispatch:

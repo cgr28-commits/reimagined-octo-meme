@@ -668,6 +668,7 @@ async function main() {
     assert.match(job, /github\.ref == 'refs\/heads\/claude\/email-foundations'/);
     assert.match(job, /inputs\.resend_test == 'dry-run' \|\| inputs\.resend_test == 'send-one'/);
     assert.match(wf, /resend_test:[\s\S]*?default: "off"/, "off unless chosen by hand");
+    assert.match(wf, /^run-name: .*resend_test=\$\{\{ inputs\.resend_test \|\| 'off' \}\}/m, "the run title shows the chosen mode");
     assert.doesNotMatch(wf, /secrets\.RESEND_API_KEY\b/, "the live Resend key is never read");
     assert.doesNotMatch(job, /api\.resend\.com\/api-keys\/|api\.resend\.com\/webhooks|method: "DELETE"/, "nothing in Resend is deleted or revoked by the workflow");
     assert.match(job, /is NOT sending-only/, "a key that can read domains or keys is refused");
