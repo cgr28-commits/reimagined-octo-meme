@@ -417,6 +417,9 @@ import { buildQuoteInterestPushNotice, notifyOwnerPush } from "./owner-push";
 export { QuoteLeadCoordinator } from "./quote-lead-coordinator";
 // Bespoke (manually priced) Event / Business Class quotes — isolated module, see bespoke-quote-handlers.ts.
 export { BespokeQuoteCoordinator } from "./bespoke-quote-coordinator";
+export { EmailLedger } from "./email-ledger-do";
+import { emailCentreEnabled, handleEmailCentreOwnerRoute, handleResendEmailEvents, runEmailCentreSweep } from "./email-centre";
+import { emailCentreDeps } from "./email-centre-wiring";
 import { handleOrphanBespokePayment } from "./bespoke-payment";
 import {
   handleBespokeDeliveryWebhook,
@@ -756,6 +759,11 @@ type Env = {
   QUOTE_LEAD_COORDINATOR?: DurableObjectNamespace;
   /** Bespoke Event / Business Class quote records (Durable Object, migration v7). */
   BESPOKE_QUOTE_COORDINATOR?: DurableObjectNamespace;
+  /** Email Centre foundations (off unless EMAIL_CENTRE_ENABLED = "1"). */
+  EMAIL_LEDGER?: DurableObjectNamespace;
+  EMAIL_CENTRE_ENABLED?: string;
+  RESEND_EMAIL_EVENTS_SECRET?: string;
+  EMAIL_CENTRE_ALLOWLIST?: string;
   /** "1" turns on PUBLIC bespoke quote routes. Unset/anything else = off (default). */
   BESPOKE_QUOTES_ENABLED?: string;
   EVENTS_HUB_PUBLIC?: string;
@@ -5494,6 +5502,14 @@ export default {
     if (isBespokeQuotePath(url.pathname)) {
       return handleBespokeQuoteRoute(request, env, origin, { logPaidBookingCalendar });
     }
+    // Email Centre foundations: inert (404) unless EMAIL_CENTRE_ENABLED = "1".
+    if (url.pathname === "/email/resend-events" && request.method === "POST") {
+      return handleResendEmailEvents(request, env, emailCentreDeps(env));
+    }
+    if (url.pathname.startsWith("/owner/email-centre")) {
+      const handled = await handleEmailCentreOwnerRoute(request, env, origin, emailCentreDeps(env));
+      if (handled) return handled;
+    }
     if (isBespokeDeliveryWebhookPath(url.pathname)) {
       return handleBespokeDeliveryWebhook(request, env);
     }
@@ -7303,6 +7319,16 @@ export default {
           }),
         );
       }
+    }
+    // Email Centre: retry queued sends, reconcile uncertain ones. No-op unless switched on.
+    if (emailCentreEnabled(env) && cron === SHORT_NOTICE_EXPIRY_CRON) {
+      ctx.waitUntil(
+        runEmailCentreSweep(env, emailCentreDeps(env))
+          .then((result) => {
+            if (result.attempted > 0) console.log("Email Centre sweep", JSON.stringify(result));
+          })
+          .catch((error) => console.error("Email Centre sweep failed", error)),
+      );
     }
     // Bespoke quote expiry sweep — no-op unless BESPOKE_QUOTES_ENABLED = "1".
     // Isolated: its own promise and catch, so it cannot affect the jobs below.

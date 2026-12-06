@@ -17,9 +17,10 @@
  */
 
 import worker from "./index";
+import { handlePreviewEmailProof } from "./preview-email-proof";
 import { corsHeaders } from "../shared/google-places";
 
-export { RefundCoordinator, QuoteLeadCoordinator, MeetGreetCoordinator, ConsentLedger, BespokeQuoteCoordinator } from "./index";
+export { RefundCoordinator, QuoteLeadCoordinator, MeetGreetCoordinator, ConsentLedger, BespokeQuoteCoordinator, EmailLedger } from "./index";
 
 type PreviewEnv = Record<string, unknown> & {
   PREVIEW_ENVIRONMENT?: string;
@@ -174,6 +175,9 @@ export default {
         },
       });
     }
+    // Staging-only Email Centre proof routes (never in the production Worker).
+    const proof = await handlePreviewEmailProof(request, env as never);
+    if (proof) return proof;
     return previewCors(await worker.fetch(request, env as never, ctx), origin, siteOrigin);
   },
   async scheduled(event: ScheduledEvent, env: PreviewEnv, ctx: ExecutionContext): Promise<void> {

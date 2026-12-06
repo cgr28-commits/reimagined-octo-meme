@@ -11,6 +11,7 @@ export type OwnerDashboardToolTab =
   | "personal-quotes"
   | "bespoke-requests"
   | "golf-enquiries"
+  | "email-centre"
   | "belfast-events"
   | "same-fare"
   | "admin"
@@ -78,6 +79,11 @@ export const OWNER_MORE_DESTINATIONS: {
     id: "golf-enquiries",
     label: "Golf enquiries",
     hint: "Golf transfer enquiries, personalised quotes, paid golf bookings and the partner report",
+  },
+  {
+    id: "email-centre",
+    label: "Email Centre",
+    hint: "Customer emails sent through the Email Centre: delivery status, failures, safe retry and preview",
   },
   {
     id: "belfast-events",

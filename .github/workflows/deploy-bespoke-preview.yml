@@ -186,6 +186,28 @@ jobs:
           echo "url=$URL" >> "$GITHUB_OUTPUT"
           echo "::notice::Preview Worker (staging account): $URL"
 
+      - name: Email Centre staging proof (Delivered notice before the email is logged)
+        if: steps.ready.outputs.ready == 'true' && steps.worker.outputs.url != ''
+        working-directory: workers/addresses
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.STAGING_ACCOUNT_ID }}
+          PREVIEW_WORKER_URL: ${{ steps.worker.outputs.url }}
+        run: |
+          set -euo pipefail
+          # Fresh per-run secrets on the PREVIEW Worker only (staging account). Never printed.
+          PROOF_KEY="$(openssl rand -hex 32)"; echo "::add-mask::$PROOF_KEY"
+          EVENTS_SECRET="whsec_$(openssl rand -base64 32)"; echo "::add-mask::$EVENTS_SECRET"
+          export PK="$PROOF_KEY" ES="$EVENTS_SECRET"
+          close_proof() { openssl rand -hex 32 | npx wrangler secret put EMAIL_CENTRE_PROOF_KEY -c "$WRANGLER_CONFIG" >/dev/null || true; }
+          trap close_proof EXIT
+          # Both secrets in ONE Worker version, so no request can see one without the other.
+          SECRETS_FILE="$(mktemp)"; chmod 600 "$SECRETS_FILE"
+          node -e 'process.stdout.write(JSON.stringify({EMAIL_CENTRE_PROOF_KEY: process.env.PK, RESEND_EMAIL_EVENTS_SECRET: process.env.ES}))' > "$SECRETS_FILE"
+          npx wrangler secret bulk "$SECRETS_FILE" -c "$WRANGLER_CONFIG" >/dev/null
+          rm -f "$SECRETS_FILE"
+          EMAIL_CENTRE_PROOF_KEY="$PROOF_KEY" RESEND_EMAIL_EVENTS_SECRET="$EVENTS_SECRET" node ../../scripts/staging-email-centre-proof.mjs
+
       - name: Build the preview website against the preview Worker
         if: steps.ready.outputs.ready == 'true'
         env:
