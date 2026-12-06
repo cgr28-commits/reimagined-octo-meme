@@ -66,6 +66,7 @@ import {
   applyAction,
   callCoordinator,
   bespokeFeatureEnabled,
+  golfPaymentsEnabled,
   getBespokeQuoteState,
   ownerInbox,
   resolveTokenWithHash,
@@ -198,7 +199,7 @@ export async function startBespokeCheckout(
   let record = resolved.record;
   const reference = record.reference;
 
-  if (!bespokeOnlinePaymentAvailable(env, record.customer.email)) {
+  if (!bespokeOnlinePaymentAvailable(env, record.customer.email) || (record.golf && !golfPaymentsEnabled(env))) {
     return fail(503, "payment_unavailable", "Online payment is not available for this quotation. Please contact us to accept it.");
   }
   if (record.status === "QUOTED" && isBespokeQuoteExpired(record, nowOf(deps))) {

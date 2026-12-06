@@ -112,6 +112,12 @@ export type BespokeQuoteEnv = DriverAuthEnv &
     GOLF_TEST_EMAILS?: string;
     /** "0" turns off the several-days request type only (rollback switch). Default on with golf. */
     GOLF_SEVERAL_DAYS_ENABLED?: string;
+    /**
+     * "1" lets customers pay golf quotations online (Stripe) and creates the paid golf
+     * booking and jobs automatically. Anything else = golf quotes are accepted by
+     * contacting us (manual), until sandbox end-to-end testing has passed (owner, 6 Dec 2026).
+     */
+    GOLF_PAYMENTS_ENABLED?: string;
   };
 
 export type BespokeQuoteDeps = {
@@ -142,6 +148,10 @@ export function isBespokeQuotePath(pathname: string): boolean {
 
 export function golfEnquiriesEnabled(env: Pick<BespokeQuoteEnv, "GOLF_ENQUIRIES_ENABLED">): boolean {
   return env.GOLF_ENQUIRIES_ENABLED === "1";
+}
+
+export function golfPaymentsEnabled(env: Pick<BespokeQuoteEnv, "GOLF_PAYMENTS_ENABLED">): boolean {
+  return env.GOLF_PAYMENTS_ENABLED === "1";
 }
 
 export function bespokeFeatureEnabled(env: Pick<BespokeQuoteEnv, "BESPOKE_QUOTES_ENABLED">): boolean {
@@ -871,6 +881,7 @@ async function publicDecline(request: Request, env: ReadyEnv, origin: string | n
 
 /** "Accept and pay" is offered for an open quotation when Stripe can take the payment. */
 function paymentAvailableFor(env: ReadyEnv, record: BespokeQuoteRecord): boolean {
+  if (record.golf && !golfPaymentsEnabled(env)) return false;
   const open =
     (record.status === "QUOTED" && !isBespokeQuoteExpired(record, new Date()) && record.owner.availability !== "unavailable") ||
     record.status === "PAYMENT_STARTED";

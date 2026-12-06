@@ -314,6 +314,7 @@ const baseEnv = {
   QUOTE_LEAD_COORDINATOR: LEAD_NS,
   BESPOKE_QUOTES_ENABLED: "1",
   GOLF_ENQUIRIES_ENABLED: "1",
+  GOLF_PAYMENTS_ENABLED: "1",
   GOLF_TEST_EMAILS: "owner.test@example.com",
   TURNSTILE_SECRET_KEY: "test",
   OWNER_ACCESS_KEY: "owner-key-123",
@@ -760,6 +761,23 @@ async function main() {
   assert.equal(lockD.status, "PAYMENT_STARTED");
   const locked = await owner(lq.ref, { type: "owner_update_golf_journeys", journeys: lockD.golf.journeys });
   assert.equal(locked.status, 409, "no itinerary change while the customer is paying");
+
+  console.log("=== G13. Golf payments switch off: quote is manual; no online payment; other bespoke payments unaffected ===");
+  env = { ...baseEnv, GOLF_PAYMENTS_ENABLED: "0" };
+  const mq = await golfQuoted(450);
+  const mview = await call("/bespoke-quotes/view", { token: mq.token });
+  assert.equal(mview.status, 200);
+  assert.equal(mview.json.paymentAvailable, false, "golf quote shows 'contact us to accept'");
+  assert.equal(mview.json.quote.golf.journeys.length, 6, "itinerary still shown");
+  const mpay = await call("/bespoke-quotes/checkout", { token: mq.token });
+  assert.equal(mpay.status, 503, "golf checkout refused while switched off");
+  assert.equal((await detail(mq.ref)).request.status, "QUOTED", "nothing started");
+  const ev2 = await quotedRequest(120);
+  const evView = await call("/bespoke-quotes/view", { token: ev2.token });
+  assert.equal(evView.json.paymentAvailable, true, "Event quotes still payable online");
+  const evPay = await call("/bespoke-quotes/checkout", { token: ev2.token });
+  assert.equal(evPay.status, 200, "Event checkout unaffected by the golf switch");
+  env = { ...baseEnv };
 
   console.log("\nAll golf booking checks passed.");
 }
