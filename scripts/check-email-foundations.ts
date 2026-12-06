@@ -639,6 +639,35 @@ async function main() {
   assert.equal(foreign.status, 200);
   console.log("    held before logging, applied once on logging (and after a lost reply), 25 races exact, sweep completes an interrupted hand-over.");
 
+  console.log("=== E17. Isolated Resend test: staging may email the test inbox ONLY from onboarding@resend.dev ===");
+  {
+    const { installPreviewOutboundGuard } = await import("../workers/addresses/src/preview-entry");
+    const realGlobalFetch = globalThis.fetch;
+    const reached: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      reached.push(String(new Request(input as RequestInfo, init).url));
+      return Response.json({ id: "re_stub" });
+    }) as typeof fetch;
+    try {
+      installPreviewOutboundGuard({ PREVIEW_EMAIL_ALLOWLIST: "tester@example.com", EMAIL_TEST_INBOX: "owner-login@example.com" } as never);
+      const post = (body: unknown) => fetch("https://api.resend.com/emails", { method: "POST", body: JSON.stringify(body) });
+      assert.equal((await post({ from: "My Airport Taxi NI <onboarding@resend.dev>", to: ["owner-login@example.com"] })).status, 200, "test sender → test inbox: allowed");
+      assert.equal((await post({ from: "My Airport Taxi NI <bookings@myairporttaxini.co.uk>", to: ["owner-login@example.com"] })).status, 403, "live domain → test inbox: blocked");
+      assert.equal((await post({ from: "onboarding@resend.dev", to: ["customer@example.com"] })).status, 403, "test sender → anyone else: blocked");
+      assert.equal((await post({ from: "onboarding@resend.dev", to: ["owner-login@example.com"], bcc: ["bookings@myairporttaxini.co.uk"] })).status, 403, "no extra recipients");
+      assert.equal(reached.length, 1, "only the one allowed call left the Worker");
+    } finally {
+      globalThis.fetch = realGlobalFetch;
+    }
+    const live = readFileSync("workers/addresses/wrangler.toml", "utf8");
+    assert.doesNotMatch(live, /EMAIL_TEST_|onboarding@resend\.dev/, "nothing of the test in the live config");
+    const wf = readFileSync(".github/workflows/email-centre-resend-test.yml", "utf8");
+    assert.match(wf, /environment: resend-email-test/, "test workflow runs only in the protected environment");
+    assert.match(wf, /github\.ref == 'refs\/heads\/claude\/email-foundations'/);
+    assert.doesNotMatch(wf, /^\s*(push|pull_request|schedule):/m, "manual start only");
+    assert.doesNotMatch(wf, /wrangler(\.toml)? deploy|-c "\$WRANGLER_CONFIG"/, "the test workflow never deploys or uses a config file");
+  }
+
   console.log("=== E13. Live emails untouched: off in production; no existing sender uses the Email Centre ===");
   assert.match(readFileSync("workers/addresses/wrangler.toml", "utf8"), /EMAIL_CENTRE_ENABLED = "0"/);
   // Staging proof routes: preview Worker only, never the live one.

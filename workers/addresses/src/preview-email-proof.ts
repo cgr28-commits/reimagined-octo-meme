@@ -13,6 +13,13 @@
  *
  *   POST /__proof/email-centre/send   { sendKey, providerId }  → send through the ledger
  *   GET  /__proof/email-centre/owner?path=/owner/email-centre…    → the real owner route
+ *   POST /__proof/email-centre/real-send { sendKey }              → ONE real email (isolated test)
+ *
+ * real-send (owner-approved isolated Resend test): sends through REAL Resend using the
+ * key of a SEPARATE Resend team (EMAIL_TEST_RESEND_API_KEY), from onboarding@resend.dev
+ * (Resend's test domain: Resend only delivers it to that team's own login address) to
+ * EMAIL_TEST_INBOX only. Never uses the live Resend key or the live domain. The three
+ * test secrets exist on the staging Worker only during the approved run.
  */
 
 import { handleEmailCentreOwnerRoute, sendCentralEmail, type EmailCentreEnv } from "./email-centre";
@@ -22,7 +29,11 @@ type ProofEnv = EmailCentreEnv & {
   EMAIL_CENTRE_TEST_HOOKS?: string;
   EMAIL_CENTRE_PROOF_KEY?: string;
   PREVIEW_EMAIL_ALLOWLIST?: string;
+  EMAIL_TEST_RESEND_API_KEY?: string;
+  EMAIL_TEST_INBOX?: string;
 };
+
+export const ISOLATED_TEST_FROM = "onboarding@resend.dev";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
@@ -69,6 +80,44 @@ export async function handlePreviewEmailProof(request: Request, env: ProofEnv): 
       }),
     });
     return json({ ...result, providerCalls });
+  }
+
+  if (url.pathname === "/__proof/email-centre/real-send" && request.method === "POST") {
+    const testKey = String(env.EMAIL_TEST_RESEND_API_KEY ?? "").trim();
+    const inbox = String(env.EMAIL_TEST_INBOX ?? "").trim();
+    if (!testKey.startsWith("re_") || !/^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/.test(inbox)) return json({ error: "Isolated test is not set up" }, 409);
+    const body = (await request.json().catch(() => ({}))) as { sendKey?: string };
+    const sendKey = String(body.sendKey ?? "");
+    if (!/^proof:resend-real:[A-Za-z0-9_-]{4,60}$/.test(sendKey)) return json({ error: "Invalid proof input" }, 400);
+    const result = await sendCentralEmail(
+      {
+        ...env,
+        // The separate test team's key and Resend's test domain; never the live key or domain.
+        RESEND_API_KEY: testKey,
+        BOOKING_FROM_EMAIL: ISOLATED_TEST_FROM,
+        EMAIL_CENTRE_ALLOWLIST: inbox,
+      },
+      {},
+      {
+        sendKey,
+        type: "staging_resend_test",
+        to: inbox,
+        ref: "MAT-STAGING-RESEND",
+        isTest: true,
+        email: renderBrandedEmail({
+          subject: "TEST — Email Centre delivery check (staging)",
+          preheader: "TEST: checking Resend's delivery notice reaches the Email Centre.",
+          eyebrow: "Test email",
+          headline: "Email Centre delivery check",
+          status: { text: "TEST — no booking", tone: "info" },
+          paragraphs: [
+            "TEST email from the staging Email Centre (PR #1114), sent through a separate Resend test team from Resend's test address.",
+            "No booking exists and nothing is owed. You don't need to do anything with this email.",
+          ],
+        }),
+      },
+    );
+    return json(result);
   }
 
   if (url.pathname === "/__proof/email-centre/owner" && request.method === "GET") {

@@ -1,0 +1,144 @@
+# ONE isolated REAL Resend test for the Email Centre (PR #1114). Owner-approved setup, 6 Dec 2026.
+#
+# Sends ONE TEST email through the STAGING Email Centre (separate staging Cloudflare account),
+# using a SEPARATE free Resend team (not the live one) and Resend's test sender
+# onboarding@resend.dev, which Resend only delivers to that team's own login address.
+# Passes only if Resend's real delivery notice marks it Delivered in the Email Centre exactly once.
+#
+# Never touches: the live Resend team, its webhook, the live domain/DNS, the live Worker,
+# customer emails or pickup reminders. The Email Centre stays switched off in production.
+#
+# Runs ONLY when started by hand on branch claude/email-foundations, and only after the owner
+# approves it: the job uses the protected GitHub environment "resend-email-test" (required
+# reviewer = owner). Its environment secrets, entered by the owner in GitHub:
+#   EMAIL_TEST_RESEND_API_KEY        sending key of the separate Resend test team (re_…)
+#   EMAIL_TEST_RESEND_EVENTS_SECRET  signing secret of that team's webhook (whsec_…)
+#   EMAIL_TEST_INBOX                 the owner's Resend login email (the only recipient)
+# The test settings exist on the staging Worker only during the run and are removed after it.
+
+name: Email Centre — isolated Resend test (manual, approval required)
+
+"on":
+  workflow_dispatch:
+
+concurrency:
+  group: bespoke-preview
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  STAGING_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
+  PREVIEW_WORKER_NAME: reimagined-octo-meme-bespoke-preview
+  PREVIEW_WORKER_URL: https://reimagined-octo-meme-bespoke-preview.my-airport-taxi-ni-staging.workers.dev
+  TEST_KEY_NAME: matni-email-test
+
+jobs:
+  resend-test:
+    if: github.ref == 'refs/heads/claude/email-foundations'
+    runs-on: ubuntu-latest
+    environment: resend-email-test
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the test settings (nothing printed)
+        env:
+          TEST_KEY: ${{ secrets.EMAIL_TEST_RESEND_API_KEY }}
+          TEST_SECRET: ${{ secrets.EMAIL_TEST_RESEND_EVENTS_SECRET }}
+          TEST_INBOX: ${{ secrets.EMAIL_TEST_INBOX }}
+          LIVE_KEY: ${{ secrets.RESEND_API_KEY }}
+          CF_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$TEST_INBOX"
+          [ -n "$CF_TOKEN" ] || { echo "::error::STAGING_CLOUDFLARE_API_TOKEN is missing."; exit 1; }
+          printf '%s' "$TEST_KEY" | grep -Eq '^re_[A-Za-z0-9_]{10,}$' || { echo "::error::EMAIL_TEST_RESEND_API_KEY is missing or not a Resend key."; exit 1; }
+          printf '%s' "$TEST_SECRET" | grep -Eq '^whsec_[A-Za-z0-9+/=]{16,}$' || { echo "::error::EMAIL_TEST_RESEND_EVENTS_SECRET is missing or not a webhook signing secret."; exit 1; }
+          printf '%s' "$TEST_INBOX" | grep -Eq '^[^[:space:]@<>,]+@[^[:space:]@<>,]+\.[^[:space:]@<>,]+$' || { echo "::error::EMAIL_TEST_INBOX is missing or not one email address."; exit 1; }
+          if [ -n "${LIVE_KEY:-}" ] && [ "$TEST_KEY" = "$LIVE_KEY" ]; then echo "::error::The test key is the LIVE Resend key. Use a key from the separate test team."; exit 1; fi
+          if printf '%s' "$TEST_INBOX" | grep -qi '@myairporttaxini\.co\.uk$'; then echo "::error::EMAIL_TEST_INBOX must be the Resend login email, not a business mailbox."; exit 1; fi
+          echo "Test settings present and well-formed."
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install wrangler (pinned by the Worker's lockfile)
+        run: npm --prefix workers/addresses ci
+
+      - name: Put the test settings on the STAGING Worker (one version)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.STAGING_ACCOUNT_ID }}
+          TEST_KEY: ${{ secrets.EMAIL_TEST_RESEND_API_KEY }}
+          TEST_SECRET: ${{ secrets.EMAIL_TEST_RESEND_EVENTS_SECRET }}
+          TEST_INBOX: ${{ secrets.EMAIL_TEST_INBOX }}
+        run: |
+          set -euo pipefail
+          PROOF_KEY="$(openssl rand -hex 32)"; echo "::add-mask::$PROOF_KEY"
+          echo "PROOF_KEY=$PROOF_KEY" >> "$GITHUB_ENV"
+          WRANGLER="$GITHUB_WORKSPACE/workers/addresses/node_modules/.bin/wrangler"
+          WORK="$(mktemp -d)"; cd "$WORK"   # no wrangler.toml here: only the named staging Worker is touched
+          export PK="$PROOF_KEY"
+          umask 077
+          node -e 'process.stdout.write(JSON.stringify({EMAIL_CENTRE_PROOF_KEY: process.env.PK, RESEND_EMAIL_EVENTS_SECRET: process.env.TEST_SECRET, EMAIL_TEST_RESEND_API_KEY: process.env.TEST_KEY, EMAIL_TEST_INBOX: process.env.TEST_INBOX}))' > s.json
+          "$WRANGLER" secret bulk s.json --name "$PREVIEW_WORKER_NAME" >/dev/null
+          rm -f s.json
+          echo "Staging Worker set up for this run."
+
+      - name: Send ONE TEST email and verify Resend's real Delivered notice
+        env:
+          EMAIL_CENTRE_PROOF_KEY: ${{ env.PROOF_KEY }}
+        run: node scripts/staging-email-resend-real-test.mjs
+
+      - name: Remove the test settings from the staging Worker
+        if: always()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.STAGING_ACCOUNT_ID }}
+        run: |
+          set -uo pipefail
+          WRANGLER="$GITHUB_WORKSPACE/workers/addresses/node_modules/.bin/wrangler"
+          WORK="$(mktemp -d)"; cd "$WORK"
+          umask 077
+          # Overwrite first (certain), then delete. Unusable values switch the test route off.
+          node -e 'const r=()=>require("crypto").randomBytes(32).toString("hex");process.stdout.write(JSON.stringify({EMAIL_CENTRE_PROOF_KEY:r(),RESEND_EMAIL_EVENTS_SECRET:"whsec_"+require("crypto").randomBytes(32).toString("base64"),EMAIL_TEST_RESEND_API_KEY:"removed",EMAIL_TEST_INBOX:"removed"}))' > s.json
+          "$WRANGLER" secret bulk s.json --name "$PREVIEW_WORKER_NAME" >/dev/null && echo "Test settings overwritten." || echo "::error::Could not overwrite the test settings on the staging Worker."
+          rm -f s.json
+          for name in EMAIL_TEST_RESEND_API_KEY EMAIL_TEST_INBOX; do
+            yes | "$WRANGLER" secret delete "$name" --name "$PREVIEW_WORKER_NAME" >/dev/null 2>&1 && echo "Deleted $name." || echo "::warning::$name overwritten but not deleted."
+          done
+
+      - name: Remove the test webhook and revoke the temporary key (test team only)
+        if: always()
+        env:
+          TEST_KEY: ${{ secrets.EMAIL_TEST_RESEND_API_KEY }}
+        run: |
+          set -uo pipefail
+          node - <<'EOF'
+          const key = process.env.TEST_KEY;
+          const endpoint = `${process.env.PREVIEW_WORKER_URL}/email/resend-events`;
+          const api = (path, init = {}) => fetch(`https://api.resend.com${path}`, { ...init, headers: { Authorization: `Bearer ${key}`, ...(init.headers ?? {}) } });
+          const manual = (what) => console.log(`::warning::${what} Remove it in Resend, in the TEST team only.`);
+          (async () => {
+            const hooks = await api("/webhooks");
+            if (hooks.status !== 200) {
+              manual(`The test key cannot manage webhooks (HTTP ${hooks.status}; a "Sending access" key cannot): the test webhook is still there.`);
+              manual(`The temporary key cannot revoke itself with "Sending access": key "${process.env.TEST_KEY_NAME}" is still active.`);
+              return;
+            }
+            const list = (await hooks.json()).data ?? [];
+            for (const h of list.filter((h) => h.endpoint === endpoint)) {
+              const d = await api(`/webhooks/${h.id}`, { method: "DELETE" });
+              console.log(d.ok ? "Test webhook removed." : `::warning::Test webhook not removed (HTTP ${d.status}).`);
+            }
+            const keys = await api("/api-keys");
+            const mine = keys.ok ? ((await keys.json()).data ?? []).filter((k) => k.name === process.env.TEST_KEY_NAME) : [];
+            if (mine.length !== 1) return manual(`Could not identify the temporary key named "${process.env.TEST_KEY_NAME}".`);
+            const r = await api(`/api-keys/${mine[0].id}`, { method: "DELETE" });
+            console.log(r.ok ? "Temporary key revoked." : `::warning::Temporary key not revoked (HTTP ${r.status}).`);
+          })().catch((e) => manual(`Clean-up call failed (${e.message}).`));
+          EOF
