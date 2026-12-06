@@ -19,7 +19,7 @@
 import worker from "./index";
 import { corsHeaders } from "../shared/google-places";
 
-export { RefundCoordinator, QuoteLeadCoordinator, MeetGreetCoordinator, ConsentLedger, BespokeQuoteCoordinator } from "./index";
+export { RefundCoordinator, QuoteLeadCoordinator, MeetGreetCoordinator, ConsentLedger, BespokeQuoteCoordinator, EmailLedger } from "./index";
 
 type PreviewEnv = Record<string, unknown> & {
   PREVIEW_ENVIRONMENT?: string;
