@@ -7,7 +7,7 @@ import Logo from "./Logo";
 import QuoteNavLink from "./QuoteNavLink";
 import SiteNavLink from "./SiteNavLink";
 import { SITE } from "@/lib/data";
-import { PUBLIC_NAV_LINKS as NAV_LINKS } from "@/lib/public-nav";
+import { PUBLIC_MENU_LINKS as NAV_LINKS } from "@/lib/public-nav";
 
 /** Desktop bar keeps the main pages; homepage shortcuts go under "More" so the bar fits laptops. */
 // Laptop/desktop bar: these sit under "More" so the links never run into the logo or
@@ -26,12 +26,13 @@ const DESKTOP_MORE_HREFS = new Set([
 ]);
 const DESKTOP_MORE_LINKS = NAV_LINKS.filter((link) => DESKTOP_MORE_HREFS.has(link.href));
 // Shown in the bar from 1280px; under "More" on smaller laptops.
-const WIDE_BAR_HREFS = new Set(["/tours/"]);
+const WIDE_BAR_HREFS = new Set(["/tours/", "/golf-transfers-northern-ireland/"]);
 // Desktop (1200px+): no "More" menu and no phone number in the bar. These links sit in
 // the bar directly; the homepage shortcuts (Vehicles, Check Flights, Areas, Why Us) stay
 // in the footer Quick Links and on the homepage itself.
 const DESKTOP_WIDE_DIRECT_HREFS = new Set([
   "/tours/",
+  "/golf-transfers-northern-ireland/",
   "/belfast-grand-central-station-taxi/",
   "/events/",
   "/belfast-cruise-terminal-transfers/",
