@@ -573,6 +573,8 @@ export async function handleDriverJobsRequest(
   }
 
   jobs = filterJobsForSession(jobs, session);
+  // Golf test bookings stay out of the operational Jobs list.
+  jobs = jobs.filter((job) => !job.paymentReference?.startsWith("GOLF-TEST-"));
 
   const enrichedJobs = await Promise.all(
     jobs.map(async (job) => {

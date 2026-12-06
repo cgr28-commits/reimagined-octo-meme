@@ -918,9 +918,12 @@ export function manualPaymentTotals(record: Pick<BespokeQuoteRecord, "manualPaym
   };
 }
 
+/** Test golf bookings use this prefix so revenue, Paid bookings and Jobs leave them out. */
+export const GOLF_TEST_PAYMENT_PREFIX = "GOLF-TEST-";
+
 /** Payment reference of the single paid record a manual golf payment creates. */
-export function manualPaymentReference(quoteReference: string): string {
-  return `${quoteReference}-MAN`;
+export function manualPaymentReference(quoteReference: string, isTest = false): string {
+  return `${isTest ? GOLF_TEST_PAYMENT_PREFIX : ""}${quoteReference}-MAN`;
 }
 
 /** Statuses in which the owner may record a manual payment. */
@@ -1426,7 +1429,7 @@ export function applyBespokeQuoteAction(
       record.payments = [
         ...record.payments,
         {
-          paymentReference: manualPaymentReference(record.reference),
+          paymentReference: manualPaymentReference(record.reference, record.golf.isTest === true),
           amountGbp: agreed,
           recordedAt: at,
           ...(record.quote ? { quoteVersion: record.quote.version } : {}),

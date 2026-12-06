@@ -31,6 +31,8 @@ export function isOwnerOperationalTestBooking(
   if (ref.startsWith(REFUND_TEST_ISOLATION_DECOY_PREFIX)) return true;
   if (ref.startsWith("REFUND-TEST-")) return true;
   if (ref.startsWith("AMEND-TEST-")) return true;
+  // Golf test bookings (owner test emails, "TEST" names, preview): never revenue or operations.
+  if (ref.startsWith("GOLF-TEST-")) return true;
   return false;
 }
 

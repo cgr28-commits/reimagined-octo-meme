@@ -215,7 +215,8 @@ export async function createGolfBookingRecords(
     }
 
     // Calendar (claimed once per journey; never retried automatically after an uncertain answer).
-    if ((paid.calendarEventIds ?? []).length === 0 && !calendarUncertain) {
+    // Test golf bookings never write to the owner's real diary.
+    if ((paid.calendarEventIds ?? []).length === 0 && !calendarUncertain && !g.isTest) {
       const step = await claimCalendarStep(env, record.reference, ref);
       if (step.claimed) {
         const calendar = await logBespokeBookingCalendar(env, details, journey.number === 1 ? amountLabel : `Included in ${masterLabel}`, ref).catch(

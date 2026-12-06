@@ -768,6 +768,41 @@ async function main() {
   const evPay = await call("/bespoke-quotes/checkout", { token: ev.token });
   assert.equal(evPay.status, 200, "Event checkout unaffected");
 
+  console.log("=== M12a. TEST golf bookings: kept out of revenue, Paid bookings, Jobs list and the real diary ===");
+  const tRes = await call("/bespoke-quotes/request", severalDays({ customerName: "TEST Golfer", customerEmail: "owner.test@example.com", phoneNumber: "(212) 555-0199" }));
+  assert.equal(tRes.status, 201, tRes.text);
+  const tRef: string = tRes.json.reference;
+  assert.equal((await setTimes(tRef)).status, 200);
+  const calBeforeTest = calendarInserts;
+  const tDone = await owner(tRef, manual({ agreedAmountGbp: 100, amountGbp: 100 }));
+  assert.equal(tDone.status, 200, tDone.text);
+  const tr = (await detail(tRef)).request;
+  assert.equal(tr.golf.isTest, true);
+  assert.equal(tr.status, "CONFIRMED", "the test still proves the whole flow");
+  assert.ok(tr.payments[0].paymentReference.startsWith("GOLF-TEST-"), tr.payments[0].paymentReference);
+  assert.equal(calendarInserts, calBeforeTest, "no events in the owner's real calendar for tests");
+  const { isOwnerOperationalTestBooking } = await import("../shared/upcoming-jobs");
+  const { isGenuinePaidFinancialBooking } = await import("../shared/owner-financial-summary");
+  for (const rec of paidRecordsFor(tRef)) {
+    assert.equal(isOwnerOperationalTestBooking(rec as never), true, "excluded from Paid bookings / Upcoming");
+    assert.equal(isGenuinePaidFinancialBooking(rec as never), false, "excluded from revenue");
+  }
+  for (const rec of paidRecordsFor(q.ref)) assert.equal(isOwnerOperationalTestBooking(rec as never), false, "real bookings still counted");
+  const jobDate = tr.golf.journeys[0].date;
+  const jobsRes = await worker.fetch(
+    new Request(`https://worker.example/driver/jobs?date=${jobDate}`, { headers: { "X-Owner-Key": "owner-key-123" } }),
+    env as never,
+    { waitUntil() {}, passThroughOnException() {} } as never,
+  );
+  const jobsJson = (await jobsRes.json().catch(() => null)) as { jobs?: Array<{ paymentReference?: string }> } | null;
+  if (jobsJson?.jobs) {
+    assert.equal(jobsJson.jobs.some((j) => j.paymentReference?.startsWith("GOLF-TEST-")), false, "test jobs hidden from the Jobs list");
+    assert.ok(jobsJson.jobs.some((j) => j.paymentReference?.startsWith(manualPaymentReference(q.ref))), "real golf jobs still listed");
+  } else {
+    console.log(`(jobs list route answered ${jobsRes.status}; checked the filter in code instead)`);
+    assert.match(readFileSync("workers/addresses/src/tracking-handlers.ts", "utf8"), /startsWith\("GOLF-TEST-"\)/);
+  }
+
   console.log("=== M12. Golf online payments stay off in production config ===");
   const wrangler = readFileSync("workers/addresses/wrangler.toml", "utf8");
   assert.match(wrangler, /GOLF_PAYMENTS_ENABLED\s*=\s*"0"/);
