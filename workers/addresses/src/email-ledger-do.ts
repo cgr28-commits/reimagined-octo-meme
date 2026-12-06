@@ -3,6 +3,12 @@
  * Holds the Email Centre record and the exact provider request, and applies every
  * status change atomically, so two Workers can never send the same email twice and
  * a reconciliation always repeats the identical request.
+ *
+ * The same class also serves "early:<provider email id>" instances: delivery events
+ * that arrive before the email is logged (the provider can report "delivered" before
+ * our Worker has recorded the provider's id, or when the reply was lost). They are
+ * held here and handed over, once, when the email is linked to that id. One instance
+ * per provider id, so holding and linking can never cross each other.
  */
 
 import {
@@ -29,6 +35,18 @@ export type EmailLedgerBegin = {
   payload: string;
 };
 
+/** A signed provider event held until its email is linked. */
+export type EarlyEmailEvent = {
+  webhookEventId: string;
+  type: string;
+  createdAt?: string;
+  error?: string;
+  receivedAt: string;
+};
+
+const EARLY_EVENT_LIMIT = 20;
+const EARLY_EVENT_TTL_MS = 7 * 86400_000;
+
 export class EmailLedger implements DurableObject {
   constructor(private readonly ctx: DurableObjectState) {}
 
@@ -52,6 +70,12 @@ export class EmailLedger implements DurableObject {
         return this.leaseRelease(body);
       case "get":
         return this.get(body.includePayload === true);
+      case "early-hold":
+        return this.earlyHold(body);
+      case "early-link":
+        return this.earlyLink(body);
+      case "mark-linked":
+        return this.markLinked();
       default:
         return json({ error: "Unknown action" }, 404);
     }
@@ -113,6 +137,26 @@ export class EmailLedger implements DurableObject {
     });
   }
 
+  /** Clears held events that were never linked to an Email Centre email. */
+  async alarm(): Promise<void> {
+    await this.ctx.blockConcurrencyWhile(async () => {
+      const linked = await this.ctx.storage.get<string>("early:link");
+      if (!linked) await this.ctx.storage.delete("early:events");
+    });
+  }
+
+  /** Held early events for this email's provider id have been handed over and applied. */
+  private markLinked(): Promise<Response> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const record = await this.ctx.storage.get<EmailRecord>("record");
+      if (!record) return json({ error: "Not found" }, 404);
+      if (record.eventsLinkedAt) return json({ changed: false, record });
+      const next = { ...record, eventsLinkedAt: this.now().toISOString() };
+      await this.ctx.storage.put("record", next);
+      return json({ changed: true, record: next });
+    });
+  }
+
   /** Only one attempt at a time; expires so a crashed Worker cannot block it for ever. */
   private lease(body: Record<string, unknown>): Promise<Response> {
     return this.ctx.blockConcurrencyWhile(async () => {
@@ -132,6 +176,46 @@ export class EmailLedger implements DurableObject {
       const held = await this.ctx.storage.get<{ token: string; until: number }>("lease");
       if (held && held.token === body.token) await this.ctx.storage.delete("lease");
       return json({ released: true });
+    });
+  }
+
+  /**
+   * Hold an early event. If the email is already linked, nothing is held: the caller
+   * applies it straight away to the returned send key.
+   */
+  private earlyHold(body: Record<string, unknown>): Promise<Response> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const linked = await this.ctx.storage.get<string>("early:link");
+      if (linked) return json({ held: false, sendKey: linked });
+      const e = body.event as EarlyEmailEvent | undefined;
+      if (!e || typeof e.webhookEventId !== "string" || !e.webhookEventId || typeof e.type !== "string") return json({ error: "Invalid event" }, 400);
+      const events = (await this.ctx.storage.get<EarlyEmailEvent[]>("early:events")) ?? [];
+      if (!events.some((x) => x.webhookEventId === e.webhookEventId)) {
+        events.push({ ...e, receivedAt: this.now().toISOString() });
+        await this.ctx.storage.put("early:events", events.slice(-EARLY_EVENT_LIMIT));
+        // Events for emails never sent through the Email Centre (older senders) are cleared after 7 days.
+        if (events.length === 1 && typeof this.ctx.storage.setAlarm === "function") {
+          await this.ctx.storage.setAlarm(this.now().getTime() + EARLY_EVENT_TTL_MS);
+        }
+      }
+      return json({ held: true, count: Math.min(events.length, EARLY_EVENT_LIMIT) });
+    });
+  }
+
+  /**
+   * Link this provider id to its email (once) and hand over every held event. Events
+   * are kept (at most 20): handing them over again is harmless because each event id
+   * is applied to the email once, and nothing is lost if the Worker stops half-way.
+   */
+  private earlyLink(body: Record<string, unknown>): Promise<Response> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const sendKey = typeof body.sendKey === "string" ? body.sendKey : "";
+      if (!isValidSendKey(sendKey)) return json({ error: "Invalid send key" }, 400);
+      const linked = await this.ctx.storage.get<string>("early:link");
+      if (linked && linked !== sendKey) return json({ error: "Linked to another email" }, 409);
+      if (!linked) await this.ctx.storage.put("early:link", sendKey);
+      const events = (await this.ctx.storage.get<EarlyEmailEvent[]>("early:events")) ?? [];
+      return json({ linked: true, events });
     });
   }
 

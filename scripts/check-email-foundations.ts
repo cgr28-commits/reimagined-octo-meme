@@ -551,15 +551,108 @@ async function main() {
   mode = "ok";
   console.log(`    held through ${sweeps} sweeps with 0 tries used; sent once after the midnight-UTC reset.`);
 
+  console.log("=== E16. Delivered notice arriving BEFORE the email is logged → applied exactly once, no manual replay ===");
+  setClock("2027-04-02T10:00:00Z");
+  mode = "ok";
+  const evFor = (type: string, providerId: string, at: string) => JSON.stringify({ type, created_at: at, data: { email_id: providerId } });
+  const deliveredCount = (r: EmailRecord) => r.history.filter((h) => h.to === "delivered").length;
+  // (a) Resend reports "delivered" (and retries it) before our Worker has logged the email.
+  const nextId = `re_${counter + 1}`;
+  const early1 = await handleResendEmailEvents(signed(evFor("email.delivered", nextId, "2027-04-02T10:00:03Z"), "evt_early_1"), env, deps);
+  assert.equal(early1.status, 200);
+  assert.equal(await early1.text(), "held", "held, not dropped as 'unknown email'");
+  assert.equal((await handleResendEmailEvents(signed(evFor("email.delivered", nextId, "2027-04-02T10:00:03Z"), "evt_early_1"), env, deps)).status, 200, "Resend's own retry of the same notice");
+  await handleResendEmailEvents(signed(evFor("email.sent", nextId, "2027-04-02T10:00:01Z"), "evt_early_0"), env, deps);
+  const earlyKey = "proof:early-delivered:1";
+  const earlySend = await sendCentralEmail(env, deps, {
+    sendKey: earlyKey, type: "golf_confirmation", to: "proof-six@example.com", ref: "MAT-PROOF-6", email: renderBrandedEmail(spec({ subject: "PROOF 6" })),
+  });
+  assert.equal(earlySend.status, "accepted");
+  let er = await record(earlyKey);
+  assert.equal(er.providerMessageId, nextId);
+  assert.equal(er.status, "delivered", "applied automatically when the email was logged");
+  assert.equal(deliveredCount(er), 1, "exactly one Delivered entry");
+  assert.ok(er.eventsLinkedAt, "hand-over recorded");
+  // The same notice again after it was logged, and a stale 'sent': no change.
+  const histBefore = er.history.length;
+  await handleResendEmailEvents(signed(evFor("email.delivered", nextId, "2027-04-02T10:00:03Z"), "evt_early_1"), env, deps);
+  await handleResendEmailEvents(signed(evFor("email.sent", nextId, "2027-04-02T10:00:01Z"), "evt_early_0"), env, deps);
+  er = await record(earlyKey);
+  assert.equal(er.history.length, histBefore, "repeat notices change nothing");
+  assert.equal(er.status, "delivered");
+  const erList = (await owner(`/owner/email-centre?from=2027-04-02&to=2027-04-02&ref=MAT-PROOF-6`)).json as { items: Array<{ status: string }> };
+  assert.equal(erList.items.length, 1, "one row in the Email Centre");
+  assert.equal(erList.items[0].status, "delivered", "Email Centre list shows Delivered");
+  // The sweep later does not apply it again.
+  await sweepEvery5Min("2027-04-02T10:30:00Z");
+  assert.equal(deliveredCount(await record(earlyKey)), 1);
+
+  // (b) Reply lost (uncertain) and Delivered arrives before the follow-up check: applied when reconciled.
+  mode = "timeout_after_create";
+  const lostId = `re_${counter + 1}`;
+  const lostKey2 = "proof:early-delivered:lost-reply";
+  await sendCentralEmail(env, deps, { sendKey: lostKey2, type: "golf_confirmation", to: "proof-seven@example.com", email: renderBrandedEmail(spec({ subject: "PROOF 7" })) });
+  assert.equal((await record(lostKey2)).status, "uncertain");
+  assert.equal(await (await handleResendEmailEvents(signed(evFor("email.delivered", lostId, now().toISOString()), "evt_lost_d"), env, deps)).text(), "held");
+  mode = "ok";
+  await sweepEvery5Min(new Date(now().getTime() + 10 * 60_000).toISOString()); // the automatic follow-up check
+  const lr = await record(lostKey2);
+  assert.equal(lr.status, "delivered", "delivered once the follow-up check linked it — nobody replayed anything");
+  assert.equal(deliveredCount(lr), 1);
+
+  // (c) Race: the notice and the send at the same moment, 25 times.
+  for (let k = 0; k < 25; k++) {
+    const id = `re_${counter + 1}`;
+    const key = `proof:race:${k}`;
+    const [sent, hooked] = await Promise.all([
+      sendCentralEmail(env, deps, { sendKey: key, type: "x_test", to: `race${k}@example.com`, email: renderBrandedEmail(spec({ subject: `RACE ${k}` })) }),
+      handleResendEmailEvents(signed(evFor("email.delivered", id, now().toISOString()), `evt_race_${k}`), env, deps),
+    ]);
+    assert.equal(sent.status === "accepted" || sent.status === "delivered", true);
+    assert.equal(hooked.status, 200);
+    const rr2 = await record(key);
+    assert.equal(rr2.providerMessageId, id);
+    assert.equal(rr2.status, "delivered", `race ${k}: delivered`);
+    assert.equal(deliveredCount(rr2), 1, `race ${k}: exactly once`);
+  }
+
+  // (d) The Worker stops after logging but before the hand-over: the sweep finishes it.
+  const realFetch = LEDGER.get;
+  const stopKey = "proof:early-delivered:stopped";
+  const stopId = `re_${counter + 1}`;
+  await handleResendEmailEvents(signed(evFor("email.delivered", stopId, now().toISOString()), "evt_stop_d"), env, deps);
+  (LEDGER as unknown as { get: typeof realFetch }).get = ((id: string) => {
+    const stub = realFetch(id as never);
+    if (String(id).startsWith("early:")) return { fetch: async () => { throw new Error("worker stopped"); } };
+    return stub;
+  }) as typeof realFetch;
+  await sendCentralEmail(env, deps, { sendKey: stopKey, type: "x_test", to: "proof-eight@example.com", email: renderBrandedEmail(spec({ subject: "PROOF 8" })) });
+  (LEDGER as unknown as { get: typeof realFetch }).get = realFetch;
+  assert.equal((await record(stopKey)).status, "accepted", "hand-over did not happen yet");
+  await sweepEvery5Min(new Date(now().getTime() + 5 * 60_000).toISOString());
+  const sr = await record(stopKey);
+  assert.equal(sr.status, "delivered", "the sweep finished the hand-over");
+  assert.equal(deliveredCount(sr), 1);
+
+  // (e) Notices for emails not sent through the Email Centre (older senders) are answered 200 and never touch a record.
+  const foreign = await handleResendEmailEvents(signed(evFor("email.delivered", "re_live_old_sender", now().toISOString()), "evt_foreign"), env, deps);
+  assert.equal(foreign.status, 200);
+  console.log("    held before logging, applied once on logging (and after a lost reply), 25 races exact, sweep completes an interrupted hand-over.");
+
   console.log("=== E13. Live emails untouched: off in production; no existing sender uses the Email Centre ===");
   assert.match(readFileSync("workers/addresses/wrangler.toml", "utf8"), /EMAIL_CENTRE_ENABLED = "0"/);
+  // Staging proof routes: preview Worker only, never the live one.
+  assert.doesNotMatch(readFileSync("workers/addresses/wrangler.toml", "utf8"), /EMAIL_CENTRE_TEST_HOOKS|EMAIL_CENTRE_PROOF_KEY/, "no proof hooks in the live config");
+  const proofImporters = execSync(`grep -rl 'preview-email-proof' workers/addresses/src shared src || true`, { encoding: "utf8" }).split("\n").filter(Boolean);
+  assert.deepEqual(proofImporters, ["workers/addresses/src/preview-entry.ts"], "only the preview entry loads the proof routes");
+  assert.match(readFileSync("workers/addresses/wrangler.toml", "utf8"), /^main = "src\/index\.ts"/m, "the live Worker starts from index.ts, not the preview entry");
   const users = execSync(`grep -rlE 'from "[./a-z-]*/email-centre"|sendCentralEmail\\(' workers/addresses/src shared src || true`, { encoding: "utf8" })
     .split("\n")
     .filter(Boolean)
     .sort();
   assert.deepEqual(
     users,
-    ["workers/addresses/src/email-centre-wiring.ts", "workers/addresses/src/email-centre.ts", "workers/addresses/src/index.ts"].sort(),
+    ["workers/addresses/src/email-centre-wiring.ts", "workers/addresses/src/email-centre.ts", "workers/addresses/src/index.ts", "workers/addresses/src/preview-email-proof.ts"].sort(),
     `only the Email Centre itself: ${users.join(", ")}`,
   );
   const changed = execSync("git diff --name-only origin/main...HEAD -- workers/addresses/src/worker-email.ts shared/booking-notifications.ts shared/bespoke-quote-emails.ts shared/business-email.ts workers/addresses/src/owner-inbox-handlers.ts workers/addresses/src/owner-inbox-store.ts || true", { encoding: "utf8" }).trim();

@@ -111,6 +111,9 @@ GOLF_ENQUIRIES_ENABLED = "1"
 GOLF_PAYMENTS_ENABLED = "1"
 # Email Centre foundations: on in the preview only, and only to the tester inboxes.
 EMAIL_CENTRE_ENABLED = "1"
+# Staging-only Email Centre proof routes (src/preview-email-proof.ts). Need the secret
+# EMAIL_CENTRE_PROOF_KEY as well; the production config never sets this.
+EMAIL_CENTRE_TEST_HOOKS = "1"
 EMAIL_CENTRE_ALLOWLIST = "REPLACE_WITH_TESTER_EMAIL"
 PAYMENT_PROVIDER = "stripe-test"
 # Comma-separated tester inboxes. Replace before deploy; only these can pay with Stripe test cards.

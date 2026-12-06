@@ -38,7 +38,7 @@ import {
 } from "../shared/email-ledger";
 import { AUTOMATED_EMAIL_HEADERS } from "../shared/inbound-email-guard";
 import type { RenderedBrandedEmail } from "../shared/branded-email-template";
-import type { EmailLedgerBegin } from "./email-ledger-do";
+import type { EarlyEmailEvent, EmailLedgerBegin } from "./email-ledger-do";
 import { verifyResendWebhookSignature } from "./owner-inbox-store";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 
@@ -88,6 +88,48 @@ function ledger(env: EmailCentreEnv, sendKey: string) {
 async function callLedger<T>(env: EmailCentreEnv, sendKey: string, action: string, body: unknown = {}): Promise<T> {
   const res = await ledger(env, sendKey).fetch(`https://email-ledger/${action}`, { method: "POST", body: JSON.stringify(body) });
   return (await res.json()) as T;
+}
+
+function earlyLedger(env: EmailCentreEnv, providerMessageId: string) {
+  const ns = env.EMAIL_LEDGER!;
+  return ns.get(ns.idFromName(`early:${providerMessageId}`));
+}
+
+async function callEarly<T>(env: EmailCentreEnv, providerMessageId: string, action: string, body: unknown = {}): Promise<T> {
+  const res = await earlyLedger(env, providerMessageId).fetch(`https://email-ledger/${action}`, { method: "POST", body: JSON.stringify(body) });
+  return (await res.json()) as T;
+}
+
+/** Apply one signed provider event to its email (each event id at most once). */
+async function applyProviderEvent(env: EmailCentreEnv, deps: EmailCentreDeps, sendKey: string, e: Omit<EarlyEmailEvent, "receivedAt">) {
+  const status = statusForResendEvent(e.type);
+  if (!status) return { changed: false };
+  return transition(env, deps, sendKey, {
+    to: status,
+    source: "webhook",
+    at: e.createdAt && !Number.isNaN(Date.parse(e.createdAt)) ? new Date(e.createdAt).toISOString() : undefined,
+    webhookEventId: e.webhookEventId,
+    ...(e.error ? { error: e.error } : {}),
+  });
+}
+
+/**
+ * Once an email has its provider id, hand over any delivery events that arrived
+ * before it was logged, oldest first, and apply them (no manual replay). Safe to
+ * repeat: each event id is applied once.
+ */
+async function linkEarlyEvents(env: EmailCentreEnv, deps: EmailCentreDeps, sendKey: string, providerMessageId: string): Promise<number> {
+  const res = await callEarly<{ linked?: boolean; events?: EarlyEmailEvent[] }>(env, providerMessageId, "early-link", { sendKey });
+  if (!res.linked) return 0;
+  const events = [...(res.events ?? [])].sort((a, b) => (a.createdAt ?? a.receivedAt).localeCompare(b.createdAt ?? b.receivedAt));
+  let applied = 0;
+  for (const e of events) {
+    const r = await applyProviderEvent(env, deps, sendKey, e);
+    if (r.changed) applied += 1;
+  }
+  const marked = await callLedger<{ changed: boolean; record: EmailRecord }>(env, sendKey, "mark-linked");
+  if (marked.changed) await mirror(env, marked.record);
+  return applied;
 }
 
 /** Mirror the record into KV: list metadata, day index (sorted by key), id → send key. */
@@ -299,8 +341,10 @@ async function attempt(
         await transition(env, deps, sendKey, { to: "uncertain", source: "provider", error: "Accepted without an email id.", countAttempt: true, nextAttemptAt: new Date(nowOf(deps).getTime() + 5 * 60_000).toISOString() });
         return { status: "uncertain" };
       }
-      await transition(env, deps, sendKey, { to: "accepted", source: "provider", providerMessageId: id, countAttempt: true, note: mode === "reconcile" ? "reconciled with the same key" : undefined });
-      return { status: "accepted" };
+      const done = await transition(env, deps, sendKey, { to: "accepted", source: "provider", providerMessageId: id, countAttempt: true, note: mode === "reconcile" ? "reconciled with the same key" : undefined });
+      // Delivery events that arrived before this moment are applied now (the sweep repeats this if it fails).
+      await linkEarlyEvents(env, deps, sendKey, id).catch(() => 0);
+      return { status: done.record?.status ?? "accepted" };
     }
     const detail = `${res.status}: ${text.slice(0, 300)}`;
     const quota = quotaRefusal(res.status, text);
@@ -396,6 +440,13 @@ export async function runEmailCentreSweep(env: EmailCentreEnv, deps: EmailCentre
     const page = await env.TRACKING_STORE!.list<EmailSummary>({ prefix: `${DAY_PREFIX}${day}:`, limit: 1000 });
     for (const key of page.keys) {
       const s = key.metadata;
+      if (s && (s.status === "accepted" || s.status === "delivery_delayed") && !s.eventsLinkedAt) {
+        // Hand-over did not finish when it was accepted: finish it now.
+        const sendKey = await sendKeyForId(env, s.id);
+        const { record } = sendKey ? await callLedger<{ record: EmailRecord }>(env, sendKey, "get") : { record: null as EmailRecord | null };
+        if (record?.providerMessageId && !record.eventsLinkedAt) await linkEarlyEvents(env, deps, record.sendKey, record.providerMessageId).catch(() => 0);
+        continue;
+      }
       if (!s || (s.status !== "queued" && s.status !== "uncertain")) continue;
       checked += 1;
       const sendKey = await sendKeyForId(env, s.id);
@@ -451,16 +502,25 @@ export async function handleResendEmailEvents(request: Request, env: EmailCentre
   const status = statusForResendEvent(String(event.type ?? ""));
   const emailId = event.data?.email_id;
   if (!status || !emailId) return new Response("ignored", { status: 200 });
-  const sendKey = await env.TRACKING_STORE!.get(MSG_KEY(emailId));
-  if (!sendKey) return new Response("unknown email", { status: 200 }); // not sent through the Email Centre
-  await transition(env, deps, sendKey, {
-    to: status,
-    source: "webhook",
-    at: event.created_at && !Number.isNaN(Date.parse(event.created_at)) ? new Date(event.created_at).toISOString() : undefined,
-    webhookEventId: request.headers.get("svix-id") ?? undefined,
-    ...(event.data?.bounce?.message ? { error: event.data.bounce.message } : {}),
-    ...(event.data?.failed?.reason ? { error: event.data.failed.reason } : {}),
-  });
+  const webhookEventId = request.headers.get("svix-id") ?? "";
+  if (!/^[A-Za-z0-9_.:-]{1,120}$/.test(webhookEventId) || !/^[A-Za-z0-9_-]{1,120}$/.test(emailId)) return new Response("Bad payload", { status: 400 });
+  const e = {
+    webhookEventId,
+    type: String(event.type),
+    ...(event.created_at ? { createdAt: String(event.created_at).slice(0, 40) } : {}),
+    ...(event.data?.bounce?.message ? { error: event.data.bounce.message.slice(0, 300) } : {}),
+    ...(event.data?.failed?.reason ? { error: event.data.failed.reason.slice(0, 300) } : {}),
+  };
+  let sendKey = await env.TRACKING_STORE!.get(MSG_KEY(emailId));
+  if (!sendKey) {
+    // Not logged yet (or not an Email Centre email): hold it with its provider id. If the
+    // email was linked in the meantime, the hold answers with its send key instead.
+    const held = await callEarly<{ held?: boolean; sendKey?: string }>(env, emailId, "early-hold", { event: e });
+    if (held.held) return new Response("held", { status: 200 });
+    sendKey = held.sendKey ?? null;
+    if (!sendKey) return new Response("Try again", { status: 503 });
+  }
+  await applyProviderEvent(env, deps, sendKey, e);
   return new Response("ok", { status: 200 });
 }
 

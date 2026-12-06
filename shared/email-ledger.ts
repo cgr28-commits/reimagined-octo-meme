@@ -89,6 +89,8 @@ export type EmailRecord = {
    * same key inside the provider's 24-hour window, never sent as a new copy.
    */
   mayHaveBeenSent?: boolean;
+  /** Early delivery events (held before the email was logged) have been handed over. */
+  eventsLinkedAt?: string;
   /** Refused because the Resend allowance is used up; waits for the reset (not a failed try). */
   heldFor?: EmailQuotaHold;
   /** Provider webhook event ids already applied (dedupe). */
@@ -166,6 +168,8 @@ export function applyEmailTransition(record: EmailRecord, t: EmailTransition): E
   if (record.status === "complained") return null;
   if (record.status === "bounced" && t.to !== "complained") return null;
   if (t.source === "webhook") {
+    // A notice that repeats the current status changes nothing (e.g. "sent" after we logged "accepted").
+    if (t.to === record.status) return null;
     // Webhooks only move forward through the delivery lifecycle.
     if (RANK[t.to] < RANK[record.status] && !(t.to === "failed" && record.status !== "delivered")) return null;
   }
@@ -275,7 +279,7 @@ export function statusForResendEvent(type: string): EmailStatus | null {
 /** Owner list summary (small, for KV list metadata). */
 export type EmailSummary = Pick<
   EmailRecord,
-  "id" | "type" | "to" | "subject" | "ref" | "status" | "createdAt" | "updatedAt" | "isTest" | "attempts" | "firstAttemptAt" | "mayHaveBeenSent" | "heldFor" | "nextAttemptAt"
+  "id" | "type" | "to" | "subject" | "ref" | "status" | "createdAt" | "updatedAt" | "isTest" | "attempts" | "firstAttemptAt" | "mayHaveBeenSent" | "heldFor" | "nextAttemptAt" | "eventsLinkedAt"
 > & {
   toName?: string;
 };
@@ -297,6 +301,7 @@ export function toEmailSummary(r: EmailRecord): EmailSummary {
     ...(r.mayHaveBeenSent ? { mayHaveBeenSent: true } : {}),
     ...(r.heldFor ? { heldFor: r.heldFor } : {}),
     ...(r.nextAttemptAt ? { nextAttemptAt: r.nextAttemptAt } : {}),
+    ...(r.eventsLinkedAt ? { eventsLinkedAt: r.eventsLinkedAt } : {}),
   };
 }
 
