@@ -291,7 +291,7 @@ export default function GolfEnquiryForm() {
   const heading = (
     <div className="flex max-w-[720px] flex-col gap-2.5">
       <p className={s.eyebrow}>Golf enquiry · personalised quote</p>
-      <h2 className={s.title}>Plan your golf transportation</h2>
+      <h2 className={`${s.title} golf-display`}>Plan your golf transportation</h2>
       <p className={s.lead}>
         One journey, a return, or every journey of a golf trip. Tell us what you need and we will reply with a personalised quote.
         Sending an enquiry costs nothing and books nothing.
@@ -328,7 +328,7 @@ export default function GolfEnquiryForm() {
       <div className={s.form} aria-live="polite">
         <div className="flex flex-col gap-2.5">
           <p className={s.eyebrow}>Golf enquiry · sent</p>
-          <h2 className={s.title}>Thank you</h2>
+          <h2 className={`${s.title} golf-display`}>Thank you</h2>
           <p className={s.lead}>
             Your golf request has been sent. Your reference is <span className={s.ref}>{sent}</span>.
           </p>

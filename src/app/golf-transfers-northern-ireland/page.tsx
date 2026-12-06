@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import "./golf.css";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import HeroSlideshow from "@/components/HeroSlideshow";
-import LandingHeroMedia from "@/components/LandingHeroMedia";
 import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";
 import GolfEnquiryForm from "@/components/golf/GolfEnquiryForm";
 import { SITE } from "@/lib/data";
+import { withBasePath } from "@/lib/paths";
 import { LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { GOLF_ENQUIRY_ANCHOR } from "@/lib/golf-config";
 import {
@@ -45,15 +46,15 @@ export const metadata: Metadata = {
   },
 };
 
-const H2 = "font-display text-[clamp(30px,7vw,44px)] font-semibold leading-[1.1] text-navy [overflow-wrap:break-word] [text-wrap:balance]";
+const H2 = "golf-display text-[clamp(30px,7vw,44px)] font-semibold leading-[1.1] text-[#071c38] [overflow-wrap:break-word] [text-wrap:balance]";
 const SECTION = "mx-auto w-full max-w-[1200px] px-[clamp(16px,4vw,32px)] pt-14 sm:pt-[72px]";
 const CARD = "min-w-0 rounded-[20px] border border-[#dce3ec] bg-white p-6 sm:p-[30px]";
 const EYEBROW_DARK = "text-xs font-extrabold uppercase tracking-[0.12em] text-[#18700a]";
 const BTN_GREEN =
-  "inline-flex min-h-12 items-center justify-center rounded-full bg-[#2fbf4a] px-6 text-center font-extrabold text-navy [-webkit-text-fill-color:#071c38] hover:bg-[#28a83f] focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#2fbf4a]";
+  "inline-flex min-h-12 items-center justify-center rounded-full bg-[#2fbf4a] px-6 text-center font-extrabold text-[#071c38] [-webkit-text-fill-color:#071c38] hover:bg-[#28a83f] focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#2fbf4a]";
 const BTN_OUTLINE =
-  "inline-flex min-h-12 items-center justify-center rounded-full border-2 border-navy px-6 text-center font-extrabold text-navy [-webkit-text-fill-color:#071c38] hover:bg-navy/5";
-const LINK = "font-bold text-navy underline decoration-[#2fbf4a] decoration-2 underline-offset-4 hover:text-[#18700a]";
+  "inline-flex min-h-12 items-center justify-center rounded-full border-2 border-[#071c38] px-6 text-center font-extrabold text-[#071c38] [-webkit-text-fill-color:#071c38] hover:bg-[#071c38]/5";
+const LINK = "inline-flex min-h-11 items-center font-bold text-[#071c38] underline decoration-[#2fbf4a] decoration-2 underline-offset-4 hover:text-[#18700a]";
 
 function Tick({ children }: { children: ReactNode }) {
   return (
@@ -94,22 +95,20 @@ export default function GolfTransfersPage() {
           headingSubject="Golf Transfers"
           intro={GOLF_HERO_INTRO}
           journey={{ businessClassAnyRoute: true }}
-          heroBackground={{ baseName: "royal-portrush", widths: [960, 1920] }}
+          design3TownHero
+          desktopRoomy
+          design3HeroImageUrl={withBasePath("/images/hero/optimized/royal-portrush-960.webp")}
           quoteCardTitle="Airport transfer price"
           belowIntro={
             <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-[#2fbf4a] md:hidden">{GOLF_POSITIONING_LINE}</p>
           }
         />
 
-        {/* Phones: the Royal Portrush photograph under the price tool (768px+ shows it behind the hero). */}
-        <div className="md:hidden">
-          <LandingHeroMedia baseName="royal-portrush" alt={GOLF_HERO_ALT} />
-        </div>
-
-        <div className="bg-[#f3f6fa] pb-16 text-navy">
+        <div className="bg-[#f3f6fa] pb-16 text-[#071c38]">
           <div className="mx-auto w-full max-w-[1200px] px-[clamp(16px,4vw,32px)] pt-3">
             <p className="text-right text-[11px] text-[#4a5568]">
-              <a href={GOLF_HERO_CREDIT.sourceUrl} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:underline">
+              <span className="sr-only">Hero photograph: {GOLF_HERO_ALT}. </span>
+              <a href={GOLF_HERO_CREDIT.sourceUrl} target="_blank" rel="noopener noreferrer" className="!text-[#4a5568] underline-offset-2 hover:underline [-webkit-text-fill-color:#4a5568]">
                 {GOLF_HERO_CREDIT.text}
               </a>
             </p>
@@ -125,9 +124,9 @@ export default function GolfTransfersPage() {
               Two ways to book
             </h2>
             <div className="mt-7 grid gap-6 md:grid-cols-2">
-              <div className="flex min-w-0 flex-col items-start gap-3 rounded-[20px] bg-navy p-6 text-white sm:p-[30px]">
+              <div className="flex min-w-0 flex-col items-start gap-3 rounded-[20px] bg-[#071c38] p-6 text-white sm:p-[30px]">
                 <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-[#2fbf4a]">Personalised quote</p>
-                <h3 className="text-[22px] font-extrabold leading-tight">Planning a golf trip?</h3>
+                <h3 className="text-[22px] font-extrabold leading-tight !text-white [-webkit-text-fill-color:#ffffff]">Planning a golf trip?</h3>
                 <p className="text-[#e3eaf3]">
                   Tell us your dates, courses and party. We reply with a personalised quote, which you can accept and pay securely by card.
                 </p>
@@ -239,7 +238,7 @@ export default function GolfTransfersPage() {
             <h2 id="golf-more-courses" className={H2}>
               More courses in Northern Ireland
             </h2>
-            <ul className="mt-6 grid grid-cols-[repeat(auto-fill,minmax(min(100%,230px),1fr))] gap-4">
+            <ul className="mt-6 grid grid-cols-[repeat(auto-fill,minmax(min(100%,150px),1fr))] sm:grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
               {GOLF_MORE_COURSES.map((c) => (
                 <li key={c.name} className={`${CARD} !p-5`}>
                   <p className="font-extrabold">{c.name}</p>
@@ -273,12 +272,12 @@ export default function GolfTransfersPage() {
                 Plan my golf trip
               </a>
             </div>
-            <div className="flex min-w-0 flex-col items-start gap-3 rounded-[20px] bg-navy p-6 text-white sm:p-[30px] md:col-span-2">
+            <div className="flex min-w-0 flex-col items-start gap-3 rounded-[20px] bg-[#071c38] p-6 text-white sm:p-[30px] md:col-span-2">
               <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-[#2fbf4a]">Business Class</p>
               <p className="max-w-[720px] text-[#e3eaf3]">
                 A Business Class executive car can be requested for your golf transportation, subject to availability. Tell us in your enquiry.
               </p>
-              <Link href="/business-class/" className="font-bold text-white underline decoration-[#2fbf4a] decoration-2 underline-offset-4">
+              <Link href="/business-class/" className="inline-flex min-h-11 items-center font-bold text-white underline decoration-[#2fbf4a] decoration-2 underline-offset-4">
                 About Business Class
               </Link>
             </div>
@@ -349,8 +348,8 @@ export default function GolfTransfersPage() {
 
           {/* 12. Final call to action and useful pages */}
           <section className={SECTION} aria-labelledby="golf-cta">
-            <div className="flex flex-col items-start gap-4 rounded-[24px] bg-navy p-6 text-white sm:p-10">
-              <h2 id="golf-cta" className={`${H2} !text-white`}>
+            <div className="flex flex-col items-start gap-4 rounded-[24px] bg-[#071c38] p-6 text-white sm:p-10">
+              <h2 id="golf-cta" className={`${H2} !text-white [-webkit-text-fill-color:#ffffff]`}>
                 Ready to plan your golf trip?
               </h2>
               <div className="flex flex-wrap gap-3">

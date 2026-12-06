@@ -24,6 +24,8 @@
   line-height: 1.1;
   overflow-wrap: break-word;
   text-wrap: balance;
+  color: #ffffff;
+  -webkit-text-fill-color: #ffffff;
 }
 .lead {
   color: #e3eaf3;
@@ -101,6 +103,7 @@
   font-size: 18px;
   font-weight: 800;
   color: #ffffff;
+  -webkit-text-fill-color: #ffffff;
 }
 .field {
   display: flex;
@@ -342,4 +345,21 @@ textarea.control {
   width: 1px;
   height: 1px;
   overflow: hidden;
+}
+
+/* Phones use the light Design 3 theme, which recolours every label in <main> navy.
+   This form stays a navy panel, so its labels and legend stay light (higher specificity). */
+:global(html) .form.form label:not(.check),
+:global(html) .form.form legend {
+  color: #e3eaf3 !important;
+  -webkit-text-fill-color: #e3eaf3 !important;
+}
+:global(html) .form.form .check,
+:global(html) .form.form .check span {
+  color: #e3eaf3 !important;
+  -webkit-text-fill-color: #e3eaf3 !important;
+}
+:global(html) .form.form .check a {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
 }

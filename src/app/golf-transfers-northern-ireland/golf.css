@@ -1,0 +1,8 @@
+/* Golf Transfers only (owner-approved mock-up, 6 Dec 2026): main section headings in
+   Cormorant 600, at least 28px on phones. The site-wide rule sets headings in <main> to
+   the sans font, so this page's headings opt back in with a stronger selector. */
+html body main.golf-transfers.golf-transfers .golf-display.golf-display.golf-display.golf-display.golf-display {
+  font-family: var(--font-cormorant), "Cormorant Garamond", Georgia, serif !important;
+  font-weight: 600 !important;
+  letter-spacing: 0 !important;
+}
