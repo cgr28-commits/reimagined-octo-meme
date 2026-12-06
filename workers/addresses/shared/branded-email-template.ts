@@ -35,6 +35,14 @@ export const BRAND_WHATSAPP_HANDLE = "@belfasttaxi";
 /** Click-to-chat link: the number is only ever in the href, never shown (existing rule). */
 export const BRAND_WHATSAPP_URL = businessWhatsAppChatUrl();
 export const BRAND_LOGO_URL = `${BRAND_WEBSITE_URL}/logo-email-wide.png`;
+/**
+ * Whole email header as one image: navy background, logo and emerald rule built in
+ * (1200×178, shown at 600×89). Mail apps in dark mode (Gmail on iPhone) recolour a
+ * navy cell to pale, which hid the white lettering of the transparent logo; they do
+ * not recolour images, so the header now looks the same in light and dark mode.
+ * The original logo files are unchanged.
+ */
+export const BRAND_HEADER_IMAGE_URL = `${BRAND_WEBSITE_URL}/email/header-navy.png`;
 export const BRAND_PAYMENT_BADGES_URL = `${BRAND_WEBSITE_URL}/email/payment-methods.png`;
 
 export type EmailStatusTone = "ok" | "info" | "warn" | "stop";
@@ -174,8 +182,8 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
 <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">${escapeEmailHtml(s.preheader ?? "")}</div>
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:${BRAND_NAVY};" bgcolor="${BRAND_NAVY}"><tr><td align="center" style="padding:24px 10px;">
 <table role="presentation" class="card" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:${BRAND_WHITE};border-radius:18px;overflow:hidden;" bgcolor="${BRAND_WHITE}">
-<tr><td align="center" style="background:${BRAND_NAVY};padding:26px 24px 20px;border-bottom:3px solid ${BRAND_EMERALD};" bgcolor="${BRAND_NAVY}">
-<a href="${BRAND_WEBSITE_URL}/" style="text-decoration:none;"><img src="${BRAND_LOGO_URL}" alt="My Airport Taxi NI" width="228" style="display:block;width:228px;max-width:80%;height:auto;margin:0 auto;border:0;color:${BRAND_WHITE};font:700 16px ${SANS};"></a></td></tr>
+<tr><td align="center" style="background:${BRAND_NAVY};padding:0;line-height:0;font-size:0;" bgcolor="${BRAND_NAVY}">
+<a href="${BRAND_WEBSITE_URL}/" style="text-decoration:none;display:block;"><img src="${BRAND_HEADER_IMAGE_URL}" alt="My Airport Taxi NI" width="600" style="display:block;width:100%;max-width:600px;height:auto;margin:0 auto;border:0;color:${BRAND_WHITE};font:700 16px ${SANS};"></a></td></tr>
 <tr><td class="pad" style="padding:30px 36px 8px;">
 <div style="font:700 12px/1.3 ${SANS};letter-spacing:.12em;text-transform:uppercase;color:${GREEN_TEXT};margin-bottom:10px;">${escapeEmailHtml(s.eyebrow)}</div>
 <h1 style="margin:0 0 14px;font:700 28px/1.2 ${SERIF};color:${BRAND_NAVY};">${escapeEmailHtml(s.headline)}</h1>

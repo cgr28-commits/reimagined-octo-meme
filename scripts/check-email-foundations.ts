@@ -183,7 +183,7 @@ async function owner(path: string, init: RequestInit = {}, key = "owner-key-123"
 async function main() {
   console.log("=== E1. Template: brand, footer rule, escaping, plain text ===");
   const r = renderBrandedEmail(spec());
-  for (const must of ["#071C38", "#2FBF4A", "logo-email-wide.png", "@belfasttaxi", "www.myairporttaxini.co.uk", "Terms", "Privacy", 'name="color-scheme" content="light"'])
+  for (const must of ["#071C38", "#2FBF4A", "email/header-navy.png", "@belfasttaxi", "www.myairporttaxini.co.uk", "Terms", "Privacy", 'name="color-scheme" content="light"'])
     assert.ok(r.html.includes(must), must);
   const visible = r.html.replace(/<[^>]+>/g, " ");
   assert.doesNotMatch(visible, PHONE_NUMBER_PATTERN, "no telephone number in visible HTML");
@@ -195,6 +195,12 @@ async function main() {
   assert.doesNotMatch(evil.html, /<script>|javascript:/, "text escaped, unsafe links replaced");
   assert.match(renderBrandedEmail(spec({ unsubscribeUrl: "https://www.myairporttaxini.co.uk/unsubscribe/x" })).html, /Unsubscribe/);
   assert.match(r.html, /color:#071C38;-webkit-text-fill-color:#071C38;text-decoration:none;">Manage your booking/, "navy text on the emerald button");
+  // Header image has its navy background built in (no transparency), so dark mode cannot hide the logo.
+  const png = readFileSync("public/email/header-navy.png");
+  assert.equal(png.readUInt32BE(16), 1200, "header image 1200px wide (600 at 2x)");
+  assert.equal(png[25], 2, "header image is solid RGB, no transparent background");
+  assert.match(r.html, /<img src="https:\/\/www\.myairporttaxini\.co\.uk\/email\/header-navy\.png"[^>]*width="600"/);
+  assert.doesNotMatch(r.html, /logo-email-wide\.png/, "the transparent logo is no longer used in emails");
   const wa = renderBrandedEmail(spec({ button: { label: "Message us on WhatsApp", url: "https://wa.me/447549815538" } }));
   assert.doesNotMatch(wa.text, /7549|wa\.me/, "plain text shows WhatsApp @belfasttaxi, never the number");
   assert.match(wa.text, /Message us on WhatsApp: WhatsApp @belfasttaxi/);
