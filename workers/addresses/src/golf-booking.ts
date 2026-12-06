@@ -285,6 +285,8 @@ export async function retryGolfCalendar(
 ): Promise<{ ok: boolean; status: string; eventIds: string[] }> {
   const store = env.TRACKING_STORE;
   if (!store || !record.golf) return { ok: false, status: "not_configured", eventIds: [] };
+  // Test golf bookings never write to the owner's real diary.
+  if (record.golf.isTest) return { ok: false, status: "test_booking", eventIds: [] };
   const eventIds: string[] = [];
   for (const journey of [...record.golf.journeys].sort((a, b) => a.number - b.number)) {
     const ref = golfJourneyReference(payment.paymentReference, journey.number);

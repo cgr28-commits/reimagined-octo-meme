@@ -367,6 +367,8 @@ export type BespokeQuoteRecord = {
   payments: BespokePaymentEntry[];
   /** Golf: bank transfer / cash amounts recorded by the owner (audit trail). */
   manualPayments?: BespokeManualPaymentEntry[];
+  /** Golf: the single cancellation / refund of a paid golf booking. */
+  golfCancellation?: GolfCancellation;
   review?: BespokeReview;
   bookingReference?: string;
   history: BespokeHistoryEntry[];
@@ -851,7 +853,24 @@ export type BespokeQuoteAction =
       confirmed: boolean;
     }
   /** Golf: void a manual entry recorded by mistake (only before paid in full). */
-  | { type: "owner_void_manual_payment"; entryId: string; note: string };
+  | { type: "owner_void_manual_payment"; entryId: string; note: string }
+  /** Golf: cancel a PAID / CONFIRMED booking (all journeys), with or without an external refund. */
+  | {
+      type: "owner_cancel_golf_booking";
+      requestId: string;
+      mode: "no_refund" | "external_refund";
+      refundAmountGbp?: number;
+      refundMethod?: ManualPaymentMethod;
+      refundedDate?: string;
+      refundedTime?: string;
+      refundReference?: string;
+      note: string;
+      moneyReturnedConfirmed: boolean;
+      notifyCustomer: boolean;
+      confirmed: boolean;
+    }
+  /** Golf: the Worker closed every journey for the recorded cancellation. */
+  | { type: "system_golf_cancellation_done"; requestId: string; journeysCancelled: number; calendarEventsCancelled: number; warnings: string[] };
 
 export type BespokeTransitionResult =
   | { ok: true; record: BespokeQuoteRecord; changed: boolean; outcome?: string }
@@ -924,6 +943,38 @@ export const GOLF_TEST_PAYMENT_PREFIX = "GOLF-TEST-";
 /** Payment reference of the single paid record a manual golf payment creates. */
 export function manualPaymentReference(quoteReference: string, isTest = false): string {
   return `${isTest ? GOLF_TEST_PAYMENT_PREFIX : ""}${quoteReference}-MAN`;
+}
+
+/**
+ * Golf: one cancellation for the whole booking (master + every journey). Recorded in
+ * the Durable Object first (audit), then the Worker closes the jobs, calendar entries
+ * and booking records, and marks it complete. Never moves money: an external refund
+ * is only recorded after the owner confirms the money has already been returned.
+ */
+export type GolfCancellation = {
+  requestId: string;
+  mode: "no_refund" | "external_refund";
+  refundAmountGbp: number;
+  refundMethod?: ManualPaymentMethod;
+  /** When the money was returned (ISO), external refunds only. */
+  refundedAt?: string;
+  refundReference?: string;
+  /** PRIVATE reason / note. */
+  note: string;
+  moneyReturnedConfirmed: boolean;
+  notifyCustomer: boolean;
+  recordedAt: string;
+  recordedBy: "owner";
+  /** Set by the Worker once every journey is closed. */
+  completedAt?: string;
+  journeysCancelled?: number;
+  calendarEventsCancelled?: number;
+  warnings?: string[];
+};
+
+/** Golf booking that money has been taken for (online or manual), and not yet cancelled. */
+export function golfPaidPayment(record: Pick<BespokeQuoteRecord, "payments">): BespokePaymentEntry | undefined {
+  return [...record.payments].reverse().find((p) => p.outcome === "accepted");
 }
 
 /** Statuses in which the owner may record a manual payment. */
@@ -1444,6 +1495,95 @@ export function applyBespokeQuoteAction(
       ];
       delete record.paymentAttempt;
       return commit("owner", "PAID", `${entry.id}: ${label} received — paid in full (£${agreed.toFixed(2)})`, "paid_in_full");
+    }
+
+    case "owner_cancel_golf_booking": {
+      if (!record.golf) return fail("not_golf", "Only golf bookings use this cancellation.", 400);
+      const requestId = typeof action.requestId === "string" ? action.requestId : "";
+      if (!/^[A-Za-z0-9_-]{8,100}$/.test(requestId)) return fail("invalid_input", "Invalid form id.", 400);
+      if (record.golfCancellation) {
+        return record.golfCancellation.requestId === requestId
+          ? unchanged("duplicate_request")
+          : fail("already_cancelled", "This golf booking has already been cancelled.");
+      }
+      if (action.confirmed !== true) return fail("not_confirmed", "Confirm the cancellation first.", 400);
+      if (from !== "PAID" && from !== "CONFIRMED") {
+        return fail("invalid_status", "Only a paid golf booking is cancelled here. Unpaid enquiries use Decline.");
+      }
+      const payment = golfPaidPayment(record);
+      if (!payment) return fail("no_payment", "No accepted payment on this booking.");
+      const cancelNote = note(action.note);
+      if (!cancelNote) return fail("invalid_input", "Add the reason for the cancellation.", 400);
+      let refundAmount = 0;
+      let refundedAt: string | undefined;
+      let refundMethod: ManualPaymentMethod | undefined;
+      if (action.mode === "external_refund") {
+        if (!payment.manual) {
+          return fail("card_payment", "This booking was paid by card. Card refunds are not available here yet.", 400);
+        }
+        if (action.moneyReturnedConfirmed !== true) {
+          return fail("not_returned", "Record a refund only after the money has been returned to the customer.", 400);
+        }
+        if (!MANUAL_PAYMENT_METHODS.includes(action.refundMethod as ManualPaymentMethod)) {
+          return fail("invalid_input", "Choose how the money was returned.", 400);
+        }
+        refundMethod = action.refundMethod;
+        const amount = money(action.refundAmountGbp);
+        if (amount === null || amount <= 0) return fail("invalid_input", "Enter the amount returned.", 400);
+        if (Math.round(amount * 100) > Math.round(payment.amountGbp * 100)) {
+          return fail("over_refund", `The refund cannot be more than the £${payment.amountGbp.toFixed(2)} paid.`, 400);
+        }
+        refundAmount = amount;
+        const ok = /^\d{4}-\d{2}-\d{2}$/.test(action.refundedDate ?? "") && /^([01]\d|2[0-3]):[0-5]\d$/.test(action.refundedTime ?? "");
+        const when = ok ? parseLondonLocalDateTime(action.refundedDate!, action.refundedTime!) : null;
+        if (!when) return fail("invalid_input", "Enter when the money was returned.", 400);
+        if (when.getTime() > now.getTime() + 10 * 60_000) return fail("invalid_input", "The refund date cannot be in the future.", 400);
+        refundedAt = when.toISOString();
+      } else if (action.mode !== "no_refund") {
+        return fail("invalid_input", "Choose cancel without refund, or cancel and record a refund.", 400);
+      }
+      if (isTooLongInput(action.refundReference, TEXT_LIMITS.reference)) return fail("invalid_input", "The reference is too long.", 400);
+      const refundReference = note(action.refundReference, TEXT_LIMITS.reference);
+      record.golfCancellation = {
+        requestId,
+        mode: action.mode,
+        refundAmountGbp: refundAmount,
+        ...(refundMethod ? { refundMethod } : {}),
+        ...(refundedAt ? { refundedAt } : {}),
+        ...(refundReference ? { refundReference } : {}),
+        note: cancelNote,
+        moneyReturnedConfirmed: action.mode === "external_refund",
+        notifyCustomer: action.notifyCustomer === true,
+        recordedAt: at,
+        recordedBy: "owner",
+      };
+      if (refundAmount > 0 && Math.round(refundAmount * 100) === Math.round(payment.amountGbp * 100)) {
+        payment.refundedManuallyAt = refundedAt ?? at;
+        payment.refundNote = `Golf cancellation: £${refundAmount.toFixed(2)} returned by ${MANUAL_PAYMENT_METHOD_LABELS[refundMethod!].toLowerCase()}`;
+      }
+      delete record.paymentAttempt;
+      return commit(
+        "owner",
+        "CANCELLED",
+        action.mode === "external_refund"
+          ? `golf booking cancelled — £${refundAmount.toFixed(2)} returned by ${MANUAL_PAYMENT_METHOD_LABELS[refundMethod!].toLowerCase()}`
+          : "golf booking cancelled — no refund",
+        "cancelled",
+      );
+    }
+
+    case "system_golf_cancellation_done": {
+      const c = record.golfCancellation;
+      if (!c || c.requestId !== action.requestId) return fail("not_found", "Cancellation not found.", 404);
+      if (c.completedAt) return unchanged("already_done");
+      record.golfCancellation = {
+        ...c,
+        completedAt: at,
+        journeysCancelled: action.journeysCancelled,
+        calendarEventsCancelled: action.calendarEventsCancelled,
+        ...(action.warnings.length ? { warnings: action.warnings.slice(0, 10).map((w) => String(w).slice(0, 300)) } : {}),
+      };
+      return commit("system", from, `golf cancellation complete: ${action.journeysCancelled} journeys closed`);
     }
 
     case "owner_void_manual_payment": {

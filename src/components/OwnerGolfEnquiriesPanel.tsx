@@ -35,6 +35,7 @@ import {
 } from "../../shared/golf-enquiry";
 import { formatUkDate, formatUkInstant } from "../../shared/uk-time";
 import GolfManualPaymentCard from "./golf/GolfManualPaymentCard";
+import GolfCancelCard from "./golf/GolfCancelCard";
 
 type Props = { ownerKey: string };
 
@@ -45,6 +46,13 @@ const GROUPS: Array<{ id: string; label: string; statuses: BespokeQuoteStatus[] 
   { id: "confirmed", label: "Confirmed paid bookings", statuses: ["CONFIRMED"] },
   { id: "closed", label: "Closed", statuses: ["DECLINED", "CUSTOMER_DECLINED", "EXPIRED", "CANCELLED", "REFUND_REQUIRED"] },
 ];
+
+const UNPAID_STATUSES = ["NEW", "REVIEWING", "QUOTED", "EXPIRED", "CUSTOMER_DECLINED"];
+
+/** Status chip: a part-paid enquiry says so instead of "New" / "Quoted". */
+function ownerStatusLabel(status: BespokeQuoteStatus, partPaid: boolean): string {
+  return partPaid && UNPAID_STATUSES.includes(status) ? "Part paid — awaiting balance" : BESPOKE_QUOTE_OWNER_STATUS_LABELS[status];
+}
 
 /** Part paid by bank transfer / cash (not yet in full) → "Awaiting payment". */
 function groupOf(i: BespokeQuoteOwnerSummary): string | undefined {
@@ -171,7 +179,7 @@ export default function OwnerGolfEnquiriesPanel({ ownerKey }: Props) {
                 <button type="button" onClick={() => setSelected(item.reference)} className={`${card} block text-left hover:border-white/25`}>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold text-white">
-                      {BESPOKE_QUOTE_OWNER_STATUS_LABELS[item.status]}
+                      {ownerStatusLabel(item.status, item.manualReceivedGbp !== undefined)}
                     </span>
                     {item.reviewOpen ? (
                       <span className="rounded-full bg-amber-500/25 px-2.5 py-1 text-xs font-semibold text-amber-100">Payment review</span>
@@ -371,7 +379,11 @@ function GolfDetail({ ownerKey, reference, onBack }: { ownerKey: string; referen
 
       <div className={card}>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold text-white">{r.statusLabel}</span>
+          <span className="rounded-full bg-white/10 px-2.5 py-1 text-xs font-semibold text-white">
+            {(r.manualPayments ?? []).some((p) => !p.voidedAt) && !r.payments.some((p) => p.outcome === "accepted")
+              ? ownerStatusLabel(r.status, true)
+              : r.statusLabel}
+          </span>
           <span className="text-xs text-white/55">{GOLF_REQUEST_TYPE_LABELS[g.requestType]}</span>
           {g.isTest ? <span className="rounded-full bg-sky-500/20 px-2.5 py-1 text-xs font-semibold text-sky-100">Test</span> : null}
           {g.busyPeriod ? <span className="rounded-full bg-amber-500/20 px-2.5 py-1 text-xs font-semibold text-amber-100">Busy period</span> : null}
@@ -610,6 +622,17 @@ function GolfDetail({ ownerKey, reference, onBack }: { ownerKey: string; referen
         }}
       />
 
+      <GolfCancelCard
+        ownerKey={ownerKey}
+        r={r}
+        onDone={(view, next, msg) => {
+          apply(view);
+          if (next.length) setNotifications(next);
+          setMessage(msg);
+          void reload();
+        }}
+      />
+
       {r.payments.length ? (
         <div className={card}>
           <p className={title}>Payments</p>
@@ -630,7 +653,9 @@ function GolfDetail({ ownerKey, reference, onBack }: { ownerKey: string; referen
             </div>
           ) : null}
           {r.bookingReference ? <p className="mt-2 text-sm text-white">Booking {r.bookingReference} — one job per journey in Jobs.</p> : null}
-          {calendar && r.status === "CONFIRMED" ? (
+          {g.isTest && r.status === "CONFIRMED" ? (
+            <p className="mt-1 text-xs text-white/60">Test booking: never added to the calendar.</p>
+          ) : calendar && r.status === "CONFIRMED" ? (
             <p className="mt-1 text-xs text-white/60">
               Calendar: {calendar.eventIds.length} of {journeys.length} journeys logged.
               {calendar.configured && calendar.eventIds.length < journeys.length ? (

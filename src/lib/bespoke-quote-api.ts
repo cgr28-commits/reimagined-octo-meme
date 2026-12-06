@@ -68,7 +68,22 @@ export type BespokeOwnerActionInput =
       acknowledgedDuplicates?: string[];
     }
   | { type: "owner_void_manual_payment"; entryId: string; note: string }
-  | { type: "retry_booking" };
+  | { type: "retry_booking" }
+  | { type: "retry_golf_cancellation" }
+  | {
+      type: "owner_cancel_golf_booking";
+      requestId: string;
+      mode: "no_refund" | "external_refund";
+      refundAmountGbp?: number;
+      refundMethod?: "bank_transfer" | "cash";
+      refundedDate?: string;
+      refundedTime?: string;
+      refundReference?: string;
+      note: string;
+      moneyReturnedConfirmed: boolean;
+      notifyCustomer: boolean;
+      confirmed: true;
+    };
 
 export type GolfPossibleDuplicate = {
   key: string;

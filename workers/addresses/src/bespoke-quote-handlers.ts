@@ -28,6 +28,7 @@ import {
   generateBespokeCustomerToken,
   generateBespokeQuoteReference,
   activeManualPayments,
+  golfPaidPayment,
   isBespokeQuoteExpired,
   isBespokeQuoteReference,
   manualPaymentTotals,
@@ -49,6 +50,7 @@ import {
   buildBespokeQuotationEmail,
   buildBespokeQuotationExpiredEmail,
   buildBespokeRequestAcknowledgementEmail,
+  buildGolfCancellationEmail,
   type BespokeEmail,
 } from "../shared/bespoke-quote-emails";
 import { parseOwnerTestEmails } from "../shared/golf-enquiry";
@@ -57,6 +59,7 @@ import type { BespokeDeliveryEvent, BespokeNotificationEntry, CoordinatorApplyRe
 import { verifyResendWebhookSignature } from "./owner-inbox-store";
 import { listBespokeIndex, writeBespokeIndexEntry } from "./bespoke-quote-store";
 import { possibleDuplicateJobs } from "./golf-manual-payment";
+import { closeCancelledGolfBooking } from "./golf-cancel";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { getBelfastEvent } from "./belfast-events-handlers";
 import type { LogPaidBookingCalendarFn } from "./finalize-paid-checkout";
@@ -1032,7 +1035,9 @@ type OwnerOnlyAction =
   /** Golf: read-only check before recording a manual payment (outstanding, possible duplicate jobs). */
   | { type: "check_manual_payment"; amountGbp?: number; agreedAmountGbp?: number }
   /** Paid but the booking/jobs were not created yet: try again now (idempotent). */
-  | { type: "retry_booking" };
+  | { type: "retry_booking" }
+  /** Golf: finish closing a recorded cancellation (jobs, calendar, records). Idempotent. */
+  | { type: "retry_golf_cancellation" };
 
 function buildOwnerAction(raw: Record<string, unknown>): BespokeQuoteAction | OwnerOnlyAction | null {
   switch (raw.type) {
@@ -1085,6 +1090,23 @@ function buildOwnerAction(raw: Record<string, unknown>): BespokeQuoteAction | Ow
       return { type: "owner_set_golf_busy", busyPeriod: raw.busyPeriod === true };
     case "retry_booking":
       return { type: "retry_booking" };
+    case "retry_golf_cancellation":
+      return { type: "retry_golf_cancellation" };
+    case "owner_cancel_golf_booking":
+      return {
+        type: "owner_cancel_golf_booking",
+        requestId: str(raw.requestId) ?? "",
+        mode: raw.mode === "external_refund" ? "external_refund" : raw.mode === "no_refund" ? "no_refund" : (str(raw.mode) as never),
+        refundAmountGbp: num(raw.refundAmountGbp),
+        refundMethod: str(raw.refundMethod) as never,
+        refundedDate: str(raw.refundedDate),
+        refundedTime: str(raw.refundedTime),
+        refundReference: str(raw.refundReference),
+        note: str(raw.note) ?? "",
+        moneyReturnedConfirmed: raw.moneyReturnedConfirmed === true,
+        notifyCustomer: raw.notifyCustomer === true,
+        confirmed: raw.confirmed === true,
+      };
     case "check_manual_payment":
       return { type: "check_manual_payment", amountGbp: num(raw.amountGbp), agreedAmountGbp: num(raw.agreedAmountGbp) };
     case "owner_record_manual_payment":
@@ -1134,6 +1156,10 @@ async function ownerAction(request: Request, env: ReadyEnv, origin: string | nul
     // Safe to repeat: the calendar event id is derived from the payment reference.
     const state = await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference);
     if (!state.record) return respond({ error: "Request not found" }, 404, origin);
+    if (state.record.golf?.isTest) {
+      // Test golf bookings never write to the owner's real diary.
+      return respond({ error: "Test bookings are never added to the calendar.", code: "test_booking" }, 409, origin);
+    }
     const retried = await retryBespokeCalendar(env as BespokePaymentEnv, state.record, idempotencyKey);
     const calendar = await bespokeCalendarStatus(env as BespokePaymentEnv, state.record).catch(() => null);
     return respond(
@@ -1145,6 +1171,18 @@ async function ownerAction(request: Request, env: ReadyEnv, origin: string | nul
 
   if (built.type === "resend_notification") {
     return ownerResendNotification(env, deps, origin, reference, built.kind, idempotencyKey);
+  }
+
+  if (built.type === "retry_golf_cancellation") {
+    const state = await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference);
+    if (!state.record?.golfCancellation) return respond({ error: "There is no cancellation to finish.", code: "invalid_status" }, 409, origin);
+    const finished = await finishGolfCancellation(env, deps, reference);
+    const after = await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference);
+    return respond(
+      { ok: finished.ok, changed: finished.ok, ...(finished.ok ? {} : { error: `Cancellation not finished yet (${finished.error}).`, code: "cancellation_pending" }), request: toBespokeQuoteOwnerView(after.record ?? state.record), notifications: after.notifications },
+      finished.ok ? 200 : 409,
+      origin,
+    );
   }
 
   if (built.type === "retry_booking") {
@@ -1244,6 +1282,10 @@ async function ownerAction(request: Request, env: ReadyEnv, origin: string | nul
     }
     // Owner accepted a reviewed payment, or recorded the final manual payment:
     // create the booking (Jobs + Calendar + confirmation email), then confirm.
+    if (built.type === "owner_cancel_golf_booking" && result.record.golfCancellation && !result.record.golfCancellation.completedAt) {
+      const finished = await finishGolfCancellation(env, deps, reference);
+      if (!finished.ok) console.error("golf cancellation not finished", reference, finished.error);
+    }
     if ((built.type === "owner_resolve_review" || built.type === "owner_record_manual_payment") && result.record.status === "PAID") {
       const booked = await completeBespokeBooking(env as BespokePaymentEnv, deps, reference);
       if (!booked.ok) console.error("bespoke booking after review failed", reference, booked.error);
@@ -1265,6 +1307,56 @@ async function ownerAction(request: Request, env: ReadyEnv, origin: string | nul
     200,
     origin,
   );
+}
+
+/**
+ * Golf: close every journey of a recorded cancellation, then (once) email the
+ * customer if the owner asked. Leased per quotation so two clicks never run it twice
+ * at the same time; each step is idempotent so a retry only finishes what is left.
+ */
+async function finishGolfCancellation(
+  env: ReadyEnv,
+  deps: BespokeQuoteDeps,
+  reference: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const token = crypto.randomUUID();
+  const lease = await callCoordinator<{ acquired?: boolean }>(env.BESPOKE_QUOTE_COORDINATOR, `quote:${reference}`, "lease", {
+    name: "golf-cancel",
+    token,
+    ttlMs: 5 * 60_000,
+  }).catch(() => ({ acquired: false }));
+  if (!lease.acquired) return { ok: false, error: "cancellation_in_progress" };
+  try {
+    const state = await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference);
+    const record = state.record;
+    const c = record?.golfCancellation;
+    if (!record || !c) return { ok: false, error: "not_found" };
+    const payment = golfPaidPayment(record);
+    if (!payment) return { ok: false, error: "no_payment" };
+    if (!c.completedAt) {
+      const closed = await closeCancelledGolfBooking(env as never, record, payment);
+      if (!closed.ok) return { ok: false, error: closed.error ?? "close_failed" };
+      const done = await applyAction(env, deps, reference, {
+        type: "system_golf_cancellation_done",
+        requestId: c.requestId,
+        journeysCancelled: closed.journeysCancelled,
+        calendarEventsCancelled: closed.calendarEventsCancelled,
+        warnings: closed.warnings,
+      });
+      if (!done.ok) return { ok: false, error: `mark_done_${done.code}` };
+    }
+    if (c.notifyCustomer) {
+      const latest = (await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference)).record ?? record;
+      await sendOnce(env, deps, reference, `golf-cancellation:${c.requestId}`, "golf_cancellation", "customer", () => ({
+        ...buildGolfCancellationEmail(latest, latest.bookingReference ?? reference),
+        to: latest.customer.email,
+        toName: latest.customer.name,
+      })).catch(() => undefined);
+    }
+    return { ok: true };
+  } finally {
+    await callCoordinator(env.BESPOKE_QUOTE_COORDINATOR, `quote:${reference}`, "lease-release", { name: "golf-cancel", token }).catch(() => undefined);
+  }
 }
 
 /**
