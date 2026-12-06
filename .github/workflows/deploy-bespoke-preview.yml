@@ -447,7 +447,7 @@ jobs:
     timeout-minutes: 10
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ env.STAGING_ACCOUNT_ID }}
+      CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
       WORKER_URL: https://reimagined-octo-meme-bespoke-preview.my-airport-taxi-ni-staging.workers.dev
       SITE_ORIGIN: https://matni-bespoke-preview.pages.dev
     steps:
