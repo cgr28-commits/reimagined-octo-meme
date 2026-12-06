@@ -22,7 +22,7 @@
 
 name: Deploy Bespoke Preview (isolated account)
 # The run title shows the Resend test mode, so the owner can see it before approving.
-run-name: "Deploy Bespoke Preview — resend_test=${{ inputs.resend_test || 'off' }}"
+run-name: "Deploy Bespoke Preview — resend_test=${{ inputs.resend_test || 'off' }}${{ inputs.diagnose && ' — DIAGNOSE ONLY' || '' }}"
 
 "on":
   workflow_dispatch:
@@ -35,6 +35,10 @@ run-name: "Deploy Bespoke Preview — resend_test=${{ inputs.resend_test || 'off
           - "off"
           - "dry-run"
           - "send-one"
+      diagnose:
+        description: "Diagnose the staging Worker only (no deploy, nothing sent)"
+        type: boolean
+        default: false
   push:
     branches:
       - claude/serene-hamilton-4c65sj
@@ -54,6 +58,7 @@ env:
 
 jobs:
   preview:
+    if: github.event_name != 'workflow_dispatch' || inputs.diagnose != true
     runs-on: ubuntu-latest
     outputs:
       worker_ready: ${{ steps.worker.outputs.url != '' }}
@@ -433,3 +438,56 @@ jobs:
             if [ "$CODE" = "200" ]; then echo "Deleted $name."; else echo "::warning::$name overwritten (unusable) but not deleted (HTTP $CODE)."; fi
           done
           echo "Resend itself is not touched: the owner removes the test webhook and revokes the test key in the test account."
+
+  # Diagnose-only (owner request, 6 Dec 2026): find the real cause of staging failures. No deploy,
+  # no email, no Resend. Staging account only. Uses: 1 KV list, 1 KV read, 1 KV write (60 s expiry).
+  diagnose:
+    if: github.event_name == 'workflow_dispatch' && inputs.diagnose == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ env.STAGING_ACCOUNT_ID }}
+      WORKER_URL: https://reimagined-octo-meme-bespoke-preview.my-airport-taxi-ni-staging.workers.dev
+      SITE_ORIGIN: https://matni-bespoke-preview.pages.dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install wrangler (pinned)
+        run: npm --prefix workers/addresses ci
+      - name: Diagnose
+        run: |
+          set -uo pipefail
+          W="$GITHUB_WORKSPACE/workers/addresses/node_modules/.bin/wrangler"
+          cd "$(mktemp -d)"   # empty folder, no Worker config: only named staging resources are used
+          echo "== 1. Public endpoint the deploy check uses"
+          curl -s -o body.txt -w "HTTP %{http_code}\n" -H "Origin: $SITE_ORIGIN" "$WORKER_URL/events/public"; head -c 600 body.txt; echo
+          echo "== 2. Worker errors while calling it (live log, 60 s)"
+          ( timeout 60 "$W" tail "$PREVIEW_WORKER_NAME" --format json > tail.json 2> tail.err ) &
+          sleep 12
+          for i in 1 2 3; do curl -s -o /dev/null -w "events/public HTTP %{http_code}\n" -H "Origin: $SITE_ORIGIN" "$WORKER_URL/events/public"; sleep 3; done
+          PK="$(openssl rand -hex 32)"; echo "::add-mask::$PK"
+          printf '{"EMAIL_CENTRE_PROOF_KEY":"%s"}' "$PK" > s.json; "$W" secret bulk s.json --name "$PREVIEW_WORKER_NAME" >/dev/null 2>&1; rm -f s.json
+          sleep 20
+          for i in 1 2 3; do
+            curl -s -w "\nEmail Centre list HTTP %{http_code}\n" -H "X-Proof-Key: $PK" "$WORKER_URL/__proof/email-centre/owner?path=%2Fowner%2Femail-centre%3Ftests%3D1" | head -c 900; echo; sleep 3
+          done
+          wait
+          node -e '
+            const lines=require("fs").readFileSync("tail.json","utf8").split("\n").filter(Boolean);
+            let n=0; for (const l of lines) { let e; try { e=JSON.parse(l);} catch { continue; }
+              const ex=(e.exceptions||[]).map(x=>x.message).join(" | "); const logs=(e.logs||[]).filter(x=>x.level==="error"||x.level==="warn").map(x=>[].concat(x.message).join(" ")).join(" | ");
+              if (e.outcome!=="ok" || ex || logs) { n++; if (n<=12) console.log(`${e.event?.request?.url ?? e.event?.cron ?? "?"} outcome=${e.outcome} ${ex?"EXCEPTION: "+ex.slice(0,400):""} ${logs?"LOG: "+logs.slice(0,400):""}`); } }
+            console.log(`${lines.length} events captured, ${n} with errors`);' || true
+          head -c 400 tail.err; echo
+          echo "== 3. Staging KV operations (1 list, 1 read, 1 write with 60 s expiry)"
+          NS="$("$W" kv namespace list 2>/dev/null | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{const n=JSON.parse(d).find(x=>x.title==="matni-bespoke-preview-tracking");process.stdout.write(n?n.id:"")})')"
+          [ -n "$NS" ] || echo "tracking namespace not found"
+          "$W" kv key list --namespace-id "$NS" --remote --prefix "zz-diagnose-" > l.out 2>&1; echo "list: exit $? $(tail -c 300 l.out | tr '\n' ' ')"
+          "$W" kv key get "zz-diagnose-none" --namespace-id "$NS" --remote > g.out 2>&1; echo "read: exit $? $(tail -c 300 g.out | tr '\n' ' ')"
+          "$W" kv key put "zz-diagnose-$(date +%s)" "1" --namespace-id "$NS" --remote --ttl 60 > p.out 2>&1; echo "write: exit $? $(tail -c 300 p.out | tr '\n' ' ')"
+          echo "== 4. Close the proof route again"
+          printf '{"EMAIL_CENTRE_PROOF_KEY":"%s"}' "$(openssl rand -hex 32)" > s.json; "$W" secret bulk s.json --name "$PREVIEW_WORKER_NAME" >/dev/null 2>&1 && echo "proof route closed"; rm -f s.json
