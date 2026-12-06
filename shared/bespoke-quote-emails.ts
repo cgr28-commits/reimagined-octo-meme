@@ -24,6 +24,8 @@ import {
 import {
   BESPOKE_QUOTE_CATEGORY_LABELS,
   BUSINESS_CLASS_REQUEST_SERVICE_LABELS,
+  MANUAL_PAYMENT_METHOD_LABELS,
+  type BespokePaymentEntry,
   type BespokeQuoteRecord,
 } from "./bespoke-quote";
 import { formatUkDate, formatUkInstant } from "./uk-time";
@@ -308,8 +310,9 @@ export function buildBespokeQuotationExpiredEmail(record: BespokeQuoteRecord): B
 
 export function buildBespokeBookingConfirmationEmail(
   record: BespokeQuoteRecord,
-  details: { bookingReference: string; amountPaidGbp: number },
+  details: { bookingReference: string; amountPaidGbp: number; payment?: BespokePaymentEntry },
 ): BespokeEmail {
+  if (record.golf) return buildGolfBookingConfirmationEmail(record, details);
   const amount = gbp(details.amountPaidGbp);
   const subject = `Booking confirmed — ${details.bookingReference}`;
   const lines = journeyLines(record);
@@ -453,4 +456,73 @@ export function buildGolfAcknowledgementEmail(record: BespokeQuoteRecord): Bespo
     footer,
   );
   return { subject: GOLF_ACKNOWLEDGEMENT_SUBJECT, text, html };
+}
+
+// ---------------------------------------------------------------------------
+// Golf booking confirmation (online or manual payment) — full itinerary + payment
+// ---------------------------------------------------------------------------
+
+export const GOLF_CONFIRMATION_SUBJECT_PREFIX = "Your golf transfers are confirmed";
+
+function golfPaymentLines(details: { amountPaidGbp: number; payment?: BespokePaymentEntry }): Array<[string, string]> {
+  const p = details.payment;
+  const method = p?.manual
+    ? p.manual.methods.map((m, i) => (i === 0 ? MANUAL_PAYMENT_METHOD_LABELS[m] : MANUAL_PAYMENT_METHOD_LABELS[m].toLowerCase())).join(" and ")
+    : "Card (paid online)";
+  const receivedAt = p?.manual?.receivedAt ?? p?.recordedAt;
+  const lines: Array<[string, string]> = [
+    ["Amount paid", `${gbp(details.amountPaidGbp)} — paid in full`],
+    ["Payment method", method],
+  ];
+  if (receivedAt) lines.push(["Payment received", formatUkInstant(receivedAt, { includeYear: true })]);
+  const refs = p?.manual?.references ?? [];
+  if (refs.length > 0) lines.push(["Your payment reference", refs.join(", ")]);
+  return lines;
+}
+
+export function buildGolfBookingConfirmationEmail(
+  record: BespokeQuoteRecord,
+  details: { bookingReference: string; amountPaidGbp: number; payment?: BespokePaymentEntry },
+): BespokeEmail {
+  const name = firstName(record.customer.name);
+  const subject = `${GOLF_CONFIRMATION_SUBJECT_PREFIX} — ${details.bookingReference} | My Airport Taxi NI`;
+  const itinerary = golfLines(record);
+  const payment = golfPaymentLines(details);
+  const intro = "Thank you — we have received your payment and your golf transfers are confirmed.";
+  const driver = "We will send your driver's details closer to each pickup time.";
+  const change = "Need to change something? Reply to this email and quote your booking reference.";
+  const signature = ["Kind regards,", "My Airport Taxi NI", "Private Golf & Airport Transfers", "www.myairporttaxini.co.uk"];
+  const text = [
+    `Hi ${name},`,
+    "",
+    intro,
+    driver,
+    "",
+    `Booking reference: ${details.bookingReference}`,
+    "",
+    "Your itinerary",
+    ...linesText(itinerary),
+    "",
+    "Payment",
+    ...linesText(payment),
+    "",
+    change,
+    "",
+    ...signature,
+  ].join("\n");
+  const footer = `<p style="margin:24px 0 0;">${signature.map((l) => escapeHtml(l)).join("<br/>")}</p>`;
+  const html = shell(
+    "Golf transfers confirmed",
+    `<p style="margin:0 0 12px;">Hi ${escapeHtml(name)},</p>
+     <p style="margin:0 0 12px;"><strong style="color:#fff;">${escapeHtml(intro)}</strong></p>
+     <p style="margin:0 0 16px;">${escapeHtml(driver)}</p>
+     <p style="margin:0 0 16px;">Booking reference: <strong style="color:#fff;">${escapeHtml(details.bookingReference)}</strong></p>
+     <p style="margin:0 0 8px;font-weight:700;color:#fff;">Your itinerary</p>
+     ${linesHtml(itinerary)}
+     <p style="margin:16px 0 8px;font-weight:700;color:#fff;">Payment</p>
+     ${linesHtml(payment)}
+     <p style="margin:16px 0 0;">${escapeHtml(change)}</p>`,
+    footer,
+  );
+  return { subject, text, html };
 }

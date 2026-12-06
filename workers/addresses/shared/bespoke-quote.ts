@@ -154,6 +154,40 @@ export const BESPOKE_PAYMENT_REVIEW_REASON_LABELS: Record<BespokePaymentReviewRe
 export type BespokeAvailability = "unknown" | "checking" | "available" | "unavailable";
 
 // ---------------------------------------------------------------------------
+// Manual payments (golf only): bank transfer or cash recorded by the owner
+// ---------------------------------------------------------------------------
+
+export const MANUAL_PAYMENT_METHODS = ["bank_transfer", "cash"] as const;
+export type ManualPaymentMethod = (typeof MANUAL_PAYMENT_METHODS)[number];
+export const MANUAL_PAYMENT_METHOD_LABELS: Record<ManualPaymentMethod, string> = {
+  bank_transfer: "Bank transfer",
+  cash: "Cash",
+};
+
+/**
+ * One amount the owner received by bank transfer or cash. Never deleted: a
+ * mistaken entry is voided with a note, so the audit trail stays complete.
+ */
+export type BespokeManualPaymentEntry = {
+  /** MP-01, MP-02 … in recording order. */
+  id: string;
+  /** Owner's form id: the same form submitted twice records once. */
+  requestId: string;
+  agreedAmountGbp: number;
+  amountGbp: number;
+  method: ManualPaymentMethod;
+  /** When the money was received (ISO, from the owner's Europe/London date and time). */
+  receivedAt: string;
+  reference?: string;
+  /** PRIVATE — never shown to the customer. */
+  internalNote?: string;
+  recordedAt: string;
+  recordedBy: "owner";
+  voidedAt?: string;
+  voidNote?: string;
+};
+
+// ---------------------------------------------------------------------------
 // Limits
 // ---------------------------------------------------------------------------
 
@@ -282,6 +316,14 @@ export type BespokePaymentEntry = {
   reviewReasons?: BespokePaymentReviewReason[];
   refundedManuallyAt?: string;
   refundNote?: string;
+  /** Golf manual payment: the whole agreed amount, made up of these manual entries. */
+  manual?: {
+    methods: ManualPaymentMethod[];
+    /** When the final amount was received. */
+    receivedAt: string;
+    references: string[];
+    entryIds: string[];
+  };
 };
 
 export type BespokeReview = {
@@ -323,6 +365,8 @@ export type BespokeQuoteRecord = {
   quoteHistory: Array<Pick<BespokeQuoteOffer, "version" | "amountGbp" | "issuedAt" | "expiresAt">>;
   paymentAttempt?: BespokePaymentAttempt;
   payments: BespokePaymentEntry[];
+  /** Golf: bank transfer / cash amounts recorded by the owner (audit trail). */
+  manualPayments?: BespokeManualPaymentEntry[];
   review?: BespokeReview;
   bookingReference?: string;
   history: BespokeHistoryEntry[];
@@ -787,7 +831,27 @@ export type BespokeQuoteAction =
    * Golf: claim the once-only conversion marker. Flagged tests never claim.
    * "booking" needs a confirmed, accepted payment.
    */
-  | { type: "system_claim_golf_conversion"; kind: "enquiry" | "booking"; isTest: boolean };
+  | { type: "system_claim_golf_conversion"; kind: "enquiry" | "booking"; isTest: boolean }
+  /**
+   * Golf: record money received by bank transfer or cash. Only when the whole
+   * agreed amount has been received does the request become PAID.
+   */
+  | {
+      type: "owner_record_manual_payment";
+      requestId: string;
+      agreedAmountGbp: number;
+      amountGbp: number;
+      method: ManualPaymentMethod;
+      /** Europe/London YYYY-MM-DD and HH:MM. */
+      receivedDate: string;
+      receivedTime: string;
+      reference?: string;
+      internalNote?: string;
+      /** The owner confirmed the summary. Anything else is refused. */
+      confirmed: boolean;
+    }
+  /** Golf: void a manual entry recorded by mistake (only before paid in full). */
+  | { type: "owner_void_manual_payment"; entryId: string; note: string };
 
 export type BespokeTransitionResult =
   | { ok: true; record: BespokeQuoteRecord; changed: boolean; outcome?: string }
@@ -827,6 +891,43 @@ function isTooLongInput(value: unknown, max: number): boolean {
 export function isBespokeQuoteExpired(record: BespokeQuoteRecord, now: Date): boolean {
   return Boolean(record.quote && Date.parse(record.quote.expiresAt) <= now.getTime());
 }
+
+/** Manual payment entries that count (not voided). */
+export function activeManualPayments(record: Pick<BespokeQuoteRecord, "manualPayments">): BespokeManualPaymentEntry[] {
+  return (record.manualPayments ?? []).filter((p) => !p.voidedAt);
+}
+
+export type ManualPaymentTotals = {
+  /** Locked by the first entry; null when nothing is recorded yet. */
+  agreedAmountGbp: number | null;
+  receivedGbp: number;
+  outstandingGbp: number | null;
+  paidInFull: boolean;
+};
+
+export function manualPaymentTotals(record: Pick<BespokeQuoteRecord, "manualPayments" | "payments">): ManualPaymentTotals {
+  const active = activeManualPayments(record);
+  const agreed = active[0]?.agreedAmountGbp ?? null;
+  const receivedPence = active.reduce((sum, p) => sum + Math.round(p.amountGbp * 100), 0);
+  const outstanding = agreed === null ? null : Math.max(0, Math.round(agreed * 100) - receivedPence) / 100;
+  return {
+    agreedAmountGbp: agreed,
+    receivedGbp: receivedPence / 100,
+    outstandingGbp: outstanding,
+    paidInFull: record.payments.some((p) => p.manual && p.outcome === "accepted" && !p.refundedManuallyAt),
+  };
+}
+
+/** Test golf bookings use this prefix so revenue, Paid bookings and Jobs leave them out. */
+export const GOLF_TEST_PAYMENT_PREFIX = "GOLF-TEST-";
+
+/** Payment reference of the single paid record a manual golf payment creates. */
+export function manualPaymentReference(quoteReference: string, isTest = false): string {
+  return `${isTest ? GOLF_TEST_PAYMENT_PREFIX : ""}${quoteReference}-MAN`;
+}
+
+/** Statuses in which the owner may record a manual payment. */
+export const MANUAL_PAYMENT_STATUSES: readonly BespokeQuoteStatus[] = ["NEW", "REVIEWING", "QUOTED", "EXPIRED", "CUSTOMER_DECLINED"];
 
 /** Owner-entered profit estimate. Owner-only. */
 export function bespokeEstimatedProfitGbp(record: BespokeQuoteRecord): number | null {
@@ -938,6 +1039,13 @@ export function applyBespokeQuoteAction(
       if (amount === null || amount < BESPOKE_QUOTE_MIN_AMOUNT_GBP || amount > BESPOKE_QUOTE_MAX_AMOUNT_GBP) {
         return fail("invalid_input", `Enter a price between £${BESPOKE_QUOTE_MIN_AMOUNT_GBP} and £${BESPOKE_QUOTE_MAX_AMOUNT_GBP}.`, 400);
       }
+      const lockedAgreed = manualPaymentTotals(record).agreedAmountGbp;
+      if (lockedAgreed !== null && Math.round(lockedAgreed * 100) !== Math.round(amount * 100)) {
+        return fail(
+          "manual_payment_recorded",
+          `A payment has been recorded against the agreed £${lockedAgreed.toFixed(2)}. The price cannot change unless that payment is voided.`,
+        );
+      }
       const hours = action.validityHours;
       if (!Number.isInteger(hours) || hours < BESPOKE_QUOTE_MIN_VALIDITY_HOURS || hours > BESPOKE_QUOTE_MAX_VALIDITY_HOURS) {
         return fail("invalid_input", "Validity must be between 1 hour and 14 days.", 400);
@@ -991,6 +1099,9 @@ export function applyBespokeQuoteAction(
             : "This request cannot be changed in its current status.",
         );
       }
+      if (activeManualPayments(record).length > 0) {
+        return fail("manual_payment_recorded", "A bank transfer or cash payment is recorded. Void it (and return the money) before cancelling.");
+      }
       if (isTooLongInput(action.note, TEXT_LIMITS.ownerNote)) return fail("invalid_input", "Note is too long.", 400);
       // Cancelling while at checkout is allowed: if that payment still lands it is
       // recorded and flagged for review ("paid_after_cancellation").
@@ -1032,6 +1143,10 @@ export function applyBespokeQuoteAction(
         );
       }
       if (from !== "QUOTED") return fail("invalid_status", "This quotation is not available for payment.");
+      if (activeManualPayments(record).length > 0) {
+        // Money already received by bank transfer or cash: never take a card payment too.
+        return fail("manual_payment_recorded", "A payment has already been received for this quotation. Please contact us.");
+      }
       if (record.quote.version !== action.quoteVersion) {
         return fail("stale_quote", "This quotation has been updated. Please reopen the latest link.");
       }
@@ -1222,10 +1337,128 @@ export function applyBespokeQuoteAction(
         return commit("system", from, "golf enquiry conversion claimed", "claimed");
       }
       if (from !== "CONFIRMED") return unchanged("not_confirmed");
-      if (!record.payments.some((p) => p.outcome === "accepted" && !p.refundedManuallyAt)) return unchanged("no_payment");
+      const accepted = record.payments.filter((p) => p.outcome === "accepted" && !p.refundedManuallyAt);
+      if (accepted.length === 0) return unchanged("no_payment");
+      // Manual (bank transfer / cash) payments never send a Google Ads conversion.
+      if (accepted.some((p) => p.manual)) return unchanged("manual_payment");
       if (markers.bookingClaimedAt) return unchanged("already");
       record.golf = { ...record.golf, conversion: { ...markers, bookingClaimedAt: at } };
       return commit("system", from, "golf booking conversion claimed", "claimed");
+    }
+
+    case "owner_record_manual_payment": {
+      if (!record.golf) return fail("not_golf", "Manual payments are for golf bookings only.", 400);
+      const requestId = typeof action.requestId === "string" ? action.requestId : "";
+      if (!/^[A-Za-z0-9_-]{8,100}$/.test(requestId)) return fail("invalid_input", "Invalid form id.", 400);
+      if ((record.manualPayments ?? []).some((p) => p.requestId === requestId)) return unchanged("duplicate_request");
+      if (action.confirmed !== true) return fail("not_confirmed", "Confirm the payment details before recording.", 400);
+      if (from === "PAID" || from === "CONFIRMED" || record.payments.some((p) => p.outcome === "accepted" && !p.refundedManuallyAt)) {
+        return fail("already_paid", "This booking is already paid in full. Nothing more can be recorded.");
+      }
+      if (from === "PAYMENT_STARTED") {
+        return fail("payment_in_progress", "The customer is at online checkout. Wait for that payment to finish or be released.");
+      }
+      if (!MANUAL_PAYMENT_STATUSES.includes(from)) {
+        return fail("invalid_status", "A payment cannot be recorded in the current status.");
+      }
+      if (record.owner.availability === "unavailable") {
+        return fail("unavailable", "Availability is marked unavailable. Update it before recording a payment.");
+      }
+      if (!golfJourneysComplete(record.golf.journeys)) {
+        return fail("journeys_incomplete", "Set a pickup time, pickup and destination for every journey first.", 400);
+      }
+      if (!MANUAL_PAYMENT_METHODS.includes(action.method)) return fail("invalid_input", "Choose bank transfer or cash.", 400);
+      const agreed = money(action.agreedAmountGbp);
+      if (agreed === null || agreed < BESPOKE_QUOTE_MIN_AMOUNT_GBP || agreed > BESPOKE_QUOTE_MAX_AMOUNT_GBP) {
+        return fail("invalid_input", `Enter the agreed amount (£${BESPOKE_QUOTE_MIN_AMOUNT_GBP}–£${BESPOKE_QUOTE_MAX_AMOUNT_GBP}).`, 400);
+      }
+      const totals = manualPaymentTotals(record);
+      if (totals.agreedAmountGbp !== null && Math.round(totals.agreedAmountGbp * 100) !== Math.round(agreed * 100)) {
+        return fail("agreed_mismatch", `The agreed amount was recorded as £${totals.agreedAmountGbp.toFixed(2)} with the first payment.`, 400);
+      }
+      if (totals.agreedAmountGbp === null && from === "QUOTED" && record.quote &&
+        Math.round(record.quote.amountGbp * 100) !== Math.round(agreed * 100)) {
+        return fail("agreed_mismatch", `The open quotation is £${record.quote.amountGbp.toFixed(2)}. Revise the quotation first or correct the amount.`, 400);
+      }
+      const amount = money(action.amountGbp);
+      if (amount === null || amount <= 0) return fail("invalid_input", "Enter the amount received.", 400);
+      const outstanding = totals.outstandingGbp ?? agreed;
+      if (Math.round(amount * 100) > Math.round(outstanding * 100)) {
+        return fail("overpayment", `Only £${outstanding.toFixed(2)} is outstanding. Check the amount received.`, 400);
+      }
+      const dateOk = /^\d{4}-\d{2}-\d{2}$/.test(action.receivedDate) && /^([01]\d|2[0-3]):[0-5]\d$/.test(action.receivedTime);
+      const received = dateOk ? parseLondonLocalDateTime(action.receivedDate, action.receivedTime) : null;
+      if (!received) return fail("invalid_input", "Enter the date and time the payment was received.", 400);
+      if (received.getTime() > now.getTime() + 10 * 60_000) return fail("invalid_input", "The payment date and time cannot be in the future.", 400);
+      if (received.getTime() < now.getTime() - 400 * 86_400_000) return fail("invalid_input", "The payment date is more than a year ago.", 400);
+      if (isTooLongInput(action.reference, TEXT_LIMITS.reference) || isTooLongInput(action.internalNote, TEXT_LIMITS.ownerNote)) {
+        return fail("invalid_input", "The reference or note is too long.", 400);
+      }
+      const reference = note(action.reference, TEXT_LIMITS.reference);
+      const receivedAt = received.toISOString();
+      const sameAsBefore = activeManualPayments(record).some(
+        (p) =>
+          Math.round(p.amountGbp * 100) === Math.round(amount * 100) &&
+          p.method === action.method &&
+          p.receivedAt === receivedAt &&
+          (p.reference ?? "") === (reference ?? ""),
+      );
+      if (sameAsBefore) {
+        return fail("possible_duplicate", "This payment (same amount, method, date and time) is already recorded.");
+      }
+      const entry: BespokeManualPaymentEntry = {
+        id: `MP-${String((record.manualPayments ?? []).length + 1).padStart(2, "0")}`,
+        requestId,
+        agreedAmountGbp: agreed,
+        amountGbp: amount,
+        method: action.method,
+        receivedAt,
+        ...(reference ? { reference } : {}),
+        ...(note(action.internalNote) ? { internalNote: note(action.internalNote) } : {}),
+        recordedAt: at,
+        recordedBy: "owner",
+      };
+      record.manualPayments = [...(record.manualPayments ?? []), entry];
+      const label = `${MANUAL_PAYMENT_METHOD_LABELS[action.method].toLowerCase()} £${amount.toFixed(2)}`;
+      const after = manualPaymentTotals(record);
+      if (after.outstandingGbp !== 0) {
+        return commit("owner", from, `${entry.id}: ${label} received — £${after.outstandingGbp!.toFixed(2)} outstanding of £${agreed.toFixed(2)}`, "part_payment");
+      }
+      // Paid in full: ONE accepted payment for the whole agreed amount (revenue once).
+      const active = activeManualPayments(record);
+      record.payments = [
+        ...record.payments,
+        {
+          paymentReference: manualPaymentReference(record.reference, record.golf.isTest === true),
+          amountGbp: agreed,
+          recordedAt: at,
+          ...(record.quote ? { quoteVersion: record.quote.version } : {}),
+          outcome: "accepted",
+          manual: {
+            methods: [...new Set(active.map((p) => p.method))],
+            receivedAt,
+            references: active.map((p) => p.reference).filter((r): r is string => Boolean(r)),
+            entryIds: active.map((p) => p.id),
+          },
+        },
+      ];
+      delete record.paymentAttempt;
+      return commit("owner", "PAID", `${entry.id}: ${label} received — paid in full (£${agreed.toFixed(2)})`, "paid_in_full");
+    }
+
+    case "owner_void_manual_payment": {
+      if (!record.golf) return fail("not_golf", "Manual payments are for golf bookings only.", 400);
+      const entry = (record.manualPayments ?? []).find((p) => p.id === action.entryId);
+      if (!entry) return fail("not_found", "Payment entry not found.", 404);
+      if (entry.voidedAt) return unchanged("already_voided");
+      if (record.payments.some((p) => p.manual && p.outcome === "accepted")) {
+        return fail("already_paid", "The booking is paid in full and confirmed. Use a refund instead.");
+      }
+      const voidNote = note(action.note);
+      if (!voidNote) return fail("invalid_input", "Add a note explaining why this entry is voided.", 400);
+      entry.voidedAt = at;
+      entry.voidNote = voidNote;
+      return commit("owner", from, `${entry.id} voided: ${voidNote}`);
     }
 
     default:
@@ -1329,6 +1562,7 @@ export function toBespokeQuotePublicView(record: BespokeQuoteRecord, now: Date):
             ...(record.quote.customerMessage ? { customerMessage: record.quote.customerMessage } : {}),
             payable:
               record.status === "QUOTED" &&
+              activeManualPayments(record).length === 0 &&
               !isBespokeQuoteExpired(record, now) &&
               record.owner.availability !== "unavailable",
           },
@@ -1358,6 +1592,10 @@ export type BespokeQuoteOwnerSummary = {
   golfBusy?: boolean;
   golfPartner?: string;
   golfSource?: string;
+  /** Golf: bank transfer / cash received so far (not yet paid in full). */
+  manualReceivedGbp?: number;
+  /** Golf: amount paid in full (online or manual), for the partner report. */
+  golfPaidGbp?: number;
 };
 
 /** "Jane Doe" → "Jane D." — enough for the owner list, minimal for storage. */
@@ -1391,6 +1629,12 @@ export function toBespokeQuoteOwnerSummary(record: BespokeQuoteRecord): BespokeQ
           ...(record.golf.busyPeriod ? { golfBusy: true } : {}),
           ...(record.golf.referral.partnerTag ? { golfPartner: record.golf.referral.partnerTag.slice(0, 40) } : {}),
           ...(record.golf.referral.source ? { golfSource: record.golf.referral.source } : {}),
+          ...(record.payments.some((p) => p.outcome === "accepted" && !p.refundedManuallyAt)
+            ? { golfPaidGbp: record.payments.find((p) => p.outcome === "accepted" && !p.refundedManuallyAt)!.amountGbp }
+            : {}),
+          ...(activeManualPayments(record).length > 0 && !manualPaymentTotals(record).paidInFull
+            ? { manualReceivedGbp: manualPaymentTotals(record).receivedGbp }
+            : {}),
         }
       : {}),
   };

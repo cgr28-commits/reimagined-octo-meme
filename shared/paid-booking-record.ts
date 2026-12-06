@@ -112,6 +112,12 @@ export type PaidBookingRecord = {
   golfJourneyNumber?: number;
   golfJourneyCount?: number;
   golfMasterPaymentReference?: string;
+  /**
+   * Golf master booking paid by bank transfer / cash (recorded by the owner), not
+   * online. There is no Stripe payment behind it: refunds are made by the owner
+   * outside the website.
+   */
+  manualPayment?: { methods: Array<"bank_transfer" | "cash">; receivedAt: string; references: string[] };
   pickupPlaceId?: string;
   dropoffPlaceId?: string;
   /**

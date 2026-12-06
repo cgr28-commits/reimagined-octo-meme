@@ -53,13 +53,43 @@ export type BespokeOwnerActionInput =
   | { type: "owner_decline"; note?: string }
   | { type: "owner_cancel"; note?: string }
   | { type: "owner_resolve_review"; resolution: "accept_payment" | "manual_refund_required"; note: string }
-  | { type: "owner_record_manual_refund"; paymentReference: string; note: string };
+  | { type: "owner_record_manual_refund"; paymentReference: string; note: string }
+  | {
+      type: "owner_record_manual_payment";
+      requestId: string;
+      agreedAmountGbp: number;
+      amountGbp: number;
+      method: "bank_transfer" | "cash";
+      receivedDate: string;
+      receivedTime: string;
+      reference?: string;
+      internalNote?: string;
+      confirmed: true;
+      acknowledgedDuplicates?: string[];
+    }
+  | { type: "owner_void_manual_payment"; entryId: string; note: string }
+  | { type: "retry_booking" };
+
+export type GolfPossibleDuplicate = {
+  key: string;
+  journeyNumber: number;
+  candidate: { source: "job" | "booking"; id: string; customerName: string; date: string; time: string; pickup: string; dropoff: string; label: string };
+};
+
+export type GolfManualPaymentCheck = {
+  totals: { agreedAmountGbp: number | null; receivedGbp: number; outstandingGbp: number | null; paidInFull: boolean };
+  completes: boolean;
+  journeys: number;
+  duplicates: GolfPossibleDuplicate[];
+};
 
 export class BespokeApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
     readonly code?: string,
+    /** Full error body (e.g. the possible duplicate jobs). */
+    readonly data?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -71,7 +101,9 @@ function ownerHeaders(ownerKey: string): HeadersInit {
 
 async function parse<T>(response: Response): Promise<T> {
   const data = (await response.json().catch(() => ({}))) as T & { error?: string; code?: string };
-  if (!response.ok) throw new BespokeApiError(data.error || `Request failed (${response.status})`, response.status, data.code);
+  if (!response.ok) {
+    throw new BespokeApiError(data.error || `Request failed (${response.status})`, response.status, data.code, data as Record<string, unknown>);
+  }
   return data;
 }
 
@@ -114,6 +146,25 @@ export async function postOwnerBespokeAction(
       method: "POST",
       headers: ownerHeaders(ownerKey),
       body: JSON.stringify(input),
+    }),
+  );
+}
+
+/** Golf: read-only check before recording a bank transfer / cash payment. */
+export async function checkGolfManualPayment(
+  ownerKey: string,
+  input: { reference: string; expectedVersion: number; amountGbp: number; agreedAmountGbp: number },
+): Promise<GolfManualPaymentCheck> {
+  return parse(
+    await fetch(`${WORKER_BASE}/owner/bespoke-quotes/action`, {
+      method: "POST",
+      headers: ownerHeaders(ownerKey),
+      body: JSON.stringify({
+        reference: input.reference,
+        expectedVersion: input.expectedVersion,
+        idempotencyKey: newIdempotencyKey(),
+        action: { type: "check_manual_payment", amountGbp: input.amountGbp, agreedAmountGbp: input.agreedAmountGbp },
+      }),
     }),
   );
 }

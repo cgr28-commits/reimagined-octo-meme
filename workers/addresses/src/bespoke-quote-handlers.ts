@@ -27,8 +27,10 @@ import {
   bespokeQuoteFingerprint,
   generateBespokeCustomerToken,
   generateBespokeQuoteReference,
+  activeManualPayments,
   isBespokeQuoteExpired,
   isBespokeQuoteReference,
+  manualPaymentTotals,
   parseBespokeCustomerToken,
   sha256Hex,
   timingSafeEqualHex,
@@ -54,6 +56,7 @@ import { parseTurnstileHostnames, verifyTurnstileToken } from "../shared/turnsti
 import type { BespokeDeliveryEvent, BespokeNotificationEntry, CoordinatorApplyResponse } from "./bespoke-quote-coordinator";
 import { verifyResendWebhookSignature } from "./owner-inbox-store";
 import { listBespokeIndex, writeBespokeIndexEntry } from "./bespoke-quote-store";
+import { possibleDuplicateJobs } from "./golf-manual-payment";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { getBelfastEvent } from "./belfast-events-handlers";
 import type { LogPaidBookingCalendarFn } from "./finalize-paid-checkout";
@@ -882,6 +885,8 @@ async function publicDecline(request: Request, env: ReadyEnv, origin: string | n
 /** "Accept and pay" is offered for an open quotation when Stripe can take the payment. */
 function paymentAvailableFor(env: ReadyEnv, record: BespokeQuoteRecord): boolean {
   if (record.golf && !golfPaymentsEnabled(env)) return false;
+  // Paid (in part or in full) by bank transfer / cash: never offer a card payment.
+  if (activeManualPayments(record).length > 0) return false;
   const open =
     (record.status === "QUOTED" && !isBespokeQuoteExpired(record, new Date()) && record.owner.availability !== "unavailable") ||
     record.status === "PAYMENT_STARTED";
@@ -1023,7 +1028,11 @@ function num(value: unknown): number | undefined {
 type OwnerOnlyAction =
   | { type: "resend_quote_email" }
   | { type: "resend_notification"; kind: "acknowledgement" | "expiry" }
-  | { type: "retry_calendar" };
+  | { type: "retry_calendar" }
+  /** Golf: read-only check before recording a manual payment (outstanding, possible duplicate jobs). */
+  | { type: "check_manual_payment"; amountGbp?: number; agreedAmountGbp?: number }
+  /** Paid but the booking/jobs were not created yet: try again now (idempotent). */
+  | { type: "retry_booking" };
 
 function buildOwnerAction(raw: Record<string, unknown>): BespokeQuoteAction | OwnerOnlyAction | null {
   switch (raw.type) {
@@ -1074,6 +1083,25 @@ function buildOwnerAction(raw: Record<string, unknown>): BespokeQuoteAction | Ow
       return { type: "owner_update_golf_journeys", journeys: raw.journeys };
     case "owner_set_golf_busy":
       return { type: "owner_set_golf_busy", busyPeriod: raw.busyPeriod === true };
+    case "retry_booking":
+      return { type: "retry_booking" };
+    case "check_manual_payment":
+      return { type: "check_manual_payment", amountGbp: num(raw.amountGbp), agreedAmountGbp: num(raw.agreedAmountGbp) };
+    case "owner_record_manual_payment":
+      return {
+        type: "owner_record_manual_payment",
+        requestId: str(raw.requestId) ?? "",
+        agreedAmountGbp: num(raw.agreedAmountGbp) ?? Number.NaN,
+        amountGbp: num(raw.amountGbp) ?? Number.NaN,
+        method: str(raw.method) as never,
+        receivedDate: str(raw.receivedDate) ?? "",
+        receivedTime: str(raw.receivedTime) ?? "",
+        reference: str(raw.reference),
+        internalNote: str(raw.internalNote),
+        confirmed: raw.confirmed === true,
+      };
+    case "owner_void_manual_payment":
+      return { type: "owner_void_manual_payment", entryId: str(raw.entryId) ?? "", note: str(raw.note) ?? "" };
     case "owner_record_manual_refund":
       return {
         type: "owner_record_manual_refund",
@@ -1119,6 +1147,62 @@ async function ownerAction(request: Request, env: ReadyEnv, origin: string | nul
     return ownerResendNotification(env, deps, origin, reference, built.kind, idempotencyKey);
   }
 
+  if (built.type === "retry_booking") {
+    const state = await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference);
+    if (!state.record) return respond({ error: "Request not found" }, 404, origin);
+    if (state.record.status !== "PAID") return respond({ error: "Only a paid request without its booking can be retried.", code: "invalid_status" }, 409, origin);
+    const booked = await completeBespokeBooking(env as BespokePaymentEnv, deps, reference);
+    const after = await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference);
+    return respond(
+      { ok: booked.ok, changed: booked.ok, ...(booked.ok ? {} : { error: `Booking not created yet (${booked.error}).`, code: "booking_pending" }), request: toBespokeQuoteOwnerView(after.record ?? state.record), notifications: after.notifications },
+      booked.ok ? 200 : 409,
+      origin,
+    );
+  }
+
+  if (built.type === "check_manual_payment") {
+    const state = await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference);
+    if (!state.record) return respond({ error: "Request not found" }, 404, origin);
+    const totals = manualPaymentTotals(state.record);
+    const agreed = totals.agreedAmountGbp ?? built.agreedAmountGbp;
+    const outstanding = totals.outstandingGbp ?? agreed;
+    const completes =
+      outstanding !== undefined && built.amountGbp !== undefined && Math.round(built.amountGbp * 100) === Math.round(outstanding * 100);
+    const duplicates = completes ? await possibleDuplicateJobs(env.TRACKING_STORE, state.record) : [];
+    return respond({ ok: true, totals, completes, journeys: state.record.golf?.journeys.length ?? 0, duplicates }, 200, origin);
+  }
+
+  // Golf manual payment that completes the agreed amount: check for existing jobs
+  // for the same customer/date/time first. Each must be cancelled or confirmed by
+  // the owner as a different job before the golf jobs are created.
+  if (built.type === "owner_record_manual_payment") {
+    const state = await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference);
+    if (!state.record) return respond({ error: "Request not found" }, 404, origin);
+    const totals = manualPaymentTotals(state.record);
+    const outstanding = totals.outstandingGbp ?? built.agreedAmountGbp;
+    const alreadyRecorded = (state.record.manualPayments ?? []).some((p) => p.requestId === built.requestId);
+    if (!alreadyRecorded && Number.isFinite(outstanding) && Math.round(built.amountGbp * 100) === Math.round(outstanding * 100)) {
+      const acknowledged = new Set(
+        Array.isArray((raw as Record<string, unknown>).acknowledgedDuplicates)
+          ? ((raw as Record<string, unknown>).acknowledgedDuplicates as unknown[]).filter((k): k is string => typeof k === "string")
+          : [],
+      );
+      const duplicates = await possibleDuplicateJobs(env.TRACKING_STORE, state.record);
+      const open = duplicates.filter((d) => !acknowledged.has(d.key));
+      if (open.length > 0) {
+        return respond(
+          {
+            error: "Possible duplicate jobs found. Cancel them in Jobs, or confirm each is a different job.",
+            code: "possible_duplicates",
+            duplicates,
+          },
+          409,
+          origin,
+        );
+      }
+    }
+  }
+
   // A new link is minted for a new quote, or to resend (the old secret is never stored).
   let action: BespokeQuoteAction;
   let token: string | undefined;
@@ -1158,8 +1242,9 @@ async function ownerAction(request: Request, env: ReadyEnv, origin: string | nul
     if (built.type === "owner_cancel" && result.record.paymentAttempt?.checkoutId) {
       await expireBespokeCheckoutAfterCancel(env as BespokePaymentEnv, result.record);
     }
-    // Owner accepted a reviewed payment: create the booking (Jobs + Calendar), then confirm.
-    if (built.type === "owner_resolve_review" && result.record.status === "PAID") {
+    // Owner accepted a reviewed payment, or recorded the final manual payment:
+    // create the booking (Jobs + Calendar + confirmation email), then confirm.
+    if ((built.type === "owner_resolve_review" || built.type === "owner_record_manual_payment") && result.record.status === "PAID") {
       const booked = await completeBespokeBooking(env as BespokePaymentEnv, deps, reference);
       if (!booked.ok) console.error("bespoke booking after review failed", reference, booked.error);
     }

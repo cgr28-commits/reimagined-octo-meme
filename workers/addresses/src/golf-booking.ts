@@ -17,6 +17,7 @@
 
 import { formatPaidAmount, type PaidBookingDetails } from "../shared/booking-notifications";
 import type { BespokeQuoteRecord, BespokePaymentEntry } from "../shared/bespoke-quote";
+import { manualMethodsLabel } from "../shared/golf-manual-payment";
 import { GOLF_REQUEST_TYPE_LABELS, golfJourneyLine, golfPartyLine, type GolfJourney } from "../shared/golf-enquiry";
 import type { PaidBookingRecord } from "../shared/paid-booking-record";
 import { getPaidBookingRecord, savePaidBookingRecord } from "./paid-booking-store";
@@ -79,7 +80,9 @@ export function golfMasterNotes(record: BespokeQuoteRecord): string {
   const g = record.golf!;
   return [
     `Golf transfers (${GOLF_REQUEST_TYPE_LABELS[g.requestType].toLowerCase()}) — quotation ${record.reference} (v${record.quote?.version ?? "?"}).`,
-    `${g.journeys.length} journey${g.journeys.length === 1 ? "" : "s"}, paid in full on this booking.`,
+    `${g.journeys.length} journey${g.journeys.length === 1 ? "" : "s"}, paid in full on this booking${
+      record.payments.some((p) => p.manual && p.outcome === "accepted") ? " by bank transfer / cash (recorded by the owner — no online payment)" : ""
+    }.`,
     `Party: ${golfPartyLine(g.party)}.`,
     ...g.journeys.map((j) => `J${j.number}: ${golfJourneyLine(j)}.`),
     g.itineraryNotes ? `Customer notes: ${g.itineraryNotes}` : "",
@@ -124,7 +127,10 @@ export async function createGolfBookingRecords(
   const journeys = [...g.journeys].sort((a, b) => a.number - b.number);
   const count = journeys.length;
   const master = payment.paymentReference;
-  const amountLabel = formatPaidAmount(payment.amountGbp);
+  // Manual (bank transfer / cash) payment: say so everywhere; there is no Stripe payment.
+  const amountLabel = payment.manual
+    ? `${formatPaidAmount(payment.amountGbp)} paid by ${manualMethodsLabel(payment.manual.methods)}`
+    : formatPaidAmount(payment.amountGbp);
   let calendarEvents = 0;
   let trackingCreated = false;
   let calendarUncertain: string | undefined;
@@ -209,7 +215,8 @@ export async function createGolfBookingRecords(
     }
 
     // Calendar (claimed once per journey; never retried automatically after an uncertain answer).
-    if ((paid.calendarEventIds ?? []).length === 0 && !calendarUncertain) {
+    // Test golf bookings never write to the owner's real diary.
+    if ((paid.calendarEventIds ?? []).length === 0 && !calendarUncertain && !g.isTest) {
       const step = await claimCalendarStep(env, record.reference, ref);
       if (step.claimed) {
         const calendar = await logBespokeBookingCalendar(env, details, journey.number === 1 ? amountLabel : `Included in ${masterLabel}`, ref).catch(
@@ -239,6 +246,16 @@ export async function createGolfBookingRecords(
 
     if (journey.number === 1) {
       paid = { ...paid, notes: golfMasterNotes(record) };
+      if (payment.manual) {
+        paid = {
+          ...paid,
+          manualPayment: {
+            methods: [...payment.manual.methods],
+            receivedAt: payment.manual.receivedAt,
+            references: [...payment.manual.references],
+          },
+        };
+      }
     }
     await savePaidBookingRecord(store, paid);
   }
@@ -277,7 +294,7 @@ export async function retryGolfCalendar(
       eventIds.push(...paid.calendarEventIds);
       continue;
     }
-    const label = journey.number === 1 ? formatPaidAmount(payment.amountGbp) : paid.amountPaidLabel;
+    const label = journey.number === 1 ? paid.amountPaidLabel || formatPaidAmount(payment.amountGbp) : paid.amountPaidLabel;
     const calendar = await logBespokeBookingCalendar(env, buildGolfJourneyBookingDetails(record, journey), label, ref).catch(
       (error: unknown) => ({ status: "uncertain" as const, eventIds: [] as string[], error: error instanceof Error ? error.message : "calendar error" }),
     );

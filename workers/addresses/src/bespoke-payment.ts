@@ -624,7 +624,7 @@ async function completeBespokeBookingLeased(
   const latest = (await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference)).record ?? record;
   bookingReference = latest.bookingReference ?? bookingReference;
   const customerEmail = await sendOnce(env, deps, reference, `confirmation:v${latest.quote?.version ?? 0}`, "booking_confirmation", "customer", () => ({
-    ...buildBespokeBookingConfirmationEmail(latest, { bookingReference, amountPaidGbp: payment.amountGbp }),
+    ...buildBespokeBookingConfirmationEmail(latest, { bookingReference, amountPaidGbp: payment.amountGbp, payment }),
     to: latest.customer.email,
     toName: latest.customer.name,
   })).catch(() => ({ status: "failed" as const }));
