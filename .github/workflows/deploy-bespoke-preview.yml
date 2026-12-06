@@ -425,7 +425,11 @@ jobs:
           node -e 'const c=require("crypto");process.stdout.write(JSON.stringify({EMAIL_CENTRE_PROOF_KEY:c.randomBytes(32).toString("hex"),RESEND_EMAIL_EVENTS_SECRET:"whsec_"+c.randomBytes(32).toString("base64"),EMAIL_TEST_RESEND_API_KEY:"removed",EMAIL_TEST_INBOX:"removed"}))' > s.json
           "$WRANGLER" secret bulk s.json --name "$PREVIEW_WORKER_NAME" >/dev/null && echo "Test settings overwritten." || echo "::error::Could not overwrite the test settings on the staging Worker."
           rm -f s.json
+          # Then delete the two test settings outright (Cloudflare API: no confirmation prompt to answer).
           for name in EMAIL_TEST_RESEND_API_KEY EMAIL_TEST_INBOX; do
-            yes | "$WRANGLER" secret delete "$name" --name "$PREVIEW_WORKER_NAME" >/dev/null 2>&1 && echo "Deleted $name." || echo "::warning::$name overwritten but not deleted."
+            CODE="$(curl -s -o /dev/null -w '%{http_code}' -X DELETE \
+              -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/$PREVIEW_WORKER_NAME/secrets/$name")"
+            if [ "$CODE" = "200" ]; then echo "Deleted $name."; else echo "::warning::$name overwritten (unusable) but not deleted (HTTP $CODE)."; fi
           done
           echo "Resend itself is not touched: the owner removes the test webhook and revokes the test key in the test account."
