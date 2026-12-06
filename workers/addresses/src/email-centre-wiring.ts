@@ -11,7 +11,7 @@ import { BUSINESS_MAILBOX } from "../shared/business-email";
 
 /** Customer-safe booking summary for the Email Centre preview (owner-only route). */
 export async function emailCentreBookingLookup(
-  env: EmailCentreEnv & { BESPOKE_QUOTE_COORDINATOR?: DurableObjectNamespace },
+  env: EmailCentreEnv & { BESPOKE_QUOTE_COORDINATOR?: DurableObjectNamespace; TRACKING_STORE?: KVNamespace },
   ref: string,
 ): Promise<Record<string, unknown> | null> {
   const store = env.TRACKING_STORE;

@@ -418,8 +418,13 @@ export { QuoteLeadCoordinator } from "./quote-lead-coordinator";
 // Bespoke (manually priced) Event / Business Class quotes — isolated module, see bespoke-quote-handlers.ts.
 export { BespokeQuoteCoordinator } from "./bespoke-quote-coordinator";
 export { EmailLedger } from "./email-ledger-do";
+export { EmailIndex } from "./email-index-do";
+import { EmailIndex } from "./email-index-do";
 import { emailCentreEnabled, handleEmailCentreOwnerRoute, handleResendEmailEvents, runEmailCentreSweep } from "./email-centre";
 import { emailCentreDeps } from "./email-centre-wiring";
+// Email Centre background work runs ONLY from the index's alarm, which exists only while an
+// email is due. The 5-minute cron does not touch the Email Centre (no scans, no KV).
+EmailIndex.sweepRunner = (env, opts) => runEmailCentreSweep(env as never, emailCentreDeps(env as never), opts);
 import { handleOrphanBespokePayment } from "./bespoke-payment";
 import {
   handleBespokeDeliveryWebhook,
@@ -761,6 +766,7 @@ type Env = {
   BESPOKE_QUOTE_COORDINATOR?: DurableObjectNamespace;
   /** Email Centre foundations (off unless EMAIL_CENTRE_ENABLED = "1"). */
   EMAIL_LEDGER?: DurableObjectNamespace;
+  EMAIL_INDEX?: DurableObjectNamespace;
   EMAIL_CENTRE_ENABLED?: string;
   RESEND_EMAIL_EVENTS_SECRET?: string;
   EMAIL_CENTRE_ALLOWLIST?: string;
@@ -7319,16 +7325,6 @@ export default {
           }),
         );
       }
-    }
-    // Email Centre: retry queued sends, reconcile uncertain ones. No-op unless switched on.
-    if (emailCentreEnabled(env) && cron === SHORT_NOTICE_EXPIRY_CRON) {
-      ctx.waitUntil(
-        runEmailCentreSweep(env, emailCentreDeps(env))
-          .then((result) => {
-            if (result.attempted > 0) console.log("Email Centre sweep", JSON.stringify(result));
-          })
-          .catch((error) => console.error("Email Centre sweep failed", error)),
-      );
     }
     // Bespoke quote expiry sweep — no-op unless BESPOKE_QUOTES_ENABLED = "1".
     // Isolated: its own promise and catch, so it cannot affect the jobs below.

@@ -73,6 +73,10 @@ class_name = "BespokeQuoteCoordinator"
 name = "EMAIL_LEDGER"
 class_name = "EmailLedger"
 
+[[durable_objects.bindings]]
+name = "EMAIL_INDEX"
+class_name = "EmailIndex"
+
 # Fresh script: one migration creates every class in THIS Worker only.
 [[migrations]]
 tag = "preview-v1"
@@ -88,6 +92,11 @@ new_sqlite_classes = [
 [[migrations]]
 tag = "preview-v2-email-ledger"
 new_sqlite_classes = ["EmailLedger"]
+
+# Email Centre index + background schedule (replaces the KV mirror and the cron scans).
+[[migrations]]
+tag = "preview-v3-email-index"
+new_sqlite_classes = ["EmailIndex"]
 
 [build]
 command = "node ../../scripts/sync-worker-shared.mjs && npm run typecheck"

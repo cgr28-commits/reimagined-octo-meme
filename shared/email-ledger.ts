@@ -93,6 +93,13 @@ export type EmailRecord = {
   eventsLinkedAt?: string;
   /** Refused because the Resend allowance is used up; waits for the reset (not a failed try). */
   heldFor?: EmailQuotaHold;
+  /**
+   * Do not send after this time (e.g. a pickup reminder is useless after the pickup).
+   * An email that never reached the provider is then skipped, never sent late.
+   */
+  notAfter?: string;
+  /** Increases on every change; the index ignores an update older than what it holds. */
+  version?: number;
   /** Provider webhook event ids already applied (dedupe). */
   webhookEventIds: string[];
   history: EmailHistoryEntry[];
@@ -103,10 +110,56 @@ export const RECONCILE_WINDOW_MS = 23 * 3600_000;
 export const MAX_QUEUED_ATTEMPTS = 8;
 const HISTORY_LIMIT = 50;
 
-/** Backoff for queued sends: 1, 2, 5, 10, 20, 40, 60, 60 minutes. */
-export function nextAttemptDelayMs(attempts: number): number {
-  const minutes = [1, 2, 5, 10, 20, 40, 60, 60][Math.min(Math.max(attempts - 1, 0), 7)];
-  return minutes * 60_000;
+/**
+ * Exponential backoff with jitter for a send the provider refused (outage / rate limit):
+ * 1, 2, 4, 8, 16, 32, 60, 60 minutes (±20%), so many queued emails do not retry in step.
+ */
+export function nextAttemptDelayMs(attempts: number, random: () => number = Math.random): number {
+  const minutes = Math.min(60, 2 ** Math.min(Math.max(attempts - 1, 0), 6));
+  return Math.round(minutes * 60_000 * (0.8 + 0.4 * random()));
+}
+
+/**
+ * Follow-up checks for an email that may already have been sent (same key, identical
+ * request): 5, 10, 20, 40, 80, then every 120 minutes (±20%), until it is confirmed or
+ * the reconcile window ends ("Needs review"). Few checks, never a blind resend.
+ */
+export function reconcileDelayMs(checks: number, random: () => number = Math.random): number {
+  const minutes = Math.min(120, 5 * 2 ** Math.min(Math.max(checks - 1, 0), 5));
+  return Math.round(minutes * 60_000 * (0.8 + 0.4 * random()));
+}
+
+/** A link of held delivery notices that did not finish is retried after this. */
+export const LINK_RETRY_MS = 2 * 60_000;
+
+/**
+ * When does this email next need background work, if ever? null = nothing to do (no
+ * background processing). Delivery status itself comes from Resend's webhook; the only
+ * checks are for emails that genuinely need one.
+ */
+export function emailDueAt(r: EmailRecord): string | null {
+  const overdueAt = r.firstAttemptAt ? new Date(Date.parse(r.firstAttemptAt) + RECONCILE_WINDOW_MS + 1).toISOString() : undefined;
+  const earliest = (...xs: Array<string | undefined>) => xs.filter((x): x is string => Boolean(x)).sort()[0] ?? null;
+  switch (r.status) {
+    case "queued":
+      // Never sent: next try (or the cut-off, to record it as skipped on time).
+      if (r.mayHaveBeenSent) return earliest(r.nextAttemptAt, overdueAt);
+      return earliest(r.nextAttemptAt, r.notAfter);
+    case "uncertain":
+      return earliest(r.nextAttemptAt, overdueAt) ?? r.updatedAt;
+    case "sending":
+      // Stuck "sending" (the Worker stopped, or the reply could not be recorded): check it.
+      return earliest(new Date(Date.parse(r.updatedAt) + 5 * 60_000).toISOString(), overdueAt);
+    case "failed":
+      // Not retried automatically; one that may have been sent still turns "Needs review" on time.
+      return r.mayHaveBeenSent ? (overdueAt ?? null) : null;
+    case "accepted":
+    case "delivery_delayed":
+      // Held delivery notices still to hand over (normally done at once).
+      return r.providerMessageId && !r.eventsLinkedAt ? new Date(Date.parse(r.updatedAt) + LINK_RETRY_MS).toISOString() : null;
+    default:
+      return null;
+  }
 }
 
 /** URL-safe id for a send key (FNV-1a 64-bit, hex). Stable; collisions are checked by the DO. */
@@ -150,6 +203,8 @@ export type EmailTransition = {
   countAttempt?: boolean;
   webhookEventId?: string;
   heldFor?: EmailQuotaHold;
+  /** The request may have reached the provider (no reply, a 5xx, or stuck "sending"). */
+  mayHaveBeenSent?: boolean;
 };
 
 /**
@@ -186,11 +241,14 @@ export function applyEmailTransition(record: EmailRecord, t: EmailTransition): E
       { at: t.at, from: record.status, to: t.to, source: t.source, ...(t.note ? { note: t.note.slice(0, 300) } : {}) },
     ].slice(-HISTORY_LIMIT),
   };
+  next.version = (record.version ?? 0) + 1;
   if (t.countAttempt) {
     next.attempts = record.attempts + 1;
     next.firstAttemptAt = record.firstAttemptAt ?? t.at;
   }
-  if (t.to === "uncertain") next.mayHaveBeenSent = true;
+  if (t.to === "uncertain" || t.mayHaveBeenSent) next.mayHaveBeenSent = true;
+  // "sending" is recorded BEFORE each request: from here the provider key window runs.
+  if (t.to === "sending" && !next.firstAttemptAt) next.firstAttemptAt = t.at;
   if (t.heldFor) next.heldFor = t.heldFor;
   else delete next.heldFor;
   if (t.nextAttemptAt) next.nextAttemptAt = t.nextAttemptAt;
@@ -208,7 +266,7 @@ export function reconcileOverdue(
   r: Pick<EmailRecord, "status" | "firstAttemptAt" | "mayHaveBeenSent">,
   now: Date,
 ): boolean {
-  const open = r.status === "uncertain" || (r.mayHaveBeenSent === true && (r.status === "queued" || r.status === "failed"));
+  const open = r.status === "uncertain" || r.status === "sending" || (r.mayHaveBeenSent === true && (r.status === "queued" || r.status === "failed"));
   if (!open || !r.firstAttemptAt) return false;
   return now.getTime() - Date.parse(r.firstAttemptAt) > RECONCILE_WINDOW_MS;
 }
@@ -238,6 +296,7 @@ export function retryPlan(record: EmailRecord, now: Date): { allowed: boolean; m
     case "queued":
     case "failed":
       return { allowed: true, mode: "same_key", reason: "Not accepted yet: retrying with the same send key cannot create a second copy." };
+    case "sending":
     case "uncertain": {
       const first = record.firstAttemptAt ? Date.parse(record.firstAttemptAt) : now.getTime();
       if (now.getTime() - first > RECONCILE_WINDOW_MS) {
@@ -303,6 +362,24 @@ export function toEmailSummary(r: EmailRecord): EmailSummary {
     ...(r.nextAttemptAt ? { nextAttemptAt: r.nextAttemptAt } : {}),
     ...(r.eventsLinkedAt ? { eventsLinkedAt: r.eventsLinkedAt } : {}),
   };
+}
+
+/** One row of the Email Centre index (owner list + background schedule). */
+export type EmailIndexRow = EmailSummary & {
+  sendKey: string;
+  version: number;
+  /** When background work is next due; null = none. */
+  dueAt: string | null;
+};
+
+export function toEmailIndexRow(r: EmailRecord): EmailIndexRow {
+  return { ...toEmailSummary(r), sendKey: r.sendKey, version: r.version ?? 0, dueAt: emailDueAt(r) };
+}
+
+/** The owner list shows summaries only (no internal keys or schedule). */
+export function indexRowToSummary(row: EmailIndexRow): EmailSummary {
+  const { sendKey: _k, version: _v, dueAt: _d, ...summary } = row;
+  return summary;
 }
 
 export type EmailCentreFilter = {

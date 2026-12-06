@@ -15,9 +15,11 @@ import {
   applyEmailTransition,
   emailIdForSendKey,
   isValidSendKey,
+  toEmailIndexRow,
   type EmailRecord,
   type EmailTransition,
 } from "../shared/email-ledger";
+import { EMAIL_INDEX_NAME } from "./email-index-do";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -31,6 +33,8 @@ export type EmailLedgerBegin = {
   subject: string;
   ref?: string;
   isTest: boolean;
+  /** Do not send after this time (ISO). */
+  notAfter?: string;
   /** Exact JSON body sent to the provider (identical on every attempt). */
   payload: string;
 };
@@ -47,8 +51,37 @@ export type EarlyEmailEvent = {
 const EARLY_EVENT_LIMIT = 20;
 const EARLY_EVENT_TTL_MS = 7 * 86400_000;
 
+/** Index push retry: 1, 2, 4 … 60 minutes. */
+const INDEX_RETRY_MS = (n: number) => Math.min(60, 2 ** Math.min(n, 6)) * 60_000;
+
 export class EmailLedger implements DurableObject {
-  constructor(private readonly ctx: DurableObjectState) {}
+  constructor(
+    private readonly ctx: DurableObjectState,
+    private readonly env: { EMAIL_INDEX?: DurableObjectNamespace } = {},
+  ) {}
+
+  /**
+   * Push this email's row to the Email Centre index after every change. Versioned, so
+   * pushes that arrive out of order are harmless. If the index cannot be reached
+   * (Cloudflare error or quota), the record is marked and an alarm retries with backoff:
+   * the index catches up, nothing is lost and nothing needs a scan.
+   */
+  private async pushIndex(record: EmailRecord): Promise<void> {
+    const ns = this.env.EMAIL_INDEX;
+    if (!ns) return;
+    try {
+      const res = await ns.get(ns.idFromName(EMAIL_INDEX_NAME)).fetch("https://email-index/upsert", {
+        method: "POST",
+        body: JSON.stringify({ row: toEmailIndexRow(record) }),
+      });
+      if (!res.ok) throw new Error(`index HTTP ${res.status}`);
+      if (await this.ctx.storage.get("indexRetries")) await this.ctx.storage.delete("indexRetries");
+    } catch {
+      const n = ((await this.ctx.storage.get<number>("indexRetries")) ?? 0) + 1;
+      await this.ctx.storage.put("indexRetries", n);
+      if (typeof this.ctx.storage.setAlarm === "function") await this.ctx.storage.setAlarm(this.now().getTime() + INDEX_RETRY_MS(n - 1));
+    }
+  }
 
   protected now(): Date {
     return new Date();
@@ -76,6 +109,8 @@ export class EmailLedger implements DurableObject {
         return this.earlyLink(body);
       case "mark-linked":
         return this.markLinked();
+      case "reindex":
+        return this.reindex();
       default:
         return json({ error: "Unknown action" }, 404);
     }
@@ -99,6 +134,8 @@ export class EmailLedger implements DurableObject {
         subject: String(b.subject).slice(0, 300),
         ...(b.ref ? { ref: String(b.ref).slice(0, 80) } : {}),
         isTest: b.isTest === true,
+        ...(typeof b.notAfter === "string" && !Number.isNaN(Date.parse(b.notAfter)) ? { notAfter: new Date(b.notAfter).toISOString() } : {}),
+        version: 1,
         status: "queued",
         createdAt: at,
         updatedAt: at,
@@ -106,9 +143,12 @@ export class EmailLedger implements DurableObject {
         webhookEventIds: [],
         history: [{ at, from: "new", to: "queued", source: "system" }],
       };
-      await this.ctx.storage.put("record", record);
-      await this.ctx.storage.put("payload", b.payload);
+      await this.ctx.storage.put({ record, payload: b.payload });
       return json({ created: true, record });
+    }).then(async (res) => {
+      const body = (await res.clone().json()) as { created?: boolean; record?: EmailRecord };
+      if (body.created && body.record) await this.pushIndex(body.record);
+      return res;
     });
   }
 
@@ -122,6 +162,10 @@ export class EmailLedger implements DurableObject {
       if (!next) return json({ changed: false, record });
       await this.ctx.storage.put("record", next);
       return json({ changed: true, record: next });
+    }).then(async (res) => {
+      const body = (await res.clone().json()) as { changed?: boolean; record?: EmailRecord };
+      if (body.changed && body.record) await this.pushIndex(body.record);
+      return res;
     });
   }
 
@@ -131,18 +175,37 @@ export class EmailLedger implements DurableObject {
       const record = await this.ctx.storage.get<EmailRecord>("record");
       if (!record) return json({ error: "Not found" }, 404);
       if (record.ownerAlertedAt) return json({ changed: false, record });
-      const next = { ...record, ownerAlertedAt: this.now().toISOString() };
+      const next = { ...record, ownerAlertedAt: this.now().toISOString(), version: (record.version ?? 0) + 1 };
       await this.ctx.storage.put("record", next);
       return json({ changed: true, record: next });
+    }).then(async (res) => {
+      const body = (await res.clone().json()) as { changed?: boolean; record?: EmailRecord };
+      if (body.changed && body.record) await this.pushIndex(body.record);
+      return res;
     });
   }
 
-  /** Clears held events that were never linked to an Email Centre email. */
+  /** Retries a failed index push (email records), or clears unlinked early events (early: instances). */
   async alarm(): Promise<void> {
+    const record = await this.ctx.storage.get<EmailRecord>("record");
+    if (record) {
+      if (await this.ctx.storage.get<number>("indexRetries")) await this.pushIndex(record);
+      return;
+    }
     await this.ctx.blockConcurrencyWhile(async () => {
       const linked = await this.ctx.storage.get<string>("early:link");
       if (!linked) await this.ctx.storage.delete("early:events");
     });
+  }
+
+  /** Push the current record to the index again (one-off copy of records made before the index existed). */
+  private async reindex(): Promise<Response> {
+    const record = await this.ctx.storage.get<EmailRecord>("record");
+    if (!record) return json({ error: "Not found" }, 404);
+    const current = record.version ? record : { ...record, version: 1 };
+    if (!record.version) await this.ctx.storage.put("record", current);
+    await this.pushIndex(current);
+    return json({ ok: true, record: current });
   }
 
   /** Held early events for this email's provider id have been handed over and applied. */
@@ -151,9 +214,13 @@ export class EmailLedger implements DurableObject {
       const record = await this.ctx.storage.get<EmailRecord>("record");
       if (!record) return json({ error: "Not found" }, 404);
       if (record.eventsLinkedAt) return json({ changed: false, record });
-      const next = { ...record, eventsLinkedAt: this.now().toISOString() };
+      const next = { ...record, eventsLinkedAt: this.now().toISOString(), version: (record.version ?? 0) + 1 };
       await this.ctx.storage.put("record", next);
       return json({ changed: true, record: next });
+    }).then(async (res) => {
+      const body = (await res.clone().json()) as { changed?: boolean; record?: EmailRecord };
+      if (body.changed && body.record) await this.pushIndex(body.record);
+      return res;
     });
   }
 

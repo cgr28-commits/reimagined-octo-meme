@@ -63,6 +63,10 @@ class_name = "BespokeQuoteCoordinator"
 name = "EMAIL_LEDGER"
 class_name = "EmailLedger"
 
+[[durable_objects.bindings]]
+name = "EMAIL_INDEX"
+class_name = "EmailIndex"
+
 [[migrations]]
 tag = "v1-refund-coordinator"
 new_sqlite_classes = ["RefundCoordinator"]
@@ -100,6 +104,11 @@ new_sqlite_classes = ["BespokeQuoteCoordinator"]
 [[migrations]]
 tag = "v8-email-ledger"
 new_sqlite_classes = ["EmailLedger"]
+
+# Email Centre index + background schedule (replaces the KV mirror and the cron scans).
+[[migrations]]
+tag = "v9-email-index"
+new_sqlite_classes = ["EmailIndex"]
 
 [build]
 command = "node ../../scripts/sync-worker-shared.mjs && npm run typecheck"

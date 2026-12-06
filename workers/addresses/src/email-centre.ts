@@ -26,10 +26,13 @@ import {
   isValidSendKey,
   matchesEmailFilter,
   nextAttemptDelayMs,
+  reconcileDelayMs,
   reconcileOverdue,
   retryPlan,
   statusForResendEvent,
-  toEmailSummary,
+  indexRowToSummary,
+  toEmailIndexRow,
+  type EmailIndexRow,
   type EmailCentreFilter,
   type EmailRecord,
   type EmailStatus,
@@ -39,13 +42,15 @@ import {
 import { AUTOMATED_EMAIL_HEADERS } from "../shared/inbound-email-guard";
 import type { RenderedBrandedEmail } from "../shared/branded-email-template";
 import type { EarlyEmailEvent, EmailLedgerBegin } from "./email-ledger-do";
+import { EMAIL_INDEX_NAME, SWEEP_BATCH } from "./email-index-do";
 import { verifyResendWebhookSignature } from "./owner-inbox-store";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 
 export type EmailCentreEnv = DriverAuthEnv & {
   EMAIL_CENTRE_ENABLED?: string;
   EMAIL_LEDGER?: DurableObjectNamespace;
-  TRACKING_STORE?: KVNamespace;
+  /** Email Centre list and background schedule (one Durable Object). No Workers KV is used. */
+  EMAIL_INDEX?: DurableObjectNamespace;
   RESEND_API_KEY?: string;
   BOOKING_FROM_EMAIL?: string;
   /** Signing secret of the SEPARATE Resend webhook for delivery events. */
@@ -61,15 +66,15 @@ export type EmailCentreDeps = {
   alertOwner?: (env: EmailCentreEnv, alert: { subject: string; body: string }) => Promise<unknown>;
 };
 
-const RETENTION_SECONDS = 90 * 86400;
-const SUMMARY_KEY = (id: string) => `emailc:rec:${id}`;
-const HTML_KEY = (id: string) => `emailc:html:${id}`;
-const KEY_OF = (id: string) => `emailc:key:${id}`;
-const MSG_KEY = (providerId: string) => `emailc:msg:${providerId}`;
-const DAY_PREFIX = "emailc:day:";
-
 export function emailCentreEnabled(env: EmailCentreEnv): boolean {
-  return env.EMAIL_CENTRE_ENABLED === "1" && Boolean(env.EMAIL_LEDGER && env.TRACKING_STORE);
+  return env.EMAIL_CENTRE_ENABLED === "1" && Boolean(env.EMAIL_LEDGER && env.EMAIL_INDEX);
+}
+
+async function callIndex<T>(env: EmailCentreEnv, action: string, body: unknown = {}): Promise<T> {
+  const ns = env.EMAIL_INDEX!;
+  const res = await ns.get(ns.idFromName(EMAIL_INDEX_NAME)).fetch(`https://email-index/${action}`, { method: "POST", body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`Email Centre index HTTP ${res.status}`);
+  return (await res.json()) as T;
 }
 
 function nowOf(deps: EmailCentreDeps): Date {
@@ -127,20 +132,8 @@ async function linkEarlyEvents(env: EmailCentreEnv, deps: EmailCentreDeps, sendK
     const r = await applyProviderEvent(env, deps, sendKey, e);
     if (r.changed) applied += 1;
   }
-  const marked = await callLedger<{ changed: boolean; record: EmailRecord }>(env, sendKey, "mark-linked");
-  if (marked.changed) await mirror(env, marked.record);
+  await callLedger(env, sendKey, "mark-linked");
   return applied;
-}
-
-/** Mirror the record into KV: list metadata, day index (sorted by key), id → send key. */
-async function mirror(env: EmailCentreEnv, record: EmailRecord): Promise<void> {
-  const kv = env.TRACKING_STORE!;
-  const summary = toEmailSummary(record);
-  const day = londonDay(new Date(record.createdAt));
-  await kv.put(SUMMARY_KEY(record.id), JSON.stringify(summary), { expirationTtl: RETENTION_SECONDS });
-  await kv.put(`${DAY_PREFIX}${day}:${record.createdAt}:${record.id}`, "1", { expirationTtl: RETENTION_SECONDS, metadata: summary });
-  await kv.put(KEY_OF(record.id), record.sendKey, { expirationTtl: RETENTION_SECONDS });
-  if (record.providerMessageId) await kv.put(MSG_KEY(record.providerMessageId), record.sendKey, { expirationTtl: RETENTION_SECONDS });
 }
 
 async function transition(env: EmailCentreEnv, deps: EmailCentreDeps, sendKey: string, t: Omit<EmailTransition, "at"> & { at?: string }, expectStatus?: EmailStatus) {
@@ -148,10 +141,7 @@ async function transition(env: EmailCentreEnv, deps: EmailCentreDeps, sendKey: s
     transition: { ...t, at: t.at ?? nowOf(deps).toISOString() },
     ...(expectStatus ? { expectStatus } : {}),
   });
-  if (res.changed) {
-    await mirror(env, res.record);
-    await maybeAlertOwner(env, deps, res.record);
-  }
+  if (res.changed) await maybeAlertOwner(env, deps, res.record);
   return res;
 }
 
@@ -189,6 +179,8 @@ export type SendCentralEmailInput = {
   email: RenderedBrandedEmail;
   /** Hidden copy to the business mailbox (as today's customer emails). */
   ownerCopy?: boolean;
+  /** Do not send after this time (ISO), e.g. a reminder after the pickup: skipped, never sent late. */
+  notAfter?: string;
 };
 
 export type SendCentralEmailResult = {
@@ -238,13 +230,22 @@ export async function sendCentralEmail(
     subject: input.email.subject,
     ...(input.ref ? { ref: input.ref } : {}),
     isTest: input.isTest === true,
+    ...(input.notAfter ? { notAfter: input.notAfter } : {}),
     payload: providerPayload(env, input),
   };
-  const started = await callLedger<{ created: boolean; record: EmailRecord; error?: string }>(env, input.sendKey, "begin", begin);
+  // No record, no send: if Cloudflare cannot store the record (error or quota), nothing is sent.
+  let started: { created: boolean; record: EmailRecord; error?: string };
+  try {
+    started = await callLedger<{ created: boolean; record: EmailRecord; error?: string }>(env, input.sendKey, "begin", begin);
+  } catch (error) {
+    return { ok: false, duplicate: false, status: "failed", error: `ledger_unavailable: ${error instanceof Error ? error.message : String(error)}`.slice(0, 200) };
+  }
   if (!started.record) return { ok: false, duplicate: false, status: "failed", error: started.error ?? "ledger_error" };
   if (!started.created) return { ok: true, duplicate: true, status: started.record.status, id: started.record.id };
-  await env.TRACKING_STORE!.put(HTML_KEY(started.record.id), input.email.html, { expirationTtl: RETENTION_SECONDS });
-  await mirror(env, started.record);
+  if (input.notAfter && nowOf(deps).getTime() > Date.parse(input.notAfter)) {
+    await transition(env, deps, input.sendKey, { to: "skipped", source: "system", note: "too late to be useful — not sent" });
+    return { ok: true, duplicate: false, status: "skipped", id: started.record.id };
+  }
   if (!allowlisted(env, input.to)) {
     await transition(env, deps, input.sendKey, { to: "skipped", source: "system", note: "recipient not on the preview allowlist" });
     return { ok: true, duplicate: false, status: "skipped", id: started.record.id };
@@ -299,11 +300,20 @@ async function attempt(
       return { status: "needs_review" };
     }
     if (mode === "send" && !["queued", "failed"].includes(record.status)) return { status: record.status };
-    if (mode === "reconcile" && !["uncertain", "queued", "failed"].includes(record.status)) return { status: record.status };
+    if (mode === "reconcile" && !["uncertain", "sending", "queued", "failed"].includes(record.status)) return { status: record.status };
+    // Too late to be useful (e.g. a reminder after the pickup) and never reached the provider: skip it.
+    if (record.notAfter && !record.mayHaveBeenSent && record.status === "queued" && nowOf(deps).getTime() > Date.parse(record.notAfter)) {
+      await transition(env, deps, sendKey, { to: "skipped", source: "system", note: "too late to be useful — not sent" });
+      return { status: "skipped" };
+    }
     if (!env.RESEND_API_KEY?.trim()) {
       await transition(env, deps, sendKey, { to: mode === "reconcile" ? "uncertain" : "queued", source: "system", error: "Resend is not configured", nextAttemptAt: new Date(nowOf(deps).getTime() + 15 * 60_000).toISOString() });
       return { status: mode === "reconcile" ? "uncertain" : "queued", error: "not_configured" };
     }
+    // Record "sending" BEFORE the request. If Cloudflare cannot store it (error or quota),
+    // nothing is sent. If the reply cannot be recorded afterwards, the email stays
+    // "sending", which is only ever reconciled with the same key — never sent afresh.
+    await transition(env, deps, sendKey, { to: "sending", source: "system", note: mode === "reconcile" ? "follow-up check" : undefined });
     const fetchImpl = deps.fetchImpl ?? fetch;
     let res: Response;
     try {
@@ -325,7 +335,7 @@ async function attempt(
         source: "provider",
         error: `No response from the email service (${message}).`,
         countAttempt: true,
-        nextAttemptAt: new Date(nowOf(deps).getTime() + 5 * 60_000).toISOString(),
+        nextAttemptAt: new Date(nowOf(deps).getTime() + reconcileDelayMs(record.attempts + 1)).toISOString(),
       });
       return { status: "uncertain", error: message };
     }
@@ -376,7 +386,7 @@ async function attempt(
         source: "provider",
         error: `Follow-up check failed (${detail}).`,
         countAttempt: true,
-        nextAttemptAt: new Date(nowOf(deps).getTime() + nextAttemptDelayMs(record.attempts + 1)).toISOString(),
+        nextAttemptAt: new Date(nowOf(deps).getTime() + reconcileDelayMs(record.attempts + 1)).toISOString(),
       });
       return { status: "uncertain", error: detail };
     }
@@ -390,12 +400,14 @@ async function attempt(
         await transition(env, deps, sendKey, { to: "failed", source: "provider", error: `Gave up after ${attempts} tries. ${detail}`, countAttempt: true });
         return { status: "failed", error: detail };
       }
-      // Outage or rate limit: the provider did not take it. Safe to retry with the same key.
+      // Rate limit (429): refused, not taken. Outage (5xx): it MAY have been taken, so from
+      // now on it is only ever retried with the same key inside the window, never sent afresh.
       await transition(env, deps, sendKey, {
         to: "queued",
         source: "provider",
         error: detail,
         countAttempt: true,
+        ...(res.status >= 500 ? { mayHaveBeenSent: true } : {}),
         nextAttemptAt: new Date(nowOf(deps).getTime() + nextAttemptDelayMs(attempts)).toISOString(),
       });
       return { status: "queued", error: detail };
@@ -410,7 +422,8 @@ async function attempt(
 
 async function sendKeyForId(env: EmailCentreEnv, id: string): Promise<string | null> {
   if (!/^em_[0-9a-f]{16}$/.test(id)) return null;
-  return env.TRACKING_STORE!.get(KEY_OF(id));
+  const { row } = await callIndex<{ row: EmailIndexRow | null }>(env, "get", { id });
+  return row?.sendKey ?? null;
 }
 
 /** Owner retry: same key for queued / failed; reconcile for uncertain. Never a new copy. */
@@ -429,43 +442,53 @@ export async function retryCentralEmail(env: EmailCentreEnv, deps: EmailCentreDe
 }
 
 /** Cron: retry due queued sends and reconcile uncertain ones (only when switched on). */
-export async function runEmailCentreSweep(env: EmailCentreEnv, deps: EmailCentreDeps = {}): Promise<{ checked: number; attempted: number }> {
+/**
+ * Background work for the emails that are DUE (from the index, no scan): send a queued
+ * email, run a follow-up check, mark "Needs review" on time, skip one that is too late,
+ * or finish a hand-over of held delivery notices. Delivery itself comes from Resend's
+ * webhook. Called by the index's alarm, which only exists while something is due.
+ * Stops early on a provider outage (the rest wait for the next alarm, with backoff).
+ */
+export async function runEmailCentreSweep(
+  env: EmailCentreEnv,
+  deps: EmailCentreDeps = {},
+  opts: { limit?: number } = {},
+): Promise<{ checked: number; attempted: number; deferred?: boolean }> {
   if (!emailCentreEnabled(env)) return { checked: 0, attempted: 0 };
   const now = nowOf(deps);
-  // Three days back: an email created late on a day reaches 25 hours two days later.
-  const days = [londonDay(new Date(now.getTime() - 2 * 86400_000)), londonDay(new Date(now.getTime() - 86400_000)), londonDay(now)];
+  const { rows } = await callIndex<{ rows: EmailIndexRow[] }>(env, "due", { now: now.toISOString(), limit: opts.limit ?? SWEEP_BATCH });
   let checked = 0;
   let attempted = 0;
-  for (const day of days) {
-    const page = await env.TRACKING_STORE!.list<EmailSummary>({ prefix: `${DAY_PREFIX}${day}:`, limit: 1000 });
-    for (const key of page.keys) {
-      const s = key.metadata;
-      if (s && (s.status === "accepted" || s.status === "delivery_delayed") && !s.eventsLinkedAt) {
-        // Hand-over did not finish when it was accepted: finish it now.
-        const sendKey = await sendKeyForId(env, s.id);
-        const { record } = sendKey ? await callLedger<{ record: EmailRecord }>(env, sendKey, "get") : { record: null as EmailRecord | null };
-        if (record?.providerMessageId && !record.eventsLinkedAt) await linkEarlyEvents(env, deps, record.sendKey, record.providerMessageId).catch(() => 0);
-        continue;
-      }
-      if (!s || (s.status !== "queued" && s.status !== "uncertain")) continue;
-      checked += 1;
-      const sendKey = await sendKeyForId(env, s.id);
-      if (!sendKey) continue;
-      const { record } = await callLedger<{ record: EmailRecord }>(env, sendKey, "get");
-      // Overdue first, whatever the next try time: it must show "Needs review" on time.
-      if (reconcileOverdue(record, now)) {
-        await markNeedsReview(env, deps, record);
-        continue;
-      }
-      if (record.nextAttemptAt && Date.parse(record.nextAttemptAt) > now.getTime()) continue;
-      if (record.status === "queued") {
-        await attempt(env, deps, sendKey, "send");
-        attempted += 1;
-      } else if (record.status === "uncertain") {
-        await attempt(env, deps, sendKey, "reconcile");
-        attempted += 1;
-      }
+  let outages = 0;
+  for (const row of rows) {
+    checked += 1;
+    const { record } = await callLedger<{ record: EmailRecord }>(env, row.sendKey, "get");
+    if (!record) continue;
+    // Overdue first, whatever the next try time: it must show "Needs review" on time.
+    if (reconcileOverdue(record, now)) {
+      await markNeedsReview(env, deps, record);
+      continue;
     }
+    if ((record.status === "accepted" || record.status === "delivery_delayed") && record.providerMessageId && !record.eventsLinkedAt) {
+      await linkEarlyEvents(env, deps, record.sendKey, record.providerMessageId).catch(() => 0);
+      continue;
+    }
+    const notYet = record.nextAttemptAt && Date.parse(record.nextAttemptAt) > now.getTime();
+    const tooLate = record.notAfter && Date.parse(record.notAfter) <= now.getTime() && !record.mayHaveBeenSent && record.status === "queued";
+    if (notYet && !tooLate) {
+      // Woken early (an index row older than the record): push the fresh row so the schedule is right.
+      await callIndex(env, "upsert", { row: toEmailIndexRow(record) }).catch(() => undefined);
+      continue;
+    }
+    let result: { status: EmailStatus; error?: string } | null = null;
+    if (record.status === "queued") result = await attempt(env, deps, record.sendKey, "send");
+    else if (record.status === "uncertain" || record.status === "sending") result = await attempt(env, deps, record.sendKey, "reconcile");
+    if (!result) continue;
+    attempted += 1;
+    // Circuit breaker: two outages in a row (or a failed single probe) means the provider is
+    // down — stop now; the index then sends one probe at a time with a widening gap.
+    outages = /^(5\d\d|429)/.test(result.error ?? "") ? outages + 1 : 0;
+    if (outages >= 2 || (rows.length === 1 && outages === 1)) return { checked, attempted, deferred: true };
   }
   return { checked, attempted };
 }
@@ -511,16 +534,22 @@ export async function handleResendEmailEvents(request: Request, env: EmailCentre
     ...(event.data?.bounce?.message ? { error: event.data.bounce.message.slice(0, 300) } : {}),
     ...(event.data?.failed?.reason ? { error: event.data.failed.reason.slice(0, 300) } : {}),
   };
-  let sendKey = await env.TRACKING_STORE!.get(MSG_KEY(emailId));
-  if (!sendKey) {
-    // Not logged yet (or not an Email Centre email): hold it with its provider id. If the
-    // email was linked in the meantime, the hold answers with its send key instead.
-    const held = await callEarly<{ held?: boolean; sendKey?: string }>(env, emailId, "early-hold", { event: e });
-    if (held.held) return new Response("held", { status: 200 });
-    sendKey = held.sendKey ?? null;
-    if (!sendKey) return new Response("Try again", { status: 503 });
+  // The Durable Object for this Resend email id knows its email once it is logged; until
+  // then it holds the notice (no Workers KV, so no eventual-consistency gap either).
+  let held: { held?: boolean; sendKey?: string };
+  try {
+    held = await callEarly<{ held?: boolean; sendKey?: string }>(env, emailId, "early-hold", { event: e });
+  } catch {
+    // Cloudflare error or quota: ask Resend to deliver the notice again later.
+    return new Response("Try again", { status: 503 });
   }
-  await applyProviderEvent(env, deps, sendKey, e);
+  if (held.held) return new Response("held", { status: 200 });
+  if (!held.sendKey) return new Response("Try again", { status: 503 });
+  try {
+    await applyProviderEvent(env, deps, held.sendKey, e);
+  } catch {
+    return new Response("Try again", { status: 503 });
+  }
   return new Response("ok", { status: 200 });
 }
 
@@ -537,7 +566,6 @@ export async function handleEmailCentreOwnerRoute(
   if (!url.pathname.startsWith("/owner/email-centre")) return null;
   if (!ownerAuthorized(request, env)) return respond({ error: "Unauthorized" }, 401, origin);
   if (!emailCentreEnabled(env)) return respond({ error: "The Email Centre is switched off.", enabled: false }, 404, origin);
-  const kv = env.TRACKING_STORE!;
 
   if (url.pathname === "/owner/email-centre" && request.method === "GET") {
     const today = londonDay(nowOf(deps));
@@ -557,25 +585,22 @@ export async function handleEmailCentreOwnerRoute(
     };
     const items: EmailSummary[] = [];
     const types = new Set<string>();
-    let day = fromClamped;
-    let guard = 0;
-    while (day <= to && guard < 92) {
-      guard += 1;
-      let cursor: string | undefined;
-      do {
-        const page = await kv.list<EmailSummary>({ prefix: `${DAY_PREFIX}${day}:`, limit: 1000, ...(cursor ? { cursor } : {}) });
-        for (const k of page.keys) {
-          if (!k.metadata) continue;
-          types.add(k.metadata.type);
-          // Show "Needs review" as soon as an uncertain email passes the window, even if the sweep has not run yet.
-          const shown = { ...k.metadata, status: effectiveEmailStatus(k.metadata, nowOf(deps)) };
-          if (matchesEmailFilter(shown, filter)) items.push(shown);
-        }
-        cursor = page.list_complete ? undefined : page.cursor;
-      } while (cursor);
+    // One request to the index (no scan): rows by creation time, widened by a day either
+    // side for the UK clock, then kept to the London dates asked for.
+    const shift = (day: string, n: number) => {
       const d = new Date(`${day}T12:00:00Z`);
-      d.setUTCDate(d.getUTCDate() + 1);
-      day = d.toISOString().slice(0, 10);
+      d.setUTCDate(d.getUTCDate() + n);
+      return d.toISOString().slice(0, 10);
+    };
+    const { rows } = await callIndex<{ rows: EmailIndexRow[] }>(env, "list", { from: `${shift(fromClamped, -1)}T00:00:00.000Z`, to: `${shift(to, 1)}T23:59:59.999Z`, limit: 2000 });
+    for (const row of rows) {
+      const day = londonDay(new Date(row.createdAt));
+      if (day < fromClamped || day > to) continue;
+      const summary = indexRowToSummary(row);
+      types.add(summary.type);
+      // Show "Needs review" as soon as an uncertain email passes the window, even before the alarm runs.
+      const shown = { ...summary, status: effectiveEmailStatus(summary, nowOf(deps)) };
+      if (matchesEmailFilter(shown, filter)) items.push(shown);
     }
     items.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     // One row per email: an index key per status change may exist; keep the newest summary.
@@ -596,7 +621,14 @@ export async function handleEmailCentreOwnerRoute(
       await markNeedsReview(env, deps, record);
       record = (await callLedger<{ record: EmailRecord }>(env, sendKey, "get")).record;
     }
-    const html = await kv.get(HTML_KEY(id));
+    // The email as sent: from the exact request stored with the record (no separate copy).
+    const { payload } = await callLedger<{ payload?: string }>(env, sendKey, "get", { includePayload: true });
+    let html: string | null = null;
+    try {
+      html = payload ? String((JSON.parse(payload) as { html?: string }).html ?? "") || null : null;
+    } catch {
+      html = null;
+    }
     const booking = record.ref && deps.bookingLookup ? await deps.bookingLookup(env, record.ref).catch(() => null) : null;
     return respond({ ok: true, record, html, booking, retry: retryPlan(record, nowOf(deps)) }, 200, origin);
   }

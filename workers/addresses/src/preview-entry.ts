@@ -18,9 +18,10 @@
 
 import worker from "./index";
 import { handlePreviewEmailProof } from "./preview-email-proof";
+import { EmailIndex } from "./email-index-do";
 import { corsHeaders } from "../shared/google-places";
 
-export { RefundCoordinator, QuoteLeadCoordinator, MeetGreetCoordinator, ConsentLedger, BespokeQuoteCoordinator, EmailLedger } from "./index";
+export { RefundCoordinator, QuoteLeadCoordinator, MeetGreetCoordinator, ConsentLedger, BespokeQuoteCoordinator, EmailLedger, EmailIndex } from "./index";
 
 type PreviewEnv = Record<string, unknown> & {
   PREVIEW_ENVIRONMENT?: string;
@@ -161,6 +162,19 @@ function refuse(reason: string): Response {
     headers: { "Content-Type": "application/json" },
   });
 }
+
+// Email Centre background work runs from a Durable Object alarm, outside fetch/scheduled:
+// apply the same preview checks and outbound guard there too, before anything can send.
+const productionSweep = EmailIndex.sweepRunner;
+EmailIndex.sweepRunner = async (env, opts) => {
+  const problem = previewMisconfiguration(env as PreviewEnv);
+  if (problem) {
+    console.error("[preview] Email Centre background work skipped:", problem);
+    return { checked: 0, attempted: 0 };
+  }
+  installPreviewOutboundGuard(env as PreviewEnv);
+  return productionSweep ? productionSweep(env, opts) : { checked: 0, attempted: 0 };
+};
 
 export default {
   async fetch(request: Request, env: PreviewEnv, ctx?: ExecutionContext): Promise<Response> {

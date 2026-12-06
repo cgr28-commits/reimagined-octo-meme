@@ -120,6 +120,41 @@ export async function handlePreviewEmailProof(request: Request, env: ProofEnv): 
     return json(result);
   }
 
+  // One-off (staging only): copy emails recorded by the old KV design into the new index.
+  // Re-reads each email's own record; sends nothing. Production never had KV records.
+  if (url.pathname === "/__proof/email-centre/reindex-legacy" && request.method === "POST") {
+    const kv = (env as { TRACKING_STORE?: KVNamespace }).TRACKING_STORE;
+    if (!kv || !env.EMAIL_LEDGER) return json({ error: "not available" }, 409);
+    const ids = new Set<string>();
+    let cursor: string | undefined;
+    let lists = 0;
+    do {
+      const page = await kv.list({ prefix: "emailc:day:", limit: 1000, ...(cursor ? { cursor } : {}) });
+      lists += 1;
+      for (const k of page.keys) {
+        const id = k.name.split(":").pop() ?? "";
+        if (/^em_[0-9a-f]{16}$/.test(id)) ids.add(id);
+      }
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor && lists < 10);
+    const copied: Array<{ id: string; status?: string; version?: number }> = [];
+    for (const id of ids) {
+      const sendKey = await kv.get(`emailc:key:${id}`);
+      if (!sendKey) continue;
+      const ns = env.EMAIL_LEDGER;
+      const res = await ns.get(ns.idFromName(`email:${sendKey}`)).fetch("https://email-ledger/reindex", { method: "POST", body: "{}" });
+      const body = (await res.json().catch(() => ({}))) as { record?: { status?: string; version?: number } };
+      copied.push({ id, status: body.record?.status, version: body.record?.version });
+    }
+    return json({ ok: true, kvLists: lists, found: ids.size, copied });
+  }
+
+  if (url.pathname === "/__proof/email-centre/index-stats" && request.method === "GET") {
+    if (!env.EMAIL_INDEX) return json({ error: "not available" }, 409);
+    const res = await env.EMAIL_INDEX.get(env.EMAIL_INDEX.idFromName("index")).fetch("https://email-index/stats", { method: "POST", body: "{}" });
+    return json(await res.json());
+  }
+
   if (url.pathname === "/__proof/email-centre/owner" && request.method === "GET") {
     const path = url.searchParams.get("path") ?? "";
     if (!/^\/owner\/email-centre(\/detail)?\?[A-Za-z0-9_=&%.:-]*$/.test(path)) return json({ error: "Invalid path" }, 400);

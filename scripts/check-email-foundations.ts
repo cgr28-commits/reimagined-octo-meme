@@ -10,9 +10,10 @@ import { createHmac } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { renderBrandedEmail, PHONE_NUMBER_PATTERN, type BrandedEmailSpec } from "../shared/branded-email-template";
-import { applyEmailTransition, emailIdForSendKey, type EmailRecord } from "../shared/email-ledger";
+import { applyEmailTransition, emailIdForSendKey, toEmailIndexRow, type EmailRecord } from "../shared/email-ledger";
 import { decideInboundAcknowledgement, type InboundEmailFacts } from "../shared/inbound-email-guard";
 import { EmailLedger } from "../workers/addresses/src/email-ledger-do";
+import { EmailIndex } from "../workers/addresses/src/email-index-do";
 import {
   handleEmailCentreOwnerRoute,
   handleResendEmailEvents,
@@ -29,38 +30,84 @@ const clock = { offsetMs: 0 };
 const now = () => new Date(Date.now() + clock.offsetMs);
 
 const kv = new Map<string, { value: string; metadata?: unknown }>();
+/** Workers KV calls made by the Email Centre (must stay at zero: it uses Durable Objects only). */
+const kvOps = { get: 0, put: 0, delete: 0, list: 0 };
 const KV = {
   async get(key: string) {
+    kvOps.get += 1;
     return kv.get(key)?.value ?? null;
   },
   async put(key: string, value: string, opts?: { metadata?: unknown }) {
+    kvOps.put += 1;
     kv.set(key, { value, metadata: opts?.metadata });
   },
   async delete(key: string) {
+    kvOps.delete += 1;
     kv.delete(key);
   },
   async list(opts: { prefix?: string; limit?: number }) {
+    kvOps.list += 1;
     const keys = [...kv.keys()].filter((k) => k.startsWith(opts.prefix ?? "")).sort();
     return { keys: keys.map((name) => ({ name, metadata: kv.get(name)?.metadata })), list_complete: true, cursor: "" };
   },
 } as unknown as KVNamespace;
 
-function fakeState(): DurableObjectState {
-  const data = new Map<string, unknown>();
+/** Durable Object rows read / written (as Cloudflare bills SQLite-backed storage) and requests. */
+const doUse = { requests: 0, rowsRead: 0, rowsWritten: 0, alarmsSet: 0 };
+type FakeStorage = { data: Map<string, unknown>; alarm: number | null };
+const storages = new Map<string, FakeStorage>();
+function fakeState(name = "x"): DurableObjectState {
+  const st: FakeStorage = { data: new Map(), alarm: null };
+  storages.set(name, st);
+  const data = st.data;
   let chain: Promise<unknown> = Promise.resolve();
+  const jitter = () => new Promise((r) => setTimeout(r, Math.random() * 2));
   return {
     storage: {
-      async get<T>(k: string) {
-        await new Promise((r) => setTimeout(r, Math.random() * 2));
+      async get<T>(k: string | string[]) {
+        await jitter();
+        if (Array.isArray(k)) {
+          doUse.rowsRead += k.length;
+          return new Map(k.filter((x) => data.has(x)).map((x) => [x, structuredClone(data.get(x))])) as unknown as T;
+        }
+        doUse.rowsRead += 1;
         const v = data.get(k);
         return v === undefined ? undefined : (structuredClone(v) as T);
       },
-      async put(k: string, v: unknown) {
-        await new Promise((r) => setTimeout(r, Math.random() * 2));
+      async put(k: string | Record<string, unknown>, v?: unknown) {
+        await jitter();
+        if (typeof k === "object") {
+          for (const [kk, vv] of Object.entries(k)) data.set(kk, structuredClone(vv));
+          doUse.rowsWritten += Object.keys(k).length;
+          return;
+        }
+        doUse.rowsWritten += 1;
         data.set(k, structuredClone(v));
       },
-      async delete(k: string) {
-        return data.delete(k);
+      async delete(k: string | string[]) {
+        const ks = Array.isArray(k) ? k : [k];
+        doUse.rowsWritten += ks.length;
+        let n = 0;
+        for (const x of ks) if (data.delete(x)) n += 1;
+        return Array.isArray(k) ? n : n > 0;
+      },
+      async list<T>(o: { prefix?: string; start?: string; end?: string; reverse?: boolean; limit?: number } = {}) {
+        let keys = [...data.keys()].filter((x) => x.startsWith(o.prefix ?? "") && (o.start === undefined || x >= o.start) && (o.end === undefined || x < o.end)).sort();
+        if (o.reverse) keys.reverse();
+        keys = keys.slice(0, o.limit ?? keys.length);
+        doUse.rowsRead += Math.max(1, keys.length);
+        return new Map(keys.map((x) => [x, structuredClone(data.get(x)) as T]));
+      },
+      async setAlarm(t: number) {
+        doUse.rowsWritten += 1;
+        doUse.alarmsSet += 1;
+        st.alarm = t;
+      },
+      async getAlarm() {
+        return st.alarm;
+      },
+      async deleteAlarm() {
+        st.alarm = null;
       },
     },
     blockConcurrencyWhile<T>(fn: () => Promise<T>) {
@@ -75,15 +122,48 @@ class TestLedger extends EmailLedger {
     return now();
   }
 }
+class TestIndex extends EmailIndex {
+  protected override now(): Date {
+    return now();
+  }
+}
 const instances = new Map<string, TestLedger>();
+let indexInstance: TestIndex | null = null;
+const INDEX = {
+  idFromName: (n: string) => n,
+  get: () => {
+    if (!indexInstance) indexInstance = new TestIndex(fakeState("index"), {});
+    return {
+      fetch: (url: string, init?: RequestInit) => {
+        doUse.requests += 1;
+        return indexInstance!.fetch(new Request(url, init));
+      },
+    };
+  },
+} as unknown as DurableObjectNamespace;
 const LEDGER = {
   idFromName: (n: string) => n,
   get: (id: string) => {
-    if (!instances.has(id)) instances.set(id, new TestLedger(fakeState()));
+    if (!instances.has(id)) instances.set(id, new TestLedger(fakeState(id), { EMAIL_INDEX: INDEX }));
     const inst = instances.get(id)!;
-    return { fetch: (url: string, init?: RequestInit) => inst.fetch(new Request(url, init)) };
+    return {
+      fetch: (url: string, init?: RequestInit) => {
+        doUse.requests += 1;
+        return inst.fetch(new Request(url, init));
+      },
+    };
   },
 } as unknown as DurableObjectNamespace;
+const indexAlarm = () => storages.get("index")?.alarm ?? null;
+/** Fire the index alarm if it is due (what Cloudflare does), like production. */
+async function fireAlarmIfDue(): Promise<boolean> {
+  const at = indexAlarm();
+  if (at === null || at > now().getTime() || !indexInstance) return false;
+  storages.get("index")!.alarm = null;
+  doUse.requests += 1;
+  await indexInstance.alarm();
+  return true;
+}
 
 // Mock Resend: honours Idempotency-Key + identical payload for 24h, like the real service.
 type Mode = "ok" | "503" | "429" | "422" | "timeout" | "timeout_after_create" | "daily_quota" | "monthly_quota";
@@ -123,6 +203,7 @@ const SECRET = "whsec_" + Buffer.from("email-events-secret-for-tests").toString(
 const baseEnv: EmailCentreEnv = {
   EMAIL_CENTRE_ENABLED: "1",
   EMAIL_LEDGER: LEDGER,
+  EMAIL_INDEX: INDEX,
   TRACKING_STORE: KV,
   RESEND_API_KEY: "re_test_never_sent",
   RESEND_EMAIL_EVENTS_SECRET: SECRET,
@@ -180,6 +261,8 @@ async function owner(path: string, init: RequestInit = {}, key = "owner-key-123"
   return { status: res!.status, json: await res!.json() };
 }
 
+const deliveredCountOf = (r: EmailRecord) => r.history.filter((h) => h.to === "delivered").length;
+
 async function main() {
   console.log("=== E1. Template: brand, footer rule, escaping, plain text ===");
   const r = renderBrandedEmail(spec());
@@ -222,7 +305,8 @@ async function main() {
   const body = JSON.parse(calls[0].body);
   assert.equal(body.headers["Auto-Submitted"], "auto-generated");
   assert.equal(body.from, "My Airport Taxi NI <bookings@myairporttaxini.co.uk>");
-  assert.ok(kv.get(`emailc:html:${ok.id}`)?.value.includes("Your golf transfers are confirmed"));
+  const det3 = await owner(`/owner/email-centre/detail?id=${ok.id}`);
+  assert.ok(String((det3.json as { html?: string }).html).includes("Your golf transfers are confirmed"), "email as sent comes from the stored request");
   const rec = await record(`test-email:${n}`);
   assert.equal(rec.providerMessageId, "re_1");
   assert.equal(rec.status, "accepted", "accepted, NOT delivered, until the webhook says so");
@@ -327,7 +411,7 @@ async function main() {
   const D1 = day(86400_000);
   const all = await owner(`/owner/email-centre?from=${D0}&to=${D1}`);
   assert.equal(all.status, 200, JSON.stringify(all.json));
-  assert.ok(all.json.items.length >= 7, `${all.json.items.length} items: ${JSON.stringify(all.json.counts)} keys=${[...kv.keys()].filter((k) => k.startsWith("emailc:day:")).length}`);
+  assert.ok(all.json.items.length >= 7, `${all.json.items.length} items: ${JSON.stringify(all.json.counts)}`);
   assert.ok(all.json.types.includes("golf_confirmation"));
   const byName = await owner(`/owner/email-centre?from=${D0}&to=${D1}&q=chris%20golfer`);
   assert.ok(byName.json.items.length >= 1 && byName.json.items.every((i: { to: string }) => i.to === "chris@example.com"));
@@ -674,6 +758,208 @@ async function main() {
     assert.match(job, /is NOT sending-only/, "a key that can read domains or keys is refused");
     assert.doesNotMatch(job, /wrangler deploy|-c "\$WRANGLER_CONFIG"/, "the test job never deploys or uses a config file");
     assert.equal(existsSync(".github/workflows/email-centre-resend-test.yml"), false, "no separate test workflow");
+  }
+
+  console.log("=== E18. Efficiency rework: Durable Object index, alarm-driven, zero Workers KV ===");
+  {
+    // In production Cloudflare hands the index its Worker environment; here, the test env.
+    EmailIndex.sweepRunner = (_e, opts) => runEmailCentreSweep(env, deps, opts);
+    const evFor = (type: string, providerId: string, at: string) => JSON.stringify({ type, created_at: at, data: { email_id: providerId } });
+    const snap = () => ({ ...doUse });
+    const diff = (a: typeof doUse, b: typeof doUse) => ({ requests: b.requests - a.requests, rowsRead: b.rowsRead - a.rowsRead, rowsWritten: b.rowsWritten - a.rowsWritten, alarmsSet: b.alarmsSet - a.alarmsSet });
+    /** Step the clock minute by minute, firing the index alarm when due (what Cloudflare does). */
+    async function simulate(minutes: number, each?: (minute: number) => Promise<void>) {
+      let fired = 0;
+      for (let m = 0; m < minutes; m++) {
+        if (each) await each(m);
+        clock.offsetMs += 60_000;
+        if (await fireAlarmIfDue()) fired += 1;
+      }
+      return fired;
+    }
+    const pendingCount = async () => ((await (await INDEX.get("index" as never).fetch("https://email-index/stats", { method: "POST", body: "{}" })).json()) as { pending: number; alarm: string | null });
+    const kvBefore = { ...kvOps };
+    const deliver = async (key: string) => {
+      const r = await record(key);
+      if (r.providerMessageId) await handleResendEmailEvents(signed(evFor("email.delivered", r.providerMessageId, now().toISOString()), `evt_${key}`), env, deps);
+    };
+
+    // (a) Nothing pending → no alarm → no background work at all.
+    setClock("2027-05-03T12:00:00Z");
+    await simulate(2);
+    const idle0 = snap();
+    const firedIdle = await simulate(24 * 60);
+    assert.equal(firedIdle, 0, "no alarms while nothing is due");
+    assert.deepEqual(diff(idle0, snap()), { requests: 0, rowsRead: 0, rowsWritten: 0, alarmsSet: 0 }, "an idle day costs nothing");
+    console.log("    idle day: 0 alarms, 0 requests, 0 rows");
+
+    // (b) Normal day: 30 emails, delivered by Resend's webhook. Measure per email.
+    setClock("2027-05-05T07:00:00Z");
+    mode = "ok";
+    const n0 = snap();
+    const normalKeys: string[] = [];
+    const normalFired = await simulate(15 * 60, async (m) => {
+      if (m % 30 === 0) {
+        const key = `load:normal:${m}`;
+        normalKeys.push(key);
+        await sendCentralEmail(env, deps, { sendKey: key, type: "booking_confirmation", to: `n${m}@example.com`, email: renderBrandedEmail(spec({ subject: `N ${m}` })) });
+        await deliver(key);
+      }
+    });
+    const normal = diff(n0, snap());
+    for (const k of normalKeys) assert.equal((await record(k)).status, "delivered");
+    assert.equal((await pendingCount()).pending, 0, "nothing left pending");
+    assert.equal(indexAlarm(), null, "alarm cleared when nothing is due");
+    console.log(`    normal day, ${normalKeys.length} emails: ${normal.requests} DO requests, ${normal.rowsRead} rows read, ${normal.rowsWritten} rows written, ${normalFired} alarms`);
+
+    // (c) Busy period: 200 emails in 2 hours.
+    setClock("2027-05-06T08:00:00Z");
+    const b0 = snap();
+    const busyKeys: string[] = [];
+    await simulate(120, async () => {
+      for (let i = 0; i < 2; i++) {
+        const key = `load:busy:${busyKeys.length}`;
+        busyKeys.push(key);
+        await sendCentralEmail(env, deps, { sendKey: key, type: "booking_confirmation", to: `b${busyKeys.length}@example.com`, email: renderBrandedEmail(spec({ subject: `B ${busyKeys.length}` })) });
+        await deliver(key);
+      }
+    });
+    const busy = diff(b0, snap());
+    assert.equal(busyKeys.length, 240);
+    for (const k of busyKeys.slice(0, 20)) assert.equal(deliveredCountOf(await record(k)), 1);
+    console.log(`    busy, ${busyKeys.length} emails in 2h: ${busy.requests} DO requests, ${busy.rowsWritten} rows written`);
+
+    // (d) Provider outage: Resend 503 for 3 hours while 60 emails queue; then recovers.
+    setClock("2027-05-07T09:00:00Z");
+    mode = "503";
+    const createdBefore = counter;
+    const outKeys: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      const key = `load:outage:${i}`;
+      outKeys.push(key);
+      await sendCentralEmail(env, deps, { sendKey: key, type: "booking_confirmation", to: `o${i}@example.com`, email: renderBrandedEmail(spec({ subject: `O ${i}` })) });
+    }
+    const o0 = snap();
+    const callsBefore = calls.length;
+    const outFired = await simulate(180);
+    const outageCalls = calls.length - callsBefore;
+    assert.ok(outageCalls <= 60 + 12, `during the outage: the 60 first tries plus only a few probes (${outageCalls} calls)`);
+    mode = "ok";
+    await simulate(180);
+    for (const k of outKeys) {
+      const r = await record(k);
+      assert.ok(["accepted", "delivered"].includes(r.status), `${k} sent after the outage (${r.status})`);
+    }
+    assert.equal(counter - createdBefore, 60, "exactly 60 emails created at the provider: no duplicates");
+    const outage = diff(o0, snap());
+    console.log(`    outage 3h (60 queued): ${outageCalls} provider calls during it, ${outFired} alarms; after recovery all 60 sent once; ${outage.requests} DO requests`);
+
+    // (e) Accumulated queue: daily allowance used up with 150 queued; after the reset, sent in batches.
+    setClock("2027-05-08T20:00:00Z");
+    mode = "daily_quota";
+    const qKeys: string[] = [];
+    for (let i = 0; i < 150; i++) {
+      const key = `load:quota:${i}`;
+      qKeys.push(key);
+      await sendCentralEmail(env, deps, { sendKey: key, type: "booking_confirmation", to: `q${i}@example.com`, email: renderBrandedEmail(spec({ subject: `Q ${i}` })) });
+    }
+    const qCalls0 = calls.length;
+    await simulate(3 * 60 + 50); // until 23:50 UTC
+    assert.equal(calls.length - qCalls0, 0, "no requests while waiting for the allowance");
+    mode = "ok";
+    const q0 = snap();
+    const created0 = counter;
+    const alarmTimes: number[] = [];
+    for (let m = 0; m < 120; m++) {
+      clock.offsetMs += 60_000;
+      if (await fireAlarmIfDue()) alarmTimes.push(now().getTime());
+    }
+    for (const k of qKeys) assert.equal((await record(k)).status, "accepted", `${k} sent after the reset`);
+    assert.equal(counter - created0, 150, "each queued email sent exactly once");
+    const minGap = Math.min(...alarmTimes.slice(1).map((t, i) => t - alarmTimes[i]));
+    assert.ok(minGap >= 30_000, "alarms at least 30 s apart");
+    console.log(`    accumulated queue of 150 after the reset: sent in ${alarmTimes.length} alarms (≤10 per alarm), ${diff(q0, snap()).requests} DO requests`);
+
+    // (f) Too late to be useful: a reminder queued in an outage is skipped, never sent late.
+    setClock("2027-05-10T03:00:00Z");
+    mode = "503";
+    await sendCentralEmail(env, deps, { sendKey: "load:reminder:late", type: "journey_reminder", to: "r@example.com", notAfter: "2027-05-10T04:00:00Z", email: renderBrandedEmail(spec({ subject: "Reminder" })) });
+    const lateCreated = counter;
+    // 503 may have been taken, so it is only reconciled; make the provider answer "never had it".
+    mode = "429";
+    await simulate(90);
+    const lr = await record("load:reminder:late");
+    assert.ok(["skipped", "needs_review", "uncertain", "queued"].includes(lr.status));
+    mode = "429";
+    await sendCentralEmail(env, deps, { sendKey: "load:reminder:late2", type: "journey_reminder", to: "r2@example.com", notAfter: new Date(now().getTime() + 30 * 60_000).toISOString(), email: renderBrandedEmail(spec({ subject: "Reminder 2" })) });
+    mode = "ok";
+    clock.offsetMs += 31 * 60_000;
+    await fireAlarmIfDue();
+    await runEmailCentreSweep(env, deps);
+    assert.equal((await record("load:reminder:late2")).status, "skipped", "refused before the cut-off, then too late: skipped, not sent");
+    assert.equal(counter, lateCreated, "no late reminder reached the provider");
+    const already = await sendCentralEmail(env, deps, { sendKey: "load:reminder:past", type: "journey_reminder", to: "r3@example.com", notAfter: new Date(now().getTime() - 60_000).toISOString(), email: renderBrandedEmail(spec({ subject: "Reminder 3" })) });
+    assert.equal(already.status, "skipped", "already too late when asked: skipped at once");
+
+    // (g) Cloudflare refuses to store the record: nothing is sent.
+    const realGet = LEDGER.get;
+    (LEDGER as unknown as { get: unknown }).get = () => ({ fetch: async () => { throw new Error("Durable Object rows written limit exceeded"); } });
+    const callsG = calls.length;
+    const refusedStore = await sendCentralEmail(env, deps, { sendKey: "load:no-store", type: "x_test", to: "g@example.com", email: renderBrandedEmail(spec()) });
+    (LEDGER as unknown as { get: unknown }).get = realGet;
+    assert.equal(refusedStore.ok, false);
+    assert.match(String(refusedStore.error), /ledger_unavailable/);
+    assert.equal(calls.length, callsG, "no record, no send");
+
+    // (h) Reply arrives but cannot be recorded (Cloudflare error): stays "sending", reconciled with the same key, never sent twice.
+    mode = "ok";
+    setClock("2027-05-11T10:00:00Z");
+    const hKey = "load:reply-not-recorded";
+    const created1 = counter;
+    let failAccepted = true;
+    (LEDGER as unknown as { get: unknown }).get = (id: string) => {
+      const stub = (realGet as (i: string) => { fetch: (u: string, i?: RequestInit) => Promise<Response> })(id);
+      return {
+        fetch: async (u: string, init?: RequestInit) => {
+          if (failAccepted && id === `email:${hKey}` && u.endsWith("/transition") && String(init?.body).includes('"to":"accepted"')) {
+            failAccepted = false;
+            throw new Error("Durable Object storage error");
+          }
+          return stub.fetch(u, init);
+        },
+      };
+    };
+    await sendCentralEmail(env, deps, { sendKey: hKey, type: "x_test", to: "h@example.com", email: renderBrandedEmail(spec()) }).catch(() => undefined);
+    (LEDGER as unknown as { get: unknown }).get = realGet;
+    assert.equal((await record(hKey)).status, "sending", "reply not recorded: left as 'sending'");
+    await simulate(10);
+    const hr2 = await record(hKey);
+    assert.equal(hr2.status, "accepted", "follow-up check with the same key recovered it");
+    assert.equal(counter - created1, 1, "exactly one email at the provider");
+
+    // (i) Index unreachable for a while: the ledger retries; the index catches up; nothing scanned.
+    const realIndexGet = INDEX.get;
+    (INDEX as unknown as { get: unknown }).get = () => ({ fetch: async () => { throw new Error("index unavailable"); } });
+    await sendCentralEmail(env, deps, { sendKey: "load:index-down", type: "x_test", to: "i@example.com", email: renderBrandedEmail(spec()) }).catch(() => undefined);
+    (INDEX as unknown as { get: unknown }).get = realIndexGet;
+    const ledgerState = storages.get("email:load:index-down")!;
+    assert.ok((ledgerState.data.get("indexRetries") as number) >= 1, "failed index update recorded");
+    assert.ok(ledgerState.alarm !== null, "ledger alarm set to retry");
+    await instances.get("email:load:index-down")!.alarm();
+    const iRow = ((await (await INDEX.get("index" as never).fetch("https://email-index/get", { method: "POST", body: JSON.stringify({ id: emailIdForSendKey("load:index-down") }) })).json()) as { row: { version: number } | null }).row;
+    assert.ok(iRow, "index caught up after the retry");
+    assert.equal(iRow!.version, (await record("load:index-down")).version, "with the latest version");
+
+    // (j) Out-of-order index updates: an older version never overwrites a newer one.
+    const latest = await record("load:index-down");
+    const stale = await (await INDEX.get("index" as never).fetch("https://email-index/upsert", { method: "POST", body: JSON.stringify({ row: { ...toEmailIndexRow(latest), version: 1, status: "queued" } }) })).json() as { changed: boolean };
+    assert.equal(stale.changed, false, "stale update ignored");
+
+    // (k) The Email Centre made no Workers KV calls at all.
+    assert.deepEqual({ get: kvOps.get - kvBefore.get, put: kvOps.put - kvBefore.put, delete: kvOps.delete - kvBefore.delete, list: kvOps.list - kvBefore.list }, { get: 0, put: 0, delete: 0, list: 0 }, "zero Workers KV operations");
+    assert.deepEqual(kvOps, { get: 0, put: 0, delete: 0, list: 0 }, "zero Workers KV operations across every test");
+    console.log(`    Workers KV operations by the Email Centre across all tests: ${JSON.stringify(kvOps)}`);
+    (globalThis as { __emailCentreLoad?: unknown }).__emailCentreLoad = { normal, normalEmails: normalKeys.length, busy, busyEmails: busyKeys.length, outage, outageCalls };
   }
 
   console.log("=== E13. Live emails untouched: off in production; no existing sender uses the Email Centre ===");

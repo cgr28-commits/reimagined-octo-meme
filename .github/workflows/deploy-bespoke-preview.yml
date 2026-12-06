@@ -35,6 +35,10 @@ run-name: "Deploy Bespoke Preview — resend_test=${{ inputs.resend_test || 'off
           - "off"
           - "dry-run"
           - "send-one"
+      verify_existing:
+        description: "After deploying, verify the existing TEST email (sends nothing)"
+        type: boolean
+        default: false
       diagnose:
         description: "Diagnose the staging Worker only (no deploy, nothing sent)"
         type: boolean
@@ -491,3 +495,34 @@ jobs:
           "$W" kv key put "zz-diagnose-$(date +%s)" "1" --namespace-id "$NS" --remote --ttl 60 > p.out 2>&1; echo "write: exit $? $(tail -c 300 p.out | tr '\n' ' ')"
           echo "== 4. Close the proof route again"
           printf '{"EMAIL_CENTRE_PROOF_KEY":"%s"}' "$(openssl rand -hex 32)" > s.json; "$W" secret bulk s.json --name "$PREVIEW_WORKER_NAME" >/dev/null 2>&1 && echo "proof route closed"; rm -f s.json
+
+  # After the KV daily reset (owner request): verify the TEST email from run #27 is recorded
+  # exactly once as Delivered, without sending anything. Staging account only, no secrets
+  # beyond the staging token; a per-run proof key, closed again afterwards.
+  verify-existing:
+    needs: preview
+    if: needs.preview.outputs.worker_ready == 'true' && github.event_name == 'workflow_dispatch' && inputs.verify_existing == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PREVIEW_WORKER_URL: ${{ needs.preview.outputs.worker_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install wrangler (pinned)
+        run: npm --prefix workers/addresses ci
+      - name: Verify (nothing sent)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.STAGING_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          W="$GITHUB_WORKSPACE/workers/addresses/node_modules/.bin/wrangler"
+          PK="$(openssl rand -hex 32)"; echo "::add-mask::$PK"
+          close() { cd "$(mktemp -d)"; printf '{"EMAIL_CENTRE_PROOF_KEY":"%s"}' "$(openssl rand -hex 32)" > s.json; "$W" secret bulk s.json --name "$PREVIEW_WORKER_NAME" >/dev/null 2>&1 && echo "proof route closed"; rm -f s.json; }
+          trap close EXIT
+          ( cd "$(mktemp -d)" && umask 077 && printf '{"EMAIL_CENTRE_PROOF_KEY":"%s"}' "$PK" > s.json && "$W" secret bulk s.json --name "$PREVIEW_WORKER_NAME" >/dev/null && rm -f s.json )
+          EMAIL_CENTRE_PROOF_KEY="$PK" node scripts/staging-verify-existing-test-email.mjs
