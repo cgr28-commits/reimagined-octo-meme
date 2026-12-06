@@ -106,7 +106,7 @@ export default function TripMapView({
       if (removed) return;
       if (coordinates.length > 0) {
         const latLngs = coordinates.map(([lng, lat]) => [lat, lng] as [number, number]);
-        L.polyline(latLngs, { color: "#45d704", weight: 4, opacity: 0.85 }).addTo(map);
+        L.polyline(latLngs, { color: "#2fbf4a", weight: 4, opacity: 0.85 }).addTo(map);
         bounds.extend(latLngs);
       } else {
         L.polyline(
@@ -114,7 +114,7 @@ export default function TripMapView({
             [pickup.lat, pickup.lng],
             [airport.lat, airport.lng],
           ],
-          { color: "#45d704", weight: 4, opacity: 0.85, dashArray: "8 8" },
+          { color: "#2fbf4a", weight: 4, opacity: 0.85, dashArray: "8 8" },
         ).addTo(map);
       }
 

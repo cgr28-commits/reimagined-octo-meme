@@ -12,11 +12,11 @@
     --matni-navy: #011930;
     --matni-navy-raised: #072443;
     --matni-navy-deep: #00172d;
-    --matni-green: #45d704;
-    --matni-green-bright: #45d704;
-    --matni-green-tint: #e8fde1;
+    --matni-green: #2fbf4a;
+    --matni-green-bright: #2fbf4a;
+    --matni-green-tint: #e6f7ea;
     --matni-border: #dce2eb;
-    --matni-cta: linear-gradient(180deg, #45d704 0%, #19b003 45%, #08a201 62%, #008a01 100%);
+    --matni-cta: linear-gradient(180deg, #2fbf4a 0%, #29ab42 45%, #24a03d 62%, #1f8f37 100%);
     --matni-cta-shadow: 0 12px 22px -12px rgba(0, 138, 1, 0.9), 0 2px 4px rgba(0, 60, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.32), inset 0 -2px 0 rgba(0, 0, 0, 0.08);
     --matni-card: linear-gradient(180deg, #ffffff 0%, #fbfcfd 40%, #f4f7fa 100%);
   }
@@ -178,17 +178,17 @@
 @layer base {
   /* Progress: completed steps in the brand green. */
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote [data-checkout-progress-step="done"] [data-checkout-progress-link] > span:first-child {
-    background: #45d704 !important;
-    border-color: #45d704 !important;
+    background: #2fbf4a !important;
+    border-color: #2fbf4a !important;
   }
 
   /* Book with confidence: pale green panel, green icons. */
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote [data-vehicle-confidence] {
-    background: #f3fcef !important;
-    border-color: #cdeec2 !important;
+    background: #f1fbf3 !important;
+    border-color: #c4ead0 !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote [data-vehicle-confidence-list] svg:not([data-vehicle-confidence-star]) {
-    color: #45d704 !important;
+    color: #2fbf4a !important;
   }
 
   /* Vehicle cards: white card, soft border; the chosen one gets the green border and tint. */
@@ -198,15 +198,15 @@
     box-shadow: 0 1px 2px rgba(1, 25, 48, 0.05) !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote button[data-vehicle-category]:hover:not(:disabled) {
-    border-color: #a9e39a !important;
+    border-color: #a6e3b3 !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote button[data-vehicle-category][aria-pressed="true"] {
-    background: #f3fcef !important;
-    border-color: #45d704 !important;
-    box-shadow: 0 0 0 1px #45d704, 0 10px 22px -16px rgba(0, 138, 1, 0.55) !important;
+    background: #f1fbf3 !important;
+    border-color: #2fbf4a !important;
+    box-shadow: 0 0 0 1px #2fbf4a, 0 10px 22px -16px rgba(0, 138, 1, 0.55) !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote button[data-vehicle-category]:hover:not(:disabled) [data-vehicle-desktop-select] {
-    border-color: #45d704 !important;
+    border-color: #2fbf4a !important;
     color: #1a7f2e !important;
   }
 
@@ -217,27 +217,27 @@
     box-shadow: 0 24px 48px -28px rgba(1, 25, 48, 0.65) !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote :is([data-results-journey-edit], [data-results-view-route], [data-results-breakdown-toggle], [data-checkout-breakdown-toggle], [data-checkout-summary-controls] button) {
-    color: #45d704 !important;
+    color: #2fbf4a !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote :is([data-results-stop="to"], [data-checkout-stop="to"]) > :first-child:is(span, i, svg, div) {
-    background-color: #45d704 !important;
-    border-color: #45d704 !important;
+    background-color: #2fbf4a !important;
+    border-color: #2fbf4a !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote [data-checkout-leg] dt {
-    color: #45d704 !important;
+    color: #2fbf4a !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote [data-checkout-included] {
-    background: rgba(69, 215, 4, 0.08) !important;
+    background: rgba(47, 191, 74, 0.08) !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote #step3-payment-actions input[type="checkbox"] {
-    accent-color: #45d704;
+    accent-color: #2fbf4a;
   }
 
   /* Main buttons: the phone green gradient. Pay only once the form is ready and the button is enabled. */
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote [data-quote-result-main-action] > button:not(:disabled),
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote #step3-payment-actions[data-pay-ready="true"] .btn-pay:not(:disabled) {
-    background: linear-gradient(180deg, #45d704 0%, #19b003 45%, #08a201 62%, #008a01 100%) !important;
-    border-color: #0a9a02 !important;
+    background: linear-gradient(180deg, #2fbf4a 0%, #29ab42 45%, #24a03d 62%, #1f8f37 100%) !important;
+    border-color: #24a03d !important;
     color: #ffffff !important;
     box-shadow: 0 12px 22px -12px rgba(0, 138, 1, 0.9), 0 2px 4px rgba(0, 60, 0, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.32), inset 0 -2px 0 rgba(0, 0, 0, 0.08) !important;
   }
@@ -252,8 +252,8 @@
     border: 1px solid #dce2eb !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote #step2-travel-details :is(input, select, textarea):focus-visible {
-    border-color: #45d704 !important;
-    box-shadow: 0 0 0 3px rgba(69, 215, 4, 0.18) !important;
+    border-color: #2fbf4a !important;
+    box-shadow: 0 0 0 3px rgba(47, 191, 74, 0.18) !important;
     outline: none !important;
   }
   /* "Popular" journey links under the booking steps sit on the light background there: navy text so they can be read. */
@@ -266,7 +266,7 @@
     color: #071c38 !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote:has([data-quote-results="ready"], #step3-payment-actions) [data-more-journeys] a:hover {
-    border-color: #45d704 !important;
+    border-color: #2fbf4a !important;
     color: #1a7f2e !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) #quote#quote#quote [data-back-to-quote] {
@@ -279,11 +279,11 @@
 @media (min-width: 1200px) {
 @layer base {
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main:has([data-confirm-status="confirmed"]) [data-confirmed-booking-number] {
-    border-color: #45d704 !important;
-    box-shadow: 0 0 0 3px rgba(69, 215, 4, 0.12) !important;
+    border-color: #2fbf4a !important;
+    box-shadow: 0 0 0 3px rgba(47, 191, 74, 0.12) !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main:has([data-confirm-status]) a[data-confirm-home] {
-    background: linear-gradient(180deg, #45d704 0%, #19b003 45%, #08a201 62%, #008a01 100%) !important;
+    background: linear-gradient(180deg, #2fbf4a 0%, #29ab42 45%, #24a03d 62%, #1f8f37 100%) !important;
     color: #ffffff !important;
     box-shadow: 0 12px 22px -12px rgba(0, 138, 1, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.32) !important;
   }
@@ -295,17 +295,17 @@
 @media (min-width: 1200px) {
 @layer base {
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main[data-customer-standalone][data-brand-green] :is(.btn-primary, button[class*="bg-emerald"], a[class*="bg-emerald"]):not([class*="bg-emerald/"]) {
-    background-color: #45d704 !important;
+    background-color: #2fbf4a !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main[data-customer-standalone][data-brand-green] :is(.btn-primary, button[class*="bg-emerald"], a[class*="bg-emerald"]):not([class*="bg-emerald/"]):hover:not(:disabled) {
-    background-color: #45d704 !important;
+    background-color: #2fbf4a !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main[data-customer-standalone][data-brand-green] [class*="bg-emerald/"]:not(button):not(a) {
-    background-color: #f3fcef !important;
-    border-color: #cdeec2 !important;
+    background-color: #f1fbf3 !important;
+    border-color: #c4ead0 !important;
   }
   html:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main[data-customer-standalone][data-brand-green] :is(input[type="checkbox"], input[type="radio"]) {
-    accent-color: #45d704;
+    accent-color: #2fbf4a;
   }
 }
 }
@@ -332,13 +332,13 @@
 }
 }
 
-/* One brand green on tablets and desktop too (phones already use it): the approved #45D704 replaces
-   the near-identical #45D704 for every existing "emerald" button, icon and border. Error, warning and
+/* One brand green on tablets and desktop too (phones already use it): the approved #2FBF4A replaces
+   the near-identical #2FBF4A for every existing "emerald" button, icon and border. Error, warning and
    disabled colours are separate and unchanged; green text links that need contrast keep their darker shade. */
 @media (min-width: 768px) {
 @layer base {
   html:root:root:root:root:root:root:root:root:root {
-    --color-emerald: #45d704;
+    --color-emerald: #2fbf4a;
   }
 }
 }
@@ -406,7 +406,7 @@
 /* Page and town names use the homepage headline green on every quote hub. */
 @layer base {
   .homepage-hero #homepage-booking-intro h1 span[data-hub-subject] {
-    color: var(--matni-green-bright, #45d704) !important;
+    color: var(--matni-green-bright, #2fbf4a) !important;
     -webkit-text-fill-color: currentColor !important;
   }
 }

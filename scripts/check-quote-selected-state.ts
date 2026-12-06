@@ -22,10 +22,10 @@ const express = read("src/components/ExpressDropOffSelector.tsx");
 const combined = read("src/components/CombinedAirportAccessSelector.tsx");
 
 console.log("=== Shared selected-state tokens ===");
-assert.match(css, /--quote-selected-border: #45d704/);
-assert.match(css, /--quote-selected-bg: rgba\(69,\s*215,\s*4,\s*0\.2\)/);
+assert.match(css, /--quote-selected-border: #2fbf4a/);
+assert.match(css, /--quote-selected-bg: rgba\(47,\s*191,\s*74,\s*0\.2\)/);
 assert.match(css, /--quote-selected-glow:/);
-assert.match(css, /--quote-selected-icon: #45d704/);
+assert.match(css, /--quote-selected-icon: #2fbf4a/);
 assert.match(
   css,
   /\.quote-choice-selected,\s*\.journey-option-card-selected \{[\s\S]*?border: 2px solid var\(--quote-selected-border\)/,
@@ -50,7 +50,7 @@ console.log("OK  one shared dark-emerald selected class, not a bright-green fill
 
 console.log("\n=== Primary CTAs and step indicator stay distinct ===");
 assert.match(css, /\.btn-primary \{[\s\S]*?background: var\(--color-emerald\)/);
-assert.match(css, /\.quote-step-active \{[\s\S]*?inset 0 0 0 1px rgba\(69,\s*215,\s*4,\s*0\.45\)/);
+assert.match(css, /\.quote-step-active \{[\s\S]*?inset 0 0 0 1px rgba\(47,\s*191,\s*74,\s*0\.45\)/);
 assert.doesNotMatch(css, /\.quote-step-active \{[^}]*quote-choice-selected/);
 assert.doesNotMatch(css, /\.btn-primary \{[^}]*quote-choice-selected/);
 console.log("OK  CTAs stay solid emerald; step pills keep the restrained active treatment");

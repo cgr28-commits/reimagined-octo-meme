@@ -24,7 +24,7 @@ export default function HoldingPage() {
         aria-hidden="true"
         style={{
           background:
-            "radial-gradient(ellipse 80% 60% at 50% -10%, rgba(69, 215, 4,0.18), transparent 55%), radial-gradient(ellipse 70% 50% at 100% 100%, rgba(12,42,82,0.9), transparent 50%), linear-gradient(165deg, #041020 0%, #071c38 45%, #0c2a52 100%)",
+            "radial-gradient(ellipse 80% 60% at 50% -10%, rgba(47, 191, 74,0.18), transparent 55%), radial-gradient(ellipse 70% 50% at 100% 100%, rgba(12,42,82,0.9), transparent 50%), linear-gradient(165deg, #041020 0%, #071c38 45%, #0c2a52 100%)",
         }}
       />
       <div

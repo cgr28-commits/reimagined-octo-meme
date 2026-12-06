@@ -13,16 +13,16 @@
 @media (min-width: 768px) and (max-width: 1199.98px) {
 @layer brand-override {
   [data-mobile-d3] {
-    --matni-green: #45d704 !important;
-    --matni-green-bright: #45d704 !important;
-    --matni-green-tint: #e8fde1 !important;
-    --matni-green-panel: #f3fcef !important;
-    --matni-green-panel-border: #cdeec2 !important;
-    --matni-cta: linear-gradient(180deg, #45d704 0%, #19b003 45%, #08a201 62%, #008a01 100%) !important;
+    --matni-green: #2fbf4a !important;
+    --matni-green-bright: #2fbf4a !important;
+    --matni-green-tint: #e6f7ea !important;
+    --matni-green-panel: #f1fbf3 !important;
+    --matni-green-panel-border: #c4ead0 !important;
+    --matni-cta: linear-gradient(180deg, #2fbf4a 0%, #29ab42 45%, #24a03d 62%, #1f8f37 100%) !important;
     --matni-cta-shadow: 0 12px 22px -12px rgba(0, 138, 1, 0.9), 0 2px 4px rgba(0, 60, 0, 0.18),
       inset 0 1px 0 rgba(255, 255, 255, 0.32), inset 0 -2px 0 rgba(0, 0, 0, 0.08) !important;
-    --pm-green: #45d704 !important;
-    --pm-green-bright: #45d704 !important;
+    --pm-green: #2fbf4a !important;
+    --pm-green-bright: #2fbf4a !important;
   }
 
   /* Header WhatsApp: same filled button as phones; link and tracking unchanged. */
@@ -34,7 +34,7 @@
     padding: 0 !important;
     border: 0 !important;
     border-radius: 0.75rem !important;
-    background: linear-gradient(180deg, #45d704 0%, #45d704 55%, #18ad02 100%) !important;
+    background: linear-gradient(180deg, #2fbf4a 0%, #2fbf4a 55%, #28a83f 100%) !important;
     color: #ffffff !important;
     box-shadow: 0 6px 14px -6px rgba(32, 196, 3, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.25) !important;
   }
@@ -61,15 +61,15 @@
 
   [data-mobile-d3] [data-hero-green],
   [data-mobile-d3] #homepage-booking-intro h1 > span + span {
-    color: #45d704 !important;
-    -webkit-text-fill-color: #45d704 !important;
+    color: #2fbf4a !important;
+    -webkit-text-fill-color: #2fbf4a !important;
   }
 
   /* Primary booking actions. Secondary and outline buttons keep their own styles. */
   [data-mobile-d3] :is(button[data-get-fixed-price], #quote #quote-book-now-button, [data-d2-sticky] #quote-book-now-button, :is(#quote, .quote-flow) .btn-pay, .quote-result-card .btn-primary, [data-quote-result-main-action] .btn-primary):not(:disabled) {
     border: 0 !important;
     background: var(--matni-cta) !important;
-    background-color: #08a201 !important;
+    background-color: #24a03d !important;
     color: #ffffff !important;
     -webkit-text-fill-color: #ffffff !important;
     font-weight: 800 !important;
@@ -96,7 +96,7 @@
   [data-mobile-d3] button[data-get-fixed-price]:disabled {
     border: 0 !important;
     background: var(--matni-cta) !important;
-    background-color: #08a201 !important;
+    background-color: #24a03d !important;
     color: #ffffff !important;
     -webkit-text-fill-color: #ffffff !important;
     font-weight: 800 !important;
@@ -112,32 +112,32 @@
 
   /* Selected states and icons on the white quote card. */
   [data-mobile-d3] #quote :is([data-gps-location], [data-schedule-control] > svg) {
-    color: #45d704 !important;
+    color: #2fbf4a !important;
   }
   [data-mobile-d3] #quote [data-d2-stepper-btn="plus"]:not(:disabled) {
-    border-color: #45d704 !important;
-    background: #45d704 !important;
+    border-color: #2fbf4a !important;
+    background: #2fbf4a !important;
     color: #071c38 !important;
   }
   [data-mobile-d3] #quote [data-quick-picks] > [data-quick-pick][data-quick-pick-chosen] {
-    border-color: #45d704 !important;
-    background: #e8fde1 !important;
-    box-shadow: inset 0 0 0 1px #45d704, 0 2px 6px -2px rgba(69, 215, 4, 0.35) !important;
+    border-color: #2fbf4a !important;
+    background: #e6f7ea !important;
+    box-shadow: inset 0 0 0 1px #2fbf4a, 0 2px 6px -2px rgba(47, 191, 74, 0.35) !important;
   }
   [data-mobile-d3] :is(#quote ol[data-mobile-steps] li:is([data-step-state="done"], [data-step-state="current"]) > button > span, #quote li.quote-step-act, ol[data-mobile-steps] li[data-step-state="current"] > span) {
-    border-color: #45d704 !important;
-    background: #45d704 !important;
+    border-color: #2fbf4a !important;
+    background: #2fbf4a !important;
   }
   [data-mobile-d3] .quote-flow :is([data-d2-segment] > button[aria-pressed="true"], [role="group"][aria-label="Journey type"] > button.bg-emerald) {
-    box-shadow: inset 0 0 0 2px #45d704 !important;
+    box-shadow: inset 0 0 0 2px #2fbf4a !important;
   }
 
   /* Contact and Manage Booking: phone green on their primary buttons. */
   [data-mobile-d3] main[data-customer-standalone][data-brand-green] :is(.btn-primary, button[class*="bg-emerald"], a[class*="bg-emerald"]):not([class*="bg-emerald/"]) {
-    background-color: #45d704 !important;
+    background-color: #2fbf4a !important;
   }
   [data-mobile-d3] main[data-customer-standalone][data-brand-green] :is(.btn-primary, button[class*="bg-emerald"], a[class*="bg-emerald"]):not([class*="bg-emerald/"]):hover:not(:disabled) {
-    background-color: #45d704 !important;
+    background-color: #2fbf4a !important;
   }
 }
 }
