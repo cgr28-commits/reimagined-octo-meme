@@ -10,6 +10,7 @@ export type OwnerDashboardToolTab =
   | "a2a-quotes"
   | "personal-quotes"
   | "bespoke-requests"
+  | "golf-enquiries"
   | "belfast-events"
   | "same-fare"
   | "admin"
@@ -72,6 +73,11 @@ export const OWNER_MORE_DESTINATIONS: {
     id: "bespoke-requests",
     label: "Event & Business Class",
     hint: "Event transfer and bespoke Business Class requests — manual quotations",
+  },
+  {
+    id: "golf-enquiries",
+    label: "Golf enquiries",
+    hint: "Golf transfer enquiries, personalised quotes, paid golf bookings and the partner report",
   },
   {
     id: "belfast-events",

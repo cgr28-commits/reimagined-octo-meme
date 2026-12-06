@@ -1,0 +1,131 @@
+/**
+ * Golf Ads isolation (master implementation plan, section 6): the existing tracking,
+ * pricing, payment and request files must stay byte-for-byte as they were at the
+ * rollback point (rollback/pre-golf-2026-12-06, commit 9c68622), and golf code must
+ * never send an airport conversion ("Paid Booking", "Request quote", "Booking Request
+ * Submitted") or enter the daily Google Ads booking file.
+ *
+ * If the owner later approves a change to one of these files for another project,
+ * update its hash here in that project's PR (never in a golf PR).
+ * Run: npx tsx scripts/check-golf-ads-isolation.ts
+ */
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { offlineFeedRows } from "../shared/google-ads-offline-feed";
+
+const PROTECTED: Array<[string, string]> = [
+  ["src/lib/google-ads.ts", "990646c38dbf50db2a1d77ea55ff311708de2312d71fbec355a6745060a57d96"],
+  ["src/lib/google-ads-client.ts", "e1c3ae942f42cbf87f5c51128e57cd502164ef9ed81c97909181e694f7c721a9"],
+  ["src/components/GoogleAdsConversion.tsx", "a4adf7d8ce72a98691af268fccf372d6c534a2c68e2c985a4a95d05b710676da"],
+  ["src/app/booking-confirmed/BookingConfirmedClient.tsx", "f75203d1eaedfa316d8f26e43e6425b3448f3e29d32552d12d1e9a1ea90bfa1b"],
+  ["shared/google-ads-offline-feed.ts", "aea9c5c5c7aff480248f7bb205008fb68c0ab60864c104c417618f873e9c84cf"],
+  ["shared/google-ads-click-conversions.ts", "7e430e808f86cbbba8514160749eb9c63a26a3a447f7f540ea800155f2ba3fc1"],
+  ["workers/addresses/src/paid-booking-ads-conversion.ts", "c782679765678b99b592d459d4b49309a346553088968c01e563600c23f46e7d"],
+  ["workers/addresses/src/google-ads-offline-feed.ts", "b6a70ec0d6786d4d98e604c451d742f53385895bcb65633936822a6c295f35b2"],
+  ["src/lib/ads-attribution.ts", "81c0addbb7007a631340cf602f3511405e6ade8070459c3df8c6b9972c1d30a4"],
+  ["shared/ads-attribution.ts", "5266ee43ec2816f38ac04aace72ae03a6b69906363d493475464d5945e232715"],
+  ["src/components/QuoteCard.tsx", "5e21529adf4fc2f499621335d4e3f037638a97fcf91636d93f1270679fc4724f"],
+  ["workers/addresses/src/finalize-paid-checkout.ts", "ca57d5588b0188087b2f2fb14d4acb0a40aa728e9c546e660aaaa2825ab1ba4e"],
+  ["workers/addresses/src/payment-provider.ts", "077b5d8e0e49edaf7a285a919349047c426320420af37ecbeebbcc7cab605a47"],
+  ["src/components/BespokeRequestForm.tsx", "aecd88dd0d9053a736ec0030e61770ec914a39b27906556cab9e45bc8c764005"],
+  ["src/lib/bespoke-public.ts", "fd40228e060246fd530520733af262e76d470c0268e43e27d3ff0917b186194b"],
+  ["src/components/OwnerBespokeRequestsPanel.tsx", "9bf832e33a495f4107a7b00853dd8ea85368f9c4a7a46e0c99c0bf04166d65c7"],
+  ["workers/addresses/src/tracking-store.ts", "768bfbcfb1bcefa921ea9fe7b624a6568fd154d0aa61803bfbb89d378f66a596"],
+  ["shared/bfs-minimum-fare.ts", "cc7b6cb3e7db82bccd336c44edb78a29065c67e20d59a7feeb2ecb9f7622f6a5"],
+  ["shared/corridor-fares.ts", "55c5e8c79e2bcf38360389ff17ed03d80efcf68bc5c471910c6101d8cf3c8129"],
+  ["shared/empty-run-pricing.ts", "fff8dd7726abd74f34a6a08f73432b389cee3e26690fba2485f284a9f6b2c4a1"],
+  ["shared/night-weekend-surcharge.ts", "486ef945dd1a473dfb256b1008bd2ad3130dcf8d9961bfe52cd722bc681e6e3d"],
+  ["shared/open-website-payment-fares.ts", "5462889a6c52db7056a977f9324b1a7dbbca824bba3dc5768024921ab9250004"],
+  ["shared/owner-pricing-config.ts", "b1348c21acd927813ac4a812da24b5ed2c6045605c2ef0d6530c288c11b35653"],
+  ["shared/postcode-pricing.ts", "80722a0448d1560d33fcf9187254d8e70f2a045119fe1bc5531fc48bdfae593e"],
+  ["shared/special-date-fares.ts", "60922b30be6a5a67bd2e6bb26a6bc8a19a8cbf1658f8dfd16fb5f743ee1d42d2"],
+  ["shared/universal-distance-pricing.ts", "62b7e5fdef40f0f875417304f746fdc25cd6986fd931ea088585316ed5352716"],
+  ["shared/website-fare-breakdown.ts", "d91f577b9e9965be3e2b1765ad67d41b7c1c3c656b5b37bdade5e3f121bd8a47"],
+  ["shared/website-promo-pricing.ts", "12b0a18670957922b4938bc48437a7dba4536dbad0629973a0baf996bd492d48"],
+  ["shared/stripe-payments.ts", "fcbfbcb4508ae71eff6d818715aeea79da66b0d7a73928a594e9594cd51560c4"],
+];
+
+let passed = 0;
+const check = (name: string, fn: () => void) => {
+  fn();
+  passed++;
+  console.log(`ok - ${name}`);
+};
+
+check("protected tracking, pricing, payment and request files are unchanged", () => {
+  const changed = PROTECTED.filter(([file, hash]) => createHash("sha256").update(readFileSync(file)).digest("hex") !== hash).map(([f]) => f);
+  assert.deepEqual(changed, [], `changed: ${changed.join(", ")}`);
+});
+
+const GOLF_FILES = [
+  "src/lib/golf-tracking.ts",
+  "src/lib/golf-referral.ts",
+  "src/lib/golf-api.ts",
+  "src/components/golf/GolfEnquiryForm.tsx",
+  "src/components/OwnerGolfEnquiriesPanel.tsx",
+  "src/app/golf-transfers-northern-ireland/page.tsx",
+  "workers/addresses/src/golf-booking.ts",
+  "shared/golf-enquiry.ts",
+  "shared/whatsapp-golf.ts",
+];
+
+check("golf code never calls an airport conversion", () => {
+  for (const file of GOLF_FILES) {
+    const src = readFileSync(file, "utf8");
+    for (const banned of [
+      "trackRequestQuoteConversion",
+      "trackPurchaseConversion",
+      "trackBookingRequestConversion",
+      "GoogleAdsConversion",
+      "purchaseSendTo",
+      "quoteSendTo",
+      "bookingRequestSendTo",
+      "DEFAULT_PURCHASE_CONVERSION_LABEL",
+      "DEFAULT_QUOTE_CONVERSION_LABEL",
+      "uploadPaidBookingConversion",
+      "GOOGLE_ADS_DIRECT_UPLOAD",
+    ]) {
+      assert.ok(!src.includes(banned), `${file} uses ${banned}`);
+    }
+  }
+});
+
+check("golf conversions: only the two golf labels, only from the browser, never from the webhook", () => {
+  const tracking = readFileSync("src/lib/golf-tracking.ts", "utf8");
+  assert.ok(tracking.includes("NEXT_PUBLIC_GOOGLE_ADS_GOLF_ENQUIRY_LABEL") && tracking.includes("NEXT_PUBLIC_GOOGLE_ADS_GOLF_BOOKING_LABEL"));
+  assert.ok(tracking.includes("hasMarketingCookieConsent()"), "consent required");
+  assert.ok(tracking.includes("LIVE_HOSTS"), "never on a preview host");
+  const payment = readFileSync("workers/addresses/src/bespoke-payment.ts", "utf8") + readFileSync("workers/addresses/src/golf-booking.ts", "utf8");
+  assert.ok(!payment.includes("system_claim_golf_conversion"), "the payment/webhook path never claims a conversion");
+  const handlers = readFileSync("workers/addresses/src/bespoke-quote-handlers.ts", "utf8");
+  const claims = handlers.match(/system_claim_golf_conversion/g) ?? [];
+  assert.equal(claims.length, 2, "claimed only in the enquiry response and the customer's payment-status page");
+});
+
+check("the daily Google Ads booking file never lists a golf booking", () => {
+  const base = {
+    amount: 860,
+    currency: "GBP",
+    amountPaidLabel: "£860.00",
+    customerName: "Golfer",
+    customerEmail: "g@example.com",
+    mobileNumber: "+12125550147",
+    returnJourney: false,
+    tripDate: "2027-06-10",
+    tripTime: "08:40",
+    calendarEventIds: [],
+    status: "confirmed" as const,
+    createdAt: new Date(Date.now() - 3_600_000).toISOString(),
+    bookingType: "bespoke" as const,
+    bespokeQuoteReference: "MATNI-BQ-270101-ABCDEF",
+    checkoutId: "cs_live_1",
+  };
+  const rows = offlineFeedRows([
+    { ...base, paymentReference: "pi_golf", tripLabel: "Golf transfer 1 of 6", pickupLabel: "Dublin Airport", dropoffLabel: "Hotel", golfJourneyNumber: 1, golfJourneyCount: 6 },
+    { ...base, amount: 0, paymentReference: "pi_golf-J02", tripLabel: "Golf transfer 2 of 6", pickupLabel: "Hotel", dropoffLabel: "Course", golfJourneyNumber: 2, golfJourneyCount: 6, golfMasterPaymentReference: "pi_golf" },
+  ] as never);
+  assert.equal(rows.length, 0, "no click id is ever stored on a golf booking record");
+});
+
+console.log(`\n${passed} golf Ads isolation checks passed`);

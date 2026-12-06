@@ -341,18 +341,37 @@ function kindFor(from: GolfEndpoint, to: GolfEndpoint): GolfJourneyKind {
   return "transfer";
 }
 
-/** Sort by date, then time ("" last within its day), then renumber 1..N. */
-export function numberGolfJourneys(journeys: Array<Omit<GolfJourney, "number"> & { number?: number }>): GolfJourney[] {
-  return journeys
-    .map((j, i) => ({ j, i }))
+/**
+ * Sort by date, then time, then renumber 1..N. A journey without a time yet keeps its
+ * place after the journey before it on the same day (or `sortTime` when given, e.g.
+ * just before the tee-off for a trip to the course).
+ */
+export function numberGolfJourneys(
+  journeys: Array<Omit<GolfJourney, "number"> & { number?: number; sortTime?: string }>,
+): GolfJourney[] {
+  let lastDate = "";
+  let lastKey = "00:00";
+  const keyed = journeys.map((j, i) => {
+    if (j.date !== lastDate) {
+      lastDate = j.date;
+      lastKey = "00:00";
+    }
+    const key = j.time || j.sortTime || lastKey;
+    lastKey = key;
+    return { j, i, key };
+  });
+  return keyed
     .sort((a, b) => {
       if (a.j.date !== b.j.date) return a.j.date < b.j.date ? -1 : 1;
-      const ta = a.j.time || "99:99";
-      const tb = b.j.time || "99:99";
-      if (ta !== tb) return ta < tb ? -1 : 1;
+      if (a.key !== b.key) return a.key < b.key ? -1 : 1;
       return a.i - b.i;
     })
-    .map(({ j }, index) => ({ ...j, number: index + 1 }));
+    .map(({ j }, index) => {
+      const { sortTime: _s, number: _n, ...rest } = j;
+      void _s;
+      void _n;
+      return { ...rest, number: index + 1 };
+    });
 }
 
 /** Every journey has a date, a pickup time, a pickup and a destination. */
@@ -508,7 +527,7 @@ export function validateGolfEnquiry(
   // Trip
   const accommodations: GolfAccommodation[] = [];
   const rounds: GolfRound[] = [];
-  const journeys: Array<Omit<GolfJourney, "number">> = [];
+  const journeys: Array<Omit<GolfJourney, "number"> & { sortTime?: string }> = [];
   let arrivalDate: string | undefined;
   let departureDate: string | undefined;
   let arrivalAirport: GolfAirportId | "none" | undefined;
@@ -644,18 +663,27 @@ export function validateGolfEnquiry(
           destination: accommodationLabel(stay),
           ...(flightNumber ? { flightNumber } : {}),
           note: "Pickup time set from your flight arrival",
+          sortTime: "00:00",
         });
       }
       for (const round of rounds) {
         const course = golfCourseLabel(round);
-        journeys.push({ kind: "to_course", date: round.date, time: "", pickup: accommodationLabel(stay), destination: course, note: `Tee-off ${round.teeOffTime}` });
+        journeys.push({
+          kind: "to_course",
+          date: round.date,
+          time: "",
+          pickup: accommodationLabel(stay),
+          destination: course,
+          note: `Tee-off ${round.teeOffTime}`,
+          sortTime: round.teeOffTime,
+        });
         journeys.push({
           kind: "from_course",
           date: round.date,
           time: round.returnCollectionTime ?? "",
           pickup: course,
           destination: accommodationLabel(stay),
-          ...(round.returnCollectionTime ? {} : { note: "Return collection time to be agreed" }),
+          ...(round.returnCollectionTime ? {} : { note: "Return collection time to be agreed", sortTime: `${round.teeOffTime}+` }),
         });
       }
       if (arrivalAirport !== "none") {
@@ -666,6 +694,7 @@ export function validateGolfEnquiry(
           pickup: accommodationLabel(lastStay),
           destination: golfAirportLabel(arrivalAirport),
           note: "Pickup time agreed with you before quoting",
+          sortTime: "23:59",
         });
       }
     }

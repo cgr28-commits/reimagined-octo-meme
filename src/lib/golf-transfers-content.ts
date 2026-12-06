@@ -1,99 +1,172 @@
 /**
- * Golf transfers landing page (Royal Portrush, Portstewart, Castlerock, Royal County Down).
- * Copy only describes existing services: fixed-price private transfers, Business Class
- * (Mercedes, BMW, Lexus or similar, 1–3 passengers) and the 7-seater for groups.
- * It does not add a fare, vehicle or luggage rule.
+ * Golf Transfers page copy (master implementation plan, owner-approved 6 Dec 2026).
+ *
+ * Owner rules for this page: transportation only (no accommodation, tee times or
+ * packages); no capacity, fleet, vehicle make, drive times, printed prices, reply
+ * times, "chauffeur" or "high-spec" wording; Business Class on request, subject to
+ * availability; no Ryder Cup mention; airports are Dublin, Belfast International and
+ * Belfast City; only real reviews; WhatsApp shown as @belfasttaxi.
  */
 
 export const GOLF_TRANSFERS_PATH = "/golf-transfers-northern-ireland/";
 
+/** Unchanged (owner). */
 export const GOLF_TRANSFERS_H1 = "Golf Transfers in Northern Ireland";
 
+/** Unchanged (owner). */
 export const GOLF_TRANSFERS_SEO_TITLE = "Golf Transfers to Royal Portrush & Royal County Down | Business Class";
 
+/** Owner-approved description (decisions 2 and 14). */
 export const GOLF_TRANSFERS_SEO_DESCRIPTION =
-  "Private golf transfers to Royal Portrush, Royal County Down, Portstewart and Ireland's top courses, from Belfast, Derry and Dublin airports. Business Class cars and 7-seaters, fixed fares.";
+  "Private golf transfers to Royal Portrush, Royal County Down and Portstewart, from Belfast and Dublin airports. Business Class on request, fixed fares.";
 
-export const GOLF_TRANSFERS_WHATSAPP =
-  "Hi, I'd like a quote for a golf transfer. Course: , dates: , number of golfers and golf bags: ";
+export const GOLF_POSITIONING_LINE = "Private golf transportation for visiting golfers";
+
+export const GOLF_HERO_INTRO =
+  "Private, pre-booked transfers from the airport to your hotel and the first tee, with a fixed fare agreed before you book.";
+
+export const GOLF_HERO_ALT =
+  "Aerial view of Whiterocks beach and the links of Royal Portrush Golf Club, looking towards Portrush";
 
 export const GOLF_HERO_CREDIT = {
-  text: "Royal Portrush and Whiterocks beach — photo by Adam Montgomery on Unsplash",
+  text: "Royal Portrush and Whiterocks beach, photo by Adam Montgomery on Unsplash",
   sourceUrl: "https://unsplash.com/photos/VkUgPt4AVWs",
 } as const;
 
-export type GolfCourse = { name: string; area: string; note: string };
-
-/** Northern Ireland — the courses visiting golfers ask for most. */
-export const GOLF_COURSES_NI: readonly GolfCourse[] = [
-  { name: "Royal Portrush", area: "Portrush, Co Antrim", note: "Dunluce Links and Valley Links. Host of The Open in 1951, 2019 and 2025." },
-  { name: "Royal County Down", area: "Newcastle, Co Down", note: "Championship links beneath the Mourne Mountains." },
-  { name: "Portstewart Golf Club", area: "Portstewart, Co Londonderry", note: "Strand course through towering dunes, just along the coast from Portrush." },
-  { name: "Castlerock Golf Club", area: "Castlerock, Co Londonderry", note: "Mussenden links, often played on the same trip as Portrush and Portstewart." },
-  { name: "Ardglass Golf Club", area: "Ardglass, Co Down", note: "Clifftop holes right on the Irish Sea." },
-  { name: "Royal Belfast", area: "Holywood, Co Down", note: "Ireland's oldest golf club, on the shores of Belfast Lough." },
-  { name: "Malone Golf Club", area: "Belfast", note: "Parkland golf a short drive from the city centre." },
-  { name: "Galgorm Castle", area: "Ballymena, Co Antrim", note: "Parkland championship course on the Galgorm estate." },
-  { name: "Lough Erne Resort", area: "Enniskillen, Co Fermanagh", note: "Faldo-designed course between two lakes." },
-  { name: "Clandeboye Golf Club", area: "Bangor, Co Down", note: "Two courses on the Clandeboye estate in North Down." },
-];
-
-/** Republic of Ireland — long-distance golf transfers from Belfast and the airports. */
-export const GOLF_COURSES_ROI: readonly GolfCourse[] = [
-  { name: "Portmarnock", area: "Co Dublin", note: "Classic links on a peninsula north of Dublin." },
-  { name: "Royal Dublin", area: "Bull Island, Dublin", note: "Links golf minutes from Dublin city." },
-  { name: "The European Club", area: "Brittas Bay, Co Wicklow", note: "Rugged modern links on the Wicklow coast." },
-  { name: "The K Club", area: "Straffan, Co Kildare", note: "Host of the 2006 Ryder Cup." },
-  { name: "Adare Manor", area: "Adare, Co Limerick", note: "Host venue for the 2027 Ryder Cup." },
-  { name: "Ballyliffin", area: "Inishowen, Co Donegal", note: "Two links courses on Ireland's most northerly peninsula." },
-  { name: "Rosapenna", area: "Downings, Co Donegal", note: "Several links courses in the dunes of Sheephaven Bay." },
-  { name: "County Sligo (Rosses Point)", area: "Co Sligo", note: "Links beneath Benbulben on the west coast." },
-  { name: "Lahinch", area: "Co Clare", note: "Famous links on the Atlantic coast." },
-  { name: "Ballybunion", area: "Co Kerry", note: "Old Course links above the Atlantic." },
-  { name: "Waterville", area: "Co Kerry", note: "Links on the Ring of Kerry." },
-  { name: "Old Head of Kinsale", area: "Co Cork", note: "Clifftop golf on a headland surrounded by the sea." },
-];
-
-/** Kept for the Courses section heading count / older imports. */
-export const GOLF_COURSES = GOLF_COURSES_NI;
-
-export const GOLF_BUSINESS_CLASS_POINTS = [
-  "Premium executive car — Mercedes, BMW, Lexus or similar",
-  "Carries 1–3 passengers",
-  "Luggage assistance and complimentary bottled water",
-  "Fixed fare confirmed before you book",
-  "Flight monitoring on airport pickups",
+export const GOLF_AIRPORT_CARDS = [
+  { name: "Dublin Airport", path: "/airports/dublin/", linkLabel: "Dublin Airport transfers" },
+  { name: "Belfast International Airport", path: "/airports/belfast-international/", linkLabel: "Belfast International transfers" },
+  { name: "Belfast City Airport", path: "/airports/belfast-city/", linkLabel: "Belfast City transfers" },
 ] as const;
 
-export const GOLF_GROUP_POINTS = [
-  "7-seater for larger groups travelling together",
-  "One vehicle for the whole group and their luggage",
-  "Same fixed-price booking and flight monitoring",
+export const GOLF_AIRPORT_POINTS = [
+  "A fixed price before you book",
+  "Your driver booked in advance",
+  "Your flight monitored",
+  "Up to 60 minutes' waiting included on airport pickups",
+  "Cancel up to 24 hours before pickup for a full refund, on transfers booked online at the instant price",
 ] as const;
 
+export const GOLF_FEATURED_COURSES = [
+  {
+    name: "Royal Portrush",
+    heading: "Royal Portrush golf transfers",
+    area: "Portrush, County Antrim",
+    note: "Dunluce Links and Valley Links. Host of The Open in 1951, 2019 and 2025.",
+    townLink: { path: "/locations/coleraine-airport-taxis/", label: "Coleraine airport transfers" },
+  },
+  {
+    name: "Royal County Down",
+    heading: "Royal County Down golf transfers",
+    area: "Newcastle, County Down",
+    note: "Championship links beneath the Mourne Mountains.",
+    townLink: { path: "/locations/newcastle-airport-taxis/", label: "Newcastle airport transfers" },
+  },
+] as const;
+
+export const GOLF_MORE_COURSES = [
+  { name: "Portstewart Golf Club", town: "Portstewart" },
+  { name: "Castlerock Golf Club", town: "Castlerock" },
+  { name: "Ardglass Golf Club", town: "Ardglass" },
+  { name: "Royal Belfast", town: "Holywood" },
+  { name: "Malone Golf Club", town: "Belfast" },
+  { name: "Galgorm Castle", town: "Ballymena" },
+  { name: "Lough Erne Resort", town: "Enniskillen" },
+  { name: "Clandeboye Golf Club", town: "Bangor" },
+] as const;
+
+export const GOLF_TRANSPORT_ONLY =
+  "We provide transportation only. Accommodation, tee-time reservations and golf holiday packages are arranged by you or your tour operator.";
+
+/** "Flying in from the United States or Canada" — checked against official sources, December 2026. */
+export const GOLF_TRAVEL_CHECKED = "Travel information checked December 2026.";
+export const GOLF_TRAVEL_INFO = [
+  {
+    title: "UK travel authorisation (ETA)",
+    text: "Northern Ireland is part of the United Kingdom. If you travel on a United States or Canadian passport you usually need a UK Electronic Travel Authorisation (ETA) before you travel, unless you also hold a British or Irish passport. Apply through the official UK ETA app or on GOV.UK, and do it well before you fly.",
+    link: { href: "https://www.gov.uk/guidance/apply-for-an-electronic-travel-authorisation-eta", label: "Check and apply on GOV.UK" },
+  },
+  {
+    title: "Landing at Dublin",
+    text: "Dublin Airport is in the Republic of Ireland, which has its own entry rules. You do not need a UK ETA to enter Ireland, but you do need one to travel on to Northern Ireland, including by road.",
+    link: { href: "https://www.irishimmigration.ie/coming-to-visit-ireland/visit-ireland-travel-path/", label: "Irish entry rules for your passport" },
+  },
+  {
+    title: "Money",
+    text: "Northern Ireland uses pounds sterling. The Republic of Ireland, including Dublin Airport, uses the euro. Our quotes are in pounds sterling.",
+  },
+  {
+    title: "On the road",
+    text: "Traffic drives on the left in both Northern Ireland and the Republic of Ireland. Distances are signed in miles in Northern Ireland and in kilometres in the Republic. With a private driver booked in advance, you do not need to drive after a long flight.",
+  },
+  {
+    title: "Time and power",
+    text: "Northern Ireland and the Republic of Ireland are on the same time. Sockets take the three-pin UK plug at 230 volts, so bring an adaptor and check your chargers.",
+  },
+  {
+    title: "Flying home",
+    text: "Most direct flights from Dublin to the United States clear US immigration and customs at Dublin Airport before you board. That takes extra time, so follow your airline's advice on when to arrive, and tell us your flight time when you enquire.",
+  },
+] as const;
+
+export const GOLF_COUNT_ON = [
+  "Fixed price before you book",
+  "Driver booked in advance",
+  "Flight monitored on airport pickups",
+  "Up to 60 minutes' waiting on airport pickups",
+  "Personalised quotes for golf trips",
+] as const;
+
+/** Ten questions (owner-approved wording). */
 export const GOLF_FAQS = [
   {
-    question: "Can you collect us from the airport and take us straight to the course or hotel?",
+    question: "How do I arrange golf transportation?",
     answer:
-      "Yes. We collect from Belfast International, George Best Belfast City, City of Derry and Dublin Airport and take you directly to your hotel or the course. Your fare is fixed when you book and we monitor your flight.",
+      "Send a golf enquiry with your dates, courses, party and luggage. We reply with a personalised quote, which you can accept and pay securely by card. For a single airport transfer you can get a price and book online straight away.",
   },
+  { question: "Which airports do you collect from?", answer: "Belfast International, Belfast City and Dublin Airport." },
   {
     question: "Will our golf bags fit?",
     answer:
-      "Golf bags take more room than suitcases. Tell us how many golf bags you have in your booking notes or on WhatsApp and we will confirm the right vehicle before your trip. Groups with several bags usually travel best in the 7-seater.",
+      "That depends on your party, your luggage and the vehicle available on your dates. Tell us how many golf bags and suitcases you have and we will check before we quote.",
   },
   {
-    question: "What is Business Class?",
+    question: "We are a larger group. Can you help?",
     answer:
-      "A premium executive car — a Mercedes, BMW, Lexus or similar — for 1–3 passengers, with luggage assistance and complimentary bottled water. You choose it under Vehicle options when you get a quote.",
+      "You are welcome to enquire. A larger group request is an enquiry only, not a booking. Like all golf transportation, it is subject to vehicle availability and luggage capacity. Send your numbers and dates and we will tell you what we can provide.",
   },
   {
     question: "Can you drive us to a different course each day?",
-    answer:
-      "Yes. For several days of golf or a round trip to the course, message us with your plans and we will give you a fixed price for the whole trip.",
+    answer: "Yes, subject to availability. Send your plan and we will quote for the journeys we can provide.",
   },
   {
-    question: "Can we cancel if our plans change?",
-    answer: "Yes. You can cancel up to 24 hours before pickup for a full refund.",
+    question: "Can you take us from our accommodation to the course?",
+    answer:
+      "Yes, as part of your golf itinerary. Tell us your tee-off time and where you are staying, and we will include it in your personalised quote.",
   },
+  { question: "Can we request a Business Class car?", answer: "Yes, on request and subject to availability." },
+  { question: "Do you book tee times or accommodation?", answer: GOLF_TRANSPORT_ONLY.replace("We provide", "No. We provide") },
+  {
+    question: "What if our flight is delayed?",
+    answer: "We monitor your flight, and airport pickups include up to 60 minutes' waiting.",
+  },
+  {
+    question: "What if our plans change?",
+    answer:
+      "A transfer booked online at the instant price can be cancelled up to 24 hours before pickup for a full refund. For a golf trip quoted personally, your quote sets out the terms.",
+  },
+] as const;
+
+export const GOLF_USEFUL_PAGES = [
+  { label: "Dublin Airport transfers", path: "/airports/dublin/" },
+  { label: "Belfast International Airport", path: "/airports/belfast-international/" },
+  { label: "Belfast City Airport", path: "/airports/belfast-city/" },
+  { label: "Newcastle, County Down", path: "/locations/newcastle-airport-taxis/" },
+  { label: "Coleraine", path: "/locations/coleraine-airport-taxis/" },
+  { label: "Ballymena", path: "/locations/ballymena-airport-taxis/" },
+  { label: "Enniskillen", path: "/locations/enniskillen-airport-taxis/" },
+  { label: "Business Class", path: "/business-class/" },
+  { label: "Private tours", path: "/private-tours/" },
+  { label: "Long-distance transfers", path: "/long-distance-transfers/" },
+  { label: "Contact", path: "/contact/" },
 ] as const;

@@ -1357,6 +1357,7 @@ export type BespokeQuoteOwnerSummary = {
   golfJourneys?: number;
   golfBusy?: boolean;
   golfPartner?: string;
+  golfSource?: string;
 };
 
 /** "Jane Doe" → "Jane D." — enough for the owner list, minimal for storage. */
@@ -1389,6 +1390,7 @@ export function toBespokeQuoteOwnerSummary(record: BespokeQuoteRecord): BespokeQ
           golfJourneys: record.golf.journeys.length,
           ...(record.golf.busyPeriod ? { golfBusy: true } : {}),
           ...(record.golf.referral.partnerTag ? { golfPartner: record.golf.referral.partnerTag.slice(0, 40) } : {}),
+          ...(record.golf.referral.source ? { golfSource: record.golf.referral.source } : {}),
         }
       : {}),
   };

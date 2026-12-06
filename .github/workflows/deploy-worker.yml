@@ -52,6 +52,12 @@ jobs:
         working-directory: workers/addresses
         run: npm run build
 
+      - name: Install site dependencies (for the release checks)
+        run: npm ci
+
+      - name: Golf Transfers and protected-file checks (release stops if any fails)
+        run: npm run -s check:golf-release
+
   deploy:
     needs: build
     runs-on: ubuntu-latest

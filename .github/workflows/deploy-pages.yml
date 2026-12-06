@@ -34,6 +34,8 @@ jobs:
       - run: npm ci
       - name: Desktop quote layout guard (shared two-column layout on every quote page)
         run: npx tsx scripts/check-desktop-quote-layout.ts
+      - name: Golf Transfers and protected-file checks (release stops if any fails)
+        run: npm run -s check:golf-release
       - name: Build site
         env:
           GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY }}
