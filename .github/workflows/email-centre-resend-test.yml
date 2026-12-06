@@ -32,7 +32,6 @@ env:
   STAGING_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
   PREVIEW_WORKER_NAME: reimagined-octo-meme-bespoke-preview
   PREVIEW_WORKER_URL: https://reimagined-octo-meme-bespoke-preview.my-airport-taxi-ni-staging.workers.dev
-  TEST_KEY_NAME: matni-email-test
 
 jobs:
   resend-test:
@@ -60,6 +59,28 @@ jobs:
           if [ -n "${LIVE_KEY:-}" ] && [ "$TEST_KEY" = "$LIVE_KEY" ]; then echo "::error::The test key is the LIVE Resend key. Use a key from the separate test team."; exit 1; fi
           if printf '%s' "$TEST_INBOX" | grep -qi '@myairporttaxini\.co\.uk$'; then echo "::error::EMAIL_TEST_INBOX must be the Resend login email, not a business mailbox."; exit 1; fi
           echo "Test settings present and well-formed."
+
+      - name: Prove the key belongs to the separate, empty Resend account
+        env:
+          TEST_KEY: ${{ secrets.EMAIL_TEST_RESEND_API_KEY }}
+        run: |
+          set -euo pipefail
+          node - <<'EOF'
+          (async () => {
+            const res = await fetch("https://api.resend.com/domains", { headers: { Authorization: `Bearer ${process.env.TEST_KEY}` } });
+            if (res.status === 401 || res.status === 403) {
+              console.log("::notice::The test key is send-only, so the account's domains cannot be listed. Sending is still limited to onboarding@resend.dev → the test inbox.");
+              return;
+            }
+            if (res.status !== 200) throw new Error(`Resend /domains HTTP ${res.status}`);
+            const domains = (await res.json()).data ?? [];
+            if (domains.length > 0) {
+              console.log("::error::This key belongs to a Resend account WITH domains (e.g. the live account). Stopping: nothing sent, nothing changed.");
+              process.exit(1);
+            }
+            console.log("Isolated: the key's Resend account has no domains (not the live account).");
+          })().catch((e) => { console.log(`::error::${e.message}`); process.exit(1); });
+          EOF
 
       - uses: actions/setup-node@v4
         with:
@@ -124,21 +145,30 @@ jobs:
           const api = (path, init = {}) => fetch(`https://api.resend.com${path}`, { ...init, headers: { Authorization: `Bearer ${key}`, ...(init.headers ?? {}) } });
           const manual = (what) => console.log(`::warning::${what} Remove it in Resend, in the TEST team only.`);
           (async () => {
-            const hooks = await api("/webhooks");
-            if (hooks.status !== 200) {
-              manual(`The test key cannot manage webhooks (HTTP ${hooks.status}; a "Sending access" key cannot): the test webhook is still there.`);
-              manual(`The temporary key cannot revoke itself with "Sending access": key "${process.env.TEST_KEY_NAME}" is still active.`);
+            // Safety: only ever clean up inside the separate test account (it has no domains).
+            const dom = await api("/domains");
+            if (dom.status !== 200) {
+              manual(`The test key cannot manage this account (HTTP ${dom.status}): the test webhook and the key are still there.`);
               return;
             }
-            const list = (await hooks.json()).data ?? [];
+            if (((await dom.json()).data ?? []).length > 0) {
+              console.log("::error::This key's account has domains: NOT the test account. Nothing deleted.");
+              process.exitCode = 1;
+              return;
+            }
+            const hooks = await api("/webhooks");
+            const list = hooks.ok ? (await hooks.json()).data ?? [] : [];
             for (const h of list.filter((h) => h.endpoint === endpoint)) {
               const d = await api(`/webhooks/${h.id}`, { method: "DELETE" });
               console.log(d.ok ? "Test webhook removed." : `::warning::Test webhook not removed (HTTP ${d.status}).`);
             }
+            // Revoke the account's keys (this account exists only for this test). The key in use goes last.
             const keys = await api("/api-keys");
-            const mine = keys.ok ? ((await keys.json()).data ?? []).filter((k) => k.name === process.env.TEST_KEY_NAME) : [];
-            if (mine.length !== 1) return manual(`Could not identify the temporary key named "${process.env.TEST_KEY_NAME}".`);
-            const r = await api(`/api-keys/${mine[0].id}`, { method: "DELETE" });
-            console.log(r.ok ? "Temporary key revoked." : `::warning::Temporary key not revoked (HTTP ${r.status}).`);
+            const all = keys.ok ? (await keys.json()).data ?? [] : [];
+            if (all.length === 0) return manual("Could not list the test account's keys.");
+            for (const k of all) {
+              const r = await api(`/api-keys/${k.id}`, { method: "DELETE" });
+              console.log(r.ok ? `Test key "${k.name}" revoked.` : `::warning::Test key "${k.name}" not revoked (HTTP ${r.status}).`);
+            }
           })().catch((e) => manual(`Clean-up call failed (${e.message}).`));
           EOF
