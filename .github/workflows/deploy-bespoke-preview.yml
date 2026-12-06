@@ -80,6 +80,7 @@ jobs:
           npm run -s check:bespoke-preview
           npm run -s check:bespoke-isolation
           npm run -s check:belfast-events
+          npm run -s check:golf-release
 
       - name: Prepare isolated storage and config (staging account only)
         if: steps.ready.outputs.ready == 'true'
