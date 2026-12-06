@@ -125,8 +125,14 @@ export async function handlePreviewEmailProof(request: Request, env: ProofEnv): 
     if (!/^\/owner\/email-centre(\/detail)?\?[A-Za-z0-9_=&%.:-]*$/.test(path)) return json({ error: "Invalid path" }, 400);
     // The real owner Email Centre route, authorised with the proof key for this call only.
     const inner = new Request(new URL(path, url.origin).toString(), { headers: { "X-Owner-Key": key } });
-    const res = await handleEmailCentreOwnerRoute(inner, { ...env, OWNER_ACCESS_KEY: key } as EmailCentreEnv, null);
-    return res ?? json({ error: "Not found" }, 404);
+    try {
+      const res = await handleEmailCentreOwnerRoute(inner, { ...env, OWNER_ACCESS_KEY: key } as EmailCentreEnv, null);
+      return res ?? json({ error: "Not found" }, 404);
+    } catch (error) {
+      // Staging diagnostics only (this route is never in the live Worker).
+      const e = error instanceof Error ? error : new Error(String(error));
+      return json({ error: "owner route threw", message: e.message.slice(0, 300), stack: (e.stack ?? "").split("\n").slice(0, 6).join(" | ").slice(0, 900) }, 500);
+    }
   }
 
   return json({ error: "Not found" }, 404);

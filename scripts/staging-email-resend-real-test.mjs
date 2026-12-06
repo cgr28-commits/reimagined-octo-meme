@@ -26,6 +26,7 @@ const delivered = (record) => record.history.filter((h) => h.to === "delivered")
 
 async function owner(path) {
   const res = await fetch(`${base}/__proof/email-centre/owner?path=${encodeURIComponent(path)}`, { headers: { "X-Proof-Key": proofKey } });
+  if (res.status !== 200) console.log(`owner route HTTP ${res.status}: ${(await res.text()).slice(0, 1200)}`);
   assert.equal(res.status, 200, `owner route HTTP ${res.status}`);
   return res.json();
 }

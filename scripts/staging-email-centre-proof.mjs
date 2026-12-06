@@ -42,6 +42,7 @@ async function proofSend(sendKey, providerId) {
 }
 async function owner(path) {
   const res = await fetch(`${base}/__proof/email-centre/owner?path=${encodeURIComponent(path)}`, { headers: { "X-Proof-Key": proofKey } });
+  if (res.status !== 200) console.log(`owner route HTTP ${res.status}: ${(await res.text()).slice(0, 1200)}`);
   assert.equal(res.status, 200, `owner route HTTP ${res.status} for ${path}`);
   return res.json();
 }
