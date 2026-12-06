@@ -47,12 +47,18 @@ async function owner(path) {
 }
 const deliveredEntries = (record) => record.history.filter((h) => h.to === "delivered").length;
 
-// Wait for the new secrets to reach the Worker (up to 2 minutes).
-for (let i = 0; ; i++) {
-  const res = await fetch(`${base}/__proof/email-centre/owner?path=${encodeURIComponent("/owner/email-centre?tests=1")}`, { headers: { "X-Proof-Key": proofKey } }).catch(() => null);
-  if (res?.status === 200) break;
-  if (i >= 24) throw new Error(`proof routes not ready (HTTP ${res?.status ?? "no answer"})`);
-  await new Promise((r) => setTimeout(r, 5000));
+// Wait until the new secrets are live everywhere: 8 checks in a row must pass (proof route
+// answers, and a signed probe notice for a dummy id is accepted). Up to 3 minutes.
+{
+  let streak = 0;
+  for (let i = 0; streak < 8; i++) {
+    if (i > 60) throw new Error("new secrets not live on the preview Worker within 3 minutes");
+    const a = await fetch(`${base}/__proof/email-centre/owner?path=${encodeURIComponent("/owner/email-centre?tests=1")}`, { headers: { "X-Proof-Key": proofKey } }).catch(() => null);
+    const b = await signedNotice("email.delivered", `re_proof_${run}_probe`, new Date().toISOString(), `msg_proof_${run}_probe_${i}`).catch(() => null);
+    streak = a?.status === 200 && b?.status === 200 ? streak + 1 : 0;
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  log("READY   new per-run secrets live (8 checks in a row)");
 }
 
 // 0. The route refuses unsigned and wrongly signed notices.
