@@ -166,7 +166,7 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
       {
         question: "What happens if my flight back into Dublin is delayed?",
         answer:
-          "Give us your flight number when you book the return. Your driver tracks the flight, meets you in Arrivals and waits up to 60 minutes free of charge after you land.",
+          "Give us your flight number when you book the return so we can monitor the arrival where possible and adjust the collection time. After you land, go to the pickup point shown in your booking confirmation. Airport pickups include up to 60 minutes complimentary waiting.",
       },
       {
         question: "Can I cancel my Belfast to Dublin Airport taxi?",
