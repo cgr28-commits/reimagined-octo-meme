@@ -14,6 +14,10 @@ the site went down twice because of hosting changes. Never do, suggest or instru
   the owner. Do not disable it.
 
 ## SEO stability freeze (owner decision, 26 Nov 2026)
+**Exceptions the owner authorised (6 Dec 2026):** the Golf Transfers project (master implementation plan,
+including its page, enquiry tool, SEO and internal links as agreed) and the site-wide emerald colour change
+(visual only). Everything else stays frozen, including decision 32, until the owner lifts the freeze.
+
 The SEO stability period began on **26 November 2026**. It stays active until the owner explicitly
 authorises its removal after the SEO review on 7 January 2027.
 - **7 January 2027 is a review checkpoint, not an expiry date.** Do not treat the freeze as lifted
@@ -60,7 +64,16 @@ completion.
 - Prefer responsive sizing, `max-width`, line-height and `text-wrap: balance` / intentional structure
   over brittle hardcoded `<br>` that break at other widths. On very narrow screens, graceful wrap is
   fine; never clip or force horizontal scroll for copy.
-- Brand palette: deep navy `#071C38`, bright green `#45D704` (owner decision, 30 Nov 2026: one bright green throughout; darker greens only for small text on white, button depth and hover), white / readable neutrals on dark surfaces.
+- Brand palette (owner decision, 6 Dec 2026 — permanent, replaces the bright green `#45D704` of 30 Nov 2026):
+  deep navy `#071C38`, emerald green `#2FBF4A`, white `#FFFFFF`. One emerald throughout the whole site
+  (homepage Design 3, airport pages, the quote calculator, Golf Transfers, Business Class, Events, forms,
+  buttons, icons, customer emails). The token is `--color-emerald` in `src/app/globals.css` (Tailwind
+  `emerald`), and `BRAND_EMERALD` in `shared/business-email.ts` for emails. Never reintroduce `#45D704`.
+  - Text on emerald buttons is navy `#071C38` (about 6.9:1). Never white text on emerald (about 2.4:1).
+  - Emerald is not a text colour on white: use the darker greens for small text on white (`#16803C`,
+    `#18700A`), button depth and hover (`--color-emerald-dark` `#1F9A36`).
+  - Do not recolour functional warning, error or status colours, or third-party brand colours such as
+    WhatsApp's own green `#25D366`. The raster logo files keep their own artwork colours.
   Cormorant for display headings; clean sans for supporting copy. Keep effects restrained.
 - Watch Safari/WebKit specifically for `-webkit-text-fill-color` inheritance (a fill set on a dark
   parent can make navy labels invisible on white buttons even when `color` is correct).

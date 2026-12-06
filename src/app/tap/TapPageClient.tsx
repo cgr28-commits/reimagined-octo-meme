@@ -87,7 +87,7 @@ function trackConsented(event: Parameters<typeof trackTapEvent>[0]) {
 }
 
 const actionClass =
-  "tap-action group flex min-h-12 w-full items-center gap-3 rounded-2xl border border-white/90 bg-white px-4 py-3 text-left shadow-[0_8px_28px_rgba(0,0,0,0.22)] transition duration-300 hover:border-emerald hover:shadow-[0_10px_32px_rgba(69,215,4,0.18)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald active:scale-[0.99]";
+  "tap-action group flex min-h-12 w-full items-center gap-3 rounded-2xl border border-white/90 bg-white px-4 py-3 text-left shadow-[0_8px_28px_rgba(0,0,0,0.22)] transition duration-300 hover:border-emerald hover:shadow-[0_10px_32px_rgba(47,191,74,0.18)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald active:scale-[0.99]";
 
 function ActionIcon({ icon: Icon }: { icon: LucideIcon }) {
   return (

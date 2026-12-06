@@ -1,62 +1,38 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import type { ReactNode } from "react";
+import "./golf.css";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
-import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
-import LandingHeroMedia from "@/components/LandingHeroMedia";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";
+import GolfEnquiryForm from "@/components/golf/GolfEnquiryForm";
 import { SITE } from "@/lib/data";
-import { LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { withBasePath } from "@/lib/paths";
+import { LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
+import { GOLF_ENQUIRY_ANCHOR } from "@/lib/golf-config";
 import {
-  GOLF_BUSINESS_CLASS_POINTS,
-  GOLF_COURSES_NI,
-  GOLF_COURSES_ROI,
-  type GolfCourse,
+  GOLF_AIRPORT_CARDS,
+  GOLF_AIRPORT_POINTS,
+  GOLF_COUNT_ON,
   GOLF_FAQS,
-  GOLF_GROUP_POINTS,
+  GOLF_FEATURED_COURSES,
+  GOLF_HERO_ALT,
   GOLF_HERO_CREDIT,
+  GOLF_HERO_INTRO,
+  GOLF_MORE_COURSES,
+  GOLF_POSITIONING_LINE,
   GOLF_TRANSFERS_H1,
   GOLF_TRANSFERS_PATH,
   GOLF_TRANSFERS_SEO_DESCRIPTION,
   GOLF_TRANSFERS_SEO_TITLE,
-  GOLF_TRANSFERS_WHATSAPP,
+  GOLF_TRANSPORT_ONLY,
+  GOLF_TRAVEL_CHECKED,
+  GOLF_TRAVEL_INFO,
+  GOLF_USEFUL_PAGES,
 } from "@/lib/golf-transfers-content";
 import { getBreadcrumbJsonLd, getFaqPageJsonLd, getServiceAreaJsonLd } from "@/lib/structured-data";
-
-function CourseGrid({ courses }: { courses: readonly GolfCourse[] }) {
-  return (
-    <ul className="mt-3 grid gap-3 sm:grid-cols-2">
-      {courses.map((course) => (
-        <li key={course.name} className="rounded-xl border border-[#e3e9f1] bg-[#f7f9fb] p-3">
-          <p className="text-sm font-bold text-navy">{course.name}</p>
-          <p className="text-xs font-semibold text-[#16803c]">{course.area}</p>
-          <p className="mt-1 text-sm leading-snug text-[#1a2a3d]">{course.note}</p>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-const lightCardClass =
-  "rounded-2xl border border-[#d7e0ec] bg-white px-4 py-4 text-navy shadow-[0_12px_32px_rgba(2,10,24,0.16)] sm:px-5 sm:py-5";
-
-function TickList({ items }: { items: readonly string[] }) {
-  return (
-    <ul className="mt-3 space-y-2">
-      {items.map((item) => (
-        <li key={item} className="flex items-start gap-2.5 text-sm leading-snug text-[#1a2a3d]">
-          <svg viewBox="0 0 16 16" className="mt-0.5 h-4 w-4 shrink-0 text-emerald" fill="none" aria-hidden>
-            <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.4" />
-            <path d="M4.6 8.15 6.7 10.2 11.4 5.7" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-          <span>{item}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 export const metadata: Metadata = {
   title: { absolute: GOLF_TRANSFERS_SEO_TITLE },
@@ -70,6 +46,28 @@ export const metadata: Metadata = {
   },
 };
 
+const H2 = "golf-display text-[clamp(30px,7vw,44px)] font-semibold leading-[1.1] text-[#071c38] [overflow-wrap:break-word] [text-wrap:balance]";
+const SECTION = "mx-auto w-full max-w-[1200px] px-[clamp(16px,4vw,32px)] pt-14 sm:pt-[72px]";
+const CARD = "min-w-0 rounded-[20px] border border-[#dce3ec] bg-white p-6 sm:p-[30px]";
+const EYEBROW_DARK = "text-xs font-extrabold uppercase tracking-[0.12em] text-[#18700a]";
+const BTN_GREEN =
+  "inline-flex min-h-12 items-center justify-center rounded-full bg-[#2fbf4a] px-6 text-center font-extrabold text-[#071c38] [-webkit-text-fill-color:#071c38] hover:bg-[#28a83f] focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#2fbf4a]";
+const BTN_OUTLINE =
+  "inline-flex min-h-12 items-center justify-center rounded-full border-2 border-[#071c38] px-6 text-center font-extrabold text-[#071c38] [-webkit-text-fill-color:#071c38] hover:bg-[#071c38]/5";
+const LINK = "inline-flex min-h-11 items-center font-bold text-[#071c38] underline decoration-[#2fbf4a] decoration-2 underline-offset-4 hover:text-[#18700a]";
+
+function Tick({ children }: { children: ReactNode }) {
+  return (
+    <li className="flex items-start gap-3 text-base leading-snug text-[#1a2a3d]">
+      <svg viewBox="0 0 20 20" className="mt-0.5 h-5 w-5 shrink-0" fill="none" aria-hidden>
+        <circle cx="10" cy="10" r="9" fill="#2fbf4a" />
+        <path d="M5.8 10.2 8.6 13l5.6-5.8" stroke="#071c38" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      <span>{children}</span>
+    </li>
+  );
+}
+
 export default function GolfTransfersPage() {
   const breadcrumb = getBreadcrumbJsonLd([
     { name: "Home", path: "/" },
@@ -79,11 +77,10 @@ export default function GolfTransfersPage() {
     name: `${SITE.name} — ${GOLF_TRANSFERS_H1}`,
     description: GOLF_TRANSFERS_SEO_DESCRIPTION,
     path: GOLF_TRANSFERS_PATH,
-    areaServed: ["Northern Ireland", "Ireland", "Portrush", "Newcastle, County Down", "Dublin", "Donegal"],
+    areaServed: ["Northern Ireland", "Portrush", "Newcastle, County Down", "Belfast", "Dublin"],
     serviceType: "Golf Transfer",
   });
   const faqLd = getFaqPageJsonLd(GOLF_FAQS);
-  const whatsappHref = `https://wa.me/${SITE.whatsappAssistantLive ? SITE.whatsappAssistant : SITE.whatsapp}?text=${encodeURIComponent(GOLF_TRANSFERS_WHATSAPP)}`;
 
   return (
     <>
@@ -91,135 +88,299 @@ export default function GolfTransfersPage() {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceLd) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} />
       <Header />
-      <style>{`
-        .golf-transfers [data-landing-hero] img { object-position: 30% 42%; }
-      `}</style>
       <main className={`${LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} golf-transfers`}>
-        {/* Quote tool first: the same quote hero as the homepage, with this page's heading. */}
+        {/* 1. Hero: the page's own photo and heading, with the instant airport price on the right (desktop two-column layout). */}
         <HeroSlideshow
           heading={GOLF_TRANSFERS_H1}
           headingSubject="Golf Transfers"
-          intro="Private, pre-booked transfers from the airport to your hotel and the first tee, with a fixed fare agreed before you book."
+          intro={GOLF_HERO_INTRO}
           journey={{ businessClassAnyRoute: true }}
+          design3TownHero
+          desktopRoomy
+          design3HeroImageUrl={withBasePath("/images/hero/optimized/royal-portrush-960.webp")}
+          quoteCardTitle="Airport transfer price"
+          belowIntro={
+            <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-[#2fbf4a] md:hidden">{GOLF_POSITIONING_LINE}</p>
+          }
         />
-        <LandingHeroMedia baseName="royal-portrush" alt="Aerial view of the Royal Portrush links beside Whiterocks beach on the Causeway Coast" />
 
-        <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
-          <p className="mt-2 text-right text-[11px] text-white/45">
-            <a href={GOLF_HERO_CREDIT.sourceUrl} target="_blank" rel="noopener noreferrer" className="underline-offset-2 hover:underline">
-              {GOLF_HERO_CREDIT.text}
-            </a>
-          </p>
-
-          <LandingBreadcrumbs items={[{ name: "Home", href: "/" }, { name: "Golf Transfers" }]} />
-
-          <header className="mt-5">
-            <p className="text-sm font-semibold text-emerald">Royal Portrush · Portstewart · Castlerock · Royal County Down</p>
-            <p className="mt-4 max-w-xl text-base leading-relaxed text-white/85">
-              Private, pre-booked transfers from the airport to your hotel and the first tee. Travel in our Business
-              Class executive car or bring the whole group in a 7-seater — with a fixed fare agreed before you book.
+        <div className="bg-[#f3f6fa] pb-16 text-[#071c38]">
+          <div className="mx-auto w-full max-w-[1200px] px-[clamp(16px,4vw,32px)] pt-3">
+            <p className="text-right text-[11px] text-[#4a5568]">
+              <span className="sr-only">Hero photograph: {GOLF_HERO_ALT}. </span>
+              <a href={GOLF_HERO_CREDIT.sourceUrl} target="_blank" rel="noopener noreferrer" className="!text-[#4a5568] underline-offset-2 hover:underline [-webkit-text-fill-color:#4a5568]">
+                {GOLF_HERO_CREDIT.text}
+              </a>
             </p>
-            <div className="mt-4 flex flex-wrap items-center gap-2 sm:mt-6 sm:gap-3">
-              <LandingPageQuoteCta className="inline-flex min-h-11 items-center rounded-full bg-emerald px-4 py-2.5 text-sm font-bold text-navy shadow-lg shadow-emerald/25 sm:px-6 sm:py-3" />
-              <a
-                href={whatsappHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-h-11 items-center rounded-full border border-white/20 px-4 py-2.5 text-sm font-semibold text-white/80 sm:px-6 sm:py-3"
-              >
-                Plan a golf trip on WhatsApp
+            <div className="[&_*]:!text-[#3d4a5c]">
+              <LandingBreadcrumbs items={[{ name: "Home", href: "/" }, { name: "Golf Transfers" }]} />
+            </div>
+            <p className="mt-4 hidden text-xs font-extrabold uppercase tracking-[0.12em] text-[#18700a] md:block">{GOLF_POSITIONING_LINE}</p>
+          </div>
+
+          {/* 2. Two ways to book */}
+          <section className={SECTION} aria-labelledby="golf-two-ways">
+            <h2 id="golf-two-ways" className={H2}>
+              Two ways to book
+            </h2>
+            <div className="mt-7 grid gap-6 md:grid-cols-2">
+              <div className="flex min-w-0 flex-col items-start gap-3 rounded-[20px] bg-[#071c38] p-6 text-white sm:p-[30px]">
+                <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-[#2fbf4a]">Personalised quote</p>
+                <h3 className="text-[22px] font-extrabold leading-tight !text-white [-webkit-text-fill-color:#ffffff]">Planning a golf trip?</h3>
+                <p className="text-[#e3eaf3]">
+                  Tell us your dates, courses and party. We reply with a personalised quote, which you can accept and pay securely by card.
+                </p>
+                <a href={`#${GOLF_ENQUIRY_ANCHOR}`} className={`${BTN_GREEN} mt-2`}>
+                  Plan my golf trip
+                </a>
+              </div>
+              <div className={`${CARD} flex flex-col items-start gap-3`}>
+                <p className={EYEBROW_DARK}>Instant price</p>
+                <h3 className="text-[22px] font-extrabold leading-tight">Just need an airport transfer?</h3>
+                <p className="text-[#3d4a5c]">Get a fixed price now and book online.</p>
+                <a href="#quote" className={`${BTN_OUTLINE} mt-2`}>
+                  Get my airport price
+                </a>
+                <p className="text-sm text-[#3d4a5c]">
+                  Travelling with golf bags? Send a golf enquiry, so we can check what is available before you book.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* 3. Golf enquiry */}
+          <section id={GOLF_ENQUIRY_ANCHOR} className={`${SECTION} scroll-mt-24`} aria-label="Golf enquiry">
+            <GolfEnquiryForm />
+          </section>
+
+          {/* 4. Travelling with golf bags */}
+          <section className={SECTION} aria-labelledby="golf-bags">
+            <div className="grid gap-8 md:grid-cols-[1.1fr_1fr] md:items-start">
+              <div className="min-w-0">
+                <h2 id="golf-bags" className={H2}>
+                  Travelling with golf bags
+                </h2>
+                <ul className="mt-5 space-y-3">
+                  <Tick>Golf travel bags take more room than suitcases.</Tick>
+                  <Tick>Tell us how many golf bags and suitcases your party has when you enquire.</Tick>
+                  <Tick>What can be carried depends on your party, your luggage and the vehicle available on your dates, so we check before we quote.</Tick>
+                </ul>
+                <a href={`#${GOLF_ENQUIRY_ANCHOR}`} className={`${BTN_GREEN} mt-6`}>
+                  Send a golf enquiry
+                </a>
+              </div>
+              <div className={CARD}>
+                <p className={EYEBROW_DARK}>What the enquiry asks</p>
+                <ul className="mt-4 grid grid-cols-2 gap-3 text-base font-bold">
+                  {["Golfers", "Other passengers", "Golf travel bags", "Suitcases"].map((x) => (
+                    <li key={x} className="rounded-xl bg-[#f3f6fa] px-4 py-3">
+                      {x}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-4 text-sm leading-relaxed text-[#3d4a5c]">
+                  We check what is available for your party and dates, and your quote sets out what we can provide.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* 5. Golf airport transfers */}
+          <section className={SECTION} aria-labelledby="golf-airports">
+            <h2 id="golf-airports" className={H2}>
+              Golf airport transfers
+            </h2>
+            <p className="mt-4 max-w-[720px] text-lg leading-relaxed text-[#3d4a5c]">
+              Private golf transfers from Belfast International, Belfast City and Dublin Airport to your accommodation or the course in Northern Ireland.
+            </p>
+            <ul className="mt-5 grid gap-x-8 gap-y-3 md:grid-cols-2">
+              {GOLF_AIRPORT_POINTS.map((p) => (
+                <Tick key={p}>{p}</Tick>
+              ))}
+            </ul>
+            <div className="mt-7 grid gap-5 md:grid-cols-3">
+              {GOLF_AIRPORT_CARDS.map((a) => (
+                <div key={a.path} className={`${CARD} flex flex-col gap-2`}>
+                  <h3 className="text-[19px] font-extrabold">{a.name}</h3>
+                  <Link href={a.path} className={LINK}>
+                    {a.linkLabel}
+                  </Link>
+                </div>
+              ))}
+            </div>
+            <a href="#quote" className={`${BTN_OUTLINE} mt-6`}>
+              Get my airport price
+            </a>
+          </section>
+
+          {/* 6. Royal Portrush and Royal County Down */}
+          <section className={`${SECTION} grid gap-6 md:grid-cols-2`} aria-label="Featured golf courses">
+            {GOLF_FEATURED_COURSES.map((c) => (
+              <div key={c.name} className={`${CARD} flex flex-col gap-3`}>
+                <h2 className={`${H2} !text-[clamp(28px,5vw,36px)]`}>{c.heading}</h2>
+                <p className="font-bold text-[#18700a]">{c.area}</p>
+                <p className="text-[#3d4a5c]">{c.note}</p>
+                <p className="text-[#3d4a5c]">Tell us where you are staying and your tee-off time, and we will quote for the journeys you need.</p>
+                <div className="mt-1 flex flex-wrap items-center gap-x-6 gap-y-3">
+                  <a href={`#${GOLF_ENQUIRY_ANCHOR}`} className={BTN_GREEN}>
+                    Plan my golf trip
+                  </a>
+                  <Link href={c.townLink.path} className={LINK}>
+                    {c.townLink.label}
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </section>
+
+          {/* 7. More courses */}
+          <section className={SECTION} aria-labelledby="golf-more-courses">
+            <h2 id="golf-more-courses" className={H2}>
+              More courses in Northern Ireland
+            </h2>
+            <ul className="mt-6 grid grid-cols-[repeat(auto-fill,minmax(min(100%,150px),1fr))] sm:grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-4">
+              {GOLF_MORE_COURSES.map((c) => (
+                <li key={c.name} className={`${CARD} !p-5`}>
+                  <p className="font-extrabold">{c.name}</p>
+                  <p className="mt-1 text-sm font-semibold text-[#18700a]">{c.town}</p>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-5 text-[#3d4a5c]">Playing somewhere else in Northern Ireland? Tell us in your enquiry.</p>
+          </section>
+
+          {/* 8. Hotel to course, and a whole golf trip */}
+          <section className={`${SECTION} grid gap-6 md:grid-cols-2`} aria-label="Golf itineraries">
+            <div className={`${CARD} flex flex-col items-start gap-3`}>
+              <h2 className={`${H2} !text-[clamp(28px,5vw,36px)]`}>Hotel to course</h2>
+              <p className="text-[#3d4a5c]">
+                Journeys between your accommodation and the course can be part of your golf itinerary. Tell us where you are staying and your
+                tee-off time, and we will include them in your personalised quote.
+              </p>
+              <a href={`#${GOLF_ENQUIRY_ANCHOR}`} className={`${BTN_GREEN} mt-1`}>
+                Plan my golf trip
               </a>
             </div>
-          </header>
+            <div className={`${CARD} flex flex-col items-start gap-3`}>
+              <h2 className={`${H2} !text-[clamp(28px,5vw,36px)]`}>A whole golf trip</h2>
+              <p className="text-[#3d4a5c]">
+                For a trip over several days, send the whole plan: arrival, hotels, courses and departure. We reply with one personalised quote
+                for the journeys we can provide, subject to availability.
+              </p>
+              <p className="text-sm text-[#3d4a5c]">{GOLF_TRANSPORT_ONLY}</p>
+              <a href={`#${GOLF_ENQUIRY_ANCHOR}`} className={`${BTN_GREEN} mt-1`}>
+                Plan my golf trip
+              </a>
+            </div>
+            <div className="flex min-w-0 flex-col items-start gap-3 rounded-[20px] bg-[#071c38] p-6 text-white sm:p-[30px] md:col-span-2">
+              <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-[#2fbf4a]">Business Class</p>
+              <p className="max-w-[720px] text-[#e3eaf3]">
+                A Business Class executive car can be requested for your golf transportation, subject to availability. Tell us in your enquiry.
+              </p>
+              <Link href="/business-class/" className="inline-flex min-h-11 items-center font-bold text-white underline decoration-[#2fbf4a] decoration-2 underline-offset-4">
+                About Business Class
+              </Link>
+            </div>
+          </section>
 
-          <div className="mt-10 space-y-8 sm:mt-12 sm:space-y-10">
-            <section className={`${lightCardClass} overflow-hidden`}>
-              <div className="grid items-center gap-4 sm:grid-cols-[1fr_1.1fr]">
-                <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-emerald">Business Class</p>
-                  <h2 className="mt-1 text-xl font-bold text-navy">Arrive at the course in style</h2>
-                  <TickList items={GOLF_BUSINESS_CLASS_POINTS} />
-                  <p className="mt-3 text-sm leading-relaxed text-[#1a2a3d]">
-                    Choose Business Class under Vehicle options when you get your quote.{" "}
-                    <Link
-                      href="/transfers/business-class-dublin-airport/"
-                      className="font-semibold text-navy underline decoration-emerald decoration-2 underline-offset-2"
-                    >
-                      More about Business Class
-                    </Link>
-                  </p>
+          {/* 9. Flying in from the United States or Canada */}
+          <section className={SECTION} aria-labelledby="golf-travel">
+            <h2 id="golf-travel" className={H2}>
+              Flying in from the United States or Canada
+            </h2>
+            <p className="mt-4 max-w-[720px] text-lg leading-relaxed text-[#3d4a5c]">
+              A few things worth knowing before you travel. Rules can change, so please check the official links before you fly.
+            </p>
+            <div className="mt-7 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+              {GOLF_TRAVEL_INFO.map((t) => (
+                <div key={t.title} className={`${CARD} flex flex-col gap-2`}>
+                  <h3 className="text-lg font-extrabold">{t.title}</h3>
+                  <p className="text-[15px] leading-relaxed text-[#3d4a5c]">{t.text}</p>
+                  {"link" in t && t.link ? (
+                    <a href={t.link.href} target="_blank" rel="noopener noreferrer" className={`${LINK} mt-1 text-[15px]`}>
+                      {t.link.label}
+                    </a>
+                  ) : null}
                 </div>
-                <img
-                  src={withBasePath("/images/vehicles/quote-business-class.webp")}
-                  alt="My Airport Taxi NI Business Class executive car"
-                  width={640}
-                  height={400}
-                  loading="lazy"
-                  decoding="async"
-                  className="h-auto w-full rounded-xl object-contain"
-                />
-              </div>
-            </section>
+              ))}
+            </div>
+            <p className="mt-5 text-[#3d4a5c]">
+              Planning from home? Send a golf enquiry or message us on WhatsApp @belfasttaxi, and we will reply by email.
+            </p>
+            <p className="mt-2 text-xs text-[#4a5568]">{GOLF_TRAVEL_CHECKED}</p>
+          </section>
 
-            <section className={`${lightCardClass} overflow-hidden`}>
-              <div className="grid items-center gap-4 sm:grid-cols-[1.1fr_1fr]">
-                <img
-                  src={withBasePath("/images/vehicles/quote-minibus.webp")}
-                  alt="My Airport Taxi NI 7-seater for golf groups"
-                  width={640}
-                  height={400}
-                  loading="lazy"
-                  decoding="async"
-                  className="order-2 h-auto w-full rounded-xl object-contain sm:order-1"
-                />
-                <div className="order-1 sm:order-2">
-                  <p className="text-xs font-bold uppercase tracking-wider text-emerald">Golf groups</p>
-                  <h2 className="mt-1 text-xl font-bold text-navy">Travelling as a four-ball or more?</h2>
-                  <TickList items={GOLF_GROUP_POINTS} />
-                </div>
-              </div>
-            </section>
-
-            <section className={lightCardClass}>
-              <h2 className="text-lg font-bold text-navy">Top golf courses in Northern Ireland</h2>
-              <CourseGrid courses={GOLF_COURSES_NI} />
-            </section>
-
-            <section className={lightCardClass}>
-              <h2 className="text-lg font-bold text-navy">Top golf courses in the Republic of Ireland</h2>
-              <p className="mt-1 text-sm leading-relaxed text-[#1a2a3d]">
-                We cover the whole island. Combine Royal Portrush and Royal County Down with Dublin, Donegal or the
-                west coast, and we will give you one fixed price for the trip.
-              </p>
-              <CourseGrid courses={GOLF_COURSES_ROI} />
-              <p className="mt-3 text-sm leading-relaxed text-[#1a2a3d]">
-                Playing somewhere else? Get a quote with your course as the destination, or message us your itinerary
-                on WhatsApp.
-              </p>
-            </section>
-
-            <section className={lightCardClass}>
-              <h2 className="text-lg font-bold text-navy">Golf bags</h2>
-              <p className="mt-2 text-sm leading-relaxed text-[#1a2a3d]">
-                Golf bags take more room than suitcases. Add the number of golf bags to your booking notes, or send it
-                to us on WhatsApp, and we will confirm the right vehicle before your trip.
-              </p>
-            </section>
-
-            <section className={lightCardClass}>
-              <h2 className="text-lg font-bold text-navy">Frequently asked questions</h2>
-              <dl className="mt-3 space-y-4">
-                {GOLF_FAQS.map((faq) => (
-                  <div key={faq.question}>
-                    <dt className="text-sm font-semibold text-navy">{faq.question}</dt>
-                    <dd className="mt-1 text-sm leading-relaxed text-[#1a2a3d]">{faq.answer}</dd>
-                  </div>
+          {/* 10. Reviews and what you can count on */}
+          <section className={`${SECTION} grid gap-6 md:grid-cols-2`} aria-label="Reviews and service">
+            <div className={`${CARD} flex flex-col items-start gap-3`}>
+              <h2 className={`${H2} !text-[clamp(28px,5vw,36px)]`}>What customers say</h2>
+              <GoogleReviewsBadge variant="confidence" />
+            </div>
+            <div className={`${CARD} flex flex-col gap-3`}>
+              <h2 className={`${H2} !text-[clamp(28px,5vw,36px)]`}>What you can count on</h2>
+              <ul className="space-y-3">
+                {GOLF_COUNT_ON.map((p) => (
+                  <Tick key={p}>{p}</Tick>
                 ))}
-              </dl>
-            </section>
-          </div>
-        </div>
+              </ul>
+            </div>
+          </section>
 
+          {/* 11. Questions */}
+          <section className={`${SECTION} !max-w-[900px]`} aria-labelledby="golf-faq">
+            <h2 id="golf-faq" className={H2}>
+              Golf transfer questions
+            </h2>
+            <div className="mt-6 divide-y divide-[#dce3ec] rounded-[20px] border border-[#dce3ec] bg-white">
+              {GOLF_FAQS.map((f) => (
+                <details key={f.question} className="group px-5 py-1 sm:px-6">
+                  <summary className="flex min-h-14 cursor-pointer list-none items-center justify-between gap-4 py-3 text-base font-bold [&::-webkit-details-marker]:hidden">
+                    <span>{f.question}</span>
+                    <span aria-hidden className="text-xl text-[#18700a] transition-transform group-open:rotate-45">
+                      +
+                    </span>
+                  </summary>
+                  <p className="pb-4 text-[15px] leading-relaxed text-[#3d4a5c]">{f.answer}</p>
+                </details>
+              ))}
+            </div>
+          </section>
+
+          {/* 12. Final call to action and useful pages */}
+          <section className={SECTION} aria-labelledby="golf-cta">
+            <div className="flex flex-col items-start gap-4 rounded-[24px] bg-[#071c38] p-6 text-white sm:p-10">
+              <h2 id="golf-cta" className={`${H2} !text-white [-webkit-text-fill-color:#ffffff]`}>
+                Ready to plan your golf trip?
+              </h2>
+              <div className="flex flex-wrap gap-3">
+                <a href={`#${GOLF_ENQUIRY_ANCHOR}`} className={BTN_GREEN}>
+                  Plan my golf trip
+                </a>
+                <a
+                  href="#quote"
+                  className="inline-flex min-h-12 items-center justify-center rounded-full border-2 border-white/70 px-6 font-extrabold text-white [-webkit-text-fill-color:#ffffff] hover:bg-white/10"
+                >
+                  Get my airport price
+                </a>
+              </div>
+              <p className="text-[#e3eaf3]">Prefer to message? WhatsApp @belfasttaxi.</p>
+            </div>
+            <nav aria-labelledby="golf-useful" className="mt-12">
+              <h2 id="golf-useful" className="text-[13px] font-extrabold uppercase tracking-[0.12em] text-[#4a5568]">
+                Useful pages
+              </h2>
+              <ul className="mt-4 flex flex-wrap gap-x-6 gap-y-3">
+                {GOLF_USEFUL_PAGES.map((p) => (
+                  <li key={p.path}>
+                    <Link href={p.path} className={LINK}>
+                      {p.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          </section>
+        </div>
       </main>
       <Footer />
     </>

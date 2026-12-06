@@ -43,6 +43,8 @@ const env = {
   NEXT_PUBLIC_ADDRESSES_API_URL: `${worker}/addresses`,
   // Preview only: show the Belfast events hub and request pages (OFF on the live site).
   NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES: "1",
+  // Preview only: the Golf Transfers enquiry form sends online (OFF on the live site until go-live).
+  NEXT_PUBLIC_GOLF_ENQUIRY_FORM: "1",
   // Cloudflare's public always-pass TEST site key unless a real preview widget key is given.
   NEXT_PUBLIC_TURNSTILE_SITE_KEY: process.env.PREVIEW_TURNSTILE_SITE_KEY || "1x00000000000000000000AA",
 };

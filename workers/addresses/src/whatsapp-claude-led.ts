@@ -6,6 +6,7 @@
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { WHATSAPP_KNOWLEDGE } from "../shared/whatsapp-knowledge";
+import { WHATSAPP_GOLF_INSTRUCTIONS } from "../shared/whatsapp-golf";
 import { CLAUDE_LED_TOOL, parseClaudeLedTurn, type ClaudeLedTurn } from "../shared/whatsapp-claude-led";
 
 export type ClaudeLedEnv = { ANTHROPIC_API_KEY?: string };
@@ -78,7 +79,7 @@ export const claudeLedClient = {
       output_config: { effort: "high" },
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      system: [{ type: "text", text: INSTRUCTIONS + WHATSAPP_KNOWLEDGE, cache_control: { type: "ephemeral" } }],
+      system: [{ type: "text", text: INSTRUCTIONS + WHATSAPP_GOLF_INSTRUCTIONS + WHATSAPP_KNOWLEDGE, cache_control: { type: "ephemeral" } }],
       tools: [CLAUDE_LED_TOOL],
       tool_choice: { type: "auto" },
       messages: [{ role: "user", content: context }],

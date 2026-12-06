@@ -10,6 +10,8 @@ import {
   startBespokeQuotationCheckout,
 } from "@/lib/bespoke-quote-api";
 import { whatsAppChatUrl } from "@/lib/contact-card";
+import { reportGolfBookingPaid } from "@/lib/golf-tracking";
+import { golfJourneyLine, golfPartyLine } from "../../../shared/golf-enquiry";
 import { SITE } from "@/lib/data";
 
 const STORAGE_KEY = "matni-bespoke-quotation-token";
@@ -79,10 +81,14 @@ export default function QuotationCustomerClient() {
         tries += 1;
         try {
           const data = await fetchBespokePaymentStatus(t, returnedCheckout);
+          // Golf only: the Worker returns this once per master booking, after Stripe verification.
+          if (data.conversion) reportGolfBookingPaid(data.conversion);
           if (data.quote) {
             setQuote(data.quote);
             setState("ready");
-            if (SETTLED.has(data.quote.status) || tries >= 8) {
+            // Golf: keep checking until the booking is CONFIRMED (every journey's job exists).
+            const golfWaiting = Boolean(data.quote.golf) && data.quote.status === "PAID";
+            if ((SETTLED.has(data.quote.status) && !golfWaiting) || tries >= 8) {
               setConfirming(false);
               return;
             }
@@ -186,12 +192,27 @@ export default function QuotationCustomerClient() {
       <dl className="space-y-1 rounded-2xl border border-white/10 bg-white/[0.04] p-5 text-sm">
         {quote.event ? <Row label="Event" value={`${quote.event.title}, ${quote.event.venue} (${formatUkDate(quote.event.date)})`} /> : null}
         {quote.serviceTypeLabel ? <Row label="Service" value={quote.serviceTypeLabel} /> : null}
-        <Row label="Pickup" value={j.pickupAddress} />
-        <Row label="Destination" value={j.destinationAddress} />
-        <Row label="Date and time" value={`${formatUkDate(j.date)} at ${j.time}`} />
-        {j.returnJourney ? <Row label="Return" value={`${formatUkDate(j.returnDate ?? "")} at ${j.returnTime ?? ""}`} /> : null}
-        {j.additionalStops.length ? <Row label="Stops" value={j.additionalStops.join("; ")} /> : null}
-        <Row label="Passengers" value={String(j.passengers)} />
+        {quote.golf ? (
+          <>
+            <Row label="Service" value={`Golf transfers — ${quote.golf.requestTypeLabel.toLowerCase()}`} />
+            {quote.golf.journeys.map((g) => (
+              <Row key={g.number} label={`Journey ${g.number}`} value={golfJourneyLine(g)} />
+            ))}
+            <Row label="Party" value={golfPartyLine(quote.golf.party)} />
+            {quote.golf.vehiclePreference === "business_class" ? (
+              <Row label="Vehicle" value="Business Class requested — subject to availability" />
+            ) : null}
+          </>
+        ) : (
+          <>
+            <Row label="Pickup" value={j.pickupAddress} />
+            <Row label="Destination" value={j.destinationAddress} />
+            <Row label="Date and time" value={`${formatUkDate(j.date)} at ${j.time}`} />
+            {j.returnJourney ? <Row label="Return" value={`${formatUkDate(j.returnDate ?? "")} at ${j.returnTime ?? ""}`} /> : null}
+            {j.additionalStops.length ? <Row label="Stops" value={j.additionalStops.join("; ")} /> : null}
+            <Row label="Passengers" value={String(j.passengers)} />
+          </>
+        )}
         <Row label="Reference" value={quote.reference} />
       </dl>
 

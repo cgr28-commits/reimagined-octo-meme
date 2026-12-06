@@ -26,7 +26,7 @@ export default function EmailContactPage() {
       <main data-customer-standalone data-brand-green className="relative min-h-dvh w-full max-w-full overflow-x-clip bg-navy">
         <div
           aria-hidden
-          className="pointer-events-none absolute inset-0 overflow-hidden bg-[radial-gradient(ellipse_at_top,_rgba(69,215,4,0.14),_transparent_55%),radial-gradient(ellipse_at_bottom,_rgba(12,42,82,0.9),_transparent_60%)]"
+          className="pointer-events-none absolute inset-0 overflow-hidden bg-[radial-gradient(ellipse_at_top,_rgba(47,191,74,0.14),_transparent_55%),radial-gradient(ellipse_at_bottom,_rgba(12,42,82,0.9),_transparent_60%)]"
         />
 
         <div className="relative mx-auto flex w-full max-w-lg flex-col px-4 pb-12 pt-6 sm:px-6 sm:pt-8">

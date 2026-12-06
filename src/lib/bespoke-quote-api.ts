@@ -172,7 +172,12 @@ export async function startBespokeQuotationCheckout(token: string): Promise<{ pa
 export async function fetchBespokePaymentStatus(
   token: string,
   checkoutId: string,
-): Promise<{ quote?: BespokeQuotePublicView; status?: string }> {
+): Promise<{
+  quote?: BespokeQuotePublicView;
+  status?: string;
+  /** Golf only: the Worker's once-only "Golf booking paid" report (Stripe-verified value). */
+  conversion?: { transactionId: string; valueGbp: number; currency: "GBP" };
+}> {
   return parse(
     await fetch(`${WORKER_BASE}/bespoke-quotes/payment-status`, {
       method: "POST",

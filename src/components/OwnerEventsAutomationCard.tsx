@@ -112,7 +112,7 @@ export default function OwnerEventsAutomationCard({ ownerKey }: { ownerKey: stri
         <label className="flex min-h-11 items-center gap-3 text-sm font-semibold text-white">
           <input
             type="checkbox"
-            className="h-5 w-5 accent-[#45D704]"
+            className="h-5 w-5 accent-[#2FBF4A]"
             checked={s.enabled}
             disabled={busy}
             onChange={(e) => void act({ action: "save-settings", enabled: e.target.checked }, e.target.checked ? "Automatic updates switched on." : "Automatic updates switched off.")}

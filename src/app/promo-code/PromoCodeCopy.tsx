@@ -80,7 +80,7 @@ export default function PromoCodeCopy() {
       <h1 className="mt-2 text-2xl font-extrabold">Your discount code</h1>
       <p
         id="promo-code-text"
-        className="mx-auto mt-5 inline-block select-all rounded-2xl border-2 border-dashed border-[#45d704] bg-[#f2fbf4] px-6 py-4 font-mono text-[1.65rem] font-bold tracking-[0.12em]"
+        className="mx-auto mt-5 inline-block select-all rounded-2xl border-2 border-dashed border-[#2fbf4a] bg-[#f2fbf4] px-6 py-4 font-mono text-[1.65rem] font-bold tracking-[0.12em]"
       >
         {code}
       </p>

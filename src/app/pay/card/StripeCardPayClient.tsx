@@ -193,7 +193,7 @@ export default function StripeCardPayClient() {
         const darkAppearance = {
           theme: "night",
           variables: {
-            colorPrimary: "#45d704",
+            colorPrimary: "#2fbf4a",
             colorBackground: "#0c2a52",
             colorText: "#e8edf5",
             colorTextSecondary: "#b5c0cd",
@@ -206,11 +206,11 @@ export default function StripeCardPayClient() {
           },
           rules: {
             ".Input": { border: "1px solid rgba(255, 255, 255, 0.15)", boxShadow: "none" },
-            ".Input:focus": { border: "1px solid #45d704", boxShadow: "0 0 0 1px #45d704" },
+            ".Input:focus": { border: "1px solid #2fbf4a", boxShadow: "0 0 0 1px #2fbf4a" },
             // Payment options list: our colours for the frame only. Revolut Pay,
             // Revolut Pay, card brands etc. keep their own logo colours.
             ".AccordionItem": { border: "1px solid rgba(255, 255, 255, 0.15)", backgroundColor: "#0c2a52", boxShadow: "none" },
-            ".AccordionItem--selected": { borderColor: "#45d704" },
+            ".AccordionItem--selected": { borderColor: "#2fbf4a" },
             ".Label": { color: "#b5c0cd", fontWeight: "600" },
           },
         };
@@ -231,7 +231,7 @@ export default function StripeCardPayClient() {
             fontSizeBase: "15px",
           },
           rules: {
-            ".Input:focus": { border: "1.5px solid #071c38", boxShadow: "0 0 0 3px rgba(69, 215, 4, 0.35)" },
+            ".Input:focus": { border: "1.5px solid #071c38", boxShadow: "0 0 0 3px rgba(47, 191, 74, 0.35)" },
             ".Input--invalid": { border: "1.5px solid #b91c1c", boxShadow: "none" },
             ".AccordionItem--selected": { borderColor: "#15803d", boxShadow: "0 0 0 1px #15803d" },
             ".Input": { border: "1.5px solid #7d8ea4", boxShadow: "none", padding: "10px 12px" },

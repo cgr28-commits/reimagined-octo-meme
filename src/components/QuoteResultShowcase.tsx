@@ -286,7 +286,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
             data-quote-deposit-note
             onClick={onDepositSelect}
             aria-label={`${depositNote} — book with a deposit`}
-            className="mx-auto mt-2 block w-full rounded-full bg-[#45D704] px-4 py-1.5 text-center text-sm font-extrabold leading-tight text-[#071C38] shadow-sm transition hover:brightness-105 active:brightness-95"
+            className="mx-auto mt-2 block w-full rounded-full bg-[#2FBF4A] px-4 py-1.5 text-center text-sm font-extrabold leading-tight text-[#071C38] shadow-sm transition hover:brightness-105 active:brightness-95"
           >
             {(() => {
               // Two lines: "Secure your booking today for just £48" / "(20% deposit)".

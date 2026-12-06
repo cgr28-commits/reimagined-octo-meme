@@ -137,10 +137,10 @@ console.log("\n=== 4. Honest device messaging ===");
 console.log("\n=== 5. Brand colours ===");
 {
   assert.equal(NAME_BOARD_COLOURS.navy, "#071C38");
-  assert.equal(NAME_BOARD_COLOURS.emerald, "#45D704"); // bright green (owner, 30 Nov 2026)
+  assert.equal(NAME_BOARD_COLOURS.emerald, "#2FBF4A"); // bright green (owner, 30 Nov 2026)
   const css = read("src/components/NameBoardPanel.module.css").toLowerCase();
   assert.match(css, /#071c38/);
-  assert.match(css, /#45d704/);
+  assert.match(css, /#2fbf4a/);
   assert.match(css, /env\(safe-area-inset-top\)/);
   assert.match(css, /env\(safe-area-inset-left\)/);
   assert.match(css, /env\(safe-area-inset-right\)/);

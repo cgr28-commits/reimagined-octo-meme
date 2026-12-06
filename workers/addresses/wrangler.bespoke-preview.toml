@@ -97,6 +97,9 @@ BOOKING_TO_EMAIL = "REPLACE_WITH_TESTER_EMAIL"
 BOOKING_NOTIFICATION_EMAIL = "REPLACE_WITH_TESTER_EMAIL"
 OWNER_EMAIL_COPY_ADDRESS = "REPLACE_WITH_TESTER_EMAIL"
 BESPOKE_QUOTES_ENABLED = "1"
+# Golf enquiries on in the preview only. Preview enquiries are always flagged as tests.
+GOLF_ENQUIRIES_ENABLED = "1"
+GOLF_PAYMENTS_ENABLED = "1"
 PAYMENT_PROVIDER = "stripe-test"
 # Comma-separated tester inboxes. Replace before deploy; only these can pay with Stripe test cards.
 STRIPE_TEST_EMAILS = "REPLACE_WITH_TESTER_EMAIL"

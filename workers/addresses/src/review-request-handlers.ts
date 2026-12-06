@@ -309,6 +309,10 @@ async function maybeProcessReviewRequest(
   if (job.reviewRequestSentAt?.trim()) {
     return "not_eligible";
   }
+  // Golf bookings: one automatic review request, after the final journey only.
+  if (job.golfJourney && job.golfJourney.number !== job.golfJourney.of) {
+    return "not_eligible";
+  }
 
   const flags = await reviewEligibilityFlags(env, job);
   const nowMs = Date.now();

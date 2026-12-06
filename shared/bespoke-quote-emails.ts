@@ -27,6 +27,12 @@ import {
   type BespokeQuoteRecord,
 } from "./bespoke-quote";
 import { formatUkDate, formatUkInstant } from "./uk-time";
+import {
+  GOLF_REFERRAL_SOURCES,
+  GOLF_REQUEST_TYPE_LABELS,
+  golfJourneyLine,
+  golfPartyLine,
+} from "./golf-enquiry";
 
 export type BespokeEmail = { subject: string; text: string; html: string };
 
@@ -62,8 +68,19 @@ function serviceLine(record: BespokeQuoteRecord): string {
   return BESPOKE_QUOTE_CATEGORY_LABELS[record.category];
 }
 
+/** Golf: the whole itinerary, one line per journey (customer-safe). */
+function golfLines(record: BespokeQuoteRecord): Array<[string, string]> {
+  const g = record.golf!;
+  const lines: Array<[string, string]> = [["Service", `Golf transfers — ${GOLF_REQUEST_TYPE_LABELS[g.requestType].toLowerCase()}`]];
+  for (const j of g.journeys) lines.push([`Journey ${j.number}`, golfJourneyLine(j)]);
+  lines.push(["Party", golfPartyLine(g.party)]);
+  if (g.vehiclePreference === "business_class") lines.push(["Vehicle", "Business Class requested — subject to availability"]);
+  return lines;
+}
+
 /** Customer-safe journey lines (their own details only). */
 function journeyLines(record: BespokeQuoteRecord): Array<[string, string]> {
+  if (record.golf) return golfLines(record);
   const j = record.journey;
   const lines: Array<[string, string]> = [
     [record.category === "event" ? "Event" : "Service", serviceLine(record)],
@@ -96,7 +113,20 @@ function linesHtml(lines: Array<[string, string]>): string {
 
 const CONTACT_TEXT = `My Airport Taxi NI · Call ${BUSINESS_LANDLINE_DISPLAY} · WhatsApp ${BUSINESS_PHONE_DISPLAY} · ${BUSINESS_MAILBOX}`;
 
-function shell(label: string, bodyHtml: string): string {
+/** Golf emails: WhatsApp as @belfasttaxi and no telephone number (owner rule, Nov 2026). */
+const GOLF_CONTACT_TEXT = `My Airport Taxi NI · WhatsApp @belfasttaxi · ${BUSINESS_MAILBOX}`;
+
+function contactText(record: BespokeQuoteRecord): string {
+  return record.golf ? GOLF_CONTACT_TEXT : CONTACT_TEXT;
+}
+
+function contactFooter(record: BespokeQuoteRecord): string | undefined {
+  return record.golf
+    ? `<p style="margin:24px 0 0;font-size:13px;color:#9fb3c8;">${escapeHtml(GOLF_CONTACT_TEXT)}<br/>${escapeHtml(BUSINESS_WEBSITE)}</p>`
+    : undefined;
+}
+
+function shell(label: string, bodyHtml: string, footerHtml?: string): string {
   return lightCustomerEmailHtml(`<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
@@ -112,7 +142,7 @@ ${businessEmailClientMeta()}</head>
         </td></tr>
         <tr><td style="padding:12px 28px 28px;font-size:15px;line-height:1.55;color:#e6eef7;">
           ${bodyHtml}
-          <p style="margin:24px 0 0;font-size:13px;color:#9fb3c8;">${escapeHtml(CONTACT_TEXT)}<br/>${escapeHtml(BUSINESS_WEBSITE)}</p>
+          ${footerHtml ?? `<p style="margin:24px 0 0;font-size:13px;color:#9fb3c8;">${escapeHtml(CONTACT_TEXT)}<br/>${escapeHtml(BUSINESS_WEBSITE)}</p>`}
         </td></tr>
       </table>
     </td></tr>
@@ -125,6 +155,7 @@ ${businessEmailClientMeta()}</head>
 // ---------------------------------------------------------------------------
 
 export function buildBespokeRequestAcknowledgementEmail(record: BespokeQuoteRecord): BespokeEmail {
+  if (record.golf) return buildGolfAcknowledgementEmail(record);
   const kind = BESPOKE_QUOTE_CATEGORY_LABELS[record.category];
   const subject = `We've received your ${kind} request — ${record.reference}`;
   const lines = journeyLines(record);
@@ -142,7 +173,7 @@ export function buildBespokeRequestAcknowledgementEmail(record: BespokeQuoteReco
     "",
     `Reference: ${record.reference}`,
     "",
-    CONTACT_TEXT,
+    contactText(record),
     BUSINESS_WEBSITE,
   ].join("\n");
   const html = shell(
@@ -153,6 +184,7 @@ export function buildBespokeRequestAcknowledgementEmail(record: BespokeQuoteReco
      ${groupNote ? `<p style="margin:0 0 16px;">${escapeHtml(groupNote)}</p>` : ""}
      ${linesHtml(lines)}
      <p style="margin:16px 0 0;">Reference: <strong style="color:#fff;">${escapeHtml(record.reference)}</strong></p>`,
+    contactFooter(record),
   );
   return { subject, text, html };
 }
@@ -170,7 +202,8 @@ export function buildBespokeOwnerNewRequestEmail(record: BespokeQuoteRecord, das
     ["Customer", record.customer.name],
     ["Email", record.customer.email],
     ["Telephone", record.customer.phone],
-    ...(j.luggage ? ([["Luggage", j.luggage]] as Array<[string, string]>) : []),
+    ...(record.golf ? golfOwnerLines(record) : []),
+    ...(!record.golf && j.luggage ? ([["Luggage", j.luggage]] as Array<[string, string]>) : []),
     ...(j.specialRequirements ? ([["Requirements", j.specialRequirements]] as Array<[string, string]>) : []),
     ["Submitted", formatUkInstant(record.createdAt)],
   ];
@@ -181,14 +214,15 @@ export function buildBespokeOwnerNewRequestEmail(record: BespokeQuoteRecord, das
     ...linesText(lines),
     "",
     `Reference: ${record.reference}`,
-    `Open the Owner Dashboard → More → Event & Business Class: ${dashboardUrl}`,
+    `Open the Owner Dashboard → More → ${record.golf ? "Golf enquiries" : "Event & Business Class"}: ${dashboardUrl}`,
   ].join("\n");
   const html = shell(
     "New quotation request",
     `<p style="margin:0 0 16px;">New ${escapeHtml(kind.toLowerCase())} request — manual quotation needed.</p>
      ${linesHtml(lines)}
      <p style="margin:16px 0 0;">Reference: <strong style="color:#fff;">${escapeHtml(record.reference)}</strong></p>
-     <p style="margin:12px 0 0;">Open the Owner Dashboard → More → Event &amp; Business Class: <a href="${escapeHtml(dashboardUrl)}" style="color:${BRAND_EMERALD};">${escapeHtml(dashboardUrl)}</a></p>`,
+     <p style="margin:12px 0 0;">Open the Owner Dashboard → More → ${record.golf ? "Golf enquiries" : "Event &amp; Business Class"}: <a href="${escapeHtml(dashboardUrl)}" style="color:${BRAND_EMERALD};">${escapeHtml(dashboardUrl)}</a></p>`,
+    contactFooter(record),
   );
   return { subject, text, html };
 }
@@ -221,7 +255,7 @@ export function buildBespokeQuotationEmail(record: BespokeQuoteRecord, quoteUrl:
     "",
     "Please keep this link private — it is personal to your request.",
     "",
-    CONTACT_TEXT,
+    contactText(record),
     BUSINESS_WEBSITE,
   ].join("\n");
   const html = shell(
@@ -235,6 +269,7 @@ export function buildBespokeQuotationEmail(record: BespokeQuoteRecord, quoteUrl:
      <p style="margin:16px 0 20px;">Reference: <strong style="color:#fff;">${escapeHtml(record.reference)}</strong></p>
      <p style="margin:0 0 12px;text-align:center;"><a href="${escapeHtml(quoteUrl)}" style="display:inline-block;padding:14px 24px;border-radius:12px;background:${BRAND_EMERALD};color:${BRAND_NAVY};font-weight:bold;text-decoration:none;">View your quotation</a></p>
      <p style="margin:0;font-size:13px;color:#9fb3c8;">Please keep this link private — it is personal to your request.</p>`,
+    contactFooter(record),
   );
   return { subject, text, html };
 }
@@ -253,7 +288,7 @@ export function buildBespokeQuotationExpiredEmail(record: BespokeQuoteRecord): B
     "",
     `Reference: ${record.reference}`,
     "",
-    CONTACT_TEXT,
+    contactText(record),
     BUSINESS_WEBSITE,
   ].join("\n");
   const html = shell(
@@ -262,6 +297,7 @@ export function buildBespokeQuotationExpiredEmail(record: BespokeQuoteRecord): B
      <p style="margin:0 0 12px;">Your quotation for ${escapeHtml(serviceLine(record))} on ${escapeHtml(formatUkDate(record.journey.date))} has now expired, so it can no longer be paid.</p>
      <p style="margin:0 0 12px;">If you would still like to travel, just reply to this email or contact us and we'll check availability again.</p>
      <p style="margin:16px 0 0;">Reference: <strong style="color:#fff;">${escapeHtml(record.reference)}</strong></p>`,
+    contactFooter(record),
   );
   return { subject, text, html };
 }
@@ -290,7 +326,7 @@ export function buildBespokeBookingConfirmationEmail(
     "",
     "Need to change something? Reply to this email or contact us and quote your booking reference.",
     "",
-    CONTACT_TEXT,
+    contactText(record),
     BUSINESS_WEBSITE,
   ].join("\n");
   const html = shell(
@@ -302,6 +338,7 @@ export function buildBespokeBookingConfirmationEmail(
      <p style="margin:16px 0 0;">Booking reference: <strong style="color:#fff;">${escapeHtml(details.bookingReference)}</strong></p>
      <p style="margin:4px 0 0;font-size:13px;color:#9fb3c8;">Quotation reference: ${escapeHtml(record.reference)}</p>
      <p style="margin:16px 0 0;">Need to change something? Reply to this email or contact us and quote your booking reference.</p>`,
+    contactFooter(record),
   );
   return { subject, text, html };
 }
@@ -352,6 +389,68 @@ export function buildBespokeOwnerPaymentEmail(
      ${linesHtml(lines)}
      <p style="margin:16px 0 0;">Quotation reference: <strong style="color:#fff;">${escapeHtml(record.reference)}</strong></p>
      <p style="margin:12px 0 0;">Owner Dashboard → More → Event &amp; Business Class: <a href="${escapeHtml(dashboardUrl)}" style="color:${BRAND_EMERALD};">${escapeHtml(dashboardUrl)}</a></p>`,
+    contactFooter(record),
   );
   return { subject, text, html };
+}
+
+// ---------------------------------------------------------------------------
+// Golf Transfers: owner-only extra lines, and the acknowledgement (owner's wording)
+// ---------------------------------------------------------------------------
+
+function golfOwnerLines(record: BespokeQuoteRecord): Array<[string, string]> {
+  const g = record.golf!;
+  const lines: Array<[string, string]> = [];
+  if (g.arrivalDate && g.departureDate) {
+    lines.push(["Trip", `${formatUkDate(g.arrivalDate)} to ${formatUkDate(g.departureDate)}`]);
+  }
+  g.accommodations.forEach((a, i) => lines.push([`Accommodation ${i + 1}`, `${a.name}, ${a.address}`]));
+  g.rounds.forEach((r, i) => {
+    if (!r.teeOffTime) return;
+    lines.push([`Round ${i + 1}`, `${formatUkDate(r.date)} tee-off ${r.teeOffTime}${r.returnCollectionTime ? `, collect ${r.returnCollectionTime}` : ""}`]);
+  });
+  const source = GOLF_REFERRAL_SOURCES.find((x) => x.id === g.referral.source)?.label;
+  if (source) lines.push(["Found us via", source]);
+  if (g.referral.referredBy) lines.push(["Referred by", g.referral.referredBy]);
+  if (g.referral.partnerTag) lines.push(["Partner link", g.referral.partnerTag]);
+  if (g.isTest) lines.push(["Test", "Flagged as a test enquiry (no conversion is recorded)"]);
+  lines.push(["Note", "Check vehicle availability and luggage capacity before quoting. Set every pickup time in the dashboard."]);
+  return lines;
+}
+
+export const GOLF_ACKNOWLEDGEMENT_SUBJECT = "We've received your golf transfer enquiry | My Airport Taxi NI";
+
+/** Owner-approved wording (6 Dec 2026). No personal name in the signature. */
+export function buildGolfAcknowledgementEmail(record: BespokeQuoteRecord): BespokeEmail {
+  const name = firstName(record.customer.name);
+  const paragraphs = [
+    "Thank you for choosing My Airport Taxi NI to help plan your golf transportation.",
+    "We have received your enquiry and will personally review your itinerary, luggage requirements and vehicle availability before providing your personalised quotation.",
+  ];
+  const notConfirmed = "No payment has been taken, and your booking is not confirmed at this stage.";
+  const closing = "We look forward to helping you enjoy your golfing trip.";
+  const signature = ["Kind regards,", "My Airport Taxi NI", "Private Golf & Airport Transfers", "www.myairporttaxini.co.uk"];
+  const text = [
+    `Hi ${name},`,
+    "",
+    ...paragraphs.flatMap((p) => [p, ""]),
+    `Enquiry reference: ${record.reference}`,
+    "",
+    notConfirmed,
+    "",
+    closing,
+    "",
+    ...signature,
+  ].join("\n");
+  const footer = `<p style="margin:24px 0 0;">${signature.map((l) => escapeHtml(l)).join("<br/>")}</p>`;
+  const html = shell(
+    "Golf enquiry received",
+    `<p style="margin:0 0 12px;">Hi ${escapeHtml(name)},</p>
+     ${paragraphs.map((p) => `<p style="margin:0 0 12px;">${escapeHtml(p)}</p>`).join("")}
+     <p style="margin:0 0 12px;">Enquiry reference: <strong style="color:#fff;">${escapeHtml(record.reference)}</strong></p>
+     <p style="margin:0 0 12px;">${escapeHtml(notConfirmed)}</p>
+     <p style="margin:0;">${escapeHtml(closing)}</p>`,
+    footer,
+  );
+  return { subject: GOLF_ACKNOWLEDGEMENT_SUBJECT, text, html };
 }

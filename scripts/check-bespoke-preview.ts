@@ -131,7 +131,7 @@ async function main() {
       checkoutReference: "matni-x",
       amount: 45,
       createdAt: new Date(Date.now() - 3 * 3_600_000).toISOString(),
-      booking: { customerName: "Real Person", customerEmail: "real.person@gmail.com", mobileNumber: "07700900000", pickupLabel: "A", dropoffLabel: "B", tripDate: "2026-12-01", tripTime: "10:00", vehicle: "Business Class" },
+      booking: { customerName: "Real Person", customerEmail: "real.person@gmail.com", mobileNumber: "07700900000", pickupLabel: "A", dropoffLabel: "B", tripDate: new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10), tripTime: "10:00", vehicle: "Business Class" },
     }),
   );
   const blockedBefore = preview.previewBlockedCalls.length;

@@ -275,7 +275,7 @@
      the resting (not yet complete) state uses the same look, as it did before. */
   html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote button[data-get-fixed-price],
   html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote > [data-quote-presentation="homepage"] > form button[data-get-fixed-price]:is(:disabled, :not(:disabled)) {
-    background: var(--matni-cta, linear-gradient(180deg, #45d704 0%, #19b003 45%, #08a201 62%, #008a01 100%)) !important;
+    background: var(--matni-cta, linear-gradient(180deg, #2fbf4a 0%, #29ab42 45%, #24a03d 62%, #1f8f37 100%)) !important;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(3, 30, 12, 0.22), 0 6px 14px -10px rgba(3, 40, 16, 0.55) !important;
     text-shadow: none !important;
     border: 1px solid rgba(10, 90, 30, 0.35) !important;
@@ -283,7 +283,7 @@
     transition: background 160ms ease, box-shadow 160ms ease, transform 160ms ease !important;
   }
   html:root:root:root:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-split]:not(:has([data-quote-results], [data-checkout-aside])) #quote button[data-get-fixed-price]:not(:disabled):hover {
-    background: var(--matni-cta, linear-gradient(180deg, #45d704 0%, #19b003 45%, #08a201 62%, #008a01 100%)) !important;
+    background: var(--matni-cta, linear-gradient(180deg, #2fbf4a 0%, #29ab42 45%, #24a03d 62%, #1f8f37 100%)) !important;
     filter: brightness(0.94);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 4px rgba(3, 30, 12, 0.25), 0 8px 18px -10px rgba(3, 40, 16, 0.6) !important;
   }
@@ -360,8 +360,8 @@
      only the page's green glow and light diagonal are drawn on desktop. */
   .emerge-page[data-desktop-split-page] > .emerge-hero > .emerge-hero-beams {
     background:
-      radial-gradient(ellipse 60% 50% at 12% 10%, rgba(69, 215, 4, 0.14), transparent 55%),
-      linear-gradient(115deg, transparent 35%, rgba(69, 215, 4, 0.05) 48%, transparent 62%);
+      radial-gradient(ellipse 60% 50% at 12% 10%, rgba(47, 191, 74, 0.14), transparent 55%),
+      linear-gradient(115deg, transparent 35%, rgba(47, 191, 74, 0.05) 48%, transparent 62%);
   }
   .emerge-page[data-desktop-split-page] > .emerge-hero > .relative {
     margin-left: max(2rem, calc((100vw - 80rem) / 2 + 2rem));

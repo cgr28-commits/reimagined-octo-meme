@@ -49,6 +49,7 @@ import {
   buildBespokeRequestAcknowledgementEmail,
   type BespokeEmail,
 } from "../shared/bespoke-quote-emails";
+import { parseOwnerTestEmails } from "../shared/golf-enquiry";
 import { parseTurnstileHostnames, verifyTurnstileToken } from "../shared/turnstile";
 import type { BespokeDeliveryEvent, BespokeNotificationEntry, CoordinatorApplyResponse } from "./bespoke-quote-coordinator";
 import { verifyResendWebhookSignature } from "./owner-inbox-store";
@@ -105,6 +106,18 @@ export type BespokeQuoteEnv = DriverAuthEnv &
      * to any other address are NOT sent (logged as skipped). Never set in production.
      */
     BESPOKE_EMAIL_ALLOWLIST?: string;
+    /** "1" accepts PUBLIC golf enquiries (category "golf"). Default off — separate from the switch above. */
+    GOLF_ENQUIRIES_ENABLED?: string;
+    /** Comma-separated owner test addresses: golf enquiries from them never report a conversion. */
+    GOLF_TEST_EMAILS?: string;
+    /** "0" turns off the several-days request type only (rollback switch). Default on with golf. */
+    GOLF_SEVERAL_DAYS_ENABLED?: string;
+    /**
+     * "1" lets customers pay golf quotations online (Stripe) and creates the paid golf
+     * booking and jobs automatically. Anything else = golf quotes are accepted by
+     * contacting us (manual), until sandbox end-to-end testing has passed (owner, 6 Dec 2026).
+     */
+    GOLF_PAYMENTS_ENABLED?: string;
   };
 
 export type BespokeQuoteDeps = {
@@ -131,6 +144,14 @@ const ROUTE = /^\/(?:api\/)?(owner\/)?bespoke-quotes(?:\/([a-z-]+))?\/?$/;
 
 export function isBespokeQuotePath(pathname: string): boolean {
   return ROUTE.test(pathname);
+}
+
+export function golfEnquiriesEnabled(env: Pick<BespokeQuoteEnv, "GOLF_ENQUIRIES_ENABLED">): boolean {
+  return env.GOLF_ENQUIRIES_ENABLED === "1";
+}
+
+export function golfPaymentsEnabled(env: Pick<BespokeQuoteEnv, "GOLF_PAYMENTS_ENABLED">): boolean {
+  return env.GOLF_PAYMENTS_ENABLED === "1";
 }
 
 export function bespokeFeatureEnabled(env: Pick<BespokeQuoteEnv, "BESPOKE_QUOTES_ENABLED">): boolean {
@@ -676,6 +697,10 @@ async function publicRequest(
     return respond({ ok: true, status: "received" }, 200, origin);
   }
 
+  // Golf enquiries have their own switch (off until the owner approves go-live).
+  const isGolf = body.category === "golf";
+  if (isGolf && !golfEnquiriesEnabled(env)) return respond({ error: "Not found" }, 404, origin);
+
   const ip = clientIp(request);
   if (!(await rateAllowed(ns, `bq-request-ip:${ip}`, BESPOKE_RATE_LIMITS.requestPerIpPerHour, 3600))) {
     return respond({ error: "Too many requests. Please try again later or contact us directly." }, 429, origin);
@@ -695,7 +720,11 @@ async function publicRequest(
     return respond({ error: "We could not verify this request. Please refresh the page and try again." }, 403, origin);
   }
 
-  const validated = validateBespokeQuoteRequest(body);
+  const validated = validateBespokeQuoteRequest(body, new Date(), {
+    previewEnvironment: env.PREVIEW_ENVIRONMENT === "bespoke-preview",
+    ownerTestEmails: parseOwnerTestEmails(env.GOLF_TEST_EMAILS),
+    severalDaysEnabled: env.GOLF_SEVERAL_DAYS_ENABLED !== "0",
+  });
   if (!validated.ok) return respond({ error: "Please check the highlighted fields.", errors: validated.errors }, 400, origin);
 
   // A request for a LISTED event takes the event details from the approved listing
@@ -769,9 +798,25 @@ async function publicRequest(
     to: ownerInbox(env),
   })).catch(() => undefined);
 
+  // Golf: claim the once-only "Golf enquiry" conversion marker. Only a genuinely new,
+  // non-test enquiry claims it; retries, duplicates and refreshes get nothing to report.
+  let conversion: { transactionId: string } | undefined;
+  if (isGolf && created.created && claim.claimed === true && stored.golf && !stored.golf.isTest) {
+    const claimed = await applyAction(env, deps, reference, { type: "system_claim_golf_conversion", kind: "enquiry", isTest: false }).catch(
+      () => null,
+    );
+    if (claimed?.ok && claimed.outcome === "claimed") conversion = { transactionId: reference };
+  }
+
   // Only the reference goes back. Never echo stored customer details.
   return respond(
-    { ok: true, reference, status: "received", duplicate: claim.claimed !== true || created.created !== true },
+    {
+      ok: true,
+      reference,
+      status: "received",
+      duplicate: claim.claimed !== true || created.created !== true,
+      ...(conversion ? { conversion } : {}),
+    },
     created.created ? 201 : 200,
     origin,
   );
@@ -836,6 +881,7 @@ async function publicDecline(request: Request, env: ReadyEnv, origin: string | n
 
 /** "Accept and pay" is offered for an open quotation when Stripe can take the payment. */
 function paymentAvailableFor(env: ReadyEnv, record: BespokeQuoteRecord): boolean {
+  if (record.golf && !golfPaymentsEnabled(env)) return false;
   const open =
     (record.status === "QUOTED" && !isBespokeQuoteExpired(record, new Date()) && record.owner.availability !== "unavailable") ||
     record.status === "PAYMENT_STARTED";
@@ -883,10 +929,38 @@ async function publicPaymentStatus(request: Request, env: ReadyEnv, origin: stri
   const record = await resolveToken(env, body?.token);
   if (record) {
     const fresh = (await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, record.reference)).record ?? record;
-    return respond({ ok: true, quote: toBespokeQuotePublicView(fresh, new Date()), paymentAvailable: false }, 200, origin);
+    const conversion = await claimGolfBookingConversion(env, deps, fresh);
+    return respond(
+      { ok: true, quote: toBespokeQuotePublicView(fresh, new Date()), paymentAvailable: false, ...(conversion ? { conversion } : {}) },
+      200,
+      origin,
+    );
   }
   if (isBespokeCheckout) return respond({ ok: true, status: "received" }, 200, origin);
   return respond({ error: LINK_INVALID }, 404, origin);
+}
+
+/**
+ * "Golf booking paid": reported once per master booking, whatever the number of
+ * journeys. Value = the Stripe-verified amount stored on the accepted payment
+ * (never a browser value). Stripe test mode, preview and flagged tests never claim.
+ * The Stripe webhook never calls this; only the customer's return page does.
+ */
+async function claimGolfBookingConversion(
+  env: ReadyEnv,
+  deps: BespokeQuoteDeps,
+  record: BespokeQuoteRecord,
+): Promise<{ transactionId: string; valueGbp: number; currency: "GBP" } | undefined> {
+  if (!record.golf || record.status !== "CONFIRMED" || record.golf.conversion?.bookingClaimedAt) return undefined;
+  const payment = [...record.payments].reverse().find((p) => p.outcome === "accepted" && !p.refundedManuallyAt);
+  if (!payment) return undefined;
+  const stripeTest = /^cs_test_/.test(payment.checkoutId ?? "") || /^cs_test_/.test(payment.paymentReference);
+  const isTest = stripeTest || env.PREVIEW_ENVIRONMENT === "bespoke-preview" || record.golf.isTest;
+  const claimed = await applyAction(env, deps, record.reference, { type: "system_claim_golf_conversion", kind: "booking", isTest }).catch(
+    () => null,
+  );
+  if (!claimed?.ok || claimed.outcome !== "claimed") return undefined;
+  return { transactionId: record.bookingReference ?? record.reference, valueGbp: payment.amountGbp, currency: "GBP" };
 }
 
 // ---------------------------------------------------------------------------
@@ -907,8 +981,11 @@ async function ownerList(url: URL, env: ReadyEnv, origin: string | null): Promis
     cursor: url.searchParams.get("cursor") ?? undefined,
     limit: Number(url.searchParams.get("limit") ?? "50") || 50,
   });
+  // Golf enquiries have their own dashboard panel: the Event & Business Class list
+  // (no category asked for) never shows them, so that panel stays exactly as it was.
   const items = page.items.filter(
-    (item) => (!category || item.category === category) && (!status || item.status === status),
+    (item) =>
+      (category ? item.category === category : item.category !== "golf") && (!status || item.status === status),
   );
   return respond(
     { ok: true, items, ...(page.cursor ? { cursor: page.cursor } : {}), publicEnabled: bespokeFeatureEnabled(env) },
@@ -993,6 +1070,10 @@ function buildOwnerAction(raw: Record<string, unknown>): BespokeQuoteAction | Ow
         resolution: str(raw.resolution) as never,
         note: str(raw.note) ?? "",
       };
+    case "owner_update_golf_journeys":
+      return { type: "owner_update_golf_journeys", journeys: raw.journeys };
+    case "owner_set_golf_busy":
+      return { type: "owner_set_golf_busy", busyPeriod: raw.busyPeriod === true };
     case "owner_record_manual_refund":
       return {
         type: "owner_record_manual_refund",
