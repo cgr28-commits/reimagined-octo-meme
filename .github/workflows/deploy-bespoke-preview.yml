@@ -24,6 +24,15 @@ name: Deploy Bespoke Preview (isolated account)
 
 "on":
   workflow_dispatch:
+    inputs:
+      resend_test:
+        description: "Isolated Resend test (branch claude/email-foundations only; needs owner approval of the resend-email-test environment)"
+        type: choice
+        default: "off"
+        options:
+          - "off"
+          - "dry-run"
+          - "send-one"
   push:
     branches:
       - claude/serene-hamilton-4c65sj
@@ -308,3 +317,113 @@ jobs:
           cd "$RUNNER_TEMP"
           printf '%s' "$SECRET" | npx --yes wrangler@3.109.0 secret put STRIPE_WEBHOOK_SECRET --name "$PREVIEW_WORKER_NAME" >/dev/null
           echo "::notice::Stripe sandbox webhook set for the preview Worker."
+
+  # ONE isolated REAL Resend test of the Email Centre (owner-approved setup, 6 Dec 2026). Off unless
+  # started by hand with resend_test = dry-run or send-one, on branch claude/email-foundations only.
+  # Runs in the protected "resend-email-test" environment, so the owner approves every run.
+  # Uses ONLY a sending-only key of a separate Resend account (EMAIL_TEST_RESEND_API_KEY); the live
+  # Resend key is never read. Sends only from onboarding@resend.dev to EMAIL_TEST_INBOX.
+  # dry-run: every check and the staging set-up, then stops before the send — nothing is sent.
+  # send-one: the same, then ONE TEST email, and waits for Resend's real Delivered notice.
+  # It deletes nothing in Resend: the owner removes the test webhook and revokes the key himself.
+  resend-test:
+    needs: preview
+    if: >-
+      needs.preview.outputs.worker_ready == 'true' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/claude/email-foundations' &&
+      (inputs.resend_test == 'dry-run' || inputs.resend_test == 'send-one')
+    runs-on: ubuntu-latest
+    environment: resend-email-test
+    timeout-minutes: 25
+    env:
+      PREVIEW_WORKER_URL: ${{ needs.preview.outputs.worker_url }}
+      RESEND_TEST_MODE: ${{ inputs.resend_test }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the test settings (nothing printed)
+        env:
+          TEST_KEY: ${{ secrets.EMAIL_TEST_RESEND_API_KEY }}
+          TEST_SECRET: ${{ secrets.EMAIL_TEST_RESEND_EVENTS_SECRET }}
+          TEST_INBOX: ${{ secrets.EMAIL_TEST_INBOX }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$TEST_INBOX"
+          printf '%s' "$TEST_KEY" | grep -Eq '^re_[A-Za-z0-9_]{10,}$' || { echo "::error::EMAIL_TEST_RESEND_API_KEY is missing or not a Resend key."; exit 1; }
+          printf '%s' "$TEST_SECRET" | grep -Eq '^whsec_[A-Za-z0-9+/=]{16,}$' || { echo "::error::EMAIL_TEST_RESEND_EVENTS_SECRET is missing or not a webhook signing secret."; exit 1; }
+          printf '%s' "$TEST_INBOX" | grep -Eq '^[^[:space:]@<>,]+@[^[:space:]@<>,]+\.[^[:space:]@<>,]+$' || { echo "::error::EMAIL_TEST_INBOX is missing or not one email address."; exit 1; }
+          if printf '%s' "$TEST_INBOX" | grep -qi '@myairporttaxini\.co\.uk$'; then echo "::error::EMAIL_TEST_INBOX must be the test account's login email, not a business mailbox."; exit 1; fi
+          echo "Test settings present and well-formed."
+
+      - name: Require a SENDING-ONLY key (read-only checks, nothing changed)
+        env:
+          TEST_KEY: ${{ secrets.EMAIL_TEST_RESEND_API_KEY }}
+        run: |
+          set -euo pipefail
+          node - <<'EOF'
+          (async () => {
+            // A sending-only key cannot list domains or keys. If it can, it is not the key we asked for.
+            for (const path of ["/domains", "/api-keys"]) {
+              const res = await fetch(`https://api.resend.com${path}`, { headers: { Authorization: `Bearer ${process.env.TEST_KEY}` } });
+              if (res.status === 200) {
+                console.log(`::error::The test key can read ${path}, so it is NOT sending-only. Create a "Sending access" key in the test account and use that. Nothing sent, nothing changed.`);
+                process.exit(1);
+              }
+              if (res.status !== 401 && res.status !== 403) throw new Error(`unexpected HTTP ${res.status} from ${path}`);
+            }
+            console.log("Key is sending-only (cannot read domains or keys).");
+          })().catch((e) => { console.log(`::error::${e.message}`); process.exit(1); });
+          EOF
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install wrangler (pinned by the Worker's lockfile)
+        run: npm --prefix workers/addresses ci
+
+      - name: Put the test settings on the STAGING Worker (one version)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.STAGING_ACCOUNT_ID }}
+          TEST_KEY: ${{ secrets.EMAIL_TEST_RESEND_API_KEY }}
+          TEST_SECRET: ${{ secrets.EMAIL_TEST_RESEND_EVENTS_SECRET }}
+          TEST_INBOX: ${{ secrets.EMAIL_TEST_INBOX }}
+        run: |
+          set -euo pipefail
+          PROOF_KEY="$(openssl rand -hex 32)"; echo "::add-mask::$PROOF_KEY"
+          echo "PROOF_KEY=$PROOF_KEY" >> "$GITHUB_ENV"
+          WRANGLER="$GITHUB_WORKSPACE/workers/addresses/node_modules/.bin/wrangler"
+          WORK="$(mktemp -d)"; cd "$WORK"   # empty folder, no Worker config: only the named staging Worker is touched
+          export PK="$PROOF_KEY"
+          umask 077
+          node -e 'process.stdout.write(JSON.stringify({EMAIL_CENTRE_PROOF_KEY: process.env.PK, RESEND_EMAIL_EVENTS_SECRET: process.env.TEST_SECRET, EMAIL_TEST_RESEND_API_KEY: process.env.TEST_KEY, EMAIL_TEST_INBOX: process.env.TEST_INBOX}))' > s.json
+          "$WRANGLER" secret bulk s.json --name "$PREVIEW_WORKER_NAME" >/dev/null
+          rm -f s.json
+          echo "Staging Worker set up for this run."
+
+      - name: Run the test (dry-run sends nothing)
+        env:
+          EMAIL_CENTRE_PROOF_KEY: ${{ env.PROOF_KEY }}
+        run: node scripts/staging-email-resend-real-test.mjs
+
+      - name: Remove the test settings from the staging Worker
+        if: always()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.STAGING_ACCOUNT_ID }}
+        run: |
+          set -uo pipefail
+          WRANGLER="$GITHUB_WORKSPACE/workers/addresses/node_modules/.bin/wrangler"
+          WORK="$(mktemp -d)"; cd "$WORK"
+          umask 077
+          # Overwrite first (certain), then delete. Unusable values switch the test route off.
+          node -e 'const c=require("crypto");process.stdout.write(JSON.stringify({EMAIL_CENTRE_PROOF_KEY:c.randomBytes(32).toString("hex"),RESEND_EMAIL_EVENTS_SECRET:"whsec_"+c.randomBytes(32).toString("base64"),EMAIL_TEST_RESEND_API_KEY:"removed",EMAIL_TEST_INBOX:"removed"}))' > s.json
+          "$WRANGLER" secret bulk s.json --name "$PREVIEW_WORKER_NAME" >/dev/null && echo "Test settings overwritten." || echo "::error::Could not overwrite the test settings on the staging Worker."
+          rm -f s.json
+          for name in EMAIL_TEST_RESEND_API_KEY EMAIL_TEST_INBOX; do
+            yes | "$WRANGLER" secret delete "$name" --name "$PREVIEW_WORKER_NAME" >/dev/null 2>&1 && echo "Deleted $name." || echo "::warning::$name overwritten but not deleted."
+          done
+          echo "Resend itself is not touched: the owner removes the test webhook and revokes the test key in the test account."

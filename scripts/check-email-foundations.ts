@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { renderBrandedEmail, PHONE_NUMBER_PATTERN, type BrandedEmailSpec } from "../shared/branded-email-template";
 import { applyEmailTransition, emailIdForSendKey, type EmailRecord } from "../shared/email-ledger";
@@ -661,11 +661,18 @@ async function main() {
     }
     const live = readFileSync("workers/addresses/wrangler.toml", "utf8");
     assert.doesNotMatch(live, /EMAIL_TEST_|onboarding@resend\.dev/, "nothing of the test in the live config");
-    const wf = readFileSync(".github/workflows/email-centre-resend-test.yml", "utf8");
-    assert.match(wf, /environment: resend-email-test/, "test workflow runs only in the protected environment");
-    assert.match(wf, /github\.ref == 'refs\/heads\/claude\/email-foundations'/);
-    assert.doesNotMatch(wf, /^\s*(push|pull_request|schedule):/m, "manual start only");
-    assert.doesNotMatch(wf, /wrangler(\.toml)? deploy|-c "\$WRANGLER_CONFIG"/, "the test workflow never deploys or uses a config file");
+    const wf = readFileSync(".github/workflows/deploy-bespoke-preview.yml", "utf8");
+    const job = wf.slice(wf.indexOf("\n  resend-test:"));
+    assert.ok(job.length > 100, "the Resend test job lives in the existing preview workflow");
+    assert.match(job, /environment: resend-email-test/, "runs only in the protected environment (owner approval)");
+    assert.match(job, /github\.ref == 'refs\/heads\/claude\/email-foundations'/);
+    assert.match(job, /inputs\.resend_test == 'dry-run' \|\| inputs\.resend_test == 'send-one'/);
+    assert.match(wf, /resend_test:[\s\S]*?default: "off"/, "off unless chosen by hand");
+    assert.doesNotMatch(wf, /secrets\.RESEND_API_KEY\b/, "the live Resend key is never read");
+    assert.doesNotMatch(job, /api\.resend\.com\/api-keys\/|api\.resend\.com\/webhooks|method: "DELETE"/, "nothing in Resend is deleted or revoked by the workflow");
+    assert.match(job, /is NOT sending-only/, "a key that can read domains or keys is refused");
+    assert.doesNotMatch(job, /wrangler deploy|-c "\$WRANGLER_CONFIG"/, "the test job never deploys or uses a config file");
+    assert.equal(existsSync(".github/workflows/email-centre-resend-test.yml"), false, "no separate test workflow");
   }
 
   console.log("=== E13. Live emails untouched: off in production; no existing sender uses the Email Centre ===");

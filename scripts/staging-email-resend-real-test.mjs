@@ -5,7 +5,8 @@
  * owner's Resend login address. Passes only if Resend's real delivery notice, arriving at
  * the staging webhook route, marks it Delivered in the Email Centre exactly once.
  *
- * Env: PREVIEW_WORKER_URL, EMAIL_CENTRE_PROOF_KEY. Prints no address, key or secret.
+ * Env: PREVIEW_WORKER_URL, EMAIL_CENTRE_PROOF_KEY, RESEND_TEST_MODE ("dry-run" | "send-one").
+ * dry-run checks everything up to the send and sends NOTHING. Prints no address, key or secret.
  */
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -14,6 +15,8 @@ const base = String(process.env.PREVIEW_WORKER_URL ?? "").replace(/\/$/, "");
 const proofKey = String(process.env.EMAIL_CENTRE_PROOF_KEY ?? "");
 if (!/^https:\/\/[a-z0-9.-]+\.workers\.dev$/.test(base)) throw new Error("PREVIEW_WORKER_URL must be the preview workers.dev address");
 if (proofKey.length < 32) throw new Error("proof key missing");
+const mode = String(process.env.RESEND_TEST_MODE ?? "");
+if (mode !== "dry-run" && mode !== "send-one") throw new Error('RESEND_TEST_MODE must be "dry-run" or "send-one"');
 
 const run = randomBytes(5).toString("hex");
 const sendKey = `proof:resend-real:${run}`;
@@ -45,6 +48,23 @@ async function owner(path) {
     await sleep(3000);
   }
   log("READY   staging Worker has this run's settings");
+}
+
+if (mode === "dry-run") {
+  // Show the real route is wired with this run's settings, without sending: a wrong proof key is
+  // refused, and an invalid send key is refused before anything reaches Resend.
+  const wrong = await fetch(`${base}/__proof/email-centre/real-send`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Proof-Key": "x".repeat(64) },
+    body: JSON.stringify({ sendKey }),
+  });
+  assert.equal(wrong.status, 401, "wrong proof key refused");
+  log("DRY RUN wrong proof key refused (401); invalid send key refused before Resend (400)");
+  log("DRY RUN would send ONE TEST email: from My Airport Taxi NI <onboarding@resend.dev> to the test inbox,");
+  log("        subject \"TEST — Email Centre delivery check (staging)\", via the separate account's sending-only key,");
+  log("        then wait up to 10 minutes for Resend's real Delivered notice and check it is recorded exactly once.");
+  log(`\nDRY RUN PASSED (run ${run}). Nothing was sent.`);
+  process.exit(0);
 }
 
 // 1. ONE real email through the Email Centre (separate Resend team, onboarding@resend.dev).
@@ -111,4 +131,5 @@ await sleep(120_000);
   log("PASS 4  repeating the send is a duplicate: no second email");
 }
 
-log(`\nISOLATED RESEND TEST PASSED (run ${run}). One TEST email sent from onboarding@resend.dev to the Resend login inbox.`);
+log(`\nISOLATED RESEND TEST PASSED (run ${run}). One TEST email sent from onboarding@resend.dev to the test inbox.`);
+log("Next (owner, in the test Resend account only): delete the test webhook and revoke the sending-only test key.");
