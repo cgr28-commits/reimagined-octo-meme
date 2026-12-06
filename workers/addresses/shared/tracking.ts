@@ -37,6 +37,12 @@ export type TrackingJobRecord = {
   bookingType?: "bespoke";
   /** Bespoke quotation reference (MATNI-BQ-…) when bookingType is "bespoke". */
   bespokeQuoteReference?: string;
+  /**
+   * Golf Transfers: this job is journey `number` of `of` in one paid golf booking
+   * (master = the paid booking's payment reference). Only the last journey sends
+   * the automatic review request.
+   */
+  golfJourney?: { masterPaymentReference: string; number: number; of: number };
   token: string;
   createdAt: string;
   customerName: string;

@@ -17,6 +17,16 @@
 import { BUSINESS_CLASS_MAX_PASSENGERS } from "./passenger-limits";
 import { emailAddressProblem } from "./email-typo";
 import { parseLondonLocalDateTime, todayLondonDate } from "./uk-time";
+import {
+  GOLF_MAX_PASSENGERS,
+  GOLF_REQUEST_TYPE_LABELS,
+  firstGolfJourney,
+  golfJourneysComplete,
+  validateGolfEnquiry,
+  validateOwnerGolfJourneys,
+  type GolfDetails,
+  type GolfJourney,
+} from "./golf-enquiry";
 
 export const BESPOKE_QUOTE_SCHEMA_VERSION = 1;
 
@@ -24,12 +34,14 @@ export const BESPOKE_QUOTE_SCHEMA_VERSION = 1;
 // Categories and service types
 // ---------------------------------------------------------------------------
 
-export const BESPOKE_QUOTE_CATEGORIES = ["event", "business_class"] as const;
+/** "golf" = Golf Transfers enquiry (own switch: GOLF_ENQUIRIES_ENABLED). */
+export const BESPOKE_QUOTE_CATEGORIES = ["event", "business_class", "golf"] as const;
 export type BespokeQuoteCategory = (typeof BESPOKE_QUOTE_CATEGORIES)[number];
 
 export const BESPOKE_QUOTE_CATEGORY_LABELS: Record<BespokeQuoteCategory, string> = {
   event: "Event Transfer",
   business_class: "Business Class Transfer",
+  golf: "Golf Transfer",
 };
 
 export const BUSINESS_CLASS_REQUEST_SERVICE_TYPES = [
@@ -60,6 +72,7 @@ export const BUSINESS_CLASS_REQUEST_SERVICE_LABELS: Record<BusinessClassRequestS
 export const BESPOKE_QUOTE_MAX_PASSENGERS: Record<BespokeQuoteCategory, number> = {
   event: 16,
   business_class: BUSINESS_CLASS_MAX_PASSENGERS,
+  golf: GOLF_MAX_PASSENGERS,
 };
 
 // ---------------------------------------------------------------------------
@@ -302,6 +315,8 @@ export type BespokeQuoteRecord = {
   journey: BespokeQuoteJourney;
   serviceType?: BusinessClassRequestServiceType;
   event?: BespokeQuoteEventInfo;
+  /** Golf Transfers only: rounds, party, journeys, referral, conversion markers. */
+  golf?: GolfDetails;
   consent: BespokeQuoteConsent;
   owner: BespokeQuoteOwnerFields;
   quote?: BespokeQuoteOffer;
@@ -326,6 +341,7 @@ export type ValidatedBespokeQuoteRequest = {
   journey: BespokeQuoteJourney;
   serviceType?: BusinessClassRequestServiceType;
   event?: BespokeQuoteEventInfo;
+  golf?: GolfDetails;
   consent: BespokeQuoteConsent;
 };
 
@@ -389,9 +405,11 @@ function readInt(value: unknown): number | null {
 export function validateBespokeQuoteRequest(
   input: BespokeQuoteRequestInput,
   now = new Date(),
+  golfOptions: { previewEnvironment?: boolean; ownerTestEmails?: readonly string[] } = {},
 ): BespokeValidationResult {
   const errors: Record<string, string> = {};
   const category = input.category;
+  if (category === "golf") return validateGolfAsBespoke(input, now, golfOptions);
   if (category !== "event" && category !== "business_class") {
     return { ok: false, errors: { category: "Choose Event Transfer or Business Class." } };
   }
@@ -556,6 +574,50 @@ export function validateBespokeQuoteRequest(
   };
 }
 
+/** Golf enquiries: golf-specific validation, mapped onto the shared request shape. */
+function validateGolfAsBespoke(
+  input: BespokeQuoteRequestInput,
+  now: Date,
+  options: { previewEnvironment?: boolean; ownerTestEmails?: readonly string[] },
+): BespokeValidationResult {
+  const result = validateGolfEnquiry(input, now, options);
+  if (!result.ok) return result;
+  const v = result.value;
+  return {
+    ok: true,
+    value: {
+      category: "golf",
+      customer: v.customer,
+      journey: golfSummaryJourney(v.golf.journeys, v.passengers, v.golf.party.golfBags + v.golf.party.suitcases, v.golf.itineraryNotes),
+      golf: v.golf,
+      consent: v.consent,
+    },
+  };
+}
+
+/** The shared single-journey fields for a golf record: its first journey. */
+export function golfSummaryJourney(
+  journeys: readonly GolfJourney[],
+  passengers: number,
+  bags: number,
+  notes?: string,
+): BespokeQuoteJourney {
+  const first = firstGolfJourney(journeys);
+  return {
+    pickupAddress: first?.pickup ?? "",
+    destinationAddress: first?.destination ?? "",
+    date: first?.date ?? "",
+    time: first?.time ?? "",
+    returnJourney: false,
+    passengers,
+    luggage: `${bags} bag${bags === 1 ? "" : "s"} (golf travel bags and suitcases)`,
+    additionalStops: [],
+    ...(first?.flightNumber ? { flightNumber: first.flightNumber } : {}),
+    groupVehicleRequested: passengers > 3,
+    ...(notes ? { specialRequirements: notes } : {}),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // References, tokens, fingerprints
 // ---------------------------------------------------------------------------
@@ -635,7 +697,7 @@ export async function bespokeQuoteFingerprint(value: ValidatedBespokeQuoteReques
   const parts = [
     value.category,
     value.customer.email.toLowerCase(),
-    value.event?.eventId ?? value.event?.title.toLowerCase() ?? value.serviceType ?? "",
+    value.event?.eventId ?? value.event?.title.toLowerCase() ?? value.serviceType ?? value.golf?.requestType ?? "",
     value.journey.date,
     value.journey.pickupAddress.toLowerCase(),
   ];
@@ -662,6 +724,7 @@ export function createBespokeQuoteRecord(input: {
     journey: r.journey,
     ...(r.serviceType ? { serviceType: r.serviceType } : {}),
     ...(r.event ? { event: r.event } : {}),
+    ...(r.golf ? { golf: r.golf } : {}),
     consent: r.consent,
     owner: { availability: "unknown" },
     quoteHistory: [],
@@ -715,7 +778,16 @@ export type BespokeQuoteAction =
   /** Cancelled/declined with a checkout that Stripe confirms was never paid: forget the attempt. */
   | { type: "system_close_cancelled_attempt"; attemptId: string; reason: string }
   | { type: "system_record_payment"; paymentReference: string; checkoutId?: string; amountGbp: number }
-  | { type: "system_mark_booked"; bookingReference: string };
+  | { type: "system_mark_booked"; bookingReference: string }
+  /** Golf: replace the journey list before quoting (withdraws an unpaid quote). */
+  | { type: "owner_update_golf_journeys"; journeys: unknown }
+  /** Golf: private "busy period" flag. Owner-only. */
+  | { type: "owner_set_golf_busy"; busyPeriod: boolean }
+  /**
+   * Golf: claim the once-only conversion marker. Flagged tests never claim.
+   * "booking" needs a confirmed, accepted payment.
+   */
+  | { type: "system_claim_golf_conversion"; kind: "enquiry" | "booking"; isTest: boolean };
 
 export type BespokeTransitionResult =
   | { ok: true; record: BespokeQuoteRecord; changed: boolean; outcome?: string }
@@ -767,6 +839,10 @@ export function bespokeEstimatedProfitGbp(record: BespokeQuoteRecord): number | 
 }
 
 function pickupInstant(record: BespokeQuoteRecord): Date | null {
+  if (record.golf) {
+    const first = firstGolfJourney(record.golf.journeys);
+    return first ? parseLondonLocalDateTime(first.date, first.time) : null;
+  }
   return parseLondonLocalDateTime(record.journey.date, record.journey.time);
 }
 
@@ -854,6 +930,9 @@ export function applyBespokeQuoteAction(
       }
       if (record.owner.availability === "unavailable") {
         return fail("unavailable", "Availability is marked unavailable. Update it before quoting.");
+      }
+      if (record.golf && !golfJourneysComplete(record.golf.journeys)) {
+        return fail("journeys_incomplete", "Set a pickup time, pickup and destination for every journey before quoting.", 400);
       }
       const amount = money(action.amountGbp);
       if (amount === null || amount < BESPOKE_QUOTE_MIN_AMOUNT_GBP || amount > BESPOKE_QUOTE_MAX_AMOUNT_GBP) {
@@ -1104,6 +1183,51 @@ export function applyBespokeQuoteAction(
       return commit("owner", toStatus, `manual refund recorded for ${payment.paymentReference}`);
     }
 
+    case "owner_update_golf_journeys": {
+      if (!record.golf) return fail("not_golf", "Only golf enquiries have a journey list.", 400);
+      if (!OWNER_EDITABLE.includes(from)) {
+        return fail("invalid_status", "Journeys can only be changed before payment starts.");
+      }
+      const edited = validateOwnerGolfJourneys(action.journeys, now);
+      if (!edited.ok) return fail("invalid_input", edited.error, 400);
+      record.golf = { ...record.golf, journeys: edited.journeys };
+      record.journey = golfSummaryJourney(
+        edited.journeys,
+        record.journey.passengers,
+        record.golf.party.golfBags + record.golf.party.suitcases,
+        record.golf.itineraryNotes,
+      );
+      // An unpaid quote no longer matches the itinerary: withdraw it (history keeps it).
+      if (from === "QUOTED") {
+        delete record.quote;
+        delete record.paymentAttempt;
+        return commit("owner", "REVIEWING", "journeys changed — quote withdrawn");
+      }
+      return commit("owner", from, `journeys: ${edited.journeys.length}`);
+    }
+
+    case "owner_set_golf_busy": {
+      if (!record.golf) return fail("not_golf", "Only golf enquiries can be flagged.", 400);
+      record.golf = { ...record.golf, busyPeriod: action.busyPeriod === true };
+      return commit("owner", from);
+    }
+
+    case "system_claim_golf_conversion": {
+      if (!record.golf) return fail("not_golf", "Not a golf enquiry.", 400);
+      if (action.isTest || record.golf.isTest) return unchanged("test");
+      const markers = record.golf.conversion ?? {};
+      if (action.kind === "enquiry") {
+        if (markers.enquiryClaimedAt) return unchanged("already");
+        record.golf = { ...record.golf, conversion: { ...markers, enquiryClaimedAt: at } };
+        return commit("system", from, "golf enquiry conversion claimed", "claimed");
+      }
+      if (from !== "CONFIRMED") return unchanged("not_confirmed");
+      if (!record.payments.some((p) => p.outcome === "accepted" && !p.refundedManuallyAt)) return unchanged("no_payment");
+      if (markers.bookingClaimedAt) return unchanged("already");
+      record.golf = { ...record.golf, conversion: { ...markers, bookingClaimedAt: at } };
+      return commit("system", from, "golf booking conversion claimed", "claimed");
+    }
+
     default:
       return fail("unknown_action", "Unknown action.", 400);
   }
@@ -1130,6 +1254,14 @@ export type BespokeQuotePublicView = {
   customerFirstName: string;
   serviceTypeLabel?: string;
   event?: { title: string; date: string; venue: string };
+  /** Golf only: customer-safe itinerary (no owner notes, referral or busy flag). */
+  golf?: {
+    requestTypeLabel: string;
+    party: GolfDetails["party"];
+    journeys: GolfJourney[];
+    accommodations: GolfDetails["accommodations"];
+    vehiclePreference: GolfDetails["vehiclePreference"];
+  };
   journey: {
     pickupAddress: string;
     destinationAddress: string;
@@ -1165,6 +1297,17 @@ export function toBespokeQuotePublicView(record: BespokeQuoteRecord, now: Date):
     customerFirstName: record.customer.name.split(/\s+/)[0] ?? "",
     ...(record.serviceType ? { serviceTypeLabel: BUSINESS_CLASS_REQUEST_SERVICE_LABELS[record.serviceType] } : {}),
     ...(record.event ? { event: { title: record.event.title, date: record.event.date, venue: record.event.venue } } : {}),
+    ...(record.golf
+      ? {
+          golf: {
+            requestTypeLabel: GOLF_REQUEST_TYPE_LABELS[record.golf.requestType],
+            party: { ...record.golf.party },
+            journeys: record.golf.journeys.map((j) => ({ ...j })),
+            accommodations: record.golf.accommodations.map((a) => ({ ...a })),
+            vehiclePreference: record.golf.vehiclePreference,
+          },
+        }
+      : {}),
     journey: {
       pickupAddress: record.journey.pickupAddress,
       destinationAddress: record.journey.destinationAddress,
@@ -1210,6 +1353,10 @@ export type BespokeQuoteOwnerSummary = {
   reviewOpen: boolean;
   quotedAmountGbp?: number;
   quoteExpiresAt?: string;
+  /** Golf only (kept tiny for KV metadata). */
+  golfJourneys?: number;
+  golfBusy?: boolean;
+  golfPartner?: string;
 };
 
 /** "Jane Doe" → "Jane D." — enough for the owner list, minimal for storage. */
@@ -1237,6 +1384,13 @@ export function toBespokeQuoteOwnerSummary(record: BespokeQuoteRecord): BespokeQ
     ...(record.serviceType ? { serviceType: record.serviceType } : {}),
     reviewOpen: Boolean(record.review?.open),
     ...(record.quote ? { quotedAmountGbp: record.quote.amountGbp, quoteExpiresAt: record.quote.expiresAt } : {}),
+    ...(record.golf
+      ? {
+          golfJourneys: record.golf.journeys.length,
+          ...(record.golf.busyPeriod ? { golfBusy: true } : {}),
+          ...(record.golf.referral.partnerTag ? { golfPartner: record.golf.referral.partnerTag.slice(0, 40) } : {}),
+        }
+      : {}),
   };
 }
 

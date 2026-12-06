@@ -53,6 +53,7 @@ import { savePaidBookingRecordFromConfirm } from "./refund-handlers";
 import { createTrackingJobForPaidBooking } from "./tracking-handlers";
 import { attachCalendarEventIdToTrackingJob, findTrackingJobsByPaymentReference } from "./tracking-store";
 import { calendarConfiguredFor, logBespokeBookingCalendar } from "./bespoke-calendar";
+import { createGolfBookingRecords, golfJourneyReference, retryGolfCalendar } from "./golf-booking";
 import { trySendOwnerOperationalEmail } from "./worker-email";
 import { runPaymentOperation, PaymentOperationBusy, paymentOperationHash } from "./payment-operation";
 import {
@@ -507,7 +508,26 @@ async function completeBespokeBookingLeased(
   let calendarUncertain: string | undefined;
   let pendingCalendarFinish: { status: "accepted"; provider: string } | undefined;
 
-  if (record.status === "PAID") {
+  if (record.status === "PAID" && record.golf) {
+    // Golf: one master booking + one job per journey (golf-booking.ts).
+    try {
+      const golf = await createGolfBookingRecords(env, record, payment);
+      bookingReference = golf.bookingReference;
+      calendarEvents = golf.calendarEvents;
+      trackingCreated = golf.trackingCreated;
+      calendarUncertain = golf.calendarUncertain;
+      for (const ref of golf.pendingCalendarFinishes) {
+        await finishCalendarStep(env, reference, ref, { status: "accepted", provider: "google-calendar" });
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "booking_failed";
+      console.error("golf booking creation failed", reference, message);
+      await notifyOwnerOfPayment(env, deps, record, payment, "booking_pending");
+      return { ok: false, error: message };
+    }
+    const marked = await applyAction(env, deps, reference, { type: "system_mark_booked", bookingReference });
+    if (!marked.ok) return { ok: false, error: `mark_booked_${marked.code}` };
+  } else if (record.status === "PAID") {
     try {
       const existing = await getPaidBookingRecord(store, payment.paymentReference);
       const base = {
@@ -774,6 +794,15 @@ export async function bespokeCalendarStatus(rawEnv: BespokePaymentEnv, record: B
   if (!rawEnv.TRACKING_STORE || !payment || record.status !== "CONFIRMED") {
     return { configured: calendarConfiguredFor(rawEnv), eventIds: [] };
   }
+  if (record.golf) {
+    // Golf: every journey has its own event; report them all.
+    const eventIds: string[] = [];
+    for (const journey of record.golf.journeys) {
+      const paid = await getPaidBookingRecord(rawEnv.TRACKING_STORE, golfJourneyReference(payment.paymentReference, journey.number));
+      eventIds.push(...(paid?.calendarEventIds ?? []));
+    }
+    return { configured: calendarConfiguredFor(rawEnv), paymentReference: payment.paymentReference, eventIds };
+  }
   const paid = await getPaidBookingRecord(rawEnv.TRACKING_STORE, payment.paymentReference);
   return { configured: calendarConfiguredFor(rawEnv), paymentReference: payment.paymentReference, eventIds: paid?.calendarEventIds ?? [] };
 }
@@ -813,6 +842,7 @@ async function retryBespokeCalendarClaimed(
   if (!rawEnv.TRACKING_STORE) return { ok: false, status: "not_configured", eventIds: [] };
   const payment = [...record.payments].reverse().find((p) => p.outcome === "accepted" && !p.refundedManuallyAt);
   if (!payment) return { ok: false, status: "no_payment", eventIds: [] };
+  if (record.golf) return retryGolfCalendar(rawEnv, record, payment);
   const store = rawEnv.TRACKING_STORE;
   const paid = await getPaidBookingRecord(store, payment.paymentReference);
   if (!paid) return { ok: false, status: "no_booking_record", eventIds: [] };
@@ -1097,7 +1127,7 @@ function calendarStepKey(paymentReference: string): string {
   return `calendar:${paymentReference}`.replace(/[^A-Za-z0-9:_-]/g, "-").slice(0, 120);
 }
 
-async function claimCalendarStep(
+export async function claimCalendarStep(
   env: BespokeReadyEnv,
   reference: string,
   paymentReference: string,
@@ -1111,7 +1141,7 @@ async function claimCalendarStep(
   return { claimed: res.claimed === true, status: res.entry?.status };
 }
 
-async function finishCalendarStep(
+export async function finishCalendarStep(
   env: BespokeReadyEnv,
   reference: string,
   paymentReference: string,

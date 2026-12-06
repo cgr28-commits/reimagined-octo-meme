@@ -104,6 +104,14 @@ export type PaidBookingRecord = {
   bookingType?: "bespoke";
   /** Bespoke quotation reference (MATNI-BQ-…) when bookingType is "bespoke". */
   bespokeQuoteReference?: string;
+  /**
+   * Golf Transfers: journey number / count within one paid golf booking. The master
+   * record (journey 1) holds the whole payment; journeys 2+ are separate job records
+   * with amount 0 that point at the master, so revenue is counted once.
+   */
+  golfJourneyNumber?: number;
+  golfJourneyCount?: number;
+  golfMasterPaymentReference?: string;
   pickupPlaceId?: string;
   dropoffPlaceId?: string;
   /**

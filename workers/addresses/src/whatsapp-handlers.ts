@@ -20,6 +20,7 @@
  * and the owner gets an email.
  */
 
+import { applyWhatsAppGolfRule } from "../shared/whatsapp-golf";
 import { handleWhatsAppPromoMessage, type WhatsAppPromoEnv } from "./whatsapp-promo";
 import {
   D360_WEBHOOK_SECRET_HEADER,
@@ -1044,6 +1045,9 @@ async function handleInboundMessage(
       scheduleUpFront,
     });
   }
+  // Golf bags / golf clubs: never priced automatically; collected, then handed to the owner.
+  decision = applyWhatsAppGolfRule(decision, { existing, messageText: message.text });
+  if (decision.conversation.golfEquipment && !existing?.golfEquipment) logEvent("whatsapp_golf_equipment", phone);
   let conversation = decision.conversation;
   clearStaleWhatsAppPlaces(conversation, existing);
   if (addressPick && conversation.addressListsShown?.[addressPick.field]) {

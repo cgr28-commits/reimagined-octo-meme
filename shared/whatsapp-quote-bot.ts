@@ -71,6 +71,11 @@ export type WhatsAppQuoteField =
 
 export type WhatsAppConversation = {
   stage: "collecting" | "confirming" | "quoted";
+  /**
+   * The customer mentioned golf bags or golf clubs: never priced automatically.
+   * The owner reviews luggage and vehicle availability (whatsapp-golf.ts).
+   */
+  golfEquipment?: boolean;
   draft: WhatsAppQuoteDraft;
   /** The single field the last question asked for — bare replies fill it. */
   awaiting?: WhatsAppQuoteField;
