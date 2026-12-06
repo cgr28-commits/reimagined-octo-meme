@@ -110,6 +110,8 @@ export type BespokeQuoteEnv = DriverAuthEnv &
     GOLF_ENQUIRIES_ENABLED?: string;
     /** Comma-separated owner test addresses: golf enquiries from them never report a conversion. */
     GOLF_TEST_EMAILS?: string;
+    /** "0" turns off the several-days request type only (rollback switch). Default on with golf. */
+    GOLF_SEVERAL_DAYS_ENABLED?: string;
   };
 
 export type BespokeQuoteDeps = {
@@ -711,6 +713,7 @@ async function publicRequest(
   const validated = validateBespokeQuoteRequest(body, new Date(), {
     previewEnvironment: env.PREVIEW_ENVIRONMENT === "bespoke-preview",
     ownerTestEmails: parseOwnerTestEmails(env.GOLF_TEST_EMAILS),
+    severalDaysEnabled: env.GOLF_SEVERAL_DAYS_ENABLED !== "0",
   });
   if (!validated.ok) return respond({ error: "Please check the highlighted fields.", errors: validated.errors }, 400, origin);
 
@@ -967,8 +970,11 @@ async function ownerList(url: URL, env: ReadyEnv, origin: string | null): Promis
     cursor: url.searchParams.get("cursor") ?? undefined,
     limit: Number(url.searchParams.get("limit") ?? "50") || 50,
   });
+  // Golf enquiries have their own dashboard panel: the Event & Business Class list
+  // (no category asked for) never shows them, so that panel stays exactly as it was.
   const items = page.items.filter(
-    (item) => (!category || item.category === category) && (!status || item.status === status),
+    (item) =>
+      (category ? item.category === category : item.category !== "golf") && (!status || item.status === status),
   );
   return respond(
     { ok: true, items, ...(page.cursor ? { cursor: page.cursor } : {}), publicEnabled: bespokeFeatureEnabled(env) },

@@ -156,7 +156,19 @@ export type GolfDetails = {
   vehiclePreference: "none" | "business_class";
   itineraryNotes?: string;
   phoneRegion: GolfPhoneRegion;
-  referral: { source?: GolfReferralSource; referredBy?: string; partnerTag?: string };
+  /** The number exactly as the customer typed it (the record's customer.phone is E.164). */
+  phoneAsTyped?: string;
+  referral: {
+    source?: GolfReferralSource;
+    referredBy?: string;
+    partnerTag?: string;
+    /** Page the enquiry was sent from (path only). */
+    landingPage?: string;
+    /** Referring site's host name only. */
+    referrer?: string;
+    /** Google Ads click id, only when the visitor accepted measurement cookies. */
+    gclid?: string;
+  };
   /** The individual journeys the quote covers. The owner can amend them before quoting. */
   journeys: GolfJourney[];
   /** Owner-only: "busy period" flag (6–26 Sep 2027). Never shown to customers. */
@@ -421,7 +433,7 @@ export type GolfValidationResult = { ok: true; value: ValidatedGolfEnquiry } | {
 export function validateGolfEnquiry(
   input: Record<string, unknown>,
   now = new Date(),
-  options: { previewEnvironment?: boolean; ownerTestEmails?: readonly string[] } = {},
+  options: { previewEnvironment?: boolean; ownerTestEmails?: readonly string[]; severalDaysEnabled?: boolean } = {},
 ): GolfValidationResult {
   const errors: Record<string, string> = {};
   const text = (field: string, max: number, required: boolean, label: string): string => {
@@ -471,6 +483,9 @@ export function validateGolfEnquiry(
     return { ok: false, errors: { golfRequestType: "Choose one journey, return or several days." } };
   }
   const type = requestType as GolfRequestType;
+  if (type === "several_days" && options.severalDaysEnabled === false) {
+    return { ok: false, errors: { golfRequestType: "For a trip over several days, please email us your plan." } };
+  }
 
   // Party
   const golfers = readCount(input.golfers);
@@ -684,6 +699,12 @@ export function validateGolfEnquiry(
   const referredBy = text("referredBy", LIMITS.referredBy, false, "Who referred you");
   const partnerRaw = cleanText(input.partnerTag, LIMITS.partnerTag).toLowerCase();
   const partnerTag = partnerRaw && !tooLong(partnerRaw) && PARTNER_TAG.test(partnerRaw) ? partnerRaw : undefined;
+  const landingRaw = cleanText(input.landingPage, 200);
+  const landingPage = landingRaw && !tooLong(landingRaw) && /^\/[A-Za-z0-9/_-]*$/.test(landingRaw) ? landingRaw : undefined;
+  const referrerRaw = cleanText(input.referrer, 120).toLowerCase();
+  const referrer = referrerRaw && !tooLong(referrerRaw) && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(referrerRaw) ? referrerRaw : undefined;
+  const gclidRaw = cleanText(input.gclid, 200);
+  const gclid = readBool(input.measurementConsent) && gclidRaw && !tooLong(gclidRaw) && /^[A-Za-z0-9_-]{10,200}$/.test(gclidRaw) ? gclidRaw : undefined;
 
   // Consent
   if (!readBool(input.termsAccepted)) errors.termsAccepted = "Please accept the Terms & Conditions.";
@@ -712,10 +733,14 @@ export function validateGolfEnquiry(
         vehiclePreference,
         ...(itineraryNotes ? { itineraryNotes } : {}),
         phoneRegion,
+        phoneAsTyped: phoneRaw,
         referral: {
           ...(source ? { source } : {}),
           ...(referredBy ? { referredBy } : {}),
           ...(partnerTag ? { partnerTag } : {}),
+          ...(landingPage ? { landingPage } : {}),
+          ...(referrer ? { referrer } : {}),
+          ...(gclid ? { gclid } : {}),
         },
         journeys: numbered,
         isTest: golfIsTestEnquiry({

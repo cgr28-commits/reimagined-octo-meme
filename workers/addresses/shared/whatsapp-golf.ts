@@ -37,7 +37,7 @@ Golf equipment (owner rule):
 - Do not use get_price, ready_to_confirm or send_quote_form for these customers. When the details are collected (or the customer will not give more), use handoff. The system sends the owner's wording.`;
 
 const GOLF_EQUIPMENT =
-  /\bgolf[\s-]*(?:travel[\s-]*)?(?:bags?|clubs?|sets?|equipment|kit|cases?|trolleys?|carts?)\b|\b(?:set|bag|bags)\s+of\s+(?:golf\s+)?clubs\b|\bclubs?\s+and\s+golf\b|\bgolf\s+club\s+bags?\b/i;
+  /\bgolf[\s-]*(?:travel[\s-]*)?(?:bags?|clubs?|sets?|equipment|kit|cases?|trolleys?|carts?)\b|\b(?:sets?|bags?)\s+of\s+(?:golf\s+)?clubs\b|\bclubs?\s+and\s+golf\b|\bgolf\s+club\s+bags?\b/i;
 
 export function mentionsGolfEquipment(text: string | undefined | null): boolean {
   return Boolean(text && GOLF_EQUIPMENT.test(text));

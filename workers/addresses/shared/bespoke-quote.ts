@@ -405,7 +405,7 @@ function readInt(value: unknown): number | null {
 export function validateBespokeQuoteRequest(
   input: BespokeQuoteRequestInput,
   now = new Date(),
-  golfOptions: { previewEnvironment?: boolean; ownerTestEmails?: readonly string[] } = {},
+  golfOptions: { previewEnvironment?: boolean; ownerTestEmails?: readonly string[]; severalDaysEnabled?: boolean } = {},
 ): BespokeValidationResult {
   const errors: Record<string, string> = {};
   const category = input.category;
@@ -578,7 +578,7 @@ export function validateBespokeQuoteRequest(
 function validateGolfAsBespoke(
   input: BespokeQuoteRequestInput,
   now: Date,
-  options: { previewEnvironment?: boolean; ownerTestEmails?: readonly string[] },
+  options: { previewEnvironment?: boolean; ownerTestEmails?: readonly string[]; severalDaysEnabled?: boolean },
 ): BespokeValidationResult {
   const result = validateGolfEnquiry(input, now, options);
   if (!result.ok) return result;
