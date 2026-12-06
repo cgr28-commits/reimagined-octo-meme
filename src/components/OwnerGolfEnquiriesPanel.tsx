@@ -34,6 +34,7 @@ import {
   type GolfJourney,
 } from "../../shared/golf-enquiry";
 import { formatUkDate, formatUkInstant } from "../../shared/uk-time";
+import GolfManualPaymentCard from "./golf/GolfManualPaymentCard";
 
 type Props = { ownerKey: string };
 
@@ -44,6 +45,12 @@ const GROUPS: Array<{ id: string; label: string; statuses: BespokeQuoteStatus[] 
   { id: "confirmed", label: "Confirmed paid bookings", statuses: ["CONFIRMED"] },
   { id: "closed", label: "Closed", statuses: ["DECLINED", "CUSTOMER_DECLINED", "EXPIRED", "CANCELLED", "REFUND_REQUIRED"] },
 ];
+
+/** Part paid by bank transfer / cash (not yet in full) → "Awaiting payment". */
+function groupOf(i: BespokeQuoteOwnerSummary): string | undefined {
+  if (i.manualReceivedGbp !== undefined && ["NEW", "REVIEWING", "QUOTED", "EXPIRED", "CUSTOMER_DECLINED"].includes(i.status)) return "awaiting";
+  return GROUPS.find((g) => g.statuses.includes(i.status))?.id;
+}
 
 const field =
   "box-border mt-1 block min-h-11 w-full min-w-0 max-w-full rounded-xl border border-white/15 bg-navy/60 px-3 py-2.5 text-base text-white outline-none focus:border-emerald [color-scheme:dark]";
@@ -97,10 +104,10 @@ export default function OwnerGolfEnquiriesPanel({ ownerKey }: Props) {
   }, [load]);
 
   const counts = useMemo(
-    () => Object.fromEntries(GROUPS.map((g) => [g.id, items.filter((i) => g.statuses.includes(i.status)).length])),
+    () => Object.fromEntries(GROUPS.map((g) => [g.id, items.filter((i) => groupOf(i) === g.id).length])),
     [items],
   );
-  const visible = items.filter((i) => GROUPS.find((g) => g.id === group)?.statuses.includes(i.status));
+  const visible = items.filter((i) => groupOf(i) === group);
 
   if (selected) {
     return (
@@ -172,6 +179,9 @@ export default function OwnerGolfEnquiriesPanel({ ownerKey }: Props) {
                     {item.golfBusy ? (
                       <span className="rounded-full bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-100">Busy period</span>
                     ) : null}
+                    {item.manualReceivedGbp !== undefined ? (
+                      <span className="rounded-full bg-emerald/20 px-2.5 py-1 text-xs font-semibold text-white">Part paid {gbp(item.manualReceivedGbp)}</span>
+                    ) : null}
                     {item.golfPartner ? <span className="text-xs text-white/55">Partner: {item.golfPartner}</span> : null}
                   </div>
                   <p className="mt-2 text-base font-bold text-white">
@@ -208,7 +218,7 @@ function PartnerReport({ items }: { items: BespokeQuoteOwnerSummary[] }) {
       if (i.quotedAmountGbp !== undefined) row.quoted += 1;
       if (i.status === "CONFIRMED") {
         row.paid += 1;
-        row.value += i.quotedAmountGbp ?? 0;
+        row.value += i.golfPaidGbp ?? i.quotedAmountGbp ?? 0;
       }
       map.set(key, row);
     }
@@ -589,12 +599,23 @@ function GolfDetail({ ownerKey, reference, onBack }: { ownerKey: string; referen
         </div>
       ) : null}
 
+      <GolfManualPaymentCard
+        ownerKey={ownerKey}
+        r={r}
+        onDone={(view, next, msg) => {
+          apply(view);
+          if (next.length) setNotifications(next);
+          setMessage(msg);
+          void reload();
+        }}
+      />
+
       {r.payments.length ? (
         <div className={card}>
           <p className={title}>Payments</p>
           {r.payments.map((p) => (
             <p key={p.paymentReference} className="mt-2 break-all text-sm text-white/80">
-              {gbp(p.amountGbp)} · {p.outcome === "accepted" ? "accepted" : "needs review"} · {p.paymentReference}
+              {gbp(p.amountGbp)} · {p.outcome === "accepted" ? "accepted" : "needs review"} · {p.manual ? "bank transfer / cash (no Google Ads conversion)" : "online"} · {p.paymentReference}
               {p.reviewReasons?.length ? ` · ${p.reviewReasons.map((x) => BESPOKE_PAYMENT_REVIEW_REASON_LABELS[x]).join("; ")}` : ""}
             </p>
           ))}

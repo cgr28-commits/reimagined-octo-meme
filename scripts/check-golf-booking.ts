@@ -677,7 +677,7 @@ async function main() {
   assert.equal(revenue, 860, "revenue recorded once");
   const tokens = new Set(jobs.flat().map((j) => j.token));
   assert.equal(tokens.size, 6, "six separate jobs, each assignable");
-  const confirmations = mails.slice(before).filter((m) => m.to === body.customerEmail && /Booking confirmed/.test(m.subject));
+  const confirmations = mails.slice(before).filter((m) => m.to === body.customerEmail && /^Your golf transfers are confirmed — MAT/.test(m.subject));
   assert.equal(confirmations.length, 1, "one confirmation");
   assert.match(confirmations[0].body, /Journey 1: [\s\S]*Journey 6: /, "confirmation lists the full itinerary");
   assert.equal(paid.d.request.bookingReference, masterRec!.customerReference, "one master reference");
