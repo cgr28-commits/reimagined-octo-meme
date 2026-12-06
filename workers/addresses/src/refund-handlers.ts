@@ -639,6 +639,19 @@ export async function processBookingRefundOrCancel(
   }
   initialTripDateRef.value = record.tripDate;
 
+  // Golf bookings (master + every journey) are cancelled and refunded together from
+  // Owner Dashboard → Golf enquiries. Never refund a card for a bank transfer / cash
+  // payment, and never close one journey on its own here.
+  if (record.golfJourneyNumber || record.golfMasterPaymentReference || record.manualPayment) {
+    return {
+      ok: false,
+      paymentReference,
+      error: record.manualPayment
+        ? "This golf booking was paid by bank transfer or cash, so it cannot be refunded by card. Use Golf enquiries → Cancel / refund golf booking."
+        : "Golf bookings are cancelled and refunded from Golf enquiries → Cancel / refund golf booking, so every journey is handled together.",
+    };
+  }
+
   if (isLegCancel) {
     if (!cancelLeg) {
       return {

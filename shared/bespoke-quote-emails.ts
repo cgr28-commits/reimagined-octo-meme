@@ -526,3 +526,53 @@ export function buildGolfBookingConfirmationEmail(
   );
   return { subject, text, html };
 }
+
+// ---------------------------------------------------------------------------
+// Golf cancellation (owner chooses whether to send it; sent once only)
+// ---------------------------------------------------------------------------
+
+export const GOLF_CANCELLATION_SUBJECT_PREFIX = "Your golf transfers have been cancelled";
+
+export function buildGolfCancellationEmail(record: BespokeQuoteRecord, bookingReference: string): BespokeEmail {
+  const c = record.golfCancellation!;
+  const name = firstName(record.customer.name);
+  const subject = `${GOLF_CANCELLATION_SUBJECT_PREFIX} — ${bookingReference} | My Airport Taxi NI`;
+  const itinerary = golfLines(record);
+  const refundLine =
+    c.mode === "external_refund" && c.refundMethod
+      ? `We have returned ${gbp(c.refundAmountGbp)} to you by ${MANUAL_PAYMENT_METHOD_LABELS[c.refundMethod].toLowerCase()}${
+          c.refundedAt ? ` on ${formatUkInstant(c.refundedAt, { includeYear: true, withZoneLabel: false })}` : ""
+        }${c.refundReference ? ` (reference ${c.refundReference})` : ""}.`
+      : "";
+  const intro = "Your golf transfers below have been cancelled, and the journeys have been removed from our schedule.";
+  const questions = "If you have any questions, reply to this email and quote your booking reference.";
+  const signature = ["Kind regards,", "My Airport Taxi NI", "Private Golf & Airport Transfers", "www.myairporttaxini.co.uk"];
+  const text = [
+    `Hi ${name},`,
+    "",
+    intro,
+    ...(refundLine ? ["", refundLine] : []),
+    "",
+    `Booking reference: ${bookingReference}`,
+    "",
+    "Cancelled journeys",
+    ...linesText(itinerary),
+    "",
+    questions,
+    "",
+    ...signature,
+  ].join("\n");
+  const footer = `<p style="margin:24px 0 0;">${signature.map((l) => escapeHtml(l)).join("<br/>")}</p>`;
+  const html = shell(
+    "Golf transfers cancelled",
+    `<p style="margin:0 0 12px;">Hi ${escapeHtml(name)},</p>
+     <p style="margin:0 0 12px;"><strong style="color:#fff;">${escapeHtml(intro)}</strong></p>
+     ${refundLine ? `<p style="margin:0 0 12px;">${escapeHtml(refundLine)}</p>` : ""}
+     <p style="margin:0 0 16px;">Booking reference: <strong style="color:#fff;">${escapeHtml(bookingReference)}</strong></p>
+     <p style="margin:0 0 8px;font-weight:700;color:#fff;">Cancelled journeys</p>
+     ${linesHtml(itinerary)}
+     <p style="margin:16px 0 0;">${escapeHtml(questions)}</p>`,
+    footer,
+  );
+  return { subject, text, html };
+}
