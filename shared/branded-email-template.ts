@@ -131,6 +131,16 @@ function journeysHtml(items: BrandedEmailJourney[]): string {
 
 const para = (p: string) => `<p style="margin:0 0 14px;font:15px/1.6 ${SANS};color:${INK};">${escapeEmailHtml(p)}</p>`;
 
+/**
+ * Plain-text links show the URL in full, so a WhatsApp click-to-chat link would
+ * expose the number. Show the handle instead (the number is never displayed).
+ */
+function textLink(label: string, url: string): string {
+  const safe = safeUrl(url);
+  if (/^https:\/\/(wa\.me|api\.whatsapp\.com|wa\.link)\//i.test(safe)) return `${label}: WhatsApp ${BRAND_WHATSAPP_HANDLE}`;
+  return `${label}: ${safe}`;
+}
+
 export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail {
   const s = spec;
   const status = s.status
@@ -192,8 +202,8 @@ WhatsApp <a href="${WHATSAPP_HREF}" style="color:${BRAND_EMERALD};text-decoratio
     lines.push(block.title, ...block.rows.map(([k, v]) => `${k}: ${v}`), "");
   }
   if (s.note) lines.push(s.note, "");
-  if (s.button) lines.push(`${s.button.label}: ${safeUrl(s.button.url)}`, "");
-  if (s.secondaryLink) lines.push(`${s.secondaryLink.label}: ${safeUrl(s.secondaryLink.url)}`, "");
+  if (s.button) lines.push(textLink(s.button.label, s.button.url), "");
+  if (s.secondaryLink) lines.push(textLink(s.secondaryLink.label, s.secondaryLink.url), "");
   for (const p of s.closingParagraphs ?? []) lines.push(p, "");
   lines.push("Kind regards,", "My Airport Taxi NI", BRAND_WEBSITE_LABEL, `WhatsApp ${BRAND_WHATSAPP_HANDLE}`);
   if (s.unsubscribeUrl) lines.push("", `Unsubscribe: ${safeUrl(s.unsubscribeUrl)}`);

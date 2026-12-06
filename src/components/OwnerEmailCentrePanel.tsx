@@ -42,6 +42,20 @@ function typeLabel(type: string): string {
   return type.replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 }
 
+/** Held because the Resend allowance is used up: waiting, not failed. */
+function HeldNote({ heldFor, nextAttemptAt }: { heldFor: "daily_quota" | "monthly_quota"; nextAttemptAt?: string }) {
+  const when = nextAttemptAt ? formatUkInstant(nextAttemptAt, { withZoneLabel: false }) : "";
+  const text =
+    heldFor === "daily_quota"
+      ? `Held: today's Resend allowance is used up. Sends automatically${when ? ` at ${when}` : " after midnight"}.`
+      : `Held: this month's Resend allowance is used up. Checked again${when ? ` at ${when}` : " every 6 hours"}.`;
+  return (
+    <p className="mt-2 break-words rounded-xl px-3 py-2 text-sm font-semibold" style={{ backgroundColor: "#FFF4DB", color: "#7A4D00", WebkitTextFillColor: "#7A4D00" }}>
+      {text}
+    </p>
+  );
+}
+
 function Chip({ status }: { status: EmailStatus }) {
   const t = TONE[status];
   return (
@@ -174,6 +188,7 @@ export default function OwnerEmailCentrePanel({ ownerKey }: { ownerKey: string }
                 {it.ref ? ` · ${it.ref}` : ""} · {formatUkInstant(it.createdAt, { withZoneLabel: false })}
                 {it.attempts > 1 ? ` · ${it.attempts} tries` : ""}
               </p>
+              {it.heldFor ? <HeldNote heldFor={it.heldFor} nextAttemptAt={it.nextAttemptAt} /> : null}
             </button>
           </li>
         ))}
@@ -241,7 +256,11 @@ function EmailDetail({ ownerKey, id, onBack }: { ownerKey: string; id: string; o
           To {r.toName ? `${r.toName} <${r.to}>` : r.to}
           {r.ref ? ` · ${r.ref}` : ""}
         </p>
-        {r.lastError ? <p className="mt-2 break-words rounded-xl px-3 py-2 text-sm font-semibold" style={{ backgroundColor: "#B91C1C", color: "#FFFFFF", WebkitTextFillColor: "#FFFFFF" }}>{r.lastError}</p> : null}
+        {r.heldFor ? (
+          <HeldNote heldFor={r.heldFor} nextAttemptAt={r.nextAttemptAt} />
+        ) : r.lastError ? (
+          <p className="mt-2 break-words rounded-xl px-3 py-2 text-sm font-semibold" style={{ backgroundColor: "#B91C1C", color: "#FFFFFF", WebkitTextFillColor: "#FFFFFF" }}>{r.lastError}</p>
+        ) : null}
         <p className="mt-2 text-xs text-white/55">{data.retry.reason}</p>
         {data.retry.allowed ? (
           <button type="button" className={`${primary} mt-2`} disabled={busy} onClick={() => void retry()}>

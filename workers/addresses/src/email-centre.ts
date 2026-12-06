@@ -20,11 +20,13 @@ import {
   EMAIL_STATUSES,
   EMAIL_STATUS_LABELS,
   MAX_QUEUED_ATTEMPTS,
-  RECONCILE_WINDOW_MS,
+  dailyQuotaResetAt,
+  effectiveEmailStatus,
   emailIdForSendKey,
   isValidSendKey,
   matchesEmailFilter,
   nextAttemptDelayMs,
+  reconcileOverdue,
   retryPlan,
   statusForResendEvent,
   toEmailSummary,
@@ -209,6 +211,31 @@ export async function sendCentralEmail(
   return { ok: attempted.status !== "failed", duplicate: false, status: attempted.status, id: started.record.id, ...(attempted.error ? { error: attempted.error } : {}) };
 }
 
+/** Resend's allowance refusals (429 daily_quota_exceeded / monthly_quota_exceeded). */
+export function quotaRefusal(status: number, body: string): "daily_quota" | "monthly_quota" | null {
+  if (status !== 429) return null;
+  let name = "";
+  try {
+    name = String((JSON.parse(body) as { name?: string }).name ?? "");
+  } catch {
+    name = "";
+  }
+  if (name === "daily_quota_exceeded" || /daily (email )?(sending )?quota/i.test(body)) return "daily_quota";
+  if (name === "monthly_quota_exceeded" || /monthly (email )?(sending )?quota/i.test(body)) return "monthly_quota";
+  return null;
+}
+
+/** Record "Needs review" for an email that can no longer be reconciled. Nothing is re-sent. */
+async function markNeedsReview(env: EmailCentreEnv, deps: EmailCentreDeps, record: EmailRecord): Promise<void> {
+  await transition(
+    env,
+    deps,
+    record.sendKey,
+    { to: "needs_review", source: "sweep", note: "delivery not confirmed within the provider's 24-hour window; nothing re-sent" },
+    record.status,
+  );
+}
+
 /** One provider attempt under a short lease. Same key + identical payload every time. */
 async function attempt(
   env: EmailCentreEnv,
@@ -223,15 +250,17 @@ async function attempt(
     const state = await callLedger<{ record: EmailRecord; payload?: string }>(env, sendKey, "get", { includePayload: true });
     const record = state.record;
     if (!state.payload) return { status: record.status, error: "payload_missing" };
-    if (mode === "send" && !["queued", "failed"].includes(record.status)) return { status: record.status };
-    if (mode === "reconcile" && record.status !== "uncertain") return { status: record.status };
-    if (mode === "reconcile" && record.firstAttemptAt && nowOf(deps).getTime() - Date.parse(record.firstAttemptAt) > RECONCILE_WINDOW_MS) {
-      await transition(env, deps, sendKey, { to: "needs_review", source: "sweep", note: "could not be reconciled within the provider's 24-hour window; nothing re-sent" });
+    // An email that may already have reached the provider is only ever reconciled.
+    if (record.mayHaveBeenSent) mode = "reconcile";
+    if (reconcileOverdue(record, nowOf(deps))) {
+      await markNeedsReview(env, deps, record);
       return { status: "needs_review" };
     }
+    if (mode === "send" && !["queued", "failed"].includes(record.status)) return { status: record.status };
+    if (mode === "reconcile" && !["uncertain", "queued", "failed"].includes(record.status)) return { status: record.status };
     if (!env.RESEND_API_KEY?.trim()) {
-      await transition(env, deps, sendKey, { to: "queued", source: "system", error: "Resend is not configured", nextAttemptAt: new Date(nowOf(deps).getTime() + 15 * 60_000).toISOString() });
-      return { status: "queued", error: "not_configured" };
+      await transition(env, deps, sendKey, { to: mode === "reconcile" ? "uncertain" : "queued", source: "system", error: "Resend is not configured", nextAttemptAt: new Date(nowOf(deps).getTime() + 15 * 60_000).toISOString() });
+      return { status: mode === "reconcile" ? "uncertain" : "queued", error: "not_configured" };
     }
     const fetchImpl = deps.fetchImpl ?? fetch;
     let res: Response;
@@ -274,6 +303,39 @@ async function attempt(
       return { status: "accepted" };
     }
     const detail = `${res.status}: ${text.slice(0, 300)}`;
+    const quota = quotaRefusal(res.status, text);
+    if (quota) {
+      // The allowance is used up: Resend did not take the email and will not keep it.
+      // Hold it until the allowance resets. This is not a failed try and uses up no retries.
+      const until = quota === "daily_quota" ? dailyQuotaResetAt(nowOf(deps)) : new Date(nowOf(deps).getTime() + 6 * 3600_000);
+      const why =
+        quota === "daily_quota"
+          ? `Resend daily allowance used up. Held; sends automatically after it resets at midnight UTC.`
+          : `Resend monthly allowance used up. Held; tried again every 6 hours until the allowance resets or the plan is upgraded.`;
+      await transition(env, deps, sendKey, {
+        to: mode === "reconcile" ? "uncertain" : "queued",
+        source: "provider",
+        error: why,
+        note: quota === "daily_quota" ? "daily allowance used up — held" : "monthly allowance used up — held",
+        heldFor: quota,
+        nextAttemptAt: until.toISOString(),
+      });
+      return { status: mode === "reconcile" ? "uncertain" : "queued", error: quota };
+    }
+    if (mode === "reconcile") {
+      // The follow-up check did not get an answer. The first request may still have
+      // been sent, so never mark it failed (which would allow a new copy): stay
+      // "uncertain" and try the same check again; past the window it becomes
+      // "Needs review".
+      await transition(env, deps, sendKey, {
+        to: "uncertain",
+        source: "provider",
+        error: `Follow-up check failed (${detail}).`,
+        countAttempt: true,
+        nextAttemptAt: new Date(nowOf(deps).getTime() + nextAttemptDelayMs(record.attempts + 1)).toISOString(),
+      });
+      return { status: "uncertain", error: detail };
+    }
     if (res.status === 409 && /concurrent/i.test(text)) {
       await transition(env, deps, sendKey, { to: "uncertain", source: "provider", error: detail, countAttempt: true, nextAttemptAt: new Date(nowOf(deps).getTime() + 60_000).toISOString() });
       return { status: "uncertain", error: detail };
@@ -286,13 +348,13 @@ async function attempt(
       }
       // Outage or rate limit: the provider did not take it. Safe to retry with the same key.
       await transition(env, deps, sendKey, {
-        to: mode === "reconcile" ? "uncertain" : "queued",
+        to: "queued",
         source: "provider",
         error: detail,
         countAttempt: true,
         nextAttemptAt: new Date(nowOf(deps).getTime() + nextAttemptDelayMs(attempts)).toISOString(),
       });
-      return { status: mode === "reconcile" ? "uncertain" : "queued", error: detail };
+      return { status: "queued", error: detail };
     }
     // 4xx: the request itself was refused (bad address, invalid payload). Owner decides.
     await transition(env, deps, sendKey, { to: "failed", source: "provider", error: detail, countAttempt: true });
@@ -312,6 +374,10 @@ export async function retryCentralEmail(env: EmailCentreEnv, deps: EmailCentreDe
   const sendKey = await sendKeyForId(env, id);
   if (!sendKey) return { ok: false, error: "not_found" };
   const { record } = await callLedger<{ record: EmailRecord }>(env, sendKey, "get");
+  if (reconcileOverdue(record, nowOf(deps))) {
+    await markNeedsReview(env, deps, record);
+    return { ok: false, error: retryPlan(record, nowOf(deps)).reason, status: "needs_review" as EmailStatus };
+  }
   const plan = retryPlan(record, nowOf(deps));
   if (!plan.allowed) return { ok: false, error: plan.reason, status: record.status };
   const result = await attempt(env, deps, sendKey, plan.mode === "reconcile" ? "reconcile" : "send");
@@ -322,7 +388,8 @@ export async function retryCentralEmail(env: EmailCentreEnv, deps: EmailCentreDe
 export async function runEmailCentreSweep(env: EmailCentreEnv, deps: EmailCentreDeps = {}): Promise<{ checked: number; attempted: number }> {
   if (!emailCentreEnabled(env)) return { checked: 0, attempted: 0 };
   const now = nowOf(deps);
-  const days = [londonDay(new Date(now.getTime() - 86400_000)), londonDay(now)];
+  // Three days back: an email created late on a day reaches 25 hours two days later.
+  const days = [londonDay(new Date(now.getTime() - 2 * 86400_000)), londonDay(new Date(now.getTime() - 86400_000)), londonDay(now)];
   let checked = 0;
   let attempted = 0;
   for (const day of days) {
@@ -334,6 +401,11 @@ export async function runEmailCentreSweep(env: EmailCentreEnv, deps: EmailCentre
       const sendKey = await sendKeyForId(env, s.id);
       if (!sendKey) continue;
       const { record } = await callLedger<{ record: EmailRecord }>(env, sendKey, "get");
+      // Overdue first, whatever the next try time: it must show "Needs review" on time.
+      if (reconcileOverdue(record, now)) {
+        await markNeedsReview(env, deps, record);
+        continue;
+      }
       if (record.nextAttemptAt && Date.parse(record.nextAttemptAt) > now.getTime()) continue;
       if (record.status === "queued") {
         await attempt(env, deps, sendKey, "send");
@@ -435,7 +507,9 @@ export async function handleEmailCentreOwnerRoute(
         for (const k of page.keys) {
           if (!k.metadata) continue;
           types.add(k.metadata.type);
-          if (matchesEmailFilter(k.metadata, filter)) items.push(k.metadata);
+          // Show "Needs review" as soon as an uncertain email passes the window, even if the sweep has not run yet.
+          const shown = { ...k.metadata, status: effectiveEmailStatus(k.metadata, nowOf(deps)) };
+          if (matchesEmailFilter(shown, filter)) items.push(shown);
         }
         cursor = page.list_complete ? undefined : page.cursor;
       } while (cursor);
@@ -457,7 +531,11 @@ export async function handleEmailCentreOwnerRoute(
     const id = url.searchParams.get("id") ?? "";
     const sendKey = await sendKeyForId(env, id);
     if (!sendKey) return respond({ error: "Not found" }, 404, origin);
-    const { record } = await callLedger<{ record: EmailRecord }>(env, sendKey, "get");
+    let { record } = await callLedger<{ record: EmailRecord }>(env, sendKey, "get");
+    if (reconcileOverdue(record, nowOf(deps))) {
+      await markNeedsReview(env, deps, record);
+      record = (await callLedger<{ record: EmailRecord }>(env, sendKey, "get")).record;
+    }
     const html = await kv.get(HTML_KEY(id));
     const booking = record.ref && deps.bookingLookup ? await deps.bookingLookup(env, record.ref).catch(() => null) : null;
     return respond({ ok: true, record, html, booking, retry: retryPlan(record, nowOf(deps)) }, 200, origin);

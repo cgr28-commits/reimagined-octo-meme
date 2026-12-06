@@ -48,6 +48,8 @@ export const EMAIL_STATUS_LABELS: Record<EmailStatus, string> = {
 /** Statuses the owner is alerted about once. */
 export const EMAIL_ATTENTION_STATUSES: readonly EmailStatus[] = ["failed", "bounced", "complained", "needs_review"];
 
+export type EmailQuotaHold = "daily_quota" | "monthly_quota";
+
 export type EmailEventSource = "system" | "provider" | "webhook" | "owner" | "sweep";
 
 export type EmailHistoryEntry = {
@@ -81,6 +83,14 @@ export type EmailRecord = {
   lastError?: string;
   deliveredAt?: string;
   ownerAlertedAt?: string;
+  /**
+   * Set once a request may have reached the email service without a confirmed reply
+   * (no response / timeout). From then on the email can only be reconciled with the
+   * same key inside the provider's 24-hour window, never sent as a new copy.
+   */
+  mayHaveBeenSent?: boolean;
+  /** Refused because the Resend allowance is used up; waits for the reset (not a failed try). */
+  heldFor?: EmailQuotaHold;
   /** Provider webhook event ids already applied (dedupe). */
   webhookEventIds: string[];
   history: EmailHistoryEntry[];
@@ -137,6 +147,7 @@ export type EmailTransition = {
   nextAttemptAt?: string;
   countAttempt?: boolean;
   webhookEventId?: string;
+  heldFor?: EmailQuotaHold;
 };
 
 /**
@@ -175,13 +186,50 @@ export function applyEmailTransition(record: EmailRecord, t: EmailTransition): E
     next.attempts = record.attempts + 1;
     next.firstAttemptAt = record.firstAttemptAt ?? t.at;
   }
+  if (t.to === "uncertain") next.mayHaveBeenSent = true;
+  if (t.heldFor) next.heldFor = t.heldFor;
+  else delete next.heldFor;
   if (t.nextAttemptAt) next.nextAttemptAt = t.nextAttemptAt;
   else if (t.to !== "queued" && t.to !== "uncertain") delete next.nextAttemptAt;
   return next;
 }
 
 /** May the owner (or the sweep) attempt this send again, and how? */
+/**
+ * True when an email that may already have reached the provider can no longer be
+ * reconciled (its first attempt is older than the reconcile window). Such an email
+ * must show "Needs review" and must never be sent again automatically.
+ */
+export function reconcileOverdue(
+  r: Pick<EmailRecord, "status" | "firstAttemptAt" | "mayHaveBeenSent">,
+  now: Date,
+): boolean {
+  const open = r.status === "uncertain" || (r.mayHaveBeenSent === true && (r.status === "queued" || r.status === "failed"));
+  if (!open || !r.firstAttemptAt) return false;
+  return now.getTime() - Date.parse(r.firstAttemptAt) > RECONCILE_WINDOW_MS;
+}
+
+/** Status to show: an overdue uncertain email is "Needs review" even before the sweep records it. */
+export function effectiveEmailStatus(
+  r: Pick<EmailRecord, "status" | "firstAttemptAt" | "mayHaveBeenSent">,
+  now: Date,
+): EmailStatus {
+  return reconcileOverdue(r, now) ? "needs_review" : r.status;
+}
+
+/** Next midnight UTC, when Resend resets the daily allowance (plus a 2-minute margin). */
+export function dailyQuotaResetAt(now: Date): Date {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 2, 0));
+  return d;
+}
+
 export function retryPlan(record: EmailRecord, now: Date): { allowed: boolean; mode?: "same_key" | "reconcile"; reason: string } {
+  if (reconcileOverdue(record, now)) {
+    return { allowed: false, reason: "Delivery could not be confirmed and is too old to reconcile. Check with the customer before sending again." };
+  }
+  if (record.mayHaveBeenSent && (record.status === "queued" || record.status === "failed")) {
+    return { allowed: true, mode: "reconcile", reason: "May already have been sent: repeats the identical request with the same key, so the email service returns the original instead of a second copy." };
+  }
   switch (record.status) {
     case "queued":
     case "failed":
@@ -225,7 +273,10 @@ export function statusForResendEvent(type: string): EmailStatus | null {
 }
 
 /** Owner list summary (small, for KV list metadata). */
-export type EmailSummary = Pick<EmailRecord, "id" | "type" | "to" | "subject" | "ref" | "status" | "createdAt" | "updatedAt" | "isTest" | "attempts"> & {
+export type EmailSummary = Pick<
+  EmailRecord,
+  "id" | "type" | "to" | "subject" | "ref" | "status" | "createdAt" | "updatedAt" | "isTest" | "attempts" | "firstAttemptAt" | "mayHaveBeenSent" | "heldFor" | "nextAttemptAt"
+> & {
   toName?: string;
 };
 
@@ -242,6 +293,10 @@ export function toEmailSummary(r: EmailRecord): EmailSummary {
     updatedAt: r.updatedAt,
     isTest: r.isTest,
     attempts: r.attempts,
+    ...(r.firstAttemptAt ? { firstAttemptAt: r.firstAttemptAt } : {}),
+    ...(r.mayHaveBeenSent ? { mayHaveBeenSent: true } : {}),
+    ...(r.heldFor ? { heldFor: r.heldFor } : {}),
+    ...(r.nextAttemptAt ? { nextAttemptAt: r.nextAttemptAt } : {}),
   };
 }
 

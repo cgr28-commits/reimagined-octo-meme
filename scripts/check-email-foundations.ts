@@ -86,7 +86,7 @@ const LEDGER = {
 } as unknown as DurableObjectNamespace;
 
 // Mock Resend: honours Idempotency-Key + identical payload for 24h, like the real service.
-type Mode = "ok" | "503" | "429" | "422" | "timeout" | "timeout_after_create";
+type Mode = "ok" | "503" | "429" | "422" | "timeout" | "timeout_after_create" | "daily_quota" | "monthly_quota";
 let mode: Mode = "ok";
 const created = new Map<string, { id: string; body: string; at: number }>();
 const calls: Array<{ key: string; body: string }> = [];
@@ -97,7 +97,12 @@ const fetchImpl = (async (_url: string, init: RequestInit) => {
   calls.push({ key, body });
   if (mode === "timeout") throw new Error("The operation timed out");
   if (mode === "503") return new Response('{"message":"service unavailable"}', { status: 503 });
-  if (mode === "429") return new Response('{"message":"rate limit"}', { status: 429 });
+  if (mode === "429") return new Response('{"name":"rate_limit_exceeded","message":"Too many requests","statusCode":429}', { status: 429 });
+  // Resend's allowance refusals: nothing is created or kept (Resend docs, Dec 2026).
+  if (mode === "daily_quota")
+    return new Response('{"name":"daily_quota_exceeded","message":"You have reached your daily email quota.","statusCode":429}', { status: 429 });
+  if (mode === "monthly_quota")
+    return new Response('{"name":"monthly_quota_exceeded","message":"You have reached your monthly email quota.","statusCode":429}', { status: 429 });
   if (mode === "422") return new Response('{"message":"invalid to address"}', { status: 422 });
   const prior = created.get(key);
   if (prior && now().getTime() - prior.at < 24 * 3600_000) {
@@ -190,6 +195,9 @@ async function main() {
   assert.doesNotMatch(evil.html, /<script>|javascript:/, "text escaped, unsafe links replaced");
   assert.match(renderBrandedEmail(spec({ unsubscribeUrl: "https://www.myairporttaxini.co.uk/unsubscribe/x" })).html, /Unsubscribe/);
   assert.match(r.html, /color:#071C38;-webkit-text-fill-color:#071C38;text-decoration:none;">Manage your booking/, "navy text on the emerald button");
+  const wa = renderBrandedEmail(spec({ button: { label: "Message us on WhatsApp", url: "https://wa.me/447549815538" } }));
+  assert.doesNotMatch(wa.text, /7549|wa\.me/, "plain text shows WhatsApp @belfasttaxi, never the number");
+  assert.match(wa.text, /Message us on WhatsApp: WhatsApp @belfasttaxi/);
 
   console.log("=== E2. Switched off: nothing sent, routes closed ===");
   env = { ...baseEnv, EMAIL_CENTRE_ENABLED: "0" };
@@ -369,6 +377,173 @@ async function main() {
   no({ threadAcknowledged: true });
   no({ senderAcknowledgedRecently: true });
   assert.equal(decideInboundAcknowledgement({ ...base, headers: { "Auto-Submitted": "no" } }).acknowledge, true, "'no' means a person sent it");
+
+
+  // -------------------------------------------------------------------------
+  // Owner go-live proofs (7 Dec 2026 request)
+  // -------------------------------------------------------------------------
+  const setClock = (iso: string) => {
+    clock.offsetMs = Date.parse(iso) - Date.now();
+  };
+  const sweepEvery5Min = async (untilIso: string) => {
+    let runs = 0;
+    while (now().getTime() < Date.parse(untilIso)) {
+      clock.offsetMs += 5 * 60_000;
+      await runEmailCentreSweep(env, deps);
+      runs += 1;
+    }
+    return runs;
+  };
+
+  console.log("=== E14. Accepted but reply lost, follow-up checks fail → 'Needs review' at 25h, no second email ===");
+  // Late in the evening on purpose: 25 hours later is two calendar days on.
+  setClock("2027-03-09T23:40:00Z");
+  mode = "timeout_after_create"; // Resend creates the email, then the reply is lost.
+  const lostKey = "proof:lost-response:1";
+  const lost = await sendCentralEmail(env, deps, {
+    sendKey: lostKey,
+    type: "golf_confirmation",
+    to: "proof-one@example.com",
+    toName: "Proof One",
+    ref: "MAT-PROOF-1",
+    email: renderBrandedEmail(spec({ subject: "PROOF 1 — lost response" })),
+  });
+  assert.equal(lost.status, "uncertain", "no reply: uncertain, not sent again");
+  const providerEmailsAfterSend = counter;
+  const firstAttemptAt = (await record(lostKey)).firstAttemptAt!;
+  // Every follow-up check fails, in every way, for 25 hours: outage, no reply, rate limit, allowance.
+  const failures: Mode[] = ["503", "timeout", "429", "503", "daily_quota", "timeout", "503"];
+  let i = 0;
+  const seen = new Set<string>();
+  let turnedAt = "";
+  while (now().getTime() < Date.parse(firstAttemptAt) + 25 * 3600_000 - 10 * 60_000) {
+    mode = failures[i++ % failures.length];
+    clock.offsetMs += 5 * 60_000;
+    await runEmailCentreSweep(env, deps);
+    const st = (await record(lostKey)).status;
+    if (st === "needs_review" && !turnedAt) turnedAt = now().toISOString();
+    if (st !== "needs_review") seen.add(st);
+    // Owner presses "Retry safely" now and then during the window: still only a check.
+    if (i % 40 === 0) await retryCentralEmail(env, deps, emailIdForSendKey(lostKey));
+  }
+  assert.deepEqual([...seen], ["uncertain"], `'Uncertain' while it can still be checked, never 'Failed' (saw ${[...seen].join(", ")})`);
+  const turnedAfterH = (Date.parse(turnedAt) - Date.parse(firstAttemptAt)) / 3600_000;
+  assert.ok(turnedAfterH > 23 && turnedAfterH <= 23.1, `became 'Needs review' at the 23h safety point, before Resend forgets the key at 24h (${turnedAfterH.toFixed(2)}h)`);
+  const checksMade = calls.filter((c) => c.key === lostKey);
+  assert.ok(checksMade.length > 8, `follow-up checks kept going beyond the 8-try limit (${checksMade.length})`);
+  assert.ok(checksMade.every((c) => c.body === checksMade[0].body), "every check repeats the identical request with the same key");
+  assert.equal(counter, providerEmailsAfterSend, "inside the window the email service never created a second email");
+  // 25 hours after the first attempt. Show it before the sweep runs (API must not depend on it).
+  setClock(new Date(Date.parse(firstAttemptAt) + 25 * 3600_000).toISOString());
+  mode = "ok";
+  const callsAt25h = calls.filter((c) => c.key === lostKey).length;
+  const listed = await owner(`/owner/email-centre?from=2027-03-09&to=2027-03-11&ref=MAT-PROOF-1`);
+  const row = (listed.json as { items: Array<{ status: string }> }).items[0];
+  assert.equal(row.status, "needs_review", "list API: Needs review at 25h");
+  const nrFilter = await owner(`/owner/email-centre?from=2027-03-09&to=2027-03-11&status=needs_review`);
+  assert.equal((nrFilter.json as { items: unknown[] }).items.length, 1, "filter by status finds it");
+  const det = await owner(`/owner/email-centre/detail?id=${emailIdForSendKey(lostKey)}`);
+  const dj = det.json as { record: EmailRecord; retry: { allowed: boolean; reason: string } };
+  assert.equal(dj.record.status, "needs_review", "detail API: Needs review");
+  assert.equal(dj.retry.allowed, false, "Retry button off");
+  const pressed = await owner("/owner/email-centre/retry", { method: "POST", body: JSON.stringify({ id: emailIdForSendKey(lostKey) }) });
+  assert.equal(pressed.status, 409, "retry API refuses");
+  assert.equal((pressed.json as { ok: boolean }).ok, false);
+  await runEmailCentreSweep(env, deps);
+  await sweepEvery5Min(new Date(now().getTime() + 6 * 3600_000).toISOString());
+  const dup = await sendCentralEmail(env, deps, {
+    sendKey: lostKey, type: "golf_confirmation", to: "proof-one@example.com", email: renderBrandedEmail(spec({ subject: "PROOF 1 — lost response" })),
+  });
+  assert.equal(dup.duplicate, true, "the original trigger firing again is a duplicate, not a new send");
+  assert.equal(calls.filter((c) => c.key === lostKey).length, callsAt25h, "no request at all to the email service from 25h on");
+  assert.equal(counter, providerEmailsAfterSend, "exactly one email ever created");
+  assert.equal((await record(lostKey)).status, "needs_review");
+  assert.equal(alerts.filter((a) => a.subject.includes("PROOF 1") && a.subject.includes("Needs review")).length, 1, "owner told once");
+  console.log(`    ${checksMade.length} follow-up checks failed; Needs review from ${turnedAfterH.toFixed(2)}h; 1 email at the provider; Needs review shown at 25h; retry refused.`);
+
+  // Same failure, but the background sweep never runs at all (e.g. cron missed): the dashboard
+  // and API must still show "Needs review" at 25h and refuse a second send.
+  setClock("2027-03-12T10:00:00Z");
+  mode = "timeout_after_create";
+  const noSweepKey = "proof:lost-response:no-sweep";
+  await sendCentralEmail(env, deps, {
+    sendKey: noSweepKey, type: "airport_quote", to: "proof-five@example.com", ref: "MAT-PROOF-5", email: renderBrandedEmail(spec({ subject: "PROOF 5" })),
+  });
+  const createdNoSweep = counter;
+  clock.offsetMs += 25 * 3600_000;
+  mode = "ok";
+  const ns1 = (await owner(`/owner/email-centre?from=2027-03-12&to=2027-03-13&ref=MAT-PROOF-5`)).json as { items: Array<{ status: string }> };
+  assert.equal(ns1.items[0].status, "needs_review", "list shows Needs review without any sweep");
+  const ns2 = (await owner(`/owner/email-centre/detail?id=${emailIdForSendKey(noSweepKey)}`)).json as { record: EmailRecord; retry: { allowed: boolean } };
+  assert.equal(ns2.record.status, "needs_review", "opening it records Needs review");
+  assert.equal(ns2.retry.allowed, false);
+  assert.equal((await owner("/owner/email-centre/retry", { method: "POST", body: JSON.stringify({ id: emailIdForSendKey(noSweepKey) }) })).status, 409);
+  assert.equal(calls.filter((c) => c.key === noSweepKey).length, 1, "only the original request");
+  assert.equal(counter, createdNoSweep, "no second email");
+
+  console.log("=== E15. Daily allowance used up → held until midnight UTC, no retries used up, then sent once ===");
+  setClock("2027-03-20T15:00:00Z");
+  mode = "daily_quota";
+  const quotaKey = "proof:daily-quota:1";
+  const held = await sendCentralEmail(env, deps, {
+    sendKey: quotaKey,
+    type: "journey_reminder",
+    to: "proof-two@example.com",
+    toName: "Proof Two",
+    ref: "MAT-PROOF-2",
+    email: renderBrandedEmail(spec({ subject: "PROOF 2 — daily allowance" })),
+  });
+  assert.equal(held.status, "queued", "queued, not failed");
+  let hr = await record(quotaKey);
+  assert.equal(hr.heldFor, "daily_quota");
+  assert.equal(hr.attempts, 0, "the refusal is not counted as a try");
+  assert.equal(hr.nextAttemptAt, "2027-03-21T00:02:00.000Z", "next try just after Resend's midnight-UTC reset");
+  const sweeps = await sweepEvery5Min("2027-03-20T23:59:00Z");
+  hr = await record(quotaKey);
+  assert.equal(hr.status, "queued", `still queued after ${sweeps} sweeps`);
+  assert.equal(hr.attempts, 0, "no retries used up while held");
+  assert.equal(calls.filter((c) => c.key === quotaKey).length, 1, "not hammered: no request until the reset");
+  const heldRow = (await owner(`/owner/email-centre?from=2027-03-20&to=2027-03-20&ref=MAT-PROOF-2`)).json as { items: Array<{ status: string; heldFor?: string }> };
+  assert.equal(heldRow.items[0].status, "queued");
+  assert.equal(heldRow.items[0].heldFor, "daily_quota", "dashboard can show it is held for the allowance");
+  // After the reset the allowance is used up again straight away (e.g. inbound mail): held again, still no tries used.
+  await sweepEvery5Min("2027-03-21T00:05:00Z");
+  hr = await record(quotaKey);
+  assert.equal(hr.status, "queued");
+  assert.equal(hr.attempts, 0);
+  assert.equal(hr.nextAttemptAt, "2027-03-22T00:02:00.000Z", "held until the next reset");
+  // A whole day of refusals would previously have exhausted the 8 tries in about 3 hours.
+  await sweepEvery5Min("2027-03-21T23:59:00Z");
+  assert.equal((await record(quotaKey)).status, "queued", "never 'Failed' while waiting for the allowance");
+  mode = "ok";
+  await sweepEvery5Min("2027-03-22T00:05:00Z");
+  hr = await record(quotaKey);
+  assert.equal(hr.status, "accepted", "sent after the allowance reset");
+  assert.equal(hr.heldFor, undefined, "hold cleared");
+  const quotaCalls = calls.filter((c) => c.key === quotaKey);
+  assert.equal(quotaCalls.length, 3, "one request per day: first try, after reset 1 (refused), after reset 2 (sent)");
+  assert.ok(quotaCalls.every((c) => c.body === quotaCalls[0].body), "identical request every time");
+  assert.equal(alerts.filter((a) => a.subject.includes("PROOF 2")).length, 0, "no failure alert: it never failed");
+  // Monthly allowance: held, checked every 6 hours, not counted as tries.
+  mode = "monthly_quota";
+  const monthly = await sendCentralEmail(env, deps, {
+    sendKey: "proof:monthly-quota:1", type: "journey_reminder", to: "proof-three@example.com", email: renderBrandedEmail(spec({ subject: "PROOF 3" })),
+  });
+  assert.equal(monthly.status, "queued");
+  await sweepEvery5Min(new Date(now().getTime() + 30 * 3600_000).toISOString());
+  const mr = await record("proof:monthly-quota:1");
+  assert.equal(mr.status, "queued");
+  assert.equal(mr.heldFor, "monthly_quota");
+  assert.equal(mr.attempts, 0);
+  assert.equal(calls.filter((c) => c.key === "proof:monthly-quota:1").length, 6, "one check every 6 hours (0, 6, 12, 18, 24, 30h)");
+  // An ordinary rate limit (not the allowance) still uses the normal short backoff.
+  mode = "429";
+  await sendCentralEmail(env, deps, { sendKey: "proof:rate-limit:1", type: "x_test", to: "proof-four@example.com", email: renderBrandedEmail(spec({ subject: "PROOF 4" })) });
+  const rr = await record("proof:rate-limit:1");
+  assert.equal(rr.attempts, 1);
+  assert.equal(rr.heldFor, undefined);
+  mode = "ok";
+  console.log(`    held through ${sweeps} sweeps with 0 tries used; sent once after the midnight-UTC reset.`);
 
   console.log("=== E13. Live emails untouched: off in production; no existing sender uses the Email Centre ===");
   assert.match(readFileSync("workers/addresses/wrangler.toml", "utf8"), /EMAIL_CENTRE_ENABLED = "0"/);
