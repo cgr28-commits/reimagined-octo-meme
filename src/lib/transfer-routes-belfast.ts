@@ -171,7 +171,7 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
       {
         question: "Can I cancel my Belfast to Dublin Airport taxi?",
         answer:
-          "Yes. Cancel at least 24 hours before your pickup time for a full refund.",
+          "Yes. Cancel at least 24 hours before your scheduled pickup for a 100% refund of the amount actually paid. Cancellations less than 24 hours before pickup are non-refundable.",
       },
       {
         question: "Can you take a family or group with lots of luggage to Dublin Airport?",
