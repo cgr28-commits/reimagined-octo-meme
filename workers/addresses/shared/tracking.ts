@@ -76,6 +76,12 @@ export type TrackingJobRecord = {
   reviewRequestDueAt?: string;
   /** ISO timestamp when the post-trip Google review request email was sent */
   reviewRequestSentAt?: string;
+  /**
+   * Set (and saved) BEFORE a review request is handed to the mail provider, cleared again only
+   * when the provider definitely refused it. A job that has this but no reviewRequestSentAt is
+   * never sent automatically: the outcome is unknown, so it needs the owner's review.
+   */
+  reviewRequestClaimedAt?: string;
   /** ISO timestamp of the last failed automated/manual review send attempt */
   reviewRequestFailedAt?: string;
   /** Last review-request send error (Resend/provider) — does not affect journey completion */
@@ -661,7 +667,12 @@ export const REVIEW_REQUEST_DELAY_MS = DEFAULT_REVIEW_REQUEST_DELAY_MINUTES * 60
 /** How long before pickup the customer-facing live map opens. */
 export const CUSTOMER_TRACKING_OPEN_BEFORE_MS = OPEN_BEFORE_MS;
 
-export type ReviewRequestStatus = "not_scheduled" | "scheduled" | "sent" | "failed";
+/**
+ * "handed_over": the review email was handed to the mail service but its outcome is not
+ * confirmed here (for example held by the Email Centre for the sending allowance). The Email
+ * Centre shows its delivery; nothing is sent again automatically.
+ */
+export type ReviewRequestStatus = "not_scheduled" | "scheduled" | "handed_over" | "sent" | "failed";
 
 export function resolveReviewRequestDelayMs(configuredMinutes?: string | number): number {
   const raw =
@@ -682,10 +693,14 @@ export function getReviewRequestStatus(
     | "reviewRequestScheduledAt"
     | "reviewRequestSentAt"
     | "reviewRequestFailedAt"
+    | "reviewRequestClaimedAt"
   >,
 ): ReviewRequestStatus {
   if (job.reviewRequestSentAt?.trim()) {
     return "sent";
+  }
+  if (job.reviewRequestClaimedAt?.trim()) {
+    return "handed_over";
   }
   if (job.reviewRequestFailedAt?.trim()) {
     return "failed";

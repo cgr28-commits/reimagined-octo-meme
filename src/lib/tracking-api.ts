@@ -558,7 +558,7 @@ export type JourneyTransitionResponse = {
   };
   trackingSession?: { sessionToken: string; expiresAt: string };
   reviewRequest?: {
-    status: "not_scheduled" | "scheduled" | "sent" | "failed";
+    status: "not_scheduled" | "scheduled" | "handed_over" | "sent" | "failed";
     scheduledAt?: string;
     dueAt?: string;
     sentAt?: string;

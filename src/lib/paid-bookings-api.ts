@@ -4,7 +4,7 @@ import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 const WORKER_BASE = resolveWorkerBaseUrl();
 
 export type OwnerReviewRequestSummary = {
-  status: "not_scheduled" | "scheduled" | "sent" | "failed";
+  status: "not_scheduled" | "scheduled" | "handed_over" | "sent" | "failed";
   scheduledAt?: string;
   dueAt?: string;
   sentAt?: string;

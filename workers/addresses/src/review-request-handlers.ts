@@ -6,6 +6,8 @@ import {
   isPostJourneyTestBooking,
   planAutomaticReviewRequest,
   postJourneyDelayMs,
+  reviewRequestIdempotencyKey,
+  reviewSendGuard,
   type PostJourneyRequestSettings,
 } from "../shared/post-journey-requests";
 import {
@@ -28,8 +30,11 @@ import {
   trackingStoreConfigured,
 } from "./tracking-store";
 import { trySendResendOnlyCustomerEmail, type WorkerEmailEnv } from "./worker-email";
+import { buildGoogleReviewBrandedEmail } from "../shared/google-review-branded";
+import { routeToEmailCentre, sendCentralEmail, type EmailCentreEnv, type EmailCentreDeps } from "./email-centre";
 
 type Env = DriverAuthEnv &
+  EmailCentreEnv &
   WorkerEmailEnv & {
     TRACKING_STORE?: KVNamespace;
     GOOGLE_REVIEW_URL?: string;
@@ -65,7 +70,21 @@ type ReviewEmailSendResult = {
   customerName?: string;
   customerEmailSent?: boolean;
   ownerBccSent?: boolean;
+  /**
+   * Email Centre only: the email was handed over but its outcome is not known yet (or it was
+   * skipped as too late). The caller keeps the duplicate-send claim so nothing is sent again
+   * automatically; the Email Centre shows it for review.
+   */
+  outcomeUnknown?: boolean;
 };
+
+/** Email Centre type for the branded Google review request (owner-approved, 7 Dec 2026). */
+export const GOOGLE_REVIEW_EMAIL_TYPE = "google_review";
+/**
+ * No retrospective review requests: through the Email Centre a review email is never sent
+ * more than this long after it fell due (for example an old failed one being retried).
+ */
+export const REVIEW_EMAIL_LATEST_AFTER_DUE_MS = 24 * 60 * 60 * 1000;
 
 function jsonResponse(body: unknown, status: number, origin: string | null) {
   return new Response(JSON.stringify(body), {
@@ -193,10 +212,23 @@ async function sendReviewRequestEmail(
   job: TrackingJobRecord,
   reviewUrl: string,
   recipient: { email: string; name: string },
+  idempotencyKey?: string,
+  centreDeps: EmailCentreDeps = {},
 ): Promise<ReviewEmailSendResult> {
   const customerEmail = recipient.email.trim();
   if (!customerEmail) {
     return { sent: false, error: "Customer email is missing" };
+  }
+
+  // Owner-approved branded review email via the Email Centre once "google_review" is a live
+  // type (EMAIL_CENTRE_LIVE_TYPES). Otherwise the existing sender below runs exactly as before.
+  if (
+    routeToEmailCentre(env, GOOGLE_REVIEW_EMAIL_TYPE, {
+      to: customerEmail,
+      isTest: isPostJourneyTestBooking(job),
+    })
+  ) {
+    return sendReviewRequestViaEmailCentre(env, job, reviewUrl, recipient, idempotencyKey, centreDeps);
   }
 
   const email = buildGoogleReviewRequestEmail(
@@ -212,6 +244,7 @@ async function sendReviewRequestEmail(
     subject: email.subject,
     body: email.text,
     htmlBody: email.html,
+    ...(idempotencyKey ? { idempotencyKey } : {}),
   });
 
   if (!sendResult.sent || sendResult.provider !== "resend") {
@@ -250,6 +283,53 @@ async function sendReviewRequestEmail(
     customerName: recipient.name,
     customerEmailSent: true,
     ownerBccSent,
+  };
+}
+
+/**
+ * Hand the branded review email to the Email Centre. The send key is the same key the old
+ * sender used as its idempotency key, so one journey (or one deliberate owner resend) can only
+ * ever create one Email Centre email: a repeat returns the existing record, never a second copy.
+ */
+export async function sendReviewRequestViaEmailCentre(
+  env: Env,
+  job: TrackingJobRecord,
+  reviewUrl: string,
+  recipient: { email: string; name: string },
+  idempotencyKey: string | undefined,
+  deps: EmailCentreDeps = {},
+): Promise<ReviewEmailSendResult> {
+  const customerEmail = recipient.email.trim();
+  const sendKey = idempotencyKey || reviewRequestIdempotencyKey(job.token);
+  const dueMs = Date.parse(job.reviewRequestDueAt ?? "");
+  const notAfter = Number.isFinite(dueMs) ? new Date(dueMs + REVIEW_EMAIL_LATEST_AFTER_DUE_MS).toISOString() : undefined;
+  const result = await sendCentralEmail(env, deps, {
+    sendKey,
+    type: GOOGLE_REVIEW_EMAIL_TYPE,
+    to: customerEmail,
+    toName: recipient.name,
+    ...(job.paymentReference ? { ref: job.paymentReference } : {}),
+    isTest: isPostJourneyTestBooking(job),
+    email: buildGoogleReviewBrandedEmail({ customerName: recipient.name }, reviewUrl),
+    ownerCopy: true,
+    // A deliberate owner resend has no due-time limit; automatic sends do.
+    ...(notAfter && !sendKey.includes("-resend-") ? { notAfter } : {}),
+  });
+  const base = { provider: "email_centre", customerEmail, customerName: recipient.name, ...(result.id ? { resendId: result.id } : {}) };
+  if (result.status === "accepted" || result.status === "delivered" || result.status === "delivery_delayed") {
+    return { ...base, sent: true, customerEmailSent: true, ownerBccSent: true };
+  }
+  if (result.status === "failed" || result.status === "bounced" || result.status === "complained") {
+    return { ...base, sent: false, customerEmailSent: false, ownerBccSent: false, error: `Email Centre: ${result.error || result.status}`.slice(0, 300) };
+  }
+  // queued / sending / uncertain / needs_review / skipped: outcome unknown or deliberately not sent.
+  return {
+    ...base,
+    sent: false,
+    outcomeUnknown: true,
+    customerEmailSent: false,
+    ownerBccSent: false,
+    error: `Email Centre: ${result.status}${result.error ? ` (${result.error})` : ""}`.slice(0, 300),
   };
 }
 
@@ -306,7 +386,7 @@ async function maybeProcessReviewRequest(
   reviewUrl: string,
   settings: PostJourneyRequestSettings,
 ): Promise<"not_eligible" | "scheduled" | "eligible_skipped" | "sent" | "eligible_error"> {
-  if (job.reviewRequestSentAt?.trim()) {
+  if (reviewSendGuard(job) === "already_sent") {
     return "not_eligible";
   }
   // Golf bookings: one automatic review request, after the final journey only.
@@ -350,6 +430,19 @@ async function maybeProcessReviewRequest(
     return beforeScheduled ? "not_eligible" : "scheduled";
   }
 
+  // Duplicate-send lock. Read the newest saved copy, refuse if it was sent or already claimed,
+  // then save a claim BEFORE anything is handed to WhatsApp or the mail provider. If the worker
+  // stops after sending but before saving "sent", the claim stays and the job is never retried.
+  const latest = (await getTrackingJob(env.TRACKING_STORE!, current.token)) ?? current;
+  const guard = reviewSendGuard(latest);
+  if (guard === "already_sent") return "not_eligible";
+  if (guard === "claimed_needs_review") {
+    console.warn("Review request skipped: an earlier attempt may already have been sent", latest.token);
+    return "eligible_skipped";
+  }
+  current = { ...current, reviewRequestClaimedAt: new Date().toISOString() };
+  await saveTrackingJob(env.TRACKING_STORE!, current);
+
   // WhatsApp review request (approved template only; once per job, even if the email retries).
   await sendReviewRequestWhatsApp(env, {
     jobKey: current.token,
@@ -363,16 +456,35 @@ async function maybeProcessReviewRequest(
     current.reviewRequestFailedAt = new Date().toISOString();
     current.reviewRequestLastError =
       "Customer email is missing on tracking job and paid booking";
+    // Nothing was sent to the email provider, so the claim is released.
+    delete current.reviewRequestClaimedAt;
     // Keep reviewRequestDueAt so a later retry / manual send can still run after email is fixed.
     await saveTrackingJob(env.TRACKING_STORE!, current);
     return "eligible_error";
   }
 
-  current = recipient.job;
-  const sendResult = await sendReviewRequestEmail(env, current, reviewUrl, recipient);
+  current = { ...recipient.job, reviewRequestClaimedAt: current.reviewRequestClaimedAt };
+  const sendResult = await sendReviewRequestEmail(
+    env,
+    current,
+    reviewUrl,
+    recipient,
+    reviewRequestIdempotencyKey(current.token),
+  );
+  if (!sendResult.sent && sendResult.outcomeUnknown) {
+    // Email Centre: handed over but the outcome is not known yet (or skipped as too late).
+    // Keep the claim so it is never sent again automatically; the Email Centre shows it.
+    current.reviewRequestLastError = sendResult.error;
+    await saveTrackingJob(env.TRACKING_STORE!, current);
+    console.warn("Review request handed to the Email Centre; outcome not confirmed", sendResult.error, current.token);
+    return "eligible_skipped";
+  }
   if (!sendResult.sent) {
     current.reviewRequestFailedAt = new Date().toISOString();
     current.reviewRequestLastError = sendResult.error;
+    // The provider did not accept it. Release the claim; the same idempotency key makes any
+    // retry within the provider's window return the first message instead of a second one.
+    delete current.reviewRequestClaimedAt;
     await saveTrackingJob(env.TRACKING_STORE!, current);
     console.error("Review request email failed", sendResult.error, current.token);
     return "eligible_error";
@@ -380,6 +492,7 @@ async function maybeProcessReviewRequest(
 
   current.reviewRequestSentAt = new Date().toISOString();
   current.reviewRequestOwnerBccSent = sendResult.ownerBccSent === true;
+  delete current.reviewRequestClaimedAt;
   delete current.reviewRequestFailedAt;
   delete current.reviewRequestLastError;
   await saveTrackingJob(env.TRACKING_STORE!, current);
@@ -467,6 +580,20 @@ export async function handleReviewRequestSendRequest(
     );
   }
 
+  if (reviewSendGuard(job) === "claimed_needs_review" && !forceResend) {
+    return jsonResponse(
+      {
+        ok: false,
+        claimedNeedsReview: true,
+        error:
+          "An earlier review email attempt for this journey may already have been sent. Check before sending again. Use Resend Email Review Request only if you intentionally want another copy.",
+        reviewRequest: buildReviewRequestSummary(job),
+      },
+      409,
+      origin,
+    );
+  }
+
   if (job.reviewRequestSentAt?.trim() && !forceResend) {
     return jsonResponse(
       {
@@ -508,10 +635,35 @@ export async function handleReviewRequestSendRequest(
   }
 
   current = recipient.job;
-  const sendResult = await sendReviewRequestEmail(env, current, reviewUrl, recipient);
+  const previousSentAt = forceResend ? job.reviewRequestSentAt : undefined;
+  current.reviewRequestClaimedAt = new Date().toISOString();
+  await saveTrackingJob(env.TRACKING_STORE, current);
+  const sendResult = await sendReviewRequestEmail(
+    env,
+    current,
+    reviewUrl,
+    recipient,
+    reviewRequestIdempotencyKey(current.token, previousSentAt),
+  );
+  if (!sendResult.sent && sendResult.outcomeUnknown) {
+    // Email Centre: outcome not known yet. Keep the claim (no automatic second copy).
+    current.reviewRequestLastError = sendResult.error;
+    await saveTrackingJob(env.TRACKING_STORE, current);
+    return jsonResponse(
+      {
+        ok: false,
+        claimedNeedsReview: true,
+        error: `The review email was handed to the Email Centre but its outcome is not confirmed yet (${sendResult.error}). Check the Email Centre before sending again.`,
+        reviewRequest: buildReviewRequestSummary(current),
+      },
+      202,
+      origin,
+    );
+  }
   if (!sendResult.sent) {
     current.reviewRequestFailedAt = new Date().toISOString();
     current.reviewRequestLastError = sendResult.error;
+    delete current.reviewRequestClaimedAt;
     // Keep journey completed and reviewRequestDueAt — only review status changes.
     await saveTrackingJob(env.TRACKING_STORE, current);
     return jsonResponse(
@@ -528,6 +680,7 @@ export async function handleReviewRequestSendRequest(
 
   current.reviewRequestSentAt = new Date().toISOString();
   current.reviewRequestOwnerBccSent = sendResult.ownerBccSent === true;
+  delete current.reviewRequestClaimedAt;
   delete current.reviewRequestFailedAt;
   delete current.reviewRequestLastError;
   await saveTrackingJob(env.TRACKING_STORE, current);
