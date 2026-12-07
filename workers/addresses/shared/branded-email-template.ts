@@ -31,6 +31,9 @@ const SANS = "'Helvetica Neue',Helvetica,Arial,sans-serif";
 /** Brand sans (Manrope on the website). Mail apps without it fall back to Helvetica/Arial. */
 /** A flat gradient: Gmail/iOS dark mode recolours plain navy backgrounds but leaves background images alone. */
 const NAVY_FIXED = `background-color:${BRAND_NAVY};background-image:linear-gradient(${BRAND_NAVY},${BRAND_NAVY});`;
+/** Same trick for a pale surround: Gmail/iOS turns a plain pale colour dark instead of pale blue. */
+const SURROUND_LIGHT = "#E9EEF4";
+const LIGHT_FIXED = `background-color:${SURROUND_LIGHT};background-image:linear-gradient(${SURROUND_LIGHT},${SURROUND_LIGHT});`;
 const BRAND_SANS = "Manrope,'Helvetica Neue',Helvetica,Arial,sans-serif";
 
 export const BRAND_WEBSITE_URL = "https://www.myairporttaxini.co.uk";
@@ -89,6 +92,8 @@ export type BrandedEmailSpec = {
    * subheadline instead of the serif, compact spacing, and a small logo image above the headline.
    */
   compactSans?: boolean;
+  /** Review-request layout: pale surround instead of navy (fallback if a mail app turns navy pale). */
+  lightSurround?: boolean;
   headerIconUrl?: string;
   headerIconAlt?: string;
   /** Leave the WhatsApp line out of the footer (HTML and plain text). */
@@ -182,7 +187,7 @@ function compactClosingHtml(items: string[]): string {
   const [first, ...rest] = items;
   return `<p style="margin:0 0 12px;text-align:center;font:13px/1.5 ${SANS};color:${MUTED};">${escapeEmailHtml(first)}</p>` +
     (rest.length
-      ? `<div style="border-top:1px solid ${LINE};padding-top:12px;">${rest.map((p) => `<p style="margin:0 0 8px;text-align:center;font:600 15px/1.5 ${SANS};color:${INK};">${escapeEmailHtml(p)}</p>`).join("")}</div>`
+      ? `<div style="border-top:1px solid ${LINE};padding-top:12px;">${rest.map((p, i) => `<p style="margin:0 0 8px;text-align:center;font:${i === 0 ? "700 15px" : "400 14px"}/1.5 ${SANS};color:${INK};">${escapeEmailHtml(p)}</p>`).join("")}</div>`
       : "");
 }
 
@@ -210,7 +215,7 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
     ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:4px 0 18px;"><tr><td style="border-left:4px solid ${BRAND_EMERALD};background:#F7FBF8;padding:12px 14px;font:14px/1.55 ${SANS};color:${INK};">${escapeEmailHtml(s.note)}</td></tr></table>`
     : "";
   const button = s.button && s.prominentButton
-    ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:${s.compactSans ? "4px 0 10px" : "10px 0 14px"};"><tr><td align="center" style="background:${BRAND_EMERALD};border-radius:14px;" bgcolor="${BRAND_EMERALD}"><a href="${escapeEmailHtml(safeUrl(s.button.url))}" style="display:block;padding:${s.compactSans ? "17px 20px" : "20px 24px"};font:800 18px/1.2 ${s.compactSans ? BRAND_SANS : SANS};color:${BRAND_NAVY};-webkit-text-fill-color:${BRAND_NAVY};text-align:center;text-decoration:none;">${escapeEmailHtml(s.button.label)}</a></td></tr></table>`
+    ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:${s.compactSans ? "4px 0 10px" : "10px 0 14px"};"><tr><td align="center" style="background-color:${BRAND_EMERALD};background-image:linear-gradient(${BRAND_EMERALD},${BRAND_EMERALD});border-radius:14px;" bgcolor="${BRAND_EMERALD}"><a href="${escapeEmailHtml(safeUrl(s.button.url))}" style="display:block;padding:${s.compactSans ? "17px 20px" : "20px 24px"};font:800 18px/1.2 ${s.compactSans ? BRAND_SANS : SANS};color:${BRAND_NAVY};-webkit-text-fill-color:${BRAND_NAVY};text-align:center;text-decoration:none;">${escapeEmailHtml(s.button.label)}</a></td></tr></table>`
     : s.button
     ? `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:6px 0 18px;"><tr><td style="background:${BRAND_EMERALD};border-radius:12px;" bgcolor="${BRAND_EMERALD}"><a href="${escapeEmailHtml(safeUrl(s.button.url))}" style="display:inline-block;padding:15px 28px;font:700 16px/1.2 ${SANS};color:${BRAND_NAVY};-webkit-text-fill-color:${BRAND_NAVY};text-decoration:none;">${escapeEmailHtml(s.button.label)}</a></td></tr></table>`
     : "";
@@ -227,9 +232,9 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
 <meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapeEmailHtml(s.subject)}</title>
 <style>:root{color-scheme:light;supported-color-schemes:light}body{margin:0;padding:0;background:${BRAND_NAVY}}
 @media (max-width:520px){.card{border-radius:0!important}.pad{padding-left:20px!important;padding-right:20px!important}h1{font-size:24px!important}.lab{width:42%!important}}</style></head>
-<body style="margin:0;${s.compactSans ? NAVY_FIXED : `background:${BRAND_NAVY};`}" bgcolor="${BRAND_NAVY}">
+<body style="margin:0;${s.compactSans ? (s.lightSurround ? LIGHT_FIXED : NAVY_FIXED) : `background:${BRAND_NAVY};`}" bgcolor="${BRAND_NAVY}">
 <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">${escapeEmailHtml(s.preheader ?? "")}</div>
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="${s.compactSans ? NAVY_FIXED : `background:${BRAND_NAVY};`}" bgcolor="${BRAND_NAVY}"><tr><td align="center" style="${s.compactSans ? `${NAVY_FIXED}padding:16px 10px;` : "padding:24px 10px;"}" bgcolor="${BRAND_NAVY}">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="${s.compactSans ? (s.lightSurround ? LIGHT_FIXED : NAVY_FIXED) : `background:${BRAND_NAVY};`}" bgcolor="${BRAND_NAVY}"><tr><td align="center" style="${s.compactSans ? `${s.lightSurround ? LIGHT_FIXED : NAVY_FIXED}padding:16px 10px;` : "padding:24px 10px;"}" bgcolor="${BRAND_NAVY}">
 <table role="presentation" class="card" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:${BRAND_WHITE};border-radius:18px;overflow:hidden;" bgcolor="${BRAND_WHITE}">
 <tr><td align="center" style="${s.compactSans ? NAVY_FIXED : `background:${BRAND_NAVY};`}padding:0;line-height:0;font-size:0;" bgcolor="${BRAND_NAVY}">
 <a href="${BRAND_WEBSITE_URL}/" style="text-decoration:none;display:block;"><img src="${BRAND_HEADER_IMAGE_URL}" alt="My Airport Taxi NI" width="600" style="display:block;width:100%;max-width:600px;height:auto;margin:0 auto;border:0;color:${BRAND_WHITE};font:700 16px ${SANS};"></a></td></tr>
@@ -247,6 +252,7 @@ WhatsApp <a href="${WHATSAPP_HREF}" style="color:${BRAND_EMERALD};text-decoratio
 <a href="${BRAND_WEBSITE_URL}/terms/" style="color:#C9D4E2;">Terms</a> · <a href="${BRAND_WEBSITE_URL}/privacy/" style="color:#C9D4E2;">Privacy</a>${unsubscribe}</div>
 </td></tr></table></td></tr></table></body></html>`;
 
+  const finalHtml = s.compactSans ? html.replace(/ bgcolor="[^"]*"/g, "") : html;
   const lines: string[] = [s.headline, ...(s.subheadline ? [s.subheadline] : []), "", ...(s.status ? [s.status.text, ""] : []), ...s.paragraphs.flatMap((p) => [p, ""])];
   if (s.journeys) {
     lines.push(s.journeys.title);
@@ -265,5 +271,5 @@ WhatsApp <a href="${WHATSAPP_HREF}" style="color:${BRAND_EMERALD};text-decoratio
   lines.push("My Airport Taxi NI", BRAND_WEBSITE_LABEL);
   if (!s.hideWhatsApp) lines.push(`WhatsApp ${BRAND_WHATSAPP_HANDLE}`);
   if (s.unsubscribeUrl) lines.push("", `Unsubscribe: ${safeUrl(s.unsubscribeUrl)}`);
-  return { subject: s.subject, html, text: lines.join("\n") };
+  return { subject: s.subject, html: finalHtml, text: lines.join("\n") };
 }

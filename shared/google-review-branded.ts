@@ -18,7 +18,7 @@ export function reviewFirstName(fullName: string | undefined | null): string {
 export function buildGoogleReviewBrandedEmail(
   details: { customerName: string },
   reviewUrl: string,
-  options: { iconUrl?: string } = {},
+  options: { iconUrl?: string; lightSurround?: boolean } = {},
 ): RenderedBrandedEmail {
   const name = reviewFirstName(details.customerName);
   return renderBrandedEmail({
@@ -42,6 +42,7 @@ export function buildGoogleReviewBrandedEmail(
     omitSignoff: true,
     hideWhatsApp: true,
     compactSans: true,
+    ...(options.lightSurround ? { lightSurround: true } : {}),
     headerIconUrl: options.iconUrl ?? GOOGLE_G_ICON_URL,
     headerIconAlt: "Google",
     footnote: "Professional. Reliable. Personal.",

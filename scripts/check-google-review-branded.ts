@@ -61,6 +61,22 @@ ok("outer and footer navy use a flat gradient image so mail dark modes cannot tu
   const n = (e.html.match(/background-image:linear-gradient\(#071C38,#071C38\)/g) ?? []).length;
   assert.ok(n >= 4, `gradient navy used ${n} times`);
 });
+ok("closing lines: first bold 700, second regular 400 and smaller", () => {
+  assert.match(e.html, /font:700 15px\/1\.5[^"]*;color:#071C38;">Thank you for supporting a local business\./);
+  assert.match(e.html, /font:400 14px\/1\.5[^"]*;color:#071C38;">We look forward to welcoming you again\./);
+});
+ok("emerald button keeps #2FBF4A (colour plus gradient fallback) with navy text", () => {
+  assert.match(e.html, /background-color:#2FBF4A;background-image:linear-gradient\(#2FBF4A,#2FBF4A\)/);
+});
+ok("no bgcolor attributes in this layout (Gmail iOS inverts them), navy as colour + gradient", () => {
+  assert.doesNotMatch(e.html, / bgcolor=/);
+});
+ok("pale-surround fallback variant keeps navy header/footer inside the card", () => {
+  const l = buildGoogleReviewBrandedEmail({ customerName: "Sarah" }, url, { lightSurround: true });
+  assert.match(l.html, /<body style="margin:0;background-color:#E9EEF4;/);
+  assert.match(l.html, /background-image:linear-gradient\(#071C38,#071C38\);padding:18px 24px 20px/);
+  assert.match(l.html, /Leave a Google Review/);
+});
 ok("no phone number, tel link, WhatsApp, offer or tip request", () => {
   for (const part of [e.html, e.text]) {
     assert.doesNotMatch(part, PHONE_NUMBER_PATTERN);
