@@ -3,12 +3,10 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
-import HeroSlideshow from "@/components/HeroSlideshow";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import BelfastEventsList from "@/components/BelfastEventsList";
-import PopularEventPicker from "@/components/PopularEventPicker";
 import { SITE } from "@/lib/data";
-import { LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
+import { LANDING_PAGE_MAIN_CLASS } from "@/lib/landing-page-layout";
 import {
   BESPOKE_PUBLIC_PAGES_ENABLED,
   BUSINESS_CLASS_REQUEST_PATH,
@@ -34,18 +32,19 @@ import {
 import { bookingHelpWhatsAppUrl } from "@/lib/booking-help-whatsapp";
 import { loadBuildTimeBelfastEvents } from "@/lib/belfast-events-snapshot";
 import { getBreadcrumbJsonLd, getFaqPageJsonLd, getServiceAreaJsonLd } from "@/lib/structured-data";
-import { getEventsDesign3HeroImageUrl } from "@/lib/events-design3-hero";
 import { BELFAST_VENUES } from "../../../shared/belfast-events";
 
 // Instant-quote copy with the page's own Concerts & Events quote tool (owner, 16 Nov 2026).
 // The request form stays off on this page, previews included.
-const FORMS = false && BESPOKE_PUBLIC_PAGES_ENABLED;
-const EVENTS_HUB_H1 = FORMS ? REQUEST_H1 : EVENTS_HUB_INSTANT_H1;
-const EVENTS_HUB_INTRO = FORMS ? REQUEST_INTRO : EVENTS_HUB_INSTANT_INTRO;
-const EVENTS_HUB_SEO_TITLE = FORMS ? REQUEST_SEO_TITLE : EVENTS_HUB_INSTANT_SEO_TITLE;
-const EVENTS_HUB_SEO_DESCRIPTION = FORMS ? REQUEST_SEO_DESCRIPTION : EVENTS_HUB_INSTANT_SEO_DESCRIPTION;
-const EVENT_STEPS = FORMS ? REQUEST_STEPS : EVENT_INSTANT_STEPS;
-const EVENT_FAQS = FORMS ? REQUEST_FAQS : EVENT_INSTANT_FAQS;
+// Personalised requests replace the instant calculator on this page (owner, Dec 2026).
+// Title, meta description and H1 are deliberately unchanged (SEO protected).
+const FORMS = true;
+const EVENTS_HUB_H1 = EVENTS_HUB_INSTANT_H1;
+const EVENTS_HUB_INTRO = REQUEST_INTRO;
+const EVENTS_HUB_SEO_TITLE = EVENTS_HUB_INSTANT_SEO_TITLE;
+const EVENTS_HUB_SEO_DESCRIPTION = EVENTS_HUB_INSTANT_SEO_DESCRIPTION;
+const EVENT_STEPS = REQUEST_STEPS;
+const EVENT_FAQS = REQUEST_FAQS;
 
 export function generateMetadata(): Metadata {
   if (!EVENTS_HUB_PUBLIC_ENABLED) {
@@ -84,47 +83,42 @@ export default async function BelfastEventsHubPage() {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(serviceLd) }} />
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} />
       <Header />
-      <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} data-belfast-events-hub>
-        {/* The quote form offers the venue when a customer selects an event below. */}
-        <HeroSlideshow
-          heading="Taxis to Concerts & Events"
-          headingSubject="Concerts & Events"
-          intro="Fixed-price taxis to concerts, sport and shows in Belfast and Dublin. Tap a popular event to fill the venue, or enter your hotel as the pickup or drop-off."
-          navId="events"
-          quoteCardTitle="Concerts & Events"
-          eventChoices={<PopularEventPicker initialEvents={initialEvents} />}
-          journey={{ eventTransfer: true, bookingIntroduction: "Book your event transfer in just a few clicks." }}
-          design3TownHero
-          desktopRoomy
-          design3HeroImageUrl={getEventsDesign3HeroImageUrl()}
-        />
-        <div className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 lg:px-8">
+      <main className={LANDING_PAGE_MAIN_CLASS} data-belfast-events-hub>
+        <div className="mx-auto max-w-6xl px-4 pt-6 sm:px-6 lg:px-8">
+          <section data-events-request-hero className="overflow-hidden rounded-3xl px-6 py-10 sm:px-12 sm:py-14" style={{ background: "linear-gradient(135deg,#071C38 0%,#0C2A52 100%)", color: "#FFFFFF" }}>
+            <h1 className="max-w-3xl text-4xl font-bold sm:text-5xl" style={{ color: "#FFFFFF", WebkitTextFillColor: "#FFFFFF", textWrap: "balance" }}>
+              Taxis to <span style={{ color: "#2FBF4A", WebkitTextFillColor: "#2FBF4A" }}>Concerts &amp; Events</span>
+            </h1>
+            <p className="mt-5 max-w-2xl text-lg leading-relaxed" style={{ color: "rgba(255,255,255,.85)", WebkitTextFillColor: "rgba(255,255,255,.85)" }}>
+              Private transport to and from concerts, sport and shows. Tell us where you are going and when, and we send you a personal quotation. Choose address, hotel or airport, with a different return journey and collections after midnight.
+            </p>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <Link href={EVENT_TRANSFER_REQUEST_PATH} data-events-hero-cta className="inline-flex min-h-12 items-center rounded-full px-6 text-sm font-extrabold" style={{ background: "#2FBF4A", color: "#071C38", WebkitTextFillColor: "#071C38" }}>
+                Request a Personalised Quote
+              </Link>
+              {BESPOKE_PUBLIC_PAGES_ENABLED ? (
+                <Link href="/events/garth-brooks-ireland-2027/" className="inline-flex min-h-12 items-center rounded-full border-2 px-6 text-sm font-bold" style={{ borderColor: "rgba(255,255,255,.5)", color: "#FFFFFF", WebkitTextFillColor: "#FFFFFF" }}>
+                  Garth Brooks Irish Tour 2027
+                </Link>
+              ) : null}
+            </div>
+            <p className="mt-4 text-sm" style={{ color: "rgba(255,255,255,.7)", WebkitTextFillColor: "rgba(255,255,255,.7)" }}>All journeys are subject to availability and our approval of the price. A request is not a booking.</p>
+          </section>
+        </div>
+        <div className="mx-auto max-w-6xl px-4 pt-4 sm:px-6 lg:px-8">
           <LandingBreadcrumbs items={[{ name: "Home", href: "/" }, { name: "Concerts & Events" }]} />
 
           <header className="mt-6 max-w-3xl">
             <p className="text-sm font-semibold uppercase tracking-widest text-emerald">Belfast &amp; Dublin events</p>
             <h2 className="mt-2 text-2xl font-bold text-white sm:text-3xl">{EVENTS_HUB_H1}</h2>
             <p className="mt-5 text-lg leading-relaxed text-white/70">{EVENTS_HUB_INTRO}</p>
-            {/* Instant price for standard journeys; personalised transport for groups, complex itineraries
-                and special requirements (owner, 7 Dec 2026). */}
             <div className="mt-6 flex flex-wrap items-center gap-3">
-              <a
-                href="#quote"
-                className="inline-flex min-h-12 items-center rounded-full bg-[#2fbf4a] px-6 text-sm font-extrabold text-[#071c38] [-webkit-text-fill-color:#071c38] hover:bg-[#28a83f]"
-              >
-                Get My Event Quote
-              </a>
-              <a
-                href="/contact/email/"
-                className="inline-flex min-h-12 items-center rounded-full border-2 !border-[#071c38] !bg-transparent px-6 text-sm font-bold !text-[#071c38] [-webkit-text-fill-color:#071c38] hover:!border-[#16803c]"
-              >
-                Request Personalised Transport
-              </a>
+              <Link href={EVENT_TRANSFER_REQUEST_PATH} className="inline-flex min-h-12 items-center rounded-full bg-emerald px-6 text-sm font-extrabold text-navy [-webkit-text-fill-color:#071c38] hover:bg-emerald-dark">
+                Request a Personalised Quote
+              </Link>
             </div>
             <p className="mt-4 max-w-2xl text-sm leading-relaxed text-white/70">
-              <strong className="text-white">Instant quote:</strong> a fixed price you can book online for a standard journey to or from the venue.{" "}
-              <strong className="text-white">Personalised transport:</strong> for larger groups, several stops or special requirements, tell us what you need and we
-              reply with a personalised quote. Prefer to message?{" "}
+              Prefer to message?{" "}
               <a
                 href={bookingHelpWhatsAppUrl("Hi, I'd like a price for an event transfer.")}
                 target="_blank"
@@ -234,8 +228,8 @@ export default async function BelfastEventsHubPage() {
             <h2 className="text-lg font-bold text-white">Flying instead?</h2>
             <p className="mt-2 text-sm leading-relaxed text-white/75">
               Airport transfers have instant fixed prices, including our Business Class option.{" "}
-              <Link href="#quote" className="font-semibold text-emerald underline">
-                Get an instant airport quote
+              <Link href="/" className="font-semibold text-emerald underline">
+                Get an instant airport quote on our homepage
               </Link>
             </p>
             <p data-dublin-route-links className="mt-2 text-sm leading-relaxed text-white/75">

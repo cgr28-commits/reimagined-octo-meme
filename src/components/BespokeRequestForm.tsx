@@ -136,7 +136,7 @@ function openNativePicker(input: HTMLInputElement & { showPicker?: () => void })
   }
 }
 
-type ScheduleFieldProps = {
+export type ScheduleFieldProps = {
   id: string;
   kind: "date" | "time";
   label: string;
@@ -154,7 +154,7 @@ type ScheduleFieldProps = {
  * and the time opens the Design 3 hour/minute selector (D3TimePicker, unchanged).
  * Desktop and the classic mobile design keep the browser's own date and time boxes.
  */
-function ScheduleField({ id, kind, label, value, onChange, design3, invalid, describedBy, min }: ScheduleFieldProps) {
+export function ScheduleField({ id, kind, label, value, onChange, design3, invalid, describedBy, min }: ScheduleFieldProps) {
   const Icon = kind === "date" ? Calendar : Clock;
   if (!design3) {
     return (

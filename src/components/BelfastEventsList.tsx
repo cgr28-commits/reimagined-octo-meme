@@ -29,7 +29,8 @@ import { eventCityForArea, type EventCity } from "../../shared/belfast-events";
  * Each event goes to the Events page's own instant quote tool (venue pre-filled as a picked
  * address) and WhatsApp — owner, 16 Nov 2026. The request form stays off here, even on previews.
  */
-const FORMS = false && BESPOKE_PUBLIC_PAGES_ENABLED;
+// Events now use personalised requests, not the instant calculator (owner, Dec 2026).
+const FORMS = true;
 const CITY_LABELS: Record<EventCity, string> = { belfast: "Belfast", dublin: "Dublin" };
 
 type Filter = "all" | BelfastEventCategory;
@@ -192,7 +193,7 @@ export default function BelfastEventsList({ initialEvents }: { initialEvents: Be
                       className="btn-primary inline-flex min-h-11 items-center rounded-full px-5 text-sm font-bold"
                       aria-label={`Request a transfer for ${e.title}`}
                     >
-                      Request a transfer
+                      Request a Personalised Quote
                     </Link>
                   ) : (
                     <span className="text-sm text-white/60">Transfers can&apos;t be requested for this event.</span>

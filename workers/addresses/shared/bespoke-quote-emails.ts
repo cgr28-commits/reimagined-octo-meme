@@ -92,6 +92,10 @@ export function journeyLines(record: BespokeQuoteRecord): Array<[string, string]
   ];
   if (j.returnJourney && j.returnDate && j.returnTime) {
     lines.push(["Return", `${formatUkDate(j.returnDate)} at ${j.returnTime}`]);
+    if (j.returnLeg) {
+      lines.push(["Return pickup", j.returnLeg.pickupAddress]);
+      lines.push(["Return destination", j.returnLeg.destinationAddress]);
+    }
   }
   if (j.additionalStops.length > 0) lines.push(["Additional stops", j.additionalStops.join("; ")]);
   lines.push(["Passengers", String(j.passengers)]);

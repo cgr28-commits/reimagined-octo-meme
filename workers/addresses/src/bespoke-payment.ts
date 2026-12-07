@@ -28,6 +28,7 @@ import {
   type SumUpCheckoutDetails,
 } from "../shared/sumup-checkout";
 import { formatPaidAmount, type PaidBookingDetails } from "../shared/booking-notifications";
+import { formatUkDate } from "../shared/uk-time";
 import {
   BUSINESS_CLASS_REQUEST_SERVICE_LABELS,
   BESPOKE_QUOTE_CATEGORY_LABELS,
@@ -36,6 +37,7 @@ import {
   parseBespokeCheckoutReference,
   type BespokePaymentEntry,
   type BespokeQuoteRecord,
+  eventReturnLegOf,
 } from "../shared/bespoke-quote";
 import {
   buildBespokeBookingConfirmationEmail,
@@ -137,11 +139,13 @@ export function buildBespokeBookingDetails(record: BespokeQuoteRecord): PaidBook
     dropoffLabel: j.destinationAddress,
     ...(j.pickupPlaceId ? { pickupPlaceId: j.pickupPlaceId } : {}),
     ...(j.destinationPlaceId ? { dropoffPlaceId: j.destinationPlaceId } : {}),
-    returnJourney: j.returnJourney,
+    // A return that is NOT the reverse of the outward journey (event requests) is recorded as its
+    // own calendar entry and in the notes, never as an automatic reverse return a driver could follow.
+    returnJourney: j.returnJourney && !j.returnLeg,
     tripDate: j.date,
     tripTime: j.time,
-    returnDate: j.returnJourney ? (j.returnDate ?? "") : "",
-    returnTime: j.returnJourney ? (j.returnTime ?? "") : "",
+    returnDate: j.returnJourney && !j.returnLeg ? (j.returnDate ?? "") : "",
+    returnTime: j.returnJourney && !j.returnLeg ? (j.returnTime ?? "") : "",
     flightNumber: j.flightNumber ?? "",
     passengers: j.passengers,
     suitcases: 0,
@@ -156,11 +160,14 @@ export function buildBespokeBookingDetails(record: BespokeQuoteRecord): PaidBook
   };
 }
 
-function bookingNotes(record: BespokeQuoteRecord): string {
+export function bookingNotes(record: BespokeQuoteRecord): string {
   const j = record.journey;
   return [
     `Bespoke ${BESPOKE_QUOTE_CATEGORY_LABELS[record.category]} — manually priced quotation ${record.reference} (v${record.quote?.version ?? "?"}).`,
     record.event ? `Event: ${record.event.title}, ${record.event.venue}, ${record.event.date}.` : "",
+    eventReturnLegOf(j)
+      ? `RETURN LEG (different route): ${formatUkDate(j.returnDate ?? "")} at ${j.returnTime ?? ""}, collect from ${j.returnLeg!.pickupAddress} and take to ${j.returnLeg!.destinationAddress}.`
+      : "",
     j.additionalStops.length ? `Stops: ${j.additionalStops.join("; ")}.` : "",
     j.luggage ? `Luggage: ${j.luggage}.` : "",
     j.specialRequirements ? `Requirements: ${j.specialRequirements}.` : "",
@@ -566,7 +573,7 @@ async function completeBespokeBookingLeased(
         // claim stays and the owner reviews (Retry calendar looks up first).
         const step = await claimCalendarStep(env, reference, payment.paymentReference);
         if (step.claimed) {
-          const calendar = await logBespokeBookingCalendar(env, booking, amountLabel, payment.paymentReference).catch(
+          const calendar = await logBespokeBookingCalendar(env, booking, amountLabel, payment.paymentReference, eventReturnLegOf(record.journey)).catch(
             (error: unknown) => ({ status: "uncertain" as const, eventIds: [] as string[], error: error instanceof Error ? error.message : "calendar error" }),
           );
           if (calendar.status === "logged") {
@@ -848,7 +855,7 @@ async function retryBespokeCalendarClaimed(
   const paid = await getPaidBookingRecord(store, payment.paymentReference);
   if (!paid) return { ok: false, status: "no_booking_record", eventIds: [] };
   if ((paid.calendarEventIds ?? []).length > 0) return { ok: true, status: "already_logged", eventIds: paid.calendarEventIds ?? [] };
-  const calendar = await logBespokeBookingCalendar(rawEnv, buildBespokeBookingDetails(record), formatPaidAmount(payment.amountGbp), payment.paymentReference).catch(
+  const calendar = await logBespokeBookingCalendar(rawEnv, buildBespokeBookingDetails(record), formatPaidAmount(payment.amountGbp), payment.paymentReference, eventReturnLegOf(record.journey)).catch(
     (error: unknown) => ({ status: "uncertain" as const, eventIds: [] as string[], error: error instanceof Error ? error.message : "calendar error" }),
   );
   if (calendar.status !== "logged") return { ok: false, status: calendar.status, eventIds: [] };

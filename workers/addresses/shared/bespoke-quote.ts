@@ -228,11 +228,40 @@ const TEXT_LIMITS = {
 // Record shape
 // ---------------------------------------------------------------------------
 
+/** What kind of place an event journey starts or ends at (customer's own description). */
+export const EVENT_PLACE_KINDS = ["address", "hotel", "airport"] as const;
+export type EventPlaceKind = (typeof EVENT_PLACE_KINDS)[number];
+
+/** Which parts of the night the customer asked us to cover. */
+export const EVENT_SERVICE_LEGS = ["to_event", "from_event"] as const;
+export type EventServiceLeg = (typeof EVENT_SERVICE_LEGS)[number];
+
+/**
+ * An event return journey that does NOT simply reverse the outward one (for example the
+ * guests are collected from the venue and taken to a different hotel). When absent, a
+ * return journey is the reverse of the outward journey, exactly as before.
+ */
+export type EventReturnLeg = {
+  pickupAddress: string;
+  pickupPlaceId?: string;
+  pickupKind?: EventPlaceKind;
+  destinationAddress: string;
+  destinationPlaceId?: string;
+  destinationKind?: EventPlaceKind;
+};
+
 export type BespokeQuoteJourney = {
   pickupAddress: string;
   pickupPlaceId?: string;
+  /** Event requests: hotel, address or airport (informational). */
+  pickupKind?: EventPlaceKind;
   destinationAddress: string;
   destinationPlaceId?: string;
+  destinationKind?: EventPlaceKind;
+  /** Event requests: the return journey when it is not the reverse of the outward one. */
+  returnLeg?: EventReturnLeg;
+  /** Event requests: what was asked for, in journey order (outward first). */
+  serviceLegs?: EventServiceLeg[];
   /** Europe/London YYYY-MM-DD */
   date: string;
   /** Europe/London HH:MM */
@@ -559,6 +588,55 @@ export function validateBespokeQuoteRequest(
 
   const groupVehicleRequested = category === "event" ? readBool(input.groupVehicleRequested) : false;
 
+  // Event legs: place kinds, what was asked for, and a return that is not the reverse.
+  const readKind = (field: string): EventPlaceKind | undefined => {
+    const v = input[field];
+    if (v === undefined || v === null || v === "") return undefined;
+    if (typeof v === "string" && (EVENT_PLACE_KINDS as readonly string[]).includes(v)) return v as EventPlaceKind;
+    errors[field] = "Choose Address, Hotel or Airport.";
+    return undefined;
+  };
+  let pickupKind: EventPlaceKind | undefined;
+  let destinationKind: EventPlaceKind | undefined;
+  let serviceLegs: EventServiceLeg[] | undefined;
+  let returnLeg: EventReturnLeg | undefined;
+  if (category === "event") {
+    pickupKind = readKind("pickupKind");
+    destinationKind = readKind("destinationKind");
+    if (input.serviceLegs !== undefined && input.serviceLegs !== null) {
+      const raw = input.serviceLegs;
+      if (!Array.isArray(raw) || raw.length > EVENT_SERVICE_LEGS.length * 2) errors.serviceLegs = "Choose what transport you need.";
+      else {
+        const legs = raw.filter((x): x is EventServiceLeg => (EVENT_SERVICE_LEGS as readonly string[]).includes(x as string));
+        if (legs.length !== raw.length) errors.serviceLegs = "Choose what transport you need.";
+        else serviceLegs = Array.from(new Set(legs));
+      }
+    }
+    const rp = text("returnPickupAddress", TEXT_LIMITS.address, false, "Return pickup");
+    const rd = text("returnDestinationAddress", TEXT_LIMITS.address, false, "Return destination");
+    if (returnJourney && (rp || rd)) {
+      if (rp.length < 3) errors.returnPickupAddress = "Please enter where we collect you for the return.";
+      if (rd.length < 3) errors.returnDestinationAddress = "Please enter where the return journey ends.";
+      const rpId = cleanText(input.returnPickupPlaceId, 300);
+      const rdId = cleanText(input.returnDestinationPlaceId, 300);
+      const rpKind = readKind("returnPickupKind");
+      const rdKind = readKind("returnDestinationKind");
+      const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+      // Exactly the reverse of the outward journey is the ordinary return: store nothing extra.
+      const isReverse = same(rp, destinationAddress) && same(rd, pickupAddress);
+      if (!isReverse && rp.length >= 3 && rd.length >= 3) {
+        returnLeg = {
+          pickupAddress: rp,
+          ...(rpId && !isTooLong(rpId) && PLACE_ID.test(rpId) ? { pickupPlaceId: rpId } : {}),
+          ...(rpKind ? { pickupKind: rpKind } : {}),
+          destinationAddress: rd,
+          ...(rdId && !isTooLong(rdId) && PLACE_ID.test(rdId) ? { destinationPlaceId: rdId } : {}),
+          ...(rdKind ? { destinationKind: rdKind } : {}),
+        };
+      }
+    }
+  }
+
   // Category specifics
   let serviceType: BusinessClassRequestServiceType | undefined;
   let event: BespokeQuoteEventInfo | undefined;
@@ -602,6 +680,10 @@ export function validateBespokeQuoteRequest(
         ...(destinationPlaceId && !isTooLong(destinationPlaceId) && PLACE_ID.test(destinationPlaceId)
           ? { destinationPlaceId }
           : {}),
+        ...(pickupKind ? { pickupKind } : {}),
+        ...(destinationKind ? { destinationKind } : {}),
+        ...(returnLeg ? { returnLeg } : {}),
+        ...(serviceLegs && serviceLegs.length ? { serviceLegs } : {}),
         date,
         time,
         returnJourney,
@@ -1643,6 +1725,9 @@ export type BespokeQuotePublicView = {
     returnJourney: boolean;
     returnDate?: string;
     returnTime?: string;
+    /** Only when the return is not the reverse of the outward journey. */
+    returnPickupAddress?: string;
+    returnDestinationAddress?: string;
     passengers: number;
     additionalStops: string[];
   };
@@ -1689,6 +1774,12 @@ export function toBespokeQuotePublicView(record: BespokeQuoteRecord, now: Date):
       returnJourney: record.journey.returnJourney,
       ...(record.journey.returnJourney
         ? { returnDate: record.journey.returnDate, returnTime: record.journey.returnTime }
+        : {}),
+      ...(record.journey.returnJourney && record.journey.returnLeg
+        ? {
+            returnPickupAddress: record.journey.returnLeg.pickupAddress,
+            returnDestinationAddress: record.journey.returnLeg.destinationAddress,
+          }
         : {}),
       passengers: record.journey.passengers,
       additionalStops: [...record.journey.additionalStops],
@@ -1796,3 +1887,12 @@ export function toBespokeQuoteOwnerView(record: BespokeQuoteRecord) {
     estimatedProfitGbp: bespokeEstimatedProfitGbp(record),
   };
 }
+
+/** The return journey of an event request when it is not simply the reverse of the outward one. */
+export function eventReturnLegOf(journey: BespokeQuoteJourney): (EventReturnLeg & { date: string; time: string }) | null {
+  if (!journey.returnJourney || !journey.returnLeg || !journey.returnDate || !journey.returnTime) return null;
+  return { ...journey.returnLeg, date: journey.returnDate, time: journey.returnTime };
+}
+
+/** One line per customer-facing place kind, e.g. "Hotel". */
+export const EVENT_PLACE_KIND_LABELS: Record<EventPlaceKind, string> = { address: "Address", hotel: "Hotel", airport: "Airport" };
