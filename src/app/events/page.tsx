@@ -37,7 +37,7 @@ import { getBreadcrumbJsonLd, getFaqPageJsonLd, getServiceAreaJsonLd } from "@/l
 import { getEventsDesign3HeroImageUrl } from "@/lib/events-design3-hero";
 import { BELFAST_VENUES } from "../../../shared/belfast-events";
 
-// Instant-quote copy with the page's own Events & Concerts quote tool (owner, 16 Nov 2026).
+// Instant-quote copy with the page's own Concerts & Events quote tool (owner, 16 Nov 2026).
 // The request form stays off on this page, previews included.
 const FORMS = false && BESPOKE_PUBLIC_PAGES_ENABLED;
 const EVENTS_HUB_H1 = FORMS ? REQUEST_H1 : EVENTS_HUB_INSTANT_H1;
@@ -87,11 +87,11 @@ export default async function BelfastEventsHubPage() {
       <main className={LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} data-belfast-events-hub>
         {/* The quote form offers the venue when a customer selects an event below. */}
         <HeroSlideshow
-          heading="Taxis to Events & Concerts"
-          headingSubject="Events & Concerts"
+          heading="Taxis to Concerts & Events"
+          headingSubject="Concerts & Events"
           intro="Fixed-price taxis to concerts, sport and shows in Belfast and Dublin. Tap a popular event to fill the venue, or enter your hotel as the pickup or drop-off."
           navId="events"
-          quoteCardTitle="Events & Concerts"
+          quoteCardTitle="Concerts & Events"
           eventChoices={<PopularEventPicker initialEvents={initialEvents} />}
           journey={{ eventTransfer: true, bookingIntroduction: "Book your event transfer in just a few clicks." }}
           design3TownHero
@@ -99,28 +99,42 @@ export default async function BelfastEventsHubPage() {
           design3HeroImageUrl={getEventsDesign3HeroImageUrl()}
         />
         <div className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 lg:px-8">
-          <LandingBreadcrumbs items={[{ name: "Home", href: "/" }, { name: "Events" }]} />
+          <LandingBreadcrumbs items={[{ name: "Home", href: "/" }, { name: "Concerts & Events" }]} />
 
           <header className="mt-6 max-w-3xl">
             <p className="text-sm font-semibold uppercase tracking-widest text-emerald">Belfast &amp; Dublin events</p>
             <h2 className="mt-2 text-2xl font-bold text-white sm:text-3xl">{EVENTS_HUB_H1}</h2>
             <p className="mt-5 text-lg leading-relaxed text-white/70">{EVENTS_HUB_INTRO}</p>
+            {/* Instant price for standard journeys; personalised transport for groups, complex itineraries
+                and special requirements (owner, 7 Dec 2026). */}
             <div className="mt-6 flex flex-wrap items-center gap-3">
+              <a
+                href="#quote"
+                className="inline-flex min-h-12 items-center rounded-full bg-[#2fbf4a] px-6 text-sm font-extrabold text-[#071c38] [-webkit-text-fill-color:#071c38] hover:bg-[#28a83f]"
+              >
+                Get My Event Quote
+              </a>
+              <a
+                href="/contact/email/"
+                className="inline-flex min-h-12 items-center rounded-full border-2 !border-[#071c38] !bg-transparent px-6 text-sm font-bold !text-[#071c38] [-webkit-text-fill-color:#071c38] hover:!border-[#16803c]"
+              >
+                Request Personalised Transport
+              </a>
+            </div>
+            <p className="mt-4 max-w-2xl text-sm leading-relaxed text-white/70">
+              <strong className="text-white">Instant quote:</strong> a fixed price you can book online for a standard journey to or from the venue.{" "}
+              <strong className="text-white">Personalised transport:</strong> for larger groups, several stops or special requirements, tell us what you need and we
+              reply with a personalised quote. Prefer to message?{" "}
               <a
                 href={bookingHelpWhatsAppUrl("Hi, I'd like a price for an event transfer.")}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-h-12 items-center rounded-full border border-white/20 px-6 text-sm font-semibold text-white/80 hover:border-emerald/40 hover:text-emerald"
+                className="font-semibold text-emerald underline underline-offset-2"
               >
-                WhatsApp us
+                WhatsApp @belfasttaxi
               </a>
-              <a
-                href="/contact/"
-                className="inline-flex min-h-12 items-center rounded-full border border-white/20 px-6 text-sm font-semibold text-white/80 hover:border-emerald/40 hover:text-emerald"
-              >
-                Contact us
-              </a>
-            </div>
+              .
+            </p>
           </header>
 
           <section aria-labelledby="how-it-works" className="mt-12">

@@ -20,8 +20,8 @@ export const BC_HERO = {
   headlineLines: ["Business Class.", "Beyond the Ordinary."],
   copy:
     "Executive airport transfers, corporate journeys and premium private travel across Belfast, Northern Ireland and beyond. Professional service, thoughtful attention to detail and a more refined way to travel.",
-  primaryCta: "Request an Executive Quote",
-  secondaryCta: "Explore Our Services",
+  primaryCta: "Request My Business Class Quote",
+  secondaryCta: "Chat on WhatsApp",
 } as const;
 
 export const BC_INTRO = {
@@ -140,7 +140,7 @@ export const BC_WHY = {
 } as const;
 
 export const BC_ENQUIRY = {
-  eyebrow: "Request an Executive Quote",
+  eyebrow: "Your Business Class quote",
   headline: "Your Journey. Exceptionally Considered.",
   copy:
     "Tell us about your journey and we’ll prepare a personalised quotation based on your travel requirements.",

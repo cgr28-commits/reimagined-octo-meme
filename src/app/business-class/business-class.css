@@ -1,12 +1,12 @@
 /* Business Class page (/business-class/) — every rule is scoped to .bc-page so the
-   rest of the site is unaffected. Champagne gold (#C8AD79) is used sparingly; the
+   rest of the site is unaffected. Brand emerald (#2FBF4A; owner 7 Dec 2026 — replaces champagne gold) is used sparingly; the
    brand emerald stays the action colour. */
 
 .bc-page {
   --bc-navy: #071c38;
   --bc-midnight: #040d1b;
-  --bc-gold: #c8ad79;
-  --bc-gold-soft: #e9dcc0;
+  --bc-gold: #2fbf4a;
+  --bc-gold-soft: #a8e6b4;
   --bc-emerald: #2fbf4a;
   --bc-ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -24,7 +24,7 @@
   color: var(--bc-gold);
 }
 .bc-page .bc-eyebrow--navy {
-  color: #8a6f3c;
+  color: #16803c;
 }
 .bc-page .bc-eyebrow__line {
   display: inline-block;
@@ -305,7 +305,7 @@
 .bc-page .bc-select {
   appearance: none;
   padding-right: 2.75rem;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M6 8l4 4 4-4' stroke='%23C8AD79' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M6 8l4 4 4-4' stroke='%232FBF4A' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 1rem center;
   background-size: 1.1rem;
@@ -391,7 +391,7 @@
   left: 0;
   width: 100%;
   height: 1px;
-  background: #8a6f3c;
+  background: #16803c;
   transition: transform 0.35s var(--bc-ease);
 }
 .bc-page .bc-faq__icon::after {
@@ -549,18 +549,18 @@ html:root:root:root:root:root:root body main.bc-page .bc-c-n { color: #071c38 !i
 html:root:root:root:root:root:root body main.bc-page .bc-c-n75 { color: rgba(7, 28, 56, 0.8) !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-c-n70 { color: rgba(7, 28, 56, 0.76) !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-c-n65 { color: rgba(7, 28, 56, 0.72) !important; }
-html:root:root:root:root:root:root body main.bc-page .bc-c-gold { color: #c8ad79 !important; }
-html:root:root:root:root:root:root body main.bc-page .bc-c-gold-soft { color: #e9dcc0 !important; }
-html:root:root:root:root:root:root body main.bc-page .bc-c-gold-deep { color: #8a6f3c !important; }
+html:root:root:root:root:root:root body main.bc-page .bc-c-gold { color: #2fbf4a !important; }
+html:root:root:root:root:root:root body main.bc-page .bc-c-gold-soft { color: #a8e6b4 !important; }
+html:root:root:root:root:root:root body main.bc-page .bc-c-gold-deep { color: #16803c !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-c-em { color: #2fbf4a !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-c-label { color: #dce4ee !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-c-err { color: #ffb4ab !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-c-err-soft { color: #ffd7d2 !important; }
-html:root:root:root:root:root:root body main.bc-page .bc-hover-gold:hover { color: #c8ad79 !important; }
+html:root:root:root:root:root:root body main.bc-page .bc-hover-gold:hover { color: #2fbf4a !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-hover-w80:hover { color: rgba(255, 255, 255, 0.85) !important; }
-html:root:root:root:root:root:root body main.bc-page .bc-eyebrow { color: #c8ad79 !important; }
-html:root:root:root:root:root:root body main.bc-page .bc-eyebrow--navy { color: #8a6f3c !important; }
-html:root:root:root:root:root:root body main.bc-page .bc-hero__eyebrow { color: #c8ad79 !important; }
+html:root:root:root:root:root:root body main.bc-page .bc-eyebrow { color: #2fbf4a !important; }
+html:root:root:root:root:root:root body main.bc-page .bc-eyebrow--navy { color: #16803c !important; }
+html:root:root:root:root:root:root body main.bc-page .bc-hero__eyebrow { color: #2fbf4a !important; }
 
 html:root:root:root:root:root:root body main.bc-page .bc-eyebrow__sep { margin: 0 0.9em !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-pill {
@@ -582,7 +582,7 @@ html:root:root:root:root:root:root body main.bc-page .bc-btn-primary {
 }
 html:root:root:root:root:root:root body main.bc-page .bc-btn-primary:hover { background: #2fbf4a !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-btn-ghost { color: #fff !important; -webkit-text-fill-color: #fff; }
-html:root:root:root:root:root:root body main.bc-page .bc-link { color: #e9dcc0 !important; }
+html:root:root:root:root:root:root body main.bc-page .bc-link { color: #a8e6b4 !important; }
 
 /* Form controls (dark card) */
 html:root:root:root:root:root:root body main.bc-page .bc-input {
@@ -606,7 +606,7 @@ html:root:root:root:root:root:root body main.bc-page .bc-input:focus {
 }
 html:root:root:root:root:root:root body main.bc-page .bc-input[aria-invalid="true"] { border-color: #ff8a80 !important; }
 html:root:root:root:root:root:root body main.bc-page .bc-select {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M6 8l4 4 4-4' stroke='%23C8AD79' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none'%3E%3Cpath d='M6 8l4 4 4-4' stroke='%232FBF4A' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
   background-repeat: no-repeat !important;
   background-position: right 1rem center !important;
   background-size: 1.1rem !important;

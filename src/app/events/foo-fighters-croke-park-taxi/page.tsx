@@ -22,11 +22,11 @@ export default function FooFightersTransferPage() {
     <main className="mx-auto flex min-h-[50vh] max-w-xl flex-col justify-center px-5 py-24 text-white">
       <h1 className="text-2xl font-bold">Foo Fighters concert taxis</h1>
       <p className="mt-3 text-base leading-relaxed text-white/80">
-        Concert quotes now live on the Events &amp; Concerts page. Use the Foo Fighters box in the quote tool to fill in Croke Park and the concert date.
+        Concert quotes now live on the Concerts &amp; Events page. Use the Foo Fighters box in the quote tool to fill in Croke Park and the concert date.
       </p>
       <p className="mt-6">
         <Link href={EVENTS_HUB_PATH} className="btn-primary inline-flex min-h-12 items-center rounded-full px-5 text-sm font-bold">
-          Open Events &amp; Concerts
+          Open Concerts &amp; Events
         </Link>
       </p>
       <p className="mt-4 text-sm text-white/55">

@@ -88,7 +88,7 @@ const MORE_JOURNEYS = [
   { href: "/belfast-cruise-terminal-transfers/", label: "Cruise port" },
   { href: "/belfast-grand-central-station-taxi/", label: "Train station" },
   // Only while the Events pages are switched on; otherwise this link would 404.
-  ...(EVENTS_HUB_PUBLIC_ENABLED ? [{ href: EVENTS_HUB_PATH, label: "Events & concerts" }] : []),
+  ...(EVENTS_HUB_PUBLIC_ENABLED ? [{ href: EVENTS_HUB_PATH, label: "Concerts & Events" }] : []),
 ];
 
 function HomepageMoreJourneys() {

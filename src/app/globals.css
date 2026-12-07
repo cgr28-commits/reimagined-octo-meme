@@ -9864,11 +9864,22 @@ html[data-mobile-d3] .quote-flow[data-quote-presentation]:not([data-d3-render]) 
   html:root:root:root:root:root:root:root:not([data-mobile-d3]):has(header[data-site-header] .quote-header-logo-wide) body { --desktop-header-extra: 4rem; }
 }
 }
-/* 1200–1279px: the menu has one more link (Golf Transfers beside Tours, owner 6 Dec 2026);
-   slightly tighter gaps keep the row inside the header on small desktops. */
+/* Menu link gaps (owner 6–7 Dec 2026: Golf Transfers added, "Events" renamed "Concerts & Events"):
+   slightly tighter gaps keep the ten links on one row inside the header at every desktop width. */
+@media (min-width: 1440px) {
+@layer base {
+  html:root:root:root:root:root:root:root:not([data-mobile-d3]) header[data-site-header] .desktop-shell:has(> a > .quote-header-logo-wide) > nav { column-gap: 2rem !important; }
+}
+}
+@media (min-width: 1280px) and (max-width: 1439.98px) {
+@layer base {
+  html:root:root:root:root:root:root:root:not([data-mobile-d3]) header[data-site-header] .desktop-shell:has(> a > .quote-header-logo-wide) > nav { column-gap: 1.3125rem !important; }
+}
+}
 @media (min-width: 1200px) and (max-width: 1279.98px) {
 @layer base {
-  html:root:root:root:root:root:root:root:not([data-mobile-d3]) header[data-site-header] .desktop-shell:has(> a > .quote-header-logo-wide) > nav { column-gap: 1.375rem !important; }
+  html:root:root:root:root:root:root:root:not([data-mobile-d3]) header[data-site-header] .desktop-shell:has(> a > .quote-header-logo-wide) > nav { column-gap: 1.125rem !important; }
+  html:root:root:root:root:root:root:root:not([data-mobile-d3]) header[data-site-header] .desktop-shell:has(> a > .quote-header-logo-wide) > nav > a { font-size: 0.875rem !important; }
 }
 }
 

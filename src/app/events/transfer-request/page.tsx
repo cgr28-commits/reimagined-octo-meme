@@ -39,7 +39,7 @@ export default async function EventTransferRequestPage() {
           />
           <div className="mt-6 grid gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
             <div className="min-w-0">
-              <p className="text-sm font-semibold uppercase tracking-widest text-emerald">Event transfer</p>
+              <p className="text-sm font-semibold uppercase tracking-widest text-emerald">Concerts &amp; Events</p>
               <h1 className="mt-2 text-3xl font-bold text-white sm:text-4xl">Request an event transfer</h1>
               <p className="mt-4 text-base leading-relaxed text-white/70">
                 Tell us about your event and journey. We&apos;ll check availability and email you a personal fixed quotation, usually within a day.

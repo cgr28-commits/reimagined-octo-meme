@@ -116,7 +116,7 @@ export const ALL_NAV_LINKS = [
   { label: "Long-Distance Transfers", href: "/long-distance-transfers/", service: "addressToAddress" as const },
   { label: "Locations", href: "/locations/", service: "addressToAddress" as const },
   { label: "Train Station", href: "/belfast-grand-central-station-taxi/", service: null },
-  { label: "Events", href: "/events/", service: null },
+  { label: "Concerts & Events", href: "/events/", service: null },
   { label: "Cruise Transfers", href: "/belfast-cruise-terminal-transfers/", service: null },
   { label: "Tours", href: "/tours/", service: "dayTrips" as const },
   { label: "Vehicles", href: "/#vehicles", service: null },
@@ -536,7 +536,7 @@ export const FAQS = [
   {
     question: "Do you do taxis to concerts and events?",
     answer:
-      "Yes. We do fixed-price, pre-booked taxis to and from concerts, matches, shows and festivals in Belfast and Dublin. Upcoming events are listed on our Events page (myairporttaxini.co.uk/events). For big events availability is limited, so booking early is advisable.",
+      "Yes. We do fixed-price, pre-booked taxis to and from concerts, matches, shows and festivals in Belfast and Dublin. Upcoming events are listed on our Concerts & Events page (myairporttaxini.co.uk/events). For big events availability is limited, so booking early is advisable.",
   },
   {
     question: "Do you provide child seats or booster seats?",
