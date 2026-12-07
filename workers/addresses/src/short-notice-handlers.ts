@@ -120,6 +120,15 @@ import {
   SHORT_NOTICE_PAYMENT_EMAIL_TYPE,
 } from "../shared/payment-link-emails-branded";
 
+/**
+ * A held alternative-time offer is never sent once its offered pickup time (Europe/London) has
+ * passed. (The offer has no separate deadline of its own; if one is added, use the earlier.)
+ */
+export function alternativeOfferNotAfter(record: { offeredDate?: string; offeredTime?: string }): string | undefined {
+  const pickup = parseLondonLocalDateTime(record.offeredDate ?? "", record.offeredTime ?? "");
+  return pickup ? pickup.toISOString() : undefined;
+}
+
 /** Email Centre send key: one per approval / offer; a deliberate resend names the earlier send. */
 export function paymentEmailSendKey(base: string, resendOf?: string): string {
   return `${base}${resendOf?.trim() ? `-resend-${resendOf.trim()}` : ""}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 190);
@@ -358,6 +367,7 @@ export async function sendAlternativeOfferEmail(
       ref: record.reference,
       email: buildShortNoticeAlternativeOfferBrandedEmail(altDetails),
       ownerCopy: true,
+      ...(alternativeOfferNotAfter(record) ? { notAfter: alternativeOfferNotAfter(record) } : {}),
       relevance: { kind: "short_notice_alternative", ref: `${record.reference}|${record.offeredAt ?? ""}` },
     });
     const ok = r.status === "accepted" || r.status === "delivered" || r.status === "delivery_delayed";

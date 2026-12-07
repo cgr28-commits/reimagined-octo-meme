@@ -9,7 +9,12 @@
  *     a resend while the first is still unconfirmed never makes a second copy;
  *  P4 held emails re-check before sending: paid, expired, cancelled, declined or superseded
  *     quotes / offers never generate a payment or offer email; still payable → sent once;
- *  P5 never sent after the payment deadline / quote expiry (time limit as a second guard).
+ *  P5 never sent after the payment deadline / quote expiry (time limit as a second guard);
+ *  P6 alternative pickup time: cutoff = the offered pickup time in Europe/London (GMT and BST);
+ *     a held offer still valid is sent once; the same offer still marked open but past its pickup
+ *     time is skipped;
+ *  P7 removing a type from the live list moves NEW emails back to the old sender but does not
+ *     pause an email already queued in the Email Centre (it is still sent once, after its checks).
  *
  * Run: npx tsx scripts/check-email-stage2b.ts
  */
@@ -18,7 +23,7 @@ import { EmailLedger } from "../workers/addresses/src/email-ledger-do";
 import { EmailIndex } from "../workers/addresses/src/email-index-do";
 import { centralEmailStatus, runEmailCentreSweep, type EmailCentreEnv } from "../workers/addresses/src/email-centre";
 import { emailStillRelevant } from "../workers/addresses/src/email-centre-wiring";
-import { sendAlternativeOfferEmail, sendPaymentLinkEmail } from "../workers/addresses/src/short-notice-handlers";
+import { alternativeOfferNotAfter, sendAlternativeOfferEmail, sendPaymentLinkEmail } from "../workers/addresses/src/short-notice-handlers";
 import { sendA2aPaymentEmail } from "../workers/addresses/src/a2a-quote-handlers";
 import { saveShortNoticeBooking } from "../workers/addresses/src/short-notice-store";
 import { saveA2aQuoteRequest } from "../workers/addresses/src/a2a-quote-store";
@@ -294,6 +299,52 @@ async function main() {
   const s = await centralEmailStatus(env, "aq-MATNI-AQ-0004-2026-12-07T21-40-00-000Z");
   assert.equal(s, "skipped");
   console.log("OK  P5 never sent after the payment deadline / quote expiry");
+
+  // P6 — alternative pickup time cutoff (Europe/London).
+  assert.equal(alternativeOfferNotAfter({ offeredDate: "2026-12-08", offeredTime: "07:15" }), "2026-12-08T07:15:00.000Z", "winter: GMT");
+  assert.equal(alternativeOfferNotAfter({ offeredDate: "2027-07-08", offeredTime: "07:15" }), "2027-07-08T06:15:00.000Z", "summer: BST");
+  const london = (ms: number) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+    return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
+  };
+  const soon = london(now().getTime() + 45 * 60_000);
+  const later2 = london(now().getTime() + 5 * 3600_000);
+  busy = true;
+  const altValid = snRecord({ reference: "MAT-9701", status: "SHORT_NOTICE_ALTERNATIVE_OFFERED", offeredAt: "o1", offeredDate: later2.date, offeredTime: later2.time, acceptToken: "a".repeat(40) });
+  const altPast = snRecord({ reference: "MAT-9702", status: "SHORT_NOTICE_ALTERNATIVE_OFFERED", offeredAt: "o2", offeredDate: soon.date, offeredTime: soon.time, acceptToken: "a".repeat(40) });
+  for (const r of [altValid, altPast]) {
+    await saveShortNoticeBooking(KV, r);
+    await sendAlternativeOfferEmail(env as never, r, ACCEPT);
+  }
+  busy = false;
+  // An hour later: both offers are STILL marked open; MAT-9702's offered pickup has passed.
+  clock.offsetMs += 60 * 60_000;
+  await runEmailCentreSweep(env, sweepDeps);
+  await runEmailCentreSweep(env, sweepDeps);
+  assert.equal(centre.filter((c) => c.key.includes("MAT-9701")).length, 1, "still valid → sent once");
+  assert.equal(centre.filter((c) => c.key.includes("MAT-9702")).length, 0, "pickup passed → never sent");
+  assert.equal(await centralEmailStatus(env, "sn-MAT-9702-alt-o2"), "skipped");
+  // The status check alone also refuses it (in case of no time limit, e.g. an older record).
+  assert.equal((await emailStillRelevant(env as never, { kind: "short_notice_alternative", ref: "MAT-9702|o2" }, now())).ok, false);
+  assert.equal((await emailStillRelevant(env as never, { kind: "short_notice_alternative", ref: "MAT-9701|o1" }, now())).ok, true);
+  console.log("OK  P6 alternative offer: cutoff = offered pickup (Europe/London, GMT/BST); valid → sent once; open but past pickup → skipped");
+
+  // P7 — rollback does not pause already-queued emails.
+  busy = true;
+  const q7 = aqRecord({ reference: "MATNI-AQ-0007", quoteApprovedAt: "2026-12-07T23:00:00.000Z", quoteExpiresAt: inHours(3) });
+  await saveA2aQuoteRequest(KV, q7);
+  await sendA2aPaymentEmail(env as never, q7, AQPAY);
+  busy = false;
+  const rolledBack = { ...env, EMAIL_CENTRE_LIVE_TYPES: "short_notice_payment,short_notice_alternative" }; // personal_quote removed
+  const oldBefore = old.length;
+  await sendA2aPaymentEmail(rolledBack as never, aqRecord({ reference: "MATNI-AQ-0008", quoteApprovedAt: "x" }), AQPAY);
+  assert.equal(old.length, oldBefore + 1, "a NEW personalised quote now uses the old sender");
+  clock.offsetMs += 20 * 60_000;
+  await runEmailCentreSweep(rolledBack, sweepDeps);
+  await runEmailCentreSweep(rolledBack, sweepDeps);
+  assert.equal(centre.filter((c) => c.key.includes("AQ-0007")).length, 1, "the already-queued one is NOT paused: still sent once by the Email Centre");
+  assert.equal(old.length, oldBefore + 1, "and never a second copy from the old sender");
+  console.log("OK  P7 removing a type: new emails → old sender; already-queued emails are not paused (sent once, after their checks)");
 
   console.log("\nAll Stage 2 group 2 part 1 checks passed.");
 }

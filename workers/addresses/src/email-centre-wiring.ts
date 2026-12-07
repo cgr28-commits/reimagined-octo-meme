@@ -13,6 +13,7 @@ import { getShortNoticeByReference } from "./short-notice-store";
 import { getSavedQuoteByToken } from "./saved-quote-store";
 import { activeSavedQuoteHeldPrice, isSavedQuoteExpired } from "../shared/saved-quote";
 import { isShortNoticePayable } from "../shared/short-notice-booking";
+import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { getA2aQuoteByReference } from "./a2a-quote-store";
 import { isA2aQuotePayable } from "../shared/a2a-personalised-quote";
 
@@ -56,6 +57,8 @@ export async function emailStillRelevant(
     }
     if (record.status !== "SHORT_NOTICE_ALTERNATIVE_OFFERED") return { ok: false, reason: `request is now ${record.status}` };
     if ((record.offeredAt ?? "") !== stamp) return { ok: false, reason: "superseded by a newer offer" };
+    const pickup = parseLondonLocalDateTime(record.offeredDate ?? "", record.offeredTime ?? "");
+    if (pickup && pickup.getTime() <= now.getTime()) return { ok: false, reason: "offered pickup time has passed" };
     return { ok: true };
   }
   if (relevance.kind === "a2a_quote_payable") {
