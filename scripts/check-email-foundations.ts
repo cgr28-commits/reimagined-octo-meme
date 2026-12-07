@@ -21,6 +21,7 @@ import {
   runEmailCentreSweep,
   sendCentralEmail,
   type EmailCentreEnv,
+  routeToEmailCentre,
 } from "../workers/addresses/src/email-centre";
 
 // ---------------------------------------------------------------------------
@@ -963,7 +964,17 @@ async function main() {
   }
 
   console.log("=== E13. Live emails untouched: off in production; no existing sender uses the Email Centre ===");
-  assert.match(readFileSync("workers/addresses/wrangler.toml", "utf8"), /EMAIL_CENTRE_ENABLED = "0"/);
+  {
+    // Production is OFF, except during an owner-approved stage, which must also set the exact
+    // routing restrictions (verified against all four gates further down).
+    const toml = readFileSync("workers/addresses/wrangler.toml", "utf8");
+    const on = toml.match(/^EMAIL_CENTRE_ENABLED = "([^"]*)"/m)?.[1];
+    assert.ok(on === "0" || on === "1", "EMAIL_CENTRE_ENABLED is set explicitly");
+    if (on === "1") {
+      assert.match(toml, /^EMAIL_CENTRE_TYPES = "golf_ack"$/m, "on only with golf_ack routing");
+      assert.match(toml, /^EMAIL_CENTRE_ALLOWLIST = "colinrice876@gmail\.com"$/m, "on only with the owner's test address allowlisted");
+    }
+  }
   // Staging proof routes: preview Worker only, never the live one.
   assert.doesNotMatch(readFileSync("workers/addresses/wrangler.toml", "utf8"), /EMAIL_CENTRE_TEST_HOOKS|EMAIL_CENTRE_PROOF_KEY/, "no proof hooks in the live config");
   const proofImporters = execSync(`grep -rl 'preview-email-proof' workers/addresses/src shared src || true`, { encoding: "utf8" }).split("\n").filter(Boolean);
@@ -990,7 +1001,28 @@ async function main() {
     assert.equal((handlers.match(/sendCentralEmail\(/g) ?? []).length, 1, "one hand-over point");
     assert.match(handlers, /routeToEmailCentre\(env as unknown as EmailCentreEnv, centre\.type/, "the hand-over is gated by routeToEmailCentre");
     assert.equal((handlers.match(/type: "golf_ack"/g) ?? []).length, 1, "golf_ack is the only type handed over");
-    assert.doesNotMatch(readFileSync("workers/addresses/wrangler.toml", "utf8"), /EMAIL_CENTRE_TYPES|EMAIL_CENTRE_ALLOWLIST/, "Stage 1 routing is not configured in production");
+    // Production routing: either not configured, or exactly the owner-approved Stage 1 live test
+    // (golf_ack only, allowlist = the owner's test address only). Checked against all four gates.
+    const toml = readFileSync("workers/addresses/wrangler.toml", "utf8");
+    const prodVar = (name: string) => toml.match(new RegExp(`^${name} = "([^"]*)"`, "m"))?.[1];
+    const prod = {
+      EMAIL_CENTRE_ENABLED: prodVar("EMAIL_CENTRE_ENABLED"),
+      EMAIL_CENTRE_TYPES: prodVar("EMAIL_CENTRE_TYPES"),
+      EMAIL_CENTRE_ALLOWLIST: prodVar("EMAIL_CENTRE_ALLOWLIST"),
+    };
+    if (prod.EMAIL_CENTRE_TYPES !== undefined || prod.EMAIL_CENTRE_ALLOWLIST !== undefined) {
+      assert.equal(prod.EMAIL_CENTRE_TYPES, "golf_ack", "production routes golf_ack only");
+      assert.equal(prod.EMAIL_CENTRE_ALLOWLIST, "colinrice876@gmail.com", "production allowlist = the owner's test address only");
+      const testEmails = prodVar("GOLF_TEST_EMAILS") ?? "";
+      assert.ok(testEmails.split(",").includes("colinrice876@gmail.com"), "the allowlisted address is a golf test address");
+      const live = { ...prod, EMAIL_LEDGER: {} as DurableObjectNamespace, EMAIL_INDEX: {} as DurableObjectNamespace } as never; // both bound in wrangler.toml
+      assert.equal(routeToEmailCentre(live, "golf_ack", { to: "colinrice876@gmail.com", isTest: true }), prod.EMAIL_CENTRE_ENABLED === "1", "gate 1: on/off");
+      assert.equal(routeToEmailCentre(live, "golf_quotation", { to: "colinrice876@gmail.com", isTest: true }), false, "gate 2: other types stay on the old sender");
+      assert.equal(routeToEmailCentre(live, "golf_ack", { to: "colinrice876@gmail.com", isTest: false }), false, "gate 3: a real (non-test) enquiry stays on the old sender");
+      assert.equal(routeToEmailCentre(live, "golf_ack", { to: "bookings@myairporttaxini.co.uk", isTest: true }), false, "gate 4: another test address stays on the old sender");
+      assert.equal(routeToEmailCentre(live, "golf_ack", { to: "customer@example.com", isTest: false }), false, "a real customer stays on the old sender");
+      console.log(`OK  production routing = Stage 1 live test (enabled=${prod.EMAIL_CENTRE_ENABLED}): golf_ack, owner test address only; 4 gates verified`);
+    }
   }
   const changed = execSync("git diff --name-only origin/main...HEAD -- workers/addresses/src/worker-email.ts shared/booking-notifications.ts shared/bespoke-quote-emails.ts shared/business-email.ts workers/addresses/src/owner-inbox-handlers.ts workers/addresses/src/owner-inbox-store.ts || true", { encoding: "utf8" }).trim();
   assert.equal(changed, "", `existing email senders, templates and the inbox are unchanged: ${changed}`);

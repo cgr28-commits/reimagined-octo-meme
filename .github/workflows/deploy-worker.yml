@@ -86,6 +86,7 @@ jobs:
           GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON }}
           WEB3FORMS_ACCESS_KEY: ${{ secrets.WEB3FORMS_ACCESS_KEY }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          RESEND_EMAIL_EVENTS_SECRET: ${{ secrets.RESEND_EMAIL_EVENTS_SECRET }}
           SUMUP_API_KEY: ${{ secrets.SUMUP_API_KEY }}
           SUMUP_MERCHANT_CODE: ${{ secrets.SUMUP_MERCHANT_CODE }}
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
@@ -152,6 +153,12 @@ jobs:
             printf '%s' "$RESEND_API_KEY" | npx wrangler secret put RESEND_API_KEY
           else
             echo "::notice::RESEND_API_KEY not set — add it under GitHub Actions secrets for preferred branded customer invoices via Resend."
+          fi
+          if [ -n "$RESEND_EMAIL_EVENTS_SECRET" ]; then
+            echo "Syncing RESEND_EMAIL_EVENTS_SECRET (Email Centre delivery webhook)…"
+            printf '%s' "$RESEND_EMAIL_EVENTS_SECRET" | npx wrangler secret put RESEND_EMAIL_EVENTS_SECRET
+          else
+            echo "::notice::RESEND_EMAIL_EVENTS_SECRET not set — the Email Centre delivery webhook stays closed (404)."
           fi
           if [ -n "$SUMUP_API_KEY" ] && [ -n "$SUMUP_MERCHANT_CODE" ]; then
             echo "Syncing SumUp secrets…"
