@@ -1068,6 +1068,8 @@ export async function sendShortNoticeRequestReceivedEmail(
       // Never a late acknowledgement: if it is held (e.g. sending allowance) it is skipped, not
       // sent, once the request could already have been approved, declined or expired.
       notAfter: shortNoticeAckNotAfter(record, deps.now ? deps.now() : new Date()),
+      // If held, re-checked before sending: only while the request still awaits approval.
+      relevance: { kind: "short_notice_awaiting", ref: record.reference },
     });
     const sent = r.status === "accepted" || r.status === "delivered" || r.status === "delivery_delayed";
     return sent ? { sent: true } : { sent: false, error: `Email Centre: ${r.status}${r.error ? ` (${r.error})` : ""}` };
