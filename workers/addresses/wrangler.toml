@@ -59,6 +59,14 @@ class_name = "ShortNoticeDecisionCoordinator"
 name = "BESPOKE_QUOTE_COORDINATOR"
 class_name = "BespokeQuoteCoordinator"
 
+[[durable_objects.bindings]]
+name = "EMAIL_LEDGER"
+class_name = "EmailLedger"
+
+[[durable_objects.bindings]]
+name = "EMAIL_INDEX"
+class_name = "EmailIndex"
+
 [[migrations]]
 tag = "v1-refund-coordinator"
 new_sqlite_classes = ["RefundCoordinator"]
@@ -90,6 +98,17 @@ new_sqlite_classes = ["ShortNoticeDecisionCoordinator"]
 [[migrations]]
 tag = "v7-bespoke-quote-coordinator"
 new_sqlite_classes = ["BespokeQuoteCoordinator"]
+
+# Email Centre foundations (6 Dec 2026): one EmailLedger instance per customer email.
+# Additive: creates the new class only. Unused unless EMAIL_CENTRE_ENABLED = "1".
+[[migrations]]
+tag = "v8-email-ledger"
+new_sqlite_classes = ["EmailLedger"]
+
+# Email Centre index + background schedule (replaces the KV mirror and the cron scans).
+[[migrations]]
+tag = "v9-email-index"
+new_sqlite_classes = ["EmailIndex"]
 
 [build]
 command = "node ../../scripts/sync-worker-shared.mjs && npm run typecheck"
@@ -141,6 +160,8 @@ GOLF_ENQUIRIES_ENABLED = "1"
 # Golf online payment + automatic paid golf bookings: OFF until Stripe sandbox end-to-end
 # testing passes (owner, 6 Dec 2026). Golf quotes are accepted by contacting us meanwhile.
 GOLF_PAYMENTS_ENABLED = "0"
+# Email Centre foundations: OFF. Each migration stage is switched on separately with owner approval.
+EMAIL_CENTRE_ENABLED = "0"
 # Public Events page list (/events/public) without the bespoke request forms (owner, 15 Nov 2026).
 EVENTS_HUB_PUBLIC = "1"
 # Phone receptionist: allow Send Booking Link + Provisional Booking on live Fonio tools.

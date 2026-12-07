@@ -17,14 +17,18 @@
  */
 
 import worker from "./index";
+import { handlePreviewEmailProof } from "./preview-email-proof";
+import { EmailIndex } from "./email-index-do";
 import { corsHeaders } from "../shared/google-places";
 
-export { RefundCoordinator, QuoteLeadCoordinator, MeetGreetCoordinator, ConsentLedger, BespokeQuoteCoordinator } from "./index";
+export { RefundCoordinator, QuoteLeadCoordinator, MeetGreetCoordinator, ConsentLedger, BespokeQuoteCoordinator, EmailLedger, EmailIndex } from "./index";
 
 type PreviewEnv = Record<string, unknown> & {
   PREVIEW_ENVIRONMENT?: string;
   STRIPE_SECRET_KEY?: string;
   PREVIEW_EMAIL_ALLOWLIST?: string;
+  /** Isolated Resend test only: the owner's Resend login email (staging secret, set per run). */
+  EMAIL_TEST_INBOX?: string;
   PREVIEW_EXTRA_ALLOWED_HOSTS?: string;
   /** The ONE website allowed to call this preview Worker (exact https origin, no wildcard). */
   PREVIEW_SITE_ORIGIN?: string;
@@ -95,7 +99,7 @@ function emailsIn(value: unknown): string[] {
 }
 
 export function installPreviewOutboundGuard(env: PreviewEnv): void {
-  const signature = `${env.PREVIEW_EMAIL_ALLOWLIST ?? ""}|${env.PREVIEW_EXTRA_ALLOWED_HOSTS ?? ""}`;
+  const signature = `${env.PREVIEW_EMAIL_ALLOWLIST ?? ""}|${env.PREVIEW_EXTRA_ALLOWED_HOSTS ?? ""}|${env.EMAIL_TEST_INBOX ?? ""}`;
   if (installedFor === signature) return;
   baseFetch = baseFetch ?? globalThis.fetch.bind(globalThis);
   const allowedHosts = new Set<string>([
@@ -111,6 +115,9 @@ export function installPreviewOutboundGuard(env: PreviewEnv): void {
       .map((a) => a.trim().toLowerCase())
       .filter(Boolean),
   );
+  // Isolated Resend test: ONLY mail from Resend's test domain (onboarding@resend.dev, which
+  // Resend itself delivers to the account's own login address only) to that one inbox.
+  const testInbox = String(env.EMAIL_TEST_INBOX ?? "").trim().toLowerCase();
   const block = (host: string, reason: string): Response => {
     previewBlockedCalls.push({ host, reason });
     console.warn("[preview] blocked outbound call", host, reason);
@@ -137,7 +144,10 @@ export function installPreviewOutboundGuard(env: PreviewEnv): void {
         return block(host, "unreadable email payload");
       }
       const recipients = [...emailsIn(payload.to), ...emailsIn(payload.cc), ...emailsIn(payload.bcc)];
-      if (recipients.length === 0 || recipients.some((r) => !testers.has(r))) {
+      const fromAddress = emailsIn(payload.from)[0] ?? "";
+      const isolatedTest =
+        Boolean(testInbox) && fromAddress === "onboarding@resend.dev" && recipients.length === 1 && recipients[0] === testInbox;
+      if (!isolatedTest && (recipients.length === 0 || recipients.some((r) => !testers.has(r)))) {
         return block(host, `recipient not in PREVIEW_EMAIL_ALLOWLIST (${recipients.join(", ") || "none"})`);
       }
     }
@@ -152,6 +162,19 @@ function refuse(reason: string): Response {
     headers: { "Content-Type": "application/json" },
   });
 }
+
+// Email Centre background work runs from a Durable Object alarm, outside fetch/scheduled:
+// apply the same preview checks and outbound guard there too, before anything can send.
+const productionSweep = EmailIndex.sweepRunner;
+EmailIndex.sweepRunner = async (env, opts) => {
+  const problem = previewMisconfiguration(env as PreviewEnv);
+  if (problem) {
+    console.error("[preview] Email Centre background work skipped:", problem);
+    return { checked: 0, attempted: 0 };
+  }
+  installPreviewOutboundGuard(env as PreviewEnv);
+  return productionSweep ? productionSweep(env, opts) : { checked: 0, attempted: 0 };
+};
 
 export default {
   async fetch(request: Request, env: PreviewEnv, ctx?: ExecutionContext): Promise<Response> {
@@ -174,6 +197,9 @@ export default {
         },
       });
     }
+    // Staging-only Email Centre proof routes (never in the production Worker).
+    const proof = await handlePreviewEmailProof(request, env as never);
+    if (proof) return proof;
     return previewCors(await worker.fetch(request, env as never, ctx), origin, siteOrigin);
   },
   async scheduled(event: ScheduledEvent, env: PreviewEnv, ctx: ExecutionContext): Promise<void> {
