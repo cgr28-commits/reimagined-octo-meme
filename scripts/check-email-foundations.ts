@@ -974,7 +974,9 @@ async function main() {
       const live = toml.match(/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"/m)?.[1];
       if (live !== undefined) {
         // Approved migrated stages only (Stage 1: golf enquiry acknowledgements).
-        assert.equal(live, "golf_ack", "only owner-approved stages are live: golf_ack");
+        // Owner-approved migrated types (Stage 1, 7 Dec 2026): request acknowledgements only.
+        const approved = ["golf_ack", "business_class_ack", "event_ack"];
+        for (const t of live.split(",").map((x) => x.trim()).filter(Boolean)) assert.ok(approved.includes(t), `${t} is not an approved migrated type`);
         assert.doesNotMatch(toml, /^EMAIL_CENTRE_(TYPES|ALLOWLIST) =/m, "no leftover test routing alongside a live stage");
       } else {
         assert.match(toml, /^EMAIL_CENTRE_TYPES = "golf_ack"$/m, "on only with golf_ack routing");
@@ -1007,7 +1009,9 @@ async function main() {
     const handlers = readFileSync("workers/addresses/src/bespoke-quote-handlers.ts", "utf8");
     assert.equal((handlers.match(/sendCentralEmail\(/g) ?? []).length, 1, "one hand-over point");
     assert.match(handlers, /routeToEmailCentre\(env as unknown as EmailCentreEnv, centre\.type/, "the hand-over is gated by routeToEmailCentre");
-    assert.equal((handlers.match(/type: "golf_ack"/g) ?? []).length, 1, "golf_ack is the only type handed over");
+    assert.equal((handlers.match(/type: "golf_ack"/g) ?? []).length, 1, "golf acknowledgement handed over in one place");
+    assert.match(handlers, /function ackHandover\(/, "acknowledgements are the only emails handed over");
+    assert.equal((handlers.match(/ackHandover\(env, /g) ?? []).length, 2, "used for the acknowledgement and its owner resend only");
     // Production routing: either not configured, or exactly the owner-approved Stage 1 live test
     // (golf_ack only, allowlist = the owner's test address only). Checked against all four gates.
     const toml = readFileSync("workers/addresses/wrangler.toml", "utf8");
@@ -1021,11 +1025,13 @@ async function main() {
     if (liveTypes !== undefined) {
       const live = { EMAIL_CENTRE_ENABLED: prod.EMAIL_CENTRE_ENABLED, EMAIL_CENTRE_LIVE_TYPES: liveTypes, EMAIL_LEDGER: {} as DurableObjectNamespace, EMAIL_INDEX: {} as DurableObjectNamespace } as never;
       const on = prod.EMAIL_CENTRE_ENABLED === "1";
-      assert.equal(routeToEmailCentre(live, "golf_ack", { to: "customer@example.com", isTest: false }), on, "golf acknowledgements: Email Centre for every customer");
-      for (const other of ["bespoke_ack", "golf_quotation", "booking_confirmation", "pickup_reminder", "refund"]) {
+      for (const t of liveTypes.split(",").map((x) => x.trim()).filter(Boolean)) {
+        assert.equal(routeToEmailCentre(live, t, { to: "customer@example.com", isTest: false }), on, `${t}: Email Centre for every customer`);
+      }
+      for (const other of ["bespoke_quotation", "quotation_expired", "owner_new_request", "golf_quotation", "booking_confirmation", "pickup_reminder", "refund"]) {
         assert.equal(routeToEmailCentre(live, other, { to: "customer@example.com", isTest: false }), false, `${other} stays on its existing sender`);
       }
-      console.log(`OK  production: golf_ack live for every customer (enabled=${prod.EMAIL_CENTRE_ENABLED}); every other email on its existing sender`);
+      console.log(`OK  production: ${liveTypes} live for every customer (enabled=${prod.EMAIL_CENTRE_ENABLED}); every other email on its existing sender`);
     }
     if (prod.EMAIL_CENTRE_TYPES !== undefined || prod.EMAIL_CENTRE_ALLOWLIST !== undefined) {
       assert.equal(prod.EMAIL_CENTRE_TYPES, "golf_ack", "production routes golf_ack only");

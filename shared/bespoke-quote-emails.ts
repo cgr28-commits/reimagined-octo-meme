@@ -81,7 +81,7 @@ function golfLines(record: BespokeQuoteRecord): Array<[string, string]> {
 }
 
 /** Customer-safe journey lines (their own details only). */
-function journeyLines(record: BespokeQuoteRecord): Array<[string, string]> {
+export function journeyLines(record: BespokeQuoteRecord): Array<[string, string]> {
   if (record.golf) return golfLines(record);
   const j = record.journey;
   const lines: Array<[string, string]> = [
