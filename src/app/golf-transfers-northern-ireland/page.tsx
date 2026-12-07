@@ -381,7 +381,7 @@ export default function GolfTransfersPage() {
                   href={whatsAppChatUrl("Hi, I'd like a golf transfer quote.")}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-12 items-center justify-center rounded-full border-2 border-white/70 px-6 font-extrabold text-white [-webkit-text-fill-color:#ffffff] hover:bg-white/10"
+                  className="golf-hero-ghost inline-flex min-h-12 items-center justify-center rounded-full border-2 !border-[rgba(255,255,255,0.8)] !bg-transparent px-6 text-center font-extrabold !text-white [-webkit-text-fill-color:#ffffff] hover:!border-[#2fbf4a]"
                 >
                   Chat on WhatsApp
                 </a>
