@@ -990,6 +990,52 @@ async function main() {
   assert.equal(await bespokeCalendarEventId("cal", "pi_1", "outbound"), await bespokeCalendarEventId("cal", "pi_1", "outbound"), "deterministic");
   void sessionsOf;
 
+  console.log("=== 20. Event journey: different return route, after-midnight collection, manual price, one paid booking ===");
+  {
+    const d0 = isoDate(40);
+    const dNext = isoDate(41); // collection after midnight lands on the next calendar day
+    const reqRes = await call("/bespoke-quotes/request", {
+      category: "event", customerName: "Event Customer", customerEmail: "event-journey@example.com", customerPhone: "07700 900456",
+      pickupAddress: "5 Glen Road, Lisburn BT27 4AA", destinationAddress: "The SSE Arena, Belfast",
+      date: d0, time: "18:30", passengers: 3,
+      returnJourney: true, returnDate: dNext, returnTime: "00:45",
+      returnPickupAddress: "The SSE Arena, Belfast", returnDestinationAddress: "The Europa Hotel, Belfast",
+      eventTitle: "Example Concert", eventDate: d0, eventVenue: "The SSE Arena, Belfast", eventId: "tour-unknown-tour-1",
+      termsAccepted: true, privacyAcknowledged: true, termsVersion: "2026-10", turnstileToken: "x",
+    });
+    assert.ok([200, 201].includes(reqRes.status), reqRes.text);
+    const ref: string = reqRes.json.reference;
+    const rd = await detail(ref);
+    assert.equal(rd.request.status, "NEW", "request is recorded, not confirmed");
+    assert.equal(rd.request.journey.returnDate, dNext, "after-midnight collection stored on the next day");
+    assert.equal(rd.request.journey.returnTime, "00:45");
+    assert.equal(rd.request.journey.returnLeg.destinationAddress, "The Europa Hotel, Belfast", "different return route kept");
+    assert.equal(rd.request.event?.title, "Example Concert", "unknown tour event id dropped, typed details kept");
+    assert.equal(stripeCalls.filter((c) => c.startsWith("POST /checkout/sessions")).length, count("POST /checkout/sessions"));
+    const q = await owner(ref, { type: "owner_issue_quote", amountGbp: 185, validityHours: 48 });
+    assert.equal(q.status, 200, q.text);
+    const tok = decodeURIComponent(q.json.customerLink.split("#t=")[1]);
+    const ck = await call("/bespoke-quotes/checkout", { token: tok });
+    assert.equal(ck.status, 200, ck.text);
+    assert.equal(sessions.get(ck.json.checkoutId)!.amount_total, 18500, "manual price charged, not a calculator price");
+    pay(ck.json.checkoutId);
+    await call("/bespoke-quotes/payment-status", { token: tok, checkoutId: ck.json.checkoutId });
+    await finalizeBespokeCheckoutViaSharedPath(env, deps, ck.json.checkoutId);
+    const fin = await detail(ref);
+    assert.equal(fin.request.status, "CONFIRMED");
+    const payRef2 = fin.request.payments[0].paymentReference;
+    const paid2 = await getPaidBookingRecord(KV, payRef2);
+    assert.match(paid2!.notes ?? "", /RETURN LEG/, "return route recorded in the booking notes");
+    assert.match(paid2!.notes ?? "", /Europa Hotel/);
+    assert.equal(calendarEvents.size >= 2, true);
+    const retId = await bespokeCalendarEventId(String(env.GOOGLE_CALENDAR_ID), payRef2, "return");
+    const retEvent = calendarEvents.get(retId) as { start?: { dateTime?: string } } | undefined;
+    assert.ok(retEvent, "separate calendar entry for the return leg");
+    assert.match(JSON.stringify(retEvent.start), new RegExp(dNext), "return calendar entry is on the day after the event (after midnight)");
+    assert.equal(mails.filter((m) => m.to === "event-journey@example.com" && /Booking confirmed/.test(m.subject)).length, 1);
+    assert.equal(count("POST /refunds"), 0);
+  }
+
   console.log("\nAll bespoke payment checks passed.", `(${sessions.size} mock Stripe sessions, ${stripeCalls.length} Stripe calls)`);
 }
 

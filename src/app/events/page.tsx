@@ -6,6 +6,7 @@ import Header from "@/components/Header";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import BelfastEventsList from "@/components/BelfastEventsList";
 import { SITE } from "@/lib/data";
+import { eventRequestHref } from "@/lib/event-request-href";
 import { LANDING_PAGE_MAIN_CLASS } from "@/lib/landing-page-layout";
 import {
   BESPOKE_PUBLIC_PAGES_ENABLED,
@@ -93,7 +94,7 @@ export default async function BelfastEventsHubPage() {
               Private transport to and from concerts, sport and shows. Tell us where you are going and when, and we send you a personal quotation. Choose address, hotel or airport, with a different return journey and collections after midnight.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Link href={EVENT_TRANSFER_REQUEST_PATH} data-events-hero-cta className="inline-flex min-h-12 items-center rounded-full px-6 text-sm font-extrabold" style={{ background: "#2FBF4A", color: "#071C38", WebkitTextFillColor: "#071C38" }}>
+              <Link href={eventRequestHref(EVENT_TRANSFER_REQUEST_PATH, bookingHelpWhatsAppUrl("Hi, I'd like a personalised quote for an event transfer."))} data-events-hero-cta className="inline-flex min-h-12 items-center rounded-full px-6 text-sm font-extrabold" style={{ background: "#2FBF4A", color: "#071C38", WebkitTextFillColor: "#071C38" }}>
                 Request a Personalised Quote
               </Link>
               {BESPOKE_PUBLIC_PAGES_ENABLED ? (
@@ -113,7 +114,7 @@ export default async function BelfastEventsHubPage() {
             <h2 className="mt-2 text-2xl font-bold text-white sm:text-3xl">{EVENTS_HUB_H1}</h2>
             <p className="mt-5 text-lg leading-relaxed text-white/70">{EVENTS_HUB_INTRO}</p>
             <div className="mt-6 flex flex-wrap items-center gap-3">
-              <Link href={EVENT_TRANSFER_REQUEST_PATH} className="inline-flex min-h-12 items-center rounded-full bg-emerald px-6 text-sm font-extrabold text-navy [-webkit-text-fill-color:#071c38] hover:bg-emerald-dark">
+              <Link href={eventRequestHref(EVENT_TRANSFER_REQUEST_PATH, bookingHelpWhatsAppUrl("Hi, I'd like a personalised quote for an event transfer."))} className="inline-flex min-h-12 items-center rounded-full bg-emerald px-6 text-sm font-extrabold text-navy [-webkit-text-fill-color:#071c38] hover:bg-emerald-dark">
                 Request a Personalised Quote
               </Link>
             </div>
@@ -157,7 +158,7 @@ export default async function BelfastEventsHubPage() {
             <p className="mt-5 text-sm text-white/55">
               Not listed?{" "}
               {FORMS ? (
-                <Link href={EVENT_TRANSFER_REQUEST_PATH} className="font-semibold text-emerald underline">
+                <Link href={eventRequestHref(EVENT_TRANSFER_REQUEST_PATH, bookingHelpWhatsAppUrl("Hi, I'd like a personalised quote for an event transfer."))} className="font-semibold text-emerald underline">
                   Request a transfer for any Belfast event
                 </Link>
               ) : (

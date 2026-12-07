@@ -13,6 +13,7 @@ export type OwnerDashboardToolTab =
   | "golf-enquiries"
   | "email-centre"
   | "belfast-events"
+  | "event-tours"
   | "same-fare"
   | "admin"
   | "money"
@@ -89,6 +90,11 @@ export const OWNER_MORE_DESTINATIONS: {
     id: "belfast-events",
     label: "Belfast events",
     hint: "Add, approve and publish Belfast event listings — nothing is public until you publish it",
+  },
+  {
+    id: "event-tours",
+    label: "Tour pages",
+    hint: "Artist and tour SEO landing pages: group dates, edit content, upload a hero, preview, publish. Separate from event listing approval",
   },
   { id: "a2a-quotes", label: "A2A Quotes", hint: "Address-to-address quote queue" },
   { id: "personal-quotes", label: "Personal Quotes", hint: "Personal quote codes" },

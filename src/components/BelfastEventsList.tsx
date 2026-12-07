@@ -22,6 +22,7 @@ import {
 } from "../../shared/belfast-events";
 import { fetchPublicBelfastEvents } from "@/lib/belfast-events-api";
 import { BESPOKE_PUBLIC_PAGES_ENABLED, EVENT_TRANSFER_REQUEST_PATH } from "@/lib/bespoke-public";
+import { eventRequestHref } from "@/lib/event-request-href";
 import { bookingHelpWhatsAppUrl } from "@/lib/booking-help-whatsapp";
 import { eventCityForArea, type EventCity } from "../../shared/belfast-events";
 
@@ -124,7 +125,7 @@ export default function BelfastEventsList({ initialEvents }: { initialEvents: Be
             {FORMS ? (
               <>
                 You can still request a transfer for any Belfast event.{" "}
-                <Link href={EVENT_TRANSFER_REQUEST_PATH} className="font-semibold text-emerald underline">
+                <Link href={eventRequestHref(EVENT_TRANSFER_REQUEST_PATH, bookingHelpWhatsAppUrl("Hi, I'd like a personalised quote for an event transfer."))} className="font-semibold text-emerald underline">
                   Request an event transfer
                 </Link>
               </>
@@ -189,7 +190,7 @@ export default function BelfastEventsList({ initialEvents }: { initialEvents: Be
                     </>
                   ) : open ? (
                     <Link
-                      href={`${EVENT_TRANSFER_REQUEST_PATH}?event=${encodeURIComponent(e.id)}`}
+                      href={eventRequestHref(`${EVENT_TRANSFER_REQUEST_PATH}?event=${encodeURIComponent(e.id)}`, bookingHelpWhatsAppUrl(`Hi, I'd like a personalised quote for ${e.title}.`))}
                       className="btn-primary inline-flex min-h-11 items-center rounded-full px-5 text-sm font-bold"
                       aria-label={`Request a transfer for ${e.title}`}
                     >

@@ -360,9 +360,27 @@ function pageContentSources(page) {
   return [page.source];
 }
 
+// Owner-PUBLISHED artist/tour landing pages (never drafts). Fetched from the Worker at build
+// time; any failure just means no tour URLs, it never breaks the build.
+async function publishedTourPages() {
+  if (!BESPOKE_PUBLIC_PAGES_ENABLED) return [];
+  const base = (process.env.NEXT_PUBLIC_BOOKINGS_API_URL || "https://reimagined-octo-meme.cgr28.workers.dev/bookings").replace(/\/bookings\/?$/i, "");
+  try {
+    const response = await fetch(`${base}/events/tours/public`, { signal: AbortSignal.timeout(4000) });
+    if (!response.ok) return [];
+    const data = await response.json();
+    return (Array.isArray(data.tours) ? data.tours : [])
+      .filter((t) => typeof t.id === "string" && /^[a-z0-9-]{3,80}$/.test(t.id))
+      .map((t) => ({ path: `/events/${t.id}/`, source: "src/components/EventTourPageView.tsx", lastmod: String(t.updatedAt || "").slice(0, 10) }));
+  } catch {
+    return [];
+  }
+}
+pages.push(...(await publishedTourPages()));
+
 const urls = pages
   .map((page) => {
-    const lastmod = gitLastModifiedDate(pageContentSources(page));
+    const lastmod = page.lastmod || gitLastModifiedDate(pageContentSources(page));
     return `  <url>
     <loc>${SITE_URL}${page.path}</loc>${lastmod ? `\n    <lastmod>${lastmod}</lastmod>` : ""}
   </url>`;
