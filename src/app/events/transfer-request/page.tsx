@@ -25,7 +25,7 @@ export default async function EventTransferRequestPage() {
   const initialEvents = await loadBuildTimeBelfastEvents();
   const breadcrumb = getBreadcrumbJsonLd([
     { name: "Home", path: "/" },
-    { name: "Concerts & Events", path: EVENTS_HUB_PATH },
+    { name: "Belfast Event Transfers", path: EVENTS_HUB_PATH },
     { name: "Request an event transfer", path: EVENT_TRANSFER_REQUEST_PATH },
   ]);
   return (

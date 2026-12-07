@@ -6,7 +6,7 @@ import FooFightersEventsRedirect from "@/components/FooFightersEventsRedirect";
 
 const title = "Foo Fighters concert taxi";
 const description =
-  "Foo Fighters concert taxis use the Concerts & Events quote tool. Pick Foo Fighters to fill in Croke Park and the concert date.";
+  "Foo Fighters concert taxis use the Events & Concerts quote tool. Pick Foo Fighters to fill in Croke Park and the concert date.";
 
 export const metadata: Metadata = {
   title: { absolute: `${title} | ${SITE.name}` },

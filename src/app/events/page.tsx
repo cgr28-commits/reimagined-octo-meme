@@ -115,7 +115,7 @@ export default async function BelfastEventsHubPage() {
                 Get My Event Quote
               </a>
               <a
-                href="/contact/"
+                href="/contact/email/"
                 className="inline-flex min-h-12 items-center rounded-full border-2 !border-[#071c38] !bg-transparent px-6 text-sm font-bold !text-[#071c38] [-webkit-text-fill-color:#071c38] hover:!border-[#16803c]"
               >
                 Request Personalised Transport
