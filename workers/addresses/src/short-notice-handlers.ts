@@ -110,6 +110,9 @@ import {
   type WorkerEmailEnv,
 } from "./worker-email";
 
+import { routeToEmailCentre, sendCentralEmail, type EmailCentreDeps, type EmailCentreEnv } from "./email-centre";
+import { buildShortNoticeRequestReceivedBrandedEmail, SHORT_NOTICE_RECEIVED_EMAIL_TYPE } from "../shared/short-notice-received-branded";
+
 export type ShortNoticeEnv = DriverAuthEnv &
   WorkerEmailEnv & {
     TRACKING_STORE: KVNamespace;
@@ -1015,9 +1018,19 @@ export async function createShortNoticeRequest(options: {
   return { record, whatsappUrl: buildCustomerWhatsAppUrl(reference) };
 }
 
+/** A held short-notice acknowledgement is useful for one hour at most, and never past the response deadline. */
+export const SHORT_NOTICE_ACK_MAX_DELAY_MS = 60 * 60 * 1000;
+export function shortNoticeAckNotAfter(record: { shortNoticeExpiresAt?: string }, now: Date): string {
+  const limits = [now.getTime() + SHORT_NOTICE_ACK_MAX_DELAY_MS];
+  const expires = Date.parse(record.shortNoticeExpiresAt ?? "");
+  if (Number.isFinite(expires)) limits.push(expires);
+  return new Date(Math.min(...limits)).toISOString();
+}
+
 export async function sendShortNoticeRequestReceivedEmail(
-  env: WorkerEmailEnv,
+  env: WorkerEmailEnv & EmailCentreEnv,
   record: ShortNoticeBookingRecord,
+  deps: EmailCentreDeps = {},
 ): Promise<{ sent: boolean; error?: string }> {
   if (!record.underMinimumNotice && !hasLuggageCapacityHold(record.holdReasons)) {
     return { sent: false };
@@ -1025,7 +1038,7 @@ export async function sendShortNoticeRequestReceivedEmail(
   if (!isValidCustomerEmail(record.booking.customerEmail)) {
     return { sent: false, error: "Customer email is missing or invalid." };
   }
-  const email = buildShortNoticeRequestReceivedEmail({
+  const details = {
     customerName: record.booking.customerName,
     customerEmail: record.booking.customerEmail.trim(),
     pickupLabel: record.booking.pickupLabel,
@@ -1038,7 +1051,28 @@ export async function sendShortNoticeRequestReceivedEmail(
     holdReasons: record.holdReasons,
     minibusNotice: record.minibusNotice === true,
     cardHeld: Boolean(record.cardHold?.authorisedAt && !record.cardHold.releasedAt),
-  });
+  };
+  const to = record.booking.customerEmail.trim();
+  // Email migration Stage 2 group 1: the branded acknowledgement via the Email Centre once
+  // "short_notice_received" is a live type. One per request (the send key), so the card-hold
+  // webhook and the sweep can never both send it. Otherwise the existing sender runs as before.
+  if (routeToEmailCentre(env, SHORT_NOTICE_RECEIVED_EMAIL_TYPE, { to, isTest: false })) {
+    const r = await sendCentralEmail(env, deps, {
+      sendKey: `sn-${record.reference}-received`.replace(/[^A-Za-z0-9_-]/g, "-"),
+      type: SHORT_NOTICE_RECEIVED_EMAIL_TYPE,
+      to,
+      toName: record.booking.customerName,
+      ref: record.reference,
+      email: buildShortNoticeRequestReceivedBrandedEmail(details),
+      ownerCopy: true,
+      // Never a late acknowledgement: if it is held (e.g. sending allowance) it is skipped, not
+      // sent, once the request could already have been approved, declined or expired.
+      notAfter: shortNoticeAckNotAfter(record, deps.now ? deps.now() : new Date()),
+    });
+    const sent = r.status === "accepted" || r.status === "delivered" || r.status === "delivery_delayed";
+    return sent ? { sent: true } : { sent: false, error: `Email Centre: ${r.status}${r.error ? ` (${r.error})` : ""}` };
+  }
+  const email = buildShortNoticeRequestReceivedEmail(details);
   const result = await trySendBrandedCustomerEmail(env, {
     to: record.booking.customerEmail.trim(),
     toName: record.booking.customerName,
