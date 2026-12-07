@@ -607,6 +607,17 @@ function shortPlaceLabel(label: string | undefined): string {
 }
 
 /** POST /saved-quotes — create + send initial email. */
+/** A held "Quote saved" email is useful for one hour at most, and never past its held price or expiry. */
+export const SAVED_QUOTE_EMAIL_MAX_DELAY_MS = 60 * 60 * 1000;
+export function savedQuoteEmailNotAfter(record: SavedQuoteRecord, now: Date): string {
+  const limits = [now.getTime() + SAVED_QUOTE_EMAIL_MAX_DELAY_MS];
+  for (const iso of [record.heldPrice?.heldUntil, record.expiresAt]) {
+    const t = Date.parse(iso ?? "");
+    if (Number.isFinite(t)) limits.push(t);
+  }
+  return new Date(Math.min(...limits)).toISOString();
+}
+
 /**
  * Email migration Stage 2 group 1: the branded "Quote saved" email via the Email Centre once
  * "quote_saved" is a live type (one per saved quote: the send key). Otherwise the existing
@@ -629,6 +640,9 @@ export async function sendSavedQuoteInitialEmail(
       ref: record.reference,
       email: buildSavedQuoteInitialBrandedEmail(record, { origin: siteOrigin(env) }),
       ownerCopy: true,
+      // Never a late "Quote saved": a held email is skipped, not sent, after one hour, or once its
+      // held price or the quote has expired, so it can never advertise an expired price.
+      notAfter: savedQuoteEmailNotAfter(record, deps.now ? deps.now() : new Date()),
     });
     return r.status === "accepted" || r.status === "delivered" || r.status === "delivery_delayed"
       ? { sent: true }

@@ -8,16 +8,19 @@
  *     the booking / saved-quote / add-date links are exactly the existing email's (attribution kept);
  *  G3 routing: Email Centre only for live types; otherwise the existing sender exactly as before;
  *  G4 one email per request / saved quote: the card-hold webhook + sweep, or a repeat, never send twice;
- *  G5 tagged, owner copy, one provider call per email; quota hold → sent once later.
+ *  G5 tagged, owner copy, one provider call per email;
+ *  G6 a held email is skipped, never sent late: at most one hour, never after a held price, quote
+ *     or response deadline expires (no expired prices, no outdated acknowledgements);
+ *  G7 rollback while held (type moved back to the old sender): no second copy from either sender.
  *
  * Run: npx tsx scripts/check-email-stage2a.ts
  */
 import assert from "node:assert/strict";
 import { EmailLedger } from "../workers/addresses/src/email-ledger-do";
 import { EmailIndex } from "../workers/addresses/src/email-index-do";
-import { routeToEmailCentre, runEmailCentreSweep, type EmailCentreEnv } from "../workers/addresses/src/email-centre";
-import { sendShortNoticeRequestReceivedEmail } from "../workers/addresses/src/short-notice-handlers";
-import { sendSavedQuoteInitialEmail } from "../workers/addresses/src/saved-quote-handlers";
+import { centralEmailStatus, routeToEmailCentre, runEmailCentreSweep, type EmailCentreEnv } from "../workers/addresses/src/email-centre";
+import { sendShortNoticeRequestReceivedEmail, shortNoticeAckNotAfter } from "../workers/addresses/src/short-notice-handlers";
+import { savedQuoteEmailNotAfter, sendSavedQuoteInitialEmail } from "../workers/addresses/src/saved-quote-handlers";
 import { buildShortNoticeRequestReceivedEmail, type ShortNoticeRequestReceivedEmailDetails } from "../shared/short-notice-request-received-email";
 import { buildShortNoticeRequestReceivedBrandedEmail, SHORT_NOTICE_RECEIVED_EMAIL_TYPE } from "../shared/short-notice-received-branded";
 import { buildSavedQuoteInitialEmail } from "../shared/saved-quote-emails";
@@ -300,20 +303,35 @@ async function main() {
     assert.deepEqual(body.bcc, ["bookings@myairporttaxini.co.uk"], "owner copy as today");
   }
   assert.ok(!centreCalls.some((c) => JSON.stringify(c).includes("b".repeat(48)) && c.key.includes("b".repeat(48))), "send key uses the reference, not the secret quote token");
-  // Quota hold → sent once after reset.
+  // G6 — delayed emails are never sent late (no expired held price, no outdated acknowledgement).
   quota = true;
   const sq2 = savedRecord({ reference: "MAT-261207-1000-QQQQ" });
   const held = await sendSavedQuoteInitialEmail(baseEnv as never, sq2, { to: "sam@example.com", name: "Sam Test" }, buildSavedQuoteInitialEmail(sq2), deps);
   assert.equal(held.sent, false);
   assert.match(held.error ?? "", /queued/);
+  const snHeldRecord = { ...(snRecord as object), reference: "MAT-9300", shortNoticeExpiresAt: new Date(now().getTime() + 30 * 60_000).toISOString() } as never;
+  const snHeld = await sendShortNoticeRequestReceivedEmail(baseEnv as never, snHeldRecord, deps);
+  assert.match(snHeld.error ?? "", /queued/);
+  const nA = savedQuoteEmailNotAfter(sq2, now());
+  assert.ok(Date.parse(nA) <= now().getTime() + 3_600_000, "Quote saved: at most one hour late");
+  const shortExpiry = savedRecord({ heldPrice: { ...savedRecord().heldPrice!, heldUntil: new Date(now().getTime() + 10 * 60_000).toISOString() } });
+  assert.equal(Date.parse(savedQuoteEmailNotAfter(shortExpiry, now())), Date.parse(shortExpiry.heldPrice!.heldUntil), "never after the held price expires");
+  assert.equal(Date.parse(shortNoticeAckNotAfter({ shortNoticeExpiresAt: new Date(now().getTime() + 30 * 60_000).toISOString() }, now())), now().getTime() + 30 * 60_000, "never after the response deadline");
+  // G7 — rollback while held: the type is switched back to the old sender; nothing is sent twice.
+  const rollbackEnv = offEnv;
   quota = false;
   const d0 = now();
   clock.offsetMs += Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), d0.getUTCDate() + 1, 0, 5) - d0.getTime();
-  await runEmailCentreSweep(baseEnv, deps);
-  await runEmailCentreSweep(baseEnv, deps);
-  assert.equal(centreCalls.filter((c) => c.key.includes("QQQQ")).length, 1, "held email sent exactly once after the allowance resets");
+  await runEmailCentreSweep(rollbackEnv, deps);
+  await runEmailCentreSweep(rollbackEnv, deps);
+  assert.equal(centreCalls.filter((c) => /QQQQ|9300/.test(c.key)).length, 0, "held past its limit → skipped, never sent late");
+  assert.equal(oldCalls.length, 2, "rollback does not make the old sender send it again");
+  const statuses = await Promise.all(["quote-saved-MAT-261207-1000-QQQQ", "sn-MAT-9300-received"].map((k) => centralEmailStatus(baseEnv, k)));
+  assert.deepEqual(statuses, ["skipped", "skipped"], "Email Centre shows Skipped");
+  console.log("OK  G6 held emails are skipped once out of date: never an expired price or a late acknowledgement");
+  console.log("OK  G7 rollback while held: no second copy from either sender");
   console.log("OK  G4 one email per request / saved quote, even with webhook + sweep together");
-  console.log("OK  G5 tagged, owner copy, existing sender untouched; quota hold → sent once later");
+  console.log("OK  G5 tagged, owner copy, existing sender untouched");
 
   console.log("\nAll Stage 2 group 1 checks passed.");
 }

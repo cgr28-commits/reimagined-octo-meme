@@ -1018,6 +1018,15 @@ export async function createShortNoticeRequest(options: {
   return { record, whatsappUrl: buildCustomerWhatsAppUrl(reference) };
 }
 
+/** A held short-notice acknowledgement is useful for one hour at most, and never past the response deadline. */
+export const SHORT_NOTICE_ACK_MAX_DELAY_MS = 60 * 60 * 1000;
+export function shortNoticeAckNotAfter(record: { shortNoticeExpiresAt?: string }, now: Date): string {
+  const limits = [now.getTime() + SHORT_NOTICE_ACK_MAX_DELAY_MS];
+  const expires = Date.parse(record.shortNoticeExpiresAt ?? "");
+  if (Number.isFinite(expires)) limits.push(expires);
+  return new Date(Math.min(...limits)).toISOString();
+}
+
 export async function sendShortNoticeRequestReceivedEmail(
   env: WorkerEmailEnv & EmailCentreEnv,
   record: ShortNoticeBookingRecord,
@@ -1056,6 +1065,9 @@ export async function sendShortNoticeRequestReceivedEmail(
       ref: record.reference,
       email: buildShortNoticeRequestReceivedBrandedEmail(details),
       ownerCopy: true,
+      // Never a late acknowledgement: if it is held (e.g. sending allowance) it is skipped, not
+      // sent, once the request could already have been approved, declined or expired.
+      notAfter: shortNoticeAckNotAfter(record, deps.now ? deps.now() : new Date()),
     });
     const sent = r.status === "accepted" || r.status === "delivered" || r.status === "delivery_delayed";
     return sent ? { sent: true } : { sent: false, error: `Email Centre: ${r.status}${r.error ? ` (${r.error})` : ""}` };
