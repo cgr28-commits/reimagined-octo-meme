@@ -22,7 +22,7 @@ const run = randomBytes(5).toString("hex");
 const log = (line) => console.log(line);
 
 function signedNotice(type, providerId, createdAt, svixId) {
-  const body = JSON.stringify({ type, created_at: createdAt, data: { email_id: providerId, to: ["tester"], subject: "STAGING PROOF — not sent" } });
+  const body = JSON.stringify({ type, created_at: createdAt, data: { tags: { source: "email_centre" }, email_id: providerId, to: ["tester"], subject: "STAGING PROOF — not sent" } });
   const ts = String(Math.floor(Date.now() / 1000));
   const sig = createHmac("sha256", Buffer.from(secret.slice("whsec_".length), "base64")).update(`${svixId}.${ts}.${body}`).digest("base64");
   return fetch(`${base}/email/resend-events`, {

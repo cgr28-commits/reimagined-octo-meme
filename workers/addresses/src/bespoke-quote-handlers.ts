@@ -59,6 +59,9 @@ import type { BespokeDeliveryEvent, BespokeNotificationEntry, CoordinatorApplyRe
 import { verifyResendWebhookSignature } from "./owner-inbox-store";
 import { listBespokeIndex, writeBespokeIndexEntry } from "./bespoke-quote-store";
 import { possibleDuplicateJobs } from "./golf-manual-payment";
+import { centralEmailStatus, EMAIL_OUTCOME_PENDING, routeToEmailCentre, sendCentralEmail, type EmailCentreDeps, type EmailCentreEnv } from "./email-centre";
+import type { RenderedBrandedEmail } from "../shared/branded-email-template";
+import { buildGolfAcknowledgementBrandedEmail } from "../shared/golf-acknowledgement-branded";
 import { closeCancelledGolfBooking } from "./golf-cancel";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { getBelfastEvent } from "./belfast-events-handlers";
@@ -133,7 +136,15 @@ export type BespokeQuoteDeps = {
   sendOwnerEmail?: (env: WorkerEmailEnv, payload: EmailPayload) => Promise<EmailSendResult>;
   /** Existing Google Calendar logger (passed in from index.ts) for paid bespoke bookings. */
   logPaidBookingCalendar?: LogPaidBookingCalendarFn;
+  /** Email Centre deps (tests inject a mock provider and clock). */
+  emailCentre?: EmailCentreDeps;
 };
+
+/**
+ * Stage 1: an email this sender may hand to the Email Centre. Used only when
+ * routeToEmailCentre() passes every gate; otherwise the old sender is used as today.
+ */
+export type EmailCentreHandover = { type: string; isTest: boolean; build: () => RenderedBrandedEmail };
 
 export const BESPOKE_TURNSTILE_ACTION = "bespoke_quote_request";
 export const BESPOKE_RATE_LIMITS = {
@@ -237,6 +248,43 @@ export type NotificationOutcome = {
   entry?: BespokeNotificationEntry;
 };
 
+/**
+ * Why a resend must wait, or null when it is safe. "Uncertain" means an earlier copy of this
+ * email may still reach the customer:
+ *  - an old-sender claim still "sending" (the Worker stopped mid-send: outcome unknown);
+ *  - an Email Centre email whose outcome is not known yet (queued, retrying, uncertain,
+ *    needs review, accepted or delayed) — or the Email Centre cannot be read (fail closed).
+ * Known outcomes (failed before sending, refused, skipped, delivered, bounced) allow a resend.
+ */
+async function earlierCopyUncertain(
+  env: ReadyEnv,
+  reference: string,
+  notifications: BespokeNotificationEntry[],
+  kind: string,
+): Promise<string | null> {
+  for (const n of notifications) {
+    if (n.kind !== kind) continue;
+    if (n.status === "sending") return `${n.key}: sending, outcome unknown`;
+    if (n.provider === "email-centre" && n.status === "accepted") {
+      const sendKey = `bq-${reference}-${n.key}`.replace(/[^A-Za-z0-9_-]/g, "-");
+      let status: string | null;
+      try {
+        status = await centralEmailStatus(env as unknown as EmailCentreEnv, sendKey);
+      } catch {
+        return `${n.key}: Email Centre unavailable, outcome unknown`;
+      }
+      if (status === null || (EMAIL_OUTCOME_PENDING as readonly string[]).includes(status)) return `${n.key}: Email Centre ${status ?? "record missing"}`;
+    }
+  }
+  return null;
+}
+
+/** Stage 1: only the GOLF enquiry acknowledgement may be handed to the Email Centre. */
+function golfAckHandover(record: BespokeQuoteRecord): EmailCentreHandover | undefined {
+  if (!record.golf) return undefined;
+  return { type: "golf_ack", isTest: record.golf.isTest === true, build: () => buildGolfAcknowledgementBrandedEmail(record) };
+}
+
 export function ownerInbox(env: BespokeQuoteEnv): string {
   return env.BOOKING_NOTIFICATION_EMAIL?.trim() || env.BOOKING_TO_EMAIL?.trim() || BUSINESS_MAILBOX;
 }
@@ -262,6 +310,7 @@ export async function sendOnce(
   kind: string,
   audience: "customer" | "owner",
   build: () => (BespokeEmail & { to: string; toName?: string }) | null,
+  centre?: EmailCentreHandover,
 ): Promise<NotificationOutcome> {
   const claim = await callCoordinator<{ claimed?: boolean; entry?: BespokeNotificationEntry }>(
     env.BESPOKE_QUOTE_COORDINATOR,
@@ -301,13 +350,57 @@ export async function sendOnce(
     return finish("skipped", { error: "recipient_not_in_preview_allowlist" });
   }
 
+  const idempotencyKey = `bq-${reference}-${key}`.replace(/[^A-Za-z0-9_-]/g, "-");
+
+  // Stage 1: hand over to the Email Centre ONLY when every gate passes. Exactly one
+  // sender is used for this claim: never the old sender as well, and never as a fallback.
+  if (audience === "customer" && centre && routeToEmailCentre(env as unknown as EmailCentreEnv, centre.type, { to: email.to, isTest: centre.isTest })) {
+    let branded: RenderedBrandedEmail;
+    try {
+      branded = centre.build();
+    } catch (error) {
+      return finish("failed", { provider: "email-centre", error: `email_centre_build_failed: ${error instanceof Error ? error.message : "unknown"}`.slice(0, 200) });
+    }
+    let handed: Awaited<ReturnType<typeof sendCentralEmail>>;
+    try {
+      handed = await sendCentralEmail(
+        env as unknown as EmailCentreEnv,
+        deps.emailCentre ?? {
+          alertOwner: (_e, alert) => trySendOwnerOperationalEmail(env, { to: ownerInbox(env), subject: alert.subject, body: alert.body }),
+        },
+        {
+          // Same key as the old sender's Resend Idempotency-Key: even a mistake cannot
+          // produce a second copy within Resend's 24-hour window.
+          sendKey: idempotencyKey,
+          type: centre.type,
+          to: email.to,
+          ...(email.toName ? { toName: email.toName } : {}),
+          ref: reference,
+          isTest: centre.isTest,
+          email: branded,
+          ownerCopy: false,
+        },
+      );
+    } catch (error) {
+      // Unknown outcome: the claim stays "sending" (visible, never auto-retried, owner decides).
+      console.error("email centre hand-over threw", reference, key, error instanceof Error ? error.message : "unknown");
+      return { key, status: "sending" };
+    }
+    if (!handed.ok) {
+      // Could not be queued (e.g. Email Centre storage unavailable): nothing was sent, and the
+      // old sender is NOT used. Recorded as failed so the owner sees it and can resend.
+      return finish("failed", { provider: "email-centre", error: `email_centre_queue_failed: ${handed.error ?? handed.status}`.slice(0, 200) });
+    }
+    return finish("accepted", { provider: "email-centre", ...(handed.id ? { providerMessageId: handed.id } : {}) });
+  }
+
   const payload: EmailPayload = {
     to: email.to,
     ...(email.toName ? { toName: email.toName } : {}),
     subject: email.subject,
     body: email.text,
     htmlBody: email.html,
-    idempotencyKey: `bq-${reference}-${key}`.replace(/[^A-Za-z0-9_-]/g, "-"),
+    idempotencyKey,
     // No hidden owner copy: quote links stay with the customer only.
     ownerCopy: false,
   };
@@ -794,11 +887,20 @@ async function publicRequest(
   // Notifications are keyed per request, so a duplicate or retried submission
   // never sends a second acknowledgement or owner alert. Email failure never
   // loses the request: it is stored first and the owner sees the failure.
-  await sendOnce(env, deps, reference, "ack", "request_acknowledgement", "customer", () => ({
-    ...buildBespokeRequestAcknowledgementEmail(stored),
-    to: stored.customer.email,
-    toName: stored.customer.name,
-  })).catch(() => undefined);
+  await sendOnce(
+    env,
+    deps,
+    reference,
+    "ack",
+    "request_acknowledgement",
+    "customer",
+    () => ({
+      ...buildBespokeRequestAcknowledgementEmail(stored),
+      to: stored.customer.email,
+      toName: stored.customer.name,
+    }),
+    golfAckHandover(stored),
+  ).catch(() => undefined);
   await sendOnce(env, deps, reference, "owner_new", "owner_new_request", "owner", () => ({
     ...buildBespokeOwnerNewRequestEmail(stored, `${siteOrigin(env)}/owner/`),
     to: ownerInbox(env),
@@ -1380,11 +1482,38 @@ async function ownerResendNotification(
     return respond({ error: "The expiry email can only be resent for an expired quotation.", code: "invalid_status" }, 409, origin);
   }
   const key = kind === "acknowledgement" ? `ack:resend-${idempotencyKey}` : `${quoteEmailKey(record, ":expired")}:resend-${idempotencyKey}`;
-  const email = await sendOnce(env, deps, reference, key, kind === "acknowledgement" ? "request_acknowledgement" : "quotation_expired", "customer", () => ({
-    ...(kind === "acknowledgement" ? buildBespokeRequestAcknowledgementEmail(record) : buildBespokeQuotationExpiredEmail(record)),
-    to: record.customer.email,
-    toName: record.customer.name,
-  }));
+  // A tap replayed with the same key returns the earlier result (sendOnce); any NEW resend is
+  // refused while an earlier copy may still be on its way — whatever the dashboard shows.
+  // Stage 1 scope: golf enquiries only (Event / Business Class resends are unchanged).
+  const uncertain = !record.golf || state.notifications.some((n) => n.key === key)
+    ? null
+    : await earlierCopyUncertain(env, reference, state.notifications, kind === "acknowledgement" ? "request_acknowledgement" : "quotation_expired");
+  if (uncertain) {
+    return respond(
+      {
+        error: "Not resent: an earlier copy may still be delivered. Check the Email Centre (or with the customer) first.",
+        code: "delivery_uncertain",
+        detail: uncertain,
+        notifications: state.notifications,
+      },
+      409,
+      origin,
+    );
+  }
+  const email = await sendOnce(
+    env,
+    deps,
+    reference,
+    key,
+    kind === "acknowledgement" ? "request_acknowledgement" : "quotation_expired",
+    "customer",
+    () => ({
+      ...(kind === "acknowledgement" ? buildBespokeRequestAcknowledgementEmail(record) : buildBespokeQuotationExpiredEmail(record)),
+      to: record.customer.email,
+      toName: record.customer.name,
+    }),
+    kind === "acknowledgement" ? golfAckHandover(record) : undefined,
+  );
   const after = await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference);
   return respond(
     {

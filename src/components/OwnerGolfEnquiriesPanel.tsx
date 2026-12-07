@@ -266,6 +266,11 @@ function PartnerReport({ items }: { items: BespokeQuoteOwnerSummary[] }) {
 
 type EditableJourney = Omit<GolfJourney, "number"> & { number?: number };
 
+/** An old-sender acknowledgement stuck on "sending" past 30 minutes (matches the Worker's rule). */
+function needsReview(n: BespokeNotification): boolean {
+  return n.status === "sending" && Date.now() - Date.parse(n.claimedAt) > 30 * 60_000;
+}
+
 function GolfDetail({ ownerKey, reference, onBack }: { ownerKey: string; reference: string; onBack: () => void }) {
   const [r, setR] = useState<BespokeOwnerView | null>(null);
   const [notifications, setNotifications] = useState<BespokeNotification[]>([]);
@@ -674,11 +679,40 @@ function GolfDetail({ ownerKey, reference, onBack }: { ownerKey: string; referen
           <ul className="mt-2 space-y-1 text-xs text-white/65">
             {notifications.map((n) => (
               <li key={n.key}>
-                {n.kind} — {n.status}
+                {n.kind} — {needsReview(n) ? "Needs review" : n.status}
+                {n.provider === "email-centre" ? " · Email Centre" : ""}
                 {n.delivery ? ` (${n.delivery})` : ""}
+                {n.status === "failed" && n.error ? <span className="block text-amber-200/90">Not sent: {n.error}</span> : null}
+                {needsReview(n) ? (
+                  <span className="block text-amber-200/90">Delivery uncertain — it may have reached the customer. Check with them before contacting them again; it cannot be resent from here.</span>
+                ) : null}
               </li>
             ))}
           </ul>
+          {/* Resend only when we KNOW nothing went out: a failed acknowledgement and no copy
+              that is sending, accepted or handed to the Email Centre. The server enforces the same. */}
+          {notifications.some((n) => n.kind === "request_acknowledgement" && n.status === "failed") &&
+          !notifications.some((n) => n.kind === "request_acknowledgement" && n.status !== "failed" && n.status !== "skipped") ? (
+            <div className="mt-3">
+              <p className="text-xs text-amber-200/90">
+                The acknowledgement was not sent.
+              </p>
+              <button
+                type="button"
+                className={`${secondary} mt-2`}
+                disabled={Boolean(busy)}
+                onClick={() =>
+                  void run(
+                    "Acknowledgement re-sent",
+                    { type: "resend_notification", kind: "acknowledgement" },
+                    "Send the enquiry acknowledgement to the customer now?",
+                  )
+                }
+              >
+                Resend acknowledgement
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

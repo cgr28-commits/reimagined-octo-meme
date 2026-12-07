@@ -57,7 +57,43 @@ export type EmailCentreEnv = DriverAuthEnv & {
   RESEND_EMAIL_EVENTS_SECRET?: string;
   /** Comma-separated recipients allowed in preview / staging. Unset in production. */
   EMAIL_CENTRE_ALLOWLIST?: string;
+  /**
+   * Comma-separated email types that existing senders hand to the Email Centre
+   * (Stage 1: "golf_ack" only). Unset = none: every email stays on its old sender.
+   */
+  EMAIL_CENTRE_TYPES?: string;
 };
+
+/** Tag on every email the Email Centre sends; delivery notices without it are ignored. */
+export const EMAIL_CENTRE_TAG = { name: "source", value: "email_centre" } as const;
+
+/** True only for a notice whose email carries the Email Centre tag (Resend sends tags as an object or a list). */
+export function hasEmailCentreTag(tags: unknown): boolean {
+  if (Array.isArray(tags)) {
+    return tags.some((t) => t && typeof t === "object" && (t as { name?: unknown }).name === EMAIL_CENTRE_TAG.name && (t as { value?: unknown }).value === EMAIL_CENTRE_TAG.value);
+  }
+  if (tags && typeof tags === "object") return (tags as Record<string, unknown>)[EMAIL_CENTRE_TAG.name] === EMAIL_CENTRE_TAG.value;
+  return false;
+}
+
+/**
+ * Stage 1 routing (owner-approved 7 Dec 2026, test mode): an existing sender hands an
+ * email to the Email Centre ONLY when every gate passes. Anything else stays on the
+ * old sender exactly as today — never skipped, never sent by both.
+ *  1. the Email Centre is on (EMAIL_CENTRE_ENABLED = "1" with its storage bound);
+ *  2. the type is listed in EMAIL_CENTRE_TYPES;
+ *  3. the enquiry is a test enquiry;
+ *  4. the recipient is on EMAIL_CENTRE_ALLOWLIST, which must not be empty.
+ * Real customers (non-test enquiries) are never routed in Stage 1's test mode.
+ */
+export function routeToEmailCentre(env: EmailCentreEnv, type: string, facts: { to: string; isTest: boolean }): boolean {
+  if (!emailCentreEnabled(env)) return false;
+  const types = (env.EMAIL_CENTRE_TYPES ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (!types.includes(type)) return false;
+  if (facts.isTest !== true) return false;
+  const list = (env.EMAIL_CENTRE_ALLOWLIST ?? "").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+  return list.length > 0 && list.includes(facts.to.trim().toLowerCase());
+}
 
 export type EmailCentreDeps = {
   fetchImpl?: typeof fetch;
@@ -208,7 +244,21 @@ function providerPayload(env: EmailCentreEnv, input: SendCentralEmailInput): str
     html: input.email.html,
     text: input.email.text,
     headers: { ...AUTOMATED_EMAIL_HEADERS, "X-Entity-Ref-ID": emailIdForSendKey(input.sendKey) },
+    tags: [EMAIL_CENTRE_TAG],
   });
+}
+
+/** Email Centre statuses whose outcome is not known yet: a resend could make a second copy. */
+export const EMAIL_OUTCOME_PENDING: readonly EmailStatus[] = ["queued", "sending", "uncertain", "needs_review", "accepted", "delivery_delayed"];
+
+/**
+ * Current status of one Email Centre email, for "may I resend?" decisions.
+ * Throws if the Email Centre cannot be read: callers must then refuse (fail closed).
+ */
+export async function centralEmailStatus(env: EmailCentreEnv, sendKey: string): Promise<EmailStatus | null> {
+  if (!env.EMAIL_LEDGER || !isValidSendKey(sendKey)) throw new Error("email_centre_unavailable");
+  const got = await callLedger<{ record?: EmailRecord | null }>(env, sendKey, "get");
+  return got.record?.status ?? null;
 }
 
 /**
@@ -516,12 +566,16 @@ export async function handleResendEmailEvents(request: Request, env: EmailCentre
     body,
   });
   if (!ok) return new Response("Invalid signature", { status: 401 });
-  let event: { type?: string; created_at?: string; data?: { email_id?: string; bounce?: { message?: string }; failed?: { reason?: string } } };
+  let event: { type?: string; created_at?: string; data?: { email_id?: string; tags?: unknown; bounce?: { message?: string }; failed?: { reason?: string } } };
   try {
     event = JSON.parse(body);
   } catch {
     return new Response("Bad payload", { status: 400 });
   }
+  // Resend sends notices for EVERY email on the account. Only Email Centre emails carry
+  // its tag; anything else (older senders, other products) is answered 200 and dropped:
+  // nothing is stored, looked up or logged for it.
+  if (!hasEmailCentreTag(event.data?.tags)) return new Response("ignored", { status: 200 });
   const status = statusForResendEvent(String(event.type ?? ""));
   const emailId = event.data?.email_id;
   if (!status || !emailId) return new Response("ignored", { status: 200 });
