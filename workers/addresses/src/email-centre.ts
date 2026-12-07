@@ -62,6 +62,11 @@ export type EmailCentreEnv = DriverAuthEnv & {
    * (Stage 1: "golf_ack" only). Unset = none: every email stays on its old sender.
    */
   EMAIL_CENTRE_TYPES?: string;
+  /**
+   * Comma-separated email types migrated for EVERY recipient (owner-approved stage by stage;
+   * 7 Dec 2026: "golf_ack"). Types listed here skip the test-only gates below.
+   */
+  EMAIL_CENTRE_LIVE_TYPES?: string;
 };
 
 /** Tag on every email the Email Centre sends; delivery notices without it are ignored. */
@@ -85,9 +90,14 @@ export function hasEmailCentreTag(tags: unknown): boolean {
  *  3. the enquiry is a test enquiry;
  *  4. the recipient is on EMAIL_CENTRE_ALLOWLIST, which must not be empty.
  * Real customers (non-test enquiries) are never routed in Stage 1's test mode.
+ * A type listed in EMAIL_CENTRE_LIVE_TYPES (an owner-approved migrated stage) is routed for
+ * every recipient once the Email Centre is on.
  */
 export function routeToEmailCentre(env: EmailCentreEnv, type: string, facts: { to: string; isTest: boolean }): boolean {
   if (!emailCentreEnabled(env)) return false;
+  // Migrated stage (owner-approved): this type goes through the Email Centre for everyone.
+  const live = (env.EMAIL_CENTRE_LIVE_TYPES ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (live.includes(type)) return true;
   const types = (env.EMAIL_CENTRE_TYPES ?? "").split(",").map((x) => x.trim()).filter(Boolean);
   if (!types.includes(type)) return false;
   if (facts.isTest !== true) return false;
