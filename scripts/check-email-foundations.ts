@@ -381,7 +381,7 @@ async function main() {
 
   console.log("=== E9. Delivery webhook: signed, once per event, forward only; delivered only from here ===");
   const target = await record(`test-email:3`);
-  const ev = (type: string) => JSON.stringify({ type, created_at: now().toISOString(), data: { email_id: target.providerMessageId } });
+  const ev = (type: string) => JSON.stringify({ type, created_at: now().toISOString(), data: { tags: { source: "email_centre" }, email_id: target.providerMessageId } });
   const bad = new Request("https://worker.example/email/resend-events", { method: "POST", headers: { "svix-id": "x", "svix-timestamp": String(Math.floor(Date.now() / 1000)), "svix-signature": "v1,AAAA" }, body: ev("email.delivered") });
   assert.equal((await handleResendEmailEvents(bad, env, deps)).status, 401);
   assert.equal((await handleResendEmailEvents(signed(ev("email.delivered"), "evt_1"), env, deps)).status, 200);
@@ -394,13 +394,13 @@ async function main() {
   const sysDelivered = applyEmailTransition(await record(`test-email:2`), { to: "delivered", source: "system", at: now().toISOString() });
   assert.equal(sysDelivered, null, "nothing but the webhook can mark an email delivered");
   const bounceTarget = await record(`test-email:2`);
-  const bev = JSON.stringify({ type: "email.bounced", data: { email_id: bounceTarget.providerMessageId, bounce: { message: "Mailbox does not exist" } } });
+  const bev = JSON.stringify({ type: "email.bounced", data: { tags: { source: "email_centre" }, email_id: bounceTarget.providerMessageId, bounce: { message: "Mailbox does not exist" } } });
   await handleResendEmailEvents(signed(bev, "evt_b1"), env, deps);
   const bounced = await record("test-email:2");
   assert.equal(bounced.status, "bounced");
   assert.equal(bounced.lastError, "Mailbox does not exist");
   assert.equal(alerts.filter((a) => a.subject.includes("Bounced")).length, 1);
-  await handleResendEmailEvents(signed(JSON.stringify({ type: "email.delivered", data: { email_id: bounceTarget.providerMessageId } }), "evt_b2"), env, deps);
+  await handleResendEmailEvents(signed(JSON.stringify({ type: "email.delivered", data: { tags: { source: "email_centre" }, email_id: bounceTarget.providerMessageId } }), "evt_b2"), env, deps);
   assert.equal((await record("test-email:2")).status, "bounced", "a bounce is final");
   assert.equal((await retryCentralEmail(env, deps, bounced.id)).ok, false, "no resend to a bounced address");
 
@@ -638,7 +638,7 @@ async function main() {
   console.log("=== E16. Delivered notice arriving BEFORE the email is logged → applied exactly once, no manual replay ===");
   setClock("2027-04-02T10:00:00Z");
   mode = "ok";
-  const evFor = (type: string, providerId: string, at: string) => JSON.stringify({ type, created_at: at, data: { email_id: providerId } });
+  const evFor = (type: string, providerId: string, at: string) => JSON.stringify({ type, created_at: at, data: { tags: { source: "email_centre" }, email_id: providerId } });
   const deliveredCount = (r: EmailRecord) => r.history.filter((h) => h.to === "delivered").length;
   // (a) Resend reports "delivered" (and retries it) before our Worker has logged the email.
   const nextId = `re_${counter + 1}`;
@@ -764,7 +764,7 @@ async function main() {
   {
     // In production Cloudflare hands the index its Worker environment; here, the test env.
     EmailIndex.sweepRunner = (_e, opts) => runEmailCentreSweep(env, deps, opts);
-    const evFor = (type: string, providerId: string, at: string) => JSON.stringify({ type, created_at: at, data: { email_id: providerId } });
+    const evFor = (type: string, providerId: string, at: string) => JSON.stringify({ type, created_at: at, data: { tags: { source: "email_centre" }, email_id: providerId } });
     const snap = () => ({ ...doUse });
     const diff = (a: typeof doUse, b: typeof doUse) => ({ requests: b.requests - a.requests, rowsRead: b.rowsRead - a.rowsRead, rowsWritten: b.rowsWritten - a.rowsWritten, alarmsSet: b.alarmsSet - a.alarmsSet });
     /** Step the clock minute by minute, firing the index alarm when due (what Cloudflare does). */
@@ -975,9 +975,23 @@ async function main() {
     .sort();
   assert.deepEqual(
     users,
-    ["workers/addresses/src/email-centre-wiring.ts", "workers/addresses/src/email-centre.ts", "workers/addresses/src/index.ts", "workers/addresses/src/preview-email-proof.ts"].sort(),
-    `only the Email Centre itself: ${users.join(", ")}`,
+    [
+      // Stage 1 (owner-approved build, 7 Dec 2026): the golf enquiry acknowledgement only, behind routeToEmailCentre().
+      "workers/addresses/src/bespoke-quote-handlers.ts",
+      "workers/addresses/src/email-centre-wiring.ts",
+      "workers/addresses/src/email-centre.ts",
+      "workers/addresses/src/index.ts",
+      "workers/addresses/src/preview-email-proof.ts",
+    ].sort(),
+    `only the Email Centre itself and the Stage 1 golf acknowledgement: ${users.join(", ")}`,
   );
+  {
+    const handlers = readFileSync("workers/addresses/src/bespoke-quote-handlers.ts", "utf8");
+    assert.equal((handlers.match(/sendCentralEmail\(/g) ?? []).length, 1, "one hand-over point");
+    assert.match(handlers, /routeToEmailCentre\(env as unknown as EmailCentreEnv, centre\.type/, "the hand-over is gated by routeToEmailCentre");
+    assert.equal((handlers.match(/type: "golf_ack"/g) ?? []).length, 1, "golf_ack is the only type handed over");
+    assert.doesNotMatch(readFileSync("workers/addresses/wrangler.toml", "utf8"), /EMAIL_CENTRE_TYPES|EMAIL_CENTRE_ALLOWLIST/, "Stage 1 routing is not configured in production");
+  }
   const changed = execSync("git diff --name-only origin/main...HEAD -- workers/addresses/src/worker-email.ts shared/booking-notifications.ts shared/bespoke-quote-emails.ts shared/business-email.ts workers/addresses/src/owner-inbox-handlers.ts workers/addresses/src/owner-inbox-store.ts || true", { encoding: "utf8" }).trim();
   assert.equal(changed, "", `existing email senders, templates and the inbox are unchanged: ${changed}`);
 
