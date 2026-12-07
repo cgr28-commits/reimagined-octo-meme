@@ -28,6 +28,14 @@ const e = buildGoogleReviewBrandedEmail({ customerName: "Sarah Jones" }, url);
 ok("subject is the approved line", () => assert.equal(e.subject, "Every journey matters — how was yours?"));
 ok("subject constant matches", () => assert.equal(GOOGLE_REVIEW_BRANDED_SUBJECT, e.subject));
 ok("uses first name only", () => { assert.match(e.html, /Hi Sarah,/); assert.doesNotMatch(e.html, /Jones/); assert.match(e.text, /Hi Sarah,/); });
+ok("footer colours: white name, emerald website, #CBD5E1 tagline and links, fill pinned", () => {
+  const foot = e.html.slice(e.html.lastIndexOf("</td></tr>\n<tr><td align=\"center\""));
+  assert.match(foot, /color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;">My Airport Taxi NI/);
+  assert.match(foot, /color:#2FBF4A;-webkit-text-fill-color:#2FBF4A;text-decoration:none;font-weight:700;">www\.myairporttaxini\.co\.uk/);
+  assert.match(foot, /color:#CBD5E1;-webkit-text-fill-color:#CBD5E1;margin-top:10px;">Professional\. Reliable\. Personal\./);
+  assert.equal((foot.match(/color:#CBD5E1;-webkit-text-fill-color:#CBD5E1;">(Terms|Privacy)</g) ?? []).length, 2);
+  assert.doesNotMatch(foot, /8FA3BD/);
+});
 ok("missing name falls back to there", () => assert.match(buildGoogleReviewBrandedEmail({ customerName: "  " }, url).html, /Hi there,/));
 ok("name is HTML-escaped", () => assert.doesNotMatch(buildGoogleReviewBrandedEmail({ customerName: "<b>x</b>" }, url).html, /<b>x/));
 ok("existing Google review link is the button target", () => {

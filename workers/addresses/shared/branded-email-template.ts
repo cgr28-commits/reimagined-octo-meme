@@ -32,6 +32,9 @@ const SANS = "'Helvetica Neue',Helvetica,Arial,sans-serif";
 /** A flat gradient: Gmail/iOS dark mode recolours plain navy backgrounds but leaves background images alone. */
 const NAVY_FIXED = `background-color:${BRAND_NAVY};background-image:linear-gradient(${BRAND_NAVY},${BRAND_NAVY});`;
 /** Same trick for a pale surround: Gmail/iOS turns a plain pale colour dark instead of pale blue. */
+/** Footer text colours for the compact (review) layout; fill colour pinned so dark-mode clients keep them. */
+const FOOT_GREY = "#CBD5E1";
+const footFix = (c: string): string => `color:${c};-webkit-text-fill-color:${c};`;
 const SURROUND_LIGHT = "#E9EEF4";
 const LIGHT_FIXED = `background-color:${SURROUND_LIGHT};background-image:linear-gradient(${SURROUND_LIGHT},${SURROUND_LIGHT});`;
 const BRAND_SANS = "Manrope,'Helvetica Neue',Helvetica,Arial,sans-serif";
@@ -246,10 +249,10 @@ ${s.omitSignoff ? `<div style="height:${s.compactSans ? 6 : 18}px;line-height:${
 <tr><td align="center" style="${s.compactSans ? NAVY_FIXED : `background:${BRAND_NAVY};`}padding:${s.compactSans ? "18px 24px 20px" : "24px 24px 26px"};" bgcolor="${BRAND_NAVY}">
 <div style="font:700 15px/1.4 ${s.compactSans ? BRAND_SANS : SERIF};color:${BRAND_WHITE};-webkit-text-fill-color:${BRAND_WHITE};">My Airport Taxi NI</div>
 <div style="font:13px/1.7 ${SANS};color:#C9D4E2;margin-top:6px;">
-<a href="${BRAND_WEBSITE_URL}/" style="color:${BRAND_EMERALD};text-decoration:none;font-weight:700;">${BRAND_WEBSITE_LABEL}</a>${s.hideWhatsApp ? "" : `<br>
+<a href="${BRAND_WEBSITE_URL}/" style="${s.compactSans ? footFix(BRAND_EMERALD) : `color:${BRAND_EMERALD};`}text-decoration:none;font-weight:700;">${BRAND_WEBSITE_LABEL}</a>${s.hideWhatsApp ? "" : `<br>
 WhatsApp <a href="${WHATSAPP_HREF}" style="color:${BRAND_EMERALD};text-decoration:none;font-weight:700;">${BRAND_WHATSAPP_HANDLE}</a>`}</div>
-<div style="font:11px/1.6 ${SANS};color:#8FA3BD;margin-top:10px;">${escapeEmailHtml(s.footnote ?? "Private airport and golf transfers across Northern Ireland and Ireland")}<br>
-<a href="${BRAND_WEBSITE_URL}/terms/" style="color:#C9D4E2;">Terms</a> · <a href="${BRAND_WEBSITE_URL}/privacy/" style="color:#C9D4E2;">Privacy</a>${unsubscribe}</div>
+<div style="font:11px/1.6 ${SANS};${s.compactSans ? footFix(FOOT_GREY) : "color:#8FA3BD;"}margin-top:10px;">${escapeEmailHtml(s.footnote ?? "Private airport and golf transfers across Northern Ireland and Ireland")}<br>
+<a href="${BRAND_WEBSITE_URL}/terms/" style="${s.compactSans ? footFix(FOOT_GREY) : "color:#C9D4E2;"}">Terms</a> · <a href="${BRAND_WEBSITE_URL}/privacy/" style="${s.compactSans ? footFix(FOOT_GREY) : "color:#C9D4E2;"}">Privacy</a>${unsubscribe}</div>
 </td></tr></table></td></tr></table></body></html>`;
 
   const finalHtml = s.compactSans ? html.replace(/ bgcolor="[^"]*"/g, "").replace("body{margin:0;padding:0;background:#071C38}", "body{margin:0;padding:0}") : html;
