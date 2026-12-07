@@ -185,8 +185,22 @@ export default function BusinessClassPage() {
                     <path d="M4 10h11m0 0-4.5-4.5M15 10l-4.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </a>
-                <a href="#bc-services" className="bc-btn-ghost">{BC_HERO.secondaryCta}</a>
+                <a
+                  href={whatsAppChatUrl("Hi, I'd like a Business Class quote.")}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="bc-btn-ghost"
+                >
+                  {BC_HERO.secondaryCta}
+                </a>
               </div>
+              {/* Discreet: eligible journeys (50 miles or more) can be priced instantly in the quote tool. */}
+              <p className="bc-rise mt-6 text-sm bc-c-w80" style={{ ["--bc-delay" as string]: "640ms" }}>
+                Travelling 50 miles or more?{" "}
+                <Link href="/#quote" className="font-semibold bc-c-em underline underline-offset-4">
+                  See an instant Business Class price
+                </Link>
+              </p>
             </div>
             {/* Desktops 1200px+ only: the existing executive enquiry form beside the heading (shared
                 two-column desktop layout, owner 1 Dec 2026). Hidden on phones and tablets, which keep
@@ -358,11 +372,11 @@ export default function BusinessClassPage() {
                 <div className="mt-10 space-y-2 text-[0.9375rem] bc-c-w65">
                   <p>
                     Prefer to talk?{" "}
-                    <a className="font-semibold bc-c-w underline decoration-[#C8AD79] underline-offset-4" href="/contact/">
+                    <a className="font-semibold bc-c-w underline decoration-[#2FBF4A] underline-offset-4" href="/contact/">
                       Contact us
                     </a>{" "}
                     or{" "}
-                    <a className="font-semibold bc-c-w underline decoration-[#C8AD79] underline-offset-4" href={whatsAppChatUrl()}>
+                    <a className="font-semibold bc-c-w underline decoration-[#2FBF4A] underline-offset-4" href={whatsAppChatUrl()}>
                       WhatsApp
                     </a>
                   </p>

@@ -39,7 +39,7 @@ export const BESPOKE_QUOTE_CATEGORIES = ["event", "business_class", "golf"] as c
 export type BespokeQuoteCategory = (typeof BESPOKE_QUOTE_CATEGORIES)[number];
 
 export const BESPOKE_QUOTE_CATEGORY_LABELS: Record<BespokeQuoteCategory, string> = {
-  event: "Event Transfer",
+  event: "Concerts & Events Transfer",
   business_class: "Business Class Transfer",
   golf: "Golf Transfer",
 };

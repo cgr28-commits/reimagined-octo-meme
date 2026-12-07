@@ -344,7 +344,7 @@ export default function GolfEnquiryForm() {
           </li>
           <li>
             <span>3</span>
-            <span>Nothing is booked or charged until you accept your quote and pay securely by card.</span>
+            <span>Nothing is booked or charged until you accept your quote. Payment is by bank transfer, or cash where agreed.</span>
           </li>
         </ol>
       </div>
@@ -745,7 +745,7 @@ export default function GolfEnquiryForm() {
       {step === 3 ? (
         <p className={s.small}>
           You will receive an email confirming we have your enquiry, and then your personalised quote. Nothing is booked or charged until
-          you accept your quote and pay securely by card.
+          you accept your quote. Payment is currently by bank transfer, or cash where agreed, as set out in your quote.
         </p>
       ) : null}
     </form>

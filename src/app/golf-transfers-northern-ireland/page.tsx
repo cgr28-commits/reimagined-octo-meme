@@ -5,10 +5,10 @@ import "./golf.css";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
-import HeroSlideshow from "@/components/HeroSlideshow";
 import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";
 import GolfEnquiryForm from "@/components/golf/GolfEnquiryForm";
 import { SITE } from "@/lib/data";
+import { whatsAppChatUrl } from "@/lib/contact-card";
 import { withBasePath } from "@/lib/paths";
 import { LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { GOLF_ENQUIRY_ANCHOR } from "@/lib/golf-config";
@@ -23,6 +23,8 @@ import {
   GOLF_HERO_INTRO,
   GOLF_MORE_COURSES,
   GOLF_POSITIONING_LINE,
+  GOLF_QUOTE_EXPLAINER,
+  GOLF_QUOTE_STEPS,
   GOLF_TRANSFERS_H1,
   GOLF_TRANSFERS_PATH,
   GOLF_TRANSFERS_SEO_DESCRIPTION,
@@ -52,8 +54,6 @@ const CARD = "min-w-0 rounded-[20px] border border-[#dce3ec] bg-white p-6 sm:p-[
 const EYEBROW_DARK = "text-xs font-extrabold uppercase tracking-[0.12em] text-[#18700a]";
 const BTN_GREEN =
   "inline-flex min-h-12 items-center justify-center rounded-full bg-[#2fbf4a] px-6 text-center font-extrabold text-[#071c38] [-webkit-text-fill-color:#071c38] hover:bg-[#28a83f] focus-visible:outline focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-[#2fbf4a]";
-const BTN_OUTLINE =
-  "inline-flex min-h-12 items-center justify-center rounded-full border-2 border-[#071c38] px-6 text-center font-extrabold text-[#071c38] [-webkit-text-fill-color:#071c38] hover:bg-[#071c38]/5";
 const LINK = "inline-flex min-h-11 items-center font-bold text-[#071c38] underline decoration-[#2fbf4a] decoration-2 underline-offset-4 hover:text-[#18700a]";
 
 function Tick({ children }: { children: ReactNode }) {
@@ -89,20 +89,51 @@ export default function GolfTransfersPage() {
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(faqLd) }} />
       <Header />
       <main className={`${LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS} golf-transfers`}>
-        {/* 1. Hero: the page's own photo and heading, with the instant airport price on the right (desktop two-column layout). */}
-        <HeroSlideshow
-          heading={GOLF_TRANSFERS_H1}
-          headingSubject="Golf Transfers"
-          intro={GOLF_HERO_INTRO}
-          journey={{ businessClassAnyRoute: true }}
-          design3TownHero
-          desktopRoomy
-          design3HeroImageUrl={withBasePath("/images/hero/optimized/royal-portrush-960.webp")}
-          quoteCardTitle="Airport transfer price"
-          belowIntro={
-            <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-[#2fbf4a] md:hidden">{GOLF_POSITIONING_LINE}</p>
-          }
-        />
+        {/* 1. Hero (owner, 7 Dec 2026): the golf enquiry is the booking method — no embedded airport
+            calculator. Primary button scrolls to the enquiry form; WhatsApp secondary; a discreet link to the
+            standard airport quote for transfers without golf equipment. */}
+        <section className="golf-hero relative isolate flex min-h-[640px] items-end overflow-hidden !bg-[#071c38] md:min-h-[680px]" aria-labelledby="golf-hero-title">
+          <img
+            src={withBasePath("/images/hero/optimized/royal-portrush-1280.webp")}
+            srcSet={`${withBasePath("/images/hero/optimized/royal-portrush-960.webp")} 960w, ${withBasePath("/images/hero/optimized/royal-portrush-1280.webp")} 1280w, ${withBasePath("/images/hero/optimized/royal-portrush-1920.webp")} 1920w`}
+            sizes="100vw"
+            alt=""
+            fetchPriority="high"
+            decoding="async"
+            className="absolute inset-0 -z-20 h-full w-full object-cover object-[50%_60%]"
+          />
+          <div className="absolute inset-0 -z-10 bg-[linear-gradient(180deg,rgba(7,28,56,0.55)_0%,rgba(7,28,56,0.72)_45%,rgba(7,28,56,0.94)_100%)]" aria-hidden />
+          <div className="mx-auto w-full max-w-[1200px] px-[clamp(16px,4vw,32px)] pb-12 pt-40 sm:pb-16 md:pt-48">
+            <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-[#2fbf4a]">{GOLF_POSITIONING_LINE}</p>
+            <h1 id="golf-hero-title" className="golf-display mt-3 max-w-[16ch] text-[clamp(40px,8vw,68px)] font-semibold leading-[1.02] !text-white [-webkit-text-fill-color:#ffffff] [text-wrap:balance]">
+              {GOLF_TRANSFERS_H1}
+            </h1>
+            <p className="mt-5 max-w-[620px] text-lg leading-relaxed text-[#e3eaf3]">{GOLF_HERO_INTRO}</p>
+            <p className="mt-3 max-w-[620px] text-base leading-relaxed text-[#c9d4e2]">{GOLF_QUOTE_EXPLAINER}</p>
+            <div className="mt-7 flex flex-col gap-3 sm:flex-row sm:items-center">
+              <a href={`#${GOLF_ENQUIRY_ANCHOR}`} className={BTN_GREEN}>
+                Request My Golf Quote
+              </a>
+              <a
+                href={whatsAppChatUrl("Hi, I'd like a golf transfer quote.")}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="golf-hero-ghost inline-flex min-h-12 items-center justify-center rounded-full border-2 !border-white/80 !bg-transparent px-6 text-center font-extrabold !text-white [-webkit-text-fill-color:#ffffff] hover:!border-[#2fbf4a]"
+              >
+                Chat on WhatsApp
+              </a>
+            </div>
+            <p className="mt-5 text-sm text-[#c9d4e2]">
+              Just an airport transfer, without golf bags?{" "}
+              <Link href="/#quote" className="font-bold !text-white underline decoration-[#2fbf4a] decoration-2 underline-offset-4 [-webkit-text-fill-color:#ffffff]">
+                Get an instant airport price
+              </Link>
+            </p>
+            <div className="mt-6 hidden md:block">
+              <GoogleReviewsBadge />
+            </div>
+          </div>
+        </section>
 
         <div className="bg-[#f3f6fa] pb-16 text-[#071c38]">
           <div className="mx-auto w-full max-w-[1200px] px-[clamp(16px,4vw,32px)] pt-3">
@@ -115,37 +146,24 @@ export default function GolfTransfersPage() {
             <div className="[&_*]:!text-[#3d4a5c]">
               <LandingBreadcrumbs items={[{ name: "Home", href: "/" }, { name: "Golf Transfers" }]} />
             </div>
-            <p className="mt-4 hidden text-xs font-extrabold uppercase tracking-[0.12em] text-[#18700a] md:block">{GOLF_POSITIONING_LINE}</p>
           </div>
 
-          {/* 2. Two ways to book */}
-          <section className={SECTION} aria-labelledby="golf-two-ways">
-            <h2 id="golf-two-ways" className={H2}>
-              Two ways to book
+          {/* 2. How a golf quote works (replaces "Two ways to book": one booking method on this page). */}
+          <section className={SECTION} aria-labelledby="golf-how">
+            <h2 id="golf-how" className={H2}>
+              How your golf quote works
             </h2>
-            <div className="mt-7 grid gap-6 md:grid-cols-2">
-              <div className="flex min-w-0 flex-col items-start gap-3 rounded-[20px] bg-[#071c38] p-6 text-white sm:p-[30px]">
-                <p className="text-xs font-extrabold uppercase tracking-[0.12em] text-[#2fbf4a]">Personalised quote</p>
-                <h3 className="text-[22px] font-extrabold leading-tight !text-white [-webkit-text-fill-color:#ffffff]">Planning a golf trip?</h3>
-                <p className="text-[#e3eaf3]">
-                  Tell us your dates, courses and party. We reply with a personalised quote, which you can accept and pay securely by card.
-                </p>
-                <a href={`#${GOLF_ENQUIRY_ANCHOR}`} className={`${BTN_GREEN} mt-2`}>
-                  Plan my golf trip
-                </a>
-              </div>
-              <div className={`${CARD} flex flex-col items-start gap-3`}>
-                <p className={EYEBROW_DARK}>Instant price</p>
-                <h3 className="text-[22px] font-extrabold leading-tight">Just need an airport transfer?</h3>
-                <p className="text-[#3d4a5c]">Get a fixed price now and book online.</p>
-                <a href="#quote" className={`${BTN_OUTLINE} mt-2`}>
-                  Get my airport price
-                </a>
-                <p className="text-sm text-[#3d4a5c]">
-                  Travelling with golf bags? Send a golf enquiry, so we can check what is available before you book.
-                </p>
-              </div>
-            </div>
+            <ol className="mt-7 grid gap-5 md:grid-cols-3">
+              {GOLF_QUOTE_STEPS.map((step, i) => (
+                <li key={step.title} className={`${CARD} flex flex-col gap-2`}>
+                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#2fbf4a] font-extrabold text-[#071c38]" aria-hidden>
+                    {i + 1}
+                  </span>
+                  <h3 className="text-[19px] font-extrabold leading-tight">{step.title}</h3>
+                  <p className="text-[#3d4a5c]">{step.body}</p>
+                </li>
+              ))}
+            </ol>
           </section>
 
           {/* 3. Golf enquiry */}
@@ -208,9 +226,12 @@ export default function GolfTransfersPage() {
                 </div>
               ))}
             </div>
-            <a href="#quote" className={`${BTN_OUTLINE} mt-6`}>
-              Get my airport price
-            </a>
+            <p className="mt-6 text-[#3d4a5c]">
+              Travelling without golf bags?{" "}
+              <Link href="/#quote" className={LINK}>
+                Get an instant airport price
+              </Link>
+            </p>
           </section>
 
           {/* 6. Royal Portrush and Royal County Down */}
@@ -223,7 +244,7 @@ export default function GolfTransfersPage() {
                 <p className="text-[#3d4a5c]">Tell us where you are staying and your tee-off time, and we will quote for the journeys you need.</p>
                 <div className="mt-1 flex flex-wrap items-center gap-x-6 gap-y-3">
                   <a href={`#${GOLF_ENQUIRY_ANCHOR}`} className={BTN_GREEN}>
-                    Plan my golf trip
+                    Request My Golf Quote
                   </a>
                   <Link href={c.townLink.path} className={LINK}>
                     {c.townLink.label}
@@ -258,7 +279,7 @@ export default function GolfTransfersPage() {
                 tee-off time, and we will include them in your personalised quote.
               </p>
               <a href={`#${GOLF_ENQUIRY_ANCHOR}`} className={`${BTN_GREEN} mt-1`}>
-                Plan my golf trip
+                Request My Golf Quote
               </a>
             </div>
             <div className={`${CARD} flex flex-col items-start gap-3`}>
@@ -269,7 +290,7 @@ export default function GolfTransfersPage() {
               </p>
               <p className="text-sm text-[#3d4a5c]">{GOLF_TRANSPORT_ONLY}</p>
               <a href={`#${GOLF_ENQUIRY_ANCHOR}`} className={`${BTN_GREEN} mt-1`}>
-                Plan my golf trip
+                Request My Golf Quote
               </a>
             </div>
             <div className="flex min-w-0 flex-col items-start gap-3 rounded-[20px] bg-[#071c38] p-6 text-white sm:p-[30px] md:col-span-2">
@@ -354,16 +375,17 @@ export default function GolfTransfersPage() {
               </h2>
               <div className="flex flex-wrap gap-3">
                 <a href={`#${GOLF_ENQUIRY_ANCHOR}`} className={BTN_GREEN}>
-                  Plan my golf trip
+                  Request My Golf Quote
                 </a>
                 <a
-                  href="#quote"
+                  href={whatsAppChatUrl("Hi, I'd like a golf transfer quote.")}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="inline-flex min-h-12 items-center justify-center rounded-full border-2 border-white/70 px-6 font-extrabold text-white [-webkit-text-fill-color:#ffffff] hover:bg-white/10"
                 >
-                  Get my airport price
+                  Chat on WhatsApp
                 </a>
               </div>
-              <p className="text-[#e3eaf3]">Prefer to message? WhatsApp @belfasttaxi.</p>
             </div>
             <nav aria-labelledby="golf-useful" className="mt-12">
               <h2 id="golf-useful" className="text-[13px] font-extrabold uppercase tracking-[0.12em] text-[#4a5568]">

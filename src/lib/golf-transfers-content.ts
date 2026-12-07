@@ -22,6 +22,20 @@ export const GOLF_TRANSFERS_SEO_DESCRIPTION =
 
 export const GOLF_POSITIONING_LINE = "Private golf transportation for visiting golfers";
 
+/** Owner, 7 Dec 2026: the golf enquiry is the booking method on this page. */
+export const GOLF_QUOTE_EXPLAINER =
+  "Tell us your itinerary, passenger numbers and luggage. We reply with a personalised quotation for the journeys you need.";
+
+/** Golf online card payment is switched off for now: payments are by bank transfer, or cash where agreed. */
+export const GOLF_PAYMENT_NOTE =
+  "Nothing is booked or charged until you accept your quote. Payment is currently by bank transfer, or cash where agreed, as set out in your quote.";
+
+export const GOLF_QUOTE_STEPS = [
+  { title: "Send your golf enquiry", body: "Your dates, courses, accommodation, party and luggage. It takes a few minutes and costs nothing." },
+  { title: "Receive your personalised quote", body: "We check what is available for your party, luggage and dates, and email you a quotation." },
+  { title: "Accept and pay", body: GOLF_PAYMENT_NOTE },
+] as const;
+
 export const GOLF_HERO_INTRO =
   "Private, pre-booked transfers from the airport to your hotel and the first tee, with a fixed fare agreed before you book.";
 
@@ -122,7 +136,7 @@ export const GOLF_FAQS = [
   {
     question: "How do I arrange golf transportation?",
     answer:
-      "Send a golf enquiry with your dates, courses, party and luggage. We reply with a personalised quote, which you can accept and pay securely by card. For a single airport transfer you can get a price and book online straight away.",
+      "Send a golf enquiry with your dates, courses, party and luggage. We reply with a personalised quote. Payment is currently by bank transfer, or cash where agreed, as set out in your quote. For a single airport transfer without golf bags you can get a price and book online straight away.",
   },
   { question: "Which airports do you collect from?", answer: "Belfast International, Belfast City and Dublin Airport." },
   {

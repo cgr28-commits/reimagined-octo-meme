@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Business Class page — "Request an Executive Quote".
+ * Business Class page — "Request My Business Class Quote".
  *
  * Separate from the airport instant quote tool: no fare is calculated or shown here.
  * Submits to the existing manual-quotation backend (/bespoke-quotes/request, category
@@ -612,11 +612,11 @@ export default function ExecutiveQuoteForm({ placement = "section" }: { placemen
           <input id={id("consent")} type="checkbox" className="bc-check mt-0.5 h-5 w-5 shrink-0" checked={fields.consent} onChange={(e) => set("consent", e.target.checked)} aria-invalid={Boolean(errors.consent)} aria-describedby={describedBy("consent")} />
           <span>
             I accept the{" "}
-            <Link href="/terms/" className="bc-c-w underline decoration-[#C8AD79] underline-offset-4 bc-hover-gold" target="_blank">
+            <Link href="/terms/" className="bc-c-w underline decoration-[#2FBF4A] underline-offset-4 bc-hover-gold" target="_blank">
               Terms &amp; Conditions
             </Link>{" "}
             and have read the{" "}
-            <Link href="/privacy/" className="bc-c-w underline decoration-[#C8AD79] underline-offset-4 bc-hover-gold" target="_blank">
+            <Link href="/privacy/" className="bc-c-w underline decoration-[#2FBF4A] underline-offset-4 bc-hover-gold" target="_blank">
               Privacy Policy
             </Link>
             . My details are used only to respond to this enquiry.
@@ -635,7 +635,7 @@ export default function ExecutiveQuoteForm({ placement = "section" }: { placemen
           </p>
         )}
         <button type="submit" disabled={submitting} aria-disabled={submitting} className="bc-btn-primary w-full sm:w-auto">
-          {submitting ? "Sending your enquiry…" : "Request My Executive Quote"}
+          {submitting ? "Sending your enquiry…" : "Request My Business Class Quote"}
           <svg viewBox="0 0 20 20" className="h-4 w-4" fill="none" aria-hidden="true">
             <path d="M4 10h11m0 0-4.5-4.5M15 10l-4.5 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
