@@ -8,6 +8,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { DEFAULT_GOOGLE_REVIEW_URL } from "../shared/google-business-profile";
 import { PHONE_NUMBER_PATTERN } from "../shared/branded-email-template";
 import {
@@ -40,6 +41,11 @@ ok("footer sits inside the white panel (no navy footer), divided from the closin
   assert.doesNotMatch(foot, /#CBD5E1|#C9D4E2|#8FA3BD|#FFFFFF/);
   assert.equal((foot.match(/color:#4A5B72;">(Terms|Privacy)</g) ?? []).length, 2);
   assert.match(e.html, /text-decoration:none;display:block;"><img src="[^"]*header-navy\.png/, "navy logo header kept");
+});
+ok("APPROVED TEMPLATE LOCK (owner approved 7 Dec 2026): subject, html and text are unchanged", () => {
+  const r = buildGoogleReviewBrandedEmail({ customerName: "Sarah Jones" }, url);
+  const hash = createHash("sha256").update(`${r.html}\n${r.text}\n${r.subject}`).digest("hex");
+  assert.equal(hash, "1a2a8e32982d73c91fa575696e67a3348dce245351bb29b6a87a67c502d068bd", "approved review email changed — it needs the owner's re-approval before this hash is updated");
 });
 ok("missing name falls back to there", () => assert.match(buildGoogleReviewBrandedEmail({ customerName: "  " }, url).html, /Hi there,/));
 ok("name is HTML-escaped", () => assert.doesNotMatch(buildGoogleReviewBrandedEmail({ customerName: "<b>x</b>" }, url).html, /<b>x/));
