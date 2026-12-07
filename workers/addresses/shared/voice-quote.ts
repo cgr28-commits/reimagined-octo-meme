@@ -6,9 +6,9 @@
  * Spoken replies are short, company voice (“we”), never invent fares or surcharges, and ask
  * only one clarifying question at a time.
  */
-import { parseAirportCode, parseQuickQuoteMessage } from "./quick-quote-parse";
+import { parseQuickQuoteMessage } from "./quick-quote-parse";
 import { todayLondonDate } from "./uk-time";
-import { extractClockTimes, type WhatsAppQuoteDraft } from "./whatsapp-quote-bot";
+import { explicitAirportCode, extractClockTimes, type WhatsAppQuoteDraft } from "./whatsapp-quote-bot";
 
 export type VoiceQuoteInput = {
   pickup?: unknown;
@@ -165,8 +165,8 @@ export function voiceQuoteDraft(
   if (askSchedule && returnJourney && !returnTime) missingFields.push("returnTime");
   if (missingFields.length) {
     return askNextMissing(missingFields, {
-      outbound: Boolean(parseAirportCode(pickup)),
-      return: Boolean(parseAirportCode(dropoff)),
+      outbound: Boolean(explicitAirportCode(pickup)),
+      return: Boolean(explicitAirportCode(dropoff)),
     });
   }
 
@@ -197,8 +197,11 @@ export function voiceQuoteDraft(
     };
   }
 
-  const pickupAirport = parseAirportCode(pickup);
-  const dropoffAirport = parseAirportCode(dropoff);
+  // Only a plainly named airport counts ("Dublin Airport", "Aldergrove"). An address that just
+  // mentions the city ("Liffey Valley Shopping Centre, Clondalkin, Dublin") is an address pickup:
+  // 7 Dec 2026 a caller from Liffey Valley was told "we track your flight, 60 minutes' waiting".
+  const pickupAirport = explicitAirportCode(pickup);
+  const dropoffAirport = explicitAirportCode(dropoff);
   if (pickupAirport && pickupAirport === dropoffAirport) {
     return {
       ok: false,
