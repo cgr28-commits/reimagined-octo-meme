@@ -91,6 +91,15 @@ const KV = {
 const clock = { offsetMs: 0 };
 const now = () => new Date(Date.now() + clock.offsetMs);
 
+/**
+ * Deterministic payment/refund dates: the London date BEFORE the test clock's "now", so the
+ * fixed times used below (09:00–11:00) are always in the past and inside the allowed window,
+ * whatever time of day the checks run. Production validation is unchanged.
+ */
+function testPaymentDate(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(now().getTime() - 86_400_000));
+}
+
 function fakeState(): DurableObjectState {
   const data = new Map<string, unknown>();
   let chain: Promise<unknown> = Promise.resolve();
@@ -518,7 +527,7 @@ import { saveBookingJob } from "../workers/addresses/src/booking-job-store";
 
 let formCounter = 0;
 function manual(extra: Record<string, unknown>) {
-  const london = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() - 3_600_000));
+  const london = testPaymentDate();
   return {
     type: "owner_record_manual_payment",
     requestId: `form-${++formCounter}-abcdef`,
@@ -569,7 +578,7 @@ const innerFetch = globalThis.fetch;
 
 let cancelForm = 0;
 function cancel(extra: Record<string, unknown>) {
-  const london = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() - 3_600_000));
+  const london = testPaymentDate();
   return {
     type: "owner_cancel_golf_booking",
     requestId: `cancel-${++cancelForm}-abcdef`,
@@ -606,7 +615,7 @@ async function paidGolf(amount: number, opts: { test?: boolean } = {}) {
 
 async function main() {
   env = { ...baseEnv, GOLF_PAYMENTS_ENABLED: "0" };
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date());
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(now());
 
   console.log("=== C1. Safeguards before any money moves ===");
   const a = await paidGolf(450);
@@ -658,7 +667,9 @@ async function main() {
   assert.equal(masterRec.status, "refunded");
   const refunds = recs.reduce((s, x) => s + refundAmountInPeriod(x as never, "2000-01-01", "2100-01-01").amount, 0);
   assert.equal(refunds, 450, "Money reports the refund once (on the master), dated when it was returned");
-  assert.equal(refundAmountInPeriod(masterRec as never, today, today).amount + refundAmountInPeriod(masterRec as never, isoDate(-1), isoDate(-1)).amount, 450);
+  // Refunds are dated testPaymentDate() (yesterday on the test clock): counted on that day only.
+  assert.equal(refundAmountInPeriod(masterRec as never, testPaymentDate(), testPaymentDate()).amount, 450);
+  assert.equal(refundAmountInPeriod(masterRec as never, today, today).amount, 0);
   const jobs = await jobsFor(a.master, 6);
   assert.ok(jobs.every((j) => j.length === 1 && j[0].refundedAt), "every journey job closed (off driver schedules and Jobs)");
   const emails = mails.slice(mailIdx).filter((m) => m.to.startsWith("cancel"));

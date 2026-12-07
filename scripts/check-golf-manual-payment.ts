@@ -85,6 +85,15 @@ const KV = {
 const clock = { offsetMs: 0 };
 const now = () => new Date(Date.now() + clock.offsetMs);
 
+/**
+ * Deterministic payment/refund dates: the London date BEFORE the test clock's "now", so the
+ * fixed times used below (09:00–11:00) are always in the past and inside the allowed window,
+ * whatever time of day the checks run. Production validation is unchanged.
+ */
+function testPaymentDate(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(now().getTime() - 86_400_000));
+}
+
 function fakeState(): DurableObjectState {
   const data = new Map<string, unknown>();
   let chain: Promise<unknown> = Promise.resolve();
@@ -512,7 +521,7 @@ import { saveBookingJob } from "../workers/addresses/src/booking-job-store";
 
 let formCounter = 0;
 function manual(extra: Record<string, unknown>) {
-  const london = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() - 3_600_000));
+  const london = testPaymentDate();
   return {
     type: "owner_record_manual_payment",
     requestId: `form-${++formCounter}-abcdef`,
