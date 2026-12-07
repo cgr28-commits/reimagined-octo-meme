@@ -144,9 +144,15 @@ ok("cancelled, refunded, test and opted-out are skipped", () => {
   }
 });
 
-// Live code is untouched by the preview build.
+// The live sender uses the branded email only through the Email Centre, behind routeToEmailCentre("google_review");
+// otherwise the existing review email is sent exactly as before (owner brought it forward, 7 Dec 2026).
 const live = readFileSync("workers/addresses/src/review-request-handlers.ts", "utf8");
-ok("live review sender does not use the new email yet", () => assert.doesNotMatch(live, /google-review-branded/));
+ok("branded email is sent only via the Email Centre, behind routeToEmailCentre", () => {
+  assert.match(live, /routeToEmailCentre\(env, GOOGLE_REVIEW_EMAIL_TYPE/);
+  assert.equal((live.match(/buildGoogleReviewBrandedEmail\(/g) ?? []).length, 1, "one use, inside the Email Centre hand-over");
+  assert.match(live, /sendCentralEmail\(env, deps, \{[\s\S]*?email: buildGoogleReviewBrandedEmail/);
+  assert.match(live, /buildGoogleReviewRequestEmail\(/, "existing email kept for the existing sender");
+});
 ok("live sender still skips already-sent jobs before sending", () => assert.match(live, /reviewSendGuard\(job\) === "already_sent"/));
 
 console.log(`\n${n} checks passed`);

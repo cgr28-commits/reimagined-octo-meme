@@ -2,8 +2,8 @@
  * Google review request in the central branded template (owner-approved design,
  * revised 7 Dec 2026 after the iPhone test). A short personal thank-you with a small
  * Google logo, brand-sans headline and one prominent review button: no phone number,
- * WhatsApp line, offer or other call to action. NOT wired to any live send; the live
- * review emails move at migration stage 6.
+ * WhatsApp line, offer or other call to action. Sent through the Email Centre once
+ * "google_review" is in EMAIL_CENTRE_LIVE_TYPES (owner brought it forward, 7 Dec 2026).
  */
 import { renderBrandedEmail, BRAND_WEBSITE_URL, type RenderedBrandedEmail } from "./branded-email-template";
 
