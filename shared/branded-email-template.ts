@@ -252,7 +252,7 @@ WhatsApp <a href="${WHATSAPP_HREF}" style="color:${BRAND_EMERALD};text-decoratio
 <a href="${BRAND_WEBSITE_URL}/terms/" style="color:#C9D4E2;">Terms</a> · <a href="${BRAND_WEBSITE_URL}/privacy/" style="color:#C9D4E2;">Privacy</a>${unsubscribe}</div>
 </td></tr></table></td></tr></table></body></html>`;
 
-  const finalHtml = s.compactSans ? html.replace(/ bgcolor="[^"]*"/g, "") : html;
+  const finalHtml = s.compactSans ? html.replace(/ bgcolor="[^"]*"/g, "").replace("body{margin:0;padding:0;background:#071C38}", "body{margin:0;padding:0}") : html;
   const lines: string[] = [s.headline, ...(s.subheadline ? [s.subheadline] : []), "", ...(s.status ? [s.status.text, ""] : []), ...s.paragraphs.flatMap((p) => [p, ""])];
   if (s.journeys) {
     lines.push(s.journeys.title);

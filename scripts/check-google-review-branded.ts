@@ -70,6 +70,7 @@ ok("emerald button keeps #2FBF4A (colour plus gradient fallback) with navy text"
 });
 ok("no bgcolor attributes in this layout (Gmail iOS inverts them), navy as colour + gradient", () => {
   assert.doesNotMatch(e.html, / bgcolor=/);
+  assert.doesNotMatch(e.html, /<style>[^<]*background:#071C38/, "no plain navy rule in the head style");
 });
 ok("pale-surround fallback variant keeps navy header/footer inside the card", () => {
   const l = buildGoogleReviewBrandedEmail({ customerName: "Sarah" }, url, { lightSurround: true });
