@@ -154,9 +154,11 @@ const resendCreated = new Map<string, { id: string; body: string }>();
 let onResendCreate: ((id: string) => Promise<void>) | null = null;
 let throwOnResend = false;
 let resend503 = false;
+let resend422 = false;
 const resendFetch = (async (_url: string, init: RequestInit) => {
   if (throwOnResend) throw new Error("socket hang up");
   if (resend503) return new Response('{"message":"service unavailable"}', { status: 503 });
+  if (resend422) return new Response('{"name":"validation_error","message":"Invalid to address"}', { status: 422 });
   const key = new Headers(init.headers).get("Idempotency-Key") ?? "";
   const body = String(init.body);
   resendCalls.push({ key, body: JSON.parse(body) });
@@ -485,7 +487,7 @@ async function main() {
   const ref7: string = r7.json.reference;
   const e7 = await ackEntry(ref7);
   assert.equal(e7?.status, "failed", "acknowledgement shows as failed in the owner's golf enquiry");
-  assert.match(String(e7?.error), /email_centre_queue_failed/, "with the reason");
+  assert.match(String(e7?.error), /email_centre_not_sent/, "with the reason");
   assert.equal(resendCalls.length, resendBefore, "Email Centre sent nothing");
   assert.equal(customerOld().length, oldBefore7, "old sender NOT used as a fallback");
   // Not auto-retried: a repeat submission, a retried run and an hour later send nothing.
@@ -602,6 +604,108 @@ async function main() {
       console.error = quiet;
     }
   }
+
+  console.log("=== S10. Genuine golf enquiries (EMAIL_CENTRE_LIVE_TYPES=golf_ack): Email Centre for everyone, golf only ===");
+  const liveEnv = { ...baseEnv, EMAIL_CENTRE_TYPES: "", EMAIL_CENTRE_ALLOWLIST: "", EMAIL_CENTRE_LIVE_TYPES: "golf_ack", GOLF_TEST_EMAILS: "" };
+  assert.equal(routeToEmailCentre(liveEnv, "golf_ack", { to: "anyone@example.com", isTest: false }), true, "real customer routed");
+  assert.equal(routeToEmailCentre(liveEnv, "bespoke_ack", { to: "anyone@example.com", isTest: false }), false, "Business Class / Events stay on the old sender");
+  assert.equal(routeToEmailCentre(liveEnv, "golf_quotation", { to: "anyone@example.com", isTest: false }), false, "golf quotations stay on the old sender");
+  assert.equal(routeToEmailCentre({ ...liveEnv, EMAIL_CENTRE_ENABLED: "0" }, "golf_ack", { to: "anyone@example.com", isTest: false }), false, "switch off → old sender");
+  env = liveEnv;
+  const sends10 = resendCalls.length;
+  const old10 = customerOld().length;
+  const r10 = await call("/bespoke-quotes/request", golfEnquiry("real.customer.10@example.com", {
+    golfRequestType: "one_journey",
+    collectFrom: "airport_dub",
+    takeTo: "course",
+    courseId: "royal-portrush",
+    journeyDate: isoDate(25),
+    journeyTime: "10:15",
+    flightNumber: "ei105",
+  }));
+  assert.equal(r10.status, 201, r10.text);
+  const ref10: string = r10.json.reference;
+  assert.equal(resendCalls.length, sends10 + 1, "one Email Centre send");
+  assert.equal(customerOld().length, old10, "no old-sender copy");
+  const body10 = resendCalls[resendCalls.length - 1].body;
+  assert.deepEqual(body10.tags, [{ name: "source", value: "email_centre" }]);
+  assert.equal(resendCalls[resendCalls.length - 1].key, sendKeyFor(ref10));
+  const rec10 = await centreRecord(sendKeyFor(ref10));
+  assert.equal(rec10?.isTest, false, "recorded as a real customer email");
+  // Signed, tagged Delivered → recorded once.
+  await handleResendEmailEvents(signed(notice("email.delivered", rec10!.providerMessageId!, { source: "email_centre" }), "evt_live_10"), env, deps.emailCentre);
+  const rec10b = await centreRecord(sendKeyFor(ref10));
+  assert.equal(rec10b?.status, "delivered");
+  assert.equal(rec10b!.history.filter((h) => h.to === "delivered").length, 1);
+  console.log(`OK  real golf enquiry ${ref10} → 1 Email Centre email (tagged), Delivered once; other types stay on the old sender`);
+
+  console.log("=== S10b. Wording: single-journey enquiry shows its journey date, not a rounds count ===");
+  const text10 = String(body10.text);
+  assert.match(text10, /Journey date/, "journey date shown");
+  assert.doesNotMatch(text10, /Rounds/, "no rounds count for a single journey");
+  const several = buildGolfAcknowledgementBrandedEmail({
+    reference: "REF",
+    customer: { name: "A B" },
+    golf: { arrivalDate: isoDate(40), departureDate: isoDate(43), rounds: [{}, {}], journeys: [] },
+  } as never);
+  assert.match(several.text, /Trip dates/);
+  assert.match(several.text, /Rounds: 2|Rounds\s+2/);
+  console.log("OK  one journey → 'Journey date'; several days → 'Trip dates' + rounds");
+
+  console.log("=== S11. Historical enquiries are never resent when the migration is switched on ===");
+  env = { ...baseEnv, EMAIL_CENTRE_ENABLED: "0" };
+  const histBody = golfEnquiry("historic.customer@example.com", { itineraryNotes: "Before the switch" });
+  const h = await call("/bespoke-quotes/request", histBody, { sameIp: true });
+  const histRef: string = h.json.reference;
+  assert.equal((await ackEntry(histRef))?.status, "accepted", "acknowledged by the old sender");
+  env = liveEnv;
+  const sends11 = resendCalls.length;
+  const old11 = customerOld().length;
+  const again11 = await call("/bespoke-quotes/request", histBody, { sameIp: true });
+  assert.equal(again11.json.reference, histRef, "same enquiry");
+  const rerun11 = await sendOnce(env as never, deps as never, histRef, "ack", "request_acknowledgement", "customer", () => ({ subject: "x", text: "x", html: "x", to: "historic.customer@example.com" }), {
+    type: "golf_ack",
+    isTest: false,
+    build: () => preview,
+  });
+  assert.equal(rerun11.status, "already_claimed");
+  for (let i = 0; i < 2; i++) await runEmailCentreSweep(env, deps.emailCentre, { limit: 50 }).catch(() => undefined);
+  assert.equal(resendCalls.length, sends11, "Email Centre sent nothing for the historical enquiry");
+  assert.equal(customerOld().length, old11, "old sender sent nothing more");
+  assert.equal(await centreRecord(sendKeyFor(histRef)), null, "no backfilled Email Centre record");
+  console.log("OK  enquiry acknowledged before the switch → nothing resent or backfilled after it");
+
+  console.log("=== S12. Provider refuses the email → Failed in the Email Centre and the golf panel, never sent by both ===");
+  resend422 = true;
+  const r12 = await call("/bespoke-quotes/request", golfEnquiry("bad.address.12@example.com"));
+  resend422 = false;
+  const ref12: string = r12.json.reference;
+  const rec12 = await centreRecord(sendKeyFor(ref12));
+  assert.equal(rec12?.status, "failed", "Email Centre shows Failed");
+  assert.ok(rec12?.lastError, "with the provider's reason");
+  assert.match(String((await ackEntry(ref12))?.error), /email_centre_not_sent: .*422/, "golf panel shows why");
+  const e12 = await ackEntry(ref12);
+  assert.equal(e12?.status, "failed", "golf panel shows failed");
+  assert.equal(customerOld().filter((x) => x.to === "bad.address.12@example.com").length, 0, "old sender not used");
+  console.log(`OK  refused → Email Centre 'failed' (${String(rec12?.lastError).slice(0, 40)}), golf panel 'failed', no old-sender copy`);
+
+  console.log("=== S13. Immediate rollback: switched off → new enquiries on the old sender; uncertain ones never resent ===");
+  throwOnResend = true;
+  const r13 = await call("/bespoke-quotes/request", golfEnquiry("uncertain.13@example.com"));
+  throwOnResend = false;
+  const ref13: string = r13.json.reference;
+  const st13 = (await centreRecord(sendKeyFor(ref13)))!.status;
+  env = { ...baseEnv, EMAIL_CENTRE_ENABLED: "0" }; // rollback
+  const sends13 = resendCalls.length;
+  const old13 = customerOld().length;
+  const after = await call("/bespoke-quotes/request", golfEnquiry("after.rollback@example.com"));
+  assert.equal(after.status, 201);
+  assert.equal(customerOld().length, old13 + 1, "new enquiry acknowledged by the old sender");
+  assert.equal(resendCalls.length, sends13, "Email Centre sends nothing new");
+  assert.equal((await resendAck(ref13)).status, 409, "uncertain email cannot be resent after rollback");
+  assert.equal(customerOld().filter((x) => x.to === "uncertain.13@example.com").length, 0, "old sender never picks up the uncertain one");
+  console.log(`OK  rollback: new enquiry → old sender; uncertain (${st13}) acknowledgement not resent by either system`);
+  env = { ...baseEnv };
 
   console.log(`\nAll Stage 1 golf acknowledgement checks passed. Provider requests: ${resendCalls.length}; old customer sends: ${customerOld().length}.`);
 }

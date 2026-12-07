@@ -971,8 +971,15 @@ async function main() {
     const on = toml.match(/^EMAIL_CENTRE_ENABLED = "([^"]*)"/m)?.[1];
     assert.ok(on === "0" || on === "1", "EMAIL_CENTRE_ENABLED is set explicitly");
     if (on === "1") {
-      assert.match(toml, /^EMAIL_CENTRE_TYPES = "golf_ack"$/m, "on only with golf_ack routing");
-      assert.match(toml, /^EMAIL_CENTRE_ALLOWLIST = "colinrice876@gmail\.com"$/m, "on only with the owner's test address allowlisted");
+      const live = toml.match(/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"/m)?.[1];
+      if (live !== undefined) {
+        // Approved migrated stages only (Stage 1: golf enquiry acknowledgements).
+        assert.equal(live, "golf_ack", "only owner-approved stages are live: golf_ack");
+        assert.doesNotMatch(toml, /^EMAIL_CENTRE_(TYPES|ALLOWLIST) =/m, "no leftover test routing alongside a live stage");
+      } else {
+        assert.match(toml, /^EMAIL_CENTRE_TYPES = "golf_ack"$/m, "on only with golf_ack routing");
+        assert.match(toml, /^EMAIL_CENTRE_ALLOWLIST = "colinrice876@gmail\.com"$/m, "on only with the owner's test address allowlisted");
+      }
     }
   }
   // Staging proof routes: preview Worker only, never the live one.
@@ -1010,6 +1017,16 @@ async function main() {
       EMAIL_CENTRE_TYPES: prodVar("EMAIL_CENTRE_TYPES"),
       EMAIL_CENTRE_ALLOWLIST: prodVar("EMAIL_CENTRE_ALLOWLIST"),
     };
+    const liveTypes = prodVar("EMAIL_CENTRE_LIVE_TYPES");
+    if (liveTypes !== undefined) {
+      const live = { EMAIL_CENTRE_ENABLED: prod.EMAIL_CENTRE_ENABLED, EMAIL_CENTRE_LIVE_TYPES: liveTypes, EMAIL_LEDGER: {} as DurableObjectNamespace, EMAIL_INDEX: {} as DurableObjectNamespace } as never;
+      const on = prod.EMAIL_CENTRE_ENABLED === "1";
+      assert.equal(routeToEmailCentre(live, "golf_ack", { to: "customer@example.com", isTest: false }), on, "golf acknowledgements: Email Centre for every customer");
+      for (const other of ["bespoke_ack", "golf_quotation", "booking_confirmation", "pickup_reminder", "refund"]) {
+        assert.equal(routeToEmailCentre(live, other, { to: "customer@example.com", isTest: false }), false, `${other} stays on its existing sender`);
+      }
+      console.log(`OK  production: golf_ack live for every customer (enabled=${prod.EMAIL_CENTRE_ENABLED}); every other email on its existing sender`);
+    }
     if (prod.EMAIL_CENTRE_TYPES !== undefined || prod.EMAIL_CENTRE_ALLOWLIST !== undefined) {
       assert.equal(prod.EMAIL_CENTRE_TYPES, "golf_ack", "production routes golf_ack only");
       assert.equal(prod.EMAIL_CENTRE_ALLOWLIST, "colinrice876@gmail.com", "production allowlist = the owner's test address only");

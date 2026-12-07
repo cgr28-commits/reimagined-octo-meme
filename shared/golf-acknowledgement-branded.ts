@@ -15,8 +15,16 @@ function firstName(name: string): string {
 export function buildGolfAcknowledgementBrandedEmail(record: BespokeQuoteRecord): RenderedBrandedEmail {
   const g = record.golf;
   const rows: Array<[string, string]> = [["Enquiry reference", record.reference]];
-  if (g?.arrivalDate && g?.departureDate) rows.push(["Trip dates", `${formatUkDate(g.arrivalDate)} to ${formatUkDate(g.departureDate)}`]);
-  if (g?.rounds?.length) rows.push(["Rounds", String(g.rounds.length)]);
+  if (g?.arrivalDate && g?.departureDate) {
+    // Several-day trip: the trip dates and how many rounds are planned.
+    rows.push(["Trip dates", `${formatUkDate(g.arrivalDate)} to ${formatUkDate(g.departureDate)}`]);
+    if (g.rounds?.length) rows.push(["Rounds", String(g.rounds.length)]);
+  } else {
+    // One journey (or a few without trip dates): the journey date(s), not a rounds count.
+    const dates = [...new Set((g?.journeys ?? []).map((j) => j.date).filter(Boolean))].sort();
+    if (dates.length === 1) rows.push(["Journey date", formatUkDate(dates[0])]);
+    else if (dates.length > 1) rows.push(["Journey dates", `${formatUkDate(dates[0])} to ${formatUkDate(dates[dates.length - 1])}`]);
+  }
   return renderBrandedEmail({
     subject: GOLF_ACKNOWLEDGEMENT_SUBJECT,
     preheader: "Enquiry received — this is not a booking confirmation. We'll send your personalised quotation.",

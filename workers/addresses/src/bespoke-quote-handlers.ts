@@ -389,7 +389,7 @@ export async function sendOnce(
     if (!handed.ok) {
       // Could not be queued (e.g. Email Centre storage unavailable): nothing was sent, and the
       // old sender is NOT used. Recorded as failed so the owner sees it and can resend.
-      return finish("failed", { provider: "email-centre", error: `email_centre_queue_failed: ${handed.error ?? handed.status}`.slice(0, 200) });
+      return finish("failed", { provider: "email-centre", error: `email_centre_not_sent: ${handed.error ?? handed.status}`.slice(0, 200) });
     }
     return finish("accepted", { provider: "email-centre", ...(handed.id ? { providerMessageId: handed.id } : {}) });
   }
