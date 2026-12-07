@@ -10,6 +10,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { resolveEventVenuePlace } from "@/lib/event-venue-place";
 import { beginEventVenueLookup, prefillEventQuote } from "@/lib/event-quote-prefill";
+import { scrollToQuoteForm } from "@/lib/quote-prefill";
 import {
   BELFAST_EVENT_CATEGORIES,
   BELFAST_EVENT_CATEGORY_LABELS,
@@ -223,7 +224,9 @@ function EventQuoteButton({ event }: { event: BelfastEventPublic }) {
     if (busy) return;
     setBusy(true);
     const quote = document.getElementById("quote");
-    quote?.scrollIntoView({ behavior: "smooth", block: "start" });
+    // On desktop #quote is display: contents (no box), so scrollIntoView on it does nothing.
+    // scrollToQuoteForm() scrolls to the quote card's heading, clear of the fixed header.
+    scrollToQuoteForm();
     const latest = beginEventVenueLookup();
     prefillEventQuote({ pickup: null, dropoff: null, listedId: event.id, eventTitle: event.title, tripDate: event.date, suggestReturnDate: true });
     const place = await resolveEventVenuePlace(event.venueName, event.venueArea);
