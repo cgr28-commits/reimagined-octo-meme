@@ -122,3 +122,37 @@ if (ok.ok) {
   assert.ok(!noDate.ok && noDate.askNext === "date");
   console.log("OK  airport pickups ask the flight arrival time; other pickups ask the pickup time");
 }
+
+// 7 Dec 2026: a Dublin address (not the airport) was quoted as a Dublin Airport pickup
+// ("we track your flight, up to 60 minutes' waiting"). Only a plainly named airport counts.
+{
+  const liffey = voiceQuoteDraft(
+    {
+      pickup: "Liffey Valley Shopping Centre, Fonthill Road, Clondalkin, Dublin, Ireland",
+      dropoff: "2 High Street, Belfast BT1 2BD",
+      date: "2026-11-14",
+      time: "12:30",
+      passengers: 1,
+      suitcases: 1,
+      returnJourney: "no",
+    },
+    now,
+  );
+  assert.ok(liffey.ok);
+  if (liffey.ok) {
+    assert.equal(liffey.draft.airportCode, null);
+    assert.equal(liffey.draft.fromAirport, false);
+    const say = voiceQuoteSay({ amount: 255, draft: liffey.draft, requestOnly: false, shortNotice: false });
+    assert.match(say, /10 minutes' free waiting/);
+    assert.doesNotMatch(say, /track your flight|60 minutes/);
+  }
+  const askTime = voiceQuoteDraft({ pickup: "The Merrion Hotel, Dublin 2", dropoff: "Belfast BT1", date: "2026-11-14", passengers: 1, suitcases: 1 }, now);
+  assert.ok(!askTime.ok && askTime.askNext === "time" && !/flight land/.test(askTime.say));
+  const dub = voiceQuoteDraft({ pickup: "Dublin Airport, Dublin, Ireland", dropoff: "2 High Street, Belfast BT1 2BD", date: "2026-11-14", time: "12:30", passengers: 1, suitcases: 1 }, now);
+  assert.ok(dub.ok && dub.draft.airportCode === "DUB" && dub.draft.fromAirport === true);
+  const toDub = voiceQuoteDraft({ pickup: "Lisburn", dropoff: "Dublin Airport", date: "2026-11-14", time: "05:00", passengers: 1, suitcases: 1 }, now);
+  assert.ok(toDub.ok && toDub.draft.airportCode === "DUB" && toDub.draft.fromAirport === false);
+  const bhd = voiceQuoteDraft({ pickup: "George Best Belfast City Airport, Belfast BT3 9JH", dropoff: "Newry", date: "2026-11-14", time: "12:30", passengers: 1, suitcases: 1 }, now);
+  assert.ok(bhd.ok && bhd.draft.airportCode === "BHD" && bhd.draft.fromAirport === true);
+  console.log("OK  a Dublin address is an address pickup, not Dublin Airport");
+}
