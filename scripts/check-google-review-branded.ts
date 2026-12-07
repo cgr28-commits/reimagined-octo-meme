@@ -28,13 +28,18 @@ const e = buildGoogleReviewBrandedEmail({ customerName: "Sarah Jones" }, url);
 ok("subject is the approved line", () => assert.equal(e.subject, "Every journey matters — how was yours?"));
 ok("subject constant matches", () => assert.equal(GOOGLE_REVIEW_BRANDED_SUBJECT, e.subject));
 ok("uses first name only", () => { assert.match(e.html, /Hi Sarah,/); assert.doesNotMatch(e.html, /Jones/); assert.match(e.text, /Hi Sarah,/); });
-ok("footer colours: white name, emerald website, #CBD5E1 tagline and links, fill pinned", () => {
-  const foot = e.html.slice(e.html.lastIndexOf("</td></tr>\n<tr><td align=\"center\""));
-  assert.match(foot, /color:#FFFFFF;-webkit-text-fill-color:#FFFFFF;">My Airport Taxi NI/);
-  assert.match(foot, /color:#2FBF4A;-webkit-text-fill-color:#2FBF4A;text-decoration:none;font-weight:700;">www\.myairporttaxini\.co\.uk/);
-  assert.match(foot, /color:#CBD5E1;-webkit-text-fill-color:#CBD5E1;margin-top:10px;">Professional\. Reliable\. Personal\./);
-  assert.equal((foot.match(/color:#CBD5E1;-webkit-text-fill-color:#CBD5E1;">(Terms|Privacy)</g) ?? []).length, 2);
-  assert.doesNotMatch(foot, /8FA3BD/);
+ok("footer sits inside the white panel (no navy footer), divided from the closing message", () => {
+  assert.doesNotMatch(e.html, /padding:18px 24px 20px|padding:24px 24px 26px/, "no separate navy footer row");
+  const closing = e.html.indexOf("We look forward to welcoming you again.");
+  const divider = e.html.indexOf("border-top:1px solid #E1E7EE;margin-top:6px;padding:14px 0 18px", closing);
+  assert.ok(closing > 0 && divider > closing, "divider after the closing message");
+  const foot = e.html.slice(divider, e.html.indexOf("</table></td></tr></table></body>"));
+  assert.match(foot, /color:#071C38;">My Airport Taxi NI/);
+  assert.match(foot, /color:#16803C;text-decoration:none;font-weight:700;">www\.myairporttaxini\.co\.uk/);
+  assert.match(foot, /color:#4A5B72;margin-top:8px;">Professional\. Reliable\. Personal\./);
+  assert.doesNotMatch(foot, /#CBD5E1|#C9D4E2|#8FA3BD|#FFFFFF/);
+  assert.equal((foot.match(/color:#4A5B72;">(Terms|Privacy)</g) ?? []).length, 2);
+  assert.match(e.html, /text-decoration:none;display:block;"><img src="[^"]*header-navy\.png/, "navy logo header kept");
 });
 ok("missing name falls back to there", () => assert.match(buildGoogleReviewBrandedEmail({ customerName: "  " }, url).html, /Hi there,/));
 ok("name is HTML-escaped", () => assert.doesNotMatch(buildGoogleReviewBrandedEmail({ customerName: "<b>x</b>" }, url).html, /<b>x/));
@@ -80,10 +85,9 @@ ok("no bgcolor attributes in this layout (Gmail iOS inverts them), navy as colou
   assert.doesNotMatch(e.html, / bgcolor=/);
   assert.doesNotMatch(e.html, /<style>[^<]*background:#071C38/, "no plain navy rule in the head style");
 });
-ok("pale-surround fallback variant keeps navy header/footer inside the card", () => {
+ok("pale-surround fallback variant keeps the navy header inside the card", () => {
   const l = buildGoogleReviewBrandedEmail({ customerName: "Sarah" }, url, { lightSurround: true });
   assert.match(l.html, /<body style="margin:0;background-color:#E9EEF4;/);
-  assert.match(l.html, /background-image:linear-gradient\(#071C38,#071C38\);padding:18px 24px 20px/);
   assert.match(l.html, /Leave a Google Review/);
 });
 ok("no phone number, tel link, WhatsApp, offer or tip request", () => {

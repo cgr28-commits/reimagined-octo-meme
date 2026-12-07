@@ -32,9 +32,14 @@ const SANS = "'Helvetica Neue',Helvetica,Arial,sans-serif";
 /** A flat gradient: Gmail/iOS dark mode recolours plain navy backgrounds but leaves background images alone. */
 const NAVY_FIXED = `background-color:${BRAND_NAVY};background-image:linear-gradient(${BRAND_NAVY},${BRAND_NAVY});`;
 /** Same trick for a pale surround: Gmail/iOS turns a plain pale colour dark instead of pale blue. */
-/** Footer text colours for the compact (review) layout; fill colour pinned so dark-mode clients keep them. */
-const FOOT_GREY = "#CBD5E1";
-const footFix = (c: string): string => `color:${c};-webkit-text-fill-color:${c};`;
+/** Compact (review) layout: footer lives inside the white panel, same styling as the body copy. */
+function compactPanelFooterHtml(s: BrandedEmailSpec): string {
+  return `<div style="border-top:1px solid ${LINE};margin-top:6px;padding:14px 0 18px;text-align:center;">` +
+    `<div style="font:700 15px/1.4 ${BRAND_SANS};color:${INK};">My Airport Taxi NI</div>` +
+    `<div style="font:13px/1.7 ${SANS};color:${INK};margin-top:4px;"><a href="${BRAND_WEBSITE_URL}/" style="color:${GREEN_TEXT};text-decoration:none;font-weight:700;">${BRAND_WEBSITE_LABEL}</a></div>` +
+    `<div style="font:12px/1.6 ${SANS};color:${MUTED};margin-top:8px;">${escapeEmailHtml(s.footnote ?? "")}<br>` +
+    `<a href="${BRAND_WEBSITE_URL}/terms/" style="color:${MUTED};">Terms</a> · <a href="${BRAND_WEBSITE_URL}/privacy/" style="color:${MUTED};">Privacy</a></div></div>`;
+}
 const SURROUND_LIGHT = "#E9EEF4";
 const LIGHT_FIXED = `background-color:${SURROUND_LIGHT};background-image:linear-gradient(${SURROUND_LIGHT},${SURROUND_LIGHT});`;
 const BRAND_SANS = "Manrope,'Helvetica Neue',Helvetica,Arial,sans-serif";
@@ -244,16 +249,16 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
 <tr><td class="pad" style="padding:${s.compactSans ? "22px 28px 6px" : "30px 36px 8px"};">
 ${s.compactSans ? compactHeadHtml(s) : defaultHeadHtml(s)}
 ${status}${s.paragraphs.map(s.compactSans ? paraCompact : para).join("")}${journeys}${summary}${payment}${note}${button}${secondary}${badges}${s.compactSans ? compactClosingHtml(s.closingParagraphs ?? []) : (s.closingParagraphs ?? []).map(para).join("")}
-${s.omitSignoff ? `<div style="height:${s.compactSans ? 6 : 18}px;line-height:${s.compactSans ? 6 : 18}px;font-size:0;">&nbsp;</div>` : `<p style="margin:8px 0 26px;font:15px/1.6 ${SANS};color:${INK};">Kind regards,<br><strong>My Airport Taxi NI</strong></p>`}
+${s.compactSans ? compactPanelFooterHtml(s) : ""}${s.compactSans ? "" : s.omitSignoff ? `<div style="height:${s.compactSans ? 6 : 18}px;line-height:${s.compactSans ? 6 : 18}px;font-size:0;">&nbsp;</div>` : `<p style="margin:8px 0 26px;font:15px/1.6 ${SANS};color:${INK};">Kind regards,<br><strong>My Airport Taxi NI</strong></p>`}
 </td></tr>
-<tr><td align="center" style="${s.compactSans ? NAVY_FIXED : `background:${BRAND_NAVY};`}padding:${s.compactSans ? "18px 24px 20px" : "24px 24px 26px"};" bgcolor="${BRAND_NAVY}">
-<div style="font:700 15px/1.4 ${s.compactSans ? BRAND_SANS : SERIF};color:${BRAND_WHITE};-webkit-text-fill-color:${BRAND_WHITE};">My Airport Taxi NI</div>
+${s.compactSans ? "" : `<tr><td align="center" style="background:${BRAND_NAVY};padding:24px 24px 26px;" bgcolor="${BRAND_NAVY}">
+<div style="font:700 15px/1.4 ${SERIF};color:${BRAND_WHITE};-webkit-text-fill-color:${BRAND_WHITE};">My Airport Taxi NI</div>
 <div style="font:13px/1.7 ${SANS};color:#C9D4E2;margin-top:6px;">
-<a href="${BRAND_WEBSITE_URL}/" style="${s.compactSans ? footFix(BRAND_EMERALD) : `color:${BRAND_EMERALD};`}text-decoration:none;font-weight:700;">${BRAND_WEBSITE_LABEL}</a>${s.hideWhatsApp ? "" : `<br>
+<a href="${BRAND_WEBSITE_URL}/" style="color:${BRAND_EMERALD};text-decoration:none;font-weight:700;">${BRAND_WEBSITE_LABEL}</a>${s.hideWhatsApp ? "" : `<br>
 WhatsApp <a href="${WHATSAPP_HREF}" style="color:${BRAND_EMERALD};text-decoration:none;font-weight:700;">${BRAND_WHATSAPP_HANDLE}</a>`}</div>
-<div style="font:11px/1.6 ${SANS};${s.compactSans ? footFix(FOOT_GREY) : "color:#8FA3BD;"}margin-top:10px;">${escapeEmailHtml(s.footnote ?? "Private airport and golf transfers across Northern Ireland and Ireland")}<br>
-<a href="${BRAND_WEBSITE_URL}/terms/" style="${s.compactSans ? footFix(FOOT_GREY) : "color:#C9D4E2;"}">Terms</a> · <a href="${BRAND_WEBSITE_URL}/privacy/" style="${s.compactSans ? footFix(FOOT_GREY) : "color:#C9D4E2;"}">Privacy</a>${unsubscribe}</div>
-</td></tr></table></td></tr></table></body></html>`;
+<div style="font:11px/1.6 ${SANS};color:#8FA3BD;margin-top:10px;">${escapeEmailHtml(s.footnote ?? "Private airport and golf transfers across Northern Ireland and Ireland")}<br>
+<a href="${BRAND_WEBSITE_URL}/terms/" style="color:#C9D4E2;">Terms</a> · <a href="${BRAND_WEBSITE_URL}/privacy/" style="color:#C9D4E2;">Privacy</a>${unsubscribe}</div>
+</td></tr>`}</table></td></tr></table></body></html>`;
 
   const finalHtml = s.compactSans ? html.replace(/ bgcolor="[^"]*"/g, "").replace("body{margin:0;padding:0;background:#071C38}", "body{margin:0;padding:0}") : html;
   const lines: string[] = [s.headline, ...(s.subheadline ? [s.subheadline] : []), "", ...(s.status ? [s.status.text, ""] : []), ...s.paragraphs.flatMap((p) => [p, ""])];
