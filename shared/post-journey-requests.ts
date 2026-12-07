@@ -219,3 +219,32 @@ export function planAutomaticReviewRequest(input: {
   }
   return { action: "send", dueAt };
 }
+
+export type ReviewSendGuard = "send" | "already_sent" | "claimed_needs_review";
+
+/**
+ * Last check before a review request is handed to the mail provider (automatic and manual).
+ * Sent stays sent. A claim without a sent time means an earlier attempt may have gone out
+ * (for example the worker stopped before saving), so it is never retried automatically.
+ */
+export function reviewSendGuard(job: {
+  reviewRequestSentAt?: string;
+  reviewRequestClaimedAt?: string;
+}): ReviewSendGuard {
+  if (job.reviewRequestSentAt?.trim()) return "already_sent";
+  if (job.reviewRequestClaimedAt?.trim()) return "claimed_needs_review";
+  return "send";
+}
+
+/**
+ * Mail-provider idempotency key: the provider returns the first message instead of sending a
+ * second one if the same key is used again within its window. A deliberate owner resend names
+ * the earlier send so it gets its own key.
+ */
+export function reviewRequestIdempotencyKey(
+  token: string,
+  resendOfSentAt?: string,
+): string {
+  const base = `review-request-${token.trim().toLowerCase()}`;
+  return resendOfSentAt?.trim() ? `${base}-resend-${resendOfSentAt.trim()}` : base;
+}

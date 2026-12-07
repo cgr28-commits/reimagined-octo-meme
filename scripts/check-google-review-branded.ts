@@ -37,7 +37,7 @@ ok("existing Google review link is the button target", () => {
 });
 ok("one prominent button, full width, navy text on emerald", () => {
   assert.equal((e.html.match(/Leave a Google Review/g) ?? []).length, 1);
-  assert.match(e.html, /display:block;padding:20px 24px;font:700 19px/);
+  assert.match(e.html, /display:block;padding:17px 20px;font:800 18px/);
   assert.match(e.html, /color:#071C38;-webkit-text-fill-color:#071C38/);
 });
 ok("no other call to action links (only website, terms, privacy besides the button)", () => {
@@ -45,6 +45,21 @@ ok("no other call to action links (only website, terms, privacy besides the butt
   for (const h of hrefs) {
     assert.ok(h === url || /^https:\/\/www\.myairporttaxini\.co\.uk\/(terms\/|privacy\/)?$/.test(h), `unexpected link ${h}`);
   }
+});
+ok("brand sans headline (Manrope, Helvetica fallback), no serif anywhere in the content or footer", () => {
+  assert.match(e.html, /<h1 style="[^"]*font:800 26px\/1\.2 Manrope,'Helvetica Neue',Helvetica,Arial,sans-serif/);
+  assert.doesNotMatch(e.html, /Georgia|Times New Roman/);
+});
+ok("small Google logo above the heading, with alt text", () => {
+  assert.ok(e.html.indexOf("google-g.png") > 0 && e.html.indexOf("google-g.png") < e.html.indexOf("<h1"));
+  assert.match(e.html, /alt="Google" width="28" height="28"/);
+});
+ok("compact spacing: tighter card, paragraph and button margins", () => {
+  assert.match(e.html, /padding:22px 28px 6px/); assert.match(e.html, /margin:0 0 10px;font:15px\/1\.55/);
+});
+ok("outer and footer navy use a flat gradient image so mail dark modes cannot turn it pale blue", () => {
+  const n = (e.html.match(/background-image:linear-gradient\(#071C38,#071C38\)/g) ?? []).length;
+  assert.ok(n >= 4, `gradient navy used ${n} times`);
 });
 ok("no phone number, tel link, WhatsApp, offer or tip request", () => {
   for (const part of [e.html, e.text]) {
@@ -58,7 +73,7 @@ ok("website address kept in footer, html and text", () => {
   assert.match(e.text, /www\.myairporttaxini\.co\.uk/);
 });
 ok("approved wording present", () => {
-  for (const t of ["Every journey matters.", "Your experience matters to us, too.", "As an independent local business", "helps other travellers book with confidence", "It only takes a moment, but makes a real difference.", "Thank you for supporting a local business.", "We look forward to welcoming you again.", "Professional. Reliable. Personal."]) {
+  for (const t of ["How was your journey?", "Your experience matters to us.", "Thank you for choosing My Airport Taxi NI for your recent airport transfer.", "We’d love to hear about your experience. Your Google review helps our independent local business grow and helps other travellers book with confidence.", "It only takes a moment to make a difference.", "Thank you for supporting a local business.", "We look forward to welcoming you again.", "Professional. Reliable. Personal."]) {
     assert.ok(e.html.includes(t), t);
   }
 });
@@ -97,6 +112,6 @@ ok("cancelled, refunded, test and opted-out are skipped", () => {
 // Live code is untouched by the preview build.
 const live = readFileSync("workers/addresses/src/review-request-handlers.ts", "utf8");
 ok("live review sender does not use the new email yet", () => assert.doesNotMatch(live, /google-review-branded/));
-ok("live sender still skips already-sent jobs before sending", () => assert.match(live, /if \(job\.reviewRequestSentAt\?\.trim\(\)\) \{\s*return "not_eligible"/));
+ok("live sender still skips already-sent jobs before sending", () => assert.match(live, /reviewSendGuard\(job\) === "already_sent"/));
 
 console.log(`\n${n} checks passed`);

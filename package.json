@@ -72,6 +72,7 @@
     "check:driver-pay-ledger": "npx tsx scripts/check-driver-pay-ledger.ts",
     "check:review-request": "npx tsx scripts/check-review-request.ts",
     "check:google-review-branded": "npx tsx scripts/check-google-review-branded.ts",
+    "check:review-duplicates": "npx tsx scripts/check-review-duplicate-protection.ts",
     "check:post-journey-requests": "npx tsx scripts/check-post-journey-requests.ts",
     "check:tap-page": "npx tsx scripts/check-tap-page.ts",
     "generate:tap-qr": "node scripts/generate-tap-qr.mjs",

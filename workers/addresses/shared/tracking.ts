@@ -76,6 +76,12 @@ export type TrackingJobRecord = {
   reviewRequestDueAt?: string;
   /** ISO timestamp when the post-trip Google review request email was sent */
   reviewRequestSentAt?: string;
+  /**
+   * Set (and saved) BEFORE a review request is handed to the mail provider, cleared again only
+   * when the provider definitely refused it. A job that has this but no reviewRequestSentAt is
+   * never sent automatically: the outcome is unknown, so it needs the owner's review.
+   */
+  reviewRequestClaimedAt?: string;
   /** ISO timestamp of the last failed automated/manual review send attempt */
   reviewRequestFailedAt?: string;
   /** Last review-request send error (Resend/provider) — does not affect journey completion */
