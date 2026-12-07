@@ -12,6 +12,10 @@ import type { EmailRelevance } from "./email-ledger-do";
 import { getShortNoticeByReference } from "./short-notice-store";
 import { getSavedQuoteByToken } from "./saved-quote-store";
 import { activeSavedQuoteHeldPrice, isSavedQuoteExpired } from "../shared/saved-quote";
+import { isShortNoticePayable } from "../shared/short-notice-booking";
+import { parseLondonLocalDateTime } from "../shared/uk-time";
+import { getA2aQuoteByReference } from "./a2a-quote-store";
+import { isA2aQuotePayable } from "../shared/a2a-personalised-quote";
 
 /**
  * Before a HELD email is sent (queued, retried), check the booking / quotation it is about is
@@ -39,6 +43,31 @@ export async function emailStillRelevant(
     if (record.status !== "saved") return { ok: false, reason: `quote is ${record.status}` };
     if (isSavedQuoteExpired(record, now)) return { ok: false, reason: "quote expired" };
     if (heldFlag === "held" && !activeSavedQuoteHeldPrice(record, now)) return { ok: false, reason: "held price expired" };
+    return { ok: true };
+  }
+  if (relevance.kind === "short_notice_payable" || relevance.kind === "short_notice_alternative") {
+    if (!store) throw new Error("tracking store not bound");
+    const [reference, stamp] = relevance.ref.split("|");
+    const record = await getShortNoticeByReference(store, reference);
+    if (!record) return { ok: false, reason: "request not found" };
+    if (relevance.kind === "short_notice_payable") {
+      if (!isShortNoticePayable(record, now)) return { ok: false, reason: `not payable (${record.status}${record.paidAt ? ", paid" : ""})` };
+      if ((record.approvedAt ?? "") !== stamp) return { ok: false, reason: "superseded by a newer approval" };
+      return { ok: true };
+    }
+    if (record.status !== "SHORT_NOTICE_ALTERNATIVE_OFFERED") return { ok: false, reason: `request is now ${record.status}` };
+    if ((record.offeredAt ?? "") !== stamp) return { ok: false, reason: "superseded by a newer offer" };
+    const pickup = parseLondonLocalDateTime(record.offeredDate ?? "", record.offeredTime ?? "");
+    if (pickup && pickup.getTime() <= now.getTime()) return { ok: false, reason: "offered pickup time has passed" };
+    return { ok: true };
+  }
+  if (relevance.kind === "a2a_quote_payable") {
+    if (!store) throw new Error("tracking store not bound");
+    const [reference, stamp] = relevance.ref.split("|");
+    const record = await getA2aQuoteByReference(store, reference);
+    if (!record) return { ok: false, reason: "quote not found" };
+    if (!isA2aQuotePayable(record, now)) return { ok: false, reason: `not payable (${record.status}${record.paidAt ? ", paid" : ""})` };
+    if ((record.quoteApprovedAt ?? "") !== stamp) return { ok: false, reason: "superseded by a newer quote" };
     return { ok: true };
   }
   return { ok: true };

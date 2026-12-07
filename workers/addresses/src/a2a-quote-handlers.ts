@@ -49,6 +49,8 @@ import {
   formatJourneyDistance,
   formatJourneyDuration,
 } from "../../../src/lib/trip-route";
+import { routeToEmailCentre, sendCentralEmail, type EmailCentreEnv } from "./email-centre";
+import { buildPersonalQuoteBrandedEmail, PERSONAL_QUOTE_EMAIL_TYPE } from "../shared/payment-link-emails-branded";
 
 export type A2aQuoteEnv = DriverAuthEnv &
   WorkerEmailEnv & {
@@ -378,10 +380,12 @@ export async function handlePublicA2aQuote(
   return { ok: true, quote: publicA2aQuoteSummary(record) };
 }
 
-async function sendA2aPaymentEmail(
+
+export async function sendA2aPaymentEmail(
   env: A2aQuoteEnv,
   record: A2aQuoteRequestRecord,
   payUrl: string,
+  opts: { resend?: boolean } = {},
 ): Promise<{ sent: boolean; error?: string; provider?: string }> {
   if (!isValidCustomerEmail(record.booking.customerEmail)) {
     return { sent: false, error: "Customer email is missing or invalid." };
@@ -394,7 +398,7 @@ async function sendA2aPaymentEmail(
     record.booking,
     normaliseJourneyAddressLabel,
   );
-  const email = buildA2aQuotePaymentLinkEmail({
+  const quoteDetails = {
     customerName: record.booking.customerName,
     customerEmail: record.booking.customerEmail.trim(),
     pickupLabel: normaliseJourneyAddressLabel(record.booking.pickupLabel),
@@ -420,7 +424,29 @@ async function sendA2aPaymentEmail(
     originalReturnTime: String(original.returnTime ?? "").trim(),
     originalPassengers: Number(original.passengers) || 1,
     originalSuitcases: Number(original.suitcases) || 0,
-  });
+  };
+  const to = record.booking.customerEmail.trim();
+  const centreEnv = env as unknown as EmailCentreEnv;
+  // Stage 2 group 2: via the Email Centre once "personal_quote" is live. One per approval; a held
+  // email is re-checked before sending (still approved, unpaid, unexpired, not superseded).
+  if (routeToEmailCentre(centreEnv, PERSONAL_QUOTE_EMAIL_TYPE, { to, isTest: false })) {
+    const base = `aq-${record.reference}-${record.quoteApprovedAt ?? "approved"}`;
+    const resendOf = opts.resend ? record.paymentLinkEmailSentAt : undefined;
+    const r = await sendCentralEmail(centreEnv, {}, {
+      sendKey: `${base}${resendOf?.trim() ? `-resend-${resendOf.trim()}` : ""}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 190),
+      type: PERSONAL_QUOTE_EMAIL_TYPE,
+      to,
+      toName: record.booking.customerName,
+      ref: record.reference,
+      email: buildPersonalQuoteBrandedEmail(quoteDetails),
+      ownerCopy: true,
+      ...(record.quoteExpiresAt ? { notAfter: record.quoteExpiresAt } : {}),
+      relevance: { kind: "a2a_quote_payable", ref: `${record.reference}|${record.quoteApprovedAt ?? ""}` },
+    });
+    const ok = r.status === "accepted" || r.status === "delivered" || r.status === "delivery_delayed";
+    return ok ? { sent: true, provider: "email_centre" } : { sent: false, error: `Email Centre: ${r.status}${r.error ? ` (${r.error})` : ""}` };
+  }
+  const email = buildA2aQuotePaymentLinkEmail(quoteDetails);
   const result = await trySendResendOnlyCustomerEmail(env, {
     to: record.booking.customerEmail.trim(),
     toName: record.booking.customerName,
@@ -771,7 +797,7 @@ export async function handleOwnerResendA2aPaymentEmail(
     ? payPageUrl
     : (record.paymentUrl || record.paymentLinkEmailPayUrl || "").trim() || payPageUrl;
 
-  const send = await sendA2aPaymentEmail(env, record, emailPayUrl);
+  const send = await sendA2aPaymentEmail(env, record, emailPayUrl, { resend: true });
   if (!send.sent) {
     return { error: send.error || "Could not send payment email.", status: 502 };
   }

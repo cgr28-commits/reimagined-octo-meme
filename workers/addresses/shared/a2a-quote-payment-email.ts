@@ -65,7 +65,7 @@ export type A2aQuotePaymentLinkEmailDetails = {
   originalSuitcases?: number;
 };
 
-function journeyLines(options: {
+export function journeyLines(options: {
   pickupLabel: string;
   dropoffLabel: string;
   tripDate: string;
