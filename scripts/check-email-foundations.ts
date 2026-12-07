@@ -974,9 +974,10 @@ async function main() {
       const live = toml.match(/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"/m)?.[1];
       if (live !== undefined) {
         // Approved migrated stages only (Stage 1: golf enquiry acknowledgements).
-        // Owner-approved migrated types (7 Dec 2026): request acknowledgements (Stage 1) and the
-        // branded Google review request (brought forward from stage 6).
-        const approved = ["golf_ack", "business_class_ack", "event_ack", "google_review"];
+        // Owner-approved migrated types (7 Dec 2026): request acknowledgements (Stage 1), the
+        // branded Google review request (brought forward from stage 6), and Stage 2 group 1:
+        // short-notice request acknowledgements and the "Quote saved" email.
+        const approved = ["golf_ack", "business_class_ack", "event_ack", "google_review", "short_notice_received", "quote_saved"];
         for (const t of live.split(",").map((x) => x.trim()).filter(Boolean)) assert.ok(approved.includes(t), `${t} is not an approved migrated type`);
         assert.doesNotMatch(toml, /^EMAIL_CENTRE_(TYPES|ALLOWLIST) =/m, "no leftover test routing alongside a live stage");
       } else {
@@ -1005,6 +1006,9 @@ async function main() {
       "workers/addresses/src/preview-email-proof.ts",
       // Google review request (owner brought it forward from stage 6, 7 Dec 2026), behind routeToEmailCentre().
       "workers/addresses/src/review-request-handlers.ts",
+      // Stage 2 group 1 (owner order, 7 Dec 2026): short-notice acknowledgement and "Quote saved", behind routeToEmailCentre().
+      "workers/addresses/src/saved-quote-handlers.ts",
+      "workers/addresses/src/short-notice-handlers.ts",
     ].sort(),
     `only the Email Centre itself and the approved migrated senders: ${users.join(", ")}`,
   );

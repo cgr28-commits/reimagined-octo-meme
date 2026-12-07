@@ -44,7 +44,7 @@ function escapeHtml(value: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function journeyScheduleLabel(date?: string, time?: string): string {
+export function journeyScheduleLabel(date?: string, time?: string): string {
   const d = String(date ?? "").trim();
   const t = String(time ?? "").trim();
   if (!d || !t) return "Not set";
@@ -79,12 +79,12 @@ function journeySummaryHtml(record: SavedQuoteRecord): string {
  * What the email offers: a held fixed price (book straight away at that price),
  * or the saved journey link (no date/time given, or no hold available).
  */
-type SavedQuoteOffer =
+export type SavedQuoteOffer =
   | { kind: "held"; held: SavedQuoteHeldPrice; heldUntilLabel: string; savedUrl: string }
   | { kind: "add-schedule"; savedUrl: string }
   | { kind: "recalculated"; savedUrl: string };
 
-function savedQuoteOffer(record: SavedQuoteRecord, origin: string, now: Date): SavedQuoteOffer {
+export function savedQuoteOffer(record: SavedQuoteRecord, origin: string, now: Date): SavedQuoteOffer {
   const savedUrl = buildSavedQuoteCustomerUrl(record.token, origin);
   const held = activeSavedQuoteHeldPrice(record, now);
   if (held) return { kind: "held", held, heldUntilLabel: formatSavedQuoteExpiryLabel(held.heldUntil), savedUrl };
@@ -92,13 +92,13 @@ function savedQuoteOffer(record: SavedQuoteRecord, origin: string, now: Date): S
   return { kind: "recalculated", savedUrl };
 }
 
-function offerCta(offer: SavedQuoteOffer, fallbackLabel: string): { url: string; label: string } {
+export function offerCta(offer: SavedQuoteOffer, fallbackLabel: string): { url: string; label: string } {
   if (offer.kind === "held") return { url: offer.held.bookingUrl, label: `Book now at ${offer.held.amountLabel}` };
   if (offer.kind === "add-schedule") return { url: offer.savedUrl, label: "Add Your Date and Time" };
   return { url: offer.savedUrl, label: fallbackLabel };
 }
 
-function offerPrice(record: SavedQuoteRecord, offer: SavedQuoteOffer): string {
+export function offerPrice(record: SavedQuoteRecord, offer: SavedQuoteOffer): string {
   return offer.kind === "held" ? offer.held.amountLabel : record.pricing.amountLabel;
 }
 
@@ -324,7 +324,7 @@ export function buildSavedQuoteFinalReminderEmail(
   return { subject, text, html };
 }
 
-function quoteDetails(record: SavedQuoteRecord): string {
+export function quoteDetails(record: SavedQuoteRecord): string {
   const j = record.journey;
   // Only mention charges or savings that actually apply to this quote.
   const airportCharges = record.pricing.airportChargesGbp ?? 0;

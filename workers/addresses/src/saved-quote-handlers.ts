@@ -81,6 +81,9 @@ import { parseTerminalAccessChoices, quoteAirportAccessCharges, quoteOptionalMee
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
 import { suppressSavedQuoteReminderForBookedJourney } from "./saved-quote-booking-match";
 
+import { routeToEmailCentre, sendCentralEmail, type EmailCentreDeps, type EmailCentreEnv } from "./email-centre";
+import { buildSavedQuoteInitialBrandedEmail, SAVED_QUOTE_EMAIL_TYPE } from "../shared/saved-quote-branded";
+
 export type SavedQuoteEnv = WorkerEmailEnv & NonNullable<MainQuoteEnv> & {
   TRACKING_STORE: KVNamespace;
   SITE_ORIGIN?: string;
@@ -604,6 +607,42 @@ function shortPlaceLabel(label: string | undefined): string {
 }
 
 /** POST /saved-quotes — create + send initial email. */
+/**
+ * Email migration Stage 2 group 1: the branded "Quote saved" email via the Email Centre once
+ * "quote_saved" is a live type (one per saved quote: the send key). Otherwise the existing
+ * sender runs exactly as before.
+ */
+export async function sendSavedQuoteInitialEmail(
+  env: SavedQuoteEnv,
+  record: SavedQuoteRecord,
+  recipient: { to: string; name: string },
+  existingEmail: { subject: string; text: string; html: string },
+  deps: EmailCentreDeps = {},
+): Promise<{ sent: boolean; error?: string }> {
+  const centreEnv = env as unknown as EmailCentreEnv;
+  if (routeToEmailCentre(centreEnv, SAVED_QUOTE_EMAIL_TYPE, { to: recipient.to, isTest: false })) {
+    const r = await sendCentralEmail(centreEnv, deps, {
+      sendKey: `quote-saved-${record.reference}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 120),
+      type: SAVED_QUOTE_EMAIL_TYPE,
+      to: recipient.to,
+      toName: recipient.name,
+      ref: record.reference,
+      email: buildSavedQuoteInitialBrandedEmail(record, { origin: siteOrigin(env) }),
+      ownerCopy: true,
+    });
+    return r.status === "accepted" || r.status === "delivered" || r.status === "delivery_delayed"
+      ? { sent: true }
+      : { sent: false, error: `Email Centre: ${r.status}${r.error ? ` (${r.error})` : ""}` };
+  }
+  return trySendBrandedCustomerEmail(env, {
+    to: recipient.to,
+    toName: recipient.name,
+    subject: existingEmail.subject,
+    body: existingEmail.text,
+    htmlBody: existingEmail.html,
+  });
+}
+
 export async function handleCreateSavedQuote(
   request: Request,
   env: SavedQuoteEnv,
@@ -729,13 +768,7 @@ export async function handleCreateSavedQuote(
   let emailError: string | undefined;
   try {
     if (channel === "email") {
-    const result = await trySendBrandedCustomerEmail(env, {
-      to: customerEmail,
-      toName: customerName,
-      subject: email.subject,
-      body: email.text,
-      htmlBody: email.html,
-    });
+    const result = await sendSavedQuoteInitialEmail(env, record, { to: customerEmail, name: customerName }, email);
     if (result.sent) {
       emailSent = true;
       await patchSavedQuoteEmailTimestamps(env.TRACKING_STORE, record.token, {
