@@ -707,7 +707,145 @@ async function main() {
   console.log(`OK  rollback: new enquiry → old sender; uncertain (${st13}) acknowledgement not resent by either system`);
   env = { ...baseEnv };
 
-  console.log(`\nAll Stage 1 golf acknowledgement checks passed. Provider requests: ${resendCalls.length}; old customer sends: ${customerOld().length}.`);
+  console.log("=== S14. Business Class and Event acknowledgements via the Email Centre (live), branded, once each ===");
+  const bcEvt = { ...baseEnv, EMAIL_CENTRE_TYPES: "", EMAIL_CENTRE_ALLOWLIST: "", EMAIL_CENTRE_LIVE_TYPES: "golf_ack,business_class_ack,event_ack", GOLF_TEST_EMAILS: "colin.test@example.com" };
+  env = bcEvt;
+  const bcBody = (email: string, extra: Record<string, unknown> = {}) => ({
+    category: "business_class",
+    serviceType: "corporate",
+    customerName: "Alex Smith",
+    customerEmail: email,
+    customerPhone: "+44 7700 900456",
+    pickupAddress: "Belfast International Airport, BT29 4AB",
+    destinationAddress: "Titanic Belfast, BT3 9EP",
+    date: isoDate(14 + (n++ % 20)),
+    time: "09:30",
+    passengers: 3,
+    flightNumber: "ezy 1234",
+    luggage: "2 cabin bags",
+    termsAccepted: true,
+    privacyAcknowledged: true,
+    termsVersion: "2026-10",
+    turnstileToken: "x",
+    ...extra,
+  });
+  const evBody = (email: string, extra: Record<string, unknown> = {}) => ({
+    category: "event",
+    customerName: "Jane Doe",
+    customerEmail: email,
+    customerPhone: "07700 900123",
+    pickupAddress: "12 Main Street, Lisburn BT27 4AA",
+    destinationAddress: "The O2 Belfast, Belfast BT3 9QQ",
+    date: isoDate(30 + (n++ % 20)),
+    time: "18:00",
+    returnJourney: false,
+    passengers: 6,
+    groupVehicleRequested: true,
+    additionalStops: [],
+    eventTitle: "Example Concert",
+    eventDate: isoDate(30),
+    eventVenue: "The O2 Belfast",
+    eventId: "example-concert-belfast-2026",
+    termsAccepted: true,
+    privacyAcknowledged: true,
+    termsVersion: "2026-10",
+    turnstileToken: "x",
+    ...extra,
+  });
+  for (const [label, body, type, subjectRe] of [
+    ["Business Class", bcBody("real.exec@example.com"), "business_class_ack", /^We've received your Business Class transfer request — MATNI-/],
+    ["Event", evBody("real.fan@example.com"), "event_ack", /^We've received your Concerts & Events transfer request — MATNI-/],
+  ] as const) {
+    const sends = resendCalls.length;
+    const olds = customerOld().length;
+    const r = await call("/bespoke-quotes/request", body);
+    assert.equal(r.status, 201, `${label}: ${r.text}`);
+    const ref: string = r.json.reference;
+    assert.equal(resendCalls.length, sends + 1, `${label}: one Email Centre send`);
+    assert.equal(customerOld().length, olds, `${label}: no old-sender copy`);
+    const sent14 = resendCalls[resendCalls.length - 1];
+    assert.equal(sent14.key, sendKeyFor(ref), `${label}: same idempotency key as the old sender`);
+    assert.deepEqual(sent14.body.tags, [{ name: "source", value: "email_centre" }]);
+    assert.match(String(sent14.body.subject), subjectRe, `${label}: existing subject kept`);
+    const t = String(sent14.body.text);
+    assert.match(t, /This is a quotation request, not a confirmed booking\./, `${label}: existing wording kept`);
+    assert.match(t, /Quotation request · not a confirmed booking/);
+    assert.match(t, new RegExp(`Reference: ${ref}`));
+    assert.match(t, /Pickup: /);
+    if (label === "Event") assert.match(t, /subject to vehicle and driver availability/, "group vehicle note kept");
+    assert.doesNotMatch(t, /(?:\+?44\s?|0)(?:\d[\s-]?){9,10}\b/, `${label}: no phone number (approved footer)`);
+    assert.doesNotMatch(String(sent14.body.html).replace(/<[^>]+>/g, " "), /028 9602|07549/, `${label}: no phone number shown`);
+    const rec = await centreRecord(sendKeyFor(ref));
+    assert.equal(rec?.type, type);
+    assert.equal(rec?.isTest, false);
+    await handleResendEmailEvents(signed(notice("email.delivered", rec!.providerMessageId!, { source: "email_centre" }), `evt_${type}`), env, deps.emailCentre);
+    await handleResendEmailEvents(signed(notice("email.delivered", rec!.providerMessageId!, { source: "email_centre" }), `evt_${type}`), env, deps.emailCentre);
+    const rec2 = await centreRecord(sendKeyFor(ref));
+    assert.equal(rec2?.status, "delivered");
+    assert.equal(rec2!.history.filter((h) => h.to === "delivered").length, 1, `${label}: Delivered once`);
+    // Double submit → same enquiry, still one email.
+    const again = await call("/bespoke-quotes/request", body, { sameIp: true });
+    assert.equal(resendCalls.filter((c) => c.key === sendKeyFor(ref)).length, 1, `${label}: repeat submission → still one email`);
+    assert.ok(again.status < 500);
+    console.log(`OK  ${label} ${ref} → 1 branded Email Centre email (${type}), existing subject/wording, no phone, Delivered once`);
+  }
+  // Test addresses are marked Test.
+  const tr = await call("/bespoke-quotes/request", bcBody("colin.test@example.com"));
+  assert.equal((await centreRecord(sendKeyFor(tr.json.reference)))?.isTest, true, "owner test address → Test");
+  console.log("OK  owner test address → Email Centre record marked Test");
+
+  console.log("=== S15. Only acknowledgements move; each stage independent ===");
+  for (const other of ["bespoke_quotation", "quotation_expired", "owner_new_request", "booking_confirmation", "pickup_reminder"]) {
+    assert.equal(routeToEmailCentre(bcEvt, other, { to: "x@example.com", isTest: false }), false, `${other} stays on its existing sender`);
+  }
+  env = { ...bcEvt, EMAIL_CENTRE_LIVE_TYPES: "golf_ack" }; // golf live, Business Class / Events not
+  const olds15 = customerOld().length;
+  const sends15 = resendCalls.length;
+  await call("/bespoke-quotes/request", bcBody("not.migrated.yet@example.com"));
+  await call("/bespoke-quotes/request", evBody("not.migrated.fan@example.com"));
+  assert.equal(customerOld().length, olds15 + 2, "Business Class / Events on the old sender until their stage is live");
+  assert.equal(resendCalls.length, sends15, "Email Centre not used for them");
+  console.log("OK  quotations/expiry/owner alerts/bookings/reminders stay put; Business Class/Events only when listed");
+
+  console.log("=== S16. Historical Business Class / Event requests are never resent or backfilled ===");
+  env = { ...bcEvt, EMAIL_CENTRE_ENABLED: "0" };
+  const histBc = bcBody("historic.exec@example.com");
+  const hb = await call("/bespoke-quotes/request", histBc, { sameIp: true });
+  assert.equal((await ackEntry(hb.json.reference))?.status, "accepted");
+  env = bcEvt;
+  const sends16 = resendCalls.length;
+  const olds16 = customerOld().length;
+  await call("/bespoke-quotes/request", histBc, { sameIp: true });
+  for (let i = 0; i < 2; i++) await runEmailCentreSweep(env, deps.emailCentre, { limit: 50 }).catch(() => undefined);
+  assert.equal(resendCalls.length, sends16);
+  assert.equal(customerOld().length, olds16);
+  assert.equal(await centreRecord(sendKeyFor(hb.json.reference)), null);
+  console.log("OK  acknowledged before the switch → nothing resent or backfilled");
+
+  console.log("=== S17. Failures, uncertain sends and rollback (Business Class / Events) ===");
+  resend422 = true;
+  const f17 = await call("/bespoke-quotes/request", evBody("bad.address.17@example.com"));
+  resend422 = false;
+  assert.equal((await centreRecord(sendKeyFor(f17.json.reference)))?.status, "failed", "refused → Failed in the Email Centre");
+  assert.equal((await ackEntry(f17.json.reference))?.status, "failed", "and in the Events panel");
+  const okResend17 = await resendAck(f17.json.reference);
+  assert.equal(okResend17.status, 200, "known not sent → deliberate resend allowed");
+  throwOnResend = true;
+  const u17 = await call("/bespoke-quotes/request", bcBody("uncertain.17@example.com"));
+  throwOnResend = false;
+  const sends17 = resendCalls.length;
+  assert.equal((await resendAck(u17.json.reference)).status, 409, "uncertain → resend refused");
+  env = { ...bcEvt, EMAIL_CENTRE_ENABLED: "0" }; // rollback
+  const olds17 = customerOld().length;
+  await call("/bespoke-quotes/request", bcBody("after.rollback.17@example.com"));
+  assert.equal(customerOld().length, olds17 + 1, "after rollback: old sender");
+  assert.equal((await resendAck(u17.json.reference)).status, 409, "uncertain still not resendable after rollback");
+  assert.equal(resendCalls.length, sends17, "Email Centre sent nothing more");
+  assert.equal(customerOld().filter((x) => x.to === "uncertain.17@example.com").length, 0, "old sender never picks it up");
+  console.log("OK  refused → Failed + resend allowed; uncertain → refused (also after rollback); rollback → old sender");
+  env = { ...baseEnv };
+
+  console.log(`\nAll Stage 1 acknowledgement checks passed (golf, Business Class, Events). Provider requests: ${resendCalls.length}; old customer sends: ${customerOld().length}.`);
 }
 
 main().catch((error) => {

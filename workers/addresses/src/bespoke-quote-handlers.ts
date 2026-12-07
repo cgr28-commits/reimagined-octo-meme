@@ -62,6 +62,7 @@ import { possibleDuplicateJobs } from "./golf-manual-payment";
 import { centralEmailStatus, EMAIL_OUTCOME_PENDING, routeToEmailCentre, sendCentralEmail, type EmailCentreDeps, type EmailCentreEnv } from "./email-centre";
 import type { RenderedBrandedEmail } from "../shared/branded-email-template";
 import { buildGolfAcknowledgementBrandedEmail } from "../shared/golf-acknowledgement-branded";
+import { bespokeAckType, buildBespokeAcknowledgementBrandedEmail } from "../shared/bespoke-acknowledgement-branded";
 import { closeCancelledGolfBooking } from "./golf-cancel";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { getBelfastEvent } from "./belfast-events-handlers";
@@ -279,10 +280,18 @@ async function earlierCopyUncertain(
   return null;
 }
 
-/** Stage 1: only the GOLF enquiry acknowledgement may be handed to the Email Centre. */
-function golfAckHandover(record: BespokeQuoteRecord): EmailCentreHandover | undefined {
-  if (!record.golf) return undefined;
-  return { type: "golf_ack", isTest: record.golf.isTest === true, build: () => buildGolfAcknowledgementBrandedEmail(record) };
+/**
+ * Migration Stage 1: the request ACKNOWLEDGEMENT (only) may be handed to the Email Centre —
+ * golf ("golf_ack"), Business Class ("business_class_ack") and Events ("event_ack"). Whether it
+ * is, is decided by routeToEmailCentre() and the production settings.
+ */
+function ackHandover(env: BespokeQuoteEnv, record: BespokeQuoteRecord): EmailCentreHandover | undefined {
+  if (record.golf) return { type: "golf_ack", isTest: record.golf.isTest === true, build: () => buildGolfAcknowledgementBrandedEmail(record) };
+  const type = bespokeAckType(record);
+  if (!type) return undefined;
+  // Business Class / Events have no test flag of their own: the owner's test addresses mark a test.
+  const isTest = parseOwnerTestEmails(env.GOLF_TEST_EMAILS).includes(record.customer.email.trim().toLowerCase());
+  return { type, isTest, build: () => buildBespokeAcknowledgementBrandedEmail(record) };
 }
 
 export function ownerInbox(env: BespokeQuoteEnv): string {
@@ -899,7 +908,7 @@ async function publicRequest(
       to: stored.customer.email,
       toName: stored.customer.name,
     }),
-    golfAckHandover(stored),
+    ackHandover(env, stored),
   ).catch(() => undefined);
   await sendOnce(env, deps, reference, "owner_new", "owner_new_request", "owner", () => ({
     ...buildBespokeOwnerNewRequestEmail(stored, `${siteOrigin(env)}/owner/`),
@@ -1484,8 +1493,9 @@ async function ownerResendNotification(
   const key = kind === "acknowledgement" ? `ack:resend-${idempotencyKey}` : `${quoteEmailKey(record, ":expired")}:resend-${idempotencyKey}`;
   // A tap replayed with the same key returns the earlier result (sendOnce); any NEW resend is
   // refused while an earlier copy may still be on its way — whatever the dashboard shows.
-  // Stage 1 scope: golf enquiries only (Event / Business Class resends are unchanged).
-  const uncertain = !record.golf || state.notifications.some((n) => n.key === key)
+  // Acknowledgements only (golf, Business Class, Events: the migrated Stage 1 emails); the
+  // quotation-expired resend is unchanged.
+  const uncertain = kind !== "acknowledgement" || state.notifications.some((n) => n.key === key)
     ? null
     : await earlierCopyUncertain(env, reference, state.notifications, kind === "acknowledgement" ? "request_acknowledgement" : "quotation_expired");
   if (uncertain) {
@@ -1512,7 +1522,7 @@ async function ownerResendNotification(
       to: record.customer.email,
       toName: record.customer.name,
     }),
-    kind === "acknowledgement" ? golfAckHandover(record) : undefined,
+    kind === "acknowledgement" ? ackHandover(env, record) : undefined,
   );
   const after = await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference);
   return respond(

@@ -160,11 +160,12 @@ GOLF_ENQUIRIES_ENABLED = "1"
 # Golf online payment + automatic paid golf bookings: OFF until Stripe sandbox end-to-end
 # testing passes (owner, 6 Dec 2026). Golf quotes are accepted by contacting us meanwhile.
 GOLF_PAYMENTS_ENABLED = "0"
-# Email Centre — migration Stage 1 (owner-approved 7 Dec 2026, after the passing live test):
-# golf enquiry acknowledgements ONLY go through the Email Centre, for every customer. Every other
-# customer email stays on its existing sender. Rollback: EMAIL_CENTRE_ENABLED = "0" (nothing resent).
+# Email Centre — migration Stage 1 (owner-approved 7 Dec 2026): request ACKNOWLEDGEMENTS for
+# Golf, Business Class and Events go through the Email Centre, for every customer. Every other
+# customer email stays on its existing sender. Rollback: EMAIL_CENTRE_ENABLED = "0" (nothing resent),
+# or remove a type from the list to move just that one back.
 EMAIL_CENTRE_ENABLED = "1"
-EMAIL_CENTRE_LIVE_TYPES = "golf_ack"
+EMAIL_CENTRE_LIVE_TYPES = "golf_ack,business_class_ack,event_ack"
 # Public Events page list (/events/public) without the bespoke request forms (owner, 15 Nov 2026).
 EVENTS_HUB_PUBLIC = "1"
 # Phone receptionist: allow Send Booking Link + Provisional Booking on live Fonio tools.
