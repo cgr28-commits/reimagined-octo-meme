@@ -3966,6 +3966,9 @@ function QuoteCard({
     setDropoffPlace(nextDropoffPlace);
     setPickupAddress(nextPickupAddress);
     setDropoffAddress(nextDropoffAddress);
+    // An event venue we filled in moves with the swap, so choosing another event still replaces it.
+    const eventDefaults = previousEventDefaults.current;
+    [eventDefaults.pickup, eventDefaults.dropoff] = [eventDefaults.dropoff, eventDefaults.pickup];
     setPickupPlaceError("");
     setDropoffPlaceError("");
     setPickupRestoredHint(false);
