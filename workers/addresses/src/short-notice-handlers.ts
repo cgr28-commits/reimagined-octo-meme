@@ -113,6 +113,18 @@ import {
 import { routeToEmailCentre, sendCentralEmail, type EmailCentreDeps, type EmailCentreEnv } from "./email-centre";
 import { buildShortNoticeRequestReceivedBrandedEmail, SHORT_NOTICE_RECEIVED_EMAIL_TYPE } from "../shared/short-notice-received-branded";
 
+import {
+  buildShortNoticeAlternativeOfferBrandedEmail,
+  buildShortNoticePaymentLinkBrandedEmail,
+  SHORT_NOTICE_ALTERNATIVE_EMAIL_TYPE,
+  SHORT_NOTICE_PAYMENT_EMAIL_TYPE,
+} from "../shared/payment-link-emails-branded";
+
+/** Email Centre send key: one per approval / offer; a deliberate resend names the earlier send. */
+export function paymentEmailSendKey(base: string, resendOf?: string): string {
+  return `${base}${resendOf?.trim() ? `-resend-${resendOf.trim()}` : ""}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 190);
+}
+
 export type ShortNoticeEnv = DriverAuthEnv &
   WorkerEmailEnv & {
     TRACKING_STORE: KVNamespace;
@@ -255,15 +267,16 @@ export function shouldAutoSendPaymentLinkEmail(
   return true;
 }
 
-async function sendPaymentLinkEmail(
+export async function sendPaymentLinkEmail(
   env: ShortNoticeEnv,
   record: ShortNoticeBookingRecord,
   payUrl: string,
+  opts: { resend?: boolean } = {},
 ): Promise<{ sent: boolean; error?: string }> {
   if (!isValidCustomerEmail(record.booking.customerEmail)) {
     return { sent: false, error: "Customer email is missing or invalid." };
   }
-  const email = buildShortNoticePaymentLinkEmail({
+  const details = {
     customerName: record.booking.customerName,
     customerEmail: record.booking.customerEmail.trim(),
     pickupLabel: record.booking.pickupLabel,
@@ -274,7 +287,28 @@ async function sendPaymentLinkEmail(
     reference: record.reference,
     payUrl,
     paymentExpiresAt: record.paymentExpiresAt,
-  });
+  };
+  const to = record.booking.customerEmail.trim();
+  const centreEnv = env as unknown as EmailCentreEnv;
+  // Stage 2 group 2: via the Email Centre once "short_notice_payment" is live. Held emails are
+  // re-checked before sending: still approved, unpaid, payable and this same approval.
+  if (routeToEmailCentre(centreEnv, SHORT_NOTICE_PAYMENT_EMAIL_TYPE, { to, isTest: false })) {
+    const base = `sn-${record.reference}-pay-${record.approvedAt ?? "approved"}`;
+    const r = await sendCentralEmail(centreEnv, {}, {
+      sendKey: paymentEmailSendKey(base, opts.resend ? record.paymentLinkEmailSentAt : undefined),
+      type: SHORT_NOTICE_PAYMENT_EMAIL_TYPE,
+      to,
+      toName: record.booking.customerName,
+      ref: record.reference,
+      email: buildShortNoticePaymentLinkBrandedEmail(details),
+      ownerCopy: true,
+      ...(record.paymentExpiresAt ? { notAfter: record.paymentExpiresAt } : {}),
+      relevance: { kind: "short_notice_payable", ref: `${record.reference}|${record.approvedAt ?? ""}` },
+    });
+    const ok = r.status === "accepted" || r.status === "delivered" || r.status === "delivery_delayed";
+    return ok ? { sent: true } : { sent: false, error: `Email Centre: ${r.status}${r.error ? ` (${r.error})` : ""}` };
+  }
+  const email = buildShortNoticePaymentLinkEmail(details);
   const result = await trySendBrandedCustomerEmail(env, {
     to: record.booking.customerEmail.trim(),
     toName: record.booking.customerName,
@@ -285,17 +319,18 @@ async function sendPaymentLinkEmail(
   return { sent: result.sent, error: result.error };
 }
 
-async function sendAlternativeOfferEmail(
+export async function sendAlternativeOfferEmail(
   env: ShortNoticeEnv,
   record: ShortNoticeBookingRecord,
   acceptUrl: string,
+  opts: { resend?: boolean } = {},
 ): Promise<{ sent: boolean; error?: string }> {
   if (!isValidCustomerEmail(record.booking.customerEmail)) {
     return { sent: false, error: "Customer email is missing or invalid." };
   }
   const originalDate = record.originalRequestedDate ?? record.booking.tripDate;
   const originalTime = record.originalRequestedTime ?? record.booking.tripTime;
-  const email = buildShortNoticeAlternativeOfferEmail({
+  const altDetails = {
     customerName: record.booking.customerName,
     customerEmail: record.booking.customerEmail.trim(),
     pickupLabel: record.booking.pickupLabel,
@@ -308,7 +343,27 @@ async function sendAlternativeOfferEmail(
     reference: record.reference,
     acceptUrl,
     ...(record.offeredNote ? { ownerNote: record.offeredNote } : {}),
-  });
+  };
+  const altTo = record.booking.customerEmail.trim();
+  const altEnv = env as unknown as EmailCentreEnv;
+  // Stage 2 group 2: via the Email Centre once "short_notice_alternative" is live. Held emails are
+  // re-checked before sending: this same offer is still open.
+  if (routeToEmailCentre(altEnv, SHORT_NOTICE_ALTERNATIVE_EMAIL_TYPE, { to: altTo, isTest: false })) {
+    const base = `sn-${record.reference}-alt-${record.offeredAt ?? "offered"}`;
+    const r = await sendCentralEmail(altEnv, {}, {
+      sendKey: paymentEmailSendKey(base, opts.resend ? record.alternativeTimeEmailSentAt : undefined),
+      type: SHORT_NOTICE_ALTERNATIVE_EMAIL_TYPE,
+      to: altTo,
+      toName: record.booking.customerName,
+      ref: record.reference,
+      email: buildShortNoticeAlternativeOfferBrandedEmail(altDetails),
+      ownerCopy: true,
+      relevance: { kind: "short_notice_alternative", ref: `${record.reference}|${record.offeredAt ?? ""}` },
+    });
+    const ok = r.status === "accepted" || r.status === "delivered" || r.status === "delivery_delayed";
+    return ok ? { sent: true } : { sent: false, error: `Email Centre: ${r.status}${r.error ? ` (${r.error})` : ""}` };
+  }
+  const email = buildShortNoticeAlternativeOfferEmail(altDetails);
   const result = await trySendBrandedCustomerEmail(env, {
     to: record.booking.customerEmail.trim(),
     toName: record.booking.customerName,
@@ -1618,7 +1673,7 @@ export async function handleOwnerResendAlternativeEmail(
   }
 
   const acceptUrl = buildShortNoticeAcceptUrl(siteOrigin, existing.acceptToken);
-  const send = await sendAlternativeOfferEmail(env, existing, acceptUrl);
+  const send = await sendAlternativeOfferEmail(env, existing, acceptUrl, { resend: true });
   if (!send.sent) {
     return { error: send.error || "Could not send alternative-time email.", status: 502 };
   }
@@ -1979,7 +2034,7 @@ export async function handleOwnerResendPaymentEmail(
   }
 
   const payUrl = buildShortNoticePayUrl(siteOrigin, existing.paymentToken);
-  const send = await sendPaymentLinkEmail(env, existing, payUrl);
+  const send = await sendPaymentLinkEmail(env, existing, payUrl, { resend: true });
   if (!send.sent) {
     return { error: send.error || "Could not send payment email.", status: 502 };
   }

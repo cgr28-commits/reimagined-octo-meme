@@ -170,7 +170,10 @@ GOLF_PAYMENTS_ENABLED = "0"
 EMAIL_CENTRE_ENABLED = "1"
 # short_notice_received + quote_saved (Stage 2 group 1, owner order 7 Dec 2026): the short-notice
 # "Booking Request Received" acknowledgement and the "Quote saved" email. Remove either to move it back.
-EMAIL_CENTRE_LIVE_TYPES = "golf_ack,business_class_ack,event_ack,google_review,short_notice_received,quote_saved"
+# short_notice_payment + short_notice_alternative + personal_quote (Stage 2 group 2 part 1, owner
+# order 7 Dec 2026): payment-link, alternative-time and personalised quote emails. Remove a type
+# to move it back to its existing sender.
+EMAIL_CENTRE_LIVE_TYPES = "golf_ack,business_class_ack,event_ack,google_review,short_notice_received,quote_saved,short_notice_payment,short_notice_alternative,personal_quote"
 # Public Events page list (/events/public) without the bespoke request forms (owner, 15 Nov 2026).
 EVENTS_HUB_PUBLIC = "1"
 # Phone receptionist: allow Send Booking Link + Provisional Booking on live Fonio tools.
