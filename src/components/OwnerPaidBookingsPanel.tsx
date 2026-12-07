@@ -136,6 +136,8 @@ function reviewStatusLabel(
   switch (status) {
     case "scheduled":
       return dueAt ? `Scheduled for ${formatUkInstant(dueAt)}` : "Scheduled";
+    case "handed_over":
+      return "With the Email Centre — check its delivery status there before resending";
     case "sent":
       return "Sent";
     case "failed":
@@ -1819,7 +1821,11 @@ export default function OwnerPaidBookingsPanel({
                   hasUsableMobile: Boolean(toWhatsAppDigits(bookingCustomerMobile(booking))),
                 }).map((channel) =>
                   channel === "email" ? (
-                    booking.reviewRequest?.status === "sent" ? (
+                    booking.reviewRequest?.status === "handed_over" ? (
+                      <p key="email-review" className="rounded-xl border border-white/15 px-4 py-2.5 text-sm text-white/80">
+                        Review email is with the Email Centre. Check its delivery status in the Email Centre (More → Email Centre) before sending another.
+                      </p>
+                    ) : booking.reviewRequest?.status === "sent" ? (
                       <button
                         key="email-review"
                         type="button"

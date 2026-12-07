@@ -9,20 +9,25 @@
  *  R4 no retrospective sends: more than 24 hours after it fell due it is skipped, never sent;
  *  R5 hand-over outcome unknown: reported as unknown (claim kept), and never sent twice;
  *  R6 a definite provider refusal is a failure (not unknown) and nothing is sent;
- *  R7 a deliberate owner resend gets its own key and is not blocked by the 24-hour limit.
+ *  R7 a deliberate owner resend gets its own key and is not blocked by the 24-hour limit;
+ *  R8 held by the sending allowance, then sent after it resets and Delivered: exactly one email;
+ *     the booking dashboard says "with the Email Centre" (not "Scheduled") and the Email Centre
+ *     shows Queued (held), then Delivered; a manual send meanwhile is refused.
  *
  * Run: npx tsx scripts/check-review-email-centre.ts
  */
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { EmailLedger } from "../workers/addresses/src/email-ledger-do";
 import { EmailIndex } from "../workers/addresses/src/email-index-do";
-import { routeToEmailCentre, type EmailCentreEnv } from "../workers/addresses/src/email-centre";
+import { handleEmailCentreOwnerRoute, handleResendEmailEvents, routeToEmailCentre, runEmailCentreSweep, type EmailCentreEnv } from "../workers/addresses/src/email-centre";
 import { GOOGLE_REVIEW_EMAIL_TYPE, sendReviewRequestViaEmailCentre } from "../workers/addresses/src/review-request-handlers";
 import { reviewRequestIdempotencyKey } from "../shared/post-journey-requests";
 import { GOOGLE_REVIEW_BRANDED_SUBJECT } from "../shared/google-review-branded";
-import type { TrackingJobRecord } from "../shared/tracking";
+import { getReviewRequestStatus, type TrackingJobRecord } from "../shared/tracking";
 
-const now = () => new Date();
+const clock = { offsetMs: 0 };
+const now = () => new Date(Date.now() + clock.offsetMs);
 const doUse = { requests: 0, writes: 0 };
 function fakeState(): DurableObjectState & { data: Map<string, unknown> } {
   const data = new Map<string, unknown>();
@@ -112,9 +117,10 @@ const ledger = namespace(() => new TestLedger(fakeState(), { EMAIL_INDEX: index.
 
 const calls: { key: string; body: Record<string, unknown> }[] = [];
 const created = new Map<string, string>();
-let mode: "ok" | "throw" | "422" = "ok";
+let mode: "ok" | "throw" | "422" | "quota" = "ok";
 const resendFetch = (async (_url: string, init: RequestInit) => {
   if (mode === "throw") throw new Error("socket hang up");
+  if (mode === "quota") return new Response('{"name":"daily_quota_exceeded","message":"You have reached your daily email sending quota."}', { status: 429 });
   if (mode === "422") return new Response('{"name":"validation_error","message":"Invalid to address"}', { status: 422 });
   const key = new Headers(init.headers).get("Idempotency-Key") ?? "";
   calls.push({ key, body: JSON.parse(String(init.body)) });
@@ -123,6 +129,13 @@ const resendFetch = (async (_url: string, init: RequestInit) => {
 }) as unknown as typeof fetch;
 const deps = { fetchImpl: resendFetch, now, alertOwner: async () => undefined };
 
+const SECRET = "whsec_" + Buffer.from("review-events-secret").toString("base64");
+function signed(body: string, id: string) {
+  const ts = String(Math.floor(Date.now() / 1000));
+  const key = Buffer.from(SECRET.replace(/^whsec_/, ""), "base64");
+  const sig = createHmac("sha256", key).update(`${id}.${ts}.${body}`).digest("base64");
+  return new Request("https://worker.example/email/resend-events", { method: "POST", headers: { "svix-id": id, "svix-timestamp": ts, "svix-signature": `v1,${sig}` }, body });
+}
 const REVIEW_URL = "https://g.page/r/CbzkRdTv-0hNEBM/review";
 const env = {
   EMAIL_CENTRE_ENABLED: "1",
@@ -130,6 +143,7 @@ const env = {
   EMAIL_INDEX: index.ns,
   EMAIL_CENTRE_LIVE_TYPES: "golf_ack,business_class_ack,event_ack,google_review",
   RESEND_API_KEY: "re_test_never_sent",
+  RESEND_EMAIL_EVENTS_SECRET: SECRET,
   OWNER_ACCESS_KEY: "owner-key",
   DRIVER_ACCESS_KEY: "driver-key",
 } as unknown as EmailCentreEnv & Record<string, unknown>;
@@ -205,6 +219,55 @@ async function main() {
   assert.equal(r.sent, true, JSON.stringify(r));
   assert.equal(calls.length, 2, "exactly one more copy for a deliberate owner resend");
   console.log("OK  R7 owner resend: own key, not blocked by the 24-hour limit");
+
+  // R8 — held by the daily sending allowance, then delivered.
+  const before = calls.length;
+  // Deterministic clock: hold at 20:00 UTC; the allowance resets at midnight UTC (4h later).
+  const d0 = new Date();
+  clock.offsetMs = Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), d0.getUTCDate(), 20, 0) - Date.now();
+  mode = "quota";
+  const held = { ...job("tok-q", 0), reviewRequestDueAt: new Date(now().getTime() - 2 * 3600_000).toISOString() } as TrackingJobRecord;
+  const h = await send(held);
+  assert.equal(h.sent, false);
+  assert.equal(h.outcomeUnknown, true, "held → outcome unknown, claim kept");
+  assert.match(h.error ?? "", /queued/);
+  // What the tracking job looks like after maybeProcessReviewRequest keeps the claim:
+  const heldJob = { ...held, reviewRequestScheduledAt: held.reviewRequestDueAt, reviewRequestClaimedAt: now().toISOString(), reviewRequestLastError: h.error } as TrackingJobRecord;
+  assert.equal(getReviewRequestStatus(heldJob), "handed_over", "booking dashboard: with the Email Centre, not Scheduled");
+  const centre = async () => {
+    const res = await handleEmailCentreOwnerRoute(
+      new Request("https://worker.example/owner/email-centre?type=google_review", { headers: { "X-Owner-Key": "owner-key" } }),
+      env, "https://www.myairporttaxini.co.uk", deps,
+    );
+    const j = (await res!.json()) as { rows?: { sendKey?: string; status: string; type: string }[]; items?: { status: string }[] };
+    return (j.rows ?? j.items ?? []).filter((r: { sendKey?: string; type?: string }) => r.type === "google_review" && JSON.stringify(r).includes("tok-q"));
+  };
+  let rows = await centre();
+  assert.equal(rows.length, 1, `Email Centre lists it once: ${JSON.stringify(rows)}`);
+  assert.equal(rows[0].status, "queued", "Email Centre: Queued (held for the allowance)");
+  // A cron re-run or a manual send meanwhile never makes a second copy.
+  mode = "ok";
+  const dup = await send(held);
+  assert.equal(dup.outcomeUnknown, true);
+  assert.equal(calls.length, before, "nothing sent while held");
+  // Allowance resets (next midnight UTC + a little): the sweep sends it once.
+  const nowD = now();
+  const reset = Date.UTC(nowD.getUTCFullYear(), nowD.getUTCMonth(), nowD.getUTCDate() + 1, 0, 5);
+  clock.offsetMs += reset - nowD.getTime();
+  const swept = await runEmailCentreSweep(env, deps);
+  assert.ok(swept.attempted >= 1, JSON.stringify(swept));
+  const qCalls = calls.filter((c) => c.key.includes("tok-q"));
+  assert.equal(qCalls.length, 1, "exactly one email after the allowance resets");
+  rows = await centre();
+  assert.equal(rows[0].status, "accepted");
+  const pid = created.get(qCalls[0].key)!;
+  const ev = JSON.stringify({ type: "email.delivered", created_at: now().toISOString(), data: { email_id: pid, to: [who.email], tags: { source: "email_centre" } } });
+  assert.equal((await handleResendEmailEvents(signed(ev, `evt_${pid}`), env, deps)).status, 200);
+  rows = await centre();
+  assert.equal(rows[0].status, "delivered", "Email Centre: Delivered");
+  await runEmailCentreSweep(env, deps);
+  assert.equal(calls.filter((c) => c.key.includes("tok-q")).length, 1, "still exactly one email");
+  console.log("OK  R8 held by the allowance → sent once after reset → Delivered; dashboard says check the Email Centre");
 
   console.log("\nAll review Email Centre checks passed.");
 }

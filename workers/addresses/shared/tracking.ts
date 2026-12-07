@@ -667,7 +667,12 @@ export const REVIEW_REQUEST_DELAY_MS = DEFAULT_REVIEW_REQUEST_DELAY_MINUTES * 60
 /** How long before pickup the customer-facing live map opens. */
 export const CUSTOMER_TRACKING_OPEN_BEFORE_MS = OPEN_BEFORE_MS;
 
-export type ReviewRequestStatus = "not_scheduled" | "scheduled" | "sent" | "failed";
+/**
+ * "handed_over": the review email was handed to the mail service but its outcome is not
+ * confirmed here (for example held by the Email Centre for the sending allowance). The Email
+ * Centre shows its delivery; nothing is sent again automatically.
+ */
+export type ReviewRequestStatus = "not_scheduled" | "scheduled" | "handed_over" | "sent" | "failed";
 
 export function resolveReviewRequestDelayMs(configuredMinutes?: string | number): number {
   const raw =
@@ -688,10 +693,14 @@ export function getReviewRequestStatus(
     | "reviewRequestScheduledAt"
     | "reviewRequestSentAt"
     | "reviewRequestFailedAt"
+    | "reviewRequestClaimedAt"
   >,
 ): ReviewRequestStatus {
   if (job.reviewRequestSentAt?.trim()) {
     return "sent";
+  }
+  if (job.reviewRequestClaimedAt?.trim()) {
+    return "handed_over";
   }
   if (job.reviewRequestFailedAt?.trim()) {
     return "failed";
