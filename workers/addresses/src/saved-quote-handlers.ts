@@ -81,6 +81,7 @@ import { parseTerminalAccessChoices, quoteAirportAccessCharges, quoteOptionalMee
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
 import { suppressSavedQuoteReminderForBookedJourney } from "./saved-quote-booking-match";
 
+import { activeSavedQuoteHeldPrice } from "../shared/saved-quote";
 import { routeToEmailCentre, sendCentralEmail, type EmailCentreDeps, type EmailCentreEnv } from "./email-centre";
 import { buildSavedQuoteInitialBrandedEmail, SAVED_QUOTE_EMAIL_TYPE } from "../shared/saved-quote-branded";
 
@@ -643,6 +644,8 @@ export async function sendSavedQuoteInitialEmail(
       // Never a late "Quote saved": a held email is skipped, not sent, after one hour, or once its
       // held price or the quote has expired, so it can never advertise an expired price.
       notAfter: savedQuoteEmailNotAfter(record, deps.now ? deps.now() : new Date()),
+      // If held, re-checked before sending: quote still open (not booked / expired), held price still live.
+      relevance: { kind: "saved_quote_open", ref: `${record.token}|${activeSavedQuoteHeldPrice(record, deps.now ? deps.now() : new Date()) ? "held" : "open"}` },
     });
     return r.status === "accepted" || r.status === "delivered" || r.status === "delivery_delayed"
       ? { sent: true }

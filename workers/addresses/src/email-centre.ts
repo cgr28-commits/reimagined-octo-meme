@@ -14,6 +14,7 @@
  *   POST /owner/email-centre/retry       safe retry (same key) / reconcile
  */
 
+import type { EmailRelevance } from "./email-ledger-do";
 import { BUSINESS_MAILBOX } from "../shared/business-email";
 import {
   EMAIL_ATTENTION_STATUSES,
@@ -107,6 +108,12 @@ export function routeToEmailCentre(env: EmailCentreEnv, type: string, facts: { t
 
 export type EmailCentreDeps = {
   fetchImpl?: typeof fetch;
+  /**
+   * Current-status check for a held email (see SendCentralEmailInput.relevance). Returns
+   * { ok: false, reason } when the email would now be wrong. Throwing = cannot tell: the email
+   * stays held and is checked again later (never sent unchecked).
+   */
+  stillRelevant?: (env: EmailCentreEnv, relevance: EmailRelevance) => Promise<{ ok: boolean; reason?: string }>;
   now?: () => Date;
   /** Owner alert for failed / bounced / uncertain emails (operational path, bookings@). */
   alertOwner?: (env: EmailCentreEnv, alert: { subject: string; body: string }) => Promise<unknown>;
@@ -227,6 +234,12 @@ export type SendCentralEmailInput = {
   ownerCopy?: boolean;
   /** Do not send after this time (ISO), e.g. a reminder after the pickup: skipped, never sent late. */
   notAfter?: string;
+  /**
+   * The booking / quotation this email depends on. Before any send that is not the immediate
+   * first attempt (a held, queued or retried email), deps.stillRelevant re-checks it; if it is no
+   * longer current (confirmed, cancelled, paid, expired, superseded) the email is skipped.
+   */
+  relevance?: EmailRelevance;
 };
 
 export type SendCentralEmailResult = {
@@ -291,6 +304,7 @@ export async function sendCentralEmail(
     ...(input.ref ? { ref: input.ref } : {}),
     isTest: input.isTest === true,
     ...(input.notAfter ? { notAfter: input.notAfter } : {}),
+    ...(input.relevance ? { relevance: input.relevance } : {}),
     payload: providerPayload(env, input),
   };
   // No record, no send: if Cloudflare cannot store the record (error or quota), nothing is sent.
@@ -310,7 +324,7 @@ export async function sendCentralEmail(
     await transition(env, deps, input.sendKey, { to: "skipped", source: "system", note: "recipient not on the preview allowlist" });
     return { ok: true, duplicate: false, status: "skipped", id: started.record.id };
   }
-  const attempted = await attempt(env, deps, input.sendKey, "send");
+  const attempted = await attempt(env, deps, input.sendKey, "send", { firstAttempt: true });
   return { ok: attempted.status !== "failed", duplicate: false, status: attempted.status, id: started.record.id, ...(attempted.error ? { error: attempted.error } : {}) };
 }
 
@@ -345,12 +359,13 @@ async function attempt(
   deps: EmailCentreDeps,
   sendKey: string,
   mode: "send" | "reconcile",
+  opts: { firstAttempt?: boolean } = {},
 ): Promise<{ status: EmailStatus; error?: string }> {
   const token = crypto.randomUUID();
   const lease = await callLedger<{ acquired: boolean }>(env, sendKey, "lease", { token, ttlMs: 60_000 });
   if (!lease.acquired) return { status: "sending", error: "attempt_in_progress" };
   try {
-    const state = await callLedger<{ record: EmailRecord; payload?: string }>(env, sendKey, "get", { includePayload: true });
+    const state = await callLedger<{ record: EmailRecord; payload?: string; relevance?: EmailRelevance }>(env, sendKey, "get", { includePayload: true });
     const record = state.record;
     if (!state.payload) return { status: record.status, error: "payload_missing" };
     // An email that may already have reached the provider is only ever reconciled.
@@ -365,6 +380,32 @@ async function attempt(
     if (record.notAfter && !record.mayHaveBeenSent && record.status === "queued" && nowOf(deps).getTime() > Date.parse(record.notAfter)) {
       await transition(env, deps, sendKey, { to: "skipped", source: "system", note: "too late to be useful — not sent" });
       return { status: "skipped" };
+    }
+    // A held / queued / retried email: is the booking or quotation it is about still current?
+    // (The immediate first attempt is sent the moment its sender decided it, so it is not re-checked.)
+    if (!opts.firstAttempt && state.relevance && deps.stillRelevant && ["queued", "failed", "uncertain", "sending"].includes(record.status)) {
+      let check: { ok: boolean; reason?: string };
+      try {
+        check = await deps.stillRelevant(env, state.relevance);
+      } catch (error) {
+        await transition(env, deps, sendKey, {
+          to: "queued",
+          source: "system",
+          error: `Could not check the booking / quotation before sending (${error instanceof Error ? error.message : "error"}); held and checked again.`,
+          nextAttemptAt: new Date(nowOf(deps).getTime() + 10 * 60_000).toISOString(),
+        });
+        return { status: "queued", error: "relevance_check_failed" };
+      }
+      if (!check.ok) {
+        if (record.mayHaveBeenSent) {
+          // An earlier try may have reached the customer: never send again (it would now be
+          // wrong), and do not claim it was never sent. Shown as "Needs review".
+          await transition(env, deps, sendKey, { to: "needs_review", source: "system", note: `no longer current (${check.reason ?? "status changed"}); an earlier try may have been delivered — not sent again` });
+          return { status: "needs_review" };
+        }
+        await transition(env, deps, sendKey, { to: "skipped", source: "system", note: `no longer current — not sent (${check.reason ?? "status changed"})` });
+        return { status: "skipped" };
+      }
     }
     if (!env.RESEND_API_KEY?.trim()) {
       await transition(env, deps, sendKey, { to: mode === "reconcile" ? "uncertain" : "queued", source: "system", error: "Resend is not configured", nextAttemptAt: new Date(nowOf(deps).getTime() + 15 * 60_000).toISOString() });

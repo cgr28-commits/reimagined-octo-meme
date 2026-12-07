@@ -8,6 +8,41 @@ import { getPaidBookingRecord, getPaidBookingRecordByCustomerReference } from ".
 import { trySendOwnerOperationalEmail, type WorkerEmailEnv } from "./worker-email";
 import type { EmailCentreDeps, EmailCentreEnv } from "./email-centre";
 import { BUSINESS_MAILBOX } from "../shared/business-email";
+import type { EmailRelevance } from "./email-ledger-do";
+import { getShortNoticeByReference } from "./short-notice-store";
+import { getSavedQuoteByToken } from "./saved-quote-store";
+import { activeSavedQuoteHeldPrice, isSavedQuoteExpired } from "../shared/saved-quote";
+
+/**
+ * Before a HELD email is sent (queued, retried), check the booking / quotation it is about is
+ * still current. An acknowledgement must not arrive after the request was approved, declined,
+ * paid or expired; a saved quote must not be advertised once booked, expired or its held price
+ * has lapsed. Unknown kinds pass (nothing to check). Missing storage or record = not current.
+ */
+export async function emailStillRelevant(
+  env: EmailCentreEnv & { TRACKING_STORE?: KVNamespace },
+  relevance: EmailRelevance,
+  now: Date = new Date(),
+): Promise<{ ok: boolean; reason?: string }> {
+  const store = env.TRACKING_STORE;
+  if (relevance.kind === "short_notice_awaiting") {
+    if (!store) throw new Error("tracking store not bound");
+    const record = await getShortNoticeByReference(store, relevance.ref);
+    if (!record) return { ok: false, reason: "request not found" };
+    return record.status === "SHORT_NOTICE_AWAITING_APPROVAL" ? { ok: true } : { ok: false, reason: `request is now ${record.status}` };
+  }
+  if (relevance.kind === "saved_quote_open") {
+    if (!store) throw new Error("tracking store not bound");
+    const [token, heldFlag] = relevance.ref.split("|");
+    const record = await getSavedQuoteByToken(store, token);
+    if (!record) return { ok: false, reason: "quote not found" };
+    if (record.status !== "saved") return { ok: false, reason: `quote is ${record.status}` };
+    if (isSavedQuoteExpired(record, now)) return { ok: false, reason: "quote expired" };
+    if (heldFlag === "held" && !activeSavedQuoteHeldPrice(record, now)) return { ok: false, reason: "held price expired" };
+    return { ok: true };
+  }
+  return { ok: true };
+}
 
 /** Customer-safe booking summary for the Email Centre preview (owner-only route). */
 export async function emailCentreBookingLookup(
@@ -40,6 +75,7 @@ export async function emailCentreBookingLookup(
 export function emailCentreDeps(env: WorkerEmailEnv): EmailCentreDeps & { bookingLookup: typeof emailCentreBookingLookup } {
   return {
     bookingLookup: emailCentreBookingLookup,
+    stillRelevant: (e, relevance) => emailStillRelevant(e as never, relevance),
     alertOwner: (_e, alert) =>
       trySendOwnerOperationalEmail(env, { to: env.BOOKING_NOTIFICATION_EMAIL?.trim() || BUSINESS_MAILBOX, subject: alert.subject, body: alert.body }),
   };

@@ -37,7 +37,15 @@ export type EmailLedgerBegin = {
   notAfter?: string;
   /** Exact JSON body sent to the provider (identical on every attempt). */
   payload: string;
+  /**
+   * What to re-check before a held email is sent (e.g. the short-notice request or saved quote).
+   * Stored beside the payload, never in the record the owner list shows.
+   */
+  relevance?: EmailRelevance;
 };
+
+/** Which booking / quotation a held email depends on. */
+export type EmailRelevance = { kind: string; ref: string };
 
 /** A signed provider event held until its email is linked. */
 export type EarlyEmailEvent = {
@@ -143,7 +151,11 @@ export class EmailLedger implements DurableObject {
         webhookEventIds: [],
         history: [{ at, from: "new", to: "queued", source: "system" }],
       };
-      await this.ctx.storage.put({ record, payload: b.payload });
+      const relevance =
+        b.relevance && typeof b.relevance.kind === "string" && typeof b.relevance.ref === "string"
+          ? { kind: b.relevance.kind.slice(0, 40), ref: b.relevance.ref.slice(0, 200) }
+          : undefined;
+      await this.ctx.storage.put({ record, payload: b.payload, ...(relevance ? { relevance } : {}) });
       return json({ created: true, record });
     }).then(async (res) => {
       const body = (await res.clone().json()) as { created?: boolean; record?: EmailRecord };
@@ -290,6 +302,7 @@ export class EmailLedger implements DurableObject {
     const record = await this.ctx.storage.get<EmailRecord>("record");
     if (!record) return json({ error: "Not found" }, 404);
     const payload = includePayload ? await this.ctx.storage.get<string>("payload") : undefined;
-    return json({ record, ...(payload ? { payload } : {}) });
+    const relevance = includePayload ? await this.ctx.storage.get<EmailRelevance>("relevance") : undefined;
+    return json({ record, ...(payload ? { payload } : {}), ...(relevance ? { relevance } : {}) });
   }
 }
