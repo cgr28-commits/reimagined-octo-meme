@@ -5,7 +5,8 @@
  *  J1 every line of each existing email is kept (journey reminder: one way, return, cash to pay;
  *     driver details: with / without Meet & Greet, no name; driver on the way; driver arrived at an
  *     address and at each airport pick-up); same subject; no business phone number; branding;
- *  J2 OFF (production today): none of the four types is live; the existing senders run unchanged;
+ *  J2 live in production (owner approval, 8 Dec 2026); removed from the list (rollback), the
+ *     existing senders run unchanged;
  *  J3 ON: one email per reminder / driver / stage; repeats never send a second copy;
  *  J4 held emails are re-checked before sending and are never reported as sent: a reminder is
  *     skipped if the pickup changed, the booking was cancelled or the pickup time passed; driver
@@ -256,12 +257,12 @@ async function main() {
   }
   console.log("OK  J1 reminder (4 variants), driver details (3), on the way, arrived (address + 5 airport pick-ups): every line kept, same subjects, branded, no business phone");
 
-  console.log("=== J2. OFF: not live in production; existing senders unchanged ===");
+  console.log("=== J2. Live in production; OFF (rollback): existing senders unchanged ===");
   {
     const live = (/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"$/m.exec(readFileSync("workers/addresses/wrangler.toml", "utf8"))?.[1] ?? "").split(",");
     for (const t of ALL.split(",")) {
-      assert.ok(!live.includes(t), `${t} is not live in production until the owner approves`);
-      assert.equal(routeToEmailCentre(offEnv, t, { to: "sarah@example.com", isTest: false }), false);
+      assert.ok(live.includes(t), `${t} is live in production (owner approval, 8 Dec 2026)`);
+      assert.equal(routeToEmailCentre(offEnv, t, { to: "sarah@example.com", isTest: false }), false, `${t}: off when not listed (rollback)`);
     }
     clearDays();
     addJourney("off-1", "OFF-REF-1", new Date(Date.now() + 2 * 3600_000));
