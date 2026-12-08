@@ -1,6 +1,10 @@
 # Concerts & Events: switches, journeys, emails and tour pages
 
-Everything here is **off on the live site** until the owner approves it. Merging the code changes
+**Status (8 Dec 2026):** Concerts & Events personalised requests were switched ON by the owner (the two Events
+switches in section 1). Business Class, the two branded emails and every artist page stay off or draft until he
+says otherwise. Rollback: section 7.
+
+Everything here was **off on the live site** until the owner approved it. Merging the code changes
 nothing a customer can see: with every switch off, all 251 existing pages build with the same
 content as before.
 
