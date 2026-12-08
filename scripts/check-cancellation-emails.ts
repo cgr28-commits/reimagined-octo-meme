@@ -8,7 +8,7 @@
  *     refunds while the journey stays booked); same subject; the policy links; status line never
  *     says "full refund" for a partial one, or "still booked" for a cancellation; no phone number;
  *  X2 golf cancellation: every cancelled journey, the refund line, the booking reference;
- *  X3 OFF (production today): not live; existing senders unchanged; one hand-over point each;
+ *  X3 live in production (owner approval, 8 Dec 2026); rollback: existing senders; one hand-over each;
  *  X4 ON: one email per refund action (a retry or recovery run sends nothing more); a held email
  *     is recorded as "pending", never as "sent"; it has no time limit, so it is always sent once;
  *     rollback while held sends one copy.
@@ -297,8 +297,8 @@ async function main() {
   {
     const live = (/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"$/m.exec(readFileSync("workers/addresses/wrangler.toml", "utf8"))?.[1] ?? "").split(",");
     for (const t of ALL.split(",")) {
-      assert.ok(!live.includes(t), `${t}: not live until the owner approves`);
-      assert.equal(routeToEmailCentre(offEnv, t, { to: "j@example.com", isTest: false }), false);
+      assert.ok(live.includes(t), `${t}: live in production (owner approval, 8 Dec 2026)`);
+      assert.equal(routeToEmailCentre(offEnv, t, { to: "j@example.com", isTest: false }), false, `${t}: off when removed (rollback)`);
     }
     const refunds = readFileSync("workers/addresses/src/refund-handlers.ts", "utf8");
     assert.equal(refunds.match(/sendRefundEmailViaCentre\(env, \{/g)?.length, 1, "one hand-over point for cancellation / refund emails");
