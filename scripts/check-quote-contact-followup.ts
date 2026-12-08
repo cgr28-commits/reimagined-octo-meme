@@ -77,9 +77,6 @@ async function main() {
   assert.equal(await enqueueQuoteContactFollowUp(env.TRACKING_STORE, details({ quoteTransactionId: "txn-3", customerEmail: "" }), t0), false);
   assert.equal(await enqueueQuoteContactFollowUp(env.TRACKING_STORE, details({ quoteTransactionId: "txn-4", customerEmail: "not-an-email" }), t0), false);
 
-  // PECR (owner decision, 8 Dec 2026): only customers who ticked the optional offers box.
-  await recordMarketingOptIn(env.TRACKING_STORE, { email: "sarah@example.com", name: "Sarah Jones", source: "booking-request" });
-
   // Not due yet: one read, nothing sent.
   const before = store.reads();
   let r = await processQuoteContactFollowUps(env, new Date(t0.getTime() + 30 * 60 * 1000));
@@ -127,10 +124,10 @@ async function main() {
   const q3 = JSON.parse(store3.kv.get(QUOTE_FOLLOWUP_QUEUE_KEY)!) as QuoteFollowUpEntry[];
   assert.match(String(q3[0].skipped), /too soon/);
 
-  // No consent (box not ticked) or unsubscribed: never sent.
+  // Owner decision (8 Dec 2026): sent to everyone, but never after an unsubscribe or opt-out.
   for (const [label, prep] of [
-    ["never ticked the box", async () => undefined],
-    ["unsubscribed", async (st: KVNamespace) => { await recordMarketingOptIn(st, { email: "nora@example.com", source: "booking-request" }); await unsubscribeMarketingEmail(st, "nora@example.com"); }],
+    ["unsubscribed subscriber", async (st: KVNamespace) => { await recordMarketingOptIn(st, { email: "nora@example.com", source: "booking-request" }); await unsubscribeMarketingEmail(st, "nora@example.com"); }],
+    ["opted-out customer", async (st: KVNamespace) => { await unsubscribeMarketingEmail(st, "nora@example.com"); }],
   ] as const) {
     const st = memoryStore();
     const e4 = { ...env, TRACKING_STORE: st as unknown as KVNamespace };
@@ -141,8 +138,10 @@ async function main() {
     assert.equal(r.sent, 0, label);
     assert.equal(sent.length, before4, `${label}: nothing sent`);
     const q4 = JSON.parse(st.kv.get(QUOTE_FOLLOWUP_QUEUE_KEY)!) as QuoteFollowUpEntry[];
-    assert.equal(q4[0].skipped, "no marketing consent", label);
+    assert.equal(q4[0].skipped, "unsubscribed", label);
   }
+  // A customer who never ticked the offers box still gets it, and is NOT added to the marketing list.
+  assert.equal(store.kv.has("marketing:sub:sarah@example.com"), false, "never added to the marketing list");
 
   // Email copy.
   const email = buildQuoteFollowUpEmail({

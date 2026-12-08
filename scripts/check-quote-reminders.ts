@@ -12,8 +12,8 @@
  *     pickup too close → never sent;
  *  R5 rollback while held: no second copy from either sender;
  *  R6 owner rules: both saved-quote reminders stay off (the "no follow-up messages" promise) and are
- *     not live; the follow-up is live, PECR: only customers who ticked the offers box, never after
- *     an unsubscribe, with an unsubscribe link in every email.
+ *     not live; the follow-up is live for everyone who added contact details (owner decision), never
+ *     after an unsubscribe or opt-out, with an unsubscribe link in every email.
  *
  * Run: npx tsx scripts/check-quote-reminders.ts
  */
@@ -302,10 +302,10 @@ async function main() {
     // Follow-up through the cron.
     const tripDate = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
     const entry = { txn: "quote_on_001", email: "lee@example.com", name: "Lee Park", createdAt: new Date(Date.now() - 2 * 3600_000).toISOString(), dueAt: new Date(Date.now() - 60_000).toISOString(), journey: { pickupLabel: "Lisburn", dropoffLabel: "Belfast International Airport", tripDate, tripTime: "10:00", estimatedPrice: "£40", returnJourney: false } };
-    await recordMarketingOptIn(KV, { email: "lee@example.com", name: "Lee Park", source: "booking-request" });
-    // A second customer who never ticked the offers box: queued, but never emailed (PECR).
-    const noConsent = { ...entry, txn: "quote_on_002", email: "pat@example.com", name: "Pat" };
-    await KV.put(QUOTE_FOLLOWUP_QUEUE_KEY, JSON.stringify([entry, noConsent]));
+    // A second customer who unsubscribed earlier: queued, but never emailed.
+    await unsubscribeMarketingEmail(KV, "pat@example.com");
+    const optedOut = { ...entry, txn: "quote_on_002", email: "pat@example.com", name: "Pat" };
+    await KV.put(QUOTE_FOLLOWUP_QUEUE_KEY, JSON.stringify([entry, optedOut]));
     const fenv = { ...env, QUOTE_HOLD_SECRET: undefined } as never;
     const before = centreCalls.length;
     const run1 = await processQuoteContactFollowUps(fenv, new Date(), deps as never);
@@ -315,7 +315,7 @@ async function main() {
     const fu = centreCalls.slice(before);
     assert.equal(fu.length, 1, "one follow-up");
     assert.equal(fu[0].body.subject, "Your transfer quote is waiting — My Airport Taxi NI");
-    assert.ok(!centreCalls.some((c) => JSON.stringify(c.body.to).includes("pat@example.com")), "no consent → no follow-up");
+    assert.ok(!centreCalls.some((c) => JSON.stringify(c.body.to).includes("pat@example.com")), "unsubscribed → no follow-up");
     assert.match(String(fu[0].body.text), /Unsubscribe: https:\/\/www\.myairporttaxini\.co\.uk\/unsubscribe\/\?t=[a-f0-9]{20,}/, "unsubscribe link in every follow-up");
     assert.match(String(fu[0].body.html), /href="https:\/\/www\.myairporttaxini\.co\.uk\/unsubscribe\/\?t=[a-f0-9]{20,}"/);
     assert.ok(!PHONE.test(String(fu[0].body.text) + String(fu[0].body.html)), "no landline in the sent follow-up");
@@ -356,11 +356,9 @@ async function main() {
     // Follow-up relevance: booked or reached payment or pickup too close → not current.
     const rel = (ref: string) => emailStillRelevant(env as never, { kind: QUOTE_FOLLOWUP_RELEVANCE, ref }, now());
     const future = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
-    assert.deepEqual(await rel(`nobody@example.com|${new Date().toISOString()}|${future}|10:00`), { ok: false, reason: "no marketing consent" }, "no consent → never sent");
-    await recordMarketingOptIn(KV, { email: "kim@example.com", source: "booking-request" });
     assert.deepEqual(await rel(`kim@example.com|${new Date().toISOString()}|${future}|10:00`), { ok: true });
     await unsubscribeMarketingEmail(KV, "kim@example.com");
-    assert.deepEqual(await rel(`kim@example.com|${new Date().toISOString()}|${future}|10:00`), { ok: false, reason: "no marketing consent" }, "unsubscribed while held → never sent");
+    assert.deepEqual(await rel(`kim@example.com|${new Date().toISOString()}|${future}|10:00`), { ok: false, reason: "unsubscribed" }, "unsubscribed while held → never sent");
     const close = new Date(Date.now() + clock.offsetMs + 60 * 60_000);
     const near = await rel(`lee@example.com|${new Date().toISOString()}|${close.toISOString().slice(0, 10)}|${close.toISOString().slice(11, 16)}`);
     assert.equal(near.ok, false, "pickup too close → never sent");
@@ -396,11 +394,11 @@ async function main() {
     }
     const live = (/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"$/m.exec(readFileSync("workers/addresses/wrangler.toml", "utf8"))?.[1] ?? "").split(",");
     for (const t of [QUOTE_REMINDER_FIRST_EMAIL_TYPE, QUOTE_REMINDER_FINAL_EMAIL_TYPE]) assert.ok(!live.includes(t), `${t} is not live (needs the owner's explicit approval)`);
-    assert.ok(live.includes(QUOTE_FOLLOWUP_EMAIL_TYPE), "quote_followup is live (owner go-live, 8 Dec 2026: consented customers only)");
+    assert.ok(live.includes(QUOTE_FOLLOWUP_EMAIL_TYPE), "quote_followup is live (owner go-live, 8 Dec 2026)");
     const saved = readFileSync("shared/saved-quote-branded.ts", "utf8");
     assert.match(saved, /No marketing subscription or follow-up messages\./, "the Quote saved email still promises no follow-up messages");
   }
-  console.log("OK  R6 saved-quote reminders stay off; quote_followup live for consented customers only");
+  console.log("OK  R6 saved-quote reminders stay off; quote_followup live, never after an unsubscribe");
   console.log("\nAll quote reminder checks passed.");
 }
 

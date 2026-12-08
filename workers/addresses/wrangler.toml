@@ -188,7 +188,8 @@ EMAIL_CENTRE_ENABLED = "1"
 # (Stage 2 group 2 part 2, owner go-live 8 Dec 2026): Golf and Business Class quotation and expiry
 # emails. Remove any one to move NEW emails of that type back to the existing sender.
 # quote_followup (Stage 2 group 3, owner go-live 8 Dec 2026): "Your transfer quote is waiting", sent
-# only to customers who ticked the optional offers box (PECR), with an unsubscribe link. The two
+# to everyone who added contact details (owner decision), never after an unsubscribe / opt-out,
+# with an unsubscribe link in every email. The two
 # saved-quote reminders stay OFF (not listed) unless the owner explicitly approves them.
 EMAIL_CENTRE_LIVE_TYPES = "golf_ack,business_class_ack,event_ack,google_review,short_notice_received,quote_saved,short_notice_payment,short_notice_alternative,personal_quote,inbound_ack,golf_quotation,business_class_quotation,golf_quotation_expired,business_class_quotation_expired,quote_followup"
 # Public Events page list (/events/public) without the bespoke request forms (owner, 15 Nov 2026).
