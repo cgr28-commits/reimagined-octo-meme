@@ -323,6 +323,8 @@ export type ResendPaidConfirmationResult = {
   paymentReference: string;
   customerEmail: string;
   customerEmailSent: boolean;
+  /** Handed to the Email Centre and awaiting delivery (never shown as sent). */
+  customerEmailQueued?: boolean;
   ownerEmailSent?: boolean;
   customerEmailError?: string;
   tripLabel?: string;
@@ -351,6 +353,7 @@ export async function resendPaidBookingConfirmation(
     paymentReference: String(payload.paymentReference ?? paymentReference),
     customerEmail: String(payload.customerEmail ?? ""),
     customerEmailSent: payload.customerEmailSent === true,
+    ...(payload.customerEmailQueued === true ? { customerEmailQueued: true } : {}),
     ownerEmailSent: payload.ownerEmailSent === true,
     customerEmailError:
       typeof payload.customerEmailError === "string" ? payload.customerEmailError : undefined,

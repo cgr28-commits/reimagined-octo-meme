@@ -59,12 +59,12 @@ const labelled = (line: string): [string, string] | null => {
   return m ? [m[1], m[2]] : null;
 };
 
-export function buildPaidConfirmationBrandedEmail(
-  details: PaidBookingReceipt,
-  businessName = "My Airport Taxi NI",
-  options?: { manageUrl?: string },
-): RenderedBrandedEmail {
-  const existing = buildCustomerConfirmationEmail(details, businessName, options);
+/**
+ * The journeys, booking rows, payment / invoice rows, notes and links of an existing confirmation
+ * text (the paid confirmation, or the updated booking confirmation, which share this layout).
+ */
+export function confirmationParts(existingText: string, details: PaidBookingReceipt) {
+  const existing = { text: existingText };
   const s = sections(existing.text);
   const intro = s.INTRO.lines.map((l) => l.trim()).filter(Boolean);
   const greeting = intro[0] ?? "";
@@ -140,6 +140,16 @@ export function buildPaidConfirmationBrandedEmail(
   const manage = (s["MANAGE YOUR BOOKING"]?.lines ?? []).map((l) => l.trim()).find((l) => /^https:\/\//.test(l));
   const vcard = (s["SAVE US FOR YOUR NEXT JOURNEY"]?.lines ?? []).map((l) => l.trim()).find((l) => /^https:\/\//.test(l));
 
+  return { s, intro, first, thanks, journeys, rows, payRows, notes, status, manage, vcard };
+}
+
+export function buildPaidConfirmationBrandedEmail(
+  details: PaidBookingReceipt,
+  businessName = "My Airport Taxi NI",
+  options?: { manageUrl?: string },
+): RenderedBrandedEmail {
+  const existing = buildCustomerConfirmationEmail(details, businessName, options);
+  const { first, thanks, journeys, rows, payRows, notes, status, manage, vcard } = confirmationParts(existing.text, details);
   return renderBrandedEmail({
     subject: existing.subject,
     preheader: `${thanks}`.slice(0, 140),

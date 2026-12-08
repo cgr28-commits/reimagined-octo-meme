@@ -20,7 +20,9 @@
  * will call through applyBespokeSystemAction.
  */
 
+import type { BespokePaymentEntry } from "../shared/bespoke-quote";
 import { buildGolfCancellationBrandedEmail, GOLF_CANCELLATION_EMAIL_TYPE } from "../shared/cancellation-emails-branded";
+import { buildBookingConfirmationBrandedEmail, BUSINESS_CLASS_BOOKING_CONFIRMATION_EMAIL_TYPE, GOLF_BOOKING_CONFIRMATION_EMAIL_TYPE } from "../shared/quotation-emails-branded";
 import { corsHeaders } from "../shared/google-places";
 import { BUSINESS_MAILBOX, BUSINESS_WEBSITE } from "../shared/business-email";
 import {
@@ -52,6 +54,7 @@ import {
   buildBespokeQuotationExpiredEmail,
   buildBespokeRequestAcknowledgementEmail,
   buildGolfCancellationEmail,
+  buildBespokeBookingConfirmationEmail,
   type BespokeEmail,
 } from "../shared/bespoke-quote-emails";
 import { parseOwnerTestEmails } from "../shared/golf-enquiry";
@@ -365,6 +368,26 @@ export function eventConfirmationHandover(
     isTest,
     build: () => buildEventBookingConfirmationBrandedEmail(record, details),
     // A held confirmation is only sent while the booking is still confirmed (never after a cancellation).
+    relevance: { kind: BESPOKE_BOOKING_CONFIRMED_RELEVANCE, ref: record.reference },
+  };
+}
+
+/**
+ * Stage 7 (owner order, 8 Dec 2026): the Golf and Business Class booking confirmation after
+ * payment, branded, built from the existing email's content (payment lines, wording) and the
+ * record's journeys. A held one is only sent while the booking is still confirmed.
+ */
+export function bespokeConfirmationHandover(
+  env: BespokeQuoteEnv,
+  record: BespokeQuoteRecord,
+  details: { bookingReference: string; amountPaidGbp: number; payment?: BespokePaymentEntry },
+): EmailCentreHandover | undefined {
+  const product = quotationProduct(record);
+  if (!product || isEventEmailRecord(record)) return undefined;
+  return {
+    type: product === "golf" ? GOLF_BOOKING_CONFIRMATION_EMAIL_TYPE : BUSINESS_CLASS_BOOKING_CONFIRMATION_EMAIL_TYPE,
+    isTest: ownerTestRecord(env, record),
+    build: () => buildBookingConfirmationBrandedEmail(record, buildBespokeBookingConfirmationEmail(record, details), details),
     relevance: { kind: BESPOKE_BOOKING_CONFIRMED_RELEVANCE, ref: record.reference },
   };
 }

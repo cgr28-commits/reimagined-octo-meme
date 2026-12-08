@@ -69,6 +69,7 @@ import {
   callCoordinator,
   bespokeFeatureEnabled,
   eventConfirmationHandover,
+  bespokeConfirmationHandover,
   golfPaymentsEnabled,
   getBespokeQuoteState,
   ownerInbox,
@@ -662,7 +663,9 @@ async function completeBespokeBookingLeased(
     }),
     // Concerts & Events only, and only when the owner has switched the type on: the branded
     // confirmation with the full outbound and return routes. Otherwise the existing email.
-    eventConfirmationHandover(env, latest, { bookingReference, amountPaidGbp: payment.amountGbp }),
+    eventConfirmationHandover(env, latest, { bookingReference, amountPaidGbp: payment.amountGbp }) ??
+      // Stage 7: Golf and Business Class, once their type is live.
+      bespokeConfirmationHandover(env, latest, { bookingReference, amountPaidGbp: payment.amountGbp, payment }),
   ).catch(() => ({ status: "failed" as const }));
   await notifyOwnerOfPayment(env, deps, latest, payment, "confirmed");
   return {
