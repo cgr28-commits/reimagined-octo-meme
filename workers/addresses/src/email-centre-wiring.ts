@@ -20,6 +20,7 @@ import { INBOUND_ACK_RELEVANCE, inboundAckStillRelevant } from "./inbound-acknow
 import { QUOTE_FOLLOWUP_RELEVANCE, quoteFollowUpStillRelevant } from "./quote-contact-followup";
 import { PAID_BOOKING_ACTIVE_RELEVANCE, paidBookingStillActive } from "./paid-confirmation-email";
 import { journeyReminderStillCurrent } from "./journey-reminder-handlers";
+import { AIRPORT_COLLECTION_RELEVANCE, airportCollectionStillCurrent } from "./airport-pickup-reminder-handlers";
 import { DRIVER_DETAILS_RELEVANCE, DRIVER_STATUS_RELEVANCE, JOURNEY_REMINDER_RELEVANCE, driverDetailsStillCurrent, driverStatusStillCurrent } from "./journey-email-centre";
 
 /**
@@ -114,6 +115,11 @@ export async function emailStillRelevant(
   if (relevance.kind === JOURNEY_REMINDER_RELEVANCE) {
     if (!store) throw new Error("tracking store not bound");
     return journeyReminderStillCurrent(store, relevance.ref, now);
+  }
+  // Airport collection information: still due, booking current, content unchanged.
+  if (relevance.kind === AIRPORT_COLLECTION_RELEVANCE) {
+    if (!store) throw new Error("tracking store not bound");
+    return airportCollectionStillCurrent(store, relevance.ref, now);
   }
   // Driver details: only while this is still the assigned driver.
   if (relevance.kind === DRIVER_DETAILS_RELEVANCE) {

@@ -17,8 +17,33 @@ import { legPickupAirportAccessOption } from "../shared/meet-greet";
 import type { PaidBookingRecord } from "../shared/paid-booking-record";
 import type { TrackingJobRecord } from "../shared/tracking";
 import { getPaidBookingRecord } from "./paid-booking-store";
-import { listUpcomingTrackingJobs, saveTrackingJob, trackingStoreConfigured } from "./tracking-store";
+import { getTrackingJob, listUpcomingTrackingJobs, saveTrackingJob, trackingStoreConfigured } from "./tracking-store";
 import { trySendResendOnlyCustomerEmail, type WorkerEmailEnv } from "./worker-email";
+import { AIRPORT_COLLECTION_EMAIL_TYPE, buildAirportCollectionBrandedEmail } from "../shared/airport-collection-branded";
+import { parseLondonLocalDateTime } from "../shared/uk-time";
+import type { EmailCentreDeps } from "./email-centre";
+import { journeyEmailLive, sendJourneyEmailViaCentre } from "./journey-email-centre";
+
+export const AIRPORT_COLLECTION_RELEVANCE = "airport_collection_current";
+
+async function airportCollectionFingerprint(decision: { subject: string; text: string; html: string }): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${decision.subject}\n${decision.text}\n${decision.html}`));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Held airport collection email (Email Centre re-check): still due, and its content unchanged. */
+export async function airportCollectionStillCurrent(store: KVNamespace, ref: string, now = new Date()): Promise<{ ok: boolean; reason?: string }> {
+  const at = ref.lastIndexOf("|");
+  const token = ref.slice(0, at);
+  const fingerprint = ref.slice(at + 1);
+  const job = await getTrackingJob(store, token);
+  if (!job) return { ok: false, reason: "journey not found" };
+  const paid = job.paymentReference?.trim() ? await getPaidBookingRecord(store, job.paymentReference.trim()) : null;
+  const decision = evaluateAirportPickupReminder({ ...airportPickupReminderInput(job, paid), reminderSentAt: undefined }, now);
+  if (!decision.eligible) return { ok: false, reason: `no longer due (${decision.reason})` };
+  if ((await airportCollectionFingerprint(decision)) !== fingerprint) return { ok: false, reason: "collection details changed since the email was prepared" };
+  return { ok: true };
+}
 
 type Env = WorkerEmailEnv & WhatsAppTemplateEnv & {
   TRACKING_STORE?: KVNamespace;
@@ -29,6 +54,8 @@ export type AirportPickupReminderRunResult = {
   eligible: number;
   sent: number;
   skipped: number;
+  /** Handed to the Email Centre and awaiting delivery (never counted as sent). */
+  held?: number;
   errors: number;
 };
 
@@ -148,6 +175,7 @@ export function airportPickupReminderInput(
 export async function processDueAirportPickupReminders(
   env: Env,
   now: Date = new Date(),
+  deps: EmailCentreDeps = {},
 ): Promise<AirportPickupReminderRunResult> {
   const result: AirportPickupReminderRunResult = {
     scanned: 0,
@@ -165,9 +193,12 @@ export async function processDueAirportPickupReminders(
   result.scanned = jobs.length;
 
   for (const job of jobs) {
-    const outcome = await maybeSendAirportPickupReminder(env, job, now);
+    const outcome = await maybeSendAirportPickupReminder(env, job, now, deps);
     if (outcome === "sent") {
       result.sent += 1;
+      result.eligible += 1;
+    } else if (outcome === "held") {
+      result.held = (result.held ?? 0) + 1;
       result.eligible += 1;
     } else if (outcome === "eligible_error") {
       result.eligible += 1;
@@ -185,7 +216,8 @@ async function maybeSendAirportPickupReminder(
   env: Env,
   job: TrackingJobRecord,
   now: Date,
-): Promise<"not_eligible" | "eligible_skipped" | "sent" | "eligible_error"> {
+  deps: EmailCentreDeps = {},
+): Promise<"not_eligible" | "eligible_skipped" | "sent" | "held" | "eligible_error"> {
   if (job.airportCollectionInfoSentAt?.trim() || job.airportPickupReminderSentAt?.trim()) {
     return "not_eligible";
   }
@@ -229,6 +261,36 @@ async function maybeSendAirportPickupReminder(
 
   const email = (job.customerEmail || paid?.customerEmail || "").trim();
   const name = (job.customerName || paid?.customerName || email).trim();
+  // Email migration stage 4b: the branded email through the Email Centre once "airport_collection"
+  // is live (the WhatsApp copy above is unchanged). A held email is the Email Centre's to send once,
+  // after its checks, so this job is never offered a second copy; it is never counted as sent.
+  if (journeyEmailLive(env, AIRPORT_COLLECTION_EMAIL_TYPE, email)) {
+    const fingerprint = await airportCollectionFingerprint(decision);
+    const pickupAt = parseLondonLocalDateTime(String(reminderInput.tripDate ?? ""), String(reminderInput.tripTime ?? ""));
+    const centre = await sendJourneyEmailViaCentre(env, deps, {
+      type: AIRPORT_COLLECTION_EMAIL_TYPE,
+      sendKey: `airport-collection-${job.token}-${fingerprint.slice(0, 32)}`,
+      to: email,
+      toName: name,
+      ...(paid?.customerReference || paymentReference ? { ref: paid?.customerReference || paymentReference } : {}),
+      email: buildAirportCollectionBrandedEmail(decision, reminderInput.customerReference),
+      ...(pickupAt ? { notAfter: pickupAt.toISOString() } : {}),
+      relevance: { kind: AIRPORT_COLLECTION_RELEVANCE, ref: `${job.token}|${fingerprint}` },
+    });
+    if (!centre.sent && !centre.held) {
+      job.airportPickupReminderFailedAt = new Date().toISOString();
+      job.airportPickupReminderLastError = centre.error || "Airport pickup reminder email failed";
+      await saveTrackingJob(env.TRACKING_STORE!, job);
+      console.error("Airport pickup reminder email failed", job.airportPickupReminderLastError, job.token);
+      return "eligible_error";
+    }
+    job.airportCollectionInfoSentAt = new Date().toISOString();
+    delete job.airportPickupReminderFailedAt;
+    delete job.airportPickupReminderLastError;
+    await saveTrackingJob(env.TRACKING_STORE!, job);
+    return centre.sent ? "sent" : "held";
+  }
+
   const sendResult = await trySendResendOnlyCustomerEmail(env, {
     to: email,
     toName: name,

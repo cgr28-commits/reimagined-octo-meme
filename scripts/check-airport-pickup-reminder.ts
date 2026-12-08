@@ -516,7 +516,8 @@ console.log("=== Wiring ===");
 {
   const cron = read("workers/addresses/src/index.ts");
   const handler = read("workers/addresses/src/airport-pickup-reminder-handlers.ts");
-  assert.match(cron, /processDueAirportPickupReminders\(env\)/);
+  // Stage 4b (8 Dec 2026): the cron also passes the Email Centre dependencies.
+  assert.match(cron, /processDueAirportPickupReminders\(env, new Date\(\), emailCentreDeps\(env\)\)/);
   assert.match(handler, /trySendResendOnlyCustomerEmail/);
   assert.match(handler, /listUpcomingTrackingJobs\(env\.TRACKING_STORE, 1\)/);
   assert.match(handler, /paid\?\.returnTime/);

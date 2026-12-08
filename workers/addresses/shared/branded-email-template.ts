@@ -84,6 +84,11 @@ export type BrandedEmailSpec = {
   summary?: { title: string; rows: Array<[string, string]> };
   payment?: { title: string; rows: Array<[string, string]> };
   note?: string;
+  /**
+   * Titled information sections (e.g. "Where to go"), each with paragraphs and, optionally, images
+   * from the business website only (airport maps). Shown after the summary / payment panels.
+   */
+  sections?: Array<{ title: string; paragraphs: string[]; images?: Array<{ src: string; alt: string; title?: string; caption?: string }> }>;
   button?: { label: string; url: string };
   secondaryLink?: { label: string; url: string };
   showPaymentBadges?: boolean;
@@ -221,6 +226,23 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
     : "";
   const summary = s.summary ? panel(s.summary.title, `<table role="presentation" width="100%" cellspacing="0" cellpadding="0">${rowsHtml(s.summary.rows)}</table>`) : "";
   const payment = s.payment ? panel(s.payment.title, `<table role="presentation" width="100%" cellspacing="0" cellpadding="0">${rowsHtml(s.payment.rows)}</table>`) : "";
+  const sections = (s.sections ?? [])
+    .map((sec) =>
+      panel(
+        sec.title,
+        sec.paragraphs.map((p) => `<p style="margin:6px 0 8px;font:14px/1.6 ${SANS};color:${INK};">${escapeEmailHtml(p)}</p>`).join("") +
+          (sec.images ?? [])
+            .filter((img) => img.src.startsWith(`${BRAND_WEBSITE_URL}/`) && safeUrl(img.src) === img.src)
+            .map(
+              (img) =>
+                `<div style="margin:14px 0 4px;">${img.title ? `<div style="font:700 15px/1.4 ${SANS};color:${INK};margin-bottom:4px;">${escapeEmailHtml(img.title)}</div>` : ""}` +
+                `${img.caption ? `<div style="font:13px/1.5 ${SANS};color:${MUTED};margin-bottom:8px;">${escapeEmailHtml(img.caption)}</div>` : ""}` +
+                `<img src="${escapeEmailHtml(img.src)}" alt="${escapeEmailHtml(img.alt)}" width="528" style="display:block;width:100%;max-width:528px;height:auto;border:0;border-radius:10px;background:#ffffff;"></div>`,
+            )
+            .join(""),
+      ),
+    )
+    .join("");
   const note = s.note
     ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:4px 0 18px;"><tr><td style="border-left:4px solid ${BRAND_EMERALD};background:#F7FBF8;padding:12px 14px;font:14px/1.55 ${SANS};color:${INK};">${escapeEmailHtml(s.note)}</td></tr></table>`
     : "";
@@ -250,7 +272,7 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
 <a href="${BRAND_WEBSITE_URL}/" style="text-decoration:none;display:block;"><img src="${BRAND_HEADER_IMAGE_URL}" alt="My Airport Taxi NI" width="600" style="display:block;width:100%;max-width:600px;height:auto;margin:0 auto;border:0;color:${BRAND_WHITE};font:700 16px ${SANS};"></a></td></tr>
 <tr><td class="pad" style="padding:${s.compactSans ? "22px 28px 6px" : "30px 36px 8px"};">
 ${s.compactSans ? compactHeadHtml(s) : defaultHeadHtml(s)}
-${status}${s.paragraphs.map(s.compactSans ? paraCompact : para).join("")}${journeys}${summary}${payment}${note}${button}${secondary}${badges}${s.compactSans ? compactClosingHtml(s.closingParagraphs ?? []) : (s.closingParagraphs ?? []).map(para).join("")}
+${status}${s.paragraphs.map(s.compactSans ? paraCompact : para).join("")}${journeys}${summary}${payment}${sections}${note}${button}${secondary}${badges}${s.compactSans ? compactClosingHtml(s.closingParagraphs ?? []) : (s.closingParagraphs ?? []).map(para).join("")}
 ${s.compactSans ? compactPanelFooterHtml(s) : ""}${s.compactSans ? "" : s.omitSignoff ? `<div style="height:${s.compactSans ? 6 : 18}px;line-height:${s.compactSans ? 6 : 18}px;font-size:0;">&nbsp;</div>` : `<p style="margin:8px 0 26px;font:15px/1.6 ${SANS};color:${INK};">Kind regards,<br><strong>My Airport Taxi NI</strong></p>`}
 </td></tr>
 ${s.compactSans ? "" : `<tr><td align="center" style="background:${BRAND_NAVY};padding:24px 24px 26px;" bgcolor="${BRAND_NAVY}">
@@ -272,6 +294,11 @@ WhatsApp <a href="${WHATSAPP_HREF}" style="color:${BRAND_EMERALD};text-decoratio
   for (const block of [s.summary, s.payment]) {
     if (!block) continue;
     lines.push(block.title, ...block.rows.map(([k, v]) => `${k}: ${v}`), "");
+  }
+  for (const sec of s.sections ?? []) {
+    lines.push(sec.title, ...sec.paragraphs);
+    for (const img of sec.images ?? []) lines.push(`${img.title ?? img.alt} — shown in the HTML version of this email.`);
+    lines.push("");
   }
   if (s.note) lines.push(s.note, "");
   if (s.button) lines.push(textLink(s.button.label, s.button.url), "");
