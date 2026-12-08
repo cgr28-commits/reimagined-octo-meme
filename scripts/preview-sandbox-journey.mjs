@@ -297,8 +297,13 @@ export async function runSandboxJourney(options = {}) {
       throw new Stop(`the payment did not complete${alert ? `: ${alert.slice(0, 200)}` : ""}. Frames seen:\n${await describeFrames(page)}`);
     }
     const paidAt = Date.now();
+    // The customer closes the browser at once: the quotation page never loads, so the website never
+    // asks the Worker about the payment. From here only Stripe's webhook (or the scheduled backstop,
+    // which runs minutes later) can confirm the booking.
     await context.close();
-    record("Paid in the Stripe sandbox with Stripe's test card", "PASS", "Stripe accepted the payment and returned the customer to the quotation page");
+    await browser.close();
+    browser = null;
+    record("Paid in the Stripe sandbox with Stripe's test card", "PASS", "Stripe accepted the payment; the customer then closed the browser before the quotation page loaded");
 
     // ── 8. Webhook: confirmed with no page check at all ───────────────────────────────────────
     stage = "Webhook";
@@ -309,13 +314,15 @@ export async function runSandboxJourney(options = {}) {
         confirmedByWebhook = (await ownerDetail(reference)).request.status === "CONFIRMED";
       }
       const seconds = Math.round((Date.now() - paidAt) / 1000);
-      if (confirmedByWebhook) record("Webhook: booking confirmed without any page check", "PASS", `confirmed ${seconds}s after payment, before the customer's page asked`);
-      else record("Webhook: booking confirmed without any page check", "FAIL", `not confirmed ${seconds}s after payment, although the preview Worker has a webhook secret`);
+      if (confirmedByWebhook) record("Webhook: booking confirmed after the customer closed the browser", "PASS", `confirmed ${seconds}s after payment with no page check at all`);
+      else record("Webhook: booking confirmed after the customer closed the browser", "FAIL", `not confirmed ${seconds}s after payment, although the preview Worker has a webhook secret`);
     } else {
-      record("Webhook: booking confirmed without any page check", "NOT TESTED", "the preview Worker has no Stripe webhook secret yet (see docs/bespoke-preview-owner-setup.md)");
+      record("Webhook: booking confirmed after the customer closed the browser", "NOT TESTED", "the preview Worker has no Stripe webhook secret yet (see docs/bespoke-preview-owner-setup.md)");
     }
+    /** @type {{ ok: boolean, detail: string, eventId?: string, endpointId?: string }} */
+    let delivery = { ok: false, detail: "" };
     if (STRIPE_KEY && webhookConfigured) {
-      const delivery = await stripeWebhookDelivery(fetchImpl, STRIPE_KEY, WORKER, checkoutId);
+      delivery = await stripeWebhookDelivery(fetchImpl, STRIPE_KEY, WORKER, checkoutId);
       record("Webhook: Stripe's own delivery record", delivery.ok ? "PASS" : "FAIL", delivery.detail);
     } else {
       record("Webhook: Stripe's own delivery record", "NOT TESTED", STRIPE_KEY ? "no webhook secret on the preview Worker" : "needs BESPOKE_PREVIEW_STRIPE_SECRET_KEY (read-only check of Stripe's delivery log)");
@@ -363,8 +370,59 @@ export async function runSandboxJourney(options = {}) {
     need((after.eventJobs ?? []).length === 2 && after.request.bookingReference === done.request.bookingReference, "repeating the page check changed the booking or its jobs");
     record("Repeats change nothing", "PASS", "three more page checks and a second checkout attempt: still one payment, one booking, two jobs");
 
-    // ── 12. Emails recorded for the tester inbox (the preview blocks every other address) ─────
-    const kinds = (after.notifications ?? []).map((n) => `${n.kind}: ${n.status}`);
+    // ── 12. Stripe delivers the same event again (twice) ──────────────────────────────────────
+    stage = "Duplicate webhook";
+    if (delivery.ok && delivery.eventId && delivery.endpointId) {
+      const resent = [];
+      for (let i = 0; i < 2; i++) {
+        const r = await fetchImpl(`https://api.stripe.com/v1/events/${delivery.eventId}/retry`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${STRIPE_KEY}`, "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ webhook_endpoint: delivery.endpointId }).toString(),
+        });
+        resent.push(r.status);
+        await sleep(4000);
+      }
+      if (resent.every((code) => code >= 200 && code < 300)) {
+        await sleep(8000);
+        const dup = await ownerDetail(reference);
+        need((dup.request.payments ?? []).length === 1, "a duplicate webhook created a second payment");
+        need((dup.eventJobs ?? []).length === 2 && dup.request.bookingReference === done.request.bookingReference, "a duplicate webhook changed the booking or its jobs");
+        record("Duplicate webhook deliveries change nothing", "PASS", "Stripe re-sent checkout.session.completed twice: still one payment, one booking, two jobs");
+      } else {
+        record("Duplicate webhook deliveries change nothing", "NOT TESTED", `Stripe would not re-send the event (HTTP ${resent.join(", ")})`);
+      }
+    } else {
+      record("Duplicate webhook deliveries change nothing", "NOT TESTED", "needs the webhook and BESPOKE_PREVIEW_STRIPE_SECRET_KEY");
+    }
+
+    // ── 13. Forged webhooks are refused ───────────────────────────────────────────────────────
+    stage = "Webhook signatures";
+    if (webhookConfigured) {
+      const forged = JSON.stringify({ id: "evt_forged_test", object: "event", type: "checkout.session.completed", livemode: false, data: { object: { id: checkoutId, object: "checkout.session", payment_status: "paid" } } });
+      const send = (signature) =>
+        fetchImpl(`${WORKER}/payments/stripe-webhook`, { method: "POST", headers: { "Content-Type": "application/json", ...(signature ? { "Stripe-Signature": signature } : {}) }, body: forged }).then((r) => r.status);
+      const wrong = await send(`t=${Math.floor(Date.now() / 1000)},v1=${"0".repeat(64)}`);
+      const missing = await send("");
+      const stale = await send(`t=${Math.floor(Date.now() / 1000) - 86_400},v1=${"f".repeat(64)}`);
+      need(wrong === 400 && missing === 400 && stale === 400, `forged webhooks were not all refused (wrong signature ${wrong}, no signature ${missing}, day-old signature ${stale})`);
+      const forgedAfter = await ownerDetail(reference);
+      need((forgedAfter.request.payments ?? []).length === 1 && (forgedAfter.eventJobs ?? []).length === 2, "a forged webhook changed the booking");
+      record("Forged webhooks refused", "PASS", "wrong signature, no signature and a day-old signature all answered 400; nothing changed");
+    } else {
+      record("Forged webhooks refused", "NOT TESTED", "the preview Worker has no Stripe webhook secret yet");
+    }
+
+    // ── 14. Exact totals, and one confirmation email ──────────────────────────────────────────
+    stage = "Totals";
+    const final = await ownerDetail(reference);
+    const notes = final.notifications ?? [];
+    const confirmations = notes.filter((n) => n.kind === "booking_confirmation");
+    need((final.request.payments ?? []).length === 1, "not exactly one payment");
+    need((final.eventJobs ?? []).filter((j) => j.jobCreated).length === 2, "not exactly two driver jobs");
+    need(confirmations.length === 1, `expected exactly one booking confirmation email, found ${confirmations.length}`);
+    record("Totals: one payment, one master booking, two driver jobs, one confirmation email", "PASS", `confirmation email ${confirmations[0].status}`);
+    const kinds = notes.map((n) => `${n.kind}: ${n.status}`);
     record("Emails recorded on the request", "PASS", kinds.length ? kinds.join("; ") : "none recorded");
   } catch (error) {
     const message = error instanceof Stop ? error.message : `unexpected error: ${error instanceof Error ? error.message : String(error)}`;
@@ -533,7 +591,7 @@ async function stripeWebhookDelivery(fetchImpl, key, worker, checkoutId) {
     const events = await get("/v1/events?type=checkout.session.completed&limit=40");
     const event = (events?.data ?? []).find((e) => e?.data?.object?.id === checkoutId);
     if (event && event.livemode === false && event.pending_webhooks === 0) {
-      return { ok: true, detail: "Stripe sent checkout.session.completed for this session to the preview Worker and it was accepted (nothing left to deliver)" };
+      return { ok: true, eventId: event.id, endpointId: endpoint.id, detail: "Stripe sent checkout.session.completed for this session to the preview Worker and it was accepted (nothing left to deliver)" };
     }
     await sleep(2000);
   }

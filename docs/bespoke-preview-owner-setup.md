@@ -105,8 +105,11 @@ One real booking through the Stripe sandbox, run by GitHub on a test machine:
 3. Checkout, then payment with **Stripe's published test card** on the real card page.
 4. Checks: booking confirmed; one payment; one booking reference; two driver jobs, the collection
    dated the following day, each with its own route; repeating the page check changes nothing.
-5. With a webhook set: the booking must confirm from Stripe's webhook alone, and Stripe's own log
-   must show the event delivered to the preview Worker.
+5. With a webhook set: the customer closes the browser straight after paying, and the booking must
+   confirm from Stripe's webhook alone; Stripe's own log must show the event delivered; Stripe then
+   re-sends the same event twice and nothing changes; three forged webhooks (wrong, missing and
+   day-old signatures) are refused; and the totals are exactly one payment, one booking, two driver
+   jobs and one confirmation email.
 
 It refuses to start unless the Worker is the preview Worker with Stripe test keys. It prints no
 key, address, link or token. The result is a table at the top of the workflow run. Each run leaves
