@@ -19,6 +19,8 @@ import { isA2aQuotePayable } from "../shared/a2a-personalised-quote";
 import { INBOUND_ACK_RELEVANCE, inboundAckStillRelevant } from "./inbound-acknowledgement";
 import { QUOTE_FOLLOWUP_RELEVANCE, quoteFollowUpStillRelevant } from "./quote-contact-followup";
 import { PAID_BOOKING_ACTIVE_RELEVANCE, paidBookingStillActive } from "./paid-confirmation-email";
+import { journeyReminderStillCurrent } from "./journey-reminder-handlers";
+import { DRIVER_DETAILS_RELEVANCE, DRIVER_STATUS_RELEVANCE, JOURNEY_REMINDER_RELEVANCE, driverDetailsStillCurrent, driverStatusStillCurrent } from "./journey-email-centre";
 
 /**
  * Before a HELD email is sent (queued, retried), check the booking / quotation it is about is
@@ -107,6 +109,21 @@ export async function emailStillRelevant(
   if (relevance.kind === PAID_BOOKING_ACTIVE_RELEVANCE) {
     if (!store) throw new Error("tracking store not bound");
     return paidBookingStillActive(store, relevance.ref);
+  }
+  // Journey reminder: still due, journey not cancelled or under way, details unchanged.
+  if (relevance.kind === JOURNEY_REMINDER_RELEVANCE) {
+    if (!store) throw new Error("tracking store not bound");
+    return journeyReminderStillCurrent(store, relevance.ref, now);
+  }
+  // Driver details: only while this is still the assigned driver.
+  if (relevance.kind === DRIVER_DETAILS_RELEVANCE) {
+    if (!store) throw new Error("tracking store not bound");
+    return driverDetailsStillCurrent(store, relevance.ref);
+  }
+  // Driver on the way / arrived: only while the journey is still at that stage.
+  if (relevance.kind === DRIVER_STATUS_RELEVANCE) {
+    if (!store) throw new Error("tracking store not bound");
+    return driverStatusStillCurrent(store, relevance.ref);
   }
   // "Your transfer quote is waiting": not once booked, at payment, or the pickup is too close.
   if (relevance.kind === QUOTE_FOLLOWUP_RELEVANCE) {

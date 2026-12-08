@@ -22,6 +22,10 @@ import { legPickupAirportAccessOption } from "../shared/meet-greet";
 import { matchServedAirportCode } from "../shared/served-airports";
 import { sendDriverDetailsWhatsApp, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 import { BUSINESS_NAME, trySendBrandedCustomerEmail, type WorkerEmailEnv } from "./worker-email";
+import { buildDriverDetailsBrandedEmail, DRIVER_DETAILS_EMAIL_TYPE } from "../shared/journey-emails-branded";
+import { parseLondonLocalDateTime } from "../shared/uk-time";
+import { DRIVER_DETAILS_LATEST_PREFIX, DRIVER_DETAILS_RELEVANCE, journeyEmailLive, sendJourneyEmailViaCentre } from "./journey-email-centre";
+import { emailCentreDeps as emailCentreDepsFor } from "./email-centre-wiring";
 
 export type CustomerDriverDetailsInput = {
   /** Stable id for the journey: payment reference, booking job id or tracking token. */
@@ -53,7 +57,7 @@ export type CustomerDriverDetailsInput = {
 
 export type CustomerDriverDetailsResult =
   | { sent: true }
-  | { sent: false; reason: "owner" | "already_sent" | "no_customer_email" | "no_driver" | "no_store" | "send_failed"; error?: string };
+  | { sent: false; reason: "owner" | "already_sent" | "no_customer_email" | "no_driver" | "no_store" | "send_failed" | "queued"; error?: string };
 
 type Env = WorkerEmailEnv & WhatsAppTemplateEnv & { TRACKING_STORE?: KVNamespace };
 
@@ -93,6 +97,12 @@ export function assignedDriverIsOwner(
  */
 export function driverDetailsJobKey(reference: string, leg?: string | null): string {
   return leg === "return" ? `${reference}:return` : reference;
+}
+
+/** Short, collision-safe send-key part (Email Centre keys allow letters, digits, - and _ only). */
+async function sendKeyPart(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 export function customerDriverDetailsMarkerKey(jobKey: string, driver: { email?: string | null; mobile?: string | null; name?: string | null }): string {
@@ -171,6 +181,10 @@ export async function sendCustomerDriverDetailsOnAccept(
     mobile: input.driverMobile,
     name: input.driverName,
   });
+  const who = markerKey.slice(markerKey.lastIndexOf(":") + 1);
+  // The latest driver for this journey: a held email for an earlier driver is never sent
+  // (recorded before the once-only check, so a reassignment back to an earlier driver counts).
+  await store.put(`${DRIVER_DETAILS_LATEST_PREFIX}${input.jobKey}`, who, { expirationTtl: MARKER_TTL_SECONDS });
   if (await store.get(markerKey)) return { sent: false, reason: "already_sent" };
 
   const email = buildCustomerDriverDetailsEmail({
@@ -191,16 +205,32 @@ export async function sendCustomerDriverDetailsOnAccept(
     meetGreet: input.meetGreet === true,
   });
 
-  const result = await trySendBrandedCustomerEmail(env, {
-    to,
-    toName: input.customerName ?? undefined,
-    subject: email.subject,
-    body: email.text,
-    htmlBody: email.html,
-  });
-  if (!result.sent) {
+  // Email migration stage 4: branded driver details via the Email Centre once "driver_details" is live.
+  const pickupAt = parseLondonLocalDateTime(input.tripDate ?? "", input.tripTime ?? "");
+  const result = journeyEmailLive(env, DRIVER_DETAILS_EMAIL_TYPE, to)
+    ? await sendJourneyEmailViaCentre(env, emailCentreDepsFor(env), {
+        type: DRIVER_DETAILS_EMAIL_TYPE,
+        sendKey: `driver-details-${await sendKeyPart(`${input.jobKey}|${who}`)}`,
+        to,
+        ...(input.customerName ? { toName: input.customerName } : {}),
+        ...(input.paymentReference ? { ref: input.paymentReference } : {}),
+        email: buildDriverDetailsBrandedEmail(email),
+        ...(pickupAt ? { notAfter: pickupAt.toISOString() } : {}),
+        relevance: { kind: DRIVER_DETAILS_RELEVANCE, ref: `${input.jobKey}|${who}` },
+      })
+    : await trySendBrandedCustomerEmail(env, {
+        to,
+        toName: input.customerName ?? undefined,
+        subject: email.subject,
+        body: email.text,
+        htmlBody: email.html,
+      });
+  const handedOver = result.sent || ("held" in result && result.held === true);
+  if (!handedOver) {
     return { sent: false, reason: "send_failed", error: result.error };
   }
   await store.put(markerKey, new Date().toISOString(), { expirationTtl: MARKER_TTL_SECONDS });
+  // Queued: awaiting delivery by the Email Centre — never reported as sent or as failed.
+  if (!result.sent) return { sent: false, reason: "queued", error: result.error };
   return { sent: true };
 }

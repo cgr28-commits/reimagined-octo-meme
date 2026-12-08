@@ -174,7 +174,8 @@ export type TrackingJobRecord = {
    * Arrival-at-pickup customer notification (idempotent).
    * Prefer WhatsApp Business API / SMS when configured; Resend email is the current fallback.
    */
-  arrivalNotificationStatus?: "sent" | "failed" | "not_configured" | "skipped";
+  /** "queued": handed to the Email Centre and awaiting delivery — never shown as sent. */
+  arrivalNotificationStatus?: "sent" | "queued" | "failed" | "not_configured" | "skipped";
   arrivalNotificationSentAt?: string;
   arrivalNotificationProvider?: "email" | "sms" | "whatsapp";
   arrivalNotificationError?: string;
@@ -182,7 +183,7 @@ export type TrackingJobRecord = {
    * Driver-on-the-way customer notification (idempotent).
    * Email/status only — no website live-tracking link and no automated WhatsApp Live Location.
    */
-  onTheWayNotificationStatus?: "sent" | "failed" | "not_configured" | "skipped";
+  onTheWayNotificationStatus?: "sent" | "queued" | "failed" | "not_configured" | "skipped";
   onTheWayNotificationSentAt?: string;
   onTheWayNotificationProvider?: "email" | "sms" | "whatsapp";
   onTheWayNotificationError?: string;

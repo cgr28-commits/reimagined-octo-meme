@@ -981,7 +981,8 @@ async function main() {
         // Stage 7 (owner go-live 8 Dec 2026): automatic acknowledgement of customer emails.
         // Stage 2 group 2 part 2 (owner go-live 8 Dec 2026): Golf / Business Class quotation and expiry.
         // Stage 2 group 3: quote_followup. Stage 3 (owner go-live 8 Dec 2026): paid_confirmation.
-        const approved = ["golf_ack", "business_class_ack", "event_ack", "google_review", "short_notice_received", "quote_saved", "short_notice_payment", "short_notice_alternative", "personal_quote", "inbound_ack", "golf_quotation", "business_class_quotation", "golf_quotation_expired", "business_class_quotation_expired", "quote_followup", "paid_confirmation"];
+        // Stage 4 (owner approval 8 Dec 2026): journey_reminder, driver_details, driver_on_the_way, driver_arrived.
+        const approved = ["golf_ack", "business_class_ack", "event_ack", "google_review", "short_notice_received", "quote_saved", "short_notice_payment", "short_notice_alternative", "personal_quote", "inbound_ack", "golf_quotation", "business_class_quotation", "golf_quotation_expired", "business_class_quotation_expired", "quote_followup", "paid_confirmation", "journey_reminder", "driver_details", "driver_on_the_way", "driver_arrived"];
         for (const t of live.split(",").map((x) => x.trim()).filter(Boolean)) assert.ok(approved.includes(t), `${t} is not an approved migrated type`);
         assert.doesNotMatch(toml, /^EMAIL_CENTRE_(TYPES|ALLOWLIST) =/m, "no leftover test routing alongside a live stage");
       } else {
@@ -1021,6 +1022,9 @@ async function main() {
       "workers/addresses/src/quote-contact-followup.ts",
       // Stage 3 (owner order, 8 Dec 2026): the paid airport booking confirmation and receipt.
       "workers/addresses/src/paid-confirmation-email.ts",
+      // Stage 4 (owner order, 8 Dec 2026): journey reminder, driver details, driver on the way / arrived.
+      "workers/addresses/src/journey-email-centre.ts",
+      "workers/addresses/src/journey-reminder-handlers.ts",
     ].sort(),
     `only the Email Centre itself and the approved migrated senders: ${users.join(", ")}`,
   );
