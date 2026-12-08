@@ -1016,6 +1016,8 @@ async function main() {
       "workers/addresses/src/short-notice-handlers.ts",
       // Stage 7 (owner priority, 8 Dec 2026): automatic acknowledgement of customer emails ("inbound_ack").
       "workers/addresses/src/inbound-acknowledgement.ts",
+      // Stage 2 group 3 (owner order, 8 Dec 2026): the "Your transfer quote is waiting" follow-up.
+      "workers/addresses/src/quote-contact-followup.ts",
     ].sort(),
     `only the Email Centre itself and the approved migrated senders: ${users.join(", ")}`,
   );

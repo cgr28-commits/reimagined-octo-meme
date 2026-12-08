@@ -32,6 +32,28 @@ import { listRecentPaidBookings } from "./paid-booking-store";
 import { listRecentPendingCheckouts } from "./pending-checkout-store";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
 import { trySendResendOnlyCustomerEmail, type WorkerEmailEnv } from "./worker-email";
+import { routeToEmailCentre, sendCentralEmail, type EmailCentreDeps, type EmailCentreEnv } from "./email-centre";
+import { buildQuoteFollowUpBrandedEmail, QUOTE_FOLLOWUP_EMAIL_TYPE } from "../shared/quote-reminders-branded";
+
+/** Relevance kind for a held follow-up: re-checked before sending (email-centre-wiring.ts). */
+export const QUOTE_FOLLOWUP_RELEVANCE = "quote_followup_open";
+
+/**
+ * A held follow-up is only sent while it still applies: the customer has not booked or reached
+ * payment since the quote, and the pickup is still at least MIN_HOURS_BEFORE_PICKUP away.
+ * ref = "<email>|<quote createdAt ISO>|<tripDate>|<tripTime>".
+ */
+export async function quoteFollowUpStillRelevant(store: KVNamespace, ref: string, now = new Date()): Promise<{ ok: boolean; reason?: string }> {
+  const [email, createdAt, tripDate, tripTime] = ref.split("|");
+  if (hoursUntilPickup(tripDate || undefined, tripTime || undefined, now) < MIN_HOURS_BEFORE_PICKUP) return { ok: false, reason: "pickup too soon or passed" };
+  const [paid, pending] = await Promise.all([listRecentPaidBookings(store, { days: 3, limit: 100 }), listRecentPendingCheckouts(store, { limit: 80 })]);
+  if (paid.some((b) => String(b.customerEmail ?? "").trim().toLowerCase() === email)) return { ok: false, reason: "booked" };
+  const since = Date.parse(createdAt) - 5 * 60 * 1000;
+  if (pending.some((p) => String(p.booking?.customerEmail ?? "").trim().toLowerCase() === email && Date.parse(String(p.createdAt ?? "")) >= since)) {
+    return { ok: false, reason: "reached payment" };
+  }
+  return { ok: true };
+}
 
 export const QUOTE_FOLLOWUP_QUEUE_KEY = "quote-contact-followup:queue";
 export const QUOTE_FOLLOWUP_DELAY_MS = 60 * 60 * 1000;
@@ -236,6 +258,7 @@ ${businessEmailLogoHtml()}
 export async function processQuoteContactFollowUps(
   env: Env,
   now = new Date(),
+  deps: EmailCentreDeps = {},
 ): Promise<{ sent: number; skipped: number; errors: number }> {
   const result = { sent: 0, skipped: 0, errors: 0 };
   const store = env.TRACKING_STORE;
@@ -275,13 +298,31 @@ export async function processQuoteContactFollowUps(
       }
       const link = await followUpLink(env, entry, now);
       const email = buildQuoteFollowUpEmail({ entry, url: link.url, priceLabel: link.priceLabel });
-      const sent = await trySendResendOnlyCustomerEmail(env, {
-        to: entry.email,
-        subject: email.subject,
-        body: email.text,
-        htmlBody: email.html,
-        idempotencyKey: `quote-contact-followup:${entry.txn}`,
-      });
+      const centreEnv = env as unknown as EmailCentreEnv;
+      // Stage 2 group 3: the branded follow-up through the Email Centre once "quote_followup" is live.
+      const sent = routeToEmailCentre(centreEnv, QUOTE_FOLLOWUP_EMAIL_TYPE, { to: entry.email, isTest: false })
+        ? await sendCentralEmail(centreEnv, deps, {
+            sendKey: `quote-followup-${entry.txn}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 120),
+            type: QUOTE_FOLLOWUP_EMAIL_TYPE,
+            to: entry.email,
+            ...(entry.name ? { toName: entry.name } : {}),
+            email: buildQuoteFollowUpBrandedEmail({ name: entry.name, journey: entry.journey, url: link.url, priceLabel: link.priceLabel }),
+            ownerCopy: true,
+            // Never a late follow-up: skipped after an hour (the fixed-price link may have lapsed).
+            notAfter: new Date(now.getTime() + 60 * 60 * 1000).toISOString(),
+            relevance: { kind: QUOTE_FOLLOWUP_RELEVANCE, ref: `${entry.email}|${entry.createdAt}|${entry.journey.tripDate ?? ""}|${entry.journey.tripTime ?? ""}` },
+          }).then((r) =>
+            ["accepted", "delivered", "delivery_delayed", "queued", "sending", "uncertain"].includes(r.status) || r.duplicate
+              ? { sent: true as const }
+              : { sent: false as const, error: `Email Centre: ${r.status}${r.error ? ` (${r.error})` : ""}` },
+          )
+        : await trySendResendOnlyCustomerEmail(env, {
+            to: entry.email,
+            subject: email.subject,
+            body: email.text,
+            htmlBody: email.html,
+            idempotencyKey: `quote-contact-followup:${entry.txn}`,
+          });
       if (sent.sent) {
         entry.sentAt = now.toISOString();
         result.sent++;
