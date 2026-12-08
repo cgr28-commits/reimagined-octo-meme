@@ -1973,7 +1973,24 @@ async function completeRefundSideEffects(
   // Owner £1 live refund tests: suppress customer-facing cancellation/refund emails.
   const suppressCustomerEmails = record.isRefundTest === true;
 
-  if (emailBundle.customer && !suppressCustomerEmails) {
+  // Owner decision (8 Dec 2026): one journey of a return cancelled with no refund also gets a
+  // cancellation confirmation (naming the cancelled journey, confirming no refund is due and that
+  // the other journey is still booked). There is no existing email for this case, so it is sent
+  // only through the Email Centre, when "cancellation_confirmation" is live.
+  const legNoRefund =
+    !emailBundle.customer &&
+    cancelledLeg &&
+    input.refundAmount <= 0 &&
+    routeToEmailCentre(env as unknown as EmailCentreEnv, CANCELLATION_EMAIL_TYPE, { to: record.customerEmail, isTest: false })
+      ? {
+          subject: "",
+          text: `Hi ${(record.customerName ?? "").trim().split(/\s+/)[0] || "there"},\n\nCustomer: ${record.customerName}\nBooking reference: ${normalizeCustomerBookingReference(record.customerReference ?? "") || record.paymentReference}`,
+          html: "",
+        }
+      : null;
+  const customerExisting = emailBundle.customer ?? legNoRefund;
+
+  if (customerExisting && !suppressCustomerEmails) {
     // Email migration stages 5 / 6: the branded confirmation through the Email Centre once its
     // type is live ("cancellation_confirmation" when the booking or a journey is cancelled,
     // "refund_confirmation" when it stays booked); otherwise the existing sender, unchanged.
@@ -1988,7 +2005,7 @@ async function completeRefundSideEffects(
           to: record.customerEmail,
           toName: record.customerName,
           ref: record.customerReference || record.paymentReference,
-          email: buildCancellationRefundBrandedEmail(emailBundle.customer, {
+          email: buildCancellationRefundBrandedEmail(customerExisting, {
             cancelBooking: input.cancelBooking,
             ...(cancelledLeg ? { cancelledLeg } : {}),
             cancelledLegsAfter: record.cancelledLegs ?? [],
@@ -2007,9 +2024,9 @@ async function completeRefundSideEffects(
       : await trySendBrandedCustomerEmail(env, {
           to: record.customerEmail,
           toName: record.customerName,
-          subject: emailBundle.customer.subject,
-          body: emailBundle.customer.text,
-          htmlBody: emailBundle.customer.html,
+          subject: customerExisting.subject,
+          body: customerExisting.text,
+          htmlBody: customerExisting.html,
         });
     customerEmailSent = customerEmailResult.sent;
     customerEmailStatus = customerEmailResult.sent ? "sent" : "held" in customerEmailResult && customerEmailResult.held ? "pending" : "failed";
