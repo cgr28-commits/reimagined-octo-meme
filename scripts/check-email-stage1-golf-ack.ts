@@ -771,7 +771,10 @@ async function main() {
     assert.match(t, /This is a quotation request, not a confirmed booking\./, `${label}: existing wording kept`);
     assert.match(t, /Quotation request · not a confirmed booking/);
     assert.match(t, new RegExp(`Reference: ${ref}`));
-    assert.match(t, /Pickup: /);
+    // Business Class keeps its "Pickup:" rows; Concerts & Events lists every journey as
+    // "start → end" with its own date and time (owner, 8 Dec 2026).
+    if (label === "Event") assert.match(t, /Your journey[\s\S]*\S → \S/, "Event: journey block with start → end");
+    else assert.match(t, /Pickup: /);
     if (label === "Event") assert.match(t, /subject to vehicle and driver availability/, "group vehicle note kept");
     assert.doesNotMatch(t, /(?:\+?44\s?|0)(?:\d[\s-]?){9,10}\b/, `${label}: no phone number (approved footer)`);
     assert.doesNotMatch(String(sent14.body.html).replace(/<[^>]+>/g, " "), /028 9602|07549/, `${label}: no phone number shown`);

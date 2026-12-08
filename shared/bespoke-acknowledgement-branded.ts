@@ -7,6 +7,10 @@
 import { renderBrandedEmail, type RenderedBrandedEmail } from "./branded-email-template";
 import { journeyLines } from "./bespoke-quote-emails";
 import { BESPOKE_QUOTE_CATEGORY_LABELS, type BespokeQuoteRecord } from "./bespoke-quote";
+import { eventEmailJourneys, isEventEmailRecord } from "./event-emails-branded";
+
+/** Rows the journeys block shows instead, for Concerts & Events requests. */
+const ROUTE_ROWS = new Set(["Pickup", "Destination", "Date and time", "Return"]);
 
 function firstName(name: string): string {
   return (name ?? "").trim().split(/\s+/)[0] || "there";
@@ -41,6 +45,16 @@ export function buildBespokeAcknowledgementBrandedEmail(record: BespokeQuoteReco
       "This is a quotation request, not a confirmed booking. We'll check availability and send you a personalised quotation.",
       ...(groupNote ? [groupNote] : []),
     ],
-    summary: { title: "Your request", rows: [["Reference", record.reference], ...journeyLines(record)] },
+    // Concerts & Events (owner, 8 Dec 2026): every journey with its own start, end, date and time —
+    // a return from somewhere other than the venue, or a collection after midnight, is shown as asked.
+    ...(isEventEmailRecord(record)
+      ? (() => {
+          const journeys = eventEmailJourneys(record);
+          return {
+            journeys: { title: journeys.length > 1 ? "Your journeys" : "Your journey", items: journeys },
+            summary: { title: "Your request", rows: [["Reference", record.reference] as [string, string], ...journeyLines(record).filter(([k]) => !ROUTE_ROWS.has(k))] },
+          };
+        })()
+      : { summary: { title: "Your request", rows: [["Reference", record.reference], ...journeyLines(record)] } }),
   });
 }
