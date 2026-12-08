@@ -455,11 +455,18 @@ async function findCardFrame(page) {
     }
     if (!openedCard && Date.now() > deadline - 50_000) {
       for (const frame of page.frames()) {
-        if (!isStripeFrame(frame)) continue;
-        const option = frame.locator('[data-testid="card"], [data-testid="card-accordion-item-button"], #card-tab, button[value="card"], [role="button"][aria-label^="Card" i], [role="tab"][aria-label^="Card" i]').first();
-        if ((await option.count().catch(() => 0)) > 0) {
+        if (!isStripeFrame(frame) || !/elements-inner-payment/.test(frame.url())) continue;
+        // The sandbox may recognise the tester inbox as a Link customer and offer its saved card.
+        // The journey always pays with Stripe's test card instead: choose "another way" / "Card".
+        const option = frame
+          .locator('[data-testid="card"], [data-testid="card-accordion-item-button"], #card-tab, button[value="card"], [role="button"][aria-label^="Card" i], [role="tab"][aria-label^="Card" i]')
+          .or(frame.getByRole("button", { name: /pay another way|use (a )?different|another (card|payment)|new card|other payment|log ?out|not you/i }))
+          .or(frame.getByText(/^(pay another way|use a different (card|payment method)|card|not you\?)$/i))
+          .first();
+        if ((await option.count().catch(() => 0)) > 0 && (await option.isVisible().catch(() => false))) {
           await option.click({ timeout: 3000 }).catch(() => undefined);
           openedCard = true;
+          await sleep(1500);
         }
       }
     }
@@ -492,7 +499,7 @@ async function describeFrames(page) {
     }
     const controls = await frame
       .evaluate(() =>
-        Array.from(document.querySelectorAll("input, select, button, [role=button], [role=tab]"))
+        Array.from(document.querySelectorAll("input, select, button, a, [role=button], [role=tab], [role=link], [role=radio]"))
           .slice(0, 40)
           .map((el) => {
             const attr = (name) => el.getAttribute(name);
@@ -503,7 +510,10 @@ async function describeFrames(page) {
           }),
       )
       .catch(() => []);
-    lines.push(`- ${where}${controls.length ? `\n    ${controls.join("\n    ")}` : " (no controls)"}`);
+    const words = /elements-inner-payment|elements-inner-express/.test(where)
+      ? await frame.evaluate(() => (document.body?.innerText || "").replace(/\s+/g, " ").replace(/\S+@\S+/g, "[email]").slice(0, 400)).catch(() => "")
+      : "";
+    lines.push(`- ${where}${controls.length ? `\n    ${controls.join("\n    ")}` : " (no controls)"}${words ? `\n    text: ${words}` : ""}`);
   }
   return lines.join("\n").slice(0, 6000);
 }
