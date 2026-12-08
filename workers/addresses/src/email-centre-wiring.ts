@@ -2,7 +2,7 @@
  * Email Centre wiring for index.ts: booking lookup for the preview panel and the
  * owner alert path. Kept apart so index.ts only gains a few guarded lines.
  */
-import { BESPOKE_BOOKING_CONFIRMED_RELEVANCE, BESPOKE_QUOTE_OPEN_RELEVANCE, getBespokeQuoteState } from "./bespoke-quote-handlers";
+import { BESPOKE_BOOKING_CONFIRMED_RELEVANCE, BESPOKE_QUOTE_EXPIRED_RELEVANCE, BESPOKE_QUOTE_OPEN_RELEVANCE, getBespokeQuoteState } from "./bespoke-quote-handlers";
 import { isBespokeQuoteExpired, toBespokeQuoteOwnerSummary } from "../shared/bespoke-quote";
 import { getPaidBookingRecord, getPaidBookingRecordByCustomerReference } from "./paid-booking-store";
 import { trySendOwnerOperationalEmail, type WorkerEmailEnv } from "./worker-email";
@@ -64,6 +64,18 @@ export async function emailStillRelevant(
   }
   // Concerts & Events quotation email (event_quotation): only while THIS version of the
   // quotation can still be paid. Expired, superseded, declined, cancelled or already paid → skipped.
+  // Golf / Business Class "quotation expired" notice: only while the request is still expired with
+  // the same quotation (never after a new quotation, a booking or a cancellation).
+  if (relevance.kind === BESPOKE_QUOTE_EXPIRED_RELEVANCE) {
+    const coordinator = (env as { BESPOKE_QUOTE_COORDINATOR?: DurableObjectNamespace }).BESPOKE_QUOTE_COORDINATOR;
+    if (!coordinator) throw new Error("quotation storage not bound");
+    const [reference, version] = relevance.ref.split("|");
+    const record = (await getBespokeQuoteState(coordinator, reference.toUpperCase())).record;
+    if (!record) return { ok: false, reason: "quotation not found" };
+    if (record.status !== "EXPIRED") return { ok: false, reason: `request is now ${record.status}` };
+    if (String(record.quote?.version ?? 0) !== version) return { ok: false, reason: "superseded by a newer quotation" };
+    return { ok: true };
+  }
   if (relevance.kind === BESPOKE_QUOTE_OPEN_RELEVANCE || relevance.kind === BESPOKE_BOOKING_CONFIRMED_RELEVANCE) {
     const coordinator = (env as { BESPOKE_QUOTE_COORDINATOR?: DurableObjectNamespace }).BESPOKE_QUOTE_COORDINATOR;
     if (!coordinator) throw new Error("quotation storage not bound");

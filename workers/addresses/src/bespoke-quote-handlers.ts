@@ -59,6 +59,15 @@ import type { BespokeDeliveryEvent, BespokeNotificationEntry, CoordinatorApplyRe
 import { verifyResendWebhookSignature } from "./owner-inbox-store";
 import { listBespokeIndex, writeBespokeIndexEntry } from "./bespoke-quote-store";
 import { possibleDuplicateJobs } from "./golf-manual-payment";
+import {
+  buildQuotationBrandedEmail,
+  buildQuotationExpiredBrandedEmail,
+  BUSINESS_CLASS_QUOTATION_EMAIL_TYPE,
+  BUSINESS_CLASS_QUOTATION_EXPIRED_EMAIL_TYPE,
+  GOLF_QUOTATION_EMAIL_TYPE,
+  GOLF_QUOTATION_EXPIRED_EMAIL_TYPE,
+  quotationProduct,
+} from "../shared/quotation-emails-branded";
 import { centralEmailStatus, EMAIL_OUTCOME_PENDING, routeToEmailCentre, sendCentralEmail, type EmailCentreDeps, type EmailCentreEnv } from "./email-centre";
 import type { RenderedBrandedEmail } from "../shared/branded-email-template";
 import { buildGolfAcknowledgementBrandedEmail } from "../shared/golf-acknowledgement-branded";
@@ -359,9 +368,50 @@ export function eventConfirmationHandover(
   };
 }
 
+/**
+ * Stage 2 group 2 part 2 (owner order, 8 Dec 2026): Golf and Business Class quotation and
+ * quotation-expired emails in the branded template (shared/quotation-emails-branded.ts). Used
+ * only when routeToEmailCentre() passes for the type; otherwise the existing email is sent by the
+ * existing sender, unchanged. Concerts & Events never use these hand-overs.
+ */
+export function quotationHandover(env: BespokeQuoteEnv, record: BespokeQuoteRecord, quoteUrl: string): EmailCentreHandover | undefined {
+  const product = quotationProduct(record);
+  if (!product || !record.quote) return undefined;
+  return {
+    type: product === "golf" ? GOLF_QUOTATION_EMAIL_TYPE : BUSINESS_CLASS_QUOTATION_EMAIL_TYPE,
+    isTest: ownerTestRecord(env, record),
+    build: () => buildQuotationBrandedEmail(record, quoteUrl),
+    // A held quotation is only sent while THIS version can still be paid (never once paid,
+    // superseded, declined, cancelled or expired), and never after it expires.
+    relevance: { kind: BESPOKE_QUOTE_OPEN_RELEVANCE, ref: `${record.reference}|${record.quote.version}` },
+    notAfter: record.quote.expiresAt,
+  };
+}
+
+export function quotationExpiredHandover(env: BespokeQuoteEnv, record: BespokeQuoteRecord): EmailCentreHandover | undefined {
+  const product = quotationProduct(record);
+  if (!product) return undefined;
+  const version = record.quote?.version ?? 0;
+  return {
+    type: product === "golf" ? GOLF_QUOTATION_EXPIRED_EMAIL_TYPE : BUSINESS_CLASS_QUOTATION_EXPIRED_EMAIL_TYPE,
+    isTest: ownerTestRecord(env, record),
+    build: () => buildQuotationExpiredBrandedEmail(record),
+    // A held expiry notice is only sent while the request is still expired with THIS quotation
+    // (never after a new quotation or a booking), and never more than a day late.
+    relevance: { kind: BESPOKE_QUOTE_EXPIRED_RELEVANCE, ref: `${record.reference}|${version}` },
+    notAfter: new Date(Date.now() + 24 * 3600_000).toISOString(),
+  };
+}
+
+function ownerTestRecord(env: BespokeQuoteEnv, record: BespokeQuoteRecord): boolean {
+  if (record.golf?.isTest === true) return true;
+  return parseOwnerTestEmails(env.GOLF_TEST_EMAILS).includes(record.customer.email.trim().toLowerCase());
+}
+
 /** Relevance kinds checked by emailStillRelevant() before a held email is sent. */
 export const BESPOKE_QUOTE_OPEN_RELEVANCE = "bespoke_quote_open";
 export const BESPOKE_BOOKING_CONFIRMED_RELEVANCE = "bespoke_booking_confirmed";
+export const BESPOKE_QUOTE_EXPIRED_RELEVANCE = "bespoke_quote_expired";
 
 export function ownerInbox(env: BespokeQuoteEnv): string {
   return env.BOOKING_NOTIFICATION_EMAIL?.trim() || env.BOOKING_TO_EMAIL?.trim() || BUSINESS_MAILBOX;
@@ -593,7 +643,7 @@ async function sendQuotationEmail(
       to: record.customer.email,
       toName: record.customer.name,
     }),
-    eventQuotationHandover(env, record, quoteUrl),
+    eventQuotationHandover(env, record, quoteUrl) ?? quotationHandover(env, record, quoteUrl),
   );
 }
 
@@ -658,7 +708,7 @@ export async function applyAction(
       ...buildBespokeQuotationExpiredEmail(result.record),
       to: result.record.customer.email,
       toName: result.record.customer.name,
-    })).catch((error) =>
+    }), quotationExpiredHandover(env, result.record)).catch((error) =>
       console.error("bespoke expiry email failed", reference, error instanceof Error ? error.message : "unknown"),
     );
   }
