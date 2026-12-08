@@ -1018,6 +1018,8 @@ async function main() {
       "workers/addresses/src/inbound-acknowledgement.ts",
       // Stage 2 group 3 (owner order, 8 Dec 2026): the "Your transfer quote is waiting" follow-up.
       "workers/addresses/src/quote-contact-followup.ts",
+      // Stage 3 (owner order, 8 Dec 2026): the paid airport booking confirmation and receipt.
+      "workers/addresses/src/paid-confirmation-email.ts",
     ].sort(),
     `only the Email Centre itself and the approved migrated senders: ${users.join(", ")}`,
   );

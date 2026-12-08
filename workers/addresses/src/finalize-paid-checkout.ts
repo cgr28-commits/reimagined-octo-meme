@@ -51,6 +51,8 @@ import { getReturnOfferByTokenHash, markReturnOfferRedeemed } from "./return-off
 import { hashReturnOfferToken } from "../shared/return-offer";
 import { maybeRecordMarketingFromPayload } from "./marketing-handlers";
 import { trySendBrandedCustomerEmail, trySendOwnerOperationalEmail } from "./worker-email";
+import { paidConfirmationRoutesToEmailCentre, sendPaidConfirmationViaEmailCentre } from "./paid-confirmation-email";
+import { emailCentreDeps as emailCentreDepsFor } from "./email-centre-wiring";
 import { redeemPromoForPaidBooking } from "./promo-checkout";
 import { notifyOwnerPush } from "./owner-push";
 import { maybeUploadPaidBookingAdsConversion } from "./paid-booking-ads-conversion";
@@ -705,13 +707,16 @@ async function finalizePaidCheckoutOnce(input: {
     trackUrl: tracking.trackUrl,
   });
 
-  const customerEmailResult = await trySendBrandedCustomerEmail(env, {
-    to: booking.customerEmail,
-    toName: booking.customerName,
-    subject: customerEmail.subject,
-    body: customerEmail.text,
-    htmlBody: customerEmail.html,
-  });
+  // Email migration stage 3: branded confirmation via the Email Centre once "paid_confirmation" is live.
+  const customerEmailResult = paidConfirmationRoutesToEmailCentre(env, booking.customerEmail)
+    ? await sendPaidConfirmationViaEmailCentre(env, { receipt, manageUrl, paymentReference, to: booking.customerEmail, toName: booking.customerName }, emailCentreDepsFor(env))
+    : await trySendBrandedCustomerEmail(env, {
+        to: booking.customerEmail,
+        toName: booking.customerName,
+        subject: customerEmail.subject,
+        body: customerEmail.text,
+        htmlBody: customerEmail.html,
+      });
 
   // WhatsApp copy of the confirmation (only once Meta has approved the template).
   if (paymentReference) {
