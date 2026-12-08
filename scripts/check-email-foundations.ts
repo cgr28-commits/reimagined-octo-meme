@@ -1025,6 +1025,8 @@ async function main() {
       // Stage 4 (owner order, 8 Dec 2026): journey reminder, driver details, driver on the way / arrived.
       "workers/addresses/src/journey-email-centre.ts",
       "workers/addresses/src/journey-reminder-handlers.ts",
+      // Stage 4b (owner approval, 8 Dec 2026): the airport collection information email.
+      "workers/addresses/src/airport-pickup-reminder-handlers.ts",
     ].sort(),
     `only the Email Centre itself and the approved migrated senders: ${users.join(", ")}`,
   );

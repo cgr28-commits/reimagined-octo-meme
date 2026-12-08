@@ -7490,8 +7490,8 @@ export default {
     // About 4 hours before a booked airport collection (once per leg).
     // Very early pickups move out of 22:00–07:00 London.
     ctx.waitUntil(
-      processDueAirportPickupReminders(env).then((result) => {
-        if (result.sent > 0 || result.errors > 0) {
+      processDueAirportPickupReminders(env, new Date(), emailCentreDeps(env)).then((result) => {
+        if (result.sent > 0 || (result.held ?? 0) > 0 || result.errors > 0) {
           console.log("Airport pickup reminder cron", JSON.stringify(result));
         }
       }),
