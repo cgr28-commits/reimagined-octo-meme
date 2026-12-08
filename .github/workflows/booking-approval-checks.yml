@@ -56,5 +56,13 @@ jobs:
       - run: npm ci
       - name: Lint
         run: npm run lint
+      # next/font downloads Google Fonts at build time; a failed download is retried (the same
+      # three-attempt loop as booking-funnel-review.yml). The build itself is unchanged.
       - name: Static export build
-        run: GITHUB_PAGES=true npm run build
+        run: |
+          for attempt in 1 2 3; do
+            GITHUB_PAGES=true npm run build && exit 0
+            echo "build attempt ${attempt} failed; retrying..."
+            sleep $((attempt * 5))
+          done
+          exit 1
