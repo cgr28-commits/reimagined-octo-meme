@@ -17,6 +17,37 @@
  * exactly as before.
  */
 import { renderBrandedEmail, type BrandedEmailJourney, type EmailStatusTone, type RenderedBrandedEmail } from "./branded-email-template";
+import { formatUkDateTime } from "./uk-time";
+
+/** One journey of the booking, as booked (return = from the drop-off back to the pickup). */
+export type CancellationJourney = { date: string; time: string; from: string; to: string };
+
+/**
+ * What actually happened, from the refund engine (owner corrections, 8 Dec 2026): which journey
+ * was cancelled, whether the other is still booked, and how much was refunded. Used for the
+ * status line, the journeys and the wording, so the whole booking is only called cancelled when
+ * every journey is, and a partial refund is never called full.
+ */
+export type CancellationContext = {
+  cancelBooking: boolean;
+  cancelledLeg?: "outbound" | "return";
+  /** Journeys cancelled once this action is done (both = the whole booking is cancelled). */
+  cancelledLegsAfter?: Array<"outbound" | "return">;
+  outbound?: CancellationJourney;
+  return?: CancellationJourney;
+  refundAmountValue: number;
+  cumulativeRefundedValue: number;
+  originalAmountValue: number;
+  bookingReference: string;
+};
+
+const whenOf = (j: CancellationJourney) => formatUkDateTime(j.date, j.time, { withZoneLabel: false }) || [j.date, j.time].filter(Boolean).join(" ");
+const describe = (j: CancellationJourney) => `${whenOf(j)}, ${j.from} → ${j.to}`;
+
+function refundWords(c: CancellationContext): "full refund issued" | "partial refund issued" | "no refund issued" {
+  if (c.refundAmountValue <= 0) return "no refund issued";
+  return c.originalAmountValue - c.cumulativeRefundedValue < 0.01 ? "full refund issued" : "partial refund issued";
+}
 
 export const CANCELLATION_EMAIL_TYPE = "cancellation_confirmation";
 export const REFUND_EMAIL_TYPE = "refund_confirmation";
@@ -106,17 +137,75 @@ function parse(existing: Existing) {
 }
 
 /** Customer cancellation or refund confirmation (refund-handlers), branded. */
-export function buildCancellationRefundBrandedEmail(existing: Existing): RenderedBrandedEmail {
+export function buildCancellationRefundBrandedEmail(existing: Existing, context?: CancellationContext): RenderedBrandedEmail {
   const p = parse(existing);
-  const cancelled = /^(Booking Cancellation Confirmed|Cancellation & Refund)/.test(existing.subject);
+  const c = context;
+  // One journey of a return cancelled (owner correction, 8 Dec 2026): name it with its date, time
+  // and route, confirm the other is still booked, and never call the whole booking cancelled
+  // unless every journey now is.
+  if (c?.cancelledLeg && c.outbound && c.return) {
+    const leg = c.cancelledLeg;
+    const other = leg === "return" ? "outbound" : "return";
+    const cancelled = c[leg]!;
+    const remaining = c[other]!;
+    const bothCancelled = (c.cancelledLegsAfter ?? []).includes(other);
+    const Leg = leg === "return" ? "Return" : "Outbound";
+    const refund = refundWords(c);
+    const subject = `${bothCancelled ? "Booking Cancelled" : `${Leg} Journey Cancelled`}${c.refundAmountValue > 0 ? " & Refund" : ""} – ${c.bookingReference}`;
+    const refundLine = p.paragraphs.find((x) => /^A refund of /.test(x));
+    const paragraphs = [
+      `Your ${leg} journey on ${describe(cancelled)} has been cancelled.`,
+      ...(refundLine ? [refundLine] : c.refundAmountValue > 0 ? [] : ["No refund has been issued for this journey."]),
+      bothCancelled
+        ? `Your ${other} journey was cancelled earlier, so your whole booking is now cancelled.`
+        : `Your ${other} journey on ${describe(remaining)} is still booked as scheduled.`,
+    ];
+    const summary = p.summary
+      .filter(([k]) => k !== "Booking status")
+      .concat([["Booking status", bothCancelled ? "Cancelled — both journeys cancelled" : `${Leg} journey cancelled; ${other} journey still booked`]]);
+    return renderBrandedEmail({
+      subject,
+      preheader: paragraphs[0],
+      eyebrow: bothCancelled ? "Cancellation confirmed" : "Journey cancelled",
+      headline: p.first ? `Hi ${p.first}` : "Your cancellation",
+      status: { text: `${bothCancelled ? "Booking cancelled" : `${Leg} journey cancelled`} · ${refund}`, tone: "info" },
+      paragraphs,
+      journeys: {
+        title: "Your journeys",
+        items: (["outbound", "return"] as const).map((l) => ({
+          when: whenOf(c[l]!),
+          from: c[l]!.from,
+          to: c[l]!.to,
+          detail: `${l === "outbound" ? "Outbound" : "Return"} · ${l === leg || bothCancelled ? "cancelled" : "still booked"}`,
+        })),
+      },
+      summary: { title: "Booking details", rows: summary },
+      ...(p.money.length ? { payment: { title: "Refund details", rows: p.money } } : {}),
+      ...(p.payment.length ? { note: `About your payment: ${p.payment.join(" ")}` } : {}),
+      ...(p.links[0] ? { button: p.links[0] } : {}),
+      ...(p.links[1] ? { secondaryLink: p.links[1] } : {}),
+      closingParagraphs: p.closing,
+    });
+  }
+  const cancelled = c ? c.cancelBooking : /^(Booking Cancellation Confirmed|Cancellation & Refund)/.test(existing.subject);
+  // Whole booking of a return cancelled: show both journeys, each marked cancelled.
+  const journeys =
+    c && c.cancelBooking && c.outbound && c.return
+      ? (["outbound", "return"] as const).map((l) => ({ when: whenOf(c[l]!), from: c[l]!.from, to: c[l]!.to, detail: `${l === "outbound" ? "Outbound" : "Return"} · cancelled` }))
+      : p.journeys;
+  const status = c
+    ? c.cancelBooking
+      ? { text: `Booking cancelled · ${refundWords(c)}`, tone: "info" as EmailStatusTone }
+      : { text: `${refundWords(c) === "full refund issued" ? "Full refund issued" : "Partial refund issued"} · journey still booked`, tone: "ok" as EmailStatusTone }
+    : statusOf(existing.subject, existing.text);
   return renderBrandedEmail({
     subject: existing.subject,
     preheader: p.paragraphs[0] ?? p.payment[0] ?? "",
     eyebrow: cancelled ? "Cancellation confirmed" : "Refund confirmation",
     headline: p.first ? `Hi ${p.first}` : cancelled ? "Your cancellation" : "Your refund",
-    status: statusOf(existing.subject, existing.text),
+    status,
     paragraphs: p.paragraphs,
-    ...(p.journeys.length ? { journeys: { title: cancelled ? "Cancelled booking" : "Your booking", items: p.journeys } } : {}),
+    ...(journeys.length ? { journeys: { title: cancelled ? "Cancelled booking" : "Your booking", items: journeys } } : {}),
     ...(p.summary.length ? { summary: { title: "Booking details", rows: p.summary } } : {}),
     ...(p.money.length ? { payment: { title: "Refund details", rows: p.money } } : {}),
     // "About your payment" (refund due or not, refund timing, nothing more to pay): highlighted.

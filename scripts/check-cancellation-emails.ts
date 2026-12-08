@@ -25,7 +25,7 @@ import { buildCustomerCancellationEmails, type CancellationEmailDetails } from "
 import { buildGolfCancellationEmail } from "../shared/bespoke-quote-emails";
 import type { BespokeQuoteRecord } from "../shared/bespoke-quote";
 import {
-  buildCancellationRefundBrandedEmail, buildGolfCancellationBrandedEmail,
+  buildCancellationRefundBrandedEmail, buildGolfCancellationBrandedEmail, type CancellationContext,
   CANCELLATION_EMAIL_TYPE, GOLF_CANCELLATION_EMAIL_TYPE, REFUND_EMAIL_TYPE,
 } from "../shared/cancellation-emails-branded";
 import { sendJourneyEmailViaCentre } from "../workers/addresses/src/journey-email-centre";
@@ -169,6 +169,21 @@ const d = (o: Partial<CancellationEmailDetails>): CancellationEmailDetails => ({
   cancellationReceivedAt: "2026-10-06T09:00:00Z", ownerNotes: "SECRET_OWNER_NOTE", ...o,
 } as CancellationEmailDetails);
 const full = { within24h: false, refundAmount: "£35.00", refundAmountValue: 35, cumulativeRefunded: "£35.00", remainingPaid: "£0.00" };
+// One journey of a return cancelled: the real refund engine sends cancelBooking=false.
+const LEG = { cancelBooking: false, bookingRemainsActive: true, within24h: false, refundAmount: "£17.50", refundAmountValue: 17.5, cumulativeRefunded: "£17.50", remainingPaid: "£17.50", tripLabel: "Belfast City Centre ↔ BHD (return)", reasonCategory: "customer_cancelled_over_24h", actionKind: "cancel_leg_partial_refund" };
+const OUT = { date: "2026-10-06", time: "12:55", from: "Belfast City Centre", to: "George Best Belfast City Airport" };
+const RET = { date: "2026-10-13", time: "18:30", from: "George Best Belfast City Airport", to: "Belfast City Centre" };
+const money = (v: string) => Number(v.replace(/[^\d.]/g, ""));
+function contextFor(name: string, x: CancellationEmailDetails): CancellationContext {
+  const isReturn = Boolean(x.cancelledLeg) || /return/.test(name);
+  return {
+    cancelBooking: x.cancelBooking, ...(x.cancelledLeg ? { cancelledLeg: x.cancelledLeg } : {}),
+    cancelledLegsAfter: /both now cancelled/.test(name) ? ["outbound", "return"] : x.cancelledLeg ? [x.cancelledLeg] : [],
+    outbound: OUT, ...(isReturn ? { return: RET } : {}),
+    refundAmountValue: x.refundAmountValue, cumulativeRefundedValue: money(x.cumulativeRefunded), originalAmountValue: x.originalAmountValue,
+    bookingReference: x.customerReference || x.paymentReference,
+  };
+}
 const VARIANTS: Array<[string, Partial<CancellationEmailDetails>]> = [
   ["under 24h, no refund", {}],
   ["under 24h, goodwill part refund", { refundAmount: "£10.00", refundAmountValue: 10, cumulativeRefunded: "£10.00", remainingPaid: "£25.00", actionKind: "cancel_partial_refund" } as never],
@@ -178,9 +193,10 @@ const VARIANTS: Array<[string, Partial<CancellationEmailDetails>]> = [
   ["business cancelled, refund", { ...full, reasonCategory: "business_cancelled", actionKind: "cancel_full_refund" } as never],
   ["business cancelled, no refund", { within24h: false, reasonCategory: "business_cancelled" } as never],
   ["cancel, no refund (goodwill £0, over 24h)", { within24h: false, reasonCategory: "goodwill" } as never],
-  ["return leg cancelled, refund", { within24h: false, refundAmount: "£17.50", refundAmountValue: 17.5, cumulativeRefunded: "£17.50", remainingPaid: "£17.50", cancelledLeg: "return", actionKind: "cancel_leg" } as never],
-  ["outbound leg cancelled, refund", { within24h: false, refundAmount: "£17.50", refundAmountValue: 17.5, cumulativeRefunded: "£17.50", remainingPaid: "£17.50", cancelledLeg: "outbound", bookingRemainsActive: true, actionKind: "cancel_leg" } as never],
-  ["return leg cancelled, no refund", { within24h: true, cancelledLeg: "return", bookingRemainsActive: true, actionKind: "cancel_leg" } as never],
+  ["return journey cancelled, refund", { ...LEG, cancelledLeg: "return" } as never],
+  ["outbound journey cancelled, refund", { ...LEG, cancelledLeg: "outbound" } as never],
+  ["second journey cancelled (both now cancelled)", { ...LEG, cancelledLeg: "return", cumulativeRefunded: "£35.00", remainingPaid: "£0.00" } as never],
+  ["whole return booking cancelled, full refund", { ...full, reasonCategory: "customer_cancelled_over_24h", actionKind: "cancel_full_refund" } as never],
   ["no customer reference", { ...full, customerReference: undefined, reasonCategory: "customer_cancelled_over_24h" } as never],
   ["refund, journey stays booked (partial)", { cancelBooking: false, bookingRemainsActive: true, within24h: false, refundAmount: "£10.00", refundAmountValue: 10, cumulativeRefunded: "£10.00", remainingPaid: "£25.00", reasonCategory: "goodwill", actionKind: "partial_refund" } as never],
   ["refund, journey stays booked (full)", { ...full, cancelBooking: false, bookingRemainsActive: true, reasonCategory: "goodwill", actionKind: "full_refund" } as never],
@@ -208,26 +224,42 @@ async function main() {
     const details = d(o);
     const old = buildCustomerCancellationEmails(details).customer;
     assert.ok(old, `${name}: the existing builder sends a customer email`);
-    const b = buildCancellationRefundBrandedEmail(old!);
+    const ctx = contextFor(name, details);
+    const b = buildCancellationRefundBrandedEmail(old!, ctx);
     n++;
-    assert.equal(b.subject, old!.subject, `${name}: same subject`);
-    keepsEveryLine(name, old!.text, b);
     const status = /^(Booking cancelled|Partial refund issued|Full refund issued|Return journey cancelled|Outbound journey cancelled)[^\n]*$/m.exec(b.text)?.[0] ?? "";
-    if (details.cancelledLeg && !/(return|outbound) journey/i.test(old!.text)) {
-      // Pre-existing (reported to the owner, 8 Dec 2026): under 24 hours with no refund, the
-      // existing email says the booking was cancelled even when only one journey was. The branded
-      // email keeps the existing wording; it never invents a different one.
-      assert.match(status, /^Booking cancelled/, `${name}: follows the existing email's wording`);
-    } else if (details.cancelledLeg) {
-      assert.match(status, new RegExp(`^${details.cancelledLeg === "return" ? "Return" : "Outbound"} journey cancelled`), `${name}: names the cancelled journey (${status})`);
-    } else if (details.cancelBooking) {
-      assert.match(status, /^Booking cancelled/, `${name}: cancelled status (${status})`);
-      assert.doesNotMatch(status, /still booked/);
+    const full = ctx.originalAmountValue - ctx.cumulativeRefundedValue < 0.01;
+    const refundWords = ctx.refundAmountValue <= 0 ? "no refund issued" : full ? "full refund issued" : "partial refund issued";
+    if (details.cancelledLeg) {
+      const both = /both now cancelled/.test(name);
+      const Leg = details.cancelledLeg === "return" ? "Return" : "Outbound";
+      const cancelled = details.cancelledLeg === "return" ? RET : OUT;
+      const other = details.cancelledLeg === "return" ? OUT : RET;
+      const fmt = (j: typeof OUT) => `${j.date.slice(8, 10)}-${j.date.slice(5, 7)}-${j.date.slice(0, 4)} at ${j.time}, ${j.from} → ${j.to}`;
+      assert.ok(b.text.includes(`Your ${details.cancelledLeg} journey on ${fmt(cancelled)} has been cancelled.`), `${name}: names the cancelled journey with date, time and route`);
+      if (both) {
+        assert.equal(status, `Booking cancelled · ${refundWords}`, `${name}: whole booking only once every journey is cancelled`);
+        assert.ok(b.text.includes("so your whole booking is now cancelled"));
+        assert.match(b.subject, /^Booking Cancelled & Refund – MAT-9100$/);
+      } else {
+        assert.equal(status, `${Leg} journey cancelled · ${refundWords}`, `${name}: status names the journey (${status})`);
+        assert.ok(b.text.includes(`journey on ${fmt(other)} is still booked as scheduled.`), `${name}: confirms the remaining journey with date, time and route`);
+        assert.ok(!/Your booking has been (successfully )?cancelled|Booking status: Cancelled/.test(b.text), `${name}: never says the whole booking is cancelled`);
+        assert.match(b.subject, new RegExp(`^${Leg} Journey Cancelled & Refund – MAT-9100$`));
+      }
+      assert.ok(b.text.includes(details.refundAmount) && b.text.includes("Please allow 5–7 working days"), `${name}: refund amount and timing kept`);
+      for (const row of ["Amount refunded: ", "Total refunded to date: ", "Original payment amount: ", "Original payment method: ", "Booking reference: MAT-9100"]) assert.ok(b.text.includes(row), `${name}: ${row}`);
     } else {
-      assert.doesNotMatch(status, /cancelled/i, `${name}: never "cancelled" while booked`);
-      assert.match(status, /journey still booked/, `${name}: says the journey is still booked`);
-      const isFull = details.originalAmountValue - Number(details.cumulativeRefunded.replace(/[^\d.]/g, "")) < 0.01;
-      if (!isFull) assert.doesNotMatch(status, /Full refund/, `${name}: a partial refund is never called full`);
+      assert.equal(b.subject, old!.subject, `${name}: same subject`);
+      if (ctx.return && details.cancelBooking) {
+        // Whole return booking: both journeys shown, each with its own date, time and route.
+        for (const j of [OUT, RET]) assert.ok(b.text.includes(`${j.from} → ${j.to}`) && b.text.includes(`${j.date.slice(8, 10)}-${j.date.slice(5, 7)}-${j.date.slice(0, 4)} at ${j.time}`), `${name}: journey ${j.from} → ${j.to}`);
+        assert.equal((b.text.match(/ · cancelled\)/g) ?? []).length, 2, `${name}: both journeys marked cancelled`);
+        const oldNoJourney = old!.text.split("\n").filter((l) => !/^(Airport pickup|\d+ \w+ \d{4} · .+|.+ → .+)$/.test(l.trim())).join("\n");
+        keepsEveryLine(name, oldNoJourney, b);
+      } else keepsEveryLine(name, old!.text, b);
+      if (details.cancelBooking) assert.equal(status, `Booking cancelled · ${refundWords}`, `${name}: honest status (${status})`);
+      else assert.equal(status, `${full ? "Full" : "Partial"} refund issued · journey still booked`, `${name}: honest status (${status})`);
     }
     if (details.refundAmountValue > 0) assert.ok(b.text.includes(details.refundAmount), `${name}: refund amount`);
     assert.ok(!PHONE.test(noWa(b.text)) && !PHONE.test(noWa(b.html)), `${name}: no telephone number`);
@@ -271,7 +303,8 @@ async function main() {
     const refunds = readFileSync("workers/addresses/src/refund-handlers.ts", "utf8");
     assert.equal(refunds.match(/sendRefundEmailViaCentre\(env, \{/g)?.length, 1, "one hand-over point for cancellation / refund emails");
     assert.match(refunds, /routeToEmailCentre\(env as unknown as EmailCentreEnv, centreType, \{ to: record\.customerEmail, isTest: false \}\)\s*\? await sendRefundEmailViaCentre/, "either the Email Centre or the existing sender, never both");
-    assert.match(refunds, /const centreType = input\.cancelBooking \? CANCELLATION_EMAIL_TYPE : REFUND_EMAIL_TYPE;/);
+    assert.match(refunds, /const centreType = input\.cancelBooking \|\| cancelledLeg \? CANCELLATION_EMAIL_TYPE : REFUND_EMAIL_TYPE;/, "a cancelled journey is always a cancellation email");
+    assert.match(refunds, /buildCancellationRefundBrandedEmail\(emailBundle\.customer, \{\s*cancelBooking: input\.cancelBooking,\s*\.\.\.\(cancelledLeg \? \{ cancelledLeg \} : \{\}\),\s*cancelledLegsAfter: record\.cancelledLegs \?\? \[\],/, "the engine's own facts decide which journey is cancelled");
     assert.match(refunds, /sendKey: `refund-email-\$\{record\.paymentReference\}-\$\{input\.auditId\}`/, "one email per refund action");
     assert.match(refunds, /const suppressCustomerEmails = record\.isRefundTest === true;/, "refund tests still never email the customer");
     const bespoke = readFileSync("workers/addresses/src/bespoke-quote-handlers.ts", "utf8");

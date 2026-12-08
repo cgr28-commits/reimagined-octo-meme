@@ -1979,7 +1979,8 @@ async function completeRefundSideEffects(
     // "refund_confirmation" when it stays booked); otherwise the existing sender, unchanged.
     // One email per refund action (send key = payment + audit id): a retry or recovery run never
     // sends a second copy. A held email is recorded as "pending", never as "sent".
-    const centreType = input.cancelBooking ? CANCELLATION_EMAIL_TYPE : REFUND_EMAIL_TYPE;
+    // A journey cancelled (whole booking or one journey of a return) is a cancellation email.
+    const centreType = input.cancelBooking || cancelledLeg ? CANCELLATION_EMAIL_TYPE : REFUND_EMAIL_TYPE;
     const customerEmailResult = routeToEmailCentre(env as unknown as EmailCentreEnv, centreType, { to: record.customerEmail, isTest: false })
       ? await sendRefundEmailViaCentre(env, {
           type: centreType,
@@ -1987,7 +1988,21 @@ async function completeRefundSideEffects(
           to: record.customerEmail,
           toName: record.customerName,
           ref: record.customerReference || record.paymentReference,
-          email: buildCancellationRefundBrandedEmail(emailBundle.customer),
+          email: buildCancellationRefundBrandedEmail(emailBundle.customer, {
+            cancelBooking: input.cancelBooking,
+            ...(cancelledLeg ? { cancelledLeg } : {}),
+            cancelledLegsAfter: record.cancelledLegs ?? [],
+            outbound: { date: record.tripDate, time: record.tripTime, from: record.pickupLabel, to: record.dropoffLabel },
+            // The return journey runs from the drop-off back to the pickup.
+            // Concerts & Events bookings keep the existing journey wording ("all N journeys").
+            ...(record.returnJourney && record.returnDate && !(record.eventJourneyCount ?? 0)
+              ? { return: { date: record.returnDate, time: record.returnTime ?? "", from: record.dropoffLabel, to: record.pickupLabel } }
+              : {}),
+            refundAmountValue: input.refundAmount,
+            cumulativeRefundedValue: cumulative,
+            originalAmountValue: paidAfter,
+            bookingReference: normalizeCustomerBookingReference(record.customerReference ?? "") || record.paymentReference,
+          }),
         })
       : await trySendBrandedCustomerEmail(env, {
           to: record.customerEmail,
