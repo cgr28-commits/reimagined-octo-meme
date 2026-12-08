@@ -127,3 +127,61 @@ official partnership.
 `npm run check:events-release` runs the Events checks (switches, request legs, journeys, emails,
 tour pages). It is part of `npm run check:golf-release`, the gate the website, Worker and preview
 deploys already run.
+
+## 7. Rolling back, and what happens to bookings already paid
+
+Switching Events off stops **new** Events requests. It never stops anything already in progress.
+
+| Step | Effect | Not affected |
+|---|---|---|
+| `EVENT_REQUESTS_ENABLED = "0"` (Worker) | New Events requests are refused (404) | Existing quotations, customer payment links, the Stripe webhook, the scheduled Stripe check, the owner's Retry buttons, refunds, the dashboard, driver jobs, Business Class, Golf, airport bookings |
+| `NEXT_PUBLIC_EVENTS_REQUEST_PAGES` off (site) | `/events/` returns to the existing page; request and tour pages say "Page not found" | The customer's quotation page (`/quotation/`) and the dashboard do not use this switch, so a customer who already has a quotation can still pay it |
+| Remove the two types from `EMAIL_CENTRE_LIVE_TYPES` | Quotation and confirmation emails go back to the existing templates | Everything else |
+
+Tested in `check:event-journeys` section 5b: with Events off, a paid request whose second driver job
+failed to create stays visible in the dashboard with both journeys, the customer's quotation page
+still opens, the scheduled Stripe check finishes the booking (one payment, two jobs, one
+confirmation email, no duplicate calendar entry), and running it again changes nothing.
+
+Recovery of a paid booking that did not finish: (1) the scheduled Stripe check, which runs once an hour, retries it for
+at least the next 26 hours; (2) the owner is emailed once; (3) the dashboard shows
+"Paid, but the driver jobs are not all created yet" with **Retry creating the jobs now**; (4) the
+customer returning to the quotation page also retries it. Every retry only creates what is missing.
+
+Full revert: revert the merge commit on `main`. Do not change the Pages source, `CNAME` or the
+repository's visibility.
+
+## 8. Controlled production verification (before relying on it for real customers)
+
+Done once, by the owner with Claude watching the results, at a quiet time, with Events switched
+on. Everything uses clearly labelled test records and the owner's own inbox and card. No real
+customer is involved. Stop at the first failure, switch Events off (section 7) and report it.
+
+**Setup:** the two Events switches on (Worker `EVENT_REQUESTS_ENABLED`, site
+`NEXT_PUBLIC_EVENTS_REQUEST_PAGES`). Business Class stays off. No artist page is published.
+
+**Stage 1 — request, acknowledgement and owner alert (no cost)**
+
+1. Submit a request at `/events/transfer-request/` as "TEST Do Not Action", using an alias that
+   reaches the owner's inbox (for example `colinrice876+eventtest@gmail.com`), with an outward
+   journey and a collection after midnight.
+2. Check: the acknowledgement email arrives in the alias inbox; the owner alert arrives at
+   `bookings@`; the request appears in Owner Dashboard → Event & Business Class with both journeys.
+3. If an email is missing, check Owner Dashboard → Email Centre for its status before retrying.
+
+**Stage 2 — quotation, payment, jobs, calendar (a real card payment, refunded afterwards)**
+
+4. Issue a quotation for the smallest amount the dashboard allows; open the link from the email on
+   the iPhone and pay it with the owner's own card. Stripe keeps its small fee on a refunded payment.
+5. Check: the booking is confirmed; the dashboard shows two journeys, each with a driver job, the
+   second dated the next day; Jobs shows both; the owner's Google Calendar has two entries (the
+   dashboard says "in the calendar" for each); one confirmation email arrives showing both routes.
+6. If a calendar entry is missing, press **Retry calendar** (it never duplicates).
+7. Cancel from the main booking (journey 1): both journeys close together and one refund is made.
+
+The calendar entries are only written after payment, so Stage 2 is the only way to prove the live
+calendar connection. Skip Stage 2 only if the owner accepts the calendar being checked on the first
+real booking instead; the dashboard and the Retry calendar button make a miss visible and fixable.
+
+**After go-live:** watch the first three real requests the same way (alert received, emails sent,
+jobs and calendar present).

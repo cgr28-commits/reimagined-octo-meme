@@ -15,7 +15,7 @@ import { readFileSync } from "node:fs";
 import { BespokeQuoteCoordinator } from "../workers/addresses/src/bespoke-quote-coordinator";
 import { QuoteLeadCoordinator } from "../workers/addresses/src/quote-lead-coordinator";
 import { handleBespokeQuoteRoute, type BespokeQuoteEnv } from "../workers/addresses/src/bespoke-quote-handlers";
-import { finalizeBespokeCheckoutViaSharedPath, finalizeBespokeDirect } from "../workers/addresses/src/bespoke-payment";
+import { finalizeBespokeCheckoutViaSharedPath, finalizeBespokeDirect, runBespokeStripeBackstop } from "../workers/addresses/src/bespoke-payment";
 import { bespokeCalendarEventId } from "../workers/addresses/src/bespoke-calendar";
 import { getPaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { findTrackingJobsByPaymentReference, getTrackingJob, listTrackingJobsForDate, saveTrackingJob } from "../workers/addresses/src/tracking-store";
@@ -223,6 +223,12 @@ function sessionOfIntent(intent: string): Session | undefined {
       if (key) idempotency.set(key, session.id);
     }
     return Response.json(session);
+  }
+  if (method === "GET" && path === "/checkout/sessions") {
+    const q = new URL(url).searchParams;
+    const since = Number(q.get("created[gte]") ?? 0);
+    const data = [...sessions.values()].filter((x) => (!q.get("status") || x.status === q.get("status")) && x.created >= since);
+    return Response.json({ object: "list", data, has_more: false });
   }
   const get = /^\/checkout\/sessions\/([^/]+)$/.exec(path);
   if (method === "GET" && get) {
@@ -580,6 +586,62 @@ async function main() {
     assert.equal(confirmationsTo(b.email), 1, "one confirmation after the retry");
     assert.equal(db.eventJobs.length, 2);
     assert.ok(db.eventJobs.every((x: { jobCreated: boolean }) => x.jobCreated));
+  }
+
+  console.log("=== 5b. Scheduled recovery of a paid-but-unbooked Events request, with Events switched OFF (rollback) ===");
+  {
+    const c = await quotedAndStarted(
+      eventBody({ returnJourney: true, returnDate: dNext, returnTime: "01:25", returnPickupAddress: VENUE, returnDestinationAddress: HOTEL }),
+      150,
+    );
+    pay(c.checkoutId);
+    const cMaster = `pi_${c.checkoutId.slice(3)}`;
+    failPutContaining = `booking:ref:${cMaster}-J02`;
+    await finalizeBespokeCheckoutViaSharedPath(env, deps as never, c.checkoutId).catch(() => undefined);
+    let dc = await detail(c.ref);
+    assert.equal(dc.request.status, "PAID", "simulated: paid but the second driver job was never created");
+    assert.equal(confirmationsTo(c.email), 0);
+    const insertsBefore = calendarInserts;
+
+    // Rollback: Events switched OFF. New Events requests stop; everything already paid carries on.
+    const eventsFlag = env.EVENT_REQUESTS_ENABLED;
+    env.EVENT_REQUESTS_ENABLED = "0";
+    const refused = await call("/bespoke-quotes/request", eventBody({}));
+    assert.equal(refused.status, 404, "with Events off, a NEW Events request is refused");
+    // The dashboard still shows the paid request, its journeys and its jobs.
+    dc = await detail(c.ref);
+    assert.equal(dc.request.status, "PAID");
+    assert.equal(dc.eventJobs.length, 2, "the paid booking and its journeys stay visible with Events off");
+    assert.equal(dc.eventJobs.filter((x: { jobCreated: boolean }) => x.jobCreated).length, 1, "only the first journey's job exists so far");
+    // The customer's quotation page can still be read.
+    const view = await call("/bespoke-quotes/view", { token: c.token });
+    assert.equal(view.status, 200, "the customer's quotation page still works with Events off");
+
+    // The scheduled Stripe check finds the paid session and finishes the booking.
+    const run = await runBespokeStripeBackstop(env as never, deps as never);
+    assert.equal(run.complete, true, JSON.stringify(run));
+    dc = await detail(c.ref);
+    assert.equal(dc.request.status, "CONFIRMED", "the scheduled check completed the booking");
+    assert.equal(dc.request.payments.length, 1, "still one payment");
+    assert.equal((await jobsOf(cMaster)).length, 1, "journey 1's job was not created twice");
+    assert.equal((await jobsOf(`${cMaster}-J02`)).length, 1, "journey 2's job was created");
+    assert.ok(dc.eventJobs.every((x: { jobCreated: boolean }) => x.jobCreated));
+    assert.equal(confirmationsTo(c.email), 1, "exactly one confirmation email");
+    assert.ok(calendarInserts - insertsBefore <= 2, `no duplicate calendar entries (${calendarInserts - insertsBefore} added)`);
+    // Running it again changes nothing.
+    const snap = { mails: mails.length, inserts: calendarInserts };
+    await runBespokeStripeBackstop(env as never, deps as never);
+    await runBespokeStripeBackstop(env as never, deps as never);
+    dc = await detail(c.ref);
+    assert.equal(dc.request.payments.length, 1);
+    assert.equal((await jobsOf(cMaster)).length + (await jobsOf(`${cMaster}-J02`)).length, 2, "still exactly two jobs");
+    assert.equal(mails.length, snap.mails, "no further emails");
+    assert.equal(calendarInserts, snap.inserts, "no further calendar entries");
+    // The owner's manual Retry on the finished booking is also harmless.
+    const again = await owner(c.ref, { type: "retry_booking" });
+    assert.ok([200, 409].includes(again.status));
+    assert.equal(confirmationsTo(c.email), 1);
+    env.EVENT_REQUESTS_ENABLED = eventsFlag;
   }
 
   console.log("=== 6. Each journey is assigned and progressed on its own ===");
