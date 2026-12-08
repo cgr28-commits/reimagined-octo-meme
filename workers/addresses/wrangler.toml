@@ -180,7 +180,11 @@ EMAIL_CENTRE_ENABLED = "1"
 # order 7 Dec 2026): payment-link, alternative-time and personalised quote emails. Removing a type
 # moves NEW emails of that type back to the existing sender; it does not pause emails already
 # queued in the Email Centre (those still send once, after their status and time checks).
-EMAIL_CENTRE_LIVE_TYPES = "golf_ack,business_class_ack,event_ack,google_review,short_notice_received,quote_saved,short_notice_payment,short_notice_alternative,personal_quote"
+# inbound_ack (stage 7, owner go-live 8 Dec 2026): ONE automatic branded acknowledgement for a new
+# customer email to bookings@ (never automatic mail, lists, spam, services, replies or a sender
+# acknowledged in the last 24 hours). Rollback: remove it; new emails then get no acknowledgement
+# (there is no old sender). One already queued still sends once, within an hour, after its checks.
+EMAIL_CENTRE_LIVE_TYPES = "golf_ack,business_class_ack,event_ack,google_review,short_notice_received,quote_saved,short_notice_payment,short_notice_alternative,personal_quote,inbound_ack"
 # Public Events page list (/events/public) without the bespoke request forms (owner, 15 Nov 2026).
 EVENTS_HUB_PUBLIC = "1"
 # Phone receptionist: allow Send Booking Link + Provisional Booking on live Fonio tools.
