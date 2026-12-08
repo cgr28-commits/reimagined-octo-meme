@@ -979,7 +979,8 @@ async function main() {
         // short-notice request acknowledgements and the "Quote saved" email.
         // Stage 2 group 2 part 1: short-notice payment link, alternative time, personalised quote.
         // Stage 7 (owner go-live 8 Dec 2026): automatic acknowledgement of customer emails.
-        const approved = ["golf_ack", "business_class_ack", "event_ack", "google_review", "short_notice_received", "quote_saved", "short_notice_payment", "short_notice_alternative", "personal_quote", "inbound_ack"];
+        // Stage 2 group 2 part 2 (owner go-live 8 Dec 2026): Golf / Business Class quotation and expiry.
+        const approved = ["golf_ack", "business_class_ack", "event_ack", "google_review", "short_notice_received", "quote_saved", "short_notice_payment", "short_notice_alternative", "personal_quote", "inbound_ack", "golf_quotation", "business_class_quotation", "golf_quotation_expired", "business_class_quotation_expired"];
         for (const t of live.split(",").map((x) => x.trim()).filter(Boolean)) assert.ok(approved.includes(t), `${t} is not an approved migrated type`);
         assert.doesNotMatch(toml, /^EMAIL_CENTRE_(TYPES|ALLOWLIST) =/m, "no leftover test routing alongside a live stage");
       } else {
@@ -1041,7 +1042,7 @@ async function main() {
       for (const t of liveTypes.split(",").map((x) => x.trim()).filter(Boolean)) {
         assert.equal(routeToEmailCentre(live, t, { to: "customer@example.com", isTest: false }), on, `${t}: Email Centre for every customer`);
       }
-      for (const other of ["bespoke_quotation", "quotation_expired", "owner_new_request", "golf_quotation", "booking_confirmation", "pickup_reminder", "refund"]) {
+      for (const other of ["bespoke_quotation", "quotation_expired", "owner_new_request", "event_quotation", "booking_confirmation", "pickup_reminder", "refund"]) {
         assert.equal(routeToEmailCentre(live, other, { to: "customer@example.com", isTest: false }), false, `${other} stays on its existing sender`);
       }
       console.log(`OK  production: ${liveTypes} live for every customer (enabled=${prod.EMAIL_CENTRE_ENABLED}); every other email on its existing sender`);

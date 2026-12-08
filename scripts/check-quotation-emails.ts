@@ -13,7 +13,7 @@
  *  Q5 expiry: one branded expiry notice per expired quotation (sweep reruns send nothing more);
  *     a held notice is skipped once the request is re-quoted or no longer expired;
  *  Q6 Concerts & Events keep their own templates; golf / BC never use the event ones;
- *  Q7 golf online card payments stay off in production.
+ *  Q7 golf online card payments stay off in production; the four types are live (owner, 8 Dec 2026).
  *
  * Run: npx tsx scripts/check-quotation-emails.ts
  */
@@ -181,6 +181,8 @@ const deps = {
 const OWNER_KEY = "owner-key-quotation-emails";
 // Production today: the Email Centre is on, with the owner-approved live types only.
 const PROD_LIVE = /^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"$/m.exec(readFileSync("workers/addresses/wrangler.toml", "utf8"))![1];
+// "Off" = production without the four new types (the rollback state).
+const OFF_LIVE = PROD_LIVE.split(",").filter((t) => !["golf_quotation", "business_class_quotation", "golf_quotation_expired", "business_class_quotation_expired"].includes(t)).join(",");
 const offEnv = {
   TRACKING_STORE: KV,
   BESPOKE_QUOTE_COORDINATOR: bespokeNs,
@@ -193,11 +195,11 @@ const offEnv = {
   EMAIL_CENTRE_ENABLED: "1",
   EMAIL_LEDGER: ledgerNs,
   EMAIL_INDEX: indexNs,
-  EMAIL_CENTRE_LIVE_TYPES: PROD_LIVE,
+  EMAIL_CENTRE_LIVE_TYPES: OFF_LIVE,
   GOLF_TEST_EMAILS: "bookings@myairporttaxini.co.uk",
 } as unknown as BespokeQuoteEnv & EmailCentreEnv & Record<string, unknown>;
 const NEW_TYPES = [GOLF_QUOTATION_EMAIL_TYPE, BUSINESS_CLASS_QUOTATION_EMAIL_TYPE, GOLF_QUOTATION_EXPIRED_EMAIL_TYPE, BUSINESS_CLASS_QUOTATION_EXPIRED_EMAIL_TYPE];
-const onEnv = { ...offEnv, EMAIL_CENTRE_LIVE_TYPES: `${PROD_LIVE},${NEW_TYPES.join(",")}` };
+const onEnv = { ...offEnv, EMAIL_CENTRE_LIVE_TYPES: PROD_LIVE };
 
 let ip = 0;
 async function call(env: typeof offEnv, path: string, body: unknown, opts: { owner?: boolean; method?: string } = {}) {
@@ -346,15 +348,52 @@ async function main() {
       const e = buildQuotationExpiredBrandedEmail(full);
       const oldE = buildBespokeQuotationExpiredEmail(full);
       assert.equal(e.subject, oldE.subject, "same expiry subject");
-      const sentence = /Your quotation for .+? has now expired, so it can no longer be paid\./.exec(oldE.text)![0];
-      assert.ok(e.text.includes(sentence), `same expiry sentence: ${sentence}`);
+      if (full.golf?.arrivalDate && full.golf.departureDate) {
+        // Several-day golf: the full trip date range (owner correction, 8 Dec 2026).
+        const range = `${full.golf.arrivalDate.split("-").reverse().join("-")} to ${full.golf.departureDate.split("-").reverse().join("-")}`;
+        assert.ok(e.text.includes(`Your quotation for Golf Transfer for ${range} has now expired, so it can no longer be paid.`), e.text);
+        assert.ok(e.text.includes(`Trip dates: ${range}`));
+      } else {
+        const sentence = /Your quotation for .+? has now expired, so it can no longer be paid\./.exec(oldE.text)![0];
+        assert.ok(e.text.includes(sentence), `same expiry sentence: ${sentence}`);
+      }
+      assert.ok(e.text.includes("Quotation expired · no longer valid") && !e.text.includes("can no longer be paid ·"), "expired status label");
+      assert.ok(b.text.includes("Quotation · awaiting acceptance") && !b.text.includes("confirmed once paid"), "status label");
+      if (full.golf) {
+        assert.ok(!/7-seater/i.test(b.text + b.html), "golf: no 7-seater wording");
+        assert.ok(b.text.includes("All golf transportation remains subject to vehicle availability and luggage capacity."));
+        assert.equal((b.text.match(/^Journey \d+ · /gm) ?? []).length, full.golf.journeys.length, "golf: every journey shown");
+      } else {
+        // Business Class return: both journeys, each with its full route, date and time.
+        const j = full.journey;
+        const ddmmyyyy = (d: string) => d.split("-").reverse().join("-");
+        assert.match(b.text, new RegExp(`Journey 1 · ${ddmmyyyy(j.date)} at ${j.time}: ${j.pickupAddress.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} → ${j.destinationAddress.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+        assert.match(b.text, new RegExp(`Journey 2 · ${ddmmyyyy(j.returnDate!)} at ${j.returnTime}: ${j.destinationAddress.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} → ${j.pickupAddress.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+      }
       assert.ok(e.text.includes("If you would still like to travel, just reply to this email or contact us and we'll check availability again."));
       assert.ok(e.text.includes(record.reference));
       assert.ok(!PHONE_NUMBER_PATTERN.test(e.text), "no telephone number in the expiry notice");
     }
   }
 
-  console.log("=== Q2. OFF (production until approved): the existing emails, byte-for-byte, by the existing sender ===");
+  console.log("=== Q1b. Golf pickup times not yet agreed are never shown as agreed; notes only when entered ===");
+  {
+    const ref = await call(offEnv, "/bespoke-quotes/request", golfBody());
+    const record = (await detail(offEnv, ref.json.reference)).request as BespokeQuoteRecord;
+    const blanks = record.golf!.journeys.filter((j) => !j.time).length;
+    assert.ok(blanks > 0, "the enquiry leaves some pickup times for the owner to set");
+    const q = { ...record, status: "QUOTED", quote: { version: 1, amountGbp: 500, issuedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 72 * 3600_000).toISOString(), tokenHash: "x" } } as BespokeQuoteRecord;
+    const b = buildQuotationBrandedEmail(q, URL);
+    assert.equal((b.text.match(/Pickup time to be agreed/g) ?? []).length, blanks, "each unset time says it is to be agreed");
+    for (const j of record.golf!.journeys.filter((x) => !x.time)) assert.ok(!b.text.includes(`${j.date} at`), "no time shown for an unset pickup");
+    // No personalised note unless the owner entered one.
+    const plainParas = b.text.split("\n").filter((l) => l.trim());
+    assert.ok(!plainParas.some((l) => /Includes waiting time/.test(l)));
+    const withMsg = buildQuotationBrandedEmail({ ...q, quote: { ...q.quote!, customerMessage: "   " } } as BespokeQuoteRecord, URL);
+    assert.equal(withMsg.text, b.text, "a blank note adds nothing");
+  }
+
+  console.log("=== Q2. OFF (rollback: types removed): the existing emails, byte-for-byte, by the existing sender ===");
   {
     for (const t of NEW_TYPES) assert.equal(routeToEmailCentre(offEnv, t, { to: "anyone@example.com", isTest: false }), false, `${t} off`);
     for (const body of [bcBody(), golfBody()]) {
@@ -465,12 +504,13 @@ async function main() {
     assert.equal(eventQuotationHandover(onEnv, record, URL), undefined, "golf never uses the event template");
   }
 
-  console.log("=== Q7. Golf online card payments stay off; new types not live until approved ===");
+  console.log("=== Q7. Golf online card payments stay off; the four types are live (owner go-live, 8 Dec 2026) ===");
   {
     const wrangler = read("workers/addresses/wrangler.toml");
     assert.doesNotMatch(wrangler, /^GOLF_PAYMENTS_ENABLED = "1"/m, "golf online card payments stay off");
     const live = PROD_LIVE.split(",");
-    for (const t of NEW_TYPES) assert.ok(!live.includes(t), `${t} is not live until the owner approves`);
+    for (const t of NEW_TYPES) assert.ok(live.includes(t), `${t} is live (owner go-live, 8 Dec 2026)`);
+    assert.ok(!live.includes("event_quotation") && !live.includes("event_confirmation"), "Concerts & Events quotation emails unchanged");
     const branded = read("shared/quotation-emails-branded.ts");
     assert.ok(!/BUSINESS_LANDLINE|BUSINESS_PHONE_DISPLAY|028 ?9602|07549/.test(branded), "no telephone number in the templates");
   }
