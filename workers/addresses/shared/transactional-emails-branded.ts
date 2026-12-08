@@ -5,11 +5,13 @@
  *  - card_balance          "Your balance of £X is now due", the reminder, the final reminder, and
  *                          "Balance received — you're all paid"
  *  - short_notice_declined "Booking Request Unavailable" (owner decline, or no response in time)
- *  - account_login_code    "123456 is your My Airport Taxi NI sign-in code"
  *
  * Each is built from the EXISTING email's own text, so every amount, deadline, payment link,
  * reference, journey and instruction is exactly the existing email's. The telephone number in the
  * existing sign-offs is removed (reply to the email or WhatsApp @belfasttaxi).
+ *
+ * The account sign-in code stays on its existing sender (owner decision, 8 Dec 2026): customer
+ * authentication codes are never stored or shown in the Email Centre's history, subjects or previews.
  *
  * Used only once a type is in EMAIL_CENTRE_LIVE_TYPES; until then the existing senders run.
  */
@@ -17,7 +19,6 @@ import { renderBrandedEmail, type BrandedEmailJourney, type EmailStatusTone, typ
 
 export const CARD_BALANCE_EMAIL_TYPE = "card_balance";
 export const SHORT_NOTICE_DECLINED_EMAIL_TYPE = "short_notice_declined";
-export const ACCOUNT_LOGIN_CODE_EMAIL_TYPE = "account_login_code";
 
 type Existing = { subject: string; text: string };
 
@@ -114,24 +115,5 @@ export function buildShortNoticeDeclinedBrandedEmail(existing: Existing): Render
     ...(journeys.length ? { journeys: { title: "Your requested journey", items: journeys } } : {}),
     ...(rows.length ? { summary: { title: "Request details", rows } } : {}),
     closingParagraphs: closing,
-  });
-}
-
-/** Sign-in code for My bookings, branded (the code shown large, as today). */
-export function buildAccountLoginCodeBrandedEmail(existing: Existing, code: string): RenderedBrandedEmail {
-  const { first, body } = blocksOf(existing.text);
-  const lines = body.map((ls) => ls.join(" "));
-  const expires = lines.find((l) => /^It expires in /.test(l)) ?? "";
-  const [expiry, ...ignore] = expires.split(/(?<=minutes\.) /);
-  return renderBrandedEmail({
-    subject: existing.subject,
-    preheader: `Your sign-in code is ${code}`,
-    eyebrow: "My bookings",
-    headline: first ? `Hi ${first}` : "Your sign-in code",
-    paragraphs: lines.filter((l) => l !== expires).map((l) => l.replace(/ is: \d+$/, " is:")),
-    summary: { title: "Sign-in code", rows: [["Code", code]] },
-    note: expiry,
-    closingParagraphs: [ignore.join(" ")].filter(Boolean),
-    omitSignoff: false,
   });
 }

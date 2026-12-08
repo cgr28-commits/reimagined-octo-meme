@@ -982,7 +982,7 @@ async function main() {
         // Stage 2 group 2 part 2 (owner go-live 8 Dec 2026): Golf / Business Class quotation and expiry.
         // Stage 2 group 3: quote_followup. Stage 3 (owner go-live 8 Dec 2026): paid_confirmation.
         // Stage 4 (owner approval 8 Dec 2026): journey_reminder, driver_details, driver_on_the_way, driver_arrived.
-        const approved = ["golf_ack", "business_class_ack", "event_ack", "google_review", "short_notice_received", "quote_saved", "short_notice_payment", "short_notice_alternative", "personal_quote", "inbound_ack", "golf_quotation", "business_class_quotation", "golf_quotation_expired", "business_class_quotation_expired", "quote_followup", "paid_confirmation", "journey_reminder", "driver_details", "driver_on_the_way", "driver_arrived", "airport_collection", "cancellation_confirmation", "refund_confirmation", "golf_cancellation", "updated_confirmation", "golf_booking_confirmation", "business_class_booking_confirmation"];
+        const approved = ["golf_ack", "business_class_ack", "event_ack", "google_review", "short_notice_received", "quote_saved", "short_notice_payment", "short_notice_alternative", "personal_quote", "inbound_ack", "golf_quotation", "business_class_quotation", "golf_quotation_expired", "business_class_quotation_expired", "quote_followup", "paid_confirmation", "journey_reminder", "driver_details", "driver_on_the_way", "driver_arrived", "airport_collection", "cancellation_confirmation", "refund_confirmation", "golf_cancellation", "updated_confirmation", "golf_booking_confirmation", "business_class_booking_confirmation", "card_balance", "short_notice_declined", "event_quotation", "event_confirmation"];
         for (const t of live.split(",").map((x) => x.trim()).filter(Boolean)) assert.ok(approved.includes(t), `${t} is not an approved migrated type`);
         assert.doesNotMatch(toml, /^EMAIL_CENTRE_(TYPES|ALLOWLIST) =/m, "no leftover test routing alongside a live stage");
       } else {
@@ -1032,9 +1032,9 @@ async function main() {
       // Stage 7 (owner order, 8 Dec 2026): the updated booking confirmation (amendment and resend).
       "workers/addresses/src/send-updated-confirmation.ts",
       "workers/addresses/src/paid-booking-handlers.ts",
-      // Stage 8 (owner order, 8 Dec 2026): card balance and account sign-in code emails.
+      // Stage 8 (owner order, 8 Dec 2026): card balance emails. The account sign-in code stays on its
+      // existing sender: authentication codes never enter the Email Centre (owner, 8 Dec 2026).
       "workers/addresses/src/card-balance.ts",
-      "workers/addresses/src/customer-account-handlers.ts",
     ].sort(),
     `only the Email Centre itself and the approved migrated senders: ${users.join(", ")}`,
   );
@@ -1061,7 +1061,7 @@ async function main() {
       for (const t of liveTypes.split(",").map((x) => x.trim()).filter(Boolean)) {
         assert.equal(routeToEmailCentre(live, t, { to: "customer@example.com", isTest: false }), on, `${t}: Email Centre for every customer`);
       }
-      for (const other of ["bespoke_quotation", "quotation_expired", "owner_new_request", "event_quotation", "booking_confirmation", "pickup_reminder", "refund"]) {
+      for (const other of ["bespoke_quotation", "quotation_expired", "owner_new_request", "booking_confirmation", "pickup_reminder", "refund", "account_login_code"]) {
         assert.equal(routeToEmailCentre(live, other, { to: "customer@example.com", isTest: false }), false, `${other} stays on its existing sender`);
       }
       console.log(`OK  production: ${liveTypes} live for every customer (enabled=${prod.EMAIL_CENTRE_ENABLED}); every other email on its existing sender`);

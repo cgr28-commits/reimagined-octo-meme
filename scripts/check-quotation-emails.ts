@@ -510,7 +510,8 @@ async function main() {
     assert.doesNotMatch(wrangler, /^GOLF_PAYMENTS_ENABLED = "1"/m, "golf online card payments stay off");
     const live = PROD_LIVE.split(",");
     for (const t of NEW_TYPES) assert.ok(live.includes(t), `${t} is live (owner go-live, 8 Dec 2026)`);
-    assert.ok(!live.includes("event_quotation") && !live.includes("event_confirmation"), "Concerts & Events quotation emails unchanged");
+    // Concerts & Events have their own types (live from stage 8, owner approval 8 Dec 2026) and templates (Q6).
+    assert.ok(live.includes("event_quotation") && live.includes("event_confirmation"), "Concerts & Events use their own live types");
     const branded = read("shared/quotation-emails-branded.ts");
     assert.ok(!/BUSINESS_LANDLINE|BUSINESS_PHONE_DISPLAY|028 ?9602|07549/.test(branded), "no telephone number in the templates");
   }

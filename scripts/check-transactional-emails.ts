@@ -1,14 +1,14 @@
 /**
- * Email migration stage 8 (owner order, 8 Dec 2026): card balance, short-notice "Booking Request
- * Unavailable" and account sign-in code emails in the branded template; golf test emails only to
+ * Email migration stage 8 (owner order, 8 Dec 2026): card balance and short-notice "Booking Request
+ * Unavailable" emails in the branded template; golf test emails only to
  * the owner's approved test addresses.
  *
  *  T1 card balance (due, reminder, final reminder, paid): every line kept (balance, total,
  *     deadline, journey, reference, the pay link as the button); no telephone number;
  *  T2 "Booking Request Unavailable": every line (no payment taken, authorisation cancelled,
  *     journey, request reference); no telephone number;
- *  T3 sign-in code: the code, expiry and "ignore" line; no mailbox copy; never after 10 minutes;
- *  T4 OFF (production today): not live; one hand-over point each;
+ *  T3 the account sign-in code stays on its existing sender: codes never enter the Email Centre;
+ *  T4 live in production (owner approval, 8 Dec 2026); rollback: existing senders; one hand-over each;
  *  T5 ON: one email each; held = queued (never sent); a held balance request is never sent once
  *     paid or after the cancellation deadline; a held "unavailable" email never after approval;
  *  T6 golf test bookings email only approved test addresses.
@@ -23,12 +23,10 @@ import { centralEmailStatus, routeToEmailCentre, runEmailCentreSweep, type Email
 import { emailStillRelevant } from "../workers/addresses/src/email-centre-wiring";
 import { buildCardBalanceCustomerEmail } from "../workers/addresses/src/card-balance";
 import { buildShortNoticeDeclineEmail } from "../shared/short-notice-decline-email";
-import { buildCustomerLoginCodeEmail } from "../shared/customer-account";
 import { sendJourneyEmailViaCentre } from "../workers/addresses/src/journey-email-centre";
 import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import {
-  ACCOUNT_LOGIN_CODE_EMAIL_TYPE, buildAccountLoginCodeBrandedEmail, buildCardBalanceBrandedEmail, buildShortNoticeDeclinedBrandedEmail,
-  CARD_BALANCE_EMAIL_TYPE, SHORT_NOTICE_DECLINED_EMAIL_TYPE,
+  buildCardBalanceBrandedEmail, buildShortNoticeDeclinedBrandedEmail, CARD_BALANCE_EMAIL_TYPE, SHORT_NOTICE_DECLINED_EMAIL_TYPE,
 } from "../shared/transactional-emails-branded";
 import { CARD_BALANCE_DUE_RELEVANCE } from "../workers/addresses/src/card-balance";
 import type { EmailRelevance } from "../workers/addresses/src/email-ledger-do";
@@ -153,7 +151,7 @@ const deps = { now, alertOwner: async () => undefined };
 const sweepDeps = { ...deps, stillRelevant: (e: EmailCentreEnv, r: EmailRelevance) => emailStillRelevant(e as never, r, now()) };
 
 
-const ALL = [CARD_BALANCE_EMAIL_TYPE, SHORT_NOTICE_DECLINED_EMAIL_TYPE, ACCOUNT_LOGIN_CODE_EMAIL_TYPE].join(",");
+const ALL = [CARD_BALANCE_EMAIL_TYPE, SHORT_NOTICE_DECLINED_EMAIL_TYPE].join(",");
 const env = {
   EMAIL_CENTRE_ENABLED: "1", EMAIL_LEDGER: ledger.ns, EMAIL_INDEX: index.ns, EMAIL_CENTRE_LIVE_TYPES: ALL,
   RESEND_API_KEY: "re_test_never_sent", BOOKING_FROM_EMAIL: "bookings@myairporttaxini.co.uk", TRACKING_STORE: KV,
@@ -210,27 +208,24 @@ async function main() {
   }
   console.log("OK  T2 every line kept (nothing charged, authorisation cancelled, journey, reference), no phone");
 
-  console.log("=== T3. Sign-in code ===");
+  console.log("=== T3. Sign-in code stays on its existing sender ===");
   {
-    for (const name of ["Alex Example", ""]) {
-      const old = buildCustomerLoginCodeEmail({ code: "482913", name, siteUrl: "https://www.myairporttaxini.co.uk" });
-      const b = buildAccountLoginCodeBrandedEmail(old, "482913");
-      assert.equal(b.subject, old.subject);
-      keeps("login code", old.text, b, (l) => /^Your code to sign in to My bookings is: \d+$/.test(l) || /^It expires in /.test(l));
-      assert.ok(b.text.includes("Your code to sign in to My bookings is:") && b.text.includes("Code: 482913"), "the code");
-      assert.ok(b.text.includes("It expires in 10 minutes.") && b.text.includes("nobody can sign in without the code"), "expiry and ignore line");
-    }
+    // Owner decision (8 Dec 2026): authentication codes are never stored or shown in the Email
+    // Centre's history, subjects or previews.
     const src = readFileSync("workers/addresses/src/customer-account-handlers.ts", "utf8");
-    assert.match(src, /notAfter: new Date\(Date\.now\(\) \+ 10 \* 60_000\)\.toISOString\(\),\s*ownerCopy: false,/, "never after expiry; no mailbox copy");
+    assert.doesNotMatch(src, /email-centre|journey-email-centre|sendCentralEmail|routeToEmailCentre/, "never through the Email Centre");
+    assert.match(src, /trySendBrandedCustomerEmail\(env, \{[\s\S]{0,200}ownerCopy: false,/, "existing sender, no mailbox copy (as before)");
+    const live = (/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"$/m.exec(readFileSync("workers/addresses/wrangler.toml", "utf8"))?.[1] ?? "").split(",");
+    assert.ok(!live.some((t) => /login|code|auth/i.test(t)), "no sign-in code type is live");
   }
-  console.log("OK  T3 code, expiry, ignore line; no mailbox copy; never after 10 minutes");
+  console.log("OK  T3 sign-in codes never enter the Email Centre");
 
-  console.log("=== T4. OFF: not live; one hand-over each ===");
+  console.log("=== T4. Live; rollback: existing senders; one hand-over each ===");
   {
     const live = (/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"$/m.exec(readFileSync("workers/addresses/wrangler.toml", "utf8"))?.[1] ?? "").split(",");
     for (const t of ALL.split(",")) {
-      assert.ok(!live.includes(t), `${t}: not live until the owner approves`);
-      assert.equal(routeToEmailCentre(offEnv, t, { to: "a@example.com", isTest: false }), false);
+      assert.ok(live.includes(t), `${t}: live in production (owner approval, 8 Dec 2026)`);
+      assert.equal(routeToEmailCentre(offEnv, t, { to: "a@example.com", isTest: false }), false, `${t}: off when removed (rollback)`);
     }
     const cb = readFileSync("workers/addresses/src/card-balance.ts", "utf8");
     assert.equal(cb.match(/CARD_BALANCE_EMAIL_TYPE, \{ to: record\.customerEmail/g)?.length, 1);

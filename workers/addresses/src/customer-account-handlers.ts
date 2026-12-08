@@ -24,10 +24,6 @@ import {
 } from "./customer-account-store";
 import { ensureManageBookingToken, getPaidBookingRecord } from "./paid-booking-store";
 import { trySendBrandedCustomerEmail, type WorkerEmailEnv } from "./worker-email";
-import { ACCOUNT_LOGIN_CODE_EMAIL_TYPE, buildAccountLoginCodeBrandedEmail } from "../shared/transactional-emails-branded";
-import { routeToEmailCentre, type EmailCentreEnv } from "./email-centre";
-import { sendJourneyEmailViaCentre } from "./journey-email-centre";
-import { emailCentreDeps } from "./email-centre-wiring";
 
 const SITE_ORIGIN = "https://www.myairporttaxini.co.uk";
 
@@ -58,22 +54,6 @@ function bearerToken(request: Request): string {
 function defaultSendCode(env: CustomerAccountEnv): SendCode {
   return async (to, code, name) => {
     const email = buildCustomerLoginCodeEmail({ code, name, siteUrl: SITE_ORIGIN });
-    // Email migration stage 8: branded, through the Email Centre once "account_login_code" is
-    // live. No mailbox copy (as today); never sent after the code expires (10 minutes). Reported
-    // as sent only when the provider accepted it, so a delayed code prompts the customer to retry.
-    if (routeToEmailCentre(env as unknown as EmailCentreEnv, ACCOUNT_LOGIN_CODE_EMAIL_TYPE, { to, isTest: false })) {
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${to.toLowerCase()}|${code}|${Date.now()}`));
-      const r = await sendJourneyEmailViaCentre(env, emailCentreDeps(env), {
-        type: ACCOUNT_LOGIN_CODE_EMAIL_TYPE,
-        sendKey: `login-code-${Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("")}`,
-        to,
-        ...(name ? { toName: name } : {}),
-        email: buildAccountLoginCodeBrandedEmail(email, code),
-        notAfter: new Date(Date.now() + 10 * 60_000).toISOString(),
-        ownerCopy: false,
-      });
-      return r.sent;
-    }
     const result = await trySendBrandedCustomerEmail(env, {
       to,
       toName: name || undefined,
