@@ -249,11 +249,15 @@ async function main(): Promise<void> {
     } catch {
       continue;
     }
-    assert.ok(!/NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES|NEXT_PUBLIC_EVENTS_REQUEST_PAGES|NEXT_PUBLIC_EVENT_TOUR_DRAFTS/.test(text), `${wf} never enables the forms`);
+    // Business Class and the draft-tour preview never go live from a workflow.
+    assert.ok(!/NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES|NEXT_PUBLIC_EVENT_TOUR_DRAFTS/.test(text), `${wf} never enables Business Class pages or draft tour pages`);
+    // Concerts & Events was switched on by the owner on 8 Dec 2026, in the live Pages build only.
+    if (wf === "deploy-pages.yml") assert.match(text, /export NEXT_PUBLIC_EVENTS_REQUEST_PAGES="1"/, "the live site build has the Events switch on");
+    else assert.ok(!/NEXT_PUBLIC_EVENTS_REQUEST_PAGES/.test(text), `${wf} does not set the Events switch`);
   }
   assert.ok(!/NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES|NEXT_PUBLIC_EVENTS_REQUEST_PAGES/.test(read("src/components/Header.tsx") + read("src/components/Footer.tsx")), "no nav links added");
   // The Worker's own Events switch: off on the live Worker until the owner activates Events.
-  assert.match(read("workers/addresses/wrangler.toml"), /^EVENT_REQUESTS_ENABLED = "0"$/m, "new event requests are refused on the live Worker until Events is activated");
+  assert.match(read("workers/addresses/wrangler.toml"), /^EVENT_REQUESTS_ENABLED = "1"$/m, "the live Worker accepts new Events requests (owner go-live, 8 Dec 2026; rollback: set to \"0\")");
 
   console.log("=== Copy, capacity and SEO guards ===");
   const pageCopy = [
