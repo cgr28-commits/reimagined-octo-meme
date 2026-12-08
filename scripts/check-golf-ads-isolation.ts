@@ -26,7 +26,10 @@ const PROTECTED: Array<[string, string]> = [
   ["src/lib/ads-attribution.ts", "81c0addbb7007a631340cf602f3511405e6ade8070459c3df8c6b9972c1d30a4"],
   ["shared/ads-attribution.ts", "5266ee43ec2816f38ac04aace72ae03a6b69906363d493475464d5945e232715"],
   ["src/components/QuoteCard.tsx", "5e21529adf4fc2f499621335d4e3f037638a97fcf91636d93f1270679fc4724f"],
-  ["workers/addresses/src/finalize-paid-checkout.ts", "ca57d5588b0188087b2f2fb14d4acb0a40aa728e9c546e660aaaa2825ab1ba4e"],
+  // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
+  // around the existing customer confirmation send, plus two imports. No tracking, pricing,
+  // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
+  ["workers/addresses/src/finalize-paid-checkout.ts", "464a6ccf6a97419f130202070c2d2a03638991dd33e3cd553bf3ec9e861a514d"],
   ["workers/addresses/src/payment-provider.ts", "077b5d8e0e49edaf7a285a919349047c426320420af37ecbeebbcc7cab605a47"],
   ["src/components/BespokeRequestForm.tsx", "aecd88dd0d9053a736ec0030e61770ec914a39b27906556cab9e45bc8c764005"],
   ["src/lib/bespoke-public.ts", "fd40228e060246fd530520733af262e76d470c0268e43e27d3ff0917b186194b"],
