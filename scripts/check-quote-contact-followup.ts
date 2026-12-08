@@ -9,6 +9,7 @@ import {
   type QuoteFollowUpEntry,
 } from "../workers/addresses/src/quote-contact-followup";
 import type { QuoteLeadDetails } from "../shared/quote-lead";
+import { recordMarketingOptIn, unsubscribeMarketingEmail } from "../workers/addresses/src/marketing-store";
 import { paidBookingCreatedDayIndexKey } from "../workers/addresses/shared/paid-booking-record";
 
 function memoryStore() {
@@ -76,6 +77,9 @@ async function main() {
   assert.equal(await enqueueQuoteContactFollowUp(env.TRACKING_STORE, details({ quoteTransactionId: "txn-3", customerEmail: "" }), t0), false);
   assert.equal(await enqueueQuoteContactFollowUp(env.TRACKING_STORE, details({ quoteTransactionId: "txn-4", customerEmail: "not-an-email" }), t0), false);
 
+  // PECR (owner decision, 8 Dec 2026): only customers who ticked the optional offers box.
+  await recordMarketingOptIn(env.TRACKING_STORE, { email: "sarah@example.com", name: "Sarah Jones", source: "booking-request" });
+
   // Not due yet: one read, nothing sent.
   const before = store.reads();
   let r = await processQuoteContactFollowUps(env, new Date(t0.getTime() + 30 * 60 * 1000));
@@ -90,6 +94,12 @@ async function main() {
   assert.match(String(sent[0].text), /City Hall, Belfast → Dublin Airport/);
   assert.match(String(sent[0].text), /£236/);
   assert.match(String(sent[0].text), /myairporttaxini\.co\.uk\/#quote/);
+  assert.match(String(sent[0].text), /Unsubscribe: https:\/\/www\.myairporttaxini\.co\.uk\/unsubscribe\/\?t=[a-f0-9]{20,}/, "one-click unsubscribe link");
+  assert.match(
+    buildQuoteFollowUpEmail({ entry: { txn: "x", email: "s@example.com", name: "S", createdAt: "", dueAt: "", journey: { pickupLabel: "A", dropoffLabel: "B" } } as never, url: "https://example.com", unsubscribeUrl: "https://www.myairporttaxini.co.uk/unsubscribe/?t=abc" }).html,
+    /href="https:\/\/www\.myairporttaxini\.co\.uk\/unsubscribe\/\?t=abc"[^>]*>Unsubscribe</,
+    "the HTML email has the unsubscribe link too",
+  );
   r = await processQuoteContactFollowUps(env, new Date(t0.getTime() + 120 * 60 * 1000));
   assert.equal(r.sent, 0, "only one follow-up per quote");
 
@@ -116,6 +126,23 @@ async function main() {
   assert.equal(r.skipped, 1, "no follow-up when pickup is under 3 hours away");
   const q3 = JSON.parse(store3.kv.get(QUOTE_FOLLOWUP_QUEUE_KEY)!) as QuoteFollowUpEntry[];
   assert.match(String(q3[0].skipped), /too soon/);
+
+  // No consent (box not ticked) or unsubscribed: never sent.
+  for (const [label, prep] of [
+    ["never ticked the box", async () => undefined],
+    ["unsubscribed", async (st: KVNamespace) => { await recordMarketingOptIn(st, { email: "nora@example.com", source: "booking-request" }); await unsubscribeMarketingEmail(st, "nora@example.com"); }],
+  ] as const) {
+    const st = memoryStore();
+    const e4 = { ...env, TRACKING_STORE: st as unknown as KVNamespace };
+    await prep(e4.TRACKING_STORE);
+    await enqueueQuoteContactFollowUp(e4.TRACKING_STORE, details({ quoteTransactionId: `txn-${label.length}`, customerEmail: "nora@example.com" }), t0);
+    const before4 = sent.length;
+    r = await processQuoteContactFollowUps(e4, new Date(t0.getTime() + 61 * 60 * 1000));
+    assert.equal(r.sent, 0, label);
+    assert.equal(sent.length, before4, `${label}: nothing sent`);
+    const q4 = JSON.parse(st.kv.get(QUOTE_FOLLOWUP_QUEUE_KEY)!) as QuoteFollowUpEntry[];
+    assert.equal(q4[0].skipped, "no marketing consent", label);
+  }
 
   // Email copy.
   const email = buildQuoteFollowUpEmail({

@@ -83,6 +83,12 @@ import { suppressSavedQuoteReminderForBookedJourney } from "./saved-quote-bookin
 
 import { activeSavedQuoteHeldPrice } from "../shared/saved-quote";
 import { routeToEmailCentre, sendCentralEmail, type EmailCentreDeps, type EmailCentreEnv } from "./email-centre";
+import {
+  buildSavedQuoteFinalReminderBrandedEmail,
+  buildSavedQuoteFirstReminderBrandedEmail,
+  QUOTE_REMINDER_FINAL_EMAIL_TYPE,
+  QUOTE_REMINDER_FIRST_EMAIL_TYPE,
+} from "../shared/quote-reminders-branded";
 import { buildSavedQuoteInitialBrandedEmail, SAVED_QUOTE_EMAIL_TYPE } from "../shared/saved-quote-branded";
 
 export type SavedQuoteEnv = WorkerEmailEnv & NonNullable<MainQuoteEnv> & {
@@ -1022,7 +1028,50 @@ export async function markSavedQuoteBookedFromPayment(
  * Re-checks status before every send. Claim-before-send narrows KV races
  * (same best-effort pattern as personal-quote reservations — KV has no true CAS).
  */
-export async function processSavedQuoteReminders(env: SavedQuoteEnv): Promise<{
+/**
+ * Email migration Stage 2 group 3 (owner order, 8 Dec 2026): the saved-quote reminders through the
+ * Email Centre once "quote_reminder_first" / "quote_reminder_final" is a live type; otherwise the
+ * existing sender exactly as before. One per saved quote and stage (the send key). A held reminder
+ * is re-checked before sending (quote still open, held price still live) and is never sent more
+ * than an hour late, or after its held price or the quote has expired.
+ */
+export async function sendSavedQuoteReminderEmail(
+  env: SavedQuoteEnv,
+  record: SavedQuoteRecord,
+  stage: "first" | "final",
+  existingEmail: { subject: string; text: string; html: string },
+  deps: EmailCentreDeps = {},
+): Promise<{ sent: boolean; error?: string }> {
+  const centreEnv = env as unknown as EmailCentreEnv;
+  const type = stage === "first" ? QUOTE_REMINDER_FIRST_EMAIL_TYPE : QUOTE_REMINDER_FINAL_EMAIL_TYPE;
+  if (routeToEmailCentre(centreEnv, type, { to: record.customerEmail, isTest: false })) {
+    const now = deps.now ? deps.now() : new Date();
+    const build = stage === "first" ? buildSavedQuoteFirstReminderBrandedEmail : buildSavedQuoteFinalReminderBrandedEmail;
+    const r = await sendCentralEmail(centreEnv, deps, {
+      sendKey: `quote-reminder-${stage}-${record.reference}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 120),
+      type,
+      to: record.customerEmail,
+      toName: record.customerName,
+      ref: record.reference,
+      email: build(record, { origin: siteOrigin(env), now }),
+      ownerCopy: true,
+      notAfter: savedQuoteEmailNotAfter(record, now),
+      relevance: { kind: "saved_quote_open", ref: `${record.token}|${activeSavedQuoteHeldPrice(record, now) ? "held" : "open"}` },
+    });
+    // Handed over (sent, or held by the Email Centre, which retries it safely): never sent again here.
+    if (["accepted", "delivered", "delivery_delayed", "queued", "sending", "uncertain"].includes(r.status) || r.duplicate) return { sent: true };
+    return { sent: false, error: `Email Centre: ${r.status}${r.error ? ` (${r.error})` : ""}` };
+  }
+  return trySendBrandedCustomerEmail(env, {
+    to: record.customerEmail,
+    toName: record.customerName,
+    subject: existingEmail.subject,
+    body: existingEmail.text,
+    htmlBody: existingEmail.html,
+  });
+}
+
+export async function processSavedQuoteReminders(env: SavedQuoteEnv, deps: EmailCentreDeps = {}): Promise<{
   processed: number;
   firstReminders: number;
   finalReminders: number;
@@ -1086,13 +1135,7 @@ export async function processSavedQuoteReminders(env: SavedQuoteEnv): Promise<{
           continue;
         }
         const email = buildSavedQuoteFirstReminderEmail(claim.record, { origin });
-        const result = await trySendBrandedCustomerEmail(env, {
-          to: claim.record.customerEmail,
-          toName: claim.record.customerName,
-          subject: email.subject,
-          body: email.text,
-          htmlBody: email.html,
-        });
+        const result = await sendSavedQuoteReminderEmail(env, claim.record, "first", email, deps);
         if (result.sent) {
           await patchSavedQuoteEmailTimestamps(store, token, {
             firstReminderSentAt: new Date().toISOString(),
@@ -1130,13 +1173,7 @@ export async function processSavedQuoteReminders(env: SavedQuoteEnv): Promise<{
           continue;
         }
         const email = buildSavedQuoteFinalReminderEmail(claim.record, { origin });
-        const result = await trySendBrandedCustomerEmail(env, {
-          to: claim.record.customerEmail,
-          toName: claim.record.customerName,
-          subject: email.subject,
-          body: email.text,
-          htmlBody: email.html,
-        });
+        const result = await sendSavedQuoteReminderEmail(env, claim.record, "final", email, deps);
         if (result.sent) {
           await patchSavedQuoteEmailTimestamps(store, token, {
             finalReminderSentAt: new Date().toISOString(),

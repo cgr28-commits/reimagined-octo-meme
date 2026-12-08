@@ -7415,7 +7415,7 @@ export default {
       ctx.waitUntil(processVoiceFollowUps(env, new Date(event.scheduledTime)).then(result => {
         if (result.sent || result.errors) console.log("Voice follow-up cron", JSON.stringify(result));
       }).catch(error => console.error("Voice follow-up cron failed", error)));
-      ctx.waitUntil(processQuoteContactFollowUps(env, new Date(event.scheduledTime)).then(result => {
+      ctx.waitUntil(processQuoteContactFollowUps(env, new Date(event.scheduledTime), emailCentreDeps(env)).then(result => {
         if (result.sent || result.errors) console.log("Quote follow-up cron", JSON.stringify(result));
       }).catch(error => console.error("Quote follow-up cron failed", error)));
       ctx.waitUntil(processFlightWatch(env, new Date(event.scheduledTime)).then(result => {
@@ -7508,7 +7508,7 @@ export default {
         }),
       );
       ctx.waitUntil(
-        processSavedQuoteReminders({ ...env, TRACKING_STORE: env.TRACKING_STORE }).then((result) => {
+        processSavedQuoteReminders({ ...env, TRACKING_STORE: env.TRACKING_STORE }, emailCentreDeps(env)).then((result) => {
           if (
             result.firstReminders > 0 ||
             result.finalReminders > 0 ||
