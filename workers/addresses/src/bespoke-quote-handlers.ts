@@ -20,6 +20,7 @@
  * will call through applyBespokeSystemAction.
  */
 
+import { buildGolfCancellationBrandedEmail, GOLF_CANCELLATION_EMAIL_TYPE } from "../shared/cancellation-emails-branded";
 import { corsHeaders } from "../shared/google-places";
 import { BUSINESS_MAILBOX, BUSINESS_WEBSITE } from "../shared/business-email";
 import {
@@ -385,6 +386,19 @@ export function quotationHandover(env: BespokeQuoteEnv, record: BespokeQuoteReco
     // superseded, declined, cancelled or expired), and never after it expires.
     relevance: { kind: BESPOKE_QUOTE_OPEN_RELEVANCE, ref: `${record.reference}|${record.quote.version}` },
     notAfter: record.quote.expiresAt,
+  };
+}
+
+/**
+ * Email migration stage 5: the branded "Your golf transfers have been cancelled" email, built from
+ * the existing email's content. No time limit or status re-check: the customer must always be told.
+ */
+export function golfCancellationHandover(env: BespokeQuoteEnv, record: BespokeQuoteRecord, bookingReference: string): EmailCentreHandover | undefined {
+  if (!record.golf || !record.golfCancellation) return undefined;
+  return {
+    type: GOLF_CANCELLATION_EMAIL_TYPE,
+    isTest: ownerTestRecord(env, record),
+    build: () => buildGolfCancellationBrandedEmail(buildGolfCancellationEmail(record, bookingReference)),
   };
 }
 
@@ -1612,7 +1626,7 @@ async function finishGolfCancellation(
         ...buildGolfCancellationEmail(latest, latest.bookingReference ?? reference),
         to: latest.customer.email,
         toName: latest.customer.name,
-      })).catch(() => undefined);
+      }), golfCancellationHandover(env, latest, latest.bookingReference ?? reference)).catch(() => undefined);
     }
     return { ok: true };
   } finally {

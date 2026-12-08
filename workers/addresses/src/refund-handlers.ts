@@ -92,6 +92,25 @@ import {
 } from "./worker-email";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { closeCancelledEventJourneys, eventBookingCancelLabel, isEventJourneyChild } from "./event-journey-cancel";
+import { buildCancellationRefundBrandedEmail, CANCELLATION_EMAIL_TYPE, REFUND_EMAIL_TYPE } from "../shared/cancellation-emails-branded";
+import { routeToEmailCentre, type EmailCentreEnv } from "./email-centre";
+import { sendJourneyEmailViaCentre } from "./journey-email-centre";
+import { emailCentreDeps } from "./email-centre-wiring";
+
+/** Cancellation / refund confirmation via the Email Centre: no time limit (the customer must get it). */
+function sendRefundEmailViaCentre(
+  env: Parameters<typeof emailCentreDeps>[0],
+  input: { type: string; sendKey: string; to: string; toName?: string; ref?: string; email: ReturnType<typeof buildCancellationRefundBrandedEmail> },
+) {
+  return sendJourneyEmailViaCentre(env, emailCentreDeps(env), {
+    type: input.type,
+    sendKey: input.sendKey,
+    to: input.to,
+    ...(input.toName ? { toName: input.toName } : {}),
+    ...(input.ref ? { ref: input.ref } : {}),
+    email: input.email,
+  });
+}
 
 export type RefundEnv = WorkerEmailEnv &
   DriverAuthEnv & {
@@ -1955,15 +1974,45 @@ async function completeRefundSideEffects(
   const suppressCustomerEmails = record.isRefundTest === true;
 
   if (emailBundle.customer && !suppressCustomerEmails) {
-    const customerEmailResult = await trySendBrandedCustomerEmail(env, {
-      to: record.customerEmail,
-      toName: record.customerName,
-      subject: emailBundle.customer.subject,
-      body: emailBundle.customer.text,
-      htmlBody: emailBundle.customer.html,
-    });
+    // Email migration stages 5 / 6: the branded confirmation through the Email Centre once its
+    // type is live ("cancellation_confirmation" when the booking or a journey is cancelled,
+    // "refund_confirmation" when it stays booked); otherwise the existing sender, unchanged.
+    // One email per refund action (send key = payment + audit id): a retry or recovery run never
+    // sends a second copy. A held email is recorded as "pending", never as "sent".
+    // A journey cancelled (whole booking or one journey of a return) is a cancellation email.
+    const centreType = input.cancelBooking || cancelledLeg ? CANCELLATION_EMAIL_TYPE : REFUND_EMAIL_TYPE;
+    const customerEmailResult = routeToEmailCentre(env as unknown as EmailCentreEnv, centreType, { to: record.customerEmail, isTest: false })
+      ? await sendRefundEmailViaCentre(env, {
+          type: centreType,
+          sendKey: `refund-email-${record.paymentReference}-${input.auditId}`,
+          to: record.customerEmail,
+          toName: record.customerName,
+          ref: record.customerReference || record.paymentReference,
+          email: buildCancellationRefundBrandedEmail(emailBundle.customer, {
+            cancelBooking: input.cancelBooking,
+            ...(cancelledLeg ? { cancelledLeg } : {}),
+            cancelledLegsAfter: record.cancelledLegs ?? [],
+            outbound: { date: record.tripDate, time: record.tripTime, from: record.pickupLabel, to: record.dropoffLabel },
+            // The return journey runs from the drop-off back to the pickup.
+            // Concerts & Events bookings keep the existing journey wording ("all N journeys").
+            ...(record.returnJourney && record.returnDate && !(record.eventJourneyCount ?? 0)
+              ? { return: { date: record.returnDate, time: record.returnTime ?? "", from: record.dropoffLabel, to: record.pickupLabel } }
+              : {}),
+            refundAmountValue: input.refundAmount,
+            cumulativeRefundedValue: cumulative,
+            originalAmountValue: paidAfter,
+            bookingReference: normalizeCustomerBookingReference(record.customerReference ?? "") || record.paymentReference,
+          }),
+        })
+      : await trySendBrandedCustomerEmail(env, {
+          to: record.customerEmail,
+          toName: record.customerName,
+          subject: emailBundle.customer.subject,
+          body: emailBundle.customer.text,
+          htmlBody: emailBundle.customer.html,
+        });
     customerEmailSent = customerEmailResult.sent;
-    customerEmailStatus = customerEmailResult.sent ? "sent" : "failed";
+    customerEmailStatus = customerEmailResult.sent ? "sent" : "held" in customerEmailResult && customerEmailResult.held ? "pending" : "failed";
     if (!customerEmailResult.sent) {
       warnings.push(
         customerEmailResult.error
