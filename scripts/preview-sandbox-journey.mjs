@@ -285,9 +285,11 @@ export async function runSandboxJourney(options = {}) {
     const country = card.locator('select[name="country"], #Field-countryInput').first();
     if (await country.count()) await country.selectOption("GB").catch(() => undefined);
     const postcode = card.locator('input[name="postalCode"], #Field-postalCodeInput, input[autocomplete="postal-code"]').first();
-    if (await postcode.count()) {
-      await postcode.click();
-      await postcode.pressSequentially(TEST_CARD.postcode, { delay: 40 });
+    // Stripe only shows a postcode box for some countries/cards, and may keep a hidden copy in the page.
+    // Type into it only when it is really visible; never wait on a hidden field.
+    if (await postcode.isVisible().catch(() => false)) {
+      await postcode.click({ timeout: 5_000 }).catch(() => undefined);
+      await postcode.pressSequentially(TEST_CARD.postcode, { delay: 40 }).catch(() => undefined);
     }
     await payButton.click();
     try {
