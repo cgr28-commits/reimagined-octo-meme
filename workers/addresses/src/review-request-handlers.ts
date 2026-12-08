@@ -16,6 +16,7 @@ import {
   journeyStatusOf,
   type ReviewRequestStatus,
   type TrackingJobRecord,
+  eventJourneyAllowsReviewRequest,
 } from "../shared/tracking";
 import { getBookingSettings } from "./booking-settings-store";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
@@ -391,6 +392,10 @@ async function maybeProcessReviewRequest(
   }
   // Golf bookings: one automatic review request, after the final journey only.
   if (job.golfJourney && job.golfJourney.number !== job.golfJourney.of) {
+    return "not_eligible";
+  }
+  // Concerts & Events bookings with more than one journey: the same rule (one request per booking).
+  if (!eventJourneyAllowsReviewRequest(job)) {
     return "not_eligible";
   }
 

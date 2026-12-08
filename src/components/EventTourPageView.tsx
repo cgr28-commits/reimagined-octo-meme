@@ -37,7 +37,7 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
   const hero = heroOverride ?? tourHeroSrc(tour);
   const total = tourConcertCount(tour);
   return (
-    <div data-event-tour-page={tour.id} data-tour-published={published ? "1" : "0"}>
+    <div data-event-tour-page={tour.id} data-tour-published={published ? "1" : "0"} data-tour-updated={tour.updatedAt}>
       {!published ? (
         <p role="status" data-tour-draft-banner className="mb-4 rounded-xl border border-amber-400/50 bg-amber-100 px-4 py-3 text-sm font-semibold text-amber-950">
           Draft preview. This page is not public, is hidden from search engines and is not in the sitemap.
@@ -84,7 +84,7 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
         </ul>
       </section>
       <p className="mt-3 text-xs text-slate-600" data-tour-disclaimer>
-        Independent private transport. We are not affiliated with {tour.artist}, the promoter or any ticket seller, and we do not sell tickets. All journeys are subject to availability and our approval of the price.
+        Independent private transport. We are not affiliated with, endorsed by or connected to {tour.artist}, the promoter, the venues or any ticket seller, and we do not sell tickets. The artwork is an illustration, not a photograph of the artist. All journeys are subject to availability and our approval of the price.
       </p>
 
       <section className="mt-14" aria-labelledby="tour-dates" data-tour-dates>

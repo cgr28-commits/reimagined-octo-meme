@@ -57,8 +57,6 @@ export async function logBespokeBookingCalendar(
   booking: PaidBookingDetails,
   amountPaid: string,
   paymentReference: string,
-  /** Event requests only: a return that is not the reverse of the outward journey, as its own entry. */
-  extraReturnLeg?: { pickupAddress: string; destinationAddress: string; date: string; time: string } | null,
 ): Promise<BespokeCalendarResult> {
   if (!calendarConfiguredFor(env)) return { status: "not_configured", eventIds: [] };
   const calendarId = env.GOOGLE_CALENDAR_ID!.trim();
@@ -88,30 +86,6 @@ export async function logBespokeBookingCalendar(
     },
     `Bespoke ${booking.tripLabel}${booking.bespokeQuoteReference ? ` — quotation ${booking.bespokeQuoteReference}` : ""}`,
   );
-  if (extraReturnLeg && events.length === 1) {
-    // buildTransferCalendarEvents only knows a reverse return, so build this leg on its own.
-    const leg = buildTransferCalendarEvents(
-      {
-        ...booking,
-        tripLabel: `${booking.tripLabel} — RETURN`,
-        pickupLabel: extraReturnLeg.pickupAddress,
-        dropoffLabel: extraReturnLeg.destinationAddress,
-        returnJourney: false,
-        tripDate: extraReturnLeg.date,
-        tripTime: extraReturnLeg.time,
-        returnDate: "",
-        returnTime: "",
-        amountPaid,
-        paymentReference,
-        paid: true,
-      },
-      `Bespoke ${booking.tripLabel} — RETURN${booking.bespokeQuoteReference ? ` — quotation ${booking.bespokeQuoteReference}` : ""}. Collect from ${extraReturnLeg.pickupAddress} and take to ${extraReturnLeg.destinationAddress}.`,
-    )[0];
-    if (leg) {
-      leg.summary = `${leg.summary} (Return)`;
-      events.push(leg);
-    }
-  }
 
   const eventIds: string[] = [];
   const byLeg: { outbound?: string; return?: string } = {};

@@ -1,0 +1,129 @@
+# Concerts & Events: switches, journeys, emails and tour pages
+
+Everything here is **off on the live site** until the owner approves it. Merging the code changes
+nothing a customer can see: with every switch off, all 251 existing pages build with the same
+content as before.
+
+## 1. Switches
+
+Events and Business Class are separate. Either can be on without the other.
+
+| Switch | Where | What it turns on |
+|---|---|---|
+| `NEXT_PUBLIC_EVENTS_REQUEST_PAGES=1` | website build (`deploy-pages.yml`) | The request version of `/events/`, the request form at `/events/transfer-request/`, published artist / tour pages, and their sitemap entries |
+| `EVENT_REQUESTS_ENABLED = "1"` | live Worker (`workers/addresses/wrangler.toml`) | The Worker accepts new Concerts & Events requests |
+| `NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES=1` | website build | The Business Class request page `/business-class-request/` only |
+| `EMAIL_CENTRE_LIVE_TYPES` + `event_quotation,event_confirmation` | live Worker | The branded quotation and booking confirmation emails that show both routes in full (see section 3) |
+| `NEXT_PUBLIC_EVENT_TOUR_DRAFTS=1` | private preview build only | Draft tour pages render (noindex) so they can be reviewed. Never set for the live site |
+
+With `NEXT_PUBLIC_EVENTS_REQUEST_PAGES` off, `/events/` is the existing page with its instant quote
+tool, and the request and tour pages answer "Page not found".
+
+With `EVENT_REQUESTS_ENABLED = "0"`, the Worker refuses new event requests. Business Class requests,
+golf enquiries, existing quotations, payments and the dashboard carry on unchanged.
+
+`scripts/check-belfast-events.ts` and `scripts/check-event-emails.ts` assert that the live settings
+are off. Switching Events on is one small approved change that flips the switches and those two
+assertions together.
+
+## 2. Outbound and return journeys
+
+A Concerts & Events booking with a journey to the event and a collection afterwards is **one
+booking and one payment with two driver jobs**, the same shape as Golf Transfers:
+
+- The main booking (journey 1) holds the payment. Journey 2 is its own job record
+  (`<payment reference>-J02`, amount £0, "Included in MAT-…").
+- Each journey appears in Jobs and the calendar on its own date and time. A collection at 00:45
+  after a Saturday concert is a Sunday job.
+- Each journey is assigned to a driver, accepted and progressed on its own.
+- Repeated webhooks, page checks, retries and double clicks create nothing twice: one payment, one
+  master booking, one job per journey, one confirmation email.
+- Cancelling or refunding is done on the main booking and closes both journeys together. A journey
+  job cannot be refunded on its own (it holds no money). A part refund that keeps the booking
+  active is still possible on the main booking.
+- One Google review request per booking, after the final journey.
+
+One-way event bookings and Business Class bookings (including Business Class returns) are created
+exactly as before.
+
+Owner view: Owner Dashboard → More → Concerts & Events · Business Class → a request → "Journeys".
+
+## 3. Customer emails
+
+The existing quotation and confirmation emails are frozen while the email system is migrated
+(`check:email-foundations`). They are not edited.
+
+The full outbound and return routes are shown by two new Email Centre templates,
+`event_quotation` and `event_confirmation` (`shared/event-emails-branded.ts`):
+
+- Off (live today): the existing emails go out unchanged, through the existing sender.
+- On: the branded email goes out once through the Email Centre, with the same once-only key, so
+  the customer never gets both.
+- A held email re-checks the quotation or booking before it is sent. An expired, replaced, paid,
+  declined or cancelled quotation is never emailed late.
+
+They follow the migration's own rules (central template, Email Centre routing, live-types switch),
+so the migration's later bespoke stage can adopt them instead of rebuilding them.
+
+## 4. Artist / tour landing pages
+
+Owner Dashboard → More → Tour pages.
+
+- Create a page from selected event listings or from the built-in template, edit every field
+  (artist, name, address, SEO title, meta description, heading, introduction, venues, dates, FAQs),
+  upload or replace the hero image, preview, publish and unpublish.
+- One page holds many dates and venues.
+- Status is always shown: **Draft** (never published), **Published**, **Unpublished** (was public,
+  taken down).
+- Publishing and unpublishing each need a second confirmation. Nothing else can publish a page:
+  approving an event listing never creates or publishes a page.
+- A draft is never public: no page on the live site, noindex on the preview, not in the sitemap.
+
+### Website rebuilds
+
+The site is static, so a published page appears after the website is rebuilt.
+
+- Publishing and unpublishing ask GitHub to rebuild the website automatically.
+- The page shows what happened: rebuild in progress, live on the website, could not be started,
+  failed, or not finished after 20 minutes. "Check the website" looks at the live page itself.
+- "Retry website rebuild" asks again. A retry never changes what is published.
+- Saving edits to a published page does not rebuild by itself; press "Update the website".
+- If the Worker cannot be reached while the website is being built, the build keeps the pages the
+  live site already had. A published page does not vanish, and a draft never appears.
+
+### The rebuild token (needed only for automatic rebuilds)
+
+`GITHUB_REBUILD_TOKEN` is a secret on the **live Worker** (Cloudflare dashboard → Workers & Pages →
+the live Worker → Settings → Variables and Secrets → Add → Secret). Never put it in chat, email, a
+commit or a document.
+
+Minimum GitHub permissions:
+
+- Token type: **fine-grained personal access token**
+- Repository access: **Only select repositories** → this one repository
+- Repository permissions: **Actions: Read and write**. Nothing else. (GitHub adds
+  "Metadata: Read-only" by itself.)
+- Set an expiry. When it expires the dashboard says so and Retry works again after a new token is
+  saved.
+
+What that token can do: start, cancel and re-run this repository's workflows, and read their
+status. The workflows only deploy what is already on `main`. It cannot read or change code,
+secrets, settings or branch protection, and it cannot approve a protected environment.
+
+Without the token nothing breaks: the dashboard says automatic rebuilds are not set up, and the
+page appears after the next normal website deploy.
+
+## 5. Artwork
+
+The built-in hero is AI-generated artwork supplied by the owner: a generic country performer seen
+from behind. It is not a photograph of any artist, and no artist image rights are claimed. Every
+tour page carries the notice that the service is independent and not affiliated with or endorsed by
+the artist, promoter, venues or ticket sellers. An uploaded hero needs the owner's confirmation
+that he may use it commercially and that it does not show the artist's likeness or imply an
+official partnership.
+
+## 6. Checks
+
+`npm run check:events-release` runs the Events checks (switches, request legs, journeys, emails,
+tour pages). It is part of `npm run check:golf-release`, the gate the website, Worker and preview
+deploys already run.

@@ -10,7 +10,14 @@
  *   POST /owner/event-tours/action             → { action: "create"|"save"|"publish"|"unpublish", id?, expectedVersion?, fields? }
  *   POST /owner/event-tours/hero               → { id, expectedVersion, contentType, data (base64), alt, licenceConfirmed } or { id, expectedVersion, remove: true }
  *   GET  /owner/event-tours/hero/<id>          → hero image of any tour (for the owner preview)
- *   POST /owner/event-tours/rebuild            → asks GitHub to rebuild the site, only when GITHUB_REBUILD_TOKEN is set
+ *   POST /owner/event-tours/rebuild            → { id }: asks GitHub to rebuild the website for this page's last change
+ *                                                (publish / unpublish / edit), and records the outcome on the page.
+ *                                                Needs GITHUB_REBUILD_TOKEN; without it the page says so.
+ *   POST /owner/event-tours/check              → { id }: looks at the website (and the GitHub run, with a token) and
+ *                                                records whether the change has reached the site.
+ *
+ * Publishing and unpublishing start the website rebuild automatically (owner approved, 8 Dec 2026).
+ * Nothing is ever published by this module on its own: only the owner's "publish" action does it.
  *
  * Storage: TRACKING_STORE (KV), prefixes "etour:" (record) and "etourimg:" (image) only.
  * Listing approval of Belfast events ("bevt:") is never read or written here.
@@ -23,10 +30,14 @@ import {
   createEventTour,
   setTourHero,
   toEventTourPublic,
+  tourPath,
+  withRebuildCheck,
+  withRebuildRequest,
   type EventTourAction,
   type EventTourPublic,
   type EventTourRecord,
   type TourHeroImage,
+  type TourRebuildState,
 } from "../shared/event-tours";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 
@@ -37,14 +48,110 @@ export type EventToursEnv = DriverAuthEnv & {
   /** Optional. Fine-grained GitHub token allowed to start the site build workflow. */
   GITHUB_REBUILD_TOKEN?: string;
   GITHUB_REPOSITORY?: string;
+  /** Website the pages are published on (defaults to the live site). Used to check a rebuild arrived. */
+  SITE_ORIGIN?: string;
 };
+
+const DEFAULT_SITE_ORIGIN = "https://www.myairporttaxini.co.uk";
+const DEFAULT_REPOSITORY = "cgr28-commits/reimagined-octo-meme";
+/** The workflow that builds and deploys the website (it already has a manual "Run workflow" trigger). */
+const REBUILD_WORKFLOW = "deploy-pages.yml";
+const GITHUB_HEADERS = { Accept: "application/vnd.github+json", "User-Agent": "my-airport-taxi-ni-worker", "X-GitHub-Api-Version": "2022-11-28" };
+
+function githubProblem(status: number): string {
+  if (status === 401) return "GitHub rejected the rebuild token (expired, revoked or mistyped)";
+  if (status === 403) return "the rebuild token is not allowed to start the website build (it needs Actions: Read and write on this repository)";
+  if (status === 404) return "the rebuild token cannot see this repository or its website build";
+  if (status === 422) return "GitHub refused the rebuild request";
+  return `GitHub answered HTTP ${status}`;
+}
+
+/** Ask GitHub to rebuild and deploy the website. Never throws. */
+export async function requestWebsiteRebuild(
+  env: EventToursEnv,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ request: "started" | "failed" | "not_configured"; error?: string }> {
+  const token = env.GITHUB_REBUILD_TOKEN?.trim();
+  if (!token) return { request: "not_configured" };
+  const repo = env.GITHUB_REPOSITORY?.trim() || DEFAULT_REPOSITORY;
+  try {
+    const response = await fetchImpl(`https://api.github.com/repos/${repo}/actions/workflows/${REBUILD_WORKFLOW}/dispatches`, {
+      method: "POST",
+      headers: { ...GITHUB_HEADERS, Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ref: "main" }),
+    });
+    // GitHub answers 204 (no content) or, with run details, 200. Either means the build was accepted.
+    return response.status >= 200 && response.status < 300 ? { request: "started" } : { request: "failed", error: githubProblem(response.status) };
+  } catch {
+    return { request: "failed", error: "GitHub could not be reached" };
+  }
+}
+
+/** The newest website build started at or after `sinceIso` (any trigger: a push deploy counts too). */
+async function latestWebsiteBuild(env: EventToursEnv, sinceIso: string, fetchImpl: typeof fetch): Promise<TourRebuildState["run"] | undefined> {
+  const token = env.GITHUB_REBUILD_TOKEN?.trim();
+  if (!token) return undefined;
+  const repo = env.GITHUB_REPOSITORY?.trim() || DEFAULT_REPOSITORY;
+  try {
+    const response = await fetchImpl(`https://api.github.com/repos/${repo}/actions/workflows/${REBUILD_WORKFLOW}/runs?branch=main&per_page=10`, {
+      headers: { ...GITHUB_HEADERS, Authorization: `Bearer ${token}` },
+    });
+    if (!response.ok) return undefined;
+    const data = (await response.json()) as { workflow_runs?: Array<{ status?: string; conclusion?: string | null; html_url?: string; created_at?: string }> };
+    const since = Date.parse(sinceIso) - 60_000;
+    const run = (data.workflow_runs ?? [])
+      .filter((r) => Date.parse(r.created_at ?? "") >= since)
+      .sort((a, b) => Date.parse(b.created_at ?? "") - Date.parse(a.created_at ?? ""))[0];
+    if (!run?.status) return undefined;
+    return {
+      status: run.status,
+      ...(run.conclusion ? { conclusion: run.conclusion } : {}),
+      ...(run.html_url && /^https:\/\/github\.com\//.test(run.html_url) ? { url: run.html_url } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Look at the website itself: is this page there, as published, with the current content?
+ *  - "live": the published page is on the site (and, for a published page, shows the latest edit);
+ *  - "not_live": the page is not on the site (404), or the site still shows an older version;
+ *  - "unknown": the site could not be read from here (for example the private preview's link gate).
+ */
+export async function checkTourOnWebsite(env: EventToursEnv, tour: EventTourRecord, fetchImpl: typeof fetch = fetch, now = new Date()): Promise<"live" | "not_live" | "unknown"> {
+  const origin = (env.SITE_ORIGIN?.trim() || DEFAULT_SITE_ORIGIN).replace(/\/+$/, "");
+  if (!/^https:\/\//.test(origin)) return "unknown";
+  try {
+    const response = await fetchImpl(`${origin}${tourPath(tour.id)}?check=${now.getTime()}`, { headers: { "Cache-Control": "no-cache", Accept: "text/html" } });
+    if (response.status === 404 || response.status === 410) return "not_live";
+    if (response.status !== 200) return "unknown";
+    const html = await response.text();
+    const tag = new RegExp(`<[a-z]+[^>]*data-event-tour-page="${tour.id}"[^>]*>`).exec(html)?.[0];
+    if (!tag || !/data-tour-published="1"/.test(tag)) return "not_live";
+    // Taken down but still served: it is still live on the site.
+    if (tour.status !== "published") return "live";
+    const built = /data-tour-updated="([^"]+)"/.exec(tag)?.[1];
+    return built === tour.updatedAt ? "live" : "not_live";
+  } catch {
+    return "unknown";
+  }
+}
+
+/** Store a status-only change without clobbering an edit made in the meantime. */
+async function storeRebuildState(store: KVNamespace, updated: EventTourRecord): Promise<EventTourRecord> {
+  const fresh = await getEventTour(store, updated.id);
+  if (!fresh || fresh.version !== updated.version) return fresh ?? updated;
+  await store.put(tourKey(updated.id), JSON.stringify(updated));
+  return updated;
+}
 
 const TOUR_PREFIX = "etour:";
 const IMAGE_PREFIX = "etourimg:";
 const MAX_JSON_BYTES = 24 * 1024;
 const MAX_HERO_BODY_BYTES = Math.ceil(EVENT_TOUR_MAX_HERO_BYTES * 1.4) + 2048;
 const MAX_TOURS = 200;
-const ROUTE = /^\/(?:api\/)?(?:events\/tours\/(?:public|hero\/[a-z0-9-]+)|owner\/event-tours(?:\/(?:action|hero(?:\/[a-z0-9-]+)?|rebuild))?)\/?$/;
+const ROUTE = /^\/(?:api\/)?(?:events\/tours\/(?:public|hero\/[a-z0-9-]+)|owner\/event-tours(?:\/(?:action|hero(?:\/[a-z0-9-]+)?|rebuild|check))?)\/?$/;
 
 export function isEventToursPath(pathname: string): boolean {
   return ROUTE.test(pathname);
@@ -136,6 +243,7 @@ export async function handleEventToursRoute(
   env: EventToursEnv,
   origin: string | null,
   now = new Date(),
+  fetchImpl: typeof fetch = fetch,
 ): Promise<Response> {
   const url = new URL(request.url);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
@@ -205,6 +313,15 @@ export async function handleEventToursRoute(
     const result = applyEventTourAction(current, typed, now);
     if (!result.ok) return respond(result, 400, origin);
     await store.put(tourKey(result.record.id), JSON.stringify(result.record));
+    // Publishing or unpublishing only reaches the website after a rebuild: start it now and
+    // record how that went, so a failure is visible in the dashboard and can be retried.
+    const wasPublished = current.status === "published";
+    const isPublished = result.record.status === "published";
+    if ((typed.type === "publish" || typed.type === "unpublish") && wasPublished !== isPublished && result.record.rebuild) {
+      const outcome = await requestWebsiteRebuild(env, fetchImpl);
+      const recorded = await storeRebuildState(store, withRebuildRequest(result.record, outcome, now));
+      return respond({ ok: true, record: recorded }, 200, origin);
+    }
     return respond({ ok: true, record: result.record }, 200, origin);
   }
 
@@ -227,7 +344,7 @@ export async function handleEventToursRoute(
     const alt = typeof body.alt === "string" ? body.alt.trim().slice(0, 200) : "";
     if (alt.length < 8) return respond({ ok: false, error: "Describe the image (at least 8 characters).", errors: { alt: "Describe the image." } }, 400, origin);
     if (body.licenceConfirmed !== true) {
-      return respond({ ok: false, error: "Confirm you own or are licensed to use this image commercially.", errors: { licenceConfirmed: "Required." } }, 400, origin);
+      return respond({ ok: false, error: "Confirm you are entitled to use this image commercially and that it does not show the artist's likeness.", errors: { licenceConfirmed: "Required." } }, 400, origin);
     }
     const bytes = typeof body.data === "string" ? decodeBase64(body.data) : null;
     if (!bytes || bytes.length === 0) return respond({ ok: false, error: "The image could not be read." }, 400, origin);
@@ -241,23 +358,24 @@ export async function handleEventToursRoute(
     return respond({ ok: true, record: next }, 200, origin);
   }
 
-  if (path === "/owner/event-tours/rebuild" && request.method === "POST") {
-    // Optional: lets "Publish" start a site rebuild so the page appears without waiting for the next deploy.
-    if (!env.GITHUB_REBUILD_TOKEN) {
-      return respond({ ok: false, configured: false, error: "Automatic rebuild is not set up. The page goes live on the next site deploy." }, 200, origin);
+  if ((path === "/owner/event-tours/rebuild" || path === "/owner/event-tours/check") && request.method === "POST") {
+    const body = await readJson(request, MAX_JSON_BYTES);
+    const id = body && typeof body.id === "string" ? body.id : "";
+    const current = id ? await getEventTour(store, id) : null;
+    if (!current) return respond({ ok: false, error: "Page not found." }, 404, origin);
+    if (!current.rebuild) {
+      return respond({ ok: false, error: "This page has never been published, so there is nothing to rebuild on the website." }, 400, origin);
     }
-    const repo = env.GITHUB_REPOSITORY || "cgr28-commits/reimagined-octo-meme";
-    const response = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/deploy-pages.yml/dispatches`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${env.GITHUB_REBUILD_TOKEN}`,
-        Accept: "application/vnd.github+json",
-        "User-Agent": "my-airport-taxi-ni-worker",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ ref: "main" }),
-    });
-    return respond({ ok: response.status === 204, configured: true, status: response.status }, response.status === 204 ? 200 : 502, origin);
+    if (path === "/owner/event-tours/rebuild") {
+      // Retry (or "Update the website" after editing a published page). One click = one request.
+      const outcome = await requestWebsiteRebuild(env, fetchImpl);
+      const recorded = await storeRebuildState(store, withRebuildRequest(current, outcome, now));
+      return respond({ ok: outcome.request === "started", configured: outcome.request !== "not_configured", record: recorded, ...(outcome.error ? { error: outcome.error } : {}) }, 200, origin);
+    }
+    const site = await checkTourOnWebsite(env, current, fetchImpl, now);
+    const run = await latestWebsiteBuild(env, current.rebuild.requestedAt ?? current.rebuild.changedAt, fetchImpl);
+    const recorded = await storeRebuildState(store, withRebuildCheck(current, { site, ...(run ? { run } : {}) }, now));
+    return respond({ ok: true, record: recorded }, 200, origin);
   }
 
   return respond({ error: "Not found" }, 404, origin);

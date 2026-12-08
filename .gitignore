@@ -59,3 +59,6 @@ workers/addresses/wrangler.bespoke-preview.generated.toml
 
 # Visual QA local captures
 /visual-qa/
+
+# Published artist / tour pages resolved at build time (scripts/generate-sitemap.mjs). Generated, never committed.
+/public/events/tour-pages.json

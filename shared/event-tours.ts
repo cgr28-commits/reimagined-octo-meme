@@ -23,6 +23,97 @@ export const EVENT_TOUR_STATUS_LABELS: Record<EventTourStatus, string> = {
   published: "Published",
 };
 
+/**
+ * What the owner sees. "unpublished" is a page that WAS public and has been taken down again
+ * (stored status "draft" + unpublishedAt); a "draft" has never been public.
+ */
+export type EventTourDisplayStatus = "draft" | "published" | "unpublished";
+export const EVENT_TOUR_DISPLAY_STATUS_LABELS: Record<EventTourDisplayStatus, string> = {
+  draft: "Draft",
+  published: "Published",
+  unpublished: "Unpublished",
+};
+export function eventTourDisplayStatus(r: Pick<EventTourRecord, "status" | "unpublishedAt">): EventTourDisplayStatus {
+  if (r.status === "published") return "published";
+  return r.unpublishedAt ? "unpublished" : "draft";
+}
+
+/**
+ * The website is static, so publishing or unpublishing only shows on the site after the site has
+ * been rebuilt. This records the last rebuild request for a page so a failed or missing rebuild
+ * is visible in the dashboard and can be retried. Owner-only; never part of the public page.
+ */
+export type TourRebuildState = {
+  /** What the website should show once rebuilt. */
+  wants: "live" | "removed";
+  /** When this change was made (publish / unpublish). */
+  changedAt: string;
+  /** When a rebuild was last asked for (publish, unpublish or Retry). */
+  requestedAt?: string;
+  /** How many times a rebuild has been asked for since the change. */
+  attempts: number;
+  /**
+   * Result of asking GitHub to start the rebuild. "none" = not asked yet (for example a published
+   * page was edited: the owner chooses when to update the website).
+   */
+  request: "none" | "started" | "failed" | "not_configured";
+  requestError?: string;
+  /** Last look at the website itself. */
+  checkedAt?: string;
+  site?: "live" | "not_live" | "unknown";
+  /** Last known GitHub run for the rebuild (only with a configured token). */
+  run?: { status: string; conclusion?: string; url?: string };
+};
+
+export type TourRebuildHealth = "done" | "needs_rebuild" | "in_progress" | "overdue" | "failed" | "not_configured";
+/** A rebuild normally finishes in a few minutes; after this it is shown as overdue. */
+export const TOUR_REBUILD_OVERDUE_MS = 20 * 60_000;
+
+/** One plain verdict for the dashboard. */
+export function tourRebuildHealth(state: TourRebuildState, now = new Date()): TourRebuildHealth {
+  const wantLive = state.wants === "live";
+  if ((wantLive && state.site === "live") || (!wantLive && state.site === "not_live")) return "done";
+  if (state.request === "failed") return "failed";
+  const conclusion = state.run?.conclusion;
+  if (conclusion && conclusion !== "success" && conclusion !== "skipped" && conclusion !== "neutral") return "failed";
+  if (state.request === "not_configured") return "not_configured";
+  if (state.request === "none") return "needs_rebuild";
+  const since = Date.parse(state.requestedAt ?? state.changedAt);
+  if (Number.isFinite(since) && now.getTime() - since > TOUR_REBUILD_OVERDUE_MS) return "overdue";
+  return "in_progress";
+}
+
+export function tourRebuildMessage(state: TourRebuildState, now = new Date()): string {
+  const health = tourRebuildHealth(state, now);
+  const wantLive = state.wants === "live";
+  if (health === "done") return wantLive ? "Live on the website." : "Removed from the website.";
+  if (health === "failed") {
+    const conclusion = state.run?.conclusion;
+    const ended =
+      conclusion === "cancelled" ? "the website rebuild was cancelled" : conclusion === "timed_out" ? "the website rebuild timed out" : "the website rebuild failed";
+    const why = state.request === "failed" ? state.requestError || "the rebuild could not be started" : ended;
+    return wantLive
+      ? `Not on the website yet: ${why}. Press Retry website rebuild.`
+      : `Still on the website: ${why}. Press Retry website rebuild.`;
+  }
+  if (health === "needs_rebuild") {
+    return wantLive
+      ? "Changed since the website was last built. Press Update the website to put these changes live."
+      : "Unpublished here. Press Update the website to take the page off the website.";
+  }
+  if (health === "not_configured") {
+    return wantLive
+      ? "Published here, but automatic website rebuilds are not set up. The page appears on the next website deploy."
+      : "Unpublished here, but automatic website rebuilds are not set up. The page stays on the website until the next website deploy.";
+  }
+  if (health === "overdue") {
+    return wantLive
+      ? "The website rebuild has not finished after 20 minutes. The page is not on the website yet. Press Retry website rebuild."
+      : "The website rebuild has not finished after 20 minutes. The page is still on the website. Press Retry website rebuild.";
+  }
+  return wantLive ? "Website rebuild in progress. The page appears in a few minutes." : "Website rebuild in progress. The page comes off the website in a few minutes.";
+}
+
 export type TourVenue = {
   key: string;
   city: string;
@@ -71,8 +162,12 @@ export type EventTourRecord = {
   createdAt: string;
   updatedAt: string;
   publishedAt?: string;
+  /** Set when a published page is taken down; cleared when it is published again. */
+  unpublishedAt?: string;
   /** The owner has published this page at least once, so its URL can no longer change. */
   slugLocked: boolean;
+  /** Last website rebuild for this page (see TourRebuildState). */
+  rebuild?: TourRebuildState;
 };
 
 /** What the public page and the sitemap may see. */
@@ -272,7 +367,7 @@ export function publishBlockers(r: EventTourRecord): TourFieldErrors {
   }
   if (r.faqs.length < 3) e.faqs = "Add at least three questions and answers.";
   if (!r.ownWordsConfirmed) e.ownWordsConfirmed = "Confirm the text is in your own words (not copied) before publishing.";
-  if (r.hero && !r.hero.licenceConfirmed) e.hero = "Confirm you own or are licensed to use the hero image.";
+  if (r.hero && !r.hero.licenceConfirmed) e.hero = "Confirm you are entitled to use the hero image commercially and that it does not show the artist's likeness.";
   if (r.hero && r.hero.alt.length < 8) e["hero.alt"] = "Describe the hero image for screen readers.";
   return e;
 }
@@ -291,22 +386,89 @@ export function applyEventTourAction(current: EventTourRecord, action: EventTour
         // A page that was published keeps its confirmation unless the owner changes it.
         version: current.version + 1,
         updatedAt: iso,
+        // Edits to a PUBLISHED page are not on the website until it is rebuilt: say so.
+        ...(current.status === "published" ? { rebuild: contentChanged(iso) } : {}),
       },
     };
   }
   if (action.type === "publish") {
     const errors = publishBlockers(current);
     if (Object.keys(errors).length) return fail(errors);
+    const { unpublishedAt: _wasUnpublished, ...rest } = current;
+    void _wasUnpublished;
     return {
       ok: true,
-      record: { ...current, status: "published", slugLocked: true, publishedAt: current.publishedAt ?? iso, version: current.version + 1, updatedAt: iso },
+      record: {
+        ...rest,
+        status: "published",
+        slugLocked: true,
+        publishedAt: current.publishedAt ?? iso,
+        version: current.version + 1,
+        updatedAt: iso,
+        rebuild: contentChanged(iso),
+      },
     };
   }
-  return { ok: true, record: { ...current, status: "draft", version: current.version + 1, updatedAt: iso } };
+  // Unpublish. A page that was never public simply stays a draft (nothing to remove from the site).
+  if (current.status !== "published") return { ok: true, record: { ...current, version: current.version + 1, updatedAt: iso } };
+  return {
+    ok: true,
+    record: {
+      ...current,
+      status: "draft",
+      unpublishedAt: iso,
+      version: current.version + 1,
+      updatedAt: iso,
+      rebuild: { wants: "removed", changedAt: iso, attempts: 0, request: "none" },
+    },
+  };
+}
+
+function contentChanged(iso: string): TourRebuildState {
+  return { wants: "live", changedAt: iso, attempts: 0, request: "none" };
+}
+
+/** Record the outcome of asking for a website rebuild (publish, unpublish or Retry). */
+export function withRebuildRequest(
+  current: EventTourRecord,
+  outcome: { request: Exclude<TourRebuildState["request"], "none">; error?: string },
+  now = new Date(),
+): EventTourRecord {
+  if (!current.rebuild) return current;
+  const { requestError: _old, run: _run, ...keep } = current.rebuild;
+  void _old;
+  void _run;
+  return {
+    ...current,
+    rebuild: {
+      ...keep,
+      request: outcome.request,
+      ...(outcome.error ? { requestError: outcome.error.slice(0, 200) } : {}),
+      // Only a real attempt counts and restarts the clock.
+      ...(outcome.request === "started" || outcome.request === "failed" ? { requestedAt: now.toISOString(), attempts: keep.attempts + 1 } : {}),
+    },
+  };
+}
+
+/** Record what the website and (optionally) GitHub say about the rebuild. */
+export function withRebuildCheck(
+  current: EventTourRecord,
+  seen: { site: NonNullable<TourRebuildState["site"]>; run?: TourRebuildState["run"] },
+  now = new Date(),
+): EventTourRecord {
+  if (!current.rebuild) return current;
+  return { ...current, rebuild: { ...current.rebuild, site: seen.site, checkedAt: now.toISOString(), ...(seen.run ? { run: seen.run } : {}) } };
 }
 
 export function setTourHero(current: EventTourRecord, hero: TourHeroImage | null, now = new Date()): EventTourRecord {
-  const next: EventTourRecord = { ...current, version: current.version + 1, updatedAt: now.toISOString() };
+  const iso = now.toISOString();
+  const next: EventTourRecord = {
+    ...current,
+    version: current.version + 1,
+    updatedAt: iso,
+    // A new image on a PUBLISHED page is not on the website until it is rebuilt.
+    ...(current.status === "published" ? { rebuild: contentChanged(iso) } : {}),
+  };
   if (hero) next.hero = hero;
   else delete next.hero;
   // A replaced image must be re-confirmed, so an unpublished page cannot go live unchecked.

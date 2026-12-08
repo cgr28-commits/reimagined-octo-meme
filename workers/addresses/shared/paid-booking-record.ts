@@ -113,6 +113,17 @@ export type PaidBookingRecord = {
   golfJourneyCount?: number;
   golfMasterPaymentReference?: string;
   /**
+   * Concerts & Events: journey number / count within one paid event booking with more than one
+   * journey (for example the trip to a concert and the collection afterwards). The master record
+   * (journey 1) holds the whole payment and stays refundable through the normal refund flow.
+   * Journeys 2+ are separate job records with amount 0 that carry eventMasterPaymentReference,
+   * so revenue is counted once and each journey is assigned to a driver on its own.
+   */
+  eventJourneyNumber?: number;
+  eventJourneyCount?: number;
+  /** Journeys 2+ only: the master booking's payment reference. Never set on the master itself. */
+  eventMasterPaymentReference?: string;
+  /**
    * Golf master booking paid by bank transfer / cash (recorded by the owner), not
    * online. There is no Stripe payment behind it: refunds are made by the owner
    * outside the website.

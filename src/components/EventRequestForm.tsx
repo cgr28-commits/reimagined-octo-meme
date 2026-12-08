@@ -17,7 +17,7 @@ import Link from "next/link";
 import { FormEvent, useEffect, useId, useRef, useState } from "react";
 import AddressInput from "@/components/AddressInput";
 import TurnstileWidget from "@/components/TurnstileWidget";
-import { ScheduleField } from "@/components/BespokeRequestForm";
+import ScheduleField from "@/components/EventScheduleField";
 import { useMobileDesign3 } from "@/lib/use-mobile-design3";
 import type { SelectedPlace } from "@/lib/selected-place";
 import { TERMS_LAST_UPDATED } from "@/lib/terms";

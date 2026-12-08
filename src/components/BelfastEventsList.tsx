@@ -21,8 +21,9 @@ import {
   type BelfastEventPublic,
 } from "../../shared/belfast-events";
 import { fetchPublicBelfastEvents } from "@/lib/belfast-events-api";
-import { BESPOKE_PUBLIC_PAGES_ENABLED, EVENT_TRANSFER_REQUEST_PATH } from "@/lib/bespoke-public";
+import { EVENT_TRANSFER_REQUEST_PATH } from "@/lib/bespoke-public";
 import { eventRequestHref } from "@/lib/event-request-href";
+import { EVENTS_REQUEST_PAGES_ENABLED } from "@/lib/events-public";
 import { bookingHelpWhatsAppUrl } from "@/lib/booking-help-whatsapp";
 import { eventCityForArea, type EventCity } from "../../shared/belfast-events";
 
@@ -30,8 +31,9 @@ import { eventCityForArea, type EventCity } from "../../shared/belfast-events";
  * Each event goes to the Events page's own instant quote tool (venue pre-filled as a picked
  * address) and WhatsApp — owner, 16 Nov 2026. The request form stays off here, even on previews.
  */
-// Events now use personalised requests, not the instant calculator (owner, Dec 2026).
-const FORMS = true;
+// Concerts & Events switch (src/lib/events-public.ts): ON → each event offers a personalised
+// request instead of the instant calculator (owner, Dec 2026). OFF → exactly as before.
+const FORMS = EVENTS_REQUEST_PAGES_ENABLED;
 const CITY_LABELS: Record<EventCity, string> = { belfast: "Belfast", dublin: "Dublin" };
 
 type Filter = "all" | BelfastEventCategory;

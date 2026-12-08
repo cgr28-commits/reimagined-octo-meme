@@ -36,6 +36,24 @@ export type BespokeNotification = {
 
 export type BespokeCalendarStatus = { configured: boolean; paymentReference?: string; eventIds: string[] };
 
+/** Concerts & Events bookings with more than one journey: one line per driver job (owner view). */
+export type OwnerEventJob = {
+  number: number;
+  of: number;
+  label: string;
+  reference: string;
+  date: string;
+  time: string;
+  pickup: string;
+  destination: string;
+  jobCreated: boolean;
+  driverName?: string;
+  assignmentStatus?: string;
+  journeyStatus?: string;
+  cancelled?: boolean;
+  inCalendar: boolean;
+};
+
 export type BespokeOwnerActionInput =
   | { type: "owner_start_review" }
   | {
@@ -137,7 +155,7 @@ export async function fetchOwnerBespokeRequests(
 export async function fetchOwnerBespokeRequest(
   ownerKey: string,
   reference: string,
-): Promise<{ request: BespokeOwnerView; notifications: BespokeNotification[]; calendar?: BespokeCalendarStatus }> {
+): Promise<{ request: BespokeOwnerView; notifications: BespokeNotification[]; calendar?: BespokeCalendarStatus; eventJobs?: OwnerEventJob[] }> {
   const url = new URL(`${WORKER_BASE}/owner/bespoke-quotes/detail`);
   url.searchParams.set("reference", reference);
   return parse(await fetch(url.toString(), { headers: ownerHeaders(ownerKey), cache: "no-store" }));

@@ -6,13 +6,14 @@ import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import EventTransferRequestClient from "@/components/EventTransferRequestClient";
 import { SITE } from "@/lib/data";
 import { LANDING_PAGE_MAIN_CLASS } from "@/lib/landing-page-layout";
-import { BESPOKE_PUBLIC_PAGES_ENABLED, EVENTS_HUB_PATH, EVENT_TRANSFER_REQUEST_PATH } from "@/lib/bespoke-public";
+import { EVENTS_HUB_PATH, EVENT_TRANSFER_REQUEST_PATH } from "@/lib/bespoke-public";
+import { EVENTS_REQUEST_PAGES_ENABLED } from "@/lib/events-public";
 import { EVENT_GROUP_NOTE, EVENT_REQUEST_SEO_DESCRIPTION, EVENT_REQUEST_SEO_TITLE } from "@/lib/belfast-events-content";
 import { loadBuildTimeBelfastEvents } from "@/lib/belfast-events-snapshot";
 import { getBreadcrumbJsonLd } from "@/lib/structured-data";
 
 export function generateMetadata(): Metadata {
-  if (!BESPOKE_PUBLIC_PAGES_ENABLED) return { title: "Page not found", robots: { index: false, follow: false } };
+  if (!EVENTS_REQUEST_PAGES_ENABLED) return { title: "Page not found", robots: { index: false, follow: false } };
   return {
     title: { absolute: `${EVENT_REQUEST_SEO_TITLE} | ${SITE.name}` },
     description: EVENT_REQUEST_SEO_DESCRIPTION,
@@ -21,7 +22,7 @@ export function generateMetadata(): Metadata {
 }
 
 export default async function EventTransferRequestPage() {
-  if (!BESPOKE_PUBLIC_PAGES_ENABLED) notFound();
+  if (!EVENTS_REQUEST_PAGES_ENABLED) notFound();
   const initialEvents = await loadBuildTimeBelfastEvents();
   const breadcrumb = getBreadcrumbJsonLd([
     { name: "Home", path: "/" },

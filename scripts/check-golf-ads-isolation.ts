@@ -28,10 +28,14 @@ const PROTECTED: Array<[string, string]> = [
   ["src/components/QuoteCard.tsx", "5e21529adf4fc2f499621335d4e3f037638a97fcf91636d93f1270679fc4724f"],
   ["workers/addresses/src/finalize-paid-checkout.ts", "ca57d5588b0188087b2f2fb14d4acb0a40aa728e9c546e660aaaa2825ab1ba4e"],
   ["workers/addresses/src/payment-provider.ts", "077b5d8e0e49edaf7a285a919349047c426320420af37ecbeebbcc7cab605a47"],
-  ["src/components/BespokeRequestForm.tsx", "8c1efe92b78f99fe419277649d3ccd61f0ab0cce03e9260c9960ef67363ce4a8"],
+  ["src/components/BespokeRequestForm.tsx", "aecd88dd0d9053a736ec0030e61770ec914a39b27906556cab9e45bc8c764005"],
   ["src/lib/bespoke-public.ts", "fd40228e060246fd530520733af262e76d470c0268e43e27d3ff0917b186194b"],
   // Owner-approved 7 Dec 2026 (Concerts & Events rename): one fallback label only.
-  ["src/components/OwnerBespokeRequestsPanel.tsx", "eaa723c30ccc0fa8840d043a1bf43aa4207d9025fadd258d4c00971b7a80fe70"],
+  // Events project, 8 Dec 2026 (separate driver jobs per journey): two added lines only, an
+  // import and one <OwnerEventJourneys /> element. Display-only; that component renders nothing
+  // for golf and Business Class requests. No tracking, pricing, payment or Ads code. This is the
+  // only pinned file the Events project changes; scripts/check-event-journeys.ts asserts the hook.
+  ["src/components/OwnerBespokeRequestsPanel.tsx", "5bcb8ab1d49917a95224fc8a5a0b3febe6536b63e00e2beb0070a987006495c6"],
   ["workers/addresses/src/tracking-store.ts", "768bfbcfb1bcefa921ea9fe7b624a6568fd154d0aa61803bfbb89d378f66a596"],
   ["shared/bfs-minimum-fare.ts", "cc7b6cb3e7db82bccd336c44edb78a29065c67e20d59a7feeb2ecb9f7622f6a5"],
   ["shared/corridor-fares.ts", "55c5e8c79e2bcf38360389ff17ed03d80efcf68bc5c471910c6101d8cf3c8129"],

@@ -30,6 +30,7 @@ import {
   type BespokeOwnerView,
   type BespokeCalendarStatus,
 } from "@/lib/bespoke-quote-api";
+import OwnerEventJourneys from "@/components/OwnerEventJourneys";
 
 type Props = { ownerKey: string };
 
@@ -436,9 +437,6 @@ function RequestDetail({ ownerKey, reference, onBack }: { ownerKey: string; refe
           <Row label="Destination" value={j.destinationAddress} />
           <Row label="Date and time" value={`${formatUkDate(j.date)} at ${j.time}`} />
           {j.returnJourney ? <Row label="Return" value={`${formatUkDate(j.returnDate ?? "")} at ${j.returnTime ?? ""}`} /> : <Row label="Return" value="One way" />}
-          {j.returnJourney && j.returnLeg ? <Row label="Return route" value={`${j.returnLeg.pickupAddress} → ${j.returnLeg.destinationAddress}`} /> : null}
-          {j.serviceLegs?.length ? <Row label="Asked for" value={j.serviceLegs.map((l) => (l === "to_event" ? "Transport to the event" : "Collection from the event")).join(" + ")} /> : null}
-          {j.pickupKind || j.destinationKind ? <Row label="Place types" value={`Pickup: ${j.pickupKind ?? "address"} · Destination: ${j.destinationKind ?? "address"}`} /> : null}
           {j.additionalStops.length ? <Row label="Stops" value={j.additionalStops.join("; ")} /> : null}
           <Row label="Passengers" value={String(j.passengers)} />
           {j.groupVehicleRequested ? <Row label="Group vehicle" value="Requested (not promised)" /> : null}
@@ -447,6 +445,7 @@ function RequestDetail({ ownerKey, reference, onBack }: { ownerKey: string; refe
           {j.specialRequirements ? <Row label="Requirements" value={j.specialRequirements} /> : null}
         </dl>
       </section>
+      <OwnerEventJourneys ownerKey={ownerKey} request={r} />
 
       {r.status === "NEW" ? (
         <button type="button" className={primaryButton} disabled={Boolean(busy)} onClick={() => void run("Start review", { type: "owner_start_review" })}>

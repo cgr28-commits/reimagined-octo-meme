@@ -9,12 +9,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   createBespokeQuoteRecord,
-  eventReturnLegOf,
   toBespokeQuotePublicView,
   validateBespokeQuoteRequest,
   type BespokeQuoteRecord,
 } from "../shared/bespoke-quote";
-import { bookingNotes, buildBespokeBookingDetails } from "../workers/addresses/src/bespoke-payment";
+import { buildEventJourneyBookingDetails, eventMasterNotes } from "../workers/addresses/src/event-journeys";
+import { eventJourneyReference, eventJourneysOf } from "../shared/event-journeys";
 import { logBespokeBookingCalendar } from "../workers/addresses/src/bespoke-calendar";
 import { journeyLines } from "../shared/bespoke-quote-emails";
 
@@ -122,18 +122,21 @@ assert.ok(!JSON.stringify(view).includes("jane.doe@example.com"), "no email in t
 assert.equal(toBespokeQuotePublicView(recordFrom(reverse), now).journey.returnPickupAddress, undefined);
 assert.equal(record.status, "NEW", "a new request is a request, not a booking");
 
-console.log("=== 6. Paid booking details: a different return is never turned into a reverse return ===");
-const details = buildBespokeBookingDetails(record);
-assert.equal(details.returnJourney, false, "no automatic reverse return for a different route");
-assert.equal(details.returnDate, "");
-assert.match(bookingNotes(record), /RETURN LEG \(different route\)/);
-assert.doesNotMatch(bookingNotes(recordFrom(reverse)), /RETURN LEG/);
-const detailsReverse = buildBespokeBookingDetails(recordFrom(reverse));
-assert.equal(detailsReverse.returnJourney, true, "an ordinary reverse return is exactly as before");
-assert.equal(detailsReverse.returnDate, day(41));
+console.log("=== 6. Each leg is its own journey (own route, date and time), never an automatic reverse return ===");
+const journeys = eventJourneysOf(record);
+assert.equal(journeys.length, 2);
+assert.deepEqual([journeys[1].pickup, journeys[1].destination, journeys[1].date, journeys[1].time], [VENUE, OTHER_HOTEL, day(41), "00:45"]);
+assert.equal(journeys[1].laterDay, true, "an after-midnight collection is on the next day");
+const jobDetails = journeys.map((x) => buildEventJourneyBookingDetails(record, x, journeys.length));
+assert.ok(jobDetails.every((d) => d.returnJourney === false && d.returnDate === "" && d.returnTime === ""), "no job carries a reverse return");
+assert.deepEqual([jobDetails[1].pickupLabel, jobDetails[1].dropoffLabel, jobDetails[1].tripDate, jobDetails[1].tripTime], [VENUE, OTHER_HOTEL, day(41), "00:45"]);
+assert.match(eventMasterNotes(record), /J1 To the event: /);
+assert.match(eventMasterNotes(record), new RegExp(`J2 Collection from the event: .*${OTHER_HOTEL.slice(0, 20)}`));
+const reverseJourneys = eventJourneysOf(recordFrom(reverse));
+assert.deepEqual([reverseJourneys[1].pickup, reverseJourneys[1].destination], [VENUE, HOTEL], "an ordinary return is the outward journey reversed, as its own journey");
 
 async function main() {
-console.log("=== 7. Calendar (mock Google): two entries, the second with the real return route ===");
+console.log("=== 7. Calendar (mock Google): one entry per journey, the collection on the next day ===");
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const calEnv = {
   GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON: JSON.stringify({
@@ -163,22 +166,22 @@ const realFetch = globalThis.fetch;
   return new Response("unexpected", { status: 599 });
 }) as typeof fetch;
 try {
-  const cal = await logBespokeBookingCalendar(calEnv, details, "£150.00", "pi_test_ev_1", eventReturnLegOf(record.journey));
-  assert.equal(cal.status, "logged");
-  assert.equal(cal.eventIds.length, 2);
+  // Journey 1 under the payment reference, journey 2 under "<reference>-J02": one entry each.
+  const out = await logBespokeBookingCalendar(calEnv, jobDetails[0], "£150.00", eventJourneyReference("pi_test_ev_1", 1));
+  const ret = await logBespokeBookingCalendar(calEnv, jobDetails[1], "Included in MAT-0001", eventJourneyReference("pi_test_ev_1", 2));
+  assert.equal(out.status, "logged");
+  assert.equal(ret.status, "logged");
+  assert.equal(out.eventIds.length, 1);
+  assert.equal(ret.eventIds.length, 1);
+  assert.notEqual(out.eventIds[0], ret.eventIds[0]);
   const entries = [...stored.values()];
+  assert.equal(entries.length, 2);
   assert.equal(entries[0].location, HOTEL, "outward entry starts at the hotel");
-  assert.equal(entries[1].location, VENUE, "return entry starts at the venue");
-  assert.match(String(entries[1].description), new RegExp(OTHER_HOTEL.slice(0, 20)));
+  assert.equal(entries[1].location, VENUE, "collection entry starts at the venue");
   assert.ok(String(entries[1].start.dateTime).startsWith(`${day(41)}T00:45`), "after-midnight collection is on the next day");
   // Retrying makes no duplicates.
-  const again = await logBespokeBookingCalendar(calEnv, details, "£150.00", "pi_test_ev_1", eventReturnLegOf(record.journey));
-  assert.equal(again.status, "logged");
-  assert.equal(stored.size, 2);
-  // An ordinary reverse return still makes its own two entries as before.
-  stored.clear();
-  const rev = await logBespokeBookingCalendar(calEnv, detailsReverse, "£150.00", "pi_test_ev_2", eventReturnLegOf(recordFrom(reverse).journey));
-  assert.equal(rev.status, "logged");
+  await logBespokeBookingCalendar(calEnv, jobDetails[0], "£150.00", eventJourneyReference("pi_test_ev_1", 1));
+  await logBespokeBookingCalendar(calEnv, jobDetails[1], "Included in MAT-0001", eventJourneyReference("pi_test_ev_1", 2));
   assert.equal(stored.size, 2);
 } finally {
   (globalThis as { fetch: typeof fetch }).fetch = realFetch;

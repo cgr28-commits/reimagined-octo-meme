@@ -6,8 +6,9 @@ import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import EventTourPageView from "@/components/EventTourPageView";
 import { SITE } from "@/lib/data";
 import { LANDING_PAGE_MAIN_CLASS } from "@/lib/landing-page-layout";
-import { BESPOKE_PUBLIC_PAGES_ENABLED, EVENTS_HUB_PATH } from "@/lib/bespoke-public";
-import { loadBuildTimeEventTours } from "@/lib/event-tours-public";
+import { EVENTS_HUB_PATH } from "@/lib/bespoke-public";
+import { EVENTS_REQUEST_PAGES_ENABLED } from "@/lib/events-public";
+import { loadBuildTimeEventTours } from "@/lib/event-tours-build";
 import { getBreadcrumbJsonLd, getFaqPageJsonLd } from "@/lib/structured-data";
 
 export const dynamicParams = false;
@@ -24,7 +25,7 @@ async function find(slug: string) {
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
-  const found = BESPOKE_PUBLIC_PAGES_ENABLED ? await find(slug) : null;
+  const found = EVENTS_REQUEST_PAGES_ENABLED ? await find(slug) : null;
   if (!found) return { title: "Page not found", robots: { index: false, follow: false } };
   const { tour, published } = found;
   return {
@@ -39,7 +40,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
 
 export default async function EventTourPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
-  const found = BESPOKE_PUBLIC_PAGES_ENABLED ? await find(slug) : null;
+  const found = EVENTS_REQUEST_PAGES_ENABLED ? await find(slug) : null;
   if (!found) notFound();
   const { tour, published } = found;
   const breadcrumb = getBreadcrumbJsonLd([

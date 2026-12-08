@@ -990,7 +990,7 @@ async function main() {
   assert.equal(await bespokeCalendarEventId("cal", "pi_1", "outbound"), await bespokeCalendarEventId("cal", "pi_1", "outbound"), "deterministic");
   void sessionsOf;
 
-  console.log("=== 20. Event journey: different return route, after-midnight collection, manual price, one paid booking ===");
+  console.log("=== 20. Event journey: different return route, after-midnight collection, manual price, one payment, a job per journey ===");
   {
     const d0 = isoDate(40);
     const dNext = isoDate(41); // collection after midnight lands on the next calendar day
@@ -1024,13 +1024,21 @@ async function main() {
     const fin = await detail(ref);
     assert.equal(fin.request.status, "CONFIRMED");
     const payRef2 = fin.request.payments[0].paymentReference;
+    // One master booking (the whole payment) plus one job record per journey (scripts/check-event-journeys.ts
+    // covers the per-journey jobs in depth).
     const paid2 = await getPaidBookingRecord(KV, payRef2);
-    assert.match(paid2!.notes ?? "", /RETURN LEG/, "return route recorded in the booking notes");
+    assert.equal(paid2!.amount, 185, "the whole payment is on the master booking");
+    assert.match(paid2!.notes ?? "", /2 journeys, each its own driver job/, "both journeys recorded in the booking notes");
     assert.match(paid2!.notes ?? "", /Europa Hotel/);
-    assert.equal(calendarEvents.size >= 2, true);
-    const retId = await bespokeCalendarEventId(String(env.GOOGLE_CALENDAR_ID), payRef2, "return");
+    const child2 = await getPaidBookingRecord(KV, `${payRef2}-J02`);
+    assert.ok(child2, "the return journey has its own job record");
+    assert.equal(child2!.amount, 0, "no second payment or revenue for the return journey");
+    assert.equal(child2!.tripDate, dNext, "after-midnight collection is on the next day");
+    assert.equal((await findTrackingJobsByPaymentReference(KV, payRef2)).length, 1, "one job for the outbound journey");
+    assert.equal((await findTrackingJobsByPaymentReference(KV, `${payRef2}-J02`)).length, 1, "one job for the return journey");
+    const retId = await bespokeCalendarEventId(String(env.GOOGLE_CALENDAR_ID), `${payRef2}-J02`, "outbound");
     const retEvent = calendarEvents.get(retId) as { start?: { dateTime?: string } } | undefined;
-    assert.ok(retEvent, "separate calendar entry for the return leg");
+    assert.ok(retEvent, "separate calendar entry for the return journey");
     assert.match(JSON.stringify(retEvent.start), new RegExp(dNext), "return calendar entry is on the day after the event (after midnight)");
     assert.equal(mails.filter((m) => m.to === "event-journey@example.com" && /Booking confirmed/.test(m.subject)).length, 1);
     assert.equal(count("POST /refunds"), 0);

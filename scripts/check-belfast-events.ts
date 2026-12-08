@@ -217,18 +217,31 @@ async function main(): Promise<void> {
   // Owner approved the Events page on its own (15 Nov 2026).
   assert.match(flag, /EVENTS_HUB_PUBLIC_ENABLED = true/);
   assert.match(read("src/app/events/page.tsx"), /if \(!EVENTS_HUB_PUBLIC_ENABLED\) notFound\(\);/, "events page has its own switch");
-  for (const page of ["src/app/events/transfer-request/page.tsx", "src/app/business-class-request/page.tsx"]) {
+  // Concerts & Events and Business Class have SEPARATE switches (owner, 8 Dec 2026): switching
+  // one on never switches the other's request page on.
+  const eventsFlag = read("src/lib/events-public.ts");
+  assert.match(eventsFlag, /EVENTS_REQUEST_PAGES_ENABLED = process\.env\.NEXT_PUBLIC_EVENTS_REQUEST_PAGES === "1"/);
+  assert.ok(!/BESPOKE_PUBLIC_PAGES_ENABLED\s*[=&|?]/.test(eventsFlag.replace(/\/\*[\s\S]*?\*\//g, "")), "the Events switch does not depend on the Business Class switch");
+  for (const [page, switchName] of [
+    ["src/app/events/transfer-request/page.tsx", "EVENTS_REQUEST_PAGES_ENABLED"],
+    ["src/app/business-class-request/page.tsx", "BESPOKE_PUBLIC_PAGES_ENABLED"],
+  ] as const) {
     const src = read(page);
-    assert.match(src, /if \(!BESPOKE_PUBLIC_PAGES_ENABLED\) notFound\(\);/, `${page} 404s while off`);
+    assert.match(src, new RegExp(`if \\(!${switchName}\\) notFound\\(\\);`), `${page} 404s while its own switch is off`);
     assert.match(src, /robots: \{ index: false/, `${page} noindex while off`);
   }
+  assert.ok(!/BESPOKE_PUBLIC_PAGES_ENABLED/.test(read("src/app/events/transfer-request/page.tsx")), "the event request page ignores the Business Class switch");
+  assert.ok(!/EVENTS_REQUEST_PAGES_ENABLED/.test(read("src/app/business-class-request/page.tsx")), "the Business Class request page ignores the Events switch");
   // With the forms off, the events page never links to them.
   const hub = read("src/app/events/page.tsx") + read("src/components/BelfastEventsList.tsx");
   assert.match(hub, /FORMS \? \(/, "request links only when the forms are on");
   const sitemap = read("scripts/generate-sitemap.mjs");
   assert.match(sitemap, /\{ path: "\/events\/", source/, "events page in the sitemap");
-  assert.match(sitemap, /\.\.\.\(BESPOKE_PUBLIC_PAGES_ENABLED\s*\?\s*\[\s*\{ path: "\/events\/transfer-request\/"/, "request pages still gated");
-  assert.match(read("scripts/build-bespoke-preview-site.mjs"), /NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES: "1"/, "only the preview build enables the forms");
+  assert.match(sitemap, /\.\.\.\(EVENTS_REQUEST_PAGES_ENABLED\s*\?\s*\[\s*\{ path: "\/events\/transfer-request\/"/, "event request page listed only with the Events switch");
+  assert.match(sitemap, /\.\.\.\(BESPOKE_PUBLIC_PAGES_ENABLED\s*\?\s*\[\s*\{ path: "\/business-class-request\/"/, "Business Class request page listed only with its own switch");
+  const previewBuild = read("scripts/build-bespoke-preview-site.mjs");
+  assert.match(previewBuild, /NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES: "1"/, "only the preview build enables the Business Class request page");
+  assert.match(previewBuild, /NEXT_PUBLIC_EVENTS_REQUEST_PAGES: "1"/, "only the preview build enables the Events request pages");
   for (const wf of ["deploy-pages.yml", "site-watchdog.yml"]) {
     let text = "";
     try {
@@ -236,9 +249,11 @@ async function main(): Promise<void> {
     } catch {
       continue;
     }
-    assert.ok(!/NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES/.test(text), `${wf} never enables the forms`);
+    assert.ok(!/NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES|NEXT_PUBLIC_EVENTS_REQUEST_PAGES|NEXT_PUBLIC_EVENT_TOUR_DRAFTS/.test(text), `${wf} never enables the forms`);
   }
-  assert.ok(!/NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES/.test(read("src/components/Header.tsx") + read("src/components/Footer.tsx")), "no nav links added");
+  assert.ok(!/NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES|NEXT_PUBLIC_EVENTS_REQUEST_PAGES/.test(read("src/components/Header.tsx") + read("src/components/Footer.tsx")), "no nav links added");
+  // The Worker's own Events switch: off on the live Worker until the owner activates Events.
+  assert.match(read("workers/addresses/wrangler.toml"), /^EVENT_REQUESTS_ENABLED = "0"$/m, "new event requests are refused on the live Worker until Events is activated");
 
   console.log("=== Copy, capacity and SEO guards ===");
   const pageCopy = [

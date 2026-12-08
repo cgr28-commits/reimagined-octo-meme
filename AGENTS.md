@@ -18,6 +18,12 @@ the site went down twice because of hosting changes. Never do, suggest or instru
 including its page, enquiry tool, SEO and internal links as agreed) and the site-wide emerald colour change
 (visual only). Everything else stays frozen, including decision 32, until the owner lifts the freeze.
 
+**Concerts & Events (owner, 7–8 Dec 2026):** the freeze is lifted only for (1) the artist / tour landing
+pages the owner publishes himself from Owner Dashboard → Tour pages, and (2) the `/events/` meta description
+used while the Events request pages are switched on (its title and H1 do not change). Both are off until the
+owner switches Events on, and a draft page is never public. No other page's SEO may change. Switches,
+journeys, emails and the rebuild token are described in `docs/events-activation-and-publishing.md`.
+
 The SEO stability period began on **26 November 2026**. It stays active until the owner explicitly
 authorises its removal after the SEO review on 7 January 2027.
 - **7 January 2027 is a review checkpoint, not an expiry date.** Do not treat the freeze as lifted

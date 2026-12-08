@@ -84,6 +84,13 @@ export const BUSINESS_CLASS_REQUEST_POINTS = [
  */
 export const EVENTS_HUB_INSTANT_SEO_TITLE = "Belfast & Dublin Event Transfers: Concerts, Sport & Festivals";
 export const EVENTS_HUB_INSTANT_SEO_DESCRIPTION =
+  "Private transfers to and from big concerts, matches, marathons and festivals in Belfast and Dublin. Fixed prices online, a pre-booked driver and a lift home afterwards.";
+/**
+ * Meta description for /events/ once the Concerts & Events request service is switched on
+ * (personalised quotes replace the instant calculator on that page; owner, Dec 2026).
+ * The SEO title and H1 stay exactly as they are. While Events is off, the description above is used.
+ */
+export const EVENTS_HUB_PERSONALISED_SEO_DESCRIPTION =
   "Private transport to concerts, matches and festivals in Belfast and Dublin. Request a personalised quote for a pre-booked driver and a lift home, even after midnight.";
 export const EVENTS_HUB_INSTANT_H1 = "Belfast & Dublin Event Transfers";
 export const EVENTS_HUB_INSTANT_INTRO =

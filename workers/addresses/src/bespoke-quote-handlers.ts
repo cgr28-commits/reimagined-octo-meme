@@ -63,7 +63,16 @@ import { centralEmailStatus, EMAIL_OUTCOME_PENDING, routeToEmailCentre, sendCent
 import type { RenderedBrandedEmail } from "../shared/branded-email-template";
 import { buildGolfAcknowledgementBrandedEmail } from "../shared/golf-acknowledgement-branded";
 import { bespokeAckType, buildBespokeAcknowledgementBrandedEmail } from "../shared/bespoke-acknowledgement-branded";
+import {
+  EVENT_CONFIRMATION_EMAIL_TYPE,
+  EVENT_QUOTATION_EMAIL_TYPE,
+  buildEventBookingConfirmationBrandedEmail,
+  buildEventQuotationBrandedEmail,
+  isEventEmailRecord,
+} from "../shared/event-emails-branded";
 import { closeCancelledGolfBooking } from "./golf-cancel";
+import { eventJobsSummary, type EventJobSummary } from "./event-journeys";
+import { isMultiJourneyEvent } from "../shared/event-journeys";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { getBelfastEvent } from "./belfast-events-handlers";
 import type { LogPaidBookingCalendarFn } from "./finalize-paid-checkout";
@@ -118,6 +127,14 @@ export type BespokeQuoteEnv = DriverAuthEnv &
     BESPOKE_EMAIL_ALLOWLIST?: string;
     /** "1" accepts PUBLIC golf enquiries (category "golf"). Default off — separate from the switch above. */
     GOLF_ENQUIRIES_ENABLED?: string;
+    /**
+     * Concerts & Events requests (category "event") have their own switch, separate from
+     * Business Class: "0" refuses NEW public event requests while everything else carries on
+     * (Business Class requests, existing event quotations, payments and the dashboard).
+     * Unset or any other value = event requests follow BESPOKE_QUOTES_ENABLED, as before.
+     * Production sets "0" until the owner activates Events (wrangler.toml).
+     */
+    EVENT_REQUESTS_ENABLED?: string;
     /** Comma-separated owner test addresses: golf enquiries from them never report a conversion. */
     GOLF_TEST_EMAILS?: string;
     /** "0" turns off the several-days request type only (rollback switch). Default on with golf. */
@@ -145,7 +162,15 @@ export type BespokeQuoteDeps = {
  * Stage 1: an email this sender may hand to the Email Centre. Used only when
  * routeToEmailCentre() passes every gate; otherwise the old sender is used as today.
  */
-export type EmailCentreHandover = { type: string; isTest: boolean; build: () => RenderedBrandedEmail };
+export type EmailCentreHandover = {
+  type: string;
+  isTest: boolean;
+  build: () => RenderedBrandedEmail;
+  /** A held or retried email re-checks this before sending (see email-centre-wiring.ts). */
+  relevance?: { kind: string; ref: string };
+  /** Never send after this time (ISO). */
+  notAfter?: string;
+};
 
 export const BESPOKE_TURNSTILE_ACTION = "bespoke_quote_request";
 export const BESPOKE_RATE_LIMITS = {
@@ -166,6 +191,11 @@ export function isBespokeQuotePath(pathname: string): boolean {
 
 export function golfEnquiriesEnabled(env: Pick<BespokeQuoteEnv, "GOLF_ENQUIRIES_ENABLED">): boolean {
   return env.GOLF_ENQUIRIES_ENABLED === "1";
+}
+
+/** New public Concerts & Events requests: on unless switched off on their own ("0"). */
+export function eventRequestsEnabled(env: Pick<BespokeQuoteEnv, "EVENT_REQUESTS_ENABLED">): boolean {
+  return env.EVENT_REQUESTS_ENABLED !== "0";
 }
 
 export function golfPaymentsEnabled(env: Pick<BespokeQuoteEnv, "GOLF_PAYMENTS_ENABLED">): boolean {
@@ -294,6 +324,45 @@ function ackHandover(env: BespokeQuoteEnv, record: BespokeQuoteRecord): EmailCen
   return { type, isTest, build: () => buildBespokeAcknowledgementBrandedEmail(record) };
 }
 
+/**
+ * Concerts & Events quotation and booking confirmation with the full outbound and return routes
+ * (shared/event-emails-branded.ts). New Email Centre types: used only when routeToEmailCentre()
+ * passes for the type (the owner switches it on); otherwise the existing email is sent by the
+ * existing sender, unchanged. Golf and Business Class never get a hand-over here.
+ */
+export function eventQuotationHandover(env: BespokeQuoteEnv, record: BespokeQuoteRecord, quoteUrl: string): EmailCentreHandover | undefined {
+  if (!isEventEmailRecord(record) || !record.quote) return undefined;
+  const isTest = parseOwnerTestEmails(env.GOLF_TEST_EMAILS).includes(record.customer.email.trim().toLowerCase());
+  return {
+    type: EVENT_QUOTATION_EMAIL_TYPE,
+    isTest,
+    build: () => buildEventQuotationBrandedEmail(record, quoteUrl),
+    // A held quotation email is only sent while THIS version of the quotation can still be paid.
+    relevance: { kind: BESPOKE_QUOTE_OPEN_RELEVANCE, ref: `${record.reference}|${record.quote.version}` },
+    notAfter: record.quote.expiresAt,
+  };
+}
+
+export function eventConfirmationHandover(
+  env: BespokeQuoteEnv,
+  record: BespokeQuoteRecord,
+  details: { bookingReference: string; amountPaidGbp: number },
+): EmailCentreHandover | undefined {
+  if (!isEventEmailRecord(record)) return undefined;
+  const isTest = parseOwnerTestEmails(env.GOLF_TEST_EMAILS).includes(record.customer.email.trim().toLowerCase());
+  return {
+    type: EVENT_CONFIRMATION_EMAIL_TYPE,
+    isTest,
+    build: () => buildEventBookingConfirmationBrandedEmail(record, details),
+    // A held confirmation is only sent while the booking is still confirmed (never after a cancellation).
+    relevance: { kind: BESPOKE_BOOKING_CONFIRMED_RELEVANCE, ref: record.reference },
+  };
+}
+
+/** Relevance kinds checked by emailStillRelevant() before a held email is sent. */
+export const BESPOKE_QUOTE_OPEN_RELEVANCE = "bespoke_quote_open";
+export const BESPOKE_BOOKING_CONFIRMED_RELEVANCE = "bespoke_booking_confirmed";
+
 export function ownerInbox(env: BespokeQuoteEnv): string {
   return env.BOOKING_NOTIFICATION_EMAIL?.trim() || env.BOOKING_TO_EMAIL?.trim() || BUSINESS_MAILBOX;
 }
@@ -388,6 +457,8 @@ export async function sendOnce(
           isTest: centre.isTest,
           email: branded,
           ownerCopy: false,
+          ...(centre.relevance ? { relevance: centre.relevance } : {}),
+          ...(centre.notAfter ? { notAfter: centre.notAfter } : {}),
         },
       );
     } catch (error) {
@@ -509,11 +580,21 @@ async function sendQuotationEmail(
   token: string,
   keySuffix = "",
 ): Promise<NotificationOutcome> {
-  return sendOnce(env, deps, record.reference, quoteEmailKey(record, keySuffix), "quotation", "customer", () => ({
-    ...buildBespokeQuotationEmail(record, bespokeQuotationUrl(token, siteOrigin(env))),
-    to: record.customer.email,
-    toName: record.customer.name,
-  }));
+  const quoteUrl = bespokeQuotationUrl(token, siteOrigin(env));
+  return sendOnce(
+    env,
+    deps,
+    record.reference,
+    quoteEmailKey(record, keySuffix),
+    "quotation",
+    "customer",
+    () => ({
+      ...buildBespokeQuotationEmail(record, quoteUrl),
+      to: record.customer.email,
+      toName: record.customer.name,
+    }),
+    eventQuotationHandover(env, record, quoteUrl),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -808,6 +889,8 @@ async function publicRequest(
   // Golf enquiries have their own switch (off until the owner approves go-live).
   const isGolf = body.category === "golf";
   if (isGolf && !golfEnquiriesEnabled(env)) return respond({ error: "Not found" }, 404, origin);
+  // Concerts & Events requests have their own switch too, independent of Business Class.
+  if (body.category === "event" && !eventRequestsEnabled(env)) return respond({ error: "Not found" }, 404, origin);
 
   const ip = clientIp(request);
   if (!(await rateAllowed(ns, `bq-request-ip:${ip}`, BESPOKE_RATE_LIMITS.requestPerIpPerHour, 3600))) {
@@ -1125,7 +1208,24 @@ async function ownerDetail(url: URL, env: ReadyEnv, origin: string | null, deps:
     }
   }
   const calendar = await bespokeCalendarStatus(env as BespokePaymentEnv, record!).catch(() => null);
-  return respond({ ok: true, request: toBespokeQuoteOwnerView(record!), notifications, ...(calendar ? { calendar } : {}) }, 200, origin);
+  const eventJobs = await ownerEventJobs(env, record!).catch(() => [] as EventJobSummary[]);
+  return respond(
+    { ok: true, request: toBespokeQuoteOwnerView(record!), notifications, ...(calendar ? { calendar } : {}), ...(eventJobs.length ? { eventJobs } : {}) },
+    200,
+    origin,
+  );
+}
+
+/**
+ * Concerts & Events bookings with more than one journey: one line per driver job (read-only),
+ * so the owner sees each journey's date, driver and status next to the quotation.
+ */
+async function ownerEventJobs(env: ReadyEnv, record: BespokeQuoteRecord): Promise<EventJobSummary[]> {
+  if (!env.TRACKING_STORE || !isMultiJourneyEvent(record)) return [];
+  if (record.status !== "CONFIRMED" && record.status !== "PAID") return [];
+  const payment = [...record.payments].reverse().find((p) => p.outcome === "accepted" && !p.refundedManuallyAt);
+  if (!payment) return [];
+  return eventJobsSummary(env.TRACKING_STORE, record, payment);
 }
 
 function str(value: unknown): string | undefined {

@@ -38,9 +38,14 @@ export async function postOwnerEventTourHero(
   return parse(await fetch(`${WORKER_BASE}/owner/event-tours/hero`, { method: "POST", headers: headers(ownerKey), body: JSON.stringify(input) }));
 }
 
-export async function requestSiteRebuild(ownerKey: string): Promise<{ ok: boolean; configured: boolean; error?: string }> {
-  const response = await fetch(`${WORKER_BASE}/owner/event-tours/rebuild`, { method: "POST", headers: headers(ownerKey), body: "{}" });
-  return (await response.json().catch(() => ({ ok: false, configured: false }))) as { ok: boolean; configured: boolean; error?: string };
+/** Ask for the website to be rebuilt for this page's last change (Retry, or "Update the website"). */
+export async function requestTourRebuild(ownerKey: string, id: string): Promise<{ ok: boolean; configured: boolean; record: EventTourRecord; error?: string }> {
+  return parse(await fetch(`${WORKER_BASE}/owner/event-tours/rebuild`, { method: "POST", headers: headers(ownerKey), body: JSON.stringify({ id }) }));
+}
+
+/** Look at the website (and the rebuild itself) and record whether the change has arrived. */
+export async function checkTourOnWebsite(ownerKey: string, id: string): Promise<{ record: EventTourRecord }> {
+  return parse(await fetch(`${WORKER_BASE}/owner/event-tours/check`, { method: "POST", headers: headers(ownerKey), body: JSON.stringify({ id }) }));
 }
 
 /** Owner-only image fetch (for previews); returns an object URL or null. */
