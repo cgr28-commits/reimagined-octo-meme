@@ -1032,6 +1032,9 @@ async function main() {
       // Stage 7 (owner order, 8 Dec 2026): the updated booking confirmation (amendment and resend).
       "workers/addresses/src/send-updated-confirmation.ts",
       "workers/addresses/src/paid-booking-handlers.ts",
+      // Stage 8 (owner order, 8 Dec 2026): card balance and account sign-in code emails.
+      "workers/addresses/src/card-balance.ts",
+      "workers/addresses/src/customer-account-handlers.ts",
     ].sort(),
     `only the Email Centre itself and the approved migrated senders: ${users.join(", ")}`,
   );

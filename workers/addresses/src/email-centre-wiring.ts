@@ -21,6 +21,8 @@ import { QUOTE_FOLLOWUP_RELEVANCE, quoteFollowUpStillRelevant } from "./quote-co
 import { PAID_BOOKING_ACTIVE_RELEVANCE, paidBookingStillActive } from "./paid-confirmation-email";
 import { journeyReminderStillCurrent } from "./journey-reminder-handlers";
 import { UPDATED_CONFIRMATION_RELEVANCE, updatedConfirmationStillCurrent } from "./send-updated-confirmation";
+import { CARD_BALANCE_DUE_RELEVANCE, cardBalanceStillDue } from "./card-balance";
+import { SHORT_NOTICE_UNAVAILABLE_RELEVANCE, shortNoticeStillUnavailable } from "./short-notice-handlers";
 import { AIRPORT_COLLECTION_RELEVANCE, airportCollectionStillCurrent } from "./airport-pickup-reminder-handlers";
 import { DRIVER_DETAILS_RELEVANCE, DRIVER_STATUS_RELEVANCE, JOURNEY_REMINDER_RELEVANCE, driverDetailsStillCurrent, driverStatusStillCurrent } from "./journey-email-centre";
 
@@ -126,6 +128,16 @@ export async function emailStillRelevant(
   if (relevance.kind === UPDATED_CONFIRMATION_RELEVANCE) {
     if (!store) throw new Error("tracking store not bound");
     return updatedConfirmationStillCurrent(store, relevance.ref);
+  }
+  // "Booking Request Unavailable": only while the request is still declined or expired.
+  if (relevance.kind === SHORT_NOTICE_UNAVAILABLE_RELEVANCE) {
+    if (!store) throw new Error("tracking store not bound");
+    return shortNoticeStillUnavailable(store, relevance.ref);
+  }
+  // Card balance request: only while the balance is still due on a booked journey.
+  if (relevance.kind === CARD_BALANCE_DUE_RELEVANCE) {
+    if (!store) throw new Error("tracking store not bound");
+    return cardBalanceStillDue(store, relevance.ref);
   }
   // Driver details: only while this is still the assigned driver.
   if (relevance.kind === DRIVER_DETAILS_RELEVANCE) {

@@ -515,6 +515,12 @@ export async function sendOnce(
     return finish("skipped", { error: "recipient_not_in_preview_allowlist" });
   }
 
+  // Golf test bookings (owner decision, 8 Dec 2026): customer emails only ever go to the owner's
+  // approved test addresses (GOLF_TEST_EMAILS), and are marked Test in the Email Centre.
+  if (audience === "customer" && centre?.isTest && !parseOwnerTestEmails(env.GOLF_TEST_EMAILS).includes(email.to.trim().toLowerCase())) {
+    return finish("skipped", { error: "test_recipient_not_approved" });
+  }
+
   const idempotencyKey = `bq-${reference}-${key}`.replace(/[^A-Za-z0-9_-]/g, "-");
 
   // Stage 1: hand over to the Email Centre ONLY when every gate passes. Exactly one

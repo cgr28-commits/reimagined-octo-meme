@@ -35,6 +35,8 @@ export async function sendJourneyEmailViaCentre(
     email: RenderedBrandedEmail;
     notAfter?: string;
     relevance?: { kind: string; ref: string };
+    /** Hidden bookings@ copy (default on, as the existing customer emails). */
+    ownerCopy?: boolean;
   },
 ): Promise<CentreOutcome> {
   const r = await sendCentralEmail(env as EmailCentreEnv, deps, {
@@ -44,7 +46,7 @@ export async function sendJourneyEmailViaCentre(
     ...(input.toName ? { toName: input.toName } : {}),
     ...(input.ref ? { ref: input.ref } : {}),
     email: input.email,
-    ownerCopy: true,
+    ownerCopy: input.ownerCopy !== false,
     ...(input.notAfter ? { notAfter: input.notAfter } : {}),
     ...(input.relevance ? { relevance: input.relevance } : {}),
   });
