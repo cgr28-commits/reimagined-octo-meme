@@ -209,6 +209,10 @@ export async function sendArrivalNotificationIfNeeded(
     next.arrivalNotificationSentAt = new Date().toISOString();
     next.arrivalNotificationProvider = "email";
     delete next.arrivalNotificationError;
+  } else if (result.held) {
+    // Handed to the Email Centre and awaiting delivery: shown as queued, never as sent.
+    next.arrivalNotificationStatus = "queued";
+    next.arrivalNotificationError = result.error;
   } else {
     next.arrivalNotificationStatus = "failed";
     next.arrivalNotificationError = result.error || "Arrival notification email failed";
@@ -220,8 +224,9 @@ export async function sendArrivalNotificationIfNeeded(
 /**
  * Email migration stage 4: the branded "on the way" / "arrived" email through the Email Centre once
  * its type is live; otherwise the existing sender. A held Email Centre send is never reported as
- * sent: it comes back as not sent, with an error saying it is held and will go once, within 30
- * minutes, only while the journey is still at that stage (repeat taps reuse the same send key).
+ * sent: it is recorded as "queued" (awaiting delivery) and goes once, within 30 minutes, only while
+ * the journey is still at that stage. A repeat tap reuses the same send key, so it never sends a
+ * second copy, and shows "sent" once the Email Centre reports it delivered to the provider.
  */
 async function sendDriverStatusEmail(
   env: Env,
@@ -229,7 +234,7 @@ async function sendDriverStatusEmail(
   kind: "on_the_way" | "arrived",
   to: string,
   email: { subject: string; text: string; html: string },
-): Promise<{ sent: boolean; error?: string }> {
+): Promise<{ sent: boolean; held?: boolean; error?: string }> {
   const type = kind === "arrived" ? DRIVER_ARRIVED_EMAIL_TYPE : DRIVER_ON_THE_WAY_EMAIL_TYPE;
   if (!journeyEmailLive(env, type, to)) {
     return trySendBrandedCustomerEmail(env, {
@@ -319,6 +324,10 @@ export async function sendOnTheWayNotificationIfNeeded(
     next.onTheWayNotificationSentAt = new Date().toISOString();
     next.onTheWayNotificationProvider = "email";
     delete next.onTheWayNotificationError;
+  } else if (result.held) {
+    // Handed to the Email Centre and awaiting delivery: shown as queued, never as sent.
+    next.onTheWayNotificationStatus = "queued";
+    next.onTheWayNotificationError = result.error;
   } else {
     next.onTheWayNotificationStatus = "failed";
     next.onTheWayNotificationError = result.error || "On-the-way notification email failed";

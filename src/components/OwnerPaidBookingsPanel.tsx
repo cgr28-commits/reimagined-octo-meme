@@ -182,6 +182,7 @@ function arrivalNotificationLabel(booking: OwnerPaidBookingSummary): string {
               : "Email";
     return `Sent via ${via}`;
   }
+  if (status === "queued") return "Queued — awaiting delivery";
   if (status === "failed") return "Failed";
   // Only show "Not configured" when the Worker recorded that no provider could send.
   if (status === "not_configured") return "Not configured";
@@ -1055,6 +1056,8 @@ export default function OwnerPaidBookingsPanel({
         const notify =
           result.arrivalNotificationStatus === "sent"
             ? " Customer emailed."
+            : result.arrivalNotificationStatus === "queued"
+              ? " Customer email queued — awaiting delivery."
             : result.arrivalNotificationStatus === "failed"
               ? " Customer email failed — use Retry Notification."
               : result.arrivalNotificationStatus === "not_configured"
@@ -1091,6 +1094,8 @@ export default function OwnerPaidBookingsPanel({
         const notify =
           result.onTheWayNotificationStatus === "sent"
             ? " Customer emailed (Driver on the way)."
+            : result.onTheWayNotificationStatus === "queued"
+              ? " On-the-way email queued — awaiting delivery."
             : result.onTheWayNotificationStatus === "failed"
               ? " On-the-way email failed."
               : result.onTheWayNotificationStatus === "not_configured"
@@ -1101,6 +1106,8 @@ export default function OwnerPaidBookingsPanel({
         setMessage(
           result.arrivalNotificationStatus === "sent"
             ? "Arrival notification resent successfully."
+            : result.arrivalNotificationStatus === "queued"
+              ? "Arrival notification queued — awaiting delivery."
             : result.arrivalNotificationStatus === "failed"
               ? `Retry failed${result.arrivalNotificationError ? `: ${result.arrivalNotificationError}` : "."}`
               : "Arrival notification retry finished.",

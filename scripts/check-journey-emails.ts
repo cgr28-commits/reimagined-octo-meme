@@ -10,7 +10,8 @@
  *  J4 held emails are re-checked before sending and are never reported as sent: a reminder is
  *     skipped if the pickup changed, the booking was cancelled or the pickup time passed; driver
  *     details are skipped once another driver is assigned; "on the way" / "arrived" are skipped
- *     once the journey moved on, and never after 30 minutes;
+ *     once the journey moved on, and never after 30 minutes; held status emails show as "queued"
+ *     (awaiting delivery) on the dashboard, never "sent" or "failed";
  *  J5 rollback while held sends one copy.
  *
  * Run: npx tsx scripts/check-journey-emails.ts
@@ -327,12 +328,14 @@ async function main() {
     const mark = await sendCustomerDriverDetailsOnAccept(env as never, { ...d, driverName: "Mark", driverEmail: "mark@example.com" });
     const ann = await sendCustomerDriverDetailsOnAccept(env as never, { ...d, driverName: "Ann", driverEmail: "ann@example.com" });
     assert.equal(mark.sent, false); assert.equal(ann.sent, false, "held: not reported as sent");
+    assert.equal(ann.sent === false && ann.reason, "queued", "held driver details: queued, not failed");
     assert.equal((await sendCustomerDriverDetailsOnAccept(env as never, { ...d, driverName: "Ann", driverEmail: "ann@example.com" })).reason, "already_sent", "held counts as handed over: no second copy");
     // Status emails held: one stays at that stage, one moves on.
     const base = JSON.parse(kv.get("track:job:held-same")!) as TrackingJobRecord;
     const stay = await sendArrivalNotificationIfNeeded(env as never, { ...base, journeyStatus: "arrived_pickup", arrivedPickupAt: now().toISOString() });
-    assert.equal(stay.arrivalNotificationStatus, "failed", "held: never reported as sent");
-    assert.match(String(stay.arrivalNotificationError), /Held by the Email Centre/);
+    assert.equal(stay.arrivalNotificationStatus, "queued", "held: shown as queued (awaiting delivery), never as sent or failed");
+    assert.match(String(stay.arrivalNotificationError), /Queued — awaiting delivery/);
+    assert.equal(stay.arrivalNotificationSentAt, undefined, "no sent time while queued");
     kv.set("track:job:held-same", JSON.stringify({ ...base, journeyStatus: "arrived_pickup" }));
     const moved = JSON.parse(kv.get("track:job:held-moved")!) as TrackingJobRecord;
     await sendOnTheWayNotificationIfNeeded(env as never, { ...moved, journeyStatus: "tracking", trackingStartedAt: now().toISOString() });
@@ -354,6 +357,8 @@ async function main() {
     assert.equal(await centralEmailStatus(env, ak), "accepted", "the current driver's details are sent once");
     assert.equal(await st("driver-arrived-held-same"), "accepted", "still at the pickup: arrived sent once");
     assert.equal(await st("driver-on_the_way-held-moved"), "skipped", "journey moved on: 'on the way' never sent late");
+    const upgraded = await sendArrivalNotificationIfNeeded(env as never, stay);
+    assert.equal(upgraded.arrivalNotificationStatus, "sent", "once delivered to the provider, a repeat check shows sent");
     for (const p of ["journey-reminder-held-same-", "driver-arrived-held-same"]) assert.equal(centreCalls.filter((c) => c.key.startsWith(p)).length, 1, `${p}: one copy`);
     // Never after 30 minutes, and never after the pickup time.
     clearDays();

@@ -57,7 +57,7 @@ export type CustomerDriverDetailsInput = {
 
 export type CustomerDriverDetailsResult =
   | { sent: true }
-  | { sent: false; reason: "owner" | "already_sent" | "no_customer_email" | "no_driver" | "no_store" | "send_failed"; error?: string };
+  | { sent: false; reason: "owner" | "already_sent" | "no_customer_email" | "no_driver" | "no_store" | "send_failed" | "queued"; error?: string };
 
 type Env = WorkerEmailEnv & WhatsAppTemplateEnv & { TRACKING_STORE?: KVNamespace };
 
@@ -230,6 +230,7 @@ export async function sendCustomerDriverDetailsOnAccept(
     return { sent: false, reason: "send_failed", error: result.error };
   }
   await store.put(markerKey, new Date().toISOString(), { expirationTtl: MARKER_TTL_SECONDS });
-  if (!result.sent) return { sent: false, reason: "send_failed", error: result.error };
+  // Queued: awaiting delivery by the Email Centre — never reported as sent or as failed.
+  if (!result.sent) return { sent: false, reason: "queued", error: result.error };
   return { sent: true };
 }

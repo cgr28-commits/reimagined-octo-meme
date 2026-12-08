@@ -50,7 +50,7 @@ export async function sendJourneyEmailViaCentre(
   });
   if (["accepted", "delivered", "delivery_delayed"].includes(r.status)) return { sent: true, held: false };
   if (["queued", "sending", "uncertain"].includes(r.status)) {
-    return { sent: false, held: true, error: `Held by the Email Centre (${r.status}) — sent once after its checks; check the Email Centre before resending` };
+    return { sent: false, held: true, error: `Queued — awaiting delivery by the Email Centre (${r.status}); it is sent once, after its checks` };
   }
   return { sent: false, held: false, error: `Email Centre: ${r.status}${r.error ? ` (${r.error})` : ""}` };
 }

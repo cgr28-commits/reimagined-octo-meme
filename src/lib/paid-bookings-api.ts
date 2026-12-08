@@ -106,7 +106,7 @@ export type OwnerPaidBookingSummary = Pick<
   trackingStoppedAt?: string;
   outboundLeg?: OwnerJourneyLegSnapshot;
   returnLeg?: OwnerJourneyLegSnapshot;
-  arrivalNotificationStatus?: "sent" | "failed" | "not_configured" | "skipped" | string;
+  arrivalNotificationStatus?: "sent" | "queued" | "failed" | "not_configured" | "skipped" | string;
   arrivalNotificationSentAt?: string;
   arrivalNotificationProvider?: "email" | "sms" | "whatsapp" | string;
   arrivalNotificationError?: string;
