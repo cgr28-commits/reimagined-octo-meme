@@ -1012,6 +1012,9 @@ async function main() {
       // Stage 2 group 2 part 1 (owner order, 7 Dec 2026): personalised quote / payment-link emails.
       "workers/addresses/src/a2a-quote-handlers.ts",
       "workers/addresses/src/short-notice-handlers.ts",
+      // Stage 7 (owner priority, 8 Dec 2026): automatic acknowledgement of customer emails ("inbound_ack").
+      "workers/addresses/src/inbound-acknowledgement.ts",
+      "workers/addresses/src/owner-inbox-handlers.ts",
     ].sort(),
     `only the Email Centre itself and the approved migrated senders: ${users.join(", ")}`,
   );

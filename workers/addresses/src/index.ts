@@ -5410,7 +5410,7 @@ export default {
     // Server-to-server from Meta — no CORS, signature-verified inside.
     // Resend "email.received" webhook for the owner inbox (server-to-server, signature checked).
     if (url.pathname === "/inbound/resend" && request.method === "POST") {
-      return handleResendInboundWebhook(request, env);
+      return handleResendInboundWebhook(request, env, fetch, emailCentreDeps(env));
     }
     // Deposit bookings: customer pay link for the card balance + SumUp return.
     if (url.pathname === "/card-balance/pay" && request.method === "GET") {

@@ -31,6 +31,8 @@ import {
 } from "../shared/owner-inbox";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { notifyOwnerPush, pushNoticeForInboundEmail } from "./owner-push";
+import { maybeAcknowledgeInboundEmail } from "./inbound-acknowledgement";
+import type { EmailCentreDeps, EmailCentreEnv } from "./email-centre";
 import { listCustomerBookingRefs } from "./customer-account-store";
 import { ensureManageBookingToken, getPaidBookingRecord } from "./paid-booking-store";
 import {
@@ -110,6 +112,8 @@ export async function handleResendInboundWebhook(
   request: Request,
   env: OwnerInboxEnv,
   fetchImpl: FetchLike = fetch,
+  /** Email Centre dependencies for the automatic acknowledgement (stage 7; off unless live). */
+  ackDeps?: EmailCentreDeps,
 ): Promise<Response> {
   const store = env.TRACKING_STORE;
   if (!store) return new Response("not configured", { status: 503 });
@@ -159,6 +163,10 @@ export async function handleResendInboundWebhook(
     text: message.text,
   });
   if (notice) await notifyOwnerPush(env, notice, fetchImpl as typeof fetch).catch(() => undefined);
+  // Automatic branded acknowledgement (only once "inbound_ack" is live). Never blocks storing.
+  if (ackDeps) {
+    await maybeAcknowledgeInboundEmail(env as OwnerInboxEnv & EmailCentreEnv, ackDeps, { message, data: full, emailId }).catch(() => undefined);
+  }
   return new Response("stored", { status: 200 });
 }
 
