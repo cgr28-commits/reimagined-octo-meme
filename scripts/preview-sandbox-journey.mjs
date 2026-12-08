@@ -51,14 +51,18 @@ export async function runSandboxJourney(options = {}) {
   const WORKER = (process.env.PREVIEW_WORKER_URL || "").replace(/\/+$/, "");
   const SITE_ORIGIN = (process.env.PREVIEW_SITE_ORIGIN || "https://matni-bespoke-preview.pages.dev").replace(/\/+$/, "");
   const OWNER_KEY = (process.env.PREVIEW_OWNER_KEY || "").trim();
-  const TESTER = (process.env.PREVIEW_TESTER_EMAIL || "").split(",")[0].trim().toLowerCase();
+  // BESPOKE_PREVIEW_TESTER_EMAIL may list several inbox addresses (comma-separated, e.g. an alias that
+  // reaches the same inbox). The preview's daily limit per address is never changed: when one address has
+  // used its allowance the run moves to the next listed address.
+  const TESTERS = (process.env.PREVIEW_TESTER_EMAIL || "").split(",").map((a) => a.trim().toLowerCase()).filter(Boolean);
+  let TESTER = TESTERS[0] || "";
   const STRIPE_KEY = (process.env.STRIPE_TEST_SECRET_KEY || "").trim();
   const OUT_DIR = path.resolve(process.env.SITE_OUT_DIR || "out");
   const RUN_TAG = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT || "1"}` : `local-${Date.now()}`;
 
   /** @type {{ name: string, outcome: "PASS" | "FAIL" | "NOT TESTED", detail: string }[]} */
   const results = [];
-  const secrets = [OWNER_KEY, TESTER, STRIPE_KEY].filter((s) => s.length >= 4);
+  const secrets = [OWNER_KEY, ...TESTERS, STRIPE_KEY].filter((s) => s.length >= 4);
   const safe = (text) => secrets.reduce((acc, s) => acc.split(s).join("***"), String(text));
   const record = (name, outcome, detail = "") => {
     results.push({ name, outcome, detail: safe(detail) });
@@ -148,7 +152,7 @@ export async function runSandboxJourney(options = {}) {
       }
     }
     if (!reference) {
-      const created = await api("POST", "/bespoke-quotes/request", {
+      const createRequest = () => api("POST", "/bespoke-quotes/request", {
         body: {
           category: "event",
           customerName: "Sandbox Journey Test",
@@ -174,7 +178,14 @@ export async function runSandboxJourney(options = {}) {
           turnstileToken: "XXXX.DUMMY.TOKEN.XXXX",
         },
       });
-      need(created.status !== 429, "the preview's daily limit of test requests for the tester inbox is used up; run again tomorrow");
+      let created = await createRequest();
+      for (const next of TESTERS.slice(TESTERS.indexOf(TESTER) + 1)) {
+        if (created.status !== 429) break;
+        TESTER = next;
+        need(!/@myairporttaxini\.co\.uk$/.test(TESTER), "The tester inbox must not be a business mailbox. Nothing was done.");
+        created = await createRequest();
+      }
+      need(created.status !== 429, "the preview's daily limit of test requests for the tester inbox is used up on every listed address; run again tomorrow or add another alias to BESPOKE_PREVIEW_TESTER_EMAIL");
       need([200, 201].includes(created.status) && created.json?.reference, `the request was refused (HTTP ${created.status}${created.json?.errors ? `: ${Object.keys(created.json.errors).join(", ")}` : ""})`);
       reference = created.json.reference;
       record("Request", "PASS", `${reference}: to the event at 18:30, collection at 00:45 the next day to a different address`);
