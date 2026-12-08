@@ -24,6 +24,15 @@ used while the Events request pages are switched on (its title and H1 do not cha
 owner switches Events on, and a draft page is never public. No other page's SEO may change. Switches,
 journeys, emails and the rebuild token are described in `docs/events-activation-and-publishing.md`.
 
+**Concerts & Events product decisions (owner, 8 Dec 2026 — every session must follow these):**
+- Concerts & Events is **personalised quotation only**. Removing the Events instant quote calculator was
+  intentional: **do not restore it**. The homepage and airport instant quote calculators stay unchanged.
+- The request form keeps Address / Hotel / Airport options, separate outbound and return journey details,
+  and collections after midnight. Prices are set manually by the owner in the Owner Dashboard.
+- Individual SEO landing pages only for events the owner specifically selects and approves. Keep the
+  existing Garth Brooks landing page and the automatic website rebuild.
+- Only one Claude session changes this repository at a time; check open PRs and recent merges first.
+
 The SEO stability period began on **26 November 2026**. It stays active until the owner explicitly
 authorises its removal after the SEO review on 7 January 2027.
 - **7 January 2027 is a review checkpoint, not an expiry date.** Do not treat the freeze as lifted
