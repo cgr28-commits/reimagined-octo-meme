@@ -54,6 +54,10 @@ import {
   type SumUpCheckoutDetails,
 } from "../shared/sumup-checkout";
 import { formatUkDateTime } from "../shared/uk-time";
+import { buildCardBalanceBrandedEmail, CARD_BALANCE_EMAIL_TYPE } from "../shared/transactional-emails-branded";
+import { routeToEmailCentre, type EmailCentreEnv } from "./email-centre";
+import { sendJourneyEmailViaCentre } from "./journey-email-centre";
+import { emailCentreDeps } from "./email-centre-wiring";
 import { getPaidBookingRecord, savePaidBookingRecord } from "./paid-booking-store";
 import {
   trySendOwnerOperationalEmail,
@@ -291,16 +295,45 @@ async function sendCustomer(
   balanceGbp: number,
   payUrl?: string,
   idempotencySuffix = "",
-): Promise<boolean> {
+): Promise<boolean | "queued"> {
   const email = buildCardBalanceCustomerEmail({ kind, record, balanceGbp, payUrl });
+  const key = `card-balance:${kind}:${record.paymentReference}${idempotencySuffix}`;
+  // Email migration stage 8: branded, through the Email Centre once "card_balance" is live. Same
+  // key as the existing sender (one email each). A held payment request is re-checked (never once
+  // paid or cancelled) and never sent after the cancellation deadline; a held email is "queued".
+  if (routeToEmailCentre(env as unknown as EmailCentreEnv, CARD_BALANCE_EMAIL_TYPE, { to: record.customerEmail, isTest: false })) {
+    const schedule = cardBalanceSchedule(record.tripDate, record.tripTime);
+    const r = await sendJourneyEmailViaCentre(env, emailCentreDeps(env), {
+      type: CARD_BALANCE_EMAIL_TYPE,
+      sendKey: key,
+      to: record.customerEmail,
+      ...(record.customerName ? { toName: record.customerName } : {}),
+      ref: record.customerReference || record.paymentReference,
+      email: buildCardBalanceBrandedEmail(email, kind, payUrl),
+      ...(kind !== "paid" && schedule ? { notAfter: schedule.cancelAt.toISOString(), relevance: { kind: CARD_BALANCE_DUE_RELEVANCE, ref: record.paymentReference } } : {}),
+    });
+    return r.sent ? true : r.held ? "queued" : false;
+  }
   const sent = await trySendResendOnlyCustomerEmail(env, {
     to: record.customerEmail,
     subject: email.subject,
     body: email.text,
     htmlBody: email.html,
-    idempotencyKey: `card-balance:${kind}:${record.paymentReference}${idempotencySuffix}`,
+    idempotencyKey: key,
   });
   return sent.sent;
+}
+
+export const CARD_BALANCE_DUE_RELEVANCE = "card_balance_due";
+
+/** Held balance request: only while the balance is still due on a booking that is still booked. */
+export async function cardBalanceStillDue(store: KVNamespace, paymentReference: string): Promise<{ ok: boolean; reason?: string }> {
+  const record = await getPaidBookingRecord(store, paymentReference);
+  if (!record) return { ok: false, reason: "booking not found" };
+  const status = record.cardBalance?.status;
+  if (status === "paid" || status === "cancelled_unpaid" || status === "refunded") return { ok: false, reason: `balance ${status}` };
+  if (record.cancelledAt || record.status === "cancelled" || record.status === "refunded") return { ok: false, reason: "booking cancelled" };
+  return { ok: true };
 }
 
 async function sendOwner(env: CardBalanceEnv, subject: string, lines: string[]): Promise<void> {
@@ -574,6 +607,8 @@ export async function refundPaidCardBalanceBeforeCancel(
 export type CardBalanceCronResult = {
   checked: number;
   linksSent: number;
+  /** Handed to the Email Centre and awaiting delivery (never counted as sent). */
+  queued?: number;
   reminders: number;
   paid: number;
   cancelled: number;
@@ -696,16 +731,21 @@ export async function processCardBalanceQueue(
 
       if (!state?.linkSentAt) {
         actions++;
-        if (await sendCustomer(fullEnv, record, "link", balance, payUrl)) {
+        const sent = await sendCustomer(fullEnv, record, "link", balance, payUrl);
+        if (sent) {
+          // Queued counts as handed over (the Email Centre sends it once); never counted as sent.
           await saveState(store, record, { status: "link_sent", linkSentAt: now.toISOString() });
-          result.linksSent++;
+          if (sent === true) result.linksSent++;
+          else result.queued = (result.queued ?? 0) + 1;
         } else result.errors++;
         changed = true;
       } else if (t >= schedule.finalWarningAt.getTime() && !state.finalWarningSentAt) {
         actions++;
-        if (await sendCustomer(fullEnv, record, "final", balance, payUrl)) {
+        const sent = await sendCustomer(fullEnv, record, "final", balance, payUrl);
+        if (sent) {
           await saveState(store, record, { finalWarningSentAt: now.toISOString() });
-          result.reminders++;
+          if (sent === true) result.reminders++;
+          else result.queued = (result.queued ?? 0) + 1;
           await sendOwner(fullEnv, `Heads-up: balance still unpaid — cancels ${formatUkInstant(schedule.cancelAt)} — ${record.customerName}`, [
             `The customer hasn't paid the card balance yet. They've had a final reminder. If it's still unpaid at ${formatUkInstant(schedule.cancelAt)} the booking is cancelled automatically and the deposit refunded.`,
             "You may want to give them a call.",
@@ -716,9 +756,11 @@ export async function processCardBalanceQueue(
         changed = true;
       } else if (t >= schedule.reminderAt.getTime() && !state.reminderSentAt && !state.finalWarningSentAt) {
         actions++;
-        if (await sendCustomer(fullEnv, record, "reminder", balance, payUrl)) {
+        const sent = await sendCustomer(fullEnv, record, "reminder", balance, payUrl);
+        if (sent) {
           await saveState(store, record, { reminderSentAt: now.toISOString() });
-          result.reminders++;
+          if (sent === true) result.reminders++;
+          else result.queued = (result.queued ?? 0) + 1;
         } else result.errors++;
         changed = true;
       }

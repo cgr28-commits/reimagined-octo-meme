@@ -304,7 +304,7 @@ async function main() {
     assert.equal(refunds.match(/sendRefundEmailViaCentre\(env, \{/g)?.length, 1, "one hand-over point for cancellation / refund emails");
     assert.match(refunds, /routeToEmailCentre\(env as unknown as EmailCentreEnv, centreType, \{ to: record\.customerEmail, isTest: false \}\)\s*\? await sendRefundEmailViaCentre/, "either the Email Centre or the existing sender, never both");
     assert.match(refunds, /const centreType = input\.cancelBooking \|\| cancelledLeg \? CANCELLATION_EMAIL_TYPE : REFUND_EMAIL_TYPE;/, "a cancelled journey is always a cancellation email");
-    assert.match(refunds, /buildCancellationRefundBrandedEmail\(emailBundle\.customer, \{\s*cancelBooking: input\.cancelBooking,\s*\.\.\.\(cancelledLeg \? \{ cancelledLeg \} : \{\}\),\s*cancelledLegsAfter: record\.cancelledLegs \?\? \[\],/, "the engine's own facts decide which journey is cancelled");
+    assert.match(refunds, /buildCancellationRefundBrandedEmail\(customerExisting, \{\s*cancelBooking: input\.cancelBooking,\s*\.\.\.\(cancelledLeg \? \{ cancelledLeg \} : \{\}\),\s*cancelledLegsAfter: record\.cancelledLegs \?\? \[\],/, "the engine's own facts decide which journey is cancelled");
     assert.match(refunds, /sendKey: `refund-email-\$\{record\.paymentReference\}-\$\{input\.auditId\}`/, "one email per refund action");
     assert.match(refunds, /const suppressCustomerEmails = record\.isRefundTest === true;/, "refund tests still never email the customer");
     const bespoke = readFileSync("workers/addresses/src/bespoke-quote-handlers.ts", "utf8");
@@ -339,6 +339,25 @@ async function main() {
     void sendCentralEmail;
   }
   console.log("OK  X4 on: one per refund action; held = pending (never sent), always delivered once; rollback one copy");
+  console.log("=== X5. One journey cancelled with no refund (owner decision, 8 Dec 2026) ===");
+  {
+    const old = buildCustomerCancellationEmails(d({ ...LEG, refundAmount: "£0.00", refundAmountValue: 0, cumulativeRefunded: "£0.00", remainingPaid: "£35.00", cancelledLeg: "return" } as never)).customer;
+    assert.equal(old, null, "the existing builder sends nothing for this case");
+    const b = buildCancellationRefundBrandedEmail(
+      { subject: "", text: "Hi Jordan,\n\nCustomer: Jordan Ellis\nBooking reference: MAT-9100", html: "" } as never,
+      { cancelBooking: false, cancelledLeg: "return", cancelledLegsAfter: ["return"], outbound: OUT, return: RET, refundAmountValue: 0, cumulativeRefundedValue: 0, originalAmountValue: 35, bookingReference: "MAT-9100" },
+    );
+    assert.equal(b.subject, "Return Journey Cancelled – MAT-9100");
+    assert.ok(b.text.includes("Your return journey on 13-10-2026 at 18:30, George Best Belfast City Airport → Belfast City Centre has been cancelled."));
+    assert.ok(b.text.includes("No refund is due for this journey."), "confirms no refund is due");
+    assert.ok(b.text.includes("Your outbound journey on 06-10-2026 at 12:55, Belfast City Centre → George Best Belfast City Airport is still booked as scheduled."));
+    assert.match(b.text, /^Return journey cancelled · no refund due$/m);
+    assert.ok(!/refund issued|refunded/i.test(b.text), "never claims a refund");
+    const refunds = readFileSync("workers/addresses/src/refund-handlers.ts", "utf8");
+    assert.match(refunds, /!emailBundle\.customer &&\s*cancelledLeg &&\s*input\.refundAmount <= 0 &&\s*routeToEmailCentre\(env as unknown as EmailCentreEnv, CANCELLATION_EMAIL_TYPE/, "only through the Email Centre");
+    assert.match(refunds, /if \(customerExisting && !suppressCustomerEmails\)/, "£1 Refund Tests still never email the customer");
+  }
+  console.log("OK  X5 one journey cancelled, no refund: names it, no refund due, other journey still booked");
   console.log("\nAll cancellation and refund email checks passed.");
 }
 

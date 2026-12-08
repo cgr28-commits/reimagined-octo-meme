@@ -137,6 +137,8 @@ export type ShortNoticeBookingRecord = {
   responseExpiredAt?: string;
   /** Set after the one customer expiry email is sent. */
   responseExpiryEmailSentAt?: string;
+  /** Expiry email handed to the Email Centre and awaiting delivery (never shown as sent). */
+  responseExpiryEmailQueuedAt?: string;
   /**
    * Why payment was held for Owner approval.
    * Older records may include luggage_capacity. New bookings do not add it.
@@ -146,6 +148,8 @@ export type ShortNoticeBookingRecord = {
   history?: ShortNoticeHistoryEvent[];
   /** Set when the customer decline/no-availability email was sent. */
   declineEmailSentAt?: string;
+  /** Decline email handed to the Email Centre and awaiting delivery (never shown as sent). */
+  declineEmailQueuedAt?: string;
   createdAt: string;
   updatedAt: string;
   approvedAt?: string;

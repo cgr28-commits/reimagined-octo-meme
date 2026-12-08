@@ -155,7 +155,7 @@ export function buildCancellationRefundBrandedEmail(existing: Existing, context?
     const refundLine = p.paragraphs.find((x) => /^A refund of /.test(x));
     const paragraphs = [
       `Your ${leg} journey on ${describe(cancelled)} has been cancelled.`,
-      ...(refundLine ? [refundLine] : c.refundAmountValue > 0 ? [] : ["No refund has been issued for this journey."]),
+      ...(refundLine ? [refundLine] : c.refundAmountValue > 0 ? [] : ["No refund is due for this journey."]),
       bothCancelled
         ? `Your ${other} journey was cancelled earlier, so your whole booking is now cancelled.`
         : `Your ${other} journey on ${describe(remaining)} is still booked as scheduled.`,
@@ -168,7 +168,7 @@ export function buildCancellationRefundBrandedEmail(existing: Existing, context?
       preheader: paragraphs[0],
       eyebrow: bothCancelled ? "Cancellation confirmed" : "Journey cancelled",
       headline: p.first ? `Hi ${p.first}` : "Your cancellation",
-      status: { text: `${bothCancelled ? "Booking cancelled" : `${Leg} journey cancelled`} · ${refund}`, tone: "info" },
+      status: { text: `${bothCancelled ? "Booking cancelled" : `${Leg} journey cancelled`} · ${refund === "no refund issued" ? "no refund due" : refund}`, tone: "info" },
       paragraphs,
       journeys: {
         title: "Your journeys",

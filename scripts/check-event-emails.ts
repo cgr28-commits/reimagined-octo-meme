@@ -13,7 +13,7 @@
  *  E4 a held email re-checks the quotation / booking first: expired, superseded, paid, declined
  *     or cancelled → never sent;
  *  E5 Golf and Business Class emails never use these templates;
- *  E6 production settings do not switch the new types on (the frozen senders and templates are
+ *  E6 production has both types live (owner approval, 8 Dec 2026) (the frozen senders and templates are
  *     guarded separately by check:email-foundations, in the same release gate).
  *
  * Run: npx tsx scripts/check-event-emails.ts
@@ -473,8 +473,8 @@ async function main() {
     const wrangler = read("workers/addresses/wrangler.toml");
     const live = /^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"$/m.exec(wrangler)?.[1] ?? "";
     assert.ok(live.length > 0, "production live types are set");
-    assert.ok(!live.split(",").includes(EVENT_QUOTATION_EMAIL_TYPE), "event_quotation is NOT live in production (owner approval needed)");
-    assert.ok(!live.split(",").includes(EVENT_CONFIRMATION_EMAIL_TYPE), "event_confirmation is NOT live in production (owner approval needed)");
+    assert.ok(live.split(",").includes(EVENT_QUOTATION_EMAIL_TYPE), "event_quotation is live in production (owner approval, 8 Dec 2026)");
+    assert.ok(live.split(",").includes(EVENT_CONFIRMATION_EMAIL_TYPE), "event_confirmation is live in production (owner approval, 8 Dec 2026)");
     // The exact approved list and the frozen senders/templates are guarded by check:email-foundations
     // (the email migration's own guard, in the same release gate). Not repeated here, so that the
     // migration's later stages never need to edit this Events check.

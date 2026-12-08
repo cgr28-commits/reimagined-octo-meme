@@ -205,7 +205,9 @@ EMAIL_CENTRE_ENABLED = "1"
 # updated_confirmation + golf_booking_confirmation + business_class_booking_confirmation (stage 7,
 # owner approval 8 Dec 2026): the updated booking confirmation (amendments and owner resends) and the
 # Golf / Business Class confirmations after payment. Remove any one to roll back NEW emails.
-EMAIL_CENTRE_LIVE_TYPES = "golf_ack,business_class_ack,event_ack,google_review,short_notice_received,quote_saved,short_notice_payment,short_notice_alternative,personal_quote,inbound_ack,golf_quotation,business_class_quotation,golf_quotation_expired,business_class_quotation_expired,quote_followup,paid_confirmation,journey_reminder,driver_details,driver_on_the_way,driver_arrived,airport_collection,cancellation_confirmation,refund_confirmation,golf_cancellation,updated_confirmation,golf_booking_confirmation,business_class_booking_confirmation"
+# card_balance + short_notice_declined + event_quotation + event_confirmation (stage 8, owner approval
+# 8 Dec 2026). The account sign-in code is never sent through the Email Centre (owner decision).
+EMAIL_CENTRE_LIVE_TYPES = "golf_ack,business_class_ack,event_ack,google_review,short_notice_received,quote_saved,short_notice_payment,short_notice_alternative,personal_quote,inbound_ack,golf_quotation,business_class_quotation,golf_quotation_expired,business_class_quotation_expired,quote_followup,paid_confirmation,journey_reminder,driver_details,driver_on_the_way,driver_arrived,airport_collection,cancellation_confirmation,refund_confirmation,golf_cancellation,updated_confirmation,golf_booking_confirmation,business_class_booking_confirmation,card_balance,short_notice_declined,event_quotation,event_confirmation"
 # Public Events page list (/events/public) without the bespoke request forms (owner, 15 Nov 2026).
 EVENTS_HUB_PUBLIC = "1"
 # Phone receptionist: allow Send Booking Link + Provisional Booking on live Fonio tools.

@@ -111,6 +111,9 @@ import {
 } from "./worker-email";
 
 import { routeToEmailCentre, sendCentralEmail, type EmailCentreDeps, type EmailCentreEnv } from "./email-centre";
+import { buildShortNoticeDeclinedBrandedEmail, SHORT_NOTICE_DECLINED_EMAIL_TYPE } from "../shared/transactional-emails-branded";
+import { sendJourneyEmailViaCentre } from "./journey-email-centre";
+import { emailCentreDeps } from "./email-centre-wiring";
 import { buildShortNoticeRequestReceivedBrandedEmail, SHORT_NOTICE_RECEIVED_EMAIL_TYPE } from "../shared/short-notice-received-branded";
 
 import {
@@ -384,10 +387,56 @@ export async function sendAlternativeOfferEmail(
   return { sent: result.sent, error: result.error };
 }
 
+/**
+ * Email migration stage 8: "Booking Request Unavailable" (decline or no response in time), branded,
+ * through the Email Centre once "short_notice_declined" is live. One email per request (a
+ * request is either declined or expired, never both). A held one is only sent while the request
+ * is still declined / expired (never after it was approved or paid) and is reported as queued.
+ */
+async function sendUnavailableEmail(
+  env: WorkerEmailEnv,
+  record: ShortNoticeBookingRecord,
+  email: { subject: string; text: string; html: string },
+): Promise<{ sent: boolean; queued?: boolean; error?: string }> {
+  const to = record.booking.customerEmail.trim();
+  if (routeToEmailCentre(env as unknown as EmailCentreEnv, SHORT_NOTICE_DECLINED_EMAIL_TYPE, { to, isTest: false })) {
+    const r = await sendJourneyEmailViaCentre(env, emailCentreDeps(env), {
+      type: SHORT_NOTICE_DECLINED_EMAIL_TYPE,
+      sendKey: `short-notice-unavailable-${record.reference}`,
+      to,
+      ...(record.booking.customerName ? { toName: record.booking.customerName } : {}),
+      ref: record.reference,
+      email: buildShortNoticeDeclinedBrandedEmail(email),
+      relevance: { kind: SHORT_NOTICE_UNAVAILABLE_RELEVANCE, ref: record.reference },
+    });
+    return r.sent ? { sent: true } : r.held ? { sent: false, queued: true, error: r.error } : { sent: false, error: r.error };
+  }
+  const result = await trySendBrandedCustomerEmail(env, {
+    to,
+    toName: record.booking.customerName,
+    subject: email.subject,
+    body: email.text,
+    htmlBody: email.html,
+  });
+  return { sent: result.sent, error: result.error };
+}
+
+export const SHORT_NOTICE_UNAVAILABLE_RELEVANCE = "short_notice_unavailable";
+
+/** Held "unavailable" email: only while the request is still declined or expired. */
+export async function shortNoticeStillUnavailable(store: KVNamespace, reference: string): Promise<{ ok: boolean; reason?: string }> {
+  const record = await getShortNoticeByReference(store, reference);
+  if (!record) return { ok: false, reason: "request not found" };
+  if (record.paidAt) return { ok: false, reason: "paid" };
+  return record.status === "SHORT_NOTICE_DECLINED" || isShortNoticeResponseExpiredRecord(record)
+    ? { ok: true }
+    : { ok: false, reason: `request is now ${record.status}` };
+}
+
 async function sendDeclineEmail(
   env: ShortNoticeEnv,
   record: ShortNoticeBookingRecord,
-): Promise<{ sent: boolean; error?: string }> {
+): Promise<{ sent: boolean; queued?: boolean; error?: string }> {
   if (!isValidCustomerEmail(record.booking.customerEmail)) {
     return { sent: false, error: "Customer email is missing or invalid." };
   }
@@ -400,14 +449,7 @@ async function sendDeclineEmail(
     tripTime: record.originalRequestedTime ?? record.booking.tripTime,
     reference: record.reference,
   });
-  const result = await trySendBrandedCustomerEmail(env, {
-    to: record.booking.customerEmail.trim(),
-    toName: record.booking.customerName,
-    subject: email.subject,
-    body: email.text,
-    htmlBody: email.html,
-  });
-  return { sent: result.sent, error: result.error };
+  return sendUnavailableEmail(env, record, email);
 }
 
 function decisionInFlightError(existingAction?: ShortNoticeDecisionAction): {
@@ -429,7 +471,7 @@ function decisionInFlightError(existingAction?: ShortNoticeDecisionAction): {
 async function sendResponseExpiryEmail(
   env: WorkerEmailEnv,
   record: ShortNoticeBookingRecord,
-): Promise<{ sent: boolean; error?: string }> {
+): Promise<{ sent: boolean; queued?: boolean; error?: string }> {
   if (!isValidCustomerEmail(record.booking.customerEmail)) {
     return { sent: false, error: "Customer email is missing or invalid." };
   }
@@ -444,14 +486,7 @@ async function sendResponseExpiryEmail(
     tripTime: record.booking.tripTime,
     reference: record.reference,
   });
-  const result = await trySendBrandedCustomerEmail(env, {
-    to: record.booking.customerEmail.trim(),
-    toName: record.booking.customerName,
-    subject: email.subject,
-    body: email.text,
-    htmlBody: email.html,
-  });
-  return { sent: result.sent, error: result.error };
+  return sendUnavailableEmail(env, record, email);
 }
 
 /**
@@ -483,17 +518,18 @@ async function sendResponseExpiryEmailOnce(
     return { record: latest, sent: false };
   }
   const latest = (await getShortNoticeByReference(store, record.reference)) ?? record;
-  if (!isShortNoticeResponseExpiredRecord(latest) || latest.responseExpiryEmailSentAt) {
+  if (!isShortNoticeResponseExpiredRecord(latest) || latest.responseExpiryEmailSentAt || latest.responseExpiryEmailQueuedAt) {
     return { record: latest, sent: false };
   }
   const send = await sendResponseExpiryEmail(env, latest);
-  if (!send.sent) {
+  if (!send.sent && !send.queued) {
     await store.delete(key);
     return { record: latest, sent: false };
   }
   const stamped: ShortNoticeBookingRecord = {
     ...latest,
-    responseExpiryEmailSentAt: new Date().toISOString(),
+    // Queued: handed to the Email Centre (sent once after its checks), never recorded as sent.
+    ...(send.sent ? { responseExpiryEmailSentAt: new Date().toISOString() } : { responseExpiryEmailQueuedAt: new Date().toISOString() }),
     updatedAt: new Date().toISOString(),
   };
   await saveShortNoticeBooking(store, stamped);
@@ -2136,10 +2172,10 @@ export async function handleOwnerDeclineShortNotice(
   // acceptance after this decline has already been stored.
   await saveShortNoticeBooking(env.TRACKING_STORE, record);
   const latest = (await getShortNoticeByReference(env.TRACKING_STORE, reference)) ?? record;
-  if (!latest.declineEmailSentAt) {
+  if (!latest.declineEmailSentAt && !latest.declineEmailQueuedAt) {
     const send = await sendDeclineEmail(env, latest);
-    if (send.sent) {
-      record = { ...latest, declineEmailSentAt: nowIso, updatedAt: nowIso };
+    if (send.sent || send.queued) {
+      record = { ...latest, ...(send.sent ? { declineEmailSentAt: nowIso } : { declineEmailQueuedAt: nowIso }), updatedAt: nowIso };
       await saveShortNoticeBooking(env.TRACKING_STORE, record);
     } else {
       record = latest;
