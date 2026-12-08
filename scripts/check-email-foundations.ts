@@ -1027,6 +1027,8 @@ async function main() {
       "workers/addresses/src/journey-reminder-handlers.ts",
       // Stage 4b (owner approval, 8 Dec 2026): the airport collection information email.
       "workers/addresses/src/airport-pickup-reminder-handlers.ts",
+      // Stages 5 / 6 (owner order, 8 Dec 2026): cancellation and refund confirmations.
+      "workers/addresses/src/refund-handlers.ts",
     ].sort(),
     `only the Email Centre itself and the approved migrated senders: ${users.join(", ")}`,
   );
