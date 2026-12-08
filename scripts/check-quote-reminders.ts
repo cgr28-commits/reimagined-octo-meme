@@ -10,7 +10,9 @@
  *  R4 held emails: never sent late (one hour, held price, quote expiry); re-checked before sending:
  *     booked or expired quotes, lapsed held prices, customers who booked or reached payment, or a
  *     pickup too close → never sent;
- *  R5 rollback while held: no second copy from either sender.
+ *  R5 rollback while held: no second copy from either sender;
+ *  R6 owner rules: both saved-quote reminders stay off (the "no follow-up messages" promise); none
+ *     of the three types is live without the owner's approval.
  *
  * Run: npx tsx scripts/check-quote-reminders.ts
  */
@@ -31,7 +33,8 @@ import {
   QUOTE_REMINDER_FINAL_EMAIL_TYPE,
   QUOTE_REMINDER_FIRST_EMAIL_TYPE,
 } from "../shared/quote-reminders-branded";
-import { computeSavedQuoteExpiresAt, type SavedQuoteRecord } from "../shared/saved-quote";
+import { computeSavedQuoteExpiresAt, shouldSendFinalReminder, shouldSendFirstReminder, type SavedQuoteRecord } from "../shared/saved-quote";
+import { readFileSync } from "node:fs";
 import type { EmailRelevance } from "../workers/addresses/src/email-ledger-do";
 
 const kv = new Map<string, string>();
@@ -369,6 +372,22 @@ async function main() {
     assert.equal(oldCalls.length, beforeOld, "old sender not used for it");
   }
   console.log("OK  R5 rollback while held: one copy only");
+
+  console.log("=== R6. Owner rules (8 Dec 2026): saved-quote reminders stay off; nothing live without approval ===");
+  {
+    // "No follow-up messages" is promised in the Quote saved email: both reminders stay switched off.
+    for (const days of [0, 1, 3, 6, 13, 29]) {
+      const at = new Date(Date.now() + days * 86_400_000);
+      assert.equal(shouldSendFirstReminder(savedRecord(), at), false, "first reminder never due");
+      assert.equal(shouldSendFinalReminder(savedRecord(), at), false, "final reminder never due");
+    }
+    const live = (/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"$/m.exec(readFileSync("workers/addresses/wrangler.toml", "utf8"))?.[1] ?? "").split(",");
+    for (const t of [QUOTE_REMINDER_FIRST_EMAIL_TYPE, QUOTE_REMINDER_FINAL_EMAIL_TYPE]) assert.ok(!live.includes(t), `${t} is not live (needs the owner's explicit approval)`);
+    assert.ok(!live.includes(QUOTE_FOLLOWUP_EMAIL_TYPE), "quote_followup is not live until the owner decides on consent and opt-out");
+    const saved = readFileSync("shared/saved-quote-branded.ts", "utf8");
+    assert.match(saved, /No marketing subscription or follow-up messages\./, "the Quote saved email still promises no follow-up messages");
+  }
+  console.log("OK  R6 saved-quote reminders stay off; quote_followup not live until approved");
   console.log("\nAll quote reminder checks passed.");
 }
 
