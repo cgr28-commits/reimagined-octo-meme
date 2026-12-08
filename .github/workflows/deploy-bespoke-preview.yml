@@ -15,8 +15,13 @@
 #   BESPOKE_PREVIEW_TESTER_EMAIL       inbox allowed to receive preview emails (otherwise all are blocked)
 #   BESPOKE_PREVIEW_STRIPE_SECRET_KEY  Stripe TEST key (sk_test_… / rk_test_…)
 #   BESPOKE_PREVIEW_STRIPE_PUBLISHABLE_KEY  pk_test_…
-#   BESPOKE_PREVIEW_STRIPE_WEBHOOK_SECRET   whsec_… of a TEST-mode webhook endpoint
+#   BESPOKE_PREVIEW_STRIPE_WEBHOOK_SECRET   whsec_… of a TEST-mode webhook endpoint (optional: with the
+#                                      preview Stripe secret key set, the deploy creates the sandbox
+#                                      webhook for the preview Worker itself)
 #   BESPOKE_PREVIEW_RESEND_API_KEY     separate sending-only Resend key
+#
+# Concerts & Events sandbox journey (started by hand, sandbox_journey = true): one real booking through
+# the Stripe SANDBOX on this preview, with Stripe's published test card. See the sandbox-journey job.
 #
 # The website is behind a private link (scripts/bespoke-preview-gate.js) and is noindex.
 
@@ -43,6 +48,14 @@ run-name: "Deploy Bespoke Preview — resend_test=${{ inputs.resend_test || 'off
         description: "Diagnose the staging Worker only (no deploy, nothing sent)"
         type: boolean
         default: false
+      sandbox_journey:
+        description: "Events: after deploying, run one booking through the Stripe SANDBOX (test card only, tester inbox only)"
+        type: boolean
+        default: false
+      journey_only:
+        description: "Events: run the sandbox booking on the preview as it is now (no deploy)"
+        type: boolean
+        default: false
   push:
     branches:
       - claude/serene-hamilton-4c65sj
@@ -62,7 +75,7 @@ env:
 
 jobs:
   preview:
-    if: github.event_name != 'workflow_dispatch' || inputs.diagnose != true
+    if: github.event_name != 'workflow_dispatch' || (inputs.diagnose != true && inputs.journey_only != true)
     runs-on: ubuntu-latest
     outputs:
       worker_ready: ${{ steps.worker.outputs.url != '' }}
@@ -267,6 +280,41 @@ jobs:
           if [ "$CODE" != "401" ]; then echo "::error::Preview site is not behind the private link (HTTP $CODE)."; exit 1; fi
           echo "::notice::Private preview website: https://${SITE_HOST}/ (open with the private link)"
 
+      # Preview-specific Stripe TEST key (BESPOKE_PREVIEW_STRIPE_SECRET_KEY) and no webhook secret given:
+      # create the sandbox webhook endpoint for the preview Worker, exactly as the stripe-sandbox job
+      # below does for the staging key. The signing secret goes straight from Stripe's answer into the
+      # preview Worker; it is never printed or stored. A failure here never undoes the deploy.
+      - name: Stripe sandbox webhook for the preview Worker (preview Stripe key)
+        if: steps.ready.outputs.ready == 'true' && steps.worker.outputs.url != ''
+        working-directory: workers/addresses
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.STAGING_ACCOUNT_ID }}
+          SANDBOX_SECRET_KEY: ${{ secrets.BESPOKE_PREVIEW_STRIPE_SECRET_KEY }}
+          OWN_WEBHOOK_SECRET: ${{ secrets.BESPOKE_PREVIEW_STRIPE_WEBHOOK_SECRET }}
+          WORKER_URL: ${{ steps.worker.outputs.url }}
+        run: |
+          set -uo pipefail
+          if [ -z "${SANDBOX_SECRET_KEY:-}" ]; then echo "No BESPOKE_PREVIEW_STRIPE_SECRET_KEY: the preview webhook is left as it is."; exit 0; fi
+          if [ -n "${OWN_WEBHOOK_SECRET:-}" ]; then echo "BESPOKE_PREVIEW_STRIPE_WEBHOOK_SECRET is set: the owner's own webhook endpoint is used."; exit 0; fi
+          printf '%s' "$SANDBOX_SECRET_KEY" | grep -Eq '^(sk|rk)_test_' || { echo "::error::BESPOKE_PREVIEW_STRIPE_SECRET_KEY is not a Stripe TEST key."; exit 1; }
+          ENDPOINT="${WORKER_URL%/}/payments/stripe-webhook"
+          case "$ENDPOINT" in https://reimagined-octo-meme-bespoke-preview.*) ;; *) echo "::error::Unexpected preview Worker URL."; exit 1;; esac
+          warn() { echo "::warning::Stripe sandbox webhook not set for the preview Worker ($1). Payments still confirm through the page check. Use the sandbox's standard secret key, or add BESPOKE_PREVIEW_STRIPE_WEBHOOK_SECRET."; exit 0; }
+          LIST="$(curl -fsS -u "$SANDBOX_SECRET_KEY:" "https://api.stripe.com/v1/webhook_endpoints?limit=100")" || warn "the key cannot list webhook endpoints"
+          # One endpoint per preview URL: remove an older one (its secret cannot be read again), then create it.
+          for id in $(printf '%s' "$LIST" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{for(const e of JSON.parse(d).data)if(e.url===process.argv[1])console.log(e.id)})' "$ENDPOINT"); do
+            curl -fsS -u "$SANDBOX_SECRET_KEY:" -X DELETE "https://api.stripe.com/v1/webhook_endpoints/$id" >/dev/null || warn "an older endpoint could not be removed"
+          done
+          CREATED="$(curl -fsS -u "$SANDBOX_SECRET_KEY:" https://api.stripe.com/v1/webhook_endpoints \
+            -d url="$ENDPOINT" -d "enabled_events[]=checkout.session.completed" -d "enabled_events[]=checkout.session.async_payment_succeeded" \
+            -d "enabled_events[]=checkout.session.expired" -d "enabled_events[]=checkout.session.async_payment_failed" -d description="MATNI bespoke preview (sandbox)")" || warn "the endpoint could not be created"
+          SECRET="$(printf '%s' "$CREATED" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>process.stdout.write(JSON.parse(d).secret||""))')"
+          [ -n "$SECRET" ] || warn "Stripe did not return a signing secret"
+          echo "::add-mask::$SECRET"
+          printf '%s' "$SECRET" | npx wrangler secret put STRIPE_WEBHOOK_SECRET -c "$WRANGLER_CONFIG" >/dev/null || warn "the signing secret could not be saved on the preview Worker"
+          echo "::notice::Stripe sandbox webhook set for the preview Worker (preview Stripe key)."
+
   # Stripe SANDBOX keys from the protected "staging" environment (set up for the earlier payment
   # staging). Only this small job runs in that environment, because its Cloudflare token is limited
   # to Workers. The owner approves it in GitHub; it only adds two secrets to the preview Worker.
@@ -442,6 +490,66 @@ jobs:
             if [ "$CODE" = "200" ]; then echo "Deleted $name."; else echo "::warning::$name overwritten (unusable) but not deleted (HTTP $CODE)."; fi
           done
           echo "Resend itself is not touched: the owner removes the test webhook and revokes the test key in the test account."
+
+  # Concerts & Events (owner request, 8 Dec 2026): ONE real booking through the Stripe SANDBOX on the
+  # isolated preview: request → the owner's manual quotation → Stripe's published test card → booking
+  # confirmed → one payment, one booking, one driver job per journey → repeats change nothing → the
+  # webhook (when the preview has one). Off unless started by hand with sandbox_journey or journey_only.
+  # Staging account and Stripe TEST keys only: scripts/preview-sandbox-journey.mjs refuses anything
+  # else before it starts. The website is built and served on this runner (127.0.0.1) and thrown
+  # away; nothing is uploaded or published. The customer is the preview tester inbox.
+  sandbox-journey:
+    needs: preview
+    if: >-
+      always() &&
+      github.event_name == 'workflow_dispatch' &&
+      (inputs.sandbox_journey == true || inputs.journey_only == true) &&
+      (needs.preview.result == 'success' || (needs.preview.result == 'skipped' && inputs.journey_only == true))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PREVIEW_WORKER_URL: ${{ needs.preview.outputs.worker_url || 'https://reimagined-octo-meme-bespoke-preview.my-airport-taxi-ni-staging.workers.dev' }}
+      PREVIEW_SITE_ORIGIN: https://matni-bespoke-preview.pages.dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build the preview website for the test (stays on this runner)
+        env:
+          PREVIEW_WORKER_ORIGIN: ${{ env.PREVIEW_WORKER_URL }}
+          NEXT_PUBLIC_GOOGLE_ADS_ID: ""
+          NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY: ""
+        run: |
+          set -euo pipefail
+          # next/font downloads can fail briefly: retry.
+          for attempt in 1 2 3; do
+            if node scripts/build-bespoke-preview-site.mjs; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 15
+          done
+
+      - name: Install the test browser
+        run: |
+          npm install --no-save --package-lock=false playwright@1.58.2
+          npx playwright install --with-deps chromium
+
+      - name: Sandbox journey (Stripe TEST mode only)
+        env:
+          PREVIEW_OWNER_KEY: ${{ secrets.BESPOKE_PREVIEW_OWNER_KEY }}
+          PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
+          STRIPE_TEST_SECRET_KEY: ${{ secrets.BESPOKE_PREVIEW_STRIPE_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          # Keep tester addresses out of the public run log.
+          for address in $(printf '%s' "${PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do echo "::add-mask::$address"; done
+          node scripts/preview-sandbox-journey.mjs
 
   # Diagnose-only (owner request, 6 Dec 2026): find the real cause of staging failures. No deploy,
   # no email, no Resend. Staging account only. Uses: 1 KV list, 1 KV read, 1 KV write (60 s expiry).

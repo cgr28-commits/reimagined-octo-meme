@@ -805,6 +805,26 @@ async function main() {
     assert.match(journeysView, /const isEvent = request\.category === "event" && !request\.golf;/);
     assert.match(journeysView, /if \(!isEvent\) return null;/, "golf and Business Class requests render nothing here");
     assert.ok(!/method: "POST"|postOwner|ownerBespokeAction|assignDriver/.test(journeysView), "the journey view only reads; drivers are assigned in Jobs");
+
+    // The sandbox journey (one real Stripe TEST booking on the isolated preview) keeps its safety rules:
+    // preview Worker only, Stripe test keys only, started by hand only, preview secrets only.
+    const journey = read("scripts/preview-sandbox-journey.mjs");
+    assert.match(journey, /const PREVIEW_WORKER = \/\^https:\\\/\\\/reimagined-octo-meme-bespoke-preview\\\.\[a-z0-9-\]\+\\\.workers\\\.dev\$\//, "only the isolated preview Worker");
+    assert.match(journey, /need\(PREVIEW_WORKER\.test\(WORKER\)/);
+    assert.match(journey, /p\.paymentProvider === "stripe-test"/, "refuses to start unless the Worker is in Stripe test mode");
+    assert.match(journey, /\/\^cs_test_\[A-Za-z0-9\]\+\$\/\.test\(checkoutId\)/, "test checkout sessions only");
+    assert.match(journey, /publishableKeyIsTest === true/, "the card page must be handed a test publishable key before anything is typed");
+    assert.match(journey, /number: "4242424242424242"/, "Stripe's published test card is the only card");
+    assert.ok(!/sk_live_|pk_live_|rk_live_/.test(journey), "no live key format anywhere in the journey");
+    assert.ok(!/console\.log\([^)]*(OWNER_KEY|TESTER|STRIPE_KEY|token)\b/.test(journey), "no secret, address or token is printed");
+    const workflow = read(".github/workflows/deploy-bespoke-preview.yml");
+    const job = workflow.slice(workflow.indexOf("\n  sandbox-journey:"), workflow.indexOf("\n  # Diagnose-only"));
+    assert.ok(job.length > 500, "the sandbox journey job exists");
+    assert.match(job, /github\.event_name == 'workflow_dispatch' &&\s+\(inputs\.sandbox_journey == true \|\| inputs\.journey_only == true\)/, "started by hand only");
+    assert.deepEqual([...job.matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1]).sort(), ["BESPOKE_PREVIEW_OWNER_KEY", "BESPOKE_PREVIEW_STRIPE_SECRET_KEY", "BESPOKE_PREVIEW_TESTER_EMAIL"], "preview secrets only: no live key, no Cloudflare token");
+    assert.ok(!/environment:/.test(job), "the journey asks for no protected environment (branch protection is untouched)");
+    assert.ok(!/wrangler|upload-artifact|pages deploy/.test(job), "the journey deploys and uploads nothing");
+    assert.match(workflow, /sandbox_journey:\n\s+description: [^\n]+\n\s+type: boolean\n\s+default: false/, "off unless asked for");
   }
 
   assert.deepEqual(unmocked, [], `unexpected external calls: ${unmocked.join(", ")}`);
