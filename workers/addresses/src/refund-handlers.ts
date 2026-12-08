@@ -91,6 +91,7 @@ import {
   type WorkerEmailEnv,
 } from "./worker-email";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
+import { closeCancelledEventJourneys, eventBookingCancelLabel, isEventJourneyChild } from "./event-journey-cancel";
 
 export type RefundEnv = WorkerEmailEnv &
   DriverAuthEnv & {
@@ -649,6 +650,16 @@ export async function processBookingRefundOrCancel(
       error: record.manualPayment
         ? "This golf booking was paid by bank transfer or cash, so it cannot be refunded by card. Use Golf enquiries → Cancel / refund golf booking."
         : "Golf bookings are cancelled and refunded from Golf enquiries → Cancel / refund golf booking, so every journey is handled together.",
+    };
+  }
+
+  // Concerts & Events: a journey job (2+) of an event booking holds no money and is never
+  // refunded or cancelled on its own. Cancelling the main booking closes every journey with it.
+  if (isEventJourneyChild(record)) {
+    return {
+      ok: false,
+      paymentReference,
+      error: `This is journey ${record.eventJourneyNumber ?? 2} of an event booking and holds no payment. Cancel or refund the main booking instead; every journey is closed with it.`,
     };
   }
 
@@ -1821,6 +1832,23 @@ async function completeRefundSideEffects(
       warnings.push("No stored calendar event ids — calendar entry may remain");
     }
     await removeFlightyFlightEvents(env, input.paymentReference);
+    // Concerts & Events: the main booking's other journey jobs are closed with it (no money moves).
+    if ((record.eventJourneyCount ?? 0) > 1 && !isEventJourneyChild(record)) {
+      try {
+        const closed = await closeCancelledEventJourneys(env, record, {
+          auditId: input.auditId,
+          label: input.refundAmount > 0 ? `Refunded: ${input.refundAmountLabel}` : "Cancelled without refund",
+        });
+        calendarCancelled += closed.calendarEventsCancelled;
+        warnings.push(...closed.warnings);
+      } catch (error) {
+        warnings.push(
+          error instanceof Error
+            ? `Closing the other journeys of this event booking failed: ${error.message}`
+            : "Closing the other journeys of this event booking failed",
+        );
+      }
+    }
   }
 
   // Tracking jobs: mark on operational cancel, AND on owner isRefundTest keep-active
@@ -1886,7 +1914,8 @@ async function completeRefundSideEffects(
       originalAmountValue: paidAfter,
       cumulativeRefunded: formatPaidAmount(cumulative, record.currency || "GBP"),
       remainingPaid: formatPaidAmount(remainingAfter, record.currency || "GBP"),
-      tripLabel: record.tripLabel,
+      // Concerts & Events: cancelling the main booking cancels every journey, so say so.
+      tripLabel: input.cancelBooking ? eventBookingCancelLabel(record) : record.tripLabel,
       pickupLabel: record.pickupLabel,
       dropoffLabel: record.dropoffLabel,
       tripDate: record.tripDate,

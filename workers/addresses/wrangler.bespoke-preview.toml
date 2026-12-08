@@ -115,11 +115,18 @@ BOOKING_TO_EMAIL = "REPLACE_WITH_TESTER_EMAIL"
 BOOKING_NOTIFICATION_EMAIL = "REPLACE_WITH_TESTER_EMAIL"
 OWNER_EMAIL_COPY_ADDRESS = "REPLACE_WITH_TESTER_EMAIL"
 BESPOKE_QUOTES_ENABLED = "1"
+# Preview only: Concerts & Events requests on (their own switch; "0" on the live Worker until activated).
+EVENT_REQUESTS_ENABLED = "1"
 # Golf enquiries on in the preview only. Preview enquiries are always flagged as tests.
 GOLF_ENQUIRIES_ENABLED = "1"
 GOLF_PAYMENTS_ENABLED = "1"
 # Email Centre foundations: on in the preview only, and only to the tester inboxes.
 EMAIL_CENTRE_ENABLED = "1"
+# Preview only: the Concerts & Events quotation and booking confirmation with the full outbound
+# and return routes go through the Email Centre here, so they can be reviewed. They are NOT in the
+# live Worker's EMAIL_CENTRE_LIVE_TYPES: production keeps the existing emails until the owner
+# approves switching these two types on. Preview emails still reach only the tester inbox.
+EMAIL_CENTRE_LIVE_TYPES = "event_quotation,event_confirmation"
 # Staging-only Email Centre proof routes (src/preview-email-proof.ts). Need the secret
 # EMAIL_CENTRE_PROOF_KEY as well; the production config never sets this.
 EMAIL_CENTRE_TEST_HOOKS = "1"

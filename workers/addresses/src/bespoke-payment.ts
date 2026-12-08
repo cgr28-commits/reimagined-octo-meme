@@ -37,6 +37,7 @@ import {
   type BespokePaymentEntry,
   type BespokeQuoteRecord,
 } from "../shared/bespoke-quote";
+import { isMultiJourneyEvent } from "../shared/event-journeys";
 import {
   buildBespokeBookingConfirmationEmail,
   buildBespokeOwnerPaymentEmail,
@@ -54,6 +55,7 @@ import { createTrackingJobForPaidBooking } from "./tracking-handlers";
 import { attachCalendarEventIdToTrackingJob, findTrackingJobsByPaymentReference } from "./tracking-store";
 import { calendarConfiguredFor, logBespokeBookingCalendar } from "./bespoke-calendar";
 import { createGolfBookingRecords, golfJourneyReference, retryGolfCalendar } from "./golf-booking";
+import { createEventBookingRecords, eventCalendarEventIds, retryEventCalendar } from "./event-journeys";
 import { trySendOwnerOperationalEmail } from "./worker-email";
 import { runPaymentOperation, PaymentOperationBusy, paymentOperationHash } from "./payment-operation";
 import {
@@ -66,6 +68,7 @@ import {
   applyAction,
   callCoordinator,
   bespokeFeatureEnabled,
+  eventConfirmationHandover,
   golfPaymentsEnabled,
   getBespokeQuoteState,
   ownerInbox,
@@ -137,6 +140,8 @@ export function buildBespokeBookingDetails(record: BespokeQuoteRecord): PaidBook
     dropoffLabel: j.destinationAddress,
     ...(j.pickupPlaceId ? { pickupPlaceId: j.pickupPlaceId } : {}),
     ...(j.destinationPlaceId ? { dropoffPlaceId: j.destinationPlaceId } : {}),
+    // Concerts & Events bookings with a return never use these return fields for jobs: each
+    // journey gets its own job with its own route and date (event-journeys.ts).
     returnJourney: j.returnJourney,
     tripDate: j.date,
     tripTime: j.time,
@@ -528,6 +533,26 @@ async function completeBespokeBookingLeased(
     }
     const marked = await applyAction(env, deps, reference, { type: "system_mark_booked", bookingReference });
     if (!marked.ok) return { ok: false, error: `mark_booked_${marked.code}` };
+  } else if (record.status === "PAID" && isMultiJourneyEvent(record)) {
+    // Concerts & Events with more than one journey: one master booking + one driver job per
+    // journey (event-journeys.ts). One payment, recorded once on the master.
+    try {
+      const created = await createEventBookingRecords(env, record, payment);
+      bookingReference = created.bookingReference;
+      calendarEvents = created.calendarEvents;
+      trackingCreated = created.trackingCreated;
+      calendarUncertain = created.calendarUncertain;
+      for (const ref of created.pendingCalendarFinishes) {
+        await finishCalendarStep(env, reference, ref, { status: "accepted", provider: "google-calendar" });
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "booking_failed";
+      console.error("event booking creation failed", reference, message);
+      await notifyOwnerOfPayment(env, deps, record, payment, "booking_pending");
+      return { ok: false, error: message };
+    }
+    const marked = await applyAction(env, deps, reference, { type: "system_mark_booked", bookingReference });
+    if (!marked.ok) return { ok: false, error: `mark_booked_${marked.code}` };
   } else if (record.status === "PAID") {
     try {
       const existing = await getPaidBookingRecord(store, payment.paymentReference);
@@ -623,11 +648,22 @@ async function completeBespokeBookingLeased(
   // 5. Emails, once each.
   const latest = (await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference)).record ?? record;
   bookingReference = latest.bookingReference ?? bookingReference;
-  const customerEmail = await sendOnce(env, deps, reference, `confirmation:v${latest.quote?.version ?? 0}`, "booking_confirmation", "customer", () => ({
-    ...buildBespokeBookingConfirmationEmail(latest, { bookingReference, amountPaidGbp: payment.amountGbp, payment }),
-    to: latest.customer.email,
-    toName: latest.customer.name,
-  })).catch(() => ({ status: "failed" as const }));
+  const customerEmail = await sendOnce(
+    env,
+    deps,
+    reference,
+    `confirmation:v${latest.quote?.version ?? 0}`,
+    "booking_confirmation",
+    "customer",
+    () => ({
+      ...buildBespokeBookingConfirmationEmail(latest, { bookingReference, amountPaidGbp: payment.amountGbp, payment }),
+      to: latest.customer.email,
+      toName: latest.customer.name,
+    }),
+    // Concerts & Events only, and only when the owner has switched the type on: the branded
+    // confirmation with the full outbound and return routes. Otherwise the existing email.
+    eventConfirmationHandover(env, latest, { bookingReference, amountPaidGbp: payment.amountGbp }),
+  ).catch(() => ({ status: "failed" as const }));
   await notifyOwnerOfPayment(env, deps, latest, payment, "confirmed");
   return {
     ok: true,
@@ -804,6 +840,11 @@ export async function bespokeCalendarStatus(rawEnv: BespokePaymentEnv, record: B
     }
     return { configured: calendarConfiguredFor(rawEnv), paymentReference: payment.paymentReference, eventIds };
   }
+  if (isMultiJourneyEvent(record)) {
+    // Concerts & Events: every journey has its own event; report them all.
+    const eventIds = await eventCalendarEventIds(rawEnv.TRACKING_STORE, record, payment);
+    return { configured: calendarConfiguredFor(rawEnv), paymentReference: payment.paymentReference, eventIds };
+  }
   const paid = await getPaidBookingRecord(rawEnv.TRACKING_STORE, payment.paymentReference);
   return { configured: calendarConfiguredFor(rawEnv), paymentReference: payment.paymentReference, eventIds: paid?.calendarEventIds ?? [] };
 }
@@ -844,6 +885,7 @@ async function retryBespokeCalendarClaimed(
   const payment = [...record.payments].reverse().find((p) => p.outcome === "accepted" && !p.refundedManuallyAt);
   if (!payment) return { ok: false, status: "no_payment", eventIds: [] };
   if (record.golf) return retryGolfCalendar(rawEnv, record, payment);
+  if (isMultiJourneyEvent(record)) return retryEventCalendar(rawEnv, record, payment);
   const store = rawEnv.TRACKING_STORE;
   const paid = await getPaidBookingRecord(store, payment.paymentReference);
   if (!paid) return { ok: false, status: "no_booking_record", eventIds: [] };
@@ -1003,7 +1045,16 @@ export async function runBespokeStripeBackstop(
     result.bespokeSessions += 1;
     const recorded = async () =>
       Boolean((await getBespokeQuoteState(ns, parsed.reference)).record?.payments.some((p) => p.checkoutId === sessionId));
-    if (await recorded()) return "recorded";
+    if (await recorded()) {
+      // Paid and recorded, but the Concerts & Events driver jobs may not have been created (a storage
+      // failure after payment). Finish them here: every step only creates what is missing, so this never
+      // duplicates a payment, job, calendar entry or email. Events only; Golf and Business Class are untouched.
+      const record = (await getBespokeQuoteState(ns, parsed.reference)).record;
+      if (record && record.status === "PAID" && record.category === "event" && !record.golf) {
+        await completeBespokeBooking(rawEnv, deps, parsed.reference).catch(() => null);
+      }
+      return "recorded";
+    }
     const checkout = await getSumUpCheckout("stripe", sessionId).catch(() => null);
     if (!checkout) return "failed";
     if (!isSumUpCheckoutPaid(checkout)) return checkout.status === "EXPIRED" ? "ignored" : "pending";

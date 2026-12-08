@@ -18,6 +18,7 @@ import OwnerBespokeRequestsPanel from "@/components/OwnerBespokeRequestsPanel";
 import OwnerGolfEnquiriesPanel from "@/components/OwnerGolfEnquiriesPanel";
 import OwnerEmailCentrePanel from "@/components/OwnerEmailCentrePanel";
 import OwnerBelfastEventsPanel from "@/components/OwnerBelfastEventsPanel";
+import OwnerEventToursPanel from "@/components/OwnerEventToursPanel";
 import OwnerWhatsAppChatsPanel from "@/components/OwnerWhatsAppChatsPanel";
 import OwnerMarketingPanel from "@/components/OwnerMarketingPanel";
 import OwnerChristmasVideoPanel from "@/components/OwnerChristmasVideoPanel";
@@ -3702,6 +3703,13 @@ export default function DriverPageClient({
                 <div role="tabpanel" aria-label="Belfast events" data-bespoke-owner-panel>
                   <OwnerToolBackBar title="Belfast events" onBack={() => setOwnerToolTab("more")} />
                   <OwnerBelfastEventsPanel ownerKey={savedKey} />
+                </div>
+              ) : null}
+
+              {isOwnerView && savedKey && ownerToolTab === "event-tours" ? (
+                <div role="tabpanel" aria-label="Tour pages" data-bespoke-owner-panel>
+                  <OwnerToolBackBar title="Tour pages" onBack={() => setOwnerToolTab("more")} />
+                  <OwnerEventToursPanel ownerKey={savedKey} />
                 </div>
               ) : null}
 

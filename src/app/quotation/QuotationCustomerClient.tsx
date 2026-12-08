@@ -209,6 +209,9 @@ export default function QuotationCustomerClient() {
             <Row label="Destination" value={j.destinationAddress} />
             <Row label="Date and time" value={`${formatUkDate(j.date)} at ${j.time}`} />
             {j.returnJourney ? <Row label="Return" value={`${formatUkDate(j.returnDate ?? "")} at ${j.returnTime ?? ""}`} /> : null}
+            {j.returnJourney && j.returnPickupAddress && j.returnDestinationAddress ? (
+              <Row label="Return route" value={`${j.returnPickupAddress} → ${j.returnDestinationAddress}`} />
+            ) : null}
             {j.additionalStops.length ? <Row label="Stops" value={j.additionalStops.join("; ")} /> : null}
             <Row label="Passengers" value={String(j.passengers)} />
           </>

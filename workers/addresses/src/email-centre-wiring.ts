@@ -2,8 +2,8 @@
  * Email Centre wiring for index.ts: booking lookup for the preview panel and the
  * owner alert path. Kept apart so index.ts only gains a few guarded lines.
  */
-import { getBespokeQuoteState } from "./bespoke-quote-handlers";
-import { toBespokeQuoteOwnerSummary } from "../shared/bespoke-quote";
+import { BESPOKE_BOOKING_CONFIRMED_RELEVANCE, BESPOKE_QUOTE_OPEN_RELEVANCE, getBespokeQuoteState } from "./bespoke-quote-handlers";
+import { isBespokeQuoteExpired, toBespokeQuoteOwnerSummary } from "../shared/bespoke-quote";
 import { getPaidBookingRecord, getPaidBookingRecordByCustomerReference } from "./paid-booking-store";
 import { trySendOwnerOperationalEmail, type WorkerEmailEnv } from "./worker-email";
 import type { EmailCentreDeps, EmailCentreEnv } from "./email-centre";
@@ -59,6 +59,24 @@ export async function emailStillRelevant(
     if ((record.offeredAt ?? "") !== stamp) return { ok: false, reason: "superseded by a newer offer" };
     const pickup = parseLondonLocalDateTime(record.offeredDate ?? "", record.offeredTime ?? "");
     if (pickup && pickup.getTime() <= now.getTime()) return { ok: false, reason: "offered pickup time has passed" };
+    return { ok: true };
+  }
+  // Concerts & Events quotation email (event_quotation): only while THIS version of the
+  // quotation can still be paid. Expired, superseded, declined, cancelled or already paid → skipped.
+  if (relevance.kind === BESPOKE_QUOTE_OPEN_RELEVANCE || relevance.kind === BESPOKE_BOOKING_CONFIRMED_RELEVANCE) {
+    const coordinator = (env as { BESPOKE_QUOTE_COORDINATOR?: DurableObjectNamespace }).BESPOKE_QUOTE_COORDINATOR;
+    if (!coordinator) throw new Error("quotation storage not bound");
+    const [reference, version] = relevance.ref.split("|");
+    const state = await getBespokeQuoteState(coordinator, reference.toUpperCase());
+    const record = state.record;
+    if (!record) return { ok: false, reason: "quotation not found" };
+    if (relevance.kind === BESPOKE_BOOKING_CONFIRMED_RELEVANCE) {
+      // Booking confirmation (event_confirmation): never after the booking stopped being confirmed.
+      return record.status === "CONFIRMED" ? { ok: true } : { ok: false, reason: `booking is now ${record.status}` };
+    }
+    if (record.status !== "QUOTED") return { ok: false, reason: `quotation is now ${record.status}` };
+    if (!record.quote || String(record.quote.version) !== version) return { ok: false, reason: "superseded by a newer quotation" };
+    if (isBespokeQuoteExpired(record, now)) return { ok: false, reason: "quotation expired" };
     return { ok: true };
   }
   if (relevance.kind === "a2a_quote_payable") {

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import BespokeRequestForm from "@/components/BespokeRequestForm";
+import EventRequestForm from "@/components/EventRequestForm";
 import { fetchPublicBelfastEvents } from "@/lib/belfast-events-api";
 import { BELFAST_EVENT_ID, belfastEventAcceptsRequests, type BelfastEventPublic } from "../../shared/belfast-events";
 
@@ -46,7 +46,7 @@ export default function EventTransferRequestClient({ initialEvents }: { initialE
           {state.notice}
         </p>
       ) : null}
-      <BespokeRequestForm category="event" event={state.event} />
+      <EventRequestForm event={state.event} />
     </>
   );
 }

@@ -31,7 +31,11 @@ const PROTECTED: Array<[string, string]> = [
   ["src/components/BespokeRequestForm.tsx", "aecd88dd0d9053a736ec0030e61770ec914a39b27906556cab9e45bc8c764005"],
   ["src/lib/bespoke-public.ts", "fd40228e060246fd530520733af262e76d470c0268e43e27d3ff0917b186194b"],
   // Owner-approved 7 Dec 2026 (Concerts & Events rename): one fallback label only.
-  ["src/components/OwnerBespokeRequestsPanel.tsx", "a9f3becaeb23c3adf66a043d3fe0e733c62b668eb7e92a0f5c302f1d60e0242b"],
+  // Events project, 8 Dec 2026 (separate driver jobs per journey): two added lines only, an
+  // import and one <OwnerEventJourneys /> element. Display-only; that component renders nothing
+  // for golf and Business Class requests. No tracking, pricing, payment or Ads code. This is the
+  // only pinned file the Events project changes; scripts/check-event-journeys.ts asserts the hook.
+  ["src/components/OwnerBespokeRequestsPanel.tsx", "5bcb8ab1d49917a95224fc8a5a0b3febe6536b63e00e2beb0070a987006495c6"],
   ["workers/addresses/src/tracking-store.ts", "768bfbcfb1bcefa921ea9fe7b624a6568fd154d0aa61803bfbb89d378f66a596"],
   ["shared/bfs-minimum-fare.ts", "cc7b6cb3e7db82bccd336c44edb78a29065c67e20d59a7feeb2ecb9f7622f6a5"],
   ["shared/corridor-fares.ts", "55c5e8c79e2bcf38360389ff17ed03d80efcf68bc5c471910c6101d8cf3c8129"],

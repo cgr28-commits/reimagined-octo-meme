@@ -41,8 +41,12 @@ const env = {
   GITHUB_PAGES: "true",
   NEXT_PUBLIC_BOOKINGS_API_URL: `${worker}/bookings`,
   NEXT_PUBLIC_ADDRESSES_API_URL: `${worker}/addresses`,
-  // Preview only: show the Belfast events hub and request pages (OFF on the live site).
+  // Preview only: the Business Class request page (OFF on the live site).
   NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES: "1",
+  // Preview only: the Concerts & Events request form and artist / tour pages (their own switch, OFF on the live site).
+  NEXT_PUBLIC_EVENTS_REQUEST_PAGES: "1",
+  // Preview only: render the built-in Garth Brooks tour page as a hidden DRAFT (noindex, no sitemap). A production build never does.
+  NEXT_PUBLIC_EVENT_TOUR_DRAFTS: "1",
   // Preview only: the Golf Transfers enquiry form sends online (OFF on the live site until go-live).
   NEXT_PUBLIC_GOLF_ENQUIRY_FORM: "1",
   // Cloudflare's public always-pass TEST site key unless a real preview widget key is given.

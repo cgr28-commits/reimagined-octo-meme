@@ -21,7 +21,9 @@ import {
   type BelfastEventPublic,
 } from "../../shared/belfast-events";
 import { fetchPublicBelfastEvents } from "@/lib/belfast-events-api";
-import { BESPOKE_PUBLIC_PAGES_ENABLED, EVENT_TRANSFER_REQUEST_PATH } from "@/lib/bespoke-public";
+import { EVENT_TRANSFER_REQUEST_PATH } from "@/lib/bespoke-public";
+import { eventRequestHref } from "@/lib/event-request-href";
+import { EVENTS_REQUEST_PAGES_ENABLED } from "@/lib/events-public";
 import { bookingHelpWhatsAppUrl } from "@/lib/booking-help-whatsapp";
 import { eventCityForArea, type EventCity } from "../../shared/belfast-events";
 
@@ -29,7 +31,9 @@ import { eventCityForArea, type EventCity } from "../../shared/belfast-events";
  * Each event goes to the Events page's own instant quote tool (venue pre-filled as a picked
  * address) and WhatsApp — owner, 16 Nov 2026. The request form stays off here, even on previews.
  */
-const FORMS = false && BESPOKE_PUBLIC_PAGES_ENABLED;
+// Concerts & Events switch (src/lib/events-public.ts): ON → each event offers a personalised
+// request instead of the instant calculator (owner, Dec 2026). OFF → exactly as before.
+const FORMS = EVENTS_REQUEST_PAGES_ENABLED;
 const CITY_LABELS: Record<EventCity, string> = { belfast: "Belfast", dublin: "Dublin" };
 
 type Filter = "all" | BelfastEventCategory;
@@ -123,7 +127,7 @@ export default function BelfastEventsList({ initialEvents }: { initialEvents: Be
             {FORMS ? (
               <>
                 You can still request a transfer for any Belfast event.{" "}
-                <Link href={EVENT_TRANSFER_REQUEST_PATH} className="font-semibold text-emerald underline">
+                <Link href={eventRequestHref(EVENT_TRANSFER_REQUEST_PATH, bookingHelpWhatsAppUrl("Hi, I'd like a personalised quote for an event transfer."))} className="font-semibold text-emerald underline">
                   Request an event transfer
                 </Link>
               </>
@@ -188,11 +192,11 @@ export default function BelfastEventsList({ initialEvents }: { initialEvents: Be
                     </>
                   ) : open ? (
                     <Link
-                      href={`${EVENT_TRANSFER_REQUEST_PATH}?event=${encodeURIComponent(e.id)}`}
+                      href={eventRequestHref(`${EVENT_TRANSFER_REQUEST_PATH}?event=${encodeURIComponent(e.id)}`, bookingHelpWhatsAppUrl(`Hi, I'd like a personalised quote for ${e.title}.`))}
                       className="btn-primary inline-flex min-h-11 items-center rounded-full px-5 text-sm font-bold"
                       aria-label={`Request a transfer for ${e.title}`}
                     >
-                      Request a transfer
+                      Request a Personalised Quote
                     </Link>
                   ) : (
                     <span className="text-sm text-white/60">Transfers can&apos;t be requested for this event.</span>

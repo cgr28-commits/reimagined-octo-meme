@@ -434,6 +434,7 @@ import {
   runBespokeExpirySweep,
 } from "./bespoke-quote-handlers";
 import { handleBelfastEventsRoute, isBelfastEventsPath } from "./belfast-events-handlers";
+import { handleEventToursRoute, isEventToursPath } from "./event-tours-handlers";
 import { handleEventsAutomationRoute, isEventsAutomationPath, runEventsAutomationTick } from "./events-automation";
 export { WhatsAppReplyRunner } from "./whatsapp-reply-runner";
 import {
@@ -773,6 +774,8 @@ type Env = {
   /** "1" turns on PUBLIC bespoke quote routes. Unset/anything else = off (default). */
   BESPOKE_QUOTES_ENABLED?: string;
   EVENTS_HUB_PUBLIC?: string;
+  GITHUB_REBUILD_TOKEN?: string;
+  GITHUB_REPOSITORY?: string;
   /** Cloudflare Turnstile secret (Worker secret). Public bespoke requests fail closed without it. */
   TURNSTILE_SECRET_KEY?: string;
   TURNSTILE_ALLOWED_HOSTNAMES?: string;
@@ -5521,6 +5524,9 @@ export default {
     }
     if (isBelfastEventsPath(url.pathname)) {
       return handleBelfastEventsRoute(request, env, origin);
+    }
+    if (isEventToursPath(url.pathname)) {
+      return handleEventToursRoute(request, env, origin);
     }
     if (isEventsAutomationPath(url.pathname)) {
       return handleEventsAutomationRoute(request, env, origin);

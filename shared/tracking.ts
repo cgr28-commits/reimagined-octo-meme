@@ -43,6 +43,12 @@ export type TrackingJobRecord = {
    * the automatic review request.
    */
   golfJourney?: { masterPaymentReference: string; number: number; of: number };
+  /**
+   * Concerts & Events: this job is journey `number` of `of` in one paid event booking
+   * (master = the paid booking's payment reference). Each journey is its own job, so it is
+   * assigned and progressed on its own. Only the last journey sends the automatic review request.
+   */
+  eventJourney?: { masterPaymentReference: string; number: number; of: number };
   token: string;
   createdAt: string;
   customerName: string;
@@ -230,6 +236,14 @@ export type TrackingSessionRecord = {
   driverName?: string;
   createdByRole: "owner" | "driver";
 };
+
+/**
+ * Concerts & Events: a booking with several journey jobs asks for a review once, after its
+ * final journey. A job that is not part of such a booking is always allowed.
+ */
+export function eventJourneyAllowsReviewRequest(job: Pick<TrackingJobRecord, "eventJourney">): boolean {
+  return !job.eventJourney || job.eventJourney.number === job.eventJourney.of;
+}
 
 export function journeyStatusOf(job: Pick<TrackingJobRecord, "journeyStatus">): JourneyStatus {
   return job.journeyStatus ?? "idle";

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { writeFileSync, readFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const SITE_URL = "https://www.myairporttaxini.co.uk";
@@ -15,7 +15,11 @@ const TOURS_LIVE =
   process.env.NEXT_PUBLIC_TOURS_MODE === "live" ||
   JSON.parse(readFileSync("src/lib/private-tours-launch.json", "utf8")).live === true;
 const PRIVATE_TOUR_SLUGS = ["giants-causeway","game-of-thrones","antrim-coast","belfast-city","cruise-express","cruise-causeway"];
+// Business Class request page only (keep in sync with BESPOKE_PUBLIC_PAGES_ENABLED in src/lib/bespoke-public.ts).
 const BESPOKE_PUBLIC_PAGES_ENABLED = process.env.NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES === "1";
+// Concerts & Events request form and artist / tour landing pages: their OWN switch, separate from
+// Business Class (keep in sync with EVENTS_REQUEST_PAGES_ENABLED in src/lib/events-public.ts).
+const EVENTS_REQUEST_PAGES_ENABLED = process.env.NEXT_PUBLIC_EVENTS_REQUEST_PAGES === "1";
 
 /** Europe/London civil date YYYY-MM-DD — matches shared/uk-time todayLondonDate. */
 function todayLondonDate(now = new Date()) {
@@ -302,15 +306,16 @@ const pages = [
   // Business Class page on its own (owner approved going live, 15 Nov 2026;
   // mirrors BUSINESS_CLASS_PAGE_PUBLIC_ENABLED in src/lib/bespoke-public.ts).
   { path: "/business-class/", source: "src/app/business-class/page.tsx" },
-  // Belfast events hub + bespoke request pages: listed only when the site is built with
-  // NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES=1 (owner-approved launch). Off → the pages 404.
   // Events page on its own (owner approved 15 Nov 2026; mirrors EVENTS_HUB_PUBLIC_ENABLED).
   { path: "/events/", source: "src/app/events/page.tsx" },
+  // Concerts & Events request form: listed only when the site is built with
+  // NEXT_PUBLIC_EVENTS_REQUEST_PAGES=1 (owner-approved launch). Off → the page 404s.
+  ...(EVENTS_REQUEST_PAGES_ENABLED
+    ? [{ path: "/events/transfer-request/", source: "src/app/events/transfer-request/page.tsx" }]
+    : []),
+  // Business Class request page: its own switch (NEXT_PUBLIC_BESPOKE_PUBLIC_PAGES=1). Off → 404.
   ...(BESPOKE_PUBLIC_PAGES_ENABLED
-    ? [
-        { path: "/events/transfer-request/", source: "src/app/events/transfer-request/page.tsx" },
-        { path: "/business-class-request/", source: "src/app/business-class-request/page.tsx" },
-      ]
+    ? [{ path: "/business-class-request/", source: "src/app/business-class-request/page.tsx" }]
     : []),
   // /driver/, /owner/, /track/demo/, /test-booking/ intentionally omitted from public sitemap
   ...(TRACKING_DEMO_ENABLED
@@ -360,9 +365,76 @@ function pageContentSources(page) {
   return [page.source];
 }
 
+// ---------------------------------------------------------------------------
+// Owner-PUBLISHED artist / tour landing pages (never drafts)
+// ---------------------------------------------------------------------------
+// Resolved ONCE per build, here, and written to public/events/tour-pages.json. The pages
+// (src/lib/event-tours-build.ts) and this sitemap both use that one list, so they always agree.
+//
+// A published page must not vanish because the Worker was unreachable for a moment during a
+// build. Order: 1. the Worker (three tries); 2. the list the LIVE site was last built with
+// (its own /events/tour-pages.json), so published pages are kept; 3. nothing (loud warning).
+// A build is never failed here: restoring the main site always comes first.
+const PRODUCTION_WORKER_BASE = "https://reimagined-octo-meme.cgr28.workers.dev";
+const TOUR_MANIFEST_PATH = join(process.cwd(), "public", "events", "tour-pages.json");
+const TOUR_ID = /^[a-z0-9](?:[a-z0-9-]{2,78}[a-z0-9])$/;
+
+async function fetchJson(url, timeoutMs) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { Accept: "application/json" } });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+function validTours(list) {
+  return (Array.isArray(list) ? list : []).filter(
+    (t) => t && typeof t.id === "string" && TOUR_ID.test(t.id) && t.seo && typeof t.seo.title === "string" && Array.isArray(t.venues) && Array.isArray(t.performances),
+  );
+}
+
+async function resolvePublishedTours() {
+  if (!EVENTS_REQUEST_PAGES_ENABLED) return { source: "off", tours: [] };
+  const base = (process.env.NEXT_PUBLIC_BOOKINGS_API_URL || `${PRODUCTION_WORKER_BASE}/bookings`).replace(/\/bookings\/?$/i, "");
+  let lastError = "";
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const data = await fetchJson(`${base}/events/tours/public`, 6000);
+      if (data && data.ok === true && Array.isArray(data.tours)) return { source: "worker", tours: validTours(data.tours) };
+      lastError = "unexpected answer";
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : "unknown error";
+    }
+    if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 1500));
+  }
+  // Fallback only for the live site (the private preview has no public copy to read).
+  if (base === PRODUCTION_WORKER_BASE) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const previous = await fetchJson(`${SITE_URL}/events/tour-pages.json`, 6000);
+        const tours = validTours(previous && previous.tours);
+        console.warn(`::warning::Tour pages: the Worker could not be reached (${lastError}). Keeping the ${tours.length} page(s) the live site was last built with.`);
+        return { source: "live-site-copy", tours };
+      } catch {
+        /* try once more, then give up */
+      }
+    }
+  }
+  console.warn(`::warning::Tour pages: the Worker could not be reached (${lastError}) and no earlier list was available. This build has NO artist / tour pages; rebuild once the Worker answers.`);
+  return { source: "unavailable", tours: [] };
+}
+
+const resolvedTours = await resolvePublishedTours();
+mkdirSync(join(process.cwd(), "public", "events"), { recursive: true });
+writeFileSync(
+  TOUR_MANIFEST_PATH,
+  `${JSON.stringify({ generatedAtMs: Date.now(), source: resolvedTours.source, tours: resolvedTours.tours })}\n`,
+);
+pages.push(
+  ...resolvedTours.tours.map((t) => ({ path: `/events/${t.id}/`, source: "src/components/EventTourPageView.tsx", lastmod: String(t.updatedAt || "").slice(0, 10) })),
+);
+
 const urls = pages
   .map((page) => {
-    const lastmod = gitLastModifiedDate(pageContentSources(page));
+    const lastmod = page.lastmod || gitLastModifiedDate(pageContentSources(page));
     return `  <url>
     <loc>${SITE_URL}${page.path}</loc>${lastmod ? `\n    <lastmod>${lastmod}</lastmod>` : ""}
   </url>`;
