@@ -7403,8 +7403,8 @@ export default {
       ctx.waitUntil(processUnfinishedPayments(env, new Date(event.scheduledTime)).then(result => {
         if (result.alerted || result.errors) console.log("Unfinished payment cron", JSON.stringify(result));
       }).catch(error => console.error("Unfinished payment cron failed", error)));
-      ctx.waitUntil(processDueJourneyReminders(env, new Date(event.scheduledTime)).then(result => {
-        if (result.sent || result.errors) console.log("Journey reminder cron", JSON.stringify(result));
+      ctx.waitUntil(processDueJourneyReminders(env, new Date(event.scheduledTime), emailCentreDeps(env)).then(result => {
+        if (result.sent || result.held || result.errors) console.log("Journey reminder cron", JSON.stringify(result));
       }).catch(error => console.error("Journey reminder cron failed", error)));
       ctx.waitUntil(processWhatsAppChatEmails(env, new Date(event.scheduledTime)).then(result => {
         if (result.sent || result.errors) console.log("WhatsApp chat email cron", JSON.stringify(result));

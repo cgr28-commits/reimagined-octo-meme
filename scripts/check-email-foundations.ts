@@ -1021,6 +1021,9 @@ async function main() {
       "workers/addresses/src/quote-contact-followup.ts",
       // Stage 3 (owner order, 8 Dec 2026): the paid airport booking confirmation and receipt.
       "workers/addresses/src/paid-confirmation-email.ts",
+      // Stage 4 (owner order, 8 Dec 2026): journey reminder, driver details, driver on the way / arrived.
+      "workers/addresses/src/journey-email-centre.ts",
+      "workers/addresses/src/journey-reminder-handlers.ts",
     ].sort(),
     `only the Email Centre itself and the approved migrated senders: ${users.join(", ")}`,
   );

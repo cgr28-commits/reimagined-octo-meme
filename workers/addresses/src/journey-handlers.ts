@@ -4,6 +4,13 @@
  */
 
 import { sendDriverArrivedWhatsApp, sendDriverOnTheWayWhatsApp, sendTipRequestWhatsApp } from "./whatsapp-templates";
+import {
+  buildDriverStatusBrandedEmail,
+  DRIVER_ARRIVED_EMAIL_TYPE,
+  DRIVER_ON_THE_WAY_EMAIL_TYPE,
+} from "../shared/journey-emails-branded";
+import { DRIVER_STATUS_RELEVANCE, journeyEmailLive, sendJourneyEmailViaCentre } from "./journey-email-centre";
+import { emailCentreDeps } from "./email-centre-wiring";
 import { airportPickupContext, airportPickupReminderInput, arrivalsMeetingPlace } from "./airport-pickup-reminder-handlers";
 import { parseCustomerTipped, type TipCompletionPayload } from "../shared/journey-tip";
 import {
@@ -195,13 +202,7 @@ export async function sendArrivalNotificationIfNeeded(
     },
     BUSINESS_NAME,
   );
-  const result = await trySendBrandedCustomerEmail(env, {
-    to: emailAddress.trim(),
-    toName: job.customerName,
-    subject: email.subject,
-    body: email.text,
-    htmlBody: email.html,
-  });
+  const result = await sendDriverStatusEmail(env, job, "arrived", emailAddress.trim(), email);
 
   if (result.sent) {
     next.arrivalNotificationStatus = "sent";
@@ -214,6 +215,42 @@ export async function sendArrivalNotificationIfNeeded(
   }
 
   return next;
+}
+
+/**
+ * Email migration stage 4: the branded "on the way" / "arrived" email through the Email Centre once
+ * its type is live; otherwise the existing sender. A held Email Centre send is never reported as
+ * sent: it comes back as not sent, with an error saying it is held and will go once, within 30
+ * minutes, only while the journey is still at that stage (repeat taps reuse the same send key).
+ */
+async function sendDriverStatusEmail(
+  env: Env,
+  job: TrackingJobRecord,
+  kind: "on_the_way" | "arrived",
+  to: string,
+  email: { subject: string; text: string; html: string },
+): Promise<{ sent: boolean; error?: string }> {
+  const type = kind === "arrived" ? DRIVER_ARRIVED_EMAIL_TYPE : DRIVER_ON_THE_WAY_EMAIL_TYPE;
+  if (!journeyEmailLive(env, type, to)) {
+    return trySendBrandedCustomerEmail(env, {
+      to,
+      toName: job.customerName,
+      subject: email.subject,
+      body: email.text,
+      htmlBody: email.html,
+    });
+  }
+  const stage = kind === "arrived" ? job.arrivedPickupAt : job.trackingStartedAt;
+  return sendJourneyEmailViaCentre(env, emailCentreDeps(env), {
+    type,
+    sendKey: `driver-${kind}-${job.token}-${(stage ?? "").replace(/[^0-9]/g, "").slice(0, 14)}`,
+    to,
+    ...(job.customerName ? { toName: job.customerName } : {}),
+    ...(job.paymentReference ? { ref: job.paymentReference } : {}),
+    email: buildDriverStatusBrandedEmail(email, kind),
+    notAfter: new Date(Date.now() + 30 * 60_000).toISOString(),
+    relevance: { kind: DRIVER_STATUS_RELEVANCE, ref: `${job.token}|${kind}` },
+  });
 }
 
 /**
@@ -275,13 +312,7 @@ export async function sendOnTheWayNotificationIfNeeded(
     },
     BUSINESS_NAME,
   );
-  const result = await trySendBrandedCustomerEmail(env, {
-    to: emailAddress.trim(),
-    toName: job.customerName,
-    subject: email.subject,
-    body: email.text,
-    htmlBody: email.html,
-  });
+  const result = await sendDriverStatusEmail(env, job, "on_the_way", emailAddress.trim(), email);
 
   if (result.sent) {
     next.onTheWayNotificationStatus = "sent";
