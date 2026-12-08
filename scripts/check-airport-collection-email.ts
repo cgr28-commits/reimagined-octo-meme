@@ -8,7 +8,7 @@
  *     replaced by clickable WhatsApp @belfasttaxi; the same prefilled WhatsApp message; the same
  *     airport maps exactly where the existing email has them; same subject; company voice whoever
  *     drives; no business phone number;
- *  A2 OFF: not live in production; the existing sender is unchanged; the WhatsApp copy is unchanged;
+ *  A2 live in production (owner approval, 8 Dec 2026); rollback: existing sender; WhatsApp copy unchanged;
  *  A3 ON: one email per collection, repeats send nothing more;
  *  A4 held: counted as held, never sent; re-checked (collection option changed / cancelled →
  *     never sent; unchanged → sent once); never after the pickup time;
@@ -233,8 +233,8 @@ async function main() {
   console.log("=== A2. OFF: existing sender and WhatsApp copy unchanged ===");
   {
     const live = (/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"$/m.exec(readFileSync("workers/addresses/wrangler.toml", "utf8"))?.[1] ?? "").split(",");
-    assert.ok(!live.includes(AIRPORT_COLLECTION_EMAIL_TYPE), "not live until the owner approves");
-    assert.equal(routeToEmailCentre(offEnv, AIRPORT_COLLECTION_EMAIL_TYPE, { to: "sarah@example.com", isTest: false }), false);
+    assert.ok(live.includes(AIRPORT_COLLECTION_EMAIL_TYPE), "live in production (owner approval, 8 Dec 2026)");
+    assert.equal(routeToEmailCentre(offEnv, AIRPORT_COLLECTION_EMAIL_TYPE, { to: "sarah@example.com", isTest: false }), false, "off when removed (rollback)");
     const src = readFileSync("workers/addresses/src/airport-pickup-reminder-handlers.ts", "utf8");
     const whatsappBlock = (t: string) => t.slice(t.indexOf("// WhatsApp copy: where to meet the driver"), t.indexOf("  const email = (job.customerEmail"));
     // SHA-256 of this block on main before stage 4b (8 Dec 2026): the WhatsApp copy is unchanged.
