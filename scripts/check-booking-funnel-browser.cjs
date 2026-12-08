@@ -72,7 +72,8 @@ async function main(){
    const page=await context.newPage();activePage=page;await page.goto('http://127.0.0.1:3096/owner/?tab=more');
    const [statsResponse]=await Promise.all([
     page.waitForResponse(r=>new URL(r.url()).pathname==='/quote-stats',{timeout:10000}),
-    page.getByRole('button',{name:'Enquiries',exact:false}).click(),
+    // The Enquiries tile (its name starts with "Enquiries"), not the Golf enquiries tile added 6 Dec 2026.
+    page.getByRole('button',{name:/^Enquiries\b/}).click(),
    ]);
    assert.equal(statsResponse.status(),200,'Owner panel must fetch the funnel fixture');
    assert.ok(statsRequests.length>0,'No funnel API request: check the build-time NEXT_PUBLIC_BOOKINGS_API_URL');
