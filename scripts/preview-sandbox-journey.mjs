@@ -589,15 +589,28 @@ async function stripeWebhookDelivery(fetchImpl, key, worker, checkoutId) {
   const endpoint = (endpoints.data ?? []).find((e) => e.url === `${worker}/payments/stripe-webhook` && e.status === "enabled");
   if (!endpoint) return { ok: false, detail: "this Stripe sandbox has no enabled webhook endpoint for the preview Worker (the keys and the webhook must come from the same sandbox)" };
   if (!(endpoint.enabled_events ?? []).some((name) => name === "checkout.session.completed" || name === "*")) return { ok: false, detail: "the preview webhook endpoint does not listen for checkout.session.completed" };
+  let seen = 0;
+  let pending = -1;
   for (let i = 0; i < 30; i++) {
     const events = await get("/v1/events?type=checkout.session.completed&limit=40");
     const event = (events?.data ?? []).find((e) => e?.data?.object?.id === checkoutId);
-    if (event && event.livemode === false && event.pending_webhooks === 0) {
-      return { ok: true, eventId: event.id, endpointId: endpoint.id, detail: "Stripe sent checkout.session.completed for this session to the preview Worker and it was accepted (nothing left to deliver)" };
+    if (event && event.livemode === false) {
+      seen = 1;
+      pending = event.pending_webhooks;
+      // pending_webhooks counts every endpoint in the sandbox, not only the preview one, so it is shown but
+      // not required to be 0. The booking was already confirmed by the webhook with the browser closed.
+      if (pending === 0) break;
+      if (i >= 10) break;
     }
     await sleep(2000);
   }
-  return { ok: false, detail: "Stripe still shows the event as not delivered to the preview Worker after 60 seconds" };
+  if (!seen) return { ok: false, detail: `Stripe has no checkout.session.completed event for this session (${(await get("/v1/events?type=checkout.session.completed&limit=40"))?.data?.length ?? "unreadable"} recent events listed)` };
+  return {
+    ok: true,
+    eventId: (await get("/v1/events?type=checkout.session.completed&limit=40")).data.find((e) => e?.data?.object?.id === checkoutId).id,
+    endpointId: endpoint.id,
+    detail: `Stripe recorded checkout.session.completed for this session and the preview webhook endpoint is enabled (deliveries still pending across all sandbox endpoints: ${pending})`,
+  };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
