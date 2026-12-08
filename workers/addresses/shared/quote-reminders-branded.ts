@@ -112,6 +112,8 @@ export function buildQuoteFollowUpBrandedEmail(input: {
   journey: { pickupLabel: string; dropoffLabel: string; tripDate?: string; tripTime?: string; estimatedPrice?: string };
   url: string;
   priceLabel?: string;
+  /** PECR (owner decision, 8 Dec 2026): consented customers only, with an unsubscribe link. */
+  unsubscribeUrl?: string;
 }): RenderedBrandedEmail {
   const j = input.journey;
   const first = input.name.split(/\s+/)[0] || "there";
@@ -133,6 +135,8 @@ export function buildQuoteFollowUpBrandedEmail(input: {
     closingParagraphs: [
       "Fixed price, a pre-booked local driver and free cancellation up to 24 hours before pickup.",
       "Any questions? Just reply to this email, or WhatsApp us at @belfasttaxi.",
+      ...(input.unsubscribeUrl ? ["You're receiving this because you asked for offers and travel updates. You can unsubscribe at any time using the link below."] : []),
     ],
+    ...(input.unsubscribeUrl ? { unsubscribeUrl: input.unsubscribeUrl } : {}),
   });
 }

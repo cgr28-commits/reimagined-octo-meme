@@ -32,8 +32,23 @@ import { listRecentPaidBookings } from "./paid-booking-store";
 import { listRecentPendingCheckouts } from "./pending-checkout-store";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
 import { trySendResendOnlyCustomerEmail, type WorkerEmailEnv } from "./worker-email";
+import { ensureMarketingUnsubscribeToken, isMarketingOptedOut } from "./marketing-store";
+import type { MarketingSubscriber } from "../shared/marketing";
 import { routeToEmailCentre, sendCentralEmail, type EmailCentreDeps, type EmailCentreEnv } from "./email-centre";
 import { buildQuoteFollowUpBrandedEmail, QUOTE_FOLLOWUP_EMAIL_TYPE } from "../shared/quote-reminders-branded";
+
+/**
+ * UK PECR (owner decision, 8 Dec 2026): this follow-up is direct marketing, so it is sent ONLY to
+ * customers who ticked the optional "Send me occasional offers and travel updates" box (consent
+ * recorded on the marketing list), never after they unsubscribed or opted out, and every email
+ * carries a one-click unsubscribe link. Returns the unsubscribe token, or null = do not send.
+ */
+export async function followUpMarketingConsent(store: KVNamespace, email: string): Promise<string | null> {
+  const subscriber = await store.get<MarketingSubscriber>(`marketing:sub:${email.trim().toLowerCase()}`, "json");
+  if (!subscriber?.email || subscriber.unsubscribedAt) return null;
+  if (await isMarketingOptedOut(store, email)) return null;
+  return ensureMarketingUnsubscribeToken(store, subscriber);
+}
 
 /** Relevance kind for a held follow-up: re-checked before sending (email-centre-wiring.ts). */
 export const QUOTE_FOLLOWUP_RELEVANCE = "quote_followup_open";
@@ -45,6 +60,8 @@ export const QUOTE_FOLLOWUP_RELEVANCE = "quote_followup_open";
  */
 export async function quoteFollowUpStillRelevant(store: KVNamespace, ref: string, now = new Date()): Promise<{ ok: boolean; reason?: string }> {
   const [email, createdAt, tripDate, tripTime] = ref.split("|");
+  // Unsubscribed (or never consented) meanwhile: never sent.
+  if (!(await followUpMarketingConsent(store, email))) return { ok: false, reason: "no marketing consent" };
   if (hoursUntilPickup(tripDate || undefined, tripTime || undefined, now) < MIN_HOURS_BEFORE_PICKUP) return { ok: false, reason: "pickup too soon or passed" };
   const [paid, pending] = await Promise.all([listRecentPaidBookings(store, { days: 3, limit: 100 }), listRecentPendingCheckouts(store, { limit: 80 })]);
   if (paid.some((b) => String(b.customerEmail ?? "").trim().toLowerCase() === email)) return { ok: false, reason: "booked" };
@@ -197,6 +214,8 @@ export function buildQuoteFollowUpEmail(input: {
   entry: QuoteFollowUpEntry;
   url: string;
   priceLabel?: string;
+  /** PECR: every follow-up carries a one-click unsubscribe link. */
+  unsubscribeUrl?: string;
 }): { subject: string; text: string; html: string } {
   const j = input.entry.journey;
   const first = input.entry.name.split(/\s+/)[0] || "there";
@@ -222,6 +241,7 @@ export function buildQuoteFollowUpEmail(input: {
     "",
     "My Airport Taxi NI",
     BUSINESS_WEBSITE,
+    ...(input.unsubscribeUrl ? ["", `You're receiving this because you asked for offers and travel updates. Unsubscribe: ${input.unsubscribeUrl}`] : []),
   ].join("\n");
   const html = lightCustomerEmailHtml(`<!DOCTYPE html>
 <html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -242,7 +262,11 @@ ${businessEmailLogoHtml()}
 <p style="margin:24px 0 8px;text-align:center;">
 <a href="${esc(input.url)}" style="display:inline-block;background:${BRAND_NAVY};color:#ffffff;text-decoration:none;font-size:16px;font-weight:bold;padding:14px 28px;border-radius:8px;">Book my transfer</a>${paymentMethodsEmailHtml()}
 </p>
-<p style="margin:16px 0 0;font-size:14px;color:#64748b;">Fixed price, a pre-booked local driver and free cancellation up to 24 hours before pickup. Any questions? Just reply to this email, or call us on ${esc(BUSINESS_LANDLINE_DISPLAY)}, or <a href="${businessWhatsAppChatUrl()}" style="color:#071c38;">WhatsApp us at @belfasttaxi</a>.</p>
+<p style="margin:16px 0 0;font-size:14px;color:#64748b;">Fixed price, a pre-booked local driver and free cancellation up to 24 hours before pickup. Any questions? Just reply to this email, or call us on ${esc(BUSINESS_LANDLINE_DISPLAY)}, or <a href="${businessWhatsAppChatUrl()}" style="color:#071c38;">WhatsApp us at @belfasttaxi</a>.</p>${
+    input.unsubscribeUrl
+      ? `\n<p style="margin:16px 0 0;font-size:12px;color:#64748b;">You're receiving this because you asked for offers and travel updates. <a href="${esc(input.unsubscribeUrl)}" style="color:#64748b;">Unsubscribe</a></p>`
+      : ""
+  }
 </td></tr>
 <tr><td style="background:#f8fafc;border-top:1px solid #e2e8f0;padding:20px 32px;font-size:13px;color:#64748b;">
 <strong style="color:${BRAND_NAVY};">My Airport Taxi NI</strong><br />
@@ -292,12 +316,15 @@ export async function processQuoteContactFollowUps(
       else if (started && started >= Date.parse(entry.createdAt) - 5 * 60 * 1000) entry.skipped = "reached payment";
       else if (hoursUntilPickup(entry.journey.tripDate, entry.journey.tripTime, now) < MIN_HOURS_BEFORE_PICKUP)
         entry.skipped = "pickup too soon or passed";
+      const unsubscribeToken = entry.skipped ? null : await followUpMarketingConsent(store, entry.email);
+      if (!entry.skipped && !unsubscribeToken) entry.skipped = "no marketing consent";
       if (entry.skipped) {
         result.skipped++;
         continue;
       }
+      const unsubscribeUrl = `${siteOrigin(env)}/unsubscribe/?t=${unsubscribeToken}`;
       const link = await followUpLink(env, entry, now);
-      const email = buildQuoteFollowUpEmail({ entry, url: link.url, priceLabel: link.priceLabel });
+      const email = buildQuoteFollowUpEmail({ entry, url: link.url, priceLabel: link.priceLabel, unsubscribeUrl });
       const centreEnv = env as unknown as EmailCentreEnv;
       // Stage 2 group 3: the branded follow-up through the Email Centre once "quote_followup" is live.
       const sent = routeToEmailCentre(centreEnv, QUOTE_FOLLOWUP_EMAIL_TYPE, { to: entry.email, isTest: false })
@@ -306,7 +333,7 @@ export async function processQuoteContactFollowUps(
             type: QUOTE_FOLLOWUP_EMAIL_TYPE,
             to: entry.email,
             ...(entry.name ? { toName: entry.name } : {}),
-            email: buildQuoteFollowUpBrandedEmail({ name: entry.name, journey: entry.journey, url: link.url, priceLabel: link.priceLabel }),
+            email: buildQuoteFollowUpBrandedEmail({ name: entry.name, journey: entry.journey, url: link.url, priceLabel: link.priceLabel, unsubscribeUrl }),
             ownerCopy: true,
             // Never a late follow-up: skipped after an hour (the fixed-price link may have lapsed).
             notAfter: new Date(now.getTime() + 60 * 60 * 1000).toISOString(),
