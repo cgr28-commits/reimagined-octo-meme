@@ -73,6 +73,21 @@ export class QuoteLeadCoordinator implements DurableObject {
       return Response.json({ claimed });
     }
 
+    // Time-limited claim (automatic email acknowledgements: one per sender per 24 hours).
+    // Atomic: simultaneous requests for the same object get exactly one "claimed: true".
+    if (action === "hold") {
+      const seconds = Math.min(Math.max(Number(new URL(request.url).searchParams.get("seconds")) || 0, 60), 7 * 86400);
+      const claimed = await this.ctx.blockConcurrencyWhile(async () => {
+        const now = Date.now();
+        const until = await this.ctx.storage.get<number>("holdUntil");
+        if (typeof until === "number" && until > now) return false;
+        await this.ctx.storage.put("holdUntil", now + seconds * 1000);
+        await this.ctx.storage.setAlarm(now + seconds * 1000);
+        return true;
+      });
+      return Response.json({ claimed });
+    }
+
     if (action === "peek") {
       const existing = await this.ctx.storage.get<string>("claimed");
       return Response.json({ claimed: Boolean(existing) });
@@ -99,6 +114,14 @@ export async function coordinatorClaim(
   const response = await stub.fetch(`https://quote-lead-coordinator/claim${fingerprint.startsWith("booking-started:") ? "?expires=true" : ""}`, {
     method: "POST",
   });
+  const payload = (await response.json().catch(() => null)) as { claimed?: unknown } | null;
+  return payload?.claimed === true;
+}
+
+/** Atomic time-limited claim on its own object (name prefix keeps it apart from other claims). */
+export async function coordinatorHold(ns: QuoteLeadCoordinatorNamespace, name: string, seconds: number): Promise<boolean> {
+  const stub = ns.get(ns.idFromName(name));
+  const response = await stub.fetch(`https://quote-lead-coordinator/hold?seconds=${Math.floor(seconds)}`, { method: "POST" });
   const payload = (await response.json().catch(() => null)) as { claimed?: unknown } | null;
   return payload?.claimed === true;
 }

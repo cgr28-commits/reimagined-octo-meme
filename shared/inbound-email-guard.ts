@@ -1,8 +1,8 @@
 /**
  * Incoming email acknowledgements: decide whether a received email may get ONE
  * branded automatic acknowledgement (email foundations, owner-approved 6 Dec 2026).
- * Pure rules; the acknowledgement itself is migration stage 7 and is not wired to
- * the live inbox yet.
+ * Pure rules. Used by workers/addresses/src/inbound-acknowledgement.ts (migration stage 7),
+ * which only sends once "inbound_ack" is in EMAIL_CENTRE_LIVE_TYPES.
  *
  * Never acknowledge: automatic replies, out-of-office messages, mailing lists,
  * bulk mail, delivery failure notices, spam, our own mail, no-reply senders, a
@@ -18,6 +18,8 @@ export type InboundEmailFacts = {
   subject: string;
   headers: InboundHeaders;
   contentType?: string;
+  /** Plain-text body, for marketing-footer detection (optional). */
+  bodyText?: string;
   /** Spam verdict from the receiving service, if any. */
   spamVerdict?: "spam" | "not_spam" | "unknown";
   /** Thread already has an acknowledgement from us. */
@@ -29,6 +31,22 @@ export type InboundEmailFacts = {
 export type InboundDecision = { acknowledge: boolean; reason: string };
 
 export const OUR_DOMAINS = ["myairporttaxini.co.uk"];
+
+/**
+ * Services that email the business mailbox automatically (call notifications, lead platforms,
+ * payment, hosting, mail and ad providers). Their mail is never a customer email, even when it
+ * carries no automatic-mail headers (seen in the live inbox, 8 Dec 2026: fonio, Bark). Personal mail
+ * domains (gmail.com, googlemail.com, outlook.com, icloud.com…) are never listed: customers use them.
+ */
+export const SERVICE_SENDER_DOMAINS = [
+  "fonio.info", "fonio.ai", "bark.com", "resend.app", "resend.dev", "resend.com",
+  "stripe.com", "paypal.com", "paypal.co.uk", "godaddy.com", "secureserver.net",
+  "cloudflare.com", "github.com", "google.com", "facebookmail.com", "meta.com",
+  "whatsapp.com", "apple.com", "microsoft.com", "linkedin.com", "trustpilot.com",
+  "amazonses.com", "sendgrid.net", "mailchimp.com", "mailgun.org", "sparkpostmail.com",
+];
+
+const MARKETING_FOOTER = /\b(unsubscribe|manage (your )?(email )?preferences|opt[ -]?out of (these|future) emails)\b/i;
 
 const NO_REPLY_LOCAL = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?|notifications?|alerts?|daemon|root)([+._-].*)?$/i;
 const AUTO_SUBJECT =
@@ -51,6 +69,9 @@ export function decideInboundAcknowledgement(f: InboundEmailFacts): InboundDecis
   if (f.returnPath !== undefined && /^\s*<?\s*>?\s*$/.test(f.returnPath)) return { acknowledge: false, reason: "bounce (empty return path)" };
   if (OUR_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) return { acknowledge: false, reason: "our own domain" };
   if (NO_REPLY_LOCAL.test(local)) return { acknowledge: false, reason: "no-reply or system sender" };
+  if (SERVICE_SENDER_DOMAINS.some((d) => domain === d || domain.endsWith(`.${d}`))) {
+    return { acknowledge: false, reason: "service or platform sender" };
+  }
 
   const auto = header(f.headers, "Auto-Submitted").toLowerCase();
   if (auto && auto !== "no") return { acknowledge: false, reason: "Auto-Submitted header" };
@@ -66,6 +87,7 @@ export function decideInboundAcknowledgement(f: InboundEmailFacts): InboundDecis
     return { acknowledge: false, reason: "delivery status report" };
   }
   if (AUTO_SUBJECT.test(f.subject.trim())) return { acknowledge: false, reason: "automatic reply or failure subject" };
+  if (f.bodyText && MARKETING_FOOTER.test(f.bodyText)) return { acknowledge: false, reason: "marketing email (unsubscribe footer)" };
   if (f.spamVerdict === "spam" || /^yes/i.test(header(f.headers, "X-Spam-Flag")) || /^yes/i.test(header(f.headers, "X-Spam-Status"))) {
     return { acknowledge: false, reason: "spam" };
   }

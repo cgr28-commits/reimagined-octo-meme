@@ -422,6 +422,7 @@ export { EmailIndex } from "./email-index-do";
 import { EmailIndex } from "./email-index-do";
 import { emailCentreEnabled, handleEmailCentreOwnerRoute, handleResendEmailEvents, runEmailCentreSweep } from "./email-centre";
 import { emailCentreDeps } from "./email-centre-wiring";
+import { afterInboundWebhook } from "./inbound-acknowledgement";
 // Email Centre background work runs ONLY from the index's alarm, which exists only while an
 // email is due. The 5-minute cron does not touch the Email Centre (no scans, no KV).
 EmailIndex.sweepRunner = (env, opts) => runEmailCentreSweep(env as never, emailCentreDeps(env as never), opts);
@@ -5410,7 +5411,11 @@ export default {
     // Server-to-server from Meta — no CORS, signature-verified inside.
     // Resend "email.received" webhook for the owner inbox (server-to-server, signature checked).
     if (url.pathname === "/inbound/resend" && request.method === "POST") {
-      return handleResendInboundWebhook(request, env);
+      // Stage 7: the inbox handler is unchanged; the automatic acknowledgement (off unless
+      // "inbound_ack" is live) runs after it has verified and stored the email.
+      const ackCopy = request.clone() as unknown as Request;
+      const stored = await handleResendInboundWebhook(request, env);
+      return afterInboundWebhook(env, emailCentreDeps(env), ackCopy, stored, ctx);
     }
     // Deposit bookings: customer pay link for the card balance + SumUp return.
     if (url.pathname === "/card-balance/pay" && request.method === "GET") {

@@ -234,6 +234,8 @@ export type SendCentralEmailInput = {
   ownerCopy?: boolean;
   /** Do not send after this time (ISO), e.g. a reminder after the pickup: skipped, never sent late. */
   notAfter?: string;
+  /** Thread the email under a message the customer sent (automatic acknowledgements only). */
+  inReplyTo?: string;
   /**
    * The booking / quotation this email depends on. Before any send that is not the immediate
    * first attempt (a held, queued or retried email), deps.stillRelevant re-checks it; if it is no
@@ -255,6 +257,12 @@ function allowlisted(env: EmailCentreEnv, to: string): boolean {
   return list.length === 0 || list.includes(to.trim().toLowerCase());
 }
 
+/** A single Message-ID such as <abc@host>; anything else is dropped (never header injection). */
+function threadHeader(value: string | undefined): string {
+  const v = String(value ?? "").trim();
+  return /^<[^<>\s\r\n]{3,250}>$/.test(v) ? v : "";
+}
+
 /** Build the exact provider request once; every attempt sends these bytes. */
 function providerPayload(env: EmailCentreEnv, input: SendCentralEmailInput): string {
   const fromEmail = env.BOOKING_FROM_EMAIL?.trim() || BUSINESS_MAILBOX;
@@ -266,7 +274,11 @@ function providerPayload(env: EmailCentreEnv, input: SendCentralEmailInput): str
     subject: input.email.subject,
     html: input.email.html,
     text: input.email.text,
-    headers: { ...AUTOMATED_EMAIL_HEADERS, "X-Entity-Ref-ID": emailIdForSendKey(input.sendKey) },
+    headers: {
+      ...AUTOMATED_EMAIL_HEADERS,
+      "X-Entity-Ref-ID": emailIdForSendKey(input.sendKey),
+      ...(threadHeader(input.inReplyTo) ? { "In-Reply-To": threadHeader(input.inReplyTo), References: threadHeader(input.inReplyTo) } : {}),
+    },
     tags: [EMAIL_CENTRE_TAG],
   });
 }

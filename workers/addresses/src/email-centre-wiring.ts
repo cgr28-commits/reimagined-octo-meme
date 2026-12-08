@@ -16,6 +16,7 @@ import { isShortNoticePayable } from "../shared/short-notice-booking";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { getA2aQuoteByReference } from "./a2a-quote-store";
 import { isA2aQuotePayable } from "../shared/a2a-personalised-quote";
+import { INBOUND_ACK_RELEVANCE, inboundAckStillRelevant } from "./inbound-acknowledgement";
 
 /**
  * Before a HELD email is sent (queued, retried), check the booking / quotation it is about is
@@ -87,6 +88,11 @@ export async function emailStillRelevant(
     if (!isA2aQuotePayable(record, now)) return { ok: false, reason: `not payable (${record.status}${record.paidAt ? ", paid" : ""})` };
     if ((record.quoteApprovedAt ?? "") !== stamp) return { ok: false, reason: "superseded by a newer quote" };
     return { ok: true };
+  }
+  // Automatic acknowledgement of a customer email: not once the owner has replied or archived it.
+  if (relevance.kind === INBOUND_ACK_RELEVANCE) {
+    if (!store) throw new Error("tracking store not bound");
+    return inboundAckStillRelevant(store, relevance.ref);
   }
   return { ok: true };
 }
