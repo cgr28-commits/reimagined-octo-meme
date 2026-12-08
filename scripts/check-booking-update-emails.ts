@@ -249,12 +249,12 @@ async function main() {
   }
   console.log("OK  B2 golf (card, bank transfer) and Business Class return: every journey, payment lines, references; no phone");
 
-  console.log("=== B3. OFF: not live; one hand-over each ===");
+  console.log("=== B3. Live; rollback: existing senders; one hand-over each ===");
   {
     const live = (/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"$/m.exec(readFileSync("workers/addresses/wrangler.toml", "utf8"))?.[1] ?? "").split(",");
     for (const t of ALL.split(",")) {
-      assert.ok(!live.includes(t), `${t}: not live until the owner approves`);
-      assert.equal(routeToEmailCentre(offEnv, t, { to: "a@example.com", isTest: false }), false);
+      assert.ok(live.includes(t), `${t}: live in production (owner approval, 8 Dec 2026)`);
+      assert.equal(routeToEmailCentre(offEnv, t, { to: "a@example.com", isTest: false }), false, `${t}: off when removed (rollback)`);
     }
     const upd = readFileSync("workers/addresses/src/send-updated-confirmation.ts", "utf8");
     assert.equal(upd.match(/routeToEmailCentre\(/g)?.length, 1, "updated confirmation: one hand-over");
