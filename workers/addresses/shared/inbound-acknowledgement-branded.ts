@@ -1,11 +1,12 @@
 /**
  * Email migration stage 7 (owner priority, 8 Dec 2026): ONE branded automatic acknowledgement
- * for a genuine customer email sent to the business mailbox. It only says the email arrived and
- * that we will reply personally. It never reads as a booking, quotation, price or confirmation,
- * and carries no phone number (footer: website + WhatsApp @belfasttaxi).
+ * for a genuine customer email sent to the business mailbox, covering all our services. It only
+ * says the email arrived and that we will reply personally (no promise of an immediate reply).
+ * It never reads as a booking, quotation, price or confirmation, has no call-to-action button,
+ * and carries no phone number (WhatsApp @belfasttaxi link + website in the footer).
  * Sent through the Email Centre as "inbound_ack" once that type is in EMAIL_CENTRE_LIVE_TYPES.
  */
-import { renderBrandedEmail, BRAND_WEBSITE_URL, type RenderedBrandedEmail } from "./branded-email-template";
+import { renderBrandedEmail, BRAND_WHATSAPP_HANDLE, BRAND_WHATSAPP_URL, type RenderedBrandedEmail } from "./branded-email-template";
 
 export const INBOUND_ACK_EMAIL_TYPE = "inbound_ack";
 
@@ -50,20 +51,18 @@ export function buildInboundAcknowledgementBrandedEmail(details: {
   if (when) rows.push(["Received", when]);
   return renderBrandedEmail({
     subject: inboundAckSubject(details.subject),
-    preheader: "Your email has reached us. We’ll reply personally as soon as we can.",
+    preheader: "Your email has reached us. We read every email personally.",
     eyebrow: "Email received",
     headline: `Thank you, ${firstName(details.customerName)}`,
     status: { text: "Email received · not a booking", tone: "info" },
     paragraphs: [
       "Thanks for getting in touch with My Airport Taxi NI. This is an automatic note to let you know your email has reached us.",
       "We read every email personally and will reply as soon as we can.",
+      "This is not a booking confirmation. A journey is only booked once you receive a booking confirmation email from us.",
     ],
     ...(rows.length ? { summary: { title: "Your email", rows } } : {}),
-    note: "This is not a booking confirmation. A journey is only booked once you receive a booking confirmation email from us.",
-    button: { label: "Get an instant quote", url: BRAND_WEBSITE_URL },
-    closingParagraphs: [
-      "If your journey is within the next 24 hours, please also message us on WhatsApp so we see it straight away.",
-      "There’s no need to send your email again.",
-    ],
+    note: "If your journey is within the next 24 hours, please contact us on WhatsApp.",
+    // The chat link's apostrophe is percent-encoded so the template accepts it as a link.
+    secondaryLink: { label: `WhatsApp ${BRAND_WHATSAPP_HANDLE}`, url: BRAND_WHATSAPP_URL.replace(/'/g, "%27") },
   });
 }

@@ -35,12 +35,13 @@ export const OUR_DOMAINS = ["myairporttaxini.co.uk"];
 /**
  * Services that email the business mailbox automatically (call notifications, lead platforms,
  * payment, hosting, mail and ad providers). Their mail is never a customer email, even when it
- * carries no automatic-mail headers (seen in the live inbox, 8 Dec 2026: fonio, Bark).
+ * carries no automatic-mail headers (seen in the live inbox, 8 Dec 2026: fonio, Bark). Personal mail
+ * domains (gmail.com, googlemail.com, outlook.com, icloud.com…) are never listed: customers use them.
  */
 export const SERVICE_SENDER_DOMAINS = [
   "fonio.info", "fonio.ai", "bark.com", "resend.app", "resend.dev", "resend.com",
   "stripe.com", "paypal.com", "paypal.co.uk", "godaddy.com", "secureserver.net",
-  "cloudflare.com", "github.com", "google.com", "googlemail.com", "facebookmail.com", "meta.com",
+  "cloudflare.com", "github.com", "google.com", "facebookmail.com", "meta.com",
   "whatsapp.com", "apple.com", "microsoft.com", "linkedin.com", "trustpilot.com",
   "amazonses.com", "sendgrid.net", "mailchimp.com", "mailgun.org", "sparkpostmail.com",
 ];

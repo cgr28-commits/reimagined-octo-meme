@@ -9,27 +9,45 @@
  *  - only for a NEW conversation (no In-Reply-To / References, nothing earlier in the thread);
  *  - never for automatic mail, lists, marketing, bounces, spam, service senders or our own mail
  *    (shared/inbound-email-guard.ts);
- *  - never twice to the same sender within 24 hours;
+ *  - never twice to the same sender within 24 hours (atomic Durable Object hold);
  *  - never more than an hour late (notAfter), and never once the owner has replied in that
  *    conversation (relevance "inbound_unanswered", re-checked before any held / retried send).
  * The Email Centre's send key (one per received email) stops duplicates on webhook retries.
+ *
+ * The owner inbox webhook handler itself is unchanged: afterInboundWebhook runs only after it
+ * answered "stored" (signature verified, email saved), reads the saved email back, and fetches
+ * the email's headers from Resend only for an email that passed the address / subject / body rules.
  */
 import { decideInboundAcknowledgement, type InboundHeaders } from "../shared/inbound-email-guard";
 import { buildInboundAcknowledgementBrandedEmail, INBOUND_ACK_EMAIL_TYPE } from "../shared/inbound-acknowledgement-branded";
 import type { InboxMessage } from "../shared/owner-inbox";
-import { getInboxMessage, listInboxMessages, saveInboxMessage } from "./owner-inbox-store";
+import { getInboxApiKey, getInboxMessage, saveInboxMessage } from "./owner-inbox-store";
 import { routeToEmailCentre, sendCentralEmail, type EmailCentreDeps, type EmailCentreEnv } from "./email-centre";
+import { coordinatorHold } from "./quote-lead-coordinator";
 
 export const INBOUND_ACK_RELEVANCE = "inbound_unanswered";
 const SENDER_COOLDOWN_SECONDS = 24 * 60 * 60;
 const MAX_DELAY_MS = 60 * 60 * 1000;
-/** Messages scanned for an earlier part of the same conversation. */
-const THREAD_SCAN = 300;
+/** Most recent inbox messages scanned for an earlier part of the same conversation. */
+export const THREAD_SCAN = 200;
+const READ_BATCH = 25;
 
 export type InboundAckResult = { sent: boolean; reason: string; status?: string };
 
-function senderKey(email: string): string {
-  return `inbox:ack:sender:${email.trim().toLowerCase()}`.slice(0, 480);
+/** Durable Object name for the per-sender 24-hour hold. */
+export function senderHoldName(email: string): string {
+  return `inbound-ack-sender:${email.trim().toLowerCase()}`.slice(0, 480);
+}
+
+/** Recent inbox messages, read in small parallel batches (one KV read per message). */
+async function recentMessages(store: KVNamespace): Promise<InboxMessage[]> {
+  const ids = ((await store.get<string[]>("inbox:index", "json")) ?? []).slice(0, THREAD_SCAN);
+  const out: InboxMessage[] = [];
+  for (let i = 0; i < ids.length; i += READ_BATCH) {
+    const batch = await Promise.all(ids.slice(i, i + READ_BATCH).map((id) => getInboxMessage(store, id)));
+    for (const m of batch) if (m) out.push(m);
+  }
+  return out;
 }
 
 function headerMap(raw: unknown): InboundHeaders {
@@ -64,7 +82,7 @@ export function ownerRepliedSince(all: InboxMessage[], message: InboxMessage): b
 }
 
 export async function maybeAcknowledgeInboundEmail(
-  env: EmailCentreEnv & { TRACKING_STORE?: KVNamespace },
+  env: EmailCentreEnv & { TRACKING_STORE?: KVNamespace; QUOTE_LEAD_COORDINATOR?: DurableObjectNamespace },
   deps: EmailCentreDeps,
   input: { message: InboxMessage; data: Record<string, unknown>; emailId: string; now?: Date },
 ): Promise<InboundAckResult> {
@@ -96,14 +114,17 @@ export async function maybeAcknowledgeInboundEmail(
   if (message.inReplyTo || message.references) return { sent: false, reason: "reply in an existing conversation" };
   const received = Date.parse(message.at);
   if (!Number.isNaN(received) && now.getTime() - received > MAX_DELAY_MS) return { sent: false, reason: "received over an hour ago" };
-  const all = await listInboxMessages(store, THREAD_SCAN);
+  const coordinator = env.QUOTE_LEAD_COORDINATOR;
+  if (!coordinator) return { sent: false, reason: "sender hold not bound" };
+  const all = await recentMessages(store);
   const threadAcknowledged = earlierInThread(all, message);
-  const senderAcknowledgedRecently = Boolean(await store.get(senderKey(message.counterpartEmail)));
-  const decision = decideInboundAcknowledgement({ ...base, threadAcknowledged, senderAcknowledgedRecently });
+  const decision = decideInboundAcknowledgement({ ...base, threadAcknowledged, senderAcknowledgedRecently: false });
   if (!decision.acknowledge) return { sent: false, reason: decision.reason };
 
-  // Claim the sender before sending, so a burst of emails gets one acknowledgement.
-  await store.put(senderKey(message.counterpartEmail), now.toISOString(), { expirationTtl: SENDER_COOLDOWN_SECONDS });
+  // Atomic 24-hour hold per sender (Durable Object): simultaneous emails get ONE acknowledgement.
+  if (!(await coordinatorHold(coordinator, senderHoldName(message.counterpartEmail), SENDER_COOLDOWN_SECONDS))) {
+    return { sent: false, reason: "sender acknowledged in the last 24 hours" };
+  }
 
   const receivedAt = Number.isNaN(received) ? now : new Date(received);
   const email = buildInboundAcknowledgementBrandedEmail({
@@ -151,7 +172,73 @@ export async function inboundAckStillRelevant(store: KVNamespace, inboxMessageId
   const message = await getInboxMessage(store, inboxMessageId);
   if (!message) return { ok: false, reason: "email not found" };
   if (message.archived) return { ok: false, reason: "email archived" };
-  const all = await listInboxMessages(store, THREAD_SCAN);
+  const all = await recentMessages(store);
   if (ownerRepliedSince(all, message)) return { ok: false, reason: "owner has replied" };
   return { ok: true };
+}
+
+type AckEnv = EmailCentreEnv & {
+  TRACKING_STORE?: KVNamespace;
+  QUOTE_LEAD_COORDINATOR?: DurableObjectNamespace;
+  RESEND_INBOX_API_KEY?: string;
+  RESEND_API_KEY?: string;
+};
+
+/** Received email's full details (headers, spam verdict) from Resend; {} if unavailable. */
+async function receivedEmailDetails(env: AckEnv, store: KVNamespace, emailId: string, fetchImpl: typeof fetch): Promise<Record<string, unknown> | null> {
+  const key = (await getInboxApiKey(store)) || env.RESEND_INBOX_API_KEY?.trim() || env.RESEND_API_KEY?.trim() || "";
+  if (!key) return null;
+  const res = await fetchImpl(`https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`, {
+    headers: { Authorization: `Bearer ${key}`, Accept: "application/json" },
+  });
+  return res.ok ? ((await res.json()) as Record<string, unknown>) : null;
+}
+
+/**
+ * Run after the inbox webhook handler. Returns the handler's response unchanged (same status and
+ * body). The acknowledgement work runs in the background (waitUntil) so the webhook answers at once.
+ */
+export async function afterInboundWebhook(
+  env: AckEnv,
+  deps: EmailCentreDeps,
+  requestCopy: Request,
+  handlerResponse: Response,
+  ctx?: { waitUntil(p: Promise<unknown>): void },
+  fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+  if (handlerResponse.status !== 200) return handlerResponse;
+  const bodyText = await handlerResponse.text();
+  const passThrough = new Response(bodyText, { status: handlerResponse.status, headers: handlerResponse.headers });
+  // Only a newly stored email (not a duplicate, an ignored event or our own copy).
+  if (bodyText !== "stored") return passThrough;
+  // Cheapest gate first: nothing is read unless the owner has switched the type on.
+  if (!routeToEmailCentre(env, INBOUND_ACK_EMAIL_TYPE, { to: "customer@example.com", isTest: false })) return passThrough;
+  const work = (async () => {
+    const store = env.TRACKING_STORE;
+    if (!store) return;
+    const event = JSON.parse(await requestCopy.text()) as { data?: Record<string, unknown> };
+    const emailId = String(event.data?.email_id ?? event.data?.id ?? "").trim();
+    if (!emailId) return;
+    const message = await getInboxMessage(store, `in-${emailId}`.slice(0, 120));
+    if (!message) return;
+    // Rules that need no headers first, so automatic mail never costs an API call or storage reads.
+    const pre = decideInboundAcknowledgement({
+      from: message.counterpartEmail,
+      subject: message.subject,
+      headers: {},
+      bodyText: message.text,
+      threadAcknowledged: false,
+      senderAcknowledgedRecently: false,
+    });
+    if (!pre.acknowledge) return;
+    if (message.inReplyTo || message.references) return;
+    const details = await receivedEmailDetails(env, store, emailId, fetchImpl).catch(() => null);
+    // Without the headers we cannot rule out an automatic reply or a mailing list: do not reply.
+    const headers = details?.headers;
+    if (!details || !headers || typeof headers !== "object" || !Object.keys(headers as object).length) return;
+    await maybeAcknowledgeInboundEmail(env, deps, { message, data: { ...event.data, ...details }, emailId });
+  })().catch(() => undefined);
+  if (ctx) ctx.waitUntil(work);
+  else await work;
+  return passThrough;
 }

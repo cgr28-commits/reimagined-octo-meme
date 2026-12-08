@@ -205,7 +205,9 @@ function compactClosingHtml(items: string[]): string {
  */
 function textLink(label: string, url: string): string {
   const safe = safeUrl(url);
-  if (/^https:\/\/(wa\.me|api\.whatsapp\.com|wa\.link)\//i.test(safe)) return `${label}: WhatsApp ${BRAND_WHATSAPP_HANDLE}`;
+  if (/^https:\/\/(wa\.me|api\.whatsapp\.com|wa\.link)\//i.test(safe)) {
+    return label.includes(BRAND_WHATSAPP_HANDLE) ? label : `${label}: WhatsApp ${BRAND_WHATSAPP_HANDLE}`;
+  }
   return `${label}: ${safe}`;
 }
 
