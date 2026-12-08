@@ -9,7 +9,9 @@
  *  C2 OFF: the existing confirmation by the existing sender (finalize-paid-checkout.ts has exactly
  *     one customer send, behind one routing hook);
  *  C3 ON: one confirmation per payment; a repeat finalize or retry never sends a second copy;
- *  C4 a held confirmation is re-checked (never after a cancellation) and never sent after pickup.
+ *  C4 a held confirmation is re-checked (never after a cancellation); it has no time limit, so the
+ *     receipt still arrives if held past pickup; queued, duplicate or failed hand-overs are never
+ *     reported as sent; rollback while held sends one copy.
  *
  * Run: npx tsx scripts/check-paid-confirmation.ts
  */
@@ -193,6 +195,7 @@ async function main() {
       if (/^Approx\. /.test(line)) { assert.ok(bt.includes(`Estimated journey time: ${line.slice(8)}`), `${name}: ${line}`); continue; }
       if (/^https:\/\//.test(line)) { assert.ok(hrefs(b.html).includes(line) && bt.includes(line), `${name}: link ${line}`); continue; }
       const kv = /^([^:]{2,60}): (.+)$/.exec(line);
+      if (kv && /airport access( option)?$/i.test(kv[1])) { assert.ok(bt.includes(`${kv[1]}: ${kv[2]} (included in the fixed fare)`), `${name}: ${line} marked as included`); continue; }
       if (kv && /^(Pickup|Drop-off)$/.test(kv[1])) { assert.ok(bt.includes(kv[2]), `${name}: ${line}`); continue; }
       if (kv && /date|time|Date|Time$/.test(kv[1])) { assert.ok(bt.includes(kv[2].replace(/ \(UK local time\)$/, "")), `${name}: ${line}`); continue; }
       if (kv && /^Flight number for (going|collection)$/.test(kv[1])) { assert.ok(bt.includes(`flight ${kv[2]}`), `${name}: ${line}`); continue; }
@@ -207,6 +210,19 @@ async function main() {
     assert.ok(/#071C38/i.test(b.html) && /#2FBF4A/i.test(b.html) && /header-navy\.png/.test(b.html), "navy / emerald branding with the logo header");
     assert.ok(b.html.includes("@belfasttaxi"));
   }
+  // Never a partial payment shown as paid in full; deposits and balances exactly as recorded.
+  for (const i of [2, 3]) {
+    const t = buildPaidConfirmationBrandedEmail(fixtures[i][1]).text;
+    assert.ok(!/paid in full|Paid & confirmed/i.test(t), `${fixtures[i][0]}: never "paid in full"`);
+  }
+  const dc = buildPaidConfirmationBrandedEmail(fixtures[2][1]).text;
+  for (const s2 of ["Booking total: £50.10", "Deposit paid online: £15.00", "Cash due on the day: £35.10", "Booking confirmed — cash balance due"]) assert.ok(dc.includes(s2), s2);
+  const cb = buildPaidConfirmationBrandedEmail(fixtures[3][1]).text;
+  for (const s2 of ["Booking total: £120.00", "Deposit paid today: £20.00", "Balance by card: £100.00", "Booking confirmed — card balance due before your journey"]) assert.ok(cb.includes(s2), s2);
+  assert.ok(buildPaidConfirmationBrandedEmail(fixtures[0][1]).text.includes("Status: Paid & confirmed"), "full payment: paid and confirmed");
+  // Airport access charges: included in the fixed fare, never presented as extra.
+  const acc = buildPaidConfirmationBrandedEmail(fixtures[1][1]).text;
+  assert.match(acc, /airport access: .+ \(included in the fixed fare\)/);
   const ret = buildPaidConfirmationBrandedEmail(fixtures[1][1]);
   assert.match(ret.text, /Journey 1 · 15-01-2027 at 10:00.*249 Rashee Road, Ballyclare → Belfast International Airport \(BFS\) \(Outbound · flight EZY123\)/);
   assert.match(ret.text, /Journey 2 · 22-01-2027 at 18:30.*Belfast International Airport \(BFS\) → 249 Rashee Road, Ballyclare \(Return · flight EZY124\)/);
@@ -219,6 +235,8 @@ async function main() {
   assert.equal(finalize.match(/await trySendBrandedCustomerEmail/g)?.length, 1, "still exactly one existing customer send");
   assert.equal(finalize.match(/paidConfirmationRoutesToEmailCentre\(/g)?.length, 1, "one routing hook");
   assert.match(finalize, /paidConfirmationRoutesToEmailCentre\(env, booking\.customerEmail\)\s*\?\s*await sendPaidConfirmationViaEmailCentre[\s\S]{0,200}:\s*await trySendBrandedCustomerEmail\(env, \{\s*to: booking\.customerEmail,/, "either the Email Centre or the existing sender, never both");
+  const liveTypes = (/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"$/m.exec(readFileSync("workers/addresses/wrangler.toml", "utf8"))?.[1] ?? "").split(",");
+  assert.ok(liveTypes.includes(PAID_CONFIRMATION_EMAIL_TYPE), "paid_confirmation is live (owner go-live, 8 Dec 2026)");
   console.log("OK  C2 off: existing sender unchanged; exactly one customer send behind one hook");
 
   console.log("=== C3. ON: one confirmation per payment ===");
@@ -256,18 +274,37 @@ async function main() {
     assert.equal(await centralEmailStatus(env, "paid-confirmation-PAYREF3"), "accepted", "still booked → sent once");
     assert.equal(centreCalls.filter((c) => c.key === "paid-confirmation-PAYREF3").length, 1);
     assert.deepEqual(await emailStillRelevant(env as never, { kind: PAID_BOOKING_ACTIVE_RELEVANCE, ref: "NOPE" }, now()), { ok: false, reason: "booking not found" });
-    // Never after pickup: a pickup already passed → skipped.
+    // Held past the pickup time: still sent once, so the customer always gets their receipt.
     quota = true;
     await savePaidBookingRecord(KV, { paymentReference: "PAYREF4", customerEmail: "d@example.com", tripDate: "2027-01-15", tripTime: "10:00", createdAt: new Date().toISOString() } as never);
     const soon = new Date(now().getTime() + 20 * 60_000);
     const d = soon.toLocaleString("en-CA", { timeZone: "Europe/London", hour12: false }).replace(",", "");
-    await sendPaidConfirmationViaEmailCentre(env, { receipt: { ...fixtures[0][1], tripDate: d.slice(0, 10), tripTime: d.slice(11, 16) }, paymentReference: "PAYREF4", to: "d@example.com" }, deps);
+    const held = await sendPaidConfirmationViaEmailCentre(env, { receipt: { ...fixtures[0][1], tripDate: d.slice(0, 10), tripTime: d.slice(11, 16) }, paymentReference: "PAYREF4", to: "d@example.com" }, deps);
+    assert.equal(held.sent, false, "queued is never reported as sent");
     quota = false;
-    clock.offsetMs += Date.UTC(soon.getUTCFullYear(), soon.getUTCMonth(), soon.getUTCDate() + 1, 0, 5) - soon.getTime();
+    { const n4 = now(); clock.offsetMs += Date.UTC(n4.getUTCFullYear(), n4.getUTCMonth(), n4.getUTCDate() + 1, 0, 5) - n4.getTime(); }
+    assert.ok(now().getTime() > soon.getTime(), "the pickup time has passed");
     await runEmailCentreSweep(env, sweepDeps as never);
-    assert.equal(await centralEmailStatus(env, "paid-confirmation-PAYREF4"), "skipped", "after pickup → never sent");
+    assert.equal(await centralEmailStatus(env, "paid-confirmation-PAYREF4"), "accepted", `receipt still sent after pickup (${await centralEmailStatus(env, "paid-confirmation-PAYREF4")})`);
+    assert.equal(centreCalls.filter((c) => c.key === "paid-confirmation-PAYREF4").length, 1);
+    // A repeat while held reports not sent (duplicate of a queued email is not "sent").
+    quota = true;
+    await savePaidBookingRecord(KV, { paymentReference: "PAYREF5", customerEmail: "e@example.com", tripDate: "2027-01-15", tripTime: "10:00", createdAt: new Date().toISOString() } as never);
+    const i5 = { receipt: { ...fixtures[0][1], customerEmail: "e@example.com" }, paymentReference: "PAYREF5", to: "e@example.com" };
+    assert.equal((await sendPaidConfirmationViaEmailCentre(env, i5, deps)).sent, false);
+    assert.equal((await sendPaidConfirmationViaEmailCentre(env, i5, deps)).sent, false, "duplicate of a held email: not reported as sent");
+    quota = false;
+    // Rollback while held (type removed): the held one is sent once; finalize never runs twice for a payment.
+    const nd = now();
+    clock.offsetMs += Date.UTC(nd.getUTCFullYear(), nd.getUTCMonth(), nd.getUTCDate() + 1, 0, 5) - nd.getTime();
+    await runEmailCentreSweep(offEnv as never, sweepDeps as never);
+    assert.equal(centreCalls.filter((c) => c.key === "paid-confirmation-PAYREF5").length, 1, "rollback: one copy");
+    // A failed hand-over is never reported as sent.
+    const badEnv = { ...env, EMAIL_LEDGER: undefined } as never;
+    const bad = await sendPaidConfirmationViaEmailCentre(badEnv, { ...i5, paymentReference: "PAYREF6" }, deps).catch(() => ({ sent: false }));
+    assert.equal(bad.sent, false, "Email Centre unavailable: not reported as sent");
   }
-  console.log("OK  C4 held: cancelled → never sent; pickup passed → never sent; still booked → once");
+  console.log("OK  C4 held: cancelled → never sent; held past pickup → still sent once (receipt); queued / duplicate / failed never reported as sent; rollback: one copy");
   console.log("\nAll paid confirmation checks passed.");
 }
 

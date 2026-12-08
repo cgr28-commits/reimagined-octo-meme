@@ -6,7 +6,9 @@
  * migration runs and guarded by check:email-foundations), so every journey detail, payment line,
  * booking reference and the Manage Your Booking link are exactly the existing email's. The
  * cancellation terms are the same policy text the existing confirmation shows. The approved
- * template supplies the header and footer: website and WhatsApp @belfasttaxi, no telephone number
+ * template supplies the header and footer. Owner corrections (8 Dec 2026): airport access charges
+ * are marked as included in the fixed fare (the booking total); a deposit booking is never shown
+ * as paid in full (its status and payment lines are the existing email's). The: website and WhatsApp @belfasttaxi, no telephone number
  * (questions: reply to the email or WhatsApp).
  *
  * Used only once "paid_confirmation" is in EMAIL_CENTRE_LIVE_TYPES; until then the existing
@@ -123,7 +125,9 @@ export function buildPaidConfirmationBrandedEmail(
       continue;
     }
     const kv = labelled(line);
-    if (kv) payRows.push(kv);
+    // Airport access charges are part of the fixed fare (the booking total), never extra.
+    if (kv && /airport access( option)?$/i.test(kv[0])) payRows.push([kv[0], `${kv[1]} (included in the fixed fare)`]);
+    else if (kv) payRows.push(kv);
     else notes.push(line);
   }
   for (const line of (s["PAYMENT / INVOICE"]?.lines ?? []).map((l) => l.trim()).filter(Boolean)) {
