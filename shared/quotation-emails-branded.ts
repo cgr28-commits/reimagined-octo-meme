@@ -146,3 +146,52 @@ export function buildQuotationExpiredBrandedEmail(record: BespokeQuoteRecord): R
     summary: { title: "Your request", rows },
   });
 }
+
+export const GOLF_BOOKING_CONFIRMATION_EMAIL_TYPE = "golf_booking_confirmation";
+export const BUSINESS_CLASS_BOOKING_CONFIRMATION_EMAIL_TYPE = "business_class_booking_confirmation";
+
+/**
+ * Email migration stage 7 (owner order, 8 Dec 2026): the Golf and Business Class booking
+ * confirmation after payment ("Your golf transfers are confirmed — MAT-…" / "Booking confirmed —
+ * MAT-…"), branded. Journeys from the record (every golf journey; Business Class outward and
+ * return each with its own route); the payment lines and wording are the EXISTING email's
+ * (buildBespokeBookingConfirmationEmail, frozen), passed in as its text. No telephone number.
+ */
+export function buildBookingConfirmationBrandedEmail(
+  record: BespokeQuoteRecord,
+  existing: { subject: string; text: string },
+  details: { bookingReference: string; amountPaidGbp: number },
+): RenderedBrandedEmail {
+  const product = quotationProduct(record);
+  if (!product) throw new Error("Not a Golf or Business Class booking");
+  const lines = existing.text.split("\n").map((l) => l.trim());
+  const at = lines.indexOf("Payment");
+  const paymentRows: Array<[string, string]> = [];
+  for (let i = at + 1; at >= 0 && i < lines.length && lines[i]; i++) {
+    const m = /^([^:]{2,40}): (.+)$/.exec(lines[i]);
+    if (m) paymentRows.push([m[1], m[2]]);
+  }
+  if (!paymentRows.length) paymentRows.push(["Amount paid", gbp(details.amountPaidGbp)]);
+  const intro = lines.find((l) => /^Thank you — /.test(l)) ?? "";
+  const driver = lines.find((l) => /^We('ll| will) send your driver's details/.test(l)) ?? "";
+  const change = lines.find((l) => /^Need to change something\?/.test(l)) ?? "";
+  const journeys = product === "golf" ? golfJourneys(record) : businessClassJourneys(record);
+  // The existing email's own service wording.
+  const service = lines.map((l) => /^Service: (.+)$/.exec(l)?.[1]).find(Boolean);
+  const rows = detailRows(record).map(([k, v]) => (k === "Service" && service ? ([k, service] as [string, string]) : ([k, v] as [string, string])));
+  return renderBrandedEmail({
+    subject: existing.subject,
+    preheader: intro,
+    eyebrow: product === "golf" ? "Golf transfers confirmed" : "Booking confirmed",
+    headline: `Hi ${first(record.customer.name)}`,
+    status: { text: "Paid & confirmed", tone: "ok" },
+    paragraphs: [intro, driver].filter(Boolean),
+    journeys: { title: journeys.length > 1 ? "Your journeys" : "Your journey", items: journeys },
+    summary: {
+      title: "Booking details",
+      rows: [["Booking reference", details.bookingReference], ...rows, ...(product === "golf" ? [] : ([["Quotation reference", record.reference]] as Array<[string, string]>))],
+    },
+    payment: { title: "Payment", rows: paymentRows },
+    closingParagraphs: [change ? change.replace(/ or contact us and quote/, " or WhatsApp us at @belfasttaxi and quote") : "Need to change something? Reply to this email and quote your booking reference."],
+  });
+}

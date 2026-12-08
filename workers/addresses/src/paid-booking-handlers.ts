@@ -1,4 +1,9 @@
 import { cardBalanceOwnerStatusLine } from "../shared/deposit-card-balance";
+import { buildUpdatedConfirmationBrandedEmail, UPDATED_CONFIRMATION_EMAIL_TYPE } from "../shared/updated-confirmation-branded";
+import { routeToEmailCentre, type EmailCentreEnv } from "./email-centre";
+import { sendJourneyEmailViaCentre } from "./journey-email-centre";
+import { emailCentreDeps } from "./email-centre-wiring";
+import { UPDATED_CONFIRMATION_RELEVANCE } from "./send-updated-confirmation";
 import {
   buildCustomerConfirmationEmail,
   buildOwnerPaidBookingEmail,
@@ -728,13 +733,26 @@ export async function handlePaidBookingResendRequest(
     trackUrl,
   });
 
-  const customerEmailResult = await trySendBrandedCustomerEmail(env, {
-    to: record.customerEmail,
-    toName: record.customerName,
-    subject: customerEmail.subject,
-    body: customerEmail.text,
-    htmlBody: customerEmail.html,
-  });
+  // Email migration stage 7: owner resend of the confirmation, branded, through the Email Centre
+  // once "updated_confirmation" is live. Each resend click is its own email, as today. A held one is
+  // re-checked (never after a cancellation) and reported as queued, never as sent.
+  const customerEmailResult: { sent: boolean; held?: boolean; error?: string; provider?: string; ownerBcc?: unknown } = routeToEmailCentre(env as unknown as EmailCentreEnv, UPDATED_CONFIRMATION_EMAIL_TYPE, { to: record.customerEmail, isTest: false })
+    ? await sendJourneyEmailViaCentre(env, emailCentreDeps(env), {
+        type: UPDATED_CONFIRMATION_EMAIL_TYPE,
+        sendKey: `updated-confirmation-resend-${record.paymentReference}-${Date.now()}`,
+        to: record.customerEmail,
+        toName: record.customerName,
+        ref: record.customerReference || record.paymentReference,
+        email: buildUpdatedConfirmationBrandedEmail(receipt, BUSINESS_NAME, { trackUrl, fareNote: "No change to your fare" }),
+        relevance: { kind: UPDATED_CONFIRMATION_RELEVANCE, ref: `${record.paymentReference}|` },
+      })
+    : await trySendBrandedCustomerEmail(env, {
+        to: record.customerEmail,
+        toName: record.customerName,
+        subject: customerEmail.subject,
+        body: customerEmail.text,
+        htmlBody: customerEmail.html,
+      });
 
   if (customerEmailResult.sent) {
     await updatePaidBookingFields(
@@ -751,8 +769,9 @@ export async function handlePaidBookingResendRequest(
       env.TRACKING_STORE,
       record.paymentReference,
       {
-        lastUpdatedConfirmationError:
-          customerEmailResult.error || "Updated confirmation email failed",
+        lastUpdatedConfirmationError: customerEmailResult.held
+          ? "Queued — awaiting delivery by the Email Centre"
+          : customerEmailResult.error || "Updated confirmation email failed",
       },
       { appendAudit: false },
     );
@@ -776,12 +795,14 @@ export async function handlePaidBookingResendRequest(
       trackUrlIncluded: Boolean(trackUrl),
       ...(trackUrl ? { trackUrl } : {}),
       customerEmailSent: customerEmailResult.sent,
-      customerEmailProvider: customerEmailResult.provider,
+      ...(customerEmailResult.held ? { customerEmailQueued: true } : {}),
+      customerEmailProvider: customerEmailResult.provider ?? (customerEmailResult.held || customerEmailResult.sent ? "email-centre" : undefined),
       customerEmailError: customerEmailResult.error,
       ownerEmailSent: ownerNotifySent,
       ownerEmailProvider: ownerEmailResult.provider,
       ownerEmailError: ownerNotifySent ? undefined : ownerEmailResult.error,
-      bookingsCopySent: Boolean(customerEmailResult.ownerBcc),
+      // The Email Centre always copies bookings@ (hidden BCC) on a sent email.
+      bookingsCopySent: Boolean(customerEmailResult.ownerBcc) || (customerEmailResult.sent && customerEmailResult.provider === undefined),
       tripLabel: record.tripLabel,
       amountPaid: record.amountPaidLabel,
       createdAt: record.createdAt,
@@ -790,7 +811,7 @@ export async function handlePaidBookingResendRequest(
       resendOnly: true,
       subject: customerEmail.subject,
     },
-    customerEmailResult.sent ? 200 : 502,
+    customerEmailResult.sent || customerEmailResult.held ? 200 : 502,
     origin,
   );
 }

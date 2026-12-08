@@ -781,6 +781,10 @@ export default function OwnerPaidBookingsPanel({
     setMessage("");
     try {
       const result = await resendPaidBookingConfirmation(ownerKey, booking.paymentReference);
+      if (!result.customerEmailSent && result.customerEmailQueued) {
+        setMessage(`Booking confirmation queued for ${result.customerEmail} — awaiting delivery.`);
+        return;
+      }
       if (!result.customerEmailSent) {
         throw new Error(result.customerEmailError || "Booking confirmation could not be sent");
       }

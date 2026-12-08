@@ -10,6 +10,26 @@ import { paidBookingRecordToReceipt } from "../shared/paid-booking-canonical";
 import type { PaidBookingAmendmentEvent, PaidBookingRecord } from "../shared/paid-booking-record";
 import { summarizeAmendmentChanges } from "../shared/booking-amendment";
 import { trySendBrandedCustomerEmail, type WorkerEmailEnv } from "./worker-email";
+import { buildUpdatedConfirmationBrandedEmail, UPDATED_CONFIRMATION_EMAIL_TYPE } from "../shared/updated-confirmation-branded";
+import { routeToEmailCentre, type EmailCentreEnv } from "./email-centre";
+import { sendJourneyEmailViaCentre } from "./journey-email-centre";
+import { emailCentreDeps } from "./email-centre-wiring";
+import { getPaidBookingRecord as getPaidBookingForRecheck } from "./paid-booking-store";
+
+export const UPDATED_CONFIRMATION_RELEVANCE = "updated_confirmation_current";
+
+/** Held updated confirmation: never after a cancellation, or once a newer amendment exists. */
+export async function updatedConfirmationStillCurrent(store: KVNamespace, ref: string): Promise<{ ok: boolean; reason?: string }> {
+  const at = ref.lastIndexOf("|");
+  const paymentReference = ref.slice(0, at);
+  const amendmentId = ref.slice(at + 1);
+  const record = await getPaidBookingForRecheck(store, paymentReference);
+  if (!record) return { ok: false, reason: "booking not found" };
+  if (record.cancelledAt || record.status === "cancelled" || record.status === "refunded") return { ok: false, reason: "booking cancelled" };
+  const latest = record.amendmentHistory?.at(-1)?.amendmentId;
+  if (amendmentId && latest && latest !== amendmentId) return { ok: false, reason: "superseded by a newer amendment" };
+  return { ok: true };
+}
 import {
   findTrackingJobByPaymentReference,
   getTrackingJob,
@@ -39,6 +59,8 @@ async function resolveTrackUrl(
 
 export type SendUpdatedConfirmationResult = {
   sent: boolean;
+  /** Handed to the Email Centre and awaiting delivery: never reported as sent. */
+  queued?: boolean;
   error?: string;
   subject: string;
   pickupLabel: string;
@@ -101,14 +123,30 @@ export async function sendUpdatedConfirmationFromCanonicalRecord(input: {
     };
   }
 
-  const sendResult = await trySendBrandedCustomerEmail(input.env, {
-    ...(input.amendmentId ? { idempotencyKey: `updated-confirmation-${input.amendmentId}` } : {}),
-    to: input.record.customerEmail,
-    toName: input.record.customerName,
-    subject: email.subject,
-    body: email.text,
-    htmlBody: email.html,
-  });
+  // Email migration stage 7: the branded updated confirmation through the Email Centre once
+  // "updated_confirmation" is live; otherwise the existing sender, unchanged. One email per
+  // amendment (same key as the existing sender). A held email is re-checked before sending (never
+  // after the booking is cancelled or a newer amendment), and is reported as queued, never sent.
+  const sendResult: { sent: boolean; held?: boolean; error?: string } = routeToEmailCentre(input.env as unknown as EmailCentreEnv, UPDATED_CONFIRMATION_EMAIL_TYPE, { to: input.record.customerEmail, isTest: false })
+    ? await sendJourneyEmailViaCentre(input.env, emailCentreDeps(input.env), {
+        type: UPDATED_CONFIRMATION_EMAIL_TYPE,
+        sendKey: input.amendmentId ? `updated-confirmation-${input.amendmentId}` : `updated-confirmation-${input.record.paymentReference}-${Date.now()}`,
+        to: input.record.customerEmail,
+        toName: input.record.customerName,
+        ref: input.record.customerReference || input.record.paymentReference,
+        email: buildUpdatedConfirmationBrandedEmail(receipt, BUSINESS_NAME, { trackUrl, manageUrl, whatChanged: input.whatChanged, fareNote: input.fareNote }),
+        relevance: { kind: UPDATED_CONFIRMATION_RELEVANCE, ref: `${input.record.paymentReference}|${input.amendmentId ?? ""}` },
+      })
+    : await trySendBrandedCustomerEmail(input.env, {
+        ...(input.amendmentId ? { idempotencyKey: `updated-confirmation-${input.amendmentId}` } : {}),
+        to: input.record.customerEmail,
+        toName: input.record.customerName,
+        subject: email.subject,
+        body: email.text,
+        htmlBody: email.html,
+      });
+  const queued = !sendResult.sent && sendResult.held === true;
+  const QUEUED_NOTE = "Queued — awaiting delivery by the Email Centre";
 
   if (input.persistStatus && input.env.TRACKING_STORE) {
     const now = new Date().toISOString();
@@ -119,8 +157,7 @@ export async function sendUpdatedConfirmationFromCanonicalRecord(input: {
           lastUpdatedConfirmationAmendmentId: input.amendmentId,
         }
       : {
-          lastUpdatedConfirmationError:
-            sendResult.error || "Updated confirmation email failed",
+          lastUpdatedConfirmationError: queued ? QUEUED_NOTE : sendResult.error || "Updated confirmation email failed",
           lastUpdatedConfirmationAmendmentId: input.amendmentId,
         };
 
@@ -133,8 +170,7 @@ export async function sendUpdatedConfirmationFromCanonicalRecord(input: {
           next.confirmationEmailSentAt = now;
           next.confirmationEmailError = undefined;
         } else {
-          next.confirmationEmailError =
-            sendResult.error || "Updated confirmation email failed";
+          next.confirmationEmailError = queued ? QUEUED_NOTE : sendResult.error || "Updated confirmation email failed";
         }
         return next;
       });
@@ -151,7 +187,8 @@ export async function sendUpdatedConfirmationFromCanonicalRecord(input: {
 
   return {
     sent: sendResult.sent,
-    error: sendResult.sent ? undefined : sendResult.error || "Updated confirmation email failed",
+    ...(queued ? { queued: true } : {}),
+    error: sendResult.sent ? undefined : queued ? QUEUED_NOTE : sendResult.error || "Updated confirmation email failed",
     subject: email.subject,
     pickupLabel: input.record.pickupLabel,
     dropoffLabel: input.record.dropoffLabel,
