@@ -62,9 +62,20 @@ jobs:
         run: npx playwright install chromium webkit
       - name: Install browser system dependencies
         run: |
+          # A timed-out attempt can leave its apt-get running (started under sudo, outside the
+          # timeout's process group) holding the dpkg lock, so the next attempt failed at once
+          # with "Could not get lock" (run 48113355189). Before retrying, stop the leftover apt
+          # processes, wait for the lock to be free and finish any interrupted package set-up.
           for attempt in 1 2 3; do
-            timeout 900 npx playwright install-deps chromium webkit && exit 0
+            timeout --kill-after=30 900 npx playwright install-deps chromium webkit && exit 0
             echo "browser dependency install attempt ${attempt} failed or timed out; retrying..."
+            sudo pkill -TERM -x apt-get || true
+            sudo pkill -TERM -x dpkg || true
+            for wait in $(seq 1 60); do
+              sudo fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock >/dev/null 2>&1 || break
+              sleep 5
+            done
+            sudo dpkg --configure -a || true
             sleep $((attempt * 10))
           done
           exit 1
