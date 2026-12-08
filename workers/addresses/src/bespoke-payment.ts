@@ -1045,7 +1045,16 @@ export async function runBespokeStripeBackstop(
     result.bespokeSessions += 1;
     const recorded = async () =>
       Boolean((await getBespokeQuoteState(ns, parsed.reference)).record?.payments.some((p) => p.checkoutId === sessionId));
-    if (await recorded()) return "recorded";
+    if (await recorded()) {
+      // Paid and recorded, but the Concerts & Events driver jobs may not have been created (a storage
+      // failure after payment). Finish them here: every step only creates what is missing, so this never
+      // duplicates a payment, job, calendar entry or email. Events only; Golf and Business Class are untouched.
+      const record = (await getBespokeQuoteState(ns, parsed.reference)).record;
+      if (record && record.status === "PAID" && record.category === "event" && !record.golf) {
+        await completeBespokeBooking(rawEnv, deps, parsed.reference).catch(() => null);
+      }
+      return "recorded";
+    }
     const checkout = await getSumUpCheckout("stripe", sessionId).catch(() => null);
     if (!checkout) return "failed";
     if (!isSumUpCheckoutPaid(checkout)) return checkout.status === "EXPIRED" ? "ignored" : "pending";

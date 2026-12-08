@@ -770,6 +770,13 @@ async function main() {
 
   console.log("=== 12. Source guards ===");
   {
+    {
+      // Paid-but-not-booked Events requests are finished by the scheduled Stripe check, for Events only.
+      const pay = read("workers/addresses/src/bespoke-payment.ts");
+      assert.ok(/record\.status === "PAID" && record\.category === "event" && !record\.golf[\s\S]{0,120}completeBespokeBooking/.test(pay), "the scheduled Stripe check retries unbooked paid Events requests, and only those");
+      const panel = read("src/components/OwnerEventJourneys.tsx");
+      assert.ok(/retry_booking/.test(panel) && /data-owner-event-booking-pending/.test(panel), "the dashboard shows an unbooked paid Events request with a retry button");
+    }
     const journeys = read("workers/addresses/src/event-journeys.ts");
     const cancel = read("workers/addresses/src/event-journey-cancel.ts");
     for (const src of [journeys, cancel]) {
@@ -804,7 +811,9 @@ async function main() {
     const journeysView = read("src/components/OwnerEventJourneys.tsx");
     assert.match(journeysView, /const isEvent = request\.category === "event" && !request\.golf;/);
     assert.match(journeysView, /if \(!isEvent\) return null;/, "golf and Business Class requests render nothing here");
-    assert.ok(!/method: "POST"|postOwner|ownerBespokeAction|assignDriver/.test(journeysView), "the journey view only reads; drivers are assigned in Jobs");
+    assert.ok(!/method: "POST"|ownerBespokeAction|assignDriver/.test(journeysView), "the journey view never assigns drivers; that is done in Jobs");
+    assert.equal((journeysView.match(/postOwnerBespokeAction\(/g) ?? []).length, 1, "the only action the journey view can post is one");
+    assert.ok(/action: \{ type: "retry_booking" \}/.test(journeysView), "and that action is the safe, idempotent Retry booking");
 
     // The sandbox journey (one real Stripe TEST booking on the isolated preview) keeps its safety rules:
     // preview Worker only, Stripe test keys only, started by hand only, preview secrets only.
