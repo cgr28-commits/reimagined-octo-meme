@@ -362,7 +362,15 @@ export async function runSandboxJourney(options = {}) {
 
     // ── 10. One payment, one booking, one driver job per journey ──────────────────────────────
     stage = "Booking records";
-    const done = await ownerDetail(reference);
+    // The webhook marks the booking confirmed first; the driver jobs are written a moment later.
+    // Wait (up to a minute) for both to exist and say how long it took.
+    let done = await ownerDetail(reference);
+    const jobsWaitStart = Date.now();
+    while ((Date.now() - jobsWaitStart < 60_000) && !((done.eventJobs ?? []).length === 2 && (done.eventJobs ?? []).every((job) => job.jobCreated))) {
+      await sleep(3000);
+      done = await ownerDetail(reference);
+    }
+    const jobsWaitSeconds = Math.round((Date.now() - jobsWaitStart) / 1000);
     const payments = done.request.payments ?? [];
     need(payments.length === 1, `expected exactly one payment, found ${payments.length}`);
     need(Math.round(Number(payments[0].amountGbp) * 100) === AMOUNT_GBP * 100, `the payment is £${payments[0].amountGbp}, not the quoted £${AMOUNT_GBP}`);
@@ -372,13 +380,13 @@ export async function runSandboxJourney(options = {}) {
     need(jobs.length === 2, `expected two journey jobs, found ${jobs.length}`);
     const [j1, j2] = jobs;
     need(j1.number === 1 && j2.number === 2 && j1.of === 2 && j2.of === 2, "the journeys are not numbered 1 of 2 and 2 of 2");
-    need(j1.jobCreated && j2.jobCreated, "a journey has no driver job");
+    need(j1.jobCreated && j2.jobCreated, "a journey still has no driver job a minute after the booking was confirmed");
     need(j2.reference === `${j1.reference}-J02`, "journey 2 is not a job under the main booking");
     need(j1.date === eventDate && j1.time === "18:30", `journey 1 is on ${j1.date} at ${j1.time}`);
     need(j2.date === nextDay && j2.time === "00:45", `the after-midnight collection is on ${j2.date} at ${j2.time}, not the following day`);
     need(j1.pickup === PICKUP && j1.destination === VENUE, "journey 1 does not have its own route");
     need(j2.pickup === VENUE && j2.destination === HOTEL, "journey 2 does not have its own (different) route");
-    record("One driver job per journey", "PASS", `journey 1 on ${j1.date} at ${j1.time}; journey 2 on ${j2.date} at ${j2.time} (the following day), each with its own route`);
+    record("One driver job per journey", "PASS", `journey 1 on ${j1.date} at ${j1.time}; journey 2 on ${j2.date} at ${j2.time} (the following day), each with its own route; both jobs existed ${jobsWaitSeconds}s after the confirmation was seen`);
 
     // ── 11. Repeats change nothing ────────────────────────────────────────────────────────────
     stage = "Repeats";
