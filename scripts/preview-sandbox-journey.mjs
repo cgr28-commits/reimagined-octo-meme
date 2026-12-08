@@ -147,8 +147,15 @@ export async function runSandboxJourney(options = {}) {
       const resent = await ownerAction(open.reference, { type: "resend_quote_email" });
       token = tokenOf(resent.json?.customerLink);
       if (resent.status === 200 && token) {
-        reference = open.reference;
-        record("Request", "PASS", `continuing the unpaid test request ${reference} from an earlier run`);
+        // Only continue it if it can still be paid here (its customer address may no longer be on the
+        // preview's allowed tester list); otherwise start a fresh request below.
+        const earlier = await api("POST", "/bespoke-quotes/view", { body: { token } });
+        if (earlier.status === 200 && earlier.json?.paymentAvailable === true) {
+          reference = open.reference;
+          record("Request", "PASS", `continuing the unpaid test request ${reference} from an earlier run`);
+        } else {
+          token = "";
+        }
       }
     }
     if (!reference) {
