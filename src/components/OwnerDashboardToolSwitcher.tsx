@@ -73,8 +73,8 @@ export const OWNER_MORE_DESTINATIONS: {
   { id: "postcode-pricing", label: "Postcode Pricing", hint: "Fixed district-to-airport Saloon fares and the configured Estate supplement" },
   {
     id: "bespoke-requests",
-    label: "Event & Business Class",
-    hint: "Event transfer and bespoke Business Class requests — manual quotations",
+    label: "Concerts & Events · Business Class",
+    hint: "Concerts & Events and bespoke Business Class requests — manual quotations",
   },
   {
     id: "golf-enquiries",

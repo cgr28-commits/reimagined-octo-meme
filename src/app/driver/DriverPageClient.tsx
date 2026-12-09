@@ -3680,7 +3680,7 @@ export default function DriverPageClient({
 
               {isOwnerView && savedKey && ownerToolTab === "bespoke-requests" ? (
                 <div role="tabpanel" aria-label="Event and Business Class requests" data-bespoke-owner-panel>
-                  <OwnerToolBackBar title="Event & Business Class" onBack={() => setOwnerToolTab("more")} />
+                  <OwnerToolBackBar title="Concerts & Events · Business Class" onBack={() => setOwnerToolTab("more")} />
                   <OwnerBespokeRequestsPanel ownerKey={savedKey} />
                 </div>
               ) : null}
