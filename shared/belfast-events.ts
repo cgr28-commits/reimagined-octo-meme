@@ -129,6 +129,11 @@ export type BelfastEventRecord = {
   summary: string;
   /** Optional official information link (https). */
   officialUrl?: string;
+  /**
+   * Internal tour page this listing belongs to (a tour page id from Owner Dashboard → Tour pages).
+   * Kept separate from officialUrl. It is only shown publicly while that tour page is published.
+   */
+  tourPageId?: string;
   /** Owner confirmed the summary is in their own words (required to publish). */
   ownWordsConfirmed: boolean;
   /** PRIVATE: where the owner found the event (never public). */
@@ -184,6 +189,8 @@ export type BelfastEventPublic = {
   endTime?: string;
   summary: string;
   officialUrl?: string;
+  /** Present only when the associated tour page is published. */
+  tourPageId?: string;
 };
 
 export type BelfastEventInput = Record<string, unknown>;
@@ -195,6 +202,8 @@ export type BelfastEventValidation =
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const BELFAST_EVENT_ID = /^[a-z0-9][a-z0-9-]{0,119}$/;
+/** Tour page ids are their slugs (see EVENT_TOUR_SLUG in shared/event-tours.ts). */
+export const BELFAST_EVENT_TOUR_PAGE_ID = /^[a-z0-9](?:[a-z0-9-]{2,78}[a-z0-9])$/;
 /** Belfast postcode districts BT1–BT17. */
 const BELFAST_POSTCODE = /\bBT(?:[1-9]|1[0-7])\b/i;
 /** Dublin postal districts ("Dublin 1"–"Dublin 24", "Dublin 6W") or D01–D24 / D6W Eircodes. */
@@ -296,6 +305,9 @@ export function validateBelfastEventInput(input: BelfastEventInput): BelfastEven
     }
   }
 
+  const tourPageId = field("tourPageId", 80, false, "Tour page");
+  if (tourPageId && !BELFAST_EVENT_TOUR_PAGE_ID.test(tourPageId)) errors.tourPageId = "Choose a tour page from the list.";
+
   const sourceNote = field("sourceNote", LIMITS.note, false, "Source note");
   const ownerNotes = field("ownerNotes", LIMITS.note, false, "Notes");
   const ownWordsConfirmed = input.ownWordsConfirmed === true;
@@ -316,6 +328,7 @@ export function validateBelfastEventInput(input: BelfastEventInput): BelfastEven
       ...(endTime ? { endTime } : {}),
       summary,
       ...(officialUrl ? { officialUrl } : {}),
+      ...(tourPageId ? { tourPageId } : {}),
       ownWordsConfirmed,
       ...(sourceNote ? { sourceNote } : {}),
       ...(ownerNotes ? { ownerNotes } : {}),
@@ -325,6 +338,8 @@ export function validateBelfastEventInput(input: BelfastEventInput): BelfastEven
 
 export type BelfastEventAction =
   | { type: "save"; fields: BelfastEventInput }
+  /** Link or unlink the internal tour page. Empty/undefined removes the link. Does not touch the summary. */
+  | { type: "tour-page"; tourPageId?: string }
   | { type: "publish" }
   | { type: "unpublish" }
   | { type: "postpone" }
@@ -380,6 +395,8 @@ export function applyBelfastEventAction(
       if (!v.value.startTime) patch.startTime = undefined;
       if (!v.value.endTime) patch.endTime = undefined;
       if (!v.value.officialUrl) patch.officialUrl = undefined;
+      // The tour page link has its own action; a normal save never changes it.
+      delete patch.tourPageId;
       if (!v.value.sourceNote) patch.sourceNote = undefined;
       if (!v.value.ownerNotes) patch.ownerNotes = undefined;
       // Editing the public text of a live listing needs the own-words confirmation again.
@@ -387,6 +404,17 @@ export function applyBelfastEventAction(
         return { ok: false, error: "Confirm the summary is in your own words before saving a published event.", errors: { ownWordsConfirmed: "Required for published events." } };
       }
       return next(patch);
+    }
+    case "tour-page": {
+      const id = typeof action.tourPageId === "string" ? action.tourPageId.trim() : "";
+      if (id && !BELFAST_EVENT_TOUR_PAGE_ID.test(id)) return { ok: false, error: "Choose a tour page from the list.", errors: { tourPageId: "Choose a tour page from the list." } };
+      if ((record.tourPageId ?? "") === id) return { ok: true, record };
+      // Changing the link is not an edit of the public wording: no own-words re-confirmation, and
+      // automation-managed listings are not handed over to the owner.
+      return {
+        ok: true,
+        record: { ...record, tourPageId: id || undefined, version: record.version + 1, updatedAt: at },
+      };
     }
     case "publish": {
       if (record.status === "published") return { ok: false, error: "This event is already published." };
@@ -411,7 +439,12 @@ export function applyBelfastEventAction(
 }
 
 /** Public projection, or null when the event must not be shown (drafts, past events). */
-export function toBelfastEventPublic(record: BelfastEventRecord, now = new Date()): BelfastEventPublic | null {
+export function toBelfastEventPublic(
+  record: BelfastEventRecord,
+  now = new Date(),
+  /** Ids of tour pages that are currently published. The link is dropped for any other id. */
+  publishedTourIds?: ReadonlySet<string>,
+): BelfastEventPublic | null {
   if (record.status === "draft") return null;
   if (record.listingHidden) return null;
   if (record.date < todayInLondon(now)) return null;
@@ -430,6 +463,7 @@ export function toBelfastEventPublic(record: BelfastEventRecord, now = new Date(
     ...(record.endTime ? { endTime: record.endTime } : {}),
     summary: record.summary,
     ...(record.officialUrl ? { officialUrl: record.officialUrl } : {}),
+    ...(record.tourPageId && publishedTourIds?.has(record.tourPageId) ? { tourPageId: record.tourPageId } : {}),
   };
 }
 

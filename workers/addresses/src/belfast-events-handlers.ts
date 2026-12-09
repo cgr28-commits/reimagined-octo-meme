@@ -6,13 +6,14 @@
  *
  * Owner (X-Owner-Key header only; ?key= refused):
  *   GET  /owner/belfast-events        → every event incl. drafts and private notes
- *   POST /owner/belfast-events/action → { action: "create" | "save" | "publish" | "unpublish" | "postpone" | "cancel", id?, expectedVersion?, fields? }
+ *   POST /owner/belfast-events/action → { action: "create" | "save" | "publish" | "unpublish" | "postpone" | "cancel" | "tour-page", id?, expectedVersion?, fields?, tourPageId? }
  *
  * Storage: TRACKING_STORE (KV) under the new prefix "bevt:" only. Only the owner
  * writes, so a version check is enough to warn about two devices editing the
  * same event. Published venues also supply the collection points used in the fare calculation.
  */
 import { corsHeaders } from "../shared/google-places";
+import { getEventTour, listPublicEventTours } from "./event-tours-handlers";
 import {
   BELFAST_EVENT_ID,
   BELFAST_EVENT_SCHEMA_VERSION,
@@ -114,7 +115,12 @@ export async function getBelfastEvent(store: KVNamespace, id: string): Promise<B
 /** Public list: never drafts, never past events, never private fields. */
 export async function listPublicBelfastEvents(store: KVNamespace, now = new Date()): Promise<BelfastEventPublic[]> {
   const records = await listBelfastEventRecords(store);
-  return records.map((r) => toBelfastEventPublic(r, now)).filter((e): e is BelfastEventPublic => e !== null);
+  // A listing links to its tour page only while that tour page is published.
+  const needsTours = records.some((r) => r.tourPageId);
+  const publishedTourIds: ReadonlySet<string> = needsTours
+    ? new Set((await listPublicEventTours(store).catch(() => [])).map((t) => t.id))
+    : new Set();
+  return records.map((r) => toBelfastEventPublic(r, now, publishedTourIds)).filter((e): e is BelfastEventPublic => e !== null);
 }
 
 async function readJson(request: Request): Promise<Record<string, unknown> | null> {
@@ -190,7 +196,13 @@ export async function handleBelfastEventsRoute(
     }
     let typed: BelfastEventAction | null = null;
     if (action === "save") typed = { type: "save", fields };
-    else if (action === "publish" || action === "unpublish" || action === "postpone" || action === "cancel") typed = { type: action };
+    else if (action === "tour-page") {
+      const tourPageId = typeof body.tourPageId === "string" ? body.tourPageId.trim() : "";
+      if (tourPageId && !(await getEventTour(store, tourPageId))) {
+        return respond({ ok: false, error: "That tour page no longer exists. Refresh and choose another.", errors: { tourPageId: "Tour page not found." } }, 400, origin);
+      }
+      typed = { type: "tour-page", tourPageId };
+    } else if (action === "publish" || action === "unpublish" || action === "postpone" || action === "cancel") typed = { type: action };
     if (!typed) return respond({ ok: false, error: "Unknown action." }, 400, origin);
     const result = applyBelfastEventAction(current, typed, now);
     if (!result.ok) return respond(result, 400, origin);

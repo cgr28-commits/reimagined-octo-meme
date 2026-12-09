@@ -51,11 +51,11 @@ export async function fetchOwnerBelfastEvents(ownerKey: string): Promise<{ event
   return parse(response);
 }
 
-export type BelfastEventOwnerAction = "create" | "save" | "publish" | "unpublish" | "postpone" | "cancel";
+export type BelfastEventOwnerAction = "create" | "save" | "publish" | "unpublish" | "postpone" | "cancel" | "tour-page";
 
 export async function postOwnerBelfastEventAction(
   ownerKey: string,
-  input: { action: BelfastEventOwnerAction; id?: string; expectedVersion?: number; fields?: Record<string, unknown> },
+  input: { action: BelfastEventOwnerAction; id?: string; expectedVersion?: number; fields?: Record<string, unknown>; tourPageId?: string },
 ): Promise<{ record: BelfastEventRecord }> {
   const response = await fetch(`${WORKER_BASE}/owner/belfast-events/action`, {
     method: "POST",

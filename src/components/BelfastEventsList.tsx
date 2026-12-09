@@ -49,7 +49,17 @@ function dateParts(date: string): { day: string; month: string; weekday: string;
   };
 }
 
-export default function BelfastEventsList({ initialEvents }: { initialEvents: BelfastEventPublic[] }) {
+/**
+ * `builtTourPages` maps tour page id → path for tour pages that exist in THIS build (published only).
+ * A listing's tour link needs BOTH the Worker's published `tourPageId` and a page in the build, so a
+ * customer can never be sent to a page that does not exist yet.
+ */
+export function eventTourLinkPath(event: Pick<BelfastEventPublic, "tourPageId">, builtTourPages: Record<string, string> | undefined): string | null {
+  if (!event.tourPageId || !builtTourPages) return null;
+  return Object.prototype.hasOwnProperty.call(builtTourPages, event.tourPageId) ? builtTourPages[event.tourPageId] : null;
+}
+
+export default function BelfastEventsList({ initialEvents, builtTourPages }: { initialEvents: BelfastEventPublic[]; builtTourPages?: Record<string, string> }) {
   const [events, setEvents] = useState<BelfastEventPublic[]>(initialEvents);
   const [filter, setFilter] = useState<Filter>("all");
   const [city, setCity] = useState<"all" | EventCity>("all");
@@ -146,6 +156,7 @@ export default function BelfastEventsList({ initialEvents }: { initialEvents: Be
           {shown.map((e) => {
             const d = dateParts(e.date);
             const open = belfastEventAcceptsRequests(e);
+            const tourPath = eventTourLinkPath(e, builtTourPages);
             return (
               <li key={e.id} className="flex flex-col rounded-2xl border border-white/10 bg-white/[0.03] p-5">
                 <article aria-labelledby={`evt-${e.id}`} className="flex flex-1 gap-4">
@@ -178,6 +189,16 @@ export default function BelfastEventsList({ initialEvents }: { initialEvents: Be
                   </div>
                 </article>
                 <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-white/10 pt-4">
+                  {tourPath ? (
+                    <Link
+                      href={tourPath}
+                      data-event-tour-link={e.tourPageId}
+                      className="inline-flex min-h-11 w-full items-center justify-center rounded-full border-2 border-emerald bg-white px-5 py-2 text-center text-sm font-bold sm:w-auto"
+                      style={{ color: "#071C38", WebkitTextFillColor: "#071C38" }}
+                    >
+                      View Concert Transfers &amp; Request a Quote
+                    </Link>
+                  ) : null}
                   {open && !FORMS ? (
                     <>
                       <EventQuoteButton event={e} />

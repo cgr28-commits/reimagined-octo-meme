@@ -24,6 +24,8 @@ import {
   postOwnerBelfastEventAction,
   type BelfastEventOwnerAction,
 } from "@/lib/belfast-events-api";
+import { fetchOwnerEventTours } from "@/lib/event-tours-api";
+import type { EventTourRecord } from "../../shared/event-tours";
 import OwnerEventsAutomationCard from "./OwnerEventsAutomationCard";
 
 /** Added by the weekly automation and not yet edited by the owner. */
@@ -119,6 +121,8 @@ export default function OwnerBelfastEventsPanel({ ownerKey }: Props) {
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [tours, setTours] = useState<EventTourRecord[]>([]);
+  const [tourChoice, setTourChoice] = useState("");
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -137,6 +141,18 @@ export default function OwnerBelfastEventsPanel({ ownerKey }: Props) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchOwnerEventTours(ownerKey)
+      .then((d) => { if (!cancelled) setTours(d.tours); })
+      .catch(() => { if (!cancelled) setTours([]); });
+    return () => { cancelled = true; };
+  }, [ownerKey]);
+
+  useEffect(() => {
+    setTourChoice(editing && editing !== "new" ? editing.tourPageId ?? "" : "");
+  }, [editing]);
 
   const today = todayInLondon();
   const visible = useMemo(() => {
@@ -161,7 +177,7 @@ export default function OwnerBelfastEventsPanel({ ownerKey }: Props) {
 
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
 
-  async function run(action: BelfastEventOwnerAction, withFields: boolean) {
+  async function run(action: BelfastEventOwnerAction, withFields: boolean, tourPageId?: string) {
     setBusy(true);
     setError("");
     setNotice("");
@@ -172,6 +188,7 @@ export default function OwnerBelfastEventsPanel({ ownerKey }: Props) {
         action,
         ...(current ? { id: current.id, expectedVersion: current.version } : {}),
         ...(withFields ? { fields: { ...draft } } : {}),
+        ...(action === "tour-page" ? { tourPageId: tourPageId ?? "" } : {}),
       });
       setEvents((list) => {
         const rest = list.filter((e) => e.id !== record.id);
@@ -184,6 +201,7 @@ export default function OwnerBelfastEventsPanel({ ownerKey }: Props) {
         save: "Changes saved.",
         publish: publicEnabled ? "Published. It now shows on the Belfast events page." : "Published. It will show once the public events page is switched on.",
         unpublish: "Unpublished. It is a draft again and hidden from the website.",
+        "tour-page": "Tour page link saved.",
         postpone: "Marked as postponed. Customers can no longer request transfers for it.",
         cancel: "Marked as cancelled. Customers can no longer request transfers for it.",
       };
@@ -350,6 +368,35 @@ export default function OwnerBelfastEventsPanel({ ownerKey }: Props) {
             </button>
           </div>
         </form>
+
+        {record ? (
+          <div className={`${card} space-y-3`}>
+            <h3 className="text-sm font-semibold uppercase tracking-wider text-white/50">Tour page link</h3>
+            <p className="text-sm text-white/70">
+              Choose the tour page this listing belongs to. Customers see "View Concert Transfers &amp; Request a Quote" on the listing only once that tour page is published. This is separate from the official information link above, and saving it does not change the summary.
+            </p>
+            <label className={labelClass}>
+              Tour page
+              <select className={fieldClass} value={tourChoice} onChange={(e) => setTourChoice(e.target.value)} disabled={busy}>
+                <option value="">No tour page</option>
+                {tours.map((t) => (
+                  <option key={t.id} value={t.id}>{t.tourName} ({t.status === "published" ? "published" : "draft, not public"})</option>
+                ))}
+                {record.tourPageId && !tours.some((t) => t.id === record.tourPageId) ? <option value={record.tourPageId}>{record.tourPageId} (not found)</option> : null}
+              </select>
+              {err("tourPageId")}
+            </label>
+            {(() => {
+              const picked = tours.find((t) => t.id === tourChoice);
+              return picked && picked.status !== "published" ? (
+                <p className="text-sm text-amber-200">This tour page is a draft. The link stays hidden on the website until you publish it.</p>
+              ) : null;
+            })()}
+            <button type="button" className={secondaryButton} disabled={busy || tourChoice === (record.tourPageId ?? "")} onClick={() => void run("tour-page", false, tourChoice)}>
+              Save tour page link
+            </button>
+          </div>
+        ) : null}
 
         {record ? (
           <div className={`${card} space-y-3`}>
