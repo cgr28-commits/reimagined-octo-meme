@@ -114,7 +114,6 @@ const email = buildDriverOnTheWayEmail({
 });
 assert.match(email.subject, /Your driver is on the way — My Airport Taxi NI/);
 assert.match(email.text, /^Your driver is on the way! 🚘/);
-assert.match(email.text, /Booked pickup time: 10:00/);
 assert.match(email.text, /may also share their live location with you via WhatsApp/);
 assert.doesNotMatch(email.text, /\bJohn\b|Vehicle colour:|Registration:|AB12|Silver/);
 assert.doesNotMatch(email.text, /AB12 CDE/);

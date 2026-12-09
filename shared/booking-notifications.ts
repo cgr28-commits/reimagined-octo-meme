@@ -56,11 +56,7 @@ import {
 import {
   AIRPORT_PICKUP_HEADING,
   buildArrivedCompanyVoiceEmailBody,
-  formatBookedPickupTime,
-  ON_THE_WAY_HEADING,
-  ON_THE_WAY_LOCATION_LINE,
-  ON_THE_WAY_LIVE_LOCATION_LINE,
-  ON_THE_WAY_THANKS_LINE,
+  buildOnTheWayCompanyVoiceMessage,
   isCompanyVoiceAirportPickup,
   type CompanyVoiceAirportAccessOption,
 } from "./company-voice-journey";
@@ -2282,12 +2278,13 @@ export function buildDriverOnTheWayEmail(
   // Website driver tracking is retired: drivers share their location on WhatsApp.
   void details.trackUrl;
   const subject = `Your driver is on the way — ${businessName}`;
-  const statusHeading = ON_THE_WAY_HEADING;
-  const pickupTime = formatBookedPickupTime(details.bookedPickupTime ?? "");
-  const pickupTimeLine = pickupTime ? `Booked pickup time: ${pickupTime}` : "";
-  const paragraphs = [ON_THE_WAY_LOCATION_LINE, ON_THE_WAY_LIVE_LOCATION_LINE, ON_THE_WAY_THANKS_LINE];
+  const statusHeading = "Your driver is on the way";
+  const bodyLine = buildOnTheWayCompanyVoiceMessage({
+    customerName: details.customerName,
+    bookedPickupTime: details.bookedPickupTime,
+  }).replace(" We may also share a live location with you here on WhatsApp.", "");
 
-  const text = `${[statusHeading, ...(pickupTimeLine ? [pickupTimeLine] : []), ...paragraphs].join("\n\n")}\n\n${journeyStatusContactText(businessName)}`;
+  const text = `${bodyLine}\n\n${journeyStatusContactText(businessName)}`;
 
   const html = lightCustomerEmailHtml(`<!DOCTYPE html>
 <html lang="en">
@@ -2311,8 +2308,7 @@ ${businessEmailClientMeta()}
           </tr>
           <tr>
             <td style="padding:28px 32px;font-size:15px;line-height:1.7;color:#334155;">
-              ${pickupTimeLine ? `<p style="margin:0 0 14px;font-weight:bold;color:#14213b;">${escapeHtml(pickupTimeLine)}</p>` : ""}
-              ${paragraphs.map((line, index) => `<p style="margin:${index === paragraphs.length - 1 ? "0" : "0 0 14px"};">${escapeHtml(line)}</p>`).join("")}
+              <p style="margin:0;">${escapeHtml(bodyLine)}</p>
             </td>
           </tr>
           ${journeyStatusContactHtml(businessName)}
