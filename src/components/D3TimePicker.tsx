@@ -27,6 +27,8 @@ export default function D3TimePicker({
   onChange,
   onDone,
   idBase,
+  headingText,
+  confirmLabelText,
 }: {
   value: string;
   label: string;
@@ -34,6 +36,9 @@ export default function D3TimePicker({
   onChange: (value: string) => void;
   onDone?: () => void;
   idBase: string;
+  /** Optional wording for the sheet heading and confirm button (event transfer form only). */
+  headingText?: string;
+  confirmLabelText?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [hour, setHour] = useState<number | null>(null);
@@ -101,8 +106,8 @@ export default function D3TimePicker({
   const isReturn = /return/i.test(idBase);
   const isPickup = /pickup/i.test(label);
   const leg = isReturn ? "return " : "";
-  const heading = isPickup ? `Select ${leg}pickup time` : `Select ${leg}flight arrival time`;
-  const confirmText = isPickup ? `Confirm ${leg}pickup time` : `Confirm ${leg}arrival time`;
+  const heading = headingText ?? (isPickup ? `Select ${leg}pickup time` : `Select ${leg}flight arrival time`);
+  const confirmText = confirmLabelText ?? (isPickup ? `Confirm ${leg}pickup time` : `Confirm ${leg}arrival time`);
   const invalid = hour == null || minute == null || (minTotal != null && hour * 60 + minute < minTotal);
 
   return (

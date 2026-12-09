@@ -202,20 +202,61 @@ for (const protectedFile of ["src/components/QuoteCard.tsx", "src/app/page.tsx",
   assert.ok(!read(protectedFile).includes("EventRequestForm"), `${protectedFile} does not use the event request form`);
 }
 
-// Time picker wording: event transfer form only (owner, 9 Dec 2026).
+// Shared time picker: optional heading / confirm labels (owner, 9 Dec 2026). The airport defaults are unchanged.
 {
-  const picker = read("src/components/D3TimePicker.tsx");
-  assert.ok(picker.includes("`Select ${leg}flight arrival time`") && picker.includes("`Select ${leg}pickup time`"), "shared default picker wording unchanged");
+  const React = (await import("react")).default;
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  (globalThis as unknown as { React: unknown }).React = React; // the picker uses the classic JSX transform under tsx
+  const D3TimePicker = (await import("../src/components/D3TimePicker")).default;
+  const original = React.useState;
+  // Render the picker with its sheet open (the first useState is `open`).
+  const openSheet = (props: Record<string, unknown>) => {
+    let first = true;
+    (React as unknown as { useState: unknown }).useState = (init: unknown) => {
+      const r = (original as (i: unknown) => [unknown, unknown])(init);
+      if (first) { first = false; return [true, r[1]]; }
+      return r;
+    };
+    try {
+      return renderToStaticMarkup(React.createElement(D3TimePicker, { value: "", onChange: () => {}, ...props } as never));
+    } finally {
+      (React as unknown as { useState: unknown }).useState = original;
+    }
+  };
+  const text = (html: string) => html.replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+  // Airport / default wording, no extra props.
+  const dPickup = text(openSheet({ label: "Pickup time", idBase: "a-d3" }));
+  assert.ok(dPickup.includes("Select pickup time") && dPickup.includes("Confirm pickup time"), "default pickup wording");
+  const dArrival = text(openSheet({ label: "Flight arrival time", idBase: "a-d3" }));
+  assert.ok(dArrival.includes("Select flight arrival time") && dArrival.includes("Confirm arrival time"), "default airport arrival wording");
+  const dReturn = text(openSheet({ label: "Flight arrival time", idBase: "return-d3" }));
+  assert.ok(dReturn.includes("Select return flight arrival time") && dReturn.includes("Confirm return arrival time"), "default return wording");
+  // Event form wording.
+  const eCollect = text(openSheet({ label: "Collection time", idBase: "e-d3", headingText: "Select collection time", confirmLabelText: "Confirm collection time" }));
+  assert.ok(eCollect.includes("Select collection time") && eCollect.includes("Confirm collection time") && !eCollect.includes("flight arrival"));
+  assert.equal(eCollect.includes("00") && eCollect.includes("59"), true, "hour and minute lists still render");
+  // The event form passes the labels; the airport and Business Class forms do not.
   const eventField = read("src/components/EventScheduleField.tsx");
-  assert.ok(eventField.includes("<EventTimePicker") && !eventField.includes("<D3TimePicker"), "event form uses its own picker; D3TimePicker is untouched");
-  assert.ok(eventField.includes("headingText={`Select ${label.toLowerCase()}`}"), "event form passes its own picker heading");
-  assert.ok(eventField.includes("confirmLabelText={`Confirm ${label.toLowerCase()}`}"));
+  assert.ok(eventField.includes("headingText={`Select ${label.toLowerCase()}`}") && eventField.includes("confirmLabelText={`Confirm ${label.toLowerCase()}`}"));
   const eventForm = read("src/components/EventRequestForm.tsx");
   assert.ok(eventForm.includes('label="Pickup time"') && eventForm.includes('label="Collection time"'), "outward = Pickup time, return = Collection time");
   for (const file of ["src/components/QuoteScheduleFields.tsx", "src/components/BespokeRequestForm.tsx"]) {
-    assert.ok(!read(file).includes("EventTimePicker") && !read(file).includes("headingText"), `${file} (airport / Business Class forms) keeps the default picker wording`);
+    assert.ok(!/headingText|confirmLabelText/.test(read(file)), `${file} keeps the default picker wording`);
   }
-  console.log("OK  event form picker says Select pickup time / Select collection time; other forms unchanged");
+  console.log("OK  shared picker: airport defaults unchanged; event form says Select pickup time / Select collection time");
+}
+
+// Saturday 21 Aug 2027 show with a Sunday 22 Aug 00:45 collection: the show date stays Saturday.
+{
+  const { nextDay } = await import("../src/components/EventRequestForm");
+  const weekday = (d: string) => new Intl.DateTimeFormat("en-GB", { weekday: "long", timeZone: "UTC" }).format(new Date(`${d}T12:00:00Z`));
+  assert.equal(nextDay("2027-08-21"), "2027-08-22");
+  assert.deepEqual(["2027-08-18", "2027-08-20", "2027-08-21", "2027-08-22"].map(weekday), ["Wednesday", "Friday", "Saturday", "Sunday"]);
+  const sat = ok({ date: "2027-08-21", time: "14:00", eventDate: "2027-08-21", returnDate: "2027-08-22", returnTime: "00:45" });
+  assert.equal(sat.event?.date, "2027-08-21", "the show date stays Saturday");
+  const legs = eventJourneysOf(sat as never);
+  assert.deepEqual([legs[0].date, legs[1].date, legs[1].time, legs[1].laterDay], ["2027-08-21", "2027-08-22", "00:45", true]);
+  console.log("OK  Saturday 21 Aug show, Sunday 22 Aug 00:45 collection: dates stay correct");
 }
 
 console.log("\nAll event request leg checks passed.");

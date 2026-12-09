@@ -10,7 +10,7 @@
  * classic mobile design keep the browser's own date and time boxes.
  */
 import { Calendar, Clock } from "lucide-react";
-import EventTimePicker from "@/components/EventTimePicker";
+import D3TimePicker from "@/components/D3TimePicker";
 
 const inputClass =
   "mt-1.5 block min-h-12 w-full min-w-0 rounded-xl border border-white/10 bg-white/5 px-4 py-3 text-base text-white placeholder:text-white/30 outline-none transition-colors focus:border-emerald/50 focus:ring-1 focus:ring-emerald/30";
@@ -90,7 +90,7 @@ export default function EventScheduleField({ id, kind, label, value, onChange, d
             />
           </>
         ) : (
-          <EventTimePicker idBase={`${id}-d3`} value={value} label={label} onChange={onChange} headingText={`Select ${label.toLowerCase()}`} confirmLabelText={`Confirm ${label.toLowerCase()}`} />
+          <D3TimePicker idBase={`${id}-d3`} value={value} label={label} onChange={onChange} headingText={`Select ${label.toLowerCase()}`} confirmLabelText={`Confirm ${label.toLowerCase()}`} />
         )}
       </div>
     </>
