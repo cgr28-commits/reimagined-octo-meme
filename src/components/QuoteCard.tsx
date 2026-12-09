@@ -7956,9 +7956,9 @@ function QuoteCard({
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <h3 className="text-base font-bold leading-tight">Airport Meet &amp; Greet</h3>
-                        <p id="booking-meet-greet-description" className="mt-0.5 text-xs text-white/80">Optional service for airport collections</p>
+                        <p id="booking-meet-greet-description" className="mt-0.5 text-xs text-white/80">A stress-free arrival experience</p>
                       </div>
-                      <p className="max-w-[9.5rem] text-right text-sm font-bold leading-tight text-emerald" data-meet-greet-price>{formatMeetGreetGbp(bookingMeetGreetPrice)} per party, in addition to your fare</p>
+                      <div className="text-right"><p className="text-2xl font-bold leading-none text-emerald">{formatMeetGreetGbp(bookingMeetGreetPrice)}</p><p className="mt-0.5 text-[11px] leading-tight text-white/80">One price for your entire party</p></div>
                     </div>
                     <ul className="mt-2 space-y-1 text-xs leading-snug">
                       {MEET_GREET_CHECKOUT_BENEFITS.map((benefit) => (
@@ -7970,13 +7970,13 @@ function QuoteCard({
                         <input type="radio" name="booking-meet-greet" className="h-4 w-4 shrink-0 accent-emerald"
                           checked={Boolean(meetGreetDecisions["dub-meet-greet"]) && bookingMeetGreetSelected}
                           onChange={() => { setBookingMeetGreetSelected(true); decideMeetGreet("dub-meet-greet"); }} />
-                        Yes, add Meet &amp; Greet
+                        Yes, upgrade my arrival (+{formatMeetGreetGbp(bookingMeetGreetPrice)})
                       </label>
                       <label className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold ${meetGreetDecisions["dub-meet-greet"] && !bookingMeetGreetSelected ? "border-emerald/60 bg-emerald/10" : "border-white/25"}`}>
                         <input type="radio" name="booking-meet-greet" className="h-4 w-4 shrink-0 accent-emerald"
                           checked={Boolean(meetGreetDecisions["dub-meet-greet"]) && !bookingMeetGreetSelected}
                           onChange={() => { setBookingMeetGreetSelected(false); decideMeetGreet("dub-meet-greet"); }} />
-                        No, standard airport collection
+                        No thanks, standard airport pickup
                       </label>
                     </div>
                     <p className="mt-1.5 text-[11px] leading-snug text-white/75">{standardPickupExplanation("DUB")}</p>

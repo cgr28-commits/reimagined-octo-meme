@@ -43,8 +43,8 @@ export default function TerminalAccessOptions(props: Props) {
     {pickup && requireDecision && <fieldset className="min-w-0 space-y-2" data-meet-greet-choice aria-required="true" aria-invalid={decisionError && !decided ? true : undefined}>
       <legend className="sr-only">Would you like Meet &amp; Greet at arrivals?</legend>
       <div className="flex items-start justify-between gap-3">
-        <div><h3 className="text-base font-bold leading-tight text-white">Airport Meet &amp; Greet</h3><p className="mt-0.5 text-xs text-white/80">Optional service for airport collections</p></div>
-        <p className="max-w-[9.5rem] text-right text-sm font-bold leading-tight text-emerald" data-meet-greet-price>{formatMeetGreetGbp(meetGreetFee)} per party, in addition to your fare</p>
+        <div><h3 className="text-base font-bold leading-tight text-white">Airport Meet &amp; Greet</h3><p className="mt-0.5 text-xs text-white/80">A stress-free arrival experience</p></div>
+        <div className="text-right"><p className="text-2xl font-bold leading-none text-emerald">{formatMeetGreetGbp(meetGreetFee)}</p><p className="mt-0.5 text-[11px] leading-tight text-white/80">One price for your entire party</p></div>
       </div>
       <ul className="space-y-1 text-xs leading-snug text-white/85">
         {MEET_GREET_CHECKOUT_BENEFITS.map((benefit) => <li key={benefit} className="flex items-start gap-1.5"><span aria-hidden className="font-bold text-emerald">✓</span><span>{benefit}</span></li>)}
@@ -53,12 +53,12 @@ export default function TerminalAccessOptions(props: Props) {
         <label className={card(decided && meetGreet)} data-access-option="meet-greet">
           <input type="radio" name={`${id}-meet-greet`} value="yes" checked={decided && meetGreet}
             onChange={() => { onChange("meet-greet"); onDecide?.(); }} className="mt-0.5 h-4 w-4 accent-emerald" />
-          <span className="col-span-2 font-semibold">Yes, add Meet &amp; Greet</span>
+          <span className="col-span-2 font-semibold">Yes, upgrade my arrival (+{formatMeetGreetGbp(meetGreetFee)})</span>
         </label>
         <label className={card(decided && !meetGreet)} data-access-option="no-meet-greet">
           <input type="radio" name={`${id}-meet-greet`} value="no" checked={decided && !meetGreet}
             onChange={() => { onChange(freeAvailable ? "free" : "express"); onDecide?.(); }} className="mt-0.5 h-4 w-4 accent-emerald" />
-          <span className="col-span-2 font-semibold">No, standard airport collection</span>
+          <span className="col-span-2 font-semibold">No thanks, standard airport pickup</span>
         </label>
       </div>
       <p className="text-[11px] leading-snug text-white/75">{standardPickupExplanation(airportCode)}</p>
