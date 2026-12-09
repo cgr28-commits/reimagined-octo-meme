@@ -148,9 +148,10 @@ export const BC_COVERAGE = {
       id: "coverage-dub",
       title: "Executive Transfers to and from Dublin Airport",
       body:
-        "Executive journeys between Belfast and Dublin Airport in both directions, and to or from other Northern Ireland destinations by arrangement.",
+        "Executive journeys between Belfast and Dublin Airport in both directions, and to or from other Northern Ireland destinations by arrangement, subject to route eligibility.",
       links: [
         { label: "Business Class Dublin Airport", href: "/transfers/business-class-dublin-airport/" },
+        { label: "Dublin Airport transfers", href: "/airports/dublin/" },
         { label: "Belfast to Dublin Airport", href: "/transfers/belfast-to-dublin-airport/" },
         { label: "Dublin Airport to Belfast", href: "/transfers/dublin-airport-to-belfast/" },
       ],
@@ -311,7 +312,7 @@ export const BC_PAGE_FAQS = [
   {
     question: "Can you collect me from Dublin Airport and take me to Northern Ireland?",
     answer:
-      "Yes. Business Class runs from Dublin Airport to Belfast and to other Northern Ireland destinations by arrangement. Tell us your destination and timings and we will confirm what we can arrange. Business Class airport pickups include Meet & Greet with a name board.",
+      "Yes. Business Class runs from Dublin Airport to Belfast and to other Northern Ireland destinations by arrangement, subject to route eligibility. Tell us your destination and timings and we will confirm what we can arrange. Business Class airport pickups include Meet & Greet with a name board.",
   },
   {
     question: "Do you provide Business Class transfers from Belfast International Airport?",

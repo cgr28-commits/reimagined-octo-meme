@@ -143,7 +143,7 @@ ok("FAQs: the twelve requested questions, with live location optional and not gu
 ok("contextual links point at existing pages", () => {
   for (const href of [
     "/airports/belfast-international/", "/airports/belfast-city/", "/transfers/business-class-dublin-airport/",
-    "/transfers/belfast-to-dublin-airport/", "/transfers/dublin-airport-to-belfast/", "/long-distance-transfers/",
+    "/airports/dublin/", "/transfers/belfast-to-dublin-airport/", "/transfers/dublin-airport-to-belfast/", "/long-distance-transfers/",
     "/golf-transfers-northern-ireland/", "/private-tours/",
   ]) {
     assert.ok(pageSource.includes(href) || JSON.stringify(content.BC_COVERAGE).includes(href), href);

@@ -65,7 +65,7 @@ console.log("=== Metadata ===");
 console.log("\n=== Quote inclusions and booking limits ===");
 {
   assert.deepEqual(BUSINESS_CLASS_DUBLIN_PICKUP_INCLUSIONS, [
-    "Premium executive car — Mercedes, BMW, Lexus or similar",
+    "Premium executive vehicle",
     "Meet & Greet inside arrivals",
     "Personalised name board",
     "Luggage assistance",
@@ -74,7 +74,7 @@ console.log("\n=== Quote inclusions and booking limits ===");
     "Terminal access included in the fixed fare",
   ]);
   assert.deepEqual(BUSINESS_CLASS_DUBLIN_DROPOFF_INCLUSIONS, [
-    "Premium executive car — Mercedes, BMW, Lexus or similar",
+    "Premium executive vehicle",
     "Luggage assistance",
     "Complimentary bottled water",
     "Phone charging",
@@ -97,18 +97,17 @@ console.log("\n=== Quote inclusions and booking limits ===");
   assert.doesNotMatch(page, /baseName="dublin-airport"/);
   assert.match(page, /height: 8rem/);
   assert.match(page, /Extra comfort for your journey/);
-  assert.match(page, /Travel in a premium executive car \(a Mercedes, BMW, Lexus or similar\)/);
+  assert.match(page, /Travel in a premium executive vehicle with luggage/);
   assert.match(page, /How to book Business Class/);
   assert.match(page, /airportCode: "DUB"/);
   assert.match(page, /direction: "to-airport"/);
   assert.match(page, /<HeroSlideshow/);
   assert.doesNotMatch(page, /chooseExecutive|EXECUTIVE_VEHICLE|initialVehicle|publicExecutiveEnabled=\{false\}/);
-  // Owner (Oct 2026): name the class of car, always with "or similar" — never promise one make.
-  assert.doesNotMatch(combined, /Audi|Wi-Fi|wifi|limousine|hourly chauffeur/i);
-  for (const m of combined.matchAll(/Mercedes, BMW, Lexus[^\n]{0,12}/g)) {
-    assert.match(m[0], /or similar/, "brands only as 'Mercedes, BMW, Lexus or similar'");
-  }
-  assert.match(combined, /Mercedes, BMW, Lexus or similar/);
+  // Owner (9 Dec 2026): no manufacturer is named or guaranteed anywhere on this page, in its
+  // metadata or in its structured data, matching the main Business Class page.
+  assert.doesNotMatch(combined, /Mercedes|BMW|Lexus|Audi|Wi-Fi|wifi|limousine|hourly chauffeur/i);
+  assert.doesNotMatch(BUSINESS_CLASS_DUBLIN_SEO_DESCRIPTION + BUSINESS_CLASS_DUBLIN_SEO_TITLE, /Mercedes|BMW|Lexus/i);
+  assert.match(combined, /Premium executive vehicle/);
   assert.equal(BUSINESS_CLASS_DUBLIN_FAQS.length >= 4, true);
   console.log("OK  inclusions, luggage rule, quote is not preselected");
 }

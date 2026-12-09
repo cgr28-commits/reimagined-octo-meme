@@ -126,7 +126,7 @@ export default function BusinessClassDublinAirportPage() {
           <header className="mt-5">
             <p className="text-sm font-semibold text-emerald">Extra comfort for your journey.</p>
             <p className="mt-4 max-w-xl text-base leading-relaxed text-white/85">
-              Travel in a premium executive car (a Mercedes, BMW, Lexus or similar) with luggage
+              Travel in a premium executive vehicle with luggage
               assistance, complimentary bottled water and a fixed fare confirmed before booking. Dublin
               Airport pickups also include Meet &amp; Greet inside arrivals.
             </p>

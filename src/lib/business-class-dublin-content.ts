@@ -11,13 +11,13 @@ export const BUSINESS_CLASS_DUBLIN_H1 = "Business Class Dublin Airport Transfers
 export const BUSINESS_CLASS_DUBLIN_SEO_TITLE = "Business Class Belfast–Dublin Airport Taxi | Executive Car";
 
 export const BUSINESS_CLASS_DUBLIN_SEO_DESCRIPTION =
-  "Premium Business Class car (Mercedes, BMW, Lexus or similar) between Belfast and Dublin Airport. Meet & Greet on arrival, luggage help, fixed fare.";
+  "Premium executive vehicle between Belfast and Dublin Airport. Meet & Greet on arrival, luggage help and a fixed fare confirmed before booking.";
 
 export const BUSINESS_CLASS_DUBLIN_WHATSAPP =
   "Hi, I'd like a quote for a Business Class Dublin Airport transfer.";
 
 export const BUSINESS_CLASS_DUBLIN_PICKUP_INCLUSIONS = [
-  "Premium executive car — Mercedes, BMW, Lexus or similar",
+  "Premium executive vehicle",
   "Meet & Greet inside arrivals",
   "Personalised name board",
   "Luggage assistance",
@@ -27,7 +27,7 @@ export const BUSINESS_CLASS_DUBLIN_PICKUP_INCLUSIONS = [
 ] as const;
 
 export const BUSINESS_CLASS_DUBLIN_DROPOFF_INCLUSIONS = [
-  "Premium executive car — Mercedes, BMW, Lexus or similar",
+  "Premium executive vehicle",
   "Luggage assistance",
   "Complimentary bottled water",
   "Phone charging",
@@ -41,7 +41,7 @@ export const BUSINESS_CLASS_DUBLIN_DROPOFF_INCLUSIONS = [
 export const BUSINESS_CLASS_DUBLIN_ROUTES = {
   heading: "Executive journeys between Dublin Airport and Belfast",
   body:
-    "This page is for airport journeys between Dublin Airport and Belfast, or other Northern Ireland destinations by arrangement. Collections from Dublin Airport arrivals can continue to a Belfast hotel, office or meeting, and Northern Ireland pickups can be taken to Dublin Airport for your flight.",
+    "This page is for airport journeys between Dublin Airport and Belfast, or other Northern Ireland destinations by arrangement, subject to route eligibility. Collections from Dublin Airport arrivals can continue to a Belfast hotel, office or meeting, and Northern Ireland pickups can be taken to Dublin Airport for your flight.",
   note:
     "Planning corporate travel, hotel and conference transfers or journeys at Belfast International and Belfast City airports?",
 } as const;
