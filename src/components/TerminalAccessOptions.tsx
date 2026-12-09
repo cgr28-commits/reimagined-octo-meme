@@ -1,7 +1,7 @@
 "use client";
 
 import type { AirportAccessChoice } from "../../shared/meet-greet";
-import { formatMeetGreetGbp, MEET_GREET_BENEFITS } from "../../shared/meet-greet";
+import { formatMeetGreetGbp, MEET_GREET_CHECKOUT_BENEFITS, standardPickupExplanation } from "../../shared/meet-greet";
 
 type Props = {
   leg: "outbound" | "return";
@@ -40,25 +40,29 @@ export default function TerminalAccessOptions(props: Props) {
       <h3 className="text-sm font-semibold leading-snug text-white">Airport {direction} — {name}</h3>
       <p className="mt-1 text-xs text-white/70">{pickup ? (meetGreet ? "Meet & Greet: your driver meets you inside Arrivals with a name board." : "Choose how you’d like to meet your driver.") : "Choose where you’d like your driver to drop you off."}</p>
     </header>
-    {pickup && requireDecision && <fieldset className="min-w-0 space-y-2" data-meet-greet-choice data-offered-at-vehicle-step={undefined} aria-invalid={decisionError && !decided ? true : undefined}>
-      <legend className="text-sm font-semibold text-white">Would you like Meet &amp; Greet at arrivals? <span className="font-normal text-white/70">(required)</span></legend>
-      <p className="text-sm font-semibold text-emerald">Meet &amp; Greet — {formatMeetGreetGbp(meetGreetFee)} for your whole party</p>
-      <ul className="space-y-1 text-xs leading-snug text-white/80">
-        {MEET_GREET_BENEFITS.map((benefit) => <li key={benefit} className="flex items-start gap-1.5"><span aria-hidden className="font-bold text-emerald">✓</span><span>{benefit}</span></li>)}
+    {pickup && requireDecision && <fieldset className="min-w-0 space-y-2" data-meet-greet-choice aria-required="true" aria-invalid={decisionError && !decided ? true : undefined}>
+      <legend className="sr-only">Would you like Meet &amp; Greet at arrivals?</legend>
+      <div className="flex items-start justify-between gap-3">
+        <div><h3 className="text-base font-bold leading-tight text-white">Airport Meet &amp; Greet</h3><p className="mt-0.5 text-xs text-white/80">A stress-free arrival experience</p></div>
+        <div className="text-right"><p className="text-2xl font-bold leading-none text-emerald">{formatMeetGreetGbp(meetGreetFee)}</p><p className="mt-0.5 text-[11px] leading-tight text-white/80">One price for your entire party</p></div>
+      </div>
+      <ul className="space-y-1 text-xs leading-snug text-white/85">
+        {MEET_GREET_CHECKOUT_BENEFITS.map((benefit) => <li key={benefit} className="flex items-start gap-1.5"><span aria-hidden className="font-bold text-emerald">✓</span><span>{benefit}</span></li>)}
       </ul>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="space-y-2">
         <label className={card(decided && meetGreet)} data-access-option="meet-greet">
           <input type="radio" name={`${id}-meet-greet`} value="yes" checked={decided && meetGreet}
             onChange={() => { onChange("meet-greet"); onDecide?.(); }} className="mt-0.5 h-4 w-4 accent-emerald" />
-          <span className="font-semibold">Yes, add it</span><span />
+          <span className="col-span-2 font-semibold">Yes, upgrade my arrival (+{formatMeetGreetGbp(meetGreetFee)})</span>
         </label>
         <label className={card(decided && !meetGreet)} data-access-option="no-meet-greet">
           <input type="radio" name={`${id}-meet-greet`} value="no" checked={decided && !meetGreet}
             onChange={() => { onChange(freeAvailable ? "free" : "express"); onDecide?.(); }} className="mt-0.5 h-4 w-4 accent-emerald" />
-          <span className="font-semibold">No thanks</span><span />
+          <span className="col-span-2 font-semibold">No thanks, standard airport pickup</span>
         </label>
       </div>
-      {decisionError && !decided && <p role="alert" className="text-xs text-red-300">Please choose Yes or No for Meet &amp; Greet to continue.</p>}
+      <p className="text-[11px] leading-snug text-white/75">{standardPickupExplanation(airportCode)}</p>
+      {decisionError && !decided && <p role="alert" className="text-xs text-red-300">Please choose an option to continue.</p>}
     </fieldset>}
     {pickup && !requireDecision && <label className={card(meetGreet)} data-access-option="meet-greet" data-offered-at-vehicle-step={meetGreetOfferedEarlier ? "true" : undefined}>
       <input type="checkbox" checked={meetGreet} disabled={meetGreetIncluded}

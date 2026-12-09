@@ -8,7 +8,7 @@ import { emailTypoSuggestion } from "../../shared/email-typo";
 import { hasUncertainPayment, PAYMENT_UNCERTAIN_MESSAGE, PaymentOutcomeUncertainError } from "@/lib/payment-attempt-guard";
 import { saveQuote, type SaveQuoteResult } from "@/lib/saved-quote-api";
 
-import { formatMeetGreetGbp, meetGreetFeeGbp, MEET_GREET_BENEFITS, normaliseMeetGreetAirport } from "../../shared/meet-greet";
+import { formatMeetGreetGbp, meetGreetFeeGbp, MEET_GREET_CHECKOUT_BENEFITS, normaliseMeetGreetAirport, standardPickupExplanation } from "../../shared/meet-greet";
 import { airportVisitKey, listTerminalAccessVisits, type TerminalAccessChoices } from "../../shared/meet-greet";
 import TerminalAccessOptions from "@/components/TerminalAccessOptions";
 
@@ -5226,15 +5226,15 @@ function QuoteCard({
     isValidEmailAddress(customerEmail) ? null : "a valid email address",
     homepageFareChanged && !homepageFareChangeAck ? "confirm the updated price" : null,
     termsAccepted ? null : "agree to the terms",
-    pendingMeetGreetDecisions().length ? "choose Yes or No for Meet & Greet" : null,
+    pendingMeetGreetDecisions().length ? "choose a Meet & Greet option" : null,
   ].filter((item): item is string => Boolean(item));
   const checkoutPayReady = quoteStep >= 2 && checkoutPayMissing.length === 0;
   const checkoutPayHint = checkoutPayMissing.length === 0
     ? ""
     : `To pay, please ${(() => {
-        const add = checkoutPayMissing.filter((item) => item !== "agree to the terms" && item !== "confirm the updated price" && item !== "choose Yes or No for Meet & Greet");
+        const add = checkoutPayMissing.filter((item) => item !== "agree to the terms" && item !== "confirm the updated price" && item !== "choose a Meet & Greet option");
         const parts = [add.length ? `add ${add.length > 1 ? `${add.slice(0, -1).join(", ")} and ${add[add.length - 1]}` : add[0]}` : null,
-          checkoutPayMissing.includes("choose Yes or No for Meet & Greet") ? "choose Yes or No for Meet & Greet" : null,
+          checkoutPayMissing.includes("choose a Meet & Greet option") ? "choose a Meet & Greet option" : null,
           checkoutPayMissing.includes("confirm the updated price") ? "tick to confirm the updated price" : null,
           checkoutPayMissing.includes("agree to the terms") ? "tick to agree to the terms" : null].filter(Boolean);
         return parts.length > 1 ? `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}` : parts[0];
@@ -7950,30 +7950,37 @@ function QuoteCard({
               </div>
               {bookingMeetGreetEligible ? (
                 <section className="rounded-xl border border-emerald/30 bg-navy/30 px-3 py-3 text-white" data-booking-meet-greet data-meet-greet-choice>
-                  <fieldset aria-describedby="booking-meet-greet-description" aria-invalid={meetGreetDecisionError && !meetGreetDecisions["dub-meet-greet"] ? true : undefined}>
-                    <legend className="text-sm font-bold">Would you like Meet &amp; Greet at arrivals? <span className="font-normal opacity-80">(required)</span></legend>
-                    <p id="booking-meet-greet-description" className="mt-1 text-sm font-semibold">Meet &amp; Greet Service — {formatMeetGreetGbp(bookingMeetGreetPrice)} for your whole party</p>
-                    <ul className="mt-1.5 space-y-1 text-xs leading-snug">
-                      {MEET_GREET_BENEFITS.map((benefit) => (
+                  <fieldset aria-describedby="booking-meet-greet-description" aria-required="true" aria-invalid={meetGreetDecisionError && !meetGreetDecisions["dub-meet-greet"] ? true : undefined}>
+                    <legend className="sr-only">Would you like Meet &amp; Greet at arrivals?</legend>
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <h3 className="text-base font-bold leading-tight">Airport Meet &amp; Greet</h3>
+                        <p id="booking-meet-greet-description" className="mt-0.5 text-xs text-white/80">A stress-free arrival experience</p>
+                      </div>
+                      <div className="text-right"><p className="text-2xl font-bold leading-none text-emerald">{formatMeetGreetGbp(bookingMeetGreetPrice)}</p><p className="mt-0.5 text-[11px] leading-tight text-white/80">One price for your entire party</p></div>
+                    </div>
+                    <ul className="mt-2 space-y-1 text-xs leading-snug">
+                      {MEET_GREET_CHECKOUT_BENEFITS.map((benefit) => (
                         <li key={benefit} className="flex items-start gap-1.5"><span aria-hidden className="font-bold text-emerald">✓</span><span>{benefit}</span></li>
                       ))}
                     </ul>
-                    <div className="mt-2 grid grid-cols-2 gap-2">
-                      <label className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-semibold ${meetGreetDecisions["dub-meet-greet"] && bookingMeetGreetSelected ? "border-emerald/60 bg-emerald/10" : "border-white/25"}`}>
-                        <input type="radio" name="booking-meet-greet" className="h-4 w-4 accent-emerald"
+                    <div className="mt-2.5 space-y-2">
+                      <label className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold ${meetGreetDecisions["dub-meet-greet"] && bookingMeetGreetSelected ? "border-emerald/60 bg-emerald/10" : "border-white/25"}`}>
+                        <input type="radio" name="booking-meet-greet" className="h-4 w-4 shrink-0 accent-emerald"
                           checked={Boolean(meetGreetDecisions["dub-meet-greet"]) && bookingMeetGreetSelected}
                           onChange={() => { setBookingMeetGreetSelected(true); decideMeetGreet("dub-meet-greet"); }} />
-                        Yes, add it
+                        Yes, upgrade my arrival (+{formatMeetGreetGbp(bookingMeetGreetPrice)})
                       </label>
-                      <label className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-semibold ${meetGreetDecisions["dub-meet-greet"] && !bookingMeetGreetSelected ? "border-emerald/60 bg-emerald/10" : "border-white/25"}`}>
-                        <input type="radio" name="booking-meet-greet" className="h-4 w-4 accent-emerald"
+                      <label className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold ${meetGreetDecisions["dub-meet-greet"] && !bookingMeetGreetSelected ? "border-emerald/60 bg-emerald/10" : "border-white/25"}`}>
+                        <input type="radio" name="booking-meet-greet" className="h-4 w-4 shrink-0 accent-emerald"
                           checked={Boolean(meetGreetDecisions["dub-meet-greet"]) && !bookingMeetGreetSelected}
                           onChange={() => { setBookingMeetGreetSelected(false); decideMeetGreet("dub-meet-greet"); }} />
-                        No thanks
+                        No thanks, standard airport pickup
                       </label>
                     </div>
+                    <p className="mt-1.5 text-[11px] leading-snug text-white/75">{standardPickupExplanation("DUB")}</p>
                     {meetGreetDecisionError && !meetGreetDecisions["dub-meet-greet"] ? (
-                      <p role="alert" className="mt-1.5 text-xs text-red-300">Please choose Yes or No for Meet &amp; Greet to continue.</p>
+                      <p role="alert" className="mt-1.5 text-xs text-red-300">Please choose an option to continue.</p>
                     ) : null}
                   </fieldset>
                 </section>
