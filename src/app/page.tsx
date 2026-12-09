@@ -10,6 +10,7 @@ import FlightStatusSection from "@/components/FlightStatusSection";
 import AreasSection from "@/components/AreasSection";
 import WhyChooseUsSection from "@/components/WhyChooseUsSection";
 import DriverTrackingSection from "@/components/DriverTrackingSection";
+import DriverUpdatesBenefits from "@/components/DriverUpdatesBenefits";
 import FAQSection from "@/components/FAQSection";
 import ToursTeaserSection from "@/components/ToursTeaserSection";
 import VehiclesSection from "@/components/VehiclesSection";
@@ -71,6 +72,9 @@ export default function Home() {
         {/* Soft-hidden via SERVICE_FLAGS — set chauffeur: true in data.ts to restore */}
         {SERVICE_FLAGS.chauffeur ? <ChauffeurSection /> : null}
         <WhyChooseUsSection />
+        <div className="mx-auto max-w-7xl px-4 pb-10 sm:px-6 lg:max-w-[1400px] lg:px-10" id="driver-updates">
+          <DriverUpdatesBenefits />
+        </div>
         {/* Soft-hidden via SERVICE_FLAGS.liveDriverTracking — set true in data.ts to restore */}
         {SERVICE_FLAGS.liveDriverTracking ? <DriverTrackingSection /> : null}
         <EmergePromoCard />

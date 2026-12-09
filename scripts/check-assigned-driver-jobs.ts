@@ -68,10 +68,10 @@ check("Worker: both accept paths email the customer", () => {
   assert.match(read("workers/addresses/src/driver-assignment-handlers.ts"), /if \(action === "accept"\) \{[\s\S]*?sendCustomerDriverDetailsOnAccept\(env, \{/);
 });
 
-check("Driver page: WhatsApp only for the owner; Complete job label; Past jobs tab", () => {
+check("Driver page: arrival WhatsApp owner-only, Driver on way WhatsApp for owner and assigned drivers; Complete job label; Past jobs tab", () => {
   const page = read("src/app/driver/DriverPageClient.tsx");
   assert.match(page, /isOwner && action === "arrived_pickup" && !SERVICE_FLAGS\.liveDriverTracking/);
-  assert.match(page, /isOwner && action === "start_tracking" && !SERVICE_FLAGS\.liveDriverTracking/);
+  assert.match(page, /action === "start_tracking" && !SERVICE_FLAGS\.liveDriverTracking/);
   assert.doesNotMatch(page, /WhatsApp customer/);
   assert.doesNotMatch(page, /customerWhatsAppHref/);
   assert.match(page, /!isOwner && action === "complete_journey" \? "Complete job"/);

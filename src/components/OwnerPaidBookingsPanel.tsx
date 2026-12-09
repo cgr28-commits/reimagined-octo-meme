@@ -588,6 +588,17 @@ export default function OwnerPaidBookingsPanel({
 
   const loadVersion = useRef(0);
   const onWayWhatsAppOpened = useRef<Set<string>>(new Set());
+  /** Opens WhatsApp with the personal "on my way" message, once per job; never blocks the status update. */
+  function openOnTheWayWhatsAppForBooking(booking: OwnerPaidBookingSummary, token: string, message?: string) {
+    const mobile = bookingCustomerMobile(booking);
+    if (!message?.trim() || !mobile || onWayWhatsAppOpened.current.has(token)) return;
+    onWayWhatsAppOpened.current.add(token);
+    try {
+      window.open(buildArrivedPickupWhatsAppLink(mobile, message.trim()), "_blank", "noopener,noreferrer");
+    } catch {
+      /* status and automated notifications are unaffected */
+    }
+  }
   const load = useCallback(async () => {
     if (mode === "past") return;
     const version = ++loadVersion.current;
@@ -1010,10 +1021,7 @@ export default function OwnerPaidBookingsPanel({
       const result = await postJourneyAction(ownerKey, token, action, options);
       if (action === "start_tracking") setGpsJob({ token, sessionToken: result.trackingSession?.sessionToken });
       // Driver on the way: open the customer's WhatsApp with the personal prefilled message (once per job).
-      if (action === "start_tracking" && result.customerWhatsAppMessage?.trim() && bookingCustomerMobile(booking) && !onWayWhatsAppOpened.current.has(token)) {
-        onWayWhatsAppOpened.current.add(token);
-        try { window.open(buildArrivedPickupWhatsAppLink(bookingCustomerMobile(booking), result.customerWhatsAppMessage.trim()), "_blank", "noopener,noreferrer"); } catch { /* status and automated notifications are unaffected */ }
-      }
+      if (action === "start_tracking") openOnTheWayWhatsAppForBooking(booking, token, result.customerWhatsAppMessage);
       if (!result.sharingActive) setGpsJob(null);
       setBookings((current) =>
         current.map((entry) =>

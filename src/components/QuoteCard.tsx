@@ -279,6 +279,7 @@ import { PREVIEW_PAYMENTS_DISABLED_MESSAGE, previewPaymentsDisabled } from "@/li
 import { PREVIEW_NOTIFICATIONS_DISABLED_MESSAGE, previewNotificationsDisabled } from "@/lib/preview-notifications";
 import EventDemandNotice from "@/components/EventDemandNotice";
 import SeasonalBookingMessage from "@/components/SeasonalBookingMessage";
+import DriverUpdatesBenefits from "@/components/DriverUpdatesBenefits";
 import { useCardBalanceDepositEnabled } from "@/lib/use-card-balance-deposit-enabled";
 import ShortNoticeCheckoutNotice, {
   MinibusNoticeCheckoutNotice,
@@ -8274,6 +8275,10 @@ function QuoteCard({
               </label>
             </div>
           ) : null}
+
+          {isTooSoonCheckout ? null : (
+            <DriverUpdatesBenefits variant="compact" tone="dark" className="mb-3" />
+          )}
 
           {isTooSoonCheckout ? null : (
           <BookingTermsConsent

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
+import DriverUpdatesBenefits from "@/components/DriverUpdatesBenefits";
 import EmergeDiscoveryPromo from "@/components/EmergeDiscoveryPromo";
 import HeroSlideshow from "@/components/HeroSlideshow";
 import LandingHeroMedia from "@/components/LandingHeroMedia";
@@ -349,6 +350,8 @@ export default async function AirportTransferPage({ params }: Props) {
               ) : null}
             </ul>
           </section>
+
+          <DriverUpdatesBenefits className="mt-8" />
 
           {earlyFaqs.length > 0 ? (
             <section className="mt-8 rounded-2xl border border-white/10 bg-white/[0.03] p-6 sm:p-8">
