@@ -114,7 +114,7 @@ async function fillDetails(page) {
  await page.getByRole('checkbox',{name:/I agree to the Terms/}).check();
 }
 const ackPrice=async page=>{const box=page.getByRole('checkbox',{name:'I confirm the updated price.'});if(await box.count())await box.check();};
-const choose=async(page,yes)=>{const label=page.getByText(yes?/Yes, upgrade my arrival/:/No thanks, standard airport pickup/).first();await label.evaluate(el=>el.scrollIntoView({block:'center'}));await label.click();};
+const choose=async(page,yes)=>{const label=page.getByText(yes?/Yes, add Meet & Greet/:/No, standard airport collection/).first();await label.evaluate(el=>el.scrollIntoView({block:'center'}));await label.click();};
 
 // Vehicle step: Meet & Greet is never offered here. It is a checkout-stage service, not a banner or promotion.
 async function vehicleStep(width,key,collection) {
@@ -137,11 +137,13 @@ async function collectionCheckout(width,key) {
  await block.waitFor();
  const text=await block.innerText();
  assert.match(text,/Airport Meet & Greet/,`${key}: service name`);
- assert.ok(text.includes(gbp(ap.fee)),`${key}: shows the configured fee ${gbp(ap.fee)}`);
- assert.match(text,/party/i,`${key}: price is per party`);
+ assert.ok(text.includes(`${gbp(ap.fee)} per party, in addition to your fare`),`${key}: shows the configured fee as "${gbp(ap.fee)} per party, in addition to your fare"`);
+ assert.doesNotMatch(text,/stress-free|entire party|upgrade|No thanks/i,`${key}: retired wording is gone`);
+ assert.match(text,/Yes, add Meet & Greet/,`${key}: Yes label`);assert.match(text,/No, standard airport collection/,`${key}: No label`);
  assert.doesNotMatch(text,WORDING,`${key}: Meet & Greet is a service, never worded as an offer, promotion or deal`);
  assert.equal(await page.locator('[data-results-upgrades]').count(),0,`${key}: still no banner or upgrade strip`);
  assert.equal(await page.locator('[data-meet-greet-choice] input[type=radio]:checked').count(),0,`${key}: nothing is pre-selected`);
+ if(process.env.PREVIEW_DIR){await fs.mkdir(process.env.PREVIEW_DIR,{recursive:true});await block.evaluate(el=>el.scrollIntoView({block:'center'}));await page.screenshot({path:`${process.env.PREVIEW_DIR}/checkout-${key}-${width}.png`});}
  assert.equal(await payCents(page),cents(before),`${key}: the standard fare is what is payable until the customer chooses`);
  // Required answer: paying without choosing is blocked.
  await fillDetails(page);
@@ -214,7 +216,7 @@ try {
   // Dublin pickups carry their own standard airport costs on top of the mock's, so compare Yes with No (and BFS/BHD with the mock).
   assert.equal(yes.airportFixedCostsGbp,no.airportFixedCostsGbp,`${key}: standard parking and toll costs identical with and without Meet & Greet`);
   if(key!=='DUB')assert.equal(yes.airportFixedCostsGbp,FIXED_COSTS,`${key}: standard parking and toll costs unchanged`);
-  else assert.ok(yes.airportFixedCostsGbp>=FIXED_COSTS,'DUB: standard airport costs still present');
+  else assert.equal(yes.airportFixedCostsGbp,FIXED_COSTS+5,'DUB: the standard £5 Dublin Airport collection parking charge is retained, with no Meet & Greet parking credit');
   assert.equal(yes.journeyFareGbp,no.journeyFareGbp,`${key}: journey fare unchanged`);
   if(key==='DUB')assert.equal(yes.meetGreetSelected,true,'Dublin Meet & Greet selection is sent to the server');
   else assert.equal(yes.booking.terminalAccessChoices[`outbound:${key}:pick-up`],'meet-greet',`${key}: choice sent per pickup`);
