@@ -619,6 +619,7 @@ import { handlePromoRequest, isPromoPath } from "./promo-handlers";
 import { handleChristmasVideoRequest, isChristmasVideoPath } from "./christmas-video-stats";
 import { savedQuotePricingFor } from "./owner-pricing-store";
 import { promoDb, runPromoRetention } from "./promo-store";
+import { handleStripeRefundTestRequest, isStripeRefundTestPath } from "./refund-test-stripe";
 import {
   PROMO_NOT_WITH_RETURN_DISCOUNT_MESSAGE,
   normalizePromoCode,
@@ -724,6 +725,8 @@ type Env = {
   /** "stripe" sends new website bookings to Stripe; anything else keeps SumUp. */
   PAYMENT_PROVIDER?: string;
   STRIPE_SECRET_KEY?: string;
+  /** Stripe TEST-mode key for the owner Refund Test only (sk_test_…). Never a live key. */
+  STRIPE_TEST_SECRET_KEY?: string;
   STRIPE_PUBLISHABLE_KEY?: string;
   STRIPE_WEBHOOK_SECRET?: string;
   /** "false" turns off card holds (authorise now, charge 24 hours before pickup). */
@@ -999,6 +1002,7 @@ function routePath(
   | "ad-fraud-admin"
   | "ad-fraud-admin-visitor"
   | "paid-bookings-refund-diagnostics"
+  | "paid-bookings-refund-test-stripe"
   | "paid-bookings-refund-test-checkout"
   | "paid-bookings-refund-test-list"
   | "paid-bookings-refund-test-refund"
@@ -1081,6 +1085,9 @@ function routePath(
     return "paid-bookings-refund-diagnostics";
   }
 
+  if (isStripeRefundTestPath(pathname)) {
+    return "paid-bookings-refund-test-stripe";
+  }
   if (isRefundTestCheckoutPath(pathname)) {
     return "paid-bookings-refund-test-checkout";
   }
@@ -6670,6 +6677,10 @@ export default {
       return handleRefundDiagnosticsRequest(request, env, origin);
     }
 
+    if (route === "paid-bookings-refund-test-stripe") {
+      // Owner-only, Stripe TEST mode only (STRIPE_TEST_SECRET_KEY); separate store; no notifications.
+      return handleStripeRefundTestRequest(request, env, origin);
+    }
     if (route === "paid-bookings-refund-test-checkout") {
       return handleRefundTestCheckoutRequest(request, env, origin);
     }

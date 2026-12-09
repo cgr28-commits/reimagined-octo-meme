@@ -3012,6 +3012,19 @@ export default function OwnerPaidBookingsPanel({
           }}
         />
       ) : null}
+      {mode === "admin" ? (
+        <p className="mt-6 border-t border-white/10 pt-3 text-xs text-white/55">
+          Owner tools:{" "}
+          <a
+            href="/owner/refund-test/"
+            data-owner-refund-test-link="true"
+            className="font-semibold text-white/75 underline underline-offset-2 hover:text-white"
+          >
+            Refund Test (Stripe test mode, no real money)
+          </a>
+          . Test payments only. Never refunds or notifies a real customer.
+        </p>
+      ) : null}
     </section>
   );
 }
