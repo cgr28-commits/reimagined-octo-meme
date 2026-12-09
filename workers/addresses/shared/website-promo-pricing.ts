@@ -127,9 +127,18 @@ function displayJourneyRows(fields: WebsitePromoPricingFields): {
     (fields.nightWeekendSurchargeGbp ?? 0) +
     fixed +
     access;
-  const gap = Math.round((fields.finalAmountPayableGbp - shown) * 100) / 100;
-  if (gap !== 0 && Math.abs(gap) < 1) {
-    return { journeyGbp: Math.round((journey + gap) * 100) / 100, airportFixedGbp: fixed };
+  // Customers never see an Evening / Night / Weekend surcharge row. If the journey fare supplied
+  // does not already include it, fold it in here so the rows still add up to the amount charged.
+  const surcharge = fields.nightWeekendSurchargeGbp ?? 0;
+  const withoutSurcharge = shown - surcharge;
+  const gapFolded = Math.round((fields.finalAmountPayableGbp - withoutSurcharge) * 100) / 100;
+  if (Math.abs(gapFolded) < 1) {
+    // Surcharge already included in the journey fare (or none applies): only absorb rounding.
+    return { journeyGbp: Math.round((journey + gapFolded) * 100) / 100, airportFixedGbp: fixed };
+  }
+  const gapAdded = Math.round((fields.finalAmountPayableGbp - shown) * 100) / 100;
+  if (surcharge > 0 && Math.abs(gapAdded) < 1) {
+    return { journeyGbp: Math.round((journey + surcharge + gapAdded) * 100) / 100, airportFixedGbp: fixed };
   }
   return { journeyGbp: journey, airportFixedGbp: fixed };
 }
@@ -156,11 +165,6 @@ export function formatCustomerPromoPricingLines(
   if ((fields.returnOfferSavingGbp ?? 0) > 0) {
     lines.push(
       `Return journey saving 5%: −${formatGbpFare(fields.returnOfferSavingGbp ?? 0)}`,
-    );
-  }
-  if ((fields.nightWeekendSurchargeGbp ?? 0) > 0) {
-    lines.push(
-      `Evening / Night / Weekend surcharge: ${formatGbpFare(fields.nightWeekendSurchargeGbp ?? 0)}`,
     );
   }
   if (display.airportFixedGbp > 0) {
@@ -227,12 +231,6 @@ export function formatCustomerPromoPricingHtmlRows(
     rows.push({
       label: "Return journey saving 5%",
       value: `−${formatGbpFare(fields.returnOfferSavingGbp ?? 0)}`,
-    });
-  }
-  if ((fields.nightWeekendSurchargeGbp ?? 0) > 0) {
-    rows.push({
-      label: "Evening / Night / Weekend surcharge",
-      value: formatGbpFare(fields.nightWeekendSurchargeGbp ?? 0),
     });
   }
   if (display.airportFixedGbp > 0) {
