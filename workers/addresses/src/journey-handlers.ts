@@ -347,10 +347,18 @@ async function manualCustomerWhatsAppMessage(
   session: DriverSession,
 ): Promise<string | undefined> {
   if (!session.authorized) return undefined;
-  // Assigned drivers never get a WhatsApp message to send: the customer is
-  // emailed instead (on the way / arrived), so nothing opens WhatsApp for them.
-  if (session.role !== "owner") return undefined;
   if (action !== "start_tracking" && action !== "arrived_pickup") return undefined;
+  // Driver on the way: the owner-driver and any assigned driver both get a personal message with
+  // their own first name to send from their own WhatsApp (optional live location afterwards).
+  if (action === "start_tracking") {
+    return buildDriverOnTheWayWhatsAppMessage({
+      customerName: job.customerName,
+      bookedPickupTime: job.tripTime,
+      driverFirstName: (session.driverName ?? "").trim().split(/\s+/)[0] || undefined,
+    });
+  }
+  // Arrived: assigned drivers never open WhatsApp; the customer is emailed instead.
+  if (session.role !== "owner") return undefined;
 
   const paidBooking =
     job.paymentReference && paidBookingStoreConfigured(env.TRACKING_STORE)
@@ -361,14 +369,6 @@ async function manualCustomerWhatsAppMessage(
     profileKey: session.profileKey,
   });
   const airportCode = job.airportCode ?? paidBooking?.airportCode ?? null;
-
-  if (action === "start_tracking") {
-    return buildDriverOnTheWayWhatsAppMessage({
-      customerName: job.customerName,
-      bookedPickupTime: job.tripTime,
-      authenticatedRole: voice,
-    });
-  }
 
   return buildArrivedPickupWhatsAppMessage({
     customerName: job.customerName,

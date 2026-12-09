@@ -9,7 +9,7 @@ import {
   buildArrivedCompanyVoiceWhatsAppMessage,
   buildArrivedDriverVoiceWhatsAppMessage,
   buildOnTheWayCompanyVoiceMessage,
-  buildOnTheWayDriverVoiceMessage,
+  buildPersonalDriverOnTheWayMessage,
   type CompanyVoiceJourneyBooking,
 } from "./company-voice-journey";
 
@@ -204,7 +204,7 @@ export function buildDriverOnTheWayWhatsAppMessage(options?: {
   voice?: unknown;
   /** @deprecated Ignored. A request parameter must not switch the voice. */
   requestedVoice?: unknown;
-  /** @deprecated Operator identity must not appear in customer WhatsApp. */
+  /** The actual driver's first name (from the authenticated session). Personal message when present. */
   driverFirstName?: string;
   /** @deprecated Vehicle details must not appear in customer WhatsApp. */
   vehicleColour?: string;
@@ -215,7 +215,6 @@ export function buildDriverOnTheWayWhatsAppMessage(options?: {
   /** @deprecated Website GPS tracking is retired — ignored. */
   trackUrl?: string;
 }): string {
-  void options?.driverFirstName;
   void options?.vehicleColour;
   void options?.partialRegistration;
   void options?.driverMobile;
@@ -224,8 +223,8 @@ export function buildDriverOnTheWayWhatsAppMessage(options?: {
     customerName: options?.customerName,
     bookedPickupTime: options?.bookedPickupTime,
   };
-  if (resolvedWhatsAppVoice(options) === "driver") {
-    return buildOnTheWayDriverVoiceMessage(booking);
+  if (options?.driverFirstName?.trim()) {
+    return buildPersonalDriverOnTheWayMessage(options.driverFirstName);
   }
   return buildOnTheWayCompanyVoiceMessage(booking);
 }

@@ -120,16 +120,13 @@ check("Driver on the way email — company voice; no operator or vehicle details
   const email = buildDriverOnTheWayEmail({
     customerName: "Alex Customer",
     bookedPickupTime: "10:30",
-    driverFirstName: "John",
     driverMobile: "07700 900123",
     vehicleColour: "Silver",
     partialRegistration: "AB12 ***",
     trackUrl: "https://www.myairporttaxini.co.uk/track/?id=tok-1",
   });
-  assert.match(
-    email.text,
-    /Hi Alex, your driver is now on the way to your pickup location for your booked pickup time of 10:30/,
-  );
+  assert.match(email.text, /Your driver is on the way! 🚘/);
+  assert.match(email.text, /Booked pickup time: 10:30/);
   assert.doesNotMatch(email.text, /only becomes live when your driver is on the way/);
   assert.doesNotMatch(email.text, /\bJohn\b|Vehicle colour:|Registration:|Silver|AB12/);
   assert.doesNotMatch(email.text, /AB12 CDE/);
@@ -155,7 +152,6 @@ check("Driver on the way WhatsApp — company voice, no mobile, no website track
   const wa = buildDriverOnTheWayWhatsAppMessage({
     customerName: "Alex Customer",
     bookedPickupTime: "10:30",
-    driverFirstName: "John",
     driverMobile: "07700 900123",
     vehicleColour: "Silver",
     partialRegistration: "AB12 ***",
@@ -163,7 +159,7 @@ check("Driver on the way WhatsApp — company voice, no mobile, no website track
   });
   assert.equal(
     wa,
-    "Hi Alex, your driver is now on the way to your pickup location for your booked pickup time of 10:30. We may also share a live location with you here on WhatsApp.",
+    ["Your driver is on the way! 🚘", "", "Your driver is now making their way to your pickup location.", "", "For your convenience and peace of mind, your driver may also share their live location with you via WhatsApp, allowing you to follow their progress.", "", "Thank you for choosing My Airport Taxi NI."].join("\n"),
   );
   assert.doesNotMatch(wa, /AB12 CDE|\bJohn\b|Vehicle:|Registration:/);
   assert.doesNotMatch(wa, /Driver mobile|Mobile:|07700 900123/i);
@@ -177,7 +173,7 @@ check("Driver on the way WhatsApp — company voice, no mobile, no website track
     vehicleColour: "Silver",
     partialRegistration: "AB12 ***",
   });
-  assert.match(noName, /^Hi there, your driver is now on the way/);
+  assert.match(noName, /^Your driver is on the way! 🚘/);
   assert.doesNotMatch(noName, /I['’]m your driver/);
 });
 
@@ -331,7 +327,7 @@ check("UI + Worker wiring for accept-gated mobile and privacy", () => {
   assert.doesNotMatch(journey, /resolveAssignedDriverDetails/);
   assert.match(journey, /bookedPickupTime: job\.tripTime/);
   assert.doesNotMatch(
-    journey.slice(journey.indexOf("buildDriverOnTheWayEmail")),
+    journey.slice(journey.indexOf("export async function sendOnTheWayNotificationIfNeeded"), journey.indexOf("async function manualCustomerWhatsAppMessage")),
     /driverFirstName:|vehicleColour:|partialRegistration:|driverMobile:/,
   );
 });

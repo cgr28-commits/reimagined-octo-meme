@@ -119,17 +119,49 @@ export function buildAirportPickupInstruction(
   return AIRPORT_PICKUP_COPY.generic;
 }
 
+/** Heading of the customer "Driver on the way" email and WhatsApp (identical for owner and assigned drivers). */
+export const ON_THE_WAY_HEADING = "Your driver is on the way! 🚘";
+export const ON_THE_WAY_LOCATION_LINE =
+  "Your driver is now making their way to your pickup location.";
+export const ON_THE_WAY_LIVE_LOCATION_LINE =
+  "For your convenience and peace of mind, your driver may also share their live location with you via WhatsApp, allowing you to follow their progress.";
+export const ON_THE_WAY_THANKS_LINE = "Thank you for choosing My Airport Taxi NI.";
+
 /**
- * Exact on-the-way WhatsApp / shared email body.
- * “We” means My Airport Taxi NI.
+ * Exact on-the-way WhatsApp / shared email text. Company voice, identical for the owner and any
+ * assigned driver. “may” matters: sharing a live location is optional.
  */
 export function buildOnTheWayCompanyVoiceMessage(
-  booking: Pick<CompanyVoiceJourneyBooking, "customerName" | "bookedPickupTime">,
+  _booking?: Pick<CompanyVoiceJourneyBooking, "customerName" | "bookedPickupTime">,
 ): string {
-  const first = companyVoiceCustomerFirstName(booking.customerName ?? "");
-  const time = formatBookedPickupTime(booking.bookedPickupTime ?? "");
-  const timeClause = time ? ` for your booked pickup time of ${time}` : "";
-  return `Hi ${first}, your driver is now on the way to your pickup location${timeClause}. We may also share a live location with you here on WhatsApp.`;
+  return [
+    ON_THE_WAY_HEADING,
+    "",
+    ON_THE_WAY_LOCATION_LINE,
+    "",
+    ON_THE_WAY_LIVE_LOCATION_LINE,
+    "",
+    ON_THE_WAY_THANKS_LINE,
+  ].join("\n");
+}
+
+/**
+ * Personal message prefilled in the driver's own WhatsApp when they press Driver on way.
+ * The driver reviews and sends it, then may optionally share WhatsApp's native Live Location.
+ */
+export function buildPersonalDriverOnTheWayMessage(driverFirstName: string): string {
+  const first = (driverFirstName ?? "").trim().split(/\s+/)[0] ?? "";
+  // A shared key with no configured name ("Driver") has no real first name to show.
+  const named = first && first.toLowerCase() !== "driver";
+  return [
+    named ? `Hi, I’m ${first}, your driver from ${COMPANY_VOICE_BUSINESS_NAME}.` : `Hi, I’m your driver from ${COMPANY_VOICE_BUSINESS_NAME}.`,
+    "",
+    "I’m now on my way to collect you.",
+    "",
+    "If I share my live location below, you’ll be able to follow my progress directly through WhatsApp.",
+    "",
+    "See you shortly! 🚘",
+  ].join("\n");
 }
 
 export function buildArrivedStreetCompanyVoiceMessage(): string {

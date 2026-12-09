@@ -24,16 +24,13 @@ function read(rel: string): string {
 }
 
 const OWNER_ON_THE_WAY =
-  "Hi Alex, your driver is now on the way to your pickup location for your booked pickup time of 10:00. We may also share a live location with you here on WhatsApp.";
-const DRIVER_ON_THE_WAY =
-  "Hi Alex, I'm your driver for your My Airport Taxi NI booking. I'm on my way to your pickup location for your booked pickup time of 10:00. I may share my location with you here on WhatsApp.";
-const DRIVER_ON_THE_WAY_NO_TIME =
-  "Hi Alex, I'm your driver for your My Airport Taxi NI booking. I'm on my way to your pickup location. I may share my location with you here on WhatsApp.";
+  ["Your driver is on the way! 🚘", "", "Your driver is now making their way to your pickup location.", "", "For your convenience and peace of mind, your driver may also share their live location with you via WhatsApp, allowing you to follow their progress.", "", "Thank you for choosing My Airport Taxi NI."].join("\n");
+const personal = (first: string) =>
+  [`Hi, I’m ${first}, your driver from My Airport Taxi NI.`, "", "I’m now on my way to collect you.", "", "If I share my live location below, you’ll be able to follow my progress directly through WhatsApp.", "", "See you shortly! 🚘"].join("\n");
 const OWNER_STREET = ["🚕 Your driver has arrived", "", "Your driver is now at your pickup location and ready when you are."].join("\n");
 const DRIVER_STREET = "Hi Alex, I've arrived at your pickup location and I'm ready when you are.";
 
 const secrets = [
-  "Sam",
   "07700900999",
   "07700 900999",
   "AB12 CDE",
@@ -66,7 +63,7 @@ console.log("=== Owner WhatsApp stays company voice ===");
     vehicleColour: "Silver",
     partialRegistration: "AB12 CDE",
   });
-  assert.equal(onTheWay, OWNER_ON_THE_WAY);
+  assert.equal(onTheWay, personal("Sam"));
   const arrived = buildArrivedPickupWhatsAppMessage({
     customerName: "Alex Customer",
     isAirportPickup: false,
@@ -94,16 +91,11 @@ console.log("\n=== Additional-driver WhatsApp uses first person ===");
     vehicleColour: "Silver",
     partialRegistration: "AB12 CDE",
   });
-  assert.equal(onTheWay, DRIVER_ON_THE_WAY);
-  assert.doesNotMatch(onTheWay, /I may also share my live location/);
-  assert.match(onTheWay, /I may share my location with you here on WhatsApp/);
-  const noTime = buildDriverOnTheWayWhatsAppMessage({
-    customerName: "Alex Customer",
-    bookedPickupTime: "",
-    authenticatedRole: "driver",
-  });
-  assert.equal(noTime, DRIVER_ON_THE_WAY_NO_TIME);
-  assert.doesNotMatch(noTime, /booked pickup time/);
+  assert.equal(onTheWay, personal("Sam"));
+  assert.match(onTheWay, /optional|If I share my live location/);
+  // Without a driver first name the company wording is used.
+  const noName = buildDriverOnTheWayWhatsAppMessage({ customerName: "Alex Customer", bookedPickupTime: "", authenticatedRole: "driver" });
+  assert.match(noName, /^Your driver is on the way! 🚘/);
   const arrived = buildArrivedPickupWhatsAppMessage({
     customerName: "Alex Customer",
     isAirportPickup: false,
@@ -236,7 +228,7 @@ console.log("\n=== A request cannot choose the voice ===");
       requestedVoice: "driver",
       driverFirstName: "Sam",
     }),
-    OWNER_ON_THE_WAY,
+    personal("Sam"),
   );
   console.log("OK  voice follows the portal session, not a request field");
 }
@@ -261,8 +253,8 @@ console.log("\n=== Automatic emails stay company voice for both operators ===");
   assert.equal(ownerEmail.text, driverEmail.text);
   assert.equal(ownerEmail.html, driverEmail.html);
   assert.match(ownerEmail.subject, /Your driver is on the way/);
-  assert.match(ownerEmail.text, /your driver is now on the way/);
-  assert.doesNotMatch(ownerEmail.text, /I'm your driver|I may share my location/);
+  assert.match(ownerEmail.text, /Your driver is on the way! 🚘/);
+  assert.doesNotMatch(ownerEmail.text, /I'm your driver|I may share my location|Sam|Colin/);
 
   const ownerArrived = buildDriverArrivedPickupEmail({
     customerName: "Alex Customer",

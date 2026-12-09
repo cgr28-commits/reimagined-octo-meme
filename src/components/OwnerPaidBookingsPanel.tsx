@@ -587,6 +587,7 @@ export default function OwnerPaidBookingsPanel({
     selectedDate && /^\d{4}-\d{2}-\d{2}$/.test(selectedDate) ? selectedDate : todayYmd;
 
   const loadVersion = useRef(0);
+  const onWayWhatsAppOpened = useRef<Set<string>>(new Set());
   const load = useCallback(async () => {
     if (mode === "past") return;
     const version = ++loadVersion.current;
@@ -1008,6 +1009,11 @@ export default function OwnerPaidBookingsPanel({
 
       const result = await postJourneyAction(ownerKey, token, action, options);
       if (action === "start_tracking") setGpsJob({ token, sessionToken: result.trackingSession?.sessionToken });
+      // Driver on the way: open the customer's WhatsApp with the personal prefilled message (once per job).
+      if (action === "start_tracking" && result.customerWhatsAppMessage?.trim() && bookingCustomerMobile(booking) && !onWayWhatsAppOpened.current.has(token)) {
+        onWayWhatsAppOpened.current.add(token);
+        try { window.open(buildArrivedPickupWhatsAppLink(bookingCustomerMobile(booking), result.customerWhatsAppMessage.trim()), "_blank", "noopener,noreferrer"); } catch { /* status and automated notifications are unaffected */ }
+      }
       if (!result.sharingActive) setGpsJob(null);
       setBookings((current) =>
         current.map((entry) =>

@@ -97,7 +97,6 @@ import { SERVICE_FLAGS, SITE } from "@/lib/data";
 import {
   buildArrivedPickupWhatsAppLink,
   buildArrivedPickupWhatsAppMessage,
-  buildDriverOnTheWayWhatsAppLink,
   isAirportPickupLabel,
 } from "../../../shared/arrival-whatsapp";
 import { driverProfileComplete } from "../../../shared/driver-vehicle";
@@ -1158,6 +1157,9 @@ function DriverJobCard({
   const [busy, setBusy] = useState(false);
   /** Assigned driver tapped Complete job: ask whether the customer tipped in person. */
   const [askTip, setAskTip] = useState(false);
+  /** Personal "on my way" WhatsApp link: opened automatically once, kept as a button if WhatsApp did not open. */
+  const [onWayWhatsAppHref, setOnWayWhatsAppHref] = useState<string | null>(null);
+  const onWayOpenedForRef = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refundConfirmOpen, setRefundConfirmOpen] = useState(false);
   const [refundBusy, setRefundBusy] = useState(false);
@@ -1465,20 +1467,23 @@ function DriverJobCard({
         }
       }
 
-      // Optional WhatsApp for Driver on the way (manual Send / Live Location).
-      if (isOwner && action === "start_tracking" && !SERVICE_FLAGS.liveDriverTracking) {
+      // Driver on the way: open the customer's WhatsApp with a personal prefilled message (owner-driver
+      // and assigned drivers alike). The driver sends it themselves, then may share WhatsApp Live Location.
+      // The status update and the automated email / WhatsApp have already been handled server-side, so a
+      // WhatsApp that fails to open never interrupts them; a button below lets the driver open it again.
+      if (action === "start_tracking" && !SERVICE_FLAGS.liveDriverTracking) {
         const mobile = job.customerMobile?.trim() || "";
-        if (mobile) {
-          const href = result.customerWhatsAppMessage?.trim()
-            ? buildArrivedPickupWhatsAppLink(mobile, result.customerWhatsAppMessage.trim())
-            : buildDriverOnTheWayWhatsAppLink(mobile, {
-                customerName: job.customerName,
-                bookedPickupTime: job.tripTime,
-                authenticatedRole: whatsappRole,
-              });
-          const opened = window.open(href, "_blank", "noopener,noreferrer");
-          if (!opened) {
-            window.location.assign(href);
+        const message = result.customerWhatsAppMessage?.trim();
+        if (mobile && message) {
+          const href = buildArrivedPickupWhatsAppLink(mobile, message);
+          setOnWayWhatsAppHref(href);
+          if (onWayOpenedForRef.current !== job.token) {
+            onWayOpenedForRef.current = job.token;
+            try {
+              window.open(href, "_blank", "noopener,noreferrer");
+            } catch {
+              /* the fallback button below stays available */
+            }
           }
         }
       }
@@ -2194,6 +2199,17 @@ function DriverJobCard({
                 </button>
               );
             })}
+            {onWayWhatsAppHref && (job.journeyStatus === "tracking" || job.journeyStatus === "idle") ? (
+              <a
+                href={onWayWhatsAppHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-on-way-whatsapp-fallback
+                className="min-h-11 w-full rounded-xl border border-emerald/50 px-4 py-2.5 text-center text-sm font-semibold text-emerald hover:bg-emerald/10"
+              >
+                Open WhatsApp message to customer
+              </a>
+            ) : null}
             {askTip ? (
               <div className="w-full rounded-xl border border-white/15 bg-white/5 p-3" role="group" aria-label="Did the customer tip?">
                 <p className="text-sm font-semibold text-white">Did the customer give you a tip?</p>

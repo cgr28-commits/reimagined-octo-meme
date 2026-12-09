@@ -121,6 +121,29 @@ async function main() {
   }
   console.log("OK  pending templates never send");
 
+  // Dec 2026 wording: the new on-the-way template is used once approved; until then the original keeps sending.
+  {
+    const calls: Call[] = [];
+    const env = { D360_API_KEY: "k", TRACKING_STORE: memoryKv() };
+    const input = { jobKey: "live1", customerName: "Sarah Jones", mobile: "07377515059", pickupLabel: "Lisburn", tripTime: "05:30" };
+    const r = await sendDriverOnTheWayWhatsApp(env, input, fake360({ mat_driver_on_the_way: "approved", mat_driver_on_the_way_live: "pending" }, calls));
+    assert.equal(r.sent, true);
+    const sent = calls.filter((c) => c.url.endsWith("/messages"));
+    assert.equal(sent.length, 1);
+    assert.equal((sent[0].body as { template: { name: string } }).template.name, "mat_driver_on_the_way");
+    const calls2: Call[] = [];
+    const env2 = { D360_API_KEY: "k", TRACKING_STORE: memoryKv() };
+    const r2 = await sendDriverOnTheWayWhatsApp(env2, input, fake360({ mat_driver_on_the_way: "approved", mat_driver_on_the_way_live: "approved" }, calls2));
+    assert.equal(r2.sent, true);
+    const sent2 = calls2.filter((c) => c.url.endsWith("/messages"));
+    assert.equal(sent2.length, 1);
+    assert.equal((sent2[0].body as { template: { name: string; components: Array<{ parameters: unknown[] }> } }).template.name, "mat_driver_on_the_way_live");
+    const again = await sendDriverOnTheWayWhatsApp(env2, input, fake360({ mat_driver_on_the_way: "approved", mat_driver_on_the_way_live: "approved" }, calls2));
+    assert.equal(again.sent, false);
+    assert.equal(calls2.filter((c) => c.url.endsWith("/messages")).length, 1);
+    console.log("OK  new driver-on-the-way template used once approved; original until then; never twice");
+  }
+
   // Approved → sends once, correct payload; second call is a no-op.
   {
     const calls: Call[] = [];

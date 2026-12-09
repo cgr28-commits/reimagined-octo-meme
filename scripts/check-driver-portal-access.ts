@@ -342,7 +342,7 @@ check("Portal session does not fall through to a shared key, and reassignment re
   assert.match(api, /X-Driver-Session/);
   assert.match(api, /function driverGetHeaders/);
   const onTheWay = read("shared/company-voice-journey.ts");
-  assert.match(onTheWay, /your driver is now on the way to your pickup location/);
+  assert.match(onTheWay, /Your driver is now making their way to your pickup location/);
 });
 
 const FORBIDDEN_ACCEPT_KEYS = [

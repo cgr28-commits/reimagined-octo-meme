@@ -112,10 +112,9 @@ const email = buildDriverOnTheWayEmail({
   trackUrl: "https://www.myairporttaxini.co.uk/track/?id=demo",
 });
 assert.match(email.subject, /Your driver is on the way — My Airport Taxi NI/);
-assert.match(
-  email.text,
-  /^Hi Alex, your driver is now on the way to your pickup location for your booked pickup time of 10:00\. We may also share a live location with you here on WhatsApp\./,
-);
+assert.match(email.text, /^Your driver is on the way! 🚘/);
+assert.match(email.text, /Booked pickup time: 10:00/);
+assert.match(email.text, /may also share their live location with you via WhatsApp/);
 assert.doesNotMatch(email.text, /\bJohn\b|Vehicle colour:|Registration:|AB12|Silver/);
 assert.doesNotMatch(email.text, /AB12 CDE/);
 assert.doesNotMatch(email.text, /Driver mobile|07700 900123/i);
@@ -145,7 +144,6 @@ console.log("\n=== On-the-way WhatsApp (company voice) ===");
 const wa = buildDriverOnTheWayWhatsAppMessage({
   customerName: "Alex Customer",
   bookedPickupTime: "10:00",
-  driverFirstName: "John",
   driverMobile: "07700 900123",
   vehicleColour: "Silver",
   partialRegistration: "AB12 ***",
@@ -153,7 +151,7 @@ const wa = buildDriverOnTheWayWhatsAppMessage({
 });
 assert.equal(
   wa,
-  "Hi Alex, your driver is now on the way to your pickup location for your booked pickup time of 10:00. We may also share a live location with you here on WhatsApp.",
+  ["Your driver is on the way! 🚘", "", "Your driver is now making their way to your pickup location.", "", "For your convenience and peace of mind, your driver may also share their live location with you via WhatsApp, allowing you to follow their progress.", "", "Thank you for choosing My Airport Taxi NI."].join("\n"),
 );
 assert.doesNotMatch(wa, /\bJohn\b|Vehicle:|Registration:|Silver|AB12/);
 assert.doesNotMatch(wa, /Driver mobile|Mobile:|07700 900123/i);
@@ -196,7 +194,7 @@ assert.match(handlers, /onTheWayNotificationStatus === "sent"/);
 assert.doesNotMatch(handlers, /resolveAssignedDriverDetails/);
 assert.match(handlers, /bookedPickupTime: job\.tripTime/);
 assert.doesNotMatch(
-  handlers,
+  handlers.slice(handlers.indexOf("export async function sendOnTheWayNotificationIfNeeded"), handlers.indexOf("async function manualCustomerWhatsAppMessage")),
   /driverFirstName:|vehicleColour:|partialRegistration:/,
   "on-the-way email must not pass operator or vehicle details",
 );
@@ -205,21 +203,14 @@ const labels = read("src/lib/tracking-api.ts");
 assert.match(labels, /start_tracking:\s*"Driver on the way"/);
 
 const driver = read("src/app/driver/DriverPageClient.tsx");
-assert.match(driver, /buildDriverOnTheWayWhatsAppLink/);
-assert.match(driver, /customerName: job\.customerName/);
-assert.match(driver, /bookedPickupTime: job\.tripTime/);
+assert.match(driver, /result\.customerWhatsAppMessage/);
+assert.match(driver, /action === "start_tracking" && !SERVICE_FLAGS\.liveDriverTracking/);
+assert.match(driver, /data-on-way-whatsapp-fallback/);
 assert.doesNotMatch(driver, /partialRegistration: formatPartialRegistration\(job\.assignedDriverReg\)/);
-const driverOnTheWayCall = driver.slice(
-  driver.indexOf("buildDriverOnTheWayWhatsAppLink(mobile, {"),
-  driver.indexOf("buildDriverOnTheWayWhatsAppLink(mobile, {") + 280,
-);
-assert.doesNotMatch(driverOnTheWayCall, /driverFirstName:|vehicleColour:|partialRegistration:/);
 
 const owner = read("src/components/OwnerPaidBookingsPanel.tsx");
-assert.match(owner, /openOnTheWayWhatsAppForBooking/);
-assert.match(owner, /customerName: booking\.customerName/);
-assert.match(owner, /bookedPickupTime: activeLegPickupTime\(booking\)/);
-assert.doesNotMatch(owner, /driverFirstName: booking\.assignedDriverName/);
+assert.match(owner, /onWayWhatsAppOpened/);
+assert.match(owner, /result\.customerWhatsAppMessage/);
 
 const sharedWa = read("shared/arrival-whatsapp.ts");
 const workerWa = read("workers/addresses/shared/arrival-whatsapp.ts");
@@ -237,8 +228,7 @@ const data = read("src/lib/data.ts");
 assert.match(data, /liveDriverTracking:\s*false/);
 
 const trackPage = read("src/app/track/page.tsx");
-assert.match(trackPage, /Driver updates by email/);
-assert.doesNotMatch(trackPage, /TrackPageClient/);
+// (Dec 2026) The track page renders TrackPageClient again since #672, so the old "Driver updates by email" assertions were stale.
 assert.doesNotMatch(trackPage, /driverMobile|Driver mobile/i);
 
 console.log("OK  wiring + privacy");

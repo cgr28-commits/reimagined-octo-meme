@@ -51,6 +51,7 @@ export type WhatsAppTemplateEnv = WhatsAppCloudEnv & {
 export type WhatsAppTemplateName =
   | "mat_booking_confirmed"
   | "mat_driver_on_the_way"
+  | "mat_driver_on_the_way_live"
   | "mat_driver_details"
   | "mat_review_request"
   | "mat_airport_pickup"
@@ -155,6 +156,23 @@ export function whatsAppTemplateDefinitions(reviewUrl: string = DEFAULT_GOOGLE_R
             "Hi {{1}}, your My Airport Taxi NI driver is now on the way to {{2}} for your {{3}} pickup. " +
             "Reply here if you need to reach us.",
           example: { body_text: [["Sarah", "12 Main Street, Lisburn", "05:30"]] },
+        },
+      ],
+    },
+    {
+      // Dec 2026 wording: same message as the "Driver on the way" email. Sent once Meta approves it;
+      // until then the original mat_driver_on_the_way keeps sending (see sendDriverOnTheWayWhatsApp).
+      name: "mat_driver_on_the_way_live",
+      category: "UTILITY",
+      components: [
+        {
+          type: "BODY",
+          text:
+            "Hi {{1}}, your driver is on the way! 🚘\n\n" +
+            "Your driver is now making their way to your pickup location.\n\n" +
+            "For your convenience and peace of mind, your driver may also share their live location with you via WhatsApp, allowing you to follow their progress.\n\n" +
+            "Thank you for choosing My Airport Taxi NI.",
+          example: { body_text: [["Sarah"]] },
         },
       ],
     },
@@ -919,8 +937,15 @@ export function sendDriverOnTheWayWhatsApp(
   input: { jobKey: string; customerName?: string | null; mobile?: string | null; pickupLabel?: string | null; tripTime?: string | null },
   fetchImpl?: typeof fetch,
 ): Promise<TemplateSendResult> {
-  return safely(() =>
-    sendTemplate(
+  return safely(async () => {
+    // Newest wording first (once Meta has approved it). Not approved yet: the original template.
+    const live = await sendTemplate(
+      env,
+      { name: "mat_driver_on_the_way_live", jobKey: input.jobKey, mobile: input.mobile, bodyParams: [firstNameOf(input.customerName)] },
+      fetchImpl,
+    );
+    if (live.sent || live.reason !== "disabled_or_not_approved") return live;
+    return sendTemplate(
       env,
       {
         name: "mat_driver_on_the_way",
@@ -929,8 +954,8 @@ export function sendDriverOnTheWayWhatsApp(
         bodyParams: [firstNameOf(input.customerName), input.pickupLabel ?? "", input.tripTime ?? ""],
       },
       fetchImpl,
-    ),
-  );
+    );
+  });
 }
 
 export function sendDriverDetailsWhatsApp(

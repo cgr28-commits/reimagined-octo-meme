@@ -135,7 +135,6 @@ function customerOutputsFor(operator: OperatorContext) {
   const onTheWayWhatsApp = buildDriverOnTheWayWhatsAppMessage({
     customerName: BOOKING.customerName,
     bookedPickupTime: BOOKING.bookedPickupTime,
-    driverFirstName: operator.operatorName.split(/\s+/)[0],
     driverMobile: operator.operatorMobile,
     vehicleColour: operator.vehicleColour,
     partialRegistration: operator.registration,
@@ -179,7 +178,7 @@ console.log("=== Company-voice journey messages ===");
 
 check("On-the-way WhatsApp uses the required company-voice sentence", () => {
   const expected =
-    "Hi Alex, your driver is now on the way to your pickup location for your booked pickup time of 10:00. We may also share a live location with you here on WhatsApp.";
+    ["Your driver is on the way! 🚘", "", "Your driver is now making their way to your pickup location.", "", "For your convenience and peace of mind, your driver may also share their live location with you via WhatsApp, allowing you to follow their progress.", "", "Thank you for choosing My Airport Taxi NI."].join("\n");
   assert.equal(buildOnTheWayCompanyVoiceMessage(BOOKING), expected);
   assert.equal(
     buildDriverOnTheWayWhatsAppMessage({
@@ -464,26 +463,11 @@ check("Owner and driver portals call the shared builders with booking fields onl
   const driver = read("src/app/driver/DriverPageClient.tsx");
   const handlers = read("workers/addresses/src/journey-handlers.ts");
 
-  assert.match(owner, /buildDriverOnTheWayWhatsAppLink/);
-  assert.match(owner, /customerName: booking\.customerName/);
-  assert.match(owner, /bookedPickupTime: activeLegPickupTime\(booking\)/);
-  assert.match(owner, /airportAccessOption: booking\.airportAccessOption/);
-  assert.match(owner, /dublinArrivalTerminal: activeLegDublinArrivalTerminal\(booking\)/);
-  assert.doesNotMatch(owner, /driverFirstName:|vehicleColour:|partialRegistration:/);
-  assert.doesNotMatch(owner, /assignedDriverName\?\.trim\(\)\.split/);
+  assert.match(owner, /result\.customerWhatsAppMessage/);
+  assert.doesNotMatch(owner, /vehicleColour:|partialRegistration:/);
 
-  assert.match(driver, /buildDriverOnTheWayWhatsAppLink/);
-  assert.match(driver, /customerName: job\.customerName/);
-  assert.match(driver, /bookedPickupTime: job\.tripTime/);
-  assert.match(driver, /airportAccessOption: job\.airportAccessOption/);
-  assert.match(driver, /dublinArrivalTerminal: job\.dublinArrivalTerminal/);
-  const driverOnTheWayCall = driver.slice(
-    driver.indexOf("buildDriverOnTheWayWhatsAppLink(mobile, {"),
-    driver.indexOf("buildDriverOnTheWayWhatsAppLink(mobile, {") + 280,
-  );
-  assert.match(driverOnTheWayCall, /customerName: job\.customerName/);
-  assert.match(driverOnTheWayCall, /bookedPickupTime: job\.tripTime/);
-  assert.doesNotMatch(driverOnTheWayCall, /driverFirstName:|vehicleColour:|partialRegistration:/);
+  assert.match(driver, /result\.customerWhatsAppMessage/);
+  assert.doesNotMatch(driver, /vehicleColour:|partialRegistration:/);
 
   assert.match(handlers, /buildDriverOnTheWayEmail/);
   assert.match(handlers, /bookedPickupTime: job\.tripTime/);

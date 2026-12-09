@@ -102,14 +102,20 @@ export function buildDriverDetailsBrandedEmail(existing: Existing): RenderedBran
 
 /** "Your driver is on the way" / "Your driver has arrived": the company-voice message, unchanged. */
 export function buildDriverStatusBrandedEmail(existing: Existing, kind: "on_the_way" | "arrived"): RenderedBrandedEmail {
-  const body = existing.text.split("\n\n")[0]?.trim() ?? "";
-  const heading = existing.subject.replace(/\s+—\s+My Airport Taxi NI$/, "").replace(/^[^A-Za-z]+/, "");
+  const blocks = existing.text.split("\n\n").map((block) => block.trim()).filter(Boolean);
+  // On the way: the text is heading, booking time, message paragraphs, then the contact footer.
+  const onTheWay = kind === "on_the_way" && blocks.length > 2;
+  const body = onTheWay ? blocks[1] ?? "" : blocks[0] ?? "";
+  const heading = onTheWay
+    ? blocks[0]
+    : existing.subject.replace(/\s+—\s+My Airport Taxi NI$/, "").replace(/^[^A-Za-z]+/, "");
+  const paragraphs = onTheWay ? blocks.slice(1).filter((block) => !/^Questions\?/.test(block)) : [body];
   return renderBrandedEmail({
     subject: existing.subject,
     preheader: body.slice(0, 140),
     eyebrow: kind === "on_the_way" ? "On the way" : "Driver arrived",
     headline: heading,
-    paragraphs: [body],
+    paragraphs,
     secondaryLink: { label: `WhatsApp ${BRAND_WHATSAPP_HANDLE}`, url: BRAND_WHATSAPP_URL.replace(/'/g, "%27") },
     closingParagraphs: ["Questions? Reply to this email or chat with us on WhatsApp."],
   });
