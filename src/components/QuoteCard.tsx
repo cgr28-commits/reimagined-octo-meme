@@ -8,7 +8,7 @@ import { emailTypoSuggestion } from "../../shared/email-typo";
 import { hasUncertainPayment, PAYMENT_UNCERTAIN_MESSAGE, PaymentOutcomeUncertainError } from "@/lib/payment-attempt-guard";
 import { saveQuote, type SaveQuoteResult } from "@/lib/saved-quote-api";
 
-import { formatMeetGreetGbp, meetGreetFeeGbp, normaliseMeetGreetAirport } from "../../shared/meet-greet";
+import { formatMeetGreetGbp, meetGreetFeeGbp, MEET_GREET_BENEFITS, normaliseMeetGreetAirport } from "../../shared/meet-greet";
 import { airportVisitKey, listTerminalAccessVisits, type TerminalAccessChoices } from "../../shared/meet-greet";
 import TerminalAccessOptions from "@/components/TerminalAccessOptions";
 
@@ -1297,6 +1297,9 @@ function QuoteCard({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(PAYMENT_METHOD_DEPOSIT_CASH);
   const [cashAgreementAccepted, setCashAgreementAccepted] = useState(false);
   const [bookingMeetGreetSelected, setBookingMeetGreetSelected] = useState(false);
+  /** Checkout asks every Meet & Greet-eligible customer for an explicit Yes or No (no default). */
+  const [meetGreetDecisions, setMeetGreetDecisions] = useState<Record<string, boolean>>({});
+  const [meetGreetDecisionError, setMeetGreetDecisionError] = useState(false);
   const [terminalAccessChoices, setTerminalAccessChoices] = useState<TerminalAccessChoices>({});
   const [outboundAccessChoice, setOutboundAccessChoice] = useState<AirportAccessChoice>("free");
   const [returnAccessChoice, setReturnAccessChoice] = useState<AirportAccessChoice>("free");
@@ -3354,9 +3357,13 @@ function QuoteCard({
   const bookingMeetGreetActive = bookingMeetGreetEligible && bookingMeetGreetSelected && quoteStep > 1;
   const bookingMeetGreetCharge = bookingMeetGreetActive ? bookingMeetGreetPrice : 0;
   useEffect(() => {
-    setBookingMeetGreetSelected(Boolean(restoredQuote?.journey.optionalMeetGreetSelected &&
+    const restoredMatches = Boolean(restoredQuote &&
       pickupAddress === restoredQuote.journey.pickupLabel && dropoffAddress === restoredQuote.journey.dropoffLabel &&
-      quoteVehicle === restoredQuote.journey.vehicle));
+      quoteVehicle === restoredQuote.journey.vehicle);
+    setBookingMeetGreetSelected(Boolean(restoredMatches && restoredQuote?.journey.optionalMeetGreetSelected));
+    // A restored quote already carries the customer's earlier Meet & Greet answer.
+    setMeetGreetDecisions(restoredMatches ? { __restored: true } : {});
+    setMeetGreetDecisionError(false);
   }, [pickupAddress, dropoffAddress, quoteVehicle, restoredQuote]);
 
   const airportFeeResolution = useMemo(() => {
@@ -4994,8 +5001,16 @@ function QuoteCard({
   function validateCheckoutRequiredFields(): boolean {
     const contactOk = validateContactDetails();
     const termsOk = requireTermsAccepted();
-    if (contactOk && termsOk) return true;
+    const meetGreetOk = pendingMeetGreetDecisions().length === 0;
+    setMeetGreetDecisionError(!meetGreetOk);
+    if (contactOk && termsOk && meetGreetOk) return true;
     window.setTimeout(() => {
+      if (contactOk && termsOk && !meetGreetOk) {
+        const target = document.querySelector<HTMLElement>("[data-meet-greet-choice]");
+        target?.scrollIntoView({ behavior: "smooth", block: "center" });
+        target?.querySelector<HTMLInputElement>("input[type=radio]")?.focus({ preventScroll: true });
+        return;
+      }
       const root =
         document.getElementById("step3-customer-details") ??
         cardRef.current ??
@@ -5211,13 +5226,15 @@ function QuoteCard({
     isValidEmailAddress(customerEmail) ? null : "a valid email address",
     homepageFareChanged && !homepageFareChangeAck ? "confirm the updated price" : null,
     termsAccepted ? null : "agree to the terms",
+    pendingMeetGreetDecisions().length ? "choose Yes or No for Meet & Greet" : null,
   ].filter((item): item is string => Boolean(item));
   const checkoutPayReady = quoteStep >= 2 && checkoutPayMissing.length === 0;
   const checkoutPayHint = checkoutPayMissing.length === 0
     ? ""
     : `To pay, please ${(() => {
-        const add = checkoutPayMissing.filter((item) => item !== "agree to the terms" && item !== "confirm the updated price");
+        const add = checkoutPayMissing.filter((item) => item !== "agree to the terms" && item !== "confirm the updated price" && item !== "choose Yes or No for Meet & Greet");
         const parts = [add.length ? `add ${add.length > 1 ? `${add.slice(0, -1).join(", ")} and ${add[add.length - 1]}` : add[0]}` : null,
+          checkoutPayMissing.includes("choose Yes or No for Meet & Greet") ? "choose Yes or No for Meet & Greet" : null,
           checkoutPayMissing.includes("confirm the updated price") ? "tick to confirm the updated price" : null,
           checkoutPayMissing.includes("agree to the terms") ? "tick to agree to the terms" : null].filter(Boolean);
         return parts.length > 1 ? `${parts.slice(0, -1).join(", ")}, and ${parts[parts.length - 1]}` : parts[0];
@@ -7249,6 +7266,10 @@ function QuoteCard({
           terminalFee={leg.airportCode === "BFS" ? publicPricing.terminalAccess.bfsGbp : publicPricing.terminalAccess.bhdGbp}
           meetGreetFee={leg.airportCode === "BFS" ? publicPricing.meetGreet.bfsGbp : publicPricing.meetGreet.bhdGbp}
           meetGreetOfferedEarlier={leg.service === "pick-up" && offeredAtVehicleStep(airportVisitKey(leg))}
+          requireDecision={leg.service === "pick-up" && !included && quoteStep >= 2 && !meetGreetDecisions.__restored && meetGreetFeeGbp(leg.airportCode, publicPricing.meetGreet) > 0}
+          decided={Boolean(meetGreetDecisions[airportVisitKey(leg)])}
+          decisionError={meetGreetDecisionError}
+          onDecide={() => decideMeetGreet(airportVisitKey(leg))}
           />;
       })}
     </section>;
@@ -7928,16 +7949,33 @@ function QuoteCard({
                 </select>
               </div>
               {bookingMeetGreetEligible ? (
-                <section className="rounded-xl border border-emerald/30 bg-navy/30 px-3 py-3 text-white" data-booking-meet-greet data-offered-at-vehicle-step={offeredAtVehicleStep("dub-meet-greet") ? "true" : undefined}>
-                  <h3 className="text-sm font-bold">Enhance Your Airport Pickup</h3>
-                  <p className="mt-1 text-sm font-semibold">Meet &amp; Greet Service — {formatMeetGreetGbp(bookingMeetGreetPrice)}</p>
-                  <p id="booking-meet-greet-description" className="mt-1 text-xs leading-snug">Your driver will meet you inside the airport arrivals hall with a personalised name board and assist you to your vehicle.</p>
-                  <label className="mt-1 flex min-h-11 items-center gap-2 text-sm font-semibold">
-                    <input type="checkbox" className="h-4 w-4 accent-emerald" checked={bookingMeetGreetSelected}
-                      aria-describedby="booking-meet-greet-description"
-                      onChange={(event) => setBookingMeetGreetSelected(event.target.checked)} />
-                    Add Meet &amp; Greet to my booking
-                  </label>
+                <section className="rounded-xl border border-emerald/30 bg-navy/30 px-3 py-3 text-white" data-booking-meet-greet data-meet-greet-choice>
+                  <fieldset aria-describedby="booking-meet-greet-description" aria-invalid={meetGreetDecisionError && !meetGreetDecisions["dub-meet-greet"] ? true : undefined}>
+                    <legend className="text-sm font-bold">Would you like Meet &amp; Greet at arrivals? <span className="font-normal opacity-80">(required)</span></legend>
+                    <p id="booking-meet-greet-description" className="mt-1 text-sm font-semibold">Meet &amp; Greet Service — {formatMeetGreetGbp(bookingMeetGreetPrice)} for your whole party</p>
+                    <ul className="mt-1.5 space-y-1 text-xs leading-snug">
+                      {MEET_GREET_BENEFITS.map((benefit) => (
+                        <li key={benefit} className="flex items-start gap-1.5"><span aria-hidden className="font-bold text-emerald">✓</span><span>{benefit}</span></li>
+                      ))}
+                    </ul>
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      <label className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-semibold ${meetGreetDecisions["dub-meet-greet"] && bookingMeetGreetSelected ? "border-emerald/60 bg-emerald/10" : "border-white/25"}`}>
+                        <input type="radio" name="booking-meet-greet" className="h-4 w-4 accent-emerald"
+                          checked={Boolean(meetGreetDecisions["dub-meet-greet"]) && bookingMeetGreetSelected}
+                          onChange={() => { setBookingMeetGreetSelected(true); decideMeetGreet("dub-meet-greet"); }} />
+                        Yes, add it
+                      </label>
+                      <label className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border px-3 text-sm font-semibold ${meetGreetDecisions["dub-meet-greet"] && !bookingMeetGreetSelected ? "border-emerald/60 bg-emerald/10" : "border-white/25"}`}>
+                        <input type="radio" name="booking-meet-greet" className="h-4 w-4 accent-emerald"
+                          checked={Boolean(meetGreetDecisions["dub-meet-greet"]) && !bookingMeetGreetSelected}
+                          onChange={() => { setBookingMeetGreetSelected(false); decideMeetGreet("dub-meet-greet"); }} />
+                        No thanks
+                      </label>
+                    </div>
+                    {meetGreetDecisionError && !meetGreetDecisions["dub-meet-greet"] ? (
+                      <p role="alert" className="mt-1.5 text-xs text-red-300">Please choose Yes or No for Meet &amp; Greet to continue.</p>
+                    ) : null}
+                  </fieldset>
                 </section>
               ) : null}
               {childSeatsOffered ? (
@@ -8896,6 +8934,31 @@ function QuoteCard({
    * the owner's configured Meet & Greet fees. Not offered for request-only vehicles or Business
    * Class (its pickups already include Meet & Greet).
    */
+  /** Owner decision 9 Dec 2026: Meet & Greet is asked at the last (checkout) step, not under the vehicles. */
+  const OFFER_MEET_GREET_AT_VEHICLE_STEP = false;
+
+  /** Checkout: the Meet & Greet pickups the customer has not yet answered Yes or No for. */
+  function pendingMeetGreetDecisions(): string[] {
+    if (quoteStep < 2 || testChargeAmount != null || appliedPersonalQuote) return [];
+    if (vehicleNeedsPersonalQuote(quoteVehicle) || isEnquiryOnly || isExecutiveVehicle(quoteVehicle)) return [];
+    if (meetGreetDecisions.__restored) return [];
+    const pending: string[] = [];
+    for (const visit of listTerminalAccessVisits({
+      airportCode: effectiveAirportCode, fromAirport: isFromAirport, returnJourney,
+      isAirportToAirport: isAirportToAirportJourney, pickupAirportCode, dropoffAirportCode,
+    })) {
+      if (visit.service !== "pick-up") continue;
+      const key = airportVisitKey(visit);
+      if (meetGreetFeeGbp(visit.airportCode, publicPricing.meetGreet) > 0 && !meetGreetDecisions[key]) pending.push(key);
+    }
+    if (bookingMeetGreetEligible && bookingMeetGreetPrice > 0 && !meetGreetDecisions["dub-meet-greet"]) pending.push("dub-meet-greet");
+    return pending;
+  }
+  function decideMeetGreet(key: string) {
+    setMeetGreetDecisions((current) => ({ ...current, [key]: true }));
+    setMeetGreetDecisionError(false);
+  }
+
   function desktopMeetGreetUpgrades() {
     type Upgrade = {
       key: string;
@@ -8907,6 +8970,7 @@ function QuoteCard({
       inTransferFare: boolean;
       toggle: () => void;
     };
+    if (!OFFER_MEET_GREET_AT_VEHICLE_STEP) return [] as Upgrade[];
     if (presentation !== "homepage" || quoteStep !== 1 || !quoteResultsReady) return [] as Upgrade[];
     if (testChargeAmount != null || appliedPersonalQuote) return [] as Upgrade[];
     if (

@@ -408,3 +408,6 @@ export function legPickupAirportAccessOption(
   }
   return undefined;
 }
+
+/** What Meet & Greet includes (checkout choice and the upgrade email). */
+export const MEET_GREET_BENEFITS = ["Your driver meets you inside arrivals", "A personalised name board so your driver is easy to find", "Help with your luggage", "An escort from arrivals to your vehicle", "Flight monitoring and a coordinated arrival pickup", "Parking for the Meet & Greet collection included in the upgrade price"];

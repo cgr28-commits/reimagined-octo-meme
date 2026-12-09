@@ -1,5 +1,5 @@
 import type { PaidBookingRecord } from "./paid-booking-record";
-import { listAirportPickupLegs, meetGreetFeeGbp, type MeetGreetAirportCode } from "./meet-greet";
+import { listAirportPickupLegs, meetGreetFeeGbp, MEET_GREET_BENEFITS, type MeetGreetAirportCode } from "./meet-greet";
 import type { OwnerPricingSettings } from "./owner-pricing-config";
 import { isExecutiveVehicle } from "./executive-vehicle";
 import { parseLondonLocalDateTime, formatUkDate, formatUkTime } from "./uk-time";
@@ -23,7 +23,7 @@ export type MeetGreetUpgrade = {
 };
 export const MEET_GREET_EMAIL_DELAY_MS = 30 * 60 * 1000;
 export const MEET_GREET_AIRPORT_NAMES = { BFS: "Belfast International Airport", BHD: "Belfast City Airport", DUB: "Dublin Airport" };
-export const MEET_GREET_BENEFITS = ["Your driver meets you inside arrivals", "A personalised name board so your driver is easy to find", "Help with your luggage", "An escort from arrivals to your vehicle", "Flight monitoring and a coordinated arrival pickup", "Parking for the Meet & Greet collection included in the upgrade price"];
+export { MEET_GREET_BENEFITS };
 export function airportPickupOffers(booking: PaidBookingRecord, pricing: OwnerPricingSettings, now = new Date(), requireDelay = true, manual = false) {
   if (!booking.customerReference || !booking.customerEmail || booking.isRefundTest || booking.isAmendmentTestFixture || booking.operationalStatus === "cancelled" || ["cancelled", "refunded"].includes(booking.status) || isExecutiveVehicle(booking.vehicle ?? "")) return [];
   if (requireDelay && now.getTime() < Date.parse(booking.createdAt) + MEET_GREET_EMAIL_DELAY_MS) return [];
