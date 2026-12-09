@@ -685,6 +685,12 @@ type StoredAccessLineInput = {
   outboundAirportAccessChargeGbp?: number | null;
   returnAirportAccessChargeGbp?: number | null;
   airportAccessOption?: AirportAccessOption | null;
+  /**
+   * Keep the old wording (Meet & Greet price inside the line, whole pounds). Used by the booking
+   * request message and confirmation page. Invoices and confirmation emails leave it off: they price
+   * Meet & Greet in its own row and show every amount to two decimal places.
+   */
+  requestSummaryFormat?: boolean;
 };
 
 type StoredAccessRow = {
@@ -783,6 +789,18 @@ function storedAccessRows(input: StoredAccessLineInput): StoredAccessRow[] {
  * Customer confirmation lines. Return bookings get one line per applicable leg.
  */
 export function formatAirportAccessOptionCustomerLines(input: StoredAccessLineInput): string[] {
+  const lines = formatAirportAccessOptionCustomerLinesRaw(input);
+  if (input.requestSummaryFormat) return lines;
+  return lines.map((line) =>
+    line
+      // Meet & Greet is priced in its own invoice row, so the description carries no second price.
+      .replace(/(Meet & Greet) — £\d+(?:\.\d{1,2})?(?=[.\s]|$)/, "$1")
+      // Customer invoices show every amount to two decimal places.
+      .replace(/£(\d+)(?![\d.])/g, "£$1.00"),
+  );
+}
+
+function formatAirportAccessOptionCustomerLinesRaw(input: StoredAccessLineInput): string[] {
   const rows = storedAccessRows(input);
   if (rows.length === 0) return [];
   if (rows.length === 1) {

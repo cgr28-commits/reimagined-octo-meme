@@ -4,7 +4,7 @@
  */
 
 import type { WebsiteFareBreakdown } from "./website-fare-breakdown";
-import { formatGbpFare } from "./website-fare-breakdown";
+import { formatGbpAmountExact as formatGbpFare } from "./gbp";
 
 export type WebsitePromoPricingFields = {
   /** Journey fare after return discount, before Express. */
@@ -193,7 +193,6 @@ export function formatCustomerPromoPricingHtmlRows(
 ): CustomerRow[] {
   const rows: CustomerRow[] = [];
   const display = resolveCustomerRows(fields);
-  if (display.meetGreetGbp > 0) rows.push({ label: "Meet & Greet", value: formatGbpFare(display.meetGreetGbp) });
   if (display.journeyGbp != null) {
     rows.push({ label: "Journey fare", value: formatGbpFare(display.journeyGbp) });
   }
@@ -215,6 +214,7 @@ export function formatCustomerPromoPricingHtmlRows(
       value: `−${formatGbpFare(fields.returnOfferSavingGbp ?? 0)}`,
     });
   }
+  if (display.meetGreetGbp > 0) rows.push({ label: "Meet & Greet", value: formatGbpFare(display.meetGreetGbp) });
   if (display.airportFixedGbp > 0) {
     rows.push({ label: "Airport / barrier charges", value: formatGbpFare(display.airportFixedGbp) });
   }

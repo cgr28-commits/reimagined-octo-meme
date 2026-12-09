@@ -112,6 +112,7 @@ export default function BookingConfirmedClient() {
         airportAccessOption: pending.booking.airportAccessOption,
         outboundAirportAccessChargeGbp: pending.booking.outboundAirportAccessChargeGbp,
         returnAirportAccessChargeGbp: pending.booking.returnAirportAccessChargeGbp,
+        requestSummaryFormat: true,
       });
       setPromoLines(accessLines.length > 0 ? [...accessLines, ...lines] : lines);
     }

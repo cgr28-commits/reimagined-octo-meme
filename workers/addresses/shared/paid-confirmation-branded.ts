@@ -139,6 +139,8 @@ export function confirmationParts(existingText: string, details: PaidBookingRece
     if (kv) payRows.push(kv);
     else notes.push(line);
   }
+  // Customer invoices show every amount to two decimal places (£5 → £5.00, £0 → £0.00).
+  for (const row of payRows) row[1] = row[1].replace(/£(\d+)(?![\d.])/g, "£$1.00");
   const status = payRows.find(([k]) => k === "Status")?.[1] ?? "Paid & confirmed";
 
   const manage = (s["MANAGE YOUR BOOKING"]?.lines ?? []).map((l) => l.trim()).find((l) => /^https:\/\//.test(l));

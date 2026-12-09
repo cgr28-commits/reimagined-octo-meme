@@ -32,28 +32,28 @@ function check(name: string, f: WebsitePromoPricingFields, expect: Record<string
 }
 
 // MAT-1031: journey fare already includes the £19.80 surcharge.
-check("MAT-1031 folded", { originalEligibleJourneyPriceGbp: 118.8, nightWeekendSurchargeGbp: 19.8, finalAmountPayableGbp: 119 }, { "Journey fare": "£119" });
+check("MAT-1031 folded", { originalEligibleJourneyPriceGbp: 118.8, nightWeekendSurchargeGbp: 19.8, finalAmountPayableGbp: 119 }, { "Journey fare": "£119.00" });
 // Journey fare supplied without the surcharge folded in.
-check("surcharge not yet folded", { originalEligibleJourneyPriceGbp: 99, nightWeekendSurchargeGbp: 19.8, finalAmountPayableGbp: 119 }, { "Journey fare": "£119" });
+check("surcharge not yet folded", { originalEligibleJourneyPriceGbp: 99, nightWeekendSurchargeGbp: 19.8, finalAmountPayableGbp: 119 }, { "Journey fare": "£119.00" });
 // Owner's case: £90 includes the £15 surcharge; £15 Meet & Greet added separately.
-check("Meet & Greet separate", { originalEligibleJourneyPriceGbp: 90, nightWeekendSurchargeGbp: 15, meetGreetFeeGbp: 15, finalAmountPayableGbp: 105 }, { "Journey fare": "£90", "Meet & Greet": "£15", "Amount paid": "£105" });
+check("Meet & Greet separate", { originalEligibleJourneyPriceGbp: 90, nightWeekendSurchargeGbp: 15, meetGreetFeeGbp: 15, finalAmountPayableGbp: 105 }, { "Journey fare": "£90.00", "Meet & Greet": "£15.00", "Amount paid": "£105.00" });
 // Meet & Greet already inside the airport access charge (leg model): shown once, no extra access row.
-check("Meet & Greet inside access", { originalEligibleJourneyPriceGbp: 90, meetGreetFeeGbp: 15, outboundAirportAccessChargeGbp: 15, finalAmountPayableGbp: 105 }, { "Journey fare": "£90", "Meet & Greet": "£15" });
+check("Meet & Greet inside access", { originalEligibleJourneyPriceGbp: 90, meetGreetFeeGbp: 15, outboundAirportAccessChargeGbp: 15, finalAmountPayableGbp: 105 }, { "Journey fare": "£90.00", "Meet & Greet": "£15.00" });
 assert.ok(!formatCustomerPromoPricingHtmlRows({ originalEligibleJourneyPriceGbp: 90, meetGreetFeeGbp: 15, outboundAirportAccessChargeGbp: 15, finalAmountPayableGbp: 105 }).some((r) => /airport/i.test(r.label)), "no duplicate access row");
-check("Meet & Greet inside access, single access total", { originalEligibleJourneyPriceGbp: 90, meetGreetFeeGbp: 15, airportAccessChargeGbp: 15, finalAmountPayableGbp: 105 }, { "Journey fare": "£90", "Meet & Greet": "£15" });
+check("Meet & Greet inside access, single access total", { originalEligibleJourneyPriceGbp: 90, meetGreetFeeGbp: 15, airportAccessChargeGbp: 15, finalAmountPayableGbp: 105 }, { "Journey fare": "£90.00", "Meet & Greet": "£15.00" });
 // Meet & Greet inside access alongside an Express fee: only the £5 remainder is an access row.
-check("Meet & Greet + Express inside access", { originalEligibleJourneyPriceGbp: 90, meetGreetFeeGbp: 15, outboundAirportAccessChargeGbp: 20, finalAmountPayableGbp: 110 }, { "Journey fare": "£90", "Meet & Greet": "£15", "Airport access charge": "£5" });
+check("Meet & Greet + Express inside access", { originalEligibleJourneyPriceGbp: 90, meetGreetFeeGbp: 15, outboundAirportAccessChargeGbp: 20, finalAmountPayableGbp: 110 }, { "Journey fare": "£90.00", "Meet & Greet": "£15.00", "Airport access charge": "£5.00" });
 // Airport / barrier charges and a separate Express fee, surcharge folded, Meet & Greet separate.
-check("airport charges", { originalEligibleJourneyPriceGbp: 100, nightWeekendSurchargeGbp: 10, airportFixedCostsGbp: 13, airportAccessChargeGbp: 5, meetGreetFeeGbp: 15, finalAmountPayableGbp: 133 }, { "Journey fare": "£100", "Airport / barrier charges": "£13", "Airport access charge": "£5", "Meet & Greet": "£15" });
+check("airport charges", { originalEligibleJourneyPriceGbp: 100, nightWeekendSurchargeGbp: 10, airportFixedCostsGbp: 13, airportAccessChargeGbp: 5, meetGreetFeeGbp: 15, finalAmountPayableGbp: 133 }, { "Journey fare": "£100.00", "Airport / barrier charges": "£13.00", "Airport access charge": "£5.00", "Meet & Greet": "£15.00" });
 // Return journey with discounts, promo code and Meet & Greet.
-check("discounts", { originalEligibleJourneyPriceGbp: 200, returnJourneySavingGbp: 10, promoCode: "MATNI-ABCD-1234", promoCodeSavingGbp: 5, nightWeekendSurchargeGbp: 10, meetGreetFeeGbp: 15, totalPromotionalSavingGbp: 15, finalAmountPayableGbp: 200 }, { "Journey fare": "£200", "Return Booking Discount": "−£10", "Total saved": "£15" });
-check("5% return saving", { originalEligibleJourneyPriceGbp: 120, returnOfferSavingGbp: 6, nightWeekendSurchargeGbp: 12, finalAmountPayableGbp: 114 }, { "Journey fare": "£120" });
+check("discounts", { originalEligibleJourneyPriceGbp: 200, returnJourneySavingGbp: 10, promoCode: "MATNI-ABCD-1234", promoCodeSavingGbp: 5, nightWeekendSurchargeGbp: 10, meetGreetFeeGbp: 15, totalPromotionalSavingGbp: 15, finalAmountPayableGbp: 200 }, { "Journey fare": "£200.00", "Return Booking Discount": "−£10.00", "Total saved": "£15.00" });
+check("5% return saving", { originalEligibleJourneyPriceGbp: 120, returnOfferSavingGbp: 6, nightWeekendSurchargeGbp: 12, finalAmountPayableGbp: 114 }, { "Journey fare": "£120.00" });
 // Rounding: £60.50 transfer is charged £61; the £0.50 sits inside the journey fare row.
-check("rounding", { originalEligibleJourneyPriceGbp: 60.5, meetGreetFeeGbp: 15, finalAmountPayableGbp: 76 }, { "Journey fare": "£61", "Meet & Greet": "£15" });
-check("rounding with surcharge", { originalEligibleJourneyPriceGbp: 70.4, nightWeekendSurchargeGbp: 10.4, finalAmountPayableGbp: 70 }, { "Journey fare": "£70" });
+check("rounding", { originalEligibleJourneyPriceGbp: 60.5, meetGreetFeeGbp: 15, finalAmountPayableGbp: 76 }, { "Journey fare": "£61.00", "Meet & Greet": "£15.00" });
+check("rounding with surcharge", { originalEligibleJourneyPriceGbp: 70.4, nightWeekendSurchargeGbp: 10.4, finalAmountPayableGbp: 70 }, { "Journey fare": "£70.00" });
 // A real difference (more than rounding) is never hidden: journey fare is left as stored.
 const odd = formatCustomerPromoPricingHtmlRows({ originalEligibleJourneyPriceGbp: 90, finalAmountPayableGbp: 130 });
-assert.equal(odd.find((r) => r.label === "Journey fare")?.value, "£90");
+assert.equal(odd.find((r) => r.label === "Journey fare")?.value, "£90.00");
 
 console.log("check-no-surcharge-in-confirmation: ok");
 
@@ -79,4 +79,24 @@ const rcpt = (extra: Record<string, unknown>) => ({
   assert.ok(!/surcharge/i.test(m.text + m.html), "MAT-1031 style: no surcharge in branded email");
   assert.match(m.text, /Journey fare: £119\b/);
 }
-console.log("check-no-surcharge-in-confirmation (branded email): ok");
+
+// Legacy and Email Centre confirmations share these rules: access lines carry no second Meet & Greet
+// price and every amount has two decimals; the request summary keeps its old wording.
+import { formatAirportAccessOptionCustomerLines } from "../shared/express-drop-off";
+{
+  const mg = { airportCode: "DUB", fromAirport: true, airportAccessOption: "meet-greet" as const, expressDropOffFee: 15 };
+  const inv = formatAirportAccessOptionCustomerLines(mg).join("\n");
+  assert.ok(!/£/.test(inv) && /^Airport access option: Meet & Greet\. /.test(inv), "invoice access line: no second price");
+  assert.match(formatAirportAccessOptionCustomerLines({ ...mg, requestSummaryFormat: true }).join("\n"), /Meet & Greet — £15\./, "request summary unchanged");
+  const ex = formatAirportAccessOptionCustomerLines({ expressDropOffSelected: true, expressDropOffFee: 5, expressDropOffAirport: "BFS", airportCode: "BFS", fromAirport: false }).join("\n");
+  assert.match(ex, /£5\.00/, "Terminal Access price to two decimals");
+  const free = formatAirportAccessOptionCustomerLines({ expressDropOffSelected: false, expressDropOffAirport: "BFS", airportCode: "BFS", fromAirport: false, airportAccessOption: "free" }).join("\n");
+  assert.match(free, /£0\.00/, "free access shows £0.00");
+  assert.ok(!/£\d+(?![\d.])/.test(buildPaidConfirmationBrandedEmail(rcpt({ amountPaid: "£119.00", airportCode: "DUB", originalEligibleJourneyPriceGbp: 119, finalAmountPayableGbp: 119, airportFixedCostsGbp: 5 })).text), "branded email: no whole-pound amount left");
+}
+// Order: Journey fare comes before Meet & Greet.
+{
+  const labels = formatCustomerPromoPricingHtmlRows({ originalEligibleJourneyPriceGbp: 90, meetGreetFeeGbp: 15, finalAmountPayableGbp: 105 }).map((r) => r.label);
+  assert.ok(labels.indexOf("Journey fare") < labels.indexOf("Meet & Greet"), "Journey fare before Meet & Greet");
+}
+console.log("check-no-surcharge-in-confirmation (branded email, access lines): ok");
