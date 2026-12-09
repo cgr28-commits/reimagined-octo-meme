@@ -59,6 +59,16 @@ export function eventTourLinkPath(event: Pick<BelfastEventPublic, "tourPageId">,
   return Object.prototype.hasOwnProperty.call(builtTourPages, event.tourPageId) ? builtTourPages[event.tourPageId] : null;
 }
 
+/**
+ * Venue line shown on a card. Display only: the stored venue, the quote form and the request link
+ * are unchanged. Harry Styles cards read "Croke Park, Dublin" (owner, 9 Dec 2026).
+ */
+export function eventVenueDisplay(e: Pick<BelfastEventPublic, "title" | "venueName" | "venueArea">, forms: boolean): string {
+  if (!forms) return `${e.venueName}, ${CITY_LABELS[eventCityForArea(e.venueArea)]}`;
+  if (/^harry styles\b/i.test(e.title) && e.venueName === "Croke Park") return "Croke Park, Dublin";
+  return e.venueName;
+}
+
 export default function BelfastEventsList({ initialEvents, builtTourPages }: { initialEvents: BelfastEventPublic[]; builtTourPages?: Record<string, string> }) {
   const [events, setEvents] = useState<BelfastEventPublic[]>(initialEvents);
   const [filter, setFilter] = useState<Filter>("all");
@@ -176,8 +186,7 @@ export default function BelfastEventsList({ initialEvents, builtTourPages }: { i
                       {open && e.highDemandPickupPercent && <span className="ml-2 inline-block rounded-full bg-[#dcfce7] px-2 py-0.5 text-xs font-bold text-[#14532d]">High demand</span>}
                     </p>
                     <p className="text-sm text-white/70">
-                      {e.venueName}
-                      {FORMS ? "" : `, ${CITY_LABELS[eventCityForArea(e.venueArea)]}`}
+                      {eventVenueDisplay(e, FORMS)}
                     </p>
                     {e.status !== "published" ? (
                       <p className="mt-3 inline-flex rounded-full bg-amber-400/20 px-3 py-1 text-sm font-semibold text-[#8a5a00]">
@@ -196,7 +205,7 @@ export default function BelfastEventsList({ initialEvents, builtTourPages }: { i
                       className="inline-flex min-h-11 w-full items-center justify-center rounded-full border-2 border-emerald bg-white px-5 py-2 text-center text-sm font-bold sm:w-auto"
                       style={{ color: "#071C38", WebkitTextFillColor: "#071C38" }}
                     >
-                      View Concert Transfers &amp; Request a Quote
+                      View concert transfer details
                     </Link>
                   ) : null}
                   {open && !FORMS ? (

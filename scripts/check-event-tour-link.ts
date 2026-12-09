@@ -11,7 +11,7 @@ import { validateBespokeQuoteRequest } from "../shared/bespoke-quote";
 import { eventJourneysOf } from "../shared/event-journeys";
 import { handleBelfastEventsRoute } from "../workers/addresses/src/belfast-events-handlers";
 import { nextDay } from "../src/components/EventRequestForm";
-import { eventTourLinkPath } from "../src/components/BelfastEventsList";
+import { eventTourLinkPath, eventVenueDisplay } from "../src/components/BelfastEventsList";
 
 const root = process.cwd();
 const read = (rel: string) => readFileSync(join(root, rel), "utf8");
@@ -68,7 +68,12 @@ async function main() {
   const page = read("src/app/events/page.tsx");
   assert.ok(/filter\(\(t\) => t\.published\)/.test(page), "events page only maps published tour pages");
   const list = read("src/components/BelfastEventsList.tsx");
-  assert.ok(list.includes("View Concert Transfers &amp; Request a Quote"));
+  assert.ok(list.includes("View concert transfer details"));
+  assert.ok(!list.includes("Request a Quote\n"), "old long link wording is gone");
+  assert.ok(page.includes('FORMS ? "Upcoming events"'), "events hub heading no longer says Belfast");
+  assert.equal(eventVenueDisplay({ title: "Harry Styles", venueName: "Croke Park", venueArea: "Jones' Road, Dublin 3" }, true), "Croke Park, Dublin");
+  assert.equal(eventVenueDisplay({ title: "Garth Brooks", venueName: "Croke Park", venueArea: "Jones' Road, Dublin 3" }, true), "Croke Park", "other cards unchanged");
+  assert.equal(eventVenueDisplay({ title: "Harry Styles", venueName: "Croke Park", venueArea: "Jones' Road, Dublin 3" }, false), "Croke Park, Dublin");
   assert.ok(list.includes("Request a Personalised Quote") && list.includes("Official info"), "quote and official links kept");
 
   // ---- Worker: end to end with an in-memory KV ----

@@ -373,7 +373,7 @@ export default function OwnerBelfastEventsPanel({ ownerKey }: Props) {
           <div className={`${card} space-y-3`}>
             <h3 className="text-sm font-semibold uppercase tracking-wider text-white/50">Tour page link</h3>
             <p className="text-sm text-white/70">
-              Choose the tour page this listing belongs to. Customers see &quot;View Concert Transfers &amp; Request a Quote&quot; on the listing only once that tour page is published. This is separate from the official information link above, and saving it does not change the summary.
+              Choose the tour page this listing belongs to. Customers see &quot;View concert transfer details&quot; on the listing only once that tour page is published. This is separate from the official information link above, and saving it does not change the summary.
             </p>
             <label className={labelClass}>
               Tour page

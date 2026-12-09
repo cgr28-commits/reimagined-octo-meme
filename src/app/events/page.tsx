@@ -206,7 +206,7 @@ export default async function BelfastEventsHubPage() {
 
           <section aria-labelledby="upcoming-events" className="mt-14">
             <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
-              <h2 id="upcoming-events" className="text-xl font-bold text-white">{FORMS ? "Upcoming Belfast events" : "Upcoming big events"}</h2>
+              <h2 id="upcoming-events" className="text-xl font-bold text-white">{FORMS ? "Upcoming events" : "Upcoming big events"}</h2>
               <p className="text-sm text-white/55">Concerts, sport, theatre, comedy, festivals and exhibitions.</p>
             </div>
             <div className="mt-5">
