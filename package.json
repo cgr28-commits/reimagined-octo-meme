@@ -81,7 +81,7 @@
     "check:inbound-ack": "npx tsx scripts/check-inbound-ack.ts",
     "check:quotation-emails": "npx tsx scripts/check-quotation-emails.ts",
     "check:quote-reminders": "npx tsx scripts/check-quote-reminders.ts",
-    "check:paid-confirmation": "npx tsx scripts/check-paid-confirmation.ts && npx tsx scripts/check-no-surcharge-in-confirmation.ts",
+    "check:paid-confirmation": "npx tsx scripts/check-paid-confirmation.ts && npx tsx scripts/check-no-surcharge-in-confirmation.ts && npx tsx scripts/check-email-responsive-layout.ts",
     "check:journey-emails": "npx tsx scripts/check-journey-emails.ts",
     "check:transactional-emails": "npx tsx scripts/check-transactional-emails.ts",
     "check:booking-update-emails": "npx tsx scripts/check-booking-update-emails.ts",

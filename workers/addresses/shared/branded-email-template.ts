@@ -143,13 +143,43 @@ function safeUrl(url: string): string {
 /** Footer/WhatsApp link: escape the query string's ampersands for HTML. */
 const WHATSAPP_HREF = escapeEmailHtml(BRAND_WHATSAPP_URL);
 
+/** Wrap very long words (addresses, URLs) inside the card instead of clipping or scrolling sideways. */
+const WRAP = "word-break:break-word;overflow-wrap:anywhere;";
+
+/**
+ * A value is "wide" when it will not sit comfortably beside its label on a phone: an email
+ * address, or anything longer than about 22 characters. Wide values get the full card width with
+ * the label above; short ones keep the two-column layout.
+ */
+function isWideValue(v: string): boolean {
+  return v.includes("@") || v.length > 22;
+}
+
+/** "A → B" shown as two full-width lines with a small downward arrow between them. */
+function stackedRoute(v: string): string | null {
+  const parts = v.split(" → ").map((p) => p.trim()).filter(Boolean);
+  if (parts.length < 2) return null;
+  return parts
+    .map((p) => `<div style="${WRAP}">${escapeEmailHtml(p)}</div>`)
+    .join(`<div style="font:700 14px/1.2 ${SANS};color:${GREEN_TEXT};padding:2px 0;" aria-hidden="true">&#8595;</div>`);
+}
+
 function rowsHtml(rows: Array<[string, string]>): string {
   return rows
-    .map(
-      ([k, v]) =>
+    .map(([k, v]) => {
+      if (isWideValue(v)) {
+        return (
+          `<tr><td colspan="2" style="padding:9px 0;border-bottom:1px solid ${LINE};">` +
+          `<div style="font:13px/1.45 ${SANS};color:${MUTED};">${escapeEmailHtml(k)}</div>` +
+          `<div style="font:600 14px/1.45 ${SANS};color:${INK};margin-top:2px;${WRAP}">${stackedRoute(v) ?? escapeEmailHtml(v)}</div>` +
+          `</td></tr>`
+        );
+      }
+      return (
         `<tr><td class="lab" style="padding:9px 12px 9px 0;font:13px/1.45 ${SANS};color:${MUTED};vertical-align:top;width:38%;border-bottom:1px solid ${LINE};">${escapeEmailHtml(k)}</td>` +
-        `<td style="padding:9px 0;font:600 14px/1.45 ${SANS};color:${INK};vertical-align:top;border-bottom:1px solid ${LINE};">${escapeEmailHtml(v)}</td></tr>`,
-    )
+        `<td style="padding:9px 0;font:600 14px/1.45 ${SANS};color:${INK};vertical-align:top;border-bottom:1px solid ${LINE};${WRAP}">${escapeEmailHtml(v)}</td></tr>`
+      );
+    })
     .join("");
 }
 
@@ -167,14 +197,16 @@ function journeysHtml(items: BrandedEmailJourney[]): string {
       (j, i) =>
         `<tr><td style="padding:12px 0;border-bottom:1px solid ${LINE};">` +
         `<div style="font:700 12px/1.3 ${SANS};letter-spacing:.06em;text-transform:uppercase;color:${GREEN_TEXT};">Journey ${i + 1} · ${escapeEmailHtml(j.when)}</div>` +
-        `<div style="font:600 15px/1.45 ${SANS};color:${INK};margin-top:4px;">${escapeEmailHtml(j.from)} <span style="color:${GREEN_TEXT};">→</span> ${escapeEmailHtml(j.to)}</div>` +
+        `<div style="font:600 15px/1.45 ${SANS};color:${INK};margin-top:4px;${WRAP}">${escapeEmailHtml(j.from)}</div>` +
+        `<div style="font:700 15px/1.2 ${SANS};color:${GREEN_TEXT};padding:2px 0;" aria-hidden="true">&#8595;</div>` +
+        `<div style="font:600 15px/1.45 ${SANS};color:${INK};${WRAP}">${escapeEmailHtml(j.to)}</div>` +
         (j.detail ? `<div style="font:13px/1.45 ${SANS};color:${MUTED};margin-top:2px;">${escapeEmailHtml(j.detail)}</div>` : "") +
         `</td></tr>`,
     )
     .join("");
 }
 
-const para = (p: string) => `<p style="margin:0 0 14px;font:15px/1.6 ${SANS};color:${INK};">${escapeEmailHtml(p)}</p>`;
+const para = (p: string) => `<p style="margin:0 0 14px;font:15px/1.6 ${SANS};color:${INK};${WRAP}">${escapeEmailHtml(p)}</p>`;
 
 
 const paraCompact = (p: string) => `<p style="margin:0 0 10px;font:15px/1.55 ${SANS};color:${INK};">${escapeEmailHtml(p)}</p>`;
@@ -230,7 +262,7 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
     .map((sec) =>
       panel(
         sec.title,
-        sec.paragraphs.map((p) => `<p style="margin:6px 0 8px;font:14px/1.6 ${SANS};color:${INK};">${escapeEmailHtml(p)}</p>`).join("") +
+        sec.paragraphs.map((p) => `<p style="margin:6px 0 8px;font:14px/1.6 ${SANS};color:${INK};${WRAP}">${escapeEmailHtml(p)}</p>`).join("") +
           (sec.images ?? [])
             .filter((img) => img.src.startsWith(`${BRAND_WEBSITE_URL}/`) && safeUrl(img.src) === img.src)
             .map(
@@ -244,7 +276,7 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
     )
     .join("");
   const note = s.note
-    ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:4px 0 18px;"><tr><td style="border-left:4px solid ${BRAND_EMERALD};background:#F7FBF8;padding:12px 14px;font:14px/1.55 ${SANS};color:${INK};">${escapeEmailHtml(s.note)}</td></tr></table>`
+    ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:4px 0 18px;"><tr><td style="border-left:4px solid ${BRAND_EMERALD};background:#F7FBF8;padding:12px 14px;font:14px/1.55 ${SANS};color:${INK};${WRAP}">${escapeEmailHtml(s.note)}</td></tr></table>`
     : "";
   const button = s.button && s.prominentButton
     ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:${s.compactSans ? "4px 0 10px" : "10px 0 14px"};"><tr><td align="center" style="background-color:${BRAND_EMERALD};background-image:linear-gradient(${BRAND_EMERALD},${BRAND_EMERALD});border-radius:14px;" bgcolor="${BRAND_EMERALD}"><a href="${escapeEmailHtml(safeUrl(s.button.url))}" style="display:block;padding:${s.compactSans ? "17px 20px" : "20px 24px"};font:800 18px/1.2 ${s.compactSans ? BRAND_SANS : SANS};color:${BRAND_NAVY};-webkit-text-fill-color:${BRAND_NAVY};text-align:center;text-decoration:none;">${escapeEmailHtml(s.button.label)}</a></td></tr></table>`
