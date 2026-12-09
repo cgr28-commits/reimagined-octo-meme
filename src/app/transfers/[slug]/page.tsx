@@ -373,7 +373,9 @@ export default async function TransferRoutePage({ params }: Props) {
                   : "Applicable airport pickup or drop-off charges are included in your fixed fare."}
               {" "}Airport pickups include up to 60 minutes complimentary waiting. Business Class
               airport pickups include Meet &amp; Greet with a name board and luggage assistance.
-              Saloon, Estate and 7 Seater pickups use the agreed airport pickup point.
+              {page.airport.code === "DUB"
+                ? "Saloon, Estate and 7 Seater pickups meet you in Arrivals."
+                : "Saloon, Estate and 7 Seater pickups use the agreed airport pickup point."}
             </p>
             <p className="mt-4 text-sm leading-relaxed text-white/65">
               For an early-morning departure from {page.town.name}, book ahead and allow time
