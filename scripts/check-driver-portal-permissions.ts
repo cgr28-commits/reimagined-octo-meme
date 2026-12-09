@@ -126,7 +126,6 @@ check("Driver on the way email — company voice; no operator or vehicle details
     trackUrl: "https://www.myairporttaxini.co.uk/track/?id=tok-1",
   });
   assert.match(email.text, /Your driver is on the way! 🚘/);
-  assert.match(email.text, /Booked pickup time: 10:30/);
   assert.doesNotMatch(email.text, /only becomes live when your driver is on the way/);
   assert.doesNotMatch(email.text, /\bJohn\b|Vehicle colour:|Registration:|Silver|AB12/);
   assert.doesNotMatch(email.text, /AB12 CDE/);

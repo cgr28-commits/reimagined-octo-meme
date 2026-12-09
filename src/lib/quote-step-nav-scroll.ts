@@ -522,9 +522,8 @@ function measureQuoteReveal(): QuoteRevealMetrics | null {
         document.querySelector(":is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-homepage-journey-summary]")
       ? ":is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-homepage-journey-summary]"
       : "[data-quote-vehicle-options-heading]");
-  // Mobile Design 3 (phones and tablets): stop with the progress line (Journey / Vehicle /
-  // Details & Payment) just under the header, so the navy journey summary stays in view
-  // above the vehicles.
+  // Mobile Design 3 (phones and tablets): stop with the navy journey summary card just under
+  // the header, the vehicles below it (falls back to the progress line).
   const design3Steps = document.documentElement.hasAttribute("data-mobile-d3")
     ? document.querySelector<HTMLElement>("[data-mobile-steps]")
     : null;
@@ -532,19 +531,14 @@ function measureQuoteReveal(): QuoteRevealMetrics | null {
     const visual = readVisualViewport();
     const layoutClientHeight = document.documentElement.clientHeight || visual.height;
     const headerBottom = Math.round(getHeaderBottomPx() - visual.offsetTop);
-    // The vehicles come straight after the compact journey summary. Keep the progress line
-    // in view when the first vehicle card still clears the sticky booking panel; otherwise
-    // bring the vehicle selection itself up under the header so it is never hidden.
-    let anchor: HTMLElement = design3Steps;
-    const vehicleHeading = document.querySelector<HTMLElement>("[data-quote-vehicle-options-heading]");
-    const firstCard = document.querySelector<HTMLElement>("[data-quote-vehicle-categories] [data-vehicle-category]");
-    const sticky = document.querySelector<HTMLElement>("[data-d2-sticky]");
-    if (vehicleHeading && vehicleHeading.getClientRects().length > 0 && firstCard) {
-      const stickyHeight = sticky && sticky.getClientRects().length > 0 ? sticky.getBoundingClientRect().height : 0;
-      const shift = design3Steps.getBoundingClientRect().top - visual.offsetTop - (headerBottom + QUOTE_REVEAL_BREATHING_PX);
-      const cardBottomAfter = firstCard.getBoundingClientRect().bottom - visual.offsetTop - shift;
-      if (cardBottomAfter > visual.height - stickyHeight - 8) anchor = vehicleHeading;
-    }
+    // Owner reference (9 Dec 2026): after a new quote, the navy journey summary card sits fully
+    // visible straight under the sticky header, with the vehicle, image and fixed price below it.
+    // Anchor to that card (not the vehicle heading); fall back to the progress line if absent.
+    const journeyCard = document.querySelector<HTMLElement>(
+      "[data-d2-journey-card]",
+    );
+    const anchor: HTMLElement =
+      journeyCard && journeyCard.getClientRects().length > 0 ? journeyCard : design3Steps;
     return {
       scrollY: window.scrollY,
       viewportHeight: visual.height,
