@@ -126,7 +126,11 @@ export function confirmationParts(existingText: string, details: PaidBookingRece
     }
     const kv = labelled(line);
     // Airport access charges are part of the fixed fare (the booking total), never extra.
-    if (kv && /airport access( option)?$/i.test(kv[0])) payRows.push([kv[0], `${kv[1]} (included in the fixed fare)`]);
+    // Meet & Greet is priced in its own "Meet & Greet" invoice row, so its description row carries no
+    // second price and no "included in the fixed fare" note: it appears once in the itemised total.
+    if (kv && /airport access( option)?$/i.test(kv[0]) && /^Meet & Greet/i.test(kv[1])) {
+      payRows.push([kv[0], kv[1].replace(/\s+—\s+£\d+(?:\.\d{1,2})?(?=[.\s]|$)/, "")]);
+    } else if (kv && /airport access( option)?$/i.test(kv[0])) payRows.push([kv[0], `${kv[1]} (included in the fixed fare)`]);
     else if (kv) payRows.push(kv);
     else notes.push(line);
   }
@@ -135,6 +139,8 @@ export function confirmationParts(existingText: string, details: PaidBookingRece
     if (kv) payRows.push(kv);
     else notes.push(line);
   }
+  // Customer invoices show every amount to two decimal places (£5 → £5.00, £0 → £0.00).
+  for (const row of payRows) row[1] = row[1].replace(/£(\d+)(?![\d.])/g, "£$1.00");
   const status = payRows.find(([k]) => k === "Status")?.[1] ?? "Paid & confirmed";
 
   const manage = (s["MANAGE YOUR BOOKING"]?.lines ?? []).map((l) => l.trim()).find((l) => /^https:\/\//.test(l));

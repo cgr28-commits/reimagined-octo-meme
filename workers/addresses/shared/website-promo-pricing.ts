@@ -4,7 +4,7 @@
  */
 
 import type { WebsiteFareBreakdown } from "./website-fare-breakdown";
-import { formatGbpFare } from "./website-fare-breakdown";
+import { formatGbpAmountExact as formatGbpFare } from "./gbp";
 
 export type WebsitePromoPricingFields = {
   /** Journey fare after return discount, before Express. */
@@ -96,15 +96,27 @@ function promoCodeRowLabel(fields: WebsitePromoPricingFields): string {
   return `${pct}% promo code (${fields.promoCode})`;
 }
 
+const r2 = (n: number): number => Math.round(n * 100) / 100;
+
+type CustomerRow = { label: string; value: string };
+
 /**
- * Display-only: the journey fare row, plus the airport charges row, adjusted so the rows a
- * customer sees add up to the amount charged. The amount payable rounds to whole pounds
- * (e.g. £502.30 → £502), so that rounding is folded into the journey fare row, as on the
- * quote page. Larger gaps are left alone (never hide a real difference).
+ * Display-only. Works out the itemised rows a customer sees so they add up to the amount
+ * charged, WITHOUT changing any fare or payment amount.
+ *
+ * Two things are ambiguous in the stored fields, so each is resolved by which reading adds up
+ * to `finalAmountPayableGbp` (within £1 of rounding):
+ *  - Evening / Night / Weekend surcharge: already inside the journey fare (as the quote page
+ *    presents it) or not. Customers never see it as its own row either way.
+ *  - Meet & Greet: charged on top as its own amount, or already part of the airport access
+ *    charges (leg model). It is shown once, as a single "Meet & Greet" row.
+ * If neither reading adds up (a real difference), the stored journey fare is left untouched.
  */
-function displayJourneyRows(fields: WebsitePromoPricingFields): {
+function resolveCustomerRows(fields: WebsitePromoPricingFields): {
   journeyGbp: number | undefined;
   airportFixedGbp: number;
+  meetGreetGbp: number;
+  accessRows: CustomerRow[];
 } {
   const journey =
     typeof fields.originalEligibleJourneyPriceGbp === "number" &&
@@ -112,104 +124,77 @@ function displayJourneyRows(fields: WebsitePromoPricingFields): {
       ? fields.originalEligibleJourneyPriceGbp
       : undefined;
   const fixed = (fields.airportFixedCostsGbp ?? 0) > 0 ? (fields.airportFixedCostsGbp ?? 0) : 0;
+  const mg = fields.meetGreetFeeGbp != null && fields.meetGreetFeeGbp > 0 ? fields.meetGreetFeeGbp : 0;
+  const out = fields.outboundAirportAccessChargeGbp ?? 0;
+  const ret = fields.returnAirportAccessChargeGbp ?? 0;
+  const perLeg = out > 0 || ret > 0;
+  const accessTotal = perLeg ? out + ret : (fields.airportAccessChargeGbp ?? 0);
+  const surcharge = fields.nightWeekendSurchargeGbp ?? 0;
+  const savings =
+    (fields.returnJourneySavingGbp ?? 0) +
+    (fields.returnOfferSavingGbp ?? 0) +
+    (fields.promoCodeSavingGbp ?? 0);
+
+  const rowsFor = (mgInsideAccess: boolean): { meetGreetGbp: number; accessRows: CustomerRow[] } => {
+    if (!mgInsideAccess) {
+      const accessRows: CustomerRow[] = [];
+      if (perLeg) {
+        if (out > 0) accessRows.push({ label: "Outbound airport charge", value: formatGbpFare(out) });
+        if (ret > 0) accessRows.push({ label: "Return airport charge", value: formatGbpFare(ret) });
+      } else if (accessTotal > 0) {
+        accessRows.push({ label: "Airport access charge", value: formatGbpFare(accessTotal) });
+      }
+      return { meetGreetGbp: mg, accessRows };
+    }
+    // Meet & Greet is already inside the access charges: show it once and only the rest as access.
+    const rest = r2(accessTotal - mg);
+    return {
+      meetGreetGbp: mg,
+      accessRows: rest > 0 ? [{ label: "Airport access charge", value: formatGbpFare(rest) }] : [],
+    };
+  };
+
   if (journey == null || typeof fields.finalAmountPayableGbp !== "number") {
-    return { journeyGbp: journey, airportFixedGbp: fixed };
+    return { journeyGbp: journey, airportFixedGbp: fixed, ...rowsFor(false) };
   }
-  const access =
-    (fields.outboundAirportAccessChargeGbp ?? 0) > 0 || (fields.returnAirportAccessChargeGbp ?? 0) > 0
-      ? (fields.outboundAirportAccessChargeGbp ?? 0) + (fields.returnAirportAccessChargeGbp ?? 0)
-      : (fields.airportAccessChargeGbp ?? 0);
-  const shown =
-    journey -
-    (fields.returnJourneySavingGbp ?? 0) -
-    (fields.returnOfferSavingGbp ?? 0) -
-    (fields.promoCodeSavingGbp ?? 0) +
-    (fields.nightWeekendSurchargeGbp ?? 0) +
-    fixed +
-    access;
-  const gap = Math.round((fields.finalAmountPayableGbp - shown) * 100) / 100;
-  if (gap !== 0 && Math.abs(gap) < 1) {
-    return { journeyGbp: Math.round((journey + gap) * 100) / 100, airportFixedGbp: fixed };
+  const final = fields.finalAmountPayableGbp;
+  // Priority order when more than one reading fits.
+  const candidates: Array<{ mgInside: boolean; addSurcharge: boolean }> = [
+    { mgInside: false, addSurcharge: false },
+    { mgInside: false, addSurcharge: true },
+    { mgInside: true, addSurcharge: false },
+    { mgInside: true, addSurcharge: true },
+  ];
+  let best: { gap: number; mgInside: boolean; addSurcharge: boolean } | null = null;
+  for (const c of candidates) {
+    if (c.addSurcharge && !(surcharge > 0)) continue;
+    if (c.mgInside && !(mg > 0 && accessTotal >= mg)) continue;
+    const shown =
+      journey - savings + (c.addSurcharge ? surcharge : 0) + fixed + accessTotal + (c.mgInside ? 0 : mg);
+    const gap = r2(final - shown);
+    if (Math.abs(gap) < 1 && (best == null || Math.abs(gap) < Math.abs(best.gap))) {
+      best = { gap, ...c };
+    }
   }
-  return { journeyGbp: journey, airportFixedGbp: fixed };
+  if (best == null) {
+    return { journeyGbp: journey, airportFixedGbp: fixed, ...rowsFor(false) };
+  }
+  return {
+    journeyGbp: r2(journey + (best.addSurcharge ? surcharge : 0) + best.gap),
+    airportFixedGbp: fixed,
+    ...rowsFor(best.mgInside),
+  };
 }
 
-/** Customer-facing text lines for confirmation email / page (applied items only). */
-export function formatCustomerPromoPricingLines(
-  fields: WebsitePromoPricingFields,
-  amountPaidLabel?: string,
-): string[] {
-  const lines: string[] = [];
-  if (fields.meetGreetFeeGbp != null) lines.push(`Meet & Greet: ${formatGbpFare(fields.meetGreetFeeGbp)}`);
-  const display = displayJourneyRows(fields);
-  if (display.journeyGbp != null) {
-    lines.push(`Journey fare: ${formatGbpFare(display.journeyGbp)}`);
-  }
-  if ((fields.returnJourneySavingGbp ?? 0) > 0) {
-    lines.push(
-      `Return Booking Discount: −${formatGbpFare(fields.returnJourneySavingGbp ?? 0)}`,
-    );
-  }
-  if ((fields.promoCodeSavingGbp ?? 0) > 0 && fields.promoCode) {
-    lines.push(`${promoCodeRowLabel(fields)}: −${formatGbpFare(fields.promoCodeSavingGbp ?? 0)}`);
-  }
-  if ((fields.returnOfferSavingGbp ?? 0) > 0) {
-    lines.push(
-      `Return journey saving 5%: −${formatGbpFare(fields.returnOfferSavingGbp ?? 0)}`,
-    );
-  }
-  if ((fields.nightWeekendSurchargeGbp ?? 0) > 0) {
-    lines.push(
-      `Evening / Night / Weekend surcharge: ${formatGbpFare(fields.nightWeekendSurchargeGbp ?? 0)}`,
-    );
-  }
-  if (display.airportFixedGbp > 0) {
-    lines.push(`Airport / barrier charges: ${formatGbpFare(display.airportFixedGbp)}`);
-  }
-  if (
-    (fields.outboundAirportAccessChargeGbp ?? 0) > 0 ||
-    (fields.returnAirportAccessChargeGbp ?? 0) > 0
-  ) {
-    if ((fields.outboundAirportAccessChargeGbp ?? 0) > 0) {
-      lines.push(
-        `Outbound airport charge: ${formatGbpFare(fields.outboundAirportAccessChargeGbp ?? 0)}`,
-      );
-    }
-    if ((fields.returnAirportAccessChargeGbp ?? 0) > 0) {
-      lines.push(
-        `Return airport charge: ${formatGbpFare(fields.returnAirportAccessChargeGbp ?? 0)}`,
-      );
-    }
-  } else if ((fields.airportAccessChargeGbp ?? 0) > 0) {
-    lines.push(
-      `Airport access charge: ${formatGbpFare(fields.airportAccessChargeGbp ?? 0)}`,
-    );
-  }
-  if ((fields.totalPromotionalSavingGbp ?? 0) > 0) {
-    lines.push(
-      `Total saved: ${formatGbpFare(fields.totalPromotionalSavingGbp ?? 0)}`,
-    );
-  }
-  if (amountPaidLabel?.trim()) {
-    lines.push(`Amount paid: ${amountPaidLabel.trim()}`);
-  } else if (typeof fields.finalAmountPayableGbp === "number") {
-    lines.push(`Amount paid: ${formatGbpFare(fields.finalAmountPayableGbp)}`);
-  }
-  return lines;
-}
-
+/** Customer-facing rows (label/value) for the confirmation email / page (applied items only). */
 export function formatCustomerPromoPricingHtmlRows(
   fields: WebsitePromoPricingFields,
   amountPaidLabel?: string,
-): Array<{ label: string; value: string }> {
-  const rows: Array<{ label: string; value: string }> = [];
-  if (fields.meetGreetFeeGbp != null) rows.push({ label: "Meet & Greet", value: formatGbpFare(fields.meetGreetFeeGbp) });
-  const display = displayJourneyRows(fields);
+): CustomerRow[] {
+  const rows: CustomerRow[] = [];
+  const display = resolveCustomerRows(fields);
   if (display.journeyGbp != null) {
-    rows.push({
-      label: "Journey fare",
-      value: formatGbpFare(display.journeyGbp),
-    });
+    rows.push({ label: "Journey fare", value: formatGbpFare(display.journeyGbp) });
   }
   if ((fields.returnJourneySavingGbp ?? 0) > 0) {
     rows.push({
@@ -229,50 +214,28 @@ export function formatCustomerPromoPricingHtmlRows(
       value: `−${formatGbpFare(fields.returnOfferSavingGbp ?? 0)}`,
     });
   }
-  if ((fields.nightWeekendSurchargeGbp ?? 0) > 0) {
-    rows.push({
-      label: "Evening / Night / Weekend surcharge",
-      value: formatGbpFare(fields.nightWeekendSurchargeGbp ?? 0),
-    });
-  }
+  if (display.meetGreetGbp > 0) rows.push({ label: "Meet & Greet", value: formatGbpFare(display.meetGreetGbp) });
   if (display.airportFixedGbp > 0) {
     rows.push({ label: "Airport / barrier charges", value: formatGbpFare(display.airportFixedGbp) });
   }
-  if (
-    (fields.outboundAirportAccessChargeGbp ?? 0) > 0 ||
-    (fields.returnAirportAccessChargeGbp ?? 0) > 0
-  ) {
-    if ((fields.outboundAirportAccessChargeGbp ?? 0) > 0) {
-      rows.push({
-        label: "Outbound airport charge",
-        value: formatGbpFare(fields.outboundAirportAccessChargeGbp ?? 0),
-      });
-    }
-    if ((fields.returnAirportAccessChargeGbp ?? 0) > 0) {
-      rows.push({
-        label: "Return airport charge",
-        value: formatGbpFare(fields.returnAirportAccessChargeGbp ?? 0),
-      });
-    }
-  } else if ((fields.airportAccessChargeGbp ?? 0) > 0) {
-    rows.push({
-      label: "Airport access charge",
-      value: formatGbpFare(fields.airportAccessChargeGbp ?? 0),
-    });
-  }
+  rows.push(...display.accessRows);
   if ((fields.totalPromotionalSavingGbp ?? 0) > 0) {
-    rows.push({
-      label: "Total saved",
-      value: formatGbpFare(fields.totalPromotionalSavingGbp ?? 0),
-    });
+    rows.push({ label: "Total saved", value: formatGbpFare(fields.totalPromotionalSavingGbp ?? 0) });
   }
   if (amountPaidLabel?.trim()) {
     rows.push({ label: "Amount paid", value: amountPaidLabel.trim() });
   } else if (typeof fields.finalAmountPayableGbp === "number") {
-    rows.push({
-      label: "Amount paid",
-      value: formatGbpFare(fields.finalAmountPayableGbp),
-    });
+    rows.push({ label: "Amount paid", value: formatGbpFare(fields.finalAmountPayableGbp) });
   }
   return rows;
+}
+
+/** Customer-facing text lines for confirmation email / page (same rows as the HTML version). */
+export function formatCustomerPromoPricingLines(
+  fields: WebsitePromoPricingFields,
+  amountPaidLabel?: string,
+): string[] {
+  return formatCustomerPromoPricingHtmlRows(fields, amountPaidLabel).map(
+    (row) => `${row.label}: ${row.value}`,
+  );
 }

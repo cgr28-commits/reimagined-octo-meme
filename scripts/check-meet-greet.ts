@@ -206,11 +206,23 @@ const lines = formatAirportAccessOptionCustomerLines({
   returnAirportAccessOption: "meet-greet",
   outboundAirportAccessChargeGbp: 0,
   returnAirportAccessChargeGbp: 15,
+  requestSummaryFormat: true,
 });
 assert.equal(lines.filter((line) => line.includes("Meet & Greet")).length, 1);
 assert.match(lines.join("\n"), new RegExp(MEET_GREET_DESCRIPTION.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 assert.match(lines.join("\n"), /Return airport access: Meet & Greet — £15/);
 assert.doesNotMatch(lines.join("\n"), /Outbound airport access: Meet & Greet/);
+{
+  // Invoices and confirmation emails price Meet & Greet in its own row, so the line carries no price.
+  const invoiceLines = formatAirportAccessOptionCustomerLines({
+    expressDropOffAirport: "BFS", airportCode: "BFS", fromAirport: false, returnJourney: true,
+    outboundExpressDropOffSelected: false, returnExpressDropOffSelected: false,
+    outboundAirportAccessOption: "free", returnAirportAccessOption: "meet-greet",
+    outboundAirportAccessChargeGbp: 0, returnAirportAccessChargeGbp: 15,
+  });
+  assert.match(invoiceLines.join("\n"), /Return airport access: Meet & Greet\. /);
+  assert.doesNotMatch(invoiceLines.join("\n"), /Meet & Greet — £/);
+}
 
 const owner = formatAirportAccessOptionOwnerLines({
   expressDropOffAirport: "DUB",

@@ -192,6 +192,7 @@ function buildTripDetailsBlock(details: BookingDetails, bookingReference?: strin
         airportAccessOption: details.airportAccessOption,
         outboundAirportAccessChargeGbp: details.outboundAirportAccessChargeGbp,
         returnAirportAccessChargeGbp: details.returnAirportAccessChargeGbp,
+        requestSummaryFormat: true,
       });
       const expressLine = formatExpressDropOffSummaryLine({
         expressDropOffSelected: details.expressDropOffSelected,
