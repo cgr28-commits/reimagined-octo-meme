@@ -1,7 +1,8 @@
 "use client";
 
+import { DRIVER_UPDATES_CONFIDENCE_LINE } from "@/components/DriverUpdatesBenefits";
 import type { ReactNode } from "react";
-import { LockKeyhole, ShieldCheck, Star } from "lucide-react";
+import { LockKeyhole, ShieldCheck, Star, MessageCircle } from "lucide-react";
 import { GOOGLE_REVIEW_COUNT, GOOGLE_REVIEW_RATING } from "../../shared/google-business-profile";
 import { withBasePath } from "@/lib/paths";
 import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";
@@ -189,6 +190,10 @@ export default function QuoteVehicleCategories({
           <li>
             <LockKeyhole size={18} strokeWidth={2.2} aria-hidden="true" />
             <span>Secure online booking</span>
+          </li>
+          <li data-vehicle-confidence-driver-updates>
+            <MessageCircle size={18} strokeWidth={2.2} aria-hidden="true" />
+            <span>{DRIVER_UPDATES_CONFIDENCE_LINE}</span>
           </li>
         </ul>
       </div>

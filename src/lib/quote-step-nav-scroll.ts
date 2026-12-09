@@ -531,11 +531,25 @@ function measureQuoteReveal(): QuoteRevealMetrics | null {
   if (design3Steps && design3Steps.getClientRects().length > 0) {
     const visual = readVisualViewport();
     const layoutClientHeight = document.documentElement.clientHeight || visual.height;
+    const headerBottom = Math.round(getHeaderBottomPx() - visual.offsetTop);
+    // The vehicles come straight after the compact journey summary. Keep the progress line
+    // in view when the first vehicle card still clears the sticky booking panel; otherwise
+    // bring the vehicle selection itself up under the header so it is never hidden.
+    let anchor: HTMLElement = design3Steps;
+    const vehicleHeading = document.querySelector<HTMLElement>("[data-quote-vehicle-options-heading]");
+    const firstCard = document.querySelector<HTMLElement>("[data-quote-vehicle-categories] [data-vehicle-category]");
+    const sticky = document.querySelector<HTMLElement>("[data-d2-sticky]");
+    if (vehicleHeading && vehicleHeading.getClientRects().length > 0 && firstCard) {
+      const stickyHeight = sticky && sticky.getClientRects().length > 0 ? sticky.getBoundingClientRect().height : 0;
+      const shift = design3Steps.getBoundingClientRect().top - visual.offsetTop - (headerBottom + QUOTE_REVEAL_BREATHING_PX);
+      const cardBottomAfter = firstCard.getBoundingClientRect().bottom - visual.offsetTop - shift;
+      if (cardBottomAfter > visual.height - stickyHeight - 8) anchor = vehicleHeading;
+    }
     return {
       scrollY: window.scrollY,
       viewportHeight: visual.height,
-      headerBottom: Math.round(getHeaderBottomPx() - visual.offsetTop),
-      headingTop: design3Steps.getBoundingClientRect().top - visual.offsetTop,
+      headerBottom,
+      headingTop: anchor.getBoundingClientRect().top - visual.offsetTop,
       maxScroll: Math.max(0, Math.round(document.documentElement.scrollHeight - Math.min(visual.height, layoutClientHeight))),
     };
   }

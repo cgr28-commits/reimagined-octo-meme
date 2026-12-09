@@ -23,9 +23,11 @@ import {
   allowedJourneyActions,
   buildPublicTrackUrl,
   customerJourneyLabel,
+  driverNamesMatch,
   ensureReviewRequestScheduled,
   formatLondonDateTime,
   isAirportPickupJob,
+  jobAssignmentStatus,
   journeyStatusOf,
   TRACKING_SESSION_TTL_SECONDS,
   type DriverLocationPoint,
@@ -275,14 +277,18 @@ export async function sendOnTheWayNotificationIfNeeded(
   const channels = arrivalChannelReport(env);
   const next: TrackingJobRecord = { ...job };
 
-  // WhatsApp "driver on the way" (approved template only; independent of the email below).
-  await sendDriverOnTheWayWhatsApp(env, {
-    jobKey: job.token,
-    customerName: job.customerName,
-    mobile: job.customerMobile,
-    pickupLabel: job.pickupLabel,
-    tripTime: job.tripTime,
-  });
+  // The customer is emailed (below) and the driver sends a personal WhatsApp from their own phone, so
+  // a third automated Meta WhatsApp saying the same thing is not sent (owner, 9 Dec 2026). The approved
+  // template is kept only as a safety net for when the email channel is unavailable.
+  if (channels.emailFallback !== "AVAILABLE") {
+    await sendDriverOnTheWayWhatsApp(env, {
+      jobKey: job.token,
+      customerName: job.customerName,
+      mobile: job.customerMobile,
+      pickupLabel: job.pickupLabel,
+      tripTime: job.tripTime,
+    });
+  }
 
   if (channels.emailFallback !== "AVAILABLE") {
     next.onTheWayNotificationStatus = "not_configured";
@@ -337,6 +343,25 @@ export async function sendOnTheWayNotificationIfNeeded(
 }
 
 /**
+ * First name used in the personal "Driver on the way" WhatsApp. A driver uses their own name. The
+ * owner uses their own name only on their own jobs: when another driver is assigned, the owner is
+ * not that driver, so no personal name is used and the company wording is sent instead.
+ */
+export function onTheWayDriverFirstName(
+  job: Pick<TrackingJobRecord, "assignedDriverName" | "assignmentStatus">,
+  session: { role: string; driverName?: string },
+): string | undefined {
+  const own = (session.driverName ?? "").trim().split(/\s+/)[0] || undefined;
+  if (session.role !== "owner") return own;
+  const assigned = job.assignedDriverName?.trim();
+  const status = jobAssignmentStatus(job);
+  if (assigned && (status === "pending" || status === "accepted") && !driverNamesMatch(assigned, session.driverName)) {
+    return undefined;
+  }
+  return own;
+}
+
+/**
  * Manual WhatsApp text for the phone. Voice comes from the authenticated
  * session only — request fields are not read.
  */
@@ -354,7 +379,7 @@ async function manualCustomerWhatsAppMessage(
     return buildDriverOnTheWayWhatsAppMessage({
       customerName: job.customerName,
       bookedPickupTime: job.tripTime,
-      driverFirstName: (session.driverName ?? "").trim().split(/\s+/)[0] || undefined,
+      driverFirstName: onTheWayDriverFirstName(job, session),
     });
   }
   // Arrived: assigned drivers never open WhatsApp; the customer is emailed instead.

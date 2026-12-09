@@ -4,6 +4,7 @@
  */
 
 import assert from "node:assert/strict";
+import { onTheWayDriverFirstName } from "../workers/addresses/src/journey-handlers";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -232,5 +233,26 @@ const trackPage = read("src/app/track/page.tsx");
 assert.doesNotMatch(trackPage, /driverMobile|Driver mobile/i);
 
 console.log("OK  wiring + privacy");
+
+// Personal WhatsApp name: owner is never named as the driver on another driver's job.
+{
+  const owner = { role: "owner", driverName: "Colin Rice" };
+  const paul = { role: "driver", driverName: "Paul Smith" };
+  assert.equal(onTheWayDriverFirstName({ assignedDriverName: "Paul Smith", assignmentStatus: "accepted" }, paul), "Paul");
+  assert.equal(onTheWayDriverFirstName({ assignedDriverName: "Paul Smith", assignmentStatus: "accepted" }, owner), undefined);
+  assert.equal(onTheWayDriverFirstName({ assignedDriverName: "Paul Smith", assignmentStatus: "pending" }, owner), undefined);
+  assert.equal(onTheWayDriverFirstName({}, owner), "Colin");
+  assert.equal(onTheWayDriverFirstName({ assignedDriverName: "colin rice", assignmentStatus: "accepted" }, owner), "Colin");
+  assert.equal(onTheWayDriverFirstName({ assignedDriverName: "Paul Smith", assignmentStatus: "declined" }, owner), "Colin");
+  console.log("OK  owner is not named as the driver on another driver's job");
+}
+
+// The automated Meta WhatsApp is not sent as well as the email (owner, 9 Dec 2026): only when email is unavailable.
+{
+  const handlers = fs.readFileSync(path.join(root, "workers/addresses/src/journey-handlers.ts"), "utf8");
+  assert.match(handlers, /if \(channels\.emailFallback !== "AVAILABLE"\) \{\s*await sendDriverOnTheWayWhatsApp\(/);
+  assert.equal((handlers.match(/sendDriverOnTheWayWhatsApp\(/g) ?? []).length, 1);
+  console.log("OK  automated on-the-way WhatsApp only as a fallback when email is unavailable");
+}
 
 console.log("\nAll Driver on the way checks passed.");

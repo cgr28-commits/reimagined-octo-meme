@@ -1,0 +1,92 @@
+/* Mobile / tablet quote results (Design 3, below 1200px): vehicles first.
+   Order: progress → compact journey summary → vehicle selection (images, capacity, prices)
+   → Book with confidence → Expected demand. Desktop (1200px+) is untouched.
+   Rules sit in @layer base with a long :root chain so they beat the earlier base-layer rules. */
+@media (max-width: 1199.98px) {
+  @layer base {
+    /* Reorder the results column. The vehicle wrapper dissolves so its heading, vehicle list and
+       Book with confidence can be ordered alongside the demand notice. */
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary {
+      display: flex !important;
+      flex-direction: column !important;
+      gap: 0.75rem !important;
+    }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > [data-quote-vehicle-categories] {
+      display: contents !important;
+    }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > * {
+      margin-top: 0 !important;
+      margin-bottom: 0 !important;
+    }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > [data-quote-results-start] { order: 0; }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary [data-quote-vehicle-options-heading] { order: 1; margin: 0 0 -0.4rem !important; }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary [data-quote-vehicle-categories] > div:not([data-vehicle-confidence]) { order: 2; margin: 0 !important; }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > [data-d3-included] { order: 3; }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > [data-business-class-upgrade] { order: 4; }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary [data-vehicle-confidence] { order: 5; margin: 0 !important; }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > [data-seasonal-booking-message] { order: 6; }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > #quote-book-now-anchor { order: 9; }
+
+    /* Compact journey summary: names only, smaller chips. Edit and View route stay. */
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] [data-d2-vehicle-head] [data-d2-journey-card] {
+      padding: 0.625rem 0.875rem !important;
+    }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] [data-d2-journey-card] [data-d2-stop] span { display: none !important; }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] [data-d2-journey-card] [data-d2-stop] strong {
+      font-size: 0.9375rem !important;
+      line-height: 1.25 !important;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] [data-d2-journey-card] [data-d2-stop] + [data-d2-stop] { margin-top: 0.35rem !important; }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] [data-d2-journey-card] [data-d2-chips] {
+      gap: 0.3rem !important;
+      align-items: center !important;
+      margin-top: 0.5rem !important;
+    }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] [data-d2-journey-card] [data-d2-chips] > li {
+      font-size: 0.75rem !important;
+      line-height: 1.2 !important;
+      padding: 0.22rem 0.55rem !important;
+      min-height: 0 !important;
+    }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] [data-d2-journey-card] [data-d3-view-route] {
+      font-size: 0.75rem !important;
+      min-height: 0 !important;
+      padding: 0.22rem 0.55rem !important;
+    }
+
+    /* Shorter sticky booking panel: one-line Continue button, slimmer Save my quote row. */
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] {
+      padding: 0.4rem 1rem calc(0.4rem + env(safe-area-inset-bottom, 0px)) !important;
+      gap: 0.2rem 0.75rem !important;
+    }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] [data-d2-sticky-price] strong { font-size: 1.25rem !important; line-height: 1.1 !important; }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] [data-d2-sticky-label] { line-height: 1.1 !important; }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] > #quote-book-now-button {
+      min-height: 2.75rem !important;
+      padding-top: 0.25rem !important;
+      padding-bottom: 0.25rem !important;
+    }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] > [data-d3-sticky-save-quote] > button[data-d3-sticky-send-quote] {
+      min-height: 1.875rem !important;
+    }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3]:has([data-d3-sticky-save-quote]) body {
+      padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px)) !important;
+    }
+  }
+}
+/* Wider phones (390px and up): "Continue to booking details" fits on one line. */
+@media (min-width: 390px) and (max-width: 767.98px) {
+  @layer base {
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] [data-d2-sticky] > #quote-book-now-button {
+      flex: 0 0 auto !important;
+      max-width: none !important;
+      white-space: nowrap !important;
+      padding-left: 0.875rem !important;
+      padding-right: 0.875rem !important;
+      font-size: 0.9375rem !important;
+    }
+  }
+}

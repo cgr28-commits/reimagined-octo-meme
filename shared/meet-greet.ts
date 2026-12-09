@@ -419,5 +419,7 @@ export function standardPickupExplanation(airportCode: string | null | undefined
   const tail = "Flight monitoring and up to 60 minutes’ free waiting are included either way.";
   if (airportCode === "BFS") return `Standard pickup: meet your driver at the Long Stay collection point, about a 4 minute walk from the terminal. ${tail}`;
   if (airportCode === "BHD") return `Standard pickup: meet your driver at the Long Stay collection point, about a 5–10 minute walk from the terminal. ${tail}`;
-  return `Standard pickup: your driver meets you at the airport and takes you to your vehicle. ${tail}`;
+  // Dublin: the existing standard collection instruction (airport-pickup-reminder.ts) is to wait in
+  // Arrivals after collecting baggage. No meeting point beyond that is promised.
+  return `Standard pickup: after collecting your baggage, wait in Arrivals for your driver. ${tail}`;
 }

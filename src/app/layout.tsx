@@ -7,6 +7,7 @@ import "./mobile-home-mockup.css";
 import "./desktop-home-premium.css";
 import "./desktop-home-twocolumn.css";
 import "./tablet-d3-brand.css";
+import "./mobile-quote-results-compact.css";
 import { CHRISTMAS_DECORATIONS } from "@/lib/seasonal";
 import PreventHorizontalScroll from "@/components/PreventHorizontalScroll";
 import CookieConsent from "@/components/CookieConsent";

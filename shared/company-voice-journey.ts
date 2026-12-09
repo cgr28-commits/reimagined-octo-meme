@@ -154,13 +154,17 @@ export function buildPersonalDriverOnTheWayMessage(driverFirstName: string): str
   // A shared key with no configured name ("Driver") has no real first name to show.
   const named = first && first.toLowerCase() !== "driver";
   return [
-    named ? `Hi, I’m ${first}, your driver from ${COMPANY_VOICE_BUSINESS_NAME}.` : `Hi, I’m your driver from ${COMPANY_VOICE_BUSINESS_NAME}.`,
+    named ? `Hi, I’m ${first}, your driver from ${COMPANY_VOICE_BUSINESS_NAME}. 🚘` : `Hi, I’m your driver from ${COMPANY_VOICE_BUSINESS_NAME}. 🚘`,
     "",
     "I’m now on my way to collect you.",
     "",
     "If I share my live location below, you’ll be able to follow my progress directly through WhatsApp.",
     "",
-    "See you shortly! 🚘",
+    "You’re also welcome to share your live location with me if you wish, so I can locate you more easily when I arrive.",
+    "",
+    "I look forward to seeing you shortly!",
+    "",
+    COMPANY_VOICE_BUSINESS_NAME,
   ].join("\n");
 }
 

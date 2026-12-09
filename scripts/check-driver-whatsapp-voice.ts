@@ -26,7 +26,7 @@ function read(rel: string): string {
 const OWNER_ON_THE_WAY =
   ["Your driver is on the way! 🚘", "", "Your driver is now making their way to your pickup location.", "", "For your convenience and peace of mind, your driver may also share their live location with you via WhatsApp, allowing you to follow their progress.", "", "Thank you for choosing My Airport Taxi NI."].join("\n");
 const personal = (first: string) =>
-  [`Hi, I’m ${first}, your driver from My Airport Taxi NI.`, "", "I’m now on my way to collect you.", "", "If I share my live location below, you’ll be able to follow my progress directly through WhatsApp.", "", "See you shortly! 🚘"].join("\n");
+  [`Hi, I’m ${first}, your driver from My Airport Taxi NI. 🚘`, "", "I’m now on my way to collect you.", "", "If I share my live location below, you’ll be able to follow my progress directly through WhatsApp.", "", "You’re also welcome to share your live location with me if you wish, so I can locate you more easily when I arrive.", "", "I look forward to seeing you shortly!", "", "My Airport Taxi NI"].join("\n");
 const OWNER_STREET = ["🚕 Your driver has arrived", "", "Your driver is now at your pickup location and ready when you are."].join("\n");
 const DRIVER_STREET = "Hi Alex, I've arrived at your pickup location and I'm ready when you are.";
 
