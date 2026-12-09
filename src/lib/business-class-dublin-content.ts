@@ -34,6 +34,18 @@ export const BUSINESS_CLASS_DUBLIN_DROPOFF_INCLUSIONS = [
   "Terminal access included in the fixed fare",
 ] as const;
 
+/**
+ * Page-specific section (unique to this page; the main /business-class/ page covers executive
+ * travel across Belfast and Northern Ireland, corporate programmes and the Belfast airports).
+ */
+export const BUSINESS_CLASS_DUBLIN_ROUTES = {
+  heading: "Executive journeys between Dublin Airport and Belfast",
+  body:
+    "This page is for airport journeys between Dublin Airport and Belfast, or other Northern Ireland destinations by arrangement. Collections from Dublin Airport arrivals can continue to a Belfast hotel, office or meeting, and Northern Ireland pickups can be taken to Dublin Airport for your flight.",
+  note:
+    "Planning corporate travel, hotel and conference transfers or journeys at Belfast International and Belfast City airports?",
+} as const;
+
 export const BUSINESS_CLASS_DUBLIN_FAQS = [
   {
     question: "Is Business Class a separate chauffeur service?",
@@ -54,6 +66,11 @@ export const BUSINESS_CLASS_DUBLIN_FAQS = [
     question: "Does a drop-off at Dublin Airport include Meet & Greet?",
     answer:
       "No. A drop-off includes luggage assistance, complimentary bottled water, phone charging, and terminal access in the fixed fare. Meet & Greet is for airport pickups.",
+  },
+  {
+    question: "Which executive journeys can I arrange between Dublin Airport and Northern Ireland?",
+    answer:
+      "Business Class can be selected on Belfast to Dublin Airport and Dublin Airport to Belfast journeys. Enter your journey in the quote above to see the vehicles offered for it.",
   },
   {
     question: "Are Dublin tolls included?",

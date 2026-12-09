@@ -11,13 +11,16 @@ import { SITE } from "@/lib/data";
 import { whatsAppChatUrl } from "@/lib/contact-card";
 import { BUSINESS_CLASS_PAGE_PUBLIC_ENABLED } from "@/lib/bespoke-public";
 import {
+  BC_COVERAGE,
   BC_ENQUIRY,
+  BC_FAQS_HEADING,
   BC_HERO,
   BC_HERO_PORTRAIT,
   BC_INTRO,
   BC_PAGE_FAQS,
   BC_PHOTOS,
   BC_SERVICES,
+  BC_SERVICES_SECTION,
   BC_WHY,
   BUSINESS_CLASS_ENQUIRY_ANCHOR,
   BUSINESS_CLASS_PAGE_PATH,
@@ -42,7 +45,7 @@ export function generateMetadata(): Metadata {
       url: BUSINESS_CLASS_PAGE_PATH,
       siteName: SITE.name,
       locale: "en_GB",
-      images: [{ url: OG_IMAGE, width: 1280, height: 720, alt: "Business Class & Executive Transfers — My Airport Taxi NI" }],
+      images: [{ url: OG_IMAGE, width: 1280, height: 720, alt: "Business Class & Executive Transfers, Belfast & Dublin Airport — My Airport Taxi NI" }],
     },
     twitter: {
       card: "summary_large_image",
@@ -173,9 +176,13 @@ export default function BusinessClassPage() {
               </p>
               <h1 id="bc-hero-title" className="bc-hero__title mt-6 font-display bc-c-w">
                 <span className="bc-rise block" style={{ ["--bc-delay" as string]: "180ms" }}>{BC_HERO.headlineLines[0]}</span>
+                <span className="sr-only"> – </span>
                 <span className="bc-rise block italic bc-c-gold-soft" style={{ ["--bc-delay" as string]: "300ms" }}>{BC_HERO.headlineLines[1]}</span>
               </h1>
-              <p className="bc-rise mt-7 max-w-[38rem] text-[1.0625rem] leading-relaxed bc-c-w80 sm:text-lg" style={{ ["--bc-delay" as string]: "440ms" }}>
+              <p className="bc-hero__tagline bc-rise mt-5 font-display italic bc-c-gold-soft" style={{ ["--bc-delay" as string]: "380ms" }}>
+                {BC_HERO.tagline}
+              </p>
+              <p className="bc-rise mt-6 max-w-[38rem] text-[1.0625rem] leading-relaxed bc-c-w80 sm:text-lg" style={{ ["--bc-delay" as string]: "440ms" }}>
                 {BC_HERO.copy}
               </p>
               <div className="bc-rise mt-10 flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4" style={{ ["--bc-delay" as string]: "560ms" }}>
@@ -251,13 +258,13 @@ export default function BusinessClassPage() {
           <div className="mx-auto max-w-[90rem] px-5 pt-24 sm:px-8 sm:pt-32 lg:px-14 lg:pt-40">
             <BcReveal className="grid gap-6 lg:grid-cols-12 lg:items-end">
               <div className="lg:col-span-7">
-                <Eyebrow>Executive services</Eyebrow>
-                <h2 id="bc-services-title" className="mt-6 font-display text-[2.75rem] font-medium leading-[1.02] sm:text-6xl lg:text-[4.5rem]">
-                  Three ways to travel, <span className="italic bc-c-gold-soft">one standard.</span>
+                <Eyebrow>{BC_SERVICES_SECTION.eyebrow}</Eyebrow>
+                <h2 id="bc-services-title" className="mt-6 font-display text-[2.5rem] font-medium leading-[1.04] sm:text-6xl lg:text-[4rem]">
+                  Premium Executive Travel <span className="italic bc-c-gold-soft">Across Northern Ireland</span>
                 </h2>
               </div>
               <p className="max-w-md text-lg leading-relaxed bc-c-w65 lg:col-span-5 lg:justify-self-end">
-                From the airport kerb to the boardroom door, every journey is arranged personally and confirmed in advance.
+                {BC_SERVICES_SECTION.copy}
               </p>
             </BcReveal>
           </div>
@@ -300,14 +307,24 @@ export default function BusinessClassPage() {
                       <li key={p} className="bc-pill px-4 py-2 text-[0.9375rem] bc-c-w85">{p}</li>
                     ))}
                   </ul>
+                  {corporate.extra ? (
+                    <div className="mt-8 border-t border-white/12 pt-6">
+                      <h4 className="font-display text-2xl font-medium bc-c-w">{corporate.extra.heading}</h4>
+                      <p className="mt-3 text-[0.9375rem] leading-relaxed bc-c-w75">{corporate.extra.body}</p>
+                    </div>
+                  ) : null}
                   {corporate.note ? <p className="mt-6 text-[0.9375rem] leading-relaxed bc-c-w60">{corporate.note}</p> : null}
+                  <p className="mt-4 text-[0.9375rem] leading-relaxed bc-c-w60">
+                    Travelling further? See our{" "}
+                    <Link href="/long-distance-transfers/" className="font-semibold bc-c-em underline underline-offset-4">long-distance transfers</Link>.
+                  </p>
                 </div>
               </BcReveal>
             </div>
           </article>
 
           {/* 03 — Private: portrait image with editorial column and large numeral */}
-          <article id={privateTravel.id} className="mx-auto mt-28 grid max-w-[90rem] scroll-mt-24 gap-10 px-5 pb-24 sm:px-8 sm:pb-32 lg:mt-40 lg:grid-cols-12 lg:items-end lg:gap-14 lg:px-14 lg:pb-40" aria-labelledby={`${privateTravel.id}-title`}>
+          <article id={privateTravel.id} className="mx-auto mt-28 grid max-w-[90rem] scroll-mt-24 gap-10 px-5 pb-24 sm:px-8 sm:pb-32 lg:mt-40 lg:grid-cols-12 lg:items-end lg:gap-14 lg:px-14 lg:pb-28" aria-labelledby={`${privateTravel.id}-title`}>
             <BcReveal className="lg:col-span-5 lg:col-start-1">
               <div className="bc-photo-card relative aspect-[4/5] overflow-hidden rounded-[1.25rem]">
                 <BcPicture photo={BC_PHOTOS.private} sizes="(min-width: 1024px) 40vw, 100vw" className="bc-zoom absolute inset-0 h-full w-full object-cover" tone="midnight" />
@@ -324,9 +341,41 @@ export default function BusinessClassPage() {
                 ))}
               </ul>
               {privateTravel.note ? <p className="mt-6 text-[0.9375rem] leading-relaxed bc-c-w60">{privateTravel.note}</p> : null}
+              <p className="mt-4 text-[0.9375rem] leading-relaxed bc-c-w60">
+                Visiting for golf or sightseeing? See our{" "}
+                <Link href="/golf-transfers-northern-ireland/" className="font-semibold bc-c-em underline underline-offset-4">golf transfers</Link>{" "}
+                and{" "}
+                <Link href="/private-tours/" className="font-semibold bc-c-em underline underline-offset-4">private tours</Link>.
+              </p>
               <a href={`#${BUSINESS_CLASS_ENQUIRY_ANCHOR}`} className="bc-link mt-10 inline-flex">Plan a private journey</a>
             </BcReveal>
           </article>
+
+          {/* Airport coverage: the three airports, both directions, with links to the existing pages. */}
+          <div id="bc-airports" className="mx-auto max-w-[90rem] scroll-mt-20 px-5 pb-24 sm:px-8 sm:pb-32 lg:px-14 lg:pb-40" aria-labelledby="bc-coverage-title">
+            <BcReveal className="max-w-3xl border-t border-white/12 pt-16 lg:pt-24">
+              <Eyebrow>{BC_COVERAGE.eyebrow}</Eyebrow>
+              <h2 id="bc-coverage-title" className="mt-6 font-display text-[2.25rem] font-medium leading-[1.05] sm:text-5xl">
+                {BC_COVERAGE.headline}
+              </h2>
+              <p className="mt-6 text-lg leading-relaxed bc-c-w75">{BC_COVERAGE.copy}</p>
+            </BcReveal>
+            <ul className="mt-12 grid gap-6 lg:grid-cols-3">
+              {BC_COVERAGE.airports.map((a, i) => (
+                <BcReveal as="li" key={a.id} delay={i * 90} className="bc-panel rounded-[1.25rem] p-7 sm:p-8">
+                  <h3 className="font-display text-[1.625rem] font-medium leading-tight bc-c-w">{a.title}</h3>
+                  <p className="mt-4 text-base leading-relaxed bc-c-w75">{a.body}</p>
+                  <p className="mt-5 text-[0.9375rem] leading-relaxed bc-c-w60">
+                    {a.links.map((l) => (
+                      <span key={l.href} className="block py-0.5">
+                        <Link href={l.href} className="font-semibold bc-c-em underline underline-offset-4">{l.label}</Link>
+                      </span>
+                    ))}
+                  </p>
+                </BcReveal>
+              ))}
+            </ul>
+          </div>
         </section>
 
         {/* ---------------- Why choose (light) ---------------- */}
@@ -357,8 +406,8 @@ export default function BusinessClassPage() {
               <div className="lg:sticky lg:top-28">
                 <Eyebrow>{BC_ENQUIRY.eyebrow}</Eyebrow>
                 <h2 id="bc-enquiry-title" className="mt-6 font-display text-[2.75rem] font-medium leading-[1.02] sm:text-6xl">
-                  Your Journey.{" "}
-                  <span className="italic bc-c-gold-soft">Exceptionally Considered.</span>
+                  Request Your Personalised{" "}
+                  <span className="italic bc-c-gold-soft">Business Class Quote</span>
                 </h2>
                 <p className="mt-7 max-w-md text-lg leading-relaxed bc-c-w75">{BC_ENQUIRY.copy}</p>
                 <ol className="mt-10 space-y-5 border-t border-white/10 pt-8">
@@ -412,7 +461,7 @@ export default function BusinessClassPage() {
           <div className="mx-auto grid max-w-[90rem] gap-10 px-5 py-20 sm:px-8 sm:py-28 lg:grid-cols-12 lg:px-14">
             <div className="lg:col-span-4">
               <Eyebrow tone="navy">Good to know</Eyebrow>
-              <h2 id="bc-faq-title" className="mt-6 font-display text-4xl font-medium leading-tight sm:text-5xl">Business Class questions</h2>
+              <h2 id="bc-faq-title" className="mt-6 font-display text-4xl font-medium leading-tight sm:text-5xl">{BC_FAQS_HEADING}</h2>
             </div>
             <div className="divide-y divide-[#071C38]/12 border-y border-[#071C38]/12 lg:col-span-8">
               {BC_PAGE_FAQS.map((f) => (

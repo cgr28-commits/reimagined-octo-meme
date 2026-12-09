@@ -1,5 +1,6 @@
 "use client";
 
+import { BUSINESS_CLASS_PAGE_PUBLIC_ENABLED } from "@/lib/bespoke-public";
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import DesktopVehicleSources from "./DesktopVehicleSources";
@@ -119,6 +120,14 @@ export default function VehiclesSection() {
                       className="mt-2 inline-block text-sm font-semibold text-emerald hover:text-emerald-light"
                     >
                       Business Class Dublin Airport transfers
+                    </Link>
+                  ) : null}
+                  {vehicle.id === "executive" && BUSINESS_CLASS_PAGE_PUBLIC_ENABLED ? (
+                    <Link
+                      href="/business-class/"
+                      className="mt-1 block text-sm font-semibold text-emerald hover:text-emerald-light"
+                    >
+                      Executive transfers across Belfast and Northern Ireland
                     </Link>
                   ) : null}
                   {vehicle.id === "minibus" ? (

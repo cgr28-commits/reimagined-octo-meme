@@ -17,6 +17,7 @@ import {
   validateBespokeQuoteRequest,
 } from "../shared/bespoke-quote";
 import * as content from "../src/lib/business-class-page-content";
+import * as dublin from "../src/lib/business-class-dublin-content";
 
 const root = join(__dirname, "..");
 let passed = 0;
@@ -97,10 +98,58 @@ ok("no reviews, ratings or prices on the page", () => {
   for (const banned of [/★/, /review/i, /£\s?\d/]) assert.ok(!banned.test(JSON.stringify(content) + pageSource), `found ${banned}`);
 });
 ok("required headings present", () => {
-  assert.deepEqual(content.BC_HERO.headlineLines, ["Business Class.", "Beyond the Ordinary."]);
+  // One H1, shown on two lines, with the tagline beneath it in smaller type (not inside the H1).
+  assert.deepEqual(content.BC_HERO.headlineLines, ["Business Class & Executive Transfers", "Belfast & Dublin Airport"]);
+  assert.equal(content.BC_HERO.tagline, "Beyond the Ordinary.");
+  assert.equal(pageSource.match(/<h1\b/g)?.length ?? 0, 1);
+  assert.ok(pageSource.indexOf("</h1>") < pageSource.indexOf("BC_HERO.tagline"), "tagline sits under the H1");
   assert.equal(content.BC_INTRO.headline, "A Higher Standard of Travel.");
-  assert.equal(content.BC_ENQUIRY.headline, "Your Journey. Exceptionally Considered.");
-  assert.equal(content.BUSINESS_CLASS_PAGE_SEO_TITLE, "Business Class & Executive Transfers Belfast | My Airport Taxi NI");
+  assert.equal(content.BC_SERVICES_SECTION.headline, "Premium Executive Travel Across Northern Ireland");
+  assert.equal(content.BC_COVERAGE.headline, "Business Class Airport Transfers Belfast & Dublin");
+  assert.equal(content.BC_WHY.headline, "Why Choose My Airport Taxi NI Business Class?");
+  assert.equal(content.BC_ENQUIRY.headline, "Request Your Personalised Business Class Quote");
+  assert.equal(content.BC_FAQS_HEADING, "Business Class Airport Transfer FAQs");
+  assert.deepEqual(content.BC_COVERAGE.airports.map((a) => a.title), [
+    "Belfast International Airport Executive Transfers",
+    "Belfast City Airport Executive Transfers",
+    "Executive Transfers to and from Dublin Airport",
+  ]);
+  assert.equal(content.BC_SERVICES[1].extra?.heading, "Executive Hotel and Conference Transfers");
+});
+ok("SEO title and description (owner brief, 9 Dec 2026)", () => {
+  assert.equal(content.BUSINESS_CLASS_PAGE_SEO_TITLE, "Executive Transfers Belfast & Dublin Airport | My Airport Taxi NI");
+  assert.equal(
+    content.BUSINESS_CLASS_PAGE_SEO_DESCRIPTION,
+    "Premium Business Class airport transfers across Belfast and Northern Ireland, and to and from Dublin Airport. Request your personalised executive travel quote.",
+  );
+  assert.ok(content.BUSINESS_CLASS_PAGE_SEO_DESCRIPTION.length <= 165);
+  assert.match(content.BC_HERO.copy, /^Experience a higher standard of travel with premium executive airport transfers, corporate transport and private journeys throughout Belfast, Northern Ireland and to and from Dublin Airport\.$/);
+});
+ok("page title and description differ from the Business Class Dublin Airport page", () => {
+  const dub = dublin;
+  assert.notEqual(content.BUSINESS_CLASS_PAGE_SEO_TITLE, dub.BUSINESS_CLASS_DUBLIN_SEO_TITLE);
+  assert.notEqual(content.BUSINESS_CLASS_PAGE_SEO_DESCRIPTION, dub.BUSINESS_CLASS_DUBLIN_SEO_DESCRIPTION);
+  assert.notEqual(content.BC_HERO.headlineLines.join(" "), dub.BUSINESS_CLASS_DUBLIN_H1);
+});
+ok("FAQs: the twelve requested questions, with live location optional and not guaranteed", () => {
+  assert.equal(content.BC_PAGE_FAQS.length, 12);
+  const live = content.BC_PAGE_FAQS.find((f) => /live location/i.test(f.question));
+  assert.ok(live && /optional/i.test(live.answer) && /not guaranteed/i.test(live.answer));
+  const all = JSON.stringify(content.BC_PAGE_FAQS);
+  assert.match(all, /up to three passengers/);
+  assert.match(all, /Meet & Greet with a name board/);
+  assert.doesNotMatch(all, /£|chauffeur|24\/7/i);
+});
+ok("contextual links point at existing pages", () => {
+  for (const href of [
+    "/airports/belfast-international/", "/airports/belfast-city/", "/transfers/business-class-dublin-airport/",
+    "/transfers/belfast-to-dublin-airport/", "/transfers/dublin-airport-to-belfast/", "/long-distance-transfers/",
+    "/golf-transfers-northern-ireland/", "/private-tours/",
+  ]) {
+    assert.ok(pageSource.includes(href) || JSON.stringify(content.BC_COVERAGE).includes(href), href);
+    const sitemapXml = readFileSync(join(root, "public/sitemap.xml"), "utf8");
+    assert.ok(sitemapXml.includes(`https://www.myairporttaxini.co.uk${href}</loc>`), `${href} missing from sitemap`);
+  }
 });
 
 console.log("=== Photography ===");
