@@ -18,7 +18,9 @@ const PROTECTED: Array<[string, string]> = [
   ["src/lib/google-ads.ts", "990646c38dbf50db2a1d77ea55ff311708de2312d71fbec355a6745060a57d96"],
   ["src/lib/google-ads-client.ts", "e1c3ae942f42cbf87f5c51128e57cd502164ef9ed81c97909181e694f7c721a9"],
   ["src/components/GoogleAdsConversion.tsx", "a4adf7d8ce72a98691af268fccf372d6c534a2c68e2c985a4a95d05b710676da"],
-  ["src/app/booking-confirmed/BookingConfirmedClient.tsx", "f75203d1eaedfa316d8f26e43e6425b3448f3e29d32552d12d1e9a1ea90bfa1b"],
+    // Owner-approved 9 Dec 2026 (PR #1154, confirmation display): one added line, requestSummaryFormat: true,
+  // which only keeps the old wording of the on-screen request summary. No tracking, conversion, pricing or payment code.
+  ["src/app/booking-confirmed/BookingConfirmedClient.tsx", "abe6bab89d97846cdf69a76fb86ffa985db611112cd8571a01a1e696b9d04c92"],
   ["shared/google-ads-offline-feed.ts", "aea9c5c5c7aff480248f7bb205008fb68c0ab60864c104c417618f873e9c84cf"],
   ["shared/google-ads-click-conversions.ts", "7e430e808f86cbbba8514160749eb9c63a26a3a447f7f540ea800155f2ba3fc1"],
   ["workers/addresses/src/paid-booking-ads-conversion.ts", "c782679765678b99b592d459d4b49309a346553088968c01e563600c23f46e7d"],
@@ -52,7 +54,10 @@ const PROTECTED: Array<[string, string]> = [
   ["shared/special-date-fares.ts", "60922b30be6a5a67bd2e6bb26a6bc8a19a8cbf1658f8dfd16fb5f743ee1d42d2"],
   ["shared/universal-distance-pricing.ts", "62b7e5fdef40f0f875417304f746fdc25cd6986fd931ea088585316ed5352716"],
   ["shared/website-fare-breakdown.ts", "d91f577b9e9965be3e2b1765ad67d41b7c1c3c656b5b37bdade5e3f121bd8a47"],
-  ["shared/website-promo-pricing.ts", "12b0a18670957922b4938bc48437a7dba4536dbad0629973a0baf996bd492d48"],
+    // Owner-approved 9 Dec 2026 (PR #1154, confirmation display): customer invoice row formatters only
+  // (no Evening/Night/Weekend row, Meet & Greet once after Journey fare, two-decimal amounts).
+  // No fare calculation, payment or Ads code changed; scripts/check-no-surcharge-in-confirmation.ts asserts the rows.
+  ["shared/website-promo-pricing.ts", "68d94cf25f96572dfc6ce96f74cbcffa09e74a9bc6ba7008d1c7ee600148eed1"],
   ["shared/stripe-payments.ts", "fcbfbcb4508ae71eff6d818715aeea79da66b0d7a73928a594e9594cd51560c4"],
 ];
 
