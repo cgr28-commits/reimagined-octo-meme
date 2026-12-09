@@ -126,7 +126,11 @@ export function confirmationParts(existingText: string, details: PaidBookingRece
     }
     const kv = labelled(line);
     // Airport access charges are part of the fixed fare (the booking total), never extra.
-    if (kv && /airport access( option)?$/i.test(kv[0])) payRows.push([kv[0], `${kv[1]} (included in the fixed fare)`]);
+    // Meet & Greet is priced in its own "Meet & Greet" invoice row, so its description row carries no
+    // second price and no "included in the fixed fare" note: it appears once in the itemised total.
+    if (kv && /airport access( option)?$/i.test(kv[0]) && /^Meet & Greet/i.test(kv[1])) {
+      payRows.push([kv[0], kv[1].replace(/\s+—\s+£\d+(?:\.\d{1,2})?(?=[.\s]|$)/, "")]);
+    } else if (kv && /airport access( option)?$/i.test(kv[0])) payRows.push([kv[0], `${kv[1]} (included in the fixed fare)`]);
     else if (kv) payRows.push(kv);
     else notes.push(line);
   }
