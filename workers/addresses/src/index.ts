@@ -59,6 +59,12 @@ import { parseHeardAbout } from "../shared/heard-about";
 import { handlePrivateGpsTest } from "./private-gps-test";
 import { handlePaidBookingAdsDiagnostic } from "./paid-booking-ads-diagnostic";
 import { handleAdsOfflineFeed, handleOwnerAdsFeed } from "./google-ads-offline-feed";
+import {
+  handleMultisourceFeed,
+  handleOwnerMultisourceFeed,
+  isMultisourceFeedPath,
+  ownerMultisourceAction,
+} from "./google-ads-multisource-feed";
 import { handleAdsSpendReport, handleOwnerAdsSpend } from "./google-ads-spend";
 import { processUnfinishedPayments } from "./unfinished-payment";
 import { handleVoiceBooking, handleVoiceBookingLink } from "./voice-booking";
@@ -5427,6 +5433,15 @@ export default {
     // Google Ads scheduled conversion upload (server-to-server, HTTP Basic auth).
     if (url.pathname === "/ads/paid-bookings.csv" && (request.method === "GET" || request.method === "HEAD")) {
       return handleAdsOfflineFeed(request, env);
+    }
+    // Second file for Google Ads multi-source conversions ("Paid Booking" action). Separate
+    // address, password and storage; produces no rows until the owner sets a start date.
+    if (isMultisourceFeedPath(url.pathname)) {
+      return handleMultisourceFeed(request, env);
+    }
+    {
+      const mscAction = ownerMultisourceAction(url.pathname);
+      if (mscAction) return handleOwnerMultisourceFeed(request, env, request.headers.get("Origin"), mscAction);
     }
     if (url.pathname.replace(/^\/api(?=\/owner\/)/, "") === "/owner/ads-feed" && request.method === "GET") {
       return handleOwnerAdsFeed(request, env, request.headers.get("Origin"), false);
