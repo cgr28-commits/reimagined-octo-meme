@@ -202,6 +202,22 @@ for (const protectedFile of ["src/components/QuoteCard.tsx", "src/app/page.tsx",
   assert.ok(!read(protectedFile).includes("EventRequestForm"), `${protectedFile} does not use the event request form`);
 }
 
+// Time picker wording: event transfer form only (owner, 9 Dec 2026).
+{
+  const picker = read("src/components/D3TimePicker.tsx");
+  assert.ok(picker.includes("`Select ${leg}flight arrival time`") && picker.includes("`Select ${leg}pickup time`"), "shared default picker wording unchanged");
+  const eventField = read("src/components/EventScheduleField.tsx");
+  assert.ok(eventField.includes("<EventTimePicker") && !eventField.includes("<D3TimePicker"), "event form uses its own picker; D3TimePicker is untouched");
+  assert.ok(eventField.includes("headingText={`Select ${label.toLowerCase()}`}"), "event form passes its own picker heading");
+  assert.ok(eventField.includes("confirmLabelText={`Confirm ${label.toLowerCase()}`}"));
+  const eventForm = read("src/components/EventRequestForm.tsx");
+  assert.ok(eventForm.includes('label="Pickup time"') && eventForm.includes('label="Collection time"'), "outward = Pickup time, return = Collection time");
+  for (const file of ["src/components/QuoteScheduleFields.tsx", "src/components/BespokeRequestForm.tsx"]) {
+    assert.ok(!read(file).includes("EventTimePicker") && !read(file).includes("headingText"), `${file} (airport / Business Class forms) keeps the default picker wording`);
+  }
+  console.log("OK  event form picker says Select pickup time / Select collection time; other forms unchanged");
+}
+
 console.log("\nAll event request leg checks passed.");
 }
 main().catch((e) => {
