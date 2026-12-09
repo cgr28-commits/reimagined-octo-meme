@@ -277,18 +277,15 @@ export async function sendOnTheWayNotificationIfNeeded(
   const channels = arrivalChannelReport(env);
   const next: TrackingJobRecord = { ...job };
 
-  // The customer is emailed (below) and the driver sends a personal WhatsApp from their own phone, so
-  // a third automated Meta WhatsApp saying the same thing is not sent (owner, 9 Dec 2026). The approved
-  // template is kept only as a safety net for when the email channel is unavailable.
-  if (channels.emailFallback !== "AVAILABLE") {
-    await sendDriverOnTheWayWhatsApp(env, {
-      jobKey: job.token,
-      customerName: job.customerName,
-      mobile: job.customerMobile,
-      pickupLabel: job.pickupLabel,
-      tripTime: job.tripTime,
-    });
-  }
+  // WhatsApp "driver on the way" (approved template only; independent of the email below). The driver's
+  // personal WhatsApp from their own phone is in addition to this and to the email.
+  await sendDriverOnTheWayWhatsApp(env, {
+    jobKey: job.token,
+    customerName: job.customerName,
+    mobile: job.customerMobile,
+    pickupLabel: job.pickupLabel,
+    tripTime: job.tripTime,
+  });
 
   if (channels.emailFallback !== "AVAILABLE") {
     next.onTheWayNotificationStatus = "not_configured";

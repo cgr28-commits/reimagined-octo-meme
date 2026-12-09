@@ -1752,7 +1752,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
                 })} />
             </div>
           ))}
-          <p className="text-xs text-white/60">Applies to new paid bookings after switching on. Prices below are per airport collection for the whole party, including Meet &amp; Greet parking. Save pricing settings to apply.</p>
+          <p className="text-xs text-white/60">Applies to new paid bookings after switching on. Prices below are per airport collection for the whole party, as an additional premium service. Save pricing settings to apply.</p>
         </div>
         <p className="mt-3 text-xs text-white/60">
           Meet &amp; Greet prices for each airport are set in <strong>Estate &amp; Meet &amp; Greet prices</strong> at the top of this page.

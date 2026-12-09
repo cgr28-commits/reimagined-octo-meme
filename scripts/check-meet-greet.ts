@@ -94,7 +94,9 @@ function wrongSurchargedTotal(vehicleFare: number, rate: number, accessGbp: numb
 const defaults = defaultMeetGreetFees();
 assert.equal(defaults.bfsGbp, 15);
 assert.equal(defaults.bhdGbp, 15);
-assert.equal(defaults.dubGbp, 25);
+assert.equal(defaults.dubGbp, 15);
+// Dublin Meet & Greet is the same £15 premium as Belfast; the £5 collection parking is never credited against it.
+assert.equal(defaults.dubGbp, defaults.bfsGbp);
 
 const bfsPickup = access({ airportCode: "BFS", fromAirport: true, outbound: "meet-greet", express: true });
 assert.equal(bfsPickup.meetGreetFeeGbp, 15);
@@ -156,16 +158,16 @@ assert.notEqual(fromAirportReturn.airportAccessOption, "meet-greet");
 assert.equal(NIGHT_WEEKEND_SURCHARGE_RATE, 0.1);
 
 for (const vehicleFare of [SALOON, ESTATE, MINIBUS]) {
-  for (const [label, rate, fee] of [
-    ["night-weekend", NIGHT_WEEKEND_SURCHARGE_RATE, 15],
-    ["dublin-night-weekend", NIGHT_WEEKEND_SURCHARGE_RATE, 25],
+  for (const [label, rate, fee, fixed] of [
+    ["night-weekend", NIGHT_WEEKEND_SURCHARGE_RATE, 15, 0],
+    ["dublin-night-weekend", NIGHT_WEEKEND_SURCHARGE_RATE, 15, 9],
   ] as const) {
-    const priced = customerTotal({ vehicleFare, rate, accessGbp: fee, fixedGbp: fee === 25 ? 9 : 0 });
+    const priced = customerTotal({ vehicleFare, rate, accessGbp: fee, fixedGbp: fixed });
     const surcharge = roundGbp(vehicleFare * rate);
-    const expected = roundCustomerPayableGbp(vehicleFare + surcharge + (fee === 25 ? 9 : 0) + fee);
+    const expected = roundCustomerPayableGbp(vehicleFare + surcharge + fixed + fee);
     assert.equal(priced.nightWeekendSurchargeGbp, surcharge, `${label} ${vehicleFare} surcharge`);
     assert.equal(priced.finalAmountPayableGbp, expected, `${label} ${vehicleFare} total`);
-    const surchargedFee = wrongSurchargedTotal(vehicleFare, rate, fee, fee === 25 ? 9 : 0);
+    const surchargedFee = wrongSurchargedTotal(vehicleFare, rate, fee, fixed);
     if (surchargedFee !== expected) {
       assert.notEqual(
         priced.finalAmountPayableGbp,
@@ -241,7 +243,7 @@ const custom = normalizeOwnerPricingSettings({
 });
 assert.equal(custom.saloon.minimumFareGbp, 31);
 assert.equal(custom.meetGreet.bfsGbp, 15);
-assert.equal(custom.meetGreet.dubGbp, 25);
+assert.equal(custom.meetGreet.dubGbp, 15);
 
 const saved = validateOwnerPricingInput({
   ...defaultOwnerPricingSettings(),

@@ -58,7 +58,7 @@ export type MeetGreetFeesGbp = {
 export const DEFAULT_MEET_GREET_FEES_GBP: Record<MeetGreetAirportCode, number> = {
   BFS: 15,
   BHD: 15,
-  DUB: 25,
+  DUB: 15,
 };
 
 export function defaultMeetGreetFees(): MeetGreetFeesGbp {
@@ -410,10 +410,10 @@ export function legPickupAirportAccessOption(
 }
 
 /** What Meet & Greet includes (checkout choice and the upgrade email). */
-export const MEET_GREET_BENEFITS = ["Your driver meets you inside arrivals", "A personalised name board so your driver is easy to find", "Help with your luggage", "An escort from arrivals to your vehicle", "Flight monitoring and a coordinated arrival pickup", "Parking for the Meet & Greet collection included in the upgrade price"];
+export const MEET_GREET_BENEFITS = ["Your driver meets you inside arrivals", "A personalised name board so your driver is easy to find", "Help with your luggage", "An escort from arrivals to your vehicle", "Flight monitoring and a coordinated arrival pickup"];
 
 /** Checkout choice: short, premium-arrival wording. Flight monitoring is included with every transfer, so it is not listed here. */
-export const MEET_GREET_CHECKOUT_BENEFITS = ["Your driver waiting inside arrivals", "Personalised name board", "Assistance with your luggage", "Escort directly to your vehicle", "Meet & Greet parking included"];
+export const MEET_GREET_CHECKOUT_BENEFITS = ["Your driver waiting inside arrivals", "Personalised name board", "Assistance with your luggage", "Escort directly to your vehicle"];
 /** What a standard (no Meet & Greet) airport pickup involves, per airport. */
 export function standardPickupExplanation(airportCode: string | null | undefined): string {
   const tail = "Flight monitoring and up to 60 minutes’ free waiting are included either way.";

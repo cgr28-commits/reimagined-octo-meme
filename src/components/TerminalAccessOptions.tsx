@@ -75,7 +75,7 @@ export default function TerminalAccessOptions(props: Props) {
     {(!pickup || !requireDecision || decided) && <fieldset className="min-w-0 space-y-2" disabled={meetGreet}>
       {/* With Meet & Greet there is nothing to choose, so no "Choose…" heading over the note. */}
       <legend className={meetGreet ? "sr-only" : "mb-1.5 text-sm font-semibold text-white"}>{meetGreet ? `${direction} location` : `Choose Your ${direction} Location`}</legend>
-      {meetGreet ? <p className="rounded-xl border border-emerald/30 bg-emerald/5 px-3 py-2 text-xs leading-relaxed text-white/80" role="status">Terminal pickup and parking included with Meet &amp; Greet. No separate access charge.</p> : <>
+      {meetGreet ? <p className="rounded-xl border border-emerald/30 bg-emerald/5 px-3 py-2 text-xs leading-relaxed text-white/80" role="status">Terminal pickup included with Meet &amp; Greet. No separate access charge.</p> : <>
         {freeAvailable && <label className={card(choice === "free")} data-access-option="free">
           <input type="radio" name={id} value="free" checked={choice === "free"} onChange={() => onChange("free")}
             className="mt-0.5 h-4 w-4 accent-emerald" />

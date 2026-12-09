@@ -247,12 +247,12 @@ console.log("OK  wiring + privacy");
   console.log("OK  owner is not named as the driver on another driver's job");
 }
 
-// The automated Meta WhatsApp is not sent as well as the email (owner, 9 Dec 2026): only when email is unavailable.
+// Both automated notifications stay: company email AND company WhatsApp (plus the driver's personal WhatsApp).
 {
   const handlers = fs.readFileSync(path.join(root, "workers/addresses/src/journey-handlers.ts"), "utf8");
-  assert.match(handlers, /if \(channels\.emailFallback !== "AVAILABLE"\) \{\s*await sendDriverOnTheWayWhatsApp\(/);
-  assert.equal((handlers.match(/sendDriverOnTheWayWhatsApp\(/g) ?? []).length, 1);
-  console.log("OK  automated on-the-way WhatsApp only as a fallback when email is unavailable");
+  assert.match(handlers, /\n  await sendDriverOnTheWayWhatsApp\(env, \{\s*jobKey: job\.token,/);
+  assert.doesNotMatch(handlers, /if \(channels\.emailFallback !== "AVAILABLE"\) \{\s*await sendDriverOnTheWayWhatsApp/);
+  console.log("OK  automated on-the-way WhatsApp is sent alongside the email");
 }
 
 console.log("\nAll Driver on the way checks passed.");
