@@ -49,19 +49,18 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
       {race ? (
         <section data-tour-hero data-tour-race className="overflow-hidden rounded-3xl" style={{ background: `linear-gradient(135deg, ${NAVY} 0%, #0C2A52 100%)`, ...heroText() }}>
           {/* Image on top: the whole scene on mobile, a wide crop that keeps horses, grandstand and car on desktop. */}
-          <div className="relative aspect-[16/9] w-full sm:aspect-[2/1] lg:aspect-[21/8]">
+          <div className="relative aspect-[16/9] w-full sm:aspect-[2/1] lg:aspect-[21/7]">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={hero.src} alt={hero.alt} width={1600} height={900} fetchPriority="high" className="absolute inset-0 h-full w-full object-cover object-[50%_50%] lg:object-[50%_78%]" />
+            <img src={hero.src} alt={hero.alt} width={1600} height={900} fetchPriority="high" className="absolute inset-0 h-full w-full object-cover object-[50%_50%] lg:object-[50%_80%]" />
             <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1/4" style={{ background: `linear-gradient(180deg, rgba(7,28,56,0) 0%, ${NAVY} 100%)` }} />
           </div>
           <div className="px-6 pb-8 pt-2 sm:px-10 sm:pb-10">
-            <div className="lg:grid lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:items-end lg:gap-10">
+            <div className="lg:grid lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:items-center lg:gap-10">
               <div>
                 <p className="text-xs font-bold uppercase tracking-[0.25em]" style={{ color: EMERALD, WebkitTextFillColor: EMERALD }}>Private race day transport</p>
                 <h1 className="mt-2 text-3xl font-extrabold leading-tight sm:text-4xl lg:text-5xl" style={{ ...heroText(), textWrap: "balance" }}>
                   {tour.seo.h1}
                 </h1>
-                <p className="mt-4 text-base leading-relaxed" style={heroText(0.85)}>{tour.seo.intro}</p>
               </div>
               <div className="mt-6 lg:mt-0">
                 <ul className="space-y-2" aria-label={`${tour.tourName} dates`} data-tour-hero-dates>
@@ -77,12 +76,13 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
                 <p className="mt-4 text-sm font-semibold" style={heroText(0.9)} data-tour-direction-line>
                   Pre-book your way there, your way home, or both.
                 </p>
-                <a href="#request" data-tour-cta className="mt-4 inline-flex min-h-14 w-full items-center justify-center rounded-full px-8 text-lg font-extrabold shadow-lg sm:w-auto" style={{ background: EMERALD, color: NAVY, WebkitTextFillColor: NAVY }}>
+                <a href="#request" data-tour-cta className="mt-4 inline-flex min-h-14 w-full items-center justify-center whitespace-nowrap rounded-full px-6 text-center text-base font-extrabold shadow-lg sm:w-auto sm:px-8 sm:text-lg" style={{ background: EMERALD, color: NAVY, WebkitTextFillColor: NAVY }}>
                   Request My Race Day Quote
                 </a>
                 <p className="mt-2 text-xs" style={heroText(0.7)}>Price agreed with you before you travel. No payment to request.</p>
               </div>
             </div>
+            <p className="mt-6 max-w-3xl text-base leading-relaxed" style={heroText(0.85)}>{tour.seo.intro}</p>
           </div>
         <ul className="grid gap-4 px-6 py-6 sm:grid-cols-2 lg:grid-cols-4" style={{ background: "#051428", borderTop: `4px solid ${EMERALD}` }} data-tour-benefits>
           <Benefit title="Pre-booked outward and return" note="There, back or both, your choice" />
