@@ -46,6 +46,52 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
         </p>
       ) : null}
 
+      {race ? (
+        <section data-tour-hero data-tour-race className="overflow-hidden rounded-3xl" style={{ background: `linear-gradient(135deg, ${NAVY} 0%, #0C2A52 100%)`, ...heroText() }}>
+          {/* Image on top: the whole scene on mobile, a wide crop that keeps horses, grandstand and car on desktop. */}
+          <div className="relative aspect-[16/9] w-full sm:aspect-[2/1] lg:aspect-[21/8]">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={hero.src} alt={hero.alt} width={1600} height={900} fetchPriority="high" className="absolute inset-0 h-full w-full object-cover object-[50%_50%] lg:object-[50%_78%]" />
+            <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1/4" style={{ background: `linear-gradient(180deg, rgba(7,28,56,0) 0%, ${NAVY} 100%)` }} />
+          </div>
+          <div className="px-6 pb-8 pt-2 sm:px-10 sm:pb-10">
+            <div className="lg:grid lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:items-end lg:gap-10">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.25em]" style={{ color: EMERALD, WebkitTextFillColor: EMERALD }}>Private race day transport</p>
+                <h1 className="mt-2 text-3xl font-extrabold leading-tight sm:text-4xl lg:text-5xl" style={{ ...heroText(), textWrap: "balance" }}>
+                  {tour.seo.h1}
+                </h1>
+                <p className="mt-4 text-base leading-relaxed" style={heroText(0.85)}>{tour.seo.intro}</p>
+              </div>
+              <div className="mt-6 lg:mt-0">
+                <ul className="space-y-2" aria-label={`${tour.tourName} dates`} data-tour-hero-dates>
+                  {groups.map(({ venue, dates }) => (
+                    <li key={venue.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border px-4 py-2 text-sm" style={{ borderColor: "rgba(47,191,74,.55)", background: "rgba(7,28,56,.6)" }}>
+                      <span className="rounded-full px-3 py-0.5 text-xs font-extrabold uppercase" style={{ background: EMERALD, color: NAVY, WebkitTextFillColor: NAVY }}>{venue.city}</span>
+                      <span className="font-semibold" style={heroText()}>
+                        <time dateTime={dates[0].date}>{formatDateRange(dates.map((d) => d.date))}</time>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-4 text-sm font-semibold" style={heroText(0.9)} data-tour-direction-line>
+                  Pre-book your way there, your way home, or both.
+                </p>
+                <a href="#request" data-tour-cta className="mt-4 inline-flex min-h-14 w-full items-center justify-center rounded-full px-8 text-lg font-extrabold shadow-lg sm:w-auto" style={{ background: EMERALD, color: NAVY, WebkitTextFillColor: NAVY }}>
+                  Request My Race Day Quote
+                </a>
+                <p className="mt-2 text-xs" style={heroText(0.7)}>Price agreed with you before you travel. No payment to request.</p>
+              </div>
+            </div>
+          </div>
+        <ul className="grid gap-4 px-6 py-6 sm:grid-cols-2 lg:grid-cols-4" style={{ background: "#051428", borderTop: `4px solid ${EMERALD}` }} data-tour-benefits>
+          <Benefit title="Pre-booked outward and return" note="There, back or both, your choice" />
+          <Benefit title="Return collection arranged" note="Set for after the last race" />
+          <Benefit title="Price agreed in advance" note="Personal quote before you travel" />
+          <Benefit title="7-seater group transport" note="Subject to availability" />
+        </ul>
+        </section>
+      ) : (
       <section data-tour-hero className="overflow-hidden rounded-3xl" style={{ background: `linear-gradient(135deg, ${NAVY} 0%, #0C2A52 100%)`, ...heroText() }}>
         <div className="grid lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
           <div className="relative min-h-[17rem] sm:min-h-[22rem] lg:min-h-full">
@@ -57,7 +103,7 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
           <div className="px-6 pb-8 pt-2 sm:px-10 sm:pb-10 lg:py-10">
             <Logo wide theme="dark" size="original" className="h-11 w-auto sm:h-12" />
             <p className="mt-6 text-xs font-bold uppercase tracking-[0.25em]" style={{ color: EMERALD, WebkitTextFillColor: EMERALD }}>
-              {race ? "Private race day transport" : "Private concert transport"}
+              Private concert transport
             </p>
             <h1 className="mt-2 text-3xl font-extrabold leading-tight sm:text-5xl" style={{ ...heroText(), textWrap: "balance" }}>
               {tour.seo.h1}
@@ -74,28 +120,18 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
               ))}
             </ul>
             <a href="#request" data-tour-cta className="mt-7 inline-flex min-h-12 items-center rounded-full px-7 text-base font-extrabold" style={{ background: EMERALD, color: NAVY, WebkitTextFillColor: NAVY }}>
-              {race ? "Request My Race Day Quote" : "Request a Personalised Quote"}
+              Request a Personalised Quote
             </a>
           </div>
         </div>
         <ul className="grid gap-4 px-6 py-6 sm:grid-cols-2 sm:px-10 lg:grid-cols-4" style={{ background: "#051428", borderTop: `4px solid ${EMERALD}` }} data-tour-benefits>
-          {race ? (
-            <>
-              <Benefit title="Private door-to-door transfers" />
-              <Benefit title="Outward, return or both" note="Collection arranged for after the last race" />
-              <Benefit title="7-seater group transport" note="Subject to availability" />
-              <Benefit title="Personalised quote" note="Agreed with you before you travel" />
-            </>
-          ) : (
-            <>
-              <Benefit title="Direct to the concert" />
-              <Benefit title="Group transport" note="Subject to availability" />
-              <Benefit title="Flexible pick-up and return" note="Including after midnight" />
-              <Benefit title="Address, hotel or airport" />
-            </>
-          )}
+          <Benefit title="Direct to the concert" />
+          <Benefit title="Group transport" note="Subject to availability" />
+          <Benefit title="Flexible pick-up and return" note="Including after midnight" />
+          <Benefit title="Address, hotel or airport" />
         </ul>
       </section>
+      )}
       {!race ? (
         <p className="mt-3 text-xs text-slate-600" data-tour-disclaimer>
           Independent private transport. We are not affiliated with, endorsed by or connected to {tour.artist}, the promoter, the venues or any ticket seller, and we do not sell tickets. The artwork is an illustration, not a photograph of the artist. All journeys are subject to availability and our approval of the price.
