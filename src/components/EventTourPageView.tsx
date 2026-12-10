@@ -55,14 +55,14 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
             <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1/4" style={{ background: `linear-gradient(180deg, rgba(7,28,56,0) 0%, ${NAVY} 100%)` }} />
           </div>
           <div className="px-6 pb-8 pt-2 sm:px-10 sm:pb-10">
-            <div className="lg:grid lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:items-center lg:gap-10">
-              <div>
+            <div className="grid gap-x-10 gap-y-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)] lg:items-start">
+              <div className="lg:col-start-1 lg:row-start-1">
                 <p className="text-xs font-bold uppercase tracking-[0.25em]" style={{ color: EMERALD, WebkitTextFillColor: EMERALD }}>Private race day transport</p>
                 <h1 className="mt-2 text-3xl font-extrabold leading-tight sm:text-4xl lg:text-5xl" style={{ ...heroText(), textWrap: "balance" }}>
                   {tour.seo.h1}
                 </h1>
               </div>
-              <div className="mt-6 lg:mt-0">
+              <div className="lg:col-start-2 lg:row-start-1">
                 <ul className="space-y-2" aria-label={`${tour.tourName} dates`} data-tour-hero-dates>
                   {groups.map(({ venue, dates }) => (
                     <li key={venue.key} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-full border px-4 py-2 text-sm" style={{ borderColor: "rgba(47,191,74,.55)", background: "rgba(7,28,56,.6)" }}>
@@ -73,16 +73,19 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
                     </li>
                   ))}
                 </ul>
-                <p className="mt-4 text-sm font-semibold" style={heroText(0.9)} data-tour-direction-line>
-                  Pre-book your way there, your way home, or both.
+                <p className="mt-4 text-xl font-extrabold leading-snug" style={heroText()} data-tour-strapline>
+                  Enjoy the races. Your journey home is already arranged.
                 </p>
-                <a href="#request" data-tour-cta className="mt-4 inline-flex min-h-14 w-full items-center justify-center whitespace-nowrap rounded-full px-6 text-center text-base font-extrabold shadow-lg sm:w-auto sm:px-8 sm:text-lg" style={{ background: EMERALD, color: NAVY, WebkitTextFillColor: NAVY }}>
+                <p className="mt-1 text-xs" style={heroText(0.7)}>Applies to confirmed return bookings.</p>
+              </div>
+              <p className="max-w-3xl text-base leading-relaxed lg:col-start-1 lg:row-start-2" style={heroText(0.85)}>{tour.seo.intro}</p>
+              <div className="lg:col-start-2 lg:row-start-2">
+                <a href="#request" data-tour-cta className="inline-flex min-h-14 w-full items-center justify-center whitespace-nowrap rounded-full px-6 text-center text-base font-extrabold shadow-lg sm:w-auto sm:px-8 sm:text-lg" style={{ background: EMERALD, color: NAVY, WebkitTextFillColor: NAVY }}>
                   Request My Race Day Quote
                 </a>
-                <p className="mt-2 text-xs" style={heroText(0.7)}>Price agreed with you before you travel. No payment to request.</p>
+                <p className="mt-2 text-xs" style={heroText(0.7)}>Price agreed in advance. No payment to request.</p>
               </div>
             </div>
-            <p className="mt-6 max-w-3xl text-base leading-relaxed" style={heroText(0.85)}>{tour.seo.intro}</p>
           </div>
         <ul className="grid gap-4 px-6 py-6 sm:grid-cols-2 lg:grid-cols-4" style={{ background: "#051428", borderTop: `4px solid ${EMERALD}` }} data-tour-benefits>
           <Benefit title="Pre-booked outward and return" note="There, back or both, your choice" />
