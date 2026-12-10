@@ -64,6 +64,8 @@ async function main(): Promise<void> {
   assert.ok(!validateBelfastEventInput(valid({ venueId: "nowhere" })).ok);
   const lisburn = validateBelfastEventInput(valid({ venueId: "other", venueName: "Lagan Valley LeisurePlex", venueArea: "Lisburn BT28 1LP" }));
   assert.ok(!lisburn.ok && /Belfast/.test(lisburn.errors.venueArea), "non-Belfast postcode refused");
+  assert.ok(validateBelfastEventInput(valid({ venueId: "other", venueName: "Down Royal Racecourse", venueArea: "Down Royal Racecourse, Maze, Lisburn BT27 5RW" })).ok, "BT27 (Down Royal) accepted");
+  assert.ok(!validateBelfastEventInput(valid({ venueId: "other", venueName: "Somewhere", venueArea: "Lisburn BT270 1AA" })).ok, "BT270 is not BT27");
   assert.ok(validateBelfastEventInput(valid({ venueId: "other", venueName: "Custom House Square", venueArea: "Belfast BT1 3ET" })).ok);
   assert.ok(validateBelfastEventInput(valid({ venueId: "other", venueName: "Fairview Park", venueArea: "Fairview, Dublin 3" })).ok, "Dublin postal district accepted");
   assert.ok(validateBelfastEventInput(valid({ venueId: "other", venueName: "RDS Arena", venueArea: "Ballsbridge, D04 AK83" })).ok, "Dublin Eircode accepted");

@@ -204,8 +204,11 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const BELFAST_EVENT_ID = /^[a-z0-9][a-z0-9-]{0,119}$/;
 /** Tour page ids are their slugs (see EVENT_TOUR_SLUG in shared/event-tours.ts). */
 export const BELFAST_EVENT_TOUR_PAGE_ID = /^[a-z0-9](?:[a-z0-9-]{2,78}[a-z0-9])$/;
-/** Belfast postcode districts BT1–BT17. */
-const BELFAST_POSTCODE = /\bBT(?:[1-9]|1[0-7])\b/i;
+/**
+ * Belfast postcode districts BT1–BT17, plus BT27 (Lisburn: Down Royal Racecourse, added at the
+ * owner's request on 10 Dec 2026). Every other district stays refused.
+ */
+const BELFAST_POSTCODE = /\bBT(?:[1-9]|1[0-7]|27)\b/i;
 /** Dublin postal districts ("Dublin 1"–"Dublin 24", "Dublin 6W") or D01–D24 / D6W Eircodes. */
 const DUBLIN_POSTCODE = /\bDublin\s+(?:[1-9]|1\d|2[0-4]|6W)\b|\bD(?:0[1-9]|1\d|2[0-4]|6W)\b/i;
 
@@ -271,7 +274,7 @@ export function validateBelfastEventInput(input: BelfastEventInput): BelfastEven
     venueName = field("venueName", LIMITS.venueName, true, "Venue name");
     venueArea = field("venueArea", LIMITS.venueArea, true, "Venue address");
     if (venueArea && !BELFAST_POSTCODE.test(venueArea) && !DUBLIN_POSTCODE.test(venueArea)) {
-      errors.venueArea = "Belfast or Dublin events only: include a Belfast postcode (BT1–BT17) or a Dublin one (e.g. Dublin 4 or D04).";
+      errors.venueArea = "Belfast or Dublin events only: include a Belfast postcode (BT1–BT17, or BT27 for Down Royal) or a Dublin one (e.g. Dublin 4 or D04).";
     }
   } else {
     errors.venueId = "Choose a Belfast or Dublin venue.";
