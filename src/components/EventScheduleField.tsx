@@ -90,7 +90,7 @@ export default function EventScheduleField({ id, kind, label, value, onChange, d
             />
           </>
         ) : (
-          <D3TimePicker idBase={`${id}-d3`} value={value} label={label} onChange={onChange} />
+          <D3TimePicker idBase={`${id}-d3`} value={value} label={label} onChange={onChange} headingText={`Select ${label.toLowerCase()}`} confirmLabelText={`Confirm ${label.toLowerCase()}`} />
         )}
       </div>
     </>
