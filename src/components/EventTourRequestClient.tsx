@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import EventRequestForm from "@/components/EventRequestForm";
+import { isRaceDayTour } from "@/lib/event-tour-style";
 import { tourPerformanceAsEvent, tourVenueGroups, type EventTourPublic } from "../../shared/event-tours";
 
 export function dayLabel(iso: string) {
@@ -17,6 +18,7 @@ export default function EventTourRequestClient({ tour }: { tour: EventTourPublic
   const perf = group?.dates.find((d) => d.id === perfId) ?? group?.dates[0];
   const event = useMemo(() => (group && perf ? tourPerformanceAsEvent(tour, group.venue, perf) : null), [tour, group, perf]);
   if (!group || !perf || !event) return null;
+  const race = isRaceDayTour(tour);
 
   const chip = (on: boolean) =>
     `min-h-11 rounded-full border px-4 text-sm font-semibold transition ${on ? "border-emerald bg-emerald text-navy" : "border-white/20 bg-white/5 text-white hover:border-emerald/60"}`;
@@ -24,7 +26,7 @@ export default function EventTourRequestClient({ tour }: { tour: EventTourPublic
   return (
     <div data-tour-request>
       <fieldset className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
-        <legend className="px-1 text-sm font-semibold uppercase tracking-widest text-emerald">1. Choose your concert</legend>
+        <legend className="px-1 text-sm font-semibold uppercase tracking-widest text-emerald">1. {race ? "Your race day" : "Choose your concert"}</legend>
         <p className="text-sm text-white/70">City</p>
         <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Concert city">
           {groups.map((g) => (

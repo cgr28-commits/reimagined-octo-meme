@@ -1,6 +1,7 @@
 import Logo from "@/components/Logo";
 import EventTourRequestClient from "@/components/EventTourRequestClient";
 import { tourHeroSrc } from "@/lib/event-tours-public";
+import { isRaceDayTour } from "@/lib/event-tour-style";
 import { tourConcertCount, tourVenueGroups, type EventTourPublic } from "../../shared/event-tours";
 
 const NAVY = "#071C38";
@@ -36,6 +37,7 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
   const groups = tourVenueGroups(tour);
   const hero = heroOverride ?? tourHeroSrc(tour);
   const total = tourConcertCount(tour);
+  const race = isRaceDayTour(tour);
   return (
     <div data-event-tour-page={tour.id} data-tour-published={published ? "1" : "0"} data-tour-updated={tour.updatedAt}>
       {!published ? (
@@ -55,7 +57,7 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
           <div className="px-6 pb-8 pt-2 sm:px-10 sm:pb-10 lg:py-10">
             <Logo wide theme="dark" size="original" className="h-11 w-auto sm:h-12" />
             <p className="mt-6 text-xs font-bold uppercase tracking-[0.25em]" style={{ color: EMERALD, WebkitTextFillColor: EMERALD }}>
-              Private concert transport
+              {race ? "Private race day transport" : "Private concert transport"}
             </p>
             <h1 className="mt-2 text-3xl font-extrabold leading-tight sm:text-5xl" style={{ ...heroText(), textWrap: "balance" }}>
               {tour.seo.h1}
@@ -72,23 +74,40 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
               ))}
             </ul>
             <a href="#request" data-tour-cta className="mt-7 inline-flex min-h-12 items-center rounded-full px-7 text-base font-extrabold" style={{ background: EMERALD, color: NAVY, WebkitTextFillColor: NAVY }}>
-              Request a Personalised Quote
+              {race ? "Request My Race Day Quote" : "Request a Personalised Quote"}
             </a>
           </div>
         </div>
         <ul className="grid gap-4 px-6 py-6 sm:grid-cols-2 sm:px-10 lg:grid-cols-4" style={{ background: "#051428", borderTop: `4px solid ${EMERALD}` }} data-tour-benefits>
-          <Benefit title="Direct to the concert" />
-          <Benefit title="Group transport" note="Subject to availability" />
-          <Benefit title="Flexible pick-up and return" note="Including after midnight" />
-          <Benefit title="Address, hotel or airport" />
+          {race ? (
+            <>
+              <Benefit title="Private door-to-door transfers" />
+              <Benefit title="Outward, return or both" note="Collection arranged for after the last race" />
+              <Benefit title="7-seater group transport" note="Subject to availability" />
+              <Benefit title="Personalised quote" note="Agreed with you before you travel" />
+            </>
+          ) : (
+            <>
+              <Benefit title="Direct to the concert" />
+              <Benefit title="Group transport" note="Subject to availability" />
+              <Benefit title="Flexible pick-up and return" note="Including after midnight" />
+              <Benefit title="Address, hotel or airport" />
+            </>
+          )}
         </ul>
       </section>
-      <p className="mt-3 text-xs text-slate-600" data-tour-disclaimer>
-        Independent private transport. We are not affiliated with, endorsed by or connected to {tour.artist}, the promoter, the venues or any ticket seller, and we do not sell tickets. The artwork is an illustration, not a photograph of the artist. All journeys are subject to availability and our approval of the price.
-      </p>
+      {!race ? (
+        <p className="mt-3 text-xs text-slate-600" data-tour-disclaimer>
+          Independent private transport. We are not affiliated with, endorsed by or connected to {tour.artist}, the promoter, the venues or any ticket seller, and we do not sell tickets. The artwork is an illustration, not a photograph of the artist. All journeys are subject to availability and our approval of the price.
+        </p>
+      ) : (
+        <p className="mt-3 text-xs text-slate-600" data-tour-disclaimer>
+          Independent private transport. We are not affiliated with, endorsed by or connected to the racecourse, the organisers or any ticket seller, and we do not sell tickets. The artwork is an illustration. All journeys are subject to availability and our approval of the price.
+        </p>
+      )}
 
       <section className="mt-14" aria-labelledby="tour-dates" data-tour-dates>
-        <h2 id="tour-dates" className="text-2xl font-bold text-white">All {total} {tour.tourName} dates and venues</h2>
+        <h2 id="tour-dates" className="text-2xl font-bold text-white">{race ? "Race day details" : `All ${total} ${tour.tourName} dates and venues`}</h2>
         <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {groups.map(({ venue, dates }) => (
             <article key={venue.key} className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
@@ -113,7 +132,7 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
       </section>
 
       <section className="mt-14" aria-labelledby="tour-cities">
-        <h2 id="tour-cities" className="text-2xl font-bold text-white">Getting to each concert</h2>
+        <h2 id="tour-cities" className="text-2xl font-bold text-white">{race ? "Getting to the races" : "Getting to each concert"}</h2>
         <div className="mt-5 grid gap-4 md:grid-cols-2">
           {groups.map(({ venue }) => (
             <article key={venue.key} className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
