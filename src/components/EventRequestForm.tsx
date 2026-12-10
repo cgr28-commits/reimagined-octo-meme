@@ -156,6 +156,7 @@ type Props = { event?: BelfastEventPublic | null };
 export default function EventRequestForm({ event = null }: Props) {
   const uid = useId();
   const id = (name: string) => `${uid}-${name}`;
+  const raceDay = event?.categoryLabel === "Race day";
   const [fields, setFields] = useState<Fields>(() => initialFields(event));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
@@ -436,11 +437,11 @@ export default function EventRequestForm({ event = null }: Props) {
         <div id={id("needLegs")} className="grid gap-3 sm:grid-cols-2">
           <label className="flex min-h-12 items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 text-base text-white">
             <input type="checkbox" className="h-5 w-5 shrink-0 accent-emerald" checked={fields.needTo} onChange={(e) => set("needTo", e.target.checked)} />
-            Transport to the event
+            {raceDay ? "Transport to the races" : "Transport to the event"}
           </label>
           <label className="flex min-h-12 items-center gap-3 rounded-xl border border-white/10 bg-white/5 px-4 text-base text-white">
             <input type="checkbox" className="h-5 w-5 shrink-0 accent-emerald" checked={fields.needFrom} onChange={(e) => set("needFrom", e.target.checked)} />
-            Collection after the event
+            {raceDay ? "Collection after the races" : "Collection after the event"}
           </label>
         </div>
         {err("needLegs")}
@@ -521,8 +522,9 @@ export default function EventRequestForm({ event = null }: Props) {
               onClick={() => set("collectDate", fields.eventDate)}
               className={`min-h-11 rounded-full border px-4 text-sm font-bold ${fields.eventDate && fields.collectDate === fields.eventDate ? "border-emerald bg-emerald text-[#071c38]" : "border-white/20 bg-white/5 text-white"} disabled:opacity-50`}
             >
-              Event night{fields.eventDate ? ` (${formatUkDate(fields.eventDate)})` : ""}
+              {raceDay ? "Race day" : "Event night"}{fields.eventDate ? ` (${formatUkDate(fields.eventDate)})` : ""}
             </button>
+            {!raceDay ? (
             <button
               type="button"
               data-collect-day="after-midnight"
@@ -533,6 +535,7 @@ export default function EventRequestForm({ event = null }: Props) {
             >
               After midnight{fields.eventDate ? ` (${formatUkDate(nextDay(fields.eventDate))})` : ""}
             </button>
+            ) : null}
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
@@ -542,7 +545,7 @@ export default function EventRequestForm({ event = null }: Props) {
             <div>
               <ScheduleField id={id("collectTime")} kind="time" label="Collection time" value={fields.collectTime} onChange={(v) => set("collectTime", v)} design3={design3} invalid={Boolean(errors.collectTime)} describedBy={describedBy("collectTime", true)} />
               <span id={id("collectTime-hint")} className={hintClass}>
-                After midnight? Use the next day&apos;s date. Your best guess is fine; we agree the exact meeting point and time with you.
+                {raceDay ? "Choose a time after the last race. Your best guess is fine; we agree the exact meeting point and time with you." : "After midnight? Use the next day’s date. Your best guess is fine; we agree the exact meeting point and time with you."}
               </span>
               {err("collectTime")}
             </div>
