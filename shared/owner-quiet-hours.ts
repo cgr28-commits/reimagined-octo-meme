@@ -10,6 +10,7 @@
  *   than 15 awake minutes to answer (e.g. a 06:30 pickup requested at 01:00).
  */
 import { nowLondonTime, parseLondonLocalDateTime, todayLondonDate } from "./uk-time";
+import { ownerMorningStartMinutes } from "./owner-morning-start";
 import {
   decideBookingApproval,
   decideBookingApprovalForTrip,
@@ -17,6 +18,7 @@ import {
 } from "./approval-policy";
 
 export const OWNER_QUIET_START_HOUR = 22;
+/** Default morning start; the live value is the owner's dashboard setting (ownerMorningStartMinutes). */
 export const OWNER_QUIET_END_HOUR = 7;
 export const OWNER_RESPONSE_BEFORE_PICKUP_MS = 60 * 60 * 1000;
 export const OWNER_MIN_RESPONSE_MS = 15 * 60 * 1000;
@@ -34,13 +36,13 @@ function addDays(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function londonAt(date: string, hour: number): Date {
-  return parseLondonLocalDateTime(date, `${String(hour).padStart(2, "0")}:00`) as Date;
+function londonAt(date: string, hour: number, minute = 0): Date {
+  return parseLondonLocalDateTime(date, `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`) as Date;
 }
 
 export function isOwnerQuietTime(at: Date): boolean {
   const minutes = londonHourMinute(at);
-  return minutes >= OWNER_QUIET_START_HOUR * 60 || minutes < OWNER_QUIET_END_HOUR * 60;
+  return minutes >= OWNER_QUIET_START_HOUR * 60 || minutes < ownerMorningStartMinutes();
 }
 
 /** `at` if the owner is awake, otherwise the next 07:00 UK time. */
@@ -49,7 +51,8 @@ export function nextOwnerAwakeAt(at: Date): Date {
   const today = todayLondonDate(at);
   const minutes = londonHourMinute(at);
   const date = minutes >= OWNER_QUIET_START_HOUR * 60 ? addDays(today, 1) : today;
-  return londonAt(date, OWNER_QUIET_END_HOUR);
+  const start = ownerMorningStartMinutes();
+  return londonAt(date, Math.floor(start / 60), start % 60);
 }
 
 /** 22:00 UK time at the start of the quiet period containing `at` (which must be quiet). */

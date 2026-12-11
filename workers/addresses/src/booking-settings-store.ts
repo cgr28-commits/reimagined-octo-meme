@@ -1,3 +1,9 @@
+import {
+  formatOwnerMorningStart,
+  normalizeOwnerMorningStartTime,
+  parseOwnerMorningStart,
+  setOwnerMorningStart,
+} from "../shared/owner-morning-start";
 import { normalizeSaveQuoteSettings, parseSaveQuoteSettings, type SaveQuoteSettings } from "../shared/save-quote-settings";
 import {
   defaultPostJourneyRequestSettings,
@@ -67,6 +73,12 @@ export type BookingSettings = {
   cardBalanceDeposit: CardBalanceDepositSettings;
   /** Post-journey tip and Google review messages. Missing saved values use the defaults. */
   postJourneyRequests: PostJourneyRequestSettings;
+  /**
+   * When short-notice approvals start again each morning, "HH:MM" UK time (04:00–11:00,
+   * 15-minute steps). Default 07:00 — the earliest overnight-booked pickup is this plus the
+   * 30-minute approval window. Owner Dashboard → Availability (11 Dec 2026).
+   */
+  ownerMorningStartTime: string;
   updatedAt: string;
 };
 
@@ -93,6 +105,7 @@ export function defaultBookingSettings(): BookingSettings {
     depositCash: defaultDepositCashSettings(),
     cardBalanceDeposit: { enabled: true },
     postJourneyRequests: defaultPostJourneyRequestSettings(),
+    ownerMorningStartTime: normalizeOwnerMorningStartTime(undefined),
     updatedAt: new Date(0).toISOString(),
   };
 }
@@ -140,6 +153,7 @@ export function normalizeBookingSettings(
     postJourneyRequests: normalizePostJourneyRequestSettings(
       (raw as { postJourneyRequests?: unknown } | null | undefined)?.postJourneyRequests,
     ),
+    ownerMorningStartTime: normalizeOwnerMorningStartTime(raw?.ownerMorningStartTime),
     updatedAt: String(raw?.updatedAt ?? new Date().toISOString()),
   };
 }
@@ -152,12 +166,15 @@ export async function getBookingSettings(store: KVNamespace): Promise<BookingSet
 
 async function putBookingSettings(
   store: KVNamespace,
-  settings: BookingSettings,
+  // ownerMorningStartTime is optional here: every other update keeps the saved value.
+  settings: Omit<BookingSettings, "ownerMorningStartTime"> & { ownerMorningStartTime?: string },
 ): Promise<BookingSettings> {
   const previous = await getBookingSettings(store);
   const normalized = normalizeBookingSettings({
     ...settings,
     postJourneyRequests: settings.postJourneyRequests ?? previous.postJourneyRequests,
+    // Every other save keeps the saved morning start (only its own update changes it).
+    ownerMorningStartTime: settings.ownerMorningStartTime ?? previous.ownerMorningStartTime,
     updatedAt: new Date().toISOString(),
   });
   await store.put(BOOKING_SETTINGS_KEY, JSON.stringify(normalized), {
@@ -250,6 +267,29 @@ export async function updateMinibusMinimumBookingNoticeHours(
     postJourneyRequests: current.postJourneyRequests,
     updatedAt: new Date().toISOString(),
   });
+}
+
+/** Owner Dashboard → Availability: when short-notice approvals start each morning. */
+export async function updateOwnerMorningStartTime(store: KVNamespace, value: unknown): Promise<BookingSettings> {
+  const minutes = parseOwnerMorningStart(value);
+  if (minutes == null) {
+    throw new Error("Morning start time must be between 04:00 and 11:00, in 15-minute steps.");
+  }
+  const current = await getBookingSettings(store);
+  return putBookingSettings(store, { ...current, ownerMorningStartTime: formatOwnerMorningStart(minutes) });
+}
+
+/** Load the saved morning start into the shared time rules (cached ~60s per Worker instance). */
+let morningStartLoadedAt = 0;
+export async function applyOwnerMorningStart(store: KVNamespace | undefined, now = Date.now()): Promise<void> {
+  if (!store || now - morningStartLoadedAt < 60_000) return;
+  try {
+    const settings = await getBookingSettings(store);
+    setOwnerMorningStart(settings.ownerMorningStartTime);
+    morningStartLoadedAt = now;
+  } catch {
+    // Keep the last value (07:00 at worst); never block a request on this.
+  }
 }
 
 export async function updateMinimumShortNoticeLeadHours(

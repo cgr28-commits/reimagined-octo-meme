@@ -8,6 +8,7 @@ on:
       - "src/**"
       - "scripts/check-approval-policy.ts"
       - "scripts/check-booking-approval-flow.ts"
+      - "scripts/check-owner-morning-start.ts"
       - ".github/workflows/booking-approval-checks.yml"
   workflow_dispatch:
 
@@ -40,6 +41,8 @@ jobs:
         run: npx tsx scripts/check-approval-policy.ts
       - name: Approval flow (lock, expiry, capture, links, races)
         run: npx tsx scripts/check-booking-approval-flow.ts
+      - name: Owner morning start time (dashboard)
+        run: npx tsx scripts/check-owner-morning-start.ts
       - name: Existing short-notice checks touched by this change
         run: |
           npx tsx scripts/check-owner-quiet-hours.ts

@@ -26,8 +26,10 @@
  * customer sees it. Customers are never told any of these rules.
  */
 import { nowLondonTime, parseLondonLocalDateTime, todayLondonDate } from "./uk-time";
+import { ownerMorningStartMinutes } from "./owner-morning-start";
 
 export const OVERNIGHT_START_HOUR = 23;
+/** Default morning start; the live value is the owner's dashboard setting (ownerMorningStartMinutes). */
 export const OVERNIGHT_END_HOUR = 7;
 
 const MINUTE_MS = 60 * 1000;
@@ -63,14 +65,18 @@ function addDays(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function londonAt(date: string, hour: number): Date {
-  return parseLondonLocalDateTime(date, `${String(hour).padStart(2, "0")}:00`) as Date;
+function londonAt(date: string, hour: number, minute = 0): Date {
+  return parseLondonLocalDateTime(date, `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`) as Date;
+}
+
+function londonAtMinutes(date: string, minutes: number): Date {
+  return londonAt(date, Math.floor(minutes / 60), minutes % 60);
 }
 
 /** 23:00–07:00 UK time. */
 export function isOvernight(at: Date): boolean {
   const minutes = londonMinuteOfDay(at);
-  return minutes >= OVERNIGHT_START_HOUR * 60 || minutes < OVERNIGHT_END_HOUR * 60;
+  return minutes >= OVERNIGHT_START_HOUR * 60 || minutes < ownerMorningStartMinutes();
 }
 
 /**
@@ -89,7 +95,7 @@ export function nextApprovalClockStart(at: Date): Date {
   if (!isOvernight(at)) return at;
   const today = todayLondonDate(at);
   const date = londonMinuteOfDay(at) >= OVERNIGHT_START_HOUR * 60 ? addDays(today, 1) : today;
-  return londonAt(date, OVERNIGHT_END_HOUR);
+  return londonAtMinutes(date, ownerMorningStartMinutes());
 }
 
 /** Add `minutes` of available time (07:00–23:00) to `start`. */
