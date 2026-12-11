@@ -66,6 +66,7 @@ import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import { fetchOwnerAccountProfile } from "@/lib/tracking-api";
 import { isPreviewHost, sampleOwnerData } from "./owner-mobile-sample";
 import OwnerDriversScreen from "./OwnerDriversScreen";
+import OwnerFlightTrackingScreen from "./OwnerFlightTrackingScreen";
 import OwnerNotificationsScreen from "./OwnerNotificationsScreen";
 import { ownerDrivers, type DriversSummary } from "@/lib/driver-accounts-api";
 import { ownerJobs, type DispatchSummary } from "@/lib/driver-jobs-api";
@@ -93,7 +94,8 @@ type View =
   | { kind: "whatsapp"; phone: string }
   | { kind: "customer"; id: string }
   | { kind: "drivers"; driverId?: string; jobs?: boolean }
-  | { kind: "notifications" };
+  | { kind: "notifications" }
+  | { kind: "flights" };
 
 export type OwnerMobileAppProps = {
   ownerKey: string;
@@ -456,6 +458,8 @@ export default function OwnerMobileApp({
     );
   } else if (view.kind === "notifications") {
     screen = <OwnerNotificationsScreen ownerKey={ownerKey} onBack={() => setView({ kind: "tab" })} onToast={setToast} />;
+  } else if (view.kind === "flights") {
+    screen = <OwnerFlightTrackingScreen ownerKey={ownerKey} onBack={() => setView({ kind: "tab" })} onToast={setToast} />;
   } else if (view.kind === "drivers") {
     screen = (
       <OwnerDriversScreen
@@ -535,6 +539,7 @@ export default function OwnerMobileApp({
         newRequests={newRequests}
         onOpenDrivers={driversSummary ? () => setView({ kind: "drivers" }) : undefined}
         onOpenNotifications={sample ? undefined : () => setView({ kind: "notifications" })}
+        onOpenFlightTracking={sample ? undefined : () => setView({ kind: "flights" })}
         driversSummary={driversSummary}
         onOpenTool={(tool) => onOpenTool(tool, { returnTab: "more" })}
         onSwitchToClassic={onSwitchToClassic}
@@ -2162,6 +2167,7 @@ function MoreScreen({
   newRequests = 0,
   onOpenDrivers,
   onOpenNotifications,
+  onOpenFlightTracking,
   driversSummary,
   onOpenTool,
   onSwitchToClassic,
@@ -2171,6 +2177,7 @@ function MoreScreen({
   newRequests?: number;
   onOpenDrivers?: () => void;
   onOpenNotifications?: () => void;
+  onOpenFlightTracking?: () => void;
   driversSummary?: DriversSummary | null;
   onOpenTool: (tool: OwnerDashboardToolTab) => void;
   onSwitchToClassic: () => void;
@@ -2194,6 +2201,21 @@ function MoreScreen({
                 </span>
                 <span className={styles.rowDetail} style={{ whiteSpace: "normal" }}>
                   Alerts on your phone for bookings, messages and requests
+                </span>
+              </span>
+              <ChevronIcon size={18} />
+            </button>
+          </section>
+        ) : null}
+        {onOpenFlightTracking ? (
+          <section className={styles.card} style={{ overflow: "hidden" }}>
+            <button type="button" className={styles.row} onClick={onOpenFlightTracking} data-owner-more="flight-tracking">
+              <span className={styles.rowBody}>
+                <span className={styles.rowTitle} style={{ fontWeight: 700 }}>
+                  Flight Tracking
+                </span>
+                <span className={styles.rowDetail} style={{ whiteSpace: "normal" }}>
+                  Customer flights for Flighty · sync status and retry
                 </span>
               </span>
               <ChevronIcon size={18} />

@@ -212,8 +212,9 @@ EMAIL_CENTRE_LIVE_TYPES = "golf_ack,business_class_ack,event_ack,google_review,s
 EVENTS_HUB_PUBLIC = "1"
 # Phone receptionist: allow Send Booking Link + Provisional Booking on live Fonio tools.
 VOICE_ENABLE_BOOKING_TOOLS = "1"
-# Flighty ignores flight entries we create (Nov 2026 tests), so do not add them to the diary.
-FLIGHTY_CALENDAR_EVENTS = "false"
+# Flighty flight tracking (Dec 2026): flights go to their own "My Airport Taxi NI – Flight Tracking"
+# calendar, never the job diary. Off until switched on in Owner Dashboard → More → Flight Tracking.
+# Optional: FLIGHT_TRACKING_CALENDAR_ID (secret/var) to use a calendar you created yourself.
 # Minutes after journey COMPLETE before automated Google review email (hourly cron sends when due).
 REVIEW_REQUEST_DELAY_MINUTES = "120"
 # Return Journey Offer delays (hours). JSON defaults live in shared/return-offer-config.json.

@@ -20,6 +20,7 @@ import {
 } from "../shared/manage-booking-token";
 import { bookingInUpcomingHorizon, isOwnerOperationalTestBooking } from "../shared/upcoming-jobs";
 import { indexPaidBookingForCustomer } from "./customer-account-store";
+import { bookingMentionsFlight, markFlightTrackingDirty } from "./flight-tracking-dirty";
 
 const RECORD_TTL = 60 * 60 * 24 * 400;
 const DAY_INDEX_TTL = 60 * 60 * 24 * 400;
@@ -153,6 +154,9 @@ export async function savePaidBookingRecord(
     // My bookings email index — never let it block saving the booking itself.
     await indexPaidBookingForCustomer(store, record).catch(() => undefined);
   }
+
+  // Flighty flight tracking: a booking that mentions a flight is re-checked by the cron. One caught KV write.
+  if (bookingMentionsFlight(record)) await markFlightTrackingDirty(store, record.paymentReference);
 
   if (record.isRefundTest) {
     await addIdToDayIndex(
