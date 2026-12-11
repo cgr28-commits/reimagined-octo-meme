@@ -110,7 +110,7 @@ import { isBelowMinimumShortNoticeLead, isWithinMinimumBookingNotice } from "../
 import { isPickupTooSoonForOwnerOvernight } from "../shared/owner-quiet-hours";
 import type { PaidBookingDetails } from "../shared/booking-notifications";
 import { formatExpressDropOffGbp, resolveExpressDropOff } from "../shared/express-drop-off";
-import { getBookingSettings } from "./booking-settings-store";
+import { applyOwnerMorningStart, getBookingSettings } from "./booking-settings-store";
 import { evaluateOwnerNoAvailabilityFromStore, shouldForceShortNotice } from "./short-notice-handlers";
 import { enforceCustomerSmartAvailabilityGate } from "./smart-ops-handlers";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
@@ -633,6 +633,8 @@ export function whatsAppRunnerName(payload: unknown): string {
 export async function processWhatsAppWebhook(payload: unknown, env: WhatsAppEnv): Promise<void> {
   const store = env.TRACKING_STORE;
   if (!store) return;
+  // Replies can run in the reply runner (its own Worker instance): load the morning start here too.
+  await applyOwnerMorningStart(store);
   const { messages, echoes, failures } = parseWhatsAppWebhook(payload);
 
   for (const failure of failures) {

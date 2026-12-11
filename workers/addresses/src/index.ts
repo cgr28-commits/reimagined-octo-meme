@@ -603,7 +603,7 @@ import {
   EXECUTIVE_RESOURCE_UNAVAILABLE_MESSAGE,
   MINIBUS_RESOURCE_UNAVAILABLE_MESSAGE,
 } from "../shared/availability-resource";
-import { getBookingSettings } from "./booking-settings-store";
+import { applyOwnerMorningStart, getBookingSettings } from "./booking-settings-store";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import { postcodeFareHasPence } from "../shared/postcode-pricing";
 import {
@@ -5339,6 +5339,8 @@ export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     configureStripe(env);
     configureShortNoticeDecisionCoordinator(env.SHORT_NOTICE_DECISION_COORDINATOR);
+    // Owner's morning start time (dashboard) for every short-notice / overnight rule.
+    await applyOwnerMorningStart(env.TRACKING_STORE);
     const origin = request.headers.get("Origin");
     const url = new URL(request.url);
     const route = routePath(url.pathname);
@@ -7315,6 +7317,7 @@ export default {
     if (STAGING_SANDBOX) return;
     configureStripe(env);
     configureShortNoticeDecisionCoordinator(env.SHORT_NOTICE_DECISION_COORDINATOR);
+    await applyOwnerMorningStart(env.TRACKING_STORE);
     const cron = event.cron;
     // Driver portal housekeeping (expired offers, repeat alerts). Inert without a DRIVER_DB binding.
     if (env.DRIVER_DB) {
