@@ -424,6 +424,15 @@ export async function handleWhatsAppStatus(env: WhatsAppEnv): Promise<Response> 
   );
 }
 
+/** Out-of-area enquiry: paused with no time limit until the owner hands it back (11 Dec 2026). */
+const OUT_OF_AREA_PAUSE = "out_of_area";
+
+/** Owner replied: pause for the usual handoff time, but never shorten an out-of-area hold. */
+async function pauseAfterOwnerReply(env: WhatsAppEnv, store: KVNamespace, phone: string): Promise<void> {
+  if ((await store.get(pausedKey(phone))) === OUT_OF_AREA_PAUSE) return;
+  await store.put(pausedKey(phone), "owner", { expirationTtl: handoffTtlSeconds(env) });
+}
+
 function handoffTtlSeconds(env: WhatsAppEnv): number {
   const hours = Number(env.WHATSAPP_HANDOFF_HOURS);
   // Default 30 minutes (owner, Oct 2026): each owner reply restarts it, so a live chat stays human.
@@ -635,7 +644,7 @@ export async function processWhatsAppWebhook(payload: unknown, env: WhatsAppEnv)
 
   // Owner replied from the WhatsApp Business app — step back for this customer.
   for (const echo of echoes) {
-    await store.put(pausedKey(echo.to), "owner", { expirationTtl: handoffTtlSeconds(env) });
+    await pauseAfterOwnerReply(env, store, echo.to);
     logEvent("whatsapp_bot_paused_owner_reply", echo.to);
     // Keep what the owner wrote in the chat, so the assistant reads it before its next reply
     // (it used to see only its own and the customer's messages, 10 Nov 2026).
@@ -903,9 +912,11 @@ async function handleInboundMessage(
   } else if (followUpDelay) {
     await deferWhatsAppFollowUp(store, phone, followUpDelay);
   }
-  if (await store.get(pausedKey(phone))) {
-    // NEW always wakes the assistant; the team's own phone is never left paused (testing).
-    if (isTeamPhone || detectWhatsAppIntent(message.text) === "reset") {
+  const pausedAs = await store.get(pausedKey(phone));
+  if (pausedAs) {
+    // NEW wakes the assistant, except on an out-of-area hold (only the owner hands that back);
+    // the team's own phone is never left paused (testing).
+    if (isTeamPhone || (pausedAs !== OUT_OF_AREA_PAUSE && detectWhatsAppIntent(message.text) === "reset")) {
       await store.delete(pausedKey(phone));
     } else {
       return skip("paused for this customer (handoff or owner reply)");
@@ -1158,7 +1169,9 @@ async function handleInboundMessage(
 
   // Neither end in Greater Belfast or at an airport (e.g. Omagh → Dungannon): no instant
   // price — the details go to the owner to decide (owner, 11 Dec 2026; WhatsApp only).
+  let outOfArea = false;
   if (decision.action === "quote" && isWhatsAppOutOfAreaJourney(conversation.draft)) {
+    outOfArea = true;
     decision = { ...decision, action: "handoff" };
     text = WHATSAPP_OUT_OF_AREA_REPLY;
     buttons = undefined;
@@ -1173,11 +1186,15 @@ async function handleInboundMessage(
       buttons = undefined;
     } else {
       // The team replies here, from the dashboard (WhatsApp chats), so the assistant steps back.
-      await store.put(pausedKey(phone), "customer", { expirationTtl: handoffTtlSeconds(env) });
+      // Out of area: no time limit — paused until the owner hands it back (11 Dec 2026).
+      if (outOfArea) await store.put(pausedKey(phone), OUT_OF_AREA_PAUSE);
+      else await store.put(pausedKey(phone), "customer", { expirationTtl: handoffTtlSeconds(env) });
     }
-    logEvent("whatsapp_bot_handoff", phone);
+    logEvent("whatsapp_bot_handoff", phone, { outOfArea });
     await cancelWhatsAppFollowUp(store, phone);
-    if (!isTeamPhone) await notifyOwnerOfHandoff(env, phone, message.profileName, conversation, true);
+    if (!isTeamPhone) {
+      await notifyOwnerOfHandoff(env, phone, message.profileName, conversation, true, outOfArea ? "out_of_area" : "asked");
+    }
   }
 
   if (decision.endChat) {
@@ -1635,10 +1652,14 @@ async function notifyOwnerOfHandoff(
   profileName: string | undefined,
   conversation: WhatsAppConversation,
   assistantPaused: boolean,
+  reason: "asked" | "out_of_area" = "asked",
 ): Promise<void> {
   const d = conversation.draft;
+  const outOfArea = reason === "out_of_area";
   const lines = [
-    `A WhatsApp customer asked to speak to the team.`,
+    outOfArea
+      ? `Out-of-area WhatsApp enquiry: neither end is in Greater Belfast or at an airport, so no price was given. The customer was told the team will check it and reply.`
+      : `A WhatsApp customer asked to speak to the team.`,
     ``,
     `Name: ${profileName || "—"}`,
     `WhatsApp: +${phone}`,
@@ -1662,14 +1683,18 @@ async function notifyOwnerOfHandoff(
   }
   lines.push(
     "",
-    assistantPaused
+    outOfArea
+      ? "The assistant is paused for this customer until you hand it back on the dashboard (Owner dashboard → More → WhatsApp chats). It won't restart on its own."
+      : assistantPaused
       ? "The assistant is paused for this customer until you hand it back on the dashboard (or 30 minutes after the last reply)."
       : "The assistant couldn't answer this and told the customer the team will reply. It is still answering them.",
   );
   try {
     const sent = await trySendOwnerOperationalEmail(env, {
       to: env.BOOKING_TO_EMAIL?.trim() || "bookings@myairporttaxini.co.uk",
-      subject: `WhatsApp: ${profileName || `+${phone}`} wants to speak to you`,
+      subject: outOfArea
+        ? `WhatsApp: out-of-area journey to check — ${profileName || `+${phone}`}`
+        : `WhatsApp: ${profileName || `+${phone}`} wants to speak to you`,
       body: lines.join("\n"),
     });
     if (!sent.sent) logEvent("whatsapp_handoff_email_failed", phone);
@@ -2125,7 +2150,7 @@ export async function ownerReplyToWhatsAppChat(
     logEvent("whatsapp_owner_reply_failed", phone, { error: sent.error });
     return { error: `WhatsApp didn't accept the message: ${String(sent.error ?? "unknown error")}`, status: 502 };
   }
-  await store.put(pausedKey(phone), "owner", { expirationTtl: handoffTtlSeconds(env) });
+  await pauseAfterOwnerReply(env, store, phone);
   await cancelWhatsAppFollowUp(store, phone);
   logEvent("whatsapp_owner_reply_sent", phone);
   return { ok: true, assistantPaused: true };
