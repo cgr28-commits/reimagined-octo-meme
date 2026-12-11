@@ -92,6 +92,11 @@ export type WhatsAppConversation = {
   /** How many "Which is your address?" lists were sent per field — a second one sends the quote form instead. */
   addressListsShown?: Partial<Record<WhatsAppAddressField, number>>;
   /**
+   * Addresses the customer already confirmed in this chat (normalised text → Google place id).
+   * Kept across "New quote", so a restored journey isn't confirmed all over again (11 Dec 2026).
+   */
+  knownPlaces?: Record<string, string>;
+  /**
    * False while no evening, night or weekend surcharge is on: the date and time cannot change
    * the price, so the chat does not ask for them and the booking link collects them.
    * Missing means they are asked, as before.
@@ -1362,11 +1367,21 @@ export function buildWhatsAppUnavailableReply(input: {
   noticeHours?: number;
   hasAlternatives: boolean;
   now?: Date;
+  /** Too soon: the real earliest pickup, e.g. "07:30 tomorrow (Sat 12 Dec)" — said at once, with a button. */
+  earliestLabel?: string;
 }): string {
   const date = input.leg === "return" ? input.draft.returnDate : input.draft.outboundDate;
   const time = input.leg === "return" ? input.draft.returnTime : input.draft.outboundTime;
   const when = `${time ?? ""}${date ? ` on ${displayDate(date)}` : ""}`.trim();
   const legLabel = input.leg === "return" ? "return pickup" : "pickup";
+  if ((input.reason === "overnight" || input.reason === "notice") && input.earliestLabel) {
+    // Say the real earliest time straight away, so the customer never guesses times one by one.
+    return (
+      `Sorry, that's too soon for us to confirm a ${legLabel} at ${when}.\n\n` +
+      `The earliest pickup we can take is *${input.earliestLabel}*. ` +
+      `Tap below to get your price for that time, or send me a later time.`
+    );
+  }
   if (input.reason === "overnight") {
     const earliest = earliestOvernightPickup(input.now ?? new Date());
     return (
