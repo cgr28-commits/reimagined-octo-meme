@@ -241,7 +241,7 @@ async function main() {
       }),
     );
 
-    // No WhatsApp credentials → SMS text generated (not accepted, not delivered).
+    // No WhatsApp credentials → WhatsApp fails → offer email; never a text (owner, 11 Dec 2026).
     const smsRes = await handleVoiceSendLink(
       new Request("https://w/voice/send-link", {
         method: "POST",
@@ -251,15 +251,13 @@ async function main() {
       { TRACKING_STORE: store as unknown as KVNamespace, VOICE_ENABLE_BOOKING_TOOLS: "1" },
     );
     const sms = await smsRes.json();
-    assert.equal(sms.messageStatus, "generated");
-    assert.equal(sms.delivered, false);
-    assert.equal(sms.sendBySms, true);
-    assert.match(sms.smsText, /book-quote/);
-    assert.match(sms.sayAfterSmsAccepted, /I've (sent|texted) you a (secure link|WhatsApp)/i);
-    assert.match(sms.sayAfterSmsAccepted, /paid on that link|booking is confirmed/i);
-    assert.doesNotMatch(sms.sayAfterSmsAccepted, /never assign|driver has been assigned|Your driver is confirmed after payment/i);
+    assert.equal(sms.ok, false);
+    assert.equal(sms.whatsappFailed, true);
+    assert.notEqual(sms.sendBySms, true);
+    assert.notEqual(sms.channel, "sms");
+    assert.match(sms.say, /email/i);
+    assert.doesNotMatch(sms.say, /\btext/i);
     assert.match(VOICE_LINK_SENT_SAY, /I've sent you a secure link/);
-    assert.match(sms.sayAfterSmsAccepted, /stay on the line while you book and pay/i);
     assert.match(VOICE_BOOKING_AFTER_PAYMENT_SAY, /paid on that link|booking is confirmed/);
     assert.doesNotMatch(VOICE_BOOKING_AFTER_PAYMENT_SAY, /never assign/i);
 
@@ -311,7 +309,7 @@ async function main() {
       globalThis.fetch = prevFetch;
     }
 
-    // International mobile + channel=sms → offer WhatsApp or email (never UK-07 insistence).
+    // channel=sms is treated as WhatsApp; with WhatsApp unavailable → offer email (never a text).
     const intlRes = await handleVoiceSendLink(
       new Request("https://w/voice/send-link", {
         method: "POST",
@@ -327,7 +325,9 @@ async function main() {
     );
     const intl = await intlRes.json();
     assert.equal(intl.ok, false);
-    assert.match(intl.say, /WhatsApp or email|WhatsApp to your number/i);
+    assert.notEqual(intl.sendBySms, true);
+    assert.match(intl.say, /email/i);
+    assert.doesNotMatch(intl.say, /\btext/i);
     assert.doesNotMatch(intl.say, /landline/i);
 
     // Email channel with mocked outbound mail.
@@ -535,13 +535,14 @@ async function main() {
     assert.match(sms, /manage-booking/);
     assert.match(sms, /MAT-9001|booking/i);
 
-    // Handler SMS fallback path when WhatsApp disabled.
+    // WhatsApp failure → point to our WhatsApp line; never a text (owner, 11 Dec 2026).
     const store = memoryStore();
     // Seed a paid booking record the way the worker stores them is complex;
     // assert source wiring for manage URL + cancel via manage-booking UI.
     const bookingSrc = readFileSync("workers/addresses/src/voice-booking.ts", "utf8");
-    assert.match(bookingSrc, /buildManageBookingUrl/);
-    assert.match(bookingSrc, /messageStatus: "generated"/);
+    assert.match(bookingSrc, /manageToken: booking\.manageBookingToken/);
+    assert.doesNotMatch(bookingSrc, /sendBySms|channel: "sms"/);
+    assert.match(bookingSrc, /07549 815538/);
     assert.match(bookingSrc, /messageStatus: "accepted"/);
     const manageUi = readFileSync("src/app/manage-booking/ManageBookingClient.tsx", "utf8");
     assert.match(manageUi, /cancel/i);

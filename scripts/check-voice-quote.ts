@@ -94,10 +94,11 @@ assert.match(templates, /export function sendQuoteLinkWhatsApp/);
 assert.match(worker, /"\/voice\/send-link"/);
 assert.match(handler, /memoKey\(priced\.record\.id\)/, "Quote is remembered so only phone-made links can be sent");
 assert.match(handler, /const memo = await store\.get<VoiceQuoteMemo>\(memoKey\(quoteId\)/);
-assert.ok(handler.includes("(\\+?44|0)7\\d{9}"), "UK mobiles only");
-assert.match(handler, /sendBySms: true/, "Falls back to a text when WhatsApp can't send");
+assert.doesNotMatch(handler, /sendBySms: true/, "Never sends the booking link by text");
+assert.doesNotMatch(handler, /channel: "sms"/, "Never sends the booking link by text");
+assert.match(handler, /whatsappFailed: true/, "WhatsApp failure offers email instead");
 assert.match(handler, /smsText: smsText\(memo, priced\.bookingUrl\)/);
-console.log("OK  WhatsApp booking link: phone-made quotes only, once each, UK mobiles; SMS backup");
+console.log("OK  WhatsApp booking link: phone-made quotes only, once each; email if WhatsApp fails, never a text");
 
 // Owner 15 Nov 2026: a request-only / short-notice / unavailable time still gets the link, never "too soon".
 if (ok.ok) {

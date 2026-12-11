@@ -53,7 +53,7 @@ async function inbound() {
 
 inbound()
   .then(() => {
-    assert.match(readFileSync("workers/addresses/src/voice-quote.ts", "utf8"), /sayAfterSmsAccepted/);
+    assert.doesNotMatch(readFileSync("workers/addresses/src/voice-quote.ts", "utf8"), /sayAfterSmsAccepted/);
     assert.match(readFileSync("workers/addresses/src/voice-quote.ts", "utf8"), /messageStatus: "accepted"/);
     assert.match(readFileSync("workers/addresses/src/voice-quote.ts", "utf8"), /VOICE_LINK_SENT_WHATSAPP_SAY|VOICE_LINK_SENT_SMS_SAY/);
     assert.match(readFileSync("workers/addresses/src/voice-quote.ts", "utf8"), /VOICE_BOOKING_AFTER_PAYMENT_SAY/);

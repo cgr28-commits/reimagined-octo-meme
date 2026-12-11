@@ -10,7 +10,6 @@ import { voiceQuoteDraft, voiceQuoteSay, type VoiceQuoteInput } from "../shared/
 import {
   VOICE_BOOKING_AFTER_PAYMENT_SAY,
   VOICE_LINK_SENT_EMAIL_SAY,
-  VOICE_LINK_SENT_SMS_SAY,
   VOICE_LINK_SENT_WHATSAPP_SAY,
   VOICE_STAY_ON_LINE_ASK,
 } from "../shared/voice-greeting";
@@ -212,18 +211,18 @@ export async function handleVoiceQuote(request: Request, env: Env): Promise<Resp
   });
 }
 
-function preferredLinkChannel(raw: unknown): "sms" | "whatsapp" | "email" | "auto" {
+/**
+ * Booking links go by WhatsApp or email only — never a text (fonio Send SMS is off, owner 11 Dec 2026).
+ * A caller who asks for a "text" gets WhatsApp instead.
+ */
+function preferredLinkChannel(raw: unknown): "whatsapp" | "email" | "auto" {
   const value = String(raw ?? "")
     .trim()
     .toLowerCase();
-  if (/^(sms|text|txt|message)$/.test(value) || (value.includes("text") && !value.includes("whatsapp"))) return "sms";
+  if (/^(sms|text|txt|message)$/.test(value) || (value.includes("text") && !value.includes("whatsapp"))) return "whatsapp";
   if (/^(whats?app|wa)$/.test(value) || value.includes("whatsapp")) return "whatsapp";
   if (/^(email|e-mail|mail)$/.test(value) || value.includes("email") || value.includes("e-mail")) return "email";
   return "auto";
-}
-
-function isUkMobile(digits: string): boolean {
-  return /^(\+?44|0)7\d{9}$/.test(digits);
 }
 
 function isPlausibleEmail(value: string): boolean {
@@ -272,7 +271,8 @@ async function emailBookingLink(
 /**
  * POST /voice/send-link — send the booking link for a quote this phone line just gave.
  * Quotes from /voice/quote in the last 3 hours only.
- * Pass `channel`: `sms` (UK 07 only) | `whatsapp` (UK or international) | `email` | omit/auto.
+ * Pass `channel`: `whatsapp` (UK or international) | `email` | omit/auto. `sms`/`text` is treated as WhatsApp.
+ * If WhatsApp can't send, the caller is offered email — the link is never sent by text.
  */
 export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppTemplateEnv): Promise<Response> {
   if (!voiceBookingToolsEnabled(env)) {
@@ -300,7 +300,6 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
   if (!memo.bookingUrl) return reply({ ok: false, say: fallback });
 
   const digits = mobile.replace(/[^\d+]/g, "");
-  const ukMobile = isUkMobile(digits);
   const waTo = whatsAppRecipient(digits || mobile);
   const emailOk = isPlausibleEmail(email);
 
@@ -329,33 +328,6 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
       messageStatus: "accepted",
       delivered: false,
       say: afterLinkSay(VOICE_LINK_SENT_EMAIL_SAY),
-    });
-  }
-
-  if (channel === "sms") {
-    if (!ukMobile) {
-      return reply({
-        ok: false,
-        missing: waTo || emailOk ? [] : ["mobile"],
-        say: waTo
-          ? "Texts only go to UK mobiles starting with 07. I can send this on WhatsApp to your number instead — shall I?"
-          : emailOk
-            ? "Texts only go to UK mobiles starting with 07. I can email the link instead — shall I?"
-            : "Texts only go to UK mobiles starting with 07. For an international number I can use WhatsApp or email — which do you prefer?",
-      });
-    }
-    await markVoiceLinkSent(store, digits).catch(() => undefined);
-    return reply({
-      ok: false,
-      sendBySms: true,
-      channel: "sms",
-      messageStatus: "generated",
-      delivered: false,
-      mobile: digits,
-      smsText: smsText(memo, memo.bookingUrl),
-      sayAfterSmsAccepted: afterLinkSay(VOICE_LINK_SENT_SMS_SAY),
-      sayAfterSmsSent: afterLinkSay(VOICE_LINK_SENT_SMS_SAY),
-      say: "One moment — I've prepared a text with your booking link and I'm sending it now.",
     });
   }
 
@@ -397,49 +369,13 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
         preferred: channel,
       }),
     );
-    if (channel === "whatsapp") {
-      if (ukMobile) {
-        await markVoiceLinkSent(store, digits).catch(() => undefined);
-        return reply({
-          ok: false,
-          sendBySms: true,
-          channel: "sms",
-          messageStatus: "generated",
-          delivered: false,
-          mobile: digits,
-          smsText: smsText(memo, memo.bookingUrl),
-          whatsappFailed: true,
-          sayAfterSmsAccepted: afterLinkSay(VOICE_LINK_SENT_SMS_SAY),
-          sayAfterSmsSent: afterLinkSay(VOICE_LINK_SENT_SMS_SAY),
-          say: "WhatsApp didn't go through just now — I've prepared a text with the booking link instead and I'm sending that.",
-        });
-      }
-      return reply({
-        ok: false,
-        say: emailOk
-          ? "WhatsApp didn't go through just now. Shall I email the link instead?"
-          : "WhatsApp didn't go through just now. Can I email the link, or try a different mobile?",
-      });
-    }
-    // auto: WhatsApp failed — UK SMS fallback, else ask email
-    if (ukMobile) {
-      await markVoiceLinkSent(store, digits).catch(() => undefined);
-      return reply({
-        ok: false,
-        sendBySms: true,
-        channel: "sms",
-        messageStatus: "generated",
-        delivered: false,
-        mobile: digits,
-        smsText: smsText(memo, memo.bookingUrl),
-        sayAfterSmsAccepted: afterLinkSay(VOICE_LINK_SENT_SMS_SAY),
-        sayAfterSmsSent: afterLinkSay(VOICE_LINK_SENT_SMS_SAY),
-        say: "One moment — I've prepared a text with your booking link and I'm sending it now.",
-      });
-    }
+    // WhatsApp didn't send: offer email (never a text — fonio Send SMS is off).
     return reply({
       ok: false,
-      say: "I couldn't send WhatsApp just now. Shall I email the booking link instead?",
+      whatsappFailed: true,
+      say: emailOk
+        ? "WhatsApp didn't go through just now. Shall I email the link instead?"
+        : "WhatsApp didn't go through just now. Can I email the link instead, or try a different mobile?",
     });
   }
 
