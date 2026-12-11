@@ -14,6 +14,8 @@
  */
 import { sendCallFollowUpWhatsApp, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 import { appendVoiceCallLog } from "./voice-call-log-store";
+import type { WorkerEmailEnv } from "./worker-email";
+import { callerMobileForLink, sendPromisedQuoteLink, type PromisedLinkResult } from "./voice-promised-link";
 
 export const VOICE_FOLLOWUP_QUEUE_KEY = "voice:followup:queue";
 const LINK_SENT_PREFIX = "voice:link-sent:";
@@ -22,7 +24,7 @@ const KEEP_MS = 2 * 24 * 60 * 60 * 1000;
 const MAX_QUEUE = 100;
 const MAX_SENDS_PER_RUN = 5;
 
-type Env = WhatsAppTemplateEnv & { TRACKING_STORE?: KVNamespace; VOICE_WEBHOOK_SECRET?: string };
+type Env = WhatsAppTemplateEnv & WorkerEmailEnv & { TRACKING_STORE?: KVNamespace; VOICE_WEBHOOK_SECRET?: string };
 
 export type VoiceFollowUpEntry = {
   mobile: string;
@@ -65,6 +67,22 @@ function truthy(value: string): boolean {
 }
 
 /** A UK mobile in the form WhatsApp needs, or "" for landlines / withheld / foreign. */
+/** Fields fonio may put the caller's number in (the mobile they gave first, then caller ID). */
+const MOBILE_FIELDS = [
+  "mobile",
+  "callerMobile",
+  "caller_mobile",
+  "customerMobile",
+  "customer_mobile",
+  "fromNumber",
+  "from_number",
+  "callerNumber",
+  "caller_number",
+  "from",
+  "phone",
+  "personNumber",
+];
+
 export function ukMobileForFollowUp(raw: string): string {
   const digits = raw.replace(/[^\d+]/g, "");
   if (!/^(\+?44|0)7\d{9}$/.test(digits)) return "";
@@ -104,23 +122,10 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
   const input = flatten(await request.json().catch(() => null));
   // Calls reach the assistant diverted from our landline, so caller ID is usually
   // 028 9602 2952. Prefer the mobile the caller gave on the call, then caller ID.
-  const mobile =
-    [
-      "mobile",
-      "callerMobile",
-      "caller_mobile",
-      "customerMobile",
-      "customer_mobile",
-      "fromNumber",
-      "from_number",
-      "callerNumber",
-      "caller_number",
-      "from",
-      "phone",
-      "personNumber",
-    ]
-      .map((key) => ukMobileForFollowUp(pick(input, [key])))
-      .find(Boolean) ?? "";
+  const mobile = MOBILE_FIELDS.map((key) => ukMobileForFollowUp(pick(input, [key]))).find(Boolean) ?? "";
+  // For a promised booking link: any mobile WhatsApp can reach, Irish and international too.
+  const linkMobile =
+    MOBILE_FIELDS.map((key) => callerMobileForLink(pick(input, [key]))).find(Boolean) ?? "";
   const linkSentOnCall = truthy(pick(input, ["bookingLinkSent", "booking_link_sent", "link_sent"]));
   const existingBooking = truthy(pick(input, ["existingBooking", "existing_booking", "about_existing_booking"]));
   const name = pick(input, ["name", "callerName", "caller_name", "firstName"]).slice(0, 40);
@@ -132,6 +137,15 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
   const quoteId = pick(input, ["quoteId", "quote_id"]);
   const bookingReference = pick(input, ["bookingReference", "booking_reference"]);
   const enquiry = enquiryLabel(pickup, destination);
+
+  // Olivia said the booking link was sent: make sure it really was (11 Dec 2026 — she said
+  // "I am sending it now" without calling Send Booking Link). De-duplicated per quote.
+  let promisedLink: PromisedLinkResult | "" = "";
+  if (linkSentOnCall && quoteId && store) {
+    promisedLink = await sendPromisedQuoteLink(env, store, { quoteId, mobile: linkMobile, name, conversationId }).catch(
+      () => "failed" as const,
+    );
+  }
 
   let followUpQueued = false;
   let followUpReason = "";
@@ -166,7 +180,11 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
 
   const outcome = followUpQueued
     ? "follow_up_queued"
-    : linkSentOnCall
+    : promisedLink === "sent"
+      ? "booking_link_sent_after_call"
+      : promisedLink && promisedLink !== "already_sent"
+        ? `link_promised_not_sent:${promisedLink}`
+        : linkSentOnCall
       ? "booking_link_sent"
       : existingBooking
         ? "existing_booking"
