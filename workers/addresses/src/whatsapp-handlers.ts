@@ -102,6 +102,7 @@ import {
   type ClaudeLedDecision,
 } from "../shared/whatsapp-claude-led";
 import { claudeLedClient } from "./whatsapp-claude-led";
+import { describeEarliestPickup, earliestWhatsAppPickup } from "../shared/whatsapp-earliest-pickup";
 import { voiceAddressMatchScore } from "../shared/voice-address-search";
 import { collectVoiceAddressSuggestions } from "./voice-address";
 import { isBelowMinimumShortNoticeLead, isWithinMinimumBookingNotice } from "../shared/booking-notice";
@@ -1061,7 +1062,15 @@ async function handleInboundMessage(
     await store.put(conversationKey(phone), JSON.stringify(conversation), {
       expirationTtl: CONVERSATION_TTL_SECONDS,
     });
-    if (await sendWhatsAppQuoteForm(env, store, phone, conversation, decision.reply || WHATSAPP_QUOTE_FORM_INTRO)) {
+    if (
+      await sendWhatsAppQuoteForm(
+        env,
+        store,
+        phone,
+        conversation,
+        decision.quoteFormIntro || decision.reply || WHATSAPP_QUOTE_FORM_INTRO,
+      )
+    ) {
       return;
     }
   }
@@ -1503,38 +1512,34 @@ export async function checkWhatsAppAvailability(
     ];
     for (const { leg, date, time } of legs) {
       if (!date || !time) continue;
-      // Under the short-notice lead time the website refuses even a request.
-      if (isBelowMinimumShortNoticeLead(date, time, now, settings.minimumShortNoticeLeadHours)) {
-        return {
-          ok: false,
-          leg,
-          reason: "notice",
-          text: buildWhatsAppUnavailableReply({
-            leg,
-            draft,
-            reason: "notice",
-            noticeHours: settings.minimumShortNoticeLeadHours,
-            hasAlternatives: false,
-          }),
-        };
-      }
-      // Overnight (22:00–07:00) the owner can't confirm an early short-notice pickup in time.
-      if (
+      // Too soon: under the short-notice lead time, or overnight (22:00–07:00) when the owner
+      // can't confirm an early short-notice pickup in time. Tell them the real earliest time
+      // at once, with a button for it (11 Dec 2026: Aaron tried 02:10, 02:12, 02:14 first).
+      const belowLead = isBelowMinimumShortNoticeLead(date, time, now, settings.minimumShortNoticeLeadHours);
+      const overnight =
         leg === "outbound" &&
         isWithinMinimumBookingNotice(date, time, now, settings.minimumBookingNoticeHours) &&
-        isPickupTooSoonForOwnerOvernight(date, time, now)
-      ) {
+        isPickupTooSoonForOwnerOvernight(date, time, now);
+      if (belowLead || overnight) {
+        const reason = belowLead ? "notice" : "overnight";
+        const earliest =
+          leg === "outbound"
+            ? earliestWhatsAppPickup(now, settings.minimumShortNoticeLeadHours, settings.minimumBookingNoticeHours)
+            : null;
         return {
           ok: false,
           leg,
-          reason: "overnight",
+          reason,
           text: buildWhatsAppUnavailableReply({
             leg,
             draft,
-            reason: "overnight",
+            reason,
+            noticeHours: settings.minimumShortNoticeLeadHours,
             hasAlternatives: false,
             now,
+            ...(earliest ? { earliestLabel: describeEarliestPickup(earliest, now) } : {}),
           }),
+          ...(earliest ? { buttons: buildWhatsAppAlternativeTimeButtons("outbound", [earliest]) } : {}),
         };
       }
       const closed = await evaluateOwnerNoAvailabilityFromStore(
@@ -1768,6 +1773,17 @@ export async function whatsAppAsksSchedule(store: KVNamespace): Promise<boolean>
   }
 }
 
+/** The earliest bookable pickup right now, for Claude (undefined if settings can't be read). */
+async function whatsAppEarliestPickupLabel(store: KVNamespace, now = new Date()): Promise<string | undefined> {
+  try {
+    const settings = await getBookingSettings(store);
+    const earliest = earliestWhatsAppPickup(now, settings.minimumShortNoticeLeadHours, settings.minimumBookingNoticeHours);
+    return describeEarliestPickup(earliest, now);
+  } catch {
+    return undefined;
+  }
+}
+
 /** One Claude-led turn; null when Claude is unavailable (the rules flow then answers). */
 async function decideWithClaude(
   env: WhatsAppEnv,
@@ -1803,6 +1819,7 @@ async function decideWithClaude(
       eventInfo,
       quoteFormAvailable: whatsAppQuoteFormEnabled(env, phone),
       scheduleUpFront,
+      earliestPickupLabel: await whatsAppEarliestPickupLabel(store),
     });
     const turn = await claudeLedClient.turn(env, context);
     if (!turn) return null;

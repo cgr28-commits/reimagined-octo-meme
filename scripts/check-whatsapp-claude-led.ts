@@ -13,7 +13,16 @@ import {
   type ClaudeLedTurn,
 } from "../shared/whatsapp-claude-led";
 import { whatsAppAddressFieldToCheck } from "../shared/whatsapp-address-check";
-import { newWhatsAppConversation, type WhatsAppConversation } from "../shared/whatsapp-quote-bot";
+import {
+  buildWhatsAppUnavailableReply,
+  newWhatsAppConversation,
+  type WhatsAppConversation,
+} from "../shared/whatsapp-quote-bot";
+import {
+  describeEarliestPickup,
+  earliestWhatsAppPickup,
+  isWhatsAppPickupTooSoon,
+} from "../shared/whatsapp-earliest-pickup";
 
 const now = new Date("2026-11-07T19:45:00Z"); // Saturday
 const turn = (t: Partial<ClaudeLedTurn>): ClaudeLedTurn => ({ reply: "ok", action: "reply", updates: {}, ...t });
@@ -203,6 +212,123 @@ check("Machine button replies stay with the fixed flow", () => {
   assert.equal(isWhatsAppMachineReply("alt out 2026-11-10 06:15"), true);
   assert.equal(isWhatsAppMachineReply("address 1"), true);
   assert.equal(isWhatsAppMachineReply("I need a taxi to the airport"), false);
+});
+
+// ---- Aaron's chat, Fri 11 Dec 2026 01:08: Omagh → Dungannon, "now" ----
+const aaronNow = new Date("2026-12-11T01:08:00Z"); // 01:08 UK time (GMT in December)
+
+check("Aaron: at 01:08 the earliest pickup is worked out once (1-hour lead + overnight rule), not guessed", () => {
+  const earliest = earliestWhatsAppPickup(aaronNow, 1, 12);
+  assert.equal(isWhatsAppPickupTooSoon(earliest.tripDate, earliest.tripTime, aaronNow, 1, 12), false);
+  // Everything he tried was too soon…
+  for (const t of ["01:10", "02:10", "02:12", "02:14"]) {
+    assert.equal(isWhatsAppPickupTooSoon("2026-12-11", t, aaronNow, 1, 12), true, t);
+  }
+  // …and the answer is the morning, not "an hour from now".
+  assert.equal(earliest.tripDate, "2026-12-11");
+  assert.ok(earliest.tripTime >= "07:00" && earliest.tripTime <= "09:00", earliest.tripTime);
+  // The quarter-hour before it is still too soon (it really is the earliest).
+  const [h, m] = earliest.tripTime.split(":").map(Number);
+  const before = new Date(Date.UTC(2026, 11, 11, h!, m! - 15));
+  const t = `${String(before.getUTCHours()).padStart(2, "0")}:${String(before.getUTCMinutes()).padStart(2, "0")}`;
+  assert.equal(isWhatsAppPickupTooSoon("2026-12-11", t, aaronNow, 1, 12), true, t);
+  assert.equal(describeEarliestPickup(earliest, aaronNow), `${earliest.tripTime} today`);
+});
+
+check("Daytime: the earliest pickup is just the lead time ahead, on the quarter hour", () => {
+  const midday = new Date("2026-12-11T12:05:00Z");
+  const earliest = earliestWhatsAppPickup(midday, 1, 12);
+  assert.equal(earliest.tripDate, "2026-12-11");
+  assert.equal(earliest.tripTime, "13:15");
+});
+
+check("Late evening: the earliest pickup the next morning reads 'tomorrow (Sat 12 Dec)'", () => {
+  const late = new Date("2026-12-11T23:30:00Z");
+  const earliest = earliestWhatsAppPickup(late, 1, 12);
+  assert.equal(earliest.tripDate, "2026-12-12");
+  assert.match(describeEarliestPickup(earliest, late), /^\d\d:\d\d tomorrow \(Sat 12 Dec\)$/);
+});
+
+check("Too-soon reply says the real earliest time at once (no 'send me a later time' guessing)", () => {
+  const text = buildWhatsAppUnavailableReply({
+    leg: "outbound",
+    draft: { outboundDate: "2026-12-11", outboundTime: "02:10" },
+    reason: "notice",
+    noticeHours: 1,
+    hasAlternatives: false,
+    now: aaronNow,
+    earliestLabel: "07:30 today",
+  });
+  assert.match(text, /earliest pickup we can take is \*07:30 today\*/);
+  assert.doesNotMatch(text, /1 hours' notice/);
+});
+
+check("Claude is told the earliest pickup, so 'now' gets the real answer straight away", () => {
+  const ctx = buildClaudeLedContext({ conversation: null, message: "Now", now: aaronNow, earliestPickupLabel: "07:30 today" });
+  assert.match(ctx, /Earliest pickup we can take right now: 07:30 today/);
+  assert.match(ctx, /Never record a sooner time/);
+});
+
+check("Aaron: tapping 'New quote' by mistake and restoring the journey doesn't re-confirm both addresses", () => {
+  const confirmed: WhatsAppConversation = {
+    ...newWhatsAppConversation(aaronNow),
+    stage: "confirming",
+    draft: {
+      pickupAddress: "Sallys of Omagh, 33-35 John St, Omagh BT78 1DW",
+      pickupPlaceId: "place-sallys",
+      dropoffAddress: "Tullyleek Precast Concrete, 41 Pomeroy Rd, Dungannon BT70 3AZ",
+      dropoffPlaceId: "place-tullyleek",
+      passengers: 3,
+      suitcases: 0,
+      returnJourney: false,
+    },
+  };
+  const reset = applyClaudeLedTurn(
+    confirmed,
+    turn({ action: "new_quote", reply: "No problem, let's start a new quote. Where would you like to be picked up from?" }),
+    { now: aaronNow },
+  );
+  assert.deepEqual(reset.conversation.draft, {});
+  const restored = applyClaudeLedTurn(
+    reset.conversation,
+    turn({
+      reply: "Grand, same journey then.",
+      updates: {
+        // Claude's spelling differs slightly from the confirmed label — still recognised.
+        pickup: "Sallys of Omagh, 33-35 John St, Omagh, BT78 1DW",
+        dropoff: "Tullyleek Precast Concrete, 41 Pomeroy Rd, Dungannon BT70 3AZ",
+        passengers: 3,
+        suitcases: 0,
+        returnJourney: false,
+      },
+    }),
+    { now: aaronNow, scheduleUpFront: false },
+  );
+  assert.equal(restored.conversation.draft.pickupPlaceId, "place-sallys");
+  assert.equal(restored.conversation.draft.dropoffPlaceId, "place-tullyleek");
+  assert.equal(whatsAppAddressFieldToCheck(restored.conversation, { includePostcoded: true }), null);
+});
+
+check("A different address after a restart is still confirmed with Google", () => {
+  const c: WhatsAppConversation = {
+    ...newWhatsAppConversation(aaronNow),
+    draft: { pickupAddress: "Sallys of Omagh, 33-35 John St, Omagh BT78 1DW", pickupPlaceId: "place-sallys" },
+  };
+  const d = applyClaudeLedTurn(c, turn({ action: "new_quote", updates: { pickup: "Main Street, Strabane BT82 8AR" } }), { now: aaronNow });
+  assert.equal(d.conversation.draft.pickupPlaceId, undefined);
+  assert.equal(whatsAppAddressFieldToCheck(d.conversation, { includePostcoded: true }), "pickupAddress");
+});
+
+check("Aaron: only a town for the drop-off ('Dungannon') sends the quote form to search and pick it", () => {
+  const c: WhatsAppConversation = {
+    ...newWhatsAppConversation(aaronNow),
+    draft: { pickupAddress: "Sallys of Omagh, 33-35 John St, Omagh BT78 1DW", pickupPlaceId: "place-sallys" },
+  };
+  const d = applyClaudeLedTurn(c, turn({ reply: "Lovely, Dungannon.", updates: { dropoff: "Dungannon" } }), { now: aaronNow });
+  assert.equal(d.sendQuoteForm, true);
+  assert.match(d.quoteFormIntro ?? "", /exact drop-off address in Dungannon/);
+  // If the form can't go, the plain question is the reply.
+  assert.match(d.reply, /full address you're going to in Dungannon/);
 });
 
 console.log(`\n${passed} Claude-led chat checks passed`);

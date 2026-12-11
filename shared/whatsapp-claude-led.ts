@@ -15,6 +15,7 @@ import {
   completeAirportLegs,
   describeWhatsAppDraft,
   newWhatsAppConversation,
+  isWhatsAppTownOnlyAddress,
   nextMissingField,
   setAirportSide,
   conversationAsksSchedule,
@@ -260,7 +261,32 @@ export type ClaudeLedDecision = WhatsAppBotDecision & {
   cancelBooking?: boolean;
   /** Send the in-WhatsApp quote form (when it's on for this customer); `reply` is its message. */
   sendQuoteForm?: boolean;
+  /** Message on the quote form (when it differs from the reply sent if the form can't go). */
+  quoteFormIntro?: string;
 };
+
+const placeKey = (address: string) => address.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** Every address confirmed so far in this chat (kept across a new quote), newest 12. */
+export function rememberConfirmedPlaces(conversation: WhatsAppConversation): Record<string, string> {
+  const known: Record<string, string> = { ...(conversation.knownPlaces ?? {}) };
+  const { draft } = conversation;
+  if (draft.pickupAddress && draft.pickupPlaceId) known[placeKey(draft.pickupAddress)] = draft.pickupPlaceId;
+  if (draft.dropoffAddress && draft.dropoffPlaceId) known[placeKey(draft.dropoffAddress)] = draft.dropoffPlaceId;
+  return Object.fromEntries(Object.entries(known).slice(-12));
+}
+
+/** Give back the Google place of any address the customer already confirmed in this chat. */
+export function restoreConfirmedPlaces(draft: WhatsAppQuoteDraft, known: Record<string, string>) {
+  if (draft.pickupAddress && !draft.pickupPlaceId) {
+    const id = known[placeKey(draft.pickupAddress)];
+    if (id) draft.pickupPlaceId = id;
+  }
+  if (draft.dropoffAddress && !draft.dropoffPlaceId) {
+    const id = known[placeKey(draft.dropoffAddress)];
+    if (id) draft.dropoffPlaceId = id;
+  }
+}
 
 /** Turn Claude's reading of the message into the bot's decision. */
 export function applyClaudeLedTurn(
@@ -297,11 +323,17 @@ export function applyClaudeLedTurn(
     // No price yet, or the one-time offer was already made: Claude's words only.
     return { conversation, reply: turn.reply, action: "none" };
   }
+  const knownPlaces = rememberConfirmedPlaces(before);
   if (turn.action === "new_quote") {
+    const addressChecked = before.addressChecked;
     conversation = newWhatsAppConversation(now);
+    if (addressChecked?.length) conversation.addressChecked = addressChecked;
   }
 
   const changed = applyClaudeLedUpdates(conversation.draft, turn.updates);
+  // An address they already confirmed in this chat keeps its confirmation (no second "Is this right?").
+  restoreConfirmedPlaces(conversation.draft, knownPlaces);
+  if (Object.keys(knownPlaces).length) conversation.knownPlaces = knownPlaces;
   // A priced or summarised journey that changes needs confirming (and pricing) again.
   if (changed && conversation.stage !== "collecting") {
     conversation.stage = "collecting";
@@ -319,6 +351,24 @@ export function applyClaudeLedTurn(
     for (const field of problem.clear ?? []) delete conversation.draft[field as keyof WhatsAppQuoteDraft];
     conversation.stage = "collecting";
     conversation.awaiting = problem.ask ?? problem.clear?.[0];
+    // Only a town for an address (e.g. "Dungannon"): send the quote form so they can search
+    // and pick the exact address, rather than type it again (owner, 11 Dec 2026). If the form
+    // can't be sent, the question below goes instead.
+    const townField = (["pickupAddress", "dropoffAddress"] as const).find(
+      (f) => problem.ask === f && isWhatsAppTownOnlyAddress(conversation.draft[f]),
+    );
+    if (townField) {
+      const town = conversation.draft[townField]!;
+      return {
+        conversation,
+        reply: problem.message,
+        action: "none",
+        sendQuoteForm: true,
+        quoteFormIntro:
+          `Thanks! To get the exact ${townField === "pickupAddress" ? "pickup" : "drop-off"} address in ${town}, ` +
+          `tap below and search for it, then pick it from the list. Your price will come straight back here.`,
+      };
+    }
     return { conversation, reply: problem.message, action: "none" };
   }
 
@@ -393,6 +443,8 @@ export function buildClaudeLedContext(input: {
   quoteFormAvailable?: boolean;
   /** False = the date and time are not needed before the price (no time-based surcharge is on). */
   scheduleUpFront?: boolean;
+  /** The earliest pickup bookable right now, e.g. "07:30 tomorrow (Sat 12 Dec)". */
+  earliestPickupLabel?: string;
   now?: Date;
 }): string {
   const now = input.now ?? new Date();
@@ -424,6 +476,9 @@ export function buildClaudeLedContext(input: {
     missing.length ? `Still needed for a price: ${missing.join(", ")}.` : "",
     input.scheduleUpFront === false
       ? "Date and time: not needed for a price at the moment. Do not ask for them. The customer chooses them on the booking link. If they give a date or time anyway, record it in updates."
+      : "",
+    input.earliestPickupLabel
+      ? `Earliest pickup we can take right now: ${input.earliestPickupLabel}. If the customer wants a pickup sooner than that (e.g. "now", "asap", in an hour), tell them straight away that the earliest we can do is ${input.earliestPickupLabel}, and ask if that works or if they'd like a later time. Never record a sooner time or suggest they try sooner times.`
       : "",
     c?.lastQuoteAmountLabel ? `Price already sent: ${c.lastQuoteAmountLabel}.` : "",
     c?.discountOffered ? "The one-time 5% book-now offer has already been sent for this journey." : "",
