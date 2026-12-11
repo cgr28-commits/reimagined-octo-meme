@@ -103,6 +103,7 @@ import {
 } from "../shared/whatsapp-claude-led";
 import { claudeLedClient } from "./whatsapp-claude-led";
 import { describeEarliestPickup, earliestWhatsAppPickup } from "../shared/whatsapp-earliest-pickup";
+import { isWhatsAppOutOfAreaJourney, WHATSAPP_OUT_OF_AREA_REPLY } from "../shared/whatsapp-service-area";
 import { voiceAddressMatchScore } from "../shared/voice-address-search";
 import { collectVoiceAddressSuggestions } from "./voice-address";
 import { isBelowMinimumShortNoticeLead, isWithinMinimumBookingNotice } from "../shared/booking-notice";
@@ -1154,6 +1155,16 @@ async function handleInboundMessage(
   let quoteBanner = false;
   // Only set when asking for a journey detail; the quote/discount/handoff paths never carry one.
   let list: WhatsAppReplyList | undefined = decision.list;
+
+  // Neither end in Greater Belfast or at an airport (e.g. Omagh → Dungannon): no instant
+  // price — the details go to the owner to decide (owner, 11 Dec 2026; WhatsApp only).
+  if (decision.action === "quote" && isWhatsAppOutOfAreaJourney(conversation.draft)) {
+    decision = { ...decision, action: "handoff" };
+    text = WHATSAPP_OUT_OF_AREA_REPLY;
+    buttons = undefined;
+    list = undefined;
+    logEvent("whatsapp_out_of_area_handoff", phone);
+  }
 
   if (decision.action === "handoff") {
     if (isTeamPhone) {

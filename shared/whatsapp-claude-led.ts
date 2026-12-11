@@ -27,6 +27,7 @@ import {
   type WhatsAppQuoteField,
 } from "./whatsapp-quote-bot";
 import { todayLondonDate } from "./uk-time";
+import { isWhatsAppOutOfAreaJourney } from "./whatsapp-service-area";
 
 export const CLAUDE_LED_ACTIONS = [
   "reply",
@@ -479,6 +480,9 @@ export function buildClaudeLedContext(input: {
       : "",
     input.earliestPickupLabel
       ? `Earliest pickup we can take right now: ${input.earliestPickupLabel}. If the customer wants a pickup sooner than that (e.g. "now", "asap", in an hour), tell them straight away that the earliest we can do is ${input.earliestPickupLabel}, and ask if that works or if they'd like a later time. Never record a sooner time or suggest they try sooner times.`
+      : "",
+    isWhatsAppOutOfAreaJourney(draft)
+      ? "Service area: neither end of this journey is in Greater Belfast or at an airport, so there is no instant price. Still collect the details as normal, but don't promise a fixed price or a booking; once everything is known, the system passes it to the team to check and reply."
       : "",
     c?.lastQuoteAmountLabel ? `Price already sent: ${c.lastQuoteAmountLabel}.` : "",
     c?.discountOffered ? "The one-time 5% book-now offer has already been sent for this journey." : "",

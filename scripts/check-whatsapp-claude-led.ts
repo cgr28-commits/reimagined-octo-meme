@@ -23,6 +23,7 @@ import {
   earliestWhatsAppPickup,
   isWhatsAppPickupTooSoon,
 } from "../shared/whatsapp-earliest-pickup";
+import { isWhatsAppOutOfAreaJourney } from "../shared/whatsapp-service-area";
 
 const now = new Date("2026-11-07T19:45:00Z"); // Saturday
 const turn = (t: Partial<ClaudeLedTurn>): ClaudeLedTurn => ({ reply: "ok", action: "reply", updates: {}, ...t });
@@ -329,6 +330,44 @@ check("Aaron: only a town for the drop-off ('Dungannon') sends the quote form to
   assert.match(d.quoteFormIntro ?? "", /exact drop-off address in Dungannon/);
   // If the form can't go, the plain question is the reply.
   assert.match(d.reply, /full address you're going to in Dungannon/);
+});
+
+check("Service area: Omagh → Dungannon (neither end in Greater Belfast or an airport) is not priced", () => {
+  const out = (pickupAddress: string, dropoffAddress: string, extra: Record<string, unknown> = {}) =>
+    isWhatsAppOutOfAreaJourney({ pickupAddress, dropoffAddress, ...extra });
+  assert.equal(
+    out("Sallys of Omagh, 33-35 John St, Omagh BT78 1DW", "Tullyleek Precast Concrete, 41 Pomeroy Rd, Dungannon BT70 3AZ"),
+    true,
+  );
+  assert.equal(out("Main Street, Strabane BT82 8AR", "Hill Street, Newry BT34 1AR"), true);
+  assert.equal(out("O'Connell Street, Dublin 1, D01 F5P2, Ireland", "Clanbrassil Street, Dundalk, Co. Louth, Ireland"), true);
+  // One end in Greater Belfast: priced as normal.
+  assert.equal(out("Hill Street, Newry BT34 1AR", "Royal Avenue, Belfast BT1 1DA"), false);
+  assert.equal(out("Church Street, Ballymena BT43 6DD", "High Street, Omagh BT78 1BQ"), false);
+  assert.equal(out("7 Glen Manor Road, Glengormley BT36 7FU", "Shipquay Street, Derry BT48 6DQ"), false);
+  // One end at an airport: priced as normal.
+  assert.equal(out("Hill Street, Newry BT34 1AR", "Dublin Airport", { airportCode: "DUB", fromAirport: false }), false);
+  assert.equal(out("City of Derry Airport", "Main Street, Strabane BT82 8AR", { airportCode: "LDY", fromAirport: true }), false);
+  // Not both known yet: no decision.
+  assert.equal(isWhatsAppOutOfAreaJourney({ pickupAddress: "Omagh BT78" }), false);
+});
+
+check("Claude is told an out-of-area journey has no instant price (so it never promises one)", () => {
+  const ctx = buildClaudeLedContext({
+    conversation: {
+      ...newWhatsAppConversation(aaronNow),
+      draft: { pickupAddress: "John St, Omagh BT78 1DW", dropoffAddress: "Pomeroy Rd, Dungannon BT70 3AZ" },
+    },
+    message: "how much",
+    now: aaronNow,
+  });
+  assert.match(ctx, /no instant price/);
+  const inArea = buildClaudeLedContext({
+    conversation: { ...newWhatsAppConversation(aaronNow), draft: { pickupAddress: "Royal Avenue, Belfast BT1 1DA", dropoffAddress: "John St, Omagh BT78 1DW" } },
+    message: "how much",
+    now: aaronNow,
+  });
+  assert.doesNotMatch(inArea, /no instant price/);
 });
 
 console.log(`\n${passed} Claude-led chat checks passed`);
