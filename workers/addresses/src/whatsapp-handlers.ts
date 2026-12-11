@@ -64,6 +64,7 @@ import {
   newWhatsAppConversation,
   nextMissingField,
   parseWhatsAppMenuChoice,
+  WHATSAPP_BUTTONS,
   WHATSAPP_QUOTED_BUTTONS,
   whatsAppDraftToQuoteBody,
   whatsAppNeedsSevenSeater,
@@ -87,8 +88,12 @@ import {
   buildWhatsAppAddressPrompt,
   buildWhatsAppAddressRetry,
   clearStaleWhatsAppPlaces,
+  buildWhatsAppStaleAddressTapReply,
   hasFullPostcode,
+  isStaleWhatsAppAddressTap,
+  newWhatsAppAddressCheckTag,
   parseWhatsAppAddressReply,
+  parseWhatsAppAddressTap,
   whatsAppAddressFieldToCheck,
   whatsAppAddressNotFoundReply,
   whatsAppFullAddress,
@@ -857,6 +862,10 @@ async function handleInboundMessage(
 
   await recordDiag(store, { lastMessageAt: nowIso() });
   const skip = (reason: string) => recordDiag(store, { lastSkip: { at: nowIso(), reason } });
+  // A tap on one of our address lists carries the list's tag ("address 2 ~pab3d"): kept
+  // aside so the chat log and everything below see just "address 2".
+  const addressTap = message.text ? parseWhatsAppAddressTap(message.text) : null;
+  if (addressTap) message = { ...message, text: addressTap.text };
 
   // Reactions, deleted messages and stickers need no reply: logged for the dashboard only.
   // They used to get "Sorry, I can only read text messages" (customer chat, 7 Nov 2026).
@@ -975,6 +984,20 @@ async function handleInboundMessage(
   }
 
   const stored = await store.get<WhatsAppConversation>(conversationKey(phone), "json");
+  // A tap on an address list from earlier in the chat (the choice was already made, or a
+  // newer list is waiting): nothing changes, and the customer is told what's kept. It used
+  // to change the address back (Sara's chat, 5 Dec 2026).
+  if (addressTap && isStaleWhatsAppAddressTap(addressTap, stored?.addressCheck)) {
+    logEvent("whatsapp_address_stale_tap", phone, { tag: addressTap.tag ?? "none" });
+    const confirming = stored?.stage === "confirming";
+    await reply(
+      env,
+      phone,
+      buildWhatsAppStaleAddressTapReply(stored, addressTap),
+      confirming ? [WHATSAPP_BUTTONS.yes, WHATSAPP_BUTTONS.newQuote] : undefined,
+    );
+    return;
+  }
   let existing = stored;
   // Answer to "Is this the right address?": a tapped match goes on the quote, "no" asks
   // again for the full address, anything else is handled as normal journey text.
@@ -1072,7 +1095,13 @@ async function handleInboundMessage(
     (decision.action === "answer" || decision.action === "none" || decision.action === "quote") &&
     whatsAppAddressCheckEnabled(env, phone)
   ) {
-    const field = whatsAppAddressFieldToCheck(conversation, { includePostcoded: claudeLed });
+    // Every address is confirmed in a Claude-led chat, including on turns Claude doesn't
+    // read (a tapped list choice, the website's prefilled request). Keyed on this turn
+    // only, a destination with a postcode went unchecked until the customer's next message,
+    // then "Is this the right destination?" came out of the blue (Sara's chat, 5 Dec 2026).
+    const field = whatsAppAddressFieldToCheck(conversation, {
+      includePostcoded: whatsAppClaudeLedEnabled(env, phone),
+    });
     if (field) {
       const check = await lookUpWhatsAppAddress(env, store, phone, conversation, field);
       const typed = conversation.draft[field]!.trim();
@@ -1127,13 +1156,14 @@ async function handleInboundMessage(
           }
         }
         conversation.addressListsShown = { ...conversation.addressListsShown, [field]: listsShown + 1 };
-        conversation.addressCheck = check;
+        const taggedCheck: WhatsAppAddressCheck = { ...check, tag: newWhatsAppAddressCheckTag(field) };
+        conversation.addressCheck = taggedCheck;
         conversation.stage = "collecting";
         await store.put(conversationKey(phone), JSON.stringify(conversation), {
           expirationTtl: CONVERSATION_TTL_SECONDS,
         });
         logEvent("whatsapp_address_check", phone, { options: check.options.length });
-        const prompt = buildWhatsAppAddressPrompt(check);
+        const prompt = buildWhatsAppAddressPrompt(taggedCheck);
         await reply(env, phone, prompt.text, prompt.buttons, prompt.list);
         return;
       }

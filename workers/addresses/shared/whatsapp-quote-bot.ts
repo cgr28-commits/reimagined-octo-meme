@@ -53,6 +53,11 @@ export type WhatsAppAddressCheck = {
   field: WhatsAppAddressField;
   typed: string;
   options: WhatsAppAddressOption[];
+  /**
+   * Marks the buttons/list sent for this check ("p" or "d" + a few letters), so a tap on an
+   * older list can be told apart from an answer to this one (Sara's chat, 5 Dec 2026).
+   */
+  tag?: string;
 };
 
 /** A confirmed address: applied to the draft with its Google place. */

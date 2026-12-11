@@ -62,7 +62,68 @@ export function clearStaleWhatsAppPlaces(conversation: WhatsAppConversation, bef
 }
 
 const ADDRESS_NONE = "address none";
-const addressChoiceId = (index: number) => `txt:address ${index + 1}`;
+const tagSuffix = (tag?: string) => (tag ? ` ~${tag}` : "");
+const addressChoiceId = (index: number, tag?: string) => `txt:address ${index + 1}${tagSuffix(tag)}`;
+const addressNoneId = (tag?: string) => `txt:${ADDRESS_NONE}${tagSuffix(tag)}`;
+
+/** A new tag for an address check: "p"/"d" (which address) + 4 random letters/digits. */
+export function newWhatsAppAddressCheckTag(field: WhatsAppAddressField, random: () => number = Math.random): string {
+  const letters = "abcdefghijkmnpqrstuvwxyz23456789";
+  let out = field === "pickupAddress" ? "p" : "d";
+  for (let i = 0; i < 4; i++) out += letters[Math.floor(random() * letters.length)]!;
+  return out;
+}
+
+export type WhatsAppAddressTap = {
+  /** The command without its tag: "address 2" or "address none". */
+  text: string;
+  /** The tag of the list it came from (lists sent before 5 Dec 2026 have none). */
+  tag?: string;
+  /** Which address that list was for, when the tag says. */
+  field?: WhatsAppAddressField;
+};
+
+/**
+ * A tap on one of our address buttons/lists ("address 2 ~pab3d"), or null for anything
+ * else — typed words, other buttons. Typed "2" is not a tap.
+ */
+export function parseWhatsAppAddressTap(text: string): WhatsAppAddressTap | null {
+  const m = text.trim().match(/^(address (?:\d|none))(?: ~([pd][a-z0-9]{2,8}))?$/i);
+  if (!m) return null;
+  const tag = m[2]?.toLowerCase();
+  return {
+    text: m[1]!.toLowerCase(),
+    ...(tag ? { tag, field: tag.startsWith("p") ? ("pickupAddress" as const) : ("dropoffAddress" as const) } : {}),
+  };
+}
+
+/**
+ * Whether a tap answers the check that is waiting now. A tap with no check waiting, or
+ * from a different (older) list, is stale: it must not change the journey. Untagged taps
+ * (lists sent before tags existed) still answer a waiting check.
+ */
+export function isStaleWhatsAppAddressTap(tap: WhatsAppAddressTap, pending: WhatsAppAddressCheck | undefined): boolean {
+  if (!pending) return true;
+  if (!tap.tag || !pending.tag) return false;
+  return tap.tag !== pending.tag;
+}
+
+/** Reply to a tap on an old address list: nothing changes, and the customer is told so. */
+export function buildWhatsAppStaleAddressTapReply(
+  conversation: WhatsAppConversation | null,
+  tap: WhatsAppAddressTap,
+): string {
+  const field = tap.field;
+  const kept = field ? conversation?.draft[field]?.trim() : undefined;
+  const which = field === "pickupAddress" ? "pickup" : "destination";
+  const lead = kept
+    ? `That list was from earlier, so I've kept your ${which} address as:\n\n📍 ${kept}`
+    : "That list was from earlier, so I haven't changed anything.";
+  if (conversation?.stage === "confirming") {
+    return `${lead}\n\nReply *YES* to get your fixed price, or tell me what to change.`;
+  }
+  return `${lead}\n\nIf you need a different address, just type it here.`;
+}
 
 export type WhatsAppAddressPrompt = { text: string; buttons?: WhatsAppBotButton[]; list?: WhatsAppBotList };
 
@@ -73,8 +134,8 @@ export function buildWhatsAppAddressPrompt(check: WhatsAppAddressCheck): WhatsAp
     return {
       text: `Is this the right ${which} address?\n\n📍 ${check.options[0]!.address}`,
       buttons: [
-        { id: addressChoiceId(0), title: "✅ Yes, that's right" },
-        { id: `txt:${ADDRESS_NONE}`, title: "✏️ No, change it" },
+        { id: addressChoiceId(0, check.tag), title: "✅ Yes, that's right" },
+        { id: addressNoneId(check.tag), title: "✏️ No, change it" },
       ],
     };
   }
@@ -87,12 +148,12 @@ export function buildWhatsAppAddressPrompt(check: WhatsAppAddressCheck): WhatsAp
         ...check.options.map((o, i) => {
           const [first, ...rest] = o.address.split(",");
           return {
-            id: addressChoiceId(i),
+            id: addressChoiceId(i, check.tag),
             title: `${i + 1}. ${first!.trim()}`.slice(0, 24),
             ...(rest.length ? { description: rest.join(",").trim().slice(0, 72) } : {}),
           };
         }),
-        { id: `txt:${ADDRESS_NONE}`, title: "None of these" },
+        { id: addressNoneId(check.tag), title: "None of these" },
       ],
     },
   };
@@ -113,7 +174,7 @@ export function parseWhatsAppAddressReply(
   text: string,
   check: WhatsAppAddressCheck,
 ): { kind: "pick"; option: WhatsAppAddressOption } | { kind: "none" } | null {
-  const t = text.replace(/[*_~]/g, "").trim().toLowerCase().replace(/[.!]+$/, "");
+  const t = (parseWhatsAppAddressTap(text)?.text ?? text).replace(/[*_~]/g, "").trim().toLowerCase().replace(/[.!]+$/, "");
   // "address 2" (the list), or typed: "2", "Number 2", "option 2", "no. 2", "the second one".
   const ordinals: Record<string, number> = { first: 1, second: 2, third: 3, "1st": 1, "2nd": 2, "3rd": 3 };
   const m =

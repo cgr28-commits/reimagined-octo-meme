@@ -442,5 +442,5 @@ export function buildClaudeLedContext(input: {
 /** Whether a message is a machine button reply the rules flow should keep handling. */
 export function isWhatsAppMachineReply(text: string): boolean {
   const t = text.trim().toLowerCase();
-  return /^alt (out|ret) \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(t) || /^address (\d|none)$/.test(t);
+  return /^alt (out|ret) \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(t) || /^address (\d|none)(?: ~[pd][a-z0-9]{2,8})?$/.test(t);
 }
