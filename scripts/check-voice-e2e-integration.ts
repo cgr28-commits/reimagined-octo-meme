@@ -219,7 +219,7 @@ async function main() {
     });
     assert.match(say, /55 pounds/);
     assert.match(say, /quotation|secure link/i);
-    assert.match(say, /text, WhatsApp, or email/i);
+    assert.match(say, /WhatsApp or email/i);
     assert.doesNotMatch(say, /That's grand|non-refundable/i);
     assert.doesNotMatch(say, /surcharge|night|weekend/i);
     assert.equal(whatsAppQuoteLinkHours(draft.draft, now), 24);

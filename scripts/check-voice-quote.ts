@@ -61,7 +61,7 @@ if (ok.ok) {
   assert.match(say, /144 pounds one way/);
   assert.match(say, /60 minutes/);
   assert.match(say, /quotation|secure link/i);
-  assert.match(say, /text, WhatsApp, or email/i);
+  assert.match(say, /WhatsApp or email/i);
   assert.doesNotMatch(say, /That's grand/i);
   assert.doesNotMatch(say, /non-refundable|cancel more than 24 hours/i, "Do not volunteer cancellation on the quote");
   assert.doesNotMatch(say, /10 minutes/, "Airport pickup only mentions airport waiting");
@@ -103,10 +103,10 @@ console.log("OK  WhatsApp booking link: phone-made quotes only, once each, UK mo
 if (ok.ok) {
   const req = voiceQuoteSay({ amount: 60, draft: ok.draft, requestOnly: true, shortNotice: true });
   assert.match(req, /confirmation email/);
-  assert.match(req, /text, WhatsApp, or email/);
+  assert.match(req, /WhatsApp or email/);
   assert.doesNotMatch(req, /too soon|bit soon|guarantee|team will confirm/i);
   const soon = voiceQuoteSay({ amount: 60, draft: ok.draft, requestOnly: false, shortNotice: true });
-  assert.match(soon, /text, WhatsApp, or email/);
+  assert.match(soon, /WhatsApp or email/);
   console.log("OK  never turned away: request-only and short-notice quotes still offer the booking link");
 }
 
