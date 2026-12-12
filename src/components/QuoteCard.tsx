@@ -898,6 +898,25 @@ function QuoteCard({
 }: QuoteCardProps) {
   preloadQuoteResultVehicleImages();
   const cardRef = useRef<HTMLDivElement>(null);
+  // Phone return quotes (owner, 12 Dec 2026): remember the fare box height so the same space stays
+  // reserved while a newly picked vehicle's fare loads; otherwise the vehicle list jumps (~180px).
+  const returnBreakdownHeightRef = useRef(0);
+  const returnBreakdownObserverRef = useRef<ResizeObserver | null>(null);
+  const measureReturnBreakdown = useCallback((node: HTMLDivElement | null) => {
+    returnBreakdownObserverRef.current?.disconnect();
+    returnBreakdownObserverRef.current = null;
+    if (!node) return;
+    const remember = () => {
+      const height = node.getBoundingClientRect().height;
+      if (height > 0) returnBreakdownHeightRef.current = height;
+    };
+    remember();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(remember);
+      observer.observe(node);
+      returnBreakdownObserverRef.current = observer;
+    }
+  }, []);
   /** Fare shown before date and time, so checkout can confirm a later change. */
   const provisionalQuotedAmountRef = useRef<number | null>(null);
   const step1JourneyRef = useRef<HTMLDivElement>(null);
@@ -9873,10 +9892,18 @@ function QuoteCard({
           ) : null}
         </div>
         {presentation === "homepage" && returnJourney && openWebsiteFareBreakdown && !isVehiclePersonalQuote ? (
-          <div className="rounded-xl border border-white/15 bg-white/5 px-3 py-2.5 md:hidden" data-homepage-return-breakdown>
+          <div ref={measureReturnBreakdown} className="rounded-xl border border-white/15 bg-white/5 px-3 py-2.5 md:hidden" data-homepage-return-breakdown>
             <PromotionalPriceBreakdown alwaysShow breakdown={openWebsiteFareBreakdown}
               service={expressSelection.service ?? "drop-off"}
               freeAirportAccessSelected={expressSelection.eligible && expressSelection.feeGbp === 0} />
+          </div>
+        ) : presentation === "homepage" && returnJourney && !isVehiclePersonalQuote && useOpenWebsitePromoPricing &&
+          journeyFareParts.journeyFareGbp == null && !serverQuoteUnavailable && returnBreakdownHeightRef.current > 0 ? (
+          // Same box and height while the new vehicle's return fare loads: no old figures, nothing moves.
+          <div className="flex items-center justify-center rounded-xl border border-white/15 bg-white/5 px-3 py-2.5 md:hidden"
+            style={{ minHeight: returnBreakdownHeightRef.current }} data-homepage-return-breakdown-pending
+            role="status" aria-busy="true">
+            <span className="text-xs font-semibold text-white/75">Updating your fare…</span>
           </div>
         ) : null}
         {isVehiclePersonalQuote ? null : renderPriceBreakdownCollapsible()}

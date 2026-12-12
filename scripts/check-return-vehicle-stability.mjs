@@ -15,6 +15,10 @@ const results=[];
 // Optional diagnostic subset only; the required Homepage review uses the full matrix.
 const widths=process.env.VEHICLE_STABILITY_WIDTHS?.split(',').map(Number) || [320,360,375,390,430,1280];
 assert.ok(widths.every(width=>[320,360,375,390,430,1280].includes(width)));
+// Slow-connection mode (owner, 12 Dec 2026): VEHICLE_STABILITY_SLOW=1 holds each new vehicle's fare for
+// 4 seconds instead of 450ms and, in Chromium, throttles the page's network to a slow mobile connection.
+const slow=process.env.VEHICLE_STABILITY_SLOW==='1';
+const pendingMs=slow?4000:450;
 try {
  for (const width of widths) for (const returning of [false,true]) {
   const context=await browser.newContext({viewport:{width,height:900},reducedMotion:'reduce'});
@@ -72,6 +76,12 @@ try {
   assert.doesNotMatch(demand.text,/\d+\s*%|percent|booked|fully|sold out/i,`${width}px: demand indicator must not show percentages or booking claims`);
   await page.locator('[data-quote-vehicle-options-heading]').scrollIntoViewIfNeeded();
   const measured=[];
+  // Slow connection from the moment the quote is on screen, so every vehicle change recalculates over it.
+  if(slow&&engine==='chromium') {
+   const cdp=await context.newCDPSession(page);
+   await cdp.send('Network.enable');
+   await cdp.send('Network.emulateNetworkConditions',{offline:false,latency:400,downloadThroughput:50*1024,uploadThroughput:20*1024});
+  }
   for(const [id,vehicle] of [['estate',ESTATE_VEHICLE],['executive',EXECUTIVE_VEHICLE],['minibus',MINIBUS_VEHICLE]]) {
    // Paired main/PR677 runs: scrollIntoViewIfNeeded can leave Minibus under the
    // fixed header (360px WebKit / 375px Chromium). Playwright then scrolls
@@ -87,6 +97,10 @@ try {
     return {y:scrollY,heading:measure('[data-quote-vehicle-options-heading]'),option:measure(`[data-vehicle-category="${id}"]`),art:measure('[data-quote-result-art]'),price:measure('[data-quote-result-price]'),fare:measure('[data-quote-fare-status]'),fareStatus:document.querySelector('[data-quote-fare-status]')?.getAttribute('data-quote-fare-status'),action:measure('[data-quote-result-main-action]'),documentHeight:document.documentElement.scrollHeight};
    },id);
    const before=await layout();
+   // Every vehicle choice's position once the tap has been handled (the selected card's own expand/collapse
+   // happens on the tap itself), to prove none moves while the new fare loads, so a second tap can never land
+   // on a different vehicle than the one the customer can see.
+   const cardRects=()=>page.evaluate(()=>[...document.querySelectorAll('[data-vehicle-category]')].filter(el=>el.getBoundingClientRect().height>0).map(el=>{const r=el.getBoundingClientRect();return {id:el.getAttribute('data-vehicle-category'),top:r.top,left:r.left,x:r.x+r.width/2,y:r.y+Math.min(r.height/2,24)};}));
    await page.evaluate(()=>{
     window.vehicleFrames=[];
     window.vehiclePhase='click';
@@ -94,9 +108,26 @@ try {
    });
    await page.locator(`[data-vehicle-category="${id}"]`).click();
    const clicked=await layout();
+   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+   const cardsBefore=await cardRects();
    await page.evaluate(()=>{window.vehiclePhase='pending';});
-   await page.waitForTimeout(450);
+   await page.waitForTimeout(pendingMs);
    const pendingLayout=await layout();
+   const cardsPending=await cardRects();
+   for(const card of cardsBefore) {
+    const now=cardsPending.find(c=>c.id===card.id);
+    assert.ok(now&&Math.abs(now.top-card.top)<=2&&Math.abs(now.left-card.left)<=2,`${width}px ${returning?'return':'one-way'} ${id}: ${card.id} choice must stay put while the fare loads`);
+    // Only points a customer can actually tap: inside the viewport and not under a fixed or sticky bar (header, progress, price).
+    const hit=await page.evaluate(({x,y,cardId})=>{
+     if(y<0||y>innerHeight) return 'offscreen';
+     const el=document.elementFromPoint(x,y);
+     if(!el) return 'offscreen';
+     for(let n=el;n&&n!==document.body;n=n.parentElement) if(['fixed','sticky'].includes(getComputedStyle(n).position)&&!n.closest(`[data-vehicle-category="${cardId}"]`)) return 'covered';
+     return Boolean(el.closest(`[data-vehicle-category="${cardId}"]`));
+    },{x:card.x,y:card.y,cardId:card.id});
+    assert.ok(hit!==false,`${width}px ${returning?'return':'one-way'} ${id}: a tap where ${card.id} was shown must still select ${card.id}`);
+   }
+   if(returning&&width<768) assert.equal(await page.locator('[data-homepage-return-breakdown-pending]').isVisible(),true,`${width}px return ${id}: the fare box keeps its space while the new fare loads`);
    assert.ok(['pending','updating'].includes(pendingLayout.fareStatus),'selected vehicle must await its held authoritative response');
    if(returning) assert.equal(await page.locator(width < 768 ? '[data-homepage-return-breakdown]' : '[data-homepage-return-breakdown-desktop]').count(),0,'must exercise the pending-fare layout');
    const confirmedResponse=page.waitForResponse(response=>new URL(response.url()).pathname==='/quote/calculate' && response.request().postDataJSON()?.vehicleType===vehicle && response.ok());
