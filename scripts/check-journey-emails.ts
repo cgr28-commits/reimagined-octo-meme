@@ -254,6 +254,17 @@ async function main() {
       assert.ok(!PHONE.test(b.text) && !PHONE.test(b.html.replace(/wa\.me\/447549815538/g, "")), `${name}: no business phone`);
       assert.doesNotMatch(b.text + b.html, /Mark|Skoda|07700 900456/, `${name}: company voice, never driver identity`);
     }
+    {
+      // Owner, 12 Dec 2026: the company name and website appear only in the footer, not mid-email.
+      const b = buildDriverStatusBrandedEmail(cases[0][1], "on_the_way");
+      const lines = b.text.split("\n").map((l) => l.trim());
+      const signoff = lines.indexOf("Kind regards,");
+      assert.ok(signoff > 0, "on the way: sign-off present");
+      assert.ok(!lines.slice(0, signoff).some((l) => /^(My Airport Taxi NI|https:\/\/www\.myairporttaxini\.co\.uk\/?)$/.test(l)), "on the way: no company name/website block in the body");
+      assert.doesNotMatch(b.html, />My Airport Taxi NI<br\s*\/?>\s*https:\/\/www\.myairporttaxini\.co\.uk/, "on the way: no name + URL paragraph in the HTML body");
+      assert.match(b.html, /WhatsApp @belfasttaxi/, "on the way: WhatsApp link kept");
+      assert.ok(b.text.includes("Thank you for choosing My Airport Taxi NI."), "on the way: message wording kept");
+    }
   }
   console.log("OK  J1 reminder (4 variants), driver details (3), on the way, arrived (address + 5 airport pick-ups): every line kept, same subjects, branded, no business phone");
 
