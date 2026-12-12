@@ -58,16 +58,20 @@ try {
   await page.getByRole('button',{name:/BOOK THIS TRANSFER.*£|Continue (?:with|to booking)/i}).waitFor();
   if(returning) await page.locator(width < 768 ? '[data-homepage-return-breakdown]' : '[data-homepage-return-breakdown-desktop]').waitFor();
   await page.waitForTimeout(1200);
-  // Demand indicator (owner, 27 Nov 2026): exactly one card, visually directly above the vehicle choices
-  // (CSS grid placement on desktop, DOM order on phones), with no percentage or "booked" wording.
+  // Demand indicator: exactly one card, with no percentage or "booked" wording. On desktop (1200px+) it sits
+  // directly above the vehicle choices. Below 1200px (Design 3, owner decision 9 Dec 2026) vehicles come first
+  // and the card sits below them, after "Book with confidence"; it must never overlap the vehicle list.
   const demand=await page.evaluate(()=>{
    const cards=[...document.querySelectorAll('[data-seasonal-booking-message]')];
    const choices=document.querySelector('[data-quote-vehicle-categories]');
    const card=cards[0]?.getBoundingClientRect(),list=choices?.getBoundingClientRect();
-   return {count:cards.length,above:Boolean(card&&list&&card.height>0&&card.bottom<=list.top+1),text:cards[0]?.innerText||'',sameColumn:Boolean(card&&list&&Math.abs(card.left-list.left)<=2)};
+   const vehicles=[...document.querySelectorAll('[data-vehicle-category]')].map(el=>el.getBoundingClientRect()).filter(r=>r.height>0);
+   const lastVehicleBottom=Math.max(...vehicles.map(r=>r.bottom));
+   return {count:cards.length,above:Boolean(card&&list&&card.height>0&&card.bottom<=list.top+1),below:Boolean(card&&card.height>0&&vehicles.length&&card.top>=lastVehicleBottom-1),text:cards[0]?.innerText||'',sameColumn:Boolean(card&&vehicles.length&&Math.abs(card.left-(list?.width?list.left:vehicles[0].left))<=2)};
   });
   assert.equal(demand.count,1,`${width}px: demand indicator must appear exactly once`);
-  assert.ok(demand.above,`${width}px: demand indicator must sit above the vehicle choices`);
+  if(width<1200) assert.ok(demand.below,`${width}px: on phones and tablets the demand indicator sits below the vehicle choices`);
+  else assert.ok(demand.above,`${width}px: on desktop the demand indicator sits above the vehicle choices`);
   assert.ok(demand.sameColumn,`${width}px: demand indicator must align with the vehicle choices`);
   assert.doesNotMatch(demand.text,/\d+\s*%|percent|booked|fully|sold out/i,`${width}px: demand indicator must not show percentages or booking claims`);
   await page.locator('[data-quote-vehicle-options-heading]').scrollIntoViewIfNeeded();
