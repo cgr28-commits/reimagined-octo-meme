@@ -16,7 +16,7 @@ export const DRIVER_UPDATES_BENEFITS = [
 export const DRIVER_UPDATES_STATEMENT = "Complimentary with every transfer.";
 /** One line for the "Book with Confidence" panel. */
 export const DRIVER_UPDATES_CONFIDENCE_LINE =
-  "Complimentary driver updates and optional live location sharing via WhatsApp.";
+  "Complimentary driver status updates, with optional WhatsApp live location sharing.";
 
 type Props = {
   /** full: page section card. compact: two-line card for quote results and booking details. */
