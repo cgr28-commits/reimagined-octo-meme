@@ -3,7 +3,7 @@
 import { DRIVER_UPDATES_CONFIDENCE_LINE } from "@/components/DriverUpdatesBenefits";
 import type { ReactNode } from "react";
 import { LockKeyhole, ShieldCheck, Star, MessageCircle } from "lucide-react";
-import { GOOGLE_REVIEW_COUNT, GOOGLE_REVIEW_RATING } from "../../shared/google-business-profile";
+import { useGoogleReviewSummary } from "@/lib/google-review-summary";
 import { withBasePath } from "@/lib/paths";
 import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";
 import {
@@ -180,7 +180,7 @@ export default function QuoteVehicleCategories({
           <li>
             <Star size={18} strokeWidth={2.2} aria-hidden="true" data-vehicle-confidence-star />
             <span data-confidence-rating-text>
-              {GOOGLE_REVIEW_RATING} Google rating · {GOOGLE_REVIEW_COUNT} reviews
+              <ConfidenceRatingText />
             </span>
             {/* Phones only (shown by mobile-home-mockup.css): same Google badge content as the homepage. */}
             <span data-confidence-rating-phone hidden>
@@ -353,5 +353,17 @@ export default function QuoteVehicleCategories({
         })}
       </div>
     </div>
+  );
+}
+
+/** Desktop "Book with confidence" rating text: the shared live Google numbers, or none. */
+function ConfidenceRatingText() {
+  const { rating, count } = useGoogleReviewSummary();
+  if (!rating && !count) return <>Rated on Google</>;
+  return (
+    <>
+      {rating ? `${rating} Google rating` : "Google rating"}
+      {count ? ` · ${count} reviews` : ""}
+    </>
   );
 }
