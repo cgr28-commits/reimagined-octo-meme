@@ -11,7 +11,9 @@ import { BRAND_WHATSAPP_HANDLE } from "../../shared/branded-email-template";
  * "Book. Stay informed. Relax." — homepage showcase for the complimentary driver updates
  * (owner, 12 Dec 2026). Sits directly below the homepage quote calculator.
  *
- * - The email phone shows the real "Driver on the way" email: the same header image and the same
+ * - Three examples in order: the real "Your driver details" (driver assigned) email with dummy
+ *   details, then the real "Driver on the way" email, then optional WhatsApp live location.
+ * - The on-the-way phone shows the real "Driver on the way" email: the same header image and the same
  *   wording, read from shared/company-voice-journey.ts, so the example can never drift from what
  *   customers receive, followed by the email's WhatsApp link (company details are footer-only). Only "To: Sam Example" is invented (dummy customer).
  * - The WhatsApp phone uses a fictional, drawn map (inline SVG, no real location) and the driver's
@@ -32,7 +34,7 @@ const GREEN_TEXT = "text-[#16803C]";
 function PhoneFrame({ children, label }: { children: React.ReactNode; label: string }) {
   return (
     <div
-      className="w-full max-w-[290px] overflow-hidden rounded-[28px] border-[6px] border-[#13263c] bg-white shadow-[0_10px_24px_-8px_rgba(7,28,56,0.28)]"
+      className="flex h-[650px] w-full max-w-[290px] flex-col overflow-hidden rounded-[28px] border-[6px] border-[#13263c] bg-white shadow-[0_10px_24px_-8px_rgba(7,28,56,0.28)]"
       role="img"
       aria-label={label}
     >
@@ -41,17 +43,22 @@ function PhoneFrame({ children, label }: { children: React.ReactNode; label: str
         <span className="h-3 w-14 rounded-full bg-[#13263c]" />
         <span className="tracking-tight">●●● ▮</span>
       </div>
-      <div aria-hidden>{children}</div>
+      {/* Same screen height for every example, like real phones; longer content is cut off
+          (with a fade) as if the customer would scroll. */}
+      <div aria-hidden className="flex min-h-0 flex-1 flex-col">
+        {children}
+      </div>
     </div>
   );
 }
 
-function EmailPhone() {
+/** Email inbox header shared by both email examples. */
+function InboxHeader({ subject }: { subject: string }) {
   return (
-    <PhoneFrame label="Example of the Driver on the way email from My Airport Taxi NI">
+    <>
       <div className="border-b border-[#e6ebef] px-3.5 py-2 text-[11px] text-[#1f6cb3]">‹ Inbox</div>
       <div className="px-3.5 pb-2.5 pt-3">
-        <p className="text-[15px] font-extrabold leading-snug text-navy">Your driver is on the way — My Airport Taxi NI</p>
+        <p className="text-[15px] font-extrabold leading-snug text-navy">{subject}</p>
         <div className="mt-2.5 flex items-center gap-2 text-[10px] leading-tight text-[#526474]">
           <img src={withBasePath("/showcase/avatar.webp")} alt="" width={28} height={28} loading="lazy" decoding="async" className="h-7 w-7 rounded-full" />
           <div>
@@ -60,17 +67,75 @@ function EmailPhone() {
           </div>
         </div>
       </div>
-      <div className="bg-navy px-2 pb-2.5 pt-2">
+    </>
+  );
+}
+
+function EmailHeaderImage() {
+  return (
+    <img
+      src={withBasePath("/email/header-navy.png")}
+      alt=""
+      width={600}
+      height={89}
+      loading="lazy"
+      decoding="async"
+      className="block h-auto w-full"
+    />
+  );
+}
+
+/**
+ * The real "Your driver details" email (shared/booking-job.ts buildCustomerDriverDetailsEmail,
+ * branded by buildDriverDetailsBrandedEmail), reproduced line for line with dummy details. The
+ * email itself shows only the driver's first name and masks the registration ("AB12 ***").
+ * 07700 900xxx is an Ofcom drama number, never a real phone.
+ */
+function DriverAssignedPhone() {
+  const row = "flex justify-between gap-2 border-b border-[#e3e9ee] py-1 last:border-b-0";
+  return (
+    <PhoneFrame label="Example of the driver assigned email from My Airport Taxi NI">
+      <InboxHeader subject="Your driver details — 20-12-2026 at 10:30 — My Airport Taxi NI" />
+      <div className="relative min-h-0 flex-1 overflow-hidden bg-navy px-2 pt-2">
         <div className="overflow-hidden rounded-[10px] bg-white">
-          <img
-            src={withBasePath("/email/header-navy.png")}
-            alt=""
-            width={600}
-            height={89}
-            loading="lazy"
-            decoding="async"
-            className="block h-auto w-full"
-          />
+          <EmailHeaderImage />
+          <div className="px-3.5 pb-3.5 pt-3">
+            <p className={`text-[9px] font-bold uppercase tracking-[0.12em] ${GREEN_TEXT}`}>Your driver details</p>
+            <p className="mt-1 font-display text-[19px] font-bold leading-tight text-navy">Hi Sam</p>
+            <span className={`mt-1.5 inline-block rounded-full bg-[#e8f7eb] px-2 py-0.5 text-[10px] font-bold ${GREEN_TEXT}`}>Driver assigned</span>
+            <p className="mt-2 text-[11.5px] leading-[1.45] text-[#334155]">Here are your driver details for 20-12-2026 at 10:30:</p>
+            <div className="mt-2 rounded-lg bg-[#f1f5f8] px-2.5 py-2">
+              <p className="text-[8.5px] font-bold uppercase tracking-[0.1em] text-[#5f7082]">Your journey</p>
+              <p className={`mt-1 text-[8.5px] font-bold uppercase tracking-[0.06em] ${GREEN_TEXT}`}>Journey 1 · 20-12-2026 at 10:30</p>
+              <p className="text-[11px] font-bold leading-snug text-navy">Belfast International Airport (BFS)</p>
+              <p className={`text-[11px] font-bold leading-none ${GREEN_TEXT}`}>↓</p>
+              <p className="text-[11px] font-bold leading-snug text-navy">Belfast city centre</p>
+            </div>
+            <div className="mt-2 rounded-lg bg-[#f1f5f8] px-2.5 py-2 text-[10.5px]">
+              <p className="mb-0.5 text-[8.5px] font-bold uppercase tracking-[0.1em] text-[#5f7082]">Your driver</p>
+              <p className={row}><span className="text-[#5f7082]">Driver</span><strong className="text-navy">Alex</strong></p>
+              <p className={row}><span className="text-[#5f7082]">Driver mobile</span><strong className="text-navy">07700 900123</strong></p>
+              <p className={row}><span className="text-[#5f7082]">Vehicle</span><strong className="text-navy">Blue Skoda Superb</strong></p>
+              <p className={row}><span className="text-[#5f7082]">Registration</span><strong className="text-navy">AB12 ***</strong></p>
+            </div>
+            <p className={`mt-2 text-[11px] font-bold underline ${GREEN_TEXT}`}>WhatsApp {BRAND_WHATSAPP_HANDLE}</p>
+            <p className="mt-1.5 text-[11px] leading-[1.45] text-[#334155]">If you need to change anything, reply to this email or WhatsApp us.</p>
+          </div>
+        </div>
+        <div className="pointer-events-none absolute inset-x-2 bottom-0 h-14 rounded-b-[10px] bg-gradient-to-t from-white via-white/85 to-transparent" />
+      </div>
+      <p className="border-t border-[#eef1f4] px-3 py-2 text-center text-[9px] text-[#5f6f80]">Example email · dummy details</p>
+    </PhoneFrame>
+  );
+}
+
+function EmailPhone() {
+  return (
+    <PhoneFrame label="Example of the Driver on the way email from My Airport Taxi NI">
+      <InboxHeader subject="Your driver is on the way — My Airport Taxi NI" />
+      <div className="min-h-0 flex-1 overflow-hidden bg-navy px-2 pb-2.5 pt-2">
+        <div className="overflow-hidden rounded-[10px] bg-white">
+          <EmailHeaderImage />
           <div className="px-3.5 pb-3.5 pt-3">
             <p className={`text-[9px] font-bold uppercase tracking-[0.12em] ${GREEN_TEXT}`}>On the way</p>
             <p className="mt-1 font-display text-[19px] font-bold leading-tight text-navy">{ON_THE_WAY_HEADING}</p>
@@ -80,6 +145,11 @@ function EmailPhone() {
             {/* As in the corrected email (12 Dec 2026): the WhatsApp link follows the message; the
                 company name and website appear only in the email's footer. Plain text, not a link. */}
             <p className={`mt-2 text-[11px] font-bold underline ${GREEN_TEXT}`}>WhatsApp {BRAND_WHATSAPP_HANDLE}</p>
+            <p className="mt-2 text-[11px] leading-[1.45] text-[#334155]">Questions? Reply to this email or chat with us on WhatsApp.</p>
+            <p className="mt-2 text-[11px] leading-[1.45] text-[#334155]">
+              Kind regards,
+              <strong className="block text-navy">My Airport Taxi NI</strong>
+            </p>
           </div>
         </div>
       </div>
@@ -128,7 +198,7 @@ function WhatsAppPhone() {
         </div>
       </div>
       <div
-        className="space-y-2.5 bg-[#f1eee8] px-2.5 pb-3.5 pt-3.5"
+        className="min-h-0 flex-1 space-y-2.5 overflow-hidden bg-[#f1eee8] px-2.5 pb-3.5 pt-3.5"
         style={{ backgroundImage: "radial-gradient(#c7c4b830 .8px, transparent .8px)", backgroundSize: "14px 14px" }}
       >
         <div className="mr-3 rounded-[4px_10px_10px_10px] bg-white px-2.5 py-2 text-[11.5px] leading-[1.45] text-[#1d2b24] shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
@@ -179,11 +249,22 @@ function Icon({ name }: { name: "mail" | "car" | "pin" | "bell" }) {
 }
 
 const FEATURES = [
-  { icon: "mail", title: "Instant booking confirmation", text: "Your journey details sent to your inbox." },
+  { icon: "mail", title: "Driver details in advance", text: "Know who is assigned to your journey." },
   { icon: "car", title: "Complimentary driver updates", text: "Know when your driver is on the way." },
   { icon: "pin", title: "Optional WhatsApp live location", text: "See your driver’s location if they share it with you." },
-  { icon: "bell", title: "Know when your driver is ready to collect you", text: "Less uncertainty at pickup." },
+  { icon: "bell", title: "Know when your driver is ready", text: "Less uncertainty at your pickup point." },
 ] as const;
+
+const STEPS = [
+  { label: "Driver assigned", phone: <DriverAssignedPhone />, caption: "Driver assigned email", note: "Example email · Dummy details" },
+  { label: "Driver on the way", phone: <EmailPhone />, caption: "Driver on the way email", note: "Example email" },
+  {
+    label: "Optional live location",
+    phone: <WhatsAppPhone />,
+    caption: "Optional live location via WhatsApp",
+    note: "When your driver shares it · Illustrative example",
+  },
+];
 
 export default function DriverUpdatesShowcase() {
   return (
@@ -209,37 +290,32 @@ export default function DriverUpdatesShowcase() {
           </p>
         </div>
 
-        <div className="mx-auto mt-7 grid max-w-[1060px] items-start gap-7 md:mt-8 md:grid-cols-2 md:gap-5 lg:grid-cols-[1fr_1fr_1.15fr] lg:gap-7">
-          {/* Phones: the two examples sit in a swipe row (CSS scroll-snap, no JavaScript) so the
-              section stays short; tablets and desktops show them side by side. */}
-          <div className="md:contents">
-            <div
-              data-showcase-phones
-              className="-mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-[9%] pb-2 [scrollbar-width:none] md:contents [&::-webkit-scrollbar]:hidden"
-            >
-              <figure className="flex w-[82%] max-w-[290px] shrink-0 snap-center flex-col items-center md:w-auto md:max-w-none">
-                <EmailPhone />
+        {/* Three examples in the order customers receive them (owner, 12 Dec 2026). Phones and
+            tablets: a swipe row (CSS scroll-snap, no JavaScript). 1024px and wider: side by side. */}
+        <div className="mx-auto mt-7 max-w-[1060px] md:mt-8">
+          <div
+            data-showcase-phones
+            className="-mx-4 flex snap-x snap-mandatory items-start gap-4 overflow-x-auto px-[7%] pb-2 [scrollbar-width:none] sm:-mx-8 lg:mx-0 lg:grid lg:grid-cols-3 lg:gap-6 lg:overflow-visible lg:px-0 lg:pb-0 [&::-webkit-scrollbar]:hidden"
+          >
+            {STEPS.map((step, index) => (
+              <figure key={step.label} className="flex w-[86%] max-w-[290px] shrink-0 snap-center flex-col items-center lg:w-auto lg:max-w-none">
+                <p className={`mb-3 text-[12px] font-extrabold tracking-[0.04em] ${GREEN_TEXT}`}>
+                  0{index + 1} <span className="mx-1 text-[#9fb0bd]">/</span> {step.label}
+                </p>
+                {step.phone}
                 <figcaption className="mt-3.5 text-center">
-                  <span className="block text-sm font-bold text-navy">Driver on the way email</span>
-                  <span className="mt-0.5 block text-xs text-[#5f7082]">Example email</span>
+                  <span className="block text-sm font-bold text-navy">{step.caption}</span>
+                  <span className="mt-0.5 block text-xs text-[#5f7082]">{step.note}</span>
                 </figcaption>
               </figure>
-
-              <figure className="flex w-[82%] max-w-[290px] shrink-0 snap-center flex-col items-center md:w-auto md:max-w-none">
-                <WhatsAppPhone />
-                <figcaption className="mt-3.5 text-center">
-                  <span className="block text-sm font-bold text-navy">Optional live location via WhatsApp</span>
-                  <span className="mt-0.5 block text-xs text-[#5f7082]">When your driver shares it · Illustrative example</span>
-                </figcaption>
-              </figure>
-            </div>
-            <p className="mt-2 text-center text-[11px] font-semibold text-[#5f7082] md:hidden" aria-hidden>
-              Swipe to see both examples ‹ ›
-            </p>
+            ))}
           </div>
+          <p className="mt-2 text-center text-[11px] font-semibold text-[#5f7082] lg:hidden" aria-hidden>
+            Swipe to see all three examples ‹ ›
+          </p>
 
-          <div className="flex flex-col gap-4 md:col-span-2 md:grid md:grid-cols-2 md:gap-x-6 lg:col-span-1 lg:flex">
-            <figure className="rounded-2xl border border-[#e3ebef] bg-[#f5f8fa] px-5 pb-4 pt-5 md:row-span-4 lg:row-span-1">
+          <div className="mt-7 grid items-start gap-5 md:grid-cols-2 md:gap-x-8 lg:mt-9">
+            <figure className="rounded-2xl border border-[#e3ebef] bg-[#f5f8fa] px-5 pb-4 pt-5">
               <p className="text-[19px] leading-none tracking-[2px] text-[#E0A100]" role="img" aria-label="5 out of 5 stars">
                 ★★★★★
               </p>
@@ -251,7 +327,7 @@ export default function DriverUpdatesShowcase() {
                 <span className="mt-0.5 block text-xs text-[#5f7082]">Google review · December 2026</span>
               </figcaption>
             </figure>
-            <ul className="contents">
+            <ul className="flex flex-col gap-4">
               {FEATURES.map((feature) => (
                 <li key={feature.title} className="flex items-start gap-3">
                   <Icon name={feature.icon} />
