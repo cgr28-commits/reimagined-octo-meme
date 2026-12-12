@@ -10,7 +10,7 @@ import FlightStatusSection from "@/components/FlightStatusSection";
 import AreasSection from "@/components/AreasSection";
 import WhyChooseUsSection from "@/components/WhyChooseUsSection";
 import DriverTrackingSection from "@/components/DriverTrackingSection";
-import DriverUpdatesBenefits from "@/components/DriverUpdatesBenefits";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import FAQSection from "@/components/FAQSection";
 import ToursTeaserSection from "@/components/ToursTeaserSection";
 import VehiclesSection from "@/components/VehiclesSection";
@@ -58,6 +58,9 @@ export default function Home() {
         {/* Desktop (1200px+): no rotating boxes; the wording has more room and the quote tool
             sits lower and bigger (owner, 17 Nov 2026). Phones and tablets are unchanged. */}
         <HeroSlideshow homepageQuickPicks desktopRoomy />
+        {/* "Book. Stay informed. Relax." driver updates showcase, directly below the quote
+            calculator (owner, 12 Dec 2026). Replaces the Stay Connected card further down. */}
+        <DriverUpdatesShowcase />
         {/* Christmas video below the quote calculator — dates in CHRISTMAS_VIDEO (src/lib/seasonal.ts) */}
         <ChristmasVideoSection initiallyLive={isChristmasVideoLive()} />
         <Design3QuickLinks />
@@ -72,9 +75,6 @@ export default function Home() {
         {/* Soft-hidden via SERVICE_FLAGS — set chauffeur: true in data.ts to restore */}
         {SERVICE_FLAGS.chauffeur ? <ChauffeurSection /> : null}
         <WhyChooseUsSection />
-        <div className="mx-auto max-w-7xl px-4 pb-10 sm:px-6 lg:max-w-[1400px] lg:px-10" id="driver-updates">
-          <DriverUpdatesBenefits />
-        </div>
         {/* Soft-hidden via SERVICE_FLAGS.liveDriverTracking — set true in data.ts to restore */}
         {SERVICE_FLAGS.liveDriverTracking ? <DriverTrackingSection /> : null}
         <EmergePromoCard />
