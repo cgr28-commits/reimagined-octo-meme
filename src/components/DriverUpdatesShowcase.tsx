@@ -5,6 +5,7 @@ import {
   ON_THE_WAY_LOCATION_LINE,
   ON_THE_WAY_THANKS_LINE,
 } from "../../shared/company-voice-journey";
+import { BRAND_WHATSAPP_HANDLE } from "../../shared/branded-email-template";
 
 /**
  * "Book. Stay informed. Relax." — homepage showcase for the complimentary driver updates
@@ -12,7 +13,7 @@ import {
  *
  * - The email phone shows the real "Driver on the way" email: the same header image and the same
  *   wording, read from shared/company-voice-journey.ts, so the example can never drift from what
- *   customers receive. Only "To: Sam Example" is invented (dummy customer).
+ *   customers receive, followed by the email's WhatsApp link (company details are footer-only). Only "To: Sam Example" is invented (dummy customer).
  * - The WhatsApp phone uses a fictional, drawn map (inline SVG, no real location) and the driver's
  *   own message wording. Live location is OPTIONAL: it is the driver's WhatsApp sharing, never
  *   website GPS tracking, and the copy must keep saying so.
@@ -76,6 +77,9 @@ function EmailPhone() {
             <p className="mt-2 text-[11.5px] leading-[1.5] text-[#334155]">{ON_THE_WAY_LOCATION_LINE}</p>
             <p className="mt-1.5 text-[11.5px] leading-[1.5] text-[#334155]">{ON_THE_WAY_LIVE_LOCATION_LINE}</p>
             <p className="mt-1.5 text-[11.5px] leading-[1.5] text-[#334155]">{ON_THE_WAY_THANKS_LINE}</p>
+            {/* As in the corrected email (12 Dec 2026): the WhatsApp link follows the message; the
+                company name and website appear only in the email's footer. Plain text, not a link. */}
+            <p className={`mt-2 text-[11px] font-bold underline ${GREEN_TEXT}`}>WhatsApp {BRAND_WHATSAPP_HANDLE}</p>
           </div>
         </div>
       </div>
