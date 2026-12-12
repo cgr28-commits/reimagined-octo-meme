@@ -29,7 +29,9 @@ const PROTECTED: Array<[string, string]> = [
   ["shared/ads-attribution.ts", "5266ee43ec2816f38ac04aace72ae03a6b69906363d493475464d5945e232715"],
   // Owner-approved 9 Dec 2026 (Meet & Greet checkout, flat £15, quote scroll): UI and state only in this file.
   // The diff contains no tracking, attribution, conversion, Save My Quote or golf changes.
-  ["src/components/QuoteCard.tsx", "d23eb7f149e4509f455df938fc3f7f9b9e8bc32e226ff70a0bc74d3a93ef9625"],
+  // Owner-approved 12 Dec 2026 (phone return quotes: fare box keeps its space while a new vehicle's fare loads):
+  // display only. No tracking, attribution, conversion, pricing, payment, Save My Quote or golf changes.
+  ["src/components/QuoteCard.tsx", "8fb6d9e1628fe7c30f5a15e78072c333d590a2f68744f98fd4ca84a0db591dac"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
