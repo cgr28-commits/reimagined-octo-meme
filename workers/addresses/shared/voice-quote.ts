@@ -277,19 +277,19 @@ export function voiceQuoteSay(input: {
   // and the booking is confirmed when the confirmation email arrives.
   if (input.requestOnly) {
     parts.push(
-      "You book it on the secure link, and your booking is confirmed once you receive our confirmation email. Shall I send the link by text, WhatsApp, or email?",
+      "You book it on the secure link, and your booking is confirmed once you receive our confirmation email. Shall I send the link by WhatsApp or email?",
     );
   } else if (input.shortNotice) {
     parts.push(
-      "Because it's less than 24 hours away, that price is held for 2 hours — shall I send the booking link by text, WhatsApp, or email?",
+      "Because it's less than 24 hours away, that price is held for 2 hours — shall I send the booking link by WhatsApp or email?",
     );
   } else if (!draft.outboundDate || !draft.outboundTime) {
     parts.push(
-      "You choose your date and time on the secure booking link — shall I send it by text, WhatsApp, or email?",
+      "You choose your date and time on the secure booking link — shall I send it by WhatsApp or email?",
     );
   } else {
     parts.push(
-      "That's a quotation until you pay on the secure link — shall I send the booking link by text, WhatsApp, or email?",
+      "That's a quotation until you pay on the secure link — shall I send the booking link by WhatsApp or email?",
     );
   }
   return parts.join(" ");

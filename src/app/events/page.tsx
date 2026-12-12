@@ -64,6 +64,8 @@ export default async function BelfastEventsHubPage() {
   const initialEvents = await loadBuildTimeBelfastEvents();
   // Artist / tour pages that exist in THIS build (published ones; a draft only on the private preview).
   const tourLinks = FORMS ? await loadBuildTimeEventTours() : [];
+  // Listing → tour page links only for tour pages PUBLISHED in this build (never a draft preview).
+  const builtTourPages: Record<string, string> = Object.fromEntries(tourLinks.filter((t) => t.published).map((t) => [t.tour.id, t.tour.path]));
 
   const breadcrumb = getBreadcrumbJsonLd([
     { name: "Home", path: "/" },
@@ -204,11 +206,11 @@ export default async function BelfastEventsHubPage() {
 
           <section aria-labelledby="upcoming-events" className="mt-14">
             <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
-              <h2 id="upcoming-events" className="text-xl font-bold text-white">{FORMS ? "Upcoming Belfast events" : "Upcoming big events"}</h2>
+              <h2 id="upcoming-events" className="text-xl font-bold text-white">{FORMS ? "Upcoming events" : "Upcoming big events"}</h2>
               <p className="text-sm text-white/55">Concerts, sport, theatre, comedy, festivals and exhibitions.</p>
             </div>
             <div className="mt-5">
-              <BelfastEventsList initialEvents={initialEvents} />
+              <BelfastEventsList initialEvents={initialEvents} builtTourPages={builtTourPages} />
             </div>
             <p className="mt-5 text-sm text-white/55">
               Not listed?{" "}

@@ -105,7 +105,7 @@ async function main() {
   const index = readFileSync("workers/addresses/src/index.ts", "utf8");
   assert.match(index, /\/voice\/call-ended/);
   assert.match(index, /processVoiceFollowUps\(env/);
-  assert.match(readFileSync("workers/addresses/src/voice-quote.ts", "utf8"), /markVoiceLinkSent\(store, digits\)/);
+  assert.match(readFileSync("workers/addresses/src/voice-quote.ts", "utf8"), /markVoiceLinkSent\(store, digits \|\| waTo\)/);
   console.log("check-voice-followup: OK");
 }
 main().catch((e) => { console.error(e); process.exit(1); });

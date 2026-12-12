@@ -81,10 +81,10 @@ async function main() {
   assert.match(quoteHandler, /return reply\(\{\s*ok: false/);
   ok("Worker Get Quote reuses availability + createPricedQuickQuote; ok=false paths present");
 
-  // 3) Booking link + SMS status accuracy.
+  // 3) Booking link status accuracy (WhatsApp or email only — never a text).
   assert.match(quoteHandler, /messageStatus: "generated"/);
   assert.match(quoteHandler, /messageStatus: "accepted"/);
-  assert.match(quoteHandler, /sayAfterSmsAccepted/);
+  assert.doesNotMatch(quoteHandler, /sayAfterSmsAccepted|sendBySms: true/);
   assert.match(VOICE_LINK_SENT_SAY, /I've sent you a secure link/);
   assert.match(readFileSync("shared/voice-greeting.ts", "utf8"), /VOICE_STAY_ON_LINE_ASK/);
   assert.match(VOICE_BOOKING_AFTER_PAYMENT_SAY, /paid on that link|booking is confirmed/);

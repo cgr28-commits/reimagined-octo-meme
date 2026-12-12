@@ -9,6 +9,7 @@ import { LANDING_PAGE_MAIN_CLASS } from "@/lib/landing-page-layout";
 import { EVENTS_HUB_PATH } from "@/lib/bespoke-public";
 import { EVENTS_REQUEST_PAGES_ENABLED } from "@/lib/events-public";
 import { loadBuildTimeEventTours } from "@/lib/event-tours-build";
+import { isRaceDayTour } from "@/lib/event-tour-style";
 import { getBreadcrumbJsonLd, getFaqPageJsonLd } from "@/lib/structured-data";
 
 export const dynamicParams = false;
@@ -43,9 +44,10 @@ export default async function EventTourPage({ params }: { params: Promise<{ slug
   const found = EVENTS_REQUEST_PAGES_ENABLED ? await find(slug) : null;
   if (!found) notFound();
   const { tour, published } = found;
+  const race = isRaceDayTour(tour);
   const breadcrumb = getBreadcrumbJsonLd([
     { name: "Home", path: "/" },
-    { name: "Concerts & Events", path: EVENTS_HUB_PATH },
+    { name: race ? "Events" : "Concerts & Events", path: EVENTS_HUB_PATH },
     { name: tour.tourName, path: tour.path },
   ]);
   return (
@@ -55,7 +57,7 @@ export default async function EventTourPage({ params }: { params: Promise<{ slug
       <Header />
       <main className={LANDING_PAGE_MAIN_CLASS}>
         <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-          <LandingBreadcrumbs items={[{ name: "Home", href: "/" }, { name: "Concerts & events", href: EVENTS_HUB_PATH }, { name: tour.tourName }]} />
+          <LandingBreadcrumbs items={[{ name: "Home", href: "/" }, { name: race ? "Events" : "Concerts & events", href: EVENTS_HUB_PATH }, { name: tour.tourName }]} />
           <div className="mt-6">
             <EventTourPageView tour={tour} published={published} />
           </div>

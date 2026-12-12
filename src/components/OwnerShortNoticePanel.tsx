@@ -1,5 +1,11 @@
 "use client";
 
+import {
+  normalizeOwnerMorningStartTime,
+  ownerMorningStartChoices,
+  parseOwnerMorningStart,
+  formatOwnerMorningStart,
+} from "../../shared/owner-morning-start";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   MINIMUM_BOOKING_NOTICE_HOURS,
@@ -51,6 +57,7 @@ import {
   resendShortNoticePaymentEmail,
   restoreShortNoticeToDashboard,
   updateMinimumBookingNoticeHours,
+  updateOwnerMorningStartTime,
   updateMinimumShortNoticeLeadHours,
   updateCustomerPaymentWindowMinutes,
   updateShortNoticeConfirmationWindowHours,
@@ -303,6 +310,12 @@ function whatsappShareUrl(booking: ShortNoticeBookingSummary, payUrl: string): s
   return mobile ? `https://wa.me/${mobile}?text=${text}` : `https://wa.me/?text=${text}`;
 }
 
+/** "07:30" for a "07:00" start: the 30-minute approval window after the morning start. */
+function earliestPickupAfterMorningStart(time: string): string {
+  const minutes = parseOwnerMorningStart(time);
+  return minutes == null ? "—" : formatOwnerMorningStart(minutes + 30);
+}
+
 export default function OwnerShortNoticePanel({
   ownerKey,
   section = "requests",
@@ -318,6 +331,8 @@ export default function OwnerShortNoticePanel({
   const [noticeHoursDraft, setNoticeHoursDraft] = useState(String(MINIMUM_BOOKING_NOTICE_HOURS));
   const [savedNoticeHours, setSavedNoticeHours] = useState(MINIMUM_BOOKING_NOTICE_HOURS);
   const [leadHoursDraft, setLeadHoursDraft] = useState(String(MINIMUM_SHORT_NOTICE_LEAD_HOURS));
+  const [morningStartDraft, setMorningStartDraft] = useState(normalizeOwnerMorningStartTime(undefined));
+  const [savedMorningStart, setSavedMorningStart] = useState(normalizeOwnerMorningStartTime(undefined));
   const [savedLeadHours, setSavedLeadHours] = useState(MINIMUM_SHORT_NOTICE_LEAD_HOURS);
   const [confirmationWindowDraft, setConfirmationWindowDraft] = useState(
     String(SHORT_NOTICE_CONFIRMATION_WINDOW_HOURS),
@@ -408,6 +423,11 @@ export default function OwnerShortNoticePanel({
     setNoticeHoursDraft(String(hours));
     setSavedLeadHours(lead);
     setLeadHoursDraft(String(lead));
+    const morning = normalizeOwnerMorningStartTime(
+      (settings as { ownerMorningStartTime?: string }).ownerMorningStartTime,
+    );
+    setSavedMorningStart(morning);
+    setMorningStartDraft(morning);
     setSavedConfirmationWindowHours(confirmationWindow);
     setConfirmationWindowDraft(String(confirmationWindow));
     const paymentWindow = normalizeCustomerPaymentWindowMinutes(
@@ -505,6 +525,24 @@ export default function OwnerShortNoticePanel({
       setMessage(`Minimum short-notice lead time saved: ${parsed} hours.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save minimum short-notice lead time");
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function handleSaveMorningStart() {
+    setSavingSettings(true);
+    setError("");
+    setMessage("");
+    try {
+      if (parseOwnerMorningStart(morningStartDraft) == null) {
+        throw new Error("Choose a time between 04:00 and 11:00.");
+      }
+      const settings = await updateOwnerMorningStartTime(ownerKey, morningStartDraft);
+      applySettings(settings);
+      setMessage(`Morning start time saved: ${morningStartDraft}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the morning start time");
     } finally {
       setSavingSettings(false);
     }
@@ -869,6 +907,50 @@ export default function OwnerShortNoticePanel({
             requested.
           </p>
           {message.startsWith("Minimum short-notice lead time saved") ? (
+            <p className="mt-2 text-sm text-emerald" role="status">
+              {message}
+            </p>
+          ) : null}
+        </div>
+
+        <div className="mt-6 border-t border-white/10 pt-4">
+          <h3 className="text-lg font-bold text-white">Morning start time</h3>
+          <p className="mt-1 break-words text-sm text-white/65">
+            When you start approving short-notice bookings each morning. A booking made overnight
+            for that morning usually can&apos;t be picked up until 30 minutes after this. The same
+            time is used on the website, WhatsApp and the phone line.
+          </p>
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+            <label className="block min-w-0 text-sm text-white/70">
+              Time
+              <select
+                value={morningStartDraft}
+                onChange={(event) => setMorningStartDraft(event.target.value)}
+                className={`${fieldClass} sm:w-32`}
+                aria-describedby="owner-morning-start-help"
+              >
+                {ownerMorningStartChoices().map((time) => (
+                  <option key={time} value={time}>
+                    {time}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              disabled={savingSettings || morningStartDraft === savedMorningStart}
+              onClick={() => void handleSaveMorningStart()}
+              className="min-h-11 w-full rounded-xl bg-emerald px-4 py-2.5 text-sm font-bold text-navy disabled:opacity-60 sm:w-auto"
+            >
+              {savingSettings ? "Saving…" : "Save morning start"}
+            </button>
+          </div>
+          <p id="owner-morning-start-help" className="mt-2 break-words text-xs text-white/45">
+            Current value: {savedMorningStart}. Earliest pickup for a booking made in the night:{" "}
+            {earliestPickupAfterMorningStart(morningStartDraft)}
+            {morningStartDraft !== savedMorningStart ? " (after you save)" : ""}.
+          </p>
+          {message.startsWith("Morning start time saved") ? (
             <p className="mt-2 text-sm text-emerald" role="status">
               {message}
             </p>

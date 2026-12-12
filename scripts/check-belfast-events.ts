@@ -3,6 +3,7 @@
  * Run: npx tsx scripts/check-belfast-events.ts
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -63,6 +64,8 @@ async function main(): Promise<void> {
   assert.ok(!validateBelfastEventInput(valid({ venueId: "nowhere" })).ok);
   const lisburn = validateBelfastEventInput(valid({ venueId: "other", venueName: "Lagan Valley LeisurePlex", venueArea: "Lisburn BT28 1LP" }));
   assert.ok(!lisburn.ok && /Belfast/.test(lisburn.errors.venueArea), "non-Belfast postcode refused");
+  assert.ok(validateBelfastEventInput(valid({ venueId: "other", venueName: "Down Royal Racecourse", venueArea: "Down Royal Racecourse, Maze, Lisburn BT27 5RW" })).ok, "BT27 (Down Royal) accepted");
+  assert.ok(!validateBelfastEventInput(valid({ venueId: "other", venueName: "Somewhere", venueArea: "Lisburn BT270 1AA" })).ok, "BT270 is not BT27");
   assert.ok(validateBelfastEventInput(valid({ venueId: "other", venueName: "Custom House Square", venueArea: "Belfast BT1 3ET" })).ok);
   assert.ok(validateBelfastEventInput(valid({ venueId: "other", venueName: "Fairview Park", venueArea: "Fairview, Dublin 3" })).ok, "Dublin postal district accepted");
   assert.ok(validateBelfastEventInput(valid({ venueId: "other", venueName: "RDS Arena", venueArea: "Ballsbridge, D04 AK83" })).ok, "Dublin Eircode accepted");
@@ -324,6 +327,14 @@ async function main(): Promise<void> {
       "workers/addresses/src/main-quote-pricing.ts",
     ];
     changed = execFileSync("git", ["diff", "--name-only", base, "--", ...pricingAndInputFiles], { cwd: root, encoding: "utf8" }).trim();
+    // Owner-approved exception (9 Dec 2026): D3TimePicker may differ from main ONLY if it is byte-for-byte
+    // this approved version (adds optional headingText / confirmLabelText, defaults unchanged). Any other
+    // edit to the picker, however small, changes the hash and fails this check again.
+    const APPROVED_D3_TIME_PICKER_SHA256 = "ab513500da9fb12911dc01e1facb7c73b85bfa705ad9fe54a0a4430c79a46c72";
+    const pickerHash = createHash("sha256").update(readFileSync(join(root, "src/components/D3TimePicker.tsx"))).digest("hex");
+    if (pickerHash === APPROVED_D3_TIME_PICKER_SHA256) {
+      changed = changed.split("\n").filter((f) => f !== "src/components/D3TimePicker.tsx").join("\n").trim();
+    }
   } catch {
     changed = ""; // no git / no origin/main (e.g. shallow CI checkout): skip
   }

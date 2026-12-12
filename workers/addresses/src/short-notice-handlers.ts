@@ -1,3 +1,4 @@
+import { normalizeOwnerMorningStartTime, setOwnerMorningStart } from "../shared/owner-morning-start";
 import { updateSaveQuoteSettings } from "./booking-settings-store";
 /**
  * Short-notice booking: create / list / approve / decline / pay-via-SumUp.
@@ -88,6 +89,7 @@ import {
   updateMinimumBookingNoticeHours,
   updateMinibusMinimumBookingNoticeHours,
   updateMinimumShortNoticeLeadHours,
+  updateOwnerMorningStartTime,
   updateCustomerPaymentWindowMinutes,
   updateShortNoticeConfirmationWindowHours,
   updateUnavailablePeriod,
@@ -2451,6 +2453,16 @@ export async function handleOwnerSaveBookingSettings(
       return { ok: true, settings: bookingSettingsPublicView(settings) };
     }
 
+    if (action === "set-morning-start-time" || action === "set-owner-morning-start") {
+      const settings = await updateOwnerMorningStartTime(
+        env.TRACKING_STORE,
+        body.ownerMorningStartTime ?? body.time,
+      );
+      // This instance uses it straight away; others pick it up within a minute.
+      setOwnerMorningStart(settings.ownerMorningStartTime);
+      return { ok: true, settings: bookingSettingsPublicView(settings) };
+    }
+
     if (
       action === "set-confirmation-window" ||
       action === "set-short-notice-confirmation-window"
@@ -2619,6 +2631,8 @@ export async function handlePublicGetBookingNotice(env: {
   shortNoticeConfirmationWindowHours: number;
   depositCash: { enabled: boolean; percent: number; minimumGbp: number };
   cardBalanceDeposit: { enabled: boolean };
+  /** When short-notice approvals start each morning ("07:00" default) — the website uses it too. */
+  ownerMorningStartTime: string;
 }> {
   if (!env.TRACKING_STORE) {
     return {
@@ -2633,6 +2647,7 @@ export async function handlePublicGetBookingNotice(env: {
         minimumGbp: DEFAULT_DEPOSIT_MINIMUM_GBP,
       },
       cardBalanceDeposit: { enabled: true },
+      ownerMorningStartTime: normalizeOwnerMorningStartTime(undefined),
     };
   }
   const settings = await getBookingSettings(env.TRACKING_STORE);
@@ -2648,6 +2663,7 @@ export async function handlePublicGetBookingNotice(env: {
       minimumGbp: settings.depositCash.minimumGbp,
     },
     cardBalanceDeposit: { enabled: settings.cardBalanceDeposit.enabled === true },
+    ownerMorningStartTime: settings.ownerMorningStartTime,
   };
 }
 

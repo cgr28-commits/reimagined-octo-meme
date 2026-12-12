@@ -320,8 +320,15 @@ async function main() {
   // G7 — rollback while held: the type is switched back to the old sender; nothing is sent twice.
   const rollbackEnv = offEnv;
   quota = false;
-  const d0 = now();
-  clock.offsetMs += Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), d0.getUTCDate() + 1, 0, 5) - d0.getTime();
+  // Both sides of the deadline, whatever the real time of day: the held emails are still inside
+  // their limits now, and the clock then moves to just past the LATEST of them. (This used to jump
+  // to 00:05 the next day, which is under an hour away between 23:05 and 24:00 UTC, so the test
+  // failed at that time of night although nothing was sent late.)
+  const heldLimits = [Date.parse(savedQuoteEmailNotAfter(sq2, now())), Date.parse((snHeldRecord as { shortNoticeExpiresAt: string }).shortNoticeExpiresAt)];
+  const lastLimit = Math.max(...heldLimits);
+  assert.ok(heldLimits.every((t) => now().getTime() < t), "before the jump both held emails are still inside their limits");
+  clock.offsetMs += lastLimit + 5 * 60_000 - now().getTime();
+  assert.ok(heldLimits.every((t) => now().getTime() > t), "after the jump both held emails are past their limits");
   await runEmailCentreSweep(rollbackEnv, deps);
   await runEmailCentreSweep(rollbackEnv, deps);
   assert.equal(centreCalls.filter((c) => /QQQQ|9300/.test(c.key)).length, 0, "held past its limit → skipped, never sent late");

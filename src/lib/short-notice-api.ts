@@ -1,3 +1,4 @@
+import { normalizeOwnerMorningStartTime, setOwnerMorningStart } from "../../shared/owner-morning-start";
 import type { SaveQuoteSettings } from "../../shared/save-quote-settings";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import {
@@ -124,6 +125,8 @@ export type BookingSettings = {
   };
   /** 20% deposit now, balance by card later (pickups 30+ days away). On unless switched off. */
   cardBalanceDeposit?: { enabled: boolean };
+  /** When short-notice approvals start each morning, "HH:MM" (default "07:00"). */
+  ownerMorningStartTime?: string;
   /** Messages after a completed journey. Tips default off; Google reviews default on; delay defaults to 2 hours. */
   postJourneyRequests?: {
     tipRequestsEnabled: boolean;
@@ -529,6 +532,8 @@ export async function fetchPublicBookingNotice(): Promise<{
   shortNoticeConfirmationWindowHours: number;
   /** 20% deposit switch from the owner dashboard. True when unknown. */
   cardBalanceDepositEnabled: boolean;
+  /** When short-notice approvals start each morning ("07:00" when unknown). */
+  ownerMorningStartTime?: string;
 }> {
   try {
     const response = await fetch(`${WORKER_BASE}/booking-notice`, {
@@ -545,7 +550,10 @@ export async function fetchPublicBookingNotice(): Promise<{
         cardBalanceDepositEnabled: true,
       };
     }
+    // Owner's morning start time (dashboard): every short-notice / overnight rule on this page uses it.
+    setOwnerMorningStart(payload.ownerMorningStartTime);
     return {
+      ownerMorningStartTime: normalizeOwnerMorningStartTime(payload.ownerMorningStartTime),
       cardBalanceDepositEnabled:
         (payload.cardBalanceDeposit as { enabled?: unknown } | undefined)?.enabled !== false,
       minimumBookingNoticeHours: normalizeMinimumBookingNoticeHours(
@@ -619,6 +627,24 @@ export async function updateShortNoticeConfirmationWindowHours(
   const payload = await parseJson(response);
   if (!response.ok) {
     throw new Error(String(payload.error || "Could not save short-notice confirmation window"));
+  }
+  return payload.settings as BookingSettings;
+}
+
+/** Owner Dashboard → Availability: when short-notice approvals start each morning. */
+export async function updateOwnerMorningStartTime(ownerKey: string, time: string): Promise<BookingSettings> {
+  const response = await fetch(`${WORKER_BASE}/owner/booking-settings`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "X-Owner-Key": ownerKey.trim(),
+    },
+    body: JSON.stringify({ action: "set-morning-start-time", ownerMorningStartTime: time }),
+  });
+  const payload = await parseJson(response);
+  if (!response.ok) {
+    throw new Error(String(payload.error || "Could not save the morning start time"));
   }
   return payload.settings as BookingSettings;
 }

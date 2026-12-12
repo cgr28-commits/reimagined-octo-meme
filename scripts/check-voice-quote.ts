@@ -61,7 +61,7 @@ if (ok.ok) {
   assert.match(say, /144 pounds one way/);
   assert.match(say, /60 minutes/);
   assert.match(say, /quotation|secure link/i);
-  assert.match(say, /text, WhatsApp, or email/i);
+  assert.match(say, /WhatsApp or email/i);
   assert.doesNotMatch(say, /That's grand/i);
   assert.doesNotMatch(say, /non-refundable|cancel more than 24 hours/i, "Do not volunteer cancellation on the quote");
   assert.doesNotMatch(say, /10 minutes/, "Airport pickup only mentions airport waiting");
@@ -94,19 +94,20 @@ assert.match(templates, /export function sendQuoteLinkWhatsApp/);
 assert.match(worker, /"\/voice\/send-link"/);
 assert.match(handler, /memoKey\(priced\.record\.id\)/, "Quote is remembered so only phone-made links can be sent");
 assert.match(handler, /const memo = await store\.get<VoiceQuoteMemo>\(memoKey\(quoteId\)/);
-assert.ok(handler.includes("(\\+?44|0)7\\d{9}"), "UK mobiles only");
-assert.match(handler, /sendBySms: true/, "Falls back to a text when WhatsApp can't send");
+assert.doesNotMatch(handler, /sendBySms: true/, "Never sends the booking link by text");
+assert.doesNotMatch(handler, /channel: "sms"/, "Never sends the booking link by text");
+assert.match(handler, /whatsappFailed: true/, "WhatsApp failure offers email instead");
 assert.match(handler, /smsText: smsText\(memo, priced\.bookingUrl\)/);
-console.log("OK  WhatsApp booking link: phone-made quotes only, once each, UK mobiles; SMS backup");
+console.log("OK  WhatsApp booking link: phone-made quotes only, once each; email if WhatsApp fails, never a text");
 
 // Owner 15 Nov 2026: a request-only / short-notice / unavailable time still gets the link, never "too soon".
 if (ok.ok) {
   const req = voiceQuoteSay({ amount: 60, draft: ok.draft, requestOnly: true, shortNotice: true });
   assert.match(req, /confirmation email/);
-  assert.match(req, /text, WhatsApp, or email/);
+  assert.match(req, /WhatsApp or email/);
   assert.doesNotMatch(req, /too soon|bit soon|guarantee|team will confirm/i);
   const soon = voiceQuoteSay({ amount: 60, draft: ok.draft, requestOnly: false, shortNotice: true });
-  assert.match(soon, /text, WhatsApp, or email/);
+  assert.match(soon, /WhatsApp or email/);
   console.log("OK  never turned away: request-only and short-notice quotes still offer the booking link");
 }
 

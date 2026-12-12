@@ -3,12 +3,11 @@
  *
  *   POST /voice/booking       { reference?, mobile }  → spoken summary (reference + mobile must match)
  *   POST /voice/booking-link  { reference?, mobile }  → WhatsApp the booking details + Manage booking
- *                                                       button to the mobile ON THE BOOKING; SMS text
- *                                                       returned as a backup
+ *                                                       button to the mobile ON THE BOOKING (never by
+ *                                                       text; if WhatsApp fails, point to 07549 815538)
  *
  * Olivia never changes or cancels anything: changes go through Manage Booking.
  */
-import { buildManageBookingUrl } from "../shared/manage-booking-token";
 import type { PaidBookingRecord } from "../shared/paid-booking-record";
 import { addCalendarDays } from "../shared/quick-quote-parse";
 import { todayLondonDate } from "../shared/uk-time";
@@ -16,7 +15,6 @@ import {
   matchVoiceBooking,
   voiceBookingReference,
   voiceBookingSay,
-  voiceBookingSmsText,
   voiceMobile,
   voiceMobileOnlySay,
   VOICE_BOOKING_NOT_FOUND_SAY,
@@ -134,8 +132,6 @@ export async function handleVoiceBookingLink(request: Request, env: Env): Promis
   } catch {
     // Without a token the button opens the lookup page instead.
   }
-  const origin = (env.SITE_ORIGIN?.trim() || "https://www.myairporttaxini.co.uk").replace(/\/+$/, "");
-  const manageUrl = booking.manageBookingToken ? buildManageBookingUrl(origin, booking.manageBookingToken) : null;
 
   // Always to the number on the booking — never to a number given on the call.
   const sent = await resendBookingDetailsWhatsApp(env, {
@@ -160,16 +156,13 @@ export async function handleVoiceBookingLink(request: Request, env: Env): Promis
       say: "Done – I've sent your booking details to your WhatsApp. Tap Manage booking to view, change or cancel it.",
     });
   }
+  // Never a text (fonio Send SMS is off, owner 11 Dec 2026): point them to our WhatsApp line instead.
   return reply({
     ok: false,
-    sendBySms: true,
-    channel: "sms",
-    messageStatus: "generated",
+    whatsappFailed: true,
+    channel: "whatsapp",
+    messageStatus: "failed",
     delivered: false,
-    mobile: booking.mobileNumber,
-    smsText: voiceBookingSmsText(booking, manageUrl),
-    sayAfterSmsAccepted: "I've texted your booking details and manage link.",
-    sayAfterSmsSent: "I've texted your booking details and manage link.",
-    say: "One moment — I've prepared a text with your booking details and I'm sending it now.",
+    say: "Sorry, I couldn't send that on WhatsApp just now. If you WhatsApp us on 07549 815538, we'll send your booking details straight over.",
   });
 }

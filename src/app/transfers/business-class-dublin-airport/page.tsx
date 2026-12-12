@@ -15,6 +15,7 @@ import {
   BUSINESS_CLASS_DUBLIN_H1,
   BUSINESS_CLASS_DUBLIN_PATH,
   BUSINESS_CLASS_DUBLIN_PICKUP_INCLUSIONS,
+  BUSINESS_CLASS_DUBLIN_ROUTES,
   BUSINESS_CLASS_DUBLIN_SEO_DESCRIPTION,
   BUSINESS_CLASS_DUBLIN_SEO_TITLE,
   BUSINESS_CLASS_DUBLIN_WHATSAPP,
@@ -125,7 +126,7 @@ export default function BusinessClassDublinAirportPage() {
           <header className="mt-5">
             <p className="text-sm font-semibold text-emerald">Extra comfort for your journey.</p>
             <p className="mt-4 max-w-xl text-base leading-relaxed text-white/85">
-              Travel in a premium executive car (a Mercedes, BMW, Lexus or similar) with luggage
+              Travel in a premium executive vehicle with luggage
               assistance, complimentary bottled water and a fixed fare confirmed before booking. Dublin
               Airport pickups also include Meet &amp; Greet inside arrivals.
             </p>
@@ -193,13 +194,18 @@ export default function BusinessClassDublinAirportPage() {
               </ol>
             </section>
 
+            <section className={lightCardClass}>
+              <h2 className="text-lg font-bold text-navy">{BUSINESS_CLASS_DUBLIN_ROUTES.heading}</h2>
+              <p className="mt-2 text-sm leading-relaxed text-[#1a2a3d]">{BUSINESS_CLASS_DUBLIN_ROUTES.body}</p>
+            </section>
+
             {BUSINESS_CLASS_PAGE_PUBLIC_ENABLED ? (
               <section className={lightCardClass}>
                 <h2 className="text-lg font-bold text-navy">Corporate and private executive travel</h2>
                 <p className="mt-2 text-sm leading-relaxed text-[#1a2a3d]">
-                  Planning meetings, visiting guests or a special occasion?{" "}
+                  {BUSINESS_CLASS_DUBLIN_ROUTES.note}{" "}
                   <Link href="/business-class/" className="font-semibold text-emerald-dark underline underline-offset-4">
-                    Explore Business Class &amp; executive transfers
+                    See executive transfers across Belfast and Northern Ireland
                   </Link>{" "}
                   and request a personal quotation.
                 </p>

@@ -26,6 +26,9 @@ export function useMinimumBookingNoticeHours(): [
   const [minibusNoticeHours, setMinibusNoticeHours] = useState(
     DEFAULT_MINIBUS_MINIMUM_BOOKING_NOTICE_HOURS,
   );
+  // The owner's morning start time is applied inside fetchPublicBookingNotice; keeping it in
+  // state re-renders the page so short-notice and overnight wording use the new time.
+  const [, setMorningStart] = useState("07:00");
 
   useEffect(() => {
     let cancelled = false;
@@ -35,6 +38,7 @@ export function useMinimumBookingNoticeHours(): [
       setLeadHours(value.minimumShortNoticeLeadHours);
       setConfirmationWindowHours(value.shortNoticeConfirmationWindowHours);
       setMinibusNoticeHours(value.minibusMinimumBookingNoticeHours);
+      setMorningStart(value.ownerMorningStartTime ?? "07:00");
     });
     return () => {
       cancelled = true;

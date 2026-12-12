@@ -9,6 +9,7 @@ import HeroSlideshow from "@/components/HeroSlideshow";
 import LandingHeroMedia from "@/components/LandingHeroMedia";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import { SITE } from "@/lib/data";
+import { BUSINESS_CLASS_PAGE_PUBLIC_ENABLED } from "@/lib/bespoke-public";
 import { LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import {
   AIRPORT_PAGES,
@@ -346,6 +347,15 @@ export default async function AirportTransferPage({ params }: Props) {
                     Business Class
                   </Link>{" "}
                   airport pickups include Meet &amp; Greet with a name board
+                </li>
+              ) : null}
+              {BUSINESS_CLASS_PAGE_PUBLIC_ENABLED &&
+              (page.slug === "belfast-international" || page.slug === "belfast-city" || page.slug === "dublin") ? (
+                <li>
+                  For meetings, visiting guests and corporate travel, see our{" "}
+                  <Link href="/business-class/" className="text-emerald hover:text-emerald-light">
+                    {page.slug === "dublin" ? "executive transfers to and from Dublin Airport" : "Business Class executive airport transfers"}
+                  </Link>
                 </li>
               ) : null}
             </ul>

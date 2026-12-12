@@ -604,6 +604,105 @@ async function main() {
     globalThis.fetch = realFetch;
   }
 
+  console.log("=== Out of area (Omagh → Dungannon): owner decides, paused until handed back ===");
+  {
+    const oaKv = new Map<string, { value: string; ttl?: number }>();
+    const oaStore = {
+      async get(key: string, type?: string) {
+        const v = oaKv.get(key)?.value;
+        if (v == null) return null;
+        return type === "json" ? JSON.parse(v) : v;
+      },
+      async put(key: string, value: string, opts?: { expirationTtl?: number }) {
+        oaKv.set(key, { value, ttl: opts?.expirationTtl });
+      },
+      async delete(key: string) {
+        oaKv.delete(key);
+      },
+    } as never;
+    const oaSent: string[] = [];
+    const oaEmails: string[] = [];
+    let priced = 0;
+    const realFetch2 = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (String(url) === "https://waba-v2.360dialog.io/messages") {
+        const msg = JSON.parse(String(init?.body));
+        oaSent.push(msg.text?.body ?? msg.interactive.body.text);
+        return new Response(JSON.stringify({ messages: [{ id: "wamid.oa" }] }), { status: 200 });
+      }
+      if (String(url).includes("quote")) priced++;
+      if (init?.body) oaEmails.push(String(init.body));
+      return new Response("{}", { status: 500 });
+    }) as typeof fetch;
+    const oaEnv = { TRACKING_STORE: oaStore, D360_API_KEY: "k", BOOKING_TO_EMAIL: "owner@example.com" };
+    const who = "447700900321";
+    const msg = (id: string, text: string) => ({
+      object: "whatsapp_business_account",
+      entry: [{ changes: [{ field: "messages", value: {
+        contacts: [{ wa_id: who, profile: { name: "Aaron Test" } }],
+        messages: [{ id, from: who, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: text } }],
+      } }] }],
+    });
+    try {
+      const day = addCalendarDays(todayLondonDate(), 3).split("-").reverse().join("/");
+      await processWhatsAppWebhook(
+        msg("oa1", `From 33 John St, Omagh BT78 1DW to 41 Pomeroy Rd, Dungannon BT70 3AZ on ${day} at 10am, 3 people no bags one way`),
+        oaEnv,
+      );
+      assert.match(oaSent.at(-1)!, /Reply \*YES\*/, "details collected and summarised as normal");
+      await processWhatsAppWebhook(msg("oa2", "yes"), oaEnv);
+      assert.match(oaSent.at(-1)!, /outside our usual area/, "no price — the team will check it");
+      assert.doesNotMatch(oaSent.at(-1)!, /£/);
+      assert.equal(priced, 0, "the quote engine is never asked for a price");
+      // Paused with no time limit (not the usual 30 minutes).
+      const pause = oaKv.get(`whatsapp:paused:${who}`);
+      assert.equal(pause?.value, "out_of_area");
+      assert.equal(pause?.ttl, undefined, "no expiry: stays paused until the owner hands it back");
+      // The owner gets the customer's contact details and the full journey.
+      const email = oaEmails.find((b) => b.includes("out-of-area journey to check")) ?? "";
+      assert.ok(email, "owner notified");
+      assert.match(email, /Aaron Test/);
+      assert.match(email, /\+447700900321/);
+      assert.match(email, /From: 33 John St, Omagh BT78 1DW/);
+      assert.match(email, /To: 41 Pomeroy Rd, Dungannon BT70 3AZ/);
+      assert.match(email, /Passengers: 3/);
+      assert.match(email, /Suitcases: 0/);
+      assert.match(email, /Date: \d{4}-\d{2}-\d{2} at 10:00/);
+      assert.match(email, /Conversation so far/);
+      assert.match(email, /won't restart on its own/);
+      // The customer typing NEW doesn't wake the assistant on an out-of-area hold…
+      const before = oaSent.length;
+      await processWhatsAppWebhook(msg("oa3", "new"), oaEnv);
+      await processWhatsAppWebhook(msg("oa4", "hello?"), oaEnv);
+      assert.equal(oaSent.length, before, "assistant stays quiet");
+      // …and an owner reply doesn't turn it into a 30-minute pause.
+      await ownerReplyToWhatsAppChat(oaEnv, who, "Hi Aaron, sorry, that one's outside our area.").catch(() => undefined);
+      assert.equal(oaKv.get(`whatsapp:paused:${who}`)?.value, "out_of_area");
+      assert.equal(oaKv.get(`whatsapp:paused:${who}`)?.ttl, undefined);
+      // Only the owner's "Hand back to assistant" lifts it.
+      await resumeWhatsAppAssistant(oaEnv, who);
+      assert.equal(await isWhatsAppAssistantPaused(oaStore, who), false);
+      await processWhatsAppWebhook(msg("oa5", "hi"), oaEnv);
+      assert.ok(oaSent.length > before, "assistant answers again after hand back");
+      // In area (Belfast pickup) is still priced as normal, not handed over.
+      const inArea = "447700900322";
+      await processWhatsAppWebhook(
+        { ...msg("ia1", `From Royal Avenue, Belfast BT1 1DA to 33 John St, Omagh BT78 1DW on ${day} at 10am, 2 people 1 bag one way`),
+          entry: [{ changes: [{ field: "messages", value: { messages: [{ id: "ia1", from: inArea, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: `From Royal Avenue, Belfast BT1 1DA to 33 John St, Omagh BT78 1DW on ${day} at 10am, 2 people 1 bag one way` } }] } }] }] },
+        oaEnv,
+      );
+      await processWhatsAppWebhook(
+        { object: "whatsapp_business_account", entry: [{ changes: [{ field: "messages", value: { messages: [{ id: "ia2", from: inArea, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: "yes" } }] } }] }] },
+        oaEnv,
+      );
+      assert.doesNotMatch(oaSent.at(-1)!, /outside our usual area/, "a Greater Belfast journey goes to the price engine");
+      assert.notEqual(oaKv.get(`whatsapp:paused:${inArea}`)?.value, "out_of_area");
+      console.log("OK  out-of-area: no price, owner emailed with contact + journey, paused until handed back");
+    } finally {
+      globalThis.fetch = realFetch2;
+    }
+  }
+
   console.log("=== Quick-tap choices (buttons and lists) ===");
   {
     const now = new Date("2026-11-05T10:00:00Z");

@@ -100,6 +100,12 @@ export function buildDriverDetailsBrandedEmail(existing: Existing): RenderedBran
   });
 }
 
+/** The plain-text sign-off block: the business name, then only the website address. */
+function isCompanySignOff(block: string): boolean {
+  const [first, ...rest] = block.split("\n").map((line) => line.trim()).filter(Boolean);
+  return /^My Airport Taxi NI$/i.test(first ?? "") && rest.length > 0 && rest.every((line) => /^https?:\/\/(www\.)?myairporttaxini\.co\.uk\/?$/i.test(line));
+}
+
 /** "Your driver is on the way" / "Your driver has arrived": the company-voice message, unchanged. */
 export function buildDriverStatusBrandedEmail(existing: Existing, kind: "on_the_way" | "arrived"): RenderedBrandedEmail {
   const blocks = existing.text.split("\n\n").map((block) => block.trim()).filter(Boolean);
@@ -109,7 +115,12 @@ export function buildDriverStatusBrandedEmail(existing: Existing, kind: "on_the_
   const heading = onTheWay
     ? blocks[0]
     : existing.subject.replace(/\s+—\s+My Airport Taxi NI$/, "").replace(/^[^A-Za-z]+/, "");
-  const paragraphs = onTheWay ? blocks.slice(1).filter((block) => !/^Questions\?/.test(block)) : [body];
+  // The existing email ends with a "My Airport Taxi NI / website" sign-off block. The branded
+  // footer already shows the name, website and WhatsApp, so it is left out of the body (owner,
+  // 12 Dec 2026) — otherwise it appeared mid-email above the WhatsApp link.
+  const paragraphs = onTheWay
+    ? blocks.slice(1).filter((block) => !/^Questions\?/.test(block) && !isCompanySignOff(block))
+    : [body];
   return renderBrandedEmail({
     subject: existing.subject,
     preheader: body.slice(0, 140),

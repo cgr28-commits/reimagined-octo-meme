@@ -82,10 +82,10 @@ async function main() {
   assert.match(quoteHandler, /export async function handleVoiceQuoteForm/);
   assert.match(quoteHandler, /needsClearerAddress: true/);
   assert.match(quoteHandler, /toolFailed: true/);
-  assert.match(quoteHandler, /sendBySms: true/);
+  assert.doesNotMatch(quoteHandler, /sendBySms: true/);
   assert.match(quoteHandler, /messageStatus: "generated"/);
   assert.match(quoteHandler, /messageStatus: "accepted"/);
-  assert.match(quoteHandler, /sayAfterSmsAccepted/);
+  assert.doesNotMatch(quoteHandler, /sayAfterSmsAccepted/);
   assert.match(quoteHandler, /VOICE_BOOKING_AFTER_PAYMENT_SAY/);
   assert.doesNotMatch(quoteHandler, /Your driver is confirmed after payment/);
   assert.doesNotMatch(quoteHandler, /driver has been assigned/i);

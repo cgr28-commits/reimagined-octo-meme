@@ -34,15 +34,23 @@
   opacity: 0.8;
 }
 .bc-page .bc-hero__title {
-  font-size: clamp(2.9rem, min(10.5vw, 9.5vh), 6.5rem);
+  /* Longer, keyword-led H1 on two lines: sized so each line wraps gracefully rather than clipping. */
+  font-size: clamp(2.2rem, min(8.4vw, 8.5vh), 4.75rem);
   font-weight: 500;
   line-height: 0.95;
   letter-spacing: -0.025em;
   text-wrap: balance;
 }
 .bc-page h2,
-.bc-page h3 {
+.bc-page h3,
+.bc-page h4 {
   text-wrap: balance;
+}
+/* Tagline under the H1: smaller than the heading, same display face. */
+.bc-page .bc-hero__tagline {
+  font-size: clamp(1.375rem, 4.2vw, 2rem);
+  line-height: 1.1;
+  letter-spacing: -0.01em;
 }
 
 /* ---------- Hero ---------- */
@@ -681,7 +689,7 @@ html:root:root:root:root:root:root body main.bc-page .bc-form-card p:not([role="
     padding-top: 2.5rem;
   }
   .bc-page .bc-hero .bc-hero__title {
-    font-size: clamp(3rem, 4.6vw, 5rem);
+    font-size: clamp(2.25rem, 3.1vw, 3.5rem);
   }
   .bc-page .bc-hero__enquiry {
     display: block;
