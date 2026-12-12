@@ -1,6 +1,7 @@
 import { TIP_LINK_INVALID_MESSAGE } from "../../shared/journey-tip";
 import type { TapEventName, TapMetricsSnapshot } from "../../shared/tap-page";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
+import { parseTapWifiSettings, type TapWifiSettings } from "../../shared/tap-wifi";
 
 export type TapTipPageState =
   | { ok: true; state: "paid"; amountGbp: number; tipToken?: string }
@@ -111,3 +112,32 @@ export async function fetchOwnerTapMetrics(
   }
   return { ok: true, metrics: payload.metrics };
 }
+
+
+export async function fetchPublicTapWifi(): Promise<TapWifiSettings | null> {
+  try {
+    const response = await fetch(resolveWorkerBaseUrl() + "/tap/wifi", { cache: "no-store" });
+    if (!response.ok) return null;
+    const payload = await response.json();
+    const wifi = parseTapWifiSettings(payload?.wifi);
+    return wifi?.enabled ? wifi : null;
+  } catch {
+    return null;
+  }
+}
+
+async function ownerTapWifi(ownerKey: string, settings?: TapWifiSettings): Promise<TapWifiSettings> {
+  const response = await fetch(resolveWorkerBaseUrl() + "/owner/tap-wifi", {
+    method: settings ? "POST" : "GET",
+    headers: { Accept: "application/json", "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() },
+    cache: "no-store",
+    ...(settings ? { body: JSON.stringify(settings) } : {}),
+  });
+  const payload = await response.json().catch(() => null);
+  const wifi = parseTapWifiSettings(payload?.wifi);
+  if (!response.ok || !wifi) throw new Error(payload?.error || "Could not load or save guest Wi-Fi settings.");
+  return wifi;
+}
+
+export const fetchOwnerTapWifi = (ownerKey: string) => ownerTapWifi(ownerKey);
+export const saveOwnerTapWifi = (ownerKey: string, settings: TapWifiSettings) => ownerTapWifi(ownerKey, settings);

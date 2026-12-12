@@ -30,6 +30,7 @@ import {
 import { DEFAULT_GOOGLE_REVIEW_URL } from "../shared/google-business-profile";
 import { CONTACT_VCARD_PUBLIC_PATH } from "../shared/business-links";
 import { BUSINESS_WHATSAPP_DIGITS } from "../shared/business-email";
+import { DEFAULT_TAP_WIFI, parseTapWifiSettings, tapWifiQrPayload } from "../shared/tap-wifi";
 
 const root = process.cwd();
 function read(rel: string): string {
@@ -281,6 +282,24 @@ console.log("\n=== 8. QR + plate assets ===");
   assert.match(nfc, /https:\/\/www\.myairporttaxini\.co\.uk\/tap/);
   assert.match(nfc, /NTAG213|NTAG215/);
   console.log("OK  QR, print plate, NFC instructions");
+}
+
+console.log("\n=== 9. Guest Wi-Fi settings and QR payload ===");
+{
+  assert.equal(DEFAULT_TAP_WIFI.enabled, false);
+  assert.equal(DEFAULT_TAP_WIFI.password, "");
+  assert.deepEqual(parseTapWifiSettings(DEFAULT_TAP_WIFI), DEFAULT_TAP_WIFI);
+  const demo = { enabled: true, ssid: "Example; network", password: "Sample:pass" };
+  assert.deepEqual(parseTapWifiSettings(demo), demo);
+  assert.equal(tapWifiQrPayload(demo), "WIFI:T:WPA;S:Example\\; network;P:Sample\\:pass;;");
+  assert.equal(parseTapWifiSettings({ ...demo, password: "" }), null);
+  assert.equal(parseTapWifiSettings({ ...demo, ssid: "x".repeat(33) }), null);
+  assert.equal(parseTapWifiSettings({ ...demo, password: "short" }), null);
+  assert.match(read("src/app/tap/TapPageClient.tsx"), /<TapWifiCard/);
+  assert.match(read("src/components/OwnerTapScanPanel.tsx"), /<OwnerTapWifiSettings/);
+  assert.match(read("workers/addresses/src/index.ts"), /\/owner\/tap-wifi/);
+  assert.match(read("workers/addresses/src/tap-handlers.ts"), /owner && !ownerAuthorized/);
+  console.log("OK  disabled by default; validation, escaped QR and owner wiring");
 }
 
 console.log("\nAll tap page checks passed.");

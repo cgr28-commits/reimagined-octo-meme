@@ -33,6 +33,7 @@ import {
   type SumUpCheckoutRequest,
 } from "../shared/sumup-checkout";
 import { ownerAuthorized } from "./driver-auth";
+import { DEFAULT_TAP_WIFI, parseTapWifiSettings } from "../shared/tap-wifi";
 import {
   cardPaymentsConfigured,
   createHostedCheckout,
@@ -513,12 +514,40 @@ async function ownerMetrics(request: Request, env: TapHandlerEnv, origin: string
   return json({ ok: true, metrics }, 200, origin);
 }
 
+const TAP_WIFI_KEY = "tap:guest-wifi-settings";
+
+async function tapWifi(request: Request, env: TapHandlerEnv, origin: string | null, owner: boolean): Promise<Response> {
+  if (owner && !ownerAuthorized(request, env)) return json({ error: "Unauthorized" }, 401, origin);
+  if (request.method !== "GET" && !(owner && request.method === "POST")) {
+    return json({ error: "Method not allowed" }, 405, origin);
+  }
+  if (!env.TRACKING_STORE) return owner
+    ? json({ error: "Wi-Fi settings are unavailable." }, 503, origin)
+    : json({ ok: true, wifi: null }, 200, origin);
+  try {
+    if (request.method === "POST") {
+      const settings = parseTapWifiSettings(await readJson(request));
+      if (!settings) return json({ error: "Enter a network name of up to 32 bytes and a valid 8–63 character hotspot password." }, 400, origin);
+      await env.TRACKING_STORE.put(TAP_WIFI_KEY, JSON.stringify(settings));
+      return json({ ok: true, wifi: settings }, 200, origin);
+    }
+    const settings = parseTapWifiSettings(await env.TRACKING_STORE.get(TAP_WIFI_KEY, "json")) ?? DEFAULT_TAP_WIFI;
+    return json({ ok: true, wifi: owner || settings.enabled ? settings : null }, 200, origin);
+  } catch {
+    // Never log guest credentials. A settings outage must not affect existing TAP actions.
+    return json({ error: "Wi-Fi settings are unavailable." }, 503, origin);
+  }
+}
+
 export async function handleTapPublicRequest(
   request: Request,
   env: TapHandlerEnv,
   origin: string | null,
 ): Promise<Response> {
   const path = new URL(request.url).pathname.replace(/^\/api/, "");
+
+  if (path === "/tap/wifi") return tapWifi(request, env, origin, false);
+  if (path === "/owner/tap-wifi") return tapWifi(request, env, origin, true);
 
   if (path === "/tap/tip/status") {
     if (request.method !== "GET") return json({ error: "Method not allowed" }, 405, origin);

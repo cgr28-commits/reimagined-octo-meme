@@ -5569,6 +5569,10 @@ export default {
       url.pathname === "/api/tap/tip/checkout" ||
       url.pathname === "/tap/event" ||
       url.pathname === "/api/tap/event" ||
+      url.pathname === "/tap/wifi" ||
+      url.pathname === "/api/tap/wifi" ||
+      url.pathname === "/owner/tap-wifi" ||
+      url.pathname === "/api/owner/tap-wifi" ||
       url.pathname === "/owner/tap-metrics" ||
       url.pathname === "/api/owner/tap-metrics"
     ) {
