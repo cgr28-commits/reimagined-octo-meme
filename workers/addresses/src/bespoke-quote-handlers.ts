@@ -51,6 +51,7 @@ import {
   bespokeQuotationUrl,
   buildBespokeOwnerNewRequestEmail,
   buildBespokeQuotationEmail,
+  buildBespokeOwnerQuotationCopyEmail,
   buildBespokeQuotationExpiredEmail,
   buildBespokeRequestAcknowledgementEmail,
   buildGolfCancellationEmail,
@@ -1572,10 +1573,21 @@ async function ownerAction(request: Request, env: ReadyEnv, origin: string | nul
   // key (double-click, network retry) sends nothing and mints nothing.
   let email: NotificationOutcome | undefined;
   const fresh = result.changed && !result.replayed && token;
+  let ownerCopyKey = "";
   if (fresh && built.type === "owner_issue_quote") {
     email = await sendQuotationEmail(env, deps, result.record, token!);
+    ownerCopyKey = `${quoteEmailKey(result.record)}:owner-copy`;
   } else if (fresh && built.type === "resend_quote_email") {
     email = await sendQuotationEmail(env, deps, result.record, token!, `:resend-${idempotencyKey}`);
+    ownerCopyKey = `${quoteEmailKey(result.record, `:resend-${idempotencyKey}`)}:owner-copy`;
+  }
+  // Owner's copy (no private link) once the customer's email has actually gone out.
+  if (ownerCopyKey && email?.status === "accepted") {
+    const record = result.record;
+    await sendOnce(env, deps, record.reference, ownerCopyKey, "quotation_owner_copy", "owner", () => ({
+      ...buildBespokeOwnerQuotationCopyEmail(record, `${siteOrigin(env)}/owner/`),
+      to: ownerInbox(env),
+    })).catch(() => undefined);
   }
 
   if (result.changed && !result.replayed) {
