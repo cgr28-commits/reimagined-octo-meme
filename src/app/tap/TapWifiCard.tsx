@@ -36,7 +36,7 @@ export default function TapWifiCard() {
       </button>
       {open && (
         <div id="tap-wifi-details" className="tap-tip-card mt-2 space-y-3 rounded-2xl border p-4">
-          <p className="tap-support text-sm">Stay connected during your journey, when the driver’s hotspot is available.</p>
+          <p className="tap-support text-sm">Available in selected vehicles only. If your driver’s guest hotspot is switched on, you can connect during your journey.</p>
           <div className="space-y-1">
             <p className="tap-support text-xs">Network name</p>
             <p className="break-words text-sm font-bold">{wifi.ssid}</p>
