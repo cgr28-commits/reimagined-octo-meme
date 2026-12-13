@@ -11,7 +11,8 @@
       "codex/dashboard-pricing-controls": false,
       "codex/compact-cookie-banner": false,
       "claude/owner-dashboard-mobile": false,
-      "claude/phase0-empty-run-safety": false
+      "claude/phase0-empty-run-safety": false,
+      "claude/smart-journey-stage1a": false
     }
   }
 }
