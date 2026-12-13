@@ -43,7 +43,7 @@ export default function TapWifiCard() {
         className="tap-action group flex min-h-12 w-full items-center gap-3 rounded-2xl border border-white/90 bg-white px-4 py-3 text-left shadow-[0_8px_28px_rgba(0,0,0,0.22)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald"
         onClick={() => setOpen(!open)}>
         <span aria-hidden className="tap-action-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#071c38]/[0.06]"><Wifi className="h-5 w-5" /></span>
-        <span className="tap-action-label flex-1 text-[0.8125rem] font-bold uppercase tracking-[0.055em] sm:text-sm">Complimentary Guest Wi-Fi</span>
+        <span className="tap-action-label flex-1 text-balance text-[0.8125rem] font-bold uppercase tracking-[0.055em] sm:text-sm">Complimentary Guest Wi-Fi</span>
         <ChevronDown aria-hidden className={open ? "h-4 w-4 rotate-180" : "h-4 w-4"} />
       </button>
       {open && (
@@ -55,8 +55,9 @@ export default function TapWifiCard() {
           </div>
           <label className="block space-y-1">
             <span className="tap-support text-xs">Wi-Fi password</span>
-            <input readOnly value={wifi.password} onFocus={(event) => event.currentTarget.select()}
-              className="tap-tip-input min-h-11 w-full rounded-xl border px-3 text-base font-semibold" />
+            <input type="text" readOnly value={wifi.password} autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false}
+              onFocus={(event) => { const el = event.currentTarget; el.select(); el.setSelectionRange(0, el.value.length); }}
+              className="tap-tip-input min-h-11 w-full rounded-xl border px-3 text-base font-semibold tracking-wide" />
           </label>
           <button type="button" className="tap-tip-pay flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-3 py-2 text-sm font-bold" onClick={() => void copyPassword()}>
             <Copy aria-hidden className="h-4 w-4" /> Copy Wi-Fi Password

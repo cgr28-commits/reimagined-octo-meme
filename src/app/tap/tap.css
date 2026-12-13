@@ -249,6 +249,38 @@ html[data-mobile-d3] main[data-tap-page] .tap-tip-input:focus,
   border-color: #2fbf4a !important;
 }
 
+/*
+  The site-wide mobile form rules in globals.css (@layer base, max-width 1199.98px) paint every
+  input white with navy text. An !important inside a cascade layer beats any unlayered !important,
+  so the unlayered rules above lose the background while this panel still locks the text fill to
+  white: white text on a white box (custom tip amount, guest Wi-Fi password). These overrides live
+  in the same layer; :root:root plus the doubled class outrank the base and :focus versions.
+*/
+@layer base {
+  html:root:root[data-mobile-light] main[data-tap-page] .tap-tip-input.tap-tip-input,
+  html:root:root[data-mobile-d3] main[data-tap-page] .tap-tip-input.tap-tip-input {
+    background-color: rgba(255, 255, 255, 0.1) !important;
+    border: 1.5px solid rgba(255, 255, 255, 0.25) !important;
+    color: #ffffff !important;
+    -webkit-text-fill-color: #ffffff !important;
+    box-shadow: none !important;
+  }
+
+  html:root:root[data-mobile-light] main[data-tap-page] .tap-tip-input.tap-tip-input:focus,
+  html:root:root[data-mobile-d3] main[data-tap-page] .tap-tip-input.tap-tip-input:focus {
+    background-color: rgba(255, 255, 255, 0.14) !important;
+    border: 1.5px solid #2fbf4a !important;
+    box-shadow: 0 0 0 3px rgba(47, 191, 74, 0.35) !important;
+    outline: none !important;
+  }
+
+  /* Guest Wi-Fi captions stay light; the global mobile rule makes every label bold navy. */
+  html:root:root[data-mobile-light] main[data-tap-page] [data-tap-wifi] label {
+    color: inherit !important;
+    font-weight: 400 !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-tap-page] .tap-fade,
   [data-tap-page] .tap-rise {

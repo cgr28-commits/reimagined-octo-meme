@@ -299,7 +299,11 @@ console.log("\n=== 9. Guest Wi-Fi settings and QR payload ===");
   assert.match(read("src/components/OwnerTapScanPanel.tsx"), /<OwnerTapWifiSettings/);
   assert.match(read("workers/addresses/src/index.ts"), /\/owner\/tap-wifi/);
   assert.match(read("workers/addresses/src/tap-handlers.ts"), /owner && !ownerAuthorized/);
-  console.log("OK  disabled by default; validation, escaped QR and owner wiring");
+  // Mobile form rules live in @layer base with !important; the TAP input override must sit in the same
+  // layer or the password / custom tip text renders white on a white box.
+  const tapCss = read("src/app/tap/tap.css");
+  assert.match(tapCss, /@layer base \{[\s\S]*html:root:root\[data-mobile-d3\] main\[data-tap-page\] \.tap-tip-input\.tap-tip-input/);
+  console.log("OK  disabled by default; validation, escaped QR, owner wiring, readable inputs");
 }
 
 console.log("\nAll tap page checks passed.");
