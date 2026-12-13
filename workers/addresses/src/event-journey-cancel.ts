@@ -103,18 +103,21 @@ export async function closeCancelledEventJourneys(
         operationState: "completed",
         bookingStatusAfter: statuses.status,
       };
-      await savePaidBookingRecord(
-        store,
-        {
-          ...paid,
-          operationalStatus: statuses.operationalStatus,
-          paymentStatus: statuses.paymentStatus,
-          status: statuses.status,
-          cancelledAt: paid.cancelledAt ?? nowIso,
-          refundHistory: [...(paid.refundHistory ?? []), entry],
-        },
-        { previousTripDate: paid.tripDate },
-      );
+      const closed: PaidBookingRecord = {
+        ...paid,
+        operationalStatus: statuses.operationalStatus,
+        paymentStatus: statuses.paymentStatus,
+        status: statuses.status,
+        cancelledAt: paid.cancelledAt ?? nowIso,
+        refundHistory: [...(paid.refundHistory ?? []), entry],
+      };
+      await savePaidBookingRecord(store, closed, { previousTripDate: paid.tripDate });
+      if (paid.operationalStatus !== "cancelled" && closed.operationalStatus === "cancelled") {
+        // Empty Run: same safety step as every other cancellation. Never blocks it.
+        await import("./empty-run-dependents")
+          .then(({ onEmptyRunSourceCancelled }) => onEmptyRunSourceCancelled(env as never, closed))
+          .catch(() => undefined);
+      }
       result.journeysClosed += 1;
     }
 

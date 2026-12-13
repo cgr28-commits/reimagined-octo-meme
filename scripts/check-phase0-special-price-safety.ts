@@ -26,6 +26,11 @@ import { isolatedPaymentCoordinator } from "./fixtures/payment-coordinator";
 import { SERVED_AIRPORTS } from "../shared/served-airports";
 import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
 import { approvedProductionProfitabilitySettings } from "../src/lib/owner-profitability-settings";
+import {
+  emptyRunBookingIndexKey,
+  emptyRunCheckoutIndexKey,
+  onEmptyRunSourceCancelled,
+} from "../workers/addresses/src/empty-run-dependents";
 import { DEFAULT_EMPTY_RUN_SETTINGS, EMPTY_RUN_CONFIG_KEY, discountEmptyRunFare } from "../shared/empty-run-pricing";
 import {
   buildEmptyRunBookingFields,
@@ -119,6 +124,11 @@ async function main() {
   const providerCheckouts = new Map<string, SumUpCheckoutDetails>();
   /** Stripe branch (the provider the live site uses): sessions created at the mocked Stripe. */
   let stripeSessions = 0;
+  /** Stripe session state as the mock reports it, and the sessions the Worker closed. */
+  const stripeSessionState = new Map<string, "open" | "complete" | "expired">();
+  const stripeExpired: string[] = [];
+  /** Emails the Worker sent through the (mocked) email service. */
+  const emailsSent: Array<{ subject: string; to: string }> = [];
   let lastStripeUnitAmountPence = 0;
   /** Sends one customer's payments down the Stripe branch. Isolated test key; Stripe is mocked. */
   const useStripe = (customerEmail: string | null) => {
@@ -217,7 +227,33 @@ async function main() {
         currency: "gbp",
       });
     }
-    if (url.hostname === "api.resend.com") return Response.json({ id: "mock-email" });
+    const sessionMatch = /^\/v1\/checkout\/sessions\/(cs_test_[A-Za-z0-9_]+)(\/expire)?$/.exec(url.pathname);
+    if (url.hostname === "api.stripe.com" && sessionMatch) {
+      const id = sessionMatch[1]!;
+      if (request.method === "POST" && sessionMatch[2]) {
+        stripeExpired.push(id);
+        stripeSessionState.set(id, "expired");
+      }
+      return Response.json({
+        id,
+        object: "checkout.session",
+        created: Math.floor(Date.now() / 1000),
+        status: stripeSessionState.get(id) ?? "open",
+        payment_status: stripeSessionState.get(id) === "complete" ? "paid" : "unpaid",
+        amount_total: lastStripeUnitAmountPence,
+        currency: "gbp",
+        client_reference_id: null,
+      });
+    }
+    if (url.hostname === "api.resend.com") {
+      try {
+        const sent = JSON.parse(await request.text()) as { subject?: string; to?: unknown };
+        emailsSent.push({ subject: String(sent.subject ?? ""), to: JSON.stringify(sent.to ?? "") });
+      } catch {
+        // not JSON: ignore
+      }
+      return Response.json({ id: "mock-email" });
+    }
     throw new Error(`Unexpected external call ${request.method} ${url.origin}${url.pathname}`);
   };
 
@@ -686,6 +722,89 @@ async function main() {
         useStripe(null);
       }
       console.log("OK  valid, cancelled, switched off, unverifiable, pre-fix receipt, changed amount, Stripe branch");
+
+      // 3i. Cancellation while the customer is on the card screen (Stripe branch). The payment
+      // page was created at the special price; the source booking is then cancelled through the
+      // same step every cancellation runs. The open page is closed at Stripe straight away, so
+      // the special price can no longer be paid. A page already paid is left alone.
+      await reset({ production: true });
+      try {
+        const onCardScreen = bookingFor("14:00");
+        useStripe(onCardScreen.customerEmail);
+        const q = await quote("14:00");
+        const started = await payWebsite(q, onCardScreen, Number(q.amount));
+        assert.equal(started.status, 200, JSON.stringify(started.body));
+        const openId = String(started.body.checkoutId);
+        assert.match(openId, /^cs_test_/);
+        const indexed = JSON.parse(store.get(emptyRunCheckoutIndexKey(PARENT_REF)) ?? "[]");
+        assert.deepEqual(indexed, [openId], "the special-price payment page is recorded against its source booking");
+
+        // A second customer already paid a special price on the same empty journey.
+        const paidAlready = bookingFor("14:00");
+        const q2 = await quote("14:00");
+        const started2 = await payWebsite(q2, paidAlready, Number(q2.amount));
+        const paidId = String(started2.body.checkoutId);
+        stripeSessionState.set(paidId, "complete");
+
+        const expiredBefore = stripeExpired.length;
+        const cancelled = { ...parentBooking(), operationalStatus: "cancelled", status: "cancelled" } as PaidBookingRecord;
+        await savePaidBookingRecord(kv, cancelled);
+        const outcome = await onEmptyRunSourceCancelled(env as never, cancelled);
+        assert.deepEqual(outcome.closedCheckouts, [openId], "only the open page is closed");
+        assert.deepEqual(stripeExpired.slice(expiredBefore), [openId], "closed at Stripe");
+        assert.ok(!stripeExpired.includes(paidId), "a paid page is never touched");
+        const closed = await getPendingCheckout(kv, openId);
+        assert.ok(closed?.supersededAt, "recorded as closed, so it is not reported to you as a failed payment");
+        // Running the step again does nothing more.
+        const again = await onEmptyRunSourceCancelled(env as never, cancelled);
+        assert.deepEqual(again.closedCheckouts, []);
+
+        // Starting again: the customer is told and shown the standard fare. Nothing is charged.
+        const retry = await payWebsite(q, onCardScreen, Number(q.amount));
+        assert.equal(retry.status, 409);
+        assert.equal(retry.body.code, "fare_mismatch");
+        assert.equal(retry.body.serverAmountGbp, Number(q.emptyRunNormalAmountGbp));
+      } finally {
+        useStripe(null);
+      }
+
+      // 3j. Payment completes in the moments after the source is cancelled (the customer paid
+      // before the page closed). The booking stands at the price agreed and you are alerted at once.
+      await reset({ production: true });
+      const lastMoment = await quote("14:00");
+      const lastBooking = bookingFor("14:00");
+      const lastStarted = await payWebsite(lastMoment, lastBooking, Number(lastMoment.amount));
+      assert.equal(lastStarted.status, 200);
+      await cancelParent();
+      const emailsBefore = emailsSent.length;
+      const lastRecord = await finalize(String(lastStarted.body.checkoutId));
+      assert.equal(lastRecord.amount, Number(lastMoment.amount), "agreed price stands");
+      assert.equal(lastRecord.emptyRunSourceBookingId, PARENT_REF);
+      const alerts = emailsSent.slice(emailsBefore).filter((m) => m.subject.startsWith("Empty Run: booking MAT-9001 cancelled"));
+      assert.equal(alerts.length, 1, "you are alerted once");
+      assert.match(alerts[0]!.to, /owner@example\.invalid/, "to the business inbox, never the customer");
+
+      // 3k. Confirmed discounted booking, source cancelled later: price stands, one alert.
+      await reset({ production: true });
+      const earlier = await quote("14:00");
+      const earlierStarted = await payWebsite(earlier, bookingFor("14:00"), Number(earlier.amount));
+      const earlierRecord = await finalize(String(earlierStarted.body.checkoutId));
+      const indexedBookings = JSON.parse(store.get(emptyRunBookingIndexKey(PARENT_REF)) ?? "[]");
+      assert.deepEqual(indexedBookings, [earlierRecord.paymentReference]);
+      const emailsBeforeLater = emailsSent.length;
+      const cancelledLater = { ...parentBooking(), operationalStatus: "cancelled", status: "cancelled" } as PaidBookingRecord;
+      await savePaidBookingRecord(kv, cancelledLater);
+      const later = await onEmptyRunSourceCancelled(env as never, cancelledLater);
+      assert.deepEqual(later.alertedBookings, [earlierRecord.paymentReference]);
+      assert.equal((await onEmptyRunSourceCancelled(env as never, cancelledLater)).alertedBookings.length, 0, "never alerted twice");
+      const stillPaid = await getPaidBookingRecord(kv, earlierRecord.paymentReference);
+      assert.equal(stillPaid?.amount, earlierRecord.amount, "the agreed price is unchanged");
+      assert.notEqual(stillPaid?.operationalStatus, "cancelled", "the customer's booking is not cancelled");
+      const laterAlerts = emailsSent.slice(emailsBeforeLater).filter((m) => m.subject.includes("cancelled") && m.subject.includes("stands"));
+      assert.equal(laterAlerts.length, 1);
+      // No email of any kind went to the customer as a result.
+      assert.ok(!emailsSent.slice(emailsBeforeLater).some((m) => m.to.includes("@example.com") || m.to.includes("customer")));
+      console.log("OK  cancellation on the card screen, payment in the closing moments, confirmed booking alert");
     }
 
     console.log("\n=== 4. Website without a signed quote: the discount is worked out again at payment ===");
@@ -961,6 +1080,36 @@ async function main() {
       assert.equal(DEFAULT_EMPTY_RUN_SETTINGS.maxDiscountPercent, 25);
       assert.equal(DEFAULT_EMPTY_RUN_SETTINGS.minFareGbp, 185);
       console.log("OK  WhatsApp, phone, follow-ups, website and saved quotes all covered; 25% / £185 unchanged");
+
+      // Every way a booking becomes cancelled runs the same Empty Run step.
+      const refundSource = readFileSync("workers/addresses/src/refund-handlers.ts", "utf8");
+      assert.match(refundSource, /becameCancelled[\s\S]{0,900}onEmptyRunSourceCancelled\(env as never, record\)/, "website and owner cancellations");
+      assert.match(refundSource, /recordEmptyRunBookingConfirmed\(input\.env as never, record\)/, "confirmed discounted bookings are recorded");
+      assert.match(readFileSync("workers/addresses/src/golf-cancel.ts", "utf8"), /onEmptyRunSourceCancelled\(env as never, updated\)/, "golf cancellations");
+      assert.match(readFileSync("workers/addresses/src/event-journey-cancel.ts", "utf8"), /onEmptyRunSourceCancelled\(env as never, closed\)/, "event journey cancellations");
+      assert.match(readFileSync("workers/addresses/src/index.ts", "utf8"), /indexEmptyRunCheckout\(env\.TRACKING_STORE, emptyRunBookingFields\.emptyRunSourceBookingId, checkout\.checkoutId\)/, "special-price payment pages are recorded");
+
+      // Vercel: only this branch is added to the list Vercel does not build. main (the Vercel
+      // production branch) and every other branch keep building as before.
+      const vercel = JSON.parse(readFileSync("vercel.json", "utf8")) as { framework?: string; git?: { deploymentEnabled?: Record<string, boolean> } };
+      assert.deepEqual(Object.keys(vercel).sort(), ["framework", "git"]);
+      const disabled = vercel.git?.deploymentEnabled ?? {};
+      assert.equal(disabled["claude/phase0-empty-run-safety"], false);
+      assert.equal("main" in disabled, false, "production deployments from main are untouched");
+      assert.deepEqual(Object.keys(disabled).sort(), [
+        "claude/owner-dashboard-mobile",
+        "claude/phase0-empty-run-safety",
+        "codex/belfast-city-airport-seo",
+        "codex/belfast-international-airport-seo",
+        "codex/compact-cookie-banner",
+        "codex/dashboard-pricing-controls",
+        "codex/desktop-homepage-quote",
+        "codex/dublin-airport-seo",
+        "codex/dublin-premium-redesign",
+        "codex/mobile-price-bar-guidance",
+      ], "no other branch added or removed");
+      assert.ok(Object.values(disabled).every((value) => value === false));
+      console.log("OK  every cancellation path wired; Vercel change limited to this branch");
     }
 
     console.log("\nAll Phase 0 special-price safety checks passed.");

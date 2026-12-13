@@ -25,6 +25,7 @@ import {
   ownerRequestPreview,
   ownerRequestPriceUrl,
 } from "./owner-request-link";
+import { indexEmptyRunCheckout } from "./empty-run-dependents";
 import { supersedeEarlierCheckouts } from "./supersede-checkout";
 import { processFlightWatch } from "./flight-watch-handlers";
 import {
@@ -4565,6 +4566,12 @@ async function handlePaymentRequest(
               cashBalanceDue: 0,
             }),
     });
+
+    // Empty Run: remember which source booking this special-price payment rests on, so the
+    // payment page can be closed at once if that booking is cancelled.
+    if (emptyRunBookingFields.emptyRunSourceBookingId) {
+      await indexEmptyRunCheckout(env.TRACKING_STORE, emptyRunBookingFields.emptyRunSourceBookingId, checkout.checkoutId);
+    }
 
     // A newer payment for a changed booking closes the customer's earlier unpaid payment
     // page, so an old link can never be paid at the old price (plain website bookings only).

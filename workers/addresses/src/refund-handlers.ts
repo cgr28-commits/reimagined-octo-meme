@@ -245,6 +245,14 @@ async function persistRecord(
     } catch {
       // Fail-open: cancellation must not depend on Smart Return reassessment.
     }
+    try {
+      // Empty Run: close unpaid special-price payment pages that rest on this booking, and alert
+      // the owner about confirmed discounted bookings (their price stands).
+      const { onEmptyRunSourceCancelled } = await import("./empty-run-dependents");
+      await onEmptyRunSourceCancelled(env as never, record);
+    } catch {
+      // Fail-open: cancellation must not depend on this.
+    }
   }
 }
 
@@ -2463,6 +2471,16 @@ export async function savePaidBookingRecordFromConfirm(input: {
   };
 
   await savePaidBookingRecord(input.env.TRACKING_STORE, record);
+  if (readEmptyRunBookingFields(record).emptyRunSourceBookingId) {
+    try {
+      // Empty Run: record it against its source booking; alert the owner at once if that
+      // booking was cancelled while this customer was paying (the agreed price stands).
+      const { recordEmptyRunBookingConfirmed } = await import("./empty-run-dependents");
+      await recordEmptyRunBookingConfirmed(input.env as never, record);
+    } catch {
+      // Never blocks a confirmed payment.
+    }
+  }
   // Opaque manage-booking token (metadata only — does not burn free amendment quota).
   const withToken = await ensureManageBookingToken(input.env.TRACKING_STORE, {
     ...record,
