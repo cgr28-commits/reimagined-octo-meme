@@ -26,7 +26,8 @@ const TEMPLATE_LABELS: Record<string, string> = {
 
 const STATUS_LABELS: Record<TapWifiInviteReportRow["status"], string> = {
   scheduled: "Scheduled",
-  sending: "Sending — check WhatsApp",
+  sending: "Sending — check before resending",
+  queued: "Queued in the Email Centre",
   sent: "Sent",
   skipped: "Not sent",
   failed: "Failed",
@@ -141,7 +142,7 @@ export default function OwnerTapWifiSettings({ ownerKey }: { ownerKey: string })
         </div>
 
         <div className={sectionClass} data-owner-tap-wifi-invite>
-          <p className="text-sm font-bold text-white">Automatic WhatsApp invitation</p>
+          <p className="text-sm font-bold text-white">Automatic Wi-Fi invitation</p>
           <label className="flex items-start gap-2 text-sm text-white">
             <input type="checkbox" className="mt-1" checked={settings.invite.enabled} onChange={(event) => setInvite({ enabled: event.target.checked })} />
             <span>Send the Wi-Fi invitation after Customer collected</span>
@@ -151,6 +152,17 @@ export default function OwnerTapWifiSettings({ ownerKey }: { ownerKey: string })
               Guest Wi-Fi is switched off above, so no invitations will be scheduled or sent.
             </p>
           ) : null}
+          <fieldset className="space-y-2" data-tap-wifi-channel>
+            <legend className="text-sm text-white">Send it by</legend>
+            <label className="flex items-start gap-2 text-sm text-white">
+              <input type="radio" name="tap-wifi-channel" className="mt-1" checked={settings.invite.channel === "email"} onChange={() => setInvite({ channel: "email" })} />
+              <span>Email (recommended) — a service email about their current journey, through the Email Centre</span>
+            </label>
+            <label className="flex items-start gap-2 text-sm text-white">
+              <input type="radio" name="tap-wifi-channel" className="mt-1" checked={settings.invite.channel === "whatsapp"} onChange={() => setInvite({ channel: "whatsapp" })} />
+              <span>WhatsApp — only once customers’ WhatsApp opt-in is recorded</span>
+            </label>
+          </fieldset>
           <label className="block space-y-1 text-sm text-white">
             <span>Eligible driver (you only, for now)</span>
             <select
@@ -165,7 +177,7 @@ export default function OwnerTapWifiSettings({ ownerKey }: { ownerKey: string })
               {eligibleChoices.map((p) => <option key={p.profileKey} value={p.profileKey}>{p.displayName}</option>)}
             </select>
           </label>
-          <p className="text-xs text-white/60">Choose the driver profile you assign your own jobs to. Matched by its permanent profile ID, not the name. Other drivers never get the invitation or the Customer collected button. Customers who have sent STOP, unsubscribe or opt out to our WhatsApp are never sent it.</p>
+          <p className="text-xs text-white/60">Choose the driver profile you assign your own jobs to. Matched by its permanent profile ID, not the name. Other drivers never get the invitation or the Customer collected button. Customers who have sent STOP, unsubscribe or opt out to our WhatsApp are never sent a WhatsApp invitation.</p>
           <label className="block space-y-1 text-sm text-white">
             <span>Send after (minutes)</span>
             <input
@@ -179,6 +191,7 @@ export default function OwnerTapWifiSettings({ ownerKey }: { ownerKey: string })
             />
           </label>
           <p className="text-xs text-white/60">Sent by the 5-minute schedule, so it arrives up to 5 minutes after this. It is checked again just before sending and skipped if the job was completed, cancelled or given to another driver.</p>
+          {settings.invite.channel === "whatsapp" ? (<>
           <p className="text-xs text-white/80">
             WhatsApp template: <span className="font-semibold">{TEMPLATE_LABELS[templateStatus] ?? (templateStatus || "Unknown")}</span>
           </p>
@@ -193,8 +206,11 @@ export default function OwnerTapWifiSettings({ ownerKey }: { ownerKey: string })
               {submitting ? "Submitting…" : "Submit template to Meta for approval"}
             </button>
           ) : null}
+          </>) : (
+            <p className="text-xs text-white/60">Email: needs the customer’s email address on the booking. It goes live only when the Guest Wi-Fi email is added to the Email Centre’s live list (a reviewed change), as with every other customer email.</p>
+          )}
           <details className="rounded-lg border border-white/10 px-3 py-2 text-xs text-white/75">
-            <summary className="cursor-pointer font-semibold text-white">Message the customer receives</summary>
+            <summary className="cursor-pointer font-semibold text-white">{settings.invite.channel === "email" ? "Email the customer receives" : "Message the customer receives"}</summary>
             <p className="mt-2 font-semibold">{TAP_WIFI_INVITE_HEADER}</p>
             <p className="mt-2 whitespace-pre-line">{TAP_WIFI_INVITE_BODY}</p>
             <p className="mt-2">[Button: {TAP_WIFI_INVITE_BUTTON}]</p>
@@ -227,7 +243,7 @@ export default function OwnerTapWifiSettings({ ownerKey }: { ownerKey: string })
             {invites.map((row) => (
               <li key={`${row.reference}-${row.leg}-${row.updatedAt}`} className="rounded-lg border border-white/10 px-3 py-2 text-xs text-white/80">
                 <p className="font-semibold text-white">
-                  {row.reference} · {row.leg === "return" ? "Return" : "Outbound"} — {STATUS_LABELS[row.status] ?? row.status}
+                  {row.reference} · {row.leg === "return" ? "Return" : "Outbound"} · {row.channel === "email" ? "Email" : "WhatsApp"} — {STATUS_LABELS[row.status] ?? row.status}
                 </p>
                 <p>Collected {timeLabel(row.collectedAt)} · {row.status === "scheduled" ? `due ${timeLabel(row.dueAt)}` : `updated ${timeLabel(row.updatedAt)}`}</p>
                 {row.reasonLabel ? <p>{row.reasonLabel}</p> : null}

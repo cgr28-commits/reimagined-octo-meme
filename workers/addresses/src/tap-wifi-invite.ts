@@ -57,7 +57,7 @@ type Kv = Pick<KVNamespace, "get" | "put" | "delete" | "list">;
 
 export type TapWifiInviteEnv = WhatsAppTemplateEnv & { TRACKING_STORE?: KVNamespace };
 
-export type TapWifiInviteStatus = "scheduled" | "sending" | "sent" | "skipped" | "failed";
+export type TapWifiInviteStatus = "scheduled" | "sending" | "queued" | "sent" | "skipped" | "failed";
 
 export type TapWifiInviteSkipReason =
   | "invitation_switched_off"
@@ -69,6 +69,8 @@ export type TapWifiInviteSkipReason =
   | "driver_not_eligible"
   | "driver_changed"
   | "no_mobile"
+  | "no_email"
+  | "email_centre_off"
   | "whatsapp_not_configured"
   | "template_not_approved";
 
@@ -82,6 +84,8 @@ export type TapWifiInviteState = {
   dueAt: string;
   updatedAt: string;
   reason?: TapWifiInviteSkipReason;
+  /** How it was (or will be) sent. Missing on states written before email existed = WhatsApp. */
+  channel?: "email" | "whatsapp";
   /** Short provider error for failures (never contains the phone number or password). */
   error?: string;
 };
@@ -96,6 +100,8 @@ export const TAP_WIFI_SKIP_LABELS: Record<TapWifiInviteSkipReason, string> = {
   driver_not_eligible: "Driver not eligible",
   driver_changed: "Driver changed before sending",
   no_mobile: "No customer mobile",
+  no_email: "No customer email address",
+  email_centre_off: "Guest Wi-Fi email not switched on in the Email Centre",
   whatsapp_not_configured: "Business WhatsApp not configured",
   template_not_approved: "WhatsApp template not approved by Meta yet",
 };
@@ -253,6 +259,7 @@ export async function scheduleTapWifiInvite(
       collectedAt,
       dueAt,
       updatedAt: now.toISOString(),
+      channel: settings.invite.channel,
     };
     await writeState(store, state);
     await store.put(QUEUE_PREFIX + job.token, JSON.stringify({ token: job.token, dueAt }), {
@@ -281,6 +288,16 @@ export type TapWifiInviteDeps = {
   /** Paid booking status for the job, when known ("cancelled", "refunded", …). */
   bookingStatus?: (job: TrackingJobRecord) => Promise<string | null>;
   fetchImpl?: typeof fetch;
+  /**
+   * Email channel: hand the invitation to the Email Centre (sendCentralEmail). Returns the Email
+   * Centre status. Missing → the Email Centre is not wired → reported as switched off, nothing sent.
+   */
+  sendEmail?: (input: { sendKey: string; to: string; toName?: string; ref?: string; job: TrackingJobRecord }) => Promise<{
+    status: string;
+    error?: string;
+  }>;
+  /** Email Centre on AND guest_wifi_invite listed in EMAIL_CENTRE_LIVE_TYPES (go-live is a reviewed change). */
+  emailCentreOn?: () => boolean;
 };
 
 export type ProcessResult = { checked: number; sent: number; skipped: number; failed: number };
@@ -301,7 +318,9 @@ export async function tapWifiInviteBlocker(
   const key = String(job.assignedDriverProfileKey ?? "").trim().toLowerCase();
   if (key !== state.profileKey) return "driver_changed";
   if (!tapWifiDriverEligible(settings, job)) return "driver_not_eligible";
-  if (!whatsAppRecipient(job.customerMobile)) return "no_mobile";
+  const channel = state.channel ?? "whatsapp";
+  if (channel === "whatsapp" && !whatsAppRecipient(job.customerMobile)) return "no_mobile";
+  if (channel === "email" && !tapWifiCustomerEmail(job.customerEmail)) return "no_email";
   return null;
 }
 
@@ -365,6 +384,9 @@ async function processOne(
     await finish({ status: "skipped", reason: blocker });
     return "skipped";
   }
+  if ((state.channel ?? "whatsapp") === "email") {
+    return sendInviteEmail(store, state, job!, now, deps, finish);
+  }
   if (await store.get(TEMPLATE_MARKER_PREFIX + token)) {
     await finish({ status: "sent" });
     return "skipped";
@@ -405,13 +427,80 @@ async function processOne(
   return "sent";
 }
 
+/** A plausible customer email address, or "". */
+export function tapWifiCustomerEmail(value: string | null | undefined): string {
+  const email = String(value ?? "").trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email) && email.length <= 254 ? email : "";
+}
+
+/** Same send key for the same journey leg, so the Email Centre never makes a second copy. */
+export function tapWifiEmailSendKey(token: string): string {
+  return ("guest-wifi-" + token).replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 120);
+}
+
+async function sendInviteEmail(
+  store: Kv,
+  state: TapWifiInviteState,
+  job: TrackingJobRecord,
+  now: Date,
+  deps: TapWifiInviteDeps,
+  finish: (next: Partial<TapWifiInviteState> & { status: TapWifiInviteStatus }) => Promise<void>,
+): Promise<"sent" | "skipped" | "failed"> {
+  if (!deps.sendEmail || !(deps.emailCentreOn?.() ?? false)) {
+    await finish({ status: "skipped", reason: "email_centre_off" });
+    return "skipped";
+  }
+  const to = tapWifiCustomerEmail(job.customerEmail);
+  // Claim before handing over; the Email Centre's own send key also prevents a second copy.
+  await writeState(store, { ...state, status: "sending", updatedAt: now.toISOString() });
+  const result = await deps.sendEmail({
+    sendKey: tapWifiEmailSendKey(state.token),
+    to,
+    ...(job.customerName ? { toName: job.customerName } : {}),
+    ref: state.reference,
+    job,
+  });
+  if (["accepted", "delivered", "delivery_delayed"].includes(result.status)) {
+    await finish({ status: "sent" });
+    return "sent";
+  }
+  if (["queued", "sending", "uncertain"].includes(result.status)) {
+    // Held by the Email Centre: it sends once, after rechecking the journey is still under way.
+    await finish({ status: "queued" });
+    return "sent";
+  }
+  if (result.status === "skipped") {
+    await finish({ status: "skipped", reason: "not_in_journey" });
+    return "skipped";
+  }
+  const error = `Email Centre: ${result.status}${result.error ? ` (${result.error})` : ""}`.replace(/[^\s@]+@[^\s@]+/g, "[email]").slice(0, 200);
+  await finish({ status: "failed", error });
+  return "failed";
+}
+
+/** Email Centre recheck for a held invitation email: only while the journey is still under way. */
+export async function guestWifiEmailStillCurrent(
+  store: KVNamespace,
+  token: string,
+  getJob: (token: string) => Promise<TrackingJobRecord | null>,
+): Promise<{ ok: boolean; reason?: string }> {
+  const settings = await readTapWifiOwnerSettings(store);
+  if (!tapWifiInviteActive(settings)) return { ok: false, reason: "guest Wi-Fi or the invitation is switched off" };
+  const job = await getJob(token);
+  if (!job) return { ok: false, reason: "journey not found" };
+  if (job.refundedAt?.trim()) return { ok: false, reason: "journey refunded or cancelled" };
+  if ((job.journeyStatus ?? "idle") !== "en_route") return { ok: false, reason: `journey is now ${job.journeyStatus ?? "idle"}` };
+  if (!tapWifiDriverEligible(settings, job)) return { ok: false, reason: "driver no longer eligible" };
+  return { ok: true };
+}
+
 // ---------------------------------------------------------------------------
 // Owner reporting
 // ---------------------------------------------------------------------------
 
 export type TapWifiInviteReportRow = Pick<
   TapWifiInviteState,
-  "status" | "reference" | "leg" | "collectedAt" | "dueAt" | "updatedAt" | "reason" | "error"
+  "status" | "reference" | "leg" | "collectedAt" | "dueAt" | "updatedAt" | "reason" | "error" | "channel"
 > & { reasonLabel?: string };
 
 /** Most recent invitations for Owner Dashboard → Tap & Scan (no phone numbers). */
@@ -436,6 +525,7 @@ export async function recentTapWifiInvites(store: Kv | undefined, limit = 20): P
       updatedAt: state.updatedAt,
       ...(state.reason ? { reason: state.reason, reasonLabel: TAP_WIFI_SKIP_LABELS[state.reason] } : {}),
       ...(state.error ? { error: state.error } : {}),
+      channel: state.channel ?? "whatsapp",
     });
   }
   return rows;

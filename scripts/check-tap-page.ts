@@ -297,6 +297,9 @@ console.log("\n=== 9. Guest Wi-Fi settings (no Wi-Fi QR on the page) ===");
   assert.match(read("src/app/tap/TapPageClient.tsx"), /<TapWifiCard/);
   // Owner decision 13 Dec 2026: no Wi-Fi QR — passengers view TAP on the phone they want to connect.
   assert.doesNotMatch(read("src/app/tap/TapWifiCard.tsx"), /qrcode|QrCode|tapWifiQrPayload/);
+  // Email button lands on /tap/#wifi with the Wi-Fi details open.
+  assert.match(read("src/app/tap/TapWifiCard.tsx"), /window\.location\.hash !== "#wifi"/);
+  assert.match(read("src/app/tap/TapWifiCard.tsx"), /id="wifi"/);
   // Owner (13 Dec 2026): never imply Wi-Fi is in every vehicle.
   assert.match(read("src/app/tap/TapWifiCard.tsx"), /selected vehicles only/);
   assert.doesNotMatch(read("src/app/tap/TapWifiCard.tsx"), /every vehicle|all (our )?vehicles|all cars/i);

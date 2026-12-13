@@ -1035,6 +1035,9 @@ async function main() {
       // Stage 8 (owner order, 8 Dec 2026): card balance emails. The account sign-in code stays on its
       // existing sender: authentication codes never enter the Email Centre (owner, 8 Dec 2026).
       "workers/addresses/src/card-balance.ts",
+      // Guest Wi-Fi invitation by email (owner request, 13 Dec 2026): a service message about the current
+      // journey, gated by the owner's Tap & Scan switches AND routeToEmailCentre (EMAIL_CENTRE_LIVE_TYPES).
+      "workers/addresses/src/tap-wifi-email-send.ts",
     ].sort(),
     `only the Email Centre itself and the approved migrated senders: ${users.join(", ")}`,
   );

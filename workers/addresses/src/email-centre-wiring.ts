@@ -24,6 +24,9 @@ import { UPDATED_CONFIRMATION_RELEVANCE, updatedConfirmationStillCurrent } from 
 import { CARD_BALANCE_DUE_RELEVANCE, cardBalanceStillDue } from "./card-balance";
 import { SHORT_NOTICE_UNAVAILABLE_RELEVANCE, shortNoticeStillUnavailable } from "./short-notice-handlers";
 import { AIRPORT_COLLECTION_RELEVANCE, airportCollectionStillCurrent } from "./airport-pickup-reminder-handlers";
+import { GUEST_WIFI_EMAIL_RELEVANCE } from "../shared/tap-wifi-email";
+import { guestWifiEmailStillCurrent } from "./tap-wifi-invite";
+import { getTrackingJob } from "./tracking-store";
 import { DRIVER_DETAILS_RELEVANCE, DRIVER_STATUS_RELEVANCE, JOURNEY_REMINDER_RELEVANCE, driverDetailsStillCurrent, driverStatusStillCurrent } from "./journey-email-centre";
 
 /**
@@ -148,6 +151,11 @@ export async function emailStillRelevant(
   if (relevance.kind === DRIVER_STATUS_RELEVANCE) {
     if (!store) throw new Error("tracking store not bound");
     return driverStatusStillCurrent(store, relevance.ref);
+  }
+  // Guest Wi-Fi invitation: only while the journey is still under way with an eligible driver.
+  if (relevance.kind === GUEST_WIFI_EMAIL_RELEVANCE) {
+    if (!store) throw new Error("tracking store not bound");
+    return guestWifiEmailStillCurrent(store, relevance.ref, (token) => getTrackingJob(store, token));
   }
   // "Your transfer quote is waiting": not once booked, at payment, or the pickup is too close.
   if (relevance.kind === QUOTE_FOLLOWUP_RELEVANCE) {

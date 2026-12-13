@@ -20,13 +20,16 @@ import {
   type TapWifiOwnerSettings,
 } from "../shared/tap-wifi";
 import { sequentialDriverJourneyActions } from "../shared/driver-portal-access";
+import { buildGuestWifiInviteEmail, GUEST_WIFI_EMAIL_PARAGRAPHS } from "../shared/tap-wifi-email";
 import type { TrackingJobRecord } from "../shared/tracking";
 import {
   TAP_WIFI_SETTINGS_KEY,
   processDueTapWifiInvites,
   recentTapWifiInvites,
+  guestWifiEmailStillCurrent,
   recordWhatsAppOptOutMessage,
   scheduleTapWifiInvite,
+  tapWifiEmailSendKey,
   tapWifiInviteTemplateDefinition,
 } from "../workers/addresses/src/tap-wifi-invite";
 import { allWhatsAppTemplateDefinitions } from "../workers/addresses/src/whatsapp-templates";
@@ -123,7 +126,7 @@ async function saveSettings(store: MemoryKv, patch: Partial<TapWifiOwnerSettings
     ...structuredClone(DEFAULT_TAP_WIFI_OWNER),
     enabled: true,
     password: "DummyPass1",
-    invite: { enabled: true, delayMinutes: 5, eligibleDrivers: [{ profileKey: COLIN, label: "Colin" }] },
+    invite: { enabled: true, channel: "whatsapp", delayMinutes: 5, eligibleDrivers: [{ profileKey: COLIN, label: "Colin" }] },
     ...patch,
   };
   assert.ok(parseTapWifiOwnerSettings(settings), "test settings must be valid");
@@ -182,6 +185,9 @@ console.log("\n=== 1. Settings: off by default, validation, public view ===");
   const legacy = parseTapWifiOwnerSettings({ enabled: true, ssid: "Guest", password: "DummyPass1" });
   assert.equal(legacy?.invite.enabled, false);
   assert.equal(legacy?.shortcut.enabled, false);
+  assert.equal(legacy?.invite.channel, "email", "email is the default channel (owner, 13 Dec 2026)");
+  assert.equal(DEFAULT_TAP_WIFI_OWNER.invite.channel, "email");
+  assert.equal(parseTapWifiOwnerSettings({ enabled: false, ssid: "Guest", password: "", invite: { enabled: false, channel: "sms", delayMinutes: 5, eligibleDrivers: [] } }), null);
   const base = { enabled: false, ssid: "Guest", password: "" };
   assert.equal(parseTapWifiOwnerSettings({ ...base, invite: { enabled: true, delayMinutes: 5, eligibleDrivers: [] } }), null, "invite needs a driver");
   assert.equal(
@@ -315,7 +321,7 @@ console.log("\n=== 5. Recheck before sending: reassignment, cancellation, comple
   assert.equal((await stateOf(store, "gone"))?.reason, "job_not_found");
   // Switched off after scheduling
   assert.equal((await scheduleTapWifiInvite(env, job("sw1"), T0)).scheduled, true);
-  await saveSettings(store, { invite: { enabled: false, delayMinutes: 5, eligibleDrivers: [{ profileKey: COLIN, label: "Colin" }] } });
+  await saveSettings(store, { invite: { enabled: false, channel: "whatsapp", delayMinutes: 5, eligibleDrivers: [{ profileKey: COLIN, label: "Colin" }] } });
   await run(store, new Map([["sw1", job("sw1")]]), at(5));
   assert.equal((await stateOf(store, "sw1"))?.reason, "invitation_switched_off");
   // Guest Wi-Fi master switched off after scheduling (invitation switch still on) → not sent.
@@ -397,6 +403,82 @@ console.log("\n=== 6b. Customer WhatsApp opt-outs ===");
   assert.equal((await stateOf(store, "op5"))?.status, "sent");
   assert.equal(sentMessages.length, 3);
   console.log("OK  STOP / unsubscribe / opt out (marker or chat history) blocks the invitation; START re-allows; quote replies are not opt-outs");
+}
+
+console.log("\n=== 6c. Email channel: service email through the Email Centre ===");
+{
+  const email = buildGuestWifiInviteEmail({ customerName: "sarah thompson", pickupLabel: "Belfast International Airport (BFS), Crumlin", dropoffLabel: "Europa Hotel, Belfast" });
+  assert.equal(email.subject, "Complimentary guest Wi-Fi for your journey");
+  assert.match(email.html, /Sit back, relax &amp; stay connected/);
+  assert.match(email.html, /Hi Sarah,/);
+  for (const line of GUEST_WIFI_EMAIL_PARAGRAPHS) assert.ok(email.text.includes(line), line);
+  assert.match(email.html, /href="https:\/\/www\.myairporttaxini\.co\.uk\/tap\/#wifi"/, "button opens the Wi-Fi details");
+  assert.match(email.html, /Connect to Guest Wi-Fi/);
+  assert.match(email.html, /journey today from Belfast International Airport \(BFS\) to Europa Hotel/);
+  assert.doesNotMatch(email.html + email.text, /review|tip|offer|discount|charg|USB|028 9602|07549/i, "service message only; no business phone numbers");
+  assert.doesNotMatch(buildGuestWifiInviteEmail({ customerName: "x@y.com" }).text, /Hi x@y/, "never greets with an email address");
+
+  const store = new MemoryKv();
+  await saveSettings(store, { invite: { enabled: true, channel: "email", delayMinutes: 5, eligibleDrivers: [{ profileKey: COLIN, label: "Colin" }] } });
+  const env = makeEnv(store) as never;
+  const emails: Array<{ sendKey: string; to: string; ref?: string }> = [];
+  let emailStatus = "accepted";
+  const runEmail = (jobs: Map<string, TrackingJobRecord>, when: Date, centreOn = true) =>
+    processDueTapWifiInvites(env, when, {
+      getJob: async (t) => jobs.get(t) ?? null,
+      emailCentreOn: () => centreOn,
+      sendEmail: async (input) => { emails.push(input); return { status: emailStatus }; },
+    });
+  const withEmail = (token: string, patch: Partial<TrackingJobRecord> = {}) => job(token, { customerEmail: "sarah@example.com", ...patch });
+  // Sent once, after the delay, with a stable send key.
+  await scheduleTapWifiInvite(env, withEmail("em1"), T0);
+  assert.equal((await runEmail(new Map([["em1", withEmail("em1")]]), at(4))).checked, 0);
+  await runEmail(new Map([["em1", withEmail("em1")]]), at(5));
+  assert.equal(emails.length, 1);
+  assert.equal(emails[0].to, "sarah@example.com");
+  assert.equal(emails[0].sendKey, tapWifiEmailSendKey("em1"));
+  assert.equal((await stateOf(store, "em1"))?.status, "sent");
+  await runEmail(new Map([["em1", withEmail("em1")]]), at(10));
+  assert.equal(emails.length, 1, "never twice");
+  // No email address → not sent.
+  await scheduleTapWifiInvite(env, job("em2", { customerEmail: "" }), T0);
+  await runEmail(new Map([["em2", job("em2", { customerEmail: "" })]]), at(5));
+  assert.equal((await stateOf(store, "em2"))?.reason, "no_email");
+  // Not in EMAIL_CENTRE_LIVE_TYPES → nothing sent.
+  await scheduleTapWifiInvite(env, withEmail("em3"), T0);
+  await runEmail(new Map([["em3", withEmail("em3")]]), at(5), false);
+  assert.equal((await stateOf(store, "em3"))?.reason, "email_centre_off");
+  // Same rechecks as WhatsApp: completed / reassigned / cancelled / master off.
+  await scheduleTapWifiInvite(env, withEmail("em4"), T0);
+  await runEmail(new Map([["em4", withEmail("em4", { journeyStatus: "completed" })]]), at(5));
+  assert.equal((await stateOf(store, "em4"))?.reason, "completed");
+  await scheduleTapWifiInvite(env, withEmail("em5"), T0);
+  await runEmail(new Map([["em5", withEmail("em5", { assignedDriverProfileKey: "sam" })]]), at(5));
+  assert.equal((await stateOf(store, "em5"))?.reason, "driver_changed");
+  // Held by the Email Centre → recorded as queued, not sent.
+  emailStatus = "queued";
+  await scheduleTapWifiInvite(env, withEmail("em6"), T0);
+  await runEmail(new Map([["em6", withEmail("em6")]]), at(5));
+  assert.equal((await stateOf(store, "em6"))?.status, "queued");
+  // Provider failure → failed, not retried, no address in the stored error.
+  emailStatus = "failed";
+  await scheduleTapWifiInvite(env, withEmail("em7"), T0);
+  await runEmail(new Map([["em7", withEmail("em7")]]), at(5));
+  const failed = await stateOf(store, "em7");
+  assert.equal(failed?.status, "failed");
+  await runEmail(new Map([["em7", withEmail("em7")]]), at(10));
+  assert.equal(emails.filter((e) => e.sendKey === tapWifiEmailSendKey("em7")).length, 1);
+  assert.equal(emails.length, 3, "only em1, em6, em7 and none of the blocked ones");
+  // Email Centre recheck for a held copy.
+  const jobs = new Map([["h1", withEmail("h1")], ["h2", withEmail("h2", { journeyStatus: "completed" })], ["h3", withEmail("h3", { refundedAt: "x" })]]);
+  assert.equal((await guestWifiEmailStillCurrent(store as never, "h1", async (t) => jobs.get(t) ?? null)).ok, true);
+  assert.equal((await guestWifiEmailStillCurrent(store as never, "h2", async (t) => jobs.get(t) ?? null)).ok, false);
+  assert.equal((await guestWifiEmailStillCurrent(store as never, "h3", async (t) => jobs.get(t) ?? null)).ok, false);
+  await saveSettings(store, { enabled: false, invite: { enabled: true, channel: "email", delayMinutes: 5, eligibleDrivers: [{ profileKey: COLIN, label: "Colin" }] } });
+  assert.equal((await guestWifiEmailStillCurrent(store as never, "h1", async (t) => jobs.get(t) ?? null)).ok, false, "master switch off stops a held email");
+  // Not live by default: guest_wifi_invite is not in EMAIL_CENTRE_LIVE_TYPES.
+  assert.doesNotMatch(readFileText("workers/addresses/wrangler.toml"), /guest_wifi_invite/);
+  console.log("OK  branded service email, button opens Wi-Fi details; once per leg; no email / not live / completed / reassigned / cancelled / master off → not sent; queued and failures reported");
 }
 
 console.log("\n=== 7. Template draft is utility, never auto-submitted ===");

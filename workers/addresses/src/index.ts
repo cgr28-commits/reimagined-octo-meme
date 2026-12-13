@@ -1,6 +1,8 @@
 import { logFlightyFlightEvents } from "./flighty-calendar";
 // Must stay first: disables all outbound requests on the dashboard staging build only.
 import { processDueTapWifiInvites } from "./tap-wifi-invite";
+import { sendGuestWifiEmailViaCentre } from "./tap-wifi-email-send";
+import { GUEST_WIFI_EMAIL_TYPE } from "../shared/tap-wifi-email";
 import { getTrackingJob as getTrackingJobForTapWifi } from "./tracking-store";
 import { getPaidBookingRecord as getPaidBookingRecordForTapWifi } from "./paid-booking-store";
 import { normalizeDerryCorridor } from "../shared/corridor-fares";
@@ -424,7 +426,7 @@ export { BespokeQuoteCoordinator } from "./bespoke-quote-coordinator";
 export { EmailLedger } from "./email-ledger-do";
 export { EmailIndex } from "./email-index-do";
 import { EmailIndex } from "./email-index-do";
-import { emailCentreEnabled, handleEmailCentreOwnerRoute, handleResendEmailEvents, runEmailCentreSweep } from "./email-centre";
+import { emailCentreEnabled, routeToEmailCentre, handleEmailCentreOwnerRoute, handleResendEmailEvents, runEmailCentreSweep } from "./email-centre";
 import { emailCentreDeps } from "./email-centre-wiring";
 import { afterInboundWebhook } from "./inbound-acknowledgement";
 // Email Centre background work runs ONLY from the index's alarm, which exists only while an
@@ -7603,6 +7605,9 @@ export default {
         bookingStatus: async (job) => job.paymentReference
           ? (await getPaidBookingRecordForTapWifi(env.TRACKING_STORE!, job.paymentReference))?.status ?? null
           : null,
+        // Same gate as every migrated email: Email Centre on AND this type in EMAIL_CENTRE_LIVE_TYPES.
+        emailCentreOn: () => routeToEmailCentre(env, GUEST_WIFI_EMAIL_TYPE, { to: "", isTest: false }),
+        sendEmail: (input) => sendGuestWifiEmailViaCentre(env, emailCentreDeps(env), input),
       }).then(result => {
         if (result.checked) console.log("Guest Wi-Fi invitation cron", JSON.stringify(result));
       }).catch(error => console.error("Guest Wi-Fi invitation cron failed", error)));
