@@ -28,8 +28,11 @@ import {
   TAP_WIFI_INVITE_HEADER,
   TAP_WIFI_INVITE_TEMPLATE,
   TAP_WIFI_PAGE_URL,
+  isWhatsAppStartRequest,
+  isWhatsAppStopRequest,
   parseTapWifiOwnerSettings,
   tapWifiDriverEligible,
+  tapWifiInviteActive,
   type TapWifiOwnerSettings,
 } from "../shared/tap-wifi";
 import { postWhatsAppMessage, resolveWhatsAppProvider } from "../shared/whatsapp-cloud";
@@ -57,6 +60,7 @@ export type TapWifiInviteStatus = "scheduled" | "sending" | "sent" | "skipped" |
 
 export type TapWifiInviteSkipReason =
   | "invitation_switched_off"
+  | "customer_opted_out"
   | "job_not_found"
   | "cancelled"
   | "completed"
@@ -82,7 +86,8 @@ export type TapWifiInviteState = {
 };
 
 export const TAP_WIFI_SKIP_LABELS: Record<TapWifiInviteSkipReason, string> = {
-  invitation_switched_off: "Invitation switched off before sending",
+  invitation_switched_off: "Guest Wi-Fi or the invitation switched off before sending",
+  customer_opted_out: "Customer has asked for no WhatsApp messages",
   job_not_found: "Booking no longer found",
   cancelled: "Booking cancelled or refunded",
   completed: "Journey already completed",
@@ -93,6 +98,50 @@ export const TAP_WIFI_SKIP_LABELS: Record<TapWifiInviteSkipReason, string> = {
   whatsapp_not_configured: "Business WhatsApp not configured",
   template_not_approved: "WhatsApp template not approved by Meta yet",
 };
+
+// ---------------------------------------------------------------------------
+// WhatsApp opt-outs
+// ---------------------------------------------------------------------------
+
+/**
+ * Permanent opt-out marker per WhatsApp number, written when a customer sends STOP / unsubscribe /
+ * opt out to the business number (whatsapp-handlers) and cleared by START. Holds no message text.
+ */
+export const WHATSAPP_OPT_OUT_PREFIX = "whatsapp:optout:";
+
+export async function recordWhatsAppOptOutMessage(
+  store: Pick<KVNamespace, "put" | "delete"> | undefined,
+  phone: string,
+  text: string | null | undefined,
+): Promise<void> {
+  if (!store || !phone || !text) return;
+  try {
+    if (isWhatsAppStopRequest(text)) await store.put(WHATSAPP_OPT_OUT_PREFIX + phone, new Date().toISOString());
+    else if (isWhatsAppStartRequest(text)) await store.delete(WHATSAPP_OPT_OUT_PREFIX + phone);
+  } catch {
+    // Best-effort: never affects the reply to the customer.
+  }
+}
+
+/**
+ * Has this customer asked for no WhatsApp messages? Checks the permanent marker, and the chat
+ * transcript (last 30 days) for a STOP that was never followed by START — covering messages
+ * received before the marker existed.
+ */
+export async function whatsAppCustomerOptedOut(store: Pick<KVNamespace, "get">, phone: string): Promise<boolean> {
+  if (!phone) return false;
+  if (await store.get(WHATSAPP_OPT_OUT_PREFIX + phone)) return true;
+  const chat = (await store.get("whatsapp:chat:" + phone, "json").catch(() => null)) as
+    | { messages?: Array<{ from?: string; text?: string }> }
+    | null;
+  let optedOut = false;
+  for (const m of chat?.messages ?? []) {
+    if (m.from !== "customer") continue;
+    if (isWhatsAppStopRequest(m.text)) optedOut = true;
+    else if (isWhatsAppStartRequest(m.text)) optedOut = false;
+  }
+  return optedOut;
+}
 
 // ---------------------------------------------------------------------------
 // Settings
@@ -158,7 +207,8 @@ export async function scheduleTapWifiInvite(
     const store = env.TRACKING_STORE;
     if (!store) return { scheduled: false, reason: "no_store" };
     const settings = await readTapWifiOwnerSettings(store);
-    if (!settings.invite.enabled) return { scheduled: false, reason: "invitation_switched_off" };
+    // Guest Wi-Fi master switch overrides the invitation switch.
+    if (!tapWifiInviteActive(settings)) return { scheduled: false, reason: "invitation_switched_off" };
     if (!tapWifiDriverEligible(settings, job)) return { scheduled: false, reason: "driver_not_eligible" };
     if (job.refundedAt?.trim()) return { scheduled: false, reason: "cancelled" };
     // Repeated taps, retries and re-opened journeys: one invitation per leg, ever.
@@ -215,7 +265,7 @@ export async function tapWifiInviteBlocker(
   job: TrackingJobRecord | null,
   bookingStatus: string | null,
 ): Promise<TapWifiInviteSkipReason | null> {
-  if (!settings.invite.enabled) return "invitation_switched_off";
+  if (!tapWifiInviteActive(settings)) return "invitation_switched_off";
   if (!job) return "job_not_found";
   if (job.refundedAt?.trim() || bookingStatus === "cancelled" || bookingStatus === "refunded") return "cancelled";
   const status = job.journeyStatus ?? "idle";
@@ -290,6 +340,11 @@ async function processOne(
   }
   if (await store.get(TEMPLATE_MARKER_PREFIX + token)) {
     await finish({ status: "sent" });
+    return "skipped";
+  }
+  // Existing WhatsApp permissions: the customer's own opt-out.
+  if (await whatsAppCustomerOptedOut(store, whatsAppRecipient(job!.customerMobile))) {
+    await finish({ status: "skipped", reason: "customer_opted_out" });
     return "skipped";
   }
   if (!resolveWhatsAppProvider(env)) {

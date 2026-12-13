@@ -1,5 +1,5 @@
 import { removeFlightyFlightEvents, resyncFlightyFlightEvents } from "./flighty-calendar";
-import { tapWifiCollectedStepEnabled, tapWifiDriverEligible, tapWifiShortcutUrl } from "../shared/tap-wifi";
+import { tapWifiCollectedStepEnabled, tapWifiShortcutActive, tapWifiShortcutUrl } from "../shared/tap-wifi";
 import { readTapWifiOwnerSettings } from "./tap-wifi-invite";
 import { buildPickupDateTimeLocal } from "../shared/tracking";
 import type { TrackingJobRecord } from "../shared/tracking";
@@ -192,7 +192,7 @@ export async function enrichDriverJob(
   const tapWifi = await readTapWifiOwnerSettings(env.TRACKING_STORE).catch(() => null);
   const customerCollectedStep = tapWifi ? tapWifiCollectedStepEnabled(tapWifi, job) : false;
   const hotspotShortcutUrl =
-    tapWifi?.shortcut.enabled && tapWifiDriverEligible(tapWifi, job) ? tapWifiShortcutUrl(tapWifi.shortcut.name) : undefined;
+    tapWifi && tapWifiShortcutActive(tapWifi, job) ? tapWifiShortcutUrl(tapWifi.shortcut.name) : undefined;
 
   const customerFacingRef =
     paidRecord?.customerReference?.trim() ||

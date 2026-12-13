@@ -11,7 +11,11 @@ import {
   TAP_WIFI_INVITE_TEMPLATE,
   parseTapWifiOwnerSettings,
   publicTapWifi,
+  isWhatsAppStartRequest,
+  isWhatsAppStopRequest,
   tapWifiCollectedStepEnabled,
+  tapWifiInviteActive,
+  tapWifiShortcutActive,
   tapWifiShortcutUrl,
   type TapWifiOwnerSettings,
 } from "../shared/tap-wifi";
@@ -21,6 +25,7 @@ import {
   TAP_WIFI_SETTINGS_KEY,
   processDueTapWifiInvites,
   recentTapWifiInvites,
+  recordWhatsAppOptOutMessage,
   scheduleTapWifiInvite,
   tapWifiInviteTemplateDefinition,
 } from "../workers/addresses/src/tap-wifi-invite";
@@ -156,6 +161,7 @@ console.log("\n=== 1. Settings: off by default, validation, public view ===");
   assert.deepEqual(DEFAULT_TAP_WIFI_OWNER.invite.eligibleDrivers, []);
   assert.equal(DEFAULT_TAP_WIFI_OWNER.shortcut.enabled, false);
   assert.equal(DEFAULT_TAP_WIFI_OWNER.shortcut.name, "Taxi WiFi");
+  assert.equal(DEFAULT_TAP_WIFI_OWNER.invite.delayMinutes, 5, "five-minute default delay");
   // Settings saved by the first version of the PR (no invite/shortcut) still load, with OFF defaults.
   const legacy = parseTapWifiOwnerSettings({ enabled: true, ssid: "Guest", password: "DummyPass1" });
   assert.equal(legacy?.invite.enabled, false);
@@ -181,12 +187,22 @@ console.log("\n=== 1. Settings: off by default, validation, public view ===");
 
 console.log("\n=== 2. Eligibility by permanent profile key, not name ===");
 {
-  const s = parseTapWifiOwnerSettings({ enabled: false, ssid: "Guest", password: "", invite: { enabled: true, delayMinutes: 5, eligibleDrivers: [{ profileKey: COLIN, label: "Colin" }] } })!;
+  const s = parseTapWifiOwnerSettings({ enabled: true, ssid: "Guest", password: "DummyPass1", invite: { enabled: true, delayMinutes: 5, eligibleDrivers: [{ profileKey: COLIN, label: "Colin" }] } })!;
   assert.equal(tapWifiCollectedStepEnabled(s, { assignedDriverProfileKey: COLIN, assignmentStatus: "accepted" }), true);
   assert.equal(tapWifiCollectedStepEnabled(s, { assignedDriverProfileKey: "colin-2", assignmentStatus: "accepted" }), false, "same name, different ID");
   assert.equal(tapWifiCollectedStepEnabled(s, { assignedDriverProfileKey: COLIN, assignmentStatus: "pending" }), false, "not accepted");
   assert.equal(tapWifiCollectedStepEnabled(s, { assignedDriverProfileKey: undefined, assignmentStatus: "unassigned" }), false, "unassigned");
-  assert.equal(tapWifiCollectedStepEnabled({ invite: { ...s.invite, enabled: false } }, { assignedDriverProfileKey: COLIN, assignmentStatus: "accepted" }), false);
+  assert.equal(tapWifiCollectedStepEnabled({ ...s, invite: { ...s.invite, enabled: false } }, { assignedDriverProfileKey: COLIN, assignmentStatus: "accepted" }), false);
+  // Master switch overrides the invitation switch: Guest Wi-Fi off → no Customer collected step either.
+  assert.equal(tapWifiCollectedStepEnabled({ ...s, enabled: false }, { assignedDriverProfileKey: COLIN, assignmentStatus: "accepted" }), false);
+  assert.equal(tapWifiInviteActive({ ...s, enabled: false }), false);
+  assert.equal(tapWifiInviteActive(s), true);
+  // Shortcut: off by default; needs Guest Wi-Fi on, its own switch on, and an eligible job.
+  assert.equal(tapWifiShortcutActive(s, { assignedDriverProfileKey: COLIN, assignmentStatus: "accepted" }), false, "shortcut off by default");
+  const sc = { ...s, shortcut: { enabled: true, name: "Taxi WiFi" } };
+  assert.equal(tapWifiShortcutActive(sc, { assignedDriverProfileKey: COLIN, assignmentStatus: "accepted" }), true);
+  assert.equal(tapWifiShortcutActive({ ...sc, enabled: false }, { assignedDriverProfileKey: COLIN, assignmentStatus: "accepted" }), false);
+  assert.equal(tapWifiShortcutActive(sc, { assignedDriverProfileKey: "sam", assignmentStatus: "accepted" }), false);
   // Driver buttons: other drivers keep exactly On the way → Arrived → Complete job.
   assert.deepEqual(sequentialDriverJourneyActions("arrived_pickup"), ["complete_journey"]);
   assert.deepEqual(sequentialDriverJourneyActions("arrived_pickup", { customerCollectedStep: true }), ["start_journey", "complete_journey"]);
@@ -238,7 +254,12 @@ console.log("\n=== 4. Never sends: other driver, unassigned, switched off ===");
   const off = new MemoryKv();
   await approveTemplate(off, true);
   assert.equal((await scheduleTapWifiInvite(makeEnv(off) as never, job("o5"), T0)).reason, "invitation_switched_off", "default settings");
-  assert.equal(store.map.size + off.map.size > 0, true);
+  // Invitation switch on but Guest Wi-Fi master switch off → never scheduled.
+  const masterOff = new MemoryKv();
+  await saveSettings(masterOff, { enabled: false });
+  await approveTemplate(masterOff, true);
+  assert.equal((await scheduleTapWifiInvite(makeEnv(masterOff) as never, job("o6"), T0)).reason, "invitation_switched_off", "master switch overrides");
+  assert.equal(await stateOf(masterOff, "o6"), null);
   assert.equal(sentMessages.length, 0);
   console.log("OK  other drivers, unassigned, name-only matches, cancelled and default-off never schedule");
 }
@@ -281,6 +302,12 @@ console.log("\n=== 5. Recheck before sending: reassignment, cancellation, comple
   await saveSettings(store, { invite: { enabled: false, delayMinutes: 5, eligibleDrivers: [{ profileKey: COLIN, label: "Colin" }] } });
   await run(store, new Map([["sw1", job("sw1")]]), at(5));
   assert.equal((await stateOf(store, "sw1"))?.reason, "invitation_switched_off");
+  // Guest Wi-Fi master switched off after scheduling (invitation switch still on) → not sent.
+  await saveSettings(store);
+  assert.equal((await scheduleTapWifiInvite(env, job("sw2"), T0)).scheduled, true);
+  await saveSettings(store, { enabled: false });
+  await run(store, new Map([["sw2", job("sw2")]]), at(5));
+  assert.equal((await stateOf(store, "sw2"))?.reason, "invitation_switched_off", "master switch checked before sending");
   assert.equal(sentMessages.length, 0);
   console.log("OK  reassigned, cancelled (refund or booking status), completed, arrived, declined, no mobile, deleted, switched off → not sent");
 }
@@ -312,6 +339,48 @@ console.log("\n=== 6. Template not approved / failure reporting / no blind retry
   assert.ok(report.some((row) => row.reasonLabel === "WhatsApp template not approved by Meta yet"));
   assert.ok(report.every((row) => !JSON.stringify(row).includes("07700900123")), "report has no phone numbers");
   console.log("OK  unapproved template skipped; failure reported without phone number; no automatic resend");
+}
+
+console.log("\n=== 6b. Customer WhatsApp opt-outs ===");
+{
+  for (const t of ["STOP", "stop", "Stop.", "Unsubscribe", "opt out", "Please stop messaging me", "no more messages please"]) {
+    assert.equal(isWhatsAppStopRequest(t), true, t);
+  }
+  for (const t of ["no thanks", "booked elsewhere", "stop at the shop on the way?", "Where do I stop?", "", "Thanks!"]) {
+    assert.equal(isWhatsAppStopRequest(t), false, t);
+  }
+  assert.equal(isWhatsAppStartRequest("START"), true);
+  sentMessages.length = 0;
+  const store = new MemoryKv();
+  await saveSettings(store);
+  await approveTemplate(store, true);
+  const env = makeEnv(store) as never;
+  // Marker written by an inbound STOP → skipped.
+  await recordWhatsAppOptOutMessage(store as never, "447700900123", "STOP");
+  await scheduleTapWifiInvite(env, job("op1"), T0);
+  await run(store, new Map([["op1", job("op1")]]), at(5));
+  assert.equal((await stateOf(store, "op1"))?.reason, "customer_opted_out");
+  // START clears it → a later journey can be invited.
+  await recordWhatsAppOptOutMessage(store as never, "447700900123", "START");
+  await scheduleTapWifiInvite(env, job("op2"), T0);
+  await run(store, new Map([["op2", job("op2")]]), at(5));
+  assert.equal((await stateOf(store, "op2"))?.status, "sent");
+  // STOP in the chat history (before the marker existed) is honoured; a later START is too.
+  await store.put("whatsapp:chat:447700900124", JSON.stringify({ phone: "447700900124", messages: [{ from: "customer", text: "Unsubscribe" }] }));
+  await scheduleTapWifiInvite(env, job("op3", { customerMobile: "07700900124" }), T0);
+  await run(store, new Map([["op3", job("op3", { customerMobile: "07700900124" })]]), at(5));
+  assert.equal((await stateOf(store, "op3"))?.reason, "customer_opted_out");
+  await store.put("whatsapp:chat:447700900125", JSON.stringify({ phone: "447700900125", messages: [{ from: "customer", text: "stop" }, { from: "customer", text: "start" }] }));
+  await scheduleTapWifiInvite(env, job("op4", { customerMobile: "07700900125" }), T0);
+  await run(store, new Map([["op4", job("op4", { customerMobile: "07700900125" })]]), at(5));
+  assert.equal((await stateOf(store, "op4"))?.status, "sent");
+  // The team's own "STOP" in a chat never counts as the customer's opt-out.
+  await store.put("whatsapp:chat:447700900126", JSON.stringify({ phone: "447700900126", messages: [{ from: "team", text: "STOP" }] }));
+  await scheduleTapWifiInvite(env, job("op5", { customerMobile: "07700900126" }), T0);
+  await run(store, new Map([["op5", job("op5", { customerMobile: "07700900126" })]]), at(5));
+  assert.equal((await stateOf(store, "op5"))?.status, "sent");
+  assert.equal(sentMessages.length, 3);
+  console.log("OK  STOP / unsubscribe / opt out (marker or chat history) blocks the invitation; START re-allows; quote replies are not opt-outs");
 }
 
 console.log("\n=== 7. Template draft is utility, never auto-submitted ===");
@@ -426,6 +495,7 @@ console.log("\n=== 10. Wiring and exclusions ===");
 {
   assert.match(readFileText("workers/addresses/src/index.ts"), /processDueTapWifiInvites/);
   assert.match(readFileText("workers/addresses/src/journey-handlers.ts"), /scheduleTapWifiInvite\(env, next\)/);
+  assert.match(readFileText("workers/addresses/src/whatsapp-handlers.ts"), /await recordWhatsAppOptOutMessage\(store, phone, message\.text\)/);
   assert.match(readFileText("src/lib/tracking-api.ts"), /start_journey: "Customer collected"/);
   for (const file of ["src/app/tap/TapWifiCard.tsx", "src/components/OwnerTapWifiSettings.tsx", "shared/tap-wifi.ts", "workers/addresses/src/tap-wifi-invite.ts"]) {
     assert.doesNotMatch(readFileText(file), /charging|USB-C|charger/i, `${file}: no phone charging references yet`);

@@ -146,10 +146,42 @@ export function tapWifiDriverEligible(
  * and the job's driver is eligible. Other drivers keep On the way → Arrived → Complete job.
  */
 export function tapWifiCollectedStepEnabled(
-  settings: Pick<TapWifiOwnerSettings, "invite">,
+  settings: Pick<TapWifiOwnerSettings, "enabled" | "invite">,
   job: { assignedDriverProfileKey?: string | null; assignmentStatus?: string | null },
 ): boolean {
-  return settings.invite.enabled && tapWifiDriverEligible(settings, job);
+  return tapWifiInviteActive(settings) && tapWifiDriverEligible(settings, job);
+}
+
+/**
+ * Owner (13 Dec 2026): the Guest Wi-Fi master switch overrides the invitation switch.
+ * With Guest Wi-Fi off, nothing is scheduled or sent, whatever the invitation switch says.
+ */
+export function tapWifiInviteActive(settings: Pick<TapWifiOwnerSettings, "enabled" | "invite">): boolean {
+  return settings.enabled === true && settings.invite.enabled === true;
+}
+
+/** Shortcut runs only with Guest Wi-Fi on, its own switch on, and on an eligible driver's job. */
+export function tapWifiShortcutActive(
+  settings: Pick<TapWifiOwnerSettings, "enabled" | "invite" | "shortcut">,
+  job: { assignedDriverProfileKey?: string | null; assignmentStatus?: string | null },
+): boolean {
+  return settings.enabled === true && settings.shortcut.enabled === true && tapWifiDriverEligible(settings, job);
+}
+
+/**
+ * A customer asking for no more WhatsApp messages ("STOP", "unsubscribe", "opt out", "stop messaging").
+ * Kept narrow on purpose: quote replies like "no thanks" or "booked elsewhere" are not opt-outs.
+ */
+export function isWhatsAppStopRequest(text: string | null | undefined): boolean {
+  const t = String(text ?? "").trim().toLowerCase();
+  if (!t) return false;
+  if (/^(stop|stop all|stop please|please stop|unsubscribe|opt[\s-]?out)[\s.!]*$/.test(t)) return true;
+  return /\b(unsubscribe|opt[\s-]?out|stop (messaging|messages|texting|sending)|no more (messages|whatsapps?))\b/.test(t);
+}
+
+/** "START" / "unstop" after a STOP: the customer opts back in. */
+export function isWhatsAppStartRequest(text: string | null | undefined): boolean {
+  return /^(start|unstop|resume)[\s.!]*$/i.test(String(text ?? "").trim());
 }
 
 /** Apple Shortcuts URL scheme. Opening it only asks iOS to run the named shortcut. */

@@ -131,6 +131,11 @@ export default function OwnerTapWifiSettings({ ownerKey }: { ownerKey: string })
             <input type="checkbox" className="mt-1" checked={settings.invite.enabled} onChange={(event) => setInvite({ enabled: event.target.checked })} />
             <span>Send the Wi-Fi invitation after Customer collected</span>
           </label>
+          {settings.invite.enabled && !settings.enabled ? (
+            <p data-tap-wifi-master-off className="rounded-lg border border-[#e0b44c] bg-[#fff4d6] px-3 py-2 text-xs font-semibold text-[#5c3d00]">
+              Guest Wi-Fi is switched off above, so no invitations will be scheduled or sent.
+            </p>
+          ) : null}
           <label className="block space-y-1 text-sm text-white">
             <span>Eligible driver (you only, for now)</span>
             <select
@@ -145,7 +150,7 @@ export default function OwnerTapWifiSettings({ ownerKey }: { ownerKey: string })
               {eligibleChoices.map((p) => <option key={p.profileKey} value={p.profileKey}>{p.displayName}</option>)}
             </select>
           </label>
-          <p className="text-xs text-white/60">Choose the driver profile you assign your own jobs to. Matched by its permanent profile ID, not the name. Other drivers never get the invitation or the Customer collected button.</p>
+          <p className="text-xs text-white/60">Choose the driver profile you assign your own jobs to. Matched by its permanent profile ID, not the name. Other drivers never get the invitation or the Customer collected button. Customers who have sent STOP, unsubscribe or opt out to our WhatsApp are never sent it.</p>
           <label className="block space-y-1 text-sm text-white">
             <span>Send after (minutes)</span>
             <input
