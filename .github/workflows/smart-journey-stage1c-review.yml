@@ -109,3 +109,45 @@ jobs:
             if grep -rqE "\b${id}:\"[0-9a-f]{16}\"" out/_next/static/chunks/webpack-*.js; then echo "  webpack runtime can load chunk $id"; bad=1; fi
           done
           [ "$bad" = 0 ] && echo "OK  no page or runtime loads Smart Journey dashboard code ($(find out -name '*.html' | wc -l) pages built)" || exit 1
+
+  production-build-flag-on:
+    # What activation would look like: the same production build with the flag on. The dashboard
+    # code must be reachable only from the owner dashboard page (/driver/), never a customer page.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rm -rf src/app/sj-review
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Production static build with NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD=1
+        env:
+          GITHUB_PAGES: "true"
+          NEXT_PUBLIC_GOOGLE_ADS_ID: ""
+          NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD: "1"
+        run: npm run build
+      - name: Only the owner dashboard page can load it
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+          out = "out"
+          files = [os.path.join(r, f) for r, _, fs in os.walk(out) for f in fs if f.endswith((".js", ".html"))]
+          text = {f: open(f, encoding="utf-8", errors="ignore").read() for f in files}
+          panel = [f for f in files if f.endswith(".js") and "Where the car is going" in text[f]]
+          print("panel chunks:", panel)
+          ids = {os.path.basename(f).split(".")[0].split("-")[0] for f in panel}
+          loaders = [f for f in files if f.endswith(".js") and f not in panel and any(re.search(r"\.e\(" + i + r"\)", text[f]) for i in ids)]
+          print("files that load the panel:", loaders)
+          names = {os.path.basename(f) for f in loaders}
+          pages = sorted({f for f in files if f.endswith(".html") and any(n in text[f] for n in names)})
+          print(f"{len(pages)} page(s) include the loader:", pages)
+          customer = [p for p in pages if not p.startswith("out/driver")]
+          if not panel or not loaders:
+              print("FAIL: panel not found in the flag-on build"); sys.exit(1)
+          if customer:
+              print("FAIL: customer pages can load the dashboard:", customer); sys.exit(1)
+          print("OK  with the flag on, only the owner dashboard page can load Smart Journey; no customer page does")
+          PY
