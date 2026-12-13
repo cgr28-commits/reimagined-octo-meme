@@ -343,12 +343,13 @@ export function reassessOpportunity(input: {
   for (const src of o.assessment?.sources ?? []) {
     const cur = onChain.get(src.id);
     if (!cur) {
-      changes.push(elsewhere.has(src.id) ? `${src.id} has been reassigned to another driver` : `${src.id} has been cancelled or removed`);
+      const moved = diary.otherDrivers.find((c) => c.id === src.id);
+      changes.push(elsewhere.has(src.id) ? `${moved?.label?.trim() || src.id} has been reassigned to another driver` : `${src.id} has been cancelled or removed`);
       continue;
     }
     if (commitmentFingerprint(cur) !== src.fingerprint) {
       const [d0, t0] = src.fingerprint.split("|");
-      if (d0 !== cur.date || t0 !== cur.time) changes.push(`${src.id} has been rescheduled (now ${cur.date} ${cur.time})`);
+      if (d0 !== cur.date || t0 !== cur.time) changes.push(`${cur.label?.trim() || src.id} has been rescheduled (now ${cur.date} ${cur.time})`);
       else changes.push(`${src.id} has changed (route, confirmation or driver)`);
     }
   }

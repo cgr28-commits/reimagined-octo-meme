@@ -13,7 +13,8 @@
       "claude/owner-dashboard-mobile": false,
       "claude/phase0-empty-run-safety": false,
       "claude/smart-journey-stage1a": false,
-      "claude/smart-journey-stage1b": false
+      "claude/smart-journey-stage1b": false,
+      "claude/smart-journey-stage1c": false
     }
   }
 }

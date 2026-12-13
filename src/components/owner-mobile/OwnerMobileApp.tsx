@@ -63,6 +63,7 @@ import {
   type InboxThreadResponse,
 } from "@/lib/owner-inbox-api";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
+import { SMART_JOURNEY_DASHBOARD_ENABLED } from "@/lib/smart-journey-api";
 import { fetchOwnerAccountProfile } from "@/lib/tracking-api";
 import { isPreviewHost, sampleOwnerData } from "./owner-mobile-sample";
 import OwnerDriversScreen from "./OwnerDriversScreen";
@@ -2130,6 +2131,9 @@ const MORE_GROUPS: Array<{ title: string; items: Array<{ tool: OwnerDashboardToo
     items: [
       { tool: "name-board", label: "Name Board", hint: "Full-screen passenger name sign" },
       { tool: "tracking", label: "Drivers & tracking", hint: "Driver tracking jobs and acceptance" },
+      ...(SMART_JOURNEY_DASHBOARD_ENABLED
+        ? [{ tool: "smart-journey" as const, label: "Smart Journey", hint: "Your car's diary, empty drives and passengers that fit" }]
+        : []),
     ],
   },
   {

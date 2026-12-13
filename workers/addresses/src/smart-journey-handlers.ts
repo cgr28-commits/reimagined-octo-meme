@@ -7,6 +7,11 @@
  *   /owner/smart-journey/diary          GET                the diary chain for a date range
  *   /owner/smart-journey/check          POST               check an enquiry (read-only)
  *   /owner/smart-journey/opportunities  GET, POST, PATCH   saved and archived opportunities
+ *   /owner/smart-journey/route          GET                a road-route sketch (points only)
+ *
+ * Smart Journey is OFF until the owner switches it on (settings "activated"). While off, the
+ * dashboard shows only the switch; the routes still answer the owner (owner key) so the switch
+ * itself and isolated tests work.
  *
  * Every route needs the owner key. Storage uses only keys under "smart-journey:" (never a
  * booking, quote, payment or availability key). Bookings, short-notice requests, driver
@@ -54,7 +59,7 @@ import {
 } from "../shared/smart-journey-records";
 
 export type SmartJourneyEnv = DriverAuthEnv & { TRACKING_STORE: KVNamespace };
-export type SmartJourneyDeps = { now?: () => Date; routes?: SjRouteProvider; newId?: () => string };
+export type SmartJourneyDeps = { now?: () => Date; routes?: SjRouteProvider; newId?: () => string; fetchImpl?: typeof fetch };
 type Result = { status: number; body: unknown };
 
 export const SMART_JOURNEY_PREFIX = "smart-journey:";
@@ -71,7 +76,7 @@ export const AVAILABILITY_WARNING =
   "Smart Journey never changes customer availability. If this commitment means you cannot take bookings at that time, block it in Availability as well.";
 
 export function isOwnerSmartJourneyPath(pathname: string): boolean {
-  return /^\/(api\/)?owner\/smart-journey\/(settings|journeys|choices|diary|check|opportunities)$/.test(pathname);
+  return /^\/(api\/)?owner\/smart-journey\/(settings|journeys|choices|diary|check|opportunities|route)$/.test(pathname);
 }
 
 type Doc<T> = { version: number; items: T };
@@ -92,6 +97,35 @@ async function writeDoc<T>(store: KVNamespace, key: string, doc: Doc<T>, ifVersi
 export async function loadSmartJourneySettings(store: KVNamespace): Promise<SmartJourneySettings> {
   const raw = await store.get(SJ_SETTINGS_KEY, "json");
   return raw ? normalizeSmartJourneySettings((raw as { settings?: unknown }).settings ?? raw) : { ...DEFAULT_SMART_JOURNEY_SETTINGS };
+}
+
+/** Owner switch: off until the owner turns Smart Journey on in the dashboard. */
+export async function smartJourneyActivated(store: KVNamespace): Promise<boolean> {
+  const raw = (await store.get(SJ_SETTINGS_KEY, "json")) as { activated?: unknown } | null;
+  return raw?.activated === true;
+}
+
+/** Road shape for a sketch: up to ~120 points from the public routing service, or a straight line marked as such. */
+async function routeSketch(from: { lat: number; lng: number }, to: { lat: number; lng: number }, fetchImpl: typeof fetch) {
+  const key = (p: { lat: number; lng: number }) => `${p.lng.toFixed(5)},${p.lat.toFixed(5)}`;
+  for (const base of ["https://router.project-osrm.org/route/v1/driving", "https://routing.openstreetmap.de/routed-car/route/v1/driving"]) {
+    try {
+      const r = await fetchImpl(`${base}/${key(from)};${key(to)}?overview=simplified&geometries=geojson`, {
+        headers: { Accept: "application/json", "User-Agent": "MyAirportTaxiNI/1.0 (+https://www.myairporttaxini.co.uk/contact/)", Referer: "https://www.myairporttaxini.co.uk/" },
+      });
+      if (!r.ok) continue;
+      const data = (await r.json()) as { code?: string; routes?: Array<{ geometry?: { coordinates?: number[][] } }> };
+      const coords = data.routes?.[0]?.geometry?.coordinates;
+      if (data.code === "Ok" && Array.isArray(coords) && coords.length >= 2) {
+        const step = Math.max(1, Math.ceil(coords.length / 120));
+        const points = coords.filter((_, i) => i % step === 0 || i === coords.length - 1).map(([lng, lat]) => [Math.round(lat * 1e5) / 1e5, Math.round(lng * 1e5) / 1e5]);
+        return { points, source: "road" as const };
+      }
+    } catch {
+      // next service
+    }
+  }
+  return { points: [[from.lat, from.lng], [to.lat, to.lng]], source: "straight_line_estimate" as const };
 }
 
 function londonToday(now: Date): string {
@@ -228,13 +262,17 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
   // Settings
   if (route === "settings") {
     if (request.method === "GET") {
-      return { status: 200, body: { settings: await loadSmartJourneySettings(store), defaults: DEFAULT_SMART_JOURNEY_SETTINGS, airportAssumption: AIRPORT_ASSUMPTION_NOTE } };
+      return {
+        status: 200,
+        body: { activated: await smartJourneyActivated(store), settings: await loadSmartJourneySettings(store), defaults: DEFAULT_SMART_JOURNEY_SETTINGS, airportAssumption: AIRPORT_ASSUMPTION_NOTE },
+      };
     }
     if (request.method === "POST") {
       const current = await loadSmartJourneySettings(store);
-      const settings = normalizeSmartJourneySettings({ ...current, ...((body.settings as object) ?? body) });
-      await store.put(SJ_SETTINGS_KEY, JSON.stringify({ settings, updatedAt: now.toISOString() }));
-      return { status: 200, body: { settings, airportAssumption: AIRPORT_ASSUMPTION_NOTE } };
+      const activated = typeof body.activated === "boolean" ? body.activated : await smartJourneyActivated(store);
+      const settings = body.settings && typeof body.settings === "object" ? normalizeSmartJourneySettings({ ...current, ...(body.settings as object) }) : current;
+      await store.put(SJ_SETTINGS_KEY, JSON.stringify({ settings, activated, updatedAt: now.toISOString() }));
+      return { status: 200, body: { activated, settings, airportAssumption: AIRPORT_ASSUMPTION_NOTE } };
     }
   }
 
@@ -300,6 +338,7 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
       body: {
         from,
         to,
+        base: diary.base,
         settings,
         airportAssumption: AIRPORT_ASSUMPTION_NOTE,
         labels: "All times are planned and all miles are road-route estimates (or straight-line estimates where marked); none are verified actual figures.",
@@ -386,6 +425,18 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
       await writeDoc(store, SJ_OPPORTUNITIES_KEY, doc, undefined);
       return { status: 200, body: { opportunity: o } };
     }
+  }
+
+  // Road-route sketch (owner-only, read-only)
+  if (route === "route" && request.method === "GET") {
+    const parse = (v: string | null) => {
+      const [lat, lng] = String(v ?? "").split(",").map(Number);
+      return Number.isFinite(lat) && Number.isFinite(lng) && lat > 49.5 && lat < 61 && lng > -11 && lng < 2 ? { lat, lng } : null;
+    };
+    const from = parse(url.searchParams.get("from"));
+    const to = parse(url.searchParams.get("to"));
+    if (!from || !to) return { status: 400, body: { error: "Give from and to as lat,lng." } };
+    return { status: 200, body: await routeSketch(from, to, deps.fetchImpl ?? fetch) };
   }
 
   return { status: 405, body: { error: "Method not allowed" } };

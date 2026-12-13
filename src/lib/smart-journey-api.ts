@@ -1,0 +1,122 @@
+/**
+ * Owner-only Smart Journey calls (Stage 1c dashboard). Every call carries the owner key; the Worker
+ * refuses anything without it. Read and owner-diary writes only: nothing here touches bookings,
+ * prices, payments, customer availability or customer messages.
+ *
+ * The dashboard entry only appears when the build sets NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD=1
+ * (isolated test builds). Production builds leave it unset, so the tool stays hidden until the
+ * owner approves activation.
+ */
+import type { SmartJourneySettings, SjPlace, SjRoute } from "../../shared/smart-journey-core";
+import type { SjCommitment, SjDayTotals, SjMovementChoice, SjSegment } from "../../shared/smart-journey-diary";
+import type { SjEnquiryType, SjMatchResult } from "../../shared/smart-journey-match";
+import type {
+  SjManualJourney,
+  SjOpportunityAssessment,
+  SjOpportunityState,
+  SjSavedOpportunity,
+  SjStoredChoice,
+  SjStoredPlace,
+} from "../../shared/smart-journey-records";
+import { resolveWorkerBaseUrl } from "@/lib/worker-api";
+
+export type { SmartJourneySettings, SjPlace, SjRoute, SjCommitment, SjDayTotals, SjMovementChoice, SjSegment };
+export type { SjEnquiryType, SjMatchResult, SjManualJourney, SjSavedOpportunity, SjStoredChoice, SjStoredPlace };
+
+export const SMART_JOURNEY_DASHBOARD_ENABLED = process.env.NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD === "1";
+
+const WORKER_BASE = resolveWorkerBaseUrl();
+
+export class SmartJourneyError extends Error {
+  status: number;
+  errors: string[];
+  constructor(message: string, status: number, errors: string[] = []) {
+    super(message);
+    this.status = status;
+    this.errors = errors;
+  }
+}
+
+async function call<T>(path: string, ownerKey: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  const response = await fetch(`${WORKER_BASE}/owner/smart-journey/${path}`, {
+    method: init?.method ?? "GET",
+    headers: { Accept: "application/json", "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() },
+    ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+  });
+  const body = (await response.json().catch(() => ({}))) as { error?: string; errors?: string[] };
+  if (!response.ok) {
+    const errors = Array.isArray(body.errors) ? body.errors : [];
+    throw new SmartJourneyError(body.error || errors[0] || `Smart Journey request failed (${response.status})`, response.status, errors);
+  }
+  return body as T;
+}
+
+export type SjSettingsResponse = {
+  activated: boolean;
+  settings: SmartJourneySettings;
+  defaults?: SmartJourneySettings;
+  airportAssumption: string;
+};
+
+export type SjDiaryResponse = {
+  from: string;
+  to: string;
+  base: SjPlace;
+  settings: SmartJourneySettings;
+  airportAssumption: string;
+  labels: string;
+  segments: SjSegment[];
+  days: SjDayTotals[];
+  otherDrivers: SjCommitment[];
+  skipped: { id: string; reason: string }[];
+  blocked: { startMs: number; endMs: number; label?: string }[];
+};
+
+export type SjJourneysResponse = { version: string | null; journeys: SjManualJourney[] };
+export type SjJourneySaveResponse = { version: string; journey: SjManualJourney; availabilityWarning?: string };
+export type SjChoicesResponse = { version: string | null; choices: Record<string, SjStoredChoice> };
+
+export type SjOpportunityView = SjSavedOpportunity & {
+  state: SjOpportunityState;
+  changes: string[];
+  current: SjOpportunityAssessment | null;
+};
+
+export type SjEnquiryInput = {
+  from: SjStoredPlace;
+  to: SjStoredPlace;
+  date: string;
+  time: string;
+  type: SjEnquiryType;
+  label?: string;
+  note?: string;
+};
+
+export type SjRouteSketch = { points: [number, number][]; source: "road" | "straight_line_estimate" };
+
+export const smartJourneyApi = {
+  settings: (k: string) => call<SjSettingsResponse>("settings", k),
+  saveSettings: (k: string, body: { activated?: boolean; settings?: Partial<SmartJourneySettings> }) =>
+    call<SjSettingsResponse>("settings", k, { method: "POST", body }),
+  diary: (k: string, from: string, to: string) =>
+    call<SjDiaryResponse>(`diary?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, k),
+  journeys: (k: string) => call<SjJourneysResponse>("journeys", k),
+  addJourney: (k: string, journey: Partial<SjManualJourney>) =>
+    call<SjJourneySaveResponse>("journeys", k, { method: "POST", body: { journey } }),
+  updateJourney: (k: string, journey: Partial<SjManualJourney>, ifVersion?: string | null) =>
+    call<SjJourneySaveResponse>("journeys", k, { method: "PUT", body: { id: journey.id, journey, ...(ifVersion ? { ifVersion } : {}) } }),
+  deleteJourney: (k: string, id: string) => call<{ version: string; deleted: string }>(`journeys?id=${encodeURIComponent(id)}`, k, { method: "DELETE" }),
+  choices: (k: string) => call<SjChoicesResponse>("choices", k),
+  setChoice: (k: string, body: { afterId: string; beforeId: string; choice: SjMovementChoice["choice"]; place?: SjStoredPlace }) =>
+    call<{ version: string; key: string }>("choices", k, { method: "POST", body }),
+  clearChoice: (k: string, key: string) => call<{ cleared: string }>(`choices?key=${encodeURIComponent(key)}`, k, { method: "DELETE" }),
+  check: (k: string, enquiry: SjEnquiryInput) => call<{ result: SjMatchResult; airportAssumption: string }>("check", k, { method: "POST", body: enquiry }),
+  opportunities: (k: string, includeArchived: boolean) =>
+    call<{ opportunities: SjOpportunityView[]; airportAssumption: string }>(`opportunities${includeArchived ? "?include=archived" : ""}`, k),
+  saveOpportunity: (k: string, enquiry: SjEnquiryInput) =>
+    call<{ opportunity: SjSavedOpportunity }>("opportunities", k, { method: "POST", body: enquiry }),
+  archiveOpportunity: (k: string, id: string, action: "archive" | "restore") =>
+    call<{ opportunity: SjSavedOpportunity }>("opportunities", k, { method: "PATCH", body: { id, action } }),
+  route: (k: string, from: { lat: number; lng: number }, to: { lat: number; lng: number }) =>
+    call<SjRouteSketch>(`route?from=${from.lat},${from.lng}&to=${to.lat},${to.lng}`, k),
+};

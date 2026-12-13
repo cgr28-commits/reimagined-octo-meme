@@ -133,6 +133,11 @@ export type SjMovement = {
   /** London date the movement starts on. */
   day: string;
   crossesMidnight: boolean;
+  /**
+   * The gap this drive belongs to (`${afterId}>${beforeId}`, as used for the owner's choices), or
+   * null for a drive the owner entered himself (it is the plan, not an assumption).
+   */
+  gapKey?: string | null;
 };
 
 export type SjSegment =
@@ -268,6 +273,8 @@ export async function buildSmartJourneyDiary(input: {
     followedBy?: Timed | null;
     /** "early" = leave as soon as possible; "late" = leave as late as possible. */
     timing: "early" | "late";
+    /** The owner-choice key of the gap; null for a drive the owner entered. */
+    gapKey?: string | null;
   }) => {
     if (!m.from.point || !m.to.point || samePlace(m.from, m.to)) return null;
     const route = await routes(m.from.point, m.to.point);
@@ -316,6 +323,7 @@ export async function buildSmartJourneyDiary(input: {
       listed: route.miles >= settings.listMinEmptyMiles,
       day: londonDay(plannedDepartMs),
       crossesMidnight: londonDay(plannedDepartMs) !== londonDay(plannedArriveMs),
+      gapKey: m.gapKey ?? null,
     };
     movements.push(movement);
     segments.push({ type: "empty", movement });
@@ -355,7 +363,7 @@ export async function buildSmartJourneyDiary(input: {
       if (choice?.choice !== "stay" && freeFromMs !== null) {
         await pushMovement({
           kind: "empty_return", from: here, to: base, departEarliestMs: freeFromMs,
-          arriveLatestMs: freeFromMs + OPEN_START_HOURS * HOUR, basis, prev, next: null, timing: "early",
+          arriveLatestMs: freeFromMs + OPEN_START_HOURS * HOUR, basis, prev, next: null, timing: "early", gapKey: key,
         });
       }
       break;
@@ -369,16 +377,45 @@ export async function buildSmartJourneyDiary(input: {
     // Owner-entered empty drives are the movement itself.
     if (next.c.kind === "repositioning" || next.c.kind === "planned_empty") {
       if (!samePlace(here, next.c.from) && !openStart) {
-        await pushMovement({
-          kind: "between_bookings", from: here, to: next.c.from, departEarliestMs, arriveLatestMs: next.startMs,
-          basis, prev, next, timing: "late",
-        });
+        const startsAtHome = samePlace(next.c.from, base);
+        let goHome = false;
+        if (!samePlace(here, base) && !startsAtHome) {
+          if (choice) goHome = choice.choice === "return_home";
+          else {
+            const homeLeg = here.point ? await routes(here.point, base.point!) : null;
+            const outLeg = next.c.from.point ? await routes(base.point!, next.c.from.point) : null;
+            const gapMin = (next.startMs - departEarliestMs) / MIN;
+            goHome = !!homeLeg && !!outLeg && gapMin >= homeLeg.minutes + outLeg.minutes + settings.homeBetweenExtraMinutes;
+          }
+        }
+        if (goHome) {
+          const outLeg = next.c.from.point ? await routes(base.point!, next.c.from.point) : null;
+          const home = await pushMovement({
+            kind: "empty_return", from: here, to: base, departEarliestMs,
+            arriveLatestMs: next.startMs - (outLeg?.minutes ?? 0) * MIN, basis, prev, next: null, followedBy: next, timing: "early", gapKey: key,
+          });
+          await pushMovement({
+            kind: "empty_outbound", from: base, to: next.c.from, departEarliestMs: home ? home.plannedArriveMs : departEarliestMs,
+            arriveLatestMs: next.startMs, basis, prev: null, next, timing: "late", gapKey: key,
+          });
+        } else if (startsAtHome && choice?.choice !== "stay") {
+          // The owner's drive starts from home: the car goes home once it is free.
+          await pushMovement({
+            kind: "empty_return", from: here, to: base, departEarliestMs, arriveLatestMs: next.startMs,
+            basis, prev, next: null, followedBy: next, timing: "early", gapKey: key,
+          });
+        } else {
+          await pushMovement({
+            kind: "between_bookings", from: here, to: next.c.from, departEarliestMs, arriveLatestMs: next.startMs,
+            basis, prev, next, timing: choice?.choice === "direct" ? "early" : "late", gapKey: key,
+          });
+        }
       }
       const planned = next.c.kind;
       const mv = await pushMovement({
         kind: planned, from: next.c.from, to: next.c.to, plannedDepartMs: next.startMs,
         departEarliestMs: next.startMs, arriveLatestMs: timed[i + 1]?.startMs ?? next.endMs + OPEN_START_HOURS * HOUR,
-        basis: "owner_confirmed", prev, next: timed[i + 1] ?? null, timing: "early",
+        basis: "owner_confirmed", prev, next: timed[i + 1] ?? null, timing: "early", gapKey: null,
       });
       if (mv) {
         mv.plannedArriveMs = next.startMs + next.route.minutes * MIN;
@@ -404,29 +441,29 @@ export async function buildSmartJourneyDiary(input: {
       const home = await pushMovement({
         kind: "empty_return", from: here, to: base, departEarliestMs,
         // Home in time to drive back out for the next pickup.
-        arriveLatestMs: mustArriveMs - (outLeg?.minutes ?? 0) * MIN, basis, prev, next: null, followedBy: next, timing: "early",
+        arriveLatestMs: mustArriveMs - (outLeg?.minutes ?? 0) * MIN, basis, prev, next: null, followedBy: next, timing: "early", gapKey: key,
       });
       const homeArrive = home ? home.plannedArriveMs : departEarliestMs;
       await pushMovement({
         kind: "empty_outbound", from: base, to: destination, departEarliestMs: homeArrive,
-        arriveLatestMs: mustArriveMs, basis, prev: null, next, timing: "late",
+        arriveLatestMs: mustArriveMs, basis, prev: null, next, timing: "late", gapKey: key,
       });
     } else if (decided === "reposition" && choice?.choice === "reposition") {
       const leg1 = await pushMovement({
         kind: "repositioning", from: here, to: choice.place, departEarliestMs,
-        arriveLatestMs: mustArriveMs, basis, prev, next, timing: "early",
+        arriveLatestMs: mustArriveMs, basis, prev, next, timing: "early", gapKey: key,
       });
       await pushMovement({
         kind: "repositioning", from: choice.place, to: destination,
         departEarliestMs: leg1 ? leg1.plannedArriveMs : departEarliestMs, arriveLatestMs: mustArriveMs,
-        basis, prev, next, timing: "late",
+        basis, prev, next, timing: "late", gapKey: key,
       });
     } else {
       // direct (leave now, wait near the pickup) or stay (wait here, leave as late as possible).
       const kind: SjMovementKind = samePlace(here, base) ? "empty_outbound" : "between_bookings";
       await pushMovement({
         kind, from: here, to: destination, departEarliestMs, arriveLatestMs: mustArriveMs,
-        basis, prev: samePlace(here, base) ? null : prev, next, timing: decided === "direct" && kind === "between_bookings" ? "early" : "late",
+        basis, prev: samePlace(here, base) ? null : prev, next, timing: decided === "direct" && kind === "between_bookings" ? "early" : "late", gapKey: key,
       });
     }
 

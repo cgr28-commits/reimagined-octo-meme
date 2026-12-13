@@ -229,7 +229,8 @@
     "check:event-emails": "npx tsx scripts/check-event-emails.ts",
     "check:events-release": "node scripts/sync-worker-shared.mjs && npm run -s check:belfast-events && npm run -s check:event-request-legs && npm run -s check:event-journeys && npm run -s check:event-emails && npm run -s check:event-tours && npm run -s check:event-tour-link",
     "check:smart-journey": "npx tsx scripts/check-smart-journey.ts",
-    "check:smart-journey-stage1b": "npx tsx scripts/check-smart-journey-stage1b.ts"
+    "check:smart-journey-stage1b": "npx tsx scripts/check-smart-journey-stage1b.ts",
+    "check:smart-journey-stage1c": "npx tsx scripts/check-smart-journey-stage1c.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.5.0",

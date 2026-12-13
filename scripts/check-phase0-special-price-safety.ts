@@ -1112,6 +1112,7 @@ async function main() {
         // Smart Journey Stage 1a branch: engine only, no website preview needed.
         "claude/smart-journey-stage1a",
         "claude/smart-journey-stage1b",
+        "claude/smart-journey-stage1c",
         "codex/belfast-city-airport-seo",
         "codex/belfast-international-airport-seo",
         "codex/compact-cookie-banner",

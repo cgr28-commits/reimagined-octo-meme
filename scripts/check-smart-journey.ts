@@ -500,7 +500,20 @@ async function main() {
     const { execSync } = await import("node:child_process");
     const users = execSync("grep -rlE \"smart-journey-(core|diary|match|records|handlers)\" src workers/addresses/src shared --include=*.ts --include=*.tsx || true", { encoding: "utf8" })
       .split("\n").filter(Boolean).filter((f) => !/shared\/smart-journey-|workers\/addresses\/shared\/smart-journey-/.test(f)).sort();
-    assert.deepEqual(users, ["workers/addresses/src/index.ts", "workers/addresses/src/smart-journey-handlers.ts"], "only the owner-only routes use Smart Journey; no website page, quote, payment or booking code does");
+    // Stage 1c: the owner dashboard's API client may name the types (type-only imports, so no engine
+    // code reaches the browser). Nothing else on the website, quote, payment or booking side may.
+    const dashboardTypeUsers = ["src/lib/smart-journey-api.ts"];
+    assert.deepEqual(
+      users,
+      [...dashboardTypeUsers, "workers/addresses/src/index.ts", "workers/addresses/src/smart-journey-handlers.ts"].sort(),
+      "only the owner-only routes (and the owner dashboard's types) use Smart Journey; no website page, quote, payment or booking code does",
+    );
+    for (const f of dashboardTypeUsers) {
+      const src = readFileSync(f, "utf8");
+      for (const m of src.matchAll(/^import\s+(type\s+)?[^;]*?from\s+"([^"]*smart-journey-(?:core|diary|match|records)[^"]*)"/gms)) {
+        assert.ok(m[1], `${f} imports ${m[2]} as types only`);
+      }
+    }
     ok("isolation: imports only time and airport helpers; no storage, no network of its own; used only by the owner-only routes");
   }
 

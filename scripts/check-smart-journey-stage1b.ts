@@ -283,7 +283,7 @@ async function main() {
     await savePaidBookingRecord(kv, booking({ tripTime: "21:30" }), { previousTripDate: DAY });
     const moved = await get();
     assert.notEqual(moved.state, "valid");
-    assert.match(moved.changes.join(" "), /SJ-TEST-1 has been rescheduled \(now 2026-12-20 21:30\)/);
+    assert.match(moved.changes.join(" "), /Website booking MAT-9101 has been rescheduled \(now 2026-12-20 21:30\)/);
     if (moved.state === "changed") assert.ok(moved.current, "re-checked figures replace the old ones");
     else assert.equal(moved.current, null);
     await savePaidBookingRecord(kv, booking(), { previousTripDate: DAY });

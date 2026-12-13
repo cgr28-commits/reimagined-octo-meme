@@ -44,6 +44,8 @@ import OwnerDashboardToolSwitcher, {
 } from "@/components/OwnerDashboardToolSwitcher";
 import OwnerSmartAvailabilityPanel from "@/components/OwnerSmartAvailabilityPanel";
 import OwnerEmptyLegsPanel from "@/components/OwnerEmptyLegsPanel";
+import OwnerSmartJourneyPanel from "@/components/OwnerSmartJourneyPanel";
+import { SMART_JOURNEY_DASHBOARD_ENABLED } from "@/lib/smart-journey-api";
 import OwnerLiveAvailabilityCard from "@/components/OwnerLiveAvailabilityCard";
 import OwnerPricingPanel from "@/components/OwnerPricingPanel";
 import OwnerPostcodePricingPanel from "@/components/OwnerPostcodePricingPanel";
@@ -3672,6 +3674,13 @@ export default function DriverPageClient({
                 <div id="owner-tool-panel-empty-legs" role="tabpanel" aria-label="Empty Legs">
                   <OwnerToolBackBar title="Empty Legs" onBack={() => setOwnerToolTab("more")} />
                   <OwnerEmptyLegsPanel ownerKey={savedKey} />
+                </div>
+              ) : null}
+
+              {SMART_JOURNEY_DASHBOARD_ENABLED && isOwnerView && savedKey && ownerToolTab === "smart-journey" ? (
+                <div id="owner-tool-panel-smart-journey" role="tabpanel" aria-label="Smart Journey">
+                  <OwnerToolBackBar title="Smart Journey" onBack={() => setOwnerToolTab("more")} />
+                  <OwnerSmartJourneyPanel ownerKey={savedKey} />
                 </div>
               ) : null}
 
