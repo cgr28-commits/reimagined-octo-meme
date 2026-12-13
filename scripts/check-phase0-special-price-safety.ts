@@ -1109,6 +1109,8 @@ async function main() {
       assert.deepEqual(Object.keys(disabled).sort(), [
         "claude/owner-dashboard-mobile",
         "claude/phase0-empty-run-safety",
+        // Staging-test branch only (never merged): the owner-approved Stripe test-mode run.
+        "claude/phase0-staging-test",
         "codex/belfast-city-airport-seo",
         "codex/belfast-international-airport-seo",
         "codex/compact-cookie-banner",
