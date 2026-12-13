@@ -315,7 +315,9 @@ async function cancelSource(reference) {
   return api("POST", "/bookings/refund", {
     owner: true,
     body: {
-      paymentReference: reference, confirmOwnerKey: OWNER_KEY, actionKind: "cancel_full_refund", reason: "Automated staging test",
+      paymentReference: reference, confirmOwnerKey: OWNER_KEY, actionKind: "cancel_full_refund",
+      reasonCategory: "customer_cancelled_over_24h", ownerNotes: "Automated staging test (PR #1177). No real journey.",
+      customerFacingReason: "Automated staging test.",
       idempotencyKey: `phase0-${RUN_TAG}-cancel-${++cancelCount}`,
     },
   });
