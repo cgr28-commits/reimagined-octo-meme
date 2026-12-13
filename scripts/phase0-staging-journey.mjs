@@ -347,10 +347,15 @@ async function main() {
     await sleep(35_000); // pricing cache is 30 s per isolate
     record("Empty Run switched on in STAGING only", "PASS", `was ${originalEnabled ? "on" : "off"} on staging; restored at the end. Live setting untouched.`);
 
-    const dayC = isoDate(5);
-    const dayD = isoDate(6);
-    const sourceTime = "06:00";
-    const discountTime = "08:30"; // Dublin collection after the source drop-off: rides the empty return north
+    // Each run uses its own dates and times: the payment protection treats the same tester, journey and
+    // time as one payment, so a page left open by an earlier run must not be reused.
+    const runNo = Number(process.env.GITHUB_RUN_NUMBER || Math.floor(Date.now() / 60_000));
+    const dayC = isoDate(5 + (runNo % 20) * 2);
+    const dayD = isoDate(6 + (runNo % 20) * 2);
+    const startMin = 6 * 60 + ((Math.floor(runNo / 20) % 8) * 15);
+    const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+    const sourceTime = hhmm(startMin);
+    const discountTime = hhmm(startMin + 150); // Dublin collection after the source drop-off: rides the empty return north
 
     // ── A. Ordinary booking (also the source of the empty journey) ──
     stage = "Ordinary booking A1";
