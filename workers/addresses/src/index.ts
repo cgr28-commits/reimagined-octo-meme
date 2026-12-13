@@ -25,7 +25,7 @@ import {
   ownerRequestPreview,
   ownerRequestPriceUrl,
 } from "./owner-request-link";
-import { indexEmptyRunCheckout } from "./empty-run-dependents";
+import { indexEmptyRunCheckout, indexEmptyRunRequest, retryEmptyRunSourceActions } from "./empty-run-dependents";
 import { supersedeEarlierCheckouts } from "./supersede-checkout";
 import { processFlightWatch } from "./flight-watch-handlers";
 import {
@@ -4102,6 +4102,10 @@ async function handlePaymentRequest(
               ? { standardWebsiteAmount: Math.round(clientStandardWebsiteAmount * 100) / 100 }
               : {}),
         });
+        if (emptyRunBookingFields.emptyRunSourceBookingId) {
+          // Empty Run: the owner is alerted before approving if the source booking is cancelled.
+          await indexEmptyRunRequest(env.TRACKING_STORE, emptyRunBookingFields.emptyRunSourceBookingId, created.record.reference);
+        }
         if (promoReservation) {
           // Held until the owner decides (or the pickup passes); same customer may move it.
           await movePromoReservation(env, promoReservation, `sn:${created.record.reference}`, promoHoldUntilPickup(booking));
@@ -7611,6 +7615,10 @@ export default {
       ctx.waitUntil(processQuoteContactFollowUps(env, new Date(event.scheduledTime), emailCentreDeps(env)).then(result => {
         if (result.sent || result.errors) console.log("Quote follow-up cron", JSON.stringify(result));
       }).catch(error => console.error("Quote follow-up cron failed", error)));
+      // Empty Run: retry closing payment pages and sending owner alerts that failed after a cancellation.
+      ctx.waitUntil(retryEmptyRunSourceActions(env).then(result => {
+        if (result.retried) console.log("Empty Run retry cron", JSON.stringify(result));
+      }).catch(error => console.error("Empty Run retry cron failed", error)));
       ctx.waitUntil(processFlightWatch(env, new Date(event.scheduledTime)).then(result => {
         if (result.checked || result.errors) console.log("Flight watch cron", JSON.stringify(result));
       }).catch(error => console.error("Flight watch cron failed", error)));

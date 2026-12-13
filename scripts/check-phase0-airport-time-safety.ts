@@ -310,6 +310,80 @@ async function main() {
     console.log("OK  the phone line offers no other times, so there is nothing to suppress");
   }
 
+  console.log("\n=== 6. Your own short-notice time offers ===");
+  {
+    // An offered time would replace the flight arrival time on an airport collection, so it is
+    // paused for airport collections. Journeys to an airport and ordinary journeys are unchanged.
+    const { handleOwnerOfferAlternativeTime, AIRPORT_COLLECTION_OFFER_PAUSED_MESSAGE } = await import(
+      "../workers/addresses/src/short-notice-handlers"
+    );
+    const { saveShortNoticeBooking, getShortNoticeByReference } = await import("../workers/addresses/src/short-notice-store");
+    const data = new Map<string, string>();
+    const store = {
+      async get(key: string, type?: string) {
+        const v = data.get(key);
+        return v == null ? null : type === "json" ? JSON.parse(v) : v;
+      },
+      async put(key: string, value: string) {
+        data.set(key, value);
+      },
+      async delete(key: string) {
+        data.delete(key);
+      },
+      async list() {
+        return { keys: [], list_complete: true };
+      },
+    } as unknown as KVNamespace;
+    const env = { TRACKING_STORE: store, OWNER_ACCESS_KEY: "isolated-owner-key", DRIVER_ACCESS_KEY: "isolated-driver-key" };
+    // Nothing leaves this test: any outside call (email to the customer about an offer) is refused here.
+    const realFetch = globalThis.fetch;
+    const outsideCalls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      outsideCalls.push(new URL(String(input instanceof Request ? input.url : input)).hostname);
+      return new Response("refused in test", { status: 503 });
+    }) as typeof fetch;
+    const realError = console.error;
+    console.error = () => undefined;
+    const later = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const make = async (reference: string, booking: Record<string, unknown>) => {
+      await saveShortNoticeBooking(store, {
+        reference,
+        paymentToken: `token-${reference}`,
+        status: "SHORT_NOTICE_AWAITING_APPROVAL",
+        amount: 120,
+        createdAt: new Date().toISOString(),
+        booking: { customerName: "Isolated", customerEmail: "isolated@example.invalid", tripDate: later, tripTime: "14:00", ...booking },
+      } as never);
+    };
+    const offer = (reference: string) =>
+      handleOwnerOfferAlternativeTime(
+        new Request("https://worker.invalid/owner/short-notice/offer-alternative", { method: "POST", headers: { "X-Owner-Key": "isolated-owner-key" } }),
+        env as never,
+        { reference, offeredDate: later, offeredTime: "15:30" },
+        "https://www.myairporttaxini.co.uk",
+      );
+    await make("SN-AIR-IN", { pickupLabel: "Dublin Airport", dropoffLabel: "Belfast", airportCode: "DUB", isFromAirport: true });
+    const paused = await offer("SN-AIR-IN");
+    assert.ok("error" in paused && paused.status === 409, JSON.stringify(paused));
+    assert.equal((paused as { error: string }).error, AIRPORT_COLLECTION_OFFER_PAUSED_MESSAGE);
+    assert.equal((await getShortNoticeByReference(store, "SN-AIR-IN"))?.booking.tripTime, "14:00", "the flight arrival time is untouched");
+    // Collection typed as an address (no airport flag): recognised by its label.
+    await make("SN-AIR-LABEL", { pickupLabel: "Belfast International Airport, Aldergrove", dropoffLabel: "Lisburn" });
+    assert.equal(((await offer("SN-AIR-LABEL")) as { status?: number }).status, 409);
+    // To an airport, and an ordinary journey: still allowed (the handler goes on past the pause).
+    for (const [reference, booking] of [
+      ["SN-AIR-OUT", { pickupLabel: "Belfast", dropoffLabel: "Dublin Airport", airportCode: "DUB", isFromAirport: false }],
+      ["SN-ORDINARY", { pickupLabel: "Belfast", dropoffLabel: "Armagh" }],
+    ] as const) {
+      await make(reference, booking);
+      const result = (await offer(reference).catch((error: unknown) => ({ error: String(error), status: 0 }))) as { error?: string };
+      assert.notEqual(result.error, AIRPORT_COLLECTION_OFFER_PAUSED_MESSAGE, reference);
+    }
+    globalThis.fetch = realFetch;
+    console.error = realError;
+    console.log("OK  your own offered times are paused on airport collections only; the arrival time is untouched");
+  }
+
   console.log("\nAll Phase 0 airport time safety checks passed.");
 }
 

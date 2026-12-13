@@ -782,6 +782,16 @@ async function main() {
       assert.equal(lastRecord.emptyRunSourceBookingId, PARENT_REF);
       const alerts = emailsSent.slice(emailsBefore).filter((m) => m.subject.startsWith("Empty Run: booking MAT-9001 cancelled"));
       assert.equal(alerts.length, 1, "you are alerted once");
+      // Stripe/SumUp confirm the same payment again (duplicate or delayed webhook): no second
+      // booking, no second alert, same price.
+      const again = await finalize(String(lastStarted.body.checkoutId));
+      assert.equal(again.paymentReference, lastRecord.paymentReference);
+      assert.equal(again.amount, lastRecord.amount);
+      assert.equal(
+        emailsSent.slice(emailsBefore).filter((m) => m.subject.startsWith("Empty Run: booking MAT-9001 cancelled")).length,
+        1,
+        "a repeated confirmation does not alert twice",
+      );
       assert.match(alerts[0]!.to, /owner@example\.invalid/, "to the business inbox, never the customer");
 
       // 3k. Confirmed discounted booking, source cancelled later: price stands, one alert.
@@ -795,8 +805,8 @@ async function main() {
       const cancelledLater = { ...parentBooking(), operationalStatus: "cancelled", status: "cancelled" } as PaidBookingRecord;
       await savePaidBookingRecord(kv, cancelledLater);
       const later = await onEmptyRunSourceCancelled(env as never, cancelledLater);
-      assert.deepEqual(later.alertedBookings, [earlierRecord.paymentReference]);
-      assert.equal((await onEmptyRunSourceCancelled(env as never, cancelledLater)).alertedBookings.length, 0, "never alerted twice");
+      assert.deepEqual(later.alerted, [earlierRecord.paymentReference]);
+      assert.equal((await onEmptyRunSourceCancelled(env as never, cancelledLater)).alerted.length, 0, "never alerted twice");
       const stillPaid = await getPaidBookingRecord(kv, earlierRecord.paymentReference);
       assert.equal(stillPaid?.amount, earlierRecord.amount, "the agreed price is unchanged");
       assert.notEqual(stillPaid?.operationalStatus, "cancelled", "the customer's booking is not cancelled");
