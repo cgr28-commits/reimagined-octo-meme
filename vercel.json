@@ -14,7 +14,8 @@
       "claude/phase0-empty-run-safety": false,
       "claude/smart-journey-stage1a": false,
       "claude/smart-journey-stage1b": false,
-      "claude/smart-journey-stage1c": false
+      "claude/smart-journey-stage1c": false,
+      "claude/smart-journey-1c-review": false
     }
   }
 }

@@ -1,0 +1,98 @@
+name: Smart Journey Stage 1c review (isolated, never merged)
+
+# Lives only on the review branch claude/smart-journey-1c-review. Builds the owner dashboard
+# against an in-memory harness with anonymised sample data and real public road routes, then
+# screenshots it in WebKit (Safari's engine) and Chromium. No live storage, no secrets, no deploy.
+on:
+  push:
+    branches: [claude/smart-journey-1c-review]
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm ci --prefix workers/addresses
+      - run: node scripts/sync-worker-shared.mjs
+      - name: Install browsers
+        run: npx playwright@1 install --with-deps webkit chromium
+      - name: Start the isolated harness (in-memory, real road routes)
+        run: |
+          SJ_REAL_ROADS=1 nohup npx tsx scripts/smart-journey-dashboard-harness.ts > harness.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf -X POST localhost:8799/__reset >/dev/null && break; sleep 2; done
+          cat harness.log
+      - name: Start the dashboard (dev server, flag on, pointed at the harness)
+        env:
+          NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD: "1"
+          NEXT_PUBLIC_BOOKINGS_API_URL: http://localhost:8799/bookings
+          NEXT_PUBLIC_ADDRESSES_API_URL: http://localhost:8799/addresses
+          NEXT_PUBLIC_GOOGLE_ADS_ID: ""
+          NEXT_TELEMETRY_DISABLED: "1"
+        run: |
+          nohup npx next dev -p 3007 > next.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf -o /dev/null --max-time 120 localhost:3007/sj-review && break; sleep 3; done
+          tail -5 next.log
+      - name: Install playwright for the script
+        run: npm install --no-save playwright@1
+      - name: WebKit walkthrough (iPhone 15, iPhone SE, desktop)
+        env: { SJ_BROWSER: webkit, SJ_URL: "http://localhost:3007/sj-review", SJ_OUT: shots, SJ_RESET_URL: "http://localhost:8799/__reset" }
+        run: node scripts/smart-journey-dashboard-screens.mjs
+      - name: Chromium walkthrough (iPhone size and desktop)
+        if: always()
+        env: { SJ_BROWSER: chromium, SJ_URL: "http://localhost:3007/sj-review", SJ_OUT: shots, SJ_RESET_URL: "http://localhost:8799/__reset", SJ_PROFILES: "iphone15,desktop" }
+        run: node scripts/smart-journey-dashboard-screens.mjs
+      - name: Print screenshots (artifact downloads are blocked in the review session)
+        if: always()
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - <<'PY'
+          import base64, io, os
+          from PIL import Image
+          names = sorted(f for f in os.listdir("shots") if f.endswith(".png") and (f.startswith("webkit-") or "03-sketch" in f))
+          for n in names:
+              im = Image.open(f"shots/{n}").convert("RGB")
+              w = 760 if "desktop" not in n else 1100
+              if im.width > w:
+                  im = im.resize((w, int(im.height * w / im.width)))
+              buf = io.BytesIO(); im.save(buf, "JPEG", quality=70)
+              data = base64.b64encode(buf.getvalue()).decode()
+              parts = [data[i:i + 60000] for i in range(0, len(data), 60000)]
+              for i, p in enumerate(parts):
+                  print(f"SHOT {n} {i + 1}/{len(parts)} {p}")
+          PY
+      - if: always()
+        run: tail -20 harness.log; grep -i error next.log | tail -10 || true
+
+  production-build-flag-off:
+    # The normal production build (flag not set): the Smart Journey dashboard must not be in it.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Remove the review-only page (it never goes to production)
+        run: rm -rf src/app/sj-review
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - name: Production static build (GitHub Pages settings, no Smart Journey flag)
+        env:
+          GITHUB_PAGES: "true"
+          NEXT_PUBLIC_GOOGLE_ADS_ID: ""
+        run: npm run build
+      - name: The dashboard code is absent from the built site
+        run: |
+          set -e
+          hits=$(grep -rlE "owner/smart-journey/|Smart Journey is off|Where the car is going" out || true)
+          if [ -n "$hits" ]; then echo "FOUND Smart Journey dashboard code in the production build:"; echo "$hits"; exit 1; fi
+          echo "OK  production build contains no Smart Journey dashboard code ($(find out -name '*.html' | wc -l) pages built)"
