@@ -486,18 +486,21 @@ function EmptyCard({
   choice,
   home,
   onChanged,
+  nextKind,
 }: {
   ownerKey: string;
   m: Movement;
+  nextKind?: SjCommitment["kind"];
   showGapControl: boolean;
   choice: SjStoredChoice | undefined;
   home: SjPlace | null;
   onChanged: () => void;
 }) {
   const [sketch, setSketch] = useState(false);
-  const usable = m.offerable && m.listed;
+  const usable = m.offerable && m.listed && !m.provisional;
+  const latestSafeMs = m.followedById ? m.arriveLatestMs - m.nextBufferMinutes * 60_000 : null;
   return (
-    <div className={`${s.emptyCard} ${usable ? s.emptyCardListed : ""}`}>
+    <div className={`${s.emptyCard} ${usable ? s.emptyCardListed : m.offerable && m.provisional ? s.emptyCardProvisional : ""}`}>
       <div className={s.spread}>
         <div className={s.row}>
           <span className={s.time}>
@@ -515,11 +518,22 @@ function EmptyCard({
         <span className={s.fact}>{mins(m.route.minutes)} driving</span>
         {m.crossesMidnight ? <span className={s.fact}>Runs past midnight</span> : null}
       </div>
+      {latestSafeMs !== null ? (
+        <p className={s.reason}>
+          Planned arrival {hhmm(m.plannedArriveMs)} · latest safe arrival{" "}
+          {londonYmd(latestSafeMs) !== londonYmd(m.plannedArriveMs) ? `${dayLabel(londonYmd(latestSafeMs), { weekday: "short" })} ` : ""}
+          {hhmm(latestSafeMs)}
+          {m.nextId
+            ? ` (keeps the ${m.nextBufferMinutes}-min margin before the ${hhmm(m.arriveLatestMs)} ${nextKind === "website_booking" || nextKind === "external_booking" || nextKind === "school_run" ? "pickup" : "start"})`
+            : ` (keeps the ${m.nextBufferMinutes}-min margin before the next job)`}
+        </p>
+      ) : null}
       <div className={s.row} style={{ marginTop: 8 }}>
-        {m.provisional ? <Pill tone="provisional">Provisional</Pill> : null}
         {!m.offerable ? (
           <Pill tone="grey">Not for passengers</Pill>
-        ) : usable ? (
+        ) : m.provisional ? (
+          <Pill tone="provisional">Provisional · only if the job is confirmed</Pill>
+        ) : m.listed ? (
           <Pill tone="good">Could carry a passenger</Pill>
         ) : (
           <Pill tone="grey">Short drive · still matched</Pill>
@@ -555,17 +569,21 @@ function DiaryView({ ownerKey, onCheckFrom }: { ownerKey: string; onCheckFrom: (
   const [error, setError] = useState("");
   const monday = mondayOf(day);
 
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const ticket = ++latest.current;
     setLoading(true);
     setError("");
     try {
       const [d, c] = await Promise.all([smartJourneyApi.diary(ownerKey, monday, addDays(monday, 6)), smartJourneyApi.choices(ownerKey)]);
+      // Only the newest request may update the screen (an older week must never overwrite it).
+      if (ticket !== latest.current) return;
       setDiary(d);
       setChoices(c.choices ?? {});
     } catch (e) {
-      setError(errorText(e));
+      if (ticket === latest.current) setError(errorText(e));
     } finally {
-      setLoading(false);
+      if (ticket === latest.current) setLoading(false);
     }
   }, [ownerKey, monday]);
 
@@ -578,7 +596,21 @@ function DiaryView({ ownerKey, onCheckFrom }: { ownerKey: string; onCheckFrom: (
     const days = view === "day" ? diary.days.filter((d) => d.day === day) : diary.days;
     const booked = days.reduce((a, d) => a + d.bookedMiles, 0);
     const empty = days.reduce((a, d) => a + d.emptyMiles, 0);
-    return { booked, empty, share: booked + empty > 0 ? Math.round((empty / (booked + empty)) * 100) : 0, estimates: days.some((d) => d.includesEstimates) };
+    // Split the empty miles: only confirmed, offerable drives count as room for paying passengers.
+    const moves = diary.segments
+      .filter((sg): sg is Extract<SjSegment, { type: "empty" }> => sg.type === "empty")
+      .map((sg) => sg.movement)
+      .filter((m) => (view === "day" ? m.day === day : true));
+    const sum = (f: (m: Movement) => boolean) => moves.filter(f).reduce((a, m) => a + m.route.miles, 0);
+    return {
+      booked,
+      empty,
+      share: booked + empty > 0 ? Math.round((empty / (booked + empty)) * 100) : 0,
+      estimates: days.some((d) => d.includesEstimates),
+      available: sum((m) => m.offerable && !m.provisional),
+      provisional: sum((m) => m.offerable && m.provisional),
+      restricted: sum((m) => !m.offerable),
+    };
   }, [diary, view, day]);
 
   const dayItems = useMemo<TimelineItem[]>(() => {
@@ -602,6 +634,9 @@ function DiaryView({ ownerKey, onCheckFrom }: { ownerKey: string; onCheckFrom: (
   }, [diary]);
 
   const seenGaps = new Set<string>();
+  const kinds = new Map<string, SjCommitment["kind"]>(
+    (diary?.segments ?? []).flatMap((sg) => (sg.type === "commitment" ? [[sg.commitment.id, sg.commitment.kind] as const] : [])),
+  );
 
   return (
     <>
@@ -646,18 +681,37 @@ function DiaryView({ ownerKey, onCheckFrom }: { ownerKey: string; onCheckFrom: (
             </div>
           </div>
         </div>
+        {totals && totals.empty > 0 ? (
+          <div className={s.split} aria-label="Empty miles by kind">
+            <span>
+              <strong>{miles(totals.available)}</strong> could carry passengers
+            </span>
+            <span>
+              <strong>{miles(totals.provisional)}</strong> provisional
+            </span>
+            <span>
+              <strong>{miles(totals.restricted)}</strong> not for passengers
+            </span>
+          </div>
+        ) : null}
         <p className={s.heroNote}>Planned road-route miles{totals?.estimates ? ", some straight-line estimates" : ""}. Personal driving isn&rsquo;t counted.</p>
       </section>
 
       {error ? <Notice kind="error">{error}</Notice> : null}
-      {loading && !diary ? <p className={s.empty}>Loading your diary…</p> : null}
+      {loading && (!diary || diary.from !== monday) ? <p className={s.empty}>Loading your diary…</p> : null}
 
       {diary && view === "week" ? (
         <>
           <h3 className={s.sectionLabel}>Empty drives to fill</h3>
-          {upcoming.length ? (
-            upcoming.map((m) => (
-              <button key={m.id} type="button" className={s.weekRow} onClick={() => { setDay(m.day); setView("day"); }} style={{ gridTemplateColumns: "1fr auto" }}>
+          {[...upcoming.filter((m) => !m.provisional), ...upcoming.filter((m) => m.provisional)].length ? (
+            [...upcoming.filter((m) => !m.provisional), ...upcoming.filter((m) => m.provisional)].map((m, i, all) => (
+              <div key={m.id}>
+              {m.provisional && (i === 0 || !all[i - 1].provisional) ? (
+                <p className={s.reason} style={{ margin: "10px 4px 6px" }}>
+                  Provisional: these depend on a job that isn&rsquo;t confirmed yet.
+                </p>
+              ) : null}
+              <button type="button" className={s.weekRow} onClick={() => { setDay(m.day); setView("day"); }} style={{ gridTemplateColumns: "1fr auto" }}>
                 <span>
                   <span className={s.weekDay}>
                     {dayLabel(m.day)} · {hhmm(m.plannedDepartMs)}
@@ -671,6 +725,7 @@ function DiaryView({ ownerKey, onCheckFrom }: { ownerKey: string; onCheckFrom: (
                   {m.provisional ? <Pill tone="provisional">Provisional</Pill> : <Pill tone="good">Can fill</Pill>}
                 </span>
               </button>
+              </div>
             ))
           ) : (
             <div className={s.card}>
@@ -681,7 +736,15 @@ function DiaryView({ ownerKey, onCheckFrom }: { ownerKey: string; onCheckFrom: (
           {Array.from({ length: 7 }, (_, i) => addDays(monday, i)).map((d) => {
             const t = diary.days.find((x) => x.day === d);
             const total = (t?.bookedMiles ?? 0) + (t?.emptyMiles ?? 0);
-            const jobs = diary.segments.filter((sg) => sg.type === "commitment" && sg.day === d).length;
+            const onDay = diary.segments.filter((sg) => (sg.type === "empty" ? sg.movement.day : sg.day) === d);
+            const jobs = onDay.filter((sg) => sg.type === "commitment" && ["website_booking", "external_booking", "school_run"].includes(sg.commitment.kind)).length;
+            const own = onDay.filter((sg) => sg.type === "commitment" && ["personal", "repositioning", "planned_empty"].includes(sg.commitment.kind)).length;
+            const drives = onDay.filter((sg) => sg.type === "empty").length;
+            const summary = jobs
+              ? `${jobs} passenger job${jobs === 1 ? "" : "s"}`
+              : drives || own
+                ? `No passenger jobs · ${drives} empty drive${drives === 1 ? "" : "s"}`
+                : "Nothing planned";
             return (
               <button key={d} type="button" className={s.weekRow} onClick={() => { setDay(d); setView("day"); }} aria-label={`Open ${dayLabel(d, { weekday: "long", day: "numeric", month: "long" })}`}>
                 <span>
@@ -700,7 +763,7 @@ function DiaryView({ ownerKey, onCheckFrom }: { ownerKey: string; onCheckFrom: (
                     ) : null}
                   </span>
                   <span className={s.weekDate} style={{ display: "block", marginTop: 4 }}>
-                    {jobs ? `${jobs} job${jobs === 1 ? "" : "s"}` : "Nothing planned"}
+                    {summary}
                   </span>
                 </span>
                 <span className={s.weekNums}>
@@ -769,7 +832,7 @@ function DiaryView({ ownerKey, onCheckFrom }: { ownerKey: string; onCheckFrom: (
                 return (
                   <div key={m.id} className={s.item}>
                     <span className={`${s.dot} ${s.dotEmpty}`} aria-hidden />
-                    <EmptyCard ownerKey={ownerKey} m={m} showGapControl={first} choice={m.gapKey ? choices[m.gapKey] : undefined} home={diary.base} onChanged={load} />
+                    <EmptyCard ownerKey={ownerKey} m={m} nextKind={m.nextId ? kinds.get(m.nextId) : undefined} showGapControl={first} choice={m.gapKey ? choices[m.gapKey] : undefined} home={diary.base} onChanged={load} />
                   </div>
                 );
               })}
@@ -813,6 +876,19 @@ function DiaryView({ ownerKey, onCheckFrom }: { ownerKey: string; onCheckFrom: (
 }
 
 /* ---------------------------------------------------------------- check an enquiry */
+
+/** "Not the collection time": landing vs planned and latest collection, from the owner's settings. */
+function collectionNote(time: string, settings: SmartJourneySettings | null): string {
+  const ready = settings?.airportCollectionReadyMinutes ?? 30;
+  const wait = settings?.airportCollectionWaitMinutes ?? 60;
+  const m = /^(\d{2}):(\d{2})$/.exec(time);
+  if (!m) return "Enter the flight's landing time, not the collection time.";
+  const at = (add: number) => {
+    const t = (Number(m[1]) * 60 + Number(m[2]) + add) % 1440;
+    return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
+  };
+  return `This is the landing time, not the collection time. Collection is planned for about ${at(ready)} (landing + ${ready} min), latest ${at(wait)}. Planning assumptions, not guarantees. Only the landing time or later is ever suggested.`;
+}
 
 function MatchCard({ m, settings }: { m: Match; settings: SmartJourneySettings | null }) {
   const tone = m.rating === "good" ? "good" : m.rating === "possible" ? "possible" : "grey";
@@ -943,15 +1019,15 @@ function CheckView({ ownerKey, home, initialDate, settings, onSaved }: { ownerKe
             <input className={s.input} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
           </label>
           <label className={s.field}>
-            <span className={s.fieldLabel}>{type === "airport_collection" ? "Flight lands" : "Pickup time"}</span>
+            <span className={s.fieldLabel}>{type === "airport_collection" ? "Flight landing time" : type === "airport_dropoff" ? "Pickup time (for the flight)" : "Pickup time"}</span>
             <input className={s.input} type="time" value={time} onChange={(e) => setTime(e.target.value)} />
           </label>
         </div>
         {type !== "standard" ? (
           <p className={s.reason} style={{ marginTop: -4, marginBottom: 12 }}>
             {type === "airport_collection"
-              ? "Airport collection: only the landing time or later is ever suggested."
-              : "Airport drop-off: never later than asked, so the flight is protected."}
+              ? collectionNote(time, settings)
+              : "Airport drop-off: the time the passenger must be collected to make the flight. Never suggested later."}
           </p>
         ) : null}
         <label className={s.field}>
@@ -1038,12 +1114,24 @@ function SavedView({ ownerKey, refresh }: { ownerKey: string; refresh: number })
 
   const stateView = (o: SjOpportunityView) =>
     o.state === "valid"
-      ? { tone: "good" as const, text: "Still fits" }
+      ? { tone: "confirmed" as const, text: "Still fits" }
       : o.state === "changed"
         ? { tone: "possible" as const, text: "Changed" }
         : o.state === "no_longer_valid"
           ? { tone: "unavailable" as const, text: "No longer fits" }
           : { tone: "grey" as const, text: o.archivedReason === "date_passed" ? "Archived · date passed" : "Archived" };
+  const ratingPill = (r: string | undefined) =>
+    r === "good" ? <Pill tone="good">Good fit</Pill> : r === "possible" ? <Pill tone="possible">Possible</Pill> : r ? <Pill tone="grey">Doesn&rsquo;t fit</Pill> : null;
+  const figures = (a: NonNullable<SjOpportunityView["assessment"]>, muted = false) => (
+    <div className={s.facts} style={muted ? { color: "#5B6B80" } : undefined}>
+      <span className={s.fact}>
+        Pickup <strong style={muted ? { color: "#5B6B80" } : undefined}>{a.pickupMs ? hhmm(a.pickupMs) : "–"}</strong>
+      </span>
+      <span className={s.fact}>+{miles(a.extraMiles)}</span>
+      <span className={s.fact}>+{mins(a.extraDrivingMinutes)} driving</span>
+      <span className={s.fact}>{mins(a.spareMinutes)} spare after the margin</span>
+    </div>
+  );
 
   return (
     <>
@@ -1064,7 +1152,6 @@ function SavedView({ ownerKey, refresh }: { ownerKey: string; refresh: number })
       ) : null}
       {items?.map((o) => {
         const st = stateView(o);
-        const a = o.current ?? o.assessment;
         return (
           <div key={o.id} className={s.card} style={o.status === "archived" ? { opacity: 0.8 } : undefined}>
             <div className={s.spread}>
@@ -1077,16 +1164,38 @@ function SavedView({ ownerKey, refresh }: { ownerKey: string; refresh: number })
             </div>
             {o.label ? <p className={s.kind} style={{ margin: "4px 0 0" }}>{o.label}</p> : null}
             <Route from={o.enquiry.from} to={o.enquiry.to} />
-            {a && o.status === "saved" ? (
-              <div className={s.facts}>
-                <span className={s.fact}>
-                  Pickup <strong>{a.pickupMs ? hhmm(a.pickupMs) : "–"}</strong>
-                </span>
-                <span className={s.fact}>+{miles(a.extraMiles)}</span>
-                <span className={s.fact}>+{mins(a.extraDrivingMinutes)} driving</span>
-                <span className={s.fact}>{mins(a.spareMinutes)} spare</span>
-                {a.provisional ? <Pill tone="provisional">Provisional</Pill> : null}
-              </div>
+            {o.status === "saved" && o.state === "valid" && o.current ? (
+              <>
+                <div className={s.row} style={{ marginTop: 8 }}>
+                  {ratingPill(o.current.rating)}
+                  {o.current.provisional ? <Pill tone="provisional">Provisional</Pill> : null}
+                </div>
+                {figures(o.current)}
+                {o.current.rating === "possible" && o.current.spareMinutes !== null && o.current.spareMinutes < 15 ? (
+                  <p className={s.reason}>Tight: only {mins(o.current.spareMinutes)} spare after the safety margin.</p>
+                ) : null}
+              </>
+            ) : null}
+            {o.status === "saved" && o.state !== "valid" ? (
+              <>
+                {o.assessment ? (
+                  <div className={s.before}>
+                    <div className={s.row}>
+                      <span className={s.beforeLabel}>When saved</span>
+                      {ratingPill(o.assessment.rating)}
+                    </div>
+                    {figures(o.assessment, true)}
+                  </div>
+                ) : null}
+                <div className={s.now}>
+                  <div className={s.row}>
+                    <span className={s.beforeLabel}>Now</span>
+                    {o.current && o.current.rating !== "no_fit" ? ratingPill(o.current.rating) : <Pill tone="unavailable">No current fit</Pill>}
+                    {o.current?.provisional ? <Pill tone="provisional">Provisional</Pill> : null}
+                  </div>
+                  {o.current && o.current.rating !== "no_fit" ? figures(o.current) : <p className={s.reason}>No empty drive fits this journey any more.</p>}
+                </div>
+              </>
             ) : null}
             {o.changes.length ? (
               <ul className={s.reason} style={{ paddingLeft: 18, marginBottom: 0 }}>
@@ -1123,6 +1232,7 @@ type Draft = {
   confirmed: boolean;
   date: string;
   time: string;
+  endTime: string;
   from: SjStoredPlace | null;
   to: SjStoredPlace | null;
   repeats: boolean;
@@ -1134,7 +1244,7 @@ type Draft = {
 function draftOf(j?: SjManualJourney): Draft {
   if (!j) {
     const d = todayYmd();
-    return { kind: "external_booking", label: "", externalSource: "ots", confirmed: true, date: d, time: "09:00", from: null, to: null, repeats: false, weekdays: [], until: addDays(d, 84), note: "" };
+    return { kind: "external_booking", label: "", externalSource: "ots", confirmed: true, date: d, time: "09:00", endTime: "", from: null, to: null, repeats: false, weekdays: [], until: addDays(d, 84), note: "" };
   }
   return {
     id: j.id,
@@ -1144,6 +1254,7 @@ function draftOf(j?: SjManualJourney): Draft {
     confirmed: j.confirmed,
     date: j.date,
     time: j.time,
+    endTime: j.endTime ?? "",
     from: j.from,
     to: j.to,
     repeats: !!j.recurrence,
@@ -1168,6 +1279,7 @@ function JourneyForm({ ownerKey, home, initial, onDone, onCancel }: { ownerKey: 
       label: d.label.trim(),
       date: d.date,
       time: d.time,
+      endTime: d.endTime || null,
       from: d.from ?? undefined,
       to: d.to ?? undefined,
       note: d.note.trim(),
@@ -1238,10 +1350,19 @@ function JourneyForm({ ownerKey, home, initial, onDone, onCancel }: { ownerKey: 
           <input className={s.input} type="date" value={d.date} onChange={(e) => set("date", e.target.value)} />
         </label>
         <label className={s.field}>
-          <span className={s.fieldLabel}>{d.from?.airportCode && !d.to?.airportCode ? "Flight lands" : "Start time"}</span>
+          <span className={s.fieldLabel}>{d.from?.airportCode && !d.to?.airportCode ? "Flight landing time" : "Start time"}</span>
           <input className={s.input} type="time" value={d.time} onChange={(e) => set("time", e.target.value)} />
         </label>
       </div>
+      <label className={s.field}>
+        <span className={s.fieldLabel}>{d.kind === "personal" ? "Free again at" : "Finished by (optional)"}</span>
+        <input className={s.input} type="time" value={d.endTime} onChange={(e) => set("endTime", e.target.value)} required={d.kind === "personal"} />
+        <span className={s.fieldHint}>
+          {d.kind === "personal"
+            ? "Needed so the diary knows how long the car is busy. An earlier time than the start means the next day."
+            : "Add it if the car is busy longer than the drive (waiting, a return). An earlier time than the start means the next day."}
+        </span>
+      </label>
       <PlacePicker id="j-from" label="From" value={d.from} onChange={(p) => set("from", p)} home={home} />
       <PlacePicker id="j-to" label="To" value={d.to} onChange={(p) => set("to", p)} home={home} />
       <div className={s.field}>
@@ -1367,7 +1488,10 @@ function JourneysView({ ownerKey, home, onChanged }: { ownerKey: string; home: S
         <div key={j.id} className={s.card}>
           <div className={s.spread}>
             <div className={s.row}>
-              <span className={s.time}>{j.recurrence ? j.time : `${dayLabel(j.date)} · ${j.time}`}</span>
+              <span className={s.time}>
+                {j.recurrence ? j.time : `${dayLabel(j.date)} · ${j.time}`}
+                {j.endTime ? `–${j.endTime}` : ""}
+              </span>
               <span className={s.kind}>{j.label}</span>
             </div>
             {j.kind === "external_booking" ? (

@@ -42,6 +42,11 @@ export type SjManualJourney = {
   airportRole?: "collection" | "dropoff" | null;
   /** false = not confirmed yet (e.g. an OTS job still being arranged): drives near it are provisional. */
   confirmed: boolean;
+  /**
+   * When the car is free again (HH:MM, London). Earlier than the start time means the next day.
+   * Required for personal commitments; optional for the others (the drive time is used without it).
+   */
+  endTime?: string | null;
   /** Weekly on these days (0 = Sunday … 6 = Saturday) until `until`, skipping `skipDates`. */
   recurrence?: { weekdays: number[]; until: string; skipDates: string[] } | null;
   createdAt: string;
@@ -124,6 +129,10 @@ export function normalizeManualJourney(
     else if (YMD.test(date) && ymdDiffDays(date, until) > 366) errors.push("Repeats can run for up to a year; add a new one after that.");
     recurrence = { weekdays, until, skipDates };
   }
+  const endTime = str(r.endTime, 5);
+  if (endTime && !HM.test(endTime)) errors.push("Enter a valid end time (HH:MM).");
+  else if (endTime && endTime === time) errors.push("The end time must be different from the start time.");
+  if (kind === "personal" && !endTime) errors.push("Add the time you'll be free again.");
   // Only bookings can be unconfirmed; the owner's own drives are what he says they are.
   const confirmed = kind === "external_booking" ? r.confirmed !== false : true;
   if (errors.length) return { ok: false, errors };
@@ -143,6 +152,7 @@ export function normalizeManualJourney(
       vehicle: str(r.vehicle, 80) || null,
       airportRole,
       confirmed,
+      endTime: endTime || null,
       recurrence,
       createdAt: ctx.existing?.createdAt ?? nowIso,
       updatedAt: nowIso,
@@ -156,6 +166,13 @@ export function manualOccurrenceId(journey: SjManualJourney, date: string): stri
 }
 
 /** Every occurrence of the owner's manual journeys between two dates, as diary commitments. */
+/** Minutes from start to end; an end earlier than the start is the next day. */
+export function heldMinutes(start: string, end: string): number {
+  const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  const d = toMin(end) - toMin(start);
+  return d > 0 ? d : d + 24 * 60;
+}
+
 export function expandManualJourneys(journeys: SjManualJourney[], fromYmd: string, toYmd: string): SjCommitment[] {
   const out: SjCommitment[] = [];
   for (const j of journeys) {
@@ -183,6 +200,7 @@ export function expandManualJourneys(journeys: SjManualJourney[], fromYmd: strin
         airport: airportCode && j.airportRole ? { code: airportCode, role: j.airportRole } : null,
         status: j.confirmed ? "confirmed" : "tentative",
         assignment: { status: "owner" },
+        ...(j.endTime ? { durationMinutes: heldMinutes(j.time, j.endTime) } : {}),
       });
     }
   }
@@ -218,7 +236,7 @@ export function normalizeMovementChoice(raw: unknown, now: Date): { ok: true; ke
 /** What a commitment looked like when an opportunity was saved: a change means it must be re-checked. */
 export function commitmentFingerprint(c: SjCommitment): string {
   const p = (x: SjPlace) => (x.point ? `${x.point.lat.toFixed(4)},${x.point.lng.toFixed(4)}` : x.label);
-  return [c.date, c.time, p(c.from), p(c.to), c.status, c.assignment?.status ?? "owner", c.airport?.role ?? "", c.kind].join("|");
+  return [c.date, c.time, p(c.from), p(c.to), c.status, c.assignment?.status ?? "owner", c.airport?.role ?? "", c.kind, ...(c.durationMinutes ? [`held${c.durationMinutes}`] : [])].join("|");
 }
 
 export type SjOpportunityAssessment = {

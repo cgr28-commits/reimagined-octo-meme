@@ -155,6 +155,40 @@ async function main() {
     ok("every empty drive names its gap; the owner's choice now also applies before his own planned drives");
   }
 
+  // ── Review refinements: safety margin, end times, provisional, saved ratings ──────────────
+  {
+    const HOME = { lat: 54.66598, lng: -5.97026 };
+    const place = (label: string, lat: number, lng: number) => ({ label, point: { lat, lng }, area: "NI" as const });
+    const WHITECROSS = place("Whitecross area, Co. Armagh BT60", 54.2117, -6.525);
+    const BHD = { label: "Belfast City Airport", point: { lat: 54.6181, lng: -5.8725 }, airportCode: "BHD" as const, area: "NI" as const };
+    const GLEN = place("Glengormley BT36", 54.6767, -5.9578);
+    const LISBURN = place("Lisburn BT28", 54.5162, -6.058);
+    const commitments: SjCommitment[] = [
+      { id: "ARMAGH", kind: "website_booking", status: "confirmed", date: "2026-12-15", time: "08:00", from: WHITECROSS, to: BHD, airport: { code: "BHD", role: "dropoff" } },
+      { id: "PERSONAL", kind: "personal", status: "confirmed", date: "2026-12-15", time: "19:00", from: GLEN, to: GLEN, durationMinutes: 120 },
+      { id: "LATE", kind: "external_booking", status: "confirmed", date: "2026-12-15", time: "21:15", from: LISBURN, to: GLEN },
+    ];
+    const d = await buildSmartJourneyDiary({ commitments, base: HOME, settings: DEFAULT_SMART_JOURNEY_SETTINGS, routes: roads });
+    const out = d.movements.find((m) => m.nextId === "ARMAGH")!;
+    const hm = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
+    assert.equal(hm(out.plannedArriveMs), "07:30", "planned arrival keeps the 30-minute margin before the 08:00 pickup");
+    assert.equal(hm(out.arriveLatestMs - out.nextBufferMinutes * 60_000), "07:30", "latest safe arrival");
+    const personal = d.segments.find((sg) => sg.type === "commitment" && sg.commitment.id === "PERSONAL") as Extract<(typeof d.segments)[number], { type: "commitment" }>;
+    assert.equal(hm(personal.plannedEndMs), "21:00", "a personal commitment holds the car until its end time");
+    const after = d.movements.find((m) => m.prevId === "PERSONAL")!;
+    assert.ok(after.departEarliestMs >= personal.endMs, "nothing is planned for the car before it is free again");
+    const panel = read("src/components/OwnerSmartJourneyPanel.tsx");
+    assert.match(panel, /Provisional · only if the job is confirmed/, "provisional drives use the amber pill, not the green one");
+    assert.match(panel, /m\.offerable && m\.listed && !m\.provisional/, "only confirmed, offerable drives get the green border");
+    assert.match(panel, /available: sum\(\(m\) => m\.offerable && !m\.provisional\)/, "provisional and restricted miles are not counted as room for paying passengers");
+    assert.match(panel, /When saved/, "a changed saved opportunity keeps its old figures apart");
+    assert.match(panel, /ratingPill\(o\.current\.rating\)/, "saved opportunities keep their Good/Possible rating");
+    assert.match(panel, /This is the landing time, not the collection time/, "airport enquiries separate landing from collection");
+    assert.match(panel, /No passenger jobs/, "week rows distinguish no passenger jobs from nothing planned");
+    assert.match(panel, /ticket !== latest\.current/, "an older diary response can never overwrite a newer one");
+    ok("review refinements: safety margin in planned arrivals, end times hold the car, amber provisional, saved ratings kept, landing ≠ collection");
+  }
+
   // ── The dashboard only talks to Smart Journey and the address lookup ──────────────────────
   {
     const panel = read("src/components/OwnerSmartJourneyPanel.tsx");
