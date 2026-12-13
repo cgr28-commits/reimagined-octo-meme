@@ -793,7 +793,8 @@ async function sendTemplate(
   return { sent: true, messageId: result.messageId };
 }
 
-async function submitTemplateDefinition(
+/** Exported for the owner-only guest Wi-Fi template submit (one named template only). */
+export async function submitTemplateDefinition(
   env: WhatsAppTemplateEnv,
   provider: WhatsAppProvider,
   def: TemplateDefinition,

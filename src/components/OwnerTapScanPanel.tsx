@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { emptyTapMetrics, type TapMetricsSnapshot } from "../../shared/tap-page";
 import { formatTipGbp } from "../../shared/journey-tip";
 import { fetchOwnerTapMetrics } from "@/lib/tap-api";
+import OwnerTapWifiSettings from "./OwnerTapWifiSettings";
 
 type OwnerTapScanPanelProps = {
   ownerKey: string;
@@ -122,6 +123,7 @@ export default function OwnerTapScanPanel({ ownerKey }: OwnerTapScanPanelProps) 
         <MetricCard label="Book Again clicks" value={String(metrics.bookClicks)} />
         <MetricCard label="WhatsApp clicks" value={String(metrics.whatsappClicks)} />
       </div>
+      <OwnerTapWifiSettings ownerKey={ownerKey} />
     </section>
   );
 }

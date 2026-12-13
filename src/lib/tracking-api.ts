@@ -243,7 +243,9 @@ export type JourneyAction =
 export const JOURNEY_ACTION_LABELS: Record<JourneyAction, string> = {
   start_tracking: "Driver on the way",
   arrived_pickup: "🚕 Arrived at Pickup",
-  start_journey: "Start journey",
+  // Owner decision 13 Dec 2026: the step is called Customer collected in both dashboards.
+  // Customers still see "Journey underway".
+  start_journey: "Customer collected",
   arrived_destination: "Arrived at destination",
   complete_journey: "Complete journey",
   stop_tracking: "Stop tracking",
@@ -282,6 +284,10 @@ export type DriverLocationPoint = {
 
 export type DriverJob = PublicTrackResponse & {
   token: string;
+  /** Guest Wi-Fi: this (eligible) driver also gets the Customer collected step. */
+  customerCollectedStep?: boolean;
+  /** Guest Wi-Fi: owner's Apple Shortcut to open after Customer collected is saved. */
+  hotspotShortcutUrl?: string;
   customerMobile?: string;
   customerEmail?: string;
   paymentReference?: string;

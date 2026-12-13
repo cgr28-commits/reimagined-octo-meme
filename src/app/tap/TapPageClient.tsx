@@ -11,6 +11,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Logo from "@/components/Logo";
+import TapWifiCard from "./TapWifiCard";
 import {
   formatTipGbp,
   isOpaqueTipToken,
@@ -216,6 +217,7 @@ export default function TapPageClient() {
             </p>
 
             <div className="mt-5 space-y-2.5 sm:mt-7 sm:space-y-3">
+              <TapWifiCard />
               <a
                 href={TAP_GOOGLE_REVIEW_URL}
                 target="_blank"

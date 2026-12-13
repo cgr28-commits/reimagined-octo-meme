@@ -1,6 +1,7 @@
 import { TIP_LINK_INVALID_MESSAGE } from "../../shared/journey-tip";
 import type { TapEventName, TapMetricsSnapshot } from "../../shared/tap-page";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
+import { parseTapWifiOwnerSettings, parseTapWifiSettings, type TapWifiOwnerSettings, type TapWifiSettings } from "../../shared/tap-wifi";
 
 export type TapTipPageState =
   | { ok: true; state: "paid"; amountGbp: number; tipToken?: string }
@@ -110,4 +111,71 @@ export async function fetchOwnerTapMetrics(
     throw new Error(payload?.error || "Could not load Tap & Scan metrics");
   }
   return { ok: true, metrics: payload.metrics };
+}
+
+
+export async function fetchPublicTapWifi(): Promise<TapWifiSettings | null> {
+  try {
+    const response = await fetch(resolveWorkerBaseUrl() + "/tap/wifi", { cache: "no-store" });
+    if (!response.ok) return null;
+    const payload = await response.json();
+    const wifi = parseTapWifiSettings(payload?.wifi);
+    return wifi?.enabled ? wifi : null;
+  } catch {
+    return null;
+  }
+}
+
+export type TapWifiInviteReportRow = {
+  status: "scheduled" | "sending" | "sent" | "skipped" | "failed";
+  reference: string;
+  leg: "outbound" | "return";
+  collectedAt: string;
+  dueAt: string;
+  updatedAt: string;
+  reason?: string;
+  reasonLabel?: string;
+  error?: string;
+};
+
+export type OwnerTapWifiResponse = {
+  wifi: TapWifiOwnerSettings;
+  invites: TapWifiInviteReportRow[];
+  templateStatus: string;
+};
+
+async function ownerTapWifi(ownerKey: string, settings?: TapWifiOwnerSettings): Promise<OwnerTapWifiResponse> {
+  const response = await fetch(resolveWorkerBaseUrl() + "/owner/tap-wifi", {
+    method: settings ? "POST" : "GET",
+    headers: { Accept: "application/json", "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() },
+    cache: "no-store",
+    ...(settings ? { body: JSON.stringify(settings) } : {}),
+  });
+  const payload = await response.json().catch(() => null);
+  const wifi = parseTapWifiOwnerSettings(payload?.wifi);
+  if (!response.ok || !wifi) throw new Error(payload?.error || "Could not load or save guest Wi-Fi settings.");
+  return {
+    wifi,
+    invites: Array.isArray(payload?.invites) ? payload.invites : [],
+    templateStatus: typeof payload?.templateStatus === "string" ? payload.templateStatus : "",
+  };
+}
+
+export const fetchOwnerTapWifi = (ownerKey: string) => ownerTapWifi(ownerKey);
+export const saveOwnerTapWifi = (ownerKey: string, settings: TapWifiOwnerSettings) => ownerTapWifi(ownerKey, settings);
+
+/** Owner-only: submit the guest Wi-Fi WhatsApp template (mat_guest_wifi only) to Meta. */
+export async function submitOwnerTapWifiTemplate(ownerKey: string): Promise<{ ok: boolean; status: string; detail: string }> {
+  const response = await fetch(resolveWorkerBaseUrl() + "/owner/tap-wifi/template", {
+    method: "POST",
+    headers: { Accept: "application/json", "X-Owner-Key": ownerKey.trim() },
+    cache: "no-store",
+  });
+  const payload = await response.json().catch(() => null);
+  if (response.status === 401) throw new Error("Unauthorized");
+  return {
+    ok: Boolean(payload?.ok),
+    status: typeof payload?.status === "string" ? payload.status : "unknown",
+    detail: typeof payload?.detail === "string" ? payload.detail : payload?.error || "Could not submit the template.",
+  };
 }

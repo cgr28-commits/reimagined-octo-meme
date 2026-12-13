@@ -1244,7 +1244,9 @@ function DriverJobCard({
     journeyStatus !== "completed";
   const allowedActions: JourneyAction[] = (() => {
     if (!isOwner) {
-      const actions = sequentialDriverJourneyActions(journeyStatus);
+      const actions = sequentialDriverJourneyActions(journeyStatus, {
+        customerCollectedStep: Boolean(job.customerCollectedStep),
+      });
       return SERVICE_FLAGS.liveDriverTracking && job.sharingActive ? [...actions, "stop_tracking" as JourneyAction] : actions;
     }
     const raw =
@@ -1438,6 +1440,17 @@ function DriverJobCard({
         driver: result.sharingActive ? job.driver : null,
       };
       onUpdated(nextJob);
+
+      // Guest Wi-Fi (owner switch, off by default; owner's own jobs only): Customer collected is now
+      // saved on the server, so it is safe to hand over to the Shortcuts app. Opening the URL only
+      // asks iOS to run the owner's "Taxi WiFi" shortcut — the website cannot switch the hotspot.
+      if (action === "start_journey" && job.hotspotShortcutUrl?.startsWith("shortcuts://")) {
+        try {
+          window.location.href = job.hotspotShortcutUrl;
+        } catch {
+          /* Shortcuts unavailable (not an iPhone): the status update already succeeded. */
+        }
+      }
 
       // WhatsApp click-to-chat after recording arrival (manual Send). Keep Resend/email as-is.
       // Voice follows the authenticated session: portal drivers use first person; the owner stays company voice.
