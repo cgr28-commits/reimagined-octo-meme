@@ -103,6 +103,7 @@ async function main() {
     const { execSync } = await import("node:child_process");
     const importers = execSync("grep -rlE \"from \\\"@/(components/OwnerSmartJourneyPanel|lib/smart-journey-api)\\\"\" src || true", { encoding: "utf8" }).split("\n").filter(Boolean).sort();
     assert.deepEqual(importers, ["src/components/OwnerSmartJourneyPanel.tsx"], "nothing imports the panel or its API client statically");
+    assert.match(read("next.config.ts"), /NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD: process\.env\.NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD === "1" \? "1" : ""/, "the flag is always baked into the build, so production drops the panel");
     ok("the dashboard entry only exists in builds with NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD=1 (read inline, panel loaded only then); no deploy workflow sets it");
   }
 

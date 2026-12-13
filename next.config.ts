@@ -18,6 +18,9 @@ const nextConfig: NextConfig = {
   trailingSlash: isGithubPages,
   env: {
     NEXT_PUBLIC_BASE_PATH: "",
+    // Smart Journey owner dashboard: always baked in ("" unless a build sets it to "1"), so
+    // production builds drop the dashboard code completely instead of checking at run time.
+    NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD: process.env.NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD === "1" ? "1" : "",
   },
   images: {
     unoptimized: isGithubPages,
