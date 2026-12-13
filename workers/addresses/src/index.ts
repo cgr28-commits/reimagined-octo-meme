@@ -676,6 +676,7 @@ import {
 import { applyProfitabilityProtection } from "./profitability";
 import { isPositioningChargeActive, resolvePositioningChargeGbp } from "./positioning-charge";
 import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
+import { handleOwnerSmartJourney, isOwnerSmartJourneyPath } from "./smart-journey-handlers";
 import {
   emptyRunPreviewForced,
   evaluateEmptyRunSafely,
@@ -6113,6 +6114,15 @@ export default {
         return json(result, 200, origin);
       }
       return json({ error: "Method not allowed" }, 405, origin);
+    }
+
+    // Smart Journey Stage 1b: owner-only planning records (separate "smart-journey:" storage).
+    if (isOwnerSmartJourneyPath(url.pathname)) {
+      if (!env.TRACKING_STORE) {
+        return json({ error: "Storage is not configured" }, 503, origin);
+      }
+      const result = await handleOwnerSmartJourney(request, { ...env, TRACKING_STORE: env.TRACKING_STORE });
+      return json(result.body, result.status, origin);
     }
 
     if (isOwnerEmptyRunPath(url.pathname)) {

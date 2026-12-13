@@ -35,6 +35,8 @@ export type SmartJourneySettings = {
   /**
    * Landing to a realistic passenger collection (taxiing, bags, walk to the pickup point).
    * Planned times use landing + this; commitments and safety checks use landing + the full wait.
+   * Both are planning assumptions the owner can change, never a guarantee that a passenger will
+   * be ready within that time.
    */
   airportCollectionReadyMinutes: number;
   /** Non-airport journeys: how far earlier or later than asked a pickup may be suggested. */

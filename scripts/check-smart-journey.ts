@@ -306,7 +306,7 @@ async function main() {
     assert.equal(c.collection!.landingMs, c.pickupMs);
     assert.equal(c.collection!.plannedCollectionMs - c.collection!.landingMs, 30 * 60_000, "realistic collection 30 min after landing");
     assert.equal(c.collection!.latestCollectionMs - c.collection!.landingMs, 60 * 60_000, "latest collection = landing + 60-min wait");
-    assert.match(c.reasons[0], /passenger realistically ready \d\d:\d\d, latest \d\d:\d\d/);
+    assert.match(c.reasons[0], /passenger assumed ready \d\d:\d\d, latest \d\d:\d\d \(planning assumptions, not guarantees\)/);
     const colDiary = await diaryOf([job({ id: "C", date: "2026-12-23", time: "09:00", from: BFS, to: CITY, airport: { code: "BFS", role: "collection" } })]);
     const colSeg = colDiary.segments.find((x) => x.type === "commitment")!;
     assert.ok(colSeg.type === "commitment" && colSeg.collection);
@@ -489,8 +489,8 @@ async function main() {
 
   // ── Isolation: Smart Journey cannot touch prices, quotes, bookings, payments or messages ──
   {
-    const files = ["shared/smart-journey-core.ts", "shared/smart-journey-diary.ts", "shared/smart-journey-match.ts"];
-    const allowed = new Set(["./served-airports", "./uk-time", "./smart-journey-core", "./smart-journey-diary"]);
+    const files = ["shared/smart-journey-core.ts", "shared/smart-journey-diary.ts", "shared/smart-journey-match.ts", "shared/smart-journey-records.ts"];
+    const allowed = new Set(["./served-airports", "./uk-time", "./smart-journey-core", "./smart-journey-diary", "./smart-journey-match"]);
     for (const f of files) {
       const src = readFileSync(f, "utf8");
       for (const m of src.matchAll(/from\s+"([^"]+)"/g)) assert.ok(allowed.has(m[1]), `${f} imports ${m[1]}`);
@@ -498,10 +498,10 @@ async function main() {
       assert.ok(!/KVNamespace|TRACKING_STORE|\.put\(/.test(src), `${f} touches no storage`);
     }
     const { execSync } = await import("node:child_process");
-    const users = execSync("grep -rlE \"smart-journey-(core|diary|match)\" src workers/addresses/src shared --include=*.ts --include=*.tsx || true", { encoding: "utf8" })
-      .split("\n").filter(Boolean).filter((f) => !/shared\/smart-journey-|workers\/addresses\/shared\/smart-journey-/.test(f));
-    assert.deepEqual(users, [], "Stage 1a: nothing in the website or Worker uses Smart Journey yet");
-    ok("isolation: imports only time and airport helpers; no storage, no network of its own; unused by the live site");
+    const users = execSync("grep -rlE \"smart-journey-(core|diary|match|records|handlers)\" src workers/addresses/src shared --include=*.ts --include=*.tsx || true", { encoding: "utf8" })
+      .split("\n").filter(Boolean).filter((f) => !/shared\/smart-journey-|workers\/addresses\/shared\/smart-journey-/.test(f)).sort();
+    assert.deepEqual(users, ["workers/addresses/src/index.ts", "workers/addresses/src/smart-journey-handlers.ts"], "only the owner-only routes use Smart Journey; no website page, quote, payment or booking code does");
+    ok("isolation: imports only time and airport helpers; no storage, no network of its own; used only by the owner-only routes");
   }
 
   console.log(`\nAll ${passed} Smart Journey Stage 1a checks passed.`);
