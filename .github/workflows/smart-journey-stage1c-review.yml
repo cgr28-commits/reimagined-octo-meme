@@ -144,10 +144,12 @@ jobs:
           names = {os.path.basename(f) for f in loaders}
           pages = sorted({f for f in files if f.endswith(".html") and any(n in text[f] for n in names)})
           print(f"{len(pages)} page(s) include the loader:", pages)
-          customer = [p for p in pages if not p.startswith("out/driver")]
+          # The owner dashboard is served at /owner/ (Home Screen app) and /driver/ (owner and driver
+          # portal, owner view only). Both are noindex and need the owner key. Nothing else may load it.
+          customer = [p for p in pages if p not in ("out/owner/index.html", "out/driver/index.html")]
           if not panel or not loaders:
               print("FAIL: panel not found in the flag-on build"); sys.exit(1)
           if customer:
               print("FAIL: customer pages can load the dashboard:", customer); sys.exit(1)
-          print("OK  with the flag on, only the owner dashboard page can load Smart Journey; no customer page does")
+          print("OK  with the flag on, only the owner dashboard pages (/owner/, /driver/) can load Smart Journey; no customer page does")
           PY
