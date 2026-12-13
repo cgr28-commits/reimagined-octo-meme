@@ -758,7 +758,7 @@ async function main() {
   await check("T12", "Prompt freeze", () => {
     const prompt = readFileSync("docs/fonio-receptionist-prompt.md", "utf8");
     assert.match(prompt, /Never promise that a driver has been assigned/);
-    assert.match(prompt, /messageStatus=generated/);
+    assert.match(prompt, /messageStatus=accepted/);
     assert.match(prompt, /If ok is false: do not quote any fare/);
     assert.match(prompt, /Speak that greeting exactly once/);
   });

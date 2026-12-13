@@ -138,10 +138,11 @@ async function main() {
   // Prompt + tool config cover the full spoken journey rules.
   const prompt = readFileSync("docs/fonio-receptionist-prompt.md", "utf8");
   assert.match(prompt, /If ok is false: do not quote any fare/);
-  assert.match(prompt, /messageStatus=generated/);
+  assert.match(prompt, /messageStatus=accepted/);
+  assert.match(prompt, /Irish mobile starting 08 or \+3538/);
   assert.match(prompt, /Never promise that a driver has been assigned/);
   assert.match(prompt, /Speak that greeting exactly once/);
-  ok("Review prompt documents SMS statuses, ok=false, greeting once, no driver-after-pay");
+  ok("Review prompt documents link statuses (WhatsApp/email), ok=false, greeting once, no driver-after-pay");
 
   // Steps that still need live Fonio / Stripe (not run here by design).
   live("Fonio inbound webhook against production Worker with VOICE_WEBHOOK_SECRET");

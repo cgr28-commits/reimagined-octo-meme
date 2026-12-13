@@ -181,7 +181,9 @@ async function main() {
   assert.match(prompt, /Do NOT ask “Is there anything else I can help you with\?”/);
   assert.match(prompt, /answer truthfully|Do not pretend to be human/i);
   assert.match(prompt, /messageStatus=generated|messageStatus=accepted|messageStatus=delivered/i);
-  assert.match(prompt, /sayAfterSmsAccepted|sayAfterSmsSent/i);
+  // Links go by WhatsApp or email only since #1165; never claim it was sent before the tool says so (11 Dec 2026).
+  assert.match(prompt, /call Send Booking Link straight away/);
+  assert.match(prompt, /Never say "I'm sending it".*unless Send Booking Link has just come back with messageStatus=accepted/);
   assert.match(prompt, /Never promise that a driver has been assigned/i);
   assert.match(prompt, /If ok is false: do not quote any fare/i);
   assert.match(prompt, /Speak that greeting exactly once|once only/i);
