@@ -63,7 +63,10 @@ export type SjCommitment = {
   /** Driving minutes when the booking already holds them; otherwise the route is used. */
   drivingMinutes?: number | null;
   airport?: { code: ServedAirportCode; role: "collection" | "dropoff" } | null;
-  /** tentative = awaiting payment, awaiting approval, or a pending request. */
+  /**
+   * tentative = unpaid, awaiting approval, a pending request or otherwise unconfirmed. Empty drives
+   * next to it are provisional: shown for planning, never discount-eligible until it is confirmed.
+   */
   status: "confirmed" | "tentative";
   assignment?: SjAssignment;
   /** An existing operational buffer before this commitment, when longer than the safety margin. */
@@ -111,8 +114,20 @@ export type SjMovement = {
   followedById: string | null;
   offerable: boolean;
   notOfferableReason?: string;
-  tentative: boolean;
-  tentativeReasons: string[];
+  /**
+   * Rests on a commitment that is not confirmed (unpaid, pending, awaiting approval, or offered to
+   * another driver). Shown for the owner's planning only.
+   */
+  provisional: boolean;
+  provisionalReasons: string[];
+  /**
+   * For future stages only (Stage 1 never prices): could this drive ever carry a customer discount?
+   * Offerable and not provisional. An owner-confirmed planned empty drive qualifies on its own,
+   * without a paid booking.
+   */
+  discountEligible: boolean;
+  /** An owner-confirmed planned empty drive: it does not depend on any booking. */
+  standsAlone: boolean;
   /** On the opportunities list (at least the list minimum). Shorter ones still match. */
   listed: boolean;
   /** London date the movement starts on. */
@@ -121,7 +136,21 @@ export type SjMovement = {
 };
 
 export type SjSegment =
-  | { type: "commitment"; commitment: SjCommitment; startMs: number; endMs: number; route: SjRoute; day: string; crossesMidnight: boolean; airportWaitMinutes: number }
+  | {
+      type: "commitment";
+      commitment: SjCommitment;
+      startMs: number;
+      /** Latest the job can end: for an airport collection, landing + the full included wait + drive. */
+      endMs: number;
+      /** Planned end: for an airport collection, the realistic collection time + drive. */
+      plannedEndMs: number;
+      route: SjRoute;
+      day: string;
+      crossesMidnight: boolean;
+      airportWaitMinutes: number;
+      /** Airport collections only: landing, realistic collection and latest collection (ms). */
+      collection?: { landingMs: number; plannedCollectionMs: number; latestCollectionMs: number };
+    }
   | { type: "empty"; movement: SjMovement };
 
 export type SjDayTotals = {
@@ -165,7 +194,7 @@ function samePlace(a: SjPlace, b: SjPlace): boolean {
   return straightLineMiles(a.point, b.point) < 0.5;
 }
 
-type Timed = { c: SjCommitment; startMs: number; endMs: number; route: SjRoute; waitMin: number };
+type Timed = { c: SjCommitment; startMs: number; endMs: number; plannedEndMs: number; route: SjRoute; waitMin: number; readyMin: number };
 
 /**
  * Builds the owner's chain. Movements are inferred from the gap rule unless the owner confirmed
@@ -204,13 +233,16 @@ export async function buildSmartJourneyDiary(input: {
     const route = await routes(c.from.point, c.to.point);
     const driving = c.drivingMinutes && c.drivingMinutes > 0 ? Math.round(c.drivingMinutes) : route.minutes;
     const waitMin = c.airport?.role === "collection" ? settings.airportCollectionWaitMinutes : 0;
+    const readyMin = c.airport?.role === "collection" ? Math.min(settings.airportCollectionReadyMinutes, waitMin) : 0;
     timed.push({
       c,
       startMs: start.getTime(),
       // Airport collections count the full included wait: the landing time is uncertain.
       endMs: start.getTime() + (waitMin + driving) * MIN,
+      plannedEndMs: start.getTime() + (readyMin + driving) * MIN,
       route: { ...route, minutes: driving },
       waitMin,
+      readyMin,
     });
   }
   timed.sort((a, b) => a.startMs - b.startMs || a.c.id.localeCompare(b.c.id));
@@ -242,11 +274,13 @@ export async function buildSmartJourneyDiary(input: {
     const plannedDepartMs =
       m.plannedDepartMs ?? (m.timing === "early" ? m.departEarliestMs : m.arriveLatestMs - route.minutes * MIN);
     const plannedArriveMs = plannedDepartMs + route.minutes * MIN;
-    const tentativeReasons: string[] = [];
-    for (const t of [m.prev, m.next]) {
+    const standsAlone = m.kind === "planned_empty";
+    const provisionalReasons: string[] = [];
+    // An owner-confirmed planned empty drive stands on its own: it does not rest on a booking.
+    for (const t of standsAlone ? [] : [m.prev, m.next, m.followedBy ?? null]) {
       if (!t) continue;
-      if (t.c.status === "tentative") tentativeReasons.push(`${describe(t.c)} is not confirmed yet`);
-      if (t.c.assignment?.status === "pending_other") tentativeReasons.push(`${describe(t.c)} is offered to another driver`);
+      if (t.c.status === "tentative") provisionalReasons.push(`provisional: ${describe(t.c)} is not confirmed (unpaid, pending or awaiting approval)`);
+      if (t.c.assignment?.status === "pending_other") provisionalReasons.push(`provisional: ${describe(t.c)} is offered to another driver`);
     }
     let offerable = true;
     let notOfferableReason: string | undefined;
@@ -275,8 +309,10 @@ export async function buildSmartJourneyDiary(input: {
       followedById: (m.next ?? m.followedBy)?.c.id ?? null,
       offerable,
       ...(notOfferableReason ? { notOfferableReason } : {}),
-      tentative: tentativeReasons.length > 0,
-      tentativeReasons,
+      provisional: provisionalReasons.length > 0,
+      provisionalReasons: [...new Set(provisionalReasons)],
+      discountEligible: offerable && provisionalReasons.length === 0,
+      standsAlone,
       listed: route.miles >= settings.listMinEmptyMiles,
       day: londonDay(plannedDepartMs),
       crossesMidnight: londonDay(plannedDepartMs) !== londonDay(plannedArriveMs),
@@ -295,8 +331,12 @@ export async function buildSmartJourneyDiary(input: {
       endMs: t.endMs,
       route: t.route,
       day: londonDay(t.startMs),
+      plannedEndMs: t.plannedEndMs,
       crossesMidnight: londonDay(t.startMs) !== londonDay(t.endMs),
       airportWaitMinutes: t.waitMin,
+      ...(t.c.airport?.role === "collection"
+        ? { collection: { landingMs: t.startMs, plannedCollectionMs: t.startMs + t.readyMin * MIN, latestCollectionMs: t.startMs + t.waitMin * MIN } }
+        : {}),
     });
   };
 

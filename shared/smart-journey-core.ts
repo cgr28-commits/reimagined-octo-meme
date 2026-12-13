@@ -32,6 +32,11 @@ export type SmartJourneySettings = {
   safetyMarginMinutes: number;
   /** Waiting included on an airport collection, counted as time the car is committed. */
   airportCollectionWaitMinutes: number;
+  /**
+   * Landing to a realistic passenger collection (taxiing, bags, walk to the pickup point).
+   * Planned times use landing + this; commitments and safety checks use landing + the full wait.
+   */
+  airportCollectionReadyMinutes: number;
   /** Non-airport journeys: how far earlier or later than asked a pickup may be suggested. */
   flexEarlierMinutes: number;
   flexLaterMinutes: number;
@@ -49,6 +54,10 @@ export type SmartJourneySettings = {
   goodMaxExtraMinutes: number;
   /** A "Good" match moves the pickup by no more than this. */
   goodMaxShiftMinutes: number;
+  /** A "Good" match leaves at least this much spare time after the safety buffer. */
+  goodMinSpareMinutes: number;
+  /** Options adding more miles than this are left out of normal recommendations (kept aside, labelled). */
+  recommendMaxExtraMiles: number;
   /**
    * Screening speed. Screening only rules a journey out when even a straight line driven at this
    * speed cannot work, so it never excludes a journey real roads would allow.
@@ -61,6 +70,7 @@ export const DEFAULT_SMART_JOURNEY_SETTINGS: SmartJourneySettings = {
   homeBetweenExtraMinutes: 60,
   safetyMarginMinutes: 30,
   airportCollectionWaitMinutes: 60,
+  airportCollectionReadyMinutes: 30,
   flexEarlierMinutes: 120,
   flexLaterMinutes: 120,
   airportCollectionLaterMinutes: 120,
@@ -69,6 +79,8 @@ export const DEFAULT_SMART_JOURNEY_SETTINGS: SmartJourneySettings = {
   goodMaxExtraMiles: 12,
   goodMaxExtraMinutes: 30,
   goodMaxShiftMinutes: 30,
+  goodMinSpareMinutes: 15,
+  recommendMaxExtraMiles: 30,
   screeningMaxSpeedMph: 85,
 };
 
@@ -87,6 +99,7 @@ export function normalizeSmartJourneySettings(raw: unknown): SmartJourneySetting
     homeBetweenExtraMinutes: clampNumber(s.homeBetweenExtraMinutes, d.homeBetweenExtraMinutes, 0, 600),
     safetyMarginMinutes: clampNumber(s.safetyMarginMinutes, d.safetyMarginMinutes, 0, 240),
     airportCollectionWaitMinutes: clampNumber(s.airportCollectionWaitMinutes, d.airportCollectionWaitMinutes, 0, 180),
+    airportCollectionReadyMinutes: clampNumber(s.airportCollectionReadyMinutes, d.airportCollectionReadyMinutes, 0, 180),
     flexEarlierMinutes: clampNumber(s.flexEarlierMinutes, d.flexEarlierMinutes, 0, 720),
     flexLaterMinutes: clampNumber(s.flexLaterMinutes, d.flexLaterMinutes, 0, 720),
     airportCollectionLaterMinutes: clampNumber(s.airportCollectionLaterMinutes, d.airportCollectionLaterMinutes, 0, 720),
@@ -95,6 +108,8 @@ export function normalizeSmartJourneySettings(raw: unknown): SmartJourneySetting
     goodMaxExtraMiles: clampNumber(s.goodMaxExtraMiles, d.goodMaxExtraMiles, 0, 200),
     goodMaxExtraMinutes: clampNumber(s.goodMaxExtraMinutes, d.goodMaxExtraMinutes, 0, 600),
     goodMaxShiftMinutes: clampNumber(s.goodMaxShiftMinutes, d.goodMaxShiftMinutes, 0, 720),
+    goodMinSpareMinutes: clampNumber(s.goodMinSpareMinutes, d.goodMinSpareMinutes, 0, 240),
+    recommendMaxExtraMiles: clampNumber(s.recommendMaxExtraMiles, d.recommendMaxExtraMiles, 0, 500),
     // Never below 70 mph: a lower screening speed could rule out journeys real roads allow.
     screeningMaxSpeedMph: clampNumber(s.screeningMaxSpeedMph, d.screeningMaxSpeedMph, 70, 120),
   };
