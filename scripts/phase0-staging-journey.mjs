@@ -485,7 +485,12 @@ async function main() {
     record(stage, "FAIL", message);
   } finally {
     if (browser) await browser.close().catch(() => undefined);
-    if (server) server.close();
+    try {
+      if (server?.close) await server.close();
+      else if (server?.server?.close) server.server.close();
+    } catch {
+      /* the local page server is only for this run */
+    }
     if (originalEnabled !== null) {
       try {
         await setEnabled(originalEnabled);
