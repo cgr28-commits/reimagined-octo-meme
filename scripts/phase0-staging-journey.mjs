@@ -309,10 +309,15 @@ const setEnabled = async (enabled) => {
   const r = await api("POST", "/owner/smart-ops/empty-run", { owner: true, body: { enabled } });
   need(r.status === 200 && r.json?.settings?.enabled === enabled, `the staging Empty Run setting could not be changed (HTTP ${r.status})`);
 };
+let cancelCount = 0;
+/** Each call is a separate press of Cancel in the owner dashboard (its own idempotency key). */
 async function cancelSource(reference) {
   return api("POST", "/bookings/refund", {
     owner: true,
-    body: { paymentReference: reference, confirmOwnerKey: OWNER_KEY, actionKind: "cancel_full_refund", reason: "Automated staging test" },
+    body: {
+      paymentReference: reference, confirmOwnerKey: OWNER_KEY, actionKind: "cancel_full_refund", reason: "Automated staging test",
+      idempotencyKey: `phase0-${RUN_TAG}-cancel-${++cancelCount}`,
+    },
   });
 }
 async function discountedQuote(date, time) {
