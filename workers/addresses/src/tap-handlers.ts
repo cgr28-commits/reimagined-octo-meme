@@ -33,7 +33,14 @@ import {
   type SumUpCheckoutRequest,
 } from "../shared/sumup-checkout";
 import { ownerAuthorized } from "./driver-auth";
-import { DEFAULT_TAP_WIFI, parseTapWifiSettings } from "../shared/tap-wifi";
+import { parseTapWifiOwnerSettings, publicTapWifi } from "../shared/tap-wifi";
+import {
+  readTapWifiOwnerSettings,
+  recentTapWifiInvites,
+  saveTapWifiOwnerSettings,
+  tapWifiTemplateStatus,
+  type TapWifiInviteEnv,
+} from "./tap-wifi-invite";
 import {
   cardPaymentsConfigured,
   createHostedCheckout,
@@ -514,8 +521,6 @@ async function ownerMetrics(request: Request, env: TapHandlerEnv, origin: string
   return json({ ok: true, metrics }, 200, origin);
 }
 
-const TAP_WIFI_KEY = "tap:guest-wifi-settings";
-
 async function tapWifi(request: Request, env: TapHandlerEnv, origin: string | null, owner: boolean): Promise<Response> {
   if (owner && !ownerAuthorized(request, env)) return json({ error: "Unauthorized" }, 401, origin);
   if (request.method !== "GET" && !(owner && request.method === "POST")) {
@@ -526,13 +531,20 @@ async function tapWifi(request: Request, env: TapHandlerEnv, origin: string | nu
     : json({ ok: true, wifi: null }, 200, origin);
   try {
     if (request.method === "POST") {
-      const settings = parseTapWifiSettings(await readJson(request));
-      if (!settings) return json({ error: "Enter a network name of up to 32 bytes and a valid 8–63 character hotspot password." }, 400, origin);
-      await env.TRACKING_STORE.put(TAP_WIFI_KEY, JSON.stringify(settings));
+      const settings = parseTapWifiOwnerSettings(await readJson(request));
+      if (!settings) {
+        return json({ error: "Check the Wi-Fi details: a network name of up to 32 bytes, an 8–63 character password, a delay of 1–60 minutes and one eligible driver before switching the invitation on." }, 400, origin);
+      }
+      await saveTapWifiOwnerSettings(env.TRACKING_STORE, settings);
       return json({ ok: true, wifi: settings }, 200, origin);
     }
-    const settings = parseTapWifiSettings(await env.TRACKING_STORE.get(TAP_WIFI_KEY, "json")) ?? DEFAULT_TAP_WIFI;
-    return json({ ok: true, wifi: owner || settings.enabled ? settings : null }, 200, origin);
+    const settings = await readTapWifiOwnerSettings(env.TRACKING_STORE);
+    if (!owner) return json({ ok: true, wifi: publicTapWifi(settings) }, 200, origin);
+    const [invites, templateStatus] = await Promise.all([
+      recentTapWifiInvites(env.TRACKING_STORE),
+      tapWifiTemplateStatus(env as TapWifiInviteEnv),
+    ]);
+    return json({ ok: true, wifi: settings, invites, templateStatus }, 200, origin);
   } catch {
     // Never log guest credentials. A settings outage must not affect existing TAP actions.
     return json({ error: "Wi-Fi settings are unavailable." }, 503, origin);

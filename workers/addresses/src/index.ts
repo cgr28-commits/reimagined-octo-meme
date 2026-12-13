@@ -1,5 +1,8 @@
 import { logFlightyFlightEvents } from "./flighty-calendar";
 // Must stay first: disables all outbound requests on the dashboard staging build only.
+import { processDueTapWifiInvites } from "./tap-wifi-invite";
+import { getTrackingJob as getTrackingJobForTapWifi } from "./tracking-store";
+import { getPaidBookingRecord as getPaidBookingRecordForTapWifi } from "./paid-booking-store";
 import { normalizeDerryCorridor } from "../shared/corridor-fares";
 import {
   handleQuoteFormRequest,
@@ -7416,6 +7419,15 @@ export default {
       ctx.waitUntil(processWhatsAppChatEmails(env, new Date(event.scheduledTime)).then(result => {
         if (result.sent || result.errors) console.log("WhatsApp chat email cron", JSON.stringify(result));
       }).catch(error => console.error("WhatsApp chat email cron failed", error)));
+      // Guest Wi-Fi invitation (owner switch, off by default): due invitations, rechecked before sending.
+      ctx.waitUntil(processDueTapWifiInvites(env, new Date(event.scheduledTime), {
+        getJob: (token) => getTrackingJobForTapWifi(env.TRACKING_STORE!, token),
+        bookingStatus: async (job) => job.paymentReference
+          ? (await getPaidBookingRecordForTapWifi(env.TRACKING_STORE!, job.paymentReference))?.status ?? null
+          : null,
+      }).then(result => {
+        if (result.checked) console.log("Guest Wi-Fi invitation cron", JSON.stringify(result));
+      }).catch(error => console.error("Guest Wi-Fi invitation cron failed", error)));
       ctx.waitUntil(processWhatsAppFollowUps(env, new Date(event.scheduledTime)).then(result => {
         if (result.sent) console.log("WhatsApp follow-up cron", JSON.stringify(result));
       }).catch(error => console.error("WhatsApp follow-up cron failed", error)));

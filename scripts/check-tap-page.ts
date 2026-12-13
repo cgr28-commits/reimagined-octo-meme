@@ -30,7 +30,7 @@ import {
 import { DEFAULT_GOOGLE_REVIEW_URL } from "../shared/google-business-profile";
 import { CONTACT_VCARD_PUBLIC_PATH } from "../shared/business-links";
 import { BUSINESS_WHATSAPP_DIGITS } from "../shared/business-email";
-import { DEFAULT_TAP_WIFI, parseTapWifiSettings, tapWifiQrPayload } from "../shared/tap-wifi";
+import { DEFAULT_TAP_WIFI, parseTapWifiSettings } from "../shared/tap-wifi";
 
 const root = process.cwd();
 function read(rel: string): string {
@@ -284,18 +284,19 @@ console.log("\n=== 8. QR + plate assets ===");
   console.log("OK  QR, print plate, NFC instructions");
 }
 
-console.log("\n=== 9. Guest Wi-Fi settings and QR payload ===");
+console.log("\n=== 9. Guest Wi-Fi settings (no Wi-Fi QR on the page) ===");
 {
   assert.equal(DEFAULT_TAP_WIFI.enabled, false);
   assert.equal(DEFAULT_TAP_WIFI.password, "");
   assert.deepEqual(parseTapWifiSettings(DEFAULT_TAP_WIFI), DEFAULT_TAP_WIFI);
   const demo = { enabled: true, ssid: "Example; network", password: "Sample:pass" };
   assert.deepEqual(parseTapWifiSettings(demo), demo);
-  assert.equal(tapWifiQrPayload(demo), "WIFI:T:WPA;S:Example\\; network;P:Sample\\:pass;;");
   assert.equal(parseTapWifiSettings({ ...demo, password: "" }), null);
   assert.equal(parseTapWifiSettings({ ...demo, ssid: "x".repeat(33) }), null);
   assert.equal(parseTapWifiSettings({ ...demo, password: "short" }), null);
   assert.match(read("src/app/tap/TapPageClient.tsx"), /<TapWifiCard/);
+  // Owner decision 13 Dec 2026: no Wi-Fi QR — passengers view TAP on the phone they want to connect.
+  assert.doesNotMatch(read("src/app/tap/TapWifiCard.tsx"), /qrcode|QrCode|tapWifiQrPayload/);
   assert.match(read("src/components/OwnerTapScanPanel.tsx"), /<OwnerTapWifiSettings/);
   assert.match(read("workers/addresses/src/index.ts"), /\/owner\/tap-wifi/);
   assert.match(read("workers/addresses/src/tap-handlers.ts"), /owner && !ownerAuthorized/);
@@ -303,7 +304,7 @@ console.log("\n=== 9. Guest Wi-Fi settings and QR payload ===");
   // layer or the password / custom tip text renders white on a white box.
   const tapCss = read("src/app/tap/tap.css");
   assert.match(tapCss, /@layer base \{[\s\S]*html:root:root\[data-mobile-d3\] main\[data-tap-page\] \.tap-tip-input\.tap-tip-input/);
-  console.log("OK  disabled by default; validation, escaped QR, owner wiring, readable inputs");
+  console.log("OK  disabled by default; validation, no Wi-Fi QR, owner wiring, readable inputs");
 }
 
 console.log("\nAll tap page checks passed.");

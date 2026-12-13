@@ -89,6 +89,7 @@
     "check:cancellation-emails": "npx tsx scripts/check-cancellation-emails.ts",
     "check:post-journey-requests": "npx tsx scripts/check-post-journey-requests.ts",
     "check:tap-page": "npx tsx scripts/check-tap-page.ts",
+    "check:tap-wifi-invite": "npx tsx scripts/check-tap-wifi-invite.ts",
     "generate:tap-qr": "node scripts/generate-tap-qr.mjs",
     "check:airport-pickup-reminder": "npx tsx scripts/check-airport-pickup-reminder.ts",
     "check:owner-email-bcc": "npx tsx scripts/check-owner-email-bcc.ts",
