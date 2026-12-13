@@ -1,0 +1,31 @@
+# Review-run branch only (never merged): Smart Journey Stage 1a worked examples with real road
+# routes. Read-only and isolated: no secrets, no deploy, no live storage; the only network calls
+# are to the public OSRM routing services the website already uses for quotes.
+name: Smart Journey Stage 1a worked examples (isolated, read-only)
+
+"on":
+  push:
+    branches:
+      - claude/smart-journey-1a-examples
+
+permissions:
+  contents: read
+
+jobs:
+  examples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Stage 1a checks
+        run: npx tsx scripts/check-smart-journey.ts
+      - name: Worked examples with real road routes
+        env:
+          SMART_JOURNEY_ROUTES: road
+        run: npx tsx scripts/smart-journey-worked-examples.ts
