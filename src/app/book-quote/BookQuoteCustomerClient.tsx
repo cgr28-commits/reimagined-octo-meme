@@ -591,9 +591,9 @@ function BookQuoteInner() {
           </p>
         ) : quote.priceChange?.reason === "special_price_ended" ? (
           <p className="mt-2 text-balance text-sm text-white/70" role="status" data-special-price-ended>
-            The special price for this time is no longer available{" "}
-            <span className="whitespace-nowrap">(was {quote.priceChange.previousAmountLabel}).</span>{" "}
-            Please check the price above before you pay.
+            {/* A non-breaking space keeps "(was £185)" on one line without a separate element. */}
+            The special price for this time is no longer available (was{"\u00A0"}
+            {quote.priceChange.previousAmountLabel}). Please check the price above before you pay.
           </p>
         ) : null}
         {expressSelection.eligible && expressSelection.airportCode ? (
