@@ -68,6 +68,15 @@ export type SjMatch = {
   spareMinutes: number | null;
   /** All three routes are real road routes (still planned estimates, not actual figures). */
   routesVerified: boolean;
+  /** Rests on an unconfirmed commitment: owner planning only. */
+  provisional: boolean;
+  /**
+   * Future stages only (Stage 1 never prices): could this ever carry a customer discount? Never while
+   * provisional; an owner-confirmed planned empty drive qualifies without a paid booking.
+   */
+  discountEligible: boolean;
+  /** Airport collections: landing, realistic collection and latest collection (ms). */
+  collection: { landingMs: number; plannedCollectionMs: number; latestCollectionMs: number } | null;
   routes: { toPickup: SjRoute; passenger: SjRoute; onward: SjRoute; withoutPassenger: SjRoute } | null;
 };
 
@@ -75,6 +84,8 @@ export type SjMatchResult = {
   enquiry: SjEnquiry;
   /** Best first: Good, then Possible, then the closest No fits. */
   matches: SjMatch[];
+  /** Feasible but left out of normal recommendations (detour over the limit), labelled. */
+  excluded: SjMatch[];
   /** Drives ruled out by screening: no road could make them work. */
   screenedOut: { movementId: string; reason: string }[];
   /** Drives not considered at all (not offerable), with the reason. */
@@ -125,7 +136,7 @@ export async function matchSmartJourneyEnquiry(input: {
 }): Promise<SjMatchResult> {
   const { diary, enquiry, settings: s, routes } = input;
   const blocked = input.blocked ?? [];
-  const result: SjMatchResult = { enquiry, matches: [], screenedOut: [], notConsidered: [] };
+  const result: SjMatchResult = { enquiry, matches: [], excluded: [], screenedOut: [], notConsidered: [] };
   const requested = parseLondonLocalDateTime(enquiry.date, enquiry.time);
   if (!requested || !enquiry.from.point || !enquiry.to.point) {
     result.enquiryBlockedReason = "the enquiry needs a date, a time and both places on the map";
@@ -137,7 +148,10 @@ export async function matchSmartJourneyEnquiry(input: {
   }
   const requestedMs = requested.getTime();
   const allowed = allowedWindow(enquiry, requestedMs, s);
+  // Airport collection: the car is there for the landing; the passenger is realistically ready after
+  // airportCollectionReadyMinutes; every safety check uses the full included wait.
   const waitMin = enquiry.type === "airport_collection" ? s.airportCollectionWaitMinutes : 0;
+  const readyMin = enquiry.type === "airport_collection" ? Math.min(s.airportCollectionReadyMinutes, waitMin) : 0;
   const pickup = enquiry.from.point;
   const dropoff = enquiry.to.point;
   const areaUnknown = areaOfPlace(enquiry.from) === "unknown" || areaOfPlace(enquiry.to) === "unknown";
@@ -195,6 +209,9 @@ export async function matchSmartJourneyEnquiry(input: {
       extraWaitingMinutes: waitMin,
       spareMinutes: null,
       routesVerified,
+      provisional: m.provisional,
+      discountEligible: false,
+      collection: null,
       routes: { toPickup, passenger, onward, withoutPassenger },
     };
 
@@ -230,24 +247,46 @@ export async function matchSmartJourneyEnquiry(input: {
     const shiftMinutes = Math.round((pickupMs - requestedMs) / MIN);
     const arrivalMs = pickupMs + (waitMin + passenger.minutes + onward.minutes) * MIN;
     const spareMinutes = m.followedById ? Math.round((m.arriveLatestMs - arrivalMs) / MIN) - bufferMin : null;
-    const match: SjMatch = { ...base, pickupMs, shiftMinutes, spareMinutes };
+    const match: SjMatch = {
+      ...base,
+      pickupMs,
+      shiftMinutes,
+      spareMinutes,
+      collection: waitMin
+        ? { landingMs: pickupMs, plannedCollectionMs: pickupMs + readyMin * MIN, latestCollectionMs: pickupMs + waitMin * MIN }
+        : null,
+    };
+
+    // A long detour is feasible but not a recommendation: kept aside and labelled.
+    if (extraMiles > s.recommendMaxExtraMiles) {
+      match.rating = "possible";
+      match.reasons.push(`not recommended: adds ${extraMiles} miles (limit ${s.recommendMaxExtraMiles})`);
+      result.excluded.push(match);
+      continue;
+    }
 
     const cautions: string[] = [];
     if (!routesVerified) cautions.push("route estimated, not verified: never rated Good");
-    if (m.tentative) cautions.push(...m.tentativeReasons);
+    if (m.provisional) cautions.push(...m.provisionalReasons, "planning only: not eligible for a customer discount until confirmed");
+    if (spareMinutes !== null && spareMinutes < s.goodMinSpareMinutes) cautions.push(`only ${duration(spareMinutes)} spare (Good needs ${s.goodMinSpareMinutes} min)`);
     if (areaUnknown) cautions.push("area not confirmed from the address");
     if (extraMiles > s.goodMaxExtraMiles) cautions.push(`adds ${extraMiles} miles (Good is up to ${s.goodMaxExtraMiles})`);
     if (extraDrivingMinutes > s.goodMaxExtraMinutes) cautions.push(`adds ${extraDrivingMinutes} min driving (Good is up to ${s.goodMaxExtraMinutes})`);
     if (Math.abs(shiftMinutes) > s.goodMaxShiftMinutes) cautions.push(`pickup moves ${Math.abs(shiftMinutes)} min (Good is up to ${s.goodMaxShiftMinutes})`);
 
+    const what = waitMin ? "collection for the landing" : "pickup";
     const timing =
       shiftMinutes === 0
-        ? `pickup at the requested ${hhmm(pickupMs)}`
-        : `fits if the pickup is ${Math.abs(shiftMinutes)} min ${shiftMinutes > 0 ? "later" : "earlier"} (${hhmm(pickupMs)})`;
+        ? `${what} at the requested ${hhmm(pickupMs)}`
+        : `fits if the ${what} is ${Math.abs(shiftMinutes)} min ${shiftMinutes > 0 ? "later" : "earlier"} (${hhmm(pickupMs)})`;
+    const collectionNote = waitMin
+      ? `; passenger realistically ready ${hhmm(pickupMs + readyMin * MIN)}, latest ${hhmm(pickupMs + waitMin * MIN)}`
+      : "";
     const spare = spareMinutes === null ? "no later commitment" : `${duration(spareMinutes)} to spare after the ${bufferMin}-min buffer`;
-    match.reasons.push(`${timing}; adds ${extraMiles} miles and ${extraDrivingMinutes} min driving${waitMin ? ` plus ${waitMin} min airport wait` : ""}; ${spare}`);
+    match.reasons.push(`${timing}${collectionNote}; adds ${extraMiles} miles and ${extraDrivingMinutes} min driving${waitMin ? ` plus up to ${waitMin} min airport wait` : ""}; ${spare}`);
     match.reasons.push(...cautions);
     match.rating = cautions.length === 0 ? "good" : "possible";
+    match.discountEligible = m.discountEligible;
     result.matches.push(match);
   }
 

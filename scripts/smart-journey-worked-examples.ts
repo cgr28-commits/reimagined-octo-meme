@@ -53,10 +53,10 @@ const enquiries: (SjEnquiry & { why: string })[] = [
   { label: "1. Newry → Belfast, 14 Dec 09:30", from: NEWRY, to: BELFAST, date: "2026-12-14", time: "09:30", type: "standard", why: "Partial route on the empty drive home after the 06:15 Dublin drop-off." },
   { label: "2. Dublin Airport collection → Belfast, 14 Dec landing 08:30", from: DUB, to: BELFAST, date: "2026-12-14", time: "08:30", type: "airport_collection", why: "Full route on the empty drive home from Dublin; later-only collection." },
   { label: "3. Belfast → Newry, 15 Dec 06:30", from: BELFAST, to: NEWRY, date: "2026-12-15", time: "06:30", type: "standard", why: "Partial route on the 55-mile empty drive down to the Armagh pickup." },
-  { label: "4. Lisburn → Newry, 15 Dec 07:30", from: LISBURN, to: NEWRY, date: "2026-12-15", time: "07:30", type: "standard", why: "Would it endanger the 08:00 Armagh pickup? Only an earlier time can be offered." },
+  { label: "4. Lisburn → Newry, 15 Dec 07:30", from: LISBURN, to: NEWRY, date: "2026-12-15", time: "07:30", type: "standard", why: "Would it endanger the 08:00 Armagh pickup? Only an earlier time can be offered; the 77.8-mile detour option is left out of recommendations." },
   { label: "5. Belfast City Airport collection → Newtownabbey, 15 Dec landing 09:30", from: BHD, to: NEWTOWNABBEY, date: "2026-12-15", time: "09:30", type: "airport_collection", why: "Short drive home after the Armagh drop-off: under 10 miles, hidden from the list, still matched." },
   { label: "6. Newtownabbey → Belfast, 15 Dec 15:30", from: NEWTOWNABBEY, to: BELFAST, date: "2026-12-15", time: "15:30", type: "standard", why: "The drives to and from the school run are never offered, so nothing should fit nearby." },
-  { label: "7. Newry → Dublin Airport, 16 Dec pickup 14:30", from: NEWRY, to: DUB, date: "2026-12-16", time: "14:30", type: "airport_dropoff", why: "Rides the drive down to a Dublin collection that is still awaiting payment: Possible at best." },
+  { label: "7. Newry → Dublin Airport, 16 Dec pickup 14:30", from: NEWRY, to: DUB, date: "2026-12-16", time: "14:30", type: "airport_dropoff", why: "Rides the drive down to a Dublin collection that is still awaiting payment: provisional, planning only." },
   { label: "8. Dundalk → Drogheda, 16 Dec 12:00", from: DUNDALK, to: DROGHEDA, date: "2026-12-16", time: "12:00", type: "standard", why: "Wholly within the Republic: never offered until licensing is confirmed." },
 ];
 
@@ -82,10 +82,11 @@ async function main() {
   out.push("| Day | Leave → arrive | Stretch | From → to | Miles · min | Basis | Offerable | On list |", "| --- | --- | --- | --- | --- | --- | --- | --- |");
   for (const s of diary.segments) {
     if (s.type === "commitment") {
-      out.push(`| ${s.day} | ${hhmm(s.startMs)} → ${hhmm(s.endMs)} | **${s.commitment.label ?? s.commitment.kind}**${s.commitment.status === "tentative" ? " (tentative)" : ""}${s.airportWaitMinutes ? ` incl. ${s.airportWaitMinutes}-min wait` : ""} | ${s.commitment.from.label} → ${s.commitment.to.label} | ${s.route.miles} · ${s.route.minutes} (${src(s.route.source)}) | — | — | — |`);
+      const col = s.collection ? ` (landing ${hhmm(s.collection.landingMs)}, realistic collection ${hhmm(s.collection.plannedCollectionMs)}, latest ${hhmm(s.collection.latestCollectionMs)})` : "";
+      out.push(`| ${s.day} | ${hhmm(s.startMs)} → ${hhmm(s.plannedEndMs)} (latest ${hhmm(s.endMs)}) | **${s.commitment.label ?? s.commitment.kind}**${s.commitment.status === "tentative" ? " (unconfirmed)" : ""}${col} | ${s.commitment.from.label} → ${s.commitment.to.label} | ${s.route.miles} · ${s.route.minutes} (${src(s.route.source)}) | — | — | — |`);
     } else {
       const m = s.movement;
-      out.push(`| ${m.day} | ${hhmm(m.plannedDepartMs)} → ${hhmm(m.plannedArriveMs)} | ${kindLabel[m.kind]} (window ${hhmm(m.departEarliestMs)}–${hhmm(m.arriveLatestMs)}) | ${m.from.label} → ${m.to.label} | ${m.route.miles} · ${m.route.minutes} (${src(m.route.source)}) | ${m.basis === "inferred" ? "inferred" : "owner-confirmed"} | ${m.offerable ? (m.tentative ? "yes, tentative" : "yes") : `no — ${m.notOfferableReason}`} | ${m.listed ? "yes" : "no (< 10 mi)"} |`);
+      out.push(`| ${m.day} | ${hhmm(m.plannedDepartMs)} → ${hhmm(m.plannedArriveMs)} | ${kindLabel[m.kind]} (window ${hhmm(m.departEarliestMs)}–${hhmm(m.arriveLatestMs)}) | ${m.from.label} → ${m.to.label} | ${m.route.miles} · ${m.route.minutes} (${src(m.route.source)}) | ${m.basis === "inferred" ? "inferred" : "owner-confirmed"} | ${m.offerable ? (m.provisional ? "provisional (planning only)" : m.standsAlone ? "yes (stands alone)" : "yes") : `no — ${m.notOfferableReason}`} | ${m.listed ? "yes" : "no (< 10 mi)"} |`);
     }
   }
   out.push("", "## Enquiries checked against the diary", "");
@@ -102,13 +103,14 @@ async function main() {
       const mv = diary.movements.find((x) => x.id === m.movementId)!;
       const figures =
         m.pickupMs !== null
-          ? ` Pickup ${hhmm(m.pickupMs)}${m.shiftMinutes ? ` (${m.shiftMinutes > 0 ? "+" : ""}${m.shiftMinutes} min)` : " (as asked)"}; +${m.extraMiles} mi, +${m.extraDrivingMinutes} min driving, +${m.extraWaitingMinutes} min waiting; ${m.spareMinutes === null ? "no later commitment" : `${duration(m.spareMinutes)} spare`}; ${m.matchType.replace("_", " ")}; routes ${m.routesVerified ? "road" : "ESTIMATED"}.`
+          ? `${m.provisional ? " PROVISIONAL (planning only, not discount-eligible)." : ""} Pickup ${hhmm(m.pickupMs)}${m.shiftMinutes ? ` (${m.shiftMinutes > 0 ? "+" : ""}${m.shiftMinutes} min)` : " (as asked)"}; +${m.extraMiles} mi, +${m.extraDrivingMinutes} min driving, +${m.extraWaitingMinutes} min waiting; ${m.spareMinutes === null ? "no later commitment" : `${duration(m.spareMinutes)} spare`}; ${m.matchType.replace("_", " ")}; routes ${m.routesVerified ? "road" : "ESTIMATED"}.`
           : "";
       return `- **${m.rating.toUpperCase().replace("_", " ")}** on ${kindLabel[mv.kind].toLowerCase()} ${mv.from.label} → ${mv.to.label}.${figures} ${m.reasons.join("; ")}.`;
     };
     if (shown.length) shown.forEach((m) => out.push(line(m)));
     else out.push("- No fit on any empty drive.");
     if (!shown.length && closestNo) out.push(line(closestNo));
+    if (r.excluded.length) out.push(`- Left out of recommendations: ${r.excluded.map((m) => `+${m.extraMiles} mi on ${m.movementId}`).join("; ")} (over ${settings.recommendMaxExtraMiles} extra miles).`);
     if (r.notConsidered.length) out.push(`- Not considered: ${r.notConsidered.map((n) => `${n.movementId} (${n.reason})`).join("; ")}.`);
     if (r.screenedOut.length) out.push(`- Ruled out by screening (no road could work): ${r.screenedOut.length} drive(s).`);
     out.push("");

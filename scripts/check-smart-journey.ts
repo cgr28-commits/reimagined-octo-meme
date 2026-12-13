@@ -201,9 +201,10 @@ async function main() {
     assert.ok(!d.segments.some((x) => x.type === "commitment" && x.commitment.id === "THEIRS"));
     assert.ok(d.segments.some((x) => x.type === "commitment" && x.commitment.id === "MINE"), "an executive job with no assignment stays on the owner's car");
     const toOffered = d.movements.find((m) => m.nextId === "OFFERED")!;
-    assert.equal(toOffered.tentative, true);
-    assert.match(toOffered.tentativeReasons.join(" "), /offered to another driver/);
-    ok("drivers: accepted by another driver → listed separately; offered but not accepted → tentative");
+    assert.equal(toOffered.provisional, true);
+    assert.equal(toOffered.discountEligible, false);
+    assert.match(toOffered.provisionalReasons.join(" "), /offered to another driver/);
+    ok("drivers: accepted by another driver → listed separately; offered but not accepted → provisional");
   }
 
   // ── Commitment types ──────────────────────────────────────────────────────────────────────
@@ -231,6 +232,14 @@ async function main() {
     const offered = planned.movements.find((m) => m.kind === "planned_empty")!;
     assert.equal(offered.offerable, true);
     assert.equal(offered.basis, "owner_confirmed");
+    assert.equal(offered.standsAlone, true);
+    assert.equal(offered.discountEligible, true, "an owner-confirmed planned empty drive qualifies without a paid booking");
+    const plannedNextToPending = await diaryOf([
+      job({ id: "P", status: "tentative", date: "2026-12-22", time: "07:00", from: CITY, to: DUB }),
+      job({ id: "EMPTY", kind: "planned_empty", date: "2026-12-22", time: "15:00", from: DUB, to: CITY }),
+    ]);
+    const alone = plannedNextToPending.movements.find((m) => m.kind === "planned_empty")!;
+    assert.equal(alone.provisional, false, "it does not rest on the unpaid booking beside it");
     assert.equal(hhmm(offered.plannedDepartMs), "15:00");
     ok("types: external bookings occupied; school runs and personal use never make nearby drives offerable; planned empties offered");
   }
@@ -293,6 +302,16 @@ async function main() {
     assert.notEqual(c.rating, "no_fit", c.reasons.join(" | "));
     assert.ok((c.shiftMinutes ?? -1) >= 0, "the same or a later collection only");
     assert.equal(c.extraWaitingMinutes, 60, "the included airport wait is shown");
+    assert.ok(c.collection, "airport collection times are given");
+    assert.equal(c.collection!.landingMs, c.pickupMs);
+    assert.equal(c.collection!.plannedCollectionMs - c.collection!.landingMs, 30 * 60_000, "realistic collection 30 min after landing");
+    assert.equal(c.collection!.latestCollectionMs - c.collection!.landingMs, 60 * 60_000, "latest collection = landing + 60-min wait");
+    assert.match(c.reasons[0], /passenger realistically ready \d\d:\d\d, latest \d\d:\d\d/);
+    const colDiary = await diaryOf([job({ id: "C", date: "2026-12-23", time: "09:00", from: BFS, to: CITY, airport: { code: "BFS", role: "collection" } })]);
+    const colSeg = colDiary.segments.find((x) => x.type === "commitment")!;
+    assert.ok(colSeg.type === "commitment" && colSeg.collection);
+    assert.equal(colSeg.plannedEndMs, colSeg.collection!.plannedCollectionMs + colSeg.route.minutes * 60_000, "planned end from the realistic collection");
+    assert.equal(colSeg.endMs, colSeg.collection!.latestCollectionMs + colSeg.route.minutes * 60_000, "safety uses the latest collection");
     for (const m of [...col.matches, ...early.matches, ...late.matches]) {
       if (m.pickupMs !== null && m.requestedPickupMs) {
         // never touches a flight time: only the pickup moves, within the type's direction
@@ -307,7 +326,7 @@ async function main() {
     const stdEarly = await enquire(dublinDay, { from: CITY, to: NEWRY, date: "2026-12-23", time: "16:00", type: "standard" });
     const se = stdEarly.matches.find((m) => m.rating !== "no_fit")!;
     assert.ok(se.shiftMinutes! < 0, "earlier is allowed for a standard journey");
-    ok("time rules: drop-offs earlier only, collections later only (60-min wait shown), standard either way");
+    ok("time rules: drop-offs earlier only, collections later only; landing, realistic collection (+30) and latest (+60) kept apart");
   }
 
   // ── Safety margin and longer buffers ──────────────────────────────────────────────────────
@@ -327,7 +346,12 @@ async function main() {
     const pending = await diaryOf([job({ id: "A", status: "tentative", date: "2026-12-23", time: "17:30", from: DUB, to: CITY })]);
     const p = await enquire(pending, { from: NEWRY, to: DUB, date: "2026-12-23", time: "14:30", type: "airport_dropoff" });
     assert.equal(p.matches[0].rating, "possible");
-    assert.match(p.matches[0].reasons.join(" "), /not confirmed/);
+    assert.equal(p.matches[0].provisional, true);
+    assert.equal(p.matches[0].discountEligible, false, "never discount-eligible until the source is confirmed");
+    assert.match(p.matches[0].reasons.join(" "), /provisional: .*not confirmed/);
+    assert.match(p.matches[0].reasons.join(" "), /planning only: not eligible for a customer discount until confirmed/);
+    const confirmed = await enquire(dublinDay, { from: NEWRY, to: DUB, date: "2026-12-23", time: "14:30", type: "airport_dropoff" });
+    assert.equal(confirmed.matches[0].discountEligible, true, "the same journey on a confirmed booking could qualify later");
     const blockedStart = Date.parse("2026-12-23T14:00:00Z");
     const b = await enquire(dublinDay, { from: NEWRY, to: DUB, date: "2026-12-23", time: "14:30", type: "airport_dropoff" }, {
       blocked: [{ startMs: blockedStart, endMs: blockedStart + 60 * 60_000, label: "dentist" }],
@@ -340,7 +364,7 @@ async function main() {
     assert.ok(est.matches.every((m) => m.rating !== "good"), "an estimated route is never a Good match");
     assert.match(est.matches[0].reasons.join(" "), /estimated, not verified/);
     assert.equal(estimatedDiary.days[0].includesEstimates, true);
-    ok("pending requests → Possible; blocked times → No fit; estimated routes never Good and flagged on the day");
+    ok("unpaid or pending sources → provisional, Possible at most, never discount-eligible; blocked times → No fit; estimated routes never Good");
   }
 
   // ── Idle time is not an empty drive ───────────────────────────────────────────────────────
@@ -356,6 +380,21 @@ async function main() {
     const near = await enquire(d, { from: CITY, to: LISBURN, date: "2026-12-25", time: "08:30", type: "standard" });
     assert.ok(near.matches.some((x) => x.movementId === morning.id && x.rating !== "no_fit"), "but one near the drive's time does");
     ok("idle hours at home are not an empty drive: matches stay within 3 hours of when the drive happens");
+  }
+
+  // ── Rating and mileage refinements ─────────────────────────────────────────────────────────
+  {
+    // A long detour is kept aside, labelled, and never a recommendation.
+    const d = await diaryOf([job({ id: "A", date: "2026-12-24", time: "08:00", from: LISBURN, to: BHD, airport: { code: "BHD", role: "dropoff" } })]);
+    const r = await enquire(d, { from: LISBURN, to: NEWRY, date: "2026-12-24", time: "10:30", type: "standard" });
+    assert.ok(r.excluded.length > 0 && r.excluded.every((m) => (m.extraMiles ?? 0) > 30));
+    assert.ok(r.matches.every((m) => m.rating === "no_fit" || (m.extraMiles ?? 0) <= 30), "nothing over 30 extra miles is recommended");
+    assert.match(r.excluded[0].reasons.join(" "), /not recommended: adds .* miles \(limit 30\)/);
+    // Good needs at least 15 minutes spare after the buffer.
+    const tight = await enquire(dublinDay, { from: NEWRY, to: DUB, date: "2026-12-23", time: "14:30", type: "airport_dropoff" }, { settings: { ...s, goodMinSpareMinutes: 600 } });
+    assert.equal(tight.matches[0].rating, "possible");
+    assert.match(tight.matches[0].reasons.join(" "), /Good needs 600 min/);
+    ok("refinements: detours over 30 extra miles left out of recommendations; Good needs 15 min spare");
   }
 
   // ── Short empty drives still match ────────────────────────────────────────────────────────
