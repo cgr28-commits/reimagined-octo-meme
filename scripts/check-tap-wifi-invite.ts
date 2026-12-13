@@ -476,8 +476,20 @@ console.log("\n=== 6c. Email channel: service email through the Email Centre ===
   assert.equal((await guestWifiEmailStillCurrent(store as never, "h3", async (t) => jobs.get(t) ?? null)).ok, false);
   await saveSettings(store, { enabled: false, invite: { enabled: true, channel: "email", delayMinutes: 5, eligibleDrivers: [{ profileKey: COLIN, label: "Colin" }] } });
   assert.equal((await guestWifiEmailStillCurrent(store as never, "h1", async (t) => jobs.get(t) ?? null)).ok, false, "master switch off stops a held email");
-  // Not live by default: guest_wifi_invite is not in EMAIL_CENTRE_LIVE_TYPES.
-  assert.doesNotMatch(readFileText("workers/addresses/wrangler.toml"), /guest_wifi_invite/);
+  // Live list (owner approval 13 Dec 2026): listed, but customer sends still need the Tap & Scan switches.
+  assert.match(readFileText("workers/addresses/wrangler.toml"), /^EMAIL_CENTRE_LIVE_TYPES = "[^"]*\bguest_wifi_invite\b[^"]*"/m);
+  // Controlled test email: business mailbox only (fixed, never an input), marked Test, owner key only.
+  {
+    const send = readFileText("workers/addresses/src/tap-wifi-email-send.ts");
+    const fn = send.slice(send.indexOf("export async function sendGuestWifiTestEmail"));
+    assert.match(fn, /to: BUSINESS_MAILBOX,/);
+    assert.match(fn, /isTest: true,/);
+    assert.doesNotMatch(fn, /to: (input|body|request|url)/, "the test recipient is never taken from a request");
+    const index = readFileText("workers/addresses/src/index.ts");
+    const route = index.slice(index.indexOf('url.pathname === "/owner/tap-wifi/test-email"'), index.indexOf("sendGuestWifiTestEmail(env, emailCentreDeps(env))"));
+    assert.match(route, /if \(!ownerAuthorized\(request, env\)\) return/);
+    assert.match(route, /request\.method !== "POST"/);
+  }
   console.log("OK  branded service email, button opens Wi-Fi details; once per leg; no email / not live / completed / reassigned / cancelled / master off → not sent; queued and failures reported");
 }
 

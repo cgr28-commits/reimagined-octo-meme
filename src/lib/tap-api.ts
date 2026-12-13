@@ -180,3 +180,20 @@ export async function submitOwnerTapWifiTemplate(ownerKey: string): Promise<{ ok
     detail: typeof payload?.detail === "string" ? payload.detail : payload?.error || "Could not submit the template.",
   };
 }
+
+/** Owner-only controlled test: the real Wi-Fi invitation email to the business mailbox only. */
+export async function sendOwnerTapWifiTestEmail(ownerKey: string): Promise<{ ok: boolean; status: string; to: string; error?: string }> {
+  const response = await fetch(resolveWorkerBaseUrl() + "/owner/tap-wifi/test-email", {
+    method: "POST",
+    headers: { Accept: "application/json", "X-Owner-Key": ownerKey.trim() },
+    cache: "no-store",
+  });
+  const payload = await response.json().catch(() => null);
+  if (response.status === 401) throw new Error("Unauthorized");
+  return {
+    ok: Boolean(payload?.ok),
+    status: typeof payload?.status === "string" ? payload.status : "unknown",
+    to: typeof payload?.to === "string" ? payload.to : "",
+    ...(payload?.error ? { error: String(payload.error) } : {}),
+  };
+}

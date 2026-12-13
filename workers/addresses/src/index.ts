@@ -1,7 +1,7 @@
 import { logFlightyFlightEvents } from "./flighty-calendar";
 // Must stay first: disables all outbound requests on the dashboard staging build only.
 import { processDueTapWifiInvites } from "./tap-wifi-invite";
-import { sendGuestWifiEmailViaCentre } from "./tap-wifi-email-send";
+import { sendGuestWifiEmailViaCentre, sendGuestWifiTestEmail } from "./tap-wifi-email-send";
 import { GUEST_WIFI_EMAIL_TYPE } from "../shared/tap-wifi-email";
 import { getTrackingJob as getTrackingJobForTapWifi } from "./tracking-store";
 import { getPaidBookingRecord as getPaidBookingRecordForTapWifi } from "./paid-booking-store";
@@ -5760,6 +5760,14 @@ export default {
       url.pathname === "/api/owner/tap-metrics"
     ) {
       return handleTapPublicRequest(request, env, origin);
+    }
+    // Guest Wi-Fi controlled test email (owner key only): to the business mailbox only, marked Test.
+    if (url.pathname === "/owner/tap-wifi/test-email" || url.pathname === "/api/owner/tap-wifi/test-email") {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
+      if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405, headers: corsHeaders(origin) });
+      const result = await sendGuestWifiTestEmail(env, emailCentreDeps(env));
+      return Response.json(result, { status: result.ok ? 200 : 502, headers: { ...corsHeaders(origin), "Cache-Control": "no-store" } });
     }
 
     if (

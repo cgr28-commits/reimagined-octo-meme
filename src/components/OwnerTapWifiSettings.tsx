@@ -11,7 +11,7 @@ import {
   parseTapWifiOwnerSettings,
   type TapWifiOwnerSettings,
 } from "../../shared/tap-wifi";
-import { fetchOwnerTapWifi, saveOwnerTapWifi, submitOwnerTapWifiTemplate, type TapWifiInviteReportRow } from "@/lib/tap-api";
+import { fetchOwnerTapWifi, saveOwnerTapWifi, sendOwnerTapWifiTestEmail, submitOwnerTapWifiTemplate, type TapWifiInviteReportRow } from "@/lib/tap-api";
 import { fetchDriverVehicleProfiles } from "@/lib/tracking-api";
 
 type Profile = { profileKey: string; displayName: string };
@@ -96,6 +96,23 @@ export default function OwnerTapWifiSettings({ ownerKey }: { ownerKey: string })
       setStatus(error instanceof Error ? error.message : "Could not save guest Wi-Fi settings. Please try again.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function sendTestEmail() {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const result = await sendOwnerTapWifiTestEmail(ownerKey);
+      setStatus(
+        result.ok
+          ? `Test email sent to ${result.to} (${result.status}). It is marked Test in the Email Centre. No customer was emailed.`
+          : `Test email not sent (${result.status}${result.error ? `: ${result.error}` : ""}).`,
+      );
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not send the test email.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -207,7 +224,18 @@ export default function OwnerTapWifiSettings({ ownerKey }: { ownerKey: string })
             </button>
           ) : null}
           </>) : (
-            <p className="text-xs text-white/60">Email: needs the customer’s email address on the booking. It goes live only when the Guest Wi-Fi email is added to the Email Centre’s live list (a reviewed change), as with every other customer email.</p>
+            <>
+              <p className="text-xs text-white/60">Email: needs the customer’s email address on the booking, and goes through the Email Centre like every other customer email.</p>
+              <button
+                type="button"
+                data-tap-wifi-test-email
+                disabled={submitting}
+                onClick={() => void sendTestEmail()}
+                className="min-h-11 w-full rounded-xl border border-white/25 px-3 text-sm font-semibold text-white disabled:opacity-60"
+              >
+                {submitting ? "Sending…" : "Send a test email to bookings@myairporttaxini.co.uk"}
+              </button>
+            </>
           )}
           <details className="rounded-lg border border-white/10 px-3 py-2 text-xs text-white/75">
             <summary className="cursor-pointer font-semibold text-white">{settings.invite.channel === "email" ? "Email the customer receives" : "Message the customer receives"}</summary>
