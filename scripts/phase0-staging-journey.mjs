@@ -315,7 +315,9 @@ async function cancelSource(reference) {
   return api("POST", "/bookings/refund", {
     owner: true,
     body: {
-      paymentReference: reference, confirmOwnerKey: OWNER_KEY, actionKind: "cancel_full_refund",
+      paymentReference: reference, confirmOwnerKey: OWNER_KEY, actionKind: "cancel_no_refund",
+      // The refund step in this code is SumUp-only (Stripe refunds are in the separate PR #1106); the
+      // cancellation itself is what Phase 0 reacts to, so the owner's "cancel without refund" is used.
       reasonCategory: "customer_cancelled_over_24h", ownerNotes: "Automated staging test (PR #1177). No real journey.",
       customerFacingReason: "Automated staging test.",
       idempotencyKey: `phase0-${RUN_TAG}-cancel-${++cancelCount}`,
