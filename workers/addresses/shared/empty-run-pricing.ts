@@ -16,6 +16,9 @@
  *   fees stay full. Total never goes below `minFareGbp`; if the normal fare is
  *   already at or below the floor there is no discount.
  * - Road miles are an estimate (straight line × 1.48), same as Smart Availability.
+ * - Airport time safety (Phase 0, 12 Dec 2026): a cheaper time is never suggested for an
+ *   airport collection, because the time given is the flight arrival time. The discount at
+ *   the time the customer asked for is unchanged. See shared/airport-time-safety.ts.
  */
 
 import {
@@ -28,6 +31,7 @@ import {
 import { occupiedJobResource, availabilityResourceForVehicle } from "./availability-resource";
 import { addDaysYmd } from "./upcoming-jobs";
 import { parseLondonLocalDateTime } from "./uk-time";
+import { timeSuggestionRuleForLeg } from "./airport-time-safety";
 
 export const EMPTY_RUN_CONFIG_KEY = "smart-ops:empty-run:v1";
 
@@ -128,6 +132,8 @@ export type EmptyRunDecision = {
   applied: boolean;
   reason: EmptyRunReason;
   parentJobId?: string;
+  /** Which empty leg an applied discount fills (kept on the booking for the owner's records). */
+  direction?: "to_parent" | "from_parent";
   normalAmountGbp?: number;
   savingGbp?: number;
   fare?: EmptyRunFare;
@@ -224,6 +230,14 @@ export function matchEmptyRun(input: {
     }
   };
 
+  // Whether another time may be suggested for this journey (never for an airport collection).
+  const suggestionRule = timeSuggestionRuleForLeg({
+    pickupLabel: request.pickupLabel,
+    dropoffLabel: request.dropoffLabel,
+    airportCode: request.airportCode,
+    isFromAirport: request.fromAirport === true ? true : request.airportCode ? false : null,
+    pickupIsAirport: request.fromAirport === true,
+  });
   const previousDay = addDaysYmd(request.tripDate, -1);
   const nextDay = addDaysYmd(request.tripDate, 1);
   let fit: { job: SmartOccupiedJob; idle: number; direction: "to_parent" | "from_parent" } | null = null;
@@ -271,7 +285,8 @@ export function matchEmptyRun(input: {
       continue;
     }
     // Offer the nearest bookable quarter hour on either aligned empty leg.
-    // At airports the customer enters flight arrival, before the included wait.
+    // Never for an airport collection: that time is the flight arrival time.
+    if (suggestionRule === "none") continue;
     const windows: { first: number; last: number }[] = [];
     if (preAligned) {
       windows.push({
@@ -374,6 +389,7 @@ export function evaluateEmptyRunDiscount(input: {
     applied: true,
     reason: "EMPTY_RUN_APPLIED",
     parentJobId: match.job.id,
+    ...(match.direction ? { direction: match.direction } : {}),
     normalAmountGbp: input.fare.amountGbp,
     savingGbp,
     fare: discounted,

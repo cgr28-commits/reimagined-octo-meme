@@ -1369,6 +1369,11 @@ export function buildWhatsAppUnavailableReply(input: {
   now?: Date;
   /** Too soon: the real earliest pickup, e.g. "07:30 tomorrow (Sat 12 Dec)" — said at once, with a button. */
   earliestLabel?: string;
+  /**
+   * False when no time button is sent with this reply. Airport collections get none: their
+   * time is the flight arrival time and a one-tap time would replace it (Phase 0).
+   */
+  oneTap?: boolean;
 }): string {
   const date = input.leg === "return" ? input.draft.returnDate : input.draft.outboundDate;
   const time = input.leg === "return" ? input.draft.returnTime : input.draft.outboundTime;
@@ -1379,7 +1384,9 @@ export function buildWhatsAppUnavailableReply(input: {
     return (
       `Sorry, that's too soon for us to confirm a ${legLabel} at ${when}.\n\n` +
       `The earliest pickup we can take is *${input.earliestLabel}*. ` +
-      `Tap below to get your price for that time, or send me a later time.`
+      (input.oneTap === false
+        ? `Please send me that time or later.`
+        : `Tap below to get your price for that time, or send me a later time.`)
     );
   }
   if (input.reason === "overnight") {

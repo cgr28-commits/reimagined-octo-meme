@@ -41,7 +41,17 @@ import {
   emptyLegsPreviewCsv,
   EMPTY_LEGS_PREVIEW_ASSUMPTIONS,
   validateEmptyLegsPreviewDateRange,
+  type EmptyLegDiscountedBooking,
+  type EmptyLegSourceJob,
 } from "../shared/empty-legs-preview";
+import {
+  DEFAULT_EMPTY_RUN_SETTINGS,
+  EMPTY_RUN_CONFIG_KEY,
+  normalizeEmptyRunSettings,
+  type EmptyRunSettings,
+} from "../shared/empty-run-pricing";
+import { readEmptyRunBookingFields } from "../shared/empty-run-record";
+import { OPERATING_BASE } from "./operating-base";
 import {
   customerSmartAvailabilityPreviewRequested as previewRequestedFromRequest,
   decideCustomerSmartAvailabilityGate,
@@ -102,6 +112,8 @@ export async function loadOccupied(
 ): Promise<{
   occupied: SmartOccupiedJob[];
   parents: SmartReturnParent[];
+  /** The booking records the jobs were built from (owner reports only). */
+  bookings: PaidBookingRecord[];
 }> {
   const from = range?.fromYmd || addDaysYmd(londonYmd(), -2);
   const to = range?.toYmd || addDaysYmd(londonYmd(), 180);
@@ -121,7 +133,60 @@ export async function loadOccupied(
     const parent = paidBookingToParent(booking);
     if (parent) parents.push(parent);
   }
-  return { occupied, parents };
+  return { occupied, parents, bookings: [...bookings.values()] };
+}
+
+/**
+ * Every leg of a booking with its own fare, for the owner's Empty Legs table. A return
+ * booking's legs carry a fare only when the two leg fares were stored; a 50/50 split is
+ * never invented.
+ */
+export function emptyLegSourceJobsFromBooking(booking: PaidBookingRecord): EmptyLegSourceJob[] {
+  const reference = String(booking.customerReference || booking.paymentReference || "").trim();
+  return occupiedJobsFromPaidBooking(booking).map((job) => {
+    const legFare = booking.returnJourney
+      ? job.leg === "return"
+        ? booking.returnFare
+        : booking.outboundFare
+      : booking.amount;
+    return {
+      ...job,
+      reference: reference || job.id,
+      legAmountGbp: typeof legFare === "number" && Number.isFinite(legFare) && legFare > 0 ? legFare : null,
+    };
+  });
+}
+
+/** A booking paid at an Empty Run price, for the owner's record. Null for every other booking. */
+export function emptyRunDiscountedBookingFromRecord(booking: PaidBookingRecord): EmptyLegDiscountedBooking | null {
+  if (booking.isRefundTest || booking.isAmendmentTestFixture) return null;
+  if (booking.operationalStatus === "cancelled" || booking.status === "cancelled") return null;
+  const fields = readEmptyRunBookingFields(booking);
+  if (!fields.emptyRunSavingGbp || !fields.emptyRunNormalAmountGbp) return null;
+  return {
+    reference: String(booking.customerReference || booking.paymentReference || "").trim(),
+    tripDate: String(booking.tripDate || ""),
+    tripTime: String(booking.tripTime || ""),
+    routeLabel: `${booking.pickupLabel || "Pickup"} → ${booking.dropoffLabel || "Drop-off"}`,
+    paidGbp: typeof booking.amount === "number" && Number.isFinite(booking.amount) ? booking.amount : null,
+    normalGbp: fields.emptyRunNormalAmountGbp,
+    savingGbp: fields.emptyRunSavingGbp,
+    sourceBookingId: fields.emptyRunSourceBookingId ?? null,
+    direction: fields.emptyRunDirection ?? null,
+    channel: fields.emptyRunChannel ?? null,
+    recordedAt: fields.emptyRunRecordedAt ?? null,
+    sourceStillInDiary: null,
+  };
+}
+
+/** Live Empty Run settings for the owner's table. A read error shows the defaults; it prices nothing. */
+async function emptyRunSettingsForOwnerReport(store: KVNamespace): Promise<EmptyRunSettings> {
+  try {
+    const raw = await store.get(EMPTY_RUN_CONFIG_KEY, "json");
+    return raw ? normalizeEmptyRunSettings(raw) : { ...DEFAULT_EMPTY_RUN_SETTINGS };
+  } catch {
+    return { ...DEFAULT_EMPTY_RUN_SETTINGS };
+  }
 }
 
 /**
@@ -553,10 +618,14 @@ export async function handleOwnerEmptyLegsPreview(request: Request, env: SmartOp
   const format = String(url.searchParams.get("format") || "json").toLowerCase();
   const state = await getSmartOpsState(env.TRACKING_STORE);
   const shadow = await listSmartShadowRecords(env.TRACKING_STORE);
-  const { occupied, parents } = await loadOccupied(env.TRACKING_STORE, {
+  const { occupied, parents, bookings } = await loadOccupied(env.TRACKING_STORE, {
     fromYmd: addDaysYmd(range.fromYmd, -1),
     toYmd: addDaysYmd(range.toYmd, 1),
   });
+  const emptyRunSettings = await emptyRunSettingsForOwnerReport(env.TRACKING_STORE);
+  // Diary mode: with the operating base the table lists only journeys the car really makes
+  // empty (home to a pickup, a drop-off back home). The base is used for distances and is
+  // never sent to the browser.
   const report = buildEmptyLegsPreviewReport({
     parents,
     occupied,
@@ -565,6 +634,12 @@ export async function handleOwnerEmptyLegsPreview(request: Request, env: SmartOp
     fromYmd: range.fromYmd,
     toYmd: range.toYmd,
     estatePremiumGbp: await configuredEstatePremiumGbp(env.TRACKING_STORE),
+    base: OPERATING_BASE,
+    legs: bookings.flatMap(emptyLegSourceJobsFromBooking),
+    emptyRunSettings,
+    discountedBookings: bookings
+      .map(emptyRunDiscountedBookingFromRecord)
+      .filter((item): item is EmptyLegDiscountedBooking => item != null),
   });
 
   if (format === "csv") {
@@ -581,11 +656,12 @@ export async function handleOwnerEmptyLegsPreview(request: Request, env: SmartOp
   return {
     ok: true as const,
     report,
-    /** Explicit safety mirror for the UI banner. */
+    /** Explicit safety mirror for the UI banner: this table never switches a discount on. */
     discountsActive: false,
     unlockBlocked: true,
-    message:
-      "Read-only Empty Legs preview. Live Smart Return pricing stays OFF. Illustrative 25% / £185 assumptions are not saved.",
+    /** Whether the live Empty Run discount (the switch above the table) is on. */
+    emptyRunDiscountLive: emptyRunSettings.enabled,
+    message: `Read-only: nothing here changes a price. Fares shown are estimates under the live Empty Run rule (${emptyRunSettings.maxDiscountPercent}% off, never below £${emptyRunSettings.minFareGbp}); the real price is worked out when a customer asks.`,
   };
 }
 

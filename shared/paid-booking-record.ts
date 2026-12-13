@@ -3,6 +3,7 @@ import type { MeetGreetUpgrade } from "./meet-greet-upgrade";
 import type { RefundAuditEntry, PaidBookingMoneyStatus } from "./refund-ops";
 import type { DateTimeAmendmentAuditEntry } from "./booking-amendment";
 import type { AdsAttribution } from "./ads-attribution";
+import type { EmptyRunBookingChannel, EmptyRunLegDirection } from "./empty-run-record";
 
 export type PaidBookingStatus = PaidBookingMoneyStatus;
 
@@ -340,6 +341,17 @@ export type PaidBookingRecord = {
   promoCodeDiscountRate?: number;
   promoCodeSavingGbp?: number;
   promoEligibleVehicleFareGbp?: number;
+  /**
+   * Empty Run special price (Phase 0 safety fix): set on bookings paid at the discount, so the
+   * owner can see which bookings used it, what the standard fare was, and which booking
+   * created the empty journey. Bookings made before the fix have none of these.
+   */
+  emptyRunSavingGbp?: number;
+  emptyRunNormalAmountGbp?: number;
+  emptyRunSourceBookingId?: string;
+  emptyRunDirection?: EmptyRunLegDirection;
+  emptyRunChannel?: EmptyRunBookingChannel;
+  emptyRunRecordedAt?: string;
   /**
    * Per-leg fares for return bookings (owner ops / earned revenue).
    * Optional and non-breaking — historic records may omit these.

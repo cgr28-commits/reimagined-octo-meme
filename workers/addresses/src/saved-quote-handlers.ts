@@ -541,7 +541,7 @@ export function alignQuickQuoteToSavedPrice(
  * journey has no date/time, isn't eligible, or the Quick Quote price would differ
  * from the price the customer was shown (never offer a different held price).
  */
-async function createSavedQuoteHeldPrice(
+export async function createSavedQuoteHeldPrice(
   env: SavedQuoteEnv,
   journey: SavedQuoteJourneySnapshot,
   pricing: SavedQuotePricingSnapshot,
@@ -556,6 +556,15 @@ async function createSavedQuoteHeldPrice(
     });
     if (!priced.ok) {
       console.warn("[saved-quote] held price not created", { status: priced.status, reason: priced.reason ?? null });
+      return undefined;
+    }
+    // Empty Run special price (Phase 0 safety fix): a special price depends on the car still
+    // making that journey, so it is never promised as a held price for days. The saved quote
+    // keeps the existing "recalculated before booking" wording and flow instead, and the
+    // fixed-price link made a moment ago is closed so it can never be used.
+    if (priced.record.emptyRun) {
+      await saveQuickQuote(env.TRACKING_STORE, { ...priced.record, status: "cancelled" });
+      console.log(JSON.stringify({ event: "saved_quote_special_price_not_held", quickQuoteId: priced.record.id }));
       return undefined;
     }
     const aligned = alignQuickQuoteToSavedPrice(priced.record, pricing.totalAmount);

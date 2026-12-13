@@ -103,6 +103,7 @@ import {
 } from "../shared/whatsapp-claude-led";
 import { claudeLedClient } from "./whatsapp-claude-led";
 import { describeEarliestPickup, earliestWhatsAppPickup } from "../shared/whatsapp-earliest-pickup";
+import { timeSuggestionRuleForLeg } from "../shared/airport-time-safety";
 import { isWhatsAppOutOfAreaJourney, WHATSAPP_OUT_OF_AREA_REPLY } from "../shared/whatsapp-service-area";
 import { voiceAddressMatchScore } from "../shared/voice-address-search";
 import { collectVoiceAddressSuggestions } from "./voice-address";
@@ -1552,6 +1553,15 @@ export async function checkWhatsAppAvailability(
         isPickupTooSoonForOwnerOvernight(date, time, now);
       if (belowLead || overnight) {
         const reason = belowLead ? "notice" : "overnight";
+        // Airport time safety (Phase 0): on an airport collection the time is the flight
+        // arrival time, so no one-tap time is offered that would replace it.
+        const airportCollection =
+          timeSuggestionRuleForLeg({
+            pickupLabel: draft.pickupAddress,
+            dropoffLabel: draft.dropoffAddress,
+            airportCode: draft.airportCode ?? null,
+            isFromAirport: draft.fromAirport ?? null,
+          }) === "none";
         const earliest =
           leg === "outbound"
             ? earliestWhatsAppPickup(now, settings.minimumShortNoticeLeadHours, settings.minimumBookingNoticeHours)
@@ -1567,9 +1577,11 @@ export async function checkWhatsAppAvailability(
             noticeHours: settings.minimumShortNoticeLeadHours,
             hasAlternatives: false,
             now,
-            ...(earliest ? { earliestLabel: describeEarliestPickup(earliest, now) } : {}),
+            ...(earliest ? { earliestLabel: describeEarliestPickup(earliest, now), oneTap: !airportCollection } : {}),
           }),
-          ...(earliest ? { buttons: buildWhatsAppAlternativeTimeButtons("outbound", [earliest]) } : {}),
+          ...(earliest && !airportCollection
+            ? { buttons: buildWhatsAppAlternativeTimeButtons("outbound", [earliest]) }
+            : {}),
         };
       }
       const closed = await evaluateOwnerNoAvailabilityFromStore(

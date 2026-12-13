@@ -96,6 +96,7 @@ import { buildCancellationRefundBrandedEmail, CANCELLATION_EMAIL_TYPE, REFUND_EM
 import { routeToEmailCentre, type EmailCentreEnv } from "./email-centre";
 import { sendJourneyEmailViaCentre } from "./journey-email-centre";
 import { emailCentreDeps } from "./email-centre-wiring";
+import { readEmptyRunBookingFields } from "../shared/empty-run-record";
 
 /** Cancellation / refund confirmation via the Email Centre: no time limit (the customer must get it). */
 function sendRefundEmailViaCentre(
@@ -2446,6 +2447,8 @@ export async function savePaidBookingRecordFromConfirm(input: {
             : {}),
         }
       : {}),
+    // Empty Run special price: kept for the owner's records (validated; absent on other bookings).
+    ...readEmptyRunBookingFields(input.booking),
     ...(typeof input.booking.outboundFare === "number" &&
     Number.isFinite(input.booking.outboundFare) &&
     input.booking.outboundFare > 0 &&

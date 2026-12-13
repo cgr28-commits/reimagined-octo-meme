@@ -31,6 +31,7 @@ import { isPositioningChargeActive, resolvePositioningChargeGbp } from "./positi
 import { resolveDublinTollAllowance, type DublinTollAllowance } from "../shared/dublin-tolls";
 import { buildOwnerFareBreakdown } from "../../../src/lib/owner-fare-breakdown";
 import { emptyRunPreviewForced, evaluateEmptyRunSafely } from "./empty-run-handlers";
+import { buildEmptyRunPriceSnapshot, type EmptyRunPriceSnapshot } from "../shared/empty-run-record";
 import { resolveJourneyAirportFees } from "../shared/airport-fixed-costs";
 import { signQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
 import { isProfitabilityProtectionActive } from "../../../src/lib/owner-profitability-settings";
@@ -762,33 +763,51 @@ export async function handleQuoteCalculateRequest(
   // Empty Run: cheaper fare when this journey fills a confirmed empty
   // Belfast–Dublin corridor leg in either direction. Owner switch, fail-open.
   let emptyRun: Awaited<ReturnType<typeof evaluateEmptyRunSafely>> = null;
+  // Kept with a special price (inside the signed receipt) so payment can re-check it.
+  let emptyRunSnapshot: EmptyRunPriceSnapshot | null = null;
   // Airport-to-airport one-ways count too (e.g. Belfast City → Dublin Airport).
   if (result.ok && !ownerMode) {
+    const emptyRunPickup = serverPickup ?? (Number.isFinite(pickupLat) && Number.isFinite(pickupLng) ? { lat: pickupLat, lng: pickupLng } : null);
+    const emptyRunDropoff = serverDropoff ?? (Number.isFinite(dropoffLat) && Number.isFinite(dropoffLng) ? { lat: dropoffLat, lng: dropoffLng } : null);
+    // Pickup at an airport (incl. airport-to-airport): time is the landing time.
+    const emptyRunFromAirport = Boolean(fromAirport) || Boolean(addressAirport.ok && addressAirport.context.pickupAirportCode);
+    const emptyRunNormalFare = {
+      amountGbp: result.amount,
+      journeyFareGbp: result.journeyFareGbp ?? result.amount - (result.airportFixedCostsGbp ?? 0),
+      airportFixedCostsGbp: result.airportFixedCostsGbp ?? 0,
+      nightWeekendSurchargeGbp: result.nightWeekendSurchargeGbp ?? 0,
+    };
     emptyRun = await evaluateEmptyRunSafely({
       store: env?.TRACKING_STORE,
       forceEnabled: emptyRunPreviewForced(env),
       request: {
         pickupLabel: pickupAddress,
         dropoffLabel: dropoffAddress,
-        pickup: serverPickup ?? (Number.isFinite(pickupLat) && Number.isFinite(pickupLng) ? { lat: pickupLat, lng: pickupLng } : null),
-        dropoff: serverDropoff ?? (Number.isFinite(dropoffLat) && Number.isFinite(dropoffLng) ? { lat: dropoffLat, lng: dropoffLng } : null),
+        pickup: emptyRunPickup,
+        dropoff: emptyRunDropoff,
         airportCode: airportCode ?? null,
-        // Pickup at an airport (incl. airport-to-airport): time is the landing time.
-        fromAirport: Boolean(fromAirport) || Boolean(addressAirport.ok && addressAirport.context.pickupAirportCode),
+        fromAirport: emptyRunFromAirport,
         tripDate: schedule.outboundDate,
         tripTime: schedule.outboundTime,
         durationMinutes: routeMetrics.durationMinutes,
         returnJourney,
         vehicle: result.vehicleType,
       },
-      fare: {
-        amountGbp: result.amount,
-        journeyFareGbp: result.journeyFareGbp ?? result.amount - (result.airportFixedCostsGbp ?? 0),
-        airportFixedCostsGbp: result.airportFixedCostsGbp ?? 0,
-        nightWeekendSurchargeGbp: result.nightWeekendSurchargeGbp ?? 0,
-      },
+      fare: emptyRunNormalFare,
     });
     if (emptyRun?.applied && emptyRun.fare) {
+      emptyRunSnapshot = buildEmptyRunPriceSnapshot({
+        normalFare: emptyRunNormalFare,
+        discountedAmountGbp: emptyRun.fare.amountGbp,
+        pickupLabel: pickupAddress,
+        dropoffLabel: dropoffAddress,
+        pickup: emptyRunPickup,
+        dropoff: emptyRunDropoff,
+        airportCode: airportCode ?? null,
+        fromAirport: emptyRunFromAirport,
+        durationMinutes: routeMetrics.durationMinutes,
+        vehicle: result.vehicleType,
+      });
       result = {
         ...result,
         amount: emptyRun.fare.amountGbp,
@@ -868,6 +887,9 @@ export async function handleQuoteCalculateRequest(
     ...(emptyRun?.applied
       ? { emptyRunSavingGbp: emptyRun.savingGbp, emptyRunNormalAmountGbp: emptyRun.normalAmountGbp }
       : {}),
+    // What the special price rests on (the standard fare and the customer's own journey), so a
+    // stored quote link can be re-checked before payment. The signed receipt carries the same.
+    ...(emptyRun?.applied && emptyRunSnapshot ? { emptyRunSnapshot } : {}),
     ...(emptyRun?.offer ? { emptyRunOffer: emptyRun.offer } : {}),
     nightWeekendSurchargeLabel: specialFareLabel(schedule, pricing) ?? nightWeekendSurchargeLabel(pricing, [schedule.outboundDate, schedule.returnDate]),
     nightWeekendSurchargeExplanation: nightWeekendSurchargeExplanation(pricing),
@@ -931,6 +953,8 @@ export async function handleQuoteCalculateRequest(
         preserveBfsMinimumPence: Boolean(result.preserveBfsMinimumPence),
         distanceKm: routeMetrics.distanceKm,
         durationMinutes: routeMetrics.durationMinutes,
+        // A special price carries what payment needs to check it is still available.
+        ...(emptyRun?.applied && emptyRunSnapshot ? { emptyRun: emptyRunSnapshot } : {}),
       },
         secret,
         Date.now(),

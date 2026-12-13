@@ -6,9 +6,16 @@
  * signed fare. The payload is the customer fare plus the journey inputs that
  * payment already knows. It must not contain the operating base, positioning
  * miles, MPG, diesel, wear, the hourly target, or the profitability floor.
+ *
+ * Empty Run (Phase 0 safety fix): when the signed fare is a special price, the
+ * optional `emptyRun` claim records the standard fare and the customer's own
+ * journey, so payment can check that the empty journey behind the special price
+ * still exists. It never names the booking that created the empty journey.
+ * Receipts without the claim verify exactly as before.
  */
 
 import { SERVED_AIRPORTS } from "../shared/served-airports";
+import { normalizeEmptyRunPriceSnapshot, type EmptyRunPriceSnapshot } from "../shared/empty-run-record";
 
 /**
  * Checked when the customer starts payment, before SumUp checkout is created.
@@ -54,12 +61,15 @@ export type QuoteReceiptClaims = {
   /** Passenger route only. Already shown on the quote. Not positioning miles. */
   distanceKm: number;
   durationMinutes: number;
+  /** Present only when the signed fare is an Empty Run special price. */
+  emptyRun?: EmptyRunPriceSnapshot;
 };
 
 export type QuoteReceiptJourney = Omit<
   QuoteReceiptClaims,
   | "preserveBfsMinimumPence"
   | "exp"
+  | "emptyRun"
   | "journeyFareGbp"
   | "airportFixedCostsGbp"
   | "nightWeekendSurchargeGbp"
@@ -165,8 +175,10 @@ async function hmacSha256(secret: string, message: string): Promise<Uint8Array> 
 }
 
 function canonicalClaims(claims: QuoteReceiptClaims): string {
-  const record: Record<string, string | number | boolean> = {};
+  const record: Record<string, string | number | boolean | EmptyRunPriceSnapshot> = {};
   for (const key of CLAIM_KEYS) record[key] = key === "preserveBfsMinimumPence" ? Boolean(claims[key]) : claims[key]!;
+  // Optional and last, so a receipt for a standard price is byte-for-byte what it always was.
+  if (claims.emptyRun) record.emptyRun = claims.emptyRun;
   return JSON.stringify(record);
 }
 
@@ -195,7 +207,12 @@ function readClaims(parsed: unknown): QuoteReceiptClaims | null {
   if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) return null;
   if (typeof raw.returnJourney !== "boolean") return null;
   if (typeof raw.vehicleType !== "string" || !raw.vehicleType.trim()) return null;
+  // A special-price claim that cannot be read makes the whole receipt unusable (refresh),
+  // never a receipt that is honoured without its check.
+  const emptyRun = raw.emptyRun === undefined ? null : normalizeEmptyRunPriceSnapshot(raw.emptyRun);
+  if (raw.emptyRun !== undefined && !emptyRun) return null;
   return {
+    ...(emptyRun ? { emptyRun } : {}),
     exp,
     pricingVersion,
     preserveBfsMinimumPence: raw.preserveBfsMinimumPence === true,
@@ -226,8 +243,12 @@ export async function signQuoteReceipt(
   nowMs: number,
   format: QuoteReceiptFormat = QUOTE_RECEIPT_FORMAT,
 ): Promise<string> {
+  const emptyRun = input.emptyRun ? normalizeEmptyRunPriceSnapshot(input.emptyRun) : null;
+  const { emptyRun: _unusedEmptyRun, ...standardInput } = input;
+  void _unusedEmptyRun;
   const claims: QuoteReceiptClaims = {
-    ...input,
+    ...standardInput,
+    ...(emptyRun ? { emptyRun } : {}),
     pickupPlaceId: normalizeReceiptText(input.pickupPlaceId),
     dropoffPlaceId: normalizeReceiptText(input.dropoffPlaceId),
     pickupAddress: normalizeReceiptText(input.pickupAddress),

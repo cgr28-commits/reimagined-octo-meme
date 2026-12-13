@@ -128,11 +128,12 @@ function reverseQuote(time: string, available = (_date: string, _time: string) =
 assert.equal(reverseQuote("05:00").fare?.amountGbp, 208);
 assert.equal(reverseQuote("05:00").fare?.airportFixedCostsGbp, 9);
 assert.equal(reverseQuote("05:00").savingGbp, 66);
+// Airport collection: the time is the flight arrival time, so no other time is ever
+// suggested, earlier or later (Phase 0). The discount at a time that fits is unchanged.
 const nearReturn = reverseQuote("06:30");
 assert.equal(nearReturn.applied, false);
-assert.equal(nearReturn.offer?.direction, "earlier");
-assert.equal(nearReturn.offer?.estimatedAmountGbp, 208);
-assert.equal(reverseQuote(nearReturn.offer!.tripTime).fare?.amountGbp, 208);
+assert.equal(nearReturn.offer, undefined, "no earlier time is suggested for an airport collection");
+assert.equal(nearReturn.reason, "EMPTY_RUN_NO_MATCH");
 assert.equal(reverseQuote("05:00", () => false).reason, "EMPTY_RUN_NO_MATCH");
 
 const diaryAvailable = (tripDate: string, tripTime: string) => evaluateSmartAvailability({
@@ -140,16 +141,15 @@ const diaryAvailable = (tripDate: string, tripTime: string) => evaluateSmartAvai
   occupied: [overnightParent], config: DEFAULT_SMART_OPS_CONFIG, now: NOW,
 }).available;
 assert.equal(reverseQuote("05:30", diaryAvailable).fare?.amountGbp, 208);
-assert.equal(reverseQuote("05:00", diaryAvailable).offer?.tripTime, "05:30");
-const reverseAlternative = reverseQuote("06:30", diaryAvailable).offer;
-assert.ok(reverseAlternative);
-assert.equal(reverseQuote(reverseAlternative.tripTime, diaryAvailable).fare?.amountGbp, 208);
+assert.equal(reverseQuote("05:00", diaryAvailable).offer, undefined, "no later time is suggested for an airport collection");
+assert.equal(reverseQuote("06:30", diaryAvailable).offer, undefined);
 
-// A late Friday drop-off can fill a Saturday return after midnight.
+// A late Friday drop-off can fill a Saturday return after midnight (a pickup beside the
+// airport that is not the airport itself, so another time may be suggested).
 const fridayParent = { ...outboundToDublin, tripDate: "2027-05-21", tripTime: "21:30", durationMinutes: 165 };
-const overnightQuote = (tripDate: string, tripTime: string, available = true) =>
+const overnightQuote = (tripDate: string, tripTime: string, available = true, pickupLabel = "Swords, Co. Dublin") =>
   evaluateEmptyRunDiscount({
-    request: { ...dublinToBelfast, fromAirport: false, tripDate, tripTime },
+    request: { ...dublinToBelfast, pickupLabel, airportCode: null, fromAirport: false, tripDate, tripTime },
     occupied: [fridayParent], base: BASE, settings: on, now: NOW, fare: standardFare,
     isTimeAvailable: () => available,
   });
@@ -161,6 +161,9 @@ assert.equal(nextDayOffer.tripTime, "00:15");
 assert.equal(overnightQuote(nextDayOffer.tripDate, nextDayOffer.tripTime).fare?.amountGbp, nextDayOffer.estimatedAmountGbp);
 assert.equal(overnightQuote("2027-05-21", "22:00", false).reason, "EMPTY_RUN_NO_MATCH");
 assert.equal(overnightQuote("2027-05-23", "00:15").reason, "EMPTY_RUN_NO_MATCH");
+// The same journey from the airport itself is a collection: no other time is suggested,
+// even when the caller did not flag it as an airport pickup.
+assert.equal(overnightQuote("2027-05-21", "22:00", true, "Dublin Airport").offer, undefined);
 
 // Historic street-address bookings may have neither map pins nor a stored ETA.
 const cityJobs = occupiedJobsFromPaidBooking({
@@ -217,10 +220,12 @@ console.log("10:00 with Smart Availability → offer", real10.offer);
 const BHD = { lat: 54.6181, lng: -5.8725 };
 assert.equal(run(req("14:00", { pickupLabel: "George Best Belfast City Airport", pickup: BHD })).applied, true);
 // Airport pickup times are landing times: allow the 60 minutes' free waiting.
-// Landing 14:30 + 60 min wait + 115 min drive = 17:25, too late for 17:30 → earlier landing offered.
+// Landing 14:30 + 60 min wait + 115 min drive = 17:25, too late for 17:30. A passenger
+// cannot land earlier, so no other time is suggested (Phase 0); the fare stays normal.
 const bhd1430 = run(req("14:30", { pickupLabel: "George Best Belfast City Airport", pickup: BHD, fromAirport: true, airportCode: "BHD" }));
-assert.equal(bhd1430.reason, "EMPTY_RUN_OFFER_OTHER_TIME");
-assert.equal(bhd1430.offer!.tripTime, "13:30");
+assert.equal(bhd1430.applied, false);
+assert.equal(bhd1430.offer, undefined, "an arriving passenger is never told to travel earlier");
+assert.equal(bhd1430.reason, "EMPTY_RUN_NO_MATCH");
 assert.equal(run(req("13:30", { pickupLabel: "George Best Belfast City Airport", pickup: BHD, fromAirport: true, airportCode: "BHD" })).applied, true);
 // Belfast International too.
 assert.equal(run(req("14:00", { pickupLabel: "Belfast International Airport", pickup: { lat: 54.6575, lng: -6.2158 } })).applied, true);

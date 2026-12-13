@@ -48,7 +48,12 @@ const PROTECTED: Array<[string, string]> = [
   ["workers/addresses/src/tracking-store.ts", "768bfbcfb1bcefa921ea9fe7b624a6568fd154d0aa61803bfbb89d378f66a596"],
   ["shared/bfs-minimum-fare.ts", "cc7b6cb3e7db82bccd336c44edb78a29065c67e20d59a7feeb2ecb9f7622f6a5"],
   ["shared/corridor-fares.ts", "55c5e8c79e2bcf38360389ff17ed03d80efcf68bc5c471910c6101d8cf3c8129"],
-  ["shared/empty-run-pricing.ts", "fff8dd7726abd74f34a6a08f73432b389cee3e26690fba2485f284a9f6b2c4a1"],
+  // Smart Journey Phase 0 safety fix (owner instruction, 12 Dec 2026; awaiting his review of the PR):
+  // a cheaper time is no longer suggested for an airport collection (its time is the flight
+  // arrival time), and an applied discount now reports which empty leg it fills, for the owner's
+  // records. The 25% discount, the £185 floor and every fare calculation are unchanged;
+  // scripts/check-phase0-airport-time-safety.ts and check-empty-run-pricing.ts assert both.
+  ["shared/empty-run-pricing.ts", "4a282d304861934fe86fde54a98b8b681e0e9fe2786e3ddf7afc41611af588ad"],
   ["shared/night-weekend-surcharge.ts", "486ef945dd1a473dfb256b1008bd2ad3130dcf8d9961bfe52cd722bc681e6e3d"],
   ["shared/open-website-payment-fares.ts", "5462889a6c52db7056a977f9324b1a7dbbca824bba3dc5768024921ab9250004"],
   ["shared/owner-pricing-config.ts", "b1348c21acd927813ac4a812da24b5ed2c6045605c2ef0d6530c288c11b35653"],

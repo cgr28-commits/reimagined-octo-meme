@@ -1,10 +1,12 @@
 "use client";
 
 /**
- * Owner-only read-only Empty Legs preview.
- * Illustrative 25% / £185 assumptions — never unlocks live Smart Return pricing.
+ * Owner-only read-only Empty Legs table.
+ * Lists the empty journeys in the diary (home to a pickup, a drop-off back home) under the
+ * live Empty Run rule, and the bookings paid at an Empty Run price. Never unlocks live
+ * Smart Return pricing and never changes a price.
  */
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   EMPTY_LEGS_PREVIEW_ASSUMPTIONS,
   EMPTY_LEGS_PREVIEW_MAX_RANGE_DAYS,
@@ -123,14 +125,68 @@ function typeLabel(type: EmptyLegOpportunity["type"]): string {
 
 function statusClass(status: EmptyLegOpportunity["status"]): string {
   if (status === "preview_priced") return "border-emerald/40 bg-emerald/10 text-emerald";
+  if (status === "filled") return "border-emerald/40 bg-emerald/20 text-white";
   if (status === "unsupported_unpriced") return "border-amber-200/30 bg-amber-100/10 text-amber-100";
   return "border-white/15 bg-white/5 text-white/70";
 }
 
-function windowLabel(item: EmptyLegOpportunity): string {
+/** Fare cells. Diary rows carry their own values; older rows keep the pre-pickup wording. */
+function normalFareCell(item: EmptyLegOpportunity): string {
+  if (item.diary) return money(item.normalTotalFareGbp);
+  return item.type === "pre_pickup_positioning" ? "—" : money(item.normalTotalFareGbp);
+}
+
+function suggestedFareCell(item: EmptyLegOpportunity): string {
+  if (!item.diary) return item.type === "pre_pickup_positioning" ? "Unpriced" : money(item.suggestedTotalFareGbp);
+  if (item.status === "filled") return item.filledBy?.paidGbp != null ? `${money(item.filledBy.paidGbp)} paid` : "Booked";
+  if (item.status === "linked") return "—";
+  if (item.suggestedTotalFareGbp != null) return money(item.suggestedTotalFareGbp);
+  if (item.reason === "EMPTY_RUN_AT_FLOOR") return "No discount";
+  if (item.reason === "EMPTY_RUN_DISABLED") return "Switched off";
+  return "When asked";
+}
+
+function statusCell(item: EmptyLegOpportunity): ReactNode {
+  if (!item.diary) return item.type === "pre_pickup_positioning" ? PRE_PICKUP_STATUS_LABEL : item.statusLabel;
+  // When the chip wraps, a short booking reference or a bracketed note stays in one piece.
+  const label = item.statusLabel;
+  const reference = item.filledBy?.reference || item.linkedTo?.reference || "";
+  const tail =
+    reference && reference.length <= 12 && label.endsWith(` ${reference}`)
+      ? reference
+      : (/ (\([^()]{1,16}\))$/.exec(label)?.[1] ?? "");
+  if (!tail) return <span>{label}</span>;
+  return (
+    <span>
+      {label.slice(0, -tail.length)}
+      <span className="whitespace-nowrap">{tail}</span>
+    </span>
+  );
+}
+
+function channelLabel(channel: string | null): string {
+  if (channel === "website") return "Website booking form";
+  if (channel === "quote_link") return "Quote link (WhatsApp, phone or email)";
+  if (channel === "personal_quote") return "Personal quote link";
+  return "Not recorded";
+}
+
+function windowLabel(item: EmptyLegOpportunity): ReactNode {
   if (!item.windowStartLocal && !item.windowEndLocal) return "—";
   const start = item.windowStartLocal?.replace("T", " ") || "—";
   const end = item.windowEndLocal?.replace("T", " ") || "—";
+  // Diary rows where the whole window is on one day: the two times on one line. The date is only
+  // repeated when it is not the booking's own date (shown in the first column).
+  if (item.diary && item.windowStartLocal && item.windowEndLocal && item.windowStartLocal.slice(0, 10) === item.windowEndLocal.slice(0, 10)) {
+    const day = item.windowStartLocal.slice(0, 10);
+    const times = `${item.windowStartLocal.slice(11, 16)} → ${item.windowEndLocal.slice(11, 16)}`;
+    return (
+      <>
+        {day !== item.parentTripDate ? <span className="block whitespace-nowrap">{day}</span> : null}
+        <span className="block whitespace-nowrap">{times}</span>
+      </>
+    );
+  }
   return `${start} → ${end}`;
 }
 
@@ -223,12 +279,21 @@ export default function OwnerEmptyLegsPanel({ ownerKey }: OwnerEmptyLegsPanelPro
     <section className="mb-10 w-full min-w-0 max-w-full space-y-4" data-owner-empty-legs>
       <EmptyRunSwitch ownerKey={ownerKey} />
       <div className="rounded-2xl border border-amber-200/25 bg-amber-100/10 p-4">
-        <p className="text-sm font-bold text-amber-100">Table below: read-only preview (the Empty Run switch above is the only live discount)</p>
-        <p className="mt-2 text-sm text-white/75">
-          {EMPTY_LEGS_PREVIEW_ASSUMPTIONS.label}. The table remains a simulation; the Empty Run switch above
-          controls live corridor offers in both directions. Live offers use the switch&apos;s discount and fare floor.
-          Airport fees and Estate stay unchanged; offers do not stack with the 5% same-booking return discount.
-        </p>
+        <p className="text-sm font-bold text-amber-100">Table below: read-only (the Empty Run switch above is the only live discount)</p>
+        {report?.mode === "diary" ? (
+          <p className="mt-2 text-sm text-white/75" data-empty-legs-diary-note>
+            The table lists the journeys your car makes empty: the drive from home to a pickup and the
+            drive from a drop-off back home, when that drive is {report.liveEmptyRun?.minEmptyLegMiles ?? 40} miles
+            or more. A drive that runs into another booking, or that a discounted booking has already
+            filled, is shown but not counted. Smart Return stays OFF.
+          </p>
+        ) : (
+          <p className="mt-2 text-sm text-white/75">
+            {EMPTY_LEGS_PREVIEW_ASSUMPTIONS.label}. The table remains a simulation; the Empty Run switch above
+            controls live corridor offers in both directions. Live offers use the switch&apos;s discount and fare floor.
+            Airport fees and Estate stay unchanged; offers do not stack with the 5% same-booking return discount.
+          </p>
+        )}
         <p className="mt-2 text-xs text-white/55">
           Contribution = discounted revenue − incremental costs (detour + passenger airport fees).
           Waiting-time cost is marked unavailable until modelled. Empty miles converted into paid
@@ -292,9 +357,11 @@ export default function OwnerEmptyLegsPanel({ ownerKey }: OwnerEmptyLegsPanelPro
               className="mt-1 block min-h-11 rounded-xl border border-white/15 bg-navy px-3 text-sm text-white"
             >
               <option value="all">All statuses</option>
-              <option value="preview_priced">Eligible (preview priced)</option>
-              <option value="preview_ineligible">Rejected / ineligible</option>
-              <option value="unsupported_unpriced">Unsupported / unpriced</option>
+              <option value="preview_priced">Estimate shown</option>
+              <option value="preview_ineligible">No discount</option>
+              <option value="unsupported_unpriced">Priced when asked</option>
+              <option value="filled">Filled by a discounted booking</option>
+              <option value="linked">Linked to another booking</option>
             </select>
           </label>
           <label className="text-xs text-white/50">
@@ -365,6 +432,55 @@ export default function OwnerEmptyLegsPanel({ ownerKey }: OwnerEmptyLegsPanelPro
           value={miles(totals?.actualMileagePotentiallyEliminated)}
         />
       </div>
+      {report?.mode === "diary" && totals && totals.filledCount + totals.linkedCount > 0 ? (
+        <p className="text-xs text-white/55" data-empty-legs-not-counted>
+          Not counted above: {totals.filledCount} filled by a discounted booking, {totals.linkedCount} linked
+          to another booking.
+        </p>
+      ) : null}
+
+      {report?.mode === "diary" ? (
+        <div className="rounded-2xl border border-white/10 bg-navy/70 p-4" data-empty-run-bookings>
+          <h3 className="text-sm font-bold uppercase tracking-wider text-white/50">
+            Bookings paid at an Empty Run price ({report.discountedBookings.length})
+          </h3>
+          <p className="mt-1 text-xs text-white/45">
+            Recorded at checkout from now on. A confirmed booking keeps its agreed price.
+          </p>
+          {report.discountedBookings.length === 0 ? (
+            <p className="mt-3 text-sm text-white/60">None in these dates.</p>
+          ) : (
+            <ul className="mt-3 space-y-2">
+              {report.discountedBookings.map((booking) => (
+                <li
+                  key={`${booking.reference}-${booking.tripDate}-${booking.tripTime}`}
+                  className="rounded-xl border border-white/10 px-3 py-3 text-sm text-white/80"
+                >
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                    <p className="font-semibold text-white">
+                      {booking.reference} · {booking.tripDate} {booking.tripTime}
+                    </p>
+                    <p className="font-semibold text-white">
+                      {money(booking.paidGbp)} paid · saved {money(booking.savingGbp)}
+                    </p>
+                  </div>
+                  <p className="mt-1 break-words text-white/70">{booking.routeLabel}</p>
+                  <p className="mt-1 text-xs text-white/55">
+                    Standard fare {money(booking.normalGbp)} · {channelLabel(booking.channel)}
+                    {booking.sourceBookingId ? ` · fills the empty journey of booking ${booking.sourceBookingId}` : ""}
+                  </p>
+                  {booking.sourceStillInDiary === false ? (
+                    <p className="mt-2 rounded-lg border border-amber-200/30 bg-amber-100/10 px-2.5 py-1.5 text-xs font-semibold text-amber-100">
+                      The booking that created this empty journey is no longer in the diary for that day.
+                      This customer&apos;s price stands. Check your plan for the journey.
+                    </p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
 
       <div className="rounded-2xl border border-white/10 bg-navy/70 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -407,30 +523,37 @@ export default function OwnerEmptyLegsPanel({ ownerKey }: OwnerEmptyLegsPanelPro
           <h3 className="text-sm font-bold uppercase tracking-wider text-white/50">
             Opportunity table ({opportunities.length})
           </h3>
-          <p className="mt-1 text-xs text-white/45">All fares are estimates. Live customer prices unchanged.</p>
+          <p className="mt-1 text-xs text-white/45">
+            All fares are estimates. Live customer prices unchanged.
+            {report?.mode === "diary"
+              ? " Time window: when a passenger travelling the whole way would need to set off for the live rule to apply. Distances are estimates."
+              : ""}
+          </p>
         </div>
         {loading && !report ? (
           <p className="px-4 py-3 text-sm text-white/55">Loading confirmed bookings…</p>
         ) : null}
         {!loading && opportunities.length === 0 ? (
           <p className="px-4 py-3 text-sm text-white/60">
-            No long-distance / Dublin corridor parents match these filters.
+            {report?.mode === "diary"
+              ? `No empty journeys of ${report.liveEmptyRun?.minEmptyLegMiles ?? 40} miles or more match these dates and filters.`
+              : "No long-distance / Dublin corridor parents match these filters."}
           </p>
         ) : null}
         {opportunities.length > 0 ? (
           <table className="min-w-full text-left text-sm text-white/80">
             <thead className="bg-white/[0.03] text-xs uppercase tracking-wider text-white/45">
               <tr>
-                <th className="px-3 py-3 font-semibold">Date</th>
-                <th className="px-3 py-3 font-semibold">Existing journey</th>
-                <th className="px-3 py-3 font-semibold">Empty-leg direction</th>
-                <th className="px-3 py-3 font-semibold">Type</th>
-                <th className="px-3 py-3 font-semibold">Time window</th>
-                <th className="px-3 py-3 font-semibold">Normal fare</th>
-                <th className="px-3 py-3 font-semibold">Suggested fare</th>
-                <th className="px-3 py-3 font-semibold">Incremental contribution</th>
-                <th className="px-3 py-3 font-semibold">Empty mi → paid</th>
-                <th className="px-3 py-3 font-semibold">Status</th>
+                <th className="px-3 py-3 font-semibold min-[64rem]:px-2">Date</th>
+                <th className="px-3 py-3 font-semibold min-[64rem]:px-2">Existing journey</th>
+                <th className="px-3 py-3 font-semibold min-[64rem]:px-2">Empty-leg direction</th>
+                <th className="px-3 py-3 font-semibold min-[64rem]:px-2">Type</th>
+                <th className="px-3 py-3 font-semibold min-[64rem]:px-2">Time window</th>
+                <th className="px-3 py-3 font-semibold min-[64rem]:px-2">Normal fare</th>
+                <th className="px-3 py-3 font-semibold min-[64rem]:px-2">Suggested fare</th>
+                <th className="px-3 py-3 font-semibold min-[64rem]:px-2">Incremental contribution</th>
+                <th className="px-3 py-3 font-semibold min-[64rem]:px-2">Empty mi → paid</th>
+                <th className="px-3 py-3 font-semibold min-[64rem]:px-2">Status</th>
               </tr>
             </thead>
             <tbody>
@@ -443,7 +566,7 @@ export default function OwnerEmptyLegsPanel({ ownerKey }: OwnerEmptyLegsPanelPro
                       data-empty-leg-type={item.type}
                       data-empty-leg-status={item.status}
                     >
-                      <td className="px-3 py-3 whitespace-nowrap">
+                      <td className="px-3 py-3 min-[64rem]:px-2 whitespace-nowrap">
                         <button
                           type="button"
                           className="text-left font-semibold text-white underline-offset-2 hover:underline"
@@ -454,33 +577,23 @@ export default function OwnerEmptyLegsPanel({ ownerKey }: OwnerEmptyLegsPanelPro
                         </button>
                         <div className="text-xs text-white/45">{item.parentTripTime}</div>
                       </td>
-                      <td className="px-3 py-3">{item.parentDirectionLabel}</td>
-                      <td className="px-3 py-3">{item.opportunityDirectionLabel}</td>
-                      <td className="px-3 py-3 whitespace-nowrap">{typeLabel(item.type)}</td>
-                      <td className="px-3 py-3 text-xs">{windowLabel(item)}</td>
-                      <td className="px-3 py-3 whitespace-nowrap">
-                        {item.type === "pre_pickup_positioning"
-                          ? "—"
-                          : money(item.normalTotalFareGbp)}
-                      </td>
-                      <td className="px-3 py-3 whitespace-nowrap">
-                        {item.type === "pre_pickup_positioning"
-                          ? "Unpriced"
-                          : money(item.suggestedTotalFareGbp)}
-                      </td>
-                      <td className="px-3 py-3 whitespace-nowrap">
+                      <td className="px-3 py-3 min-[64rem]:px-2">{item.parentDirectionLabel}</td>
+                      <td className="px-3 py-3 min-[64rem]:px-2">{item.opportunityDirectionLabel}</td>
+                      <td className="px-3 py-3 min-[64rem]:px-2 whitespace-nowrap">{typeLabel(item.type)}</td>
+                      <td className="px-3 py-3 min-[64rem]:px-2 text-xs">{windowLabel(item)}</td>
+                      <td className="px-3 py-3 min-[64rem]:px-2 whitespace-nowrap">{normalFareCell(item)}</td>
+                      <td className="px-3 py-3 min-[64rem]:px-2 whitespace-nowrap">{suggestedFareCell(item)}</td>
+                      <td className="px-3 py-3 min-[64rem]:px-2 whitespace-nowrap">
                         {money(item.economics.contributionVsIncrementalGbp)}
                       </td>
-                      <td className="px-3 py-3 whitespace-nowrap">
+                      <td className="px-3 py-3 min-[64rem]:px-2 whitespace-nowrap">
                         {miles(item.economics.emptyMilesConvertedToPaid)}
                       </td>
-                      <td className="px-3 py-3">
+                      <td className="px-3 py-3 min-[64rem]:px-2">
                         <span
-                          className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${statusClass(item.status)}`}
+                          className={`inline-flex border px-2.5 py-1 text-xs font-semibold ${item.diary ? "rounded-xl whitespace-nowrap min-[64rem]:min-w-[8.25rem] min-[64rem]:whitespace-normal " : "rounded-full "}${statusClass(item.status)}`}
                         >
-                          {item.type === "pre_pickup_positioning"
-                            ? PRE_PICKUP_STATUS_LABEL
-                            : item.statusLabel}
+                          {statusCell(item)}
                         </span>
                       </td>
                     </tr>
@@ -527,7 +640,7 @@ export default function OwnerEmptyLegsPanel({ ownerKey }: OwnerEmptyLegsPanelPro
                             <div>
                               <p className="text-xs text-white/45">Suggested journey / total (est.)</p>
                               <p>
-                                {item.type === "pre_pickup_positioning"
+                                {item.type === "pre_pickup_positioning" && !item.diary
                                   ? "Unpriced"
                                   : `${money(item.suggestedJourneyFareGbp)} / ${money(item.suggestedTotalFareGbp)}`}
                               </p>
