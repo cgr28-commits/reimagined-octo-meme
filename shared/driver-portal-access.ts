@@ -153,7 +153,10 @@ export function authorizeDriverJobAction(
  * Next driver actions only. Owners keep the wider API list.
  * Stop-tracking and skipping straight to complete are not offered.
  */
-export function sequentialDriverJourneyActions(status: JourneyStatus | string | undefined): JourneyAction[] {
+export function sequentialDriverJourneyActions(
+  status: JourneyStatus | string | undefined,
+  options: { customerCollectedStep?: boolean } = {},
+): JourneyAction[] {
   switch (status) {
     case "idle":
     case "stopped":
@@ -161,8 +164,12 @@ export function sequentialDriverJourneyActions(status: JourneyStatus | string | 
     case "tracking":
       return ["arrived_pickup"];
     // Assigned drivers have three steps: On the way → Arrived → Complete job.
-    // (en_route / arrived_destination only exist on jobs the owner advanced.)
+    // Guest Wi-Fi (owner, 13 Dec 2026): an eligible driver (the owner only, for now) also gets
+    // Customer collected (start_journey) between Arrived and Complete job. Complete job stays
+    // available, so the step is never forced.
     case "arrived_pickup":
+      return options.customerCollectedStep ? ["start_journey", "complete_journey"] : ["complete_journey"];
+    // (en_route / arrived_destination only exist on jobs the owner advanced or an eligible driver collected.)
     case "en_route":
     case "arrived_destination":
       return ["complete_journey"];

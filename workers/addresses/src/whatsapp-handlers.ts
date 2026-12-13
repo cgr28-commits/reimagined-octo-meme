@@ -20,6 +20,7 @@
  * and the owner gets an email.
  */
 
+import { recordWhatsAppOptOutMessage } from "./tap-wifi-invite";
 import { applyWhatsAppGolfRule } from "../shared/whatsapp-golf";
 import { handleWhatsAppPromoMessage, type WhatsAppPromoEnv } from "./whatsapp-promo";
 import {
@@ -907,6 +908,9 @@ async function handleInboundMessage(
   const phone = message.from;
   const teamNumber = env.WHATSAPP_TEAM_NUMBER?.trim() ? resolveWhatsAppTeamNumber(env.WHATSAPP_TEAM_NUMBER) : undefined;
   const isTeamPhone = Boolean(teamNumber) && teamNumber === phone;
+  // STOP / unsubscribe / opt out → permanent opt-out marker (START clears it). Best-effort; changes no reply.
+  // Read by the guest Wi-Fi invitation before it sends.
+  await recordWhatsAppOptOutMessage(store, phone, message.text);
   // Quote reminder: never while they are still chatting, never after "stop" / NEW.
   const followUpDelay = whatsAppFollowUpDelayMs(env.WHATSAPP_FOLLOW_UP_MINUTES);
   if (message.text && (isWhatsAppFollowUpOptOut(message.text) || detectWhatsAppIntent(message.text) === "reset")) {

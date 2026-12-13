@@ -1,4 +1,6 @@
 import { removeFlightyFlightEvents, resyncFlightyFlightEvents } from "./flighty-calendar";
+import { tapWifiCollectedStepEnabled, tapWifiShortcutActive, tapWifiShortcutUrl } from "../shared/tap-wifi";
+import { readTapWifiOwnerSettings } from "./tap-wifi-invite";
 import { buildPickupDateTimeLocal } from "../shared/tracking";
 import type { TrackingJobRecord } from "../shared/tracking";
 import { isAirportPickupJob } from "../shared/tracking";
@@ -185,6 +187,13 @@ export async function enrichDriverJob(
   const assignmentStatus =
     job.assignmentStatus ?? bookingJob?.driverAssignmentStatus ?? "unassigned";
 
+  // Guest Wi-Fi: offer Customer collected to an eligible assigned driver; the owner's iPhone may
+  // also open its hotspot Shortcut after saving it (owner switch, off by default).
+  const tapWifi = await readTapWifiOwnerSettings(env.TRACKING_STORE).catch(() => null);
+  const customerCollectedStep = tapWifi ? tapWifiCollectedStepEnabled(tapWifi, job) : false;
+  const hotspotShortcutUrl =
+    tapWifi && tapWifiShortcutActive(tapWifi, job) ? tapWifiShortcutUrl(tapWifi.shortcut.name) : undefined;
+
   const customerFacingRef =
     paidRecord?.customerReference?.trim() ||
     (role === "owner" ? job.paymentReference : undefined);
@@ -198,6 +207,8 @@ export async function enrichDriverJob(
       bookingReference: customerFacingRef,
       amountPaidLabel: paidRecord?.amountPaidLabel,
       bookingStatus,
+      customerCollectedStep,
+      ...(hotspotShortcutUrl ? { hotspotShortcutUrl } : {}),
       refundAmountLabel: paidRecord?.refundAmountLabel ?? job.refundAmountLabel,
       activeDriverName: job.activeDriverName,
       assignedDriverName,

@@ -45,6 +45,17 @@ import { oweDriverPayOnCompletion, mutateDriverPayFields } from "../shared/drive
 import { getBookingSettings } from "./booking-settings-store";
 import { syncDurableDriverPayFromTracking } from "./driver-pay-sync";
 import { authorizeDriverJobAction, sequentialDriverJourneyActions } from "../shared/driver-portal-access";
+import { tapWifiCollectedStepEnabled } from "../shared/tap-wifi";
+import { readTapWifiOwnerSettings, scheduleTapWifiInvite } from "./tap-wifi-invite";
+
+/** Customer collected for an assigned driver: only when the guest Wi-Fi invitation covers this job. */
+async function tapWifiCollectedStepEnabledForJob(env: Env, record: TrackingJobRecord): Promise<boolean> {
+  try {
+    return tapWifiCollectedStepEnabled(await readTapWifiOwnerSettings(env.TRACKING_STORE), record);
+  } catch {
+    return false;
+  }
+}
 import {
   ownerAuthorized,
   type DriverSession,
@@ -473,9 +484,13 @@ export async function handleJourneyTransitionRequest(
     (action === "arrived_pickup" && currentStatus === "arrived_pickup") ||
     (action === "start_tracking" &&
       (currentStatus === "tracking" || (currentStatus === "idle" && Boolean(record.sharingActive))));
+  const customerCollectedStep =
+    session.role === "driver" && action === "start_journey"
+      ? await tapWifiCollectedStepEnabledForJob(env, record)
+      : false;
   if (
     session.role === "driver" &&
-    !sequentialDriverJourneyActions(currentStatus).includes(action) &&
+    !sequentialDriverJourneyActions(currentStatus, { customerCollectedStep }).includes(action) &&
     !driverMayRepeat &&
     !(action === "stop_tracking" && record.sharingActive)
   ) {
@@ -721,6 +736,11 @@ export async function handleJourneyTransitionRequest(
   await saveTrackingJob(env.TRACKING_STORE, next);
   if (action === "complete_journey") {
     await syncDurableDriverPayFromTracking(env.TRACKING_STORE, next);
+  }
+  if (action === "start_journey" && journeyStatusOf(next) === "en_route") {
+    // Customer collected is saved. Queue the guest Wi-Fi invitation (off unless the owner switched it
+    // on; eligible driver only). Never throws and never changes this response.
+    await scheduleTapWifiInvite(env, next);
   }
 
   let trackingSession: { sessionToken: string; expiresAt: string } | undefined;
