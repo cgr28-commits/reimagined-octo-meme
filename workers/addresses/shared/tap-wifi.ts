@@ -20,9 +20,17 @@ export type TapWifiEligibleDriver = {
   label: string;
 };
 
+export type TapWifiInviteChannel = "email" | "whatsapp";
+
 export type TapWifiInviteSettings = {
-  /** Automatic WhatsApp invitation after Customer collected. */
+  /** Automatic invitation after Customer collected. */
   enabled: boolean;
+  /**
+   * How it is sent (owner, 13 Dec 2026: email instead of WhatsApp). Email is a service message
+   * through the Email Centre; WhatsApp stays available but needs recorded opt-in before use.
+   * Settings saved before this field existed read as "email".
+   */
+  channel: TapWifiInviteChannel;
   /** Minutes after Customer collected; default 5. */
   delayMinutes: number;
   eligibleDrivers: TapWifiEligibleDriver[];
@@ -59,7 +67,7 @@ export const DEFAULT_TAP_WIFI: TapWifiSettings = {
 
 export const DEFAULT_TAP_WIFI_OWNER: TapWifiOwnerSettings = {
   ...DEFAULT_TAP_WIFI,
-  invite: { enabled: false, delayMinutes: TAP_WIFI_DEFAULT_DELAY_MINUTES, eligibleDrivers: [] },
+  invite: { enabled: false, channel: "email", delayMinutes: TAP_WIFI_DEFAULT_DELAY_MINUTES, eligibleDrivers: [] },
   shortcut: { enabled: false, name: TAP_WIFI_DEFAULT_SHORTCUT_NAME },
 };
 
@@ -83,7 +91,9 @@ function parseInvite(value: unknown): TapWifiInviteSettings | null {
   const raw = value as Partial<TapWifiInviteSettings>;
   const enabled = raw.enabled ?? false;
   const delay = raw.delayMinutes ?? TAP_WIFI_DEFAULT_DELAY_MINUTES;
+  const channel = raw.channel ?? "email";
   if (typeof enabled !== "boolean") return null;
+  if (channel !== "email" && channel !== "whatsapp") return null;
   if (typeof delay !== "number" || !Number.isInteger(delay)) return null;
   if (delay < TAP_WIFI_MIN_DELAY_MINUTES || delay > TAP_WIFI_MAX_DELAY_MINUTES) return null;
   const list = raw.eligibleDrivers ?? [];
@@ -98,7 +108,7 @@ function parseInvite(value: unknown): TapWifiInviteSettings | null {
   }
   // The invitation cannot be switched on without an eligible driver.
   if (enabled && eligibleDrivers.length === 0) return null;
-  return { enabled, delayMinutes: delay, eligibleDrivers };
+  return { enabled, channel, delayMinutes: delay, eligibleDrivers };
 }
 
 function parseShortcut(value: unknown): TapWifiShortcutSettings | null {

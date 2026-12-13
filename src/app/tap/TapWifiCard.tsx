@@ -1,19 +1,32 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Wifi, ChevronDown, Copy } from "lucide-react";
 import { fetchPublicTapWifi } from "@/lib/tap-api";
+import { TAP_WIFI_INVITE_HASH } from "../../../shared/tap-page";
 import { type TapWifiSettings } from "../../../shared/tap-wifi";
 
-export default function TapWifiCard() {
+export default function TapWifiCard({ onAvailable }: { onAvailable?: (available: boolean) => void } = {}) {
   const [wifi, setWifi] = useState<TapWifiSettings | null>(null);
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState("");
+  const onAvailableRef = useRef(onAvailable);
+  onAvailableRef.current = onAvailable;
   useEffect(() => {
     let cancelled = false;
-    void fetchPublicTapWifi().then((value) => { if (!cancelled) setWifi(value); });
+    void fetchPublicTapWifi().then((value) => {
+      if (cancelled) return;
+      setWifi(value);
+      onAvailableRef.current?.(Boolean(value));
+    });
     return () => { cancelled = true; };
   }, []);
+  // Arriving from the Wi-Fi invitation (…/tap/#wifi): open the details. No scrolling, so the
+  // mid-journey welcome stays in view (heading, card and Copy button fit one iPhone screen).
+  useEffect(() => {
+    if (!wifi || typeof window === "undefined" || window.location.hash !== TAP_WIFI_INVITE_HASH) return;
+    setOpen(true);
+  }, [wifi]);
   if (!wifi) return null;
   async function copyPassword() {
     if (!wifi) return;
@@ -26,7 +39,7 @@ export default function TapWifiCard() {
   }
 
   return (
-    <div data-tap-wifi>
+    <div id="wifi" data-tap-wifi className="scroll-mt-4">
       <button type="button" aria-expanded={open} aria-controls="tap-wifi-details"
         className="tap-action group flex min-h-12 w-full items-center gap-3 rounded-2xl border border-white/90 bg-white px-4 py-3 text-left shadow-[0_8px_28px_rgba(0,0,0,0.22)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald"
         onClick={() => setOpen(!open)}>

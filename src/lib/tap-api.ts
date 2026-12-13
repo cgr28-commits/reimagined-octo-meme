@@ -127,7 +127,8 @@ export async function fetchPublicTapWifi(): Promise<TapWifiSettings | null> {
 }
 
 export type TapWifiInviteReportRow = {
-  status: "scheduled" | "sending" | "sent" | "skipped" | "failed";
+  status: "scheduled" | "sending" | "queued" | "sent" | "skipped" | "failed";
+  channel?: "email" | "whatsapp";
   reference: string;
   leg: "outbound" | "return";
   collectedAt: string;
