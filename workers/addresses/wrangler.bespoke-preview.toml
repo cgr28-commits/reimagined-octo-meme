@@ -107,6 +107,8 @@ enabled = true
 [vars]
 # Required by src/preview-entry.ts — the Worker refuses to run without it.
 PREVIEW_ENVIRONMENT = "bespoke-preview"
+# Staging-test branch only (PR #1177 run): the public road-routing services ordinary quotes use.
+PREVIEW_EXTRA_ALLOWED_HOSTS = "router.project-osrm.org,routing.openstreetmap.de"
 # Every outgoing email (bespoke AND existing airport code paths, incl. hard-coded
 # owner alerts) is blocked unless ALL recipients are listed here.
 PREVIEW_EMAIL_ALLOWLIST = "REPLACE_WITH_TESTER_EMAIL"

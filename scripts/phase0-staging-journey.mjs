@@ -129,7 +129,9 @@ function journey({ fromAirport, date, time }) {
 }
 async function quote(j) {
   const r = await api("POST", "/quote/calculate", { body: j.body });
-  need(r.status === 200 && r.json?.ok, `a quote could not be calculated (HTTP ${r.status}${r.json?.error ? `: ${r.json.error}` : ""}${r.json?.code ? `, ${r.json.code}` : ""})`);
+  const why = [r.json?.reason, r.json?.message, r.json?.error, r.json?.code].filter(Boolean).join(": ");
+  const diag = r.json?.diagnostics ? ` [route ${r.json.diagnostics.routeMetricsSource ?? "?"}, miles ${r.json.diagnostics.miles ?? "?"}]` : "";
+  need(r.status === 200 && r.json?.ok, `a quote could not be calculated (HTTP ${r.status}${why ? `: ${why}` : ""}${diag})`);
   return r.json;
 }
 const receiptClaims = (q) => {
@@ -281,7 +283,7 @@ async function bookSource(label, date, time) {
   const q = await quote(j);
   need(!q.emptyRunSavingGbp, `${label}: an ordinary quote unexpectedly carried a special price`);
   const pay = await startPayment(j, q, { fromAirport: false, date, time });
-  need(pay.response.status === 200 && pay.checkoutId, `${label}: the payment could not be started (HTTP ${pay.response.status}${pay.response.json?.error ? `: ${pay.response.json.error}` : ""})`);
+  need(pay.response.status === 200 && pay.checkoutId, `${label}: the payment could not be started (HTTP ${pay.response.status}${pay.response.json?.error ? `: ${pay.response.json.error}` : ""}${pay.response.json?.code ? ` (${pay.response.json.code})` : ""})`);
   const shownLabel = await payOnCardPage(pay.checkoutId, pay.accepted);
   const confirmed = await confirmPaid(pay.checkoutId);
   need(confirmed?.status === 200, `${label}: the paid booking was not confirmed (HTTP ${confirmed?.status})`);
