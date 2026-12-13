@@ -117,6 +117,22 @@ async function main() {
   let checkouts = 0;
   let lastCheckoutAmount = 0;
   const providerCheckouts = new Map<string, SumUpCheckoutDetails>();
+  /** Stripe branch (the provider the live site uses): sessions created at the mocked Stripe. */
+  let stripeSessions = 0;
+  let lastStripeUnitAmountPence = 0;
+  /** Sends one customer's payments down the Stripe branch. Isolated test key; Stripe is mocked. */
+  const useStripe = (customerEmail: string | null) => {
+    const target = env as unknown as { PAYMENT_PROVIDER?: string; STRIPE_SECRET_KEY?: string; STRIPE_TEST_EMAILS?: string };
+    if (customerEmail) {
+      target.PAYMENT_PROVIDER = "stripe-test";
+      target.STRIPE_SECRET_KEY = "sk_test_isolated_fixture_only";
+      target.STRIPE_TEST_EMAILS = customerEmail;
+    } else {
+      delete target.PAYMENT_PROVIDER;
+      delete target.STRIPE_SECRET_KEY;
+      delete target.STRIPE_TEST_EMAILS;
+    }
+  };
   globalThis.fetch = async (input, init) => {
     const request = new Request(input as RequestInfo, init);
     const url = new URL(request.url);
@@ -184,6 +200,22 @@ async function main() {
       const checkout = providerCheckouts.get(url.pathname.split("/").at(-1)!);
       assert.ok(checkout, "Confirmation must verify a checkout created by the payment handler");
       return Response.json(checkout);
+    }
+    if (url.hostname === "api.stripe.com" && request.method === "POST" && url.pathname === "/v1/checkout/sessions") {
+      const form = new URLSearchParams(await request.text());
+      stripeSessions += 1;
+      lastStripeUnitAmountPence = Number(form.get("line_items[0][price_data][unit_amount]"));
+      assert.equal(form.get("line_items[0][price_data][currency]"), "gbp");
+      return Response.json({
+        id: `cs_test_isolated${stripeSessions}`,
+        object: "checkout.session",
+        created: Math.floor(Date.now() / 1000),
+        status: "open",
+        payment_status: "unpaid",
+        client_secret: `cs_test_isolated${stripeSessions}_secret_fixture`,
+        amount_total: lastStripeUnitAmountPence,
+        currency: "gbp",
+      });
     }
     if (url.hostname === "api.resend.com") return Response.json({ id: "mock-email" });
     throw new Error(`Unexpected external call ${request.method} ${url.origin}${url.pathname}`);
@@ -617,7 +649,43 @@ async function main() {
       const recordAtNewRate = await finalize(String(paidAtNewRate.body.checkoutId));
       assert.equal(recordAtNewRate.emptyRunSavingGbp, Number(oldClaim.normalAmountGbp) - atNewRate.amountGbp);
       assert.equal(recordAtNewRate.emptyRunNormalAmountGbp, Number(oldClaim.normalAmountGbp));
-      console.log("OK  valid, cancelled, switched off, unverifiable, pre-fix receipt, changed amount");
+
+      // 3h. The same two guarantees on the Stripe branch, which is how the live site takes cards:
+      // a valid special price is sent to Stripe as exactly the agreed amount, and one that has
+      // ended never reaches Stripe. (Isolated test key and a mocked Stripe: no network call.)
+      await reset({ production: true });
+      try {
+        const stripeBooking = bookingFor("14:00");
+        useStripe(stripeBooking.customerEmail);
+        const stripeQuote = await quote("14:00");
+        assert.ok(Number(stripeQuote.emptyRunSavingGbp) > 0);
+        const sessionsBefore = stripeSessions;
+        const otherProviderBefore = checkouts;
+        const stripePaid = await payWebsite(stripeQuote, stripeBooking, Number(stripeQuote.amount));
+        assert.equal(stripePaid.status, 200, JSON.stringify(stripePaid.body));
+        assert.equal(stripeSessions, sessionsBefore + 1, "the payment is created at Stripe");
+        assert.equal(checkouts, otherProviderBefore, "and nowhere else");
+        assert.equal(
+          lastStripeUnitAmountPence,
+          Math.round(Number(stripeQuote.amount) * 100),
+          "Stripe is asked for exactly the amount the customer agreed",
+        );
+
+        await reset({ production: true });
+        const laterBooking = bookingFor("14:00");
+        useStripe(laterBooking.customerEmail);
+        const laterQuote = await quote("14:00");
+        await cancelParent();
+        const sessionsAt = stripeSessions;
+        const stripeRefused = await payWebsite(laterQuote, laterBooking, Number(laterQuote.amount));
+        assert.equal(stripeRefused.status, 409, JSON.stringify(stripeRefused.body));
+        assert.equal(stripeRefused.body.code, "fare_mismatch");
+        assert.equal(stripeRefused.body.serverAmountGbp, Number(laterQuote.emptyRunNormalAmountGbp));
+        assert.equal(stripeSessions, sessionsAt, "a special price that has ended never reaches Stripe");
+      } finally {
+        useStripe(null);
+      }
+      console.log("OK  valid, cancelled, switched off, unverifiable, pre-fix receipt, changed amount, Stripe branch");
     }
 
     console.log("\n=== 4. Website without a signed quote: the discount is worked out again at payment ===");
