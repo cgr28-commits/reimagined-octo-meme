@@ -486,7 +486,6 @@ async function main() {
   return failed ? 1 : 0;
 }
 
-process.exitCode = await main();
 
 // ── Helpers shared with scripts/preview-sandbox-journey.mjs (copied unchanged) ──
 
@@ -618,3 +617,4 @@ async function describeFrames(page) {
   return lines.join("\n").slice(0, 6000);
 }
 
+process.exitCode = await main();
