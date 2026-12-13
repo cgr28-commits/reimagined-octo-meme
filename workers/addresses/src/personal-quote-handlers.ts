@@ -29,6 +29,7 @@ import {
 import { resolveAirportTransferIntent } from "../shared/airport-transfer-intent";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv } from "./main-quote-pricing";
+import { normalizeEmptyRunPriceSnapshot, type EmptyRunPriceSnapshot } from "../shared/empty-run-record";
 import {
   createPersonalQuote,
   deactivatePersonalQuote,
@@ -434,6 +435,8 @@ export async function resolvePersonalQuoteForPayment(
       oneWayAgreedAmount: number;
       /** Live-priced quotes: the public quote tool's price before the discount. */
       websiteTransferGbp?: number;
+      /** Set when the live price is an Empty Run special price (kept on the booking for the owner). */
+      emptyRun?: EmptyRunPriceSnapshot;
       discountGbp?: number;
       expressDropOffSelected: boolean;
       expressDropOffFee: number;
@@ -525,6 +528,8 @@ export async function resolvePersonalQuoteForPayment(
       return { ok: false, error: priced.message, status: priced.status >= 500 ? 503 : 409 };
     }
     const applied = applyPersonalQuoteDiscount(priced.amount, stored);
+    // Priced a moment ago by the public quote tool, so a special price here is current.
+    const liveEmptyRun = normalizeEmptyRunPriceSnapshot(priced.payload.emptyRunSnapshot);
     const amount = composeFareWithExpressDropOff({
       transferFareGbp: applied.transferGbp,
       expressDropOffFeeGbp: expressFields.expressDropOffFee,
@@ -539,6 +544,7 @@ export async function resolvePersonalQuoteForPayment(
       oneWayAgreedAmount: applied.transferGbp,
       websiteTransferGbp: applied.websiteTransferGbp,
       discountGbp: applied.discountGbp,
+      ...(liveEmptyRun ? { emptyRun: liveEmptyRun } : {}),
       expressDropOffSelected: expressFields.expressDropOffSelected,
       expressDropOffFee: expressFields.expressDropOffFee,
       expressDropOffAirport: expressFields.expressDropOffAirport,

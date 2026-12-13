@@ -513,6 +513,24 @@ function BookQuoteInner() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start payment");
       setPaying(false);
+      // The stored price may have changed (for example a special price that has ended).
+      // Show the current price, so the amount on screen is always the amount that would be paid.
+      void showCurrentPriceAfterPaymentError(quote);
+    }
+  }
+
+  async function showCurrentPriceAfterPaymentError(shown: QuickQuotePublicSummary) {
+    try {
+      const latest = await fetchQuickQuoteById(shown.id);
+      if (
+        latest.quotedAmountLabel !== shown.quotedAmountLabel ||
+        latest.priceChange?.previousAmountLabel !== shown.priceChange?.previousAmountLabel
+      ) {
+        setQuote(latest);
+        setPriceUpdatedFrom(null);
+      }
+    } catch {
+      // Keep the page as it is; the message above already tells the customer what happened.
     }
   }
 
@@ -570,6 +588,12 @@ function BookQuoteInner() {
         ) : priceUpdatedFrom ? (
           <p className="mt-2 text-sm text-white/70" role="status">
             Price updated for your new pickup time (was {priceUpdatedFrom}). Night, weekend and holiday times can change the fare.
+          </p>
+        ) : quote.priceChange?.reason === "special_price_ended" ? (
+          <p className="mt-2 text-balance text-sm text-white/70" role="status" data-special-price-ended>
+            {/* A non-breaking space keeps "(was £185)" on one line without a separate element. */}
+            The special price for this time is no longer available (was{"\u00A0"}
+            {quote.priceChange.previousAmountLabel}). Please check the price above before you pay.
           </p>
         ) : null}
         {expressSelection.eligible && expressSelection.airportCode ? (

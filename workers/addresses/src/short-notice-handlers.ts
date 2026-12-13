@@ -116,6 +116,7 @@ import { routeToEmailCentre, sendCentralEmail, type EmailCentreDeps, type EmailC
 import { buildShortNoticeDeclinedBrandedEmail, SHORT_NOTICE_DECLINED_EMAIL_TYPE } from "../shared/transactional-emails-branded";
 import { sendJourneyEmailViaCentre } from "./journey-email-centre";
 import { emailCentreDeps } from "./email-centre-wiring";
+import { timeSuggestionRuleForLeg } from "../shared/airport-time-safety";
 import { buildShortNoticeRequestReceivedBrandedEmail, SHORT_NOTICE_RECEIVED_EMAIL_TYPE } from "../shared/short-notice-received-branded";
 
 import {
@@ -1579,6 +1580,10 @@ export async function handleOwnerApproveShortNotice(
  * Owner: offer an alternative pickup date/time (email only — no payment / SumUp).
  * Also used for “Change offered time”.
  */
+/** Shown to the owner when he tries to offer a different time on an airport collection. */
+export const AIRPORT_COLLECTION_OFFER_PAUSED_MESSAGE =
+  "Offering a different time on an airport collection is paused: it would replace the customer's flight arrival time. Approve or decline the request, or message the customer.";
+
 export async function handleOwnerOfferAlternativeTime(
   request: Request,
   env: ShortNoticeEnv,
@@ -1622,6 +1627,19 @@ export async function handleOwnerOfferAlternativeTime(
   }
   if (existing.status === "SHORT_NOTICE_APPROVED") {
     return { error: "Booking is already approved for payment.", status: 409 };
+  }
+  // Phase 0 (Empty Run safety fix): a booking holds one time. On an airport collection that time
+  // is the flight arrival, so an offered time would overwrite it. Paused until flight arrival and
+  // collection time are stored separately; approve or decline as usual meanwhile.
+  if (
+    timeSuggestionRuleForLeg({
+      pickupLabel: existing.booking.pickupLabel,
+      dropoffLabel: existing.booking.dropoffLabel,
+      airportCode: existing.booking.airportCode ?? null,
+      isFromAirport: typeof existing.booking.isFromAirport === "boolean" ? existing.booking.isFromAirport : null,
+    }) === "none"
+  ) {
+    return { error: AIRPORT_COLLECTION_OFFER_PAUSED_MESSAGE, status: 409 };
   }
   if (
     existing.status !== "SHORT_NOTICE_AWAITING_APPROVAL" &&

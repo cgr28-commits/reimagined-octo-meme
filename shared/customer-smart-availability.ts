@@ -24,6 +24,7 @@ import {
   EXECUTIVE_RESOURCE_UNAVAILABLE_MESSAGE,
   MINIBUS_RESOURCE_UNAVAILABLE_MESSAGE,
 } from "./availability-resource";
+import { filterSuggestedTimes, timeSuggestionRuleForLeg, type TimeSuggestionRule } from "./airport-time-safety";
 
 export const CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE =
   "Unfortunately, we’re not available at that time.";
@@ -447,6 +448,19 @@ export function shouldBypassSmartAvailabilityHardBlockForShortNotice(
   return isWithinMinimumBookingNotice(tripDate, tripTime, now, noticeHours);
 }
 
+/**
+ * Which nearby times a customer may be shown for one leg of their booking (Phase 0 airport
+ * time safety). Leg 0 is the outbound journey; a return leg is never offered other times
+ * because the customer pages can only apply a chosen time to the outbound pickup.
+ */
+export function customerAlternativeTimeRule(
+  legIndex: number,
+  requested: Pick<SmartRequestedJourney, "pickupLabel" | "dropoffLabel" | "airportCode" | "isFromAirport">,
+): TimeSuggestionRule {
+  if (legIndex !== 0) return "none";
+  return timeSuggestionRuleForLeg(requested);
+}
+
 export function decideCustomerSmartAvailabilityGate(input: {
   enforce: boolean;
   booking: CustomerBookingAvailabilityInput;
@@ -513,7 +527,7 @@ export function decideCustomerSmartAvailabilityGate(input: {
   let requestOnly = false;
   const clash = input.config.bookingClash ?? DEFAULT_BOOKING_CLASH_SETTINGS;
   const standardResource = resource !== "minibus" && resource !== "executive";
-  for (const requested of journeys) {
+  for (const [legIndex, requested] of journeys.entries()) {
     let decision = evaluateCustomerSmartAvailability({
       requested,
       occupied: input.occupied,
@@ -551,7 +565,15 @@ export function decideCustomerSmartAvailabilityGate(input: {
     if (!decision.available) {
       let alternativeTimes: CustomerPublicAlternativeTime[] = [];
       let suggestion = decision;
-      if (input.offerAlternatives === true) {
+      // Airport time safety (Phase 0): the public result carries no leg, and every customer
+      // page applies a chosen time to the outbound pickup. So nearby times are offered only
+      // for the outbound leg, and never for an airport collection, whose time is the flight
+      // arrival time.
+      const suggestionRule = customerAlternativeTimeRule(legIndex, requested);
+      const searchedAlternatives = input.offerAlternatives === true;
+      /** Free times found near the one asked for, before the airport rule is applied. */
+      let freeNearbyTimes = 0;
+      if (searchedAlternatives) {
         suggestion = evaluateCustomerSmartAvailability({
           requested,
           occupied: input.occupied,
@@ -562,7 +584,7 @@ export function decideCustomerSmartAvailabilityGate(input: {
           searchAlternatives: true,
           now: input.now,
         });
-        alternativeTimes = confirmedCustomerAlternativeTimes({
+        const confirmed = confirmedCustomerAlternativeTimes({
           requested,
           occupied: input.occupied,
           rules: input.rules,
@@ -572,8 +594,13 @@ export function decideCustomerSmartAvailabilityGate(input: {
           candidates: suggestion.alternatives,
           now: input.now,
         });
+        freeNearbyTimes = confirmed.length;
+        alternativeTimes = filterSuggestedTimes(suggestionRule, confirmed);
       }
-      const searchedAlternatives = input.offerAlternatives === true;
+      // "No times left today" is said only when the search found nothing free. When free times
+      // exist but may not be offered (an airport collection or a return leg), the plain
+      // "not available at that time" message is used and no list is shown.
+      const noTimesLeft = searchedAlternatives && freeNearbyTimes === 0;
       const minibusBlocked = resource === "minibus";
       const executiveBlocked = resource === "executive";
       return {
@@ -586,7 +613,7 @@ export function decideCustomerSmartAvailabilityGate(input: {
             ? EXECUTIVE_RESOURCE_UNAVAILABLE_MESSAGE
           : alternativeTimes.length
             ? customerUnavailableAtTimeMessage(requested.tripTime)
-            : searchedAlternatives
+            : noTimesLeft
               ? CUSTOMER_SMART_AVAILABILITY_NO_TIMES_LEFT_MESSAGE
               : CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE,
         reason: suggestion.reason,

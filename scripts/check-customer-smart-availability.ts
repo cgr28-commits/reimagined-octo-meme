@@ -100,6 +100,19 @@ const bfsToCity = {
   isFromAirport: true,
 };
 
+/**
+ * The same drive from an ordinary address beside the airport. Airport time safety (Phase 0,
+ * 12 Dec 2026): an airport collection is never offered another time, because its time is the
+ * flight arrival time. Nearby-time checks therefore use this journey.
+ */
+const HOUSE_PICKUP_LABEL = "Example Farm, Templepatrick";
+const houseToCityJourney = {
+  ...bfsToCity,
+  pickupLabel: HOUSE_PICKUP_LABEL,
+  airportCode: undefined,
+  isFromAirport: undefined,
+};
+
 console.log("=== Signed-off customer flags ===");
 {
   assert.equal(DEFAULT_SMART_OPS_CONFIG.flags.smartAvailability, true);
@@ -551,9 +564,31 @@ console.log("\n=== Alternative suggestions are engine-validated and preview-only
   assert.equal(withoutAlts.blocked, true);
   assert.equal(withoutAlts.alternativeTimes.length, 0);
 
-  const withAlts = decideCustomerSmartAvailabilityGate({
+  // Airport time safety (Phase 0, 12 Dec 2026): booking0533 is an airport collection, so its
+  // time is the flight arrival time. It is still blocked, but no other time is offered.
+  const airportCollection = decideCustomerSmartAvailabilityGate({
     enforce: true,
     booking: booking0533,
+    occupied: [larneAt0700],
+    config,
+    offerAlternatives: true,
+    now: NOW,
+  });
+  assert.equal(airportCollection.blocked, true);
+  assert.equal(airportCollection.alternativeTimes.length, 0, "an airport collection is never offered another time");
+  assert.equal(airportCollection.customerMessage, CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE);
+
+  // The same clash for a pickup at an ordinary address still offers nearby times.
+  const houseToCity = houseToCityJourney;
+  const houseBooking0533 = {
+    ...booking0533,
+    pickupLabel: houseToCity.pickupLabel,
+    airportCode: undefined,
+    isFromAirport: undefined,
+  };
+  const withAlts = decideCustomerSmartAvailabilityGate({
+    enforce: true,
+    booking: houseBooking0533,
     occupied: [larneAt0700],
     config,
     offerAlternatives: true,
@@ -566,7 +601,7 @@ console.log("\n=== Alternative suggestions are engine-validated and preview-only
   assert.ok(!withAlts.alternativeTimes.some((item) => item.tripTime === "05:33"));
   for (const option of withAlts.alternativeTimes) {
     const check = evaluateCustomerSmartAvailability({
-      requested: { ...bfsToCity, tripDate: option.tripDate, tripTime: option.tripTime },
+      requested: { ...houseToCity, tripDate: option.tripDate, tripTime: option.tripTime },
       occupied: [larneAt0700],
       config,
       searchAlternatives: false,
@@ -586,7 +621,7 @@ console.log("\n=== Alternative suggestions are engine-validated and preview-only
   const selected = withAlts.alternativeTimes[0];
   const afterTap = decideCustomerSmartAvailabilityGate({
     enforce: true,
-    booking: { ...booking0533, tripDate: selected.tripDate, tripTime: selected.tripTime },
+    booking: { ...houseBooking0533, tripDate: selected.tripDate, tripTime: selected.tripTime },
     occupied: [larneAt0700],
     config,
     offerAlternatives: true,
@@ -760,6 +795,25 @@ console.log("\n=== Owner rest-of-day / full-day blocks offer Choose another date
   const bookingConflict = decideCustomerSmartAvailabilityGate({
     enforce: true,
     booking: {
+      pickupLabel: HOUSE_PICKUP_LABEL,
+      dropoffLabel: bfsToCity.dropoffLabel,
+      tripDate: MONDAY,
+      tripTime: "05:33",
+      routeDurationMinutes: 30,
+      pickupLat: BFS.lat,
+      pickupLng: BFS.lng,
+      dropoffLat: BELFAST.lat,
+      dropoffLng: BELFAST.lng,
+    },
+    occupied: [larneAt0700],
+    config,
+    offerAlternatives: true,
+    now: NOW,
+  });
+  // The same request as an airport collection: still blocked, never offered another time.
+  const bookingConflictAirportCollection = decideCustomerSmartAvailabilityGate({
+    enforce: true,
+    booking: {
       pickupLabel: bfsToCity.pickupLabel,
       dropoffLabel: bfsToCity.dropoffLabel,
       tripDate: MONDAY,
@@ -777,6 +831,9 @@ console.log("\n=== Owner rest-of-day / full-day blocks offer Choose another date
     offerAlternatives: true,
     now: NOW,
   });
+  assert.equal(bookingConflictAirportCollection.blocked, true);
+  assert.equal(bookingConflictAirportCollection.alternativeTimes.length, 0, "an airport collection is never offered another time");
+  assert.equal(bookingConflictAirportCollection.customerMessage, CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE);
   assert.equal(bookingConflict.blocked, true);
   assert.ok(bookingConflict.alternativeTimes.length >= 1, "ordinary booking conflict still offers same-day times");
   assert.equal(bookingConflict.customerMessage, customerUnavailableAtTimeMessage("05:33"));
@@ -796,6 +853,25 @@ console.log("\n=== Owner rest-of-day / full-day blocks offer Choose another date
   const dublinMorningGate = decideCustomerSmartAvailabilityGate({
     enforce: true,
     booking: {
+      pickupLabel: HOUSE_PICKUP_LABEL,
+      dropoffLabel: bfsToCity.dropoffLabel,
+      tripDate: SUNDAY_27,
+      tripTime: "07:20",
+      routeDurationMinutes: 30,
+      pickupLat: BFS.lat,
+      pickupLng: BFS.lng,
+      dropoffLat: BELFAST.lat,
+      dropoffLng: BELFAST.lng,
+    },
+    occupied: [dublinAt0545],
+    config,
+    offerAlternatives: true,
+    now: BEFORE_27,
+  });
+  // The same request as an airport collection: still blocked, never offered another time.
+  const dublinMorningGateAirportCollection = decideCustomerSmartAvailabilityGate({
+    enforce: true,
+    booking: {
       pickupLabel: bfsToCity.pickupLabel,
       dropoffLabel: bfsToCity.dropoffLabel,
       tripDate: SUNDAY_27,
@@ -813,13 +889,18 @@ console.log("\n=== Owner rest-of-day / full-day blocks offer Choose another date
     offerAlternatives: true,
     now: BEFORE_27,
   });
+  assert.equal(dublinMorningGateAirportCollection.blocked, true);
+  assert.equal(dublinMorningGateAirportCollection.alternativeTimes.length, 0, "an airport collection is never offered another time");
+  assert.equal(dublinMorningGateAirportCollection.customerMessage, CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE);
   assert.equal(dublinMorningGate.blocked, true, "07:20 must stay rejected while the Dublin job is still occupying");
   assert.ok(
     dublinMorningGate.alternativeTimes.length >= 1,
     "once the Dublin job plus repositioning ends, later same-day times must be offered",
   );
   assert.ok(
-    dublinMorningGate.alternativeTimes.every((item) => item.tripDate === SUNDAY_27 && item.tripTime >= "12:50"),
+    // An ordinary-address pickup is ready 30 minutes sooner than an airport collection (no
+    // airport pickup buffer), so its first free slot is 12:20 where the airport one was 12:50.
+    dublinMorningGate.alternativeTimes.every((item) => item.tripDate === SUNDAY_27 && item.tripTime >= "12:20"),
     `later slots must be after the Dublin occupied window, got ${dublinMorningGate.alternativeTimes.map((item) => item.tripTime).join(",")}`,
   );
   assert.equal(dublinMorningGate.customerMessage, customerUnavailableAtTimeMessage("07:20"));
@@ -835,6 +916,26 @@ console.log("\n=== Owner rest-of-day / full-day blocks offer Choose another date
   });
   assert.ok(afternoonBlock);
   const partialGate = decideCustomerSmartAvailabilityGate({
+    enforce: true,
+    booking: {
+      pickupLabel: HOUSE_PICKUP_LABEL,
+      dropoffLabel: bfsToCity.dropoffLabel,
+      tripDate: MONDAY,
+      tripTime: "14:00",
+      routeDurationMinutes: 30,
+      pickupLat: BFS.lat,
+      pickupLng: BFS.lng,
+      dropoffLat: BELFAST.lat,
+      dropoffLng: BELFAST.lng,
+    },
+    occupied: [],
+    rules: afternoonBlock ? [afternoonBlock] : [],
+    config,
+    offerAlternatives: true,
+    now: NOW,
+  });
+  // The same request as an airport collection: still blocked, never offered another time.
+  const partialGateAirportCollection = decideCustomerSmartAvailabilityGate({
     enforce: true,
     booking: {
       pickupLabel: bfsToCity.pickupLabel,
@@ -855,6 +956,9 @@ console.log("\n=== Owner rest-of-day / full-day blocks offer Choose another date
     offerAlternatives: true,
     now: NOW,
   });
+  assert.equal(partialGateAirportCollection.blocked, true);
+  assert.equal(partialGateAirportCollection.alternativeTimes.length, 0, "an airport collection is never offered another time");
+  assert.equal(partialGateAirportCollection.customerMessage, CUSTOMER_SMART_AVAILABILITY_UNAVAILABLE_MESSAGE);
   assert.equal(partialGate.blocked, true);
   assert.ok(partialGate.alternativeTimes.length >= 1, "partial block still offers genuine times that day");
   assert.ok(partialGate.alternativeTimes.every((item) => item.tripDate === MONDAY));
@@ -864,7 +968,7 @@ console.log("\n=== Owner rest-of-day / full-day blocks offer Choose another date
   );
   for (const option of partialGate.alternativeTimes) {
     const check = evaluateCustomerSmartAvailability({
-      requested: { ...bfsToCity, tripDate: option.tripDate, tripTime: option.tripTime },
+      requested: { ...houseToCityJourney, tripDate: option.tripDate, tripTime: option.tripTime },
       occupied: [],
       rules: afternoonBlock ? [afternoonBlock] : [],
       config,
@@ -1035,7 +1139,6 @@ console.log("\n=== Public booking/payment routes cannot bypass the worker gate =
     "src/components/QuoteCard.tsx",
     "src/app/book-quote/BookQuoteCustomerClient.tsx",
     "src/app/personal-quote/PersonalQuoteCustomerClient.tsx",
-    "src/app/quote/SavedQuoteCustomerClient.tsx",
     "src/app/pay/a2a-quote/A2aQuotePayClient.tsx",
     "src/app/pay/short-notice/ShortNoticePayClient.tsx",
   ];
@@ -1052,10 +1155,15 @@ console.log("\n=== Public booking/payment routes cannot bypass the worker gate =
     read("src/app/book-quote/BookQuoteCustomerClient.tsx"),
     /useCustomerSmartAvailabilityPreflight/,
   );
-  assert.match(
-    read("src/app/quote/SavedQuoteCustomerClient.tsx"),
-    /useCustomerSmartAvailabilityPreflight/,
-  );
+  // The saved-quote page no longer takes payment itself: a held price goes to the fixed-price
+  // booking page and any other saved quote is restored into the booking form. Both are in the
+  // list above, so a saved quote cannot bypass the gate. (Repaired 12 Dec 2026: this check
+  // still expected the page to start a payment, so the script stopped here on main.)
+  const savedQuotePage = read("src/app/quote/SavedQuoteCustomerClient.tsx");
+  assert.doesNotMatch(savedQuotePage, /createPaymentCheckout/, "the saved-quote page must not start a payment itself");
+  assert.match(savedQuotePage, /held\?\.bookingUrl/, "a held price is sent to the fixed-price booking page");
+  assert.match(savedQuotePage, /<HeroSlideshow/, "other saved quotes are restored into the booking form");
+  assert.match(savedQuotePage, /restore=\{\{/);
   assert.match(
     read("src/app/personal-quote/PersonalQuoteCustomerClient.tsx"),
     /useCustomerSmartAvailabilityPreflight/,

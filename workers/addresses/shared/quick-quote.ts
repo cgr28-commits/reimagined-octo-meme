@@ -18,6 +18,7 @@ import {
   type ExpressDropOffPersistedFields,
   type ExpressDropOffSelection,
 } from "./express-drop-off";
+import type { EmptyRunPriceSnapshot } from "./empty-run-record";
 
 /** Saloon / Estate public-style capacity (instant quote band). */
 export const QUICK_QUOTE_SALOON_MAX_PASSENGERS = INSTANT_QUOTE_MAX_PASSENGERS; // 4
@@ -144,6 +145,24 @@ export type QuickQuoteRecord = {
   paymentReference?: string;
   paidAt?: string;
   createdByOwner?: boolean;
+  /**
+   * Present when the stored fare is an Empty Run special price (Phase 0 safety fix). It lets
+   * the Worker check, before the price is shown again or charged, that the empty journey
+   * behind it still exists. Never sent to the browser. Quotes created before the fix have
+   * none and keep their stored fare.
+   */
+  emptyRun?: EmptyRunPriceSnapshot;
+  /**
+   * Set when a special price ended and this quote was re-priced before payment. The customer
+   * page shows the change, and payment is refused while their page still shows the old price.
+   */
+  specialPriceEnded?: QuickQuoteSpecialPriceEnded;
+};
+
+export type QuickQuoteSpecialPriceEnded = {
+  at: string;
+  previousAmount: number;
+  previousAmountLabel: string;
 };
 
 export type QuickQuotePublicSummary = {
@@ -155,6 +174,8 @@ export type QuickQuotePublicSummary = {
   quotedAmountLabel: string;
   journey: QuickQuoteJourney;
   pricingSource?: QuickQuotePriceSource;
+  /** The price is no longer the one first quoted, and why. Shown to the customer before they pay. */
+  priceChange?: { reason: "special_price_ended"; previousAmountLabel: string };
 };
 
 export function quickQuoteKey(id: string): string {
@@ -255,6 +276,14 @@ export function toQuickQuotePublicSummary(record: QuickQuoteRecord): QuickQuoteP
     quotedAmountLabel: record.quotedAmountLabel,
     journey: record.journey,
     pricingSource: record.pricingSource,
+    ...(record.specialPriceEnded?.previousAmountLabel
+      ? {
+          priceChange: {
+            reason: "special_price_ended" as const,
+            previousAmountLabel: record.specialPriceEnded.previousAmountLabel,
+          },
+        }
+      : {}),
   };
 }
 

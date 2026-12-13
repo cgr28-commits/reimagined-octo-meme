@@ -96,6 +96,7 @@ import { buildCancellationRefundBrandedEmail, CANCELLATION_EMAIL_TYPE, REFUND_EM
 import { routeToEmailCentre, type EmailCentreEnv } from "./email-centre";
 import { sendJourneyEmailViaCentre } from "./journey-email-centre";
 import { emailCentreDeps } from "./email-centre-wiring";
+import { readEmptyRunBookingFields } from "../shared/empty-run-record";
 
 /** Cancellation / refund confirmation via the Email Centre: no time limit (the customer must get it). */
 function sendRefundEmailViaCentre(
@@ -243,6 +244,14 @@ async function persistRecord(
       await reassessSmartReturnsForCancelledParent(env.TRACKING_STORE, record.paymentReference);
     } catch {
       // Fail-open: cancellation must not depend on Smart Return reassessment.
+    }
+    try {
+      // Empty Run: close unpaid special-price payment pages that rest on this booking, and alert
+      // the owner about confirmed discounted bookings (their price stands).
+      const { onEmptyRunSourceCancelled } = await import("./empty-run-dependents");
+      await onEmptyRunSourceCancelled(env as never, record);
+    } catch {
+      // Fail-open: cancellation must not depend on this.
     }
   }
 }
@@ -2446,6 +2455,8 @@ export async function savePaidBookingRecordFromConfirm(input: {
             : {}),
         }
       : {}),
+    // Empty Run special price: kept for the owner's records (validated; absent on other bookings).
+    ...readEmptyRunBookingFields(input.booking),
     ...(typeof input.booking.outboundFare === "number" &&
     Number.isFinite(input.booking.outboundFare) &&
     input.booking.outboundFare > 0 &&
@@ -2460,6 +2471,16 @@ export async function savePaidBookingRecordFromConfirm(input: {
   };
 
   await savePaidBookingRecord(input.env.TRACKING_STORE, record);
+  if (readEmptyRunBookingFields(record).emptyRunSourceBookingId) {
+    try {
+      // Empty Run: record it against its source booking; alert the owner at once if that
+      // booking was cancelled while this customer was paying (the agreed price stands).
+      const { recordEmptyRunBookingConfirmed } = await import("./empty-run-dependents");
+      await recordEmptyRunBookingConfirmed(input.env as never, record);
+    } catch {
+      // Never blocks a confirmed payment.
+    }
+  }
   // Opaque manage-booking token (metadata only — does not burn free amendment quota).
   const withToken = await ensureManageBookingToken(input.env.TRACKING_STORE, {
     ...record,

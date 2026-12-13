@@ -527,13 +527,20 @@ async function main() {
     return source.slice(start, start + 800);
   }
   const hook = read("src/lib/use-customer-smart-availability-preflight.ts");
-  const saved = preflightCall(read("src/app/quote/SavedQuoteCustomerClient.tsx"));
+  // The saved-quote page no longer runs its own availability check: a held price goes to the
+  // fixed-price booking page and any other saved quote is restored into the booking form,
+  // and both of those pass the vehicle (checked below). (Repaired 12 Dec 2026: this check
+  // still looked for the old call on the saved-quote page, so the script stopped here on main.)
+  const savedQuotePage = read("src/app/quote/SavedQuoteCustomerClient.tsx");
+  assert.doesNotMatch(savedQuotePage, /useCustomerSmartAvailabilityPreflight\(/);
+  assert.match(savedQuotePage, /held\?\.bookingUrl/);
+  assert.match(savedQuotePage, /<HeroSlideshow/);
+  assert.match(savedQuotePage, /restore=\{\{/);
   const book = preflightCall(read("src/app/book-quote/BookQuoteCustomerClient.tsx"));
   const personal = preflightCall(read("src/app/personal-quote/PersonalQuoteCustomerClient.tsx"));
   assert.match(hook, /vehicle,/);
   assert.doesNotMatch(hook, /Minibus \(5–7 passengers\)/);
-  assert.match(saved, /vehicle:\s*journey\?\.vehicle \?\? ""/);
-  assert.doesNotMatch(saved, /Standard Saloon \(1–4 passengers\)/);
+  assert.doesNotMatch(savedQuotePage, /Standard Saloon \(1–4 passengers\)/);
   assert.match(book, /vehicle:\s*journey\.vehicleType/);
   assert.doesNotMatch(book, /Standard Saloon \(1–4 passengers\)/);
   assert.match(personal, /\n\s*vehicle,/);

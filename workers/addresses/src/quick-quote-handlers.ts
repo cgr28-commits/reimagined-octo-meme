@@ -65,6 +65,12 @@ import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import { roundCustomerPayableGbp, roundGbp } from "../shared/gbp";
 import { postcodeFareHasPence } from "../shared/postcode-pricing";
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
+import {
+  normalizeEmptyRunPriceSnapshot,
+  type EmptyRunLegDirection,
+  type EmptyRunPriceSnapshot,
+} from "../shared/empty-run-record";
+import { emptyRunPreviewForced, recheckEmptyRunPrice } from "./empty-run-handlers";
 
 /**
  * Whole-pound vehicle fare, as the public quote tool charges it (after any discount).
@@ -237,6 +243,8 @@ type QuickQuotePricing = {
   expressFields: ReturnType<typeof toExpressDropOffPersistedFields>;
   composed: ReturnType<typeof composeFareWithExpressDropOff>;
   ttlSeconds: number | null;
+  /** Set when the engine price is an Empty Run special price (kept on the stored quote). */
+  emptyRunSnapshot: EmptyRunPriceSnapshot | null;
 };
 
 /**
@@ -259,9 +267,12 @@ export async function createPricedQuickQuote(
 ): Promise<PricedQuickQuoteResult> {
   const priced = await priceQuickQuoteBody(body, env, meta);
   if (!priced.ok) return priced;
-  const { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds } = priced.pricing;
+  const { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot } =
+    priced.pricing;
 
   const record = await createQuickQuoteRecord(env.TRACKING_STORE, {
+    // A special price is re-checked against the live diary before it is shown again or charged.
+    ...(emptyRunSnapshot ? { emptyRun: emptyRunSnapshot } : {}),
     journey: {
       ...journey,
       vehicleType: vehicleTypeLabel,
@@ -332,6 +343,7 @@ async function priceQuickQuoteBody(
   let executivePayableIncludesAccess = false;
   /** Priced by the public quote tool: charge whole pounds like it does. Owner-typed prices stay exact. */
   let wholePoundLikeQuoteTool = false;
+  let emptyRunSnapshot: EmptyRunPriceSnapshot | null = null;
 
   if (pricingSource === "owner-manual") {
     const manual = parseQuickQuoteManualTransferFare(
@@ -378,6 +390,8 @@ async function priceQuickQuoteBody(
     }
     transferFareBeforeDiscount = quote.amount;
     vehicleTypeLabel = quote.vehicleType;
+    // The engine says when its price is an Empty Run special price, and what it rests on.
+    emptyRunSnapshot = normalizeEmptyRunPriceSnapshot(quote.payload.emptyRunSnapshot);
     // Same exception as the quote card and booking check: fixed postcode fares / the BFS
     // minimum that deliberately carry pence are charged to the penny.
     wholePoundLikeQuoteTool = !(
@@ -470,7 +484,7 @@ async function priceQuickQuoteBody(
 
   return {
     ok: true,
-    pricing: { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds },
+    pricing: { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot },
   };
 }
 
@@ -583,7 +597,7 @@ export async function handleOwnerCreateQuickQuote(
 /** GET /quick-quotes/by-id?id= — public customer lookup (no secrets). */
 export async function handlePublicQuickQuoteLookup(
   request: Request,
-  env: { TRACKING_STORE?: KVNamespace },
+  env: { TRACKING_STORE?: KVNamespace; SITE_ORIGIN?: string; GOOGLE_PLACES_API_KEY?: string } & NonNullable<MainQuoteEnv>,
   origin: string | null,
 ): Promise<Response> {
   if (request.method === "OPTIONS") {
@@ -632,7 +646,24 @@ export async function handlePublicQuickQuoteLookup(
     return json({ error: "This quote is no longer available." }, 410, origin);
   }
 
-  return json({ ok: true, quote: toQuickQuotePublicSummary(record) }, 200, origin);
+  // Empty Run special price (Phase 0): never show a special price that can no longer be
+  // honoured. If it ended, the quote is re-priced and the page says so. If the check cannot
+  // run, the quote is shown as stored and payment makes the same check again.
+  let current = record;
+  if (record.emptyRun != null) {
+    try {
+      const store = env.TRACKING_STORE;
+      const checked = await refreshQuickQuoteSpecialPrice(record, { ...env, TRACKING_STORE: store });
+      if (checked.outcome === "repriced" || (checked.outcome === "valid" && checked.save)) {
+        await saveQuickQuote(store, checked.record);
+        current = checked.record;
+      }
+    } catch (error) {
+      console.warn("[quick-quote] special price check failed on lookup", error instanceof Error ? error.message : error);
+    }
+  }
+
+  return json({ ok: true, quote: toQuickQuotePublicSummary(current) }, 200, origin);
 }
 
 export type QuickQuoteSchedule = {
@@ -715,6 +746,7 @@ export async function rescheduleQuickQuote(
     ...(j.returnJourney ? { returnDate: next.returnDate, returnTime: next.returnTime } : {}),
   };
   let calculated: number | null = null;
+  let emptyRunSnapshot: EmptyRunPriceSnapshot | null = null;
   if (record.pricingSource === "website-pricing-engine") {
     const priced = await priceQuickQuoteBody(
       {
@@ -726,9 +758,17 @@ export async function rescheduleQuickQuote(
       env,
       { createdByOwner: false },
     );
-    if (priced.ok) calculated = priced.pricing.discounted.calculatedFare;
+    if (priced.ok) {
+      calculated = priced.pricing.discounted.calculatedFare;
+      emptyRunSnapshot = priced.pricing.emptyRunSnapshot;
+    }
   }
   if (calculated == null) {
+    // A special price belongs to one pickup time. It is never carried to another time by
+    // scaling: without the engine the price cannot be confirmed, so nothing changes.
+    if (record.emptyRun) {
+      return { ok: false, status: 503, error: "We couldn't update the price for that time. Please try again." };
+    }
     const pricing = await loadOwnerPricingOrDefault(env);
     const base =
       typeof record.calculatedAmount === "number" && Number.isFinite(record.calculatedAmount)
@@ -758,11 +798,98 @@ export async function rescheduleQuickQuote(
       discountType: discounted.discountType,
       discountValue: discounted.discountValue,
       discountAmount: discounted.discountAmount,
+      // The new price carries its own special-price record, or none.
+      emptyRun: emptyRunSnapshot ?? undefined,
+      specialPriceEnded: undefined,
       // Any unpaid SumUp session was for the old price.
       status: "open",
       checkoutId: undefined,
       checkoutReference: undefined,
       paymentUrl: undefined,
+    },
+  };
+}
+
+export type QuickQuoteSpecialPriceCheck =
+  /** The stored fare is not a special price (or the quote predates the check). Nothing to do. */
+  | { outcome: "none"; record: QuickQuoteRecord }
+  /** The price still stands. `save` is set when the record of what it rests on was refreshed. */
+  | {
+      outcome: "valid";
+      record: QuickQuoteRecord;
+      sourceBookingId?: string;
+      direction?: EmptyRunLegDirection;
+      save?: boolean;
+    }
+  /** The special price ended. `record` is the quote at today's price (not yet saved). */
+  | { outcome: "repriced"; record: QuickQuoteRecord; previousAmount: number }
+  /** The check or the new price could not be worked out. The quote must not be charged as it is. */
+  | { outcome: "unverified"; record: QuickQuoteRecord; reason: string };
+
+/**
+ * Empty Run special price on a stored quote link (Phase 0 safety fix).
+ *
+ * Before the price is shown again or charged, confirm the empty journey behind it still
+ * exists. If it does not, re-price the quote for the same journey and time with the public
+ * quote tool (keeping any discount on the quote) and mark the change, so the customer sees the
+ * new price and has to agree to it. Paid quotes and quotes without a special price are untouched.
+ */
+export async function refreshQuickQuoteSpecialPrice(
+  record: QuickQuoteRecord,
+  env: { TRACKING_STORE: KVNamespace; SITE_ORIGIN?: string; GOOGLE_PLACES_API_KEY?: string } & NonNullable<MainQuoteEnv>,
+  now = new Date(),
+): Promise<QuickQuoteSpecialPriceCheck> {
+  if (record.status === "paid" || record.emptyRun == null) return { outcome: "none", record };
+  const snapshot = normalizeEmptyRunPriceSnapshot(record.emptyRun);
+  if (!snapshot) return { outcome: "unverified", record, reason: "unreadable_record" };
+  const j = record.journey;
+  const outboundDate = String(j.outboundDate ?? "").trim();
+  const outboundTime = String(j.outboundTime ?? "").trim();
+  const recheck = await recheckEmptyRunPrice({
+    store: env.TRACKING_STORE,
+    snapshot,
+    tripDate: outboundDate,
+    tripTime: outboundTime,
+    returnJourney: Boolean(j.returnJourney),
+    forceEnabled: emptyRunPreviewForced(env),
+    now,
+  });
+  if (recheck.status === "valid") {
+    return {
+      outcome: "valid",
+      record,
+      ...(recheck.sourceBookingId ? { sourceBookingId: recheck.sourceBookingId } : {}),
+      ...(recheck.direction ? { direction: recheck.direction } : {}),
+    };
+  }
+  if (recheck.status === "unverified") return { outcome: "unverified", record, reason: recheck.reason };
+
+  // Ended: today's price for the same journey and time, from the same engine as a new quote.
+  const repriced = await rescheduleQuickQuote(
+    record,
+    {
+      outboundDate,
+      outboundTime,
+      ...(j.returnJourney && j.returnDate && j.returnTime ? { returnDate: j.returnDate, returnTime: j.returnTime } : {}),
+    },
+    env,
+  );
+  if (!repriced.ok) return { outcome: "unverified", record, reason: "reprice_failed" };
+  if (Math.abs(repriced.record.quotedAmount - record.quotedAmount) < 0.005) {
+    // Today's price is the same amount: the customer's price does not change. Keep the quote
+    // (and any payment session) as it is, with the record of what the price now rests on.
+    return { outcome: "valid", record: { ...record, emptyRun: repriced.record.emptyRun }, save: true };
+  }
+  return {
+    outcome: "repriced",
+    previousAmount: record.quotedAmount,
+    record: {
+      ...repriced.record,
+      specialPriceEnded: {
+        at: now.toISOString(),
+        previousAmount: record.quotedAmount,
+        previousAmountLabel: record.quotedAmountLabel,
+      },
     },
   };
 }

@@ -127,6 +127,12 @@ export async function closeCancelledGolfBooking(
         refundHistory: [...(paid.refundHistory ?? []), entry],
       };
       await savePaidBookingRecord(store, updated, { previousTripDate: paid.tripDate });
+      if (paid.operationalStatus !== "cancelled" && updated.operationalStatus === "cancelled") {
+        // Empty Run: same safety step as every other cancellation. Never blocks it.
+        await import("./empty-run-dependents")
+          .then(({ onEmptyRunSourceCancelled }) => onEmptyRunSourceCancelled(env as never, updated))
+          .catch(() => undefined);
+      }
     }
     journeysCancelled += 1;
 

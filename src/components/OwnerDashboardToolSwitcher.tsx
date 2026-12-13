@@ -68,7 +68,7 @@ export const OWNER_MORE_DESTINATIONS: {
   {
     id: "empty-legs",
     label: "Empty Legs",
-    hint: "Read-only preview of return and positioning empty-leg opportunities — discounts stay OFF",
+    hint: "Empty journeys in your diary, the Empty Run discount switch and bookings paid at that price",
   },
   { id: "postcode-pricing", label: "Postcode Pricing", hint: "Fixed district-to-airport Saloon fares and the configured Estate supplement" },
   {

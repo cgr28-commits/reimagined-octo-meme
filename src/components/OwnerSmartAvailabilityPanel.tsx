@@ -18,6 +18,7 @@ import {
   type UntilShortcutId,
 } from "../../shared/smart-availability";
 import { DEFAULT_SMART_OPS_CONFIG, type SmartOpsConfig } from "../../shared/smart-ops-config";
+import { lockedFeaturesCaption } from "@/lib/locked-features-caption";
 import {
   customerAvailabilityMessage,
   evaluateSmartAvailability,
@@ -1082,9 +1083,9 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
             </label>
           ))}
         </div>
-        <p className="mt-2 text-xs text-amber-100/90">
-          Customer Smart Availability, Alternative Times, Smart Return, corridor matching and backup
-          capacity stay OFF. Shadow test mode stays ON. Fixed quotes are unchanged.
+        <p className="mt-2 text-balance text-xs text-amber-100/90" data-locked-features-caption>
+          {lockedFeaturesCaption(config.flags)} These switches are locked on this page. Fixed quotes are
+          unchanged.
         </p>
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <label className="text-xs text-white/50">

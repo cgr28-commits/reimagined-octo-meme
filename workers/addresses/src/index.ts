@@ -25,6 +25,7 @@ import {
   ownerRequestPreview,
   ownerRequestPriceUrl,
 } from "./owner-request-link";
+import { indexEmptyRunCheckout, indexEmptyRunRequest, retryEmptyRunSourceActions } from "./empty-run-dependents";
 import { supersedeEarlierCheckouts } from "./supersede-checkout";
 import { processFlightWatch } from "./flight-watch-handlers";
 import {
@@ -554,6 +555,7 @@ import {
   handlePublicQuickQuoteReschedule,
   parseQuickQuoteSchedule,
   quickQuoteScheduleChanged,
+  refreshQuickQuoteSpecialPrice,
 } from "./quick-quote-handlers";
 import {
   handleWhatsAppConnect,
@@ -586,6 +588,7 @@ import {
   isApprovedQuickQuoteStoredFare,
   isQuickQuoteExpired,
   resolveQuickQuoteCheckoutAmount,
+  toQuickQuotePublicSummary,
 } from "../shared/quick-quote";
 import {
   composeFareWithExpressDropOff,
@@ -671,7 +674,19 @@ import {
 import { applyProfitabilityProtection } from "./profitability";
 import { isPositioningChargeActive, resolvePositioningChargeGbp } from "./positioning-charge";
 import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
-import { emptyRunPreviewForced, evaluateEmptyRunSafely, handleOwnerEmptyRun, isOwnerEmptyRunPath } from "./empty-run-handlers";
+import {
+  emptyRunPreviewForced,
+  evaluateEmptyRunSafely,
+  handleOwnerEmptyRun,
+  isOwnerEmptyRunPath,
+  recheckEmptyRunPrice,
+} from "./empty-run-handlers";
+import {
+  buildEmptyRunBookingFields,
+  emptyRunPriceEndedMessage,
+  type EmptyRunBookingFields,
+  type EmptyRunRecheck,
+} from "../shared/empty-run-record";
 import {
   QUOTE_RECEIPT_REFRESH_MESSAGE,
   decideQuoteReceiptPayment,
@@ -2391,6 +2406,10 @@ async function handlePaymentRequest(
   let promoTerms: PromoTerms | null = null;
   let promoEmailHashForBooking = "";
   let emptyRunAppliedToFare = false;
+  /** Stored on the booking when it is paid at an Empty Run special price (owner records). */
+  let emptyRunBookingFields: EmptyRunBookingFields = {};
+  /** Set when a quoted special price could not be honoured, so the price-change message says why. */
+  let emptyRunPriceEnded: Extract<EmptyRunRecheck, { status: "ended" }> | null = null;
   let depositSnapshot: DepositCashSnapshot | undefined;
   let cardBalanceSnapshot:
     | { totalFare: number; depositGbp: number; balanceGbp: number; percentUsed: number }
@@ -2598,6 +2617,15 @@ async function handlePaymentRequest(
     personalQuoteCode = resolved.record.code;
     personalQuotedAmount = resolved.amount;
     amount = resolved.amount;
+    // A live-priced personal quote is priced again at this moment, so an Empty Run special
+    // price in it is current. Keep the owner's record of it (Phase 0); the price is unchanged.
+    if (resolved.emptyRun) {
+      emptyRunBookingFields = buildEmptyRunBookingFields({
+        normalAmountGbp: resolved.emptyRun.normalAmountGbp,
+        discountedAmountGbp: resolved.emptyRun.discountedAmountGbp,
+        channel: "personal_quote",
+      });
+    }
     // Customer’s final Express choice (re-resolved server-side) — never trust client fee.
     if (booking) {
       booking = {
@@ -2605,6 +2633,7 @@ async function handlePaymentRequest(
         expressDropOffSelected: resolved.expressDropOffSelected,
         expressDropOffFee: resolved.expressDropOffFee,
         expressDropOffAirport: resolved.expressDropOffAirport,
+        ...emptyRunBookingFields,
       };
     }
   } else if (quickQuoteIdRaw) {
@@ -2679,6 +2708,54 @@ async function handlePaymentRequest(
       }
     }
 
+    // Empty Run special price (Phase 0 safety fix): a stored special price is charged only
+    // while the empty journey behind it still exists. If it has ended, the quote is re-priced
+    // by the public quote tool, nothing is charged in this request, and the customer is shown
+    // the new price to agree to. Quotes without a special price are not touched.
+    {
+      const specialPrice = await refreshQuickQuoteSpecialPrice(record, { ...env, TRACKING_STORE: env.TRACKING_STORE });
+      if (specialPrice.outcome === "unverified") {
+        // Never charge a special price that could not be checked.
+        return json({ error: QUOTE_RECEIPT_REFRESH_MESSAGE, code: "quote_refresh_required" }, 409, origin);
+      }
+      if (specialPrice.outcome === "repriced") {
+        await saveQuickQuote(env.TRACKING_STORE, specialPrice.record);
+        const shown = Number(body.amount);
+        const totalNow = resolveQuickQuoteCheckoutAmount(
+          specialPrice.record,
+          parseCustomerExpressDropOffSelected(
+            body.expressDropOffSelected ?? booking?.expressDropOffSelected,
+            specialPrice.record.journey.expressDropOffSelected !== false,
+          ),
+        ).totalGbp;
+        return json(
+          {
+            error: emptyRunPriceEndedMessage(
+              Number.isFinite(shown) && shown >= 1 ? shown : specialPrice.previousAmount,
+              totalNow,
+            ),
+            code: "quick_quote_price_updated",
+            quote: toQuickQuotePublicSummary(specialPrice.record),
+          },
+          409,
+          origin,
+        );
+      }
+      if (specialPrice.outcome === "valid") {
+        if (specialPrice.save) await saveQuickQuote(env.TRACKING_STORE, specialPrice.record);
+        record = specialPrice.record;
+        if (record.emptyRun) {
+          emptyRunBookingFields = buildEmptyRunBookingFields({
+            normalAmountGbp: record.emptyRun.normalAmountGbp,
+            discountedAmountGbp: record.emptyRun.discountedAmountGbp,
+            sourceBookingId: specialPrice.sourceBookingId,
+            direction: specialPrice.direction,
+            channel: "quote_link",
+          });
+        }
+      }
+    }
+
     // Prefer locked journey from KV for fare; customer contact comes from booking.
     const j = record.journey;
 
@@ -2708,6 +2785,27 @@ async function handlePaymentRequest(
       checkoutPricing.persisted.expressDropOffFee !==
         Number(j.expressDropOffFee ?? 0) ||
       !quickQuoteAmountsEqual(nextQuotedAmount, record.quotedAmount);
+
+    // A special price on this quote ended earlier and the fare was updated. The customer's
+    // amount still never sets the charge. Here it only shows whether their page displays the
+    // updated price: if it does not, nothing is charged and they are shown the change.
+    if (record.specialPriceEnded) {
+      const shown = Number(body.amount);
+      if (!Number.isFinite(shown) || !quickQuoteAmountsEqual(shown, nextQuotedAmount)) {
+        return json(
+          {
+            error: emptyRunPriceEndedMessage(
+              Number.isFinite(shown) && shown >= 1 ? shown : record.specialPriceEnded.previousAmount,
+              nextQuotedAmount,
+            ),
+            code: "quick_quote_price_updated",
+            quote: toQuickQuotePublicSummary(record),
+          },
+          409,
+          origin,
+        );
+      }
+    }
 
     if (expressChanged) {
       // Drop any prior unpaid SumUp session so the new authoritative amount is charged.
@@ -2752,6 +2850,8 @@ async function handlePaymentRequest(
       expressDropOffAirport: checkoutPricing.persisted.expressDropOffAirport,
       // From the stored quote (event name + child seat), not the browser's label.
       tripLabel: quickQuoteTripLabel(j),
+      // Owner record of a booking paid at an Empty Run special price (Phase 0).
+      ...emptyRunBookingFields,
     };
 
     const quickQuoteClosed = await blockedOwnerNoAvailabilityResponse(env, origin, booking);
@@ -2973,6 +3073,51 @@ async function handlePaymentRequest(
         }
       }
     }
+    // Empty Run special price (Phase 0 safety fix). The signed receipt records what a special
+    // price rests on. Before anything is charged, confirm the empty journey behind it still
+    // exists: the booking that created it may have been cancelled or moved, the time may have
+    // been taken, or the owner may have switched the discount off since the quote was made.
+    if (receiptClaims?.emptyRun) {
+      const recheck = await recheckEmptyRunPrice({
+        store: env.TRACKING_STORE,
+        snapshot: receiptClaims.emptyRun,
+        tripDate: receiptClaims.outboundDate,
+        tripTime: receiptClaims.outboundTime,
+        returnJourney: receiptClaims.returnJourney,
+        forceEnabled: emptyRunPreviewForced(env),
+      });
+      if (recheck.status === "unverified") {
+        // Never charge a special price that could not be checked. The customer refreshes the quote.
+        return json({ error: QUOTE_RECEIPT_REFRESH_MESSAGE, code: "quote_refresh_required" }, 409, origin);
+      }
+      if (recheck.status === "valid") {
+        emptyRunAppliedToFare = true;
+        emptyRunBookingFields = buildEmptyRunBookingFields({
+          normalAmountGbp: receiptClaims.emptyRun.normalAmountGbp,
+          discountedAmountGbp: receiptClaims.emptyRun.discountedAmountGbp,
+          sourceBookingId: recheck.sourceBookingId,
+          direction: recheck.direction,
+          channel: "website",
+        });
+      } else {
+        // Ended. The fare that applies now replaces the receipt's fare below, and the accepted
+        // amount check then stops the payment so the customer can review the new price.
+        emptyRunPriceEnded = recheck;
+        emptyRunAppliedToFare = recheck.stillDiscounted;
+        // A discount of a different amount now applies (the owner changed its settings). It is
+        // only ever charged if the customer's accepted amount already equals it, and is then
+        // recorded like any other special price.
+        if (recheck.stillDiscounted) {
+          emptyRunBookingFields = buildEmptyRunBookingFields({
+            normalAmountGbp: receiptClaims.emptyRun.normalAmountGbp,
+            discountedAmountGbp: recheck.currentFare.amountGbp,
+            sourceBookingId: recheck.sourceBookingId,
+            direction: recheck.direction,
+            channel: "website",
+          });
+        }
+      }
+    }
     const resolvePaymentRoute = () =>
       resolveRouteOutcomeWithRetry(() =>
         resolveWorkerTripRouteMetricsForPayment({
@@ -3132,13 +3277,20 @@ async function handlePaymentRequest(
     };
 
     if (receiptClaims) {
+      // A special price that has ended is never charged: the fare that applies now is used instead.
+      const currentFare = emptyRunPriceEnded && receiptClaims.emptyRun ? emptyRunPriceEnded.currentFare : null;
       authoritativeQuote = {
-        amountGbp: receiptClaims.transferAmountGbp,
+        amountGbp:
+          currentFare && receiptClaims.emptyRun
+            ? Math.round(
+                (receiptClaims.transferAmountGbp - receiptClaims.emptyRun.discountedAmountGbp + currentFare.amountGbp) * 100,
+              ) / 100
+            : receiptClaims.transferAmountGbp,
           preserveBfsMinimumPence: Boolean(receiptClaims.preserveBfsMinimumPence),
-        journeyFareGbp: receiptClaims.journeyFareGbp,
+        journeyFareGbp: currentFare ? currentFare.journeyFareGbp : receiptClaims.journeyFareGbp,
         dublinTollsGbp: (dublinTolls?.outboundGbp ?? 0) + (booking.returnJourney ? dublinTolls?.returnGbp ?? 0 : 0),
         airportFixedCostsGbp: receiptClaims.airportFixedCostsGbp,
-        nightWeekendSurchargeGbp: receiptClaims.nightWeekendSurchargeGbp,
+        nightWeekendSurchargeGbp: currentFare ? currentFare.nightWeekendSurchargeGbp : receiptClaims.nightWeekendSurchargeGbp,
       };
     } else if (
       airportContext.isAirportToAirport &&
@@ -3324,6 +3476,13 @@ async function handlePaymentRequest(
       });
       if (emptyRun?.applied && emptyRun.fare) {
         emptyRunAppliedToFare = true;
+        emptyRunBookingFields = buildEmptyRunBookingFields({
+          normalAmountGbp: emptyRun.normalAmountGbp ?? authoritativeQuote.amountGbp,
+          discountedAmountGbp: emptyRun.fare.amountGbp,
+          sourceBookingId: emptyRun.parentJobId,
+          direction: emptyRun.direction,
+          channel: "website",
+        });
         authoritativeQuote = {
           ...authoritativeQuote,
           amountGbp: emptyRun.fare.amountGbp,
@@ -3630,8 +3789,13 @@ async function handlePaymentRequest(
       );
     }
     if (!checkoutAmountsMatch(acceptedFinalRaw, serverFinalAmountGbp)) {
+      const mismatch = buildFareMismatchPaymentError(acceptedFinalRaw, serverFinalAmountGbp);
       return json(
-        buildFareMismatchPaymentError(acceptedFinalRaw, serverFinalAmountGbp),
+        // Same response as any other price change (the page re-quotes and asks the customer to
+        // agree again); only the first sentence differs when a special price has ended.
+        emptyRunPriceEnded
+          ? { ...mismatch, error: emptyRunPriceEndedMessage(mismatch.displayedAmountGbp, mismatch.serverAmountGbp) }
+          : mismatch,
         409,
         origin,
       );
@@ -3690,6 +3854,8 @@ async function handlePaymentRequest(
       ...(breakdown.returnOfferSavingGbp > 0
         ? { returnOfferSavingGbp: breakdown.returnOfferSavingGbp }
         : {}),
+      // Owner record of a booking paid at an Empty Run special price (Phase 0).
+      ...emptyRunBookingFields,
     };
 
     const specialistPayPath = Boolean(
@@ -3936,6 +4102,10 @@ async function handlePaymentRequest(
               ? { standardWebsiteAmount: Math.round(clientStandardWebsiteAmount * 100) / 100 }
               : {}),
         });
+        if (emptyRunBookingFields.emptyRunSourceBookingId) {
+          // Empty Run: the owner is alerted before approving if the source booking is cancelled.
+          await indexEmptyRunRequest(env.TRACKING_STORE, emptyRunBookingFields.emptyRunSourceBookingId, created.record.reference);
+        }
         if (promoReservation) {
           // Held until the owner decides (or the pickup passes); same customer may move it.
           await movePromoReservation(env, promoReservation, `sn:${created.record.reference}`, promoHoldUntilPickup(booking));
@@ -4400,6 +4570,12 @@ async function handlePaymentRequest(
               cashBalanceDue: 0,
             }),
     });
+
+    // Empty Run: remember which source booking this special-price payment rests on, so the
+    // payment page can be closed at once if that booking is cancelled.
+    if (emptyRunBookingFields.emptyRunSourceBookingId) {
+      await indexEmptyRunCheckout(env.TRACKING_STORE, emptyRunBookingFields.emptyRunSourceBookingId, checkout.checkoutId);
+    }
 
     // A newer payment for a changed booking closes the customer's earlier unpaid payment
     // page, so an old link can never be paid at the old price (plain website bookings only).
@@ -7439,6 +7615,10 @@ export default {
       ctx.waitUntil(processQuoteContactFollowUps(env, new Date(event.scheduledTime), emailCentreDeps(env)).then(result => {
         if (result.sent || result.errors) console.log("Quote follow-up cron", JSON.stringify(result));
       }).catch(error => console.error("Quote follow-up cron failed", error)));
+      // Empty Run: retry closing payment pages and sending owner alerts that failed after a cancellation.
+      ctx.waitUntil(retryEmptyRunSourceActions(env).then(result => {
+        if (result.retried) console.log("Empty Run retry cron", JSON.stringify(result));
+      }).catch(error => console.error("Empty Run retry cron failed", error)));
       ctx.waitUntil(processFlightWatch(env, new Date(event.scheduledTime)).then(result => {
         if (result.checked || result.errors) console.log("Flight watch cron", JSON.stringify(result));
       }).catch(error => console.error("Flight watch cron failed", error)));
