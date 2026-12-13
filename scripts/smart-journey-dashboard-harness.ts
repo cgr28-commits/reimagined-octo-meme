@@ -135,7 +135,7 @@ export async function seed() {
 
   // Manual journeys through the owner routes, exactly as the dashboard adds them.
   const ots = await owner("POST", "/owner/smart-journey/journeys", { journey: { kind: "external_booking", externalSource: "ots", confirmed: false, label: "OTS job (still being arranged)", date: "2026-12-15", time: "15:30", from: LISBURN, to: { airportCode: "BFS" } } });
-  await owner("POST", "/owner/smart-journey/journeys", { journey: { kind: "personal", label: "Personal", date: "2026-12-15", time: "19:00", from: GLENGORMLEY, to: GLENGORMLEY } });
+  await owner("POST", "/owner/smart-journey/journeys", { journey: { kind: "personal", label: "Personal", date: "2026-12-15", time: "19:00", endTime: "21:00", from: GLENGORMLEY, to: GLENGORMLEY } });
   await owner("POST", "/owner/smart-journey/journeys", { journey: { kind: "school_run", label: "School run", date: "2026-12-14", time: "07:45", from: BELFAST, to: COLERAINE, recurrence: { weekdays: [1, 3, 5], until: "2027-01-29", skipDates: ["2026-12-24"] } } });
   await owner("POST", "/owner/smart-journey/journeys", { journey: { kind: "planned_empty", label: "Driving to Derry anyway", date: "2026-12-17", time: "10:00", from: { label: "Home", lat: 54.66598, lng: -5.97026 }, to: { airportCode: "LDY" } } });
   // The owner says the car waits in Belfast between the Armagh drop-off and the OTS job.

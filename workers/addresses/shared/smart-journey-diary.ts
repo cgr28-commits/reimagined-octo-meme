@@ -62,6 +62,11 @@ export type SjCommitment = {
   to: SjPlace;
   /** Driving minutes when the booking already holds them; otherwise the route is used. */
   drivingMinutes?: number | null;
+  /**
+   * How long the car is committed from the start time, when the owner gave an end time (e.g. a
+   * personal appointment, or a job with waiting). Used when longer than the drive.
+   */
+  durationMinutes?: number | null;
   airport?: { code: ServedAirportCode; role: "collection" | "dropoff" } | null;
   /**
    * tentative = unpaid, awaiting approval, a pending request or otherwise unconfirmed. Empty drives
@@ -239,12 +244,13 @@ export async function buildSmartJourneyDiary(input: {
     const driving = c.drivingMinutes && c.drivingMinutes > 0 ? Math.round(c.drivingMinutes) : route.minutes;
     const waitMin = c.airport?.role === "collection" ? settings.airportCollectionWaitMinutes : 0;
     const readyMin = c.airport?.role === "collection" ? Math.min(settings.airportCollectionReadyMinutes, waitMin) : 0;
+    const held = c.durationMinutes && c.durationMinutes > 0 ? Math.round(c.durationMinutes) : 0;
     timed.push({
       c,
       startMs: start.getTime(),
       // Airport collections count the full included wait: the landing time is uncertain.
-      endMs: start.getTime() + (waitMin + driving) * MIN,
-      plannedEndMs: start.getTime() + (readyMin + driving) * MIN,
+      endMs: start.getTime() + Math.max(waitMin + driving, held) * MIN,
+      plannedEndMs: start.getTime() + Math.max(readyMin + driving, held) * MIN,
       route: { ...route, minutes: driving },
       waitMin,
       readyMin,
@@ -278,8 +284,12 @@ export async function buildSmartJourneyDiary(input: {
   }) => {
     if (!m.from.point || !m.to.point || samePlace(m.from, m.to)) return null;
     const route = await routes(m.from.point, m.to.point);
+    // A drive left "as late as possible" still plans to arrive with the next job's safety margin
+    // intact (latest safe arrival), never at the pickup time itself.
+    const safeArriveMs = m.arriveLatestMs - ((m.next ?? m.followedBy) ? bufferFor(m.next ?? m.followedBy ?? null) : 0) * MIN;
     const plannedDepartMs =
-      m.plannedDepartMs ?? (m.timing === "early" ? m.departEarliestMs : m.arriveLatestMs - route.minutes * MIN);
+      m.plannedDepartMs ??
+      (m.timing === "early" ? m.departEarliestMs : Math.max(m.departEarliestMs, safeArriveMs - route.minutes * MIN));
     const plannedArriveMs = plannedDepartMs + route.minutes * MIN;
     const standsAlone = m.kind === "planned_empty";
     const provisionalReasons: string[] = [];

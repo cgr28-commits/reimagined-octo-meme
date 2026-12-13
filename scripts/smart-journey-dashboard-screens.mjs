@@ -50,7 +50,12 @@ async function run(profileName, context) {
   for (let i = 0; i < 2; i++) await page.getByRole("button", { name: "Next day" }).click();
   await page.getByText("Where the car is going").waitFor();
   await page.waitForLoadState("networkidle");
-  check(`${profileName}: day view shows confirmed and provisional`, (await page.getByText("Provisional").count()) > 0 && (await page.getByText("Confirmed").count()) > 0);
+  await page.getByText(/Whitecross area/).first().waitFor({ timeout: 20000 });
+  check(`${profileName}: 15 Dec shows the Armagh job (same sample on every screen)`, (await page.locator("text=MAT-SJH-ARMAGH").count()) > 0);
+  check(`${profileName}: planned vs latest safe arrival shown with the 30-min margin`, (await page.getByText(/latest safe arrival 07:30 \(keeps the 30-min margin before the 08:00 pickup\)/).count()) > 0);
+  check(`${profileName}: provisional drives are amber, not green`, (await page.getByText("Provisional · only if the job is confirmed").count()) > 0);
+  check(`${profileName}: personal commitment shows its end time (19:00–21:00)`, (await page.getByText("19:00–21:00").count()) > 0);
+  check(`${profileName}: empty miles split (passengers / provisional / not for passengers)`, (await page.getByText(/could carry passengers/).count()) > 0);
   await noHorizontalScroll(page, `${profileName} day`);
   await shot(page, P("02-day-15dec"));
 
@@ -65,6 +70,7 @@ async function run(profileName, context) {
   await page.getByRole("tab", { name: "Week" }).click();
   await page.getByText("Week at a glance").waitFor();
   await page.waitForLoadState("networkidle");
+  check(`${profileName}: Thursday says "No passenger jobs" rather than "Nothing planned"`, (await page.getByText(/No passenger jobs · \d+ empty drive/).count()) > 0);
   await noHorizontalScroll(page, `${profileName} week`);
   await shot(page, P("04-week"));
 
@@ -89,11 +95,19 @@ async function run(profileName, context) {
   check(`${profileName}: enquiry shows extra miles, driving, waiting and spare`, (await page.getByText("Extra driving").count()) > 0 && (await page.getByText(/Spare after/).count()) > 0);
   await noHorizontalScroll(page, `${profileName} check`);
   await shot(page, P("06-check-result"));
+  // Airport collection: the landing time is not the collection time.
+  await page.getByRole("button", { name: "Change" }).first().click();
+  await page.getByRole("button", { name: "Belfast International" }).first().click();
+  await page.locator('input[type="time"]').first().fill("13:30");
+  check(`${profileName}: airport enquiry separates landing time from collection time`, (await page.getByText("Flight landing time").count()) > 0 && (await page.getByText(/not the collection time\. Collection is planned for about 14:00/).count()) > 0);
+  await shot(page, P("06b-airport-landing"), false);
 
   // 7. Saved opportunities (one still fits, one changed).
   await page.getByRole("tab", { name: "Saved" }).click();
   await page.getByText("Still fits").first().waitFor();
   check(`${profileName}: saved list shows a changed opportunity with the reason`, (await page.getByText(/has been rescheduled/).count()) > 0);
+  check(`${profileName}: saved keeps the Good/Possible rating beside the status`, (await page.getByText(/^(Possible|Good fit)$/).count()) > 0);
+  check(`${profileName}: changed opportunity shows "When saved" figures apart from "Now"`, (await page.getByText("When saved").count()) > 0 && (await page.getByText("Now", { exact: true }).count()) > 0);
   await shot(page, P("07-saved"));
 
   // 8. Journeys list + add form with the availability warning.
@@ -102,6 +116,8 @@ async function run(profileName, context) {
   await shot(page, P("08-journeys"));
   await page.click('[data-sj="add-journey"]');
   check(`${profileName}: add form warns to block Availability separately`, await page.getByText(/block that time in Availability as well/).isVisible());
+  await page.getByRole("radio", { name: "Personal" }).click();
+  check(`${profileName}: personal journeys ask when you're free again`, await page.getByText("Free again at").isVisible());
   await page.getByRole("switch", { name: "Repeats every week" }).click();
   await shot(page, P("09-add-journey"));
   await page.getByRole("button", { name: "Cancel" }).last().click();

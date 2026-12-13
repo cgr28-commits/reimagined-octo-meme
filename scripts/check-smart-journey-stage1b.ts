@@ -197,8 +197,12 @@ async function main() {
     });
     assert.equal(school.status, 201);
     assert.equal(school.body.journey.label, "School run");
-    const personal = await call("POST", "/owner/smart-journey/journeys", { kind: "personal", label: "Dentist", date: DAY, time: "13:00", from: LISBURN, to: LISBURN });
+    const noEnd = await call("POST", "/owner/smart-journey/journeys", { kind: "personal", label: "Dentist", date: DAY, time: "13:00", from: LISBURN, to: LISBURN });
+    assert.equal(noEnd.status, 422, "a personal commitment needs the time you're free again");
+    assert.match(noEnd.body.errors.join(" "), /free again/);
+    const personal = await call("POST", "/owner/smart-journey/journeys", { kind: "personal", label: "Dentist", date: DAY, time: "13:00", endTime: "14:30", from: LISBURN, to: LISBURN });
     assert.equal(personal.status, 201);
+    assert.equal(personal.body.journey.endTime, "14:30");
     const tooLong = await call("POST", "/owner/smart-journey/journeys", { kind: "school_run", date: "2026-12-14", time: "08:15", from: NEWTOWNABBEY, to: CITY, recurrence: { weekdays: [1], until: "2028-01-01" } });
     assert.match(tooLong.body.errors.join(" "), /up to a year/);
     const list = await call("GET", "/owner/smart-journey/journeys");
