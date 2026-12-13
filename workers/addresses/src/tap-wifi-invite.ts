@@ -40,6 +40,7 @@ import type { TrackingJobRecord } from "../shared/tracking";
 import {
   WHATSAPP_TEMPLATE_LANGUAGE,
   getTemplateStatuses,
+  submitTemplateDefinition,
   whatsAppRecipient,
   type WhatsAppTemplateEnv,
 } from "./whatsapp-templates";
@@ -174,6 +175,32 @@ export function tapWifiInviteTemplateDefinition(): { name: string; category: "UT
       { type: "BUTTONS", buttons: [{ type: "URL", text: TAP_WIFI_INVITE_BUTTON, url: TAP_WIFI_PAGE_URL }] },
     ],
   };
+}
+
+/**
+ * Owner-only (approved 13 Dec 2026): submit mat_guest_wifi — and nothing else — to Meta for review.
+ * Never resubmits: if the provider already has the template, its status is returned.
+ */
+export async function submitTapWifiTemplate(
+  env: TapWifiInviteEnv,
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: boolean; status: string; detail: string }> {
+  const provider = resolveWhatsAppProvider(env);
+  if (!provider) return { ok: false, status: "whatsapp_not_configured", detail: "Business WhatsApp is not configured." };
+  const before = (await getTemplateStatuses(env, { refresh: true, fetchImpl })) as Record<string, string> | null;
+  if (before === null) return { ok: false, status: "unknown", detail: "Could not read the template list from WhatsApp. Nothing was submitted." };
+  if (before[TAP_WIFI_INVITE_TEMPLATE]) {
+    return { ok: true, status: before[TAP_WIFI_INVITE_TEMPLATE], detail: "Already submitted to Meta." };
+  }
+  const def = tapWifiInviteTemplateDefinition();
+  const result = await submitTemplateDefinition(
+    env,
+    provider,
+    def as unknown as Parameters<typeof submitTemplateDefinition>[2],
+    fetchImpl,
+  );
+  const after = (await getTemplateStatuses(env, { refresh: true, fetchImpl })) as Record<string, string> | null;
+  return { ok: result.ok, status: after?.[TAP_WIFI_INVITE_TEMPLATE] ?? (result.ok ? "pending" : "not_submitted"), detail: result.detail };
 }
 
 export function tapWifiInviteChatText(): string {

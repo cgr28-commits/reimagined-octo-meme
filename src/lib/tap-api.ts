@@ -163,3 +163,19 @@ async function ownerTapWifi(ownerKey: string, settings?: TapWifiOwnerSettings): 
 
 export const fetchOwnerTapWifi = (ownerKey: string) => ownerTapWifi(ownerKey);
 export const saveOwnerTapWifi = (ownerKey: string, settings: TapWifiOwnerSettings) => ownerTapWifi(ownerKey, settings);
+
+/** Owner-only: submit the guest Wi-Fi WhatsApp template (mat_guest_wifi only) to Meta. */
+export async function submitOwnerTapWifiTemplate(ownerKey: string): Promise<{ ok: boolean; status: string; detail: string }> {
+  const response = await fetch(resolveWorkerBaseUrl() + "/owner/tap-wifi/template", {
+    method: "POST",
+    headers: { Accept: "application/json", "X-Owner-Key": ownerKey.trim() },
+    cache: "no-store",
+  });
+  const payload = await response.json().catch(() => null);
+  if (response.status === 401) throw new Error("Unauthorized");
+  return {
+    ok: Boolean(payload?.ok),
+    status: typeof payload?.status === "string" ? payload.status : "unknown",
+    detail: typeof payload?.detail === "string" ? payload.detail : payload?.error || "Could not submit the template.",
+  };
+}

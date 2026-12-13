@@ -38,6 +38,7 @@ import {
   readTapWifiOwnerSettings,
   recentTapWifiInvites,
   saveTapWifiOwnerSettings,
+  submitTapWifiTemplate,
   tapWifiTemplateStatus,
   type TapWifiInviteEnv,
 } from "./tap-wifi-invite";
@@ -560,6 +561,12 @@ export async function handleTapPublicRequest(
 
   if (path === "/tap/wifi") return tapWifi(request, env, origin, false);
   if (path === "/owner/tap-wifi") return tapWifi(request, env, origin, true);
+  if (path === "/owner/tap-wifi/template") {
+    if (!ownerAuthorized(request, env)) return json({ error: "Unauthorized" }, 401, origin);
+    if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, origin);
+    const result = await submitTapWifiTemplate(env as TapWifiInviteEnv);
+    return json(result, result.ok ? 200 : 502, origin);
+  }
 
   if (path === "/tap/tip/status") {
     if (request.method !== "GET") return json({ error: "Method not allowed" }, 405, origin);

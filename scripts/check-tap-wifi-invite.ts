@@ -70,8 +70,24 @@ const COLIN = "colin";
 const sentMessages: Array<{ to: string; body: Record<string, unknown> }> = [];
 let failNextSend = false;
 
+const providerTemplates: Array<{ name: string; status: string; language: string }> = [
+  { name: "mat_tip_request", status: "APPROVED", language: "en_GB" },
+];
+const submittedTemplates: Array<Record<string, unknown>> = [];
+let templateListDown = false;
+
 const mockFetch: typeof fetch = async (input, init) => {
   const url = String(input);
+  if (url.includes("/configs/templates")) {
+    if ((init?.method ?? "GET") === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      submittedTemplates.push(body);
+      providerTemplates.push({ name: body.name, status: "PENDING", language: body.language });
+      return new Response("{}", { status: 201 });
+    }
+    if (templateListDown) return new Response("down", { status: 503 });
+    return new Response(JSON.stringify({ waba_templates: providerTemplates }), { status: 200 });
+  }
   if (url.includes("/messages")) {
     if (failNextSend) {
       failNextSend = false;
@@ -419,6 +435,35 @@ console.log("\n=== 8. Owner and public endpoints ===");
   assert.deepEqual(pub.wifi, { enabled: true, ssid: enabled.ssid, password: "DummyPass1" });
   assert.doesNotMatch(JSON.stringify(pub), /invite|eligible|colin|shortcut/i, "public response never exposes automation settings");
   console.log("OK  owner-only writes; public response is name + password only");
+}
+
+console.log("\n=== 8b. Owner-only template submit: mat_guest_wifi only, once ===");
+{
+  const store = new MemoryKv();
+  const env = makeEnv(store) as never;
+  const req = (init: RequestInit = {}) => handleTapPublicRequest(new Request("https://w.example/owner/tap-wifi/template", { method: "POST", ...init }), env, null);
+  assert.equal((await req()).status, 401, "no key");
+  assert.equal((await req({ headers: { "X-Driver-Key": DRIVER_KEY } })).status, 401, "driver key refused");
+  assert.equal((await handleTapPublicRequest(new Request("https://w.example/owner/tap-wifi/template", { headers: { "X-Owner-Key": OWNER_KEY } }), env, null)).status, 405);
+  templateListDown = true;
+  let res = await req({ headers: { "X-Owner-Key": OWNER_KEY } });
+  assert.equal(res.status, 502);
+  assert.equal(submittedTemplates.length, 0, "nothing submitted when the template list can't be read");
+  templateListDown = false;
+  res = await req({ headers: { "X-Owner-Key": OWNER_KEY } });
+  const first = await res.json();
+  assert.equal(res.status, 200, JSON.stringify(first));
+  assert.equal(first.status, "pending");
+  assert.equal(submittedTemplates.length, 1);
+  assert.equal(submittedTemplates[0].name, TAP_WIFI_INVITE_TEMPLATE, "only mat_guest_wifi");
+  assert.equal(submittedTemplates[0].category, "UTILITY");
+  assert.equal(submittedTemplates[0].language, "en_GB");
+  res = await req({ headers: { "X-Owner-Key": OWNER_KEY } });
+  assert.equal((await res.json()).detail, "Already submitted to Meta.");
+  assert.equal(submittedTemplates.length, 1, "never resubmitted");
+  // Submitting does not switch anything on.
+  assert.equal((await store.get(TAP_WIFI_SETTINGS_KEY)), null);
+  console.log("OK  owner key only; submits mat_guest_wifi (UTILITY, en_GB) once; nothing if the list is unreadable; no settings changed");
 }
 
 console.log("\n=== 9. Journey update path: Customer collected saves, schedules, never fails on invite errors ===");

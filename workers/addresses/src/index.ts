@@ -5576,6 +5576,8 @@ export default {
       url.pathname === "/api/tap/wifi" ||
       url.pathname === "/owner/tap-wifi" ||
       url.pathname === "/api/owner/tap-wifi" ||
+      url.pathname === "/owner/tap-wifi/template" ||
+      url.pathname === "/api/owner/tap-wifi/template" ||
       url.pathname === "/owner/tap-metrics" ||
       url.pathname === "/api/owner/tap-metrics"
     ) {

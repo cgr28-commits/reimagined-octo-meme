@@ -11,7 +11,7 @@ import {
   parseTapWifiOwnerSettings,
   type TapWifiOwnerSettings,
 } from "../../shared/tap-wifi";
-import { fetchOwnerTapWifi, saveOwnerTapWifi, type TapWifiInviteReportRow } from "@/lib/tap-api";
+import { fetchOwnerTapWifi, saveOwnerTapWifi, submitOwnerTapWifiTemplate, type TapWifiInviteReportRow } from "@/lib/tap-api";
 import { fetchDriverVehicleProfiles } from "@/lib/tracking-api";
 
 type Profile = { profileKey: string; displayName: string };
@@ -47,6 +47,7 @@ export default function OwnerTapWifiSettings({ ownerKey }: { ownerKey: string })
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState("");
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -94,6 +95,20 @@ export default function OwnerTapWifiSettings({ ownerKey }: { ownerKey: string })
       setStatus(error instanceof Error ? error.message : "Could not save guest Wi-Fi settings. Please try again.");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function submitTemplate() {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const result = await submitOwnerTapWifiTemplate(ownerKey);
+      setTemplateStatus(result.status);
+      setStatus(result.ok ? "Template sent to Meta for review. This does not switch the invitation on." : result.detail);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "Could not submit the template.");
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -167,6 +182,17 @@ export default function OwnerTapWifiSettings({ ownerKey }: { ownerKey: string })
           <p className="text-xs text-white/80">
             WhatsApp template: <span className="font-semibold">{TEMPLATE_LABELS[templateStatus] ?? (templateStatus || "Unknown")}</span>
           </p>
+          {templateStatus === "not_submitted" ? (
+            <button
+              type="button"
+              data-tap-wifi-submit-template
+              disabled={submitting}
+              onClick={() => void submitTemplate()}
+              className="min-h-11 w-full rounded-xl border border-white/25 px-3 text-sm font-semibold text-white disabled:opacity-60"
+            >
+              {submitting ? "Submitting…" : "Submit template to Meta for approval"}
+            </button>
+          ) : null}
           <details className="rounded-lg border border-white/10 px-3 py-2 text-xs text-white/75">
             <summary className="cursor-pointer font-semibold text-white">Message the customer receives</summary>
             <p className="mt-2 font-semibold">{TAP_WIFI_INVITE_HEADER}</p>
