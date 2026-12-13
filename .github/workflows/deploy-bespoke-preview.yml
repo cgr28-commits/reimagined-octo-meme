@@ -56,6 +56,10 @@ run-name: "Deploy Bespoke Preview — resend_test=${{ inputs.resend_test || 'off
         description: "Events: run the sandbox booking on the preview as it is now (no deploy)"
         type: boolean
         default: false
+      phase0_webkit:
+        description: "PR #1177: screenshots of its screens in WebKit (Safari engine) at iPhone sizes, on this runner only"
+        type: boolean
+        default: false
       phase0_journey:
         description: "PR #1177 (Empty Run safety): after deploying, run the Stripe SANDBOX safety journey (test card only, tester inbox only)"
         type: boolean
@@ -718,3 +722,32 @@ jobs:
           set -euo pipefail
           for address in $(printf '%s' "${PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do echo "::add-mask::$address"; done
           node scripts/phase0-staging-journey.mjs
+
+  # PR #1177 screens in WebKit (Safari's engine) at iPhone sizes. Runs on this runner only: the site is
+  # built and served locally, every API call is answered with sample data, nothing is deployed.
+  phase0-webkit:
+    if: github.event_name == 'workflow_dispatch' && inputs.phase0_webkit == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build the site locally (API pointed at this runner only)
+        env:
+          GITHUB_PAGES: "true"
+          NEXT_PUBLIC_ADDRESSES_API_URL: http://127.0.0.1:8787/addresses
+          NEXT_PUBLIC_BOOKINGS_API_URL: http://127.0.0.1:8787/bookings
+          NEXT_PUBLIC_GOOGLE_ADS_ID: ""
+          NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY: ""
+        run: npm run build
+      - name: Install WebKit
+        run: |
+          npm install --no-save --package-lock=false playwright@1.58.2
+          npx playwright install --with-deps webkit
+      - name: Screenshots in WebKit
+        run: node scripts/phase0-webkit-shots.mjs
