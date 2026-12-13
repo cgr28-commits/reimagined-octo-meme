@@ -280,7 +280,7 @@ export async function matchSmartJourneyEnquiry(input: {
         ? `${what} at the requested ${hhmm(pickupMs)}`
         : `fits if the ${what} is ${Math.abs(shiftMinutes)} min ${shiftMinutes > 0 ? "later" : "earlier"} (${hhmm(pickupMs)})`;
     const collectionNote = waitMin
-      ? `; passenger realistically ready ${hhmm(pickupMs + readyMin * MIN)}, latest ${hhmm(pickupMs + waitMin * MIN)}`
+      ? `; passenger assumed ready ${hhmm(pickupMs + readyMin * MIN)}, latest ${hhmm(pickupMs + waitMin * MIN)} (planning assumptions, not guarantees)`
       : "";
     const spare = spareMinutes === null ? "no later commitment" : `${duration(spareMinutes)} to spare after the ${bufferMin}-min buffer`;
     match.reasons.push(`${timing}${collectionNote}; adds ${extraMiles} miles and ${extraDrivingMinutes} min driving${waitMin ? ` plus up to ${waitMin} min airport wait` : ""}; ${spare}`);
