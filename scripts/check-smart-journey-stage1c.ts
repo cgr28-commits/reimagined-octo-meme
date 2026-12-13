@@ -88,7 +88,7 @@ async function main() {
       for (const m of src.matchAll(/"smart-journey"/g)) {
         const around = src.slice(Math.max(0, (m.index ?? 0) - 400), (m.index ?? 0) + 40);
         if (/\| "smart-journey"/.test(around.slice(-60))) continue; // the type union
-        assert.ok(/SMART_JOURNEY_DASHBOARD_ENABLED/.test(around), `${f}: the Smart Journey entry is behind the build flag`);
+        assert.ok(/process\.env\.NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD === "1"/.test(around), `${f}: the Smart Journey entry is behind the build flag, read inline`);
       }
     }
     for (const wf of readdirSync(".github/workflows")) {
@@ -97,7 +97,13 @@ async function main() {
         assert.ok(/smart-journey-stage1c-review/.test(wf), `${wf} must not switch the dashboard on (only the isolated review workflow may)`);
       }
     }
-    ok("the dashboard entry only exists in builds with NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD=1; no deploy workflow sets it");
+    // The panel is loaded only behind the inline flag, so production builds leave it (and the API client) out.
+    const driver = read("src/app/driver/DriverPageClient.tsx");
+    assert.match(driver, /process\.env\.NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD === "1"\s*\?\s*dynamic\(\(\) => import\("@\/components\/OwnerSmartJourneyPanel"\)/);
+    const { execSync } = await import("node:child_process");
+    const importers = execSync("grep -rlE \"from \\\"@/(components/OwnerSmartJourneyPanel|lib/smart-journey-api)\\\"\" src || true", { encoding: "utf8" }).split("\n").filter(Boolean).sort();
+    assert.deepEqual(importers, ["src/components/OwnerSmartJourneyPanel.tsx"], "nothing imports the panel or its API client statically");
+    ok("the dashboard entry only exists in builds with NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD=1 (read inline, panel loaded only then); no deploy workflow sets it");
   }
 
   // ── Road-route sketch: owner-only, read-only, honest about estimates ──────────────────────

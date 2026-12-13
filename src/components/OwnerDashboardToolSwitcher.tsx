@@ -1,7 +1,5 @@
 "use client";
 
-import { SMART_JOURNEY_DASHBOARD_ENABLED } from "@/lib/smart-journey-api";
-
 export type OwnerDashboardToolTab =
   | "jobs"
   | "past"
@@ -75,7 +73,8 @@ export const OWNER_MORE_DESTINATIONS: {
   },
   // Smart Journey (owner-only planning diary): listed only in builds with
   // NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD=1, so it stays hidden until the owner approves activation.
-  ...(SMART_JOURNEY_DASHBOARD_ENABLED
+  // The flag is read inline so production builds drop the entry (and the panel) entirely.
+  ...(process.env.NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD === "1"
     ? [{ id: "smart-journey" as const, label: "Smart Journey", hint: "Your car's diary, empty drives and which passengers could fit. Owner only, planning only" }]
     : []),
   { id: "postcode-pricing", label: "Postcode Pricing", hint: "Fixed district-to-airport Saloon fares and the configured Estate supplement" },
