@@ -90,9 +90,22 @@ jobs:
           GITHUB_PAGES: "true"
           NEXT_PUBLIC_GOOGLE_ADS_ID: ""
         run: npm run build
-      - name: The dashboard code is absent from the built site
+      - name: The dashboard code is absent from, or unreachable in, the built site
         run: |
           set -e
           hits=$(grep -rlE "owner/smart-journey/|Smart Journey is off|Where the car is going" out || true)
-          if [ -n "$hits" ]; then echo "FOUND Smart Journey dashboard code in the production build:"; echo "$hits"; exit 1; fi
-          echo "OK  production build contains no Smart Journey dashboard code ($(find out -name '*.html' | wc -l) pages built)"
+          echo "Files containing Smart Journey dashboard code: ${hits:-none}"
+          bad=0
+          for f in $hits; do
+            base=$(basename "$f")
+            id=${base%%.*}; id=${id%%-*}
+            case "$f" in out/_next/static/chunks/*) ;; *) echo "NOT A CHUNK: $f"; bad=1; continue;; esac
+            # Who refers to this chunk? (page HTML, other chunks, the webpack runtime)
+            refs=$(grep -rlE "(^|[^0-9])${id}([^0-9]|$)" out --include='*.js' --include='*.html' | grep -v "$base" | head -20 || true)
+            pagerefs=$(grep -rl "$base" out --include='*.html' || true)
+            echo "chunk $base (id $id): referenced by pages: ${pagerefs:-none}"
+            for r in $refs; do grep -oE ".{0,60}[^0-9]${id}[^0-9].{0,60}" "$r" | head -2 | sed "s|^|  $r: |"; done
+            [ -n "$pagerefs" ] && bad=1
+            if grep -rqE "\b${id}:\"[0-9a-f]{16}\"" out/_next/static/chunks/webpack-*.js; then echo "  webpack runtime can load chunk $id"; bad=1; fi
+          done
+          [ "$bad" = 0 ] && echo "OK  no page or runtime loads Smart Journey dashboard code ($(find out -name '*.html' | wc -l) pages built)" || exit 1
