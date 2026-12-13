@@ -19,7 +19,7 @@ import {
   type SjPlace,
 } from "../shared/smart-journey-core";
 import { buildSmartJourneyDiary, type SjCommitment, type SjMovement } from "../shared/smart-journey-diary";
-import { matchSmartJourneyEnquiry, type SjEnquiry, type SjMatch } from "../shared/smart-journey-match";
+import { duration, matchSmartJourneyEnquiry, type SjEnquiry, type SjMatch } from "../shared/smart-journey-match";
 import { OPERATING_BASE } from "../workers/addresses/src/operating-base";
 
 const useRoads = process.env.SMART_JOURNEY_ROUTES === "road";
@@ -102,7 +102,7 @@ async function main() {
       const mv = diary.movements.find((x) => x.id === m.movementId)!;
       const figures =
         m.pickupMs !== null
-          ? ` Pickup ${hhmm(m.pickupMs)}${m.shiftMinutes ? ` (${m.shiftMinutes > 0 ? "+" : ""}${m.shiftMinutes} min)` : " (as asked)"}; +${m.extraMiles} mi, +${m.extraDrivingMinutes} min driving, +${m.extraWaitingMinutes} min waiting; ${m.spareMinutes === null ? "no later commitment" : `${m.spareMinutes} min spare`}; ${m.matchType.replace("_", " ")}; routes ${m.routesVerified ? "road" : "ESTIMATED"}.`
+          ? ` Pickup ${hhmm(m.pickupMs)}${m.shiftMinutes ? ` (${m.shiftMinutes > 0 ? "+" : ""}${m.shiftMinutes} min)` : " (as asked)"}; +${m.extraMiles} mi, +${m.extraDrivingMinutes} min driving, +${m.extraWaitingMinutes} min waiting; ${m.spareMinutes === null ? "no later commitment" : `${duration(m.spareMinutes)} spare`}; ${m.matchType.replace("_", " ")}; routes ${m.routesVerified ? "road" : "ESTIMATED"}.`
           : "";
       return `- **${m.rating.toUpperCase().replace("_", " ")}** on ${kindLabel[mv.kind].toLowerCase()} ${mv.from.label} → ${mv.to.label}.${figures} ${m.reasons.join("; ")}.`;
     };

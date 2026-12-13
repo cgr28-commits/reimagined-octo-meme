@@ -91,6 +91,12 @@ function hhmm(ms: number): string {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
 }
 
+/** "45 min", "3 h 05 min". */
+export function duration(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`;
+}
+
 /** Allowed pickup window for the enquiry type (ms). Airport rules protect the flight. */
 function allowedWindow(e: SjEnquiry, requestedMs: number, s: SmartJourneySettings): { first: number; last: number } {
   if (e.type === "airport_collection") return { first: requestedMs, last: requestedMs + s.airportCollectionLaterMinutes * MIN };
@@ -168,8 +174,10 @@ export async function matchSmartJourneyEnquiry(input: {
     const first = Math.max(allowed.first, leaveFrom + toPickup.minutes * MIN);
     const last = Math.min(allowed.last, arriveBy - deadline - (waitMin + passenger.minutes + onward.minutes) * MIN);
     const pickupMs = closestPickup(first, last, requestedMs);
-    const extraMiles = round1(toPickup.miles + passenger.miles + onward.miles - withoutPassenger.miles);
-    const extraDrivingMinutes = toPickup.minutes + passenger.minutes + onward.minutes - withoutPassenger.minutes;
+    // Never below zero: a pickup already on the road can show a fraction less than the direct
+    // route because the routing service picks slightly different roads.
+    const extraMiles = Math.max(0, round1(toPickup.miles + passenger.miles + onward.miles - withoutPassenger.miles));
+    const extraDrivingMinutes = Math.max(0, toPickup.minutes + passenger.minutes + onward.minutes - withoutPassenger.minutes);
     // Full route: the passenger covers (nearly) the whole empty drive — at most 2 miles or 10% off it.
     const offRoute = toPickup.miles + onward.miles;
     const matchType = offRoute <= Math.max(FULL_ROUTE_MILES, withoutPassenger.miles * 0.1) ? "full_route" : "partial_route";
@@ -236,7 +244,7 @@ export async function matchSmartJourneyEnquiry(input: {
       shiftMinutes === 0
         ? `pickup at the requested ${hhmm(pickupMs)}`
         : `fits if the pickup is ${Math.abs(shiftMinutes)} min ${shiftMinutes > 0 ? "later" : "earlier"} (${hhmm(pickupMs)})`;
-    const spare = spareMinutes === null ? "no later commitment" : `${spareMinutes} min to spare after the ${bufferMin}-min buffer`;
+    const spare = spareMinutes === null ? "no later commitment" : `${duration(spareMinutes)} to spare after the ${bufferMin}-min buffer`;
     match.reasons.push(`${timing}; adds ${extraMiles} miles and ${extraDrivingMinutes} min driving${waitMin ? ` plus ${waitMin} min airport wait` : ""}; ${spare}`);
     match.reasons.push(...cautions);
     match.rating = cautions.length === 0 ? "good" : "possible";
