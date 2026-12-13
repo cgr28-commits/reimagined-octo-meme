@@ -94,7 +94,8 @@ async function main() {
     assert.deepEqual(d.movements.map((m) => m.kind), ["empty_outbound", "empty_return"]);
     const [out, back] = d.movements;
     assert.equal(out.basis, "inferred");
-    assert.equal(hhmm(out.plannedArriveMs), "10:00", "leaves as late as possible and arrives for the pickup");
+    assert.equal(hhmm(out.plannedArriveMs), "09:30", "leaves as late as safely possible: arrives with the 30-minute margin before the 10:00 pickup");
+    assert.equal(hhmm(out.arriveLatestMs - out.nextBufferMinutes * 60_000), "09:30", "latest safe arrival = pickup − safety margin");
     assert.equal(out.nextId, "A");
     assert.equal(back.prevId, "A");
     assert.ok(back.plannedDepartMs >= Date.parse("2026-12-20T10:00:00Z"));
@@ -143,7 +144,7 @@ async function main() {
     ];
     const stay = await diaryOf(commitments, { choices: { "A>B": { choice: "stay" } } });
     assert.deepEqual(stay.movements.map((m) => [m.kind, m.basis]), [["empty_outbound", "inferred"], ["between_bookings", "owner_confirmed"], ["empty_return", "inferred"]]);
-    assert.equal(hhmm(stay.movements[1].plannedArriveMs), "17:00", "stays at Dublin and leaves as late as possible");
+    assert.equal(hhmm(stay.movements[1].plannedArriveMs), "16:30", "stays at Dublin and leaves as late as safely possible (30-minute margin before 17:00)");
     const direct = await diaryOf(commitments, { choices: { "A>B": { choice: "direct" } } });
     assert.ok(direct.movements[1].plannedDepartMs < stay.movements[1].plannedDepartMs, "direct leaves straight away");
     const home = await diaryOf(
@@ -446,7 +447,7 @@ async function main() {
     const outbound = d.movements.find((m) => m.nextId === "ARMAGH")!;
     assert.equal(outbound.kind, "empty_outbound");
     assert.ok(outbound.listed && outbound.route.miles > 40);
-    assert.equal(hhmm(outbound.plannedArriveMs), "08:00");
+    assert.equal(hhmm(outbound.plannedArriveMs), "07:30", "planned arrival keeps the 30-minute margin before the 08:00 pickup");
     const ride = await enquire(d, { label: "Belfast to Newry, early", from: CITY, to: NEWRY, date: "2026-12-15", time: "06:30", type: "standard" });
     const fit = ride.matches.find((m) => m.movementId === outbound.id)!;
     assert.notEqual(fit.rating, "no_fit", fit.reasons.join(" | "));
@@ -500,7 +501,20 @@ async function main() {
     const { execSync } = await import("node:child_process");
     const users = execSync("grep -rlE \"smart-journey-(core|diary|match|records|handlers)\" src workers/addresses/src shared --include=*.ts --include=*.tsx || true", { encoding: "utf8" })
       .split("\n").filter(Boolean).filter((f) => !/shared\/smart-journey-|workers\/addresses\/shared\/smart-journey-/.test(f)).sort();
-    assert.deepEqual(users, ["workers/addresses/src/index.ts", "workers/addresses/src/smart-journey-handlers.ts"], "only the owner-only routes use Smart Journey; no website page, quote, payment or booking code does");
+    // Stage 1c: the owner dashboard's API client may name the types (type-only imports, so no engine
+    // code reaches the browser). Nothing else on the website, quote, payment or booking side may.
+    const dashboardTypeUsers = ["src/lib/smart-journey-api.ts"];
+    assert.deepEqual(
+      users,
+      [...dashboardTypeUsers, "workers/addresses/src/index.ts", "workers/addresses/src/smart-journey-handlers.ts"].sort(),
+      "only the owner-only routes (and the owner dashboard's types) use Smart Journey; no website page, quote, payment or booking code does",
+    );
+    for (const f of dashboardTypeUsers) {
+      const src = readFileSync(f, "utf8");
+      for (const m of src.matchAll(/^import\s+(type\s+)?[^;]*?from\s+"([^"]*smart-journey-(?:core|diary|match|records)[^"]*)"/gms)) {
+        assert.ok(m[1], `${f} imports ${m[2]} as types only`);
+      }
+    }
     ok("isolation: imports only time and airport helpers; no storage, no network of its own; used only by the owner-only routes");
   }
 

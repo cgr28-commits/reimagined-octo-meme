@@ -44,6 +44,7 @@ import OwnerDashboardToolSwitcher, {
 } from "@/components/OwnerDashboardToolSwitcher";
 import OwnerSmartAvailabilityPanel from "@/components/OwnerSmartAvailabilityPanel";
 import OwnerEmptyLegsPanel from "@/components/OwnerEmptyLegsPanel";
+
 import OwnerLiveAvailabilityCard from "@/components/OwnerLiveAvailabilityCard";
 import OwnerPricingPanel from "@/components/OwnerPricingPanel";
 import OwnerPostcodePricingPanel from "@/components/OwnerPostcodePricingPanel";
@@ -100,6 +101,16 @@ import {
   isAirportPickupLabel,
 } from "../../../shared/arrival-whatsapp";
 import { driverProfileComplete } from "../../../shared/driver-vehicle";
+
+/**
+ * Smart Journey (owner-only planning diary). Loaded only in builds with
+ * NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD=1; the flag is read inline so production builds leave the
+ * panel out of the site completely.
+ */
+const OwnerSmartJourneyPanel =
+  process.env.NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD === "1"
+    ? dynamic(() => import("@/components/OwnerSmartJourneyPanel"), { ssr: false })
+    : () => null;
 
 /** Mirror of shared DRIVER_GPS_STALE_MS — warn when browser GPS stops updating. */
 const DRIVER_GPS_STALE_MS = 2 * 60 * 1000;
@@ -3672,6 +3683,13 @@ export default function DriverPageClient({
                 <div id="owner-tool-panel-empty-legs" role="tabpanel" aria-label="Empty Legs">
                   <OwnerToolBackBar title="Empty Legs" onBack={() => setOwnerToolTab("more")} />
                   <OwnerEmptyLegsPanel ownerKey={savedKey} />
+                </div>
+              ) : null}
+
+              {process.env.NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD === "1" && isOwnerView && savedKey && ownerToolTab === "smart-journey" ? (
+                <div id="owner-tool-panel-smart-journey" role="tabpanel" aria-label="Smart Journey">
+                  <OwnerToolBackBar title="Smart Journey" onBack={() => setOwnerToolTab("more")} />
+                  <OwnerSmartJourneyPanel ownerKey={savedKey} />
                 </div>
               ) : null}
 
