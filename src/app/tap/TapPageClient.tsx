@@ -26,6 +26,9 @@ import {
   TAP_HEADING,
   TAP_PUBLIC_URL,
   TAP_SUBHEADING_LINES,
+  TAP_WIFI_ARRIVAL_HEADING,
+  TAP_WIFI_ARRIVAL_SUBHEADING_LINES,
+  TAP_WIFI_INVITE_HASH,
   TAP_TIP_PRESET_AMOUNTS_GBP,
   TAP_TIP_TOKEN_STORAGE_KEY,
   tapWhatsAppHref,
@@ -111,6 +114,17 @@ function ActionLabel({ children }: { children: ReactNode }) {
 
 export default function TapPageClient() {
   const [screen, setScreen] = useState<Screen>("home");
+  // Guest Wi-Fi invitation link (/tap/#wifi) AND Guest Wi-Fi switched on → mid-journey welcome.
+  // The physical QR / NFC visit (no #wifi) always keeps the standard welcome.
+  const [fromWifiInvite, setFromWifiInvite] = useState(false);
+  const [wifiAvailable, setWifiAvailable] = useState(false);
+  useEffect(() => {
+    const read = () => setFromWifiInvite(window.location.hash === TAP_WIFI_INVITE_HASH);
+    read();
+    window.addEventListener("hashchange", read);
+    return () => window.removeEventListener("hashchange", read);
+  }, []);
+  const wifiWelcome = fromWifiInvite && wifiAvailable;
   const [tipToken, setTipToken] = useState("");
   const [tipView, setTipView] = useState<TipView>({ kind: "form" });
   const [selected, setSelected] = useState<(typeof TAP_TIP_PRESET_AMOUNTS_GBP)[number] | "other" | null>(
@@ -206,10 +220,10 @@ export default function TapPageClient() {
         {screen === "home" ? (
           <section className="tap-rise mt-5 flex flex-1 flex-col sm:mt-7">
             <h1 className="tap-heading mx-auto max-w-[18.5rem] text-center text-[1.55rem] font-semibold leading-[1.18] sm:max-w-[22rem] sm:text-[1.95rem] sm:leading-[1.14]">
-              {TAP_HEADING}
+              {wifiWelcome ? TAP_WIFI_ARRIVAL_HEADING : TAP_HEADING}
             </h1>
             <p className="tap-subhead mx-auto mt-3 max-w-[20rem] text-center text-[0.98rem] leading-snug sm:mt-3.5 sm:max-w-[22rem] sm:text-[1.02rem]">
-              {TAP_SUBHEADING_LINES.map((line) => (
+              {(wifiWelcome ? TAP_WIFI_ARRIVAL_SUBHEADING_LINES : TAP_SUBHEADING_LINES).map((line) => (
                 <span key={line} className="tap-subhead-line">
                   {line}
                 </span>
@@ -217,7 +231,7 @@ export default function TapPageClient() {
             </p>
 
             <div className="mt-5 space-y-2.5 sm:mt-7 sm:space-y-3">
-              <TapWifiCard />
+              <TapWifiCard onAvailable={setWifiAvailable} />
               <a
                 href={TAP_GOOGLE_REVIEW_URL}
                 target="_blank"

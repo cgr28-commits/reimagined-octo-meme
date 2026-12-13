@@ -18,6 +18,14 @@ export const TAP_SUBHEADING_LINES = [
 ] as const;
 export const TAP_SUBHEADING = TAP_SUBHEADING_LINES.join(" ");
 
+/**
+ * Arriving from the guest Wi-Fi invitation (/tap/#wifi) while Guest Wi-Fi is on (owner, 13 Dec 2026).
+ * The customer is mid-journey, so the welcome changes; the standard QR / NFC visit keeps the above.
+ */
+export const TAP_WIFI_INVITE_HASH = "#wifi";
+export const TAP_WIFI_ARRIVAL_HEADING = "Sit back, relax & stay connected.";
+export const TAP_WIFI_ARRIVAL_SUBHEADING_LINES = ["Enjoy your journey with us."] as const;
+
 /** Headrest tip presets (journey-email tips keep £3 / £5 / £10). */
 export const TAP_TIP_PRESET_AMOUNTS_GBP = [2, 5, 10, 20] as const;
 

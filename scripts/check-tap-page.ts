@@ -297,8 +297,21 @@ console.log("\n=== 9. Guest Wi-Fi settings (no Wi-Fi QR on the page) ===");
   assert.match(read("src/app/tap/TapPageClient.tsx"), /<TapWifiCard/);
   // Owner decision 13 Dec 2026: no Wi-Fi QR — passengers view TAP on the phone they want to connect.
   assert.doesNotMatch(read("src/app/tap/TapWifiCard.tsx"), /qrcode|QrCode|tapWifiQrPayload/);
+  // Invitation arrival (owner, 13 Dec 2026): mid-journey welcome only with #wifi AND Guest Wi-Fi on;
+  // the QR / NFC visit keeps the standard welcome; every existing button stays.
+  {
+    const page = read("src/app/tap/TapPageClient.tsx");
+    const tapPage = read("shared/tap-page.ts");
+    assert.match(tapPage, /TAP_WIFI_ARRIVAL_HEADING = "Sit back, relax & stay connected\."/);
+    assert.match(tapPage, /TAP_WIFI_ARRIVAL_SUBHEADING_LINES = \["Enjoy your journey with us\."\]/);
+    assert.match(tapPage, /TAP_HEADING = "THANK YOU FOR TRAVELLING WITH US"/, "standard welcome unchanged");
+    assert.match(page, /const wifiWelcome = fromWifiInvite && wifiAvailable;/);
+    assert.match(page, /\{wifiWelcome \? TAP_WIFI_ARRIVAL_HEADING : TAP_HEADING\}/);
+    assert.doesNotMatch(page, /wifiWelcome\s*&&\s*\(?\s*<a|!wifiWelcome\s*&&/, "no button is hidden for invitation arrivals");
+  }
   // Email button lands on /tap/#wifi with the Wi-Fi details open.
-  assert.match(read("src/app/tap/TapWifiCard.tsx"), /window\.location\.hash !== "#wifi"/);
+  assert.match(read("src/app/tap/TapWifiCard.tsx"), /window\.location\.hash !== TAP_WIFI_INVITE_HASH/);
+  assert.match(read("shared/tap-page.ts"), /TAP_WIFI_INVITE_HASH = "#wifi"/);
   assert.match(read("src/app/tap/TapWifiCard.tsx"), /id="wifi"/);
   // Owner (13 Dec 2026): never imply Wi-Fi is in every vehicle.
   assert.match(read("src/app/tap/TapWifiCard.tsx"), /selected vehicles only/);
