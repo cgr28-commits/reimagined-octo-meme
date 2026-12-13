@@ -56,6 +56,10 @@ run-name: "Deploy Bespoke Preview — resend_test=${{ inputs.resend_test || 'off
         description: "Events: run the sandbox booking on the preview as it is now (no deploy)"
         type: boolean
         default: false
+      phase0_journey:
+        description: "PR #1177 (Empty Run safety): after deploying, run the Stripe SANDBOX safety journey (test card only, tester inbox only)"
+        type: boolean
+        default: false
   push:
     branches:
       - claude/serene-hamilton-4c65sj
@@ -551,6 +555,87 @@ jobs:
           # Keep tester addresses out of the public run log.
           for address in $(printf '%s' "${PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do echo "::add-mask::$address"; done
           node scripts/preview-sandbox-journey.mjs
+
+  # PR #1177 (Phase 0 Empty Run safety), owner-approved 13 Dec 2026: end-to-end run on this isolated
+  # preview in Stripe TEST mode. Staging account only; the staging Empty Run switch is restored after.
+  phase0-journey:
+    needs: preview
+    if: >-
+      always() &&
+      github.event_name == 'workflow_dispatch' &&
+      inputs.phase0_journey == true &&
+      needs.preview.result == 'success' &&
+      needs.preview.outputs.worker_ready == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      PREVIEW_WORKER_URL: ${{ needs.preview.outputs.worker_url }}
+      PREVIEW_SITE_ORIGIN: https://matni-bespoke-preview.pages.dev
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm --prefix workers/addresses ci
+
+      - name: Build the preview website for the test (stays on this runner)
+        env:
+          PREVIEW_WORKER_ORIGIN: ${{ env.PREVIEW_WORKER_URL }}
+          NEXT_PUBLIC_GOOGLE_ADS_ID: ""
+          NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY: ""
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if node scripts/build-bespoke-preview-site.mjs; then break; fi
+            if [ "$attempt" = 3 ]; then exit 1; fi
+            sleep 15
+          done
+
+      - name: Install the test browser
+        run: |
+          npm install --no-save --package-lock=false playwright@1.58.2
+          npx playwright install --with-deps chromium
+
+      - name: Preview owner key for this run (staging Worker only)
+        id: ownerkey
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.STAGING_ACCOUNT_ID }}
+          PREVIEW_OWNER_KEY: ${{ secrets.BESPOKE_PREVIEW_OWNER_KEY }}
+          LIVE_OWNER_ACCESS_KEY: ${{ secrets.OWNER_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${PREVIEW_OWNER_KEY:-}" ]; then
+            KEY="$PREVIEW_OWNER_KEY"
+          else
+            # No saved preview key: give the STAGING Worker a fresh one for this run.
+            KEY="$(openssl rand -hex 32)"
+            echo "::add-mask::$KEY"
+            W="$GITHUB_WORKSPACE/workers/addresses/node_modules/.bin/wrangler"
+            # Empty folder, no Worker config: only the named STAGING Worker can be changed.
+            ( cd "$(mktemp -d)" && printf '%s' "$KEY" | "$W" secret put OWNER_ACCESS_KEY --name "$PREVIEW_WORKER_NAME" >/dev/null )
+            sleep 20
+          fi
+          if [ -n "${LIVE_OWNER_ACCESS_KEY:-}" ] && [ "$KEY" = "$LIVE_OWNER_ACCESS_KEY" ]; then echo "::error::Preview owner key equals the live key."; exit 1; fi
+          echo "::add-mask::$KEY"
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Phase 0 safety journey (Stripe TEST mode, staging only)
+        env:
+          PREVIEW_OWNER_KEY: ${{ steps.ownerkey.outputs.key }}
+          PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
+          STRIPE_TEST_SECRET_KEY: ${{ secrets.BESPOKE_PREVIEW_STRIPE_SECRET_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          for address in $(printf '%s' "${PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do echo "::add-mask::$address"; done
+          node scripts/phase0-staging-journey.mjs
 
   # Diagnose-only (owner request, 6 Dec 2026): find the real cause of staging failures. No deploy,
   # no email, no Resend. Staging account only. Uses: 1 KV list, 1 KV read, 1 KV write (60 s expiry).
