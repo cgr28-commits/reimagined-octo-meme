@@ -252,11 +252,18 @@ async function payOnCardPage(checkoutId, expectedAmount) {
       await postcode.pressSequentially(TEST_CARD.postcode, { delay: 40 }).catch(() => undefined);
     }
     await payButton.first().click();
-    try {
-      await page.waitForURL((url) => url.origin === SITE_ORIGIN, { timeout: 90_000 });
-    } catch {
+    // Ordinary bookings return to a page on the site the card page came from; ask Stripe (through the
+    // staging Worker) whether the session completed rather than waiting for a particular address.
+    let complete = false;
+    for (let i = 0; i < 45 && !complete; i++) {
+      await sleep(2_000);
+      const st = await stripeSession(checkoutId);
+      complete = st.json?.status === "complete";
+    }
+    if (!complete) {
       const alert = await page.locator('[role="alert"]').first().innerText().catch(() => "");
-      throw new Stop(`the payment did not complete${alert ? `: ${alert.slice(0, 200)}` : ""}`);
+      const text = (await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 300);
+      throw new Stop(`the payment did not complete${alert ? `: ${alert.slice(0, 200)}` : ""} (page now ${new URL(page.url()).pathname}: ${text})`);
     }
     return label;
   } finally {
