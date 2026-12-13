@@ -286,10 +286,10 @@ async function stripeSession(checkoutId) {
 }
 /** A confirmed source booking (ordinary price), paid with the test card. */
 async function bookSource(label, date, time) {
-  const j = journey({ fromAirport: false, date, time });
+  const j = journey({ fromAirport: true, date, time });
   const q = await quote(j);
   need(!q.emptyRunSavingGbp, `${label}: an ordinary quote unexpectedly carried a special price`);
-  const pay = await startPayment(j, q, { fromAirport: false, date, time });
+  const pay = await startPayment(j, q, { fromAirport: true, date, time });
   need(pay.response.status === 200 && pay.checkoutId, `${label}: the payment could not be started (HTTP ${pay.response.status}${pay.response.json?.error ? `: ${pay.response.json.error}` : ""}${pay.response.json?.code ? ` (${pay.response.json.code})` : ""})`);
   const shownLabel = await payOnCardPage(pay.checkoutId, pay.accepted);
   const confirmed = await confirmPaid(pay.checkoutId);
@@ -316,7 +316,7 @@ async function cancelSource(reference) {
   });
 }
 async function discountedQuote(date, time) {
-  const j = journey({ fromAirport: true, date, time });
+  const j = journey({ fromAirport: false, date, time });
   const q = await quote(j);
   return { j, q, claims: receiptClaims(q) };
 }
@@ -359,10 +359,12 @@ async function main() {
     const runNo = Number(process.env.GITHUB_RUN_NUMBER || Math.floor(Date.now() / 60_000));
     const dayC = isoDate(5 + (runNo % 20) * 2);
     const dayD = isoDate(6 + (runNo % 20) * 2);
-    const startMin = 6 * 60 + ((Math.floor(runNo / 20) % 8) * 15);
+    const startMin = 17 * 60 + 30 + ((Math.floor(runNo / 20) % 8) * 15);
     const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
     const sourceTime = hhmm(startMin);
-    const discountTime = hhmm(startMin + 150); // Dublin collection after the source drop-off: rides the empty return north
+    // Source: a Dublin Airport collection. The driver drives down from Belfast empty; a Belfast → Dublin
+    // customer 3½ hours earlier rides that empty run (the same scenario the repository's own test uses).
+    const discountTime = hhmm(startMin - 210);
 
     // ── A. Ordinary booking (also the source of the empty journey) ──
     stage = "Ordinary booking A1";
@@ -382,17 +384,17 @@ async function main() {
     const c2 = await discountedQuote(dayC, discountTime);
     const d1 = await discountedQuote(dayD, discountTime);
     for (const [name, x] of [["C1", c1], ["C2", c2], ["D1", d1]]) {
-      need(Number(x.q.emptyRunSavingGbp) > 0, `${name}: no special price was offered on the empty return (the staging diary did not produce a match). Not tested further.`);
+      need(Number(x.q.emptyRunSavingGbp) > 0, `${name}: no special price was offered on the empty run (the staging diary did not produce a match). Not tested further.`);
       need(Number(x.q.amount) >= 185 - 0.005, `${name}: special price ${gbp(x.q.amount)} is below the £185 floor`);
     }
-    record("Special price offered on the empty return (25% off, £185 floor)", "PASS",
+    record("Special price offered on the empty run (25% off, £185 floor)", "PASS",
       `normal ${gbp(c1.q.emptyRunNormalAmountGbp)}, special ${gbp(c1.q.amount)}, saving ${gbp(c1.q.emptyRunSavingGbp)}; quote carries the source booking: ${c1.claims.emptyRun ? "yes" : "no"}`);
 
     // ── B. Switch off refuses an already quoted special price ──
     stage = "B. Switch off";
     await setEnabled(false);
     await sleep(35_000);
-    const off = await startPayment(c2.j, c2.q, { fromAirport: true, date: dayC, time: discountTime, acceptServerPrice: false });
+    const off = await startPayment(c2.j, c2.q, { fromAirport: false, date: dayC, time: discountTime, acceptServerPrice: false });
     const offRefused = off.response.status !== 200 || !off.checkoutId;
     const offFresh = await quote(c2.j);
     need(offRefused, `with Empty Run switched off, a payment at the earlier special price was started (HTTP ${off.response.status})`);
@@ -404,7 +406,7 @@ async function main() {
 
     // ── C. Source cancelled while a discounted payment page is open ──
     stage = "C. Open payment page";
-    const open = await startPayment(c1.j, c1.q, { fromAirport: true, date: dayC, time: discountTime, acceptServerPrice: false });
+    const open = await startPayment(c1.j, c1.q, { fromAirport: false, date: dayC, time: discountTime, acceptServerPrice: false });
     need(open.response.status === 200 && /^cs_test_/.test(open.checkoutId), `the discounted payment page could not be started (HTTP ${open.response.status}${open.response.json?.code ? `, ${open.response.json.code}` : ""})`);
     const before = await stripeSession(open.checkoutId);
     need(before.json?.status === "open", `the discounted payment page was not open before the cancellation (${before.status} ${before.json?.status})`);
@@ -423,7 +425,7 @@ async function main() {
     need(after?.json?.status === "expired" || after?.status === 410, `the open discounted page was still payable after the source was cancelled (${after?.status} ${after?.json?.status})`);
     record("C. Source cancelled: the open discounted payment page is closed at Stripe", "PASS",
       `Stripe reports the session expired ${Math.round((Date.now() - t0) / 1000)} s after the cancellation; the card page can no longer take payment`);
-    const reuse = await startPayment(c1.j, c1.q, { fromAirport: true, date: dayC, time: discountTime, acceptServerPrice: false });
+    const reuse = await startPayment(c1.j, c1.q, { fromAirport: false, date: dayC, time: discountTime, acceptServerPrice: false });
     const fresh = await quote(c1.j);
     need(reuse.response.status !== 200 || !reuse.checkoutId, "the old special-price quote could still start a new payment after its source was cancelled");
     need(!fresh.emptyRunSavingGbp, "a new quote still carried a special price after its source was cancelled");
@@ -432,7 +434,7 @@ async function main() {
 
     // ── D. Discounted booking confirmed, then its source cancelled ──
     stage = "D. Discounted booking";
-    const dPay = await startPayment(d1.j, d1.q, { fromAirport: true, date: dayD, time: discountTime, acceptServerPrice: false });
+    const dPay = await startPayment(d1.j, d1.q, { fromAirport: false, date: dayD, time: discountTime, acceptServerPrice: false });
     need(dPay.response.status === 200 && dPay.checkoutId, `the discounted payment could not be started (HTTP ${dPay.response.status}${dPay.response.json?.code ? `, ${dPay.response.json.code}` : ""})`);
     await payOnCardPage(dPay.checkoutId, Number(d1.q.amount));
     const dConfirmed = await confirmPaid(dPay.checkoutId);
