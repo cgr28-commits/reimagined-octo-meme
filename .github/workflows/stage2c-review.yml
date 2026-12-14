@@ -1,0 +1,43 @@
+name: Stage 2c review (never merged)
+
+# Job "screens": the customer checkout with the optional Smart Journey fare, in Chromium and WebKit
+# (Safari's engine), against the static export with every server answer simulated. No secrets.
+on:
+  push:
+    branches: [claude/stage2c-review]
+
+permissions:
+  contents: read
+
+jobs:
+  screens:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the static site
+        env:
+          GITHUB_PAGES: "true"
+          NEXT_PUBLIC_GOOGLE_ADS_ID: ""
+        run: |
+          for attempt in 1 2 3; do npm run build && break; [ "$attempt" = 3 ] && exit 1; sleep 15; done
+      - run: npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium webkit
+      - name: Chromium
+        run: PLAYWRIGHT_BROWSER=chromium SJ_SHOTS=shots/chromium npx tsx scripts/check-smart-journey-offer-browser.mjs
+      - name: WebKit (Safari's engine)
+        if: always()
+        run: PLAYWRIGHT_BROWSER=webkit SJ_SHOTS=shots/webkit npx tsx scripts/check-smart-journey-offer-browser.mjs
+      - name: Screenshots into the log
+        if: always()
+        run: |
+          sudo apt-get install -y -qq imagemagick >/dev/null 2>&1 || true
+          for f in shots/*/*.png; do
+            n=$(echo "$f" | sed 's|shots/||; s|/|-|; s|.png||')
+            convert "$f" -resize 800x -quality 50 "/tmp/$n.jpg"
+            echo "SHOT-BEGIN $n"; base64 -w 900 "/tmp/$n.jpg" | sed 's/^/B64 /'; echo "SHOT-END $n"
+          done
