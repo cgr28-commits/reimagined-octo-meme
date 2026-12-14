@@ -182,14 +182,16 @@ async function main() {
       const { handleOwnerReservations } = await import("../workers/addresses/src/booking-reservations-handlers");
       const ns = (await mf.getDurableObjectNamespace("BOOKING_RESERVATIONS")) as unknown as DurableObjectNamespace;
       const env = { OWNER_ACCESS_KEY: "isolated-owner-key", BOOKING_RESERVATIONS: ns } as never;
+      // The sample claims run from DAY to DAY + 23h, which can span two calendar days.
       const day = new Date(DAY).toISOString().slice(0, 10);
-      const req = (key: string | null, method = "GET", q = `from=${day}&to=${day}`) =>
+      const nextDay = new Date(DAY + 24 * HOUR).toISOString().slice(0, 10);
+      const req = (key: string | null, method = "GET", q = `from=${day}&to=${nextDay}`) =>
         new Request(`https://worker.invalid/owner/reservations?${q}`, { method, headers: key ? { "X-Owner-Key": key } : {} });
       assert.equal((await handleOwnerReservations(req(null), env)).status, 401, "no key");
       assert.equal((await handleOwnerReservations(req("wrong"), env)).status, 401, "wrong key");
       assert.equal((await handleOwnerReservations(req("isolated-owner-key", "POST"), env)).status, 405, "read-only");
       assert.equal((await handleOwnerReservations(req("isolated-owner-key", "GET", "from=bad"), env)).status, 400);
-      const ownerOnly = await handleOwnerReservations(req("isolated-owner-key", "GET", `from=${day}&to=${day}&driver=owner`), env);
+      const ownerOnly = await handleOwnerReservations(req("isolated-owner-key", "GET", `from=${day}&to=${nextDay}&driver=owner`), env);
       assert.ok((ownerOnly.body as any).reservations.every((r: any) => r.driver === "owner"), "filters by driver");
       const listed = await handleOwnerReservations(req("isolated-owner-key"), env);
       assert.equal(listed.status, 200);
