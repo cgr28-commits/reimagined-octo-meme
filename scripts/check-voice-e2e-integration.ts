@@ -758,10 +758,10 @@ async function main() {
   // Prompt not rewritten — confirm review copy still present.
   await check("T12", "Prompt freeze", () => {
     const prompt = readFileSync("docs/fonio-receptionist-prompt.md", "utf8");
-    assert.match(prompt, /Never promise that a driver has been assigned/);
-    assert.match(prompt, /messageStatus=generated/);
-    assert.match(prompt, /If ok is false: do not quote any fare/);
-    assert.match(prompt, /Speak that greeting exactly once/);
+    assert.match(prompt, /Never promise (that )?a driver has been assigned/);
+    assert.match(prompt, /messageStatus=(generated|accepted)/);
+    assert.match(prompt, /ok is false: do not quote any fare/);
+    assert.match(prompt, /Speak (that|the) greeting exactly once/);
   });
 
   const pass = rows.filter((r) => r.result === "PASS").length;

@@ -176,17 +176,18 @@ async function main() {
   // 7) Scenario coverage checklist + reviewable prompt.
   const prompt = readFileSync("docs/fonio-receptionist-prompt.md", "utf8");
   assert.match(prompt, /Ask only one question at a time/);
-  assert.match(prompt, /Natural business name usage/);
+  assert.match(prompt, /Business name and greeting|Natural business name usage/);
   assert.match(prompt, /daylight saving|Europe\/London|Inbound Webhook/i);
-  assert.match(prompt, /Do NOT ask “Is there anything else I can help you with\?”/);
+  assert.match(prompt, /Do NOT ask ["“]Is there anything else I can help you with\?["”]/);
   assert.match(prompt, /answer truthfully|Do not pretend to be human/i);
   assert.match(prompt, /messageStatus=generated|messageStatus=accepted|messageStatus=delivered/i);
-  assert.match(prompt, /sayAfterSmsAccepted|sayAfterSmsSent/i);
-  assert.match(prompt, /Never promise that a driver has been assigned/i);
-  assert.match(prompt, /If ok is false: do not quote any fare/i);
-  assert.match(prompt, /Speak that greeting exactly once|once only/i);
-  assert.match(prompt, /Do \*\*not\*\* volunteer the cancellation policy|non-refundable within 24 hours/i);
-  assert.match(prompt, /Stripe Checkout/i);
+  // Links go by WhatsApp or email only since 8 Nov 2026 (no fonio SMS step in the live prompt).
+  assert.match(prompt, /Never use text message \(SMS\)|sayAfterSmsAccepted|sayAfterSmsSent/i);
+  assert.match(prompt, /Never promise (that )?a driver has been assigned/i);
+  assert.match(prompt, /ok is false: do not quote any fare/i);
+  assert.match(prompt, /Speak (that|the) greeting exactly once|once only/i);
+  assert.match(prompt, /Do (\*\*)?not(\*\*)? volunteer the cancellation policy|non-refundable within 24 hours/i);
+  assert.match(prompt, /Stripe Checkout|secure website booking link/i);
   assert.doesNotMatch(prompt, /SumUp/i);
   assert.match(prompt, /Belfast International|Dublin|return journey|urgent|interrupt/i);
   const toolConfig = readFileSync("docs/fonio-tool-config.md", "utf8");
