@@ -21,7 +21,7 @@ import { handlePreviewEmailProof } from "./preview-email-proof";
 import { EmailIndex } from "./email-index-do";
 import { corsHeaders } from "../shared/google-places";
 
-export { RefundCoordinator, QuoteLeadCoordinator, MeetGreetCoordinator, ConsentLedger, BespokeQuoteCoordinator, EmailLedger, EmailIndex } from "./index";
+export { RefundCoordinator, QuoteLeadCoordinator, MeetGreetCoordinator, ConsentLedger, BespokeQuoteCoordinator, EmailLedger, EmailIndex, BookingReservations } from "./index";
 
 type PreviewEnv = Record<string, unknown> & {
   PREVIEW_ENVIRONMENT?: string;
