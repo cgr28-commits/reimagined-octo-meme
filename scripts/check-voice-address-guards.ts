@@ -208,8 +208,8 @@ async function main() {
   }
 
   // ——— Missed quote owner alert ———
-  assert.equal(callBackNumber("+447843169093"), "07843 169093");
-  assert.equal(callBackNumber("+353834648832"), "+353 83 464 8832");
+  assert.equal(callBackNumber("+447700900321"), "07700 900321");
+  assert.equal(callBackNumber("+353830000123"), "+353 83 000 0123");
   assert.equal(callBackNumber("{{personNumber}}"), "");
   assert.equal(callBackNumber(""), "");
   const alert = missedQuoteAlert({
@@ -218,13 +218,13 @@ async function main() {
     existingBooking: false,
     pickup: "26 Lockdown Manor, BT67 0LU (address not confirmed)",
     destination: "Dublin Airport",
-    callerNumber: "07843 169093",
+    callerNumber: "07700 900321",
     name: "",
     when: "",
     reason: "Address could not be matched before the caller hung up.",
   });
   assert.ok(alert);
-  assert.match(alert!.title, /ring back 07843 169093/);
+  assert.match(alert!.title, /ring back 07700 900321/);
   assert.match(alert!.body, /26 Lockdown Manor → Dublin Airport/);
   assert.match(alert!.body, /Why: Address could not be matched/);
   for (const skip of [{ quoteId: "q1" }, { linkSent: true }, { existingBooking: true }, { pickup: "", destination: "" }]) {

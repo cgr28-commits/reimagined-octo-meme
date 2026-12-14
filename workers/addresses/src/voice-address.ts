@@ -444,6 +444,19 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
         servedAirport: servedHit,
       });
     }
+    // The caller named one of our airports and it isn't among the results: never fall back to
+    // another airport, a viewpoint, hotel or car park — offer the WhatsApp form (owner, 14 Dec 2026).
+    return reply({
+      ok: false,
+      status: "not_found",
+      role,
+      query,
+      options: [],
+      offerForm: true,
+      servedAirportNotFound: servedHit,
+      say: "I'm sorry, I can't find that airport just now.",
+      googleConfigured: configured,
+    });
   }
 
   const decision = decideVoiceAddressMatches(query, guarded, role);

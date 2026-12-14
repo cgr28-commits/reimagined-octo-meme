@@ -73,7 +73,7 @@ export function isPlausibleVoiceEmail(value: string): boolean {
 
 /**
  * Read a mobile back digit by digit, in natural groups:
- * "447843169093" → "0 7 8 4 3, 1 6 9, 0 9 3"; "353834648832" → "plus 3 5 3, 8 3, 4 6 4, 8 8 3 2".
+ * "447700900321" → "0 7 7 0 0, 9 0 0, 3 2 1"; "353830000123" → "plus 3 5 3, 8 3, 0 0 0, 0 1 2 3".
  */
 export function mobileDigitByDigit(digits: string): string {
   const say = (part: string) => part.split("").join(" ");

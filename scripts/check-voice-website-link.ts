@@ -53,20 +53,20 @@ async function main() {
   const env = { TRACKING_STORE: store as unknown as KVNamespace, D360_API_KEY: "k", RESEND_API_KEY: "re_test" };
 
   // WhatsApp to the UK mobile the caller is calling from (fonio wraps fields in parameters).
-  let r = await (await handleVoiceWebsiteLink(req({ parameters: { channel: "whatsapp", mobile: "07843 169093", callerNumber: "+447843169093", pickup: "26 Lockdown Manor, BT67 0LU", dropoff: "Dublin Airport" } }), env, t0)).json();
+  let r = await (await handleVoiceWebsiteLink(req({ parameters: { channel: "whatsapp", mobile: "07700 900321", callerNumber: "+447700900321", pickup: "26 Lockdown Manor, BT67 0LU", dropoff: "Dublin Airport" } }), env, t0)).json();
   assert.equal(r.ok, true);
   assert.equal(r.channel, "whatsapp");
   assert.match(r.say, /WhatsApp/);
   assert.equal(waSent.length, 1);
   const msg = JSON.stringify(waSent[0]);
   assert.match(msg, /mat_call_followup/);
-  assert.match(msg, /447843169093/);
+  assert.match(msg, /447700900321/);
   assert.match(msg, /Lockdown Manor to Dublin Airport/);
   console.log("OK  WhatsApp website link to caller's UK mobile (approved template, no price needed)");
 
   // The after-call follow-up must not send the same link again.
   const ended = await (await handleVoiceCallEnded(
-    new Request("https://w/voice/call-ended", { method: "POST", body: JSON.stringify({ fromNumber: "+447843169093" }), headers: { "Content-Type": "application/json" } }),
+    new Request("https://w/voice/call-ended", { method: "POST", body: JSON.stringify({ fromNumber: "+447700900321" }), headers: { "Content-Type": "application/json" } }),
     env,
     t0,
   )).json();
@@ -76,15 +76,15 @@ async function main() {
   console.log("OK  no duplicate after-call follow-up");
 
   // Same caller asks again today → not resent, still told it's on WhatsApp.
-  r = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "+447843169093", callerNumber: "+447843169093" }), env, t0)).json();
+  r = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "+447700900321", callerNumber: "+447700900321" }), env, t0)).json();
   assert.equal(r.ok, true);
   assert.equal(waSent.length, 1);
   console.log("OK  once a day per number");
 
   // Irish mobile works for WhatsApp.
-  r = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "+353834648832", callerNumber: "+353834648832", dropoff: "Dublin" }), env, t0)).json();
+  r = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "+353830000123", callerNumber: "+353830000123", dropoff: "Dublin" }), env, t0)).json();
   assert.equal(r.ok, true);
-  assert.match(JSON.stringify(waSent[1]), /353834648832/);
+  assert.match(JSON.stringify(waSent[1]), /353830000123/);
   console.log("OK  Irish mobile by WhatsApp");
 
   // Email.

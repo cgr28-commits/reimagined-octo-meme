@@ -346,6 +346,48 @@ async function main() {
   }
   console.log("OK  City of Derry Airport: the airport itself, never the Viewpoint or car park");
 
+  // ——— Named airport not found: never fall back to another airport, viewpoint, hotel or car park ———
+  {
+    const pred = (id: string, main: string, secondary: string) => ({
+      placePrediction: { placeId: id, text: { text: `${main}, ${secondary}` }, structuredFormat: { mainText: { text: main }, secondaryText: { text: secondary } } },
+    });
+    const before = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("places:autocomplete")) {
+        return Response.json({
+          suggestions: [
+            pred("ChIJviewpoint2", "City of Derry Airport Viewpoint", "Eglinton, Londonderry BT47 3GY, UK"),
+            pred("ChIJcarpark2", "City of Derry Airport Car Park", "Eglinton BT47 3GY, UK"),
+            pred("ChIJhotel2", "Airport Hotel Eglinton", "Eglinton BT47, UK"),
+            pred("ChIJy4dKsjJVYEgRntaoTC4U5gw", "Belfast International Airport", "Airport Rd, Aldergrove BT29 4AB, UK"),
+          ],
+        });
+      }
+      return Response.json({}, { status: 404 });
+    }) as typeof fetch;
+    try {
+      res = await handleVoiceAddressSearch(
+        new Request("https://w/voice/address-search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ place_query: "City of Derry Airport Eglinton", place_role: "dropoff" }),
+        }),
+        { TRACKING_STORE: memoryStore() as unknown as KVNamespace, GOOGLE_PLACES_API_KEY: "test-key-not-real" },
+      );
+      body = await res.json();
+      assert.equal(body.status, "not_found", JSON.stringify(body));
+      assert.equal(body.offerForm, true);
+      assert.equal(body.servedAirportNotFound, "LDY");
+      assert.deepEqual(body.options, []);
+      assert.ok(!body.placeId, "no place to confirm");
+      assert.doesNotMatch(JSON.stringify(body), /Viewpoint|Car Park|Hotel|Belfast International/);
+    } finally {
+      globalThis.fetch = before;
+    }
+  }
+  console.log("OK  named airport not found → WhatsApp form offer, never another airport, viewpoint, hotel or car park");
+
   // ——— Wiring ———
   const index = readFileSync("workers/addresses/src/index.ts", "utf8");
   assert.match(index, /\/voice\/address-search/);

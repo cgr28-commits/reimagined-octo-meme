@@ -250,8 +250,8 @@ Send Website Link, Send Quote Form and Send Booking Link check who they send to 
 - The second request must carry `readBackAnswer: "yes"` with the token to send. `"no"` cancels that
   confirmation immediately; the token can never be used again. A new read-back in the same call
   (`conversationId`) cancels any earlier pending one.
-- Read-backs are digit by digit in natural groups: "0 7 8 4 3, 1 6 9, 0 9 3"; Irish
-  "plus 3 5 3, 8 3, 4 6 4, 8 8 3 2". City of Derry Airport confirms the airport itself, never its
+- Read-backs are digit by digit in natural groups: "0 7 7 0 0, 9 0 0, 3 2 1"; Irish
+  "plus 3 5 3, 8 3, 0 0 0, 0 1 2 3". City of Derry Airport confirms the airport itself, never its
   Viewpoint or car park.
 
 - `callerNumber` is fonio's own caller ID: the AI cannot set it. "The mobile you're calling from"
@@ -259,7 +259,7 @@ Send Website Link, Send Quote Form and Send Booking Link check who they send to 
   If it is missing, withheld, a landline or invalid, the tool replies `callerIdUnavailable` and
   asks for their WhatsApp number.
 - Any other mobile, and every email: the first request sends **nothing**. It returns
-  `needsConfirmation: true`, a read-back in `say` ("Just to check, that's 07 84 31 69 09 3 — is that
+  `needsConfirmation: true`, a read-back in `say` ("Just to check, that's 0 7 7 0 0, 9 0 0, 3 2 1 — is that
   right?", emails spelled out) and a one-time `confirmToken` (15 minutes). The caller hears the
   read-back. Only on yes does the AI call again with the same details and that `confirmToken`.
   A token only works for the number or email it was issued for, and only once.
