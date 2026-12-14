@@ -1,10 +1,13 @@
 /**
  * Booking reservations ledger (Smart Journey Stage 2a) — Cloudflare Durable Object.
  *
- * One instance per vehicle resource (idFromName(resource)). A Durable Object handles one request
- * at a time and its storage is strongly consistent, so every hold / confirm / release decision is
- * made against the true, current state: two customers can never both win the same time or the
- * same empty journey, however close together they press Pay.
+ * ONE instance for the whole fleet (idFromName("fleet")), so every driver and every vehicle is
+ * decided in the same place: a driver can never be booked twice across vehicle categories, and a
+ * reassignment between drivers is a single step. A Durable Object handles one request at a time
+ * and its storage is strongly consistent, so every hold / confirm / release decision is made
+ * against the true, current state: two customers can never both win the same time or the same
+ * empty journey, however close together they press Pay. (A small business's booking traffic is a
+ * tiny fraction of what one Durable Object can serve.)
  *
  * The rules live in shared/booking-reservations.ts (pure, unit-tested). This class only loads the
  * state, applies one rule and saves the result. A durable alarm tidies lapsed holds; lapsed holds
@@ -19,6 +22,8 @@ import {
   decideAttachCheckout,
   decideConfirm,
   decideHold,
+  decideProcessing,
+  decideReassign,
   decideRelease,
   decideSourceChanged,
   decideSourceRestored,
@@ -32,24 +37,28 @@ import {
 
 const RES_PREFIX = "r:";
 const SOURCES_KEY = "invalid-sources";
+const VERSIONS_KEY = "driver-versions";
+export const FLEET_LEDGER = "fleet";
 
 export type ReservationOp =
   | ({ op: "hold" } & HoldInput)
-  | { op: "attach"; id?: string; idempotencyKey?: string; checkoutId: string }
+  | { op: "attach"; id?: string; idempotencyKey?: string; checkoutId: string; payableUntilMs?: number | null }
   | { op: "check"; id?: string; idempotencyKey?: string; checkoutId?: string }
-  | {
-      op: "confirm";
-      id?: string;
-      idempotencyKey?: string;
-      checkoutId?: string;
-      paymentReference: string;
-      fallback?: Omit<HoldInput, "holdMs" | "stage">;
-    }
+  | ({ op: "processing" | "confirm" } & PaymentOp)
+  | { op: "reassign"; id?: string; idempotencyKey?: string; checkoutId?: string; driver?: string; vehicle?: string }
   | { op: "release"; id?: string; idempotencyKey?: string; checkoutId?: string; reason?: string }
   | { op: "source_changed"; sourceRef: string; change: SourceChange }
   | { op: "source_restored"; sourceRef: string }
-  | { op: "list"; fromMs: number; toMs: number }
+  | { op: "list"; fromMs: number; toMs: number; driver?: string }
   | { op: "sweep" };
+
+type PaymentOp = {
+  id?: string;
+  idempotencyKey?: string;
+  checkoutId?: string;
+  paymentReference: string;
+  fallback?: Omit<HoldInput, "holdMs" | "stage" | "ifDriverVersion" | "payableUntilMs">;
+};
 
 type Env = { RESERVATIONS_TEST_CLOCK?: string };
 
@@ -62,7 +71,8 @@ export class BookingReservations {
   private async load(): Promise<LedgerState> {
     const map = await this.state.storage.list<Reservation>({ prefix: RES_PREFIX });
     const invalidSources = (await this.state.storage.get<LedgerState["invalidSources"]>(SOURCES_KEY)) ?? [];
-    return { reservations: [...map.values()], invalidSources };
+    const driverVersions = (await this.state.storage.get<LedgerState["driverVersions"]>(VERSIONS_KEY)) ?? {};
+    return { reservations: [...map.values()], invalidSources, driverVersions };
   }
 
   /** Writes only what changed; deletes pruned claims. One atomic batch per request. */
@@ -73,6 +83,7 @@ export class BookingReservations {
       if (prev.get(r.id) !== JSON.stringify(r)) puts[RES_PREFIX + r.id] = r;
     }
     if (JSON.stringify(before.invalidSources) !== JSON.stringify(after.invalidSources)) puts[SOURCES_KEY] = after.invalidSources;
+    if (JSON.stringify(before.driverVersions) !== JSON.stringify(after.driverVersions)) puts[VERSIONS_KEY] = after.driverVersions;
     const keep = new Set(after.reservations.map((r) => r.id));
     const deletes = before.reservations.filter((r) => !keep.has(r.id)).map((r) => RES_PREFIX + r.id);
     // Durable Object storage writes in one call are atomic; batches are kept within its limits.
@@ -117,7 +128,7 @@ export class BookingReservations {
           break;
         }
         case "attach": {
-          const d = decideAttachCheckout(before, body, body.checkoutId, nowMs);
+          const d = decideAttachCheckout(before, body, body.checkoutId, body.payableUntilMs ?? null, nowMs);
           after = d.state;
           result = d.result;
           break;
@@ -125,8 +136,20 @@ export class BookingReservations {
         case "check":
           result = checkReservation(before, body, nowMs);
           break;
+        case "processing": {
+          const d = decideProcessing(before, body, nowMs, newId);
+          after = d.state;
+          result = d.result;
+          break;
+        }
         case "confirm": {
           const d = decideConfirm(before, body, nowMs, newId);
+          after = d.state;
+          result = d.result;
+          break;
+        }
+        case "reassign": {
+          const d = decideReassign(before, body, { driver: body.driver, vehicle: body.vehicle }, nowMs);
           after = d.state;
           result = d.result;
           break;
@@ -148,12 +171,16 @@ export class BookingReservations {
           result = { ok: true };
           break;
         case "list":
-          result = { reservations: listReservations(before, body.fromMs, body.toMs, nowMs), invalidSources: before.invalidSources };
+          result = {
+            reservations: listReservations(before, body.fromMs, body.toMs, nowMs, body.driver),
+            invalidSources: before.invalidSources,
+            driverVersions: before.driverVersions,
+          };
           break;
         case "sweep": {
           const d = sweepLedger(before, nowMs);
           after = d.state;
-          result = { lapsed: d.lapsed, pruned: d.pruned, nextExpiryMs: d.nextExpiryMs };
+          result = { lapsed: d.lapsed, pruned: d.pruned, nextExpiryMs: d.nextExpiryMs, staleProcessing: d.staleProcessing };
           break;
         }
         default:
@@ -182,9 +209,9 @@ export class BookingReservations {
 
 export type ReservationsNamespace = DurableObjectNamespace;
 
-/** Calls one resource's ledger. Throws if the coordinator cannot be reached (callers decide what fails safe). */
-export function reservationLedger(namespace: ReservationsNamespace, resource: string) {
-  const stub = namespace.get(namespace.idFromName(`resource:${resource}`));
+/** Calls the fleet ledger. Throws if it cannot be reached (callers decide what fails safe). */
+export function reservationLedger(namespace: ReservationsNamespace) {
+  const stub = namespace.get(namespace.idFromName(FLEET_LEDGER));
   const call = async <T>(body: Record<string, unknown>): Promise<T> => {
     const response = await stub.fetch("https://booking-reservations/op", {
       method: "POST",
@@ -194,16 +221,24 @@ export function reservationLedger(namespace: ReservationsNamespace, resource: st
     if (!response.ok) throw new Error(`Reservations unavailable (${response.status})`);
     return (await response.json()) as T;
   };
+  type Ref = { id?: string; idempotencyKey?: string; checkoutId?: string };
   return {
-    hold: (input: Omit<HoldInput, "resource">) => call<ReturnType<typeof decideHold>["result"]>({ op: "hold", ...input, resource }),
-    attach: (ref: { id?: string; idempotencyKey?: string }, checkoutId: string) => call({ op: "attach", ...ref, checkoutId }),
-    check: (ref: { id?: string; idempotencyKey?: string; checkoutId?: string }) => call<ReturnType<typeof checkReservation>>({ op: "check", ...ref }),
-    confirm: (input: Omit<Extract<ReservationOp, { op: "confirm" }>, "op">) =>
-      call<ReturnType<typeof decideConfirm>["result"]>({ op: "confirm", ...input }),
-    release: (ref: { id?: string; idempotencyKey?: string; checkoutId?: string }, reason: string) => call({ op: "release", ...ref, reason }),
+    hold: (input: HoldInput) => call<ReturnType<typeof decideHold>["result"]>({ op: "hold", ...input }),
+    attach: (ref: Ref, checkoutId: string, payableUntilMs: number | null) => call({ op: "attach", ...ref, checkoutId, payableUntilMs }),
+    check: (ref: Ref) => call<ReturnType<typeof checkReservation>>({ op: "check", ...ref }),
+    processing: (input: PaymentOp) => call<ReturnType<typeof decideProcessing>["result"]>({ op: "processing", ...input }),
+    confirm: (input: PaymentOp) => call<ReturnType<typeof decideConfirm>["result"]>({ op: "confirm", ...input }),
+    release: (ref: Ref, reason: string) => call({ op: "release", ...ref, reason }),
+    reassign: (ref: Ref, to: { driver?: string; vehicle?: string }) => call<ReturnType<typeof decideReassign>["result"]>({ op: "reassign", ...ref, ...to }),
     sourceChanged: (sourceRef: string, change: SourceChange) =>
       call<ReturnType<typeof decideSourceChanged>["result"]>({ op: "source_changed", sourceRef, change }),
     sourceRestored: (sourceRef: string) => call({ op: "source_restored", sourceRef }),
-    list: (fromMs: number, toMs: number) => call<{ reservations: ReturnType<typeof listReservations>; invalidSources: LedgerState["invalidSources"] }>({ op: "list", fromMs, toMs }),
+    list: (fromMs: number, toMs: number, driver?: string) =>
+      call<{ reservations: ReturnType<typeof listReservations>; invalidSources: LedgerState["invalidSources"]; driverVersions: LedgerState["driverVersions"] }>({
+        op: "list",
+        fromMs,
+        toMs,
+        ...(driver ? { driver } : {}),
+      }),
   };
 }

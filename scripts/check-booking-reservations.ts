@@ -8,9 +8,13 @@ import { readFileSync, readdirSync } from "node:fs";
 import { execSync } from "node:child_process";
 import {
   checkReservation,
+  decideAttachCheckout,
   decideConfirm,
   decideHold,
+  decideProcessing,
+  decideReassign,
   decideRelease,
+  emptyLedger,
   decideSourceChanged,
   decideSourceRestored,
   isLive,
@@ -32,10 +36,10 @@ const HOUR = 60 * MIN;
 const T0 = Date.parse("2026-12-15T06:00:00Z");
 let seq = 0;
 const newId = () => `r${++seq}`;
-const empty = (): LedgerState => ({ reservations: [], invalidSources: [] });
+const empty = (): LedgerState => emptyLedger();
 
 function hold(state: LedgerState, input: Partial<HoldInput> & { idempotencyKey: string; startMs: number; endMs: number }, nowMs = T0) {
-  return decideHold(state, { resource: "owner-car", kind: "booking", holdMs: 30 * MIN, ...input } as HoldInput, nowMs, newId);
+  return decideHold(state, { driver: "owner", vehicle: "owner-car", kind: "booking", holdMs: 30 * MIN, ...input } as HoldInput, nowMs, newId);
 }
 function sjHold(state: LedgerState, key: string, opp: string, start: number, end: number, sources = ["SRC-1"], nowMs = T0) {
   return hold(state, { idempotencyKey: key, kind: "smart_journey", opportunityId: opp, sourceRefs: sources, startMs: start, endMs: end }, nowMs);
@@ -82,10 +86,10 @@ function main() {
     assert.equal(!b.result.ok && b.result.code, "time_taken");
     s = sjHold(s, "sj-c", "opp-2", D + HOUR, D + 2 * HOUR, ["SRC-2"]).state;
     assert.equal(s.reservations.length, 2);
-    // Other vehicles are separate diaries.
-    const other = hold(s, { idempotencyKey: "minibus-1", resource: "minibus", startMs: D, endMs: D + 2 * HOUR });
-    assert.ok(other.result.ok, "the minibus diary is independent of the car");
-    ok("3. discounted bookings from different opportunities never overlap; other vehicles are separate");
+    // Another driver in another vehicle is independent.
+    const other = hold(s, { idempotencyKey: "minibus-1", driver: "driver-b", vehicle: "minibus", startMs: D, endMs: D + 2 * HOUR });
+    assert.ok(other.result.ok, "another driver in the 7-seater is independent of the owner's car");
+    ok("3. discounted bookings from different opportunities never overlap; other drivers and vehicles are independent");
   }
 
   // ── 4. Paying for an opportunity that no longer exists ──────────────────────────────────
@@ -138,7 +142,7 @@ function main() {
     const freePay = decideConfirm(free.state, { idempotencyKey: "slow", paymentReference: "PAY-SLOW" }, later, newId);
     assert.ok(freePay.result.ok && freePay.result.outcome === "confirmed_late" && !freePay.result.ownerAlert);
     const sw = sweepLedger(free.state, later);
-    assert.equal(sw.lapsed, 1);
+    assert.equal(sw.lapsed.length, 1, "the lapsed page is reported so Stage 2c can check it with Stripe");
     assert.equal(sw.state.reservations[0].stage, "released");
     ok("5. lapsed holds never block anyone; a late payment is honoured (owner alerted only if it now clashes)");
   }
@@ -196,9 +200,88 @@ function main() {
     assert.equal(!bad({ endMs: D }).ok, true, "end after start");
     assert.equal(!bad({ endMs: D + 25 * HOUR }).ok, true, "at most 24 hours");
     assert.equal(!bad({ holdMs: MIN }).ok, true, "hold at least 5 minutes");
-    assert.equal(!bad({ holdMs: 25 * HOUR }).ok, true, "checkout hold at most 24 hours");
+    assert.equal(!bad({ holdMs: 26 * HOUR }).ok, true, "checkout hold at most 25 hours (a 24-hour Stripe page plus grace)");
     assert.equal(!bad({ idempotencyKey: " " }).ok, true, "key required");
     ok("double-clicks reuse one hold; malformed claims are refused");
+  }
+
+  // ── One driver across vehicle categories ───────────────────────────────────────────────
+  {
+    let s = hold(empty(), { idempotencyKey: "owner-7seater", driver: "owner", vehicle: "minibus", startMs: D, endMs: D + 2 * HOUR }).state;
+    const car = hold(s, { idempotencyKey: "owner-car", driver: "owner", vehicle: "owner-car", startMs: D + HOUR, endMs: D + 3 * HOUR });
+    assert.equal(!car.result.ok && car.result.code, "time_taken", "the owner cannot drive the 7-seater and the saloon at once");
+    const exec = hold(s, { idempotencyKey: "owner-exec", driver: "owner", vehicle: "executive", startMs: D + 30 * MIN, endMs: D + HOUR });
+    assert.equal(!exec.result.ok && exec.result.code, "time_taken", "nor Business Class");
+    const sameVehicle = hold(s, { idempotencyKey: "b-7seater", driver: "driver-b", vehicle: "minibus", startMs: D + HOUR, endMs: D + 3 * HOUR });
+    assert.equal(!sameVehicle.result.ok && sameVehicle.result.code, "time_taken", "the one 7-seater cannot go out twice");
+    s = hold(s, { idempotencyKey: "b-car", driver: "driver-b", vehicle: "owner-car", startMs: D + HOUR, endMs: D + 3 * HOUR }).state;
+    assert.equal(s.reservations.length, 2, "another driver in the free car is fine");
+    // Reassigning the 7-seater job to driver B frees the owner; reassigning into a busy driver is refused.
+    const busy = decideReassign(s, { idempotencyKey: "owner-7seater" }, { driver: "driver-b" }, T0);
+    assert.equal(!busy.result.ok && busy.result.code, "time_taken", "driver B is already out in the car");
+    const toC = decideReassign(s, { idempotencyKey: "owner-7seater" }, { driver: "driver-c" }, T0);
+    assert.ok(toC.result.ok);
+    assert.ok(hold(toC.state, { idempotencyKey: "owner-free", driver: "owner", vehicle: "executive", startMs: D, endMs: D + HOUR }).result.ok, "the owner is free once the job is reassigned");
+    ok("one driver is never booked twice across vehicle categories; one vehicle never goes out twice; reassignment frees the driver");
+  }
+
+  // ── A hold never lapses while its payment page can be paid ─────────────────────────────
+  {
+    let s = hold(empty(), { idempotencyKey: "pay-page", startMs: D, endMs: D + HOUR }).state;
+    const attached = decideAttachCheckout(s, { idempotencyKey: "pay-page" }, "cs_test_page", T0 + 60 * MIN, T0 + MIN);
+    assert.ok(attached.result.ok);
+    s = attached.state;
+    const r = s.reservations[0];
+    assert.equal(r.expiresAtMs, T0 + 75 * MIN, "held until the page stops being payable (60 min) plus 15 min grace");
+    assert.equal(!hold(s, { idempotencyKey: "next", startMs: D, endMs: D + HOUR }, T0 + 45 * MIN).result.ok, true, "still held at 45 minutes: the page is still payable");
+    assert.ok(hold(s, { idempotencyKey: "next", startMs: D, endMs: D + HOUR }, T0 + 76 * MIN).result.ok, "free once the page can no longer be paid");
+    // Never shortened: a later attach with an earlier expiry keeps the longer hold.
+    const shorter = decideAttachCheckout(s, { idempotencyKey: "pay-page" }, "cs_test_page", T0 + 31 * MIN, T0 + 2 * MIN);
+    assert.equal(shorter.state.reservations[0].expiresAtMs, T0 + 75 * MIN);
+    // A page known at hold time works the same way.
+    const known = hold(empty(), { idempotencyKey: "known", startMs: D, endMs: D + HOUR, payableUntilMs: T0 + 30 * MIN });
+    assert.ok(known.result.ok && known.result.reservation.expiresAtMs === T0 + 45 * MIN);
+    assert.equal(decideAttachCheckout(s, { idempotencyKey: "pay-page" }, "cs_other", null, T0 + 3 * MIN).result.ok, false, "a hold belongs to one payment page");
+    ok("a checkout hold (30 min configurable) never lapses while its Stripe page can still be paid (+15 min grace)");
+  }
+
+  // ── Payment processing protects the time until the outcome is known ────────────────────
+  {
+    let s = hold(empty(), { idempotencyKey: "3ds", startMs: D, endMs: D + HOUR, checkoutId: "cs_test_3ds" }).state;
+    const proc = decideProcessing(s, { checkoutId: "cs_test_3ds", paymentReference: "PI-3DS" }, T0 + 25 * MIN, newId);
+    assert.ok(proc.result.ok && proc.result.outcome === "processing");
+    s = proc.state;
+    for (const later of [T0 + 2 * HOUR, T0 + 20 * HOUR]) {
+      assert.equal(!hold(s, { idempotencyKey: `x${later}`, startMs: D, endMs: D + HOUR }, later).result.ok, true, "processing keeps holding, however long");
+      assert.equal(sweepLedger(s, later).lapsed.length, 0, "processing never lapses on its own");
+    }
+    assert.equal(sweepLedger(s, T0 + 25 * HOUR).staleProcessing.length, 1, "after a day it is listed for the owner (still holding)");
+    const repeated = decideProcessing(s, { checkoutId: "cs_test_3ds", paymentReference: "PI-3DS" }, T0 + 26 * MIN, newId);
+    assert.ok(repeated.result.ok && repeated.result.outcome === "already_processing" && repeated.state === s);
+    const done = decideConfirm(s, { checkoutId: "cs_test_3ds", paymentReference: "PI-3DS" }, T0 + 3 * HOUR, newId);
+    assert.ok(done.result.ok && done.result.outcome === "confirmed" && !done.result.ownerAlert, "confirmed with no conflict: the time was protected throughout");
+    const failed = decideRelease(s, { checkoutId: "cs_test_3ds" }, "payment_failed", T0 + 3 * HOUR);
+    assert.ok(hold(failed.state, { idempotencyKey: "after-fail", startMs: D, endMs: D + HOUR }, T0 + 3 * HOUR).result.ok, "a failed payment frees the time");
+    const other = decideConfirm(s, { checkoutId: "cs_test_3ds", paymentReference: "PI-OTHER" }, T0 + 3 * HOUR, newId);
+    assert.equal(!other.result.ok && other.result.code, "different_payment");
+    ok("a payment being processed holds the time until it succeeds (confirmed, no conflict) or fails (released)");
+  }
+
+  // ── Occupancy worked out against a diary that then changed ─────────────────────────────
+  {
+    let s = empty();
+    const first = hold(s, { idempotencyKey: "a", startMs: D, endMs: D + HOUR, ifDriverVersion: 0 });
+    assert.ok(first.result.ok);
+    s = first.state;
+    // Caller B read version 0, then A was added: B's travel time to/from A was never considered.
+    const stale = hold(s, { idempotencyKey: "b", startMs: D + 70 * MIN, endMs: D + 2 * HOUR, ifDriverVersion: 0 });
+    assert.equal(!stale.result.ok && stale.result.code, "diary_changed");
+    assert.ok(!stale.result.ok && stale.result.driverVersion === 1, "the current version is returned for the retry");
+    const retried = hold(s, { idempotencyKey: "b", startMs: D + 90 * MIN, endMs: D + 3 * HOUR, ifDriverVersion: 1 });
+    assert.ok(retried.result.ok, "after working it out again (now including travel from A) it succeeds");
+    const otherDriver = hold(s, { idempotencyKey: "c", driver: "driver-b", vehicle: "minibus", startMs: D, endMs: D + HOUR, ifDriverVersion: 0 });
+    assert.ok(otherDriver.result.ok, "another driver's diary has its own version");
+    ok("occupancy (travel, waiting, buffers) is checked against the driver's current diary: any change in between forces a recalculation");
   }
 
   // ── Randomised: no double booking, ever ────────────────────────────────────────────────
@@ -222,16 +305,36 @@ function main() {
         const sj = rand(2) === 0;
         const r = sj
           ? sjHold(s, `k${i}`, `opp-${rand(12)}`, start, start + len, [`SRC-${rand(5)}`], now)
-          : hold(s, { idempotencyKey: `k${i}`, startMs: start, endMs: start + len, holdMs: (5 + rand(40)) * MIN, resource: rand(4) === 0 ? "minibus" : "owner-car" }, now);
+          : hold(
+              s,
+              {
+                idempotencyKey: `k${i}`,
+                startMs: start,
+                endMs: start + len,
+                holdMs: (5 + rand(40)) * MIN,
+                driver: ["owner", "owner", "driver-b"][rand(3)],
+                vehicle: ["owner-car", "minibus", "executive"][rand(3)],
+                ...(rand(3) === 0 ? { payableUntilMs: now + (30 + rand(60)) * MIN } : {}),
+              },
+              now,
+            );
         if (r.result.ok) holds++;
         s = r.state;
       } else if (op < 7) {
         const live = s.reservations.filter((r) => isLive(r, now) && r.stage !== "confirmed");
         if (live.length) {
           const r = live[rand(live.length)];
-          const c = decideConfirm(s, { id: r.id, paymentReference: `P${i}` }, now, newId);
+          const c =
+            rand(3) === 0 && r.stage !== "processing"
+              ? decideProcessing(s, { id: r.id, paymentReference: `P${r.id}` }, now, newId)
+              : decideConfirm(s, { id: r.id, paymentReference: `P${r.id}` }, now, newId);
           if (c.result.ok) confirms++;
           s = c.state;
+        }
+        const anyLive = s.reservations.filter((r) => isLive(r, now));
+        if (anyLive.length && rand(4) === 0) {
+          const r = anyLive[rand(anyLive.length)];
+          s = decideReassign(s, { id: r.id }, { driver: ["owner", "driver-b", "driver-c"][rand(3)] }, now).state;
         }
       } else if (op < 8) {
         const any = s.reservations[rand(Math.max(1, s.reservations.length))];
@@ -242,14 +345,14 @@ function main() {
       } else {
         s = sweepLedger(s, now).state;
       }
-      // Invariant: among live claims that were not flagged as conflicts, no shared time or opportunity.
+      // Invariant: among live claims that were not flagged as conflicts, no driver or vehicle is
+      // committed twice at once and no opportunity is used twice.
       const live = s.reservations.filter((r) => isLive(r, now) && !r.conflict);
       for (let a = 0; a < live.length; a++) {
         for (let b = a + 1; b < live.length; b++) {
           const x = live[a];
           const y = live[b];
-          if (x.resource !== y.resource) continue;
-          assert.ok(!overlaps(x, y), `double booking at step ${i}: ${x.id} / ${y.id}`);
+          if (x.driver === y.driver || x.vehicle === y.vehicle) assert.ok(!overlaps(x, y), `double booking at step ${i}: ${x.id} / ${y.id}`);
           assert.ok(!(x.opportunityId && x.opportunityId === y.opportunityId), `opportunity sold twice at step ${i}`);
         }
       }
@@ -259,7 +362,7 @@ function main() {
       steps++;
     }
     assert.ok(holds > 200 && confirms > 100, `exercised enough (${holds} holds, ${confirms} confirms)`);
-    ok(`randomised: ${steps} mixed holds, payments, releases, cancellations and expiries — the vehicle is never double-booked and no empty journey is sold twice (${holds} holds, ${confirms} payments)`);
+    ok(`randomised: ${steps} mixed holds, payments, releases, cancellations, reassignments and expiries across 3 drivers and 3 vehicles — no driver or vehicle is ever double-booked and no empty journey is sold twice (${holds} holds, ${confirms} payments)`);
   }
 
   // ── Privacy: the ledger stores no customer details ─────────────────────────────────────
@@ -268,10 +371,10 @@ function main() {
     assert.ok(r.ok);
     const keys = Object.keys(r.ok ? (r.reservation as Reservation) : {}).sort();
     assert.deepEqual(keys, [
-      "checkoutId", "conflict", "createdAtMs", "endMs", "expiresAtMs", "history", "id", "idempotencyKey", "kind", "opportunityId",
-      "paymentReference", "requestReference", "resource", "sourceRefs", "stage", "startMs", "updatedAtMs",
+      "checkoutId", "conflict", "createdAtMs", "driver", "endMs", "expiresAtMs", "history", "id", "idempotencyKey", "kind", "opportunityId",
+      "payableUntilMs", "paymentReference", "requestReference", "sourceRefs", "stage", "startMs", "updatedAtMs", "vehicle",
     ]);
-    ok("privacy: a reservation holds references and times only — no names, emails, phone numbers or addresses");
+    ok("privacy: a reservation holds references, times, driver and vehicle keys only — no names, emails, phone numbers or addresses");
   }
 
   // ── Dormant: nothing in booking, payment or cancellation uses it yet ───────────────────

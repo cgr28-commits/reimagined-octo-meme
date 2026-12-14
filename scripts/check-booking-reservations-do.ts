@@ -35,10 +35,9 @@ async function main() {
         export default {
           async fetch(request, env) {
             const url = new URL(request.url);
-            const resource = url.searchParams.get("resource") || "owner-car";
-            const stub = env.BOOKING_RESERVATIONS.get(env.BOOKING_RESERVATIONS.idFromName("resource:" + resource));
+            const stub = env.BOOKING_RESERVATIONS.get(env.BOOKING_RESERVATIONS.idFromName("fleet"));
             if (url.pathname === "/client-list") {
-              return Response.json(await reservationLedger(env.BOOKING_RESERVATIONS, resource).list(0, 9e15));
+              return Response.json(await reservationLedger(env.BOOKING_RESERVATIONS).list(0, 9e15, url.searchParams.get("driver") || undefined));
             }
             return stub.fetch("https://booking-reservations/op", { method: "POST", headers: { "Content-Type": "application/json" }, body: await request.text() });
           },
@@ -67,8 +66,8 @@ async function main() {
   const HOUR = 60 * MIN;
   const NOW = Date.now();
   const DAY = NOW + 24 * HOUR;
-  const op = async (body: Record<string, unknown>, resource = "owner-car") => {
-    const r = await mf.dispatchFetch(`http://localhost/op?resource=${resource}`, { method: "POST", body: JSON.stringify({ nowMs: NOW, resource, ...body }) });
+  const op = async (body: Record<string, unknown>) => {
+    const r = await mf.dispatchFetch(`http://localhost/op`, { method: "POST", body: JSON.stringify({ nowMs: NOW, driver: "owner", vehicle: "owner-car", ...body }) });
     return (await r.json()) as any;
   };
 
@@ -126,7 +125,7 @@ async function main() {
       const late = await op({ op: "confirm", idempotencyKey: "slow-payer", paymentReference: "PAY-SLOW", nowMs: NOW + 32 * MIN });
       assert.ok(late.ok && late.outcome === "confirmed_with_conflict" && late.ownerAlert, "late payment honoured and flagged");
       const swept = await op({ op: "sweep", nowMs: NOW + 2 * HOUR });
-      assert.ok(swept.lapsed >= 1);
+      assert.ok(Array.isArray(swept.lapsed) && swept.lapsed.length >= 1, "lapsed pages reported for the Stripe check");
       ok("real runtime: lapsed holds free the time; a late payment is still honoured and flagged for the owner");
     }
 
@@ -143,14 +142,40 @@ async function main() {
       ok("real runtime: a cancelled source withdraws the open checkout (page reported for closing) and blocks old links");
     }
 
-    // ── Separate vehicles, persisted state, owner list via the client ───────────────────
+    // ── The owner booked into the car and the 7-seater at the same moment ───────────────
     {
-      const minibus = await op({ op: "hold", idempotencyKey: "mb", kind: "booking", startMs: DAY, endMs: DAY + HOUR, holdMs: 30 * MIN }, "minibus");
-      assert.ok(minibus.ok, "the minibus ledger is separate");
-      const listed = (await (await mf.dispatchFetch("http://localhost/client-list?resource=owner-car")).json()) as any;
+      const results = await Promise.all(
+        Array.from({ length: 30 }, (_, i) =>
+          op({ op: "hold", idempotencyKey: `cross-${i}`, kind: "booking", driver: "owner", vehicle: ["owner-car", "minibus", "executive"][i % 3], startMs: DAY + 20 * HOUR, endMs: DAY + 21 * HOUR, holdMs: 30 * MIN }),
+        ),
+      );
+      assert.equal(results.filter((r) => r.ok).length, 1, "only one booking for the owner at that time, whichever vehicle");
+      const otherDriver = await op({ op: "hold", idempotencyKey: "cross-b", kind: "booking", driver: "driver-b", vehicle: "minibus", startMs: DAY + 20 * HOUR, endMs: DAY + 21 * HOUR, holdMs: 30 * MIN });
+      const winnerVehicle = results.find((r) => r.ok).reservation.vehicle;
+      assert.equal(otherDriver.ok, winnerVehicle !== "minibus", "another driver may take the 7-seater unless the owner already has it");
+      ok("real runtime: 30 simultaneous bookings for the owner across car, 7-seater and Business Class — exactly one wins");
+    }
+
+    // ── Payment processing survives past the hold, then confirms cleanly ───────────────
+    {
+      await op({ op: "hold", idempotencyKey: "proc", kind: "booking", startMs: DAY + 22 * HOUR, endMs: DAY + 23 * HOUR, holdMs: 30 * MIN, checkoutId: "cs_test_proc" });
+      const attached = await op({ op: "attach", idempotencyKey: "proc", checkoutId: "cs_test_proc", payableUntilMs: NOW + 30 * MIN, nowMs: NOW + MIN });
+      assert.ok(attached.ok && attached.reservation.expiresAtMs === NOW + 45 * MIN, "held while the page is payable, plus grace");
+      await op({ op: "processing", checkoutId: "cs_test_proc", paymentReference: "PI-PROC", nowMs: NOW + 29 * MIN });
+      const blocked = await op({ op: "hold", idempotencyKey: "proc-2", kind: "booking", startMs: DAY + 22 * HOUR, endMs: DAY + 23 * HOUR, holdMs: 30 * MIN, nowMs: NOW + 3 * HOUR });
+      assert.equal(blocked.code, "time_taken", "still protected three hours later while the payment is processing");
+      const done = await op({ op: "confirm", checkoutId: "cs_test_proc", paymentReference: "PI-PROC", nowMs: NOW + 3 * HOUR });
+      assert.ok(done.ok && done.outcome === "confirmed" && !done.ownerAlert, "confirmed with no conflict");
+      ok("real runtime: a payment in processing keeps its time past the hold and confirms without conflict");
+    }
+
+    // ── Persisted state, owner list via the client ───────────────────────────────────────
+    {
+      const listed = (await (await mf.dispatchFetch("http://localhost/client-list")).json()) as any;
       assert.ok(listed.reservations.length >= 5 && listed.invalidSources.some((s: any) => s.sourceRef === "SRC-3"), "state persisted in the Durable Object");
+      assert.ok(listed.driverVersions.owner > 0, "driver diary versions persisted");
       assert.ok(listed.reservations.every((r: any) => !("customerName" in r) && !("customerEmail" in r)));
-      ok("real runtime: each vehicle has its own ledger; state persists; the owner list holds no customer details");
+      ok("real runtime: state persists in the fleet ledger; the owner list holds no customer details");
     }
     // ── The owner's read-only view (owner key required) ──────────────────────────────────
     {
@@ -158,12 +183,14 @@ async function main() {
       const ns = (await mf.getDurableObjectNamespace("BOOKING_RESERVATIONS")) as unknown as DurableObjectNamespace;
       const env = { OWNER_ACCESS_KEY: "isolated-owner-key", BOOKING_RESERVATIONS: ns } as never;
       const day = new Date(DAY).toISOString().slice(0, 10);
-      const req = (key: string | null, method = "GET", q = `resource=owner-car&from=${day}&to=${day}`) =>
+      const req = (key: string | null, method = "GET", q = `from=${day}&to=${day}`) =>
         new Request(`https://worker.invalid/owner/reservations?${q}`, { method, headers: key ? { "X-Owner-Key": key } : {} });
       assert.equal((await handleOwnerReservations(req(null), env)).status, 401, "no key");
       assert.equal((await handleOwnerReservations(req("wrong"), env)).status, 401, "wrong key");
       assert.equal((await handleOwnerReservations(req("isolated-owner-key", "POST"), env)).status, 405, "read-only");
-      assert.equal((await handleOwnerReservations(req("isolated-owner-key", "GET", "resource=owner-car&from=bad"), env)).status, 400);
+      assert.equal((await handleOwnerReservations(req("isolated-owner-key", "GET", "from=bad"), env)).status, 400);
+      const ownerOnly = await handleOwnerReservations(req("isolated-owner-key", "GET", `from=${day}&to=${day}&driver=owner`), env);
+      assert.ok((ownerOnly.body as any).reservations.every((r: any) => r.driver === "owner"), "filters by driver");
       const listed = await handleOwnerReservations(req("isolated-owner-key"), env);
       assert.equal(listed.status, 200);
       assert.ok((listed.body as any).reservations.length >= 3, "lists the day's claims");

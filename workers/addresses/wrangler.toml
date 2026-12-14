@@ -67,7 +67,7 @@ class_name = "EmailLedger"
 name = "EMAIL_INDEX"
 class_name = "EmailIndex"
 
-# Smart Journey Stage 2a: booking reservations ledger, one instance per vehicle resource.
+# Smart Journey Stage 2a: booking reservations ledger, one fleet instance (every driver and vehicle).
 # Additive: creates the new class only. Nothing in checkout, payment or cancellation calls it
 # until Stage 2c is approved; the only route is the owner's read-only /owner/reservations.
 [[durable_objects.bindings]]

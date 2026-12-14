@@ -782,7 +782,7 @@ type Env = {
   REFUND_COORDINATOR?: DurableObjectNamespace;
   /** Per-request approve/decline/expire lock + deadline alarm (Durable Object). */
   SHORT_NOTICE_DECISION_COORDINATOR?: DurableObjectNamespace;
-  /** Smart Journey Stage 2a: one booking-reservations ledger per vehicle resource. */
+  /** Smart Journey Stage 2a: the fleet booking-reservations ledger (every driver and vehicle). */
   BOOKING_RESERVATIONS?: DurableObjectNamespace;
   /** Owner's mobile for approval WhatsApp alerts (secret). */
   OWNER_APPROVAL_WHATSAPP?: string;
