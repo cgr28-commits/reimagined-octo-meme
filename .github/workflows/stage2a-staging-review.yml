@@ -104,6 +104,7 @@ jobs:
 
       - name: "3. Instant rollback to the version before 2a (Cloudflare should refuse)"
         run: |
+          set +e
           source /tmp/h.sh
           PRE=$(cat /tmp/pre-2a-version)
           (cd $W && npx wrangler rollback "$PRE" -c "$WRANGLER_CONFIG" -m "Stage 2a rollback review: expected to be refused" -y 2>&1) | tail -15 | tee /tmp/rollback.out
@@ -117,6 +118,7 @@ jobs:
 
       - name: "4. Plain revert: deploy main's pre-2a code over 2a (what happens?)"
         run: |
+          set +e
           source /tmp/h.sh
           # Use main as it was before the Stage 2a branch: the merge base of main and the 2a branch.
           BASE=$(git merge-base origin/main origin/claude/smart-journey-stage2a)
@@ -133,6 +135,7 @@ jobs:
 
       - name: "5. Forward-fix rollback: 2a with its only route removed (class kept)"
         run: |
+          set +e
           source /tmp/h.sh
           rm -rf /tmp/fix && git worktree add -q /tmp/fix HEAD
           python3 - <<'PY'
