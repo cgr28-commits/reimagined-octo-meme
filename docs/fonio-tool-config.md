@@ -239,16 +239,27 @@ Send Website Link, Send Quote Form and Send Booking Link check who they send to 
 {
   "callerNumber": "{{personNumber}}",
   "numberSource": "{{numberSource}}",
-  "confirmToken": "{{confirmToken}}"
+  "confirmToken": "{{confirmToken}}",
+  "readBackAnswer": "{{readBackAnswer}}",
+  "conversationId": "{{conversationId}}"
 }
 ```
+
+- `callerNumber` is read only from fonio's `{{personNumber}}`. No other field (`fromNumber`, `phone`, …) is
+  ever treated as caller ID, and it is not an AI-filled variable.
+- The second request must carry `readBackAnswer: "yes"` with the token to send. `"no"` cancels that
+  confirmation immediately; the token can never be used again. A new read-back in the same call
+  (`conversationId`) cancels any earlier pending one.
+- Read-backs are digit by digit in natural groups: "0 7 7 0 0, 9 0 0, 3 2 1"; Irish
+  "plus 3 5 3, 8 3, 0 0 0, 0 1 2 3". City of Derry Airport confirms the airport itself, never its
+  Viewpoint or car park.
 
 - `callerNumber` is fonio's own caller ID: the AI cannot set it. "The mobile you're calling from"
   sends straight away only if it is a real UK, Irish or international mobile and equals `mobile`.
   If it is missing, withheld, a landline or invalid, the tool replies `callerIdUnavailable` and
   asks for their WhatsApp number.
 - Any other mobile, and every email: the first request sends **nothing**. It returns
-  `needsConfirmation: true`, a read-back in `say` ("Just to check, that's 07 84 31 69 09 3 — is that
+  `needsConfirmation: true`, a read-back in `say` ("Just to check, that's 0 7 7 0 0, 9 0 0, 3 2 1 — is that
   right?", emails spelled out) and a one-time `confirmToken` (15 minutes). The caller hears the
   read-back. Only on yes does the AI call again with the same details and that `confirmToken`.
   A token only works for the number or email it was issued for, and only once.
@@ -358,3 +369,15 @@ pickup or destination sends one owner push (category "calls", sent even if that 
 "No price given — ring back <number>", with the journey, any `journeyDate` / `journeyTime`, and
 the reason (`quoteFailReason`, otherwise fonio's `summary`). The reply includes `ownerAlerted`.
 Check: `scripts/check-voice-address-guards.ts`.
+
+### General address recognition (owner, 14 Dec 2026, PR #1190)
+Address Search uses one rule set for every spoken address (`shared/voice-address-resolve.ts`):
+- Spoken postcodes are collapsed before searching ("B T 6 7, 0 L U" → "BT67 0LU"); UK postcodes and Eircodes are both read.
+- The caller's house number (and flat number) is kept. A result with another number is never read out; when only the street or a neighbouring house is known, the caller's number is carried on it (`hn|<number>|<placeId>`).
+- A postcode / Eircode / town the caller gave must match. Small spelling slips are allowed ("Glengormly", "Carrickfergas"), and villages shown under their Royal Mail post town are accepted (Portadown → Craigavon, Comber → Newtownards).
+- Misheard street names match by sound only inside the caller's own postcode or town ("Lockdown Manor, Aghalee" → Lockvale Manor). Road / Street / Drive / Avenue / Upper are different streets.
+- A business or side street that only lists the street in its address is never used to place a house.
+- Up to three follow-up look-ups (street + postcode, street + town, postcode); then `not_found` + `offerForm`.
+- Hotels and landmarks: the place whose own name is what the caller said is preferred over bars, car parks or shops inside it ("Titanic Hotel Belfast", "SSE Arena"). Places at an airport ("Clayton Hotel Dublin Airport", "… car park") are not swapped for the terminal.
+- Every result is a question ("Is that …?"); nothing is accepted without the caller's yes.
+Checks: `scripts/check-voice-address-corpus.ts` replays 76 real look-ups recorded from the booking server (`scripts/fixtures/voice-address-live.json`); `scripts/check-voice-missed-quote-alert.ts` sends fonio's After Call body and decrypts the owner's push.

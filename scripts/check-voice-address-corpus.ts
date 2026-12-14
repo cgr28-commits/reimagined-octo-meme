@@ -155,7 +155,7 @@ const CASES: Case[] = [
   { name: "airport (catalogue)", query: "Belfast International Airport", status: "confirm", say: /Belfast International/ },
   { name: "airport (catalogue)", query: "George Best Belfast City Airport", status: "confirm", say: /Belfast City/ },
   { name: "airport (catalogue)", query: "Dublin Airport", role: "dropoff", status: "confirm", say: /Dublin Airport/ },
-  { name: "airport via Google, look-alike not offered first", query: "City of Derry Airport", status: "clarify", say: /City of Derry Airport/ },
+  { name: "airport via Google: the airport itself, never the Viewpoint", query: "City of Derry Airport", status: "confirm", say: /^Certainly. Is that City of Derry Airport\?$/, never: /Viewpoint/ },
   { name: "bare Dublin", query: "Dublin", role: "dropoff", status: "clarify", say: /^Is that Dublin Airport or Dublin city centre\?$/ },
 ];
 

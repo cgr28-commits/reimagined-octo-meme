@@ -141,7 +141,8 @@ export function decideVoiceAddressMatches(
     for (const t of name) if (q.has(t)) hit += 1;
     return hit / name.size;
   };
-  if (!confidentSingleton && !confidentLead && top.score >= 0.6) {
+  // Never for a bare town or place name ("Glengormley"): that needs a street, not a guess.
+  if (!confidentSingleton && !confidentLead && top.score >= 0.6 && tokenSet(trimmed).size >= 2) {
     const byName = scored
       .filter((x) => x.score >= top.score - 0.01)
       .map((x) => ({ ...x, fit: nameFit(x.c), size: tokenSet(x.c.mainText).size }))
@@ -156,7 +157,7 @@ export function decideVoiceAddressMatches(
     const leadWords = allWords(lead.c.mainText);
     const samePlace = (c: VoiceAddressCandidate) => [...allWords(c.mainText)].every((t) => leadWords.has(t));
     const next = byName.slice(1).find((x) => !(x.fit >= 0.99 && samePlace(x.c)));
-    if (lead.fit >= 0.99 && (!next || lead.fit - next.fit >= 0.3)) {
+    if (lead.fit >= 0.99 && lead.size >= 2 && (!next || lead.fit - next.fit >= 0.3)) {
       return {
         status: "confirm",
         candidate: lead.c,

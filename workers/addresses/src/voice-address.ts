@@ -400,6 +400,55 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
   }
   const guarded = resolved.filtered;
 
+  // The caller named one of our airports but the catalogue didn't answer (City of Derry goes to
+  // Google): keep only the airport itself, never look-alikes such as "City of Derry Airport
+  // Viewpoint" or a car park (owner, 14 Dec 2026).
+  if (servedHit) {
+    const airport = getServedAirport(servedHit);
+    const airportName = (airport?.name ?? "").toLowerCase();
+    const isAirportItself = (s: AddressSuggestion) => {
+      const main = String(s.mainText ?? s.label ?? "").trim().toLowerCase();
+      return Boolean(airportName) && main.startsWith(airportName) && !NOT_THE_AIRPORT.test(`${s.mainText ?? ""} ${s.label ?? ""}`);
+    };
+    const theAirport = guarded.filter(isAirportItself);
+    if (theAirport.length) {
+      const pick = theAirport[0]!;
+      const candidate: VoiceAddressCandidate = {
+        placeId: pick.id,
+        label: pick.label,
+        mainText: pick.mainText,
+        secondaryText: pick.secondaryText,
+      };
+      return reply({
+        ok: true,
+        status: "confirm",
+        role,
+        query,
+        placeId: candidate.placeId,
+        label: candidate.label,
+        mainText: candidate.mainText,
+        secondaryText: candidate.secondaryText,
+        options: [candidate],
+        say: `Certainly. Is that ${airport?.name ?? spokenPlaceConfirmLabel(candidate)}?`,
+        googleConfigured: configured,
+        servedAirport: servedHit,
+      });
+    }
+    // The caller named one of our airports and it isn't among the results: never fall back to
+    // another airport, a viewpoint, hotel or car park — offer the WhatsApp form (owner, 14 Dec 2026).
+    return reply({
+      ok: false,
+      status: "not_found",
+      role,
+      query,
+      options: [],
+      offerForm: true,
+      servedAirportNotFound: servedHit,
+      say: "I'm sorry, I can't find that airport just now.",
+      googleConfigured: configured,
+    });
+  }
+
   const decision = decideVoiceAddressMatches(query, guarded, role);
   if (decision.status === "need_more") {
     return reply({
@@ -439,3 +488,6 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
     googleConfigured: configured,
   });
 }
+
+/** Places that share an airport's name but are not where passengers are picked up or dropped. */
+const NOT_THE_AIRPORT = /viewpoint|view point|car ?park|parking|long stay|short stay|hotel|lounge|cargo|freight|control tower|flying club|aviation services/i;
