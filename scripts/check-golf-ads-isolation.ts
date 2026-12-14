@@ -35,7 +35,7 @@ const PROTECTED: Array<[string, string]> = [
   // optional Smart Journey fare beside the normal quote (off unless the server allows offers); finalisation
   // confirms the shared reservation once per payment; Stripe sessions can be given a 30-minute life when
   // reservations are enforced. No Ads, golf or tracking code changed; check-smart-journey-stage2c asserts it.
-  ["src/components/QuoteCard.tsx", "07b2e2d22389ac35dc7de9e00d37518dd778f1b71dacf7025fcc9f4fb7ee1d7d"],
+  ["src/components/QuoteCard.tsx", "a370eba445199ffd0a284e41db101bd2c1ecd7bc6ee753ed09d6fa014849a962"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

@@ -8195,14 +8195,6 @@ function QuoteCard({
             }
           >
             {bookingMeetGreetActive ? <p className="mt-1 text-sm font-semibold" data-meet-greet-summary>Meet &amp; Greet: {formatMeetGreetGbp(bookingMeetGreetCharge)}</p> : null}
-            {smartJourneyAvailable && smartJourneyOffer ? (
-              <SmartJourneyOfferCard
-                offer={smartJourneyOffer}
-                chosen={smartJourneyChosen}
-                onChoose={() => setSmartJourneyChosen(true)}
-                onUseNormal={() => setSmartJourneyChosen(false)}
-              />
-            ) : null}
             {smartJourneyActive ? null : renderPromoCodeField()}
             {/* Desktop (1200px+) only: the fare breakdown beside the summary (vehicle fare,
                 airport access, return discount, total) — same breakdown as the quote. */}
@@ -8344,6 +8336,19 @@ function QuoteCard({
                 />
                 <span>I confirm the updated price.</span>
               </label>
+            </div>
+          ) : null}
+
+          {/* Smart Journey (Stage 2c): the optional fare, right where the customer decides to pay.
+              The normal quote stays selected unless they choose this. */}
+          {smartJourneyAvailable && smartJourneyOffer && !isTooSoonCheckout ? (
+            <div className="mb-3">
+              <SmartJourneyOfferCard
+                offer={smartJourneyOffer}
+                chosen={smartJourneyChosen}
+                onChoose={() => setSmartJourneyChosen(true)}
+                onUseNormal={() => setSmartJourneyChosen(false)}
+              />
             </div>
           ) : null}
 
