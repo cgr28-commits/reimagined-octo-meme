@@ -2140,7 +2140,7 @@ export default function OwnerSmartJourneyPanel({ ownerKey }: { ownerKey: string 
           <h2 className={s.heroTitle}>Smart Journey</h2>
           <span className={s.ownerOnly}>Owner only</span>
         </div>
-        <p className={s.heroNote}>Where your car is going, the empty drives in between, and which passengers could fit. Planning only: no prices, offers or customer messages.</p>
+        <p className={s.heroNote}>Where your car is going, the empty drives in between, and which passengers could fit. Owner only: customers see no Smart Journey prices or offers until you switch them on.</p>
       </header>
 
       {error ? <Notice kind="error">{error}</Notice> : null}
