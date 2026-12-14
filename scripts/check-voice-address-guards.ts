@@ -65,6 +65,32 @@ async function search(body: Record<string, unknown>, env: Record<string, unknown
 }
 
 async function main() {
+  // ——— Live Google format (14 Dec 2026): a bare postcode comes back postcode-first ———
+  // Runs first, with its own postcode: Google suggestions are cached per query for the rest of this script.
+  {
+    const before = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("places:autocomplete")) {
+        const q = String(JSON.parse(String(init?.body ?? "{}")).input ?? "");
+        if (/^BT67 0LZ$/i.test(q) || /^Lockdown Manor BT67 0LZ$/i.test(q)) return Response.json({ suggestions: [prediction("ChIJpcLive", "BT67 0LZ", "Lockvale Manor, Aghalee, Craigavon")] });
+        if (/^28 Lockvale Manor/i.test(q)) return Response.json({ suggestions: [prediction("ChIJ28live", "28 Lockvale Manor", "Aghalee, Craigavon BT67 0LZ")] });
+        return Response.json({ suggestions: [prediction("ChIJmc26", "26 Manor Court", "Moira, Craigavon BT67 0BJ, UK")] });
+      }
+      return Response.json({}, { status: 404 });
+    }) as typeof fetch;
+    try {
+      const live = await search({ place_query: "28 Lockdown Manor, Aghalee BT67 0LZ", place_role: "pickup" }, { GOOGLE_PLACES_API_KEY: "test-key-not-real" });
+      assert.equal(live.status, "confirm", JSON.stringify(live));
+      assert.equal(live.say, "Is that 28 Lockvale Manor, Aghalee?");
+      assert.match(String(live.label), /^28 Lockvale Manor/);
+      assert.doesNotMatch(JSON.stringify(live), /Manor Court|BT67 0BJ/);
+    } finally {
+      globalThis.fetch = before;
+    }
+    console.log("OK  live Google format (postcode first, street second) still finds 28 Lockvale Manor, Aghalee");
+  }
+
   // ——— Pure helpers ———
   for (const q of ["Dublin", "dublin please", "To Dublin.", "Dublin city", "Dublin, Ireland"]) assert.ok(isBareDublinQuery(q), q);
   for (const q of ["Dublin Airport", "Dublin city centre hotel", "Temple Bar Dublin", "Dublin Zoo", "Belfast"]) assert.ok(!isBareDublinQuery(q), q);

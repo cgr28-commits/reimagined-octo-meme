@@ -126,28 +126,52 @@ export function streetSoundsLike(spoken: string, street: string): number {
   return best;
 }
 
-/** Street name of a suggestion ("7 Lockvale Manor" → "Lockvale Manor"), or null for non-streets. */
-export function streetNameOf(s: AddressSuggestion): string | null {
-  const main = String(s.mainText || s.label.split(",")[0] || "").trim();
-  const numbered = /^\d{1,4}[a-z]?\s+/i.test(main);
-  const street = main.replace(/^\d{1,4}[a-z]?\s+/i, "").trim();
-  if (!street) return null;
-  if (numbered) return street;
-  const looksLikeStreet =
-    /\b(manor|road|rd|street|st|avenue|ave|lane|drive|park|close|court|crescent|way|gardens|grove|view|hill|place|terrace|green|walk|meadows?|heights|square|brae|rise|glen|wood|vale|mews|row)\b/i.test(
-      street,
-    ) && !/\b(post office|church|school|hotel|shop|centre|center|hall|station|airport)\b/i.test(street);
-  return looksLikeStreet ? street : null;
+const STREET_WORDS =
+  /\b(manor|road|rd|street|st|avenue|ave|lane|drive|park|close|court|crescent|way|gardens|grove|view|hill|place|terrace|green|walk|meadows?|heights|square|brae|rise|glen|wood|vale|mews|row)\b/i;
+const NOT_A_STREET = /\b(post office|church|school|hotel|shop|centre|center|hall|station|airport)\b/i;
+const looksLikeStreet = (text: string) => STREET_WORDS.test(text) && !NOT_A_STREET.test(text);
+
+/**
+ * Google often answers a bare postcode with the postcode first and the street after it
+ * ("BT67 0LU" / "Lockvale Manor, Aghalee, Craigavon") — live, 14 Dec 2026.
+ */
+function isPostcodeOnly(text: string): boolean {
+  return /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i.test(text.trim());
 }
 
-/** Locality line after the street, without the country ("Aghalee, Craigavon BT67 0LU"). */
-export function areaOf(s: AddressSuggestion): string {
+function mainOf(s: AddressSuggestion): string {
+  return String(s.mainText || s.label.split(",")[0] || "").trim();
+}
+
+function secondaryParts(s: AddressSuggestion): string[] {
   const secondary = String(s.secondaryText || s.label.split(",").slice(1).join(",")).trim();
   return secondary
     .split(",")
     .map((p) => p.trim())
-    .filter((p) => p && !/^(UK|United Kingdom|Ireland)$/i.test(p))
-    .join(", ");
+    .filter((p) => p && !/^(UK|United Kingdom|Ireland)$/i.test(p));
+}
+
+/** Street name of a suggestion ("7 Lockvale Manor" → "Lockvale Manor"), or null for non-streets. */
+export function streetNameOf(s: AddressSuggestion): string | null {
+  const main = mainOf(s);
+  if (isPostcodeOnly(main)) {
+    const first = secondaryParts(s)[0] ?? "";
+    return first && looksLikeStreet(first) ? first : null;
+  }
+  const numbered = /^\d{1,4}[a-z]?\s+/i.test(main);
+  const street = main.replace(/^\d{1,4}[a-z]?\s+/i, "").trim();
+  if (!street) return null;
+  if (numbered) return street;
+  return looksLikeStreet(street) ? street : null;
+}
+
+/** Locality line after the street, without the country ("Aghalee, Craigavon BT67 0LU"). */
+export function areaOf(s: AddressSuggestion): string {
+  const parts = secondaryParts(s);
+  const main = mainOf(s);
+  // "BT67 0LU" / "Lockvale Manor, Aghalee, Craigavon": the street is in the secondary line.
+  if (isPostcodeOnly(main)) return [...parts.slice(1), main.toUpperCase()].join(", ").replace(/, ([A-Z]{1,2}\d)/, " $1");
+  return parts.join(", ");
 }
 
 export type HouseStreetMatch = {
