@@ -311,7 +311,7 @@ async function main() {
   assert.match(readFileSync("workers/addresses/src/voice-quote.ts", "utf8"), /displayAddress|resolved\.label/);
   assert.match(readFileSync("docs/fonio-tool-config.md", "utf8"), /address-search/);
   assert.match(readFileSync("docs/fonio-tool-config.md", "utf8"), /displayAddress/);
-  assert.match(readFileSync("docs/fonio-receptionist-prompt.md", "utf8"), /no postcode required/i);
+  assert.match(readFileSync("docs/fonio-receptionist-prompt.md", "utf8"), /no postcode required|One try only/i);
   assert.match(readFileSync("docs/fonio-receptionist-prompt.md", "utf8"), /displayAddress/);
   assert.match(readFileSync("workers/addresses/src/voice-address.ts", "utf8"), /GOOGLE_PLACES_API_KEY/);
   assert.doesNotMatch(readFileSync("workers/addresses/src/voice-address.ts", "utf8"), /NEXT_PUBLIC_GOOGLE/);

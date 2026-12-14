@@ -14,6 +14,7 @@
  */
 import { sendCallFollowUpWhatsApp, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 import { appendVoiceCallLog } from "./voice-call-log-store";
+import { notifyOwnerPush, type OwnerPushEnv } from "./owner-push";
 
 export const VOICE_FOLLOWUP_QUEUE_KEY = "voice:followup:queue";
 const LINK_SENT_PREFIX = "voice:link-sent:";
@@ -22,7 +23,53 @@ const KEEP_MS = 2 * 24 * 60 * 60 * 1000;
 const MAX_QUEUE = 100;
 const MAX_SENDS_PER_RUN = 5;
 
-type Env = WhatsAppTemplateEnv & { TRACKING_STORE?: KVNamespace; VOICE_WEBHOOK_SECRET?: string };
+type Env = WhatsAppTemplateEnv & OwnerPushEnv & { TRACKING_STORE?: KVNamespace; VOICE_WEBHOOK_SECRET?: string };
+
+/** Caller's number as the owner would dial it ("07843 169093", "+353 83 464 8832"), or "". */
+export function callBackNumber(raw: string): string {
+  const d = raw.replace(/[^\d+]/g, "");
+  if (!d || /^\{\{/.test(raw)) return "";
+  let m = d.match(/^(?:\+44|0044|0)(7\d{3})(\d{6})$/);
+  if (m) return `0${m[1]} ${m[2]}`;
+  m = d.match(/^(?:\+44|0044|0)(28)(\d{4})(\d{4})$/);
+  if (m) return `0${m[1]} ${m[2]} ${m[3]}`;
+  m = d.match(/^(?:\+353|00353)(8\d)(\d{3})(\d{4})$/);
+  if (m) return `+353 ${m[1]} ${m[2]} ${m[3]}`;
+  if (/^\+?\d{8,15}$/.test(d)) return d;
+  return "";
+}
+
+/**
+ * Owner, 14 Dec 2026: a new enquiry that ended without a price is a booking we may lose.
+ * Alert the owner straight away so he can ring back. Never for existing bookings, calls that
+ * got a price or a link, or silent calls with no journey.
+ */
+export function missedQuoteAlert(input: {
+  quoteId: string;
+  linkSent: boolean;
+  existingBooking: boolean;
+  pickup: string;
+  destination: string;
+  callerNumber: string;
+  name: string;
+  when: string;
+  reason: string;
+}): { title: string; body: string } | null {
+  if (input.quoteId || input.linkSent || input.existingBooking) return null;
+  if (!input.pickup && !input.destination) return null;
+  const place = (v: string) => v.replace(/\(.*?\)/g, "").split(",")[0]!.trim().slice(0, 40);
+  const journey = [input.pickup && place(input.pickup), input.destination && place(input.destination)].filter(Boolean).join(" → ");
+  const who = input.callerNumber || "number withheld";
+  const body = [
+    `${input.name ? `${input.name}, ` : ""}${who}`,
+    journey,
+    input.when,
+    input.reason ? `Why: ${input.reason}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return { title: input.callerNumber ? `No price given — ring back ${input.callerNumber}` : "No price given on a call", body: body.slice(0, 220) };
+}
 
 export type VoiceFollowUpEntry = {
   mobile: string;
@@ -132,6 +179,12 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
   const quoteId = pick(input, ["quoteId", "quote_id"]);
   const bookingReference = pick(input, ["bookingReference", "booking_reference"]);
   const enquiry = enquiryLabel(pickup, destination);
+  const callerNumber = callBackNumber(pick(input, ["fromNumber", "from_number", "callerNumber", "caller_number", "personNumber", "from"]));
+  const when = [pick(input, ["journeyDate", "journey_date", "date"]), pick(input, ["journeyTime", "journey_time", "time"])]
+    .filter(Boolean)
+    .join(" ")
+    .slice(0, 40);
+  const reason = (pick(input, ["quoteFailReason", "quote_fail_reason"]) || summary).slice(0, 120);
 
   let followUpQueued = false;
   let followUpReason = "";
@@ -189,7 +242,30 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
     console.error("voice call log failed", error instanceof Error ? error.message : error);
   }
 
-  return reply({ ok: true, queued: followUpQueued, ...(followUpQueued ? {} : { reason: followUpReason || "logged" }), logged: true });
+  let ownerAlerted = false;
+  const alert = missedQuoteAlert({
+    quoteId,
+    linkSent: linkSentOnCall,
+    existingBooking,
+    pickup,
+    destination,
+    callerNumber,
+    name,
+    when,
+    reason,
+  });
+  if (alert) {
+    const pushed = await notifyOwnerPush(
+      env,
+      { category: "calls", title: alert.title, body: alert.body, url: "/owner/?ui=mobile#home", tag: `missed-quote-${conversationId || callerNumber}` },
+      fetch,
+      { ignorePrefs: true },
+    ).catch(() => ({ sent: 0, removed: 0 }));
+    ownerAlerted = pushed.sent > 0;
+    console.log(JSON.stringify({ event: "voice_missed_quote_alert", sent: pushed.sent, phoneSuffix: callerNumber.slice(-4) }));
+  }
+
+  return reply({ ok: true, queued: followUpQueued, ownerAlerted, ...(followUpQueued ? {} : { reason: followUpReason || "logged" }), logged: true });
 }
 
 /** 5-minute cron: send due follow-ups. Empty or not-yet-due queue costs one read. */

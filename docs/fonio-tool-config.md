@@ -308,3 +308,26 @@ booking link on the call". To: **The caller**. From: `MyAirportNI`. Fixed messag
 
 Runs alongside the Worker's WhatsApp follow-up (`mat_call_followup`, `/voice/call-ended`), owner chose "both".
 fonio plan: 50 SMS/month included; extra 50 for £9.
+
+---
+
+## Address guards and missed-quote alert (owner, 14 Dec 2026)
+
+Address Search (`/voice/address-search`) now enforces these itself:
+- A bare "Dublin" (also "to Dublin", "Dublin please", "Dublin city") returns `status: "clarify"`,
+  `dublinChoice: true`, `say: "Is that Dublin Airport or Dublin city centre?"`, `dublinAirportPlaceId`
+  and `ifCityCentre` (ask for the hotel or street). Never a Google list.
+- The caller's house number and full postcode are never swapped: matches with another house number
+  or another postcode are dropped. If nothing is left: `ok: false`, `status: "not_found"`, `offerForm: true`.
+- House number + full postcode, street not found: if a street in that postcode sounds like what the
+  caller said, returns `status: "confirm"` with `say: "Is that 26 Lockvale Manor, Aghalee?"` and
+  `callerHouseNumberKept: true`. If Google has no place for that number, the `placeId` is
+  `hn|<number>|<nearby Google placeId>`: Address Search (confirm) and Get Quote price from the nearby
+  place in the same street and postcode, but every label keeps the caller's number.
+- `place_id` is accepted as well as `placeId` when confirming.
+
+After Call (`/voice/call-ended`): a new enquiry that ended with no `quoteId`, no booking link and a
+pickup or destination sends one owner push (category "calls", sent even if that category is off):
+"No price given — ring back <number>", with the journey, any `journeyDate` / `journeyTime`, and
+the reason (`quoteFailReason`, otherwise fonio's `summary`). The reply includes `ownerAlerted`.
+Check: `scripts/check-voice-address-guards.ts`.

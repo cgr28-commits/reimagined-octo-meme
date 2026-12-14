@@ -16,6 +16,7 @@ import {
 import { whatsAppDraftToQuoteBody, whatsAppQuoteLinkHours, WHATSAPP_SHORT_NOTICE_LINK_HOURS } from "../shared/whatsapp-quote-bot";
 import { resolveGooglePlaceDetails } from "../shared/google-places";
 import { servedAirportFromPlaceId } from "../shared/served-airports";
+import { parseHouseNumberPlaceId, withCallerHouseNumber } from "../shared/voice-address-guards";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
 import { consumeQuickQuoteCreateQuota } from "./quick-quote-store";
 import { checkWhatsAppAvailability, sendWhatsAppQuoteFormTo, type WhatsAppEnv } from "./whatsapp-handlers";
@@ -80,6 +81,18 @@ async function resolveVoicePlaceLabel(
 ): Promise<{ label: string; formattedAddress: string; placeId: string; placeName: string | null } | null> {
   const id = placeId.trim();
   if (!id) return null;
+  // Caller's own house number on a nearby place in the same street + postcode (owner, 14 Dec 2026):
+  // price from the base place, but every label keeps the number the caller said and confirmed.
+  const withNumber = parseHouseNumberPlaceId(id);
+  if (withNumber) {
+    const base = await resolveVoicePlaceLabel(env, withNumber.basePlaceId, suggestionName);
+    if (!base) return null;
+    return {
+      ...base,
+      label: withCallerHouseNumber(base.label, withNumber.houseNumber),
+      formattedAddress: withCallerHouseNumber(base.formattedAddress, withNumber.houseNumber),
+    };
+  }
   const served = servedAirportFromPlaceId(id);
   if (served) {
     return {

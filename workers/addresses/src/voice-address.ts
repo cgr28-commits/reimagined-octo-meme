@@ -25,6 +25,21 @@ import {
   type VoiceAddressCandidate,
   type VoiceAddressRole,
 } from "../shared/voice-address-search";
+import {
+  BARE_DUBLIN_SAY,
+  DUBLIN_CITY_CENTRE_ASK,
+  areaOf,
+  bestStreetInPostcode,
+  extractCallerHouseNumber,
+  extractFullUkPostcode,
+  houseNumberPlaceId,
+  isCallersHouse,
+  spokenStreetWords,
+  isBareDublinQuery,
+  keepCallerHouseAndPostcode,
+  parseHouseNumberPlaceId,
+  withCallerHouseNumber,
+} from "../shared/voice-address-guards";
 import { consumeQuickQuoteCreateQuota } from "./quick-quote-store";
 
 type Env = {
@@ -117,6 +132,18 @@ async function resolvePlace(
   airportBias: string,
   userInput?: string,
 ): Promise<ResolvedGooglePlace | null> {
+  const withNumber = parseHouseNumberPlaceId(placeId);
+  if (withNumber) {
+    const base = await resolvePlace(env, withNumber.basePlaceId, airportBias, userInput);
+    if (!base) return null;
+    return {
+      ...base,
+      placeId,
+      displayAddress: withCallerHouseNumber(base.displayAddress || base.formattedAddress, withNumber.houseNumber),
+      formattedAddress: withCallerHouseNumber(base.formattedAddress, withNumber.houseNumber),
+      streetNumber: withNumber.houseNumber,
+    };
+  }
   const served = fromServedPlaceId(placeId);
   if (served) return served;
   const key = env.GOOGLE_PLACES_API_KEY?.trim();
@@ -176,7 +203,8 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
     200,
   );
   const role = roleOf(input.role ?? input.place_role ?? input.placeRole ?? input.side ?? input.field);
-  const placeId = firstText([input.placeId, input.confirmPlaceId, input.id], 128);
+  // fonio sometimes sends place_id (10:09 call, 14 Dec 2026) — accept it, don't drop the confirmation.
+  const placeId = firstText([input.placeId, input.place_id, input.placeID, input.confirmPlaceId, input.id], 200);
   const airportBias =
     firstText([input.airportHint, input.airportCode, input.airport], 8).toUpperCase() || DEFAULT_AIRPORT_BIAS;
 
@@ -223,6 +251,28 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
       status: "need_more",
       role,
       say: role === "dropoff" ? "Where would you like us to take you?" : "Where would you like us to pick you up from?",
+    });
+  }
+
+  // Owner, 14 Dec 2026: a bare "Dublin" is always "Dublin Airport or Dublin city centre?" —
+  // never a Google list (a live caller heard "Dublin Zoo" and hung up).
+  if (isBareDublinQuery(query)) {
+    const dub = getServedAirport("DUB");
+    const airportOption: VoiceAddressCandidate | null = dub
+      ? { placeId: dub.placeId, label: dub.formattedAddress, mainText: dub.name, secondaryText: "County Dublin" }
+      : null;
+    return reply({
+      ok: true,
+      status: "clarify",
+      role,
+      query,
+      dublinChoice: true,
+      options: airportOption ? [airportOption] : [],
+      ...(airportOption ? { dublinAirportPlaceId: airportOption.placeId } : {}),
+      ifDublinAirport: "Call Address Search again with dublinAirportPlaceId as placeId.",
+      ifCityCentre: DUBLIN_CITY_CENTRE_ASK,
+      say: BARE_DUBLIN_SAY,
+      googleConfigured: Boolean(env.GOOGLE_PLACES_API_KEY?.trim()),
     });
   }
 
@@ -300,7 +350,67 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
     });
   }
 
-  const decision = decideVoiceAddressMatches(query, suggestions, role);
+  // Owner, 14 Dec 2026: never swap the caller's house number or postcode for another one.
+  const houseNumber = extractCallerHouseNumber(query);
+  const postcode = extractFullUkPostcode(query);
+  let guarded = keepCallerHouseAndPostcode(suggestions, houseNumber, postcode);
+
+  if (houseNumber && postcode) {
+    const spoken = spokenStreetWords(query, postcode);
+    const exact = guarded.find((s) => isCallersHouse(s, houseNumber, postcode, spoken));
+    if (!exact) {
+      const offer = await houseInPostcodeOffer(env, query, houseNumber, postcode, airportBias);
+      if (offer) {
+        return reply({
+          ok: true,
+          status: "confirm",
+          role,
+          query,
+          placeId: offer.placeId,
+          label: offer.label,
+          mainText: offer.mainText,
+          secondaryText: offer.secondaryText,
+          options: [offer],
+          say: `Is that ${offer.mainText}, ${offer.spokenArea}?`,
+          callerHouseNumberKept: true,
+          googleConfigured: configured,
+        });
+      }
+      // No street in that postcode sounds like theirs: read out only their own house, never
+      // another street with their number put in front of it.
+      guarded = guarded.filter((s) => isCallersHouse(s, houseNumber, postcode, spoken));
+      if (!guarded.length) {
+        return reply({
+          ok: false,
+          status: "not_found",
+          role,
+          query,
+          options: [],
+          offerForm: true,
+          say: "I'm sorry, I can't find that exact address.",
+          googleConfigured: configured,
+        });
+      }
+    } else {
+      guarded = [exact];
+    }
+  }
+
+  if (suggestions.length && !guarded.length) {
+    // Everything Google offered had a different house number or postcode: don't read them out.
+    return reply({
+      ok: false,
+      status: "not_found",
+      role,
+      query,
+      options: [],
+      offerForm: true,
+      say: "I'm sorry, I can't find that exact address.",
+      googleConfigured: configured,
+    });
+  }
+
+  const decision = decideVoiceAddressMatches(query, guarded, role);
   if (decision.status === "need_more") {
     return reply({
       ok: false,
@@ -338,4 +448,50 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
     say: decision.say,
     googleConfigured: configured,
   });
+}
+
+type HouseOffer = { placeId: string; label: string; mainText: string; secondaryText: string; spokenArea: string };
+
+/**
+ * Caller gave a house number and a full postcode, but Google didn't return that house.
+ * Look inside the postcode for a street that sounds like what they said ("Lockdown Manor" →
+ * Lockvale Manor in BT67 0LU) and offer it with THEIR house number. Prefer a real Google
+ * place for that number; otherwise carry the number on a nearby place in the same street.
+ */
+async function houseInPostcodeOffer(
+  env: Env,
+  query: string,
+  houseNumber: string,
+  postcode: string,
+  airportBias: string,
+): Promise<HouseOffer | null> {
+  const spoken = spokenStreetWords(query, postcode);
+  const searches = [postcode, spoken ? `${spoken} ${postcode}` : ""].filter(Boolean);
+  const pools = await Promise.all(searches.map((q) => collectVoiceAddressSuggestions(env, q, airportBias)));
+  const inPostcode = pools.flatMap((p) => p.suggestions);
+  const street = bestStreetInPostcode(spoken, inPostcode, postcode);
+  if (!street) return null;
+
+  const area = street.area || postcode;
+  const exactPool = await collectVoiceAddressSuggestions(env, `${houseNumber} ${street.street}, ${area}`, airportBias);
+  const exact = exactPool.suggestions.find((s) => isCallersHouse(s, houseNumber, postcode, street.street));
+  const spokenArea = area.split(",")[0]?.trim() || postcode;
+  if (exact?.id) {
+    return {
+      placeId: exact.id,
+      label: exact.label,
+      mainText: `${houseNumber} ${street.street}`,
+      secondaryText: areaOf(exact),
+      spokenArea,
+    };
+  }
+  if (!street.base.id) return null;
+  const mainText = `${houseNumber} ${street.street}`;
+  return {
+    placeId: houseNumberPlaceId(houseNumber, street.base.id),
+    label: `${mainText}, ${area}`,
+    mainText,
+    secondaryText: area,
+    spokenArea,
+  };
 }
