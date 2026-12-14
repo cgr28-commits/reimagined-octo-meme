@@ -16,7 +16,8 @@
       "claude/smart-journey-stage1b": false,
       "claude/smart-journey-stage1c": false,
       "claude/smart-journey-activate": false,
-      "claude/smart-journey-stage2b": false
+      "claude/smart-journey-stage2b": false,
+      "claude/stage2b-webkit-review": false
     }
   }
 }

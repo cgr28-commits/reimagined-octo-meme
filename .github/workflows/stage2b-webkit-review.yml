@@ -1,0 +1,41 @@
+name: Stage 2b Pricing tab in Safari's engine (review only, never merged)
+
+# In-memory harness only: no Cloudflare, no live data, no secrets.
+on:
+  push:
+    branches: [claude/stage2b-webkit-review]
+
+permissions:
+  contents: read
+
+jobs:
+  webkit:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm --prefix workers/addresses ci
+      - run: npm i --no-save playwright@1 && npx playwright install webkit
+      - name: Start the in-memory harness and the dashboard
+        run: |
+          (npx tsx -e 'import("./scripts/smart-journey-dashboard-harness.ts").then(m=>m.startHarness())' > harness.log 2>&1 &)
+          (NEXT_PUBLIC_BOOKINGS_API_URL=http://localhost:8799/bookings NEXT_PUBLIC_ADDRESSES_API_URL=http://localhost:8799/addresses npx next dev -p 3007 > next.log 2>&1 &)
+          for i in $(seq 1 90); do curl -sf -o /dev/null http://localhost:3007/sj-review/ && break; sleep 2; done
+          curl -sf -o /dev/null http://localhost:3007/sj-review/
+          sleep 5
+      - name: Safari engine (WebKit, iPhone 13)
+        run: |
+          mkdir -p shots
+          E=webkit OUT=shots PW="$PWD/node_modules/playwright/index.mjs" node review/sj-pricing-webkit.mjs
+          echo "WebKit version:"; node -e 'import("./node_modules/playwright/index.mjs").then(async ({webkit})=>{const b=await webkit.launch();console.log(b.version());await b.close()})'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: webkit-pricing-screens
+          path: |
+            shots/
+            harness.log
