@@ -178,8 +178,13 @@ const PHONE = /028 ?9602|07549|07377|\+44 ?7549|\+44 ?28/;
 const hrefs = (html: string) => [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, "&"));
 const visible = (html: string) => html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, " ").replace(/&nbsp;|&#8203;/g, " ").replace(/&amp;/g, "&").replace(/&#39;|&rsquo;/g, "’").replace(/\s+/g, " ");
 
+// Dates follow the real clock (the checks below use it): a fixed 7 Dec 2026 quote's held price
+// ended on 14 Dec 2026 and broke R3 from then on. Trip 13 days after saving, return a week later.
+const FIXTURE_SAVED_AT = new Date(Math.floor((Date.now() - 60 * 60_000) / 60_000) * 60_000);
+const fixtureDay = (days: number) => new Date(FIXTURE_SAVED_AT.getTime() + days * 86_400_000).toISOString().slice(0, 10);
+
 function savedRecord(over: Partial<SavedQuoteRecord> = {}): SavedQuoteRecord {
-  const t = new Date("2026-12-07T10:00:00.000Z");
+  const t = FIXTURE_SAVED_AT;
   const heldUntil = new Date(t.getTime() + 7 * 86_400_000).toISOString();
   return {
     id: "1".repeat(24),
@@ -192,7 +197,7 @@ function savedRecord(over: Partial<SavedQuoteRecord> = {}): SavedQuoteRecord {
       dropoffLabel: "Dublin Airport Terminal 1",
       isAirportTrip: true,
       airportCode: "DUB",
-      tripDate: "2026-12-20",
+      tripDate: fixtureDay(13),
       tripTime: "09:00",
       returnJourney: false,
       passengers: 2,
@@ -225,7 +230,7 @@ async function main() {
       ["held", savedRecord()],
       ["recalculated", savedRecord({ heldPrice: undefined })],
       ["add-schedule", savedRecord({ heldPrice: undefined, journey: { ...savedRecord().journey, tripDate: "", tripTime: "" } })],
-      ["return", savedRecord({ journey: { ...savedRecord().journey, returnJourney: true, returnDate: "2026-12-27", returnTime: "15:00" } })],
+      ["return", savedRecord({ journey: { ...savedRecord().journey, returnJourney: true, returnDate: fixtureDay(20), returnTime: "15:00" } })],
     ];
     for (const [name, r] of variants) {
       for (const [oldB, newB] of [
