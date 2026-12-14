@@ -130,6 +130,42 @@ export function decideVoiceAddressMatches(
   const confidentLead =
     top.score >= 0.6 && (!second || top.score - second.score >= 0.25 || second.score < 0.45);
 
+  // Same words in several results ("Titanic Hotel Belfast" vs "Premier Inn Belfast Titanic
+  // Quarter hotel", "SSE Arena" vs "SSE Arena coach park"): prefer the place whose own name is
+  // mostly what the caller said, when it clearly leads.
+  const nameFit = (c: VoiceAddressCandidate) => {
+    const name = tokenSet(c.mainText);
+    if (!name.size) return 0;
+    const q = tokenSet(trimmed);
+    let hit = 0;
+    for (const t of name) if (q.has(t)) hit += 1;
+    return hit / name.size;
+  };
+  // Never for a bare town or place name ("Glengormley"): that needs a street, not a guess.
+  if (!confidentSingleton && !confidentLead && top.score >= 0.6 && tokenSet(trimmed).size >= 2) {
+    const byName = scored
+      .filter((x) => x.score >= top.score - 0.01)
+      .map((x) => ({ ...x, fit: nameFit(x.c), size: tokenSet(x.c.mainText).size }))
+      // Full-name fits first; among those the most specific name ("Radisson Blu Hotel, Dublin
+      // Airport" before "Dublin Airport").
+      .sort((a, b) => b.fit - a.fit || b.size - a.size);
+    const lead = byName[0]!;
+    // Several full-name matches that are the same place written differently
+    // ("Belfast Grand Central Station" / "Belfast, Grand Central Station" / "Grand Central Station").
+    // Every word counts here, even single letters: "Car Park A" and "Car Park C" are two places.
+    const allWords = (v: string) => new Set(v.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean));
+    const leadWords = allWords(lead.c.mainText);
+    const samePlace = (c: VoiceAddressCandidate) => [...allWords(c.mainText)].every((t) => leadWords.has(t));
+    const next = byName.slice(1).find((x) => !(x.fit >= 0.99 && samePlace(x.c)));
+    if (lead.fit >= 0.99 && lead.size >= 2 && (!next || lead.fit - next.fit >= 0.3)) {
+      return {
+        status: "confirm",
+        candidate: lead.c,
+        say: `Certainly. Is that ${spokenPlaceConfirmLabel(lead.c)}?`,
+      };
+    }
+  }
+
   if (confidentSingleton || confidentLead) {
     const label = spokenPlaceConfirmLabel(top.c);
     return {

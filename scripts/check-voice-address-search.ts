@@ -10,7 +10,7 @@ import {
   voiceAddressConfirmedSay,
   voiceAddressMatchScore,
 } from "../shared/voice-address-search";
-import { matchServedAirportSuggestions } from "../shared/served-airports";
+import { getServedAirport, matchServedAirportSuggestions } from "../shared/served-airports";
 import { handleVoiceAddressSearch } from "../workers/addresses/src/voice-address";
 import type { AddressSuggestion } from "../shared/google-places";
 
@@ -273,6 +273,121 @@ async function main() {
   }
   console.log("OK  Hope Street hotel confirm keeps venue name on displayAddress/label");
 
+  // ——— Each spoken airport name confirms THAT airport (not the first catalogue row) ———
+  // Live call 14 Dec 2026 review: "Belfast City Airport" came back as Belfast International.
+  for (const [spoken, code] of [
+    ["Belfast City Airport", "BHD"],
+    ["George Best Belfast City Airport", "BHD"],
+    ["Belfast International Airport", "BFS"],
+    ["Aldergrove", "BFS"],
+    ["Dublin Airport", "DUB"],
+  ] as const) {
+    res = await handleVoiceAddressSearch(
+      new Request("https://w/voice/address-search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ place_query: spoken, place_role: "pickup" }),
+      }),
+      {
+        TRACKING_STORE: memoryStore() as unknown as KVNamespace,
+        GOOGLE_PLACES_API_KEY: "test-key-not-real",
+      },
+    );
+    body = await res.json();
+    {
+      assert.equal(body.servedAirport, code, `${spoken} → servedAirport`);
+      const airport = getServedAirport(code)!;
+      assert.equal(body.placeId, airport.placeId, `${spoken} → placeId of ${code}`);
+      assert.equal(body.label, airport.formattedAddress, `${spoken} → label of ${code}`);
+      assert.match(String(body.say), new RegExp(airport.name.split(" ")[0]!), `${spoken} → say`);
+    }
+  }
+  console.log("OK  each served airport name confirms its own airport (BHD no longer → BFS)");
+
+  // ——— City of Derry Airport: never "…or City of Derry Airport Viewpoint?" (owner, 14 Dec 2026) ———
+  {
+    const pred = (id: string, main: string, secondary: string) => ({
+      placePrediction: { placeId: id, text: { text: `${main}, ${secondary}` }, structuredFormat: { mainText: { text: main }, secondaryText: { text: secondary } } },
+    });
+    const before = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("places:autocomplete")) {
+        return Response.json({
+          suggestions: [
+            pred("ChIJviewpoint", "City of Derry Airport Viewpoint", "Eglinton, Londonderry BT47 3GY, UK"),
+            pred("ChIJA431DjQJYEgRn7fj6AN-H-8", "City of Derry Airport", "Airport Roundabout, Eglinton, Londonderry BT47 3GY, UK"),
+            pred("ChIJcarpark", "City of Derry Airport Car Park", "Eglinton BT47 3GY, UK"),
+          ],
+        });
+      }
+      return Response.json({}, { status: 404 });
+    }) as typeof fetch;
+    try {
+      for (const spoken of ["City of Derry Airport", "Derry Airport"]) {
+        res = await handleVoiceAddressSearch(
+          new Request("https://w/voice/address-search", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ place_query: spoken, place_role: "pickup" }),
+          }),
+          { TRACKING_STORE: memoryStore() as unknown as KVNamespace, GOOGLE_PLACES_API_KEY: "test-key-not-real" },
+        );
+        body = await res.json();
+        assert.equal(body.status, "confirm", `${spoken}: ${JSON.stringify(body)}`);
+        assert.equal(body.placeId, "ChIJA431DjQJYEgRn7fj6AN-H-8");
+        assert.equal(body.servedAirport, "LDY");
+        assert.equal(body.say, "Certainly. Is that City of Derry Airport?");
+        assert.doesNotMatch(JSON.stringify(body), /Viewpoint|Car Park/);
+      }
+    } finally {
+      globalThis.fetch = before;
+    }
+  }
+  console.log("OK  City of Derry Airport: the airport itself, never the Viewpoint or car park");
+
+  // ——— Named airport not found: never fall back to another airport, viewpoint, hotel or car park ———
+  {
+    const pred = (id: string, main: string, secondary: string) => ({
+      placePrediction: { placeId: id, text: { text: `${main}, ${secondary}` }, structuredFormat: { mainText: { text: main }, secondaryText: { text: secondary } } },
+    });
+    const before = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("places:autocomplete")) {
+        return Response.json({
+          suggestions: [
+            pred("ChIJviewpoint2", "City of Derry Airport Viewpoint", "Eglinton, Londonderry BT47 3GY, UK"),
+            pred("ChIJcarpark2", "City of Derry Airport Car Park", "Eglinton BT47 3GY, UK"),
+            pred("ChIJhotel2", "Airport Hotel Eglinton", "Eglinton BT47, UK"),
+            pred("ChIJy4dKsjJVYEgRntaoTC4U5gw", "Belfast International Airport", "Airport Rd, Aldergrove BT29 4AB, UK"),
+          ],
+        });
+      }
+      return Response.json({}, { status: 404 });
+    }) as typeof fetch;
+    try {
+      res = await handleVoiceAddressSearch(
+        new Request("https://w/voice/address-search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ place_query: "City of Derry Airport Eglinton", place_role: "dropoff" }),
+        }),
+        { TRACKING_STORE: memoryStore() as unknown as KVNamespace, GOOGLE_PLACES_API_KEY: "test-key-not-real" },
+      );
+      body = await res.json();
+      assert.equal(body.status, "not_found", JSON.stringify(body));
+      assert.equal(body.offerForm, true);
+      assert.equal(body.servedAirportNotFound, "LDY");
+      assert.deepEqual(body.options, []);
+      assert.ok(!body.placeId, "no place to confirm");
+      assert.doesNotMatch(JSON.stringify(body), /Viewpoint|Car Park|Hotel|Belfast International/);
+    } finally {
+      globalThis.fetch = before;
+    }
+  }
+  console.log("OK  named airport not found → WhatsApp form offer, never another airport, viewpoint, hotel or car park");
+
   // ——— Wiring ———
   const index = readFileSync("workers/addresses/src/index.ts", "utf8");
   assert.match(index, /\/voice\/address-search/);
@@ -280,7 +395,7 @@ async function main() {
   assert.match(readFileSync("workers/addresses/src/voice-quote.ts", "utf8"), /displayAddress|resolved\.label/);
   assert.match(readFileSync("docs/fonio-tool-config.md", "utf8"), /address-search/);
   assert.match(readFileSync("docs/fonio-tool-config.md", "utf8"), /displayAddress/);
-  assert.match(readFileSync("docs/fonio-receptionist-prompt.md", "utf8"), /no postcode required/i);
+  assert.match(readFileSync("docs/fonio-receptionist-prompt.md", "utf8"), /no postcode required|One try only/i);
   assert.match(readFileSync("docs/fonio-receptionist-prompt.md", "utf8"), /displayAddress/);
   assert.match(readFileSync("workers/addresses/src/voice-address.ts", "utf8"), /GOOGLE_PLACES_API_KEY/);
   assert.doesNotMatch(readFileSync("workers/addresses/src/voice-address.ts", "utf8"), /NEXT_PUBLIC_GOOGLE/);

@@ -13,6 +13,7 @@ import {
 } from "../shared/google-places";
 import { isAllowedAutocompleteLabel } from "../shared/address-validation";
 import {
+  getServedAirport,
   matchServedAirportCode,
   matchServedAirportSuggestions,
   servedAirportFromPlaceId,
@@ -24,6 +25,14 @@ import {
   type VoiceAddressCandidate,
   type VoiceAddressRole,
 } from "../shared/voice-address-search";
+import {
+  BARE_DUBLIN_SAY,
+  DUBLIN_CITY_CENTRE_ASK,
+  isBareDublinQuery,
+  parseHouseNumberPlaceId,
+  withCallerHouseNumber,
+} from "../shared/voice-address-guards";
+import { parseSpokenAddress, resolveSpokenAddress } from "../shared/voice-address-resolve";
 import { consumeQuickQuoteCreateQuota } from "./quick-quote-store";
 
 type Env = {
@@ -34,6 +43,14 @@ type Env = {
 };
 
 const SEARCHES_PER_HOUR = 120;
+
+/** Tests only: answer address look-ups from recorded live results instead of Google. */
+let suggestionSourceForTests: ((query: string) => Promise<AddressSuggestion[]>) | null = null;
+export function setVoiceAddressSuggestionSourceForTests(
+  source: ((query: string) => Promise<AddressSuggestion[]>) | null,
+): void {
+  suggestionSourceForTests = source;
+}
 /** Island-wide bias (NI + ROI) — same as website A2A autocomplete. */
 const DEFAULT_AIRPORT_BIAS = "A2A";
 
@@ -116,6 +133,18 @@ async function resolvePlace(
   airportBias: string,
   userInput?: string,
 ): Promise<ResolvedGooglePlace | null> {
+  const withNumber = parseHouseNumberPlaceId(placeId);
+  if (withNumber) {
+    const base = await resolvePlace(env, withNumber.basePlaceId, airportBias, userInput);
+    if (!base) return null;
+    return {
+      ...base,
+      placeId,
+      displayAddress: withCallerHouseNumber(base.displayAddress || base.formattedAddress, withNumber.houseNumber),
+      formattedAddress: withCallerHouseNumber(base.formattedAddress, withNumber.houseNumber),
+      streetNumber: withNumber.houseNumber,
+    };
+  }
   const served = fromServedPlaceId(placeId);
   if (served) return served;
   const key = env.GOOGLE_PLACES_API_KEY?.trim();
@@ -132,6 +161,9 @@ export async function collectVoiceAddressSuggestions(
   query: string,
   airportBias: string,
 ): Promise<{ suggestions: AddressSuggestion[]; unavailable: boolean; configured: boolean }> {
+  if (suggestionSourceForTests) {
+    return { suggestions: await suggestionSourceForTests(query), unavailable: false, configured: true };
+  }
   const served = matchServedAirportSuggestions(query).filter((item) =>
     isAllowedAutocompleteLabel(item.label, airportBias),
   ) as AddressSuggestion[];
@@ -175,7 +207,8 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
     200,
   );
   const role = roleOf(input.role ?? input.place_role ?? input.placeRole ?? input.side ?? input.field);
-  const placeId = firstText([input.placeId, input.confirmPlaceId, input.id], 128);
+  // fonio sometimes sends place_id (10:09 call, 14 Dec 2026) — accept it, don't drop the confirmation.
+  const placeId = firstText([input.placeId, input.place_id, input.placeID, input.confirmPlaceId, input.id], 200);
   const airportBias =
     firstText([input.airportHint, input.airportCode, input.airport], 8).toUpperCase() || DEFAULT_AIRPORT_BIAS;
 
@@ -225,11 +258,42 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
     });
   }
 
+  // Owner, 14 Dec 2026: a bare "Dublin" is always "Dublin Airport or Dublin city centre?" —
+  // never a Google list (a live caller heard "Dublin Zoo" and hung up).
+  if (isBareDublinQuery(query)) {
+    const dub = getServedAirport("DUB");
+    const airportOption: VoiceAddressCandidate | null = dub
+      ? { placeId: dub.placeId, label: dub.formattedAddress, mainText: dub.name, secondaryText: "County Dublin" }
+      : null;
+    return reply({
+      ok: true,
+      status: "clarify",
+      role,
+      query,
+      dublinChoice: true,
+      options: airportOption ? [airportOption] : [],
+      ...(airportOption ? { dublinAirportPlaceId: airportOption.placeId } : {}),
+      ifDublinAirport: "Call Address Search again with dublinAirportPlaceId as placeId.",
+      ifCityCentre: DUBLIN_CITY_CENTRE_ASK,
+      say: BARE_DUBLIN_SAY,
+      googleConfigured: Boolean(env.GOOGLE_PLACES_API_KEY?.trim()),
+    });
+  }
+
   // Clear served-airport wording (“Dublin Airport”, “Aldergrove”) → confirm the
   // catalogue place immediately. Do not list Google parking / duplicate airport rows.
-  const servedHit = matchServedAirportCode(query);
+  // "Clayton Hotel Dublin Airport", "Dublin Airport car park": a place AT the airport, not the
+  // terminal — only plain airport wording takes the catalogue shortcut.
+  const airportWords =
+    /\b(the|please|airport|airports|international|intl|belfast|dublin|city|george|best|aldergrove|bfs|bhd|dub|ldy|derry|londonderry|eglinton|of|co|county|terminal|t1|t2|one|two|arrivals|departures|ireland|northern|uk)\b/gi;
+  const extraWords = query.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(airportWords, " ").trim();
+  const servedHit = extraWords.length >= 3 ? null : matchServedAirportCode(query);
   if (servedHit) {
-    const served = matchServedAirportSuggestions(query);
+    // Use the row for the airport the caller named: "Belfast City Airport" also soft-matches
+    // Belfast International ("belfast" + "air"), which sorts first in the catalogue.
+    // Same catalogue set as before (City of Derry still goes to Google), filtered to that airport.
+    const servedPlaceId = getServedAirport(servedHit)?.placeId;
+    const served = matchServedAirportSuggestions(query).filter((s) => s.id === servedPlaceId);
     const primary = served[0];
     if (primary?.id) {
       const candidate: VoiceAddressCandidate = {
@@ -283,7 +347,9 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
     });
   }
 
-  const { suggestions, unavailable, configured } = await collectVoiceAddressSuggestions(env, query, airportBias);
+  // Spoken postcodes arrive spelled out ("B T 6 7, 0 L U"): search the collapsed form.
+  const searchQuery = parseSpokenAddress(query).normalized || query;
+  const { suggestions, unavailable, configured } = await collectVoiceAddressSuggestions(env, searchQuery, airportBias);
   if (unavailable && !suggestions.length) {
     return reply({
       ok: false,
@@ -295,7 +361,95 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
     });
   }
 
-  const decision = decideVoiceAddressMatches(query, suggestions, role);
+  // Owner, 14 Dec 2026: one general rule set for every spoken address (house number kept,
+  // postcode / Eircode / town must match, sound-alike streets only inside them, never accepted
+  // without the caller's yes). See shared/voice-address-resolve.ts.
+  const resolved = await resolveSpokenAddress(query, suggestions, async (q) =>
+    (await collectVoiceAddressSuggestions(env, q, airportBias)).suggestions,
+  );
+  if (resolved.status === "not_found") {
+    return reply({
+      ok: false,
+      status: "not_found",
+      role,
+      query,
+      options: [],
+      offerForm: true,
+      say: resolved.say,
+      googleConfigured: configured,
+    });
+  }
+  if (resolved.status === "confirm" || resolved.status === "clarify") {
+    const options = (resolved.status === "confirm" ? [resolved.candidate] : resolved.options).map((c) => ({
+      placeId: c.placeId,
+      label: c.label,
+      mainText: c.mainText,
+      secondaryText: c.secondaryText,
+    }));
+    return reply({
+      ok: true,
+      status: resolved.status,
+      role,
+      query,
+      ...(resolved.status === "confirm" ? options[0] : {}),
+      options,
+      say: resolved.say,
+      callerHouseNumberKept: resolved.callerHouseNumberKept,
+      googleConfigured: configured,
+    });
+  }
+  const guarded = resolved.filtered;
+
+  // The caller named one of our airports but the catalogue didn't answer (City of Derry goes to
+  // Google): keep only the airport itself, never look-alikes such as "City of Derry Airport
+  // Viewpoint" or a car park (owner, 14 Dec 2026).
+  if (servedHit) {
+    const airport = getServedAirport(servedHit);
+    const airportName = (airport?.name ?? "").toLowerCase();
+    const isAirportItself = (s: AddressSuggestion) => {
+      const main = String(s.mainText ?? s.label ?? "").trim().toLowerCase();
+      return Boolean(airportName) && main.startsWith(airportName) && !NOT_THE_AIRPORT.test(`${s.mainText ?? ""} ${s.label ?? ""}`);
+    };
+    const theAirport = guarded.filter(isAirportItself);
+    if (theAirport.length) {
+      const pick = theAirport[0]!;
+      const candidate: VoiceAddressCandidate = {
+        placeId: pick.id,
+        label: pick.label,
+        mainText: pick.mainText,
+        secondaryText: pick.secondaryText,
+      };
+      return reply({
+        ok: true,
+        status: "confirm",
+        role,
+        query,
+        placeId: candidate.placeId,
+        label: candidate.label,
+        mainText: candidate.mainText,
+        secondaryText: candidate.secondaryText,
+        options: [candidate],
+        say: `Certainly. Is that ${airport?.name ?? spokenPlaceConfirmLabel(candidate)}?`,
+        googleConfigured: configured,
+        servedAirport: servedHit,
+      });
+    }
+    // The caller named one of our airports and it isn't among the results: never fall back to
+    // another airport, a viewpoint, hotel or car park — offer the WhatsApp form (owner, 14 Dec 2026).
+    return reply({
+      ok: false,
+      status: "not_found",
+      role,
+      query,
+      options: [],
+      offerForm: true,
+      servedAirportNotFound: servedHit,
+      say: "I'm sorry, I can't find that airport just now.",
+      googleConfigured: configured,
+    });
+  }
+
+  const decision = decideVoiceAddressMatches(query, guarded, role);
   if (decision.status === "need_more") {
     return reply({
       ok: false,
@@ -334,3 +488,6 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
     googleConfigured: configured,
   });
 }
+
+/** Places that share an airport's name but are not where passengers are picked up or dropped. */
+const NOT_THE_AIRPORT = /viewpoint|view point|car ?park|parking|long stay|short stay|hotel|lounge|cargo|freight|control tower|flying club|aviation services/i;

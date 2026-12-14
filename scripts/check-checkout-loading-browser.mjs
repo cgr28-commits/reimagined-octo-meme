@@ -6,6 +6,8 @@ import { getServedAirport } from '../shared/served-airports';
 import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from '../shared/owner-pricing-config';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:3000';
+// Pickup a fortnight ahead: a fixed date becomes "short notice" (under 2 hours) and blocks checkout.
+const pickupDate=new Date(Date.now()+14*24*60*60*1000).toISOString().slice(0,10);
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH});
 await fs.mkdir('test-results/checkout-loading',{recursive:true});
 try {
@@ -51,7 +53,7 @@ try {
   await page.waitForFunction(()=>document.getElementById('pickup')?.value.includes('City Hall'));
   await setQuoteCount(page, 'passengers', 2);
   await setQuoteCount(page, 'suitcases', 2);
-  await page.locator('#date').fill('2026-12-14');
+  await page.locator('#date').fill(pickupDate);
   await page.locator('#time').fill('12:00');
   await page.getByRole('button',{name:/Get My Fixed Price/}).last().click();
   await page.getByRole('button',{name:/BOOK THIS TRANSFER|Continue (?:with|to booking)/i}).click();

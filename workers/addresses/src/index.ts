@@ -69,6 +69,7 @@ import { handleAdsSpendReport, handleOwnerAdsSpend } from "./google-ads-spend";
 import { processUnfinishedPayments } from "./unfinished-payment";
 import { handleVoiceBooking, handleVoiceBookingLink } from "./voice-booking";
 import { handleVoiceQuote, handleVoiceQuoteForm, handleVoiceSendLink } from "./voice-quote";
+import { handleVoiceWebsiteLink } from "./voice-website-link";
 import { handleVoiceCallEnded, processVoiceFollowUps } from "./voice-followup";
 import { handleVoiceInbound } from "./voice-inbound";
 import { handleVoiceProvisionalBooking } from "./voice-provisional";
@@ -169,6 +170,7 @@ import {
 import {
   getAirportPickupFlightNumberBlockers,
   lookupFlight,
+  FLIGHT_DATA_LOOKUPS_ENABLED,
   type TripDirection,
 } from "../shared/flight-lookup";
 import {
@@ -5001,7 +5003,24 @@ async function handleFlightLookupRequest(
       LDY: "City of Derry",
     };
 
-    const configured = Boolean(env.AERODATABOX_RAPIDAPI_KEY?.trim());
+    // configured=false while flight data lookups are off, so every caller (including
+    // pages still cached in a browser) treats the missing check as soft and never blocks.
+    const configured =
+      FLIGHT_DATA_LOOKUPS_ENABLED && Boolean(env.AERODATABOX_RAPIDAPI_KEY?.trim());
+    // Lookups off: answer before the edge cache, so earlier cached verification
+    // results (verified / not found) are never served, and nothing new is cached.
+    if (!FLIGHT_DATA_LOOKUPS_ENABLED) {
+      return json(
+        {
+          ok: false,
+          error: "Flight number noted. You can continue with your booking.",
+          code: "api_unavailable",
+          configured: false,
+        },
+        503,
+        origin,
+      );
+    }
     const flightCache = (caches as unknown as { default: Cache }).default;
     const cacheKey = new Request(url.toString(), { method: "GET" });
     const cached = await flightCache.match(cacheKey);
@@ -5647,6 +5666,10 @@ export default {
     // Caller's addresses unclear: send them the WhatsApp quote form (Flow) to tap their own.
     if (voicePath === "/voice/quote-form" && request.method === "POST") {
       return handleVoiceQuoteForm(request, env);
+    }
+    // Caller agreed: send our website quote link by WhatsApp or email — no price needed first.
+    if (voicePath === "/voice/website-link" && request.method === "POST") {
+      return handleVoiceWebsiteLink(request, env);
     }
     // Unpaid provisional hold from a phone-priced quote (never marks paid).
     if (voicePath === "/voice/provisional-booking" && request.method === "POST") {

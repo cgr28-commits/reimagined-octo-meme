@@ -8,6 +8,9 @@ import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from '../shar
 assert.equal(formatBookingDate('2026-10-30'),'30 Oct 2026');
 assert.equal(formatBookingDate('2026-03-29'),'29 Mar 2026');
 const base=process.env.TEST_BASE_URL||'http://127.0.0.1:3000';
+// Pickup a fortnight ahead (return a week later): fixed dates go stale and hit the short-notice block.
+const pickupDate=new Date(Date.now()+14*24*60*60*1000).toISOString().slice(0,10);
+const returnDate=new Date(Date.now()+21*24*60*60*1000).toISOString().slice(0,10);
 const engine=process.env.PLAYWRIGHT_BROWSER||'chromium';
 const browser=await ({chromium,webkit}[engine]).launch();
 await fs.mkdir(`test-results/terminal-access/${engine}`,{recursive:true});
@@ -62,9 +65,9 @@ try {
   await page.locator('#quote-section-passengers').selectOption('2');
   await page.locator('#quote-section-suitcases').selectOption('1');
   if(returning) await page.getByRole('button',{name:/Return SAVE/}).click();
-  await page.locator('#date').fill('2026-12-14');
+  await page.locator('#date').fill(pickupDate);
   await page.locator('#time').fill('12:00');
-  if(returning) { await page.locator('#returnDate').fill('2026-12-21'); await page.locator('#returnTime').fill('12:00'); }
+  if(returning) { await page.locator('#returnDate').fill(returnDate); await page.locator('#returnTime').fill('12:00'); }
   await page.getByRole('button',{name:/Get My Fixed Price/}).last().click();
   await page.getByRole('button',{name:/BOOK THIS TRANSFER|Continue (?:with|to booking)/i}).waitFor();
   assert.equal(await page.locator('[data-terminal-access]').count(),0,'No optional service controls in instant quote');

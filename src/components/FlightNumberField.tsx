@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  FLIGHT_DATA_LOOKUPS_ENABLED,
   isValidFlightNumberFormat,
   isSoftFlightLookupFailure,
   lookupFlightForBooking,
@@ -79,6 +80,22 @@ export default function FlightNumberField({
       return;
     }
 
+    if (!FLIGHT_DATA_LOOKUPS_ENABLED) {
+      // Flight data lookups are off (owner, 14 Dec 2026): a correctly formatted number is
+      // accepted as entered. Nothing is checked online and nothing extra is shown. The
+      // parent hears "unavailable" (the existing "not checked, continue" signal) after the
+      // usual typing pause, so checkout moves on exactly as before.
+      setVerifiedFlight(null);
+      setLookupStatus("idle");
+      setLookupMessage("");
+      onStatusChangeRef.current?.("idle");
+      onVerifiedChangeRef.current?.(null, false);
+      const acceptTimer = window.setTimeout(() => {
+        onStatusChangeRef.current?.("unavailable");
+      }, 1200);
+      return () => window.clearTimeout(acceptTimer);
+    }
+
     let cancelled = false;
     setLookupStatus("loading");
     setLookupMessage("");
@@ -149,7 +166,7 @@ export default function FlightNumberField({
     (lookupStatus === "error" ? lookupMessage : "") ||
     (lookupStatus === "unavailable" ? lookupMessage : "") ||
     (lookupStatus === "loading" ? "Checking flight details…" : "") ||
-    (!tripDate && value.trim()
+    (FLIGHT_DATA_LOOKUPS_ENABLED && !tripDate && value.trim()
       ? "Your trip date is required before we can verify this flight."
       : "") ||
     helperText ||
