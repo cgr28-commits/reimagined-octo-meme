@@ -98,6 +98,16 @@ await check("worker /flights reports configured=false so cached pages never bloc
   assert.match(index, /const configured =\s*FLIGHT_DATA_LOOKUPS_ENABLED && Boolean\(env\.AERODATABOX_RAPIDAPI_KEY\?\.trim\(\)\);/);
 });
 
+await check("/flights answers before the edge cache (no stale cached verifications)", () => {
+  const index = read("workers/addresses/src/index.ts");
+  const fn = index.slice(index.indexOf("async function handleFlightLookupRequest"));
+  const guard = fn.indexOf("if (!FLIGHT_DATA_LOOKUPS_ENABLED)");
+  assert.ok(guard > 0, "guard present");
+  assert.ok(guard < fn.indexOf("flightCache.match("), "guard before cache read");
+  assert.ok(guard < fn.indexOf("lookupFlight("), "guard before lookup");
+  assert.match(fn.slice(guard, guard + 400), /configured: false/);
+});
+
 await check("FLIGHT_WATCH_ENABLED is \"false\" for the production worker", () => {
   const toml = read("workers/addresses/wrangler.toml");
   const prodVars = toml.slice(toml.indexOf("[vars]"), toml.indexOf("[triggers]"));

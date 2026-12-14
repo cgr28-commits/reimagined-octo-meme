@@ -5002,6 +5002,20 @@ async function handleFlightLookupRequest(
     // pages still cached in a browser) treats the missing check as soft and never blocks.
     const configured =
       FLIGHT_DATA_LOOKUPS_ENABLED && Boolean(env.AERODATABOX_RAPIDAPI_KEY?.trim());
+    // Lookups off: answer before the edge cache, so earlier cached verification
+    // results (verified / not found) are never served, and nothing new is cached.
+    if (!FLIGHT_DATA_LOOKUPS_ENABLED) {
+      return json(
+        {
+          ok: false,
+          error: "Flight number noted. You can continue with your booking.",
+          code: "api_unavailable",
+          configured: false,
+        },
+        503,
+        origin,
+      );
+    }
     const flightCache = (caches as unknown as { default: Cache }).default;
     const cacheKey = new Request(url.toString(), { method: "GET" });
     const cached = await flightCache.match(cacheKey);
