@@ -28,6 +28,7 @@ import { markVoiceLinkSent } from "./voice-followup";
 import { checkVoiceRecipient, cleanVoiceField, voiceWhatsAppMobile } from "./voice-recipient";
 import { voiceBookingToolsEnabled, VOICE_BOOKING_TOOLS_DISABLED_SAY } from "../shared/voice-live-gates";
 import { sendEmail, type WorkerEmailEnv } from "./worker-email";
+import { recordLinkDelivered, recordLinkDeliveryFailure, type LinkDeliveryFailureReason } from "./voice-link-delivery";
 
 type Env = Omit<Parameters<typeof createPricedQuickQuote>[1], "TRACKING_STORE"> &
   WorkerEmailEnv & {
@@ -323,7 +324,15 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
   }
   const memo = await store.get<VoiceQuoteMemo>(memoKey(quoteId), "json");
   if (!memo) return reply({ ok: false, say: "That price has timed out. Let me get a fresh one, then I'll send the link." });
-  if (!memo.bookingUrl) return reply({ ok: false, say: fallback });
+  // Owner, 14 Dec 2026: every failed or successful send is recorded for the quote, so a link the
+  // caller wanted but never got raises one immediate owner alert when the call ends.
+  const memoDetails = { journey: memo.journeyLabel, price: memo.amountLabel, when: memo.whenLabel };
+  const linkFailed = (reason: LinkDeliveryFailureReason, failedChannel: "whatsapp" | "email") =>
+    recordLinkDeliveryFailure(store, quoteId, { reason, channel: failedChannel }, memoDetails).catch(() => undefined);
+  if (!memo.bookingUrl) {
+    await linkFailed("link_unavailable", channel === "email" ? "email" : "whatsapp");
+    return reply({ ok: false, say: fallback });
+  }
 
   // Recipient checked here, not left to the receptionist (owner, 14 Dec 2026): the caller's own
   // caller ID, or a number / email the tool has read back and the caller confirmed.
@@ -339,7 +348,14 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
     numberSource: String(input.numberSource ?? ""),
     confirmToken: String(input.confirmToken ?? ""),
   });
-  if (!recipient.ok) return reply(recipient.reply);
+  if (!recipient.ok) {
+    // A number / email that can't be used is a delivery failure; a read-back still waiting for
+    // the caller's yes, or a number not yet given, is not.
+    const r = recipient.reply as Record<string, unknown>;
+    if (r.invalidMobile) await linkFailed("invalid_mobile", "whatsapp");
+    else if (r.invalidEmail) await linkFailed("invalid_email", "email");
+    return reply(recipient.reply);
+  }
   const waTo = recipient.mobile ?? "";
   const callerWa = voiceWhatsAppMobile(String(input.callerNumber ?? ""));
 
@@ -347,6 +363,7 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
     const mailed = await emailBookingLink(env, { email: recipient.email!, name, memo, bookingUrl: memo.bookingUrl });
     if (!mailed.ok) {
       console.log(JSON.stringify({ event: "voice_send_link_email_failed", error: mailed.error }));
+      await linkFailed("email_failed", "email");
       return reply({
         ok: false,
         say: callerWa
@@ -355,6 +372,7 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
       });
     }
     if (callerWa) await markVoiceLinkSent(store, callerWa).catch(() => undefined);
+    await recordLinkDelivered(store, quoteId, "email").catch(() => undefined);
     return reply({
       ok: true,
       channel: "email",
@@ -378,6 +396,7 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
     });
     if (sent.sent || sent.reason === "already_sent") {
       await markVoiceLinkSent(store, waTo).catch(() => undefined);
+      await recordLinkDelivered(store, quoteId, "whatsapp").catch(() => undefined);
       return reply({
         ok: true,
         channel: "whatsapp",
@@ -395,6 +414,7 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
         preferred: channel,
       }),
     );
+    await linkFailed("whatsapp_failed", "whatsapp");
     // WhatsApp didn't send: offer email (never a text — fonio Send SMS is off).
     return reply({
       ok: false,
