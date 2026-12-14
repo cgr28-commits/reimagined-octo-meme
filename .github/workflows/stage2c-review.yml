@@ -65,6 +65,7 @@ jobs:
         id: deploy
         env:
           BESPOKE_PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY || secrets.GOOGLE_API_KEY || secrets.GOOGLE_MAPS_API_KEY }}
         run: |
           set -uo pipefail
           for address in $(printf '%s' "${BESPOKE_PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do echo "::add-mask::$address"; done
@@ -78,6 +79,8 @@ jobs:
           # Staging-only signing secret for quote receipts and Smart Journey offers (new each run).
           SECRET="$(openssl rand -hex 32)"; echo "::add-mask::$SECRET"
           printf '%s' "$SECRET" | (cd workers/addresses && npx wrangler secret put QUOTE_RECEIPT_SECRET -c "$WRANGLER_CONFIG" >/dev/null) && echo "staging receipt secret set"
+          # Same address key the bespoke staging deploy uses, so routes can be measured (never printed).
+          if [ -n "${GOOGLE_PLACES_API_KEY:-}" ]; then printf '%s' "$GOOGLE_PLACES_API_KEY" | (cd workers/addresses && npx wrangler secret put GOOGLE_PLACES_API_KEY -c "$WRANGLER_CONFIG" >/dev/null) && echo "staging address key set"; else echo "no address key secret"; fi
           sleep 20
           curl -s -o /dev/null -w "events/public %{http_code}\n" -H "Origin: https://matni-bespoke-preview.pages.dev" "$URL/events/public"
       - name: Build the website against the staging Worker (stays on this runner)
