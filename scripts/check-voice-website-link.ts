@@ -37,6 +37,13 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   throw new Error(`Unexpected ${url.href}`);
 }) as typeof fetch;
 
+/** Email (and any number that isn't the caller ID) needs the tool's read-back confirmed first. */
+async function confirmedEmail(body: Record<string, unknown>, env: unknown, at: Date) {
+  const first = await (await handleVoiceWebsiteLink(req(body), env as never, at)).json();
+  if (!first.needsConfirmation) return first;
+  return (await handleVoiceWebsiteLink(req({ ...body, confirmToken: first.confirmToken }), env as never, at)).json();
+}
+
 const req = (body: unknown) =>
   new Request("https://w/voice/website-link", { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } });
 
@@ -46,7 +53,7 @@ async function main() {
   const env = { TRACKING_STORE: store as unknown as KVNamespace, D360_API_KEY: "k", RESEND_API_KEY: "re_test" };
 
   // WhatsApp to the UK mobile the caller is calling from (fonio wraps fields in parameters).
-  let r = await (await handleVoiceWebsiteLink(req({ parameters: { channel: "whatsapp", mobile: "07843 169093", pickup: "26 Lockdown Manor, BT67 0LU", dropoff: "Dublin Airport" } }), env, t0)).json();
+  let r = await (await handleVoiceWebsiteLink(req({ parameters: { channel: "whatsapp", mobile: "07843 169093", callerNumber: "+447843169093", pickup: "26 Lockdown Manor, BT67 0LU", dropoff: "Dublin Airport" } }), env, t0)).json();
   assert.equal(r.ok, true);
   assert.equal(r.channel, "whatsapp");
   assert.match(r.say, /WhatsApp/);
@@ -69,19 +76,19 @@ async function main() {
   console.log("OK  no duplicate after-call follow-up");
 
   // Same caller asks again today → not resent, still told it's on WhatsApp.
-  r = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "+447843169093" }), env, t0)).json();
+  r = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "+447843169093", callerNumber: "+447843169093" }), env, t0)).json();
   assert.equal(r.ok, true);
   assert.equal(waSent.length, 1);
   console.log("OK  once a day per number");
 
   // Irish mobile works for WhatsApp.
-  r = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "+353834648832", dropoff: "Dublin" }), env, t0)).json();
+  r = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "+353834648832", callerNumber: "+353834648832", dropoff: "Dublin" }), env, t0)).json();
   assert.equal(r.ok, true);
   assert.match(JSON.stringify(waSent[1]), /353834648832/);
   console.log("OK  Irish mobile by WhatsApp");
 
   // Email.
-  r = await (await handleVoiceWebsiteLink(req({ channel: "email", email: "Sam@Example.com", name: "Sam Smith" }), env, t0)).json();
+  r = await confirmedEmail({ channel: "email", email: "Sam@Example.com", name: "Sam Smith" }, env, t0);
   assert.equal(r.ok, true);
   assert.equal(r.channel, "email");
   assert.equal(mailSent.length, 1);
@@ -89,7 +96,7 @@ async function main() {
   assert.ok(JSON.stringify(mailSent[0]).includes(VOICE_WEBSITE_URL));
   console.log("OK  email website link");
 
-  r = await (await handleVoiceWebsiteLink(req({ channel: "email", email: "sam@example.com" }), env, t0)).json();
+  r = await confirmedEmail({ channel: "email", email: "sam@example.com" }, env, t0);
   assert.equal(r.ok, true);
   assert.equal(mailSent.length, 1, "same email address not mailed twice in a day");
   console.log("OK  once a day per email address");
@@ -108,7 +115,7 @@ async function main() {
 
   // WhatsApp failure → offers email / website, never claims sent.
   waFail = true;
-  r = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "07700900999" }), env, t0)).json();
+  r = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "07700900999", callerNumber: "07700900999" }), env, t0)).json();
   assert.equal(r.ok, false);
   assert.match(r.say, /email|myairporttaxini\.co\.uk/);
   waFail = false;
@@ -120,16 +127,16 @@ async function main() {
     const capEnv = { ...env, TRACKING_STORE: capStore as unknown as KVNamespace };
     const before = waSent.length;
     for (let i = 0; i < VOICE_WEBSITE_LINKS_PER_HOUR; i++) {
-      const ok = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: `0770090${String(1000 + i)}` }), capEnv, t0)).json();
+      const ok = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: `0770090${String(1000 + i)}`, callerNumber: `0770090${String(1000 + i)}` }), capEnv, t0)).json();
       assert.equal(ok.ok, true);
     }
-    const over = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "07700905555" }), capEnv, t0)).json();
+    const over = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "07700905555", callerNumber: "07700905555" }), capEnv, t0)).json();
     assert.equal(over.ok, false);
     assert.match(over.say, /myairporttaxini\.co\.uk/);
     assert.equal(waSent.length, before + VOICE_WEBSITE_LINKS_PER_HOUR);
-    const overMail = await (await handleVoiceWebsiteLink(req({ channel: "email", email: "new@example.com" }), capEnv, t0)).json();
+    const overMail = await confirmedEmail({ channel: "email", email: "new@example.com" }, capEnv, t0);
     assert.equal(overMail.ok, false);
-    const nextHour = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "07700905555" }), capEnv, new Date(t0.getTime() + 60 * 60 * 1000))).json();
+    const nextHour = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "07700905555", callerNumber: "07700905555" }), capEnv, new Date(t0.getTime() + 60 * 60 * 1000))).json();
     assert.equal(nextHour.ok, true);
   }
   console.log(`OK  at most ${VOICE_WEBSITE_LINKS_PER_HOUR} sends an hour in total`);
@@ -137,7 +144,7 @@ async function main() {
   // No KV store → limits can't be kept, so nothing is sent.
   {
     const before = waSent.length;
-    const r2 = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "07700906666" }), { D360_API_KEY: "k" }, t0)).json();
+    const r2 = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "07700906666", callerNumber: "07700906666" }), { D360_API_KEY: "k" }, t0)).json();
     assert.equal(r2.ok, false);
     assert.equal(waSent.length, before);
   }
