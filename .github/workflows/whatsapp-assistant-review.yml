@@ -18,6 +18,7 @@ on:
       - 'scripts/check-voice-journey.ts'
       - 'scripts/check-voice-e2e-integration.ts'
       - 'scripts/check-voice-address-search.ts'
+      - 'scripts/check-voice-website-link.ts'
       - 'scripts/check-voice-inbound-provisional.ts'
       - 'docs/fonio-*.md'
       - 'scripts/check-unfinished-payment.ts'
@@ -64,6 +65,7 @@ jobs:
       - run: node --import tsx scripts/check-voice-address-search.ts
       - run: node --import tsx scripts/check-voice-inbound-provisional.ts
       - run: node --import tsx scripts/check-voice-followup.ts
+      - run: node --import tsx scripts/check-voice-website-link.ts
       - run: node --import tsx scripts/check-voice-auth.ts
       - run: node --import tsx scripts/check-unfinished-payment.ts
       - run: node --import tsx scripts/check-quote-contact-followup.ts

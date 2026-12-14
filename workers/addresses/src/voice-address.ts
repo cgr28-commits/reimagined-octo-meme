@@ -13,6 +13,7 @@ import {
 } from "../shared/google-places";
 import { isAllowedAutocompleteLabel } from "../shared/address-validation";
 import {
+  getServedAirport,
   matchServedAirportCode,
   matchServedAirportSuggestions,
   servedAirportFromPlaceId,
@@ -229,7 +230,11 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
   // catalogue place immediately. Do not list Google parking / duplicate airport rows.
   const servedHit = matchServedAirportCode(query);
   if (servedHit) {
-    const served = matchServedAirportSuggestions(query);
+    // Use the row for the airport the caller named: "Belfast City Airport" also soft-matches
+    // Belfast International ("belfast" + "air"), which sorts first in the catalogue.
+    // Same catalogue set as before (City of Derry still goes to Google), filtered to that airport.
+    const servedPlaceId = getServedAirport(servedHit)?.placeId;
+    const served = matchServedAirportSuggestions(query).filter((s) => s.id === servedPlaceId);
     const primary = served[0];
     if (primary?.id) {
       const candidate: VoiceAddressCandidate = {

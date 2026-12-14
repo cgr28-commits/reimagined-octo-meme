@@ -10,7 +10,7 @@ import {
   voiceAddressConfirmedSay,
   voiceAddressMatchScore,
 } from "../shared/voice-address-search";
-import { matchServedAirportSuggestions } from "../shared/served-airports";
+import { getServedAirport, matchServedAirportSuggestions } from "../shared/served-airports";
 import { handleVoiceAddressSearch } from "../workers/addresses/src/voice-address";
 import type { AddressSuggestion } from "../shared/google-places";
 
@@ -272,6 +272,37 @@ async function main() {
     globalThis.fetch = prevFetch;
   }
   console.log("OK  Hope Street hotel confirm keeps venue name on displayAddress/label");
+
+  // ——— Each spoken airport name confirms THAT airport (not the first catalogue row) ———
+  // Live call 14 Dec 2026 review: "Belfast City Airport" came back as Belfast International.
+  for (const [spoken, code] of [
+    ["Belfast City Airport", "BHD"],
+    ["George Best Belfast City Airport", "BHD"],
+    ["Belfast International Airport", "BFS"],
+    ["Aldergrove", "BFS"],
+    ["Dublin Airport", "DUB"],
+  ] as const) {
+    res = await handleVoiceAddressSearch(
+      new Request("https://w/voice/address-search", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ place_query: spoken, place_role: "pickup" }),
+      }),
+      {
+        TRACKING_STORE: memoryStore() as unknown as KVNamespace,
+        GOOGLE_PLACES_API_KEY: "test-key-not-real",
+      },
+    );
+    body = await res.json();
+    {
+      assert.equal(body.servedAirport, code, `${spoken} → servedAirport`);
+      const airport = getServedAirport(code)!;
+      assert.equal(body.placeId, airport.placeId, `${spoken} → placeId of ${code}`);
+      assert.equal(body.label, airport.formattedAddress, `${spoken} → label of ${code}`);
+      assert.match(String(body.say), new RegExp(airport.name.split(" ")[0]!), `${spoken} → say`);
+    }
+  }
+  console.log("OK  each served airport name confirms its own airport (BHD no longer → BFS)");
 
   // ——— Wiring ———
   const index = readFileSync("workers/addresses/src/index.ts", "utf8");

@@ -230,6 +230,38 @@ hasn't messaged us in the last 24 hours; `say` then asks for the postcode instea
 
 ---
 
+## 8c. Send Website Link — during call (added 14 Dec 2026)
+
+- URL: `…/voice/website-link`
+- Method: POST (same auth header as the other voice tools)
+- When: the caller **agrees** to get our website link, with no price needed first. Use it when an
+  address can't be placed and the WhatsApp form wasn't sent or isn't wanted, or when the caller
+  would rather get their price online.
+- WhatsApp uses the approved `mat_call_followup` template (button "Get my price" →
+  `https://www.myairporttaxini.co.uk/?src=call#quote`), so it works for callers who have never
+  messaged us. It shares the after-call follow-up's once-a-day key and marks the number, so the
+  caller doesn't get the same link twice. Email sends the same link. Never sent by text.
+- Limits: once a day per WhatsApp number and per email address, and at most 20 sends an hour in
+  total (the `/voice/*` routes are only locked when `VOICE_WEBHOOK_SECRET` is set). Over a limit
+  nothing is sent and `say` reads out the website address instead.
+
+```json
+{
+  "channel": "{{channel}}",
+  "mobile": "{{mobile}}",
+  "email": "{{email}}",
+  "name": "{{name}}",
+  "pickup": "{{pickup}}",
+  "dropoff": "{{dropoff}}"
+}
+```
+
+- `channel`: `whatsapp` or `email`.
+- Reply: `{ ok, sent, channel, say }`. Speak `say`. `ok: false` with `missing: ["mobile"]` or
+  `["email"]` asks for that one detail; with `whatsappFailed` it offers email or the website address.
+
+---
+
 ## 9. After Call — after conversation
 
 - URL: `…/voice/call-ended`
