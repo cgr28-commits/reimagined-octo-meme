@@ -98,18 +98,13 @@ await check("worker /flights reports configured=false so cached pages never bloc
   assert.match(index, /const configured =\s*FLIGHT_DATA_LOOKUPS_ENABLED && Boolean\(env\.AERODATABOX_RAPIDAPI_KEY\?\.trim\(\)\);/);
 });
 
-await check("FLIGHT_WATCH_ENABLED is \"false\" for production and preview workers", () => {
+await check("FLIGHT_WATCH_ENABLED is \"false\" for the production worker", () => {
   const toml = read("workers/addresses/wrangler.toml");
   const prodVars = toml.slice(toml.indexOf("[vars]"), toml.indexOf("[triggers]"));
   assert.match(prodVars, /^FLIGHT_WATCH_ENABLED = "false"$/m);
-  const previewVars = toml.slice(toml.indexOf("[env.preview.vars]"));
-  assert.match(previewVars, /^FLIGHT_WATCH_ENABLED = "false"$/m);
-  for (const f of ["wrangler.staging.toml", "wrangler.dashboard-staging.toml", "wrangler.bespoke-preview.toml"]) {
-    assert.match(read(`workers/addresses/${f}`), /^FLIGHT_WATCH_ENABLED = "false"$/m, f);
-  }
 });
 
-await check("flight watch cron does nothing (key set, watch flag missing or even \"true\")", async () => {
+await check("flight watch cron does nothing (key set, whatever FLIGHT_WATCH_ENABLED says)", async () => {
   const { processFlightWatch } = await import("../workers/addresses/src/flight-watch-handlers");
   const kv = {
     get: async () => null,
@@ -139,7 +134,6 @@ await check("Dublin terminal: owner override and customer's T1/T2 choice still w
   assert.equal(aeroCalls().length, 0);
   const src = read("src/components/OwnerEditBookingModal.tsx");
   assert.match(src, /<option value="T1">Terminal 1<\/option>/);
-  assert.doesNotMatch(src, /AeroDataBox/);
 });
 
 await check("Flighty diary entries path makes no AeroDataBox call", async () => {

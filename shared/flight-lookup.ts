@@ -55,11 +55,15 @@ const FLIGHT_NUMBER_PATTERN = /^([A-Z0-9]{2,3})\s*(\d{1,4}[A-Z]?)$/i;
 
 /**
  * AeroDataBox (RapidAPI) flight data is switched off (owner, 14 Dec 2026): the
- * owner tracks customer flights himself in Flighty and is cancelling the
- * subscription. While false, no code path can call AeroDataBox — every lookup
+ * owner monitors every customer flight himself in Flighty. While false, no code
+ * path can call AeroDataBox — every lookup
  * returns "api_unavailable" without touching the network, whether or not the
  * AERODATABOX_RAPIDAPI_KEY secret is still set. Flight numbers are still
  * required/validated by format only, and a missing lookup never blocks a booking.
+ *
+ * The integration is kept intact. To reactivate: set this to true, remove
+ * FLIGHT_WATCH_ENABLED = "false" from workers/addresses/wrangler.toml, and make sure
+ * the AERODATABOX_RAPIDAPI_KEY Cloudflare secret holds a working key.
  */
 export const FLIGHT_DATA_LOOKUPS_ENABLED = false;
 
