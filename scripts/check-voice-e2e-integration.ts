@@ -369,7 +369,7 @@ async function main() {
       assert.equal(readBack.ok, false);
       assert.equal(readBack.needsConfirmation, true);
       assert.match(readBack.say, /s a m dot t e s t at example dot com/);
-      const emailRes = await handleVoiceSendLink(emailReq({ confirmToken: readBack.confirmToken }), emailEnv);
+      const emailRes = await handleVoiceSendLink(emailReq({ confirmToken: readBack.confirmToken, readBackAnswer: "yes" }), emailEnv);
       const emailed = await emailRes.json();
       assert.equal(emailed.ok, true);
       assert.equal(emailed.channel, "email");

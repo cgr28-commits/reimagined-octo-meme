@@ -25,7 +25,7 @@ const MAX_SENDS_PER_RUN = 5;
 
 type Env = WhatsAppTemplateEnv & OwnerPushEnv & { TRACKING_STORE?: KVNamespace; VOICE_WEBHOOK_SECRET?: string };
 
-/** Caller's number as the owner would dial it ("07843 169093", "+353 83 464 8832"), or "". */
+/** Caller's number as the owner would dial it ("07700 900321", "+353 83 000 0123"), or "". */
 export function callBackNumber(raw: string): string {
   const d = raw.replace(/[^\d+]/g, "");
   if (!d || /^\{\{/.test(raw)) return "";
