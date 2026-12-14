@@ -12,12 +12,19 @@
  *   number so the after-call follow-up isn't sent as well.
  * - channel `email`: a short email with the same link.
  * Reply: { ok, sent, channel, say }. Never a text message (fonio Send SMS is off).
+ *
+ * Abuse limits (the /voice/* routes are only locked when VOICE_WEBHOOK_SECRET is set): each
+ * WhatsApp number and each email address gets it at most once a day, and no more than
+ * VOICE_WEBSITE_LINKS_PER_HOUR are sent in total each hour. Over the limit, nothing is sent and
+ * Olivia reads out the website address instead.
  */
 import { markVoiceLinkSent } from "./voice-followup";
 import { sendCallFollowUpWhatsApp, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 import { sendEmail, type WorkerEmailEnv } from "./worker-email";
 
 export const VOICE_WEBSITE_URL = "https://www.myairporttaxini.co.uk/?src=call#quote";
+export const VOICE_WEBSITE_LINKS_PER_HOUR = 20;
+const SAY_WEBSITE_ALOUD = "You can go to myairporttaxini.co.uk for an instant price — it only takes a minute.";
 
 type Env = WhatsAppTemplateEnv & WorkerEmailEnv & { TRACKING_STORE?: KVNamespace };
 
@@ -70,7 +77,23 @@ const SENT_WHATSAPP_SAY =
 const SENT_EMAIL_SAY =
   "I've emailed you our website link — open it, pop in your addresses and your fixed price comes straight up.";
 
+function londonDay(now: Date): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(now);
+}
+
+/** Counts this send against the hourly cap; false when the cap is reached (nothing counted). */
+async function takeHourlySlot(store: KVNamespace, now: Date): Promise<boolean> {
+  const key = `voice:website-link:hour:${now.toISOString().slice(0, 13)}`;
+  const used = Number((await store.get(key)) ?? 0) || 0;
+  if (used >= VOICE_WEBSITE_LINKS_PER_HOUR) return false;
+  await store.put(key, String(used + 1), { expirationTtl: 2 * 60 * 60 });
+  return true;
+}
+
 export async function handleVoiceWebsiteLink(request: Request, env: Env, now = new Date()): Promise<Response> {
+  const store = env.TRACKING_STORE;
+  // No store means no limits can be kept: never send, just read the address out.
+  if (!store) return reply({ ok: false, sent: false, say: SAY_WEBSITE_ALOUD });
   const input = readInput(await request.json().catch(() => null));
   const mobile = field(input, ["mobile", "phone", "whatsapp", "fromNumber"]);
   const email = field(input, ["email"]).toLowerCase();
@@ -84,6 +107,14 @@ export async function handleVoiceWebsiteLink(request: Request, env: Env, now = n
   if (channel === "email") {
     if (!emailOk) {
       return reply({ ok: false, sent: false, missing: ["email"], say: "What's the best email address for the link?" });
+    }
+    const emailKey = `voice:website-link:email:${email}:${londonDay(now)}`;
+    if (await store.get(emailKey)) {
+      return reply({ ok: true, sent: true, channel: "email", alreadySentToday: true, say: SENT_EMAIL_SAY });
+    }
+    if (!(await takeHourlySlot(store, now))) {
+      console.log(JSON.stringify({ event: "voice_website_link_hourly_cap" }));
+      return reply({ ok: false, sent: false, say: SAY_WEBSITE_ALOUD });
     }
     const first = name.split(/\s+/)[0] || "there";
     try {
@@ -110,10 +141,11 @@ export async function handleVoiceWebsiteLink(request: Request, env: Env, now = n
         sent: false,
         say: to
           ? "I couldn't email that just now. Shall I send it on WhatsApp instead?"
-          : "I couldn't email that just now. You can go to myairporttaxini.co.uk for an instant price.",
+          : `I couldn't email that just now. ${SAY_WEBSITE_ALOUD}`,
       });
     }
-    if (to && env.TRACKING_STORE) await markVoiceLinkSent(env.TRACKING_STORE, to).catch(() => undefined);
+    await store.put(emailKey, now.toISOString(), { expirationTtl: 26 * 60 * 60 });
+    if (to) await markVoiceLinkSent(store, to).catch(() => undefined);
     return reply({ ok: true, sent: true, channel: "email", say: SENT_EMAIL_SAY });
   }
 
@@ -125,7 +157,11 @@ export async function handleVoiceWebsiteLink(request: Request, env: Env, now = n
       say: "What's the best mobile for WhatsApp? Include the country code if it's not a UK 07 number — or I can email the link.",
     });
   }
-  const dayKey = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(now);
+  const dayKey = londonDay(now);
+  if (!(await takeHourlySlot(store, now))) {
+    console.log(JSON.stringify({ event: "voice_website_link_hourly_cap" }));
+    return reply({ ok: false, sent: false, say: SAY_WEBSITE_ALOUD });
+  }
   const sent = await sendCallFollowUpWhatsApp(env, {
     mobile: to,
     customerName: name,
@@ -133,7 +169,7 @@ export async function handleVoiceWebsiteLink(request: Request, env: Env, now = n
     dayKey,
   });
   if (sent.sent || sent.reason === "already_sent") {
-    if (env.TRACKING_STORE) await markVoiceLinkSent(env.TRACKING_STORE, to).catch(() => undefined);
+    await markVoiceLinkSent(store, to).catch(() => undefined);
     return reply({ ok: true, sent: true, channel: "whatsapp", say: SENT_WHATSAPP_SAY });
   }
   console.log(JSON.stringify({ event: "voice_website_link_failed", reason: sent.reason, phoneSuffix: to.slice(-4) }));

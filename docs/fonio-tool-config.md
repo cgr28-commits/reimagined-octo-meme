@@ -241,6 +241,9 @@ hasn't messaged us in the last 24 hours; `say` then asks for the postcode instea
   `https://www.myairporttaxini.co.uk/?src=call#quote`), so it works for callers who have never
   messaged us. It shares the after-call follow-up's once-a-day key and marks the number, so the
   caller doesn't get the same link twice. Email sends the same link. Never sent by text.
+- Limits: once a day per WhatsApp number and per email address, and at most 20 sends an hour in
+  total (the `/voice/*` routes are only locked when `VOICE_WEBHOOK_SECRET` is set). Over a limit
+  nothing is sent and `say` reads out the website address instead.
 
 ```json
 {

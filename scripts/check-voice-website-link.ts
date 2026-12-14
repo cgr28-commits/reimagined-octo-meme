@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { handleVoiceWebsiteLink, VOICE_WEBSITE_URL } from "../workers/addresses/src/voice-website-link";
+import { handleVoiceWebsiteLink, VOICE_WEBSITE_LINKS_PER_HOUR, VOICE_WEBSITE_URL } from "../workers/addresses/src/voice-website-link";
 import { handleVoiceCallEnded, processVoiceFollowUps } from "../workers/addresses/src/voice-followup";
 
 function memoryStore() {
@@ -89,6 +89,11 @@ async function main() {
   assert.ok(JSON.stringify(mailSent[0]).includes(VOICE_WEBSITE_URL));
   console.log("OK  email website link");
 
+  r = await (await handleVoiceWebsiteLink(req({ channel: "email", email: "sam@example.com" }), env, t0)).json();
+  assert.equal(r.ok, true);
+  assert.equal(mailSent.length, 1, "same email address not mailed twice in a day");
+  console.log("OK  once a day per email address");
+
   // Missing details → asks one thing, sends nothing.
   r = await (await handleVoiceWebsiteLink(req({ channel: "email", email: "{{email}}" }), env, t0)).json();
   assert.equal(r.ok, false);
@@ -108,6 +113,35 @@ async function main() {
   assert.match(r.say, /email|myairporttaxini\.co\.uk/);
   waFail = false;
   console.log("OK  WhatsApp failure offers email / website");
+
+  // Hourly cap across everyone: over it, nothing is sent and the website is read out.
+  {
+    const capStore = memoryStore();
+    const capEnv = { ...env, TRACKING_STORE: capStore as unknown as KVNamespace };
+    const before = waSent.length;
+    for (let i = 0; i < VOICE_WEBSITE_LINKS_PER_HOUR; i++) {
+      const ok = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: `0770090${String(1000 + i)}` }), capEnv, t0)).json();
+      assert.equal(ok.ok, true);
+    }
+    const over = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "07700905555" }), capEnv, t0)).json();
+    assert.equal(over.ok, false);
+    assert.match(over.say, /myairporttaxini\.co\.uk/);
+    assert.equal(waSent.length, before + VOICE_WEBSITE_LINKS_PER_HOUR);
+    const overMail = await (await handleVoiceWebsiteLink(req({ channel: "email", email: "new@example.com" }), capEnv, t0)).json();
+    assert.equal(overMail.ok, false);
+    const nextHour = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "07700905555" }), capEnv, new Date(t0.getTime() + 60 * 60 * 1000))).json();
+    assert.equal(nextHour.ok, true);
+  }
+  console.log(`OK  at most ${VOICE_WEBSITE_LINKS_PER_HOUR} sends an hour in total`);
+
+  // No KV store → limits can't be kept, so nothing is sent.
+  {
+    const before = waSent.length;
+    const r2 = await (await handleVoiceWebsiteLink(req({ channel: "whatsapp", mobile: "07700906666" }), { D360_API_KEY: "k" }, t0)).json();
+    assert.equal(r2.ok, false);
+    assert.equal(waSent.length, before);
+  }
+  console.log("OK  no store → nothing sent");
 
   // Wiring + docs.
   const index = readFileSync("workers/addresses/src/index.ts", "utf8");
