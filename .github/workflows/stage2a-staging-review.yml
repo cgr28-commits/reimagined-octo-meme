@@ -1,0 +1,166 @@
+name: Stage 2a staging deploy and rollback review (staging account only, never merged)
+
+# Lives only on claude/stage2a-staging-review. Uses the isolated STAGING Cloudflare account and the
+# bespoke-preview Worker only. Proves: (1) the BookingReservations migration deploys additively,
+# (2) Cloudflare refuses an instant rollback across it, (3) what a plain revert does, (4) the
+# forward-fix rollback works, (5) Stage 2a is restored. Nothing here touches the live Worker.
+on:
+  push:
+    branches: [claude/stage2a-staging-review]
+
+concurrency:
+  group: bespoke-preview
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  STAGING_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
+  PREVIEW_WORKER_NAME: reimagined-octo-meme-bespoke-preview
+  WRANGLER_CONFIG: wrangler.bespoke-preview.generated.toml
+
+jobs:
+  rollback-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm --prefix workers/addresses ci
+      - name: Staging token present
+        run: test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::STAGING_CLOUDFLARE_API_TOKEN missing"; exit 1; }
+
+      - name: Prepare the staging config (staging account only)
+        id: prepare
+        env:
+          BESPOKE_PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
+        run: |
+          for address in $(printf '%s' "${BESPOKE_PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do echo "::add-mask::$address"; done
+          node scripts/bespoke-preview-prepare.mjs
+          cp "workers/addresses/$WRANGLER_CONFIG" /tmp/stage2a.generated.toml
+          grep -nE "^name|account_id|BookingReservations|BOOKING_RESERVATIONS|preview-v[0-9]" "workers/addresses/$WRANGLER_CONFIG"
+
+      - name: Helpers
+        run: |
+          cat > /tmp/h.sh <<'SH'
+          set -uo pipefail
+          W=workers/addresses
+          url() { cat /tmp/worker-url; }
+          probe() {  # label, path, expected status
+            local code; code=$(curl -s -o /tmp/body -w '%{http_code}' "$(url)$2" ${4:+-H "X-Owner-Key: $4"})
+            if [ "$code" = "$3" ]; then echo "OK   $1: $2 -> $code"; else echo "FAIL $1: $2 -> $code (expected $3) $(head -c 200 /tmp/body)"; echo fail >> /tmp/failures; fi
+          }
+          versions() { (cd $W && npx wrangler versions list --name "$PREVIEW_WORKER_NAME" --json 2>/dev/null) | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=JSON.parse(s);for(const x of v.slice(-6))console.log(x.id, x.metadata?.created_on, x.annotations?.["workers/message"]||"")})'; }
+          deploy() {  # label, config path
+            echo "::group::deploy: $1"
+            (cd $W && npx wrangler deploy -c "$2" 2>&1) | tee /tmp/deploy.out | grep -v -i "tester\|EMAIL" | tail -40
+            local rc=${PIPESTATUS[0]}
+            echo "::endgroup::"
+            grep -Eo "https://${PREVIEW_WORKER_NAME}\.[a-z0-9-]+\.workers\.dev" /tmp/deploy.out | head -1 > /tmp/worker-url.new || true
+            [ -s /tmp/worker-url.new ] && cp /tmp/worker-url.new /tmp/worker-url
+            return $rc
+          }
+          SH
+          : > /tmp/failures
+
+      - name: "1. Versions before (current staging)"
+        run: |
+          source /tmp/h.sh
+          versions | tee /tmp/versions-before.txt
+          tail -1 /tmp/versions-before.txt | cut -d' ' -f1 > /tmp/pre-2a-version
+          echo "Version to try rolling back to: $(cat /tmp/pre-2a-version)"
+
+      - name: "2. Deploy Stage 2a (applies preview-v4-booking-reservations)"
+        env:
+          OWNER_KEY: ${{ secrets.BESPOKE_PREVIEW_OWNER_KEY }}
+        run: |
+          source /tmp/h.sh
+          deploy "stage 2a" "$WRANGLER_CONFIG" || { echo "::error::Stage 2a deploy failed"; exit 1; }
+          grep -iE "BOOKING_RESERVATIONS|BookingReservations|migration" /tmp/deploy.out || true
+          sleep 20
+          probe "existing feature" /events/public 200
+          probe "existing feature" /payments/provider-status 200
+          probe "new route, no key" "/owner/reservations?from=2026-12-20&to=2026-12-21" 401
+          probe "new route, wrong key" "/owner/reservations?from=2026-12-20&to=2026-12-21" 401 "wrong-key-for-review"
+          if [ -n "${OWNER_KEY:-}" ]; then
+            echo "::add-mask::$OWNER_KEY"
+            probe "new route, staging owner key (ledger reachable)" "/owner/reservations?from=2026-12-20&to=2026-12-21" 200 "$OWNER_KEY"
+            head -c 300 /tmp/body; echo
+          else
+            echo "NOTE no staging owner key secret: ledger reachability not probed with a key"
+          fi
+          versions | tee /tmp/versions-after-2a.txt
+
+      - name: "3. Instant rollback to the version before 2a (Cloudflare should refuse)"
+        run: |
+          source /tmp/h.sh
+          PRE=$(cat /tmp/pre-2a-version)
+          (cd $W && npx wrangler rollback "$PRE" --name "$PREVIEW_WORKER_NAME" -m "Stage 2a rollback review: expected to be refused" -y 2>&1) | tail -15 | tee /tmp/rollback.out
+          if grep -qiE "error|cannot|not allowed|durable|migration" /tmp/rollback.out && ! grep -qiE "successfully" /tmp/rollback.out; then
+            echo "OK   instant rollback across the Durable Object class creation was refused, as documented"
+          else
+            echo "FAIL instant rollback was NOT refused"; echo fail >> /tmp/failures
+          fi
+          sleep 10
+          probe "after refused rollback, 2a still serving" "/owner/reservations?from=2026-12-20&to=2026-12-21" 401
+
+      - name: "4. Plain revert: deploy main's pre-2a code over 2a (what happens?)"
+        run: |
+          source /tmp/h.sh
+          # Use main as it was before the Stage 2a branch: the merge base of main and the 2a branch.
+          BASE=$(git merge-base origin/main origin/claude/smart-journey-stage2a)
+          rm -rf /tmp/pre2a && git worktree add -q /tmp/pre2a "$BASE"
+          (cd /tmp/pre2a && npm ci --silent && npm --prefix workers/addresses ci --silent)
+          (cd /tmp/pre2a && node scripts/bespoke-preview-prepare.mjs >/dev/null)
+          grep -c "BookingReservations" "/tmp/pre2a/workers/addresses/$WRANGLER_CONFIG" || true
+          echo "::group::deploy: pre-2a code"
+          (cd /tmp/pre2a/workers/addresses && npx wrangler deploy -c "$WRANGLER_CONFIG" 2>&1) | tee /tmp/revert.out | grep -v -i "tester\|EMAIL" | tail -25
+          RC=${PIPESTATUS[0]}
+          echo "::endgroup::"
+          echo "plain revert deploy exit code: $RC"
+          if [ "$RC" != "0" ]; then echo "RESULT plain revert REFUSED by Cloudflare/Wrangler: $(grep -iE 'error|migration|class' /tmp/revert.out | head -3 | tr '\n' ' ')"; else echo "RESULT plain revert deployed"; sleep 15; probe "after plain revert, existing feature" /events/public 200; probe "after plain revert, 2a route gone" "/owner/reservations?from=2026-12-20&to=2026-12-21" 404; fi
+
+      - name: "5. Forward-fix rollback: 2a with its only route removed (class kept)"
+        run: |
+          source /tmp/h.sh
+          rm -rf /tmp/fix && git worktree add -q /tmp/fix HEAD
+          python3 - <<'PY'
+          p='/tmp/fix/workers/addresses/src/index.ts'; s=open(p).read()
+          old='    if (isOwnerReservationsPath(url.pathname)) {'
+          assert s.count(old)==1
+          s=s.replace(old,'    if (false && isOwnerReservationsPath(url.pathname)) {')
+          open(p,'w').write(s)
+          PY
+          (cd /tmp/fix && npm --prefix workers/addresses ci --silent)
+          cp /tmp/stage2a.generated.toml "/tmp/fix/workers/addresses/$WRANGLER_CONFIG"
+          echo "::group::deploy: forward fix"
+          (cd /tmp/fix/workers/addresses && npx wrangler deploy -c "$WRANGLER_CONFIG" 2>&1) | tee /tmp/fix.out | grep -v -i "tester\|EMAIL" | tail -25
+          RC=${PIPESTATUS[0]}
+          echo "::endgroup::"
+          if [ "$RC" = "0" ]; then echo "OK   forward-fix deploy succeeded"; else echo "FAIL forward-fix deploy failed"; echo fail >> /tmp/failures; fi
+          sleep 20
+          probe "after forward fix, existing feature" /events/public 200
+          probe "after forward fix, existing feature" /payments/provider-status 200
+          probe "after forward fix, 2a route gone" "/owner/reservations?from=2026-12-20&to=2026-12-21" 404
+
+      - name: "6. Restore Stage 2a on staging"
+        if: always()
+        run: |
+          source /tmp/h.sh
+          cp /tmp/stage2a.generated.toml "workers/addresses/$WRANGLER_CONFIG"
+          deploy "restore stage 2a" "$WRANGLER_CONFIG" || { echo "::error::restore failed"; echo fail >> /tmp/failures; }
+          sleep 20
+          probe "restored: existing feature" /events/public 200
+          probe "restored: 2a route refuses without key" "/owner/reservations?from=2026-12-20&to=2026-12-21" 401
+          versions
+          if [ -s /tmp/failures ]; then echo "::error::$(wc -l < /tmp/failures) check(s) failed"; exit 1; fi
+          echo "ALL STAGING ROLLBACK REVIEW CHECKS PASSED"
