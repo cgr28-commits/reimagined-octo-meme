@@ -303,7 +303,12 @@ async function main() {
       assert.equal(wa.messageStatus, "accepted");
       assert.equal(wa.delivered, false);
       assert.equal(wa.channel, "whatsapp");
-      assert.match(wa.say, /stay on the line while you book and pay/i);
+      // Owner 14 Dec 2026: check it arrived first; next step + "anything else?" after; staying on is optional.
+      assert.match(wa.say, /check it's come through\?$/i);
+      assert.doesNotMatch(wa.say, /stay on the line/i);
+      assert.match(wa.afterReceiptSay, /paid on that link/i);
+      assert.match(wa.afterReceiptSay, /anything else we can help/i);
+      assert.match(wa.stayOnLineAsk, /stay on the line while you book and pay/i);
       assert.doesNotMatch(wa.say, /delivered to your phone|handset|non-refundable/i);
     } finally {
       globalThis.fetch = prevFetch;
@@ -375,7 +380,8 @@ async function main() {
       assert.equal(emailed.channel, "email");
       assert.equal(emailed.messageStatus, "accepted");
       assert.match(emailed.say, /emailed you a secure link/i);
-      assert.match(emailed.say, /stay on the line while you book and pay/i);
+      assert.match(emailed.say, /check it's come through\?$/i);
+      assert.match(emailed.afterReceiptSay, /paid on that link/i);
     } finally {
       globalThis.fetch = prevFetchEmail;
     }

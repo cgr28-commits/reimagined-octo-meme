@@ -80,6 +80,19 @@ export const VOICE_LINK_SENT_EMAIL_SAY =
 /**
  * Ask once after the link is sent — stay quiet while they book; confirm via Booking Lookup when they say they've paid.
  */
+/**
+ * Owner, 14 Dec 2026: after anything is sent, stay on briefly (about 15–20 seconds) and check
+ * it arrived before explaining the next step. Never pressure them to book on the call.
+ */
+export const VOICE_RECEIPT_CHECK_ASK = "Could you check it's come through?";
+
+/** Only if they say it hasn't arrived yet: one short wait, then check the details. */
+export const VOICE_RECEIPT_NOT_YET_SAY = "It can take a few seconds — has it arrived now?";
+
+/** Once they've got it: brief next step and an offer of more help, never a push to book now. */
+export const VOICE_RECEIPT_THEN_HELP_ASK = "Is there anything else we can help you with?";
+
+/** Offered only if the caller wants to book while on the call (no longer asked every time). */
 export const VOICE_STAY_ON_LINE_ASK =
   "Would you like me to stay on the line while you book and pay, so I can confirm the booking with you?";
 

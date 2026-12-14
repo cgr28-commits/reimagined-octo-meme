@@ -122,7 +122,7 @@ When `ok` is false, **do not quote a fare**. Follow `askNext` / `missing`, `unav
 
 Fonio template variables: `quoteId`, `mobile`, `email`, `name`, `channel`.
 
-After a successful send, tool `say` asks whether to stay on the line while they book and pay — speak that question; do not skip it.
+After a successful send (owner, 14 Dec 2026), tool `say` ends "Could you check it's come through?" — speak it and wait briefly (about 15–20 seconds in all). `notYetSay` is for "not yet" (once only); `afterReceiptSay` (next step + "anything else?") once they have it; `stayOnLineAsk` only if they want to book there and then. If it hasn't arrived: check the number or email once; if it was wrong, send to the corrected one; if it was right, offer the other channel — never the same thing to the same recipient twice. Never say sent unless the tool returned ok.
 
 Message status fields (use accurate customer wording):
 
@@ -317,9 +317,13 @@ Send Website Link, Send Quote Form and Send Booking Link check who they send to 
   "pickup": "{{pickup}}",
   "destination": "{{destination}}",
   "quoteId": "{{quoteId}}",
-  "bookingReference": "{{bookingReference}}"
+  "bookingReference": "{{bookingReference}}",
+  "doNotContact": "{{do_not_contact}}",
+  "receiptConfirmed": "{{receipt_confirmed}}"
 }
 ```
+
+Extraction fields (14 Dec 2026): `do_not_contact` — yes if the caller said not to send them anything, or that they don't use WhatsApp (then no WhatsApp follow-up); `receipt_confirmed` — yes if the caller confirmed on the call that the link or form arrived, no if they said it hadn't, otherwise not_asked. Follow-ups go to UK (07) and Irish (08) mobiles, one per number per 24 hours; `GET …/owner/voice-calls` also returns `followUps` with WhatsApp's real delivery status (accepted / sent / delivered / read / failed, last 4 digits only).
 
 Owner review: `GET …/owner/voice-calls` with `X-Owner-Key`.
 

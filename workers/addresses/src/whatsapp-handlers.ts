@@ -175,6 +175,7 @@ import {
   quoteFormSessionKey,
   registerQuoteFormPublicKey,
 } from "./whatsapp-quote-form-endpoint";
+import { recordVoiceFollowUpStatus } from "./voice-followup";
 
 export type WhatsAppEnv = WhatsAppCloudEnv & WorkerEmailEnv & {
   DRIVER_DB?: unknown;
@@ -637,7 +638,15 @@ export async function processWhatsAppWebhook(payload: unknown, env: WhatsAppEnv)
   if (!store) return;
   // Replies can run in the reply runner (its own Worker instance): load the morning start here too.
   await applyOwnerMorningStart(store);
-  const { messages, echoes, failures } = parseWhatsAppWebhook(payload);
+  const { messages, echoes, failures, statuses } = parseWhatsAppWebhook(payload);
+
+  // Phone-call follow-ups: record whether WhatsApp really delivered them (owner, 14 Dec 2026).
+  for (const update of statuses) {
+    const failure = update.status === "failed" ? failures.find((f) => f.id === update.id) : undefined;
+    await recordVoiceFollowUpStatus(store, { ...update, error: failure?.error }).catch((err) =>
+      console.error(JSON.stringify({ event: "voice_followup_status_error", error: err instanceof Error ? err.message : String(err) })),
+    );
+  }
 
   for (const failure of failures) {
     logEvent("whatsapp_delivery_failed", failure.to, { code: failure.code, error: failure.error });
