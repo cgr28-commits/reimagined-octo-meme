@@ -29,7 +29,9 @@ import { computeSavedQuoteExpiresAt, SAVED_QUOTE_ADD_SCHEDULE_COPY, type SavedQu
 import { MINIBUS_NOTICE_HEADING } from "../shared/availability-resource";
 import { LUGGAGE_CAPACITY_RECEIVED_BODY } from "../shared/vehicle-capacity";
 
-const clock = { offsetMs: 0 };
+// Start the clock at the fixtures' time (7 Dec 2026, 10:05 UTC): their held prices end 14 Dec,
+// so the real date would make these checks fail from then on.
+const clock = { offsetMs: Date.parse("2026-12-07T10:05:00.000Z") - Date.now() };
 const now = () => new Date(Date.now() + clock.offsetMs);
 const doUse = { requests: 0, writes: 0 };
 function fakeState(): DurableObjectState & { data: Map<string, unknown> } {
