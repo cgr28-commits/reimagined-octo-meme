@@ -28,12 +28,13 @@ import {
 import {
   BARE_DUBLIN_SAY,
   DUBLIN_CITY_CENTRE_ASK,
-  areaOf,
   bestStreetInPostcode,
   extractCallerHouseNumber,
   extractFullUkPostcode,
   houseNumberPlaceId,
   isCallersHouse,
+  areaAfterStreet,
+  closestStreetOf,
   spokenStreetWords,
   isBareDublinQuery,
   keepCallerHouseAndPostcode,
@@ -392,7 +393,25 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
         });
       }
     } else {
-      guarded = [exact];
+      // Speak it the natural way round ("26 Lockvale Manor, Aghalee"), not Google's
+      // postcode-first premise label ("26 BT67 0LU, Lockvale Manor, …").
+      const street = closestStreetOf(exact, spoken)?.street ?? "";
+      const area = areaAfterStreet(exact, street);
+      const mainText = street ? `${houseNumber} ${street}` : exact.mainText || exact.label;
+      return reply({
+        ok: true,
+        status: "confirm",
+        role,
+        query,
+        placeId: exact.id,
+        label: exact.label,
+        mainText,
+        secondaryText: area,
+        options: [{ placeId: exact.id, label: exact.label, mainText, secondaryText: area }],
+        say: `Is that ${mainText}${area ? `, ${area.split(",")[0]!.trim()}` : ""}?`,
+        callerHouseNumberKept: true,
+        googleConfigured: configured,
+      });
     }
   }
 
@@ -481,7 +500,7 @@ async function houseInPostcodeOffer(
       placeId: exact.id,
       label: exact.label,
       mainText: `${houseNumber} ${street.street}`,
-      secondaryText: areaOf(exact),
+      secondaryText: areaAfterStreet(exact, street.street),
       spokenArea,
     };
   }
