@@ -18,6 +18,7 @@ import type {
   SjStoredChoice,
   SjStoredPlace,
 } from "../../shared/smart-journey-records";
+import type { SjNoOffer, SjPricedOffer, SjPricingOverride, SjPricingSettings, SjVehicleClass } from "../../shared/smart-journey-pricing";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 
 export type { SmartJourneySettings, SjPlace, SjRoute, SjCommitment, SjDayTotals, SjMovementChoice, SjSegment };
@@ -94,7 +95,46 @@ export type SjEnquiryInput = {
 
 export type SjRouteSketch = { points: [number, number][]; source: "road" | "straight_line_estimate" };
 
+export type { SjPricingSettings, SjPricingOverride, SjPricedOffer, SjVehicleClass };
+
+export type SjPricingResponse = {
+  version: number;
+  settings: SjPricingSettings;
+  overrides: Record<string, SjPricingOverride>;
+  defaults?: SjPricingSettings;
+  vehicles?: Record<SjVehicleClass, string>;
+};
+
+export type SjPricingCandidate = {
+  movementId: string;
+  driveKey: string | null;
+  driveLabel: string;
+  rating: "good" | "possible" | "no_fit";
+  matchType: "full_route" | "partial_route";
+  pickupMs: number | null;
+  shiftMinutes: number | null;
+  extraMiles: number | null;
+  reasons: string[];
+  override: SjPricingOverride | null;
+  offer: SjPricedOffer | SjNoOffer;
+};
+
+export type SjPricingPreview = {
+  fare: { normalFareGbp: number; airportChargesGbp: number; vehicle: SjVehicleClass; source: "entered" | "quote_tool" };
+  offer: (SjPricedOffer & { movementId: string; driveKey: string | null; pickupMs: number | null; shiftMinutes: number | null }) | null;
+  reason: string | null;
+  candidates: SjPricingCandidate[];
+  note: string;
+};
+
+export type SjOverrideInput = { driveKey: string; clear?: boolean; noOffer?: boolean; discountPercent?: number | ""; minimumPriceGbp?: number | ""; label?: string; note?: string };
+
 export const smartJourneyApi = {
+  pricing: (k: string) => call<SjPricingResponse>("pricing", k),
+  savePricing: (k: string, body: { settings?: Partial<SjPricingSettings>; override?: SjOverrideInput; ifVersion?: number }) =>
+    call<SjPricingResponse>("pricing", k, { method: "POST", body }),
+  pricingPreview: (k: string, body: SjEnquiryInput & { vehicle: SjVehicleClass; passengers: number; suitcases: number; normalFareGbp?: number; airportChargesGbp?: number }) =>
+    call<SjPricingPreview>("pricing/preview", k, { method: "POST", body }),
   settings: (k: string) => call<SjSettingsResponse>("settings", k),
   saveSettings: (k: string, body: { activated?: boolean; settings?: Partial<SmartJourneySettings> }) =>
     call<SjSettingsResponse>("settings", k, { method: "POST", body }),
