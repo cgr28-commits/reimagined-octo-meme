@@ -41,3 +41,69 @@ jobs:
             convert "$f" -resize 800x -quality 50 "/tmp/$n.jpg"
             echo "SHOT-BEGIN $n"; base64 -w 900 "/tmp/$n.jpg" | sed 's/^/B64 /'; echo "SHOT-END $n"
           done
+
+  # Job "staging": deploy Stage 2c to the ISOLATED staging Worker only and run the whole customer
+  # journey in Stripe TEST mode. The live Worker and live site are never touched.
+  staging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    concurrency:
+      group: bespoke-preview
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
+      WRANGLER_CONFIG: wrangler.bespoke-preview.generated.toml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm --prefix workers/addresses ci
+      - name: Deploy Stage 2c to the staging Worker (staging account only)
+        id: deploy
+        env:
+          BESPOKE_PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
+        run: |
+          set -uo pipefail
+          for address in $(printf '%s' "${BESPOKE_PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do echo "::add-mask::$address"; done
+          node scripts/bespoke-preview-prepare.mjs
+          grep -q '^account_id = "ecad568dc411e28a3e435ef40b36c2b5"$' "workers/addresses/$WRANGLER_CONFIG" || { echo "::error::not the staging account"; exit 1; }
+          grep -q '^BOOKING_RESERVATIONS_MODE = "enforce"$' "workers/addresses/$WRANGLER_CONFIG" || { echo "::error::staging config lost the Stage 2c switch"; exit 1; }
+          (cd workers/addresses && npx wrangler deploy -c "$WRANGLER_CONFIG" 2>&1) | tee /tmp/deploy.out | grep -v -i "tester\|EMAIL" | tail -12
+          URL=$(grep -Eo "https://reimagined-octo-meme-bespoke-preview\.[a-z0-9-]+\.workers\.dev" /tmp/deploy.out | head -1)
+          test -n "$URL" || { echo "::error::no staging Worker URL"; exit 1; }
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          # Staging-only signing secret for quote receipts and Smart Journey offers (new each run).
+          SECRET="$(openssl rand -hex 32)"; echo "::add-mask::$SECRET"
+          printf '%s' "$SECRET" | (cd workers/addresses && npx wrangler secret put QUOTE_RECEIPT_SECRET -c "$WRANGLER_CONFIG" >/dev/null) && echo "staging receipt secret set"
+          sleep 20
+          curl -s -o /dev/null -w "events/public %{http_code}\n" -H "Origin: https://matni-bespoke-preview.pages.dev" "$URL/events/public"
+      - name: Build the website against the staging Worker (stays on this runner)
+        env:
+          PREVIEW_WORKER_ORIGIN: ${{ steps.deploy.outputs.url }}
+          NEXT_PUBLIC_GOOGLE_ADS_ID: ""
+          NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY: ""
+        run: |
+          for attempt in 1 2 3; do node scripts/build-bespoke-preview-site.mjs && break; [ "$attempt" = 3 ] && exit 1; sleep 15; done
+      - run: npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium webkit
+      - name: Smart Journey end to end (Stripe TEST mode)
+        env:
+          PREVIEW_WORKER_URL: ${{ steps.deploy.outputs.url }}
+          PREVIEW_OWNER_KEY: ${{ secrets.BESPOKE_PREVIEW_OWNER_KEY }}
+          PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
+          SJ_SHOTS: shots/staging
+        run: |
+          for address in $(printf '%s' "${PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do echo "::add-mask::$address"; done
+          node scripts/preview-smart-journey-e2e.mjs
+      - name: Screenshots into the log
+        if: always()
+        run: |
+          sudo apt-get install -y -qq imagemagick >/dev/null 2>&1 || true
+          for f in shots/staging/*.png; do
+            [ -f "$f" ] || continue
+            n="staging-$(basename "$f" .png)"
+            convert "$f" -resize 800x -quality 50 "/tmp/$n.jpg"
+            echo "SHOT-BEGIN $n"; base64 -w 900 "/tmp/$n.jpg" | sed 's/^/B64 /'; echo "SHOT-END $n"
+          done
