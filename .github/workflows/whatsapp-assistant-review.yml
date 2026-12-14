@@ -21,6 +21,7 @@ on:
       - 'scripts/check-voice-address-guards.ts'
       - 'scripts/check-voice-address-corpus.ts'
       - 'scripts/check-voice-missed-quote-alert.ts'
+      - 'scripts/check-voice-link-delivery-alert.ts'
       - 'scripts/fixtures/voice-address-live.json'
       - 'scripts/check-voice-website-link.ts'
       - 'scripts/check-voice-recipient.ts'
@@ -71,6 +72,7 @@ jobs:
       - run: node --import tsx scripts/check-voice-address-guards.ts
       - run: node --import tsx scripts/check-voice-address-corpus.ts
       - run: node --import tsx scripts/check-voice-missed-quote-alert.ts
+      - run: node --import tsx scripts/check-voice-link-delivery-alert.ts
       - run: node --import tsx scripts/check-voice-inbound-provisional.ts
       - run: node --import tsx scripts/check-voice-followup.ts
       - run: node --import tsx scripts/check-voice-website-link.ts
