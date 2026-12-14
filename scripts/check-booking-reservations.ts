@@ -402,6 +402,23 @@ function main() {
     ok("dormant: no checkout, payment or cancellation code calls it; the only route is the owner's read-only view; no config enables the test clock");
   }
 
+  // ── Every Worker config's entry file exports every Durable Object class it binds ─────────
+  // (the staging deploy refused Stage 2a once because the guarded preview entry did not re-export it)
+  {
+    let checked = 0;
+    for (const f of readdirSync("workers/addresses").filter((x) => x.startsWith("wrangler") && x.endsWith(".toml") && !x.includes("generated"))) {
+      const toml = readFileSync(`workers/addresses/${f}`, "utf8");
+      if (!/BookingReservations/.test(toml)) continue;
+      const main = toml.match(/^main = "([^"]+)"$/m)?.[1];
+      assert.ok(main, `${f} names its entry file`);
+      const entry = readFileSync(`workers/addresses/${main}`, "utf8");
+      assert.match(entry, /export \{[^}]*\bBookingReservations\b[^}]*\} from/, `${main} (used by ${f}) exports BookingReservations`);
+      checked++;
+    }
+    assert.ok(checked >= 2, "the live and staging configs are both checked");
+    ok(`every config that binds the ledger has an entry file that exports it (${checked} configs)`);
+  }
+
   console.log(`\nAll ${passed} booking reservation checks passed.`);
 }
 
