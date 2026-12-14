@@ -19,7 +19,20 @@ export type VoiceCallLogEntry = {
   bookingReference?: string;
   /** Truncated enquiry labels only (no full street addresses). */
   enquiry: string;
+  /**
+   * Owner, 14 Dec 2026: did the caller confirm the link / form arrived while still on the call?
+   * "yes", "no", or "not_asked" (nothing sent, or they ended the call first).
+   */
+  receiptConfirmed?: "yes" | "no" | "not_asked";
 };
+
+/** fonio's After Call receipt_confirmed answer → yes / no / not_asked. */
+export function normalizeReceiptConfirmed(raw: string): "yes" | "no" | "not_asked" {
+  const v = String(raw ?? "").trim().toLowerCase();
+  if (/^(yes|y|true|1|received|confirmed)$/.test(v)) return "yes";
+  if (/^(no|n|false|0|not received|not_received)$/.test(v)) return "no";
+  return "not_asked";
+}
 
 export const VOICE_CALL_LOG_INDEX_KEY = "voice:call-log:index";
 export const VOICE_CALL_LOG_TTL_SECONDS = 60 * 60 * 24 * 60; // 60 days
@@ -53,5 +66,6 @@ export function toOwnerVoiceCallLog(entry: VoiceCallLogEntry): VoiceCallLogEntry
     ...(entry.quoteId ? { quoteId: entry.quoteId.slice(0, 64) } : {}),
     ...(entry.bookingReference ? { bookingReference: entry.bookingReference.slice(0, 32) } : {}),
     enquiry: truncateVoiceText(entry.enquiry, 120),
+    ...(entry.receiptConfirmed ? { receiptConfirmed: entry.receiptConfirmed } : {}),
   };
 }
