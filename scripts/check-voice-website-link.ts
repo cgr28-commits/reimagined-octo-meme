@@ -41,7 +41,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 async function confirmedEmail(body: Record<string, unknown>, env: unknown, at: Date) {
   const first = await (await handleVoiceWebsiteLink(req(body), env as never, at)).json();
   if (!first.needsConfirmation) return first;
-  return (await handleVoiceWebsiteLink(req({ ...body, confirmToken: first.confirmToken }), env as never, at)).json();
+  return (await handleVoiceWebsiteLink(req({ ...body, confirmToken: first.confirmToken, readBackAnswer: "yes" }), env as never, at)).json();
 }
 
 const req = (body: unknown) =>

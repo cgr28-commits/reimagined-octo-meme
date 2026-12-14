@@ -304,6 +304,48 @@ async function main() {
   }
   console.log("OK  each served airport name confirms its own airport (BHD no longer → BFS)");
 
+  // ——— City of Derry Airport: never "…or City of Derry Airport Viewpoint?" (owner, 14 Dec 2026) ———
+  {
+    const pred = (id: string, main: string, secondary: string) => ({
+      placePrediction: { placeId: id, text: { text: `${main}, ${secondary}` }, structuredFormat: { mainText: { text: main }, secondaryText: { text: secondary } } },
+    });
+    const before = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("places:autocomplete")) {
+        return Response.json({
+          suggestions: [
+            pred("ChIJviewpoint", "City of Derry Airport Viewpoint", "Eglinton, Londonderry BT47 3GY, UK"),
+            pred("ChIJA431DjQJYEgRn7fj6AN-H-8", "City of Derry Airport", "Airport Roundabout, Eglinton, Londonderry BT47 3GY, UK"),
+            pred("ChIJcarpark", "City of Derry Airport Car Park", "Eglinton BT47 3GY, UK"),
+          ],
+        });
+      }
+      return Response.json({}, { status: 404 });
+    }) as typeof fetch;
+    try {
+      for (const spoken of ["City of Derry Airport", "Derry Airport"]) {
+        res = await handleVoiceAddressSearch(
+          new Request("https://w/voice/address-search", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ place_query: spoken, place_role: "pickup" }),
+          }),
+          { TRACKING_STORE: memoryStore() as unknown as KVNamespace, GOOGLE_PLACES_API_KEY: "test-key-not-real" },
+        );
+        body = await res.json();
+        assert.equal(body.status, "confirm", `${spoken}: ${JSON.stringify(body)}`);
+        assert.equal(body.placeId, "ChIJA431DjQJYEgRn7fj6AN-H-8");
+        assert.equal(body.servedAirport, "LDY");
+        assert.equal(body.say, "Certainly. Is that City of Derry Airport?");
+        assert.doesNotMatch(JSON.stringify(body), /Viewpoint|Car Park/);
+      }
+    } finally {
+      globalThis.fetch = before;
+    }
+  }
+  console.log("OK  City of Derry Airport: the airport itself, never the Viewpoint or car park");
+
   // ——— Wiring ———
   const index = readFileSync("workers/addresses/src/index.ts", "utf8");
   assert.match(index, /\/voice\/address-search/);

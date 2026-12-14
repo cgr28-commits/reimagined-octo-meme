@@ -239,9 +239,20 @@ Send Website Link, Send Quote Form and Send Booking Link check who they send to 
 {
   "callerNumber": "{{personNumber}}",
   "numberSource": "{{numberSource}}",
-  "confirmToken": "{{confirmToken}}"
+  "confirmToken": "{{confirmToken}}",
+  "readBackAnswer": "{{readBackAnswer}}",
+  "conversationId": "{{conversationId}}"
 }
 ```
+
+- `callerNumber` is read only from fonio's `{{personNumber}}`. No other field (`fromNumber`, `phone`, …) is
+  ever treated as caller ID, and it is not an AI-filled variable.
+- The second request must carry `readBackAnswer: "yes"` with the token to send. `"no"` cancels that
+  confirmation immediately; the token can never be used again. A new read-back in the same call
+  (`conversationId`) cancels any earlier pending one.
+- Read-backs are digit by digit in natural groups: "0 7 8 4 3, 1 6 9, 0 9 3"; Irish
+  "plus 3 5 3, 8 3, 4 6 4, 8 8 3 2". City of Derry Airport confirms the airport itself, never its
+  Viewpoint or car park.
 
 - `callerNumber` is fonio's own caller ID: the AI cannot set it. "The mobile you're calling from"
   sends straight away only if it is a real UK, Irish or international mobile and equals `mobile`.

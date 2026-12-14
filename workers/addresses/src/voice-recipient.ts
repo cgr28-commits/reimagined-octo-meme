@@ -4,13 +4,15 @@
  * The receptionist must never invent, assume or guess a number or email. The tools check this
  * themselves instead of trusting the AI:
  *  - "the mobile you're calling from": accepted only when fonio's own caller ID ({{personNumber}},
- *    sent as `callerNumber` — the AI cannot set it) is a real UK, Irish or international mobile
+ *    sent as `callerNumber` and read from nowhere else — the AI cannot set it) is a real UK, Irish or international mobile
  *    and is exactly the number given. Withheld, landline, invalid or missing caller ID → ask for
  *    their WhatsApp number.
  *  - Any other mobile, and every email: nothing is sent on the first request. The tool returns its
  *    own read-back (mobile in pairs, email spelled out) and a one-time `confirmToken`. Only a
  *    second request with the same recipient and that token sends — so the read-back has
- *    happened and the caller has been asked before anything goes out.
+ *    happened and the caller has been asked before anything goes out. The second request must also
+ *    say the caller answered yes (`readBackAnswer`); "no" cancels that confirmation at once, and a
+ *    new read-back in the same call (`conversationId`) cancels any earlier one.
  *  - Never our own numbers, never landlines, never placeholders like "{{mobile}}".
  */
 
@@ -25,6 +27,10 @@ export type RecipientInput = {
   callerNumber?: string;
   numberSource?: string;
   confirmToken?: string;
+  /** The caller's answer to the tool's read-back: "yes" or "no". */
+  readBackAnswer?: string;
+  /** fonio's {{conversationId}} — at most one pending confirmation per call. */
+  conversationId?: string;
 };
 
 export type RecipientResult =
@@ -65,12 +71,22 @@ export function isPlausibleVoiceEmail(value: string): boolean {
   return /^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(value) && value.length <= 120 && !value.includes("..");
 }
 
-/** "447843169093" → "07 84 31 69 09 3"; "353834648832" → "+353 83 46 48 83 2". */
-export function mobileInPairs(digits: string): string {
-  const local = digits.startsWith("44") ? `0${digits.slice(2)}` : null;
-  const body = local ?? digits.replace(/^(353|\d{1,3})/, "");
-  const prefix = local ? "" : `+${digits.slice(0, digits.length - body.length)} `;
-  return prefix + (body.match(/.{1,2}/g) ?? []).join(" ");
+/**
+ * Read a mobile back digit by digit, in natural groups:
+ * "447843169093" → "0 7 8 4 3, 1 6 9, 0 9 3"; "353834648832" → "plus 3 5 3, 8 3, 4 6 4, 8 8 3 2".
+ */
+export function mobileDigitByDigit(digits: string): string {
+  const say = (part: string) => part.split("").join(" ");
+  if (/^447\d{9}$/.test(digits)) {
+    const local = `0${digits.slice(2)}`;
+    return [local.slice(0, 5), local.slice(5, 8), local.slice(8)].map(say).join(", ");
+  }
+  if (/^353\d{9}$/.test(digits)) {
+    const rest = digits.slice(3);
+    return ["plus " + say("353"), say(rest.slice(0, 2)), say(rest.slice(2, 5)), say(rest.slice(5))].join(", ");
+  }
+  const groups = digits.match(/.{1,3}/g) ?? [];
+  return "plus " + groups.map(say).join(", ");
 }
 
 /** "jo.smith@example.com" → "j o dot s m i t h at example dot com". */
@@ -108,7 +124,7 @@ export async function checkVoiceRecipient(store: KVNamespace, input: RecipientIn
         reply: { ok: false, sent: false, invalidEmail: true, missing: ["email"], say: "Sorry, I don't think I caught that email address properly. Could you spell it for me?" },
       };
     }
-    return confirmRecipient(store, `email:${email}`, input.confirmToken, { email }, `Just to check, that's ${emailSpelledOut(email)} — is that right?`);
+    return confirmRecipient(store, input, `email:${email}`, { email }, `Just to check, that's ${emailSpelledOut(email)} — is that right?`);
   }
 
   const rawMobile = cleanVoiceField(input.mobile);
@@ -135,27 +151,55 @@ export async function checkVoiceRecipient(store: KVNamespace, input: RecipientIn
   if (fromCallerId) {
     return { ok: false, reply: { ok: false, sent: false, callerIdUnavailable: true, missing: ["mobile"], say: ASK_MOBILE } };
   }
-  return confirmRecipient(store, `mobile:${mobile}`, input.confirmToken, { mobile }, `Just to check, that's ${mobileInPairs(mobile)} — is that right?`);
+  return confirmRecipient(store, input, `mobile:${mobile}`, { mobile }, `Just to check, that's ${mobileDigitByDigit(mobile)} — is that right?`);
 }
 
 async function confirmRecipient(
   store: KVNamespace,
+  input: RecipientInput,
   recipient: string,
-  token: string | undefined,
   value: { mobile?: string; email?: string },
   readBack: string,
 ): Promise<RecipientResult> {
   const key = await recipientKey(recipient);
-  const given = cleanVoiceField(token).toLowerCase();
-  if (given) {
+  const given = cleanVoiceField(input.confirmToken).toLowerCase();
+  const answer = cleanVoiceField(input.readBackAnswer).toLowerCase();
+  const conversation = cleanVoiceField(input.conversationId);
+  const conversationKey = conversation ? `voice:confirm:call:${conversation.slice(0, 80)}` : "";
+
+  if (given && /^(no|n|false|wrong|incorrect)$/.test(answer)) {
+    // The caller rejected the read-back: that confirmation is gone, nothing is sent.
     const expected = await store.get(key);
-    if (expected && expected === given) {
+    if (expected === given) await store.delete(key);
+    if (conversationKey && (await store.get(conversationKey)) === key) await store.delete(conversationKey);
+    return {
+      ok: false,
+      reply: {
+        ok: false,
+        sent: false,
+        confirmationCancelled: true,
+        missing: [value.email ? "email" : "mobile"],
+        say: value.email ? "No problem. What's the right email address?" : "No problem. What's the right mobile number for your WhatsApp?",
+      },
+    };
+  }
+  if (given && /^(yes|y|true|correct|right)$/.test(answer)) {
+    const expected = await store.get(key);
+    const current = conversationKey ? await store.get(conversationKey) : key;
+    if (expected && expected === given && current === key) {
       await store.delete(key);
+      if (conversationKey) await store.delete(conversationKey);
       return { ok: true, ...value, via: "confirmed" };
     }
   }
+  // New read-back: any earlier pending confirmation in this call is cancelled first.
+  if (conversationKey) {
+    const previous = await store.get(conversationKey);
+    if (previous && previous !== key) await store.delete(previous);
+  }
   const fresh = newToken();
   await store.put(key, fresh, { expirationTtl: CONFIRM_TTL_SECONDS });
+  if (conversationKey) await store.put(conversationKey, key, { expirationTtl: CONFIRM_TTL_SECONDS });
   return {
     ok: false,
     reply: {
@@ -164,7 +208,7 @@ async function confirmRecipient(
       needsConfirmation: true,
       confirmToken: fresh,
       say: readBack,
-      next: "Nothing has been sent. Read the say field back to the caller. Only if they say yes, call this tool again with exactly the same details and this confirmToken. If they say no, ask for the details again.",
+      next: "Nothing has been sent. Read the say field back to the caller exactly. Then call this tool again with exactly the same details, this confirmToken, and readBackAnswer set to what the caller said: yes or no. If they said no, ask for the details again.",
     },
   };
 }

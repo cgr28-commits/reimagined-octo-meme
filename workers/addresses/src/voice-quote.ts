@@ -318,13 +318,15 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
     channel: recipientChannel,
     mobile,
     email,
-    callerNumber: String(input.callerNumber ?? input.fromNumber ?? ""),
+    callerNumber: String(input.callerNumber ?? ""),
+    readBackAnswer: String(input.readBackAnswer ?? ""),
+    conversationId: String(input.conversationId ?? ""),
     numberSource: String(input.numberSource ?? ""),
     confirmToken: String(input.confirmToken ?? ""),
   });
   if (!recipient.ok) return reply(recipient.reply);
   const waTo = recipient.mobile ?? "";
-  const callerWa = voiceWhatsAppMobile(String(input.callerNumber ?? input.fromNumber ?? ""));
+  const callerWa = voiceWhatsAppMobile(String(input.callerNumber ?? ""));
 
   if (recipientChannel === "email") {
     const mailed = await emailBookingLink(env, { email: recipient.email!, name, memo, bookingUrl: memo.bookingUrl });
@@ -408,7 +410,9 @@ export async function handleVoiceQuoteForm(request: Request, env: Env & WhatsApp
   const recipient = await checkVoiceRecipient(store, {
     channel: "whatsapp",
     mobile: String(input.mobile ?? input.phone ?? ""),
-    callerNumber: String(input.callerNumber ?? input.fromNumber ?? ""),
+    callerNumber: String(input.callerNumber ?? ""),
+    readBackAnswer: String(input.readBackAnswer ?? ""),
+    conversationId: String(input.conversationId ?? ""),
     numberSource: String(input.numberSource ?? ""),
     confirmToken: String(input.confirmToken ?? ""),
   });

@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { handleVoiceWebsiteLink } from "../workers/addresses/src/voice-website-link";
 import { handleVoiceQuoteForm, handleVoiceSendLink } from "../workers/addresses/src/voice-quote";
-import { emailSpelledOut, mobileInPairs, voiceWhatsAppMobile } from "../workers/addresses/src/voice-recipient";
+import { emailSpelledOut, mobileDigitByDigit, voiceWhatsAppMobile } from "../workers/addresses/src/voice-recipient";
 
 function memoryStore() {
   const kv = new Map<string, string>();
@@ -41,8 +41,8 @@ async function main() {
   ] as const) {
     assert.equal(voiceWhatsAppMobile(raw), want, raw);
   }
-  assert.equal(mobileInPairs("447843169093"), "07 84 31 69 09 3");
-  assert.equal(mobileInPairs("353834648832"), "+353 83 46 48 83 2");
+  assert.equal(mobileDigitByDigit("447843169093"), "0 7 8 4 3, 1 6 9, 0 9 3");
+  assert.equal(mobileDigitByDigit("353834648832"), "plus 3 5 3, 8 3, 4 6 4, 8 8 3 2");
   assert.equal(emailSpelledOut("jo.smith@example.co.uk"), "j o dot s m i t h at example dot co dot uk");
   console.log("OK  UK + Irish mobiles accepted; landlines, our own numbers, short/invalid, placeholders, withheld rejected");
 
@@ -98,20 +98,24 @@ async function main() {
     const first = await tool.call({ mobile: given, callerNumber: "" });
     assert.equal(first.ok, false);
     assert.equal(first.needsConfirmation, true);
-    assert.match(first.say, new RegExp(`Just to check, that's ${mobileInPairs(`44${given.slice(1)}`)}`));
+    assert.match(first.say, new RegExp(`Just to check, that's ${mobileDigitByDigit(`44${given.slice(1)}`)}`));
     assert.equal(sends.length, beforeGiven, `${tool.name}: nothing sent before the read-back is confirmed`);
-    const wrongToken = await tool.call({ mobile: given, confirmToken: "deadbeef" });
+    const wrongToken = await tool.call({ mobile: given, confirmToken: "deadbeef", readBackAnswer: "yes" });
     assert.equal(wrongToken.needsConfirmation, true, "wrong token → read back again");
-    const otherNumber = await tool.call({ mobile: "07843160001", confirmToken: wrongToken.confirmToken });
+    const otherNumber = await tool.call({ mobile: "07843160001", confirmToken: wrongToken.confirmToken, readBackAnswer: "yes" });
     assert.equal(otherNumber.needsConfirmation, true, "a token only confirms the number that was read back");
     assert.equal(sends.length, beforeGiven);
-    const confirmed = await tool.call({ mobile: given, confirmToken: wrongToken.confirmToken });
+    // A token without the caller's yes never sends.
+    const noAnswer = await tool.call({ mobile: given, confirmToken: otherNumber.confirmToken });
+    assert.equal(noAnswer.needsConfirmation, true, "token alone (no readBackAnswer) never sends");
+    assert.equal(sends.length, beforeGiven);
+    const confirmed = await tool.call({ mobile: given, confirmToken: noAnswer.confirmToken, readBackAnswer: "yes" });
     if (tool.name !== "Send Quote Form") {
       assert.equal(confirmed.ok, true, `${tool.name}: sends after confirmation`);
       // Booking links are sent once per quote (existing rule), so only the website link sends again here.
       if (tool.name === "Send Website Link") assert.equal(sends.at(-1), `wa:44${given.slice(1)}`);
     } else assert.ok(!confirmed.needsConfirmation, "quote form: confirmed number passes the recipient check");
-    const reused = await tool.call({ mobile: given, confirmToken: wrongToken.confirmToken });
+    const reused = await tool.call({ mobile: given, confirmToken: noAnswer.confirmToken, readBackAnswer: "yes" });
     if (tool.name !== "Send Quote Form") assert.ok(reused.needsConfirmation || reused.ok, "token is single-use");
     console.log(`OK  ${tool.name}: withheld/invalid/guessed never sent; UK + Irish caller ID sent; given numbers only after read-back`);
   }
@@ -131,11 +135,47 @@ async function main() {
     assert.equal(first.needsConfirmation, true);
     assert.match(first.say, /j o dot s m i t h at example dot co dot uk/);
     assert.equal(sends.length, before, `${name}: no email before confirmation`);
-    const ok = await (await call({ email: "jo.smith@example.co.uk", confirmToken: first.confirmToken })).json();
+    const ok = await (await call({ email: "jo.smith@example.co.uk", confirmToken: first.confirmToken, readBackAnswer: "yes" })).json();
     assert.equal(ok.ok, true, name);
     assert.ok(sends.slice(before).includes("email:jo.smith@example.co.uk"), `${name}: emailed the confirmed address`);
     console.log(`OK  ${name}: email read back spelled out, sent only after confirmation`);
   }
+  // ——— Caller says no to the read-back: that confirmation is cancelled at once ———
+  {
+    const before = sends.length;
+    const wl = (b: Record<string, unknown>) => tools[0]!.call(b);
+    const first = await wl({ mobile: "07843167777", conversationId: "conv-a" });
+    assert.equal(first.needsConfirmation, true);
+    const rejected = await wl({ mobile: "07843167777", confirmToken: first.confirmToken, readBackAnswer: "no", conversationId: "conv-a" });
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.confirmationCancelled, true);
+    assert.match(rejected.say, /right mobile number/);
+    const replay = await wl({ mobile: "07843167777", confirmToken: first.confirmToken, readBackAnswer: "yes", conversationId: "conv-a" });
+    assert.equal(replay.ok, false, "a rejected confirmation can never be used afterwards");
+    assert.equal(replay.needsConfirmation, true);
+    assert.equal(sends.length, before);
+    console.log("OK  caller says no → pending confirmation cancelled immediately; the old token never sends");
+
+    // One pending confirmation per call: a new read-back cancels the earlier one.
+    const a = await wl({ mobile: "07843167778", conversationId: "conv-b" });
+    const b = await wl({ mobile: "07843167779", conversationId: "conv-b" });
+    assert.ok(a.needsConfirmation && b.needsConfirmation);
+    const latest = await wl({ mobile: "07843167779", confirmToken: b.confirmToken, readBackAnswer: "yes", conversationId: "conv-b" });
+    assert.equal(latest.ok, true, "the latest read-back, confirmed, sends");
+    const sentSoFar = sends.length;
+    const stale = await wl({ mobile: "07843167778", confirmToken: a.confirmToken, readBackAnswer: "yes", conversationId: "conv-b" });
+    assert.equal(stale.ok, false, "the earlier read-back in the same call was cancelled by the newer one");
+    assert.equal(stale.needsConfirmation, true);
+    assert.equal(sends.length, sentSoFar);
+    console.log("OK  one pending confirmation per call: a newer read-back cancels the earlier one");
+
+    // Caller ID is read only from callerNumber (fonio's {{personNumber}}), never from other fields.
+    const spoof = await wl({ mobile: "07843167780", numberSource: "caller_id", fromNumber: "07843167780", phone: "07843167780", callerId: "07843167780" });
+    assert.equal(spoof.ok, false);
+    assert.equal(spoof.callerIdUnavailable, true, "only callerNumber counts as caller ID");
+    console.log("OK  caller ID only from fonio's callerNumber field");
+  }
+
   console.log("check-voice-recipient: OK");
 }
 

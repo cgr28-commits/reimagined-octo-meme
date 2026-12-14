@@ -105,13 +105,15 @@ export async function handleVoiceWebsiteLink(request: Request, env: Env, now = n
     channel,
     mobile: rawMobile,
     email: rawEmail,
-    callerNumber: field(input, ["callerNumber", "fromNumber"]),
+    callerNumber: field(input, ["callerNumber"]),
+    readBackAnswer: field(input, ["readBackAnswer"]),
+    conversationId: field(input, ["conversationId"]),
     numberSource: field(input, ["numberSource"]),
     confirmToken: field(input, ["confirmToken"]),
   });
   if (!recipient.ok) return reply(recipient.reply);
   const to = recipient.mobile ?? "";
-  const callerTo = voiceWhatsAppMobile(field(input, ["callerNumber", "fromNumber"]));
+  const callerTo = voiceWhatsAppMobile(field(input, ["callerNumber"]));
 
   if (channel === "email") {
     const email = recipient.email!;
