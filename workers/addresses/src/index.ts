@@ -1,4 +1,3 @@
-import { logFlightyFlightEvents } from "./flighty-calendar";
 // Must stay first: disables all outbound requests on the dashboard staging build only.
 import { processDueTapWifiInvites } from "./tap-wifi-invite";
 import { sendGuestWifiEmailViaCentre, sendGuestWifiTestEmail } from "./tap-wifi-email-send";
@@ -30,6 +29,8 @@ import {
 import { indexEmptyRunCheckout, indexEmptyRunRequest, retryEmptyRunSourceActions } from "./empty-run-dependents";
 import { supersedeEarlierCheckouts } from "./supersede-checkout";
 import { processFlightWatch } from "./flight-watch-handlers";
+import { handleFlightTrackingRequest } from "./flight-tracking-handlers";
+import { markFlightTrackingDirty, runFlightTrackingCron } from "./flight-tracking";
 import {
   configureStripe,
   createStripeCheckoutSession,
@@ -757,8 +758,10 @@ type Env = {
   BOOKING_COUNTER?: KVNamespace;
   EMAIL?: EmailBinding;
   AERODATABOX_RAPIDAPI_KEY?: string;
-  /** Set to "false" to stop adding flight-shaped diary entries for Flighty. */
-  FLIGHTY_CALENDAR_EVENTS?: string;
+  /** Calendar id of "My Airport Taxi NI – Flight Tracking" (Flighty). Created automatically when unset. */
+  FLIGHT_TRACKING_CALENDAR_ID?: string;
+  /** Google account the automatically created Flight Tracking calendar is shared with. */
+  FLIGHT_TRACKING_SHARE_WITH?: string;
   /** "false" stops automatic flight delay checks for airport collections. */
   FLIGHT_WATCH_ENABLED?: string;
   GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON?: string;
@@ -1361,29 +1364,9 @@ async function logPaidBookingCalendar(
         paid: true,
       },
     });
-    if (env.FLIGHTY_CALENDAR_EVENTS?.trim().toLowerCase() !== "false") {
-      try {
-        const accessToken = await getGoogleAccessToken(
-          parseServiceAccountJson(env.GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON!),
-        );
-        const flighty = await logFlightyFlightEvents({
-          accessToken,
-          calendarId: env.GOOGLE_CALENDAR_ID!.trim(),
-          apiKey: env.AERODATABOX_RAPIDAPI_KEY,
-          booking,
-          paymentReference,
-        });
-        if (flighty.skipped.length) {
-          console.log("Flighty flight entry skipped", paymentReference, flighty.skipped.join(","));
-        }
-      } catch (error) {
-        console.error(
-          "Flighty flight entry failed",
-          paymentReference,
-          error instanceof Error ? error.message : "",
-        );
-      }
-    }
+    // Flight tracking for Flighty runs separately from the cron (flight-tracking.ts), so nothing
+    // about flights can delay or fail this booking: just flag the booking for a re-check.
+    await markFlightTrackingDirty(env.TRACKING_STORE, paymentReference);
     return {
       logged: true,
       events: eventIds.length,
@@ -6297,6 +6280,16 @@ export default {
       return handleOwnerMarketingSend(request, env, origin);
     }
 
+    // Owner dashboard: Flight Tracking (Flighty calendar) status, on/off switch and retry.
+    if (url.pathname.startsWith("/owner/flight-tracking") || url.pathname.startsWith("/api/owner/flight-tracking")) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) {
+        return json({ error: "Unauthorized — owner access required." }, 401, origin);
+      }
+      const flightTracking = await handleFlightTrackingRequest(request, env, url.pathname.replace(/^\/api/, ""), ctx);
+      return json(flightTracking.body, flightTracking.status, origin);
+    }
+
     if (
       (url.pathname === "/owner/whatsapp-chats" || url.pathname === "/api/owner/whatsapp-chats") &&
       request.method === "GET"
@@ -7650,9 +7643,14 @@ export default {
       ctx.waitUntil(processFlightWatch(env, new Date(event.scheduledTime)).then(result => {
         if (result.checked || result.errors) console.log("Flight watch cron", JSON.stringify(result));
       }).catch(error => console.error("Flight watch cron failed", error)));
+      // Flighty flight tracking: apply the bookings flagged since the last run (isolated, never throws).
+      ctx.waitUntil(runFlightTrackingCron(env, false));
     }
 
     if (!shouldRunHourlyScheduledJobs(cron)) return;
+
+    // Flighty flight tracking: hourly full check (back-fill, cancellations, retries, flight time changes).
+    ctx.waitUntil(runFlightTrackingCron(env, true));
 
     // Deposit bookings: balance links, reminders, payments and automatic cancellation.
     if (env.TRACKING_STORE) {

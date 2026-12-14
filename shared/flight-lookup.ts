@@ -27,6 +27,13 @@ export type VerifiedFlight = {
   arrivalIata?: string | null;
   departureScheduledUtc?: string | null;
   arrivalScheduledUtc?: string | null;
+  /** Airline IATA designator and airport names exactly as the provider reports them (flight tracking). */
+  airlineIata?: string | null;
+  departureAirportName?: string | null;
+  arrivalAirportName?: string | null;
+  /** Scheduled local wall-clock times at each airport ("YYYY-MM-DD HH:MM"), when the provider gives them. */
+  departureScheduledLocal?: string | null;
+  arrivalScheduledLocal?: string | null;
 };
 
 export type FlightLookupResult =
@@ -321,7 +328,18 @@ function mapAeroFlight(
     arrivalIata: arrAirport?.iata?.trim().toUpperCase() || null,
     departureScheduledUtc: aeroUtcToIso(flight.departure?.scheduledTime?.utc),
     arrivalScheduledUtc: aeroUtcToIso(flight.arrival?.scheduledTime?.utc),
+    airlineIata: flight.airline?.iata?.trim().toUpperCase() || null,
+    departureAirportName: depAirport?.name?.trim() || null,
+    arrivalAirportName: arrAirport?.name?.trim() || null,
+    departureScheduledLocal: localDateTimeLabel(flight.departure?.scheduledTime?.local),
+    arrivalScheduledLocal: localDateTimeLabel(flight.arrival?.scheduledTime?.local),
   };
+}
+
+/** "2026-12-12 14:05+00:00" -> "2026-12-12 14:05" (null when the provider gave no local time). */
+function localDateTimeLabel(value: string | undefined | null): string | null {
+  const match = value?.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
+  return match ? `${match[1]} ${match[2]}` : null;
 }
 
 function aeroUtcToIso(value: string | undefined | null): string | null {
