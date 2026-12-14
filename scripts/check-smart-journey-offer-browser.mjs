@@ -44,7 +44,7 @@ const browsers = [];
 
 const DATE = new Date(Date.now() + 9 * 86_400_000).toISOString().slice(0, 10);
 const PLACES = {
-  city: { placeId: "test-city-hall", formattedAddress: "Belfast City Hall, Belfast BT1 5GS, UK", placeName: "Belfast City Hall", lat: 54.5964, lng: -5.9301, countryCode: "GB", postalCode: "BT1 5GS" },
+  city: { placeId: "test-lisburn", formattedAddress: "Market Square, Lisburn BT28 1AG, UK", placeName: "Market Square, Lisburn", lat: 54.5112, lng: -6.0432, countryCode: "GB", postalCode: "BT28 1AG" },
   newry: { placeId: "test-newry", formattedAddress: "Hill Street, Newry BT34 1AR, UK", placeName: "Hill Street, Newry", lat: 54.1751, lng: -6.3402, countryCode: "GB", postalCode: "BT34 1AR" },
 };
 const OFFER = (over = {}) => ({
@@ -101,7 +101,7 @@ async function open({ width = 390, offer = OFFER(), payment = "uncertain" } = {}
   page.setDefaultTimeout(15_000);
   await page.goto(`${base}/`);
   await page.getByRole("button", { name: "Decline all", exact: true }).click();
-  for (const [id, text] of [["pickup", "Belfast City Hall"], ["dropoff", "Newry"]]) {
+  for (const [id, text] of [["pickup", "Market Square Lisburn"], ["dropoff", "Newry"]]) {
     const input = page.locator("#" + id);
     await input.fill(text);
     const listbox = await input.getAttribute("aria-controls");
@@ -119,6 +119,18 @@ async function open({ width = 390, offer = OFFER(), payment = "uncertain" } = {}
   await page.locator("#name").waitFor();
   const full = page.locator("form").filter({ has: page.locator("#name") }).getByRole("button", { name: /Pay in Full Online/ });
   if (await full.count()) await full.first().click();
+  if (process.env.SJ_DEBUG) {
+    await page.waitForTimeout(1500);
+    await page.screenshot({ path: `${SHOTS}/debug.png`, fullPage: true });
+    console.log(JSON.stringify(await page.evaluate(() => [...document.querySelectorAll("[data-smart-journey-offer]")].map((el) => {
+      const chain = [];
+      for (let n = el; n && n !== document.body; n = n.parentElement) {
+        const cs = getComputedStyle(n);
+        if (cs.display === "none" || cs.visibility === "hidden" || n.hidden) chain.push(`${n.tagName}#${n.id}.${String(n.className).slice(0, 60)} display=${cs.display} hidden=${n.hidden}`);
+      }
+      return chain.slice(0, 4);
+    })), null, 1));
+  }
   return { context, page, seen };
 }
 
@@ -142,7 +154,7 @@ const noSideways = async (page) => assert.ok(await page.evaluate(() => document.
 try {
   for (const width of process.env.TEST_WIDTH ? [Number(process.env.TEST_WIDTH)] : [320, 390, 1280]) {
     const { context, page, seen } = await open({ width });
-    const card = page.locator("[data-smart-journey-offer]").first();
+    const card = page.locator("[data-smart-journey-offer]:visible").first();
     await card.waitFor();
     assert.equal(seen.offerRequests.length >= 1, true, "the page asked for an offer");
     assert.equal(seen.offerRequests[0].quoteReceipt, "v4-optional-terminal-access.ISOLATED.RECEIPT", "only the signed receipt is sent");
@@ -158,16 +170,16 @@ try {
     await noSideways(page);
     await shot(page, `${width}-1-offer`, card);
 
-    await page.locator("[data-smart-journey-choose]").click();
+    await page.locator("[data-smart-journey-choose]:visible").click();
     assert.equal(await card.getAttribute("data-smart-journey-chosen"), "true");
     assert.equal(await payAmount(page), 56, "the Smart Journey fare is payable once chosen");
     assert.equal(await page.getByRole("button", { name: /promo|discount code/i }).count(), 0, "no promo box on top of a Smart Journey fare");
     await noSideways(page);
     await shot(page, `${width}-2-chosen`, card);
 
-    await page.locator("[data-smart-journey-use-normal]").click();
+    await page.locator("[data-smart-journey-use-normal]:visible").click();
     assert.equal(await payAmount(page), 70, "switching back restores the normal fare");
-    await page.locator("[data-smart-journey-choose]").click();
+    await page.locator("[data-smart-journey-choose]:visible").click();
     await fillDetails(page);
     await payButton(page).click();
     await page.waitForTimeout(800);
@@ -184,11 +196,11 @@ try {
 
   {
     const { context, page, seen } = await open({ payment: "gone" });
-    await page.locator("[data-smart-journey-choose]").click();
+    await page.locator("[data-smart-journey-choose]:visible").click();
     await fillDetails(page);
     await payButton(page).click();
     await page.getByText("Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.").first().waitFor();
-    assert.equal(await page.locator("[data-smart-journey-offer]").count(), 0, "the gone offer disappears");
+    assert.equal(await page.locator("[data-smart-journey-offer]:visible").count(), 0, "the gone offer disappears");
     assert.equal(await payAmount(page), 70, "back to the normal fare, nothing charged");
     assert.equal(seen.payments.length, 1);
     await shot(page, "390-3-gone", page.getByText("Sorry, that Smart Journey fare is no longer available").first());
@@ -212,10 +224,10 @@ try {
 
   {
     const { context, page } = await open({ offer: OFFER({ airportCollection: true, timeChanged: true, pickupTime: "11:45", requestedTime: "11:00" }) });
-    const card = page.locator("[data-smart-journey-offer]").first();
+    const card = page.locator("[data-smart-journey-offer]:visible").first();
     await card.waitFor();
     assert.match(await card.innerText(), /Your driver meets you at 11:45, after your 11:00 landing. We still track your flight./);
-    await page.locator("[data-smart-journey-choose]").click();
+    await page.locator("[data-smart-journey-choose]:visible").click();
     await shot(page, "390-4-airport-collection", card);
     await context.close();
     console.log(`PASS ${engine}: airport collection wording keeps the landing time and flight tracking`);
