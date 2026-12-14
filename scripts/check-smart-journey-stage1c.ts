@@ -94,7 +94,8 @@ async function main() {
     for (const wf of readdirSync(".github/workflows")) {
       const src = read(`.github/workflows/${wf}`);
       if (/NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD/.test(src)) {
-        assert.ok(/smart-journey-stage1c-review/.test(wf), `${wf} must not switch the dashboard on (only the isolated review workflow may)`);
+        // Owner approval 13 Dec 2026: the live build includes the owner-only dashboard entry.
+        assert.ok(/smart-journey-stage1c-review|^deploy-pages\.yml$/.test(wf), `${wf} must not switch the dashboard on (only the live Pages build, by owner approval, and the isolated review)`);
       }
     }
     // The panel is loaded only behind the inline flag, so production builds leave it (and the API client) out.
@@ -104,7 +105,7 @@ async function main() {
     const importers = execSync("grep -rlE \"from \\\"@/(components/OwnerSmartJourneyPanel|lib/smart-journey-api)\\\"\" src || true", { encoding: "utf8" }).split("\n").filter(Boolean).sort();
     assert.deepEqual(importers, ["src/components/OwnerSmartJourneyPanel.tsx"], "nothing imports the panel or its API client statically");
     assert.match(read("next.config.ts"), /NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD: process\.env\.NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD === "1" \? "1" : ""/, "the flag is always baked into the build, so production drops the panel");
-    ok("the dashboard entry only exists in builds with NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD=1 (read inline, panel loaded only then); no deploy workflow sets it");
+    ok("the dashboard entry only exists in builds with NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD=1 (read inline, panel loaded only then); only the approved live Pages build sets it");
   }
 
   // ── Road-route sketch: owner-only, read-only, honest about estimates ──────────────────────
