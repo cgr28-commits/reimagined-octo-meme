@@ -11,6 +11,9 @@ import {
   VOICE_BOOKING_AFTER_PAYMENT_SAY,
   VOICE_LINK_SENT_EMAIL_SAY,
   VOICE_LINK_SENT_WHATSAPP_SAY,
+  VOICE_RECEIPT_CHECK_ASK,
+  VOICE_RECEIPT_NOT_YET_SAY,
+  VOICE_RECEIPT_THEN_HELP_ASK,
   VOICE_STAY_ON_LINE_ASK,
 } from "../shared/voice-greeting";
 import { whatsAppDraftToQuoteBody, whatsAppQuoteLinkHours, WHATSAPP_SHORT_NOTICE_LINK_HOURS } from "../shared/whatsapp-quote-bot";
@@ -240,9 +243,21 @@ function preferredLinkChannel(raw: unknown): "whatsapp" | "email" | "auto" {
 }
 
 
+/**
+ * Owner, 14 Dec 2026: after a send, check it arrived first; the next step and "anything else?"
+ * come once they say yes (afterReceiptSay). Staying on while they pay is only for callers who
+ * want to book now (stayOnLineAsk) — never a push.
+ */
 function afterLinkSay(sentLine: string): string {
-  return `${sentLine} ${VOICE_BOOKING_AFTER_PAYMENT_SAY} ${VOICE_STAY_ON_LINE_ASK}`;
+  return `${sentLine} ${VOICE_RECEIPT_CHECK_ASK}`;
 }
+
+const AFTER_LINK_RECEIPT = {
+  receiptCheck: true,
+  notYetSay: VOICE_RECEIPT_NOT_YET_SAY,
+  afterReceiptSay: `${VOICE_BOOKING_AFTER_PAYMENT_SAY} ${VOICE_RECEIPT_THEN_HELP_ASK}`,
+  stayOnLineAsk: VOICE_STAY_ON_LINE_ASK,
+};
 
 async function emailBookingLink(
   env: Env,
@@ -346,6 +361,7 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
       messageStatus: "accepted",
       delivered: false,
       say: afterLinkSay(VOICE_LINK_SENT_EMAIL_SAY),
+      ...AFTER_LINK_RECEIPT,
     });
   }
 
@@ -368,6 +384,7 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
         messageStatus: "accepted",
         delivered: false,
         say: afterLinkSay(VOICE_LINK_SENT_WHATSAPP_SAY),
+        ...AFTER_LINK_RECEIPT,
       });
     }
     console.log(
@@ -426,6 +443,9 @@ export async function handleVoiceQuoteForm(request: Request, env: Env & WhatsApp
   return reply({
     ok: true,
     sent: true,
-    say: "I've sent you a short form on WhatsApp — tap Get my price, pick your addresses from the list, and your fixed price comes straight back to you there.",
+    say: `I've sent you a short form on WhatsApp. ${VOICE_RECEIPT_CHECK_ASK}`,
+    receiptCheck: true,
+    notYetSay: VOICE_RECEIPT_NOT_YET_SAY,
+    afterReceiptSay: `Just tap Get my price, pick your addresses from the list, and your fixed price comes straight back to you there. ${VOICE_RECEIPT_THEN_HELP_ASK}`,
   });
 }

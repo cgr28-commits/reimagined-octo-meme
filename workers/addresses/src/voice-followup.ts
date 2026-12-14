@@ -7,17 +7,26 @@
  *     and hung up without a link gets one, to the mobile they called from)
  *   - they did NOT already get a booking link (our own send-link marker, or the call says so)
  *   - it was a new enquiry, not about an existing booking or a complaint
- *   - the number is a UK mobile, and we haven't followed it up today
+ *   - the number is a UK or Irish mobile (owner, 14 Dec 2026: Irish too), and we haven't
+ *     followed it up in the last 24 hours (one per number: never a duplicate)
+ *   - there was an enquiry (a pickup, destination, quote or call summary) — never after a silent call
+ *   - they didn't ask us not to send anything (fonio's do_not_contact, owner 14 Dec 2026)
+ * WhatsApp's delivery reports are recorded on the queue entry (accepted → delivered / read, or
+ * failed), so the owner sees whether a follow-up really arrived, not just that it was queued.
  * The message is due 1 minute after the call (owner, 15 Nov 2026) and goes on the next
  * 5-minute cron run, using the approved
  * mat_call_followup template. One small KV queue key; an idle cron run is one read.
  */
 import { sendCallFollowUpWhatsApp, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 import { appendVoiceCallLog } from "./voice-call-log-store";
+import { normalizeReceiptConfirmed } from "../shared/voice-call-log";
 import { notifyOwnerPush, type OwnerPushEnv } from "./owner-push";
 
 export const VOICE_FOLLOWUP_QUEUE_KEY = "voice:followup:queue";
 const LINK_SENT_PREFIX = "voice:link-sent:";
+/** WhatsApp message id → follow-up, so a delivery report can be matched (kept 3 days). */
+const MESSAGE_PREFIX = "voice:followup:msg:";
+const MESSAGE_TTL_SECONDS = 3 * 24 * 60 * 60;
 const DELAY_MS = 60 * 1000;
 const KEEP_MS = 2 * 24 * 60 * 60 * 1000;
 const MAX_QUEUE = 100;
@@ -77,9 +86,18 @@ export type VoiceFollowUpEntry = {
   enquiry: string;
   createdAt: string;
   dueAt: string;
+  /** When WhatsApp accepted the message (it may still not arrive — see deliveryStatus). */
   sentAt?: string;
   skipped?: string;
+  messageId?: string;
+  /** What WhatsApp reported back: accepted (no report yet), sent, delivered, read or failed. */
+  deliveryStatus?: VoiceFollowUpDeliveryStatus;
+  deliveryAt?: string;
+  deliveryError?: string;
 };
+
+export type VoiceFollowUpDeliveryStatus = "accepted" | "sent" | "delivered" | "read" | "failed";
+const DELIVERY_RANK: Record<VoiceFollowUpDeliveryStatus, number> = { accepted: 0, sent: 1, delivered: 2, read: 3, failed: 4 };
 
 function reply(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -118,9 +136,21 @@ export function ukMobileForFollowUp(raw: string): string {
   return whatsAppRecipient(digits);
 }
 
+/**
+ * A UK (07…) or Irish (08…) mobile in the form WhatsApp needs, or "" for landlines, withheld
+ * and other countries. Same checks as before for UK numbers (owner, 14 Dec 2026: Irish too).
+ */
+export function followUpMobile(raw: string): string {
+  if (/^\{\{/.test(raw.trim())) return "";
+  const uk = ukMobileForFollowUp(raw);
+  if (uk) return uk;
+  const to = whatsAppRecipient(raw.replace(/[^\d+]/g, ""));
+  return /^3538[3-9]\d{7}$/.test(to) ? to : "";
+}
+
 /** Called by /voice/send-link on success, so a caller who got their link isn't chased. */
 export async function markVoiceLinkSent(store: KVNamespace, mobile: string): Promise<void> {
-  const to = ukMobileForFollowUp(mobile);
+  const to = followUpMobile(mobile);
   if (!to) return;
   await store.put(`${LINK_SENT_PREFIX}${to}`, new Date().toISOString(), { expirationTtl: 6 * 60 * 60 });
 }
@@ -166,7 +196,7 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
       "phone",
       "personNumber",
     ]
-      .map((key) => ukMobileForFollowUp(pick(input, [key])))
+      .map((key) => followUpMobile(pick(input, [key])))
       .find(Boolean) ?? "";
   const linkSentOnCall = truthy(pick(input, ["bookingLinkSent", "booking_link_sent", "link_sent"]));
   const existingBooking = truthy(pick(input, ["existingBooking", "existing_booking", "about_existing_booking"]));
@@ -178,7 +208,13 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
   const direction = pick(input, ["direction", "callDirection"]) || "inbound";
   const quoteId = pick(input, ["quoteId", "quote_id"]);
   const bookingReference = pick(input, ["bookingReference", "booking_reference"]);
+  // The caller said not to send them anything / they don't use WhatsApp (fonio After Call field).
+  const doNotContact = truthy(
+    pick(input, ["doNotContact", "do_not_contact", "noContact", "no_contact", "contactOptOut", "contact_opt_out"]),
+  );
   const enquiry = enquiryLabel(pickup, destination);
+  // Owner, 14 Dec 2026: whether the caller confirmed on the call that the link / form arrived.
+  const receiptConfirmed = normalizeReceiptConfirmed(pick(input, ["receiptConfirmed", "receipt_confirmed"]));
   const callerNumber = callBackNumber(pick(input, ["fromNumber", "from_number", "callerNumber", "caller_number", "personNumber", "from"]));
   const when = [pick(input, ["journeyDate", "journey_date", "date"]), pick(input, ["journeyTime", "journey_time", "time"])]
     .filter(Boolean)
@@ -194,9 +230,11 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
     console.log(JSON.stringify({ event: "voice_followup_skipped", reason, phoneSuffix: mobile.slice(-4) }));
   };
 
-  if (!mobile) await skip("not a UK mobile");
+  if (!mobile) await skip("not a UK or Irish mobile");
   else if (linkSentOnCall || existingBooking) await skip(linkSentOnCall ? "link sent on call" : "existing booking");
+  else if (doNotContact) await skip("caller asked not to be contacted");
   else if (await store.get(`${LINK_SENT_PREFIX}${mobile}`)) await skip("link sent on call");
+  else if (!pickup && !destination && !quoteId && !summary) await skip("no journey discussed");
   else {
     const t = now.getTime();
     const queue = prune(await readQueue(store), t);
@@ -236,6 +274,7 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
       quoteId,
       bookingReference,
       enquiry,
+      receiptConfirmed,
       now,
     });
   } catch (error) {
@@ -301,6 +340,11 @@ export async function processVoiceFollowUps(
       });
       if (sent.sent) {
         entry.sentAt = now.toISOString();
+        entry.deliveryStatus = "accepted";
+        if (sent.messageId) {
+          entry.messageId = sent.messageId;
+          await store.put(`${MESSAGE_PREFIX}${sent.messageId}`, entry.mobile, { expirationTtl: MESSAGE_TTL_SECONDS });
+        }
         result.sent++;
       } else if (sent.reason === "disabled_or_not_approved" && t - Date.parse(entry.createdAt) < 60 * 60 * 1000) {
         // Template still in review — try again on later runs for up to an hour.
@@ -317,4 +361,54 @@ export async function processVoiceFollowUps(
   }
   await store.put(VOICE_FOLLOWUP_QUEUE_KEY, JSON.stringify(prune(queue, t)));
   return result;
+}
+
+/**
+ * WhatsApp delivery report for a message we sent (called from the WhatsApp webhook). Only
+ * reports for our call follow-ups change anything: one KV read for every other message.
+ * Statuses only move forward (accepted → sent → delivered → read); failed is always kept.
+ */
+export async function recordVoiceFollowUpStatus(
+  store: KVNamespace,
+  update: { id: string; status: "sent" | "delivered" | "read" | "failed"; timestamp?: number; error?: string },
+  now = new Date(),
+): Promise<boolean> {
+  if (!update.id) return false;
+  const mobile = await store.get(`${MESSAGE_PREFIX}${update.id}`);
+  if (!mobile) return false;
+  const queue = await readQueue(store);
+  const entry = queue.find((e) => e.messageId === update.id);
+  if (!entry) return false;
+  const current = entry.deliveryStatus ?? "accepted";
+  if (current === "failed" || DELIVERY_RANK[update.status] <= DELIVERY_RANK[current]) return true;
+  entry.deliveryStatus = update.status;
+  entry.deliveryAt = update.timestamp ? new Date(update.timestamp * 1000).toISOString() : now.toISOString();
+  if (update.status === "failed" && update.error) entry.deliveryError = update.error.slice(0, 160);
+  await store.put(VOICE_FOLLOWUP_QUEUE_KEY, JSON.stringify(queue));
+  console.log(JSON.stringify({ event: "voice_followup_delivery", status: update.status, phoneSuffix: mobile.slice(-4) }));
+  return true;
+}
+
+/** Follow-ups from the last 2 days for the owner: last 4 digits only, never the full number. */
+export async function listVoiceFollowUpsForOwner(store: KVNamespace): Promise<
+  Array<{
+    phoneSuffix: string;
+    enquiry: string;
+    createdAt: string;
+    status: "waiting" | "skipped" | VoiceFollowUpDeliveryStatus;
+    sentAt?: string;
+    deliveryAt?: string;
+    note?: string;
+  }>
+> {
+  const queue = await readQueue(store);
+  return queue.map((e) => ({
+    phoneSuffix: e.mobile.slice(-4),
+    enquiry: e.enquiry,
+    createdAt: e.createdAt,
+    status: e.skipped ? ("skipped" as const) : e.sentAt ? (e.deliveryStatus ?? "accepted") : ("waiting" as const),
+    ...(e.sentAt ? { sentAt: e.sentAt } : {}),
+    ...(e.deliveryAt ? { deliveryAt: e.deliveryAt } : {}),
+    ...(e.skipped || e.deliveryError ? { note: e.skipped || e.deliveryError } : {}),
+  }));
 }

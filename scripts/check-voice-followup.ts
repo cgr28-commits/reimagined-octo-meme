@@ -3,11 +3,15 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   VOICE_FOLLOWUP_QUEUE_KEY,
+  followUpMobile,
   handleVoiceCallEnded,
+  listVoiceFollowUpsForOwner,
   markVoiceLinkSent,
   processVoiceFollowUps,
+  recordVoiceFollowUpStatus,
   ukMobileForFollowUp,
 } from "../workers/addresses/src/voice-followup";
+import { parseWhatsAppWebhook } from "../shared/whatsapp-cloud";
 import { whatsAppTemplateDefinitions } from "../workers/addresses/src/whatsapp-templates";
 
 function memoryStore() {
@@ -56,8 +60,45 @@ async function main() {
   // Owner 15 Nov 2026: hung up before a link → queued once, even without agreeing on the call.
   r = await (await handleVoiceCallEnded(call({ fromNumber: "07700900123", variables: { followup_consent: "no", name: "Marta Kowalska", pickup: "Dublin Airport, Co. Dublin", destination: "West Belfast" } }), env, t0)).json();
   assert.equal(r.queued, true);
-  r = await (await handleVoiceCallEnded(call({ fromNumber: "07700900123", followUpConsent: "yes" }), env, t0)).json();
+  r = await (await handleVoiceCallEnded(call({ fromNumber: "07700900123", followUpConsent: "yes", pickup: "Lisburn", destination: "Dublin Airport" }), env, t0)).json();
   assert.equal(r.queued, false, "one follow-up per number per day");
+  assert.equal(r.reason, "already queued today");
+
+  // Owner 14 Dec 2026: Irish mobiles too, same checks; landlines and other countries still never.
+  assert.equal(followUpMobile("+353 83 464 8832"), "353834648832");
+  assert.equal(followUpMobile("0834648832"), "353834648832");
+  assert.equal(followUpMobile("00353861234567"), "353861234567");
+  assert.equal(followUpMobile("07700 900123"), "447700900123");
+  assert.equal(followUpMobile("+35312345678"), "", "Irish landline");
+  assert.equal(followUpMobile("02896022952"), "", "our landline");
+  assert.equal(followUpMobile("+14155550123"), "", "other countries unchanged");
+  assert.equal(followUpMobile("{{fromNumber}}"), "");
+  {
+    const si = memoryStore();
+    const envI = { ...env, TRACKING_STORE: si as unknown as KVNamespace };
+    const ri = await (await handleVoiceCallEnded(call({ fromNumber: "+353834648832", pickup: "Belfast International Airport", destination: "Dublin" }), envI, t0)).json();
+    assert.equal(ri.queued, true, "Irish caller gets the follow-up");
+    assert.equal(JSON.parse(si.kv.get(VOICE_FOLLOWUP_QUEUE_KEY)!)[0].mobile, "353834648832");
+    const ri2 = await (await handleVoiceCallEnded(call({ fromNumber: "+353 83 464 8832", pickup: "Belfast International Airport", destination: "Dublin" }), envI, t0)).json();
+    assert.equal(ri2.queued, false, "never a duplicate, however the number is written");
+    // Caller said not to send anything → nothing.
+    const rn = await (await handleVoiceCallEnded(call({ fromNumber: "07700900999", pickup: "Aghalee", destination: "Dublin Airport", variables: { do_not_contact: "yes" } }), envI, t0)).json();
+    assert.equal(rn.queued, false);
+    assert.equal(rn.reason, "caller asked not to be contacted");
+    // Silent call / no journey → nothing.
+    const rs = await (await handleVoiceCallEnded(call({ fromNumber: "07700900998" }), envI, t0)).json();
+    assert.equal(rs.queued, false);
+    assert.equal(rs.reason, "no journey discussed");
+    // Irish caller who got their link on the call is not chased.
+    await markVoiceLinkSent(si as unknown as KVNamespace, "+353 87 123 4567");
+    const rl = await (await handleVoiceCallEnded(call({ fromNumber: "0871234567", pickup: "Dublin Airport", destination: "Newry" }), envI, t0)).json();
+    assert.equal(rl.reason, "link sent on call");
+    // Receipt confirmed on the call is kept in the owner's call log.
+    await handleVoiceCallEnded(call({ fromNumber: "07700900997", pickup: "Lisburn", destination: "Belfast City Airport", quoteId: "q1", booking_link_sent: "yes", receipt_confirmed: "yes" }), envI, t0);
+    const index = JSON.parse(si.kv.get("voice:call-log:index")!);
+    const row = JSON.parse(si.kv.get(`voice:call-log:${index[0]}`)!);
+    assert.equal(row.receiptConfirmed, "yes");
+  }
 
   // Diverted landline calls: caller ID is our landline, the mobile comes from the call.
   {
@@ -86,6 +127,30 @@ async function main() {
   assert.deepEqual(msg.template.components[0].parameters.map((x) => x.text), ["there", "a taxi from Dublin Airport to West Belfast"]);
   p = await processVoiceFollowUps(env, new Date(t0.getTime() + 20 * 60 * 1000));
   assert.equal(p.sent, 0, "never twice");
+
+  // Delivery reports: accepted is not delivered; WhatsApp's report moves it on, never backwards.
+  let owner = await listVoiceFollowUpsForOwner(store as unknown as KVNamespace);
+  assert.equal(owner[0].status, "accepted");
+  assert.equal(owner[0].phoneSuffix, "0123");
+  assert.ok(!JSON.stringify(owner).includes("447700900123"), "owner list never shows the full number");
+  const parsed = parseWhatsAppWebhook({
+    object: "whatsapp_business_account",
+    entry: [{ changes: [{ field: "messages", value: { statuses: [
+      { id: "m1", status: "delivered", recipient_id: "447700900123", timestamp: "1762263800" },
+      { id: "other", status: "read", recipient_id: "447700900555", timestamp: "1762263800" },
+    ] } }] }],
+  });
+  assert.equal(parsed.statuses.length, 2);
+  for (const u of parsed.statuses) await recordVoiceFollowUpStatus(store as unknown as KVNamespace, u);
+  owner = await listVoiceFollowUpsForOwner(store as unknown as KVNamespace);
+  assert.equal(owner[0].status, "delivered");
+  await recordVoiceFollowUpStatus(store as unknown as KVNamespace, { id: "m1", status: "sent" });
+  owner = await listVoiceFollowUpsForOwner(store as unknown as KVNamespace);
+  assert.equal(owner[0].status, "delivered", "a late 'sent' report never moves it backwards");
+  await recordVoiceFollowUpStatus(store as unknown as KVNamespace, { id: "m1", status: "read" });
+  owner = await listVoiceFollowUpsForOwner(store as unknown as KVNamespace);
+  assert.equal(owner[0].status, "read");
+  assert.equal(await recordVoiceFollowUpStatus(store as unknown as KVNamespace, { id: "not-ours", status: "failed" }), false);
 
   // Caller who got the booking link on the call is never chased.
   const s2 = memoryStore();

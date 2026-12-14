@@ -13,6 +13,7 @@ import {
 } from "../shared/voice-call-log";
 import { corsHeaders } from "../shared/google-places";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
+import { listVoiceFollowUpsForOwner } from "./voice-followup";
 
 export async function appendVoiceCallLog(
   store: KVNamespace,
@@ -26,6 +27,7 @@ export async function appendVoiceCallLog(
     quoteId?: string;
     bookingReference?: string;
     enquiry?: string;
+    receiptConfirmed?: "yes" | "no" | "not_asked";
     now?: Date;
   },
 ): Promise<VoiceCallLogEntry> {
@@ -43,6 +45,7 @@ export async function appendVoiceCallLog(
     quoteId: input.quoteId?.trim() || undefined,
     bookingReference: input.bookingReference?.trim() || undefined,
     enquiry: truncateVoiceText(String(input.enquiry ?? ""), 120),
+    ...(input.receiptConfirmed ? { receiptConfirmed: input.receiptConfirmed } : {}),
   });
 
   await store.put(voiceCallLogKey(id), JSON.stringify(entry), {
@@ -95,7 +98,9 @@ export async function handleOwnerVoiceCalls(
   const url = new URL(request.url);
   const limit = Number(url.searchParams.get("limit") ?? "50");
   const calls = await listVoiceCallLogs(store, Number.isFinite(limit) ? limit : 50);
-  return new Response(JSON.stringify({ ok: true, calls }), {
+  // Last 2 days of WhatsApp follow-ups with their real delivery status (owner, 14 Dec 2026).
+  const followUps = await listVoiceFollowUpsForOwner(store);
+  return new Response(JSON.stringify({ ok: true, calls, followUps }), {
     status: 200,
     headers: { "Content-Type": "application/json", ...corsHeaders(origin) },
   });

@@ -91,10 +91,20 @@ export type WhatsAppDeliveryFailure = {
   error: string;
 };
 
+/** Any delivery report for a message we sent (sent / delivered / read / failed). */
+export type WhatsAppStatusUpdate = {
+  id: string;
+  status: "sent" | "delivered" | "read" | "failed";
+  to: string;
+  timestamp: number;
+};
+
 export type ParsedWhatsAppWebhook = {
   messages: WhatsAppInboundMessage[];
   echoes: WhatsAppOwnerEcho[];
   failures: WhatsAppDeliveryFailure[];
+  /** Every delivery report, so a sender can record whether its message really arrived (14 Dec 2026). */
+  statuses: WhatsAppStatusUpdate[];
 };
 
 export function metaWhatsAppCredentialsPresent(env: WhatsAppCloudEnv): boolean {
@@ -298,7 +308,7 @@ function formTokenOf(message: RawMessage): string | undefined {
 
 /** Extract inbound customer messages and owner app echoes from a webhook payload. */
 export function parseWhatsAppWebhook(payload: unknown): ParsedWhatsAppWebhook {
-  const out: ParsedWhatsAppWebhook = { messages: [], echoes: [], failures: [] };
+  const out: ParsedWhatsAppWebhook = { messages: [], echoes: [], failures: [], statuses: [] };
   const body = payload as {
     object?: string;
     entry?: Array<{
@@ -350,6 +360,17 @@ export function parseWhatsAppWebhook(payload: unknown): ParsedWhatsAppWebhook {
           });
         }
         for (const status of value.statuses ?? []) {
+          if (
+            status.id &&
+            (status.status === "sent" || status.status === "delivered" || status.status === "read" || status.status === "failed")
+          ) {
+            out.statuses.push({
+              id: status.id,
+              status: status.status,
+              to: normalizeWhatsAppNumber(status.recipient_id ?? ""),
+              timestamp: Number(status.timestamp) || 0,
+            });
+          }
           if (status.status !== "failed" || !status.id) continue;
           const err = status.errors?.[0];
           const detail = err?.error_data?.details || err?.message || err?.title || "Delivery failed";

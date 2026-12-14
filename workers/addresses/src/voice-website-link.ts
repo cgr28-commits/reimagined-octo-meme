@@ -23,6 +23,7 @@ import { markVoiceLinkSent } from "./voice-followup";
 import { sendCallFollowUpWhatsApp, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 import { checkVoiceRecipient, voiceWhatsAppMobile } from "./voice-recipient";
 import { sendEmail, type WorkerEmailEnv } from "./worker-email";
+import { VOICE_RECEIPT_CHECK_ASK, VOICE_RECEIPT_NOT_YET_SAY, VOICE_RECEIPT_THEN_HELP_ASK } from "../shared/voice-greeting";
 
 export const VOICE_WEBSITE_URL = "https://www.myairporttaxini.co.uk/?src=call#quote";
 export const VOICE_WEBSITE_LINKS_PER_HOUR = 20;
@@ -71,10 +72,14 @@ function enquiryLabel(pickup: string, dropoff: string): string {
   return "your transfer";
 }
 
-const SENT_WHATSAPP_SAY =
-  "I've sent our website link to your WhatsApp — tap Get my price, pop in your addresses and your fixed price comes straight up.";
-const SENT_EMAIL_SAY =
-  "I've emailed you our website link — open it, pop in your addresses and your fixed price comes straight up.";
+// Owner, 14 Dec 2026: check it arrived before explaining the next step (afterReceiptSay).
+const SENT_WHATSAPP_SAY = `I've sent our website link to your WhatsApp. ${VOICE_RECEIPT_CHECK_ASK}`;
+const SENT_EMAIL_SAY = `I've emailed you our website link. ${VOICE_RECEIPT_CHECK_ASK}`;
+const RECEIPT = {
+  receiptCheck: true,
+  notYetSay: VOICE_RECEIPT_NOT_YET_SAY,
+  afterReceiptSay: `Just open it, pop in your addresses and your fixed price comes straight up. ${VOICE_RECEIPT_THEN_HELP_ASK}`,
+};
 
 function londonDay(now: Date): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(now);
@@ -119,7 +124,7 @@ export async function handleVoiceWebsiteLink(request: Request, env: Env, now = n
     const email = recipient.email!;
     const emailKey = `voice:website-link:email:${email}:${londonDay(now)}`;
     if (await store.get(emailKey)) {
-      return reply({ ok: true, sent: true, channel: "email", alreadySentToday: true, say: SENT_EMAIL_SAY });
+      return reply({ ok: true, sent: true, channel: "email", alreadySentToday: true, say: SENT_EMAIL_SAY, ...RECEIPT });
     }
     if (!(await takeHourlySlot(store, now))) {
       console.log(JSON.stringify({ event: "voice_website_link_hourly_cap" }));
@@ -155,7 +160,7 @@ export async function handleVoiceWebsiteLink(request: Request, env: Env, now = n
     }
     await store.put(emailKey, now.toISOString(), { expirationTtl: 26 * 60 * 60 });
     if (callerTo) await markVoiceLinkSent(store, callerTo).catch(() => undefined);
-    return reply({ ok: true, sent: true, channel: "email", say: SENT_EMAIL_SAY });
+    return reply({ ok: true, sent: true, channel: "email", say: SENT_EMAIL_SAY, ...RECEIPT });
   }
 
   const dayKey = londonDay(now);
@@ -171,7 +176,7 @@ export async function handleVoiceWebsiteLink(request: Request, env: Env, now = n
   });
   if (sent.sent || sent.reason === "already_sent") {
     await markVoiceLinkSent(store, to).catch(() => undefined);
-    return reply({ ok: true, sent: true, channel: "whatsapp", say: SENT_WHATSAPP_SAY });
+    return reply({ ok: true, sent: true, channel: "whatsapp", say: SENT_WHATSAPP_SAY, ...RECEIPT });
   }
   console.log(JSON.stringify({ event: "voice_website_link_failed", reason: sent.reason, phoneSuffix: to.slice(-4) }));
   return reply({
