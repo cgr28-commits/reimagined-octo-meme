@@ -107,9 +107,15 @@ function words(value: string): string[] {
  * How closely a street name sounds like the caller's words (0–1). Compares the street's
  * words with the same number of consecutive spoken words, so "Lockdown Manor" ≈ "Lockvale Manor".
  */
+/** "Upper O'Connell Street" and "O'Connell Street Upper" are the same street. */
+function directionLast(list: string[]): string[] {
+  const dir = list.filter((w) => /^(upper|lower|north|south|east|west)$/.test(w));
+  return [...list.filter((w) => !dir.includes(w)), ...dir];
+}
+
 export function streetSoundsLike(spoken: string, street: string): number {
-  const s = words(spoken);
-  const t = words(street);
+  const s = directionLast(words(spoken));
+  const t = directionLast(words(street));
   if (!s.length || !t.length) return 0;
   let best = 0;
   for (let i = 0; i + t.length <= s.length; i++) {
@@ -127,7 +133,7 @@ export function streetSoundsLike(spoken: string, street: string): number {
 }
 
 const STREET_WORDS =
-  /\b(manor|road|rd|street|st|avenue|ave|lane|drive|park|close|court|crescent|way|gardens|grove|view|hill|place|terrace|green|walk|meadows?|heights|square|brae|rise|glen|wood|vale|mews|row)\b/i;
+  /\b(manor|road|rd|street|st|avenue|ave|lane|drive|park|close|court|crescent|way|gardens|grove|view|hill|place|terrace|green|walk|meadows?|heights|square|brae|rise|glen|wood|vale|mews|row|parade|lodge|demesne|lawns?|grange|chase|link|loanen|loney)\b/i;
 const NOT_STREET = /\b(post office|church|school|hotel|shop|centre|center|hall|station|airport)\b/i;
 const POSTCODE_ONLY = /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i;
 
