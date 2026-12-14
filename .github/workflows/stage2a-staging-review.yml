@@ -48,6 +48,7 @@ jobs:
           node scripts/bespoke-preview-prepare.mjs
           cp "workers/addresses/$WRANGLER_CONFIG" /tmp/stage2a.generated.toml
           grep -nE "^name|account_id|BookingReservations|BOOKING_RESERVATIONS|preview-v[0-9]" "workers/addresses/$WRANGLER_CONFIG"
+          grep -q "^account_id = \"$STAGING_ACCOUNT_ID\"" "workers/addresses/$WRANGLER_CONFIG" || { echo "::error::generated config is not on the staging account"; exit 1; }
 
       - name: Helpers
         run: |
@@ -59,7 +60,7 @@ jobs:
             local code; code=$(curl -s -o /tmp/body -w '%{http_code}' "$(url)$2" ${4:+-H "X-Owner-Key: $4"})
             if [ "$code" = "$3" ]; then echo "OK   $1: $2 -> $code"; else echo "FAIL $1: $2 -> $code (expected $3) $(head -c 200 /tmp/body)"; echo fail >> /tmp/failures; fi
           }
-          versions() { (cd $W && npx wrangler versions list --name "$PREVIEW_WORKER_NAME" --json 2>/dev/null) | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const i=s.indexOf("[");const v=i<0?[]:JSON.parse(s.slice(i));for(const x of v.slice(-6))console.log(x.id, x.metadata?.created_on, x.annotations?.["workers/message"]||"")})'; }
+          versions() { (cd $W && npx wrangler versions list -c "$WRANGLER_CONFIG" --json 2>/dev/null) | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const m=s.match(/^\[[\s\S]*\]\s*$/m);const v=m?JSON.parse(m[0]):[];if(!v.length)throw new Error("no versions JSON");for(const x of v.slice(-6))console.log(x.id, x.metadata?.created_on, x.annotations?.["workers/message"]||"")})'; }
           deploy() {  # label, config path
             echo "::group::deploy: $1"
             (cd $W && npx wrangler deploy -c "$2" 2>&1) | tee /tmp/deploy.out | grep -v -i "tester\|EMAIL" | tail -40
@@ -105,7 +106,7 @@ jobs:
         run: |
           source /tmp/h.sh
           PRE=$(cat /tmp/pre-2a-version)
-          (cd $W && npx wrangler rollback "$PRE" --name "$PREVIEW_WORKER_NAME" -m "Stage 2a rollback review: expected to be refused" -y 2>&1) | tail -15 | tee /tmp/rollback.out
+          (cd $W && npx wrangler rollback "$PRE" -c "$WRANGLER_CONFIG" -m "Stage 2a rollback review: expected to be refused" -y 2>&1) | tail -15 | tee /tmp/rollback.out
           if grep -qiE "error|cannot|not allowed|durable|migration" /tmp/rollback.out && ! grep -qiE "successfully" /tmp/rollback.out; then
             echo "OK   instant rollback across the Durable Object class creation was refused, as documented"
           else
