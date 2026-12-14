@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Smart Journey — owner-only dashboard (Stage 1c).
+ * Smart Journey — owner-only dashboard (Stage 1c; Pricing tab added in Stage 2b).
  *
  * Shows where and when the owner's own car is travelling, the empty drives in between, and which
  * passenger journeys could fit. Planning only: it never changes customer availability, bookings,
@@ -29,10 +29,15 @@ import {
   type SjStoredChoice,
   type SjStoredPlace,
   type SmartJourneySettings,
+  type SjPricingCandidate,
+  type SjPricingPreview,
+  type SjPricingResponse,
+  type SjPricingSettings,
+  type SjVehicleClass,
 } from "@/lib/smart-journey-api";
 import s from "./OwnerSmartJourneyPanel.module.css";
 
-type Tab = "diary" | "check" | "saved" | "journeys" | "settings";
+type Tab = "diary" | "check" | "saved" | "journeys" | "pricing" | "settings";
 type Movement = Extract<SjSegment, { type: "empty" }>["movement"];
 type Match = SjMatchResult["matches"][number];
 
@@ -41,6 +46,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "check", label: "Check" },
   { id: "saved", label: "Saved" },
   { id: "journeys", label: "Journeys" },
+  { id: "pricing", label: "Pricing" },
   { id: "settings", label: "Settings" },
 ];
 
@@ -296,7 +302,7 @@ function PlacePicker({
           />
           <div className={s.chips}>
             {home?.point ? (
-              <button type="button" className={s.chip} onClick={() => onChange({ label: "Home", lat: home.point!.lat, lng: home.point!.lng })}>
+              <button type="button" className={s.chip} onClick={() => onChange({ label: "Home (BT36)", lat: home.point!.lat, lng: home.point!.lng })}>
                 Home
               </button>
             ) : null}
@@ -1653,6 +1659,437 @@ function SettingsView({ ownerKey, data, onSaved }: { ownerKey: string; data: SjS
   );
 }
 
+/* ---------------------------------------------------------------- pricing (Stage 2b) */
+
+const VEHICLES: { id: SjVehicleClass; label: string }[] = [
+  { id: "standard", label: "Standard saloon" },
+  { id: "estate", label: "Estate" },
+  { id: "seven_seater", label: "7-Seater" },
+  { id: "business", label: "Business Class" },
+];
+
+function gbp(n: number): string {
+  return `£${n.toFixed(2).replace(/\.00$/, "")}`;
+}
+
+function MoneyInput({ value, onChange, step = 1, label, suffix }: { value: number; onChange: (n: number) => void; step?: number; label: string; suffix?: string }) {
+  return (
+    <div className={s.row} style={{ flexWrap: "nowrap" }}>
+      {suffix ? null : <span className={s.muted}>£</span>}
+      <input
+        className={s.input}
+        style={{ maxWidth: 110 }}
+        type="number"
+        inputMode="decimal"
+        min={0}
+        step={step}
+        aria-label={label}
+        value={Number.isFinite(value) ? value : 0}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+      {suffix ? <span className={s.muted}>{suffix}</span> : null}
+    </div>
+  );
+}
+
+function OverrideEditor({ ownerKey, candidate, onSaved }: { ownerKey: string; candidate: SjPricingCandidate; onSaved: () => void }) {
+  const existing = candidate.override;
+  const [mode, setMode] = useState<"discount" | "fixed" | "minimum" | "none">(
+    existing?.noOffer ? "none" : existing?.fixedFareGbp !== undefined ? "fixed" : existing?.discountPercent !== undefined || existing?.minimumPriceGbp === undefined ? "discount" : "minimum",
+  );
+  const [discount, setDiscount] = useState<number>(existing?.discountPercent ?? 20);
+  const [fixed, setFixed] = useState<number>(existing?.fixedFareGbp ?? 50);
+  const [minimum, setMinimum] = useState<number>(existing?.minimumPriceGbp ?? 40);
+  const [tolls, setTolls] = useState<number>(existing?.extraCostsGbp ?? 0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const when = candidate.pickupMs ? ` · ${dayLabel(londonYmd(candidate.pickupMs))} ${hhmm(candidate.pickupMs)}` : "";
+  const save = async (clear = false) => {
+    if (!candidate.driveKey) return;
+    setBusy(true);
+    setError("");
+    try {
+      await smartJourneyApi.savePricing(ownerKey, {
+        override: clear
+          ? { driveKey: candidate.driveKey, clear: true }
+          : {
+              driveKey: candidate.driveKey,
+              label: `${candidate.driveLabel}${when}`,
+              ...(mode === "none" ? { noOffer: true } : mode === "discount" ? { discountPercent: discount } : mode === "fixed" ? { fixedFareGbp: fixed } : { minimumPriceGbp: minimum }),
+              ...(mode !== "none" && tolls > 0 ? { extraCostsGbp: tolls } : {}),
+            },
+      });
+      onSaved();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid rgba(7,28,56,0.1)" }} data-sj="override-editor">
+      <span className={s.fieldLabel}>This drive only</span>
+      <div className={s.segmented} role="radiogroup" aria-label="Price for this drive" style={{ margin: "6px 0 10px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
+        {(
+          [
+            ["discount", "Discount"],
+            ["fixed", "Fixed fare"],
+            ["minimum", "Minimum"],
+            ["none", "No offer"],
+          ] as const
+        ).map(([id, label]) => (
+          <button key={id} type="button" role="radio" aria-checked={mode === id} className={`${s.segBtn} ${mode === id ? s.segBtnOn : ""}`} onClick={() => setMode(id)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {mode === "discount" ? <MoneyInput label="Discount for this drive" value={discount} onChange={setDiscount} suffix="% off" /> : null}
+      {mode === "fixed" ? <MoneyInput label="Fixed fare for this drive" value={fixed} onChange={setFixed} step={1} /> : null}
+      {mode === "minimum" ? <MoneyInput label="Minimum fare for this drive" value={minimum} onChange={setMinimum} step={0.5} /> : null}
+      {mode === "none" ? <p className={s.reason}>Customers see the normal fare for any journey using this drive.</p> : null}
+      {mode !== "none" ? (
+        <label className={s.field} style={{ marginTop: 10 }}>
+          <span className={s.fieldLabel}>Tolls or other costs on this drive</span>
+          <MoneyInput label="Tolls or other costs on this drive" value={tolls} onChange={setTolls} step={0.1} />
+        </label>
+      ) : null}
+      {mode !== "none" ? <p className={s.reason}>Your safeguards still apply: maximum discount, minimum fares and minimum contribution.</p> : null}
+      {error ? <p className={s.reason} style={{ color: "#B91C1C" }}>{error}</p> : null}
+      <div className={s.actions} style={{ marginTop: 10 }}>
+        <button type="button" className={`${s.btn} ${s.btnSmall} ${s.btnPrimary}`} disabled={busy} onClick={() => save()} data-sj="save-override">
+          Save for this drive
+        </button>
+        {existing ? (
+          <button type="button" className={`${s.btn} ${s.btnSmall}`} disabled={busy} onClick={() => save(true)}>
+            Use normal pricing
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function CandidateCard({ ownerKey, c, onChanged }: { ownerKey: string; c: SjPricingCandidate; onChanged: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const o = c.offer;
+  return (
+    <div className={s.card}>
+      <div className={s.spread}>
+        <div className={s.row}>
+          <span className={s.time}>{c.pickupMs ? hhmm(c.pickupMs) : "–"}</span>
+          <span className={s.kind}>{c.matchType === "full_route" ? "on the way" : "with a detour"}{c.extraMiles !== null ? ` · +${miles(c.extraMiles)}` : ""}</span>
+        </div>
+        {o.offer ? <Pill tone="good">{gbp(o.priceGbp)}</Pill> : <Pill tone="grey">Normal fare</Pill>}
+      </div>
+      <p className={s.reason}>Uses {c.driveLabel}{c.override ? " · your price for this drive applies" : ""}</p>
+      <ul className={s.reason} style={{ paddingLeft: 18, marginBottom: 0 }}>
+        {[...o.explanation, ...(!o.offer && o.reason === "not_eligible" ? c.reasons.slice(1, 4) : [])].map((line) => (
+          <li key={line}>{line.charAt(0).toUpperCase() + line.slice(1)}</li>
+        ))}
+      </ul>
+      {c.driveKey ? (
+        editing ? (
+          <OverrideEditor
+            ownerKey={ownerKey}
+            candidate={c}
+            onSaved={() => {
+              setEditing(false);
+              onChanged();
+            }}
+          />
+        ) : (
+          <button type="button" className={`${s.btn} ${s.btnSmall}`} style={{ marginTop: 10 }} onClick={() => setEditing(true)} data-sj="edit-override">
+            {c.override ? "Change price for this drive" : "Set a price for this drive"}
+          </button>
+        )
+      ) : null}
+    </div>
+  );
+}
+
+function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; home: SjPlace | null; onChanged: () => void }) {
+  const [from, setFrom] = useState<SjStoredPlace | null>(null);
+  const [to, setTo] = useState<SjStoredPlace | null>(null);
+  const [date, setDate] = useState(todayYmd());
+  const [time, setTime] = useState("09:00");
+  const [vehicle, setVehicle] = useState<SjVehicleClass>("standard");
+  const [passengers, setPassengers] = useState(1);
+  const [suitcases, setSuitcases] = useState(1);
+  const [fare, setFare] = useState("");
+  const [result, setResult] = useState<SjPricingPreview | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const type: SjEnquiryType = from?.airportCode && !to?.airportCode ? "airport_collection" : to?.airportCode && !from?.airportCode ? "airport_dropoff" : "standard";
+
+  const run = async () => {
+    if (!from || !to) return setError("Choose where the passenger starts and finishes.");
+    setBusy(true);
+    setError("");
+    try {
+      const entered = Number(fare);
+      setResult(
+        await smartJourneyApi.pricingPreview(ownerKey, {
+          from,
+          to,
+          date,
+          time,
+          type,
+          vehicle,
+          passengers,
+          suitcases,
+          ...(fare.trim() && Number.isFinite(entered) && entered > 0 ? { normalFareGbp: entered } : {}),
+        }),
+      );
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const best = result?.offer ?? null;
+  return (
+    <>
+      <section className={s.card}>
+        <h3 className={s.cardTitle}>What would a customer pay?</h3>
+        <p className={s.muted} style={{ marginBottom: 12 }}>
+          Try a journey against your diary and these prices. Preview only: customers are not offered Smart Journey prices until you approve the next stage.
+        </p>
+        <PlacePicker id="price-from" label="Passenger pickup" value={from} onChange={setFrom} home={home} />
+        <PlacePicker id="price-to" label="Passenger drop-off" value={to} onChange={setTo} home={home} />
+        <div className={s.twoCol}>
+          <label className={s.field}>
+            <span className={s.fieldLabel}>Date</span>
+            <input className={s.input} type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+          </label>
+          <label className={s.field}>
+            <span className={s.fieldLabel}>{type === "airport_collection" ? "Flight landing time" : "Pickup time"}</span>
+            <input className={s.input} type="time" value={time} onChange={(e) => setTime(e.target.value)} />
+          </label>
+        </div>
+        <label className={s.field}>
+          <span className={s.fieldLabel}>Vehicle</span>
+          <select className={s.select} value={vehicle} onChange={(e) => setVehicle(e.target.value as SjVehicleClass)}>
+            {VEHICLES.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className={s.twoCol}>
+          <label className={s.field}>
+            <span className={s.fieldLabel}>Passengers</span>
+            <input className={s.input} type="number" inputMode="numeric" min={1} max={16} value={passengers} onChange={(e) => setPassengers(Number(e.target.value))} />
+          </label>
+          <label className={s.field}>
+            <span className={s.fieldLabel}>Suitcases</span>
+            <input className={s.input} type="number" inputMode="numeric" min={0} max={16} value={suitcases} onChange={(e) => setSuitcases(Number(e.target.value))} />
+          </label>
+        </div>
+        <label className={s.field}>
+          <span className={s.fieldLabel}>Normal fare (optional)</span>
+          <input className={s.input} type="number" inputMode="decimal" min={0} step={0.01} value={fare} onChange={(e) => setFare(e.target.value)} placeholder="Leave blank to use the website price" />
+          <span className={s.fieldHint}>Blank uses your website quote tool, exactly as a customer would get it.</span>
+        </label>
+        <button type="button" className={`${s.btn} ${s.btnPrimary}`} style={{ width: "100%" }} disabled={busy || !from || !to} onClick={run} data-sj="price-preview">
+          {busy ? "Working it out…" : "Show the price"}
+        </button>
+      </section>
+      {error ? <Notice kind="error">{error}</Notice> : null}
+      {result ? (
+        <>
+          <section className={s.card} data-sj="price-result">
+            <span className={s.fieldLabel}>Normal fare {result.fare.source === "entered" ? "(entered)" : "(website price)"}</span>
+            <div className={s.metricValue} style={{ fontSize: 20 }}>{gbp(result.fare.normalFareGbp)}</div>
+            {best ? (
+              <>
+                <span className={s.fieldLabel} style={{ marginTop: 10, display: "block" }}>Smart Journey price</span>
+                <div className={s.metricValue} style={{ fontSize: 28, color: "#16803C" }}>{gbp(best.priceGbp)}</div>
+                <p className={s.reason}>
+                  Saves {gbp(best.savingGbp)} ({best.savingPercent}%)
+                  {best.pickupMs ? ` · pickup ${hhmm(best.pickupMs)}${best.shiftMinutes ? ` (${best.shiftMinutes > 0 ? `${mins(best.shiftMinutes)} later` : `${mins(-best.shiftMinutes)} earlier`} than asked)` : ""}` : ""} · leaves {gbp(best.contributionGbp)} after extra costs
+                </p>
+              </>
+            ) : (
+              <p className={s.reason} style={{ marginTop: 8 }}>{result.reason} The customer would see the normal fare.</p>
+            )}
+          </section>
+          {result.candidates.length ? <h3 className={s.sectionLabel}>Each fitting drive</h3> : null}
+          {result.candidates.map((c) => (
+            <CandidateCard
+              key={`${c.movementId}-${c.pickupMs}`}
+              ownerKey={ownerKey}
+              c={c}
+              onChanged={() => {
+                onChanged();
+                void run();
+              }}
+            />
+          ))}
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function PricingView({ ownerKey, home }: { ownerKey: string; home: SjPlace | null }) {
+  const [data, setData] = useState<SjPricingResponse | null>(null);
+  const [values, setValues] = useState<SjPricingSettings | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [error, setError] = useState("");
+
+  const load = useCallback(() => {
+    smartJourneyApi
+      .pricing(ownerKey)
+      .then((r) => {
+        setData(r);
+        setValues(r.settings);
+      })
+      .catch((e) => setError(errorText(e)));
+  }, [ownerKey]);
+  useEffect(load, [load]);
+
+  const save = async (body: Parameters<typeof smartJourneyApi.savePricing>[1], ok: string) => {
+    setBusy(true);
+    setError("");
+    setMsg("");
+    try {
+      const r = await smartJourneyApi.savePricing(ownerKey, { ...body, ...(data ? { ifVersion: data.version } : {}) });
+      setData((d) => ({ ...(d ?? r), ...r }));
+      setValues(r.settings);
+      setMsg(ok);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!values || !data) return error ? <Notice kind="error">{error}</Notice> : <p className={s.empty}>Loading…</p>;
+  const set = <K extends keyof SjPricingSettings>(k: K, v: SjPricingSettings[K]) => setValues((x) => (x ? { ...x, [k]: v } : x));
+  const setVehicle = (k: "minimumFareGbp" | "runningCostPerMileGbp", c: SjVehicleClass, n: number) => setValues((x) => (x ? { ...x, [k]: { ...x[k], [c]: n } } : x));
+  const overrides = Object.entries(data.overrides);
+
+  return (
+    <>
+      <PricingPreviewCard ownerKey={ownerKey} home={home} onChanged={load} />
+
+      {msg ? <Notice kind="success">{msg}</Notice> : null}
+      {error ? <Notice kind="error">{error}</Notice> : null}
+
+      <section className={s.card} data-sj="pricing-discounts">
+        <h3 className={s.cardTitle}>Discounts</h3>
+        <p className={s.muted} style={{ marginBottom: 10 }}>Taken off the normal fare. Airport charges are never discounted.</p>
+        <label className={s.field}>
+          <span className={s.fieldLabel}>Passenger on the way</span>
+          <MoneyInput label="Full-route discount" value={values.fullRouteDiscountPercent} onChange={(n) => set("fullRouteDiscountPercent", n)} suffix="% off" />
+          <span className={s.fieldHint}>They cover (nearly) the whole empty drive.</span>
+        </label>
+        <label className={s.field}>
+          <span className={s.fieldLabel}>Passenger with a detour</span>
+          <MoneyInput label="Partial-route discount" value={values.partialRouteDiscountPercent} onChange={(n) => set("partialRouteDiscountPercent", n)} suffix="% off" />
+        </label>
+        <label className={s.field}>
+          <span className={s.fieldLabel}>Never more than</span>
+          <MoneyInput label="Maximum discount" value={values.maxDiscountPercent} onChange={(n) => set("maxDiscountPercent", n)} suffix="% off" />
+          <span className={s.fieldHint}>Applies to your own drive prices too.</span>
+        </label>
+      </section>
+
+      <section className={s.card} data-sj="pricing-vehicles">
+        <h3 className={s.cardTitle}>Minimum fares and running costs</h3>
+        <p className={s.muted} style={{ marginBottom: 10 }}>Running cost is fuel and wear for each extra mile the detour adds.</p>
+        {VEHICLES.map((v) => (
+          <div key={v.id} className={s.field}>
+            <span className={s.fieldLabel}>{v.label}</span>
+            <div className={s.twoCol}>
+              <label>
+                <span className={s.fieldHint} style={{ marginTop: 0 }}>Minimum fare</span>
+                <MoneyInput label={`${v.label} minimum fare`} value={values.minimumFareGbp[v.id]} onChange={(n) => setVehicle("minimumFareGbp", v.id, n)} />
+              </label>
+              <label>
+                <span className={s.fieldHint} style={{ marginTop: 0 }}>Per extra mile</span>
+                <MoneyInput label={`${v.label} running cost per mile`} value={values.runningCostPerMileGbp[v.id]} onChange={(n) => setVehicle("runningCostPerMileGbp", v.id, n)} step={0.01} />
+              </label>
+            </div>
+          </div>
+        ))}
+      </section>
+
+      <section className={s.card} data-sj="pricing-contribution">
+        <h3 className={s.cardTitle}>What each journey must earn</h3>
+        <div className={s.field}>
+          <span className={s.fieldLabel}>Card processing fee</span>
+          <div className={s.twoCol}>
+            <label>
+              <span className={s.fieldHint} style={{ marginTop: 0 }}>Percentage</span>
+              <MoneyInput label="Card fee percentage" value={values.cardFeePercent} onChange={(n) => set("cardFeePercent", n)} step={0.01} suffix="%" />
+            </label>
+            <label>
+              <span className={s.fieldHint} style={{ marginTop: 0 }}>Per payment</span>
+              <MoneyInput label="Card fee per payment" value={values.cardFeeFixedGbp} onChange={(n) => set("cardFeeFixedGbp", n)} step={0.01} />
+            </label>
+          </div>
+          <span className={s.fieldHint}>Counted as a cost of each Smart Journey booking.</span>
+        </div>
+        <label className={s.field}>
+          <span className={s.fieldLabel}>Minimum contribution</span>
+          <MoneyInput label="Minimum contribution" value={values.minimumContributionGbp} onChange={(n) => set("minimumContributionGbp", n)} step={0.5} />
+          <span className={s.fieldHint}>Left over after the extra running cost, airport charges, tolls and the card fee.</span>
+        </label>
+        <label className={s.field}>
+          <span className={s.fieldLabel}>Smallest saving worth offering</span>
+          <MoneyInput label="Minimum saving" value={values.minimumSavingGbp} onChange={(n) => set("minimumSavingGbp", n)} step={0.5} />
+          <span className={s.fieldHint}>Below this, the customer simply sees the normal fare.</span>
+        </label>
+      </section>
+
+      <div className={s.actions} style={{ marginBottom: 14 }}>
+        <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={busy} onClick={() => save({ settings: values }, "Pricing saved.")} data-sj="save-pricing">
+          Save pricing
+        </button>
+        {data.defaults ? (
+          <button type="button" className={s.btn} disabled={busy} onClick={() => save({ settings: data.defaults }, "Back to the starting values.")}>
+            Reset to starting values
+          </button>
+        ) : null}
+      </div>
+
+      <section className={s.card} data-sj="pricing-overrides">
+        <h3 className={s.cardTitle}>Your prices for single drives</h3>
+        {overrides.length ? (
+          overrides.map(([key, o]) => (
+            <div key={key} className={s.spread} style={{ padding: "8px 0", borderTop: "1px solid rgba(7,28,56,0.08)" }}>
+              <span>
+                <span className={s.fieldLabel}>{o.label ?? key}</span>
+                <span className={s.fieldHint} style={{ marginTop: 0 }}>
+                  {o.noOffer
+                    ? "No offer"
+                    : [
+                        o.discountPercent !== undefined ? `${o.discountPercent}% off` : "",
+                        o.fixedFareGbp !== undefined ? `fixed ${gbp(o.fixedFareGbp)}` : "",
+                        o.minimumPriceGbp !== undefined ? `at least ${gbp(o.minimumPriceGbp)}` : "",
+                        o.extraCostsGbp ? `${gbp(o.extraCostsGbp)} tolls/other` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(", ")}
+                </span>
+              </span>
+              <button type="button" className={`${s.btn} ${s.btnSmall}`} disabled={busy} onClick={() => save({ override: { driveKey: key, clear: true } }, "Back to normal pricing for that drive.")}>
+                Remove
+              </button>
+            </div>
+          ))
+        ) : (
+          <p className={s.muted}>None yet. Set one from &ldquo;What would a customer pay?&rdquo; above.</p>
+        )}
+      </section>
+    </>
+  );
+}
+
 /* ---------------------------------------------------------------- main panel */
 
 export default function OwnerSmartJourneyPanel({ ownerKey }: { ownerKey: string }) {
@@ -1703,7 +2140,7 @@ export default function OwnerSmartJourneyPanel({ ownerKey }: { ownerKey: string 
           <h2 className={s.heroTitle}>Smart Journey</h2>
           <span className={s.ownerOnly}>Owner only</span>
         </div>
-        <p className={s.heroNote}>Where your car is going, the empty drives in between, and which passengers could fit. Planning only: no prices, offers or customer messages.</p>
+        <p className={s.heroNote}>Where your car is going, the empty drives in between, and which passengers could fit. Owner only: customers see no Smart Journey prices or offers until you switch them on.</p>
       </header>
 
       {error ? <Notice kind="error">{error}</Notice> : null}
@@ -1743,6 +2180,7 @@ export default function OwnerSmartJourneyPanel({ ownerKey }: { ownerKey: string 
           {tab === "check" ? <CheckView ownerKey={ownerKey} home={home} initialDate={checkDate} settings={data.settings} onSaved={() => setRefresh((n) => n + 1)} /> : null}
           {tab === "saved" ? <SavedView ownerKey={ownerKey} refresh={refresh} /> : null}
           {tab === "journeys" ? <JourneysView ownerKey={ownerKey} home={home} onChanged={() => setRefresh((n) => n + 1)} /> : null}
+          {tab === "pricing" ? <PricingView ownerKey={ownerKey} home={home} /> : null}
           {tab === "settings" ? <SettingsView ownerKey={ownerKey} data={data} onSaved={(r) => setData(r)} /> : null}
         </>
       ) : null}

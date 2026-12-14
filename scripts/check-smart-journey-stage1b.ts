@@ -354,16 +354,18 @@ async function main() {
       "../shared/smart-journey-core",
       "../shared/smart-journey-diary",
       "../shared/smart-journey-match",
+      "../shared/smart-journey-pricing", // Stage 2b: owner-only pricing settings and preview
       "../shared/smart-journey-records",
       "../shared/upcoming-jobs", // test-booking filter
       "./booking-settings-store", // read
       "./driver-auth", // owner check
+      "./main-quote-pricing", // Stage 2b preview: reads the normal website fare (never changes it)
       "./operating-base",
       "./paid-booking-store", // read
       "./short-notice-store", // read
       "./smart-ops-store", // read
       "./tracking-store", // read
-    ].sort(), "only reading helpers are imported: no pricing, quote, payment, message, Empty Run or Smart Return code");
+    ].sort(), "only reading helpers and the Stage 2b owner pricing are imported: no payment, message, booking, Empty Run or Smart Return code");
     const code = src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
     for (const call of ["savePaidBookingRecord", "saveTrackingJob", "saveBookingSettings", "saveSmartOpsState", "delete(", "fetch("]) {
       assert.ok(!code.includes(call), `the routes never call ${call}`);

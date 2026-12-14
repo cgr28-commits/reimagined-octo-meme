@@ -202,7 +202,12 @@ async function main() {
     );
     assert.ok(!/fetch\(/.test(panel), "the panel makes no calls of its own");
     assert.ok([...api.matchAll(/fetch\(`([^`]+)`/g)].every((m) => m[1].startsWith("${WORKER_BASE}/owner/smart-journey/")), "the API client only calls /owner/smart-journey/");
-    assert.ok(!/£|discount price|special price/i.test(panel), "no prices or discounts on the dashboard");
+    // Stage 2b: prices appear only on the owner's Pricing tab (a preview; customers see none of it).
+    const pricingStart = panel.indexOf("/* ---------------------------------------------------------------- pricing (Stage 2b) */");
+    const pricingEnd = panel.indexOf("/* ---------------------------------------------------------------- main panel */");
+    assert.ok(pricingStart > 0 && pricingEnd > pricingStart, "the Pricing tab is its own section");
+    const outsidePricing = panel.slice(0, pricingStart) + panel.slice(pricingEnd);
+    assert.ok(!/£|discount price|special price/i.test(outsidePricing), "no prices or discounts on the dashboard outside the owner's Pricing tab");
     assert.match(panel, /block that time in Availability as well/, "the form warns that availability must be blocked separately");
     assert.match(panel, /Planning assumptions, not\s+guarantees|planning assumptions, not guarantees/i, "airport timings are labelled as assumptions");
     assert.ok(!/window\.(confirm|alert|prompt)\(/.test(panel), "no browser dialogs");

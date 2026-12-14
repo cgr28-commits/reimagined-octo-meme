@@ -8,6 +8,11 @@
  *   /owner/smart-journey/check          POST               check an enquiry (read-only)
  *   /owner/smart-journey/opportunities  GET, POST, PATCH   saved and archived opportunities
  *   /owner/smart-journey/route          GET                a road-route sketch (points only)
+ *   /owner/smart-journey/pricing        GET, POST          Stage 2b pricing settings and per-drive overrides
+ *   /owner/smart-journey/pricing/preview POST              what a customer would be offered (read-only)
+ *
+ * Stage 2b pricing is owner-only: it is stored and previewed here and nothing else reads it.
+ * No customer quote, checkout, message or payment uses a Smart Journey price until Stage 2c.
  *
  * Smart Journey is OFF until the owner switches it on (settings "activated"). While off, the
  * dashboard shows only the switch; the routes still answer the owner (owner key) so the switch
@@ -57,9 +62,31 @@ import {
   type SjSavedOpportunity,
   type SjStoredChoice,
 } from "../shared/smart-journey-records";
+import {
+  bestSmartJourneyOffer,
+  DEFAULT_SJ_PRICING_SETTINGS,
+  driveKeyOf,
+  normalizeSjPricingOverride,
+  normalizeSjPricingSettings,
+  priceSmartJourneyLeg,
+  SJ_VEHICLE_CLASSES,
+  SJ_VEHICLE_LABELS,
+  vehicleClassOf,
+  type SjPricingOverride,
+  type SjPricingSettings,
+  type SjVehicleClass,
+} from "../shared/smart-journey-pricing";
+import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv, type MainQuoteResult } from "./main-quote-pricing";
 
 export type SmartJourneyEnv = DriverAuthEnv & { TRACKING_STORE: KVNamespace };
-export type SmartJourneyDeps = { now?: () => Date; routes?: SjRouteProvider; newId?: () => string; fetchImpl?: typeof fetch };
+export type SmartJourneyDeps = {
+  now?: () => Date;
+  routes?: SjRouteProvider;
+  newId?: () => string;
+  fetchImpl?: typeof fetch;
+  /** Tests: the normal website fare (defaults to the real quote tool, in-process). */
+  normalFare?: (body: Record<string, unknown>) => Promise<MainQuoteResult>;
+};
 type Result = { status: number; body: unknown };
 
 export const SMART_JOURNEY_PREFIX = "smart-journey:";
@@ -67,6 +94,15 @@ export const SJ_SETTINGS_KEY = "smart-journey:settings:v1";
 export const SJ_JOURNEYS_KEY = "smart-journey:journeys:v1";
 export const SJ_CHOICES_KEY = "smart-journey:choices:v1";
 export const SJ_OPPORTUNITIES_KEY = "smart-journey:opportunities:v1";
+export const SJ_PRICING_KEY = "smart-journey:pricing:v1";
+const SJ_MAX_OVERRIDES = 500;
+
+type SjPricingDoc = { settings: SjPricingSettings; overrides: Record<string, SjPricingOverride> };
+
+async function readPricing(store: KVNamespace): Promise<Doc<SjPricingDoc>> {
+  const doc = await readDoc<SjPricingDoc>(store, SJ_PRICING_KEY, { settings: { ...DEFAULT_SJ_PRICING_SETTINGS }, overrides: {} });
+  return { version: doc.version, items: { settings: normalizeSjPricingSettings(doc.items.settings), overrides: doc.items.overrides ?? {} } };
+}
 const MAX_RANGE_DAYS = 31;
 
 /** Shown with settings and diaries: the airport figures are planning assumptions only. */
@@ -76,7 +112,7 @@ export const AVAILABILITY_WARNING =
   "Smart Journey never changes customer availability. If this commitment means you cannot take bookings at that time, block it in Availability as well.";
 
 export function isOwnerSmartJourneyPath(pathname: string): boolean {
-  return /^\/(api\/)?owner\/smart-journey\/(settings|journeys|choices|diary|check|opportunities|route)$/.test(pathname);
+  return /^\/(api\/)?owner\/smart-journey\/(settings|journeys|choices|diary|check|opportunities|route|pricing|pricing\/preview)$/.test(pathname);
 }
 
 type Doc<T> = { version: number; items: T };
@@ -425,6 +461,110 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
       await writeDoc(store, SJ_OPPORTUNITIES_KEY, doc, undefined);
       return { status: 200, body: { opportunity: o } };
     }
+  }
+
+  // Stage 2b pricing: settings and per-drive overrides (owner-only)
+  if (route === "pricing") {
+    const doc = await readPricing(store);
+    if (request.method === "GET") {
+      return {
+        status: 200,
+        body: { version: doc.version, settings: doc.items.settings, overrides: doc.items.overrides, defaults: DEFAULT_SJ_PRICING_SETTINGS, vehicles: SJ_VEHICLE_LABELS },
+      };
+    }
+    if (request.method === "POST") {
+      if (body.settings && typeof body.settings === "object") {
+        doc.items.settings = normalizeSjPricingSettings({ ...doc.items.settings, ...(body.settings as object) });
+      }
+      if (body.override && typeof body.override === "object") {
+        const r = normalizeSjPricingOverride(body.override, now);
+        if (!r.ok) return { status: 422, body: { errors: r.errors } };
+        const { [r.key]: _old, ...rest } = doc.items.overrides;
+        void _old;
+        if (r.override && Object.keys(rest).length >= SJ_MAX_OVERRIDES) return { status: 409, body: { error: `Up to ${SJ_MAX_OVERRIDES} drive overrides.` } };
+        doc.items.overrides = r.override ? { ...rest, [r.key]: r.override } : rest;
+      }
+      const saved = await writeDoc(store, SJ_PRICING_KEY, doc, body.ifVersion);
+      if (!saved) return { status: 409, body: { error: "Pricing changed since you opened it. Reload and try again." } };
+      return { status: 200, body: { version: saved.version, settings: saved.items.settings, overrides: saved.items.overrides } };
+    }
+  }
+
+  // Stage 2b preview: what a customer would be offered for an enquiry (read-only, nothing is saved or sent)
+  if (route === "pricing/preview" && request.method === "POST") {
+    const parsed = normalizeEnquiry(body.enquiry ?? body);
+    if (!parsed.ok) return { status: 422, body: { errors: parsed.errors } };
+    const passengers = Math.min(16, Math.max(1, Math.round(Number(body.passengers ?? 1)) || 1));
+    const suitcases = Math.min(16, Math.max(0, Math.round(Number(body.suitcases ?? 0)) || 0));
+    const requestedVehicle = SJ_VEHICLE_CLASSES.includes(body.vehicle as SjVehicleClass) ? (body.vehicle as SjVehicleClass) : "standard";
+    const [built, pricing] = await Promise.all([buildOwnerDiary(env, parsed.enquiry.date, parsed.enquiry.date, deps), readPricing(store)]);
+    const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry: enquiryOf(parsed.enquiry, parsed.label), settings: built.settings, routes: built.routes, blocked: built.blocked });
+    if (result.enquiryBlockedReason) return { status: 200, body: { offer: null, reason: `Not offerable: ${result.enquiryBlockedReason}.`, candidates: [] } };
+
+    // The normal fare: given by the owner, or the website quote tool exactly as a customer gets it.
+    let fare: { normalFareGbp: number; airportChargesGbp: number; vehicle: SjVehicleClass; source: "entered" | "quote_tool" };
+    const entered = Number(body.normalFareGbp);
+    if (Number.isFinite(entered) && entered > 0) {
+      fare = { normalFareGbp: entered, airportChargesGbp: Math.max(0, Number(body.airportChargesGbp) || 0), vehicle: requestedVehicle, source: "entered" };
+    } else {
+      const e = parsed.enquiry;
+      const airport = e.from.airportCode ?? e.to.airportCode ?? null;
+      const quoteBody = mainQuoteRequestBody({
+        pickupAddress: e.from.label,
+        dropoffAddress: e.to.label,
+        ...(airport ? { airportCode: airport, fromAirport: Boolean(e.from.airportCode) } : {}),
+        returnJourney: false,
+        outboundDate: e.date,
+        outboundTime: e.time,
+        passengers,
+        suitcases,
+        vehicleChoice: requestedVehicle === "seven_seater" ? "Minibus" : requestedVehicle === "estate" ? "Estate" : requestedVehicle === "business" ? "Business Class" : "Saloon",
+      });
+      const quoted = await (deps.normalFare ?? ((b) => priceWithMainQuoteTool(b, env as unknown as MainQuoteEnv, { forwardAuthFrom: request })))(quoteBody);
+      if (!quoted.ok) return { status: 200, body: { offer: null, reason: `No normal fare: ${quoted.message}`, candidates: [] } };
+      fare = { normalFareGbp: quoted.amount, airportChargesGbp: quoted.airportFixedCostsGbp ?? 0, vehicle: quoted.vehicleType ? vehicleClassOf(quoted.vehicleType) : requestedVehicle, source: "quote_tool" };
+    }
+
+    const byId = new Map(built.diary.movements.map((m) => [m.id, m]));
+    const candidates = result.matches
+      .filter((m) => m.pickupMs !== null)
+      .map((m) => {
+        const movement = byId.get(m.movementId);
+        const driveKey = movement ? driveKeyOf(movement) : null;
+        const override = driveKey ? pricing.items.overrides[driveKey] ?? null : null;
+        return {
+          movementId: m.movementId,
+          driveKey,
+          driveLabel: movement ? `${movement.from.label} → ${movement.to.label}` : m.movementId,
+          rating: m.rating,
+          matchType: m.matchType,
+          pickupMs: m.pickupMs,
+          shiftMinutes: m.shiftMinutes,
+          extraMiles: m.extraMiles,
+          reasons: m.reasons,
+          override,
+          offer: priceSmartJourneyLeg({ settings: pricing.items.settings, match: m, fare, override }),
+        };
+      });
+    const best = bestSmartJourneyOffer(candidates);
+    return {
+      status: 200,
+      body: {
+        fare,
+        offer: best ? { ...best.offer, movementId: best.movementId, driveKey: best.driveKey, pickupMs: best.pickupMs, shiftMinutes: best.shiftMinutes } : null,
+        reason: best
+          ? null
+          : !candidates.length
+            ? "No empty drive fits this journey."
+            : candidates.some((c) => !c.offer.offer && c.offer.reason === "no_saving")
+              ? "No fitting drive gives a big enough saving after your floors."
+              : candidates.every((c) => !c.offer.offer && c.offer.reason === "override_no_offer")
+                ? "You set the fitting drive to no offer."
+                : "No fitting drive is a Good, confirmed fit yet.",
+        candidates,
+        note: "Owner preview only. Customers are not offered Smart Journey prices until Stage 2c is approved.",
+      },
+    };
   }
 
   // Road-route sketch (owner-only, read-only)

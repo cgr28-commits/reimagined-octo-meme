@@ -1115,6 +1115,7 @@ async function main() {
         "claude/smart-journey-stage1b",
         "claude/smart-journey-stage1c",
         "claude/smart-journey-stage2a",
+        "claude/smart-journey-stage2b",
         "codex/belfast-city-airport-seo",
         "codex/belfast-international-airport-seo",
         "codex/compact-cookie-banner",
