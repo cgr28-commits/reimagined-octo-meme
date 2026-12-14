@@ -5,7 +5,8 @@
  * WhatsApp form can't be sent, or the caller would rather do it themselves), she can send
  * our website quote page — only after the caller agrees. No price or quote is needed.
  *
- * Body (fonio may wrap it in parameters/args/data): { channel?, mobile?, email?, name?, pickup?, dropoff? }
+ * Body (fonio may wrap it in parameters/args/data): { channel?, mobile?, email?, name?, pickup?, dropoff?,
+ *   callerNumber ({{personNumber}}, set by fonio), numberSource?, confirmToken? } — see voice-recipient.ts.
  * - channel `whatsapp` (default when a mobile is given): the approved mat_call_followup template
  *   (it already carries the "Get my price" website button and works for callers who have
  *   never messaged us). It shares the after-call follow-up's once-a-day key, and marks the
@@ -19,7 +20,8 @@
  * Olivia reads out the website address instead.
  */
 import { markVoiceLinkSent } from "./voice-followup";
-import { sendCallFollowUpWhatsApp, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
+import { sendCallFollowUpWhatsApp, type WhatsAppTemplateEnv } from "./whatsapp-templates";
+import { checkVoiceRecipient, voiceWhatsAppMobile } from "./voice-recipient";
 import { sendEmail, type WorkerEmailEnv } from "./worker-email";
 
 export const VOICE_WEBSITE_URL = "https://www.myairporttaxini.co.uk/?src=call#quote";
@@ -60,9 +62,6 @@ function linkChannel(raw: string, hasMobile: boolean, hasEmail: boolean): "whats
   return !hasMobile && hasEmail ? "email" : "whatsapp";
 }
 
-function isPlausibleEmail(value: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) && value.length <= 120;
-}
 
 function enquiryLabel(pickup: string, dropoff: string): string {
   const place = (s: string) => s.split(",")[0]!.trim().slice(0, 60);
@@ -95,19 +94,27 @@ export async function handleVoiceWebsiteLink(request: Request, env: Env, now = n
   // No store means no limits can be kept: never send, just read the address out.
   if (!store) return reply({ ok: false, sent: false, say: SAY_WEBSITE_ALOUD });
   const input = readInput(await request.json().catch(() => null));
-  const mobile = field(input, ["mobile", "phone", "whatsapp", "fromNumber"]);
-  const email = field(input, ["email"]).toLowerCase();
+  const rawMobile = field(input, ["mobile", "phone", "whatsapp"]);
+  const rawEmail = field(input, ["email"]).toLowerCase();
   const name = field(input, ["name", "customerName"]).slice(0, 40);
   const pickup = field(input, ["pickup"]).slice(0, 120);
   const dropoff = field(input, ["dropoff", "destination"]).slice(0, 120);
-  const to = whatsAppRecipient(mobile.replace(/[^\d+]/g, "") || mobile);
-  const emailOk = isPlausibleEmail(email);
-  const channel = linkChannel(field(input, ["channel", "sendVia", "preferredChannel"]), Boolean(to), emailOk);
+  const channel = linkChannel(field(input, ["channel", "sendVia", "preferredChannel"]), Boolean(rawMobile), Boolean(rawEmail));
+  // Recipient checked here, not left to the receptionist: genuine caller ID or a confirmed read-back.
+  const recipient = await checkVoiceRecipient(store, {
+    channel,
+    mobile: rawMobile,
+    email: rawEmail,
+    callerNumber: field(input, ["callerNumber", "fromNumber"]),
+    numberSource: field(input, ["numberSource"]),
+    confirmToken: field(input, ["confirmToken"]),
+  });
+  if (!recipient.ok) return reply(recipient.reply);
+  const to = recipient.mobile ?? "";
+  const callerTo = voiceWhatsAppMobile(field(input, ["callerNumber", "fromNumber"]));
 
   if (channel === "email") {
-    if (!emailOk) {
-      return reply({ ok: false, sent: false, missing: ["email"], say: "What's the best email address for the link?" });
-    }
+    const email = recipient.email!;
     const emailKey = `voice:website-link:email:${email}:${londonDay(now)}`;
     if (await store.get(emailKey)) {
       return reply({ ok: true, sent: true, channel: "email", alreadySentToday: true, say: SENT_EMAIL_SAY });
@@ -139,24 +146,16 @@ export async function handleVoiceWebsiteLink(request: Request, env: Env, now = n
       return reply({
         ok: false,
         sent: false,
-        say: to
+        say: callerTo
           ? "I couldn't email that just now. Shall I send it on WhatsApp instead?"
           : `I couldn't email that just now. ${SAY_WEBSITE_ALOUD}`,
       });
     }
     await store.put(emailKey, now.toISOString(), { expirationTtl: 26 * 60 * 60 });
-    if (to) await markVoiceLinkSent(store, to).catch(() => undefined);
+    if (callerTo) await markVoiceLinkSent(store, callerTo).catch(() => undefined);
     return reply({ ok: true, sent: true, channel: "email", say: SENT_EMAIL_SAY });
   }
 
-  if (!to) {
-    return reply({
-      ok: false,
-      sent: false,
-      missing: ["mobile"],
-      say: "What's the best mobile for WhatsApp? Include the country code if it's not a UK 07 number — or I can email the link.",
-    });
-  }
   const dayKey = londonDay(now);
   if (!(await takeHourlySlot(store, now))) {
     console.log(JSON.stringify({ event: "voice_website_link_hourly_cap" }));

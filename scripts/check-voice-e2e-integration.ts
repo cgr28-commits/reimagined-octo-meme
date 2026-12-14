@@ -246,7 +246,7 @@ async function main() {
       new Request("https://w/voice/send-link", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ quoteId, mobile: "07700900123", name: "Sam Test" }),
+        body: JSON.stringify({ quoteId, mobile: "07700900123", callerNumber: "+447700900123", name: "Sam Test" }),
       }),
       { TRACKING_STORE: store as unknown as KVNamespace, VOICE_ENABLE_BOOKING_TOOLS: "1" },
     );
@@ -291,7 +291,7 @@ async function main() {
         new Request("https://w/voice/send-link", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ quoteId, mobile: "07700900123", name: "Sam Test" }),
+          body: JSON.stringify({ quoteId, mobile: "07700900123", callerNumber: "+447700900123", name: "Sam Test" }),
         }),
         {
           TRACKING_STORE: store2 as unknown as KVNamespace,
@@ -317,6 +317,7 @@ async function main() {
         body: JSON.stringify({
           quoteId,
           mobile: "+353871234567",
+          callerNumber: "+353871234567",
           name: "Sam Test",
           channel: "sms",
         }),
@@ -351,24 +352,24 @@ async function main() {
       return prevFetchEmail(input as never, init);
     }) as typeof fetch;
     try {
-      const emailRes = await handleVoiceSendLink(
+      const emailEnv = {
+        TRACKING_STORE: storeEmail as unknown as KVNamespace,
+        VOICE_ENABLE_BOOKING_TOOLS: "1",
+        EMAIL_ENABLED: "1",
+        RESEND_API_KEY: "re_test",
+      } as never;
+      const emailReq = (extra: Record<string, unknown> = {}) =>
         new Request("https://w/voice/send-link", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            quoteId,
-            email: "sam.test@example.com",
-            name: "Sam Test",
-            channel: "email",
-          }),
-        }),
-        {
-          TRACKING_STORE: storeEmail as unknown as KVNamespace,
-          VOICE_ENABLE_BOOKING_TOOLS: "1",
-          EMAIL_ENABLED: "1",
-          RESEND_API_KEY: "re_test",
-        } as never,
-      );
+          body: JSON.stringify({ quoteId, email: "sam.test@example.com", name: "Sam Test", channel: "email", ...extra }),
+        });
+      // Email is never sent on the first request: the tool reads it back and waits for a yes.
+      const readBack = await (await handleVoiceSendLink(emailReq(), emailEnv)).json();
+      assert.equal(readBack.ok, false);
+      assert.equal(readBack.needsConfirmation, true);
+      assert.match(readBack.say, /s a m dot t e s t at example dot com/);
+      const emailRes = await handleVoiceSendLink(emailReq({ confirmToken: readBack.confirmToken }), emailEnv);
       const emailed = await emailRes.json();
       assert.equal(emailed.ok, true);
       assert.equal(emailed.channel, "email");
