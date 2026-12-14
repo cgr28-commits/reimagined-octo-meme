@@ -20,8 +20,9 @@ import { parseHouseNumberPlaceId, withCallerHouseNumber } from "../shared/voice-
 import { createPricedQuickQuote } from "./quick-quote-handlers";
 import { consumeQuickQuoteCreateQuota } from "./quick-quote-store";
 import { checkWhatsAppAvailability, sendWhatsAppQuoteFormTo, type WhatsAppEnv } from "./whatsapp-handlers";
-import { sendQuoteLinkWhatsApp, tripWhen, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
+import { sendQuoteLinkWhatsApp, tripWhen, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 import { markVoiceLinkSent } from "./voice-followup";
+import { checkVoiceRecipient, cleanVoiceField, voiceWhatsAppMobile } from "./voice-recipient";
 import { voiceBookingToolsEnabled, VOICE_BOOKING_TOOLS_DISABLED_SAY } from "../shared/voice-live-gates";
 import { sendEmail, type WorkerEmailEnv } from "./worker-email";
 
@@ -238,9 +239,6 @@ function preferredLinkChannel(raw: unknown): "whatsapp" | "email" | "auto" {
   return "auto";
 }
 
-function isPlausibleEmail(value: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value) && value.length <= 120;
-}
 
 function afterLinkSay(sentLine: string): string {
   return `${sentLine} ${VOICE_BOOKING_AFTER_PAYMENT_SAY} ${VOICE_STAY_ON_LINE_ASK}`;
@@ -312,29 +310,34 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
   if (!memo) return reply({ ok: false, say: "That price has timed out. Let me get a fresh one, then I'll send the link." });
   if (!memo.bookingUrl) return reply({ ok: false, say: fallback });
 
-  const digits = mobile.replace(/[^\d+]/g, "");
-  const waTo = whatsAppRecipient(digits || mobile);
-  const emailOk = isPlausibleEmail(email);
+  // Recipient checked here, not left to the receptionist (owner, 14 Dec 2026): the caller's own
+  // caller ID, or a number / email the tool has read back and the caller confirmed.
+  const recipientChannel: "whatsapp" | "email" =
+    channel === "email" || (channel === "auto" && !cleanVoiceField(mobile) && Boolean(cleanVoiceField(email))) ? "email" : "whatsapp";
+  const recipient = await checkVoiceRecipient(store, {
+    channel: recipientChannel,
+    mobile,
+    email,
+    callerNumber: String(input.callerNumber ?? input.fromNumber ?? ""),
+    numberSource: String(input.numberSource ?? ""),
+    confirmToken: String(input.confirmToken ?? ""),
+  });
+  if (!recipient.ok) return reply(recipient.reply);
+  const waTo = recipient.mobile ?? "";
+  const callerWa = voiceWhatsAppMobile(String(input.callerNumber ?? input.fromNumber ?? ""));
 
-  if (channel === "email") {
-    if (!emailOk) {
-      return reply({
-        ok: false,
-        missing: ["email"],
-        say: "What's the best email address for the booking link?",
-      });
-    }
-    const mailed = await emailBookingLink(env, { email, name, memo, bookingUrl: memo.bookingUrl });
+  if (recipientChannel === "email") {
+    const mailed = await emailBookingLink(env, { email: recipient.email!, name, memo, bookingUrl: memo.bookingUrl });
     if (!mailed.ok) {
       console.log(JSON.stringify({ event: "voice_send_link_email_failed", error: mailed.error }));
       return reply({
         ok: false,
-        say: waTo
+        say: callerWa
           ? "I couldn't email that just now. Shall I send it on WhatsApp instead?"
           : "I couldn't email that just now. Could I try WhatsApp, or another email address?",
       });
     }
-    if (waTo) await markVoiceLinkSent(store, digits || waTo).catch(() => undefined);
+    if (callerWa) await markVoiceLinkSent(store, callerWa).catch(() => undefined);
     return reply({
       ok: true,
       channel: "email",
@@ -344,16 +347,7 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
     });
   }
 
-  if (channel === "whatsapp" || channel === "auto") {
-    if (!waTo) {
-      return reply({
-        ok: false,
-        missing: ["mobile"],
-        say: emailOk
-          ? "I need a mobile with the country code for WhatsApp, or I can email the link — which would you like?"
-          : "What's the best mobile for WhatsApp? Include the country code if it's not a UK 07 number — or I can email the link.",
-      });
-    }
+  if (recipientChannel === "whatsapp") {
     const sent = await sendQuoteLinkWhatsApp(env, {
       quoteId,
       customerName: name,
@@ -365,7 +359,7 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
       heldFor: memo.heldFor,
     });
     if (sent.sent || sent.reason === "already_sent") {
-      await markVoiceLinkSent(store, digits || waTo).catch(() => undefined);
+      await markVoiceLinkSent(store, waTo).catch(() => undefined);
       return reply({
         ok: true,
         channel: "whatsapp",
@@ -386,9 +380,7 @@ export async function handleVoiceSendLink(request: Request, env: Env & WhatsAppT
     return reply({
       ok: false,
       whatsappFailed: true,
-      say: emailOk
-        ? "WhatsApp didn't go through just now. Shall I email the link instead?"
-        : "WhatsApp didn't go through just now. Can I email the link instead, or try a different mobile?",
+      say: "WhatsApp didn't go through just now. Can I email the link instead, or try a different mobile?",
     });
   }
 
@@ -412,16 +404,16 @@ export async function handleVoiceQuoteForm(request: Request, env: Env & WhatsApp
   };
   if (!store) return reply(notSent);
   const input = readInput(await request.json().catch(() => null)) as Record<string, unknown>;
-  const mobile = String(input.mobile ?? input.phone ?? input.fromNumber ?? "").trim();
-  const to = whatsAppRecipient(mobile);
-  if (!to) {
-    return reply({
-      ok: false,
-      sent: false,
-      missing: ["mobile"],
-      say: "What's the mobile number you use for WhatsApp?",
-    });
-  }
+  // Recipient checked here, not left to the receptionist (owner, 14 Dec 2026).
+  const recipient = await checkVoiceRecipient(store, {
+    channel: "whatsapp",
+    mobile: String(input.mobile ?? input.phone ?? ""),
+    callerNumber: String(input.callerNumber ?? input.fromNumber ?? ""),
+    numberSource: String(input.numberSource ?? ""),
+    confirmToken: String(input.confirmToken ?? ""),
+  });
+  if (!recipient.ok) return reply(recipient.reply);
+  const to = recipient.mobile!;
   const sent = await sendWhatsAppQuoteFormTo(env, store, to, {
     pickup: String(input.pickup ?? "").trim().slice(0, 120),
     dropoff: String(input.dropoff ?? "").trim().slice(0, 120),

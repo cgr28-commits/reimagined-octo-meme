@@ -230,6 +230,33 @@ hasn't messaged us in the last 24 hours; `say` then asks for the postcode instea
 
 ---
 
+## 8x. Recipient checks on every sending tool (added 14 Dec 2026, owner-approved)
+
+Send Website Link, Send Quote Form and Send Booking Link check who they send to themselves
+(`workers/addresses/src/voice-recipient.ts`), instead of relying on the prompt. Each body also carries:
+
+```json
+{
+  "callerNumber": "{{personNumber}}",
+  "numberSource": "{{numberSource}}",
+  "confirmToken": "{{confirmToken}}"
+}
+```
+
+- `callerNumber` is fonio's own caller ID: the AI cannot set it. "The mobile you're calling from"
+  sends straight away only if it is a real UK, Irish or international mobile and equals `mobile`.
+  If it is missing, withheld, a landline or invalid, the tool replies `callerIdUnavailable` and
+  asks for their WhatsApp number.
+- Any other mobile, and every email: the first request sends **nothing**. It returns
+  `needsConfirmation: true`, a read-back in `say` ("Just to check, that's 07 84 31 69 09 3 — is that
+  right?", emails spelled out) and a one-time `confirmToken` (15 minutes). The caller hears the
+  read-back. Only on yes does the AI call again with the same details and that `confirmToken`.
+  A token only works for the number or email it was issued for, and only once.
+- Never sent: landlines, our own numbers (028 9602 2952, 07549 815538, 0333 057 0487), numbers
+  that are too short or long, unfilled placeholders, badly formed emails.
+
+---
+
 ## 8c. Send Website Link — during call (added 14 Dec 2026)
 
 - URL: `…/voice/website-link`
