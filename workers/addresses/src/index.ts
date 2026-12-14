@@ -28,6 +28,9 @@ import {
   ownerRequestPriceUrl,
 } from "./owner-request-link";
 import { indexEmptyRunCheckout, indexEmptyRunRequest, retryEmptyRunSourceActions } from "./empty-run-dependents";
+import { decideSmartJourneyCheckout, findSmartJourneyOffer, SJ_OFFER_GONE_MESSAGE, type SjCheckoutDecision } from "./smart-journey-offers";
+import { parseLondonLocalDateTime } from "../shared/uk-time";
+import { attachCheckout, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
 import { supersedeEarlierCheckouts } from "./supersede-checkout";
 import { processFlightWatch } from "./flight-watch-handlers";
 import {
@@ -682,6 +685,7 @@ import { isPositioningChargeActive, resolvePositioningChargeGbp } from "./positi
 import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
 import { handleOwnerSmartJourney, isOwnerSmartJourneyPath } from "./smart-journey-handlers";
 import { handleOwnerReservations, isOwnerReservationsPath } from "./booking-reservations-handlers";
+import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, handleOffersSwitch, handleReservationsActivation, scheduledManualJourneySync } from "./reservations-activation-handlers";
 import {
   emptyRunPreviewForced,
   evaluateEmptyRunSafely,
@@ -2351,6 +2355,8 @@ async function handlePaymentRequest(
   const quickQuoteIdRaw = String(body.quickQuoteId ?? "").trim();
   const savedQuoteTokenRaw = String(body.savedQuoteToken ?? "").trim();
   let amount = Number(body.amount);
+  // Smart Journey (Stage 2c): set only when the customer chose a valid Smart Journey fare.
+  let smartJourneyCheckout: Extract<SjCheckoutDecision, { ok: true }> | null = null;
   /** Client-reported website fare for audit only — never used as SumUp amount when a quote applies. */
   const clientStandardWebsiteAmount = Number(body.standardWebsiteAmount);
   const description = String(body.description ?? "").trim();
@@ -3083,6 +3089,19 @@ async function handlePaymentRequest(
         }
       }
     }
+    // Smart Journey (Stage 2c): an optional fare the customer chose instead of the normal quote.
+    // Checked again here; the price comes from the signed offer, never from the browser.
+    if (body.smartJourneyOffer != null) {
+      const sjDecision =
+        receiptClaims && !receiptClaims.emptyRun && !booking.returnJourney
+          ? await decideSmartJourneyCheckout(env as never, { token: body.smartJourneyOffer, receipt: receiptClaims, nowMs: Date.now() })
+          : ({ ok: false, reason: "no_receipt", message: SJ_OFFER_GONE_MESSAGE } as const);
+      if (!sjDecision.ok) {
+        console.warn(`[smart-journey] checkout refused: ${sjDecision.reason}`);
+        return json({ error: sjDecision.message, code: "smart_journey_unavailable" }, 409, origin);
+      }
+      smartJourneyCheckout = sjDecision;
+    }
     // Empty Run special price (Phase 0 safety fix). The signed receipt records what a special
     // price rests on. Before anything is charged, confirm the empty journey behind it still
     // exists: the booking that created it may have been cancelled or moved, the time may have
@@ -3710,6 +3729,8 @@ async function handlePaymentRequest(
         otherOfferApplied:
           returnOfferDiscountRate > 0 ||
           emptyRunAppliedToFare ||
+          // Smart Journey fares never stack with promo codes.
+          Boolean(smartJourneyCheckout) ||
           // Owner decision 4 Dec 2026: no promo code on top of the 5% return discount.
           promoReturnBlocked,
         journeyDates: [booking.tripDate, booking.returnJourney ? booking.returnDate : null],
@@ -3779,7 +3800,12 @@ async function handlePaymentRequest(
     });
     if (!optionalMeetGreet.ok) return json({ error: optionalMeetGreet.error }, 400, origin);
     const optionalMeetGreetFee = legacyAccess || airportContext.airportCode === "DUB" ? optionalMeetGreet.feeGbp : 0;
-    const serverFinalAmountGbp = Math.round((breakdown.finalAmountPayableGbp + optionalMeetGreetFee) * 100) / 100;
+    const standardFinalAmountGbp = Math.round((breakdown.finalAmountPayableGbp + optionalMeetGreetFee) * 100) / 100;
+    // Smart Journey replaces only the transfer price; optional extras stay at their normal price.
+    const serverFinalAmountGbp =
+      smartJourneyCheckout && receiptClaims
+        ? Math.round((standardFinalAmountGbp - receiptClaims.transferAmountGbp + smartJourneyCheckout.amountGbp) * 100) / 100
+        : standardFinalAmountGbp;
     // Customer must have been shown/agreed this exact final amount (consent + breakdown).
     // Never silently substitute a recalculated SumUp charge.
     const acceptedFinalRaw = Number(
@@ -3866,6 +3892,11 @@ async function handlePaymentRequest(
         : {}),
       // Owner record of a booking paid at an Empty Run special price (Phase 0).
       ...emptyRunBookingFields,
+      // Smart Journey: the agreed pickup time and price. Airport collections keep the flight's
+      // landing time as booked; the later meeting time is stored separately.
+      ...(smartJourneyCheckout
+        ? { tripDate: smartJourneyCheckout.tripDate, tripTime: smartJourneyCheckout.tripTime, smartJourney: smartJourneyCheckout.fields }
+        : {}),
     };
 
     const specialistPayPath = Boolean(
@@ -4121,9 +4152,28 @@ async function handlePaymentRequest(
           await movePromoReservation(env, promoReservation, `sn:${created.record.reference}`, promoHoldUntilPickup(booking));
         }
         const amountLabel = formatPaidAmount(created.record.amount);
+        // Shared reservations (Stage 2c): the request holds the time until the owner decides (or
+        // the pickup). If the time is already taken, no card is held and the owner is told.
+        const snPickupMs = parseLondonLocalDateTime(booking.tripDate, booking.tripTime)?.getTime() ?? Date.now();
+        const snReservation = await reserveForCheckout(env as never, {
+          booking,
+          reference: `${created.record.reference}-HOLD`,
+          channel: "short-notice-request",
+          stage: "requested",
+          holdMinutes: Math.max(5, Math.min(72 * 60, Math.round((snPickupMs - Date.now()) / 60_000) + 60)),
+        });
+        if (!snReservation.ok) {
+          await notifyOwnerPush(env as never, {
+            category: "bookings",
+            title: "Request clashes with a booking",
+            body: `${created.record.reference}: ${booking.tripDate} ${booking.tripTime} is already reserved. No card was held.`.slice(0, 140),
+            url: "/owner/?ui=mobile#bookings",
+          }).catch(() => undefined);
+        }
         // Stripe: hold the customer's card now; Approve charges it and confirms.
         let cardHoldUrl: string | undefined;
         if (
+          snReservation.ok &&
           env.TRACKING_STORE &&
           stripePaymentsActive(env, booking ?? null) &&
           env.STRIPE_SHORT_NOTICE_HOLDS?.trim().toLowerCase() !== "false"
@@ -4458,8 +4508,28 @@ async function handlePaymentRequest(
     }
 
     timing.validation = performance.now() - preparationStarted;
+    // An approved short-notice request being paid now: its request hold makes way for this payment.
+    if (shortNoticeReference && booking) await releaseCheckout(env as never, `${shortNoticeReference}-HOLD`, "short-notice approved, paying by link");
+    // Shared reservations (Stage 2c): claim the driver's and vehicle's time before any payment page
+    // exists. Off in production until approved; when enforced, no page is created without a claim.
+    const reservation = booking
+      ? await reserveForCheckout(env as never, {
+          booking,
+          reference: checkoutReference,
+          channel: smartJourneyCheckout ? "smart-journey" : shortNoticeToken ? "short-notice" : personalQuoteCode ? "personal-quote" : quickQuoteId ? "quick-quote" : savedQuoteToken ? "saved-quote" : a2aQuoteToken ? "a2a" : "website",
+          ...(smartJourneyCheckout ? { smartJourney: smartJourneyCheckout.claim, interval: smartJourneyCheckout.interval } : {}),
+        })
+      : null;
+    if (reservation && !reservation.ok) {
+      if (personalQuoteCode && personalQuoteReservationAttemptId) {
+        await clearPersonalQuoteReservation(env.TRACKING_STORE, personalQuoteCode, { attemptId: personalQuoteReservationAttemptId });
+      }
+      return json({ error: reservation.message, code: reservation.code === "offer_taken" || reservation.code === "offer_changed" ? "smart_journey_unavailable" : "reservation_unavailable" }, 409, origin);
+    }
+    const reservedPageSeconds = reservation?.ok && reservation.payableMinutes ? reservation.payableMinutes * 60 : undefined;
     const sumupStarted = performance.now();
     let checkout: Awaited<ReturnType<typeof createSumUpHostedCheckout>>;
+    let checkoutPayableUntilMs: number | null = null;
     let stripeHold = false;
     try {
       if (stripePaymentsActive(env, booking ?? null)) {
@@ -4480,7 +4550,9 @@ async function handlePaymentRequest(
           customerEmail: booking?.customerEmail,
           manualCapture: stripeHold,
           siteOrigin: new URL(redirectUrl).origin,
+          ...(reservedPageSeconds ? { expiresInSeconds: reservedPageSeconds } : {}),
         });
+        checkoutPayableUntilMs = stripeCheckout.expiresAtMs ?? null;
         checkout = {
           checkoutId: stripeCheckout.checkoutId,
           paymentUrl: stripeCheckout.paymentUrl,
@@ -4502,8 +4574,10 @@ async function handlePaymentRequest(
           attemptId: personalQuoteReservationAttemptId,
         });
       }
+      if (reservation?.ok) await releaseCheckout(env as never, checkoutReference, "payment page not created");
       throw error;
     }
+    if (reservation?.ok) await attachCheckout(env as never, reservation, checkout.checkoutId, checkoutPayableUntilMs);
 
     timing.sumup = performance.now() - sumupStarted;
     const persistenceStarted = performance.now();
@@ -5232,6 +5306,8 @@ async function releaseShortNoticeHoldForReference(
   try {
     const record = await getShortNoticeByReference(env.TRACKING_STORE, reference.trim());
     if (record?.cardHold) await releaseShortNoticeHold(env.TRACKING_STORE, record, reason);
+    // Shared reservations (Stage 2c): a declined request frees its time.
+    await releaseCheckout(env as never, `${reference.trim()}-HOLD`, `short-notice ${reason}`);
   } catch (error) {
     console.error("Short-notice hold release failed", reference, error instanceof Error ? error.message : "");
   }
@@ -5806,6 +5882,24 @@ export default {
       return handleQuoteCalculateRequest(request, origin, env);
     }
 
+    // Smart Journey (Stage 2c): an optional fare after the normal quote. Answers "no offer" whenever
+    // offers are off (always, in production, until approved); never changes the normal quote.
+    if (url.pathname === "/quote/smart-journey" || url.pathname === "/api/quote/smart-journey") {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, origin);
+      const sjBody = (await request.json().catch(() => null)) as { quoteReceipt?: unknown } | null;
+      const found = sjBody && (await allowBookingFunnelRequest(request, env).catch(() => true))
+        ? await Promise.race([
+            findSmartJourneyOffer(env as never, sjBody.quoteReceipt),
+            new Promise<{ offer: null; reason: string }>((resolve) => setTimeout(() => resolve({ offer: null, reason: "timeout" }), 8000)),
+          ])
+        : { offer: null, reason: "invalid" };
+      return new Response(JSON.stringify({ offer: found.offer }), {
+        status: 200,
+        headers: { ...corsHeaders(origin), "Content-Type": "application/json", "Cache-Control": "no-store" },
+      });
+    }
+
     if (
       (url.pathname === "/quote/availability" || url.pathname === "/api/quote/availability") &&
       (request.method === "POST" || request.method === "OPTIONS")
@@ -6154,6 +6248,15 @@ export default {
     }
 
     // Smart Journey Stage 2a: owner-only, read-only view of the booking reservations ledger.
+    // Smart Journey Stage 2c: reservation activation (owner) and the Smart Journey offers switch.
+    if (ACTIVATION_PATHS.has(url.pathname) || OFFERS_SWITCH_PATHS.has(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      const result = ACTIVATION_PATHS.has(url.pathname)
+        ? await handleReservationsActivation(request, env as never)
+        : await handleOffersSwitch(request, env as never);
+      return json(result.body, result.status, origin);
+    }
+
     if (isOwnerReservationsPath(url.pathname)) {
       const result = await handleOwnerReservations(request, env);
       return json(result.body, result.status, origin);
@@ -7557,6 +7660,8 @@ export default {
     configureStripe(env);
     configureShortNoticeDecisionCoordinator(env.SHORT_NOTICE_DECISION_COORDINATOR);
     await applyOwnerMorningStart(env.TRACKING_STORE);
+    // Shared reservations (Stage 2c): keep manual journeys protected 60 days ahead. Off in production.
+    await scheduledManualJourneySync(env as never, new Date());
     const cron = event.cron;
     // Driver portal housekeeping (expired offers, repeat alerts). Inert without a DRIVER_DB binding.
     if (env.DRIVER_DB) {

@@ -99,7 +99,7 @@ const SJ_MAX_OVERRIDES = 500;
 
 type SjPricingDoc = { settings: SjPricingSettings; overrides: Record<string, SjPricingOverride> };
 
-async function readPricing(store: KVNamespace): Promise<Doc<SjPricingDoc>> {
+export async function readPricing(store: KVNamespace): Promise<Doc<SjPricingDoc>> {
   const doc = await readDoc<SjPricingDoc>(store, SJ_PRICING_KEY, { settings: { ...DEFAULT_SJ_PRICING_SETTINGS }, overrides: {} });
   return { version: doc.version, items: { settings: normalizeSjPricingSettings(doc.items.settings), overrides: doc.items.overrides ?? {} } };
 }
@@ -277,6 +277,22 @@ function validRange(from: string, to: string): string | null {
   return null;
 }
 
+/** Stage 2c: manual journeys protect availability in the shared ledger (only when reservations are on). */
+async function syncLedgerAfterJourneyChange(env: SmartJourneyEnv, now: Date, changed: SjManualJourney[] = [], deleted = false): Promise<void> {
+  try {
+    const [{ syncManualJourneys, manualJourneyChanged }, { manualCommitments }] = await Promise.all([import("./booking-reservations-wiring"), import("./reservations-activation-handlers")]);
+    // Unpaid Smart Journey offers resting on a changed or deleted owner journey are withdrawn.
+    if (changed.length) {
+      const today = londonToday(now);
+      const ids = expandManualJourneys(changed, addDays(today, -1), addDays(today, 61)).map((c) => c.id);
+      await manualJourneyChanged(env as never, ids, deleted ? "cancelled" : "rescheduled");
+    }
+    await syncManualJourneys(env as never, await manualCommitments(env.TRACKING_STORE, now), now.getTime());
+  } catch (error) {
+    console.warn(`[smart-journey] ledger sync: ${error instanceof Error ? error.message : error}`);
+  }
+}
+
 // ── Routes ─────────────────────────────────────────────────────────────────────────────────
 
 export async function handleOwnerSmartJourney(request: Request, env: SmartJourneyEnv, deps: SmartJourneyDeps = {}): Promise<Result> {
@@ -325,15 +341,18 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
       doc.items = existing ? doc.items.map((j) => (j.id === existing.id ? result.journey : j)) : [...doc.items, result.journey];
       const saved = await writeDoc(store, SJ_JOURNEYS_KEY, doc, body.ifVersion);
       if (!saved) return { status: 409, body: { error: "The diary changed since you opened it. Reload and try again." } };
+      await syncLedgerAfterJourneyChange(env, now, existing ? [existing] : []);
       const warning = result.journey.kind === "planned_empty" ? undefined : AVAILABILITY_WARNING;
       return { status: request.method === "POST" ? 201 : 200, body: { version: saved.version, journey: result.journey, ...(warning ? { availabilityWarning: warning } : {}) } };
     }
     if (request.method === "DELETE") {
       const id = url.searchParams.get("id") ?? "";
       if (!doc.items.some((j) => j.id === id)) return { status: 404, body: { error: "That journey no longer exists." } };
+      const removed = doc.items.find((j) => j.id === id) ?? null;
       doc.items = doc.items.filter((j) => j.id !== id);
       const saved = await writeDoc(store, SJ_JOURNEYS_KEY, doc, url.searchParams.get("ifVersion") ?? undefined);
       if (!saved) return { status: 409, body: { error: "The diary changed since you opened it. Reload and try again." } };
+      await syncLedgerAfterJourneyChange(env, now, removed ? [removed] : [], true);
       return { status: 200, body: { version: saved.version, deleted: id } };
     }
   }

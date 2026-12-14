@@ -133,6 +133,8 @@ export type SjMovement = {
   discountEligible: boolean;
   /** An owner-confirmed planned empty drive: it does not depend on any booking. */
   standsAlone: boolean;
+  /** Owner-entered drives (planned empty, repositioning): the diary commitment id of the drive itself. */
+  ownId?: string | null;
   /** On the opportunities list (at least the list minimum). Shorter ones still match. */
   listed: boolean;
   /** London date the movement starts on. */
@@ -429,6 +431,7 @@ export async function buildSmartJourneyDiary(input: {
       });
       if (mv) {
         mv.plannedArriveMs = next.startMs + next.route.minutes * MIN;
+        mv.ownId = next.c.id;
       }
       here = next.c.to;
       freeFromMs = next.endMs;

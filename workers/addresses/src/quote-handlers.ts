@@ -219,7 +219,7 @@ function quoteRouteReuseKey(input: {
   ].join("\n");
 }
 
-async function resolveProtectedQuoteRoute(input: {
+export async function resolveProtectedQuoteRoute(input: {
   pickupAddress: string;
   dropoffAddress: string;
   pickupPlaceId: string | null;

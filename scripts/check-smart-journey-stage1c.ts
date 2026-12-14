@@ -201,7 +201,9 @@ async function main() {
       "the panel uses only Smart Journey, the address search and the airport list",
     );
     assert.ok(!/fetch\(/.test(panel), "the panel makes no calls of its own");
-    assert.ok([...api.matchAll(/fetch\(`([^`]+)`/g)].every((m) => m[1].startsWith("${WORKER_BASE}/owner/smart-journey/")), "the API client only calls /owner/smart-journey/");
+    assert.ok([...api.matchAll(/fetch\(`([^`]+)`/g)].every((m) => m[1].startsWith("${WORKER_BASE}/owner/smart-journey/") || m[1] === "${WORKER_BASE}${path}"), "the API client only calls owner routes");
+    // Stage 2c: the one other owner route it may call is reservation activation.
+    assert.deepEqual([...api.matchAll(/callRoot<[^>]+>\("([^"]+)"/g)].map((m) => m[1]).sort(), ["/owner/reservations/activation", "/owner/reservations/activation"]);
     // Stage 2b: prices appear only on the owner's Pricing tab (a preview; customers see none of it).
     const pricingStart = panel.indexOf("/* ---------------------------------------------------------------- pricing (Stage 2b) */");
     const pricingEnd = panel.indexOf("/* ---------------------------------------------------------------- main panel */");

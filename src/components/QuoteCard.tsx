@@ -193,6 +193,8 @@ import {
 import { QUOTE_REQUIRED_FIELD_MESSAGES } from "../../shared/quote-required-field-messages";
 import { planJourneyDirectionDependentReset } from "../../shared/quote-journey-direction";
 import { CustomerSmartAvailabilityBlocked } from "@/components/CustomerSmartAvailabilityBlocked";
+import { SmartJourneyOfferCard } from "@/components/SmartJourneyOfferCard";
+import { fetchSmartJourneyOffer, type SmartJourneyCustomerOffer } from "@/lib/smart-journey-offer-api";
 import { OwnerNoAvailabilityBlocked } from "@/components/OwnerNoAvailabilityBlocked";
 import {
   ROUTE_RECONFIRMATION_MESSAGE,
@@ -3446,6 +3448,30 @@ function QuoteCard({
     ? serverFareParts
     : null;
 
+  // Smart Journey (Stage 2c): an optional fare offered beside the normal quote. Asked for only
+  // with the signed receipt of the quote shown; the normal quote stays selected unless chosen.
+  const smartJourneyReceipt = !returnJourney ? currentServerFareParts?.quoteReceipt ?? null : null;
+  const [smartJourneyOffer, setSmartJourneyOffer] = useState<SmartJourneyCustomerOffer | null>(null);
+  const [smartJourneyChosen, setSmartJourneyChosen] = useState(false);
+  useEffect(() => {
+    setSmartJourneyOffer(null);
+    setSmartJourneyChosen(false);
+    if (!smartJourneyReceipt) return;
+    const controller = new AbortController();
+    void fetchSmartJourneyOffer(smartJourneyReceipt, controller.signal).then((offer) => {
+      if (!controller.signal.aborted) setSmartJourneyOffer(offer);
+    });
+    return () => controller.abort();
+  }, [smartJourneyReceipt]);
+  const smartJourneyAvailable =
+    smartJourneyOffer != null &&
+    !returnJourney &&
+    !appliedPromo &&
+    !appliedPersonalQuote &&
+    testChargeAmount == null &&
+    Date.parse(smartJourneyOffer.expiresAt) > Date.now();
+  const smartJourneyActive = smartJourneyAvailable && smartJourneyChosen;
+
   const previewSkipsServerQuote =
     isBrowserPricingPreview() && previewMinibusQueryEnabled();
   const mayPaintNumericFare = mayPaintAuthoritativeFare({
@@ -5191,7 +5217,12 @@ function QuoteCard({
       : mayPaintNumericFare
         ? (liveQuote?.amount ?? null)
         : null);
-  const paymentAmount = transferPaymentAmount == null ? null : Math.round((transferPaymentAmount + bookingMeetGreetCharge) * 100) / 100;
+  const standardPaymentAmount = transferPaymentAmount == null ? null : Math.round((transferPaymentAmount + bookingMeetGreetCharge) * 100) / 100;
+  // Smart Journey replaces only the transfer price; extras (terminal access, Meet & Greet) stay as quoted.
+  const paymentAmount =
+    smartJourneyActive && smartJourneyOffer && standardPaymentAmount != null
+      ? Math.round((standardPaymentAmount - smartJourneyOffer.normalFareGbp + smartJourneyOffer.priceGbp) * 100) / 100
+      : standardPaymentAmount;
   // A saved payment link is only offered for the same journey and price (see openCheckoutForJourney).
   const openCheckoutJourneyKey = buildOpenCheckoutJourneyKey({
     pickupAddress,
@@ -5269,12 +5300,14 @@ function QuoteCard({
       : null;
   const showDepositCashChoice =
     depositCashOffer?.eligible === true &&
-    !isAvailabilityRequest;
+    !isAvailabilityRequest &&
+    !smartJourneyActive;
   const selectedDepositCash =
     showDepositCashChoice && paymentMethod === PAYMENT_METHOD_DEPOSIT_CASH;
   // Pay a deposit now, balance by card 7 days before (pickup 30+ days away).
   const cardBalanceOffer =
     !appliedPersonalQuote &&
+    !smartJourneyActive &&
     testChargeAmount == null &&
     !isAvailabilityRequest &&
     paymentAmount != null &&
@@ -5541,6 +5574,7 @@ function QuoteCard({
               standardWebsiteAmount: liveQuote.amount,
             }
           : {}),
+        ...(smartJourneyActive && smartJourneyOffer ? { smartJourneyOffer: smartJourneyOffer.token } : {}),
         ...(showPaymentChoice
           ? {
               paymentMethod: effectivePaymentMethod,
@@ -5663,6 +5697,14 @@ function QuoteCard({
       }
       if (isPaymentVehicleUnavailableError(error)) {
         setPaymentError(error.message || PUBLIC_MINIBUS_UNAVAILABLE_MESSAGE);
+        setPaymentLoading(false);
+        return;
+      }
+      if ((error as { code?: unknown })?.code === "smart_journey_unavailable") {
+        // The optional fare has gone; the normal quote is selected again and nothing was charged.
+        setSmartJourneyChosen(false);
+        setSmartJourneyOffer(null);
+        setPaymentError((error as Error).message);
         setPaymentLoading(false);
         return;
       }
@@ -8124,7 +8166,9 @@ function QuoteCard({
             totalLabel={amountLabel ? `Total ${amountLabel}` : "Total TBC"}
             whenLine={
               tripDate && tripTime
-                ? `${formatBookingDate(tripDate)} · ${formatCustomerClock(tripTime) || tripTime}`
+                ? smartJourneyActive && smartJourneyOffer?.timeChanged && !smartJourneyOffer.airportCollection
+                  ? `${formatBookingDate(smartJourneyOffer.pickupDate)} · ${formatCustomerClock(smartJourneyOffer.pickupTime) || smartJourneyOffer.pickupTime} (Smart Journey)`
+                  : `${formatBookingDate(tripDate)} · ${formatCustomerClock(tripTime) || tripTime}`
                 : null
             }
             returnWhenLine={
@@ -8151,7 +8195,15 @@ function QuoteCard({
             }
           >
             {bookingMeetGreetActive ? <p className="mt-1 text-sm font-semibold" data-meet-greet-summary>Meet &amp; Greet: {formatMeetGreetGbp(bookingMeetGreetCharge)}</p> : null}
-            {renderPromoCodeField()}
+            {smartJourneyAvailable && smartJourneyOffer ? (
+              <SmartJourneyOfferCard
+                offer={smartJourneyOffer}
+                chosen={smartJourneyChosen}
+                onChoose={() => setSmartJourneyChosen(true)}
+                onUseNormal={() => setSmartJourneyChosen(false)}
+              />
+            ) : null}
+            {smartJourneyActive ? null : renderPromoCodeField()}
             {/* Desktop (1200px+) only: the fare breakdown beside the summary (vehicle fare,
                 airport access, return discount, total) — same breakdown as the quote. */}
             {openWebsiteFareBreakdown ? (

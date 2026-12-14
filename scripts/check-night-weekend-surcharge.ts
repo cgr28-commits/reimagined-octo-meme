@@ -491,7 +491,10 @@ const paymentSrc = fs.readFileSync(
 // Optional Meet & Greet is added after the discounted fare and time premium.
 // Keep verifying the server total and accepted-price guard used for SumUp.
 assert.match(paymentSrc, /const optionalMeetGreetFee = legacyAccess \|\| airportContext\.airportCode === "DUB" \? optionalMeetGreet\.feeGbp : 0/);
-assert.match(paymentSrc, /const serverFinalAmountGbp = Math\.round\(\(breakdown\.finalAmountPayableGbp \+ optionalMeetGreetFee\) \* 100\) \/ 100/);
+assert.match(paymentSrc, /const standardFinalAmountGbp = Math\.round\(\(breakdown\.finalAmountPayableGbp \+ optionalMeetGreetFee\) \* 100\) \/ 100/);
+// Smart Journey (Stage 2c): only a verified Smart Journey fare replaces the transfer price; otherwise the
+// server total is exactly the standard total.
+assert.match(paymentSrc, /const serverFinalAmountGbp =\s*smartJourneyCheckout && receiptClaims\s*\? Math\.round\(\(standardFinalAmountGbp - receiptClaims\.transferAmountGbp \+ smartJourneyCheckout\.amountGbp\) \* 100\) \/ 100\s*: standardFinalAmountGbp;/);
 assert.match(paymentSrc, /if \(!checkoutAmountsMatch\(acceptedFinalRaw, serverFinalAmountGbp\)\)/);
 assert.match(paymentSrc, /resolveSumUpChargeAmountGbp\(\s*acceptedFinalRaw,\s*serverFinalAmountGbp/);
 assert.match(paymentSrc, /never use client standardWebsiteAmount for SumUp amount/);

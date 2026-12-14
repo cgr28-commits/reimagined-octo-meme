@@ -191,6 +191,11 @@ export type StripeCheckoutRequest = {
   siteOrigin: string;
   /** Extra metadata on the session (e.g. hold_kind=short_notice). */
   metadata?: Record<string, string>;
+  /**
+   * Shared reservations (Stage 2c, when enforced): how long the page can be paid. Stripe's minimum
+   * is 30 minutes. Omitted: the usual ~23 hours.
+   */
+  expiresInSeconds?: number;
 };
 
 export type StripeCheckoutResult = {
@@ -200,6 +205,8 @@ export type StripeCheckoutResult = {
   checkoutReference: string;
   createdAt: string;
   manualCapture: boolean;
+  /** When the page stops being payable (ms). */
+  expiresAtMs?: number;
 };
 
 export function stripePaymentPageUrl(siteOrigin: string, checkoutId: string): string {
@@ -247,7 +254,10 @@ export async function createStripeCheckoutSession(
       client_reference_id: request.checkoutReference,
       ...(email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? { customer_email: email } : {}),
       // Sessions can live at most 24h; quotes are re-created on demand after that.
-      expires_at: hourBucket * 3600 + 23 * 60 * 60,
+      expires_at:
+        typeof request.expiresInSeconds === "number" && request.expiresInSeconds > 0
+          ? Math.floor(Date.now() / 1000) + Math.max(30 * 60, Math.min(23 * 60 * 60, Math.round(request.expiresInSeconds)))
+          : hourBucket * 3600 + 23 * 60 * 60,
       line_items: [
         {
           quantity: 1,
@@ -287,6 +297,7 @@ export async function createStripeCheckoutSession(
     checkoutReference: request.checkoutReference,
     createdAt: new Date(session.created * 1000).toISOString(),
     manualCapture,
+    ...(typeof (session as { expires_at?: number }).expires_at === "number" ? { expiresAtMs: (session as { expires_at: number }).expires_at * 1000 } : {}),
   };
 }
 

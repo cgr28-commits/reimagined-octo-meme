@@ -139,7 +139,35 @@ export type SjOverrideInput = {
   note?: string;
 };
 
+export type SjOffersSwitch = { enabled: boolean; updatedAt: string | null; allowedOnThisServer: boolean };
+export type SjActivationStatus = { mode: "off" | "shadow" | "enforce"; manualJourneysProtected: number; lastSyncedAt: string | null };
+export type SjActivationReport = {
+  mode: "off" | "shadow" | "enforce";
+  dryRun: boolean;
+  paidBookings: { checked: number; claimed: number; clashes: string[] };
+  openPaymentPages: { checked: number; held: number; clashes: string[] };
+  manualJourneys: { claimed: number; released: number; clashes: string[] } | null;
+};
+
+async function callRoot<T>(path: string, ownerKey: string, init?: { method?: string; body?: unknown }): Promise<T> {
+  const response = await fetch(`${WORKER_BASE}${path}`, {
+    method: init?.method ?? "GET",
+    headers: { Accept: "application/json", "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() },
+    ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+  });
+  const body = (await response.json().catch(() => ({}))) as { error?: string; errors?: string[] };
+  if (!response.ok) {
+    const errors = Array.isArray(body.errors) ? body.errors : [];
+    throw new SmartJourneyError(body.error || errors[0] || `Request failed (${response.status})`, response.status, errors);
+  }
+  return body as T;
+}
+
 export const smartJourneyApi = {
+  offersSwitch: (k: string) => call<SjOffersSwitch>("offers", k),
+  setOffersSwitch: (k: string, enabled: boolean) => call<SjOffersSwitch>("offers", k, { method: "POST", body: { enabled } }),
+  activationStatus: (k: string) => callRoot<SjActivationStatus>("/owner/reservations/activation", k),
+  activate: (k: string, dryRun: boolean) => callRoot<SjActivationReport>("/owner/reservations/activation", k, { method: "POST", body: { dryRun } }),
   pricing: (k: string) => call<SjPricingResponse>("pricing", k),
   savePricing: (k: string, body: { settings?: Partial<SjPricingSettings>; override?: SjOverrideInput; ifVersion?: number }) =>
     call<SjPricingResponse>("pricing", k, { method: "POST", body }),

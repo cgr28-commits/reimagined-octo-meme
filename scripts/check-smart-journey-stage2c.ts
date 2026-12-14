@@ -1,0 +1,453 @@
+/**
+ * Smart Journey Stage 2c: shared reservations for every channel, and optional Smart Journey offers.
+ *
+ * Runs the real reservation ledger class (BookingReservations) in-process with a faithful stand-in
+ * for Durable Object storage (one request at a time, like the real runtime). In-memory KV, stand-in
+ * roads, signed receipts with a test secret, no network, no Stripe.
+ *
+ * Run: npx tsx scripts/check-smart-journey-stage2c.ts
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { BookingReservations } from "../workers/addresses/src/booking-reservations-do";
+import {
+  attachCheckout,
+  backfillReservations,
+  bookingChanged,
+  confirmPaid,
+  driverAssigned,
+  releaseCheckout,
+  reservationsMode,
+  reserveForCheckout,
+  syncManualJourneys,
+  RESERVATION_TAKEN_MESSAGE,
+  RESERVATION_UNAVAILABLE_MESSAGE,
+} from "../workers/addresses/src/booking-reservations-wiring";
+import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
+import { readSmartJourneyFields, smartJourneyEmailLines } from "../shared/smart-journey-booking";
+import { straightLineMiles, type SjRouteProvider } from "../shared/smart-journey-core";
+import { signQuoteReceipt, verifyQuoteReceipt, type QuoteReceiptClaims } from "../workers/addresses/src/quote-receipt";
+import { decideSmartJourneyCheckout, findSmartJourneyOffer, offersAllowedHere, setOffersSwitch, verifyOffer } from "../workers/addresses/src/smart-journey-offers";
+import { handleOwnerSmartJourney } from "../workers/addresses/src/smart-journey-handlers";
+import { handleOffersSwitch, handleReservationsActivation } from "../workers/addresses/src/reservations-activation-handlers";
+import { expandManualJourneys } from "../shared/smart-journey-records";
+
+let passed = 0;
+const ok = (name: string) => {
+  passed++;
+  console.log(`OK  ${name}`);
+};
+
+globalThis.fetch = (async (input: RequestInfo | URL) => {
+  throw new Error(`Unexpected network call ${String(input)}`);
+}) as typeof fetch;
+
+// ── Stand-ins ─────────────────────────────────────────────────────────────────────────────
+function fakeNamespace() {
+  const storage = new Map<string, unknown>();
+  let chain: Promise<unknown> = Promise.resolve();
+  let alarm: number | null = null;
+  const state = {
+    storage: {
+      async list<T>({ prefix }: { prefix: string }) {
+        return new Map([...storage].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, structuredClone(v) as T]));
+      },
+      async get<T>(key: string) {
+        return storage.has(key) ? (structuredClone(storage.get(key)) as T) : undefined;
+      },
+      async put(entries: Record<string, unknown>) {
+        for (const [k, v] of Object.entries(entries)) storage.set(k, structuredClone(v));
+      },
+      async delete(keys: string[]) {
+        for (const k of keys) storage.delete(k);
+      },
+      async getAlarm() {
+        return alarm;
+      },
+      async setAlarm(at: number) {
+        alarm = at;
+      },
+    },
+    blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T> {
+      const next = chain.then(fn, fn);
+      chain = next.catch(() => undefined);
+      return next;
+    },
+  };
+  const instance = new BookingReservations(state as never, {});
+  return {
+    ns: {
+      idFromName: (n: string) => n,
+      get: () => ({ fetch: (url: string, init: RequestInit) => instance.fetch(new Request(url, init)) }),
+    } as unknown as DurableObjectNamespace,
+    storage,
+  };
+}
+
+function fakeKv() {
+  const data = new Map<string, string>();
+  return {
+    data,
+    kv: {
+      async get(key: string, type?: string) {
+        const v = data.get(key);
+        return v == null ? null : type === "json" ? JSON.parse(v) : v;
+      },
+      async put(key: string, value: string) {
+        data.set(key, value);
+      },
+      async delete(key: string) {
+        data.delete(key);
+      },
+      async list(opts?: { prefix?: string }) {
+        return { keys: [...data.keys()].filter((k) => !opts?.prefix || k.startsWith(opts.prefix)).map((name) => ({ name })), list_complete: true, cursor: "" };
+      },
+    } as unknown as KVNamespace,
+  };
+}
+
+const quiet = () => undefined;
+const DAY = "2026-12-20";
+const NOW = new Date("2026-12-14T09:00:00Z");
+const booking = (ref: string, time: string, extra: Record<string, unknown> = {}) => ({
+  paymentReference: ref,
+  tripDate: DAY,
+  tripTime: time,
+  pickupLabel: "Lisburn BT28",
+  dropoffLabel: "Belfast City Hall, Belfast BT1 5GS",
+  routeDurationMinutes: 30,
+  vehicle: "Standard Saloon (1–4 passengers)",
+  ...extra,
+});
+
+async function main() {
+  // ── Production stays off ────────────────────────────────────────────────────────────────
+  {
+    const live = readFileSync("workers/addresses/wrangler.toml", "utf8");
+    assert.ok(!/BOOKING_RESERVATIONS_MODE|SMART_JOURNEY_OFFERS/.test(live), "the live Worker sets neither switch");
+    const staging = readFileSync("workers/addresses/wrangler.bespoke-preview.toml", "utf8");
+    assert.match(staging, /^BOOKING_RESERVATIONS_MODE = "enforce"$/m);
+    assert.match(staging, /^SMART_JOURNEY_OFFERS = "1"$/m);
+    const { ns } = fakeNamespace();
+    assert.equal(reservationsMode({ BOOKING_RESERVATIONS: ns }), "off", "no mode set = off");
+    assert.equal(reservationsMode({ BOOKING_RESERVATIONS_MODE: "enforce" }), "off", "no ledger = off");
+    assert.equal(offersAllowedHere({ BOOKING_RESERVATIONS: ns, SMART_JOURNEY_OFFERS: "1" } as never), false, "offers need reservations enforced");
+    const off = await reserveForCheckout({ BOOKING_RESERVATIONS: ns }, { booking: booking("A", "10:00"), reference: "A", channel: "website" }, quiet);
+    assert.deepEqual(off, { ok: true, mode: "off", keys: [], payableMinutes: null }, "off: nothing happens at all");
+    ok("production: both switches unset (reservations off, no offers); staging: enforced with offers allowed");
+  }
+
+  // ── Occupancy ───────────────────────────────────────────────────────────────────────────
+  {
+    const c = occupancyClaimsForBooking(booking("R1", "10:00", { returnJourney: true, returnDate: DAY, returnTime: "15:00" }), { reference: "R1" });
+    assert.equal(c.length, 2);
+    assert.equal(c[0].driver, "owner");
+    assert.equal(c[0].vehicle, "owner-car");
+    assert.equal((c[0].endMs - c[0].startMs) / 60_000, 30 + 30 + 30, "margin + 30-min journey + margin");
+    const air = occupancyClaimsForBooking(booking("R2", "10:00", { pickupLabel: "Belfast International Airport", isFromAirport: true, airportCode: "BFS" }), { reference: "R2" });
+    assert.equal((air[0].endMs - air[0].startMs) / 60_000, 30 + 60 + 30 + 30, "airport collection includes the 60-minute wait");
+    const mini = occupancyClaimsForBooking(booking("R3", "10:00", { vehicle: "7 Seater Minibus (5–7 passengers)" }), { reference: "R3" });
+    assert.equal(mini[0].vehicle, "seven-seater");
+    assert.equal(mini[0].driver, "owner", "the owner is the default driver for every vehicle");
+    ok("occupancy: driver (owner by default) and vehicle; margins, journey time and airport waiting");
+  }
+
+  // ── Every channel shares one ledger: no double booking ─────────────────────────────────
+  {
+    const { ns } = fakeNamespace();
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce" };
+    const channels = ["website", "personal-quote", "quick-quote", "saved-quote", "a2a", "bespoke", "short-notice-request", "smart-journey-normal"];
+    const results = await Promise.all(
+      Array.from({ length: 48 }, (_, i) =>
+        reserveForCheckout(env, { booking: booking(`SIM-${i}`, "10:00"), reference: `SIM-${i}`, channel: channels[i % channels.length] }, quiet),
+      ),
+    );
+    const winners = results.filter((r) => r.ok);
+    assert.equal(winners.length, 1, "48 simultaneous checkouts across every channel: exactly one gets the time");
+    assert.ok(results.filter((r) => !r.ok).every((r) => !r.ok && r.code === "time_taken" && r.message === RESERVATION_TAKEN_MESSAGE));
+    const mini = await reserveForCheckout(env, { booking: booking("MINI", "10:15", { vehicle: "7 Seater Minibus (5–7 passengers)" }), reference: "MINI", channel: "website" }, quiet);
+    assert.equal(mini.ok, false, "the owner can't drive the 7-Seater at the same time");
+    const later = await reserveForCheckout(env, { booking: booking("LATER", "13:00"), reference: "LATER", channel: "website" }, quiet);
+    assert.equal(later.ok, true, "a later time is free");
+    const same = await reserveForCheckout(env, { booking: booking("SIM-0", "10:00"), reference: (winners[0] as { keys: string[] }).keys[0].split(":")[1], channel: "website" }, quiet);
+    assert.equal(same.ok, true, "the same checkout retried (double click) reuses its own hold");
+    ok("48 simultaneous checkouts across all channels → one; no driver double-booked across vehicles; retries reuse the hold");
+  }
+
+  // ── Fail safe ──────────────────────────────────────────────────────────────────────────────
+  {
+    const broken = { BOOKING_RESERVATIONS: { idFromName: () => "x", get: () => ({ fetch: async () => new Response("boom", { status: 500 }) }) } as never, BOOKING_RESERVATIONS_MODE: "enforce" };
+    const r = await reserveForCheckout(broken, { booking: booking("B", "10:00"), reference: "B", channel: "website" }, quiet);
+    assert.ok(!r.ok && r.code === "unavailable" && r.message === RESERVATION_UNAVAILABLE_MESSAGE, "enforced: no payment page when the safety check can't run");
+    const shadow = await reserveForCheckout({ ...broken, BOOKING_RESERVATIONS_MODE: "shadow" }, { booking: booking("B", "10:00"), reference: "B", channel: "website" }, quiet);
+    assert.equal(shadow.ok, true, "shadow: never blocks a booking");
+    const paid = await confirmPaid(broken, { booking: booking("B", "10:00"), checkoutReference: "B", paymentReference: "PAY-B" }, quiet);
+    assert.deepEqual(paid, { confirmed: 0, late: 0, conflicts: [] }, "a paid booking is never refused because of the ledger");
+    const changed = await bookingChanged(broken, { ...booking("B", "10:00") }, { ...booking("B", "10:00"), operationalStatus: "cancelled" }, quiet);
+    assert.equal(changed.released, 0, "a cancellation never fails because of the ledger");
+    ok("fail safe: enforced refuses a new payment page if the check can't run; payments and cancellations never fail");
+  }
+
+  // ── Payment pages, expiry, late and in-progress payments ──────────────────────────────
+  {
+    const { ns } = fakeNamespace();
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce" };
+    const failed = await reserveForCheckout(env, { booking: booking("P1", "10:00"), reference: "P1", channel: "website" }, quiet);
+    assert.equal(failed.ok && failed.payableMinutes, 30, "enforced: the payment page lasts 30 minutes");
+    await releaseCheckout(env, "P1", "payment page not created", quiet);
+    const next = await reserveForCheckout(env, { booking: booking("P2", "10:00"), reference: "P2", channel: "website" }, quiet);
+    assert.equal(next.ok, true, "a page that could not be created frees the time at once");
+    await attachCheckout(env, next, "cs_test_P2", Date.now() + 30 * 60_000, quiet);
+    const paid = await confirmPaid(env, { booking: booking("P2", "10:00"), checkoutReference: "P2", paymentReference: "PAY-P2" }, quiet);
+    assert.deepEqual(paid, { confirmed: 1, late: 0, conflicts: [] });
+    const again = await confirmPaid(env, { booking: booking("P2", "10:00"), checkoutReference: "P2", paymentReference: "PAY-P2" }, quiet);
+    assert.equal(again.conflicts.length, 0, "a repeated confirmation (webhook + return page) changes nothing");
+    const legacy = await confirmPaid(env, { booking: booking("OLD", "16:00"), checkoutReference: "", paymentReference: "PAY-OLD" }, quiet);
+    assert.equal(legacy.confirmed, 1, "a booking paid without a claim is recorded from then on");
+    const clash = await confirmPaid(env, { booking: booking("CLASH", "10:10"), checkoutReference: "", paymentReference: "PAY-CLASH" }, quiet);
+    assert.equal(clash.conflicts.length, 1, "a clashing payment is honoured and reported to the owner");
+    assert.match(clash.conflicts[0], /PAY-CLASH \(outbound\): paid, but the time clashes/);
+    ok("30-minute payment pages; failed page frees time; exactly-once confirmation; clashing payments honoured and reported");
+  }
+
+  // ── Cancellations, reschedules, reassignment ─────────────────────────────────────────────
+  {
+    const { ns } = fakeNamespace();
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce" };
+    const b = { ...booking("C1", "10:00"), checkoutReference: "CHK-C1" };
+    const r = await reserveForCheckout(env, { booking: b, reference: "CHK-C1", channel: "website" }, quiet);
+    assert.ok(r.ok);
+    await confirmPaid(env, { booking: b, checkoutReference: "CHK-C1", paymentReference: "C1" }, quiet);
+    const blocked = await reserveForCheckout(env, { booking: booking("X", "10:00"), reference: "X", channel: "website" }, quiet);
+    assert.equal(blocked.ok, false);
+    const moved = await bookingChanged(env, b, { ...b, tripTime: "14:00" }, quiet);
+    assert.ok(moved.released >= 1 && moved.reclaimed === 1, "reschedule: old time released, new time claimed");
+    const freed = await reserveForCheckout(env, { booking: booking("X2", "10:00"), reference: "X2", channel: "website" }, quiet);
+    assert.equal(freed.ok, true, "the old time is free again");
+    const taken = await reserveForCheckout(env, { booking: booking("X3", "14:00"), reference: "X3", channel: "website" }, quiet);
+    assert.equal(taken.ok, false, "the new time is protected");
+    await bookingChanged(env, { ...b, tripTime: "14:00" }, { ...b, tripTime: "14:00", operationalStatus: "cancelled" }, quiet);
+    const afterCancel = await reserveForCheckout(env, { booking: booking("X4", "14:00"), reference: "X4", channel: "website" }, quiet);
+    assert.equal(afterCancel.ok, true, "a cancelled booking frees its time");
+    // Another driver accepts: the owner and the owner's car are free at that time.
+    const d = { ...booking("D1", "18:00"), checkoutReference: "CHK-D1" };
+    await reserveForCheckout(env, { booking: d, reference: "CHK-D1", channel: "website" }, quiet);
+    await confirmPaid(env, { booking: d, checkoutReference: "CHK-D1", paymentReference: "D1" }, quiet);
+    await driverAssigned(env, d, "outbound", "Driver B", quiet);
+    const ownerFree = await reserveForCheckout(env, { booking: booking("X5", "18:00"), reference: "X5", channel: "website" }, quiet);
+    assert.equal(ownerFree.ok, true, "a job accepted by another driver no longer takes the owner's time");
+    ok("cancellations free time; reschedules move the claim; another driver's job frees the owner and the owner's car");
+  }
+
+  // ── Manual journeys protect availability; activation backfill ────────────────────────────
+  {
+    const { ns } = fakeNamespace();
+    const { kv } = fakeKv();
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv };
+    const journeys = [
+      { id: "ext1", kind: "external_booking", label: "OTS job", date: DAY, time: "08:00", from: { label: "Lisburn", lat: 54.51, lng: -6.05 }, to: { label: "Belfast", lat: 54.59, lng: -5.93 }, confirmed: true, createdAt: "x", updatedAt: "x" },
+      { id: "per1", kind: "personal", label: "Dentist", date: DAY, time: "13:00", endTime: "14:30", from: { label: "Lisburn", lat: 54.51, lng: -6.05 }, to: { label: "Lisburn", lat: 54.51, lng: -6.05 }, createdAt: "x", updatedAt: "x" },
+      { id: "pe1", kind: "planned_empty", label: "Available", date: DAY, time: "16:00", from: { label: "Belfast", lat: 54.59, lng: -5.93 }, to: { label: "Newry", lat: 54.17, lng: -6.34 }, createdAt: "x", updatedAt: "x" },
+    ];
+    const commitments = expandManualJourneys(journeys as never, "2026-12-13", "2027-02-14");
+    const s1 = await syncManualJourneys(env, commitments, NOW.getTime(), quiet);
+    assert.equal(s1.claimed, 2, "external booking and personal time claimed; an available empty drive is not");
+    assert.equal((await reserveForCheckout(env, { booking: booking("M1", "13:30"), reference: "M1", channel: "website" }, quiet)).ok, false, "a customer can't book the dentist slot");
+    assert.equal((await reserveForCheckout(env, { booking: booking("M2", "08:10"), reference: "M2", channel: "website" }, quiet)).ok, false, "or the OTS job");
+    assert.equal((await reserveForCheckout(env, { booking: booking("M3", "16:00"), reference: "M3", channel: "website" }, quiet)).ok, true, "an available empty drive stays bookable");
+    const s2 = await syncManualJourneys(env, expandManualJourneys(journeys.filter((j) => j.id !== "per1") as never, "2026-12-13", "2027-02-14"), NOW.getTime(), quiet);
+    assert.equal(s2.released, 1, "removing the personal time releases it");
+    assert.equal((await reserveForCheckout(env, { booking: booking("M4", "13:30"), reference: "M4", channel: "website" }, quiet)).ok, true);
+
+    const { ns: ns2 } = fakeNamespace();
+    const env2 = { BOOKING_RESERVATIONS: ns2, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv };
+    const now = Date.now();
+    const input = {
+      nowMs: now,
+      paid: [{ ...booking("BF1", "10:00"), tripDate: "2027-03-01" }, { ...booking("BF2", "10:00"), tripDate: "2027-03-02", operationalStatus: "cancelled" }],
+      pending: [
+        { checkoutReference: "PEND1", checkoutId: "cs_test_1", booking: { ...booking("PEND1", "12:00"), tripDate: "2027-03-01" }, createdAt: new Date(now - 60_000).toISOString() },
+        { checkoutReference: "PEND2", checkoutId: "cs_test_2", booking: { ...booking("PEND2", "12:00"), tripDate: "2027-03-03" }, createdAt: new Date(now - 60_000).toISOString(), finalizedAt: "x" },
+        { checkoutReference: "PEND3", checkoutId: "cs_test_3", booking: { ...booking("PEND3", "12:00"), tripDate: "2027-03-04" }, createdAt: new Date(now - 30 * 3_600_000).toISOString() },
+      ],
+    };
+    const dry = await backfillReservations(env2, { ...input, dryRun: true } as never);
+    assert.deepEqual([dry.paidBookings.checked, dry.openPaymentPages.checked, dry.paidBookings.claimed], [1, 1, 0], "dry run counts, writes nothing");
+    assert.equal((await reserveForCheckout(env2, { booking: { ...booking("Z", "10:00"), tripDate: "2027-03-01" }, reference: "Z", channel: "website" }, quiet)).ok, true, "(dry run wrote nothing)");
+    await releaseCheckout(env2, "Z", "test", quiet);
+    const real = await backfillReservations(env2, { ...input, dryRun: false } as never);
+    assert.equal(real.paidBookings.claimed, 1);
+    assert.equal(real.openPaymentPages.held, 1, "only the still-payable, unfinished payment page is held");
+    assert.equal((await reserveForCheckout(env2, { booking: { ...booking("Z2", "10:00"), tripDate: "2027-03-01" }, reference: "Z2", channel: "website" }, quiet)).ok, false, "existing confirmed booking protected");
+    assert.equal((await reserveForCheckout(env2, { booking: { ...booking("Z3", "12:00"), tripDate: "2027-03-01" }, reference: "Z3", channel: "website" }, quiet)).ok, false, "open payment page protected");
+    const confirmLate = await confirmPaid(env2, { booking: { ...booking("PEND1", "12:00"), tripDate: "2027-03-01" }, checkoutReference: "PEND1", paymentReference: "PAY-PEND1" }, quiet);
+    assert.deepEqual(confirmLate.conflicts, [], "that open page, once paid, confirms its own hold");
+    ok("external bookings and personal times protect availability; activation backfills confirmed bookings and open payment pages");
+  }
+
+  // ── Smart Journey offers ────────────────────────────────────────────────────────────────
+  {
+    const { ns } = fakeNamespace();
+    const { kv } = fakeKv();
+    const SECRET = "isolated-stage-2c-receipt-secret";
+    const OWNER_KEY = "isolated-owner-key-2c";
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv, SMART_JOURNEY_OFFERS: "1", QUOTE_RECEIPT_SECRET: SECRET, OWNER_ACCESS_KEY: OWNER_KEY };
+    const roads: SjRouteProvider = async (a, b) => {
+      const miles = Math.round(straightLineMiles(a, b) * 1.3 * 10) / 10;
+      return { miles, minutes: miles < 0.05 ? 0 : Math.round((miles / 45) * 60) + 3, source: "road" };
+    };
+    const CITY = { label: "Belfast City Hall, Belfast BT1 5GS", lat: 54.5964, lng: -5.9301 };
+    const NEWRY = { label: "Newry BT35", lat: 54.1751, lng: -6.3402 };
+    const owner = (method: string, path: string, body?: unknown) =>
+      handleOwnerSmartJourney(new Request(`https://w.invalid${path}`, { method, headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: body === undefined ? undefined : JSON.stringify(body) }), env as never, { routes: roads, now: () => NOW });
+    await owner("POST", "/owner/smart-journey/settings", { activated: true });
+    const pe = await owner("POST", "/owner/smart-journey/journeys", { kind: "planned_empty", label: "Driving to Newry anyway", date: DAY, time: "11:00", from: CITY, to: NEWRY });
+    assert.equal(pe.status, 201);
+    const receipt = async (over: Partial<QuoteReceiptClaims> = {}) =>
+      signQuoteReceipt(
+        {
+          pricingVersion: 1, pickupPlaceId: "p1", dropoffPlaceId: "p2", pickupAddress: CITY.label, dropoffAddress: NEWRY.label,
+          vehicleType: "Standard Saloon (1–4 passengers)", passengers: 2, suitcases: 1, outboundDate: DAY, outboundTime: "11:00",
+          returnJourney: false, returnDate: "", returnTime: "", journeyFareGbp: 70, airportFixedCostsGbp: 0, nightWeekendSurchargeGbp: 0,
+          transferAmountGbp: 70, preserveBfsMinimumPence: false, distanceKm: 60, durationMinutes: 50, ...over,
+        },
+        SECRET,
+        NOW.getTime(),
+      );
+    const locate = async () => ({ pickup: { lat: CITY.lat, lng: CITY.lng }, dropoff: { lat: NEWRY.lat, lng: NEWRY.lng } });
+    const deps = { routes: roads, now: () => NOW, locate };
+
+    const off = await findSmartJourneyOffer(env as never, await receipt(), deps);
+    assert.equal(off.offer, null, "owner switch off: no offer");
+    await setOffersSwitch(kv, true, NOW);
+    const found = await findSmartJourneyOffer(env as never, await receipt(), deps);
+    assert.ok(found.offer, `offer expected, got ${found.reason}`);
+    assert.equal(found.offer!.priceGbp, 56, "20% off the £70 normal fare");
+    assert.equal(found.offer!.normalFareGbp, 70);
+    assert.equal(found.offer!.timeChanged, false, "same-time journeys get the discount too");
+    assert.equal((await findSmartJourneyOffer(env as never, await receipt({ returnJourney: true, returnDate: DAY, returnTime: "18:00" }), deps)).offer, null, "return journeys: normal quote only");
+    assert.equal((await findSmartJourneyOffer(env as never, await receipt({ vehicleType: "Business Class (Mercedes E-Class or similar)" }), deps)).offer, null, "only saloon/estate");
+    assert.equal((await findSmartJourneyOffer(env as never, await receipt({ outboundDate: "2026-12-15", outboundTime: "08:00" }), deps)).offer, null, "not inside the 24-hour short-notice window");
+    assert.equal((await findSmartJourneyOffer(env as never, "forged.receipt.token", deps)).offer, null, "a forged receipt gets nothing");
+    const flexible = await findSmartJourneyOffer(env as never, await receipt({ outboundTime: "12:00" }), deps);
+    assert.ok(flexible.offer && !flexible.offer.timeChanged, "a planned empty drive that can move simply moves to the customer's time");
+    await owner("POST", "/owner/smart-journey/settings", { settings: { emptyDriveFlexMinutes: 0 } });
+    const tooFar = await findSmartJourneyOffer(env as never, await receipt({ outboundTime: "12:00" }), deps);
+    assert.equal(tooFar.offer, null, "a 60-minute move is only a Possible fit: never offered automatically");
+    const earlier = await findSmartJourneyOffer(env as never, await receipt({ outboundTime: "11:20" }), deps);
+    assert.ok(earlier.offer && earlier.offer.timeChanged && earlier.offer.pickupTime === "11:00", "a non-airport passenger may be offered an earlier pickup (within your Good limit)");
+
+    // Checkout: verified again, bound to the receipt, emergency switch respected.
+    const r = (await verifyQuoteReceipt(await receipt(), SECRET, NOW.getTime())) as { ok: true; claims: QuoteReceiptClaims };
+    const nowMs = NOW.getTime() + 60_000;
+    const d = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: r.claims, nowMs });
+    assert.ok(d.ok);
+    assert.equal(d.ok && d.amountGbp, 56, "the price comes from the signed offer");
+    const tampered = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: { ...r.claims, passengers: 6 }, nowMs });
+    assert.equal(tampered.ok, false, "an offer for a different party is refused");
+    const forged = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token.replace(/.$/, "x"), receipt: r.claims, nowMs });
+    assert.equal(forged.ok, false, "a changed offer is refused");
+    const expired = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: r.claims, nowMs: NOW.getTime() + 21 * 60_000 });
+    assert.ok(!expired.ok && expired.reason === "expired", "offers expire after 20 minutes");
+    await setOffersSwitch(kv, false, NOW);
+    assert.equal((await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: r.claims, nowMs })).ok, false, "emergency switch: no new Smart Journey payments");
+    await setOffersSwitch(kv, true, NOW);
+
+    // Two customers pick the same offer at once: one gets it.
+    const decided = d as Extract<typeof d, { ok: true }>;
+    const sjBooking = (ref: string) => booking(ref, decided.tripTime, { pickupLabel: CITY.label, dropoffLabel: NEWRY.label });
+    const both = await Promise.all(
+      ["SJ-A", "SJ-B", "SJ-C"].map((ref) => reserveForCheckout(env, { booking: sjBooking(ref), reference: ref, channel: "smart-journey", smartJourney: decided.claim, interval: decided.interval }, quiet)),
+    );
+    assert.equal(both.filter((x) => x.ok).length, 1, "simultaneous choices of the same Smart Journey fare: exactly one");
+    assert.ok(both.some((x) => !x.ok && (x.code === "offer_taken" || x.code === "offer_changed")));
+
+    // A fresh offer, made before the diary changed, is refused after it changed.
+    const second = await findSmartJourneyOffer(env as never, await receipt({ outboundTime: "11:30" }), deps);
+    if (second.offer) {
+      const r2 = (await verifyQuoteReceipt(await receipt({ outboundTime: "11:30" }), SECRET, NOW.getTime())) as { ok: true; claims: QuoteReceiptClaims };
+      const d2 = await decideSmartJourneyCheckout(env as never, { token: second.offer.token, receipt: r2.claims, nowMs });
+      await reserveForCheckout(env, { booking: booking("OTHER", "19:00"), reference: "OTHER", channel: "website" }, quiet);
+      const stale = d2.ok ? await reserveForCheckout(env, { booking: sjBooking("SJ-D"), reference: "SJ-D", channel: "smart-journey", smartJourney: d2.claim, interval: d2.interval }, quiet) : null;
+      assert.ok(stale && !stale.ok && (stale.code === "offer_changed" || stale.code === "offer_taken"), "an offer made before the diary changed is refused");
+    }
+
+    // The source of the drive is cancelled: unpaid offers withdrawn; a paid one keeps its price.
+    const winner = both.find((x) => x.ok)!;
+    const winnerRef = ["SJ-A", "SJ-B", "SJ-C"][both.indexOf(winner)];
+    const conf = await confirmPaid(env, { booking: sjBooking(winnerRef), checkoutReference: winnerRef, paymentReference: `PAY-${winnerRef}` }, quiet);
+    assert.equal(conf.confirmed, 1);
+    // A drive resting on a customer booking: that booking is cancelled.
+    const src = { ...booking("SRC-1", "06:00"), checkoutReference: "CHK-SRC-1" };
+    await reserveForCheckout(env, { booking: src, reference: "CHK-SRC-1", channel: "website" }, quiet);
+    await confirmPaid(env, { booking: src, checkoutReference: "CHK-SRC-1", paymentReference: "SRC-1" }, quiet);
+    const span = (h: number) => ({ startMs: Date.parse(`${DAY}T${String(h).padStart(2, "0")}:00:00Z`), endMs: Date.parse(`${DAY}T${String(h).padStart(2, "0")}:40:00Z`) });
+    const unpaid = await reserveForCheckout(env, { booking: sjBooking("SJ-U"), reference: "SJ-U", channel: "smart-journey", smartJourney: { opportunityId: "opp-u", sourceRefs: ["SRC-1"] }, interval: span(7) }, quiet);
+    const paidSj = await reserveForCheckout(env, { booking: sjBooking("SJ-P"), reference: "SJ-P", channel: "smart-journey", smartJourney: { opportunityId: "opp-p", sourceRefs: ["SRC-1"] }, interval: span(8) }, quiet);
+    assert.ok(unpaid.ok && paidSj.ok, JSON.stringify([unpaid, paidSj]));
+    await confirmPaid(env, { booking: { ...sjBooking("SJ-P"), tripTime: "08:00" }, checkoutReference: "SJ-P", paymentReference: "PAY-SJ-P" }, quiet);
+    const cancelled = await bookingChanged(env, src, { ...src, operationalStatus: "cancelled" }, quiet);
+    assert.equal(cancelled.offersWithdrawn, 1, "the unpaid Smart Journey checkout resting on it is withdrawn");
+    assert.ok(cancelled.smartJourneyBookingsAffected.some((x) => /PAY-SJ-P/.test(x)), "the paid Smart Journey booking keeps its price and is reported to the owner");
+    const newOnSource = await reserveForCheckout(env, { booking: sjBooking("SJ-N"), reference: "SJ-N", channel: "smart-journey", smartJourney: { opportunityId: "opp-n", sourceRefs: ["SRC-1"] }, interval: span(9) }, quiet);
+    assert.ok(!newOnSource.ok && newOnSource.code === "offer_changed", "no new Smart Journey can rest on a cancelled booking");
+    ok("offers: switch, signed, receipt-bound, expiring; same-time and earlier pickups; one customer per drive; diary changes refuse stale offers; cancelled sources withdraw unpaid offers, paid prices stand");
+
+    // Owner routes: emergency switch and activation.
+    const sw = (m: string, body?: unknown, key = OWNER_KEY) =>
+      handleOffersSwitch(new Request("https://w.invalid/owner/smart-journey/offers", { method: m, headers: { "Content-Type": "application/json", "X-Owner-Key": key }, body: body ? JSON.stringify(body) : undefined }), env as never, { now: () => NOW });
+    assert.equal((await sw("GET", undefined, "wrong")).status, 401);
+    assert.equal(((await sw("POST", { enabled: false })).body as { enabled: boolean }).enabled, false, "off always allowed");
+    const refused = await handleOffersSwitch(new Request("https://w.invalid/owner/smart-journey/offers", { method: "POST", headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: JSON.stringify({ enabled: true }) }), { ...env, SMART_JOURNEY_OFFERS: undefined } as never);
+    assert.equal(refused.status, 409, "turning offers on is refused where the server doesn't allow them (production)");
+    const act = await handleReservationsActivation(new Request("https://w.invalid/owner/reservations/activation", { method: "POST", headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: JSON.stringify({}) }), env as never, { now: () => NOW });
+    assert.equal(act.status, 200);
+    assert.equal((act.body as { dryRun: boolean }).dryRun, true, "activation defaults to a dry run");
+    const actOff = await handleReservationsActivation(new Request("https://w.invalid/owner/reservations/activation", { method: "POST", headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: JSON.stringify({ dryRun: false }) }), { ...env, BOOKING_RESERVATIONS_MODE: undefined } as never);
+    assert.equal(actOff.status, 409, "activation can't run where reservations are off");
+    ok("owner: emergency switch (off always works; on refused in production); activation dry run by default");
+  }
+
+  // ── Booking record and emails ───────────────────────────────────────────────────────────
+  {
+    const fields = { offerId: "abc", priceGbp: 56, normalFareGbp: 70, savingGbp: 14, requestedTime: "10:00", pickupDate: DAY, pickupTime: "10:45", collectionTime: "10:45", driveKey: "a>b" };
+    assert.deepEqual(readSmartJourneyFields({ smartJourney: fields }).smartJourney, fields);
+    assert.deepEqual(readSmartJourneyFields({ smartJourney: { ...fields, priceGbp: "free" } }), {}, "junk is dropped");
+    assert.deepEqual(readSmartJourneyFields({}), {});
+    const lines = smartJourneyEmailLines({ smartJourney: fields, tripTime: "10:00" }, "customer");
+    assert.equal(lines[0], "Smart Journey fare: £56 (normal fare £70, you saved £14)");
+    assert.match(lines[1], /meets you at 10:45 \(your flight lands 10:00; we still track your flight\)/, "the landing time is kept and shown");
+    assert.ok(!smartJourneyEmailLines({ smartJourney: fields, tripTime: "10:00" }, "customer").some((l) => /Smart Journey drive:|>/.test(l)), "no internal drive details for the customer");
+    assert.deepEqual(smartJourneyEmailLines({}, "customer"), [], "other bookings' emails are unchanged");
+    ok("booking keeps the agreed price and times (validated); emails gain lines only for Smart Journey bookings");
+  }
+
+  // ── Wiring: every channel reserves; payments confirm once; changes notify ──────────────────
+  {
+    const src = (f: string) => readFileSync(f, "utf8");
+    const index = src("workers/addresses/src/index.ts");
+    assert.match(index, /const reservation = booking\s*\? await reserveForCheckout/, "main checkout path reserves first");
+    assert.match(index, /if \(reservation\?\.ok\) await releaseCheckout\(env as never, checkoutReference, "payment page not created"\)/);
+    assert.match(index, /reference: `\$\{created\.record\.reference\}-HOLD`/, "short-notice requests hold their time");
+    assert.match(index, /await releaseCheckout\(env as never, `\$\{reference\.trim\(\)\}-HOLD`/, "declines free it");
+    assert.match(src("workers/addresses/src/bespoke-payment.ts"), /reserveForCheckout\(env as never, \{ booking: reservationBooking/);
+    assert.match(src("workers/addresses/src/a2a-quote-handlers.ts"), /reservationsMode\(env as never\) !== "enforce"/);
+    assert.match(src("workers/addresses/src/finalize-paid-checkout.ts"), /await confirmPaid\(env as never/);
+    for (const f of ["refund-handlers", "event-journey-cancel", "golf-cancel", "booking-amendment-handlers", "amendment-topup"]) {
+      assert.match(src(`workers/addresses/src/${f}.ts`), /bookingChanged\(/, `${f} updates reservations`);
+    }
+    assert.match(src("workers/addresses/src/driver-assignment-handlers.ts"), /driverAssigned\(/);
+    // The normal quote is untouched: the quote handler never calls Smart Journey.
+    assert.ok(!/smart-journey-offers|findSmartJourneyOffer/.test(src("workers/addresses/src/quote-handlers.ts")), "the normal instant quote never calls Smart Journey");
+    assert.match(index, /new Promise<\{ offer: null; reason: string \}>\(\(resolve\) => setTimeout\(\(\) => resolve\(\{ offer: null, reason: "timeout" \}\), 8000\)\)/, "offers time out to 'no offer'");
+    assert.match(index, /return new Response\(JSON\.stringify\(\{ offer: found\.offer \}\)/, "customers never see why there was no offer");
+    ok("wiring: every channel reserves; one confirmation; all change paths notify; the normal quote is untouched");
+  }
+
+  console.log(`\nAll ${passed} Smart Journey Stage 2c checks passed.`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

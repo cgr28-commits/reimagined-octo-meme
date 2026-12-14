@@ -1,3 +1,4 @@
+import { reservationsMode } from "./booking-reservations-wiring";
 import { cardPaymentsConfigured, createHostedCheckout } from "./payment-provider";
 import { businessClassPassengerLimitError } from "../shared/business-class-capacity";
 /**
@@ -668,7 +669,9 @@ export async function handleOwnerApproveA2aQuote(
   // Collect missing arrival details on our approved booking page before creating
   // a hosted checkout. Address-only journeys keep their existing payment path.
   let checkout: SumUpCheckoutResult | null = null;
-  if (approvedQuoteFlightBlockers(existing.booking).length === 0) {
+  // Shared reservations (Stage 2c, when enforced): no payment page is made in advance; the
+  // customer's payment page creates one (and claims the time) when they pay.
+  if (approvedQuoteFlightBlockers(existing.booking).length === 0 && reservationsMode(env as never) !== "enforce") {
     try {
       checkout = await createHostedCheckout(
         env,
