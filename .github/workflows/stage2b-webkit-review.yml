@@ -32,6 +32,15 @@ jobs:
           mkdir -p shots
           E=webkit OUT=shots PW="$PWD/node_modules/playwright/index.mjs" node review/sj-pricing-webkit.mjs
           echo "WebKit version:"; node -e 'import("./node_modules/playwright/index.mjs").then(async ({webkit})=>{const b=await webkit.launch();console.log(b.version());await b.close()})'
+      - name: Screenshots into the log (review only)
+        if: always()
+        run: |
+          mkdir -p small
+          for f in shots/*.png; do
+            n=$(basename "$f" .png)
+            sips -s format jpeg -s formatOptions 55 -Z 1000 "$f" --out "small/$n.jpg" >/dev/null
+            echo "SHOT-BEGIN $n"; base64 -i "small/$n.jpg" | tr -d '\n'; echo; echo "SHOT-END $n"
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
