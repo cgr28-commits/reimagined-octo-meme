@@ -107,9 +107,15 @@ function words(value: string): string[] {
  * How closely a street name sounds like the caller's words (0–1). Compares the street's
  * words with the same number of consecutive spoken words, so "Lockdown Manor" ≈ "Lockvale Manor".
  */
+/** "Upper O'Connell Street" and "O'Connell Street Upper" are the same street. */
+function directionLast(list: string[]): string[] {
+  const dir = list.filter((w) => /^(upper|lower|north|south|east|west)$/.test(w));
+  return [...list.filter((w) => !dir.includes(w)), ...dir];
+}
+
 export function streetSoundsLike(spoken: string, street: string): number {
-  const s = words(spoken);
-  const t = words(street);
+  const s = directionLast(words(spoken));
+  const t = directionLast(words(street));
   if (!s.length || !t.length) return 0;
   let best = 0;
   for (let i = 0; i + t.length <= s.length; i++) {
@@ -126,18 +132,46 @@ export function streetSoundsLike(spoken: string, street: string): number {
   return best;
 }
 
-/** Street name of a suggestion ("7 Lockvale Manor" → "Lockvale Manor"), or null for non-streets. */
-export function streetNameOf(s: AddressSuggestion): string | null {
+const STREET_WORDS =
+  /\b(manor|road|rd|street|st|avenue|ave|lane|drive|park|close|court|crescent|way|gardens|grove|view|hill|place|terrace|green|walk|meadows?|heights|square|brae|rise|glen|wood|vale|mews|row|parade|lodge|demesne|lawns?|grange|chase|link|loanen|loney)\b/i;
+const NOT_STREET = /\b(post office|church|school|hotel|shop|centre|center|hall|station|airport)\b/i;
+const POSTCODE_ONLY = /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i;
+
+/**
+ * Street names a suggestion could mean, best first. Handles both Google shapes:
+ * "7 Lockvale Manor" + "Aghalee, Craigavon" and the postcode-premise shape
+ * "26 BT67 0LU" + "Lockvale Manor, Aghalee, Craigavon" (live, 14 Dec 2026).
+ */
+export function streetNamesOf(s: AddressSuggestion): string[] {
+  const out: string[] = [];
   const main = String(s.mainText || s.label.split(",")[0] || "").trim();
   const numbered = /^\d{1,4}[a-z]?\s+/i.test(main);
-  const street = main.replace(/^\d{1,4}[a-z]?\s+/i, "").trim();
-  if (!street) return null;
-  if (numbered) return street;
-  const looksLikeStreet =
-    /\b(manor|road|rd|street|st|avenue|ave|lane|drive|park|close|court|crescent|way|gardens|grove|view|hill|place|terrace|green|walk|meadows?|heights|square|brae|rise|glen|wood|vale|mews|row)\b/i.test(
-      street,
-    ) && !/\b(post office|church|school|hotel|shop|centre|center|hall|station|airport)\b/i.test(street);
-  return looksLikeStreet ? street : null;
+  const rest = main.replace(/^\d{1,4}[a-z]?\s+/i, "").trim();
+  // A main line carrying a postcode is Google's postcode-premise shape: it echoes what was typed
+  // ("Lockdown Manor BT67 0LU"), so it is never trusted as a street name.
+  const echoesQuery = /[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i.test(rest);
+  if (rest && !echoesQuery && (numbered || (STREET_WORDS.test(rest) && !NOT_STREET.test(rest)))) out.push(rest);
+  const secondary = String(s.secondaryText || s.label.split(",").slice(1).join(",")).split(",");
+  for (const part of secondary.map((p) => p.trim()).filter(Boolean)) {
+    const cleaned = part.replace(/\s*[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i, "").trim();
+    if (cleaned && STREET_WORDS.test(cleaned) && !NOT_STREET.test(cleaned) && !out.includes(cleaned)) out.push(cleaned);
+  }
+  return out;
+}
+
+/** Street name of a suggestion ("7 Lockvale Manor" → "Lockvale Manor"), or null for non-streets. */
+export function streetNameOf(s: AddressSuggestion): string | null {
+  return streetNamesOf(s)[0] ?? null;
+}
+
+/** The street name in a suggestion that sounds most like the caller's words, with its score. */
+export function closestStreetOf(s: AddressSuggestion, spoken: string): { street: string; score: number } | null {
+  let best: { street: string; score: number } | null = null;
+  for (const street of streetNamesOf(s)) {
+    const score = streetSoundsLike(spoken, street);
+    if (!best || score > best.score) best = { street, score };
+  }
+  return best;
 }
 
 /** Locality line after the street, without the country ("Aghalee, Craigavon BT67 0LU"). */
@@ -168,10 +202,9 @@ export function bestStreetInPostcode(
   let best: HouseStreetMatch | null = null;
   for (const s of suggestions) {
     if (!postcodesIn(`${s.label} ${s.secondaryText ?? ""}`).includes(want)) continue;
-    const street = streetNameOf(s);
-    if (!street) continue;
-    const score = streetSoundsLike(spoken, street);
-    if (score >= minScore && (!best || score > best.score)) best = { street, area: areaOf(s), base: s, score };
+    const found = closestStreetOf(s, spoken);
+    if (!found) continue;
+    if (found.score >= minScore && (!best || found.score > best.score)) best = { street: found.street, area: areaAfterStreet(s, found.street), base: s, score: found.score };
   }
   return best;
 }
@@ -220,6 +253,15 @@ export function spokenStreetWords(query: string, postcode: string | null): strin
 export function isCallersHouse(s: AddressSuggestion, houseNumber: string, postcode: string, spoken: string): boolean {
   if (leadingHouseNumber(s.mainText || s.label) !== houseNumber) return false;
   if (!postcodesIn(`${s.label} ${s.secondaryText ?? ""}`).includes(compactPostcode(postcode))) return false;
-  const street = streetNameOf(s);
-  return Boolean(street) && streetSoundsLike(spoken, street!) >= 0.6;
+  const found = closestStreetOf(s, spoken);
+  return Boolean(found) && found!.score >= 0.6;
+}
+
+/** Locality after the street ("Aghalee, Craigavon"), dropping the street and any postcode-only part. */
+export function areaAfterStreet(s: AddressSuggestion, street: string): string {
+  return areaOf(s)
+    .split(",")
+    .map((p) => p.trim())
+    .filter((p) => p && p !== street && !POSTCODE_ONLY.test(p))
+    .join(", ");
 }

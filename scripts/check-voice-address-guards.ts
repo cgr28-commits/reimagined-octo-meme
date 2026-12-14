@@ -181,6 +181,31 @@ async function main() {
     globalThis.fetch = prevFetch;
   }
 
+  // ——— Live shape, 14 Dec 2026 13:50: Google's postcode-premise result puts the street second ———
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("places:autocomplete")) {
+      return Response.json({
+        suggestions: [
+          // The premise search can echo the caller's own (misheard) words: never a street.
+          prediction("ChIJecho", "26 Lockdown Manor BT67 0LU", "Aghalee, Craigavon"),
+          prediction("ChIJlv26", "26 BT67 0LU", "Lockvale Manor, Aghalee, Craigavon"),
+        ],
+      });
+    }
+    return Response.json({}, { status: 404 });
+  }) as typeof fetch;
+  try {
+    body = await search({ place_query: "26 Lockdown Manor, Aghalee, BT67 0LU", place_role: "pickup" }, google);
+    assert.equal(body.status, "confirm", JSON.stringify(body));
+    assert.equal(body.placeId, "ChIJlv26");
+    assert.equal(body.say, "Is that 26 Lockvale Manor, Aghalee?");
+    assert.doesNotMatch(body.say, /Lockdown/);
+    console.log("OK  postcode-first Google label ('26 BT67 0LU, Lockvale Manor, …') → 'Is that 26 Lockvale Manor, Aghalee?'");
+  } finally {
+    globalThis.fetch = prevFetch;
+  }
+
   // ——— Missed quote owner alert ———
   assert.equal(callBackNumber("+447700900321"), "07700 900321");
   assert.equal(callBackNumber("+353830000123"), "+353 83 000 0123");
