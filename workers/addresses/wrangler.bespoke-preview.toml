@@ -77,6 +77,11 @@ class_name = "EmailLedger"
 name = "EMAIL_INDEX"
 class_name = "EmailIndex"
 
+# Smart Journey Stage 2a: booking reservations ledger (isolated staging tests).
+[[durable_objects.bindings]]
+name = "BOOKING_RESERVATIONS"
+class_name = "BookingReservations"
+
 # Fresh script: one migration creates every class in THIS Worker only.
 [[migrations]]
 tag = "preview-v1"
@@ -97,6 +102,10 @@ new_sqlite_classes = ["EmailLedger"]
 [[migrations]]
 tag = "preview-v3-email-index"
 new_sqlite_classes = ["EmailIndex"]
+
+[[migrations]]
+tag = "preview-v4-booking-reservations"
+new_sqlite_classes = ["BookingReservations"]
 
 [build]
 command = "node ../../scripts/sync-worker-shared.mjs && npm run typecheck"

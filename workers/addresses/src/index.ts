@@ -416,6 +416,8 @@ import {
 } from "./ad-fraud-handlers";
 export { RefundCoordinator } from "./refund-coordinator";
 export { ShortNoticeDecisionCoordinator } from "./short-notice-decision-coordinator";
+// Smart Journey Stage 2a: booking reservations ledger (unused by bookings until Stage 2c).
+export { BookingReservations } from "./booking-reservations-do";
 import { setShortNoticeDeadlineRunner } from "./short-notice-decision-coordinator";
 import {
   alertOwnerApprovalRequest,
@@ -679,6 +681,7 @@ import { applyProfitabilityProtection } from "./profitability";
 import { isPositioningChargeActive, resolvePositioningChargeGbp } from "./positioning-charge";
 import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
 import { handleOwnerSmartJourney, isOwnerSmartJourneyPath } from "./smart-journey-handlers";
+import { handleOwnerReservations, isOwnerReservationsPath } from "./booking-reservations-handlers";
 import {
   emptyRunPreviewForced,
   evaluateEmptyRunSafely,
@@ -781,6 +784,8 @@ type Env = {
   REFUND_COORDINATOR?: DurableObjectNamespace;
   /** Per-request approve/decline/expire lock + deadline alarm (Durable Object). */
   SHORT_NOTICE_DECISION_COORDINATOR?: DurableObjectNamespace;
+  /** Smart Journey Stage 2a: the fleet booking-reservations ledger (every driver and vehicle). */
+  BOOKING_RESERVATIONS?: DurableObjectNamespace;
   /** Owner's mobile for approval WhatsApp alerts (secret). */
   OWNER_APPROVAL_WHATSAPP?: string;
   /** Optional dedicated HMAC secret for one-tap approval links (falls back to OWNER_ACCESS_KEY). */
@@ -6145,6 +6150,12 @@ export default {
         return json({ error: "Storage is not configured" }, 503, origin);
       }
       const result = await handleOwnerSmartJourney(request, { ...env, TRACKING_STORE: env.TRACKING_STORE });
+      return json(result.body, result.status, origin);
+    }
+
+    // Smart Journey Stage 2a: owner-only, read-only view of the booking reservations ledger.
+    if (isOwnerReservationsPath(url.pathname)) {
+      const result = await handleOwnerReservations(request, env);
       return json(result.body, result.status, origin);
     }
 

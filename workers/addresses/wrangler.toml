@@ -67,6 +67,13 @@ class_name = "EmailLedger"
 name = "EMAIL_INDEX"
 class_name = "EmailIndex"
 
+# Smart Journey Stage 2a: booking reservations ledger, one fleet instance (every driver and vehicle).
+# Additive: creates the new class only. Nothing in checkout, payment or cancellation calls it
+# until Stage 2c is approved; the only route is the owner's read-only /owner/reservations.
+[[durable_objects.bindings]]
+name = "BOOKING_RESERVATIONS"
+class_name = "BookingReservations"
+
 [[migrations]]
 tag = "v1-refund-coordinator"
 new_sqlite_classes = ["RefundCoordinator"]
@@ -109,6 +116,11 @@ new_sqlite_classes = ["EmailLedger"]
 [[migrations]]
 tag = "v9-email-index"
 new_sqlite_classes = ["EmailIndex"]
+
+# Smart Journey Stage 2a (additive, new class only).
+[[migrations]]
+tag = "v10-booking-reservations"
+new_sqlite_classes = ["BookingReservations"]
 
 [build]
 command = "node ../../scripts/sync-worker-shared.mjs && npm run typecheck"

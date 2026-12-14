@@ -38,8 +38,8 @@ jobs:
           mkdir -p small
           for f in shots/*.png; do
             n=$(basename "$f" .png)
-            sips -s format jpeg -s formatOptions 55 -Z 1000 "$f" --out "small/$n.jpg" >/dev/null
-            echo "SHOT-BEGIN $n"; base64 -i "small/$n.jpg" | tr -d '\n'; echo; echo "SHOT-END $n"
+            sips -s format jpeg -s formatOptions 50 -Z 800 "$f" --out "small/$n.jpg" >/dev/null
+            echo "SHOT-BEGIN $n"; base64 -b 900 -i "small/$n.jpg" | sed 's/^/B64 /'; echo "SHOT-END $n"
           done
       - uses: actions/upload-artifact@v4
         if: always()
