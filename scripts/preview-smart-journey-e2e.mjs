@@ -27,8 +27,14 @@ const STAGING_WORKER = /^https:\/\/reimagined-octo-meme-bespoke-preview\.[a-z0-9
 const LIVE_SITE = "https://www.myairporttaxini.co.uk";
 const LIVE_WORKER = "https://reimagined-octo-meme.cgr28.workers.dev";
 const TEST_CARD = { number: "4242424242424242", expiry: "1234", cvc: "123", postcode: "BT1 5GS" };
-const CITY = { label: "Belfast City Hall, Belfast BT1 5GS", lat: 54.5964, lng: -5.9301 };
-const NEWRY = { label: "Newry BT34", lat: 54.1751, lng: -6.3402 };
+// Lisburn → Newry: no airport in either name, so the address can never be read as Belfast City Airport.
+const CITY = { label: "Market Square, Lisburn BT28 1AG, UK", lat: 54.5112, lng: -6.0432 };
+const NEWRY = { label: "Hill Street, Newry BT34 1AR, UK", lat: 54.1751, lng: -6.3402 };
+// Staging has no address-search key, so the browser gets these two suggestions (with coordinates) locally.
+const PLACES = {
+  city: { placeId: "test-lisburn", formattedAddress: CITY.label, placeName: "Market Square, Lisburn", lat: CITY.lat, lng: CITY.lng, countryCode: "GB", postalCode: "BT28 1AG" },
+  newry: { placeId: "test-newry", formattedAddress: NEWRY.label, placeName: "Hill Street, Newry", lat: NEWRY.lat, lng: NEWRY.lng, countryCode: "GB", postalCode: "BT34 1AR" },
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const isoDate = (daysAhead) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + daysAhead * 86_400_000));
 class Stop extends Error {}
@@ -147,6 +153,14 @@ async function newContext(browser, server, device) {
     const origin = request.headers().origin || server.origin;
     const cors = { "access-control-allow-origin": origin, "access-control-allow-headers": request.headers()["access-control-request-headers"] || "content-type", "access-control-allow-methods": "GET,POST,OPTIONS" };
     if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    const u = new URL(request.url());
+    if (u.pathname.endsWith("/addresses")) {
+      const q = (u.searchParams.get("q") || u.searchParams.get("input") || "").toLowerCase();
+      const id = u.searchParams.get("placeId") || u.searchParams.get("id") || "";
+      const place = id === PLACES.newry.placeId || q.includes("newry") ? PLACES.newry : PLACES.city;
+      const out = id ? { ...place, address: place.formattedAddress, provider: "google" } : { suggestions: [{ id: place.placeId, label: place.formattedAddress, mainText: place.placeName, secondaryText: "Northern Ireland" }] };
+      return route.fulfill({ status: 200, headers: { "content-type": "application/json", ...cors }, body: JSON.stringify(out) });
+    }
     const sent = request.headers();
     const headers = { Accept: sent.accept || "application/json", Origin: SITE_ORIGIN, Referer: `${SITE_ORIGIN}/` };
     if (sent["content-type"]) headers["Content-Type"] = sent["content-type"];
@@ -234,9 +248,9 @@ async function main() {
     record("Owner planned three empty drives (Belfast → Newry)", "PASS", DAY);
 
     // A quote and an offer straight from the API (used for the expiry test at the end).
-    const quoteBody = (time) => ({ pickupAddress: CITY.label, dropoffAddress: NEWRY.label, returnJourney: false, journeyMode: "one-way", outboundDate: DAY, outboundTime: time, passengers: 2, suitcases: 1, quoteProtocol: "optional-terminal-access-v4" });
+    const quoteBody = (time) => ({ pickupAddress: CITY.label, dropoffAddress: NEWRY.label, pickupLat: CITY.lat, pickupLng: CITY.lng, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, pickupPlaceId: PLACES.city.placeId, dropoffPlaceId: PLACES.newry.placeId, returnJourney: false, journeyMode: "one-way", outboundDate: DAY, outboundTime: time, passengers: 2, suitcases: 1, quoteProtocol: "optional-terminal-access-v4" });
     const q11 = await api("POST", "/quote/calculate", { body: quoteBody("11:00") });
-    need(q11.status === 200 && q11.json?.ok, `normal quote: HTTP ${q11.status}`);
+    need(q11.status === 200 && q11.json?.ok, `normal quote: HTTP ${q11.status} ${q11.json?.reason ?? ""} ${q11.json?.message ?? ""}`);
     need(typeof q11.json.quoteReceipt === "string", "the staging quote carries no signed receipt, so no offer can be made");
     const early = await api("POST", "/quote/smart-journey", { body: { quoteReceipt: q11.json.quoteReceipt } });
     need(early.json?.offer?.token, `no offer for the 11:00 journey: ${JSON.stringify(early.json)}`);
@@ -256,7 +270,7 @@ async function main() {
       const page = await context.newPage();
       page.setDefaultTimeout(30_000);
       await page.goto(`${LIVE_SITE}/`, { waitUntil: "load" });
-      for (const [id, text, pick] of [["pickup", "Belfast City Hall", /City Hall/i], ["dropoff", "Newry BT34", /Newry/i]]) {
+      for (const [id, text, pick] of [["pickup", "Market Square Lisburn", /Lisburn/i], ["dropoff", "Hill Street Newry", /Newry/i]]) {
         const input = page.locator("#" + id);
         await input.fill(text);
         const listbox = await input.getAttribute("aria-controls");
