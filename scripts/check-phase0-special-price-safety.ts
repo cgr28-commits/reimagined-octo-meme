@@ -1109,6 +1109,7 @@ async function main() {
       assert.deepEqual(Object.keys(disabled).sort(), [
         "claude/owner-dashboard-mobile",
         "claude/phase0-empty-run-safety",
+        "claude/smart-journey-activate",
         // Smart Journey Stage 1a branch: engine only, no website preview needed.
         "claude/smart-journey-stage1a",
         "claude/smart-journey-stage1b",
