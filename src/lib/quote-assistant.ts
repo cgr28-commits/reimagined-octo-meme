@@ -54,6 +54,7 @@ import { isValidEmailAddress, isValidMobileNumber } from "@/lib/booking-message"
 import {
   isSoftFlightLookupFailure,
   isValidFlightNumberFormat,
+  FLIGHT_DATA_LOOKUPS_ENABLED,
   lookupFlightForBooking,
   normalizeFlightNumber,
 } from "@/lib/flight-lookup";
@@ -981,6 +982,15 @@ async function verifyFlightForDraft(
       accept: false,
       hardFail: true,
       message: `“${flightNumber}” doesn’t look like a valid flight number. Please use a format like BA1234 or EI335.`,
+    };
+  }
+
+  // Flight data lookups are off (owner, 14 Dec 2026): accept a valid number as entered.
+  if (!FLIGHT_DATA_LOOKUPS_ENABLED) {
+    return {
+      accept: true,
+      hardFail: false,
+      message: `Thanks — flight ${flightNumber} noted.`,
     };
   }
 

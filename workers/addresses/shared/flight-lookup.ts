@@ -53,6 +53,24 @@ export const SERVED_AIRPORT_IATA: Record<string, string[]> = {
 
 const FLIGHT_NUMBER_PATTERN = /^([A-Z0-9]{2,3})\s*(\d{1,4}[A-Z]?)$/i;
 
+/**
+ * AeroDataBox (RapidAPI) flight data is switched off (owner, 14 Dec 2026): the
+ * owner monitors every customer flight himself in Flighty. While false, no code
+ * path can call AeroDataBox — every lookup
+ * returns "api_unavailable" without touching the network, whether or not the
+ * AERODATABOX_RAPIDAPI_KEY secret is still set. Flight numbers are still
+ * required/validated by format only, and a missing lookup never blocks a booking.
+ *
+ * The integration is kept intact. To reactivate: set this to true, remove
+ * FLIGHT_WATCH_ENABLED = "false" from workers/addresses/wrangler.toml, and make sure
+ * the AERODATABOX_RAPIDAPI_KEY Cloudflare secret holds a working key.
+ */
+export const FLIGHT_DATA_LOOKUPS_ENABLED = false;
+
+/** Shown (owner/driver/logs) when a flight lookup is skipped because lookups are off. */
+export const FLIGHT_DATA_LOOKUPS_DISABLED_MESSAGE =
+  "Automatic flight data lookups are switched off.";
+
 /** Customer-facing format / required message (keep in sync with FlightNumberField). */
 export const FLIGHT_NUMBER_FORMAT_ERROR =
   "Enter a valid flight number (e.g. BA1234 or EZY456).";
@@ -362,6 +380,10 @@ async function fetchAeroDataBoxFlights(
   tripDate?: string,
   attempt = 0,
 ): Promise<{ status: number; flights: AeroFlight[]; message?: string }> {
+  // Belt and braces: never reach AeroDataBox while flight data lookups are off.
+  if (!FLIGHT_DATA_LOOKUPS_ENABLED) {
+    return { status: 503, flights: [], message: FLIGHT_DATA_LOOKUPS_DISABLED_MESSAGE };
+  }
   const encoded = encodeURIComponent(flightNumber);
   const query =
     "withAircraftImage=false&withLocation=false&withFlightPlan=false&dateLocalRole=Both";
@@ -423,6 +445,9 @@ export async function lookupFlightViaAeroDataBox(
     direction: TripDirection;
   },
 ): Promise<FlightLookupResult> {
+  if (!FLIGHT_DATA_LOOKUPS_ENABLED) {
+    return { ok: false, error: FLIGHT_DATA_LOOKUPS_DISABLED_MESSAGE, code: "api_unavailable" };
+  }
   const flightNumber = normalizeFlightNumber(params.flightNumber);
 
   if (!isValidFlightNumberFormat(flightNumber)) {
@@ -566,6 +591,13 @@ export async function lookupFlight(
     direction: TripDirection;
   },
 ): Promise<FlightLookupResult> {
+  if (!FLIGHT_DATA_LOOKUPS_ENABLED) {
+    return {
+      ok: false,
+      error: FLIGHT_DATA_LOOKUPS_DISABLED_MESSAGE,
+      code: "api_unavailable",
+    };
+  }
   if (!apiKey?.trim()) {
     return {
       ok: false,

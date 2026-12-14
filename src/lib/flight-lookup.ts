@@ -1,7 +1,9 @@
 import { resolveAddressesApiUrl } from "@/lib/addresses-api";
 import type { TripDirection, VerifiedFlight } from "../../shared/flight-lookup";
 export type { TripDirection, VerifiedFlight } from "../../shared/flight-lookup";
+import { FLIGHT_DATA_LOOKUPS_ENABLED } from "../../shared/flight-lookup";
 export {
+  FLIGHT_DATA_LOOKUPS_ENABLED,
   FLIGHT_NUMBER_FORMAT_ERROR,
   formatFlightNumberForDisplay,
   getAirportPickupFlightNumberBlockers,
@@ -17,6 +19,8 @@ export type ClientFlightLookupResult =
   | { ok: false; error: string; code: string; configured: boolean };
 
 const SOFT_FAILURE_CODES = new Set([
+  "disabled",
+  "api_unavailable",
   "rate_limited",
   "upstream_error",
   "service_unavailable",
@@ -38,6 +42,10 @@ export async function lookupFlightForBooking(params: {
   airportCode: string;
   direction: TripDirection;
 }): Promise<ClientFlightLookupResult> {
+  // Flight data lookups are off (owner, 14 Dec 2026): never call the worker, never block.
+  if (!FLIGHT_DATA_LOOKUPS_ENABLED) {
+    return { ok: false, error: "", code: "disabled", configured: false };
+  }
   const url = new URL(resolveFlightsApiUrl());
   url.searchParams.set("flight", params.flightNumber.trim());
   url.searchParams.set("date", params.tripDate);
