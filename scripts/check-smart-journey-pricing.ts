@@ -45,8 +45,8 @@ async function main() {
   {
     assert.deepEqual(
       Object.keys(DEFAULT_SJ_PRICING_SETTINGS).sort(),
-      ["fullRouteDiscountPercent", "maxDiscountPercent", "minimumContributionGbp", "minimumFareGbp", "minimumSavingGbp", "partialRouteDiscountPercent", "runningCostPerMileGbp"],
-      "exactly the settings agreed: discounts, minimum fares, running costs, minimum contribution, minimum saving",
+      ["cardFeeFixedGbp", "cardFeePercent", "fullRouteDiscountPercent", "maxDiscountPercent", "minimumContributionGbp", "minimumFareGbp", "minimumSavingGbp", "partialRouteDiscountPercent", "runningCostPerMileGbp"],
+      "exactly the settings agreed: discounts, minimum fares, running costs, card fees, minimum contribution, minimum saving",
     );
     assert.ok(!/hour|perminute|earnings/i.test(JSON.stringify(Object.keys(normalizeSjPricingSettings({ hourlyTargetGbp: 30, earningsPerHour: 25 })))), "no hourly earnings target, and none can be added");
     ok("settings: discounts, minimum fares, running costs and minimum contribution; no hourly earnings target");
@@ -63,8 +63,9 @@ async function main() {
   {
     const r = offer(price({}, fare(100, 10)));
     assert.equal(r.priceGbp, 82, "£10 airport charges stay full; 20% off the other £90");
-    assert.equal(r.extraCostGbp, 10.25, "extra cost = 1 mile × £0.25 + airport charges");
-    ok("airport charges are never discounted and count as a cost");
+    assert.deepEqual(r.costs, { runningGbp: 0.25, airportGbp: 10, tollsAndOtherGbp: 0, cardFeeGbp: 1.43 }, "1 mile × £0.25, £10 airport charges, card fee 1.5% of £82 + 20p");
+    assert.equal(r.extraCostGbp, 11.68);
+    ok("airport charges are never discounted and count as a cost, with the card fee");
   }
   {
     const r = offer(price({}, fare(45)));
@@ -79,16 +80,18 @@ async function main() {
   }
   {
     const r = offer(price({ matchType: "partial_route", extraMiles: 200 }, fare(75)));
-    // 200 miles × £0.25 = £50 extra cost + £15 minimum contribution = £65 floor; 10% off £75 = £67.50 → £67.
+    // £50 running + card fee on the price + £15 contribution → floor £66.19; 10% off £75 = £67.50 → £67.
     assert.equal(r.priceGbp, 67);
-    assert.equal(r.floorGbp, 65);
+    assert.equal(r.floorGbp, 66.19);
     assert.equal(r.floorReason, "contribution");
-    assert.equal(r.contributionGbp, 17);
-    const floored = offer(price({ matchType: "partial_route", extraMiles: 220 }, fare(75)));
-    assert.equal(floored.priceGbp, 70, "£55 cost + £15 = £70 floor beats £67");
+    assert.ok(r.contributionGbp >= S.minimumContributionGbp, `contribution ${r.contributionGbp}`);
+    const floored = offer(price({ matchType: "partial_route", extraMiles: 220 }, fare(78)));
+    assert.equal(floored.priceGbp, 72, "£55 running + card fee + £15 → £71.27 floor beats 10% off £78 (£70)");
     assert.equal(floored.floorApplied, true);
     assert.ok(floored.contributionGbp >= S.minimumContributionGbp);
-    ok("minimum incremental contribution: price never leaves less than £15 after the detour's running cost");
+    const noFee = offer(price({ matchType: "partial_route", extraMiles: 220 }, fare(78), { ...S, cardFeePercent: 0, cardFeeFixedGbp: 0 }));
+    assert.equal(noFee.priceGbp, 70, "without a card fee the floor is exactly £70");
+    ok("minimum incremental contribution after running cost, airport charges and the card fee");
   }
   {
     const r = price({}, fare(42));
@@ -119,19 +122,30 @@ async function main() {
     const ownMin = offer(price({}, fare(100), S, { minimumPriceGbp: 85, setAt: "x" }));
     assert.equal(ownMin.priceGbp, 85);
     assert.equal(ownMin.floorReason, "override_minimum");
-    const lowMin = offer(price({ matchType: "partial_route", extraMiles: 100 }, fare(60), S, { discountPercent: 30, minimumPriceGbp: 0, setAt: "x" }));
-    assert.equal(lowMin.priceGbp, 42, "30% off £60");
-    const loss = offer(price({ matchType: "partial_route", extraMiles: 140 }, fare(60), S, { discountPercent: 30, minimumPriceGbp: 0, setAt: "x" }));
-    assert.equal(loss.priceGbp, 42, "never below the £35 extra cost even with a £0 override minimum");
-    const atCost = price({ matchType: "partial_route", extraMiles: 200 }, fare(60), S, { discountPercent: 30, minimumPriceGbp: 0, setAt: "x" });
-    assert.equal(atCost.offer, true);
-    assert.equal((atCost as SjPricedOffer).priceGbp, 50, "floor is the £50 extra cost: never at a loss");
-    ok("per-drive overrides: no offer, own discount (capped), own minimum price; never at a loss");
+    const lowMin = offer(price({ matchType: "partial_route", extraMiles: 140 }, fare(60), S, { discountPercent: 30, minimumPriceGbp: 0, setAt: "x" }));
+    assert.equal(lowMin.priceGbp, 51, "a £0 own minimum can't go under the safeguards: £35 running + fee + £15 contribution");
+    const atCost = price({ matchType: "partial_route", extraMiles: 200 }, fare(60), S, { discountPercent: 30, setAt: "x" });
+    assert.equal(atCost.offer, false, "costs above the normal fare: no offer rather than a loss");
+    const fixed = offer(price({}, fare(100), S, { fixedFareGbp: 85, setAt: "x" }));
+    assert.equal(fixed.priceGbp, 85);
+    assert.equal(fixed.discountSource, "fixed_fare");
+    const tooLow = offer(price({}, fare(100), S, { fixedFareGbp: 50, setAt: "x" }));
+    assert.equal(tooLow.priceGbp, 70, "a fixed fare is raised to the 30% maximum discount");
+    assert.equal(tooLow.floorReason, "max_discount");
+    assert.equal(price({}, fare(100), S, { fixedFareGbp: 120, setAt: "x" }).offer, false, "a fixed fare above the normal fare is no saving");
+    const tolls = offer(price({ matchType: "partial_route" }, fare(60), S, { extraCostsGbp: 30, setAt: "x" }));
+    assert.equal(tolls.priceGbp, 54);
+    assert.equal(tolls.costs.tollsAndOtherGbp, 30);
+    assert.ok(tolls.contributionGbp >= 15);
+    const tolls2 = price({ matchType: "partial_route" }, fare(60), S, { extraCostsGbp: 40, setAt: "x" });
+    assert.equal(tolls2.offer, false, "£40 tolls push the floor to £57: a £3 saving is under the minimum");
+    ok("per-drive overrides: no offer, own discount, fixed fare, own minimum, tolls; always inside the safeguards; never at a loss");
   }
   {
     for (const [over, why] of [
-      [{ rating: "possible" }, /only Good/],
-      [{ provisional: true }, /unconfirmed/],
+      [{ rating: "possible" }, /planning, never offered automatically/],
+      [{ provisional: true }, /unconfirmed booking: never discounted/],
+      [{ provisional: true, rating: "possible" }, /never discounted/],
       [{ discountEligible: false }, /cannot carry a discount/],
       [{ routesVerified: false }, /not verified/],
       [{ extraMiles: null }, /extra miles unknown/],
@@ -141,7 +155,9 @@ async function main() {
       assert.equal(r.reason, "not_eligible");
       assert.match(r.explanation[0], why);
     }
-    ok("only Good, confirmed, road-checked fits on discount-eligible drives are ever priced");
+    const ownPrice = price({ provisional: true }, fare(100), S, { fixedFareGbp: 80, setAt: "x" });
+    assert.equal(ownPrice.offer, false, "even your own drive price never discounts a provisional fit");
+    ok("only Good, confirmed, road-checked fits are priced; Possible stays planning-only; provisional never discounted");
   }
   {
     const n = normalizeSjPricingSettings({ fullRouteDiscountPercent: 80, partialRouteDiscountPercent: -5, maxDiscountPercent: 25, minimumFareGbp: { standard: -3, business: 99999 }, runningCostPerMileGbp: { estate: "0.3" }, minimumContributionGbp: 12.345, extra: 1 });
@@ -162,6 +178,9 @@ async function main() {
     assert.equal(normalizeSjPricingOverride({ driveKey: "SJ-1>end" }, now).ok, false, "an override needs something set");
     const bad = normalizeSjPricingOverride({ driveKey: "SJ-1>end", discountPercent: 70 }, now);
     assert.equal(bad.ok, false);
+    assert.equal(normalizeSjPricingOverride({ driveKey: "SJ-1>end", discountPercent: 10, fixedFareGbp: 50 }, now).ok, false, "discount or fixed fare, not both");
+    const fx = normalizeSjPricingOverride({ driveKey: "SJ-1>end", fixedFareGbp: "55.5", extraCostsGbp: 8.4 }, now);
+    assert.ok(fx.ok && fx.override?.fixedFareGbp === 55.5 && fx.override.extraCostsGbp === 8.4);
     const good1 = normalizeSjPricingOverride({ driveKey: "SJ-1>manual:abc:2026-12-20", discountPercent: "15", note: " Quiet day " }, now);
     assert.ok(good1.ok && good1.override?.discountPercent === 15 && good1.override.note === "Quiet day");
     assert.ok(normalizeSjPricingOverride({ driveKey: "manual:960c7869@2026-12-16>manual:960c7869@2026-12-18", noOffer: true }, now).ok, "manual occurrence ids (with @) are accepted");

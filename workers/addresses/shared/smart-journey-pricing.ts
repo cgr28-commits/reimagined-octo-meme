@@ -6,19 +6,23 @@
  *
  * How a price is worked out, for one leg:
  *   1. Start from the normal website fare for that leg (the same price the quote tool gives).
- *   2. Take the discount for the kind of fit (full route or partial route), or the owner's
- *      override for that empty drive. Airport charges are never discounted.
- *   3. Never go below the floor, which is the higher of:
- *        - the minimum fare for the vehicle, and
- *        - the extra running cost of the detour + airport charges + the minimum contribution.
- *      An owner override can set its own minimum price for one drive instead.
+ *   2. Take the discount for the kind of fit (full route or partial route), or the owner's own
+ *      discount or fixed fare for that empty drive. Airport charges are never discounted.
+ *   3. Safeguards, which the owner's own drive prices stay inside too:
+ *        - never more than the maximum discount;
+ *        - never below the vehicle's minimum fare (or the drive's own, higher, minimum);
+ *        - never leaving less than the minimum contribution after the extra costs.
+ *      Extra costs are the genuine additional costs of carrying this passenger: running cost of
+ *      the extra miles, airport charges, tolls and other costs the owner sets for the drive, and
+ *      the card processing fee on the passenger's payment.
  *   4. Whole pounds. Never more than the normal fare, never below the extra cost (never at a loss).
  *   5. No offer when the saving would be smaller than the minimum saving, or the match is not a
- *      Good, confirmed, road-checked fit on a drive that can carry a discount.
+ *      Good, confirmed, road-checked fit on a drive that can carry a discount. Possible fits are
+ *      shown to the owner for planning only; provisional ones never get a discount.
  *
  * There is no hourly earnings target: only the costs and minimums the owner sets.
  * A Smart Journey price replaces the normal leg price. It never stacks with promo codes or the 5%
- * return discount (Stage 2c offers whichever is lower for the customer, never both).
+ * return discount (Stage 2c offers it separately, as an optional alternative to the normal quote).
  */
 
 import { isExecutiveVehicle } from "./executive-vehicle";
@@ -47,12 +51,15 @@ export type SjPricingSettings = {
   fullRouteDiscountPercent: number;
   /** Discount when the passenger joins part of the drive (a detour on the way). */
   partialRouteDiscountPercent: number;
-  /** No discount, including an override, ever goes above this. */
+  /** No discount, including the owner's own drive prices, ever goes above this. */
   maxDiscountPercent: number;
   /** Lowest Smart Journey fare per vehicle (£). */
   minimumFareGbp: Record<SjVehicleClass, number>;
   /** Fuel and wear for each extra mile the detour adds (£ per mile). */
   runningCostPerMileGbp: Record<SjVehicleClass, number>;
+  /** Card processing fee on the passenger's payment: a percentage plus a fixed amount per payment. */
+  cardFeePercent: number;
+  cardFeeFixedGbp: number;
   /** What each Smart Journey must add after its extra costs (£). */
   minimumContributionGbp: number;
   /** Below this saving the customer is just offered the normal fare (£). */
@@ -66,19 +73,26 @@ export const DEFAULT_SJ_PRICING_SETTINGS: SjPricingSettings = {
   maxDiscountPercent: 30,
   minimumFareGbp: { standard: 40, estate: 45, seven_seater: 60, business: 70 },
   runningCostPerMileGbp: { standard: 0.25, estate: 0.27, seven_seater: 0.35, business: 0.35 },
+  // Stripe's standard UK card rate; the owner can change it.
+  cardFeePercent: 1.5,
+  cardFeeFixedGbp: 0.2,
   minimumContributionGbp: 15,
   minimumSavingGbp: 5,
 };
 
-/** One empty drive's own pricing, set by the owner. */
+/** One empty drive's own pricing, set by the owner. Always inside the safeguards above. */
 export type SjPricingOverride = {
   /** Never offer a Smart Journey price on this drive. */
   noOffer?: boolean;
   /** Use this discount on this drive instead of the full/partial route discount (still capped). */
   discountPercent?: number;
-  /** This drive's own floor, replacing the vehicle minimum fare and the contribution floor. */
+  /** A fixed fare for journeys on this drive (raised to the safeguards if it would breach them). */
+  fixedFareGbp?: number;
+  /** This drive's own minimum fare, used when higher than the vehicle minimum. */
   minimumPriceGbp?: number;
-  /** The drive as the owner saw it when setting this (e.g. "Belfast → Newry, Sun 20 Dec 11:00"). */
+  /** Tolls and other genuine costs this drive adds when carrying a passenger (£). */
+  extraCostsGbp?: number;
+  /** The drive as the owner saw it when setting this (e.g. "Belfast → Newry · Sun 20 Dec 11:00"). */
   label?: string;
   note?: string;
   setAt: string;
@@ -121,6 +135,8 @@ export function normalizeSjPricingSettings(raw: unknown): SjPricingSettings {
     maxDiscountPercent,
     minimumFareGbp: perVehicle(s.minimumFareGbp, d.minimumFareGbp, 2000),
     runningCostPerMileGbp: perVehicle(s.runningCostPerMileGbp, d.runningCostPerMileGbp, 5),
+    cardFeePercent: Math.round(num(s.cardFeePercent, d.cardFeePercent, 0, 10, 0.01) * 100) / 100,
+    cardFeeFixedGbp: money(s.cardFeeFixedGbp, d.cardFeeFixedGbp, 5),
     minimumContributionGbp: money(s.minimumContributionGbp, d.minimumContributionGbp, 500),
     minimumSavingGbp: money(s.minimumSavingGbp, d.minimumSavingGbp, 200),
   };
@@ -137,23 +153,30 @@ export function normalizeSjPricingOverride(
   if (r.clear === true) return { ok: true, key, override: null };
   const errors: string[] = [];
   const o: SjPricingOverride = { setAt: now.toISOString() };
+  const given = (v: unknown) => v !== undefined && v !== null && v !== "";
   if (r.noOffer === true) o.noOffer = true;
-  if (r.discountPercent !== undefined && r.discountPercent !== null && r.discountPercent !== "") {
+  if (given(r.discountPercent)) {
     const n = Number(r.discountPercent);
     if (!Number.isFinite(n) || n < 0 || n > 50) errors.push("Discount must be between 0% and 50%.");
     else o.discountPercent = Math.round(n);
   }
-  if (r.minimumPriceGbp !== undefined && r.minimumPriceGbp !== null && r.minimumPriceGbp !== "") {
-    const n = Number(r.minimumPriceGbp);
-    if (!Number.isFinite(n) || n < 0 || n > 2000) errors.push("Minimum price must be between £0 and £2,000.");
-    else o.minimumPriceGbp = Math.round(n * 100) / 100;
+  for (const [field, label] of [
+    ["fixedFareGbp", "Fixed fare"],
+    ["minimumPriceGbp", "Minimum fare"],
+    ["extraCostsGbp", "Tolls and other costs"],
+  ] as const) {
+    if (!given(r[field])) continue;
+    const n = Number(r[field]);
+    if (!Number.isFinite(n) || n < 0 || n > 2000) errors.push(`${label} must be between £0 and £2,000.`);
+    else o[field] = Math.round(n * 100) / 100;
   }
+  if (o.discountPercent !== undefined && o.fixedFareGbp !== undefined) errors.push("Choose a discount or a fixed fare, not both.");
   const note = typeof r.note === "string" ? r.note.trim().slice(0, 200) : "";
   if (note) o.note = note;
   const label = typeof r.label === "string" ? r.label.trim().slice(0, 160) : "";
   if (label) o.label = label;
-  if (!o.noOffer && o.discountPercent === undefined && o.minimumPriceGbp === undefined) {
-    errors.push("Choose no offer, a discount or a minimum price (or clear the override).");
+  if (!o.noOffer && o.discountPercent === undefined && o.fixedFareGbp === undefined && o.minimumPriceGbp === undefined && o.extraCostsGbp === undefined) {
+    errors.push("Choose no offer, a discount, a fixed fare, a minimum fare or extra costs (or clear it).");
   }
   return errors.length ? { ok: false, errors } : { ok: true, key, override: o };
 }
@@ -174,12 +197,14 @@ export type SjPricedOffer = {
   /** Saving as a share of the normal fare, rounded (what the customer sees). */
   savingPercent: number;
   discountPercent: number;
-  discountSource: "full_route" | "partial_route" | "override";
+  discountSource: "full_route" | "partial_route" | "override" | "fixed_fare";
   floorGbp: number;
-  floorReason: "vehicle_minimum" | "contribution" | "override_minimum";
-  /** Decided by the floor rather than the discount. */
+  floorReason: "vehicle_minimum" | "contribution" | "override_minimum" | "max_discount";
+  /** Decided by a safeguard rather than the discount or fixed fare. */
   floorApplied: boolean;
+  /** Running cost of the extra miles + airport charges + tolls/other costs + card fee. */
   extraCostGbp: number;
+  costs: { runningGbp: number; airportGbp: number; tollsAndOtherGbp: number; cardFeeGbp: number };
   /** Price minus the extra cost of carrying this passenger. */
   contributionGbp: number;
   explanation: string[];
@@ -192,11 +217,12 @@ export type SjNoOffer = {
 };
 
 const gbp = (n: number) => `£${n.toFixed(2).replace(/\.00$/, "")}`;
+const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** Whether a match may ever carry a customer price. Only Good, confirmed, road-checked fits. */
 export function sjMatchPriceable(match: Pick<SjMatch, "rating" | "discountEligible" | "provisional" | "routesVerified" | "extraMiles">): string | null {
-  if (match.rating !== "good") return "only Good fits are priced";
-  if (match.provisional) return "rests on an unconfirmed booking";
+  if (match.provisional) return "rests on an unconfirmed booking: never discounted";
+  if (match.rating !== "good") return "possible fit: shown to you for planning, never offered automatically";
   if (!match.discountEligible) return "this empty drive cannot carry a discount";
   if (!match.routesVerified) return "route not verified by road";
   if (match.extraMiles === null) return "extra miles unknown";
@@ -211,74 +237,99 @@ export function priceSmartJourneyLeg(input: {
 }): SjPricedOffer | SjNoOffer {
   const { settings: s, match, fare } = input;
   const override = input.override ?? null;
-  const normal = Math.round(fare.normalFareGbp * 100) / 100;
-  const charges = Math.max(0, Math.min(normal, Math.round(fare.airportChargesGbp * 100) / 100));
+  const normal = r2(fare.normalFareGbp);
   if (!Number.isFinite(normal) || normal <= 0) return { offer: false, reason: "bad_fare", explanation: ["no normal fare to start from"] };
+  const charges = Math.max(0, Math.min(normal, r2(fare.airportChargesGbp || 0)));
 
   const ineligible = sjMatchPriceable(match);
   if (ineligible) return { offer: false, reason: "not_eligible", explanation: [ineligible] };
   if (override?.noOffer) return { offer: false, reason: "override_no_offer", explanation: ["you set this empty drive to no Smart Journey offer"] };
 
-  const discountSource: SjPricedOffer["discountSource"] =
-    override?.discountPercent !== undefined ? "override" : match.matchType === "full_route" ? "full_route" : "partial_route";
-  const wanted =
-    discountSource === "override" ? override!.discountPercent! : discountSource === "full_route" ? s.fullRouteDiscountPercent : s.partialRouteDiscountPercent;
-  const discountPercent = Math.max(0, Math.min(s.maxDiscountPercent, wanted));
+  // Costs that do not depend on the price, then the card fee, which does.
+  const runningGbp = r2((match.extraMiles ?? 0) * s.runningCostPerMileGbp[fare.vehicle]);
+  const tollsAndOtherGbp = r2(override?.extraCostsGbp ?? 0);
+  const fixedCosts = runningGbp + charges + tollsAndOtherGbp;
+  const pct = s.cardFeePercent / 100;
+  const feeOn = (price: number) => r2(price * pct + s.cardFeeFixedGbp);
+  /** Lowest price that still covers the costs, the card fee on itself, and `margin`. */
+  const coverWith = (margin: number) => (fixedCosts + s.cardFeeFixedGbp + margin) / (1 - pct);
 
-  const extraCostGbp = Math.round(((match.extraMiles ?? 0) * s.runningCostPerMileGbp[fare.vehicle] + charges) * 100) / 100;
-  // Airport charges are never discounted.
-  const discounted = charges + (normal - charges) * (1 - discountPercent / 100);
-
-  let floorGbp: number;
-  let floorReason: SjPricedOffer["floorReason"];
-  if (override?.minimumPriceGbp !== undefined) {
-    floorGbp = override.minimumPriceGbp;
-    floorReason = "override_minimum";
+  // What the discount or fixed fare asks for.
+  let discountSource: SjPricedOffer["discountSource"];
+  let asked: number;
+  if (override?.fixedFareGbp !== undefined) {
+    discountSource = "fixed_fare";
+    asked = override.fixedFareGbp;
   } else {
-    const vehicleMin = s.minimumFareGbp[fare.vehicle];
-    const contributionFloor = extraCostGbp + s.minimumContributionGbp;
-    floorGbp = Math.max(vehicleMin, contributionFloor);
-    floorReason = contributionFloor > vehicleMin ? "contribution" : "vehicle_minimum";
+    discountSource = override?.discountPercent !== undefined ? "override" : match.matchType === "full_route" ? "full_route" : "partial_route";
+    const wanted = discountSource === "override" ? override!.discountPercent! : discountSource === "full_route" ? s.fullRouteDiscountPercent : s.partialRouteDiscountPercent;
+    const pctOff = Math.max(0, Math.min(s.maxDiscountPercent, wanted));
+    // Airport charges are never discounted.
+    asked = charges + (normal - charges) * (1 - pctOff / 100);
   }
-  // Never at a loss, whatever the settings or override.
-  floorGbp = Math.max(floorGbp, extraCostGbp);
 
-  const fromDiscount = Math.floor(discounted);
+  // Safeguards: the highest of these is the floor.
+  const floors: { gbp: number; reason: SjPricedOffer["floorReason"] }[] = [
+    { gbp: s.minimumFareGbp[fare.vehicle], reason: "vehicle_minimum" },
+    { gbp: coverWith(s.minimumContributionGbp), reason: "contribution" },
+    // The maximum discount also limits a fixed fare (airport charges stay full).
+    { gbp: charges + (normal - charges) * (1 - s.maxDiscountPercent / 100), reason: "max_discount" },
+  ];
+  if (override?.minimumPriceGbp !== undefined) floors.push({ gbp: override.minimumPriceGbp, reason: "override_minimum" });
+  const top = floors.reduce((a, b) => (b.gbp > a.gbp ? b : a));
+  // Never at a loss, whatever the settings.
+  const floorGbp = Math.max(top.gbp, coverWith(0));
+
+  const fromAsk = Math.floor(asked + 1e-9);
   const floorWhole = Math.ceil(floorGbp - 1e-9);
-  const priceGbp = Math.min(Math.max(fromDiscount, floorWhole), Math.floor(normal));
-  const floorApplied = floorWhole > fromDiscount;
-  const savingGbp = Math.round((normal - priceGbp) * 100) / 100;
+  const priceGbp = Math.min(Math.max(fromAsk, floorWhole), Math.floor(normal));
+  const floorApplied = floorWhole > fromAsk;
+  const savingGbp = r2(normal - priceGbp);
+  const cardFeeGbp = feeOn(priceGbp);
+  const extraCostGbp = r2(fixedCosts + cardFeeGbp);
 
+  const costParts = [
+    match.extraMiles ? `${gbp(runningGbp)} running (${match.extraMiles} extra miles)` : "",
+    charges ? `${gbp(charges)} airport charges` : "",
+    tollsAndOtherGbp ? `${gbp(tollsAndOtherGbp)} tolls/other` : "",
+    `${gbp(cardFeeGbp)} card fee`,
+  ].filter(Boolean);
   const explanation = [
     `normal fare ${gbp(normal)}${charges ? ` (includes ${gbp(charges)} airport charges, never discounted)` : ""}`,
-    `${discountPercent}% off (${discountSource === "override" ? "your override for this drive" : discountSource === "full_route" ? "full-route fit" : "partial-route fit"}) gives ${gbp(Math.round(discounted * 100) / 100)}`,
-    `floor ${gbp(Math.round(floorGbp * 100) / 100)}: ${
-      floorReason === "override_minimum"
-        ? "your minimum price for this drive"
-        : floorReason === "contribution"
-          ? `extra cost ${gbp(extraCostGbp)} (${match.extraMiles} extra miles${charges ? " + airport charges" : ""}) + ${gbp(s.minimumContributionGbp)} minimum contribution`
-          : `${SJ_VEHICLE_LABELS[fare.vehicle]} minimum fare`
+    discountSource === "fixed_fare"
+      ? `your fixed fare for this drive: ${gbp(asked)}`
+      : `${Math.round((1 - (asked - charges) / Math.max(0.01, normal - charges)) * 100)}% off (${discountSource === "override" ? "your discount for this drive" : discountSource === "full_route" ? "full-route fit" : "partial-route fit"}) gives ${gbp(r2(asked))}`,
+    costParts.length === 1 ? `extra costs: ${costParts[0]}` : `extra costs ${gbp(extraCostGbp)}: ${costParts.join(" + ")}`,
+    `floor ${gbp(r2(floorGbp))}: ${
+      top.reason === "override_minimum"
+        ? "your minimum fare for this drive"
+        : top.reason === "contribution"
+          ? `extra costs + ${gbp(s.minimumContributionGbp)} minimum contribution`
+          : top.reason === "max_discount"
+            ? `your ${s.maxDiscountPercent}% maximum discount`
+            : `${SJ_VEHICLE_LABELS[fare.vehicle]} minimum fare`
     }`,
   ];
 
   if (savingGbp < Math.max(0.01, s.minimumSavingGbp)) {
-    explanation.push(savingGbp <= 0 ? "no saving after the floor: the customer sees the normal fare" : `saving ${gbp(savingGbp)} is under your ${gbp(s.minimumSavingGbp)} minimum: normal fare shown`);
+    explanation.push(savingGbp <= 0 ? "no saving after the safeguards: the customer sees the normal fare" : `saving ${gbp(savingGbp)} is under your ${gbp(s.minimumSavingGbp)} minimum: normal fare shown`);
     return { offer: false, reason: "no_saving", explanation };
   }
-  explanation.push(`offer ${gbp(priceGbp)}, saving ${gbp(savingGbp)}${floorApplied ? " (set by the floor)" : ""}`);
+  explanation.push(`offer ${gbp(priceGbp)}, saving ${gbp(savingGbp)}${floorApplied ? " (raised to the floor)" : ""}`);
   return {
     offer: true,
     priceGbp,
     normalFareGbp: normal,
     savingGbp,
     savingPercent: Math.round((savingGbp / normal) * 100),
-    discountPercent,
+    discountPercent: Math.round((1 - priceGbp / normal) * 100),
     discountSource,
-    floorGbp: Math.round(floorGbp * 100) / 100,
-    floorReason,
+    floorGbp: r2(floorGbp),
+    floorReason: top.reason,
     floorApplied,
     extraCostGbp,
-    contributionGbp: Math.round((priceGbp - extraCostGbp) * 100) / 100,
+    costs: { runningGbp, airportGbp: charges, tollsAndOtherGbp, cardFeeGbp },
+    contributionGbp: r2(priceGbp - extraCostGbp),
     explanation,
   };
 }

@@ -1694,9 +1694,13 @@ function MoneyInput({ value, onChange, step = 1, label, suffix }: { value: numbe
 
 function OverrideEditor({ ownerKey, candidate, onSaved }: { ownerKey: string; candidate: SjPricingCandidate; onSaved: () => void }) {
   const existing = candidate.override;
-  const [mode, setMode] = useState<"discount" | "minimum" | "none">(existing?.noOffer ? "none" : existing?.minimumPriceGbp !== undefined && existing.discountPercent === undefined ? "minimum" : "discount");
+  const [mode, setMode] = useState<"discount" | "fixed" | "minimum" | "none">(
+    existing?.noOffer ? "none" : existing?.fixedFareGbp !== undefined ? "fixed" : existing?.discountPercent !== undefined || existing?.minimumPriceGbp === undefined ? "discount" : "minimum",
+  );
   const [discount, setDiscount] = useState<number>(existing?.discountPercent ?? 20);
+  const [fixed, setFixed] = useState<number>(existing?.fixedFareGbp ?? 50);
   const [minimum, setMinimum] = useState<number>(existing?.minimumPriceGbp ?? 40);
+  const [tolls, setTolls] = useState<number>(existing?.extraCostsGbp ?? 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const when = candidate.pickupMs ? ` · ${dayLabel(londonYmd(candidate.pickupMs))} ${hhmm(candidate.pickupMs)}` : "";
@@ -1711,7 +1715,8 @@ function OverrideEditor({ ownerKey, candidate, onSaved }: { ownerKey: string; ca
           : {
               driveKey: candidate.driveKey,
               label: `${candidate.driveLabel}${when}`,
-              ...(mode === "none" ? { noOffer: true } : mode === "discount" ? { discountPercent: discount } : { minimumPriceGbp: minimum }),
+              ...(mode === "none" ? { noOffer: true } : mode === "discount" ? { discountPercent: discount } : mode === "fixed" ? { fixedFareGbp: fixed } : { minimumPriceGbp: minimum }),
+              ...(mode !== "none" && tolls > 0 ? { extraCostsGbp: tolls } : {}),
             },
       });
       onSaved();
@@ -1724,10 +1729,11 @@ function OverrideEditor({ ownerKey, candidate, onSaved }: { ownerKey: string; ca
   return (
     <div style={{ marginTop: 10, paddingTop: 10, borderTop: "1px solid rgba(7,28,56,0.1)" }} data-sj="override-editor">
       <span className={s.fieldLabel}>This drive only</span>
-      <div className={s.segmented} role="radiogroup" aria-label="Price for this drive" style={{ margin: "6px 0 10px" }}>
+      <div className={s.segmented} role="radiogroup" aria-label="Price for this drive" style={{ margin: "6px 0 10px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
         {(
           [
             ["discount", "Discount"],
+            ["fixed", "Fixed fare"],
             ["minimum", "Minimum"],
             ["none", "No offer"],
           ] as const
@@ -1738,8 +1744,16 @@ function OverrideEditor({ ownerKey, candidate, onSaved }: { ownerKey: string; ca
         ))}
       </div>
       {mode === "discount" ? <MoneyInput label="Discount for this drive" value={discount} onChange={setDiscount} suffix="% off" /> : null}
-      {mode === "minimum" ? <MoneyInput label="Minimum price for this drive" value={minimum} onChange={setMinimum} step={0.5} /> : null}
+      {mode === "fixed" ? <MoneyInput label="Fixed fare for this drive" value={fixed} onChange={setFixed} step={1} /> : null}
+      {mode === "minimum" ? <MoneyInput label="Minimum fare for this drive" value={minimum} onChange={setMinimum} step={0.5} /> : null}
       {mode === "none" ? <p className={s.reason}>Customers see the normal fare for any journey using this drive.</p> : null}
+      {mode !== "none" ? (
+        <label className={s.field} style={{ marginTop: 10 }}>
+          <span className={s.fieldLabel}>Tolls or other costs on this drive</span>
+          <MoneyInput label="Tolls or other costs on this drive" value={tolls} onChange={setTolls} step={0.1} />
+        </label>
+      ) : null}
+      {mode !== "none" ? <p className={s.reason}>Your safeguards still apply: maximum discount, minimum fares and minimum contribution.</p> : null}
       {error ? <p className={s.reason} style={{ color: "#B91C1C" }}>{error}</p> : null}
       <div className={s.actions} style={{ marginTop: 10 }}>
         <button type="button" className={`${s.btn} ${s.btnSmall} ${s.btnPrimary}`} disabled={busy} onClick={() => save()} data-sj="save-override">
@@ -1894,7 +1908,7 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
                 <div className={s.metricValue} style={{ fontSize: 28, color: "#16803C" }}>{gbp(best.priceGbp)}</div>
                 <p className={s.reason}>
                   Saves {gbp(best.savingGbp)} ({best.savingPercent}%)
-                  {best.pickupMs ? ` · pickup ${hhmm(best.pickupMs)}${best.shiftMinutes ? ` (${best.shiftMinutes > 0 ? `${mins(best.shiftMinutes)} later` : `${mins(-best.shiftMinutes)} earlier`} than asked)` : ""}` : ""} · leaves {gbp(best.contributionGbp)} after the detour&rsquo;s running cost
+                  {best.pickupMs ? ` · pickup ${hhmm(best.pickupMs)}${best.shiftMinutes ? ` (${best.shiftMinutes > 0 ? `${mins(best.shiftMinutes)} later` : `${mins(-best.shiftMinutes)} earlier`} than asked)` : ""}` : ""} · leaves {gbp(best.contributionGbp)} after extra costs
                 </p>
               </>
             ) : (
@@ -2006,10 +2020,24 @@ function PricingView({ ownerKey, home }: { ownerKey: string; home: SjPlace | nul
 
       <section className={s.card} data-sj="pricing-contribution">
         <h3 className={s.cardTitle}>What each journey must earn</h3>
+        <div className={s.field}>
+          <span className={s.fieldLabel}>Card processing fee</span>
+          <div className={s.twoCol}>
+            <label>
+              <span className={s.fieldHint} style={{ marginTop: 0 }}>Percentage</span>
+              <MoneyInput label="Card fee percentage" value={values.cardFeePercent} onChange={(n) => set("cardFeePercent", n)} step={0.01} suffix="%" />
+            </label>
+            <label>
+              <span className={s.fieldHint} style={{ marginTop: 0 }}>Per payment</span>
+              <MoneyInput label="Card fee per payment" value={values.cardFeeFixedGbp} onChange={(n) => set("cardFeeFixedGbp", n)} step={0.01} />
+            </label>
+          </div>
+          <span className={s.fieldHint}>Counted as a cost of each Smart Journey booking.</span>
+        </div>
         <label className={s.field}>
           <span className={s.fieldLabel}>Minimum contribution</span>
           <MoneyInput label="Minimum contribution" value={values.minimumContributionGbp} onChange={(n) => set("minimumContributionGbp", n)} step={0.5} />
-          <span className={s.fieldHint}>Left over after the extra running cost and any airport charges.</span>
+          <span className={s.fieldHint}>Left over after the extra running cost, airport charges, tolls and the card fee.</span>
         </label>
         <label className={s.field}>
           <span className={s.fieldLabel}>Smallest saving worth offering</span>
@@ -2037,7 +2065,16 @@ function PricingView({ ownerKey, home }: { ownerKey: string; home: SjPlace | nul
               <span>
                 <span className={s.fieldLabel}>{o.label ?? key}</span>
                 <span className={s.fieldHint} style={{ marginTop: 0 }}>
-                  {o.noOffer ? "No offer" : [o.discountPercent !== undefined ? `${o.discountPercent}% off` : "", o.minimumPriceGbp !== undefined ? `at least ${gbp(o.minimumPriceGbp)}` : ""].filter(Boolean).join(", ")}
+                  {o.noOffer
+                    ? "No offer"
+                    : [
+                        o.discountPercent !== undefined ? `${o.discountPercent}% off` : "",
+                        o.fixedFareGbp !== undefined ? `fixed ${gbp(o.fixedFareGbp)}` : "",
+                        o.minimumPriceGbp !== undefined ? `at least ${gbp(o.minimumPriceGbp)}` : "",
+                        o.extraCostsGbp ? `${gbp(o.extraCostsGbp)} tolls/other` : "",
+                      ]
+                        .filter(Boolean)
+                        .join(", ")}
                 </span>
               </span>
               <button type="button" className={`${s.btn} ${s.btnSmall}`} disabled={busy} onClick={() => save({ override: { driveKey: key, clear: true } }, "Back to normal pricing for that drive.")}>

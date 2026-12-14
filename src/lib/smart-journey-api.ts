@@ -127,7 +127,17 @@ export type SjPricingPreview = {
   note: string;
 };
 
-export type SjOverrideInput = { driveKey: string; clear?: boolean; noOffer?: boolean; discountPercent?: number | ""; minimumPriceGbp?: number | ""; label?: string; note?: string };
+export type SjOverrideInput = {
+  driveKey: string;
+  clear?: boolean;
+  noOffer?: boolean;
+  discountPercent?: number | "";
+  fixedFareGbp?: number | "";
+  minimumPriceGbp?: number | "";
+  extraCostsGbp?: number | "";
+  label?: string;
+  note?: string;
+};
 
 export const smartJourneyApi = {
   pricing: (k: string) => call<SjPricingResponse>("pricing", k),
