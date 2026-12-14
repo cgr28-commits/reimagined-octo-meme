@@ -318,7 +318,7 @@ function DriverFlightPanel({
             <p className="text-xs font-semibold uppercase tracking-wider text-emerald">Incoming flight</p>
             <p className="mt-1 text-lg font-bold text-white">{job.flightNumber}</p>
             <p className="mt-1 text-sm text-white/60">
-              Live flight status is not available right now. Check the airport arrivals board before
+              Live flight status is not shown here. Check the airport arrivals board before
               pickup.
             </p>
             {job.airportCode === "DUB" ? (

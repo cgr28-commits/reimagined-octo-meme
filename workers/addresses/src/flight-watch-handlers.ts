@@ -3,7 +3,7 @@
  * assigned driver when a flight is delayed / early (15+ min), lands, is cancelled or
  * diverted. Booked pickup times are never changed. See shared/flight-watch.ts.
  */
-import { lookupFlight } from "../shared/flight-lookup";
+import { FLIGHT_DATA_LOOKUPS_ENABLED, lookupFlight } from "../shared/flight-lookup";
 import {
   buildFlightAlertEmail,
   decideFlightAlert,
@@ -37,7 +37,9 @@ export type FlightWatchRunResult = { due: number; checked: number; alerts: numbe
 
 export async function processFlightWatch(env: Env, now: Date = new Date()): Promise<FlightWatchRunResult> {
   const result: FlightWatchRunResult = { due: 0, checked: 0, alerts: 0, errors: 0 };
-  if (env.FLIGHT_WATCH_ENABLED?.trim().toLowerCase() === "false") return result;
+  // Off while AeroDataBox is switched off (owner, 14 Dec 2026); FLIGHT_WATCH_ENABLED is "false" too.
+  if (!FLIGHT_DATA_LOOKUPS_ENABLED) return result;
+  if (env.FLIGHT_WATCH_ENABLED?.trim().toLowerCase() !== "true") return result;
   const apiKey = env.AERODATABOX_RAPIDAPI_KEY?.trim();
   const store = env.TRACKING_STORE;
   if (!apiKey || !store || !trackingStoreConfigured(store)) return result;

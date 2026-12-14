@@ -334,8 +334,8 @@ export default function OwnerEditBookingModal({
                     <option value="T2">Terminal 2</option>
                   </select>
                   <span className="mt-1 block text-xs text-white/45">
-                    Set automatically from the arriving flight when AeroDataBox provides a
-                    terminal. Override if the terminal is missing or changes.
+                    Taken from the terminal the customer picked, or set by you. Check the
+                    terminal in Flighty and override if it is missing or changes.
                   </span>
                 </label>
               ) : null}

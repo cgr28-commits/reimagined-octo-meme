@@ -6,7 +6,7 @@ compatibility_date = "2025-08-01"
 # - GOOGLE_PLACES_API_KEY
 # - IDEAL_POSTCODES_API_KEY  (UK/NI postcode → premises list; preferred over getAddress)
 # - GETADDRESS_API_KEY       (legacy; getAddress.io shut down Feb 2026)
-# - AERODATABOX_RAPIDAPI_KEY  (RapidAPI key for AeroDataBox flight verification)
+# - AERODATABOX_RAPIDAPI_KEY  (no longer used — AeroDataBox switched off 14 Dec 2026; safe to delete)
 # - WEB3FORMS_ACCESS_KEY
 # - RESEND_API_KEY           (preferred branded HTML invoices — never expose to the browser)
 # - SUMUP_API_KEY / SUMUP_MERCHANT_CODE  (hosted checkout — Worker-only secrets)
@@ -217,6 +217,8 @@ EVENTS_HUB_PUBLIC = "1"
 VOICE_ENABLE_BOOKING_TOOLS = "1"
 # Flighty ignores flight entries we create (Nov 2026 tests), so do not add them to the diary.
 FLIGHTY_CALENDAR_EVENTS = "false"
+# AeroDataBox switched off (owner, 14 Dec 2026): flights are tracked in Flighty. No automatic flight checks.
+FLIGHT_WATCH_ENABLED = "false"
 # Minutes after journey COMPLETE before automated Google review email (hourly cron sends when due).
 REVIEW_REQUEST_DELAY_MINUTES = "120"
 # Return Journey Offer delays (hours). JSON defaults live in shared/return-offer-config.json.
@@ -265,6 +267,8 @@ name = "QUOTE_LEAD_COORDINATOR"
 class_name = "QuoteLeadCoordinator"
 
 [env.preview.vars]
+# AeroDataBox switched off (owner, 14 Dec 2026): flights are tracked in Flighty. No automatic flight checks.
+FLIGHT_WATCH_ENABLED = "false"
 REVIEW_REQUEST_DELAY_MINUTES = "120"
 RETURN_OFFER_LOCAL_TO_AIRPORT_DELAY_HOURS = "48"
 RETURN_OFFER_LAST_MINUTE_LOCAL_DELAY_HOURS = "12"

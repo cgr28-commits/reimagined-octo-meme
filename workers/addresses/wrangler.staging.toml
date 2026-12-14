@@ -96,6 +96,8 @@ command = "node ../../scripts/sync-worker-shared.mjs && npm run typecheck"
 enabled = true
 
 [vars]
+# AeroDataBox switched off (owner, 14 Dec 2026): flights are tracked in Flighty. No automatic flight checks.
+FLIGHT_WATCH_ENABLED = "false"
 WHATSAPP_PROVIDER = "meta"
 WHATSAPP_BOT_ENABLED = "true"
 WHATSAPP_TEMPLATES_ENABLED = "true"
