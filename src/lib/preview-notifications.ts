@@ -15,3 +15,16 @@ export function previewNotificationsDisabled(hostname?: string | null): boolean 
 export function assertPreviewNotificationsAllowed(): void {
   if (previewNotificationsDisabled()) throw new Error(PREVIEW_NOTIFICATIONS_DISABLED_MESSAGE);
 }
+
+/**
+ * A staging or preview build (its bookings API is a preview/staging Worker) never sends these backup
+ * emails: they would reach the live bookings inbox and real email services from a test booking.
+ */
+export function isTestBookingsBackend(url: string | undefined = process.env.NEXT_PUBLIC_BOOKINGS_API_URL): boolean {
+  try {
+    const host = new URL(String(url ?? "").trim()).hostname.toLowerCase();
+    return /(^|[.-])(preview|staging|sandbox)([.-]|$)/.test(host) || host === "localhost" || host === "127.0.0.1";
+  } catch {
+    return false;
+  }
+}

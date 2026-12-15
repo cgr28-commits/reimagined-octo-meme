@@ -61,7 +61,7 @@ const OFFER = (over = {}) => ({
   ...over,
 });
 
-async function open({ width = 390, offer = OFFER(), payment = "uncertain" } = {}) {
+async function open({ width = 390, offer = OFFER(), payment = "uncertain", offerMode = "normal" } = {}) {
   const browser = await { chromium, webkit }[engine].launch();
   browsers.push(browser);
   const profile = width < 768 ? { ...devices["iPhone 13"], viewport: { width, height: 844 } } : { viewport: { width, height: 900 } };
@@ -88,6 +88,12 @@ async function open({ width = 390, offer = OFFER(), payment = "uncertain" } = {}
     }
     if (u.pathname.endsWith("/quote/smart-journey")) {
       seen.offerRequests.push(req.postDataJSON());
+      // Smart Journey matching unavailable: down (500) or hanging (no answer for 25 seconds).
+      if (offerMode === "error") return json({ error: "unavailable" }, 500);
+      if (offerMode === "hang") {
+        await new Promise((r) => setTimeout(r, 25_000));
+        return json({ offer: null }).catch(() => undefined);
+      }
       return json({ offer });
     }
     if (req.method() === "POST" && /payments$/.test(u.pathname)) {
@@ -111,8 +117,10 @@ async function open({ width = 390, offer = OFFER(), payment = "uncertain" } = {}
   await setQuoteCount(page, "suitcases", 1);
   await page.locator("#date").fill(DATE);
   await page.locator("#time").fill("11:00");
+  const quoteClickedAt = Date.now();
   await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click();
   await page.getByRole("button", { name: /BOOK THIS TRANSFER|Continue (?:with|to booking)/i }).waitFor();
+  seen.quoteShownMs = Date.now() - quoteClickedAt;
   const next = page.getByRole("button", { name: /Continue to booking/i }).first();
   await next.evaluate((el) => el.scrollIntoView({ block: "center" }));
   await next.click();
@@ -194,18 +202,43 @@ try {
     console.log(`PASS ${engine} ${width}px: optional card, normal fare by default, choose/switch back, offer and amount sent to payment`);
   }
 
-  {
-    const { context, page, seen } = await open({ payment: "gone" });
+  // The error message must be clearly readable (WCAG AA 4.5:1), on phones and on desktop.
+  const contrastOf = (locator) =>
+    locator.evaluate((el) => {
+      const rgb = (v) => (v.match(/[\d.]+/g) || []).slice(0, 4).map(Number);
+      const lum = ([r, g, b]) => [r, g, b].map((c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }).reduce((a, c, i) => a + c * [0.2126, 0.7152, 0.0722][i], 0);
+      const cs = getComputedStyle(el);
+      const fill = cs.webkitTextFillColor && !/rgba?\(0, 0, 0, 0\)/.test(cs.webkitTextFillColor) ? cs.webkitTextFillColor : cs.color;
+      const text = rgb(fill);
+      // Composite the background up the tree (translucent tints over the page behind).
+      let bg = [255, 255, 255];
+      const layers = [];
+      for (let n = el; n; n = n.parentElement) {
+        const c = rgb(getComputedStyle(n).backgroundColor);
+        if (c.length >= 3 && (c[3] ?? 1) > 0) { layers.push(c); if ((c[3] ?? 1) >= 1) break; }
+      }
+      for (const c of layers.reverse()) { const a = c[3] ?? 1; bg = bg.map((v, i) => v * (1 - a) + c[i] * a); }
+      const ta = text[3] ?? 1;
+      const t = text.slice(0, 3).map((v, i) => v * ta + bg[i] * (1 - ta));
+      const [hi, lo] = [lum(t), lum(bg)].sort((a, b) => b - a);
+      return Math.round(((hi + 0.05) / (lo + 0.05)) * 10) / 10;
+    });
+  for (const width of [390, 1280]) {
+    const { context, page, seen } = await open({ payment: "gone", width });
     await page.locator("[data-smart-journey-choose]:visible").click();
     await fillDetails(page);
     await payButton(page).click();
-    await page.getByText("Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.").first().waitFor();
+    const message = page.getByText("Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.").first();
+    await message.waitFor();
     assert.equal(await page.locator("[data-smart-journey-offer]:visible").count(), 0, "the gone offer disappears");
     assert.equal(await payAmount(page), 70, "back to the normal fare, nothing charged");
     assert.equal(seen.payments.length, 1);
-    await shot(page, "390-3-gone", page.getByText("Sorry, that Smart Journey fare is no longer available").first());
+    await page.waitForTimeout(400);
+    const contrast = await contrastOf(message);
+    await shot(page, `${width}-3-gone`, message);
+    assert.ok(contrast >= 4.5, `${width}px: the error message must be readable (contrast ${contrast}:1, needs 4.5:1)`);
     await context.close();
-    console.log(`PASS ${engine}: a fare that has gone at payment returns the customer to the normal quote`);
+    console.log(`PASS ${engine} ${width}px: a fare that has gone at payment returns the customer to the normal quote; the message is readable (${contrast}:1)`);
   }
 
   {
@@ -220,6 +253,29 @@ try {
     assert.equal(seen.payments[0].acceptedFinalAmountGbp, 70);
     await context.close();
     console.log(`PASS ${engine}: without an offer the checkout is exactly as before`);
+  }
+
+  // Smart Journey matching unavailable (down, or hanging): the normal quote shows as fast as usual and the
+  // customer can book at the normal fare straight away, without waiting for Smart Journey.
+  {
+    const baseline = await open({ offer: null });
+    const normalMs = baseline.seen.quoteShownMs;
+    await baseline.context.close();
+    for (const offerMode of ["error", "hang"]) {
+      const { context, page, seen } = await open({ offerMode });
+      assert.ok(seen.quoteShownMs <= normalMs + 1500, `${offerMode}: the normal quote is not delayed (${seen.quoteShownMs} ms vs ${normalMs} ms normally)`);
+      assert.equal(await page.locator("[data-smart-journey-offer]").count(), 0, `${offerMode}: no card`);
+      assert.equal(await payAmount(page), 70, `${offerMode}: normal fare`);
+      await fillDetails(page);
+      const t0 = Date.now();
+      await payButton(page).click();
+      await page.waitForTimeout(600);
+      assert.equal(seen.payments.length, 1, `${offerMode}: payment sent without waiting for Smart Journey`);
+      assert.equal(seen.payments[0].smartJourneyOffer, undefined);
+      assert.equal(seen.payments[0].acceptedFinalAmountGbp, 70);
+      await context.close();
+      console.log(`PASS ${engine}: Smart Journey ${offerMode === "error" ? "down" : "hanging"} → normal quote shown in ${seen.quoteShownMs} ms (normally ${normalMs} ms), booked at the normal fare in ${Date.now() - t0} ms`);
+    }
   }
 
   {

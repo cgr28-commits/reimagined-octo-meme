@@ -69,7 +69,7 @@ export async function reserveForCheckout(
     /** Requested (short-notice) holds wait for a decision; default: the payment page + grace. */
     holdMinutes?: number;
     smartJourney?: SmartJourneyClaim;
-    /** Smart Journey: the passenger's ride inside the empty drive (the drive itself is already the owner's). */
+    /** Smart Journey: the whole driver commitment (travel to the passenger, ride, onward travel and margins). */
     interval?: { startMs: number; endMs: number };
   },
   log: Log = defaultLog,

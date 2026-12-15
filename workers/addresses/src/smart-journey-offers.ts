@@ -36,6 +36,8 @@ import { OWNER_DRIVER } from "../shared/booking-occupancy";
 
 export const SJ_OFFERS_KEY = "smart-journey:offers:v1";
 export const SJ_OFFER_TTL_MS = 20 * 60_000;
+/** Safety margin either side of a Smart Journey commitment (same as an ordinary booking's buffer). */
+export const SJ_COMMIT_MARGIN_MS = 30 * 60_000;
 export const SJ_SHORT_NOTICE_MS = 24 * 60 * 60_000;
 const OFFER_FORMAT = "sjo1";
 const OWNER_CAR = "owner-car";
@@ -101,6 +103,9 @@ export type SjOfferClaims = {
   /** The passenger's ride inside the empty drive (what the reservation claims). */
   rideStartMs: number;
   rideEndMs: number;
+  /** The whole driver commitment reserved for this fare: travel to the passenger, the ride, onward travel, margins. */
+  commitStartMs?: number;
+  commitEndMs?: number;
 };
 
 const journeyOf = (c: QuoteReceiptClaims): SjOfferJourney => ({
@@ -243,6 +248,17 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
     const waitMin = m.extraWaitingMinutes ?? 0;
     const rideStartMs = m.pickupMs!;
     const rideEndMs = m.pickupMs! + (waitMin + (m.routes?.passenger.minutes ?? 0)) * 60_000;
+    // The time reserved is the whole commitment, not just the ride: driving to the passenger, the ride, driving
+    // on to the next commitment (or home), with a safety margin each side. Where a neighbouring booking's own
+    // reservation already covers part of that (bookings carry their own 30-minute buffers), the two meet
+    // without a gap, so no other booking can fit in between.
+    const travelStartMs = rideStartMs - (m.routes?.toPickup.minutes ?? 0) * 60_000;
+    const travelEndMs = rideEndMs + (m.routes?.onward.minutes ?? 0) * 60_000;
+    const live = listed.reservations.filter((r) => r.live);
+    const prevEndMs = Math.max(-Infinity, ...live.filter((r) => r.endMs <= rideStartMs).map((r) => r.endMs));
+    const nextStartMs = Math.min(Infinity, ...live.filter((r) => r.startMs >= rideEndMs).map((r) => r.startMs));
+    const commitStartMs = Math.min(rideStartMs, Math.max(travelStartMs - SJ_COMMIT_MARGIN_MS, prevEndMs));
+    const commitEndMs = Math.max(rideEndMs, Math.min(travelEndMs + SJ_COMMIT_MARGIN_MS, nextStartMs));
     // What the drive rests on: the owner's own drive (if entered by the owner) and the commitments around it.
     const sourceRefs = [...new Set([movement.ownId, movement.prevId, movement.nextId, movement.followedById].filter((x): x is string => Boolean(x)))];
     if (!sourceRefs.length) sourceRefs.push(best.driveKey!);
@@ -266,6 +282,8 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
       driverVersion,
       rideStartMs,
       rideEndMs,
+      commitStartMs,
+      commitEndMs,
     };
     return {
       reason: "offer",
@@ -339,6 +357,6 @@ export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { toke
       driveKey: c.driveKey,
     },
     claim: { opportunityId: c.opportunityId, sourceRefs: c.sourceRefs, ifDriverVersion: c.driverVersion },
-    interval: { startMs: c.rideStartMs, endMs: c.rideEndMs },
+    interval: { startMs: c.commitStartMs ?? c.rideStartMs, endMs: c.commitEndMs ?? c.rideEndMs },
   };
 }

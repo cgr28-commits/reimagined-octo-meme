@@ -482,6 +482,81 @@ async function main() {
     ok("address-search labels ending 'UK' on the island of Ireland count as Northern Ireland (nothing else does)");
   }
 
+  // ── The whole driver commitment is protected, not just the ride ─────────────────────────────
+  {
+    const { ns } = fakeNamespace();
+    const { kv } = fakeKv();
+    const SECRET = "isolated-stage-2c-commitment";
+    const OWNER_KEY = "isolated-owner-key-2c-commit";
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv, SMART_JOURNEY_OFFERS: "1", QUOTE_RECEIPT_SECRET: SECRET, OWNER_ACCESS_KEY: OWNER_KEY };
+    const roads: SjRouteProvider = async (a, b) => {
+      const miles = Math.round(straightLineMiles(a, b) * 1.3 * 10) / 10;
+      return { miles, minutes: miles < 0.05 ? 0 : Math.round((miles / 45) * 60) + 3, source: "road" };
+    };
+    // The owner drives Belfast → Newry at 11:00; the customer joins at Lisburn (partial route), so the
+    // driver must first drive Belfast → Lisburn to reach them.
+    const BELFAST = { label: "Belfast City Hall, Belfast BT1 5GS", lat: 54.5964, lng: -5.9301 };
+    const LISBURN = { label: "Market Square, Lisburn, UK", lat: 54.5112, lng: -6.0432 };
+    const NEWRY = { label: "Hill St, Newry, UK", lat: 54.1751, lng: -6.3402 };
+    const owner = (method: string, path: string, body?: unknown) =>
+      handleOwnerSmartJourney(new Request(`https://w.invalid${path}`, { method, headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: body === undefined ? undefined : JSON.stringify(body) }), env as never, { routes: roads, now: () => NOW });
+    await owner("POST", "/owner/smart-journey/settings", { activated: true });
+    assert.equal((await owner("POST", "/owner/smart-journey/journeys", { kind: "planned_empty", label: "Belfast to Newry", date: DAY, time: "11:00", from: BELFAST, to: NEWRY })).status, 201);
+    await setOffersSwitch(kv, true, NOW);
+    const claimsFor = { pricingVersion: 1, pickupPlaceId: "p1", dropoffPlaceId: "p2", pickupAddress: LISBURN.label, dropoffAddress: NEWRY.label,
+      vehicleType: "Standard Saloon (1–4 passengers)", passengers: 2, suitcases: 1, outboundDate: DAY, outboundTime: "11:15",
+      returnJourney: false, returnDate: "", returnTime: "", journeyFareGbp: 60, airportFixedCostsGbp: 0, nightWeekendSurchargeGbp: 0,
+      transferAmountGbp: 60, preserveBfsMinimumPence: false, distanceKm: 50, durationMinutes: 40 } as unknown as QuoteReceiptClaims;
+    const token = await signQuoteReceipt(claimsFor, SECRET, NOW.getTime());
+    const locate = async () => ({ pickup: { lat: LISBURN.lat, lng: LISBURN.lng }, dropoff: { lat: NEWRY.lat, lng: NEWRY.lng } });
+    const found = await findSmartJourneyOffer(env as never, token, { routes: roads, now: () => NOW, locate });
+    assert.ok(found.offer, `offer expected for the partial-route passenger, got ${found.reason}`);
+    const rc = (await verifyQuoteReceipt(token, SECRET, NOW.getTime())) as { ok: true; claims: QuoteReceiptClaims };
+    const d = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: rc.claims, nowMs: NOW.getTime() + 60_000 });
+    assert.ok(d.ok);
+    const decided = d as Extract<typeof d, { ok: true }>;
+    const pickupMs = Date.parse(`${DAY}T${decided.tripTime}:00Z`); // December: London = UTC
+    const toPickup = await roads(BELFAST, LISBURN);
+    const ride = await roads(LISBURN, NEWRY);
+    const rideEndMs = pickupMs + ride.minutes * 60_000;
+    const MIN = 60_000;
+    assert.ok(toPickup.minutes > 0, "partial route: the driver has to reach the passenger first");
+    assert.ok(decided.interval.startMs <= pickupMs - (toPickup.minutes + 30) * MIN, "reserved from before the drive to the passenger, with a 30-minute margin");
+    assert.ok(decided.interval.endMs >= rideEndMs + 30 * MIN, "reserved until after the ride and onward travel, with a 30-minute margin");
+    const sjB = booking("SJ-COMMIT", decided.tripTime, { pickupLabel: LISBURN.label, dropoffLabel: NEWRY.label, routeDurationMinutes: ride.minutes });
+    const sj = await reserveForCheckout(env, { booking: sjB, reference: "SJ-COMMIT", channel: "smart-journey", smartJourney: decided.claim, interval: decided.interval }, quiet);
+    assert.ok(sj.ok, JSON.stringify(sj));
+    await confirmPaid(env, { booking: sjB, checkoutReference: "SJ-COMMIT", paymentReference: "PAY-SJ-COMMIT" }, quiet);
+    // An ordinary booking occupies pickup − 30 … pickup + its 30-minute journey + 30 (see occupancy).
+    const hhmmOf = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+    const ordinary = async (ref: string, pickupAt: number) => reserveForCheckout(env, { booking: booking(ref, hhmmOf(pickupAt)), reference: ref, channel: "website" }, quiet);
+    // Ends 10 minutes into the reserved drive to the passenger (well before the ride itself).
+    const intoTravel = await ordinary("ORD-BEFORE", decided.interval.startMs - 50 * MIN);
+    assert.ok(intoTravel.ok === false && intoTravel.code === "time_taken", "a booking that eats into the drive to the passenger is refused");
+    // Starts 10 minutes before the onward drive and margin end (after the ride itself).
+    const intoOnward = await ordinary("ORD-AFTER", decided.interval.endMs + 20 * MIN);
+    assert.ok(intoOnward.ok === false && intoOnward.code === "time_taken", "a booking that eats into the onward drive or safety margin is refused");
+    // Just clear on either side: accepted.
+    const clearBefore = await ordinary("ORD-CLEAR-1", decided.interval.startMs - 65 * MIN);
+    const clearAfter = await ordinary("ORD-CLEAR-2", decided.interval.endMs + 35 * MIN);
+    assert.ok(clearBefore.ok && clearAfter.ok, "bookings clear of the whole commitment are still accepted");
+    // A booking already right before the drive: the reservation meets its buffer without a gap.
+    ok(`whole driver commitment protected: ${hhmmOf(decided.interval.startMs)}–${hhmmOf(decided.interval.endMs)} for a ${decided.tripTime} Lisburn pickup (${toPickup.minutes} min drive to reach them, ${ride.minutes} min ride); bookings eating into travel or margins refused, clear ones accepted`);
+  }
+
+  {
+    // Staging and preview builds never send browser backup emails (they would reach the live bookings inbox).
+    const { isTestBookingsBackend } = await import("../src/lib/preview-notifications");
+    assert.equal(isTestBookingsBackend("https://reimagined-octo-meme-bespoke-preview.my-airport-taxi-ni-staging.workers.dev/bookings"), true);
+    assert.equal(isTestBookingsBackend("https://reimagined-octo-meme.cgr28.workers.dev/bookings"), false, "the live Worker keeps its backups");
+    assert.equal(isTestBookingsBackend(""), false);
+    const src = (f: string) => readFileSync(f, "utf8");
+    assert.match(src("src/lib/send-paid-booking-email.ts"), /if \(isTestBookingsBackend\(\)\) return \{ customerEmailSent: false, ownerEmailSent: false \};/);
+    assert.equal((src("src/lib/submit-booking.ts").match(/if \(isTestBookingsBackend\(\)\) throw/g) ?? []).length, 2, "Web3Forms and FormSubmit enquiry backups");
+    assert.match(src("src/lib/quote-assistant-submit.ts"), /if \(isTestBookingsBackend\(\)\) return false;/);
+    ok("staging and preview builds never send browser backup emails to the live bookings inbox (live unchanged)");
+  }
+
   console.log(`\nAll ${passed} Smart Journey Stage 2c checks passed.`);
 }
 
