@@ -16,7 +16,8 @@ import { createTrackingJobFromBooking, saveTrackingJob } from "../../addresses/s
 import { STAGING } from "./types";
 
 const HOUR = 3_600_000;
-const SLOT = 3 * HOUR;
+/** Fresh times every hour, so the next collection is never long past. */
+const SLOT = HOUR;
 const MARK = "glasses-staging:seeded";
 const KEEP_SECONDS = 2 * 24 * 3600;
 

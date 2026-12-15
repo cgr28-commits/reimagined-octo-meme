@@ -14,12 +14,12 @@ Checked 15 December 2026 against Meta's developer site and its official toolkit 
 | Connection to our API | Ordinary HTTPS requests over the glasses' Wi-Fi or the phone. | Supported |
 | Refreshing | Works while the app is open and visible. Stops when hidden, as Meta requires. | Supported |
 | **Notifications** | Meta's Build page (19 September 2026) lists notifications under "not yet supported" for web apps. The newer pages do not add them. | **Unsupported** |
-| **Alerts with the app closed** | Not possible from this app. See below. | **Unsupported** |
+| **Alerts with the app closed** | Not possible from this app. The iPhone's own notifications may appear: see below. | **Unsupported** |
 | Alerts with the app open | A banner plus an Alerts page. | Built |
 | Sound | Speech and audio playback exist; left out to avoid sounding alerts beside passengers. | Supported, not used |
 | Camera and microphone | Possible only for verified developers or approved apps. This app never asks, and its page policy blocks both. | Not used, blocked |
 | Location and speed | Available through the phone with permission. Could pause the screen while driving; needs your approval because it reads location. | Supported, not used |
-| Offline | The app itself could open offline. Phase 1 does not store it, and passenger details are never stored. | Supported, left for Stage 4 |
+| Offline | The app itself could open offline. It is not stored yet, and passenger details are never stored. | Supported, left for Stage 7 |
 | iPhone | Works with the Meta AI app v272 or later. Glasses need software v125 or later. | Supported |
 | UK | On sale from £749 including the Neural Band, since autumn 2026. | Available |
 | Private use | Developer Mode in the Meta AI app, then add the app by QR code or address. It shows as unverified. No app review for this route. | Supported |
@@ -29,9 +29,27 @@ Checked 15 December 2026 against Meta's developer site and its official toolkit 
 
 ## Alerts when the app is closed
 
-1. **iPhone, today.** The Owner Dashboard already notifies the iPhone. That stays the alert you rely on.
-2. **WhatsApp to the owner, possible later.** The glasses show incoming WhatsApp messages themselves. The existing WhatsApp account could message the owner for urgent items only. Meta can charge per message, so it is not built, and it needs approval.
-3. **iPhone notifications mirrored to the glasses.** Reported in November 2026 as "coming soon" from Meta. If it arrives, the dashboard's existing notifications may appear with no extra work. Do not plan on it.
+**The iPhone stays the primary alert.** Nothing here changes its notifications.
+
+### Could the iPhone's dashboard notifications appear on the glasses by themselves?
+
+**Probably yes, and soon. Not yet proven for our dashboard.** Checked 15 December 2026.
+
+| Finding | Source | Confidence |
+| --- | --- | --- |
+| Meta announced "Mirrored Notifications" on 23 September 2026: phone notifications show on the glasses, and you choose which to turn off | [Meta](https://www.meta.com/blog/meta-ray-ban-display-more-useful-more-people/) | Confirmed by Meta |
+| It has now arrived as a beta in glasses software v131, for iPhone and Android, off by default | [Geeky Gadgets, 15 December](https://www.geeky-gadgets.com/meta-ray-ban-131-update/) | One independent hands-on. Only about half of the v131 features were active on their pair |
+| On iPhone it also needs Settings, Bluetooth, the glasses' information button, then Share System Notifications | Same article | One source. That switch is Apple's standard way to pass notifications to a Bluetooth accessory |
+| It includes notifications from a Home Screen web app, which is what our dashboard is | Not stated anywhere | **Unknown.** iOS treats them like any other app's notifications, so it is likely |
+| It works in the UK | Not stated | **Unknown** |
+
+If it works, no glasses app needs to be open, nothing has to be built, and there is no running cost.
+
+**Test once you have glasses (about 5 minutes):** update to v131 or later; turn on both switches above; send "test" from the dashboard's own notification settings; check the glasses with the phone locked, then with the glasses app closed.
+
+**Privacy:** the dashboard's notification text would appear on the lens. It can include a customer's name or message. Decide then whether glasses need shorter wording.
+
+**Other route, not recommended for now:** WhatsApp messages to the owner already show on the glasses, but Meta can charge per message.
 
 ## Driving
 
@@ -39,4 +57,4 @@ The app is for standing in arrivals or sitting parked. The prototype has a "Paus
 
 ## Sources
 
-Meta: [Web Apps](https://developers.meta.com/wearables/web-apps/), [build](https://wearables.developer.meta.com/docs/develop/webapps/build/), [display](https://wearables.developer.meta.com/docs/develop/webapps/build/display-and-layout/), [input](https://wearables.developer.meta.com/docs/develop/webapps/build/input-and-navigation/), [storage](https://wearables.developer.meta.com/docs/develop/webapps/build/storage-and-offline-support/), [setup](https://wearables.developer.meta.com/docs/develop/webapps/setup), [testing](https://wearables.developer.meta.com/docs/develop/webapps/test/), [FAQ](https://developers.meta.com/wearables/faq/), [toolkit](https://github.com/facebookincubator/meta-wearables-webapp), [UK shop](https://www.meta.com/gb/ai-glasses/meta-ray-ban-display/). Other: [UploadVR on gestures](https://www.uploadvr.com/meta-ray-ban-display-review/), [Hinty on mirrored notifications](https://www.hinty.eu/blog/meta-ray-ban-display-apps).
+Meta: [Web Apps](https://developers.meta.com/wearables/web-apps/), [build](https://wearables.developer.meta.com/docs/develop/webapps/build/), [display](https://wearables.developer.meta.com/docs/develop/webapps/build/display-and-layout/), [input](https://wearables.developer.meta.com/docs/develop/webapps/build/input-and-navigation/), [storage](https://wearables.developer.meta.com/docs/develop/webapps/build/storage-and-offline-support/), [setup](https://wearables.developer.meta.com/docs/develop/webapps/setup), [testing](https://wearables.developer.meta.com/docs/develop/webapps/test/), [FAQ](https://developers.meta.com/wearables/faq/), [toolkit](https://github.com/facebookincubator/meta-wearables-webapp), [UK shop](https://www.meta.com/gb/ai-glasses/meta-ray-ban-display/). Other: [UploadVR on gestures](https://www.uploadvr.com/meta-ray-ban-display-review/).

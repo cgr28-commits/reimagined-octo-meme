@@ -69,3 +69,26 @@ test("cancelled and refunded journeys are dropped, refunded-but-running ones are
   assert.equal(gone({ status: "refunded_active" }), false);
   assert.equal(toJourney({ ...job, paymentReference: "REFUND-TEST-9" }, { ...base, paymentReference: "REFUND-TEST-9" }), null);
 });
+
+test("the invented day gives every wearer something to see at any hour", async () => {
+  const { buildSnapshot } = await import("../../src/core/snapshot");
+  const { DEMO_GLASSES_SETTINGS } = await import("../../src/core/settings");
+  const { DEFAULT_SJ_PRICING_SETTINGS } = await import("../../../../shared/smart-journey-pricing");
+  const { DEFAULT_TAP_WIFI_OWNER } = await import("../../../../shared/tap-wifi");
+  for (let hour = 0; hour < 24; hour++) {
+    const now = new Date(Date.parse("2026-12-15T00:10:00Z") + hour * 3_600_000);
+    const { data, kv } = memoryKv();
+    for (const [k, v] of await buildSeedRecords(now.getTime())) data.set(k, v);
+    const today = londonYmd(now);
+    const jobs = await listTrackingJobsForDateRange(kv, today, addDaysYmd(today, 1));
+    const paid = new Map((await Promise.all(jobs.map((j) => getPaidBookingRecord(kv, j.paymentReference!)))).map((p) => [p!.paymentReference, p!]));
+    const journeys = jobs.map((j) => toJourney(j, paid.get(j.paymentReference!))!);
+    for (const [key, least] of [["owner", 4], ["sam", 1], ["alex", 1]] as const) {
+      const s = buildSnapshot(
+        { journeys, bookings: [], alerts: [], smartJourney: { ownerEnabled: false, pricing: DEFAULT_SJ_PRICING_SETTINGS, matches: null }, wifi: DEFAULT_TAP_WIFI_OWNER },
+        { wearer: { role: key === "owner" ? "owner" : "driver", driverKey: key, name: key }, settings: { ...DEMO_GLASSES_SETTINGS, eligibleDriverKeys: ["sam", "alex"] }, now, writesReleased: false },
+      );
+      assert.ok(s.journeys.length >= least && s.nextJourneyId, `${key} at ${hour}:10 sees ${s.journeys.length}`);
+    }
+  }
+});
