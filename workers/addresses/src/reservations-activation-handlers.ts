@@ -1,0 +1,83 @@
+/**
+ * Smart Journey Stage 2c: owner-only activation of the shared reservations and the emergency switch.
+ *
+ *   GET  /owner/reservations/activation          mode, last manual-journey sync, offers switch
+ *   POST /owner/reservations/activation          { dryRun: true }  count what would be put in the ledger
+ *                                                { dryRun: false } put upcoming confirmed bookings, open
+ *                                                payment pages and manual journeys in the ledger
+ *   GET  /owner/smart-journey/offers             the emergency switch for Smart Journey offers
+ *   POST /owner/smart-journey/offers             { enabled: boolean }
+ *
+ * Whether reservations are enforced at all is a server setting (BOOKING_RESERVATIONS_MODE), never
+ * this endpoint: production stays off until the owner approves activation.
+ */
+import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
+import { listUpcomingPaidBookings } from "./paid-booking-store";
+import { listRecentPendingCheckouts } from "./pending-checkout-store";
+import { backfillReservations, reservationsMode, syncManualJourneys, MANUAL_SYNC_KEY, type ReservationsEnv } from "./booking-reservations-wiring";
+import { offersAllowedHere, offersSwitch, setOffersSwitch, type SjOffersEnv } from "./smart-journey-offers";
+import { expandManualJourneys, addDays, type SjManualJourney } from "../shared/smart-journey-records";
+import { SJ_JOURNEYS_KEY } from "./smart-journey-handlers";
+
+export const ACTIVATION_PATHS = new Set(["/owner/reservations/activation", "/api/owner/reservations/activation"]);
+export const OFFERS_SWITCH_PATHS = new Set(["/owner/smart-journey/offers", "/api/owner/smart-journey/offers"]);
+
+type Env = DriverAuthEnv & ReservationsEnv & SjOffersEnv & { TRACKING_STORE?: KVNamespace };
+type Result = { status: number; body: unknown };
+
+const londonToday = (now: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(now);
+
+/** Every manual journey occurrence over the sync window, as diary commitments. */
+export async function manualCommitments(store: KVNamespace, now: Date) {
+  const doc = (await store.get(SJ_JOURNEYS_KEY, "json").catch(() => null)) as { items?: SjManualJourney[] } | null;
+  const today = londonToday(now);
+  return expandManualJourneys(doc?.items ?? [], addDays(today, -1), addDays(today, 61));
+}
+
+export async function handleReservationsActivation(request: Request, env: Env, deps: { now?: () => Date } = {}): Promise<Result> {
+  if (!ownerAuthorized(request, env)) return { status: 401, body: { error: "Unauthorized" } };
+  if (!env.TRACKING_STORE) return { status: 503, body: { error: "Storage is not configured" } };
+  const now = (deps.now ?? (() => new Date()))();
+  const mode = reservationsMode(env);
+  if (request.method === "GET") {
+    const sync = (await env.TRACKING_STORE.get(MANUAL_SYNC_KEY, "json").catch(() => null)) as { keys?: string[]; syncedAt?: string } | null;
+    return { status: 200, body: { mode, manualJourneysProtected: sync?.keys?.length ?? 0, lastSyncedAt: sync?.syncedAt ?? null } };
+  }
+  if (request.method !== "POST") return { status: 405, body: { error: "Method not allowed" } };
+  const body = (await request.json().catch(() => ({}))) as { dryRun?: unknown };
+  const dryRun = body.dryRun !== false;
+  if (!dryRun && mode === "off") return { status: 409, body: { error: "Reservations are switched off on this server.", mode } };
+  const [paid, pending] = await Promise.all([
+    listUpcomingPaidBookings(env.TRACKING_STORE, { pastDays: 1, futureDays: 180, limit: 250 }),
+    listRecentPendingCheckouts(env.TRACKING_STORE, { limit: 200 }),
+  ]);
+  const report = await backfillReservations(env, { dryRun, nowMs: now.getTime(), paid: paid as never, pending: pending as never });
+  const manual = dryRun ? null : await syncManualJourneys(env, await manualCommitments(env.TRACKING_STORE, now), now.getTime());
+  return { status: 200, body: { ...report, manualJourneys: manual } };
+}
+
+export async function handleOffersSwitch(request: Request, env: Env, deps: { now?: () => Date } = {}): Promise<Result> {
+  if (!ownerAuthorized(request, env)) return { status: 401, body: { error: "Unauthorized" } };
+  if (!env.TRACKING_STORE) return { status: 503, body: { error: "Storage is not configured" } };
+  const allowed = offersAllowedHere(env);
+  if (request.method === "GET") return { status: 200, body: { ...(await offersSwitch(env.TRACKING_STORE)), allowedOnThisServer: allowed } };
+  if (request.method !== "POST") return { status: 405, body: { error: "Method not allowed" } };
+  const body = (await request.json().catch(() => ({}))) as { enabled?: unknown };
+  if (typeof body.enabled !== "boolean") return { status: 422, body: { errors: ["Say on or off."] } };
+  // Turning offers off is always allowed (the emergency switch). Turning them on needs this server to allow them.
+  if (body.enabled && !allowed) return { status: 409, body: { error: "Smart Journey offers are not switched on for customers on this server yet.", allowedOnThisServer: false } };
+  const saved = await setOffersSwitch(env.TRACKING_STORE, body.enabled, (deps.now ?? (() => new Date()))());
+  return { status: 200, body: { ...saved, allowedOnThisServer: allowed } };
+}
+
+/** Daily roll-forward of the manual-journey claims (at most every 12 hours). Never throws. */
+export async function scheduledManualJourneySync(env: Env, now: Date): Promise<void> {
+  try {
+    if (reservationsMode(env) === "off" || !env.TRACKING_STORE) return;
+    const sync = (await env.TRACKING_STORE.get(MANUAL_SYNC_KEY, "json").catch(() => null)) as { syncedAt?: string } | null;
+    if (sync?.syncedAt && now.getTime() - Date.parse(sync.syncedAt) < 12 * 3_600_000) return;
+    await syncManualJourneys(env, await manualCommitments(env.TRACKING_STORE, now), now.getTime());
+  } catch (error) {
+    console.warn(`[reservations] manual sync: ${error instanceof Error ? error.message : error}`);
+  }
+}

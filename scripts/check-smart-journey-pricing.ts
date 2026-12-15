@@ -329,7 +329,11 @@ async function main() {
       .filter(Boolean)
       .filter((f) => !/shared\/smart-journey-pricing\.ts$/.test(f))
       .sort();
-    assert.deepEqual(users, ["src/lib/smart-journey-api.ts", "workers/addresses/src/smart-journey-handlers.ts"], "only the owner routes and the owner dashboard use Smart Journey pricing");
+    assert.deepEqual(
+      users,
+      ["src/lib/smart-journey-api.ts", "workers/addresses/src/smart-journey-handlers.ts", "workers/addresses/src/smart-journey-offers.ts"],
+      "only the owner routes, the owner dashboard and the Stage 2c optional offer (off unless switched on) use Smart Journey pricing",
+    );
     const handlers = execSync("cat workers/addresses/src/smart-journey-handlers.ts", { encoding: "utf8" });
     for (const forbidden of ["savePaidBookingRecord", "createStripeCheckoutSession", "sendEmail", "sendWhatsApp", "reservationLedger"]) {
       assert.ok(!handlers.includes(forbidden), `owner pricing never calls ${forbidden}`);
