@@ -1,0 +1,6 @@
+live: {"tripDate":"2026-12-18","returnDate":"2026-12-27","outbound":"idle","return":"idle","returnToken":"present"}
+  Drivers & tracking on 2026-12-25 : 1 STGLOOKUP-EDIT job(s)
+  Drivers & tracking on 2026-12-27 : 0 STGLOOKUP-EDIT job(s)
+fix:  {"tripDate":"2026-12-18","returnDate":"2026-12-27","outbound":"idle","return":"idle","returnToken":"present"}
+  Drivers & tracking on 2026-12-25 : 1 STGLOOKUP-EDIT job(s)
+  Drivers & tracking on 2026-12-27 : 0 STGLOOKUP-EDIT job(s)

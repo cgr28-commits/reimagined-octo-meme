@@ -1,0 +1,231 @@
+{
+ "dataset": "year:500",
+ "today": "2026-12-15",
+ "keys": 1896,
+ "at": "2026-11-01T12:00:00.000Z",
+ "money (Revenue & driver pay)": {
+  "query": "mode=upcoming&pastDays=349&futureDays=120&limit=400",
+  "verdict": "live failed, fix answered correctly",
+  "live": {
+   "status": 500,
+   "ms": 99306,
+   "error": "Worker threw exception | matni-lookup-staging-prev.my-airport-taxi-ni-staging.workers.dev | Cloudflare | code 1101",
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "fix": {
+   "status": 200,
+   "ms": 73549,
+   "count": 259,
+   "completedLegs": 63,
+   "completionDates": 132
+  },
+  "expected": {
+   "count": 259,
+   "completedLegs": 63
+  }
+ },
+ "pastJobs (first 31 days)": {
+  "query": "mode=upcoming&pastDays=31&futureDays=1&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 5383,
+   "count": 38,
+   "completedLegs": 49,
+   "completionDates": 37
+  },
+  "fix": {
+   "status": 200,
+   "ms": 2788,
+   "count": 38,
+   "completedLegs": 49,
+   "completionDates": 37
+  },
+  "expected": {
+   "count": 38,
+   "completedLegs": 49
+  }
+ },
+ "pastJobs (Load earlier, 120 days)": {
+  "query": "mode=upcoming&pastDays=120&futureDays=1&limit=250",
+  "verdict": "live failed, fix answered correctly",
+  "live": {
+   "status": 500,
+   "ms": 22263,
+   "error": "Worker threw exception | matni-lookup-staging-prev.my-airport-taxi-ni-staging.workers.dev | Cloudflare | code 1101",
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "fix": {
+   "status": 200,
+   "ms": 21240,
+   "count": 133,
+   "completedLegs": 63,
+   "completionDates": 132
+  },
+  "expected": {
+   "count": 133,
+   "completedLegs": 63
+  }
+ },
+ "home (today and next 120 days)": {
+  "query": "mode=upcoming&pastDays=1&futureDays=120&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 21695,
+   "count": 131,
+   "completedLegs": 4,
+   "completionDates": 4
+  },
+  "fix": {
+   "status": 200,
+   "ms": 5872,
+   "count": 131,
+   "completedLegs": 4,
+   "completionDates": 4
+  },
+  "expected": {
+   "count": 131,
+   "completedLegs": 4
+  }
+ },
+ "bookings list (next 120 days)": {
+  "query": "mode=upcoming&pastDays=0&futureDays=120&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 8149,
+   "count": 130,
+   "completedLegs": 3,
+   "completionDates": 3
+  },
+  "fix": {
+   "status": 200,
+   "ms": 9747,
+   "count": 130,
+   "completedLegs": 3,
+   "completionDates": 3
+  },
+  "expected": {
+   "count": 130,
+   "completedLegs": 3
+  }
+ },
+ "customers (last 400 days)": {
+  "query": "mode=recent&days=400&limit=500",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 36570,
+   "count": 200,
+   "completedLegs": 63,
+   "completionDates": 73
+  },
+  "fix": {
+   "status": 200,
+   "ms": 24291,
+   "count": 200,
+   "completedLegs": 63,
+   "completionDates": 73
+  },
+  "expected": {
+   "count": 200,
+   "completedLegs": 63
+  }
+ },
+ "customers (next 180 days)": {
+  "query": "mode=upcoming&pastDays=0&futureDays=180&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 24271,
+   "count": 130,
+   "completedLegs": 3,
+   "completionDates": 3
+  },
+  "fix": {
+   "status": 200,
+   "ms": 16011,
+   "count": 130,
+   "completedLegs": 3,
+   "completionDates": 3
+  },
+  "expected": {
+   "count": 130,
+   "completedLegs": 3
+  }
+ },
+ "calendar month grid (42 days)": {
+  "query": "mode=range&from=2026-11-25&to=2027-01-05",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 5823,
+   "count": 46,
+   "completedLegs": 31,
+   "completionDates": 24
+  },
+  "fix": {
+   "status": 200,
+   "ms": 2965,
+   "count": 46,
+   "completedLegs": 31,
+   "completionDates": 24
+  },
+  "expected": {
+   "count": 46,
+   "completedLegs": 31
+  }
+ },
+ "Money page totals (financial summary)": {
+  "path": "/paid-bookings/financial-summary",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 100581
+  },
+  "fix": {
+   "status": 200,
+   "ms": 115650
+  }
+ },
+ "Drivers & tracking: today": {
+  "path": "/driver/jobs?scope=date&date=2026-12-15",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 100812
+  },
+  "fix": {
+   "status": 200,
+   "ms": 366
+  }
+ },
+ "Drivers & tracking: upcoming": {
+  "path": "/driver/jobs?scope=upcoming&days=60",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 625
+  },
+  "fix": {
+   "status": 200,
+   "ms": 5883
+  }
+ },
+ "Drivers & tracking: range": {
+  "path": "/driver/jobs?scope=range&from=2026-11-25&to=2027-01-05",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 3078
+  },
+  "fix": {
+   "status": 200,
+   "ms": 2337
+  }
+ },
+ "problems": 0
+}

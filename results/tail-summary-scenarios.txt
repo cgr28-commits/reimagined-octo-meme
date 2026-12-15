@@ -1,0 +1,28 @@
+live(scenarios) exception          /paid-bookings?mode=upcoming&pastDays=349&futureDays=120&limit=400  |  Error: Too many API requests by single Worker invocation. To configure this limit, refer to https://developers.cloudflare.com/workers/wrangler/configuration/#limits
+live(scenarios) ok                 /paid-bookings?mode=upcoming&pastDays=31&futureDays=1&limit=250
+live(scenarios) exception          /paid-bookings?mode=upcoming&pastDays=120&futureDays=1&limit=250  |  Error: Too many API requests by single Worker invocation. To configure this limit, refer to https://developers.cloudflare.com/workers/wrangler/configuration/#limits
+live(scenarios) ok                 /paid-bookings?mode=upcoming&pastDays=1&futureDays=120&limit=250
+live(scenarios) ok                 /paid-bookings?mode=upcoming&pastDays=0&futureDays=120&limit=250
+live(scenarios) ok                 /paid-bookings?mode=recent&days=400&limit=500
+live(scenarios) ok                 /paid-bookings?mode=upcoming&pastDays=0&futureDays=180&limit=250
+live(scenarios) ok                 /paid-bookings?mode=range&from=2026-12-05&to=2026-12-05&limit=400
+live(scenarios) ok                 /paid-bookings?mode=range&from=2026-11-25&to=2027-01-05
+live(scenarios) ok                 /paid-bookings?paymentReference=STGLOOKUP-SC6
+live(scenarios) ok                 /paid-bookings?paymentReference=STGLOOKUP-SC7
+live(scenarios) ok                 /paid-bookings?paymentReference=STGLOOKUP-SC9
+live(scenarios) ok                 /paid-bookings?paymentReference=STGLOOKUP-EDIT
+live(scenarios) ok                 /paid-bookings/financial-summary?
+fix(scenarios)  ok                 /paid-bookings?mode=upcoming&pastDays=349&futureDays=120&limit=400
+fix(scenarios)  ok                 /paid-bookings?mode=upcoming&pastDays=31&futureDays=1&limit=250
+fix(scenarios)  ok                 /paid-bookings?mode=upcoming&pastDays=120&futureDays=1&limit=250
+fix(scenarios)  ok                 /paid-bookings?mode=upcoming&pastDays=1&futureDays=120&limit=250
+fix(scenarios)  ok                 /paid-bookings?mode=upcoming&pastDays=0&futureDays=120&limit=250
+fix(scenarios)  ok                 /paid-bookings?mode=recent&days=400&limit=500
+fix(scenarios)  ok                 /paid-bookings?mode=upcoming&pastDays=0&futureDays=180&limit=250
+fix(scenarios)  ok                 /paid-bookings?mode=range&from=2026-12-05&to=2026-12-05&limit=400
+fix(scenarios)  ok                 /paid-bookings?mode=range&from=2026-11-25&to=2027-01-05
+fix(scenarios)  ok                 /paid-bookings?paymentReference=STGLOOKUP-SC6
+fix(scenarios)  ok                 /paid-bookings?paymentReference=STGLOOKUP-SC7
+fix(scenarios)  ok                 /paid-bookings?paymentReference=STGLOOKUP-SC9
+fix(scenarios)  ok                 /paid-bookings?paymentReference=STGLOOKUP-EDIT
+fix(scenarios)  ok                 /paid-bookings/financial-summary?

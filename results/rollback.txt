@@ -1,0 +1,22 @@
+Rolling matni-lookup-staging back to version A (bd9e96cb-569b-4eb5-9d03-aa1441223b54, main's code)
+╰  SUCCESS  Worker Version bd9e96cb-569b-4eb5-9d03-aa1441223b54 has been deployed to 100% of traffic.
+
+Current Version ID: bd9e96cb-569b-4eb5-9d03-aa1441223b54
+after rollback: Money page on the rolled-back Worker 200, on main's Worker 500 (should match)
+Forward again to version B (e4b03435-7f6e-4838-af69-cb06d6ed6e97, the fix)
+╰  SUCCESS  Worker Version e4b03435-7f6e-4838-af69-cb06d6ed6e97 has been deployed to 100% of traffic.
+
+Current Version ID: e4b03435-7f6e-4838-af69-cb06d6ed6e97
+after going forward: Money page on the fix's Worker 500 (should be 200)
+                 Created:  2026-12-15T18:47:05.592Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-12-15T19:24:28.556Z
+Author:      cgr28@hotmail.co.uk
+Source:      Unknown (deployment)
+Message:     Staging: back to the fix
+Version(s):  (100%) e4b03435-7f6e-4838-af69-cb06d6ed6e97
+                 Created:  2026-12-15T18:47:15.289Z
+                     Tag:  -
+                 Message:  -

@@ -1,0 +1,29 @@
+Staging owner key active everywhere; starting tests.
+PASS  Outbound sandbox is on (no email, WhatsApp, Stripe or Ads can leave staging)
+PASS  Owner routes refuse a missing or wrong key
+PASS  Invite a driver (link returned, nothing sent)
+PASS  Driver applies; invite link is single-use
+PASS  Approval is blocked until documents are accepted
+PASS  Driver adds 4 documents; owner accepts; driver approved
+PASS  Support number: receptionist line and invalid numbers refused by the server
+PASS  Support number only reaches approved, signed-in drivers
+PASS  Availability, and an urgent report goes to the top until handled
+PASS  Suspend: reason required, session revoked at once, offers blocked, audited
+PASS  Booking review: unknown item refused; no whole-alert shortcut exists for listed bookings
+PASS  Reinstate; sign-in link works once only
+PASS  Remove driver: signed out for good; audit trail complete
+PASS  Stage 2: driver-job routes refuse a missing owner key and a missing driver session
+PASS  Stage 2: two approved test drivers and two staging test bookings
+PASS  Stage 2: fixed-price offer shows a driver the area and their fee only
+PASS  Stage 2: two drivers accept at the same moment — exactly one gets the job
+PASS  Stage 2: the booking records the driver; the customer email was attempted and blocked by the sandbox
+PASS  Stage 2: status buttons in order, own job only; location optional; completion pays nothing
+PASS  Stage 2: bids are private and the owner chooses (the higher bid here)
+PASS  Stage 2: booking time change → Can't Do New Time → urgent owner alert; driver stays assigned
+PASS  Stage 2: direct assignment declined → urgent owner alert; urgent driver report alerts at once
+PASS  Stage 2: tidy up — test bookings deleted, test drivers removed, audit trail complete
+      blocked outbound attempts recorded: 9
+PASS  Staging sent nothing out during the tests
+
+STAGE 1 + 2 CLOUD RESULT: 24/24 passed — GO
+::notice::Stage 1 + 2 cloud tests: 24/24 passed (GO)
