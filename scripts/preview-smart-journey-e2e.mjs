@@ -487,7 +487,7 @@ async function main() {
 
     // A normal booking still works with reservations enforced; a clash is refused.
     const qn = (await api("POST", "/quote/calculate", { body: { ...quoteBody("08:00"), outboundDate: isoDate(BASE + 1) } })).json;
-    const normalBody = (ref) => ({ ...T, ...API_JOURNEY.top, smartJourneyOffer: undefined, quoteReceipt: qn.quoteReceipt, acceptedFinalAmountGbp: Math.round((qn.amount + EXTRAS) * 100) / 100, amount: qn.amount, booking: { ...T.booking, ...API_JOURNEY.booking, tripDate: isoDate(BASE + 1), tripTime: "08:00", customerName: ref, customerEmail: `${String(T.booking.customerEmail || TESTER).split("@")[0]}+${ref.toLowerCase().replace(/[^a-z0-9]/g, "")}@${String(T.booking.customerEmail || TESTER).split("@")[1]}` } });
+    const normalBody = (ref) => ({ ...T, ...API_JOURNEY.top, smartJourneyOffer: undefined, quoteReceipt: qn.quoteReceipt, acceptedFinalAmountGbp: Math.round((qn.amount + EXTRAS) * 100) / 100, amount: qn.amount, booking: { ...T.booking, ...API_JOURNEY.booking, tripDate: isoDate(BASE + 1), tripTime: "08:00", customerName: ref, customerEmail: `${String(T.booking.customerEmail || TESTER).split("@")[0]}+sj${++customerNo}@${String(T.booking.customerEmail || TESTER).split("@")[1]}` } });
     const normals = await Promise.all(["Normal A", "Normal B"].map((n) => api("POST", "/payments", { body: normalBody(n) })));
     const normalOk = normals.filter((r) => r.status === 200).length;
     const normalClash = normals.filter((r) => r.status === 409 && r.json?.code === "reservation_unavailable").length;
