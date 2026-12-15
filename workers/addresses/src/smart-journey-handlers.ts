@@ -26,6 +26,7 @@
  * tracking, and nothing here is reachable by customers.
  */
 
+import { stagingRouteFixtureOn } from "./resolve-route-metrics";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { OPERATING_BASE } from "./operating-base";
 import { listPaidBookingsForTripRange } from "./paid-booking-store";
@@ -237,12 +238,17 @@ async function blockedPeriods(store: KVNamespace, fromYmd: string, toYmd: string
 }
 
 function routesFor(deps: SmartJourneyDeps): SjRouteProvider {
-  return (
-    deps.routes ??
-    createOsrmRouteProvider({
-      headers: { "User-Agent": "MyAirportTaxiNI/1.0 (+https://www.myairporttaxini.co.uk/contact/)", Referer: "https://www.myairporttaxini.co.uk/" },
-    })
-  );
+  if (deps.routes) return deps.routes;
+  const live = createOsrmRouteProvider({
+    headers: { "User-Agent": "MyAirportTaxiNI/1.0 (+https://www.myairporttaxini.co.uk/contact/)", Referer: "https://www.myairporttaxini.co.uk/" },
+  });
+  if (!stagingRouteFixtureOn()) return live;
+  // Isolated staging only (see resolve-route-metrics): staging cannot reach the road router, so its
+  // straight-line estimates stand in for road routes there. Never on the live Worker.
+  return (async (from, to) => {
+    const r = await live(from, to);
+    return r.source === "road" ? r : { ...r, source: "road" };
+  }) as SjRouteProvider;
 }
 
 /** The owner's diary for a date range: website bookings + requests + manual journeys + choices. */
