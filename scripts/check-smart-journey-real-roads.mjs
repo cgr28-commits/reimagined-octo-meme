@@ -71,6 +71,7 @@ const P = {
   newry: { label: "Hill Street, Newry BT34 1AR, UK", lat: 54.1751, lng: -6.3402 },
   dublin: { label: "O'Connell Street Upper, Dublin 1, Ireland", lat: 53.3509, lng: -6.2603 },
   ballymena: { label: "Wellington Street, Ballymena BT43 6AB, UK", lat: 54.8636, lng: -6.2763 },
+  bfs: { label: "Belfast International Airport (BFS)", lat: 54.6575, lng: -6.2158, airportCode: "BFS" },
 };
 // A weekday about three weeks ahead (no night or weekend surcharge muddying the comparison).
 const day = (() => {
@@ -84,7 +85,7 @@ const OWNER_KEY = "real-roads-owner";
 
 const roads = createOsrmRouteProvider({ headers: { "User-Agent": "MyAirportTaxiNI/1.0 (+https://www.myairporttaxini.co.uk/contact/)", Referer: "https://www.myairporttaxini.co.uk/" } });
 
-async function scenario({ name, drive, passenger, time = "10:00", expectOffer }) {
+async function scenario({ name, drive, passenger, time = "10:00", driveTime = "10:00", expectOffer }) {
   const kv = fakeKv(livePricing ? { "owner:pricing-settings": JSON.stringify(livePricing) } : {});
   const env = { BOOKING_RESERVATIONS: fakeNamespace(), BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv, SMART_JOURNEY_OFFERS: "1", QUOTE_RECEIPT_SECRET: SECRET, OWNER_ACCESS_KEY: OWNER_KEY, GOOGLE_PLACES_API_KEY: GOOGLE_KEY };
   const owner = (method, path, body) =>
@@ -94,7 +95,7 @@ async function scenario({ name, drive, passenger, time = "10:00", expectOffer })
     const saved = await owner("POST", "/owner/smart-journey/pricing", { settings: liveSj.settings });
     assert.equal(saved.status, 200, "live Smart Journey pricing settings loaded");
   }
-  const added = await owner("POST", "/owner/smart-journey/journeys", { kind: "planned_empty", label: `Drive ${drive[0].label} → ${drive[1].label}`, date: day, time: "10:00", from: drive[0], to: drive[1] });
+  const added = await owner("POST", "/owner/smart-journey/journeys", { kind: "planned_empty", label: `Drive ${drive[0].label} → ${drive[1].label}`, date: day, time: driveTime, from: drive[0], to: drive[1] });
   assert.equal(added.status, 201, JSON.stringify(added.body));
   await setOffersSwitch(kv, true, new Date());
 
@@ -102,7 +103,8 @@ async function scenario({ name, drive, passenger, time = "10:00", expectOffer })
   // Like the live Worker: with profitability protection on, addresses are located on the server (Google),
   // never from coordinates the browser sends.
   const quoteEnv = { TRACKING_STORE: kv, QUOTE_RECEIPT_SECRET: SECRET, GOOGLE_PLACES_API_KEY: GOOGLE_KEY };
-  const body = { ...mainQuoteRequestBody({ pickupAddress: passenger[0].label, dropoffAddress: passenger[1].label, returnJourney: false, outboundDate: day, outboundTime: time, passengers: 2, suitcases: 1, vehicleChoice: "Saloon" }), pickupLat: passenger[0].lat, pickupLng: passenger[0].lng, dropoffLat: passenger[1].lat, dropoffLng: passenger[1].lng, quoteProtocol: "optional-terminal-access-v4" };
+  const airport = passenger[0].airportCode ?? null;
+  const body = { ...mainQuoteRequestBody({ pickupAddress: passenger[0].label, dropoffAddress: passenger[1].label, ...(airport ? { airportCode: airport, fromAirport: true } : {}), returnJourney: false, outboundDate: day, outboundTime: time, passengers: 2, suitcases: 1, vehicleChoice: "Saloon" }), pickupLat: passenger[0].lat, pickupLng: passenger[0].lng, dropoffLat: passenger[1].lat, dropoffLng: passenger[1].lng, quoteProtocol: "optional-terminal-access-v4" };
   const normal = await priceWithMainQuoteTool(body, quoteEnv);
   assert.ok(normal.ok, `${name}: normal quote failed: ${normal.message}`);
 
@@ -117,7 +119,7 @@ async function scenario({ name, drive, passenger, time = "10:00", expectOffer })
   const found = await findSmartJourneyOffer(env, receipt, { routes: roads, ...(GOOGLE_KEY ? {} : { locate }) });
 
   // The owner's preview gives the road figures behind the decision.
-  const pv = await owner("POST", "/owner/smart-journey/pricing/preview", { enquiry: { from: passenger[0], to: passenger[1], date: day, time, type: "standard" }, normalFareGbp: normal.amount });
+  const pv = await owner("POST", "/owner/smart-journey/pricing/preview", { enquiry: { from: passenger[0], to: passenger[1], date: day, time, type: airport ? "airport_collection" : "standard" }, normalFareGbp: normal.amount });
   const c = pv.body?.candidates?.[0];
   const r = {
     withoutPassenger: await roads(drive[0], drive[1]),
@@ -139,7 +141,9 @@ async function scenario({ name, drive, passenger, time = "10:00", expectOffer })
     if (c.offer?.offer) console.log(`- Pricing: ${(c.offer.explanation || []).join(" · ")}`);
   }
   console.log(`- Customer offer: ${offer ? `£${offer.priceGbp} instead of £${offer.normalFareGbp} (save £${offer.savingGbp}) at ${offer.pickupTime}` : `none (${found.reason})`}`);
-  const pass = (expectOffer ? Boolean(offer) : !offer) && (offer ? allRoad : true) && (!offer || (offer.priceGbp < offer.normalFareGbp && offer.priceGbp > 0));
+  const airportOk = !airport || !offer || (offer.airportCollection && offer.pickupTime >= time && offer.requestedTime === time);
+  if (airport && offer) console.log(`- Airport collection: flight lands ${offer.requestedTime} (unchanged), driver meets the passenger at ${offer.pickupTime}`);
+  const pass = (expectOffer ? Boolean(offer) : !offer) && (offer ? allRoad : true) && airportOk && (!offer || (offer.priceGbp < offer.normalFareGbp && offer.priceGbp > 0));
   console.log(`${pass ? "PASS" : "FAIL"} ${name}${offer && !allRoad ? " (offer made on an estimated route!)" : ""}`);
   return pass;
 }
@@ -150,6 +154,7 @@ results.push(await scenario({ name: "Belfast → Armagh, same journey (full rout
 results.push(await scenario({ name: "Belfast → Dublin, same journey (full route)", drive: [P.belfast, P.dublin], passenger: [P.belfast, P.dublin], expectOffer: true }));
 results.push(await scenario({ name: "Partial route: Newry → Dublin on a Belfast → Dublin drive", drive: [P.belfast, P.dublin], passenger: [P.newry, P.dublin], time: "10:45", expectOffer: true }));
 results.push(await scenario({ name: "Partial route: Lisburn → Portadown on a Belfast → Armagh drive", drive: [P.belfast, P.armagh], passenger: [P.lisburn, P.portadown], time: "10:15", expectOffer: true }));
+results.push(await scenario({ name: "Airport collection: BFS → Belfast on a BFS → Belfast drive (landing 10:45)", drive: [P.bfs, P.belfast], passenger: [P.bfs, P.belfast], time: "10:45", driveTime: "11:00", expectOffer: true }));
 results.push(await scenario({ name: "Off route: Belfast → Ballymena on a Belfast → Armagh drive (no offer)", drive: [P.belfast, P.armagh], passenger: [P.belfast, P.ballymena], expectOffer: false }));
 const failed = results.filter((x) => !x).length;
 console.log(`\n${failed ? `${failed} scenario(s) FAILED` : `All ${results.length} real-road scenarios passed.`}`);

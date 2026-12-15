@@ -58,7 +58,14 @@ export function smartJourneyEmailLines(details: { smartJourney?: SmartJourneyBoo
   if (!sj) return [];
   const gbp = (n: number) => `£${n.toFixed(2).replace(/\.00$/, "")}`;
   const lines = [`Smart Journey fare: ${gbp(sj.priceGbp)} (normal fare ${gbp(sj.normalFareGbp)}, you saved ${gbp(sj.savingGbp)})`];
-  if (sj.collectionTime) lines.push(`Your driver meets you at ${sj.collectionTime} (your flight lands ${details.tripTime ?? sj.requestedTime}; we still track your flight)`);
+  if (sj.collectionTime) {
+    const lands = sj.requestedTime || details.tripTime || "";
+    lines.push(
+      sj.collectionTime !== lands
+        ? `Your flight lands at ${lands}. Your driver meets you in arrivals at ${sj.collectionTime}. We still track your flight.`
+        : `Your flight lands at ${lands}. Your driver will be waiting in arrivals, with up to 60 minutes' waiting included. We still track your flight.`,
+    );
+  }
   else if (sj.pickupTime !== sj.requestedTime) lines.push(`Pickup time agreed for this fare: ${sj.pickupTime} (you first asked for ${sj.requestedTime})`);
   if (audience === "owner") lines.push(`Smart Journey drive: ${sj.driveKey}`);
   return lines;

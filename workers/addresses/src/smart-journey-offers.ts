@@ -230,13 +230,50 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
     // The normal fare as the customer sees and pays it (whole pounds unless the fare keeps its pence).
     const fare = { normalFareGbp: shownTransferGbp(r), airportChargesGbp: r.airportFixedCostsGbp, vehicle };
     const byId = new Map(built.diary.movements.map((m) => [m.id, m]));
+
+    // The owner's existing reservations around the requested day (bookings, open payment pages, protected
+    // commitments, other Smart Journey bookings).
+    const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+    const listed = await ledger.list(requestedMs - 2 * 86_400_000, requestedMs + 2 * 86_400_000, OWNER_DRIVER);
+    const driverVersion = listed.driverVersions[OWNER_DRIVER] ?? 0;
+    const live = listed.reservations.filter((x) => x.live);
+    // The time physically taken by an existing reservation: bookings and Smart Journey claims carry a 30-minute
+    // safety buffer each side (which may be shared with ours); protected manual commitments are exact.
+    const physical = (x: (typeof live)[number]) => {
+      const buffer = x.idempotencyKey.startsWith("manual:") ? 0 : SJ_COMMIT_MARGIN_MS;
+      return { startMs: x.startMs + buffer, endMs: x.endMs - buffer };
+    };
+    // A candidate is offered only if (1) its ACTUAL pickup is at least 24 hours away (a matched pickup can be
+    // earlier than requested), and (2) nothing already reserved needs the driver during the driving it
+    // requires: to the passenger, the ride, and on to the next commitment. Safety buffers may be shared;
+    // physical driving time may not. The reserved interval then never has to be cut into that driving.
+    const commitmentFor = (m: (typeof result.matches)[number]) => {
+      if (m.pickupMs === null || !m.routes) return null;
+      if (m.pickupMs - now.getTime() < SJ_SHORT_NOTICE_MS) return null;
+      const rideStartMs = m.pickupMs;
+      const rideEndMs = m.pickupMs + ((m.extraWaitingMinutes ?? 0) + m.routes.passenger.minutes) * 60_000;
+      const travelStartMs = rideStartMs - m.routes.toPickup.minutes * 60_000;
+      const travelEndMs = rideEndMs + m.routes.onward.minutes * 60_000;
+      if (live.some((x) => { const p = physical(x); return p.startMs < travelEndMs && p.endMs > travelStartMs; })) return null;
+      // Meet neighbouring reservations without a gap (their buffers already cover that time).
+      const prevEndMs = Math.max(-Infinity, ...live.filter((x) => x.startMs < travelStartMs).map((x) => x.endMs));
+      const nextStartMs = Math.min(Infinity, ...live.filter((x) => x.endMs > travelEndMs).map((x) => x.startMs));
+      const commitStartMs = Math.min(travelStartMs, Math.max(travelStartMs - SJ_COMMIT_MARGIN_MS, prevEndMs));
+      const commitEndMs = Math.max(travelEndMs, Math.min(travelEndMs + SJ_COMMIT_MARGIN_MS, nextStartMs));
+      // A neighbour's buffer may reach into our driving time; the ledger must still see no overlap.
+      const startMs = Math.max(commitStartMs, prevEndMs);
+      const endMs = Math.min(commitEndMs, nextStartMs);
+      if (startMs > rideStartMs || endMs < rideEndMs) return null;
+      return { rideStartMs, rideEndMs, commitStartMs: startMs, commitEndMs: endMs };
+    };
     const candidates = result.matches
-      .filter((m) => m.pickupMs !== null && m.routes)
-      .map((m) => {
+      .map((m) => ({ m, commitment: commitmentFor(m) }))
+      .filter((x): x is { m: (typeof result.matches)[number]; commitment: NonNullable<ReturnType<typeof commitmentFor>> } => x.commitment !== null)
+      .map(({ m, commitment }) => {
         const movement = byId.get(m.movementId);
         const driveKey = movement ? driveKeyOf(movement) : null;
         const override = driveKey ? pricing.items.overrides[driveKey] ?? null : null;
-        return { m, movement, driveKey, shiftMinutes: m.shiftMinutes, offer: priceSmartJourneyLeg({ settings: pricing.items.settings, match: m, fare, override }) };
+        return { m, commitment, movement, driveKey, shiftMinutes: m.shiftMinutes, offer: priceSmartJourneyLeg({ settings: pricing.items.settings, match: m, fare, override }) };
       })
       .filter((c) => c.driveKey && c.movement);
     const best = bestSmartJourneyOffer(candidates);
@@ -244,24 +281,7 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
     const priced = best.offer as SjPricedOffer;
     const m = best.m;
     const movement = best.movement!;
-
-    const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
-    const listed = await ledger.list(m.pickupMs! - 86_400_000, m.pickupMs! + 86_400_000, OWNER_DRIVER);
-    const driverVersion = listed.driverVersions[OWNER_DRIVER] ?? 0;
-    const waitMin = m.extraWaitingMinutes ?? 0;
-    const rideStartMs = m.pickupMs!;
-    const rideEndMs = m.pickupMs! + (waitMin + (m.routes?.passenger.minutes ?? 0)) * 60_000;
-    // The time reserved is the whole commitment, not just the ride: driving to the passenger, the ride, driving
-    // on to the next commitment (or home), with a safety margin each side. Where a neighbouring booking's own
-    // reservation already covers part of that (bookings carry their own 30-minute buffers), the two meet
-    // without a gap, so no other booking can fit in between.
-    const travelStartMs = rideStartMs - (m.routes?.toPickup.minutes ?? 0) * 60_000;
-    const travelEndMs = rideEndMs + (m.routes?.onward.minutes ?? 0) * 60_000;
-    const live = listed.reservations.filter((r) => r.live);
-    const prevEndMs = Math.max(-Infinity, ...live.filter((r) => r.endMs <= rideStartMs).map((r) => r.endMs));
-    const nextStartMs = Math.min(Infinity, ...live.filter((r) => r.startMs >= rideEndMs).map((r) => r.startMs));
-    const commitStartMs = Math.min(rideStartMs, Math.max(travelStartMs - SJ_COMMIT_MARGIN_MS, prevEndMs));
-    const commitEndMs = Math.max(rideEndMs, Math.min(travelEndMs + SJ_COMMIT_MARGIN_MS, nextStartMs));
+    const { rideStartMs, rideEndMs, commitStartMs, commitEndMs } = best.commitment;
     // What the drive rests on: the owner's own drive (if entered by the owner) and the commitments around it.
     const sourceRefs = [...new Set([movement.ownId, movement.prevId, movement.nextId, movement.followedById].filter((x): x is string => Boolean(x)))];
     if (!sourceRefs.length) sourceRefs.push(best.driveKey!);
