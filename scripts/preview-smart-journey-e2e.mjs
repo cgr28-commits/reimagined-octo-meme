@@ -308,10 +308,11 @@ async function main() {
       cleanup.journeys.push(r.json.journey.id);
       return r.json.journey.id;
     };
+    await addDrive("08:00"); // Safari's screens (Chrome's payment takes the 11:00 drive)
     await addDrive("11:00");
     await addDrive("15:00");
     const drive3 = await addDrive("18:00");
-    record("Owner planned three empty drives (Belfast → Newry)", "PASS", DAY);
+    record("Owner planned four empty drives (Lisburn → Newry)", "PASS", DAY);
 
     // A quote and an offer straight from the API (used for the expiry test at the end).
     const quoteBody = (time) => ({ pickupAddress: CITY.label, dropoffAddress: NEWRY.label, pickupLat: CITY.lat, pickupLng: CITY.lng, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, pickupPlaceId: CITY.placeId, dropoffPlaceId: NEWRY.placeId, returnJourney: false, journeyMode: "one-way", outboundDate: DAY, outboundTime: time, passengers: 2, suitcases: 1, quoteProtocol: "optional-terminal-access-v4" });
@@ -334,7 +335,7 @@ async function main() {
     // ── Customer journey in the browser ─────────────────────────────────────────────────────
     server = await startStaticServer(OUT_DIR);
     const { chromium, webkit, devices } = await import("playwright");
-    const run = async (engine, payToo) => {
+    const run = async (engine, payToo, time = "11:00") => {
       const browser = await { chromium, webkit }[engine].launch();
       browsers.push(browser);
       const { context, seen } = await newContext(browser, server, devices["iPhone 13"]);
@@ -351,7 +352,7 @@ async function main() {
       await setQuoteCount(page, "passengers", 2);
       await setQuoteCount(page, "suitcases", 1);
       await page.locator("#date").fill(DAY);
-      await page.locator("#time").fill("11:00");
+      await page.locator("#time").fill(time);
       await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click();
       await page.getByRole("button", { name: /Continue (?:with|to booking)|BOOK THIS TRANSFER/i }).first().waitFor({ timeout: 60_000 });
       await page.screenshot({ path: `${SHOTS}/${engine}-1-normal-quote.png` });
@@ -404,7 +405,7 @@ async function main() {
       return { template: sent, checkoutId, amount: after };
     };
     const paid = await run("chromium", true);
-    await run("webkit", false);
+    await run("webkit", false, "08:00");
 
     // The confirmed booking holds its agreed time and price in the ledger.
     const ledgerDay = await api("GET", `/owner/reservations?from=${DAY}&to=${DAY}`, { owner: true });
