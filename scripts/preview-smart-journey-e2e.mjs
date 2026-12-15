@@ -44,7 +44,7 @@ const OUT_DIR = path.resolve(process.env.SITE_OUT_DIR || "out");
 const SHOTS = path.resolve(process.env.SJ_SHOTS || "shots/staging");
 // A fresh day each run (changes every run), so a previous run's still-open payment page or test booking
 // (which the reservation system rightly protects) never blocks this one.
-const BASE = 12 + 3 * (Math.floor(Number(process.env.GITHUB_RUN_NUMBER) || Date.now() / 60_000) % 25);
+const BASE = 12 + 3 * (Math.floor(Number(process.env.GITHUB_RUN_NUMBER) || Date.now() / 60_000) % 100);
 const DAY = isoDate(BASE);
 const startedAt = Date.now();
 
