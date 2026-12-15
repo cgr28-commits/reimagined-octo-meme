@@ -407,6 +407,8 @@ import {
 } from "./driver-vehicle-handlers";
 import {
   handleRefundDiagnosticsRequest,
+  PAID_ANOTHER_WAY_PATH,
+  handlePaidAnotherWayRequest,
   REFUND_STATUS_PATH,
   handleRefundStatusRequest,
   handleRefundRequest,
@@ -1102,7 +1104,7 @@ function routePath(
     return "payments";
   }
 
-  if (pathname === "/bookings/refund" || pathname === "/api/bookings/refund" || pathname === "/bookings/refund-status") {
+  if (pathname === "/bookings/refund" || pathname === "/api/bookings/refund" || pathname === "/bookings/refund-status" || pathname === "/bookings/refund-paid-another-way") {
     return "bookings-refund";
   }
   if (isAdFraudIngestPath(pathname)) {
@@ -7012,6 +7014,7 @@ export default {
         return json({ error: "Method not allowed" }, 405, origin);
       }
 
+      if (new URL(request.url).pathname === PAID_ANOTHER_WAY_PATH) return handlePaidAnotherWayRequest(request, env, origin);
       if (new URL(request.url).pathname.endsWith(REFUND_STATUS_PATH)) return handleRefundStatusRequest(request, env, origin);
       return handleRefundRequest(request, env, origin);
     }

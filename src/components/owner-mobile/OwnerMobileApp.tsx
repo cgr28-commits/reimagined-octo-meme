@@ -175,7 +175,7 @@ function paymentChip(booking: MobilePaidBooking | undefined): PaymentChip {
   if (!booking) return { label: "—", tone: "grey" };
   const status = String(booking.status || "").toLowerCase();
   const refund = refundProgressLabel(booking.refundProgress);
-  if (refund) return { label: refund, tone: booking.refundProgress?.state === "failed" ? "red" : "amber" };
+  if (refund) return { label: refund, tone: booking.refundProgress?.state === "failed" ? "red" : booking.refundProgress?.state === "paid_another_way" ? "green" : "amber" };
   if (paidBookingIsCancelled(booking)) return { label: "Cancelled", tone: "grey" };
   if (isOwnerOpsAwaitingPaymentStatus(status)) return { label: "Awaiting payment", tone: "red" };
   if (status === "refunded" || status === "refunded_active") return { label: "Refunded", tone: "grey" };

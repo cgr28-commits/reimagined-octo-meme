@@ -509,6 +509,8 @@ export async function handlePaidBookingsListRequest(
         transactionId: booking.transactionId,
         refundHistory: booking.refundHistory,
         refundProgress: refundProgressOf(booking),
+        refundsFailedAtProcessor: booking.refundsFailedAtProcessor,
+        refundsPaidAnotherWay: booking.refundsPaidAnotherWay,
         cancelledAt: booking.cancelledAt,
         refundedAt: booking.refundedAt,
         termsAcceptedAt: booking.termsAcceptedAt,
