@@ -444,6 +444,33 @@ async function main() {
     ok("wiring: every channel reserves; one confirmation; all change paths notify; the normal quote is untouched");
   }
 
+  {
+    // Staging-only road-route fallback can never switch on for the live Worker.
+    const src = (f: string) => readFileSync(f, "utf8");
+    const live = src("workers/addresses/wrangler.toml");
+    assert.ok(!/STAGING_ROUTE_FIXTURE/.test(live), "the live Worker config never sets the staging route fallback");
+    assert.match(src("workers/addresses/wrangler.bespoke-preview.toml"), /^STAGING_ROUTE_FIXTURE = "1"$/m);
+    const rr = src("workers/addresses/src/resolve-route-metrics.ts");
+    assert.match(rr, /STAGING_ROUTE_FIXTURE === "1" && String\(env\?\.STRIPE_SECRET_KEY \?\? ""\)\.trim\(\)\.startsWith\("sk_test_"\)/, "needs the flag AND a Stripe test key");
+    assert.match(rr, /if \(measured \|\| !stagingRouteFixture\) return measured;/, "a measured road route always wins");
+    const { configureStagingRouteFixture, resolveWorkerTripRouteMetrics } = await import("../workers/addresses/src/resolve-route-metrics");
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => { throw new Error("router unreachable"); }) as typeof fetch;
+    try {
+      const args = { pickupAddress: "Market Square, Lisburn", dropoffAddress: "Hill St, Newry", pickupLat: 54.511, pickupLng: -6.043, dropoffLat: 54.175, dropoffLng: -6.34 };
+      configureStagingRouteFixture({ STAGING_ROUTE_FIXTURE: "1", STRIPE_SECRET_KEY: "sk_live_x" });
+      assert.equal(await resolveWorkerTripRouteMetrics(args), null, "live key: no fallback");
+      configureStagingRouteFixture({ STRIPE_SECRET_KEY: "sk_test_x" });
+      assert.equal(await resolveWorkerTripRouteMetrics(args), null, "no flag: no fallback");
+      configureStagingRouteFixture({ STAGING_ROUTE_FIXTURE: "1", STRIPE_SECRET_KEY: "sk_test_x" });
+      assert.ok((await resolveWorkerTripRouteMetrics(args))?.distanceKm, "staging: fallback used");
+    } finally {
+      configureStagingRouteFixture(undefined);
+      globalThis.fetch = realFetch;
+    }
+    ok("staging-only road-route fallback: needs the staging flag and a Stripe test key; never on the live Worker");
+  }
+
   console.log(`\nAll ${passed} Smart Journey Stage 2c checks passed.`);
 }
 

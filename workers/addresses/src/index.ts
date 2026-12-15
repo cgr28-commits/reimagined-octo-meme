@@ -717,6 +717,7 @@ import {
   resolveRouteOutcomeWithRetry,
 } from "../shared/route-reconfirmation";
 import {
+  configureStagingRouteFixture,
   resolveWorkerTripRouteMetricsForPayment,
 } from "./resolve-route-metrics";
 import {
@@ -5619,6 +5620,7 @@ async function runStripeHoldCaptures(env: Env, now: Date): Promise<void> {
 
 export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
+    configureStagingRouteFixture(env as never);
     configureStripe(env);
     configureShortNoticeDecisionCoordinator(env.SHORT_NOTICE_DECISION_COORDINATOR);
     // Owner's morning start time (dashboard) for every short-notice / overnight rule.
