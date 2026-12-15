@@ -53,7 +53,14 @@ const switches = {
 };
 console.log(`owner switches (HTTP ${sj.status}/${so.status}/${er.status}): ${JSON.stringify(switches)}`);
 ok(sj.status === 200 && so.status === 200 && er.status === 200, "owner switch endpoints answer");
-ok(switches.smartJourneyActivated !== true, "Smart Journey not activated");
+// "activated" is the owner-only planning tool (Stage 1b) and is the owner's own existing setting: it is
+// recorded and must not change, but it cannot give a customer a discount. Customer discounts also need
+// the server gate (SMART_JOURNEY_OFFERS=1 + reservations enforce, checked above) and the emergency switch.
+console.log(`Smart Journey planning tool (owner-only) activated: ${switches.smartJourneyActivated} — recorded, not changed`);
+const offSw = await get("/owner/smart-journey/offers", { headers: owner });
+console.log(`discount (offers) switch route: HTTP ${offSw.status} ${JSON.stringify(offSw.json)}`);
+ok(offSw.status === 404 || (offSw.status === 200 && offSw.json?.allowedOnThisServer === false), "Smart Journey discounts cannot run on this server");
+switches.offersSwitchEnabled = offSw.status === 200 ? (offSw.json?.enabled ?? null) : "route-not-deployed";
 ok(switches.smartReturnPricing !== true, "Smart Return pricing off");
 ok(switches.emptyRunEnabled !== true, "Empty Run off");
 
@@ -94,7 +101,8 @@ if (compareWith) {
   console.log(`bindings added: ${added.join(", ") || "none"}`);
   const changedVars = [...new Set([...Object.keys(before.plain), ...Object.keys(plain)])].filter((k) => before.plain[k] !== plain[k]);
   console.log(`plain variables changed: ${changedVars.map((k) => `${k}: ${JSON.stringify(before.plain[k])} -> ${JSON.stringify(plain[k])}`).join("; ") || "none"}`);
-  ok(JSON.stringify(before.switches) === JSON.stringify(switches), "owner switches unchanged");
+  const strip = (o) => { const { offersSwitchEnabled, ...rest } = o ?? {}; return rest; }; // that route is new in this release
+  ok(JSON.stringify(strip(before.switches)) === JSON.stringify(strip(switches)), "owner switches unchanged");
   ok(JSON.stringify(before.payments) === JSON.stringify(pay.json), "payment configuration unchanged");
   ok(before.quoteAmount === amount, `same instant quote before and after (${before.quoteAmount} -> ${amount})`);
 }
