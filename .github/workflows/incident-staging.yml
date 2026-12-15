@@ -62,7 +62,7 @@ jobs:
         working-directory: previous/workers/addresses
         run: |
           set -euo pipefail
-          sed -e 's/^name = .*/name = "matni-incident-staging-prev"/' -e 's#^main = .*#main = "src/index.ts"#' ../../../workers/addresses/$CONFIG > $CONFIG
+          sed -e 's/^name = "matni-incident-staging"$/name = "matni-incident-staging-prev"/' -e 's#^main = .*#main = "src/index.ts"#' ../../../workers/addresses/$CONFIG > $CONFIG
           npx wrangler deploy -c $CONFIG | tee /tmp/prev.txt
           echo "PREV_URL=$(grep -Eo 'https://matni-incident-staging-prev\.[a-z0-9-]+\.workers\.dev' /tmp/prev.txt | head -1)" >> "$GITHUB_ENV"
           KEY="$(openssl rand -hex 32)"; echo "::add-mask::$KEY"; echo "PREV_KEY=$KEY" >> "$GITHUB_ENV"
