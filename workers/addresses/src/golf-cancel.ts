@@ -132,6 +132,10 @@ export async function closeCancelledGolfBooking(
         await import("./empty-run-dependents")
           .then(({ onEmptyRunSourceCancelled }) => onEmptyRunSourceCancelled(env as never, updated))
           .catch(() => undefined);
+        // Shared reservations (Stage 2c): free the time and withdraw Smart Journey offers resting on it.
+        await import("./booking-reservations-wiring")
+          .then(({ bookingChanged }) => bookingChanged(env as never, paid, updated))
+          .catch(() => undefined);
       }
     }
     journeysCancelled += 1;

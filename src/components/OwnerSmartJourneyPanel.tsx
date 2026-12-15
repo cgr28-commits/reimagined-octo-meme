@@ -34,6 +34,9 @@ import {
   type SjPricingResponse,
   type SjPricingSettings,
   type SjVehicleClass,
+  type SjActivationReport,
+  type SjActivationStatus,
+  type SjOffersSwitch,
 } from "@/lib/smart-journey-api";
 import s from "./OwnerSmartJourneyPanel.module.css";
 
@@ -1577,6 +1580,125 @@ const SETTING_GROUPS: { title: string; note?: string; fields: { key: keyof Smart
   },
 ];
 
+/* ---------------------------------------------------------------- customer offers + reservations (Stage 2c) */
+
+function CustomerOffersControls({ ownerKey }: { ownerKey: string }) {
+  const [sw, setSw] = useState<SjOffersSwitch | null>(null);
+  const [status, setStatus] = useState<SjActivationStatus | null>(null);
+  const [report, setReport] = useState<SjActivationReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmOff, setConfirmOff] = useState(false);
+
+  const load = useCallback(() => {
+    smartJourneyApi.offersSwitch(ownerKey).then(setSw).catch((e) => setError(errorText(e)));
+    smartJourneyApi.activationStatus(ownerKey).then(setStatus).catch(() => undefined);
+  }, [ownerKey]);
+  useEffect(load, [load]);
+
+  const setOffers = async (enabled: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      setSw(await smartJourneyApi.setOffersSwitch(ownerKey, enabled));
+      setConfirmOff(false);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const check = async (dryRun: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      setReport(await smartJourneyApi.activate(ownerKey, dryRun));
+      load();
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const modeText = status ? (status.mode === "enforce" ? "On: every booking channel reserves its time" : status.mode === "shadow" ? "Watching only (never blocks a booking)" : "Off on this server") : "…";
+  return (
+    <>
+      <section className={s.card} data-sj="offers-switch">
+        <div className={s.switchRow}>
+          <span>
+            <span className={s.fieldLabel}>Smart Journey fares for customers</span>
+            <span className={s.fieldHint} style={{ marginTop: 0 }}>
+              {sw?.allowedOnThisServer === false
+                ? "Not switched on for customers on this server yet."
+                : sw?.enabled
+                  ? "On: suitable quotes show an optional Smart Journey fare, 24 hours a day."
+                  : "Off: customers only see the normal quote."}
+            </span>
+          </span>
+          {sw?.enabled ? (
+            confirmOff ? (
+              <button type="button" className={`${s.btn} ${s.btnSmall} ${s.btnDanger}`} disabled={busy} onClick={() => setOffers(false)} data-sj="offers-off">
+                Stop offers
+              </button>
+            ) : (
+              <button type="button" role="switch" aria-checked={true} aria-label="Smart Journey fares on" className={`${s.toggle} ${s.toggleOn}`} onClick={() => setConfirmOff(true)} />
+            )
+          ) : (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={false}
+              aria-label="Smart Journey fares off"
+              className={s.toggle}
+              disabled={busy || sw?.allowedOnThisServer === false}
+              onClick={() => setOffers(true)}
+              data-sj="offers-on"
+            />
+          )}
+        </div>
+        <p className={s.fieldHint}>Emergency switch: turning it off stops new offers at once. Confirmed bookings and payments already in progress are not affected.</p>
+      </section>
+      {error ? <Notice kind="error">{error}</Notice> : null}
+      <section className={s.card} data-sj="reservations-activation">
+        <h3 className={s.cardTitle}>Shared reservations</h3>
+        <p className={s.muted} style={{ marginBottom: 8 }}>{modeText}</p>
+        {status && status.mode !== "off" ? (
+          <p className={s.fieldHint} style={{ marginTop: 0, marginBottom: 10 }}>
+            {status.manualJourneysProtected} external bookings, school runs and personal times protected over the next 60 days.
+          </p>
+        ) : null}
+        <div className={s.actions}>
+          <button type="button" className={`${s.btn} ${s.btnSmall}`} disabled={busy} onClick={() => check(true)} data-sj="activation-check">
+            Check bookings and open payments
+          </button>
+          {status && status.mode !== "off" ? (
+            <button type="button" className={`${s.btn} ${s.btnSmall} ${s.btnNavy}`} disabled={busy} onClick={() => check(false)} data-sj="activation-apply">
+              Protect them now
+            </button>
+          ) : null}
+        </div>
+        {report ? (
+          <ul className={s.reason} style={{ paddingLeft: 18, marginTop: 10, marginBottom: 0 }} data-sj="activation-report">
+            <li>
+              {report.paidBookings.checked} upcoming confirmed bookings{report.dryRun ? " to protect" : `, ${report.paidBookings.claimed} protected`}
+            </li>
+            <li>
+              {report.openPaymentPages.checked} payment pages still open{report.dryRun ? " to hold" : `, ${report.openPaymentPages.held} held`}
+            </li>
+            {report.manualJourneys ? <li>{report.manualJourneys.claimed} manual journeys added, {report.manualJourneys.released} removed</li> : null}
+            {[...report.paidBookings.clashes, ...report.openPaymentPages.clashes, ...(report.manualJourneys?.clashes ?? [])].slice(0, 5).map((c) => (
+              <li key={c} style={{ color: "#92400E" }}>
+                Check: {c}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </section>
+    </>
+  );
+}
+
 function SettingsView({ ownerKey, data, onSaved }: { ownerKey: string; data: SjSettingsResponse; onSaved: (r: SjSettingsResponse) => void }) {
   const [values, setValues] = useState<SmartJourneySettings>(data.settings);
   const [busy, setBusy] = useState(false);
@@ -1638,6 +1760,7 @@ function SettingsView({ ownerKey, data, onSaved }: { ownerKey: string; data: SjS
           </button>
         ) : null}
       </div>
+      <CustomerOffersControls ownerKey={ownerKey} />
       <section className={s.card}>
         <div className={s.switchRow}>
           <span>

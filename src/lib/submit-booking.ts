@@ -1,5 +1,5 @@
 import { SITE } from "@/lib/data";
-import { assertPreviewNotificationsAllowed } from "@/lib/preview-notifications";
+import { assertPreviewNotificationsAllowed, isTestBookingsBackend } from "@/lib/preview-notifications";
 import type { BookingDetails } from "@/lib/booking-message";
 import { buildBookingMessage } from "@/lib/booking-message";
 import { resolveBookingsApiUrl } from "@/lib/worker-api";
@@ -121,6 +121,7 @@ async function submitViaWorker(submission: EnquirySubmission): Promise<WorkerSub
 }
 
 async function submitViaWeb3Forms(submission: EnquirySubmission): Promise<string> {
+  if (isTestBookingsBackend()) throw new Error("Test build: email backup disabled");
   if (!WEB3FORMS_ACCESS_KEY) {
     throw new Error("Web3Forms is not configured");
   }
@@ -258,6 +259,8 @@ function submitViaFormSubmitForm(submission: EnquirySubmission): Promise<string>
 }
 
 async function submitViaFormSubmit(submission: EnquirySubmission): Promise<string> {
+  // A staging or preview build never emails the live bookings inbox.
+  if (isTestBookingsBackend()) throw new Error("Test build: email backup disabled");
   try {
     return await submitViaFormSubmitAjax(submission);
   } catch {

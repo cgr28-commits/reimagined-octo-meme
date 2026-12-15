@@ -103,7 +103,9 @@ export type SjPricingOverride = {
  * ("start"/"end" at either end of the diary). The same key Stage 1c uses for the owner's choices,
  * so it survives the diary being rebuilt.
  */
-export function driveKeyOf(m: { prevId: string | null; nextId: string | null }): string {
+export function driveKeyOf(m: { prevId: string | null; nextId: string | null; ownId?: string | null }): string {
+  // An owner-entered drive is its own commitment: key it by that, so it is unique on every day.
+  if (m.ownId) return `drive>${m.ownId}`;
   return `${m.prevId ?? "start"}>${m.nextId ?? "end"}`;
 }
 

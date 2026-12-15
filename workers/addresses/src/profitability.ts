@@ -35,7 +35,7 @@ import {
   legSchedule,
   type TripSchedule,
 } from "../../../src/lib/point-to-point-premium";
-import { fetchOsrmTripRouteMetrics } from "../../../src/lib/trip-route";
+import { roadRouteMetrics } from "./resolve-route-metrics";
 import { OPERATING_BASE } from "./operating-base";
 
 export type { OwnerProfitabilityReport, ProfitabilityLegReport, ProfitabilityRule };
@@ -158,7 +158,7 @@ export async function fetchCachedLeg(from: RoutePoint, to: RoutePoint): Promise<
   const pending = legInflight.get(key);
   if (pending) return pending;
   const request = (async () => {
-    const routed = await fetchOsrmTripRouteMetrics(from.lat, from.lng, to.lat, to.lng);
+    const routed = await roadRouteMetrics(from.lat, from.lng, to.lat, to.lng);
     if (!routed || routed.source !== "osrm") return null;
     const metrics = { distanceKm: routed.distanceKm, durationMinutes: routed.durationMinutes };
     legCache.set(key, { metrics, storedAt: Date.now() });

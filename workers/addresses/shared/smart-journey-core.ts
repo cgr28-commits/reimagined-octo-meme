@@ -256,3 +256,14 @@ export const estimateOnlyRouteProvider: SjRouteProvider = async (from, to) => es
 export function round1(n: number): number {
   return Math.round(n * 10) / 10;
 }
+
+/**
+ * Address search gives labels such as "Market Square, Lisburn, UK" (no postcode), which the matcher
+ * cannot place. A UK address whose server-located point is on the island of Ireland is in
+ * Northern Ireland. Anything else is left for the matcher's own rules.
+ */
+export function ukOnIreland(label: string, point: { lat: number; lng: number }): { area?: "NI" } {
+  const uk = /(?:,\s*|\b)(UK|United Kingdom)\s*$/i.test(label.trim());
+  const onIreland = point.lat > 54.0 && point.lat < 55.32 && point.lng < -5.42 && point.lng > -8.2;
+  return uk && onIreland ? { area: "NI" } : {};
+}

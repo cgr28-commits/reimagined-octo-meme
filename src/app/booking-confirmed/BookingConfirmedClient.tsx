@@ -83,9 +83,15 @@ export default function BookingConfirmedClient() {
       const promoFields = parseWebsitePromoPricingFields(
         pending.booking as unknown as Record<string, unknown>,
       );
-      const lines = formatCustomerPromoPricingLines(promoFields).filter(
-        (line) => !line.startsWith("Amount paid:"),
-      );
+      const sjFare = pending.booking.smartJourneyFare;
+      const lines = formatCustomerPromoPricingLines(promoFields)
+        .filter((line) => !line.startsWith("Amount paid:"))
+        // A Smart Journey booking shows the fare the customer chose, with the normal fare beside it.
+        .map((line) =>
+          sjFare && line.startsWith("Journey fare:")
+            ? `Smart Journey fare: ${formatGbpAmountExact(sjFare.priceGbp)} (normal fare ${formatGbpAmountExact(sjFare.normalFareGbp)}, you saved ${formatGbpAmountExact(sjFare.savingGbp)})`
+            : line,
+        );
       if (typeof pending.booking.childSeats === "number" && pending.booking.childSeats > 0) {
         lines.unshift(
           `Child seats: ${pending.booking.childSeats}${

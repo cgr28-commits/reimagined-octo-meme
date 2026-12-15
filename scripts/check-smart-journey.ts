@@ -506,8 +506,17 @@ async function main() {
     const dashboardTypeUsers = ["src/lib/smart-journey-api.ts"];
     assert.deepEqual(
       users,
-      [...dashboardTypeUsers, "workers/addresses/src/index.ts", "workers/addresses/src/smart-journey-handlers.ts"].sort(),
-      "only the owner-only routes (and the owner dashboard's types) use Smart Journey; no website page, quote, payment or booking code does",
+      [
+        ...dashboardTypeUsers,
+        "workers/addresses/src/index.ts",
+        "workers/addresses/src/smart-journey-handlers.ts",
+        // Stage 2c: the optional customer offer (off unless switched on), the shared reservations'
+        // manual-journey protection, and their owner activation route.
+        "workers/addresses/src/smart-journey-offers.ts",
+        "workers/addresses/src/booking-reservations-wiring.ts",
+        "workers/addresses/src/reservations-activation-handlers.ts",
+      ].sort(),
+      "only the owner routes, the Stage 2c offer and reservation modules (and the dashboard's types) use Smart Journey; no website page, quote or payment code does",
     );
     for (const f of dashboardTypeUsers) {
       const src = readFileSync(f, "utf8");
