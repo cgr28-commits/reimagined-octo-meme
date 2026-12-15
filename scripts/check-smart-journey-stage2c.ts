@@ -471,6 +471,16 @@ async function main() {
     ok("staging-only road-route fallback: needs the staging flag and a Stripe test key; never on the live Worker");
   }
 
+  {
+    const { ukOnIreland } = await import("../workers/addresses/src/smart-journey-offers");
+    assert.deepEqual(ukOnIreland("Market Square, Lisburn, UK", { lat: 54.511, lng: -6.043 }), { area: "NI" });
+    assert.deepEqual(ukOnIreland("Hill St, Newry, United Kingdom", { lat: 54.175, lng: -6.34 }), { area: "NI" });
+    assert.deepEqual(ukOnIreland("Oxford Street, London, UK", { lat: 51.515, lng: -0.142 }), {}, "Great Britain is not NI");
+    assert.deepEqual(ukOnIreland("Campbeltown, UK", { lat: 55.42, lng: -5.6 }), {}, "Kintyre is not NI");
+    assert.deepEqual(ukOnIreland("Dundalk, Co. Louth, Ireland", { lat: 54.0, lng: -6.4 }), {}, "the Republic is never called NI");
+    ok("address-search labels ending 'UK' on the island of Ireland count as Northern Ireland (nothing else does)");
+  }
+
   console.log(`\nAll ${passed} Smart Journey Stage 2c checks passed.`);
 }
 

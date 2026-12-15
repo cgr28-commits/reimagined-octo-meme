@@ -36,6 +36,9 @@ export function configureStagingRouteFixture(env: { STAGING_ROUTE_FIXTURE?: stri
   stagingRouteFixture =
     env?.STAGING_ROUTE_FIXTURE === "1" && String(env?.STRIPE_SECRET_KEY ?? "").trim().startsWith("sk_test_");
 }
+export function stagingRouteFixtureOn(): boolean {
+  return stagingRouteFixture;
+}
 export async function roadRouteMetrics(oLat: number, oLng: number, dLat: number, dLng: number) {
   const measured = await fetchRoadTripRouteMetrics(oLat, oLng, dLat, dLng);
   if (measured || !stagingRouteFixture) return measured;
