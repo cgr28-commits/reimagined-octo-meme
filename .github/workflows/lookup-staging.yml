@@ -30,6 +30,8 @@ jobs:
   rehearse:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    permissions:
+      contents: write # only to push this run's results to claude/booking-lookup-staging-results
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
     steps:
@@ -141,9 +143,18 @@ jobs:
             echo "================ $D"
             npx tsx scripts/lookup-staging-seed.ts "$D" "$F" || { FAIL=1; continue; }
             node scripts/lookup-staging-kv.mjs clear && node scripts/lookup-staging-kv.mjs put "$F" || { echo "::warning::Could not load $D (KV write limit?)"; FAIL=1; break; }
-            sleep 75
+            node scripts/lookup-staging-kv.mjs wait "$F"
+            sleep 60
             node scripts/lookup-staging-kv.mjs snapshot "results/before-$T.json"
+            # Cloudflare's own record of each request (outcome and any exception), for both Workers.
+            (cd "$RUNNER_TEMP" && timeout 1200 npx --yes wrangler@3.114.17 tail matni-lookup-staging --format json > "$GITHUB_WORKSPACE/results/tail-fix-$T.jsonl" 2>/dev/null &)
+            (cd "$RUNNER_TEMP" && timeout 1200 npx --yes wrangler@3.114.17 tail matni-lookup-staging-prev --format json > "$GITHUB_WORKSPACE/results/tail-live-$T.jsonl" 2>/dev/null &)
+            sleep 20
             npx tsx scripts/lookup-staging-probe.ts "$F" "results/probe-$T.json" || FAIL=1
+            sleep 15
+            pkill -f "wrangler.*tail" || true
+            node scripts/lookup-staging-tail.mjs "results/tail-live-$T.jsonl" "live($T)" | tee "results/tail-summary-$T.txt"
+            node scripts/lookup-staging-tail.mjs "results/tail-fix-$T.jsonl" "fix($T) " | tee -a "results/tail-summary-$T.txt"
             if [ "$D" = scenarios ]; then
               npx tsx scripts/lookup-staging-driver.ts /tmp/driver-session "results/driver.json" || FAIL=1
             fi
@@ -157,11 +168,14 @@ jobs:
               echo "---- edit test: change a return booking's return date through the owner API (fix's Worker)"
               node scripts/lookup-staging-kv.mjs snapshot results/before-edit.json
               NEWDATE="$(date -u -d '+12 days' +%F)"
+              OLDDATE="$(node -pe 'JSON.parse(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).find(r=>r.key==="booking:ref:STGLOOKUP-EDIT").value).returnDate' "$F")"
               curl -sS -X POST "$NEW_URL/paid-bookings/edit" -H "X-Owner-Key: $OWNER_KEY" -H 'content-type: application/json' -d "{\"paymentReference\":\"STGLOOKUP-EDIT\",\"returnDate\":\"$NEWDATE\",\"returnTime\":\"15:00\"}" | tee results/edit-response.json | head -c 600; echo
               sleep 70
               for U in "$PREV_URL" "$NEW_URL"; do
                 curl -sS "$U/paid-bookings?paymentReference=STGLOOKUP-EDIT" -H "X-Owner-Key: $OWNER_KEY" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));const b=(j.bookings||[])[0]||{};console.log(process.argv[1].includes("-prev")?"live:":"fix: ",JSON.stringify({tripDate:b.tripDate,returnDate:b.returnDate,outbound:b.outboundJourneyStatus,return:b.returnJourneyStatus,returnToken:b.returnTrackingToken?"present":"missing"}))' "$U" | tee -a results/edit-test.txt
-                curl -sS "$U/driver/jobs?scope=date&date=$NEWDATE" -H "X-Owner-Key: $OWNER_KEY" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));const n=(j.jobs||[]).filter(x=>x.paymentReference==="STGLOOKUP-EDIT").length;console.log("  Drivers & tracking on the new return date:",n,"job(s)")' | tee -a results/edit-test.txt
+                for DAY in "$OLDDATE" "$NEWDATE"; do
+                  curl -sS "$U/driver/jobs?scope=date&date=$DAY" -H "X-Owner-Key: $OWNER_KEY" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));const n=(j.jobs||[]).filter(x=>x.paymentReference==="STGLOOKUP-EDIT").length;console.log("  Drivers & tracking on",process.argv[1],":",n,"STGLOOKUP-EDIT job(s)")' "$DAY" | tee -a results/edit-test.txt
+                done
               done
               node scripts/lookup-staging-kv.mjs snapshot results/after-edit.json
               node scripts/lookup-staging-kv.mjs compare results/before-edit.json results/after-edit.json STGLOOKUP-EDIT | tee results/integrity-edit.txt || FAIL=1
@@ -214,9 +228,25 @@ jobs:
           name: lookup-staging-results
           path: |
             results
+            !results/*.jsonl
             shots
             results-bundle-check.txt
           retention-days: 14
+
+      - name: Publish this run's results to claude/booking-lookup-staging-results (made-up data only)
+        if: always()
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          rm -f results/seed-*.json results/before-*.json results/after-*.json results/*.jsonl
+          D="$RUNNER_TEMP/out"; mkdir -p "$D"
+          cp -r results "$D/" ; [ -d shots ] && cp -r shots "$D/" || true
+          cp results-bundle-check.txt "$D/" 2>/dev/null || true
+          echo "run ${{ github.run_id }}, commit ${{ github.sha }}" > "$D/RUN.txt"
+          cd "$D" && git init -q && git checkout -q -b claude/booking-lookup-staging-results
+          git -c user.name="lookup staging" -c user.email="noreply@github.com" add -A
+          git -c user.name="lookup staging" -c user.email="noreply@github.com" commit -q -m "Staging results, run ${{ github.run_id }}"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" claude/booking-lookup-staging-results
 
       - name: Result
         if: always()

@@ -19,6 +19,7 @@ OUT = os.environ.get("LS_OUT", "shots")
 ENGINE = os.environ.get("LS_ENGINE", "chromium")
 os.makedirs(OUT, exist_ok=True)
 SITE_HOST = re.sub(r"^https?://", "", SITE).split("/")[0]
+SITE_ORIGIN = SITE.split("://")[0] + "://" + SITE_HOST
 ALLOWED = "|".join(re.escape(h) for h in (SITE_HOST, NEW_HOST, PREV_HOST))
 notes = []
 
@@ -34,9 +35,34 @@ with sync_playwright() as p:
     def phone(target):
         ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="en-GB", timezone_id="Europe/London")
         ctx.route(re.compile(rf"^https?://(?!(?:{ALLOWED})[/:])"), lambda r: r.abort())
-        if target == "live":
-            # Same website, same staging data: API calls go to the Worker running main's code.
-            ctx.route(re.compile(rf"^https://{re.escape(NEW_HOST)}/"), lambda r: r.continue_(url=r.request.url.replace(NEW_HOST, PREV_HOST, 1)))
+
+        def api(route):
+            # The Workers only accept browser calls from main's own staging websites (CORS), and this
+            # rehearsal must not change the Worker. So the test browser makes the API call itself and
+            # adds the permission for this staging site. For the "live" pictures the same call goes to
+            # the Worker running main's code. Nothing is changed in either Worker.
+            req = route.request
+            cors = {
+                "access-control-allow-origin": SITE_ORIGIN,
+                "access-control-allow-credentials": "true",
+                "access-control-allow-headers": req.headers.get("access-control-request-headers", "*"),
+                "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+                "vary": "Origin",
+            }
+            if req.method == "OPTIONS":
+                route.fulfill(status=204, headers=cors)
+                return
+            url = req.url if target == "fix" else req.url.replace(NEW_HOST, PREV_HOST, 1)
+            try:
+                resp = route.fetch(url=url, timeout=120000)
+            except Exception as e:
+                note(f"api call failed: {req.method} {url.split('.dev')[-1].split('?')[0]} ({str(e)[:80]})")
+                route.abort()
+                return
+            headers = {k: v for k, v in resp.headers.items() if not k.lower().startswith("access-control-")}
+            route.fulfill(response=resp, headers={**headers, **cors})
+
+        ctx.route(re.compile(rf"^https?://{re.escape(NEW_HOST)}/"), api)
         ctx.add_init_script(f"sessionStorage.setItem('matni-owner-key',{json.dumps(KEY)});localStorage.setItem('matni-driver-account-session',{json.dumps(DRIVER)});")
         page = ctx.new_page()
         page.failed = []

@@ -41,9 +41,12 @@ async function main() {
   const token = acc.body.sessionToken as string;
   for (const kind of ["operator_licence", "phv_driver_licence", "vehicle_licence", "insurance"]) {
     const d = await call(NEW, "POST", "/driver-portal/account/documents", { kind, expiresOn: inYears(1), reference: "REF" }, drv(token));
-    must((await call(NEW, "POST", "/owner/driver-accounts/document-review", { documentId: d.body.documentId, decision: "accept" }, owner)).status === 200, "doc accept");
+    must(d.status === 200 || d.status === 201, `document ${kind}: ${d.status} ${JSON.stringify(d.body).slice(0, 300)}`);
+    const rv = await call(NEW, "POST", "/owner/driver-accounts/document-review", { documentId: d.body.documentId, decision: "accept" }, owner);
+    must(rv.status === 200, `doc accept ${kind}: ${rv.status} ${JSON.stringify(rv.body).slice(0, 300)}`);
   }
-  must((await call(NEW, "POST", "/owner/driver-accounts/status", { driverId: inv.body.driverId, action: "approve" }, owner)).status === 200, "approve");
+  const ap = await call(NEW, "POST", "/owner/driver-accounts/status", { driverId: inv.body.driverId, action: "approve" }, owner);
+  must(ap.status === 200, `approve: ${ap.status} ${JSON.stringify(ap.body).slice(0, 300)}`);
   must((await call(NEW, "POST", "/driver-portal/account/availability", { available: true }, drv(token))).status === 200, "available");
   must((await call(NEW, "POST", "/driver-portal/jobs/vehicle", { vehicleReg: "LK12 UPS" }, drv(token))).status === 200, "reg");
 

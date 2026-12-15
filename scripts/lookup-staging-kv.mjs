@@ -66,10 +66,24 @@ if (cmd === "clear") {
   const x = JSON.parse(readFileSync(a, "utf8"));
   const y = JSON.parse(readFileSync(b, "utf8"));
   const skip = new Set(allowed.map((r) => `booking:ref:${r}`));
-  const changed = [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((k) => !skip.has(k) && x[k]?.sha256 !== y[k]?.sha256);
-  console.log(`compared ${Object.keys(x).length} booking records: ${changed.length} changed${skip.size ? ` (excluding the deliberately edited ${[...skip].join(", ")})` : ""}`);
-  for (const k of changed.slice(0, 20)) console.log(`  CHANGED ${k}: ${JSON.stringify(x[k])} -> ${JSON.stringify(y[k])}`);
-  if (changed.length) process.exit(1);
+  // A record is CHANGED when it is in both snapshots with different contents, and DELETED when it
+  // vanished. One that only appears in the second snapshot was still propagating when the first was
+  // taken (Workers KV is eventually consistent): reported, not counted as a change.
+  const changed = Object.keys(x).filter((k) => !skip.has(k) && k in y && x[k].sha256 !== y[k].sha256);
+  const deleted = Object.keys(x).filter((k) => !skip.has(k) && !(k in y));
+  const appeared = Object.keys(y).filter((k) => !(k in x));
+  console.log(`compared ${Object.keys(x).length} booking records: ${changed.length} changed, ${deleted.length} deleted${skip.size ? ` (excluding the deliberately edited ${[...skip].join(", ")})` : ""}${appeared.length ? `; ${appeared.length} only became readable during the check (unchanged since): ${appeared.slice(0, 5).join(", ")}` : ""}`);
+  for (const k of [...changed, ...deleted].slice(0, 20)) console.log(`  CHANGED ${k}: ${JSON.stringify(x[k])} -> ${JSON.stringify(y[k] ?? null)}`);
+  if (changed.length || deleted.length) process.exit(1);
+} else if (cmd === "wait") {
+  // Waits until every booking record in the bulk file is readable through the API (max 4 minutes).
+  const want = JSON.parse(readFileSync(a, "utf8")).filter((r) => r.key.startsWith("booking:ref:")).length;
+  for (let i = 0; i < 24; i++) {
+    const have = (await keys("booking:ref:")).length;
+    if (have >= want) { console.log(`all ${want} booking records readable`); break; }
+    await new Promise((res) => setTimeout(res, 10000));
+    if (i === 23) console.log(`only ${have} of ${want} booking records readable after 4 minutes`);
+  }
 } else {
   console.error("usage: clear | put <file> | snapshot <out> | compare <a> <b> [allowed-ref ...]");
   process.exit(2);

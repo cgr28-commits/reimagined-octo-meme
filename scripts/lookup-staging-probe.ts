@@ -52,24 +52,33 @@ type Booking = Record<string, unknown>;
 const pick = (b: Booking) => Object.fromEntries(KEEP.map((k) => [k, b[k] ?? null]));
 type Answer = { status: number; ms: number; count?: number; error?: string; bookings?: Booking[] };
 
+// The staging helpers replace Date with a test clock, so time requests with performance.now().
+const clock = () => Math.round(performance.now());
+/** A Cloudflare error page: keep its title and error code, not the HTML. */
+const pageError = (text: string) => {
+  const title = /<title>([^<]*)<\/title>/i.exec(text)?.[1]?.replace(/\s+/g, " ").trim();
+  const code = /Error code:?\s*(\d{3,4})|error-code[^0-9]*(\d{3,4})|Error (\d{4})/i.exec(text);
+  return [title, code ? `code ${code[1] ?? code[2] ?? code[3]}` : ""].filter(Boolean).join(" | ") || text.slice(0, 200);
+};
+
 async function ask(base: string, q: string): Promise<Answer> {
-  const t0 = Date.now();
+  const t0 = clock();
   try {
-    const r = await fetch(`${base}/paid-bookings?${q}`, { headers: { "X-Owner-Key": KEY } });
+    const r = await fetch(`${base}/paid-bookings?${q}`, { headers: { "X-Owner-Key": KEY }, signal: AbortSignal.timeout(120_000) });
     const text = await r.text();
-    const ms = Date.now() - t0;
+    const ms = clock() - t0;
     let j: { count?: number; bookings?: Booking[]; error?: string } = {};
-    try { j = JSON.parse(text); } catch { return { status: r.status, ms, error: text.slice(0, 300) }; }
+    try { j = JSON.parse(text); } catch { return { status: r.status, ms, error: pageError(text) }; }
     return { status: r.status, ms, count: j.count, error: j.error, bookings: (j.bookings ?? []).map(pick) };
   } catch (e) {
-    return { status: 0, ms: Date.now() - t0, error: String(e).slice(0, 300) };
+    return { status: 0, ms: clock() - t0, error: String(e).slice(0, 300) };
   }
 }
 
 async function expected(q: string): Promise<Answer> {
   const s = new MemoryKV();
   for (const { key, value } of JSON.parse(readFileSync(seedFile, "utf8"))) await s.put(key, value);
-  setNow(Date.now());
+  setNow(RealDate.now());
   const r = await handlePaidBookingsListRequest(new Request(`https://x/paid-bookings?${q}`, { headers: { "X-Owner-Key": "k" } }), { TRACKING_STORE: asKV(s), OWNER_ACCESS_KEY: "k" } as never, null);
   const j = (await r.json()) as { count?: number; bookings?: Booking[] };
   return { status: r.status, ms: 0, count: j.count, bookings: (j.bookings ?? []).map(pick), };
@@ -101,7 +110,7 @@ async function main() {
       ...(name.startsWith("history:") ? { fixBooking: next.bookings?.[0], liveBooking: prev.bookings?.[0] } : {}),
       ...(sameAsExpected || !newOk ? {} : { fixSample: next.bookings?.slice(0, 3), expectedSample: want.bookings?.slice(0, 3) }),
     };
-    console.log(`${meta.dataset.padEnd(10)} ${name.padEnd(46)} live ${String(prev.status).padEnd(3)} ${String(prev.count ?? "-").padStart(4)} ${String(prev.ms).padStart(6)}ms | fix ${next.status} ${String(next.count ?? "-").padStart(4)} ${String(next.ms).padStart(6)}ms | ${verdict}${prev.error ? ` | live error: ${prev.error.slice(0, 90)}` : ""}`);
+    console.log(`${meta.dataset.padEnd(10)} ${name.padEnd(46)} live ${String(prev.status).padEnd(3)} ${String(prev.count ?? "-").padStart(4)} ${String(prev.ms).padStart(6)}ms | fix ${next.status} ${String(next.count ?? "-").padStart(4)} ${String(next.ms).padStart(6)}ms | ${verdict}${prev.error ? ` | live error: ${prev.error.slice(0, 90)}` : ""}${next.error ? ` | fix error: ${next.error.slice(0, 90)}` : ""}`);
   }
   // Other screens that read the same storage but not the changed code: must answer exactly as live.
   const OTHER: Record<string, string> = {
@@ -117,15 +126,15 @@ async function main() {
       : v;
   for (const [name, path] of Object.entries(OTHER)) {
     const get = async (base: string) => {
-      const t0 = Date.now();
+      const t0 = clock();
       try {
-        const r = await fetch(base + path, { headers: { "X-Owner-Key": KEY } });
+        const r = await fetch(base + path, { headers: { "X-Owner-Key": KEY }, signal: AbortSignal.timeout(120_000) });
         const text = await r.text();
         let body: unknown = text.slice(0, 300);
         try { body = clean(JSON.parse(text)); } catch { /* not JSON */ }
-        return { status: r.status, ms: Date.now() - t0, body };
+        return { status: r.status, ms: clock() - t0, body };
       } catch (e) {
-        return { status: 0, ms: Date.now() - t0, body: String(e).slice(0, 200) };
+        return { status: 0, ms: clock() - t0, body: String(e).slice(0, 200) };
       }
     };
     const prev = await get(PREV);
