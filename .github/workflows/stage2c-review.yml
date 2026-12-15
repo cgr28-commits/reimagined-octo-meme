@@ -144,4 +144,5 @@ jobs:
         env:
           LIVE_WORKER_URL: https://reimagined-octo-meme.cgr28.workers.dev
           LIVE_OWNER_KEY: ${{ secrets.OWNER_ACCESS_KEY }}
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY || secrets.GOOGLE_API_KEY || secrets.GOOGLE_MAPS_API_KEY }}
         run: npx tsx scripts/check-smart-journey-real-roads.mjs
