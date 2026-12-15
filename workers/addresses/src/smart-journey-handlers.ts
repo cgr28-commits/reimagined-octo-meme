@@ -44,6 +44,7 @@ import {
   normalizeSmartJourneySettings,
   type SjRouteProvider,
   type SmartJourneySettings,
+  ukOnIreland,
 } from "../shared/smart-journey-core";
 import { buildSmartJourneyDiary, type SjAssignment, type SjCommitment, type SjDiary } from "../shared/smart-journey-diary";
 import { matchSmartJourneyEnquiry, type SjBlockedPeriod } from "../shared/smart-journey-match";
@@ -530,7 +531,12 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
     const suitcases = Math.min(16, Math.max(0, Math.round(Number(body.suitcases ?? 0)) || 0));
     const requestedVehicle = SJ_VEHICLE_CLASSES.includes(body.vehicle as SjVehicleClass) ? (body.vehicle as SjVehicleClass) : "standard";
     const [built, pricing] = await Promise.all([buildOwnerDiary(env, parsed.enquiry.date, parsed.enquiry.date, deps), readPricing(store)]);
-    const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry: enquiryOf(parsed.enquiry, parsed.label), settings: built.settings, routes: built.routes, blocked: built.blocked });
+    // Same reading of "…, UK" address labels as the customer offer, so the preview matches what customers get.
+    const previewEnquiry = enquiryOf(parsed.enquiry, parsed.label);
+    for (const end of [previewEnquiry.from, previewEnquiry.to]) {
+      if ((!end.area || end.area === "unknown") && end.point) Object.assign(end, ukOnIreland(end.label, end.point));
+    }
+    const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry: previewEnquiry, settings: built.settings, routes: built.routes, blocked: built.blocked });
     if (result.enquiryBlockedReason) return { status: 200, body: { offer: null, reason: `Not offerable: ${result.enquiryBlockedReason}.`, candidates: [] } };
 
     // The normal fare: given by the owner, or the website quote tool exactly as a customer gets it.
