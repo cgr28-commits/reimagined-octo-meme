@@ -24,7 +24,10 @@ const shot = (page: pw.Page, name: string) => page.screenshot({ path: `${out}/${
 // 1. The staging test: a real server, pairing and permissions.
 const page = await open("/glasses/try/");
 const glass = page.frameLocator("#glass");
+await page.getByText("Opens by itself in about 5 seconds").waitFor();
+await shot(page, "staging-0-pairing");
 await page.getByText("Paired for the owner.").waitFor({ timeout: 60_000 });
+await page.locator("#pairing").waitFor({ state: "hidden" });
 await glass.locator("[data-screen=home]").waitFor();
 assert.match(await glass.locator("#root").innerText(), /Next collection[\s\S]*confirmed today[\s\S]*Money/);
 assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);

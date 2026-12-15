@@ -104,6 +104,10 @@ const screenNow = () => glass.contentDocument?.querySelector("[data-screen]")?.g
 
 /** Does what the owner would do by hand: read the code off the glasses and approve it. */
 async function wear(key: string) {
+  $("#pairing").hidden = false;
+  try { await pairAs(key); } finally { $("#pairing").hidden = true; }
+}
+async function pairAs(key: string) {
   say("Pairing…");
   if (!(await until(() => ["denied", "pairing", "home"].includes(screenNow() ?? "")))) return say("The glasses did not load. Reload this page.");
   for (const d of state!.devices.filter((x) => !x.revoked)) await api("owner/remove", { device: d.id });
@@ -169,14 +173,16 @@ void (async () => {
     const fresh = !(await load());
     if (fresh) {
       const r = await api<{ error?: string }>("staging/room", {});
-      if (r.status !== 201) { $("#panel").innerHTML = `<p>${esc(r.data.error ?? "The staging server did not answer.")}</p>`; return; }
+      if (r.status !== 201) { $("#pairing").hidden = true; $("#panel").innerHTML = `<p>${esc(r.data.error ?? "The staging server did not answer.")}</p>`; return; }
       await load();
     }
     loadGlasses();
     await until(() => screenNow() && screenNow() !== "loading");
     if (screenNow() === "denied" || fresh) await wear("owner");
+    $("#pairing").hidden = true;
     Object.assign(window, { ready: true });
   } catch {
+    $("#pairing").hidden = true;
     $("#panel").innerHTML = "<p>The staging server did not answer. Check your signal and reload.</p>";
   }
 })();
