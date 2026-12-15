@@ -750,6 +750,17 @@ test("a real-shaped booking: one change stored twice counts once, paid by Revolu
   assert.equal((await call("POST", "/owner/unsuccessful-pickups/refund", await refundBody(r.body.incident.id))).status, 200); assert.equal(fake.stripeRefunds.length, 1);
 });
 
+test("Revolut Pay: a pending refund counts once; if Stripe later fails it the owner is told and nothing is re-sent", async () => {
+  const b = await booking(); const pi = stripe.get(b.pi)!; pi.revolut = true; const { id } = (await recordIt(b.ref)).body.incident;
+  await decideIt(id, "partial", 30); fake.stripeRefunds = [];
+  const r = await sendIt(id); assert.equal(r.status, 200, r.raw); assert.deepEqual(amounts(), [3000]); assert.equal((await paid(b.ref)).amountRefunded, 30);
+  const failed = /less refunded than this booking/; assert.ok(!(await show(id)).warnings.some((w: string) => failed.test(w)), "agrees with Stripe");
+  pi.refunded = 0; // the bank sent it back
+  const after = await show(id); assert.ok(after.warnings.some((w: string) => /£30\.00 less refunded/.test(w)), after.warnings.join());
+  assert.equal((await sendIt(id)).body.refund?.alreadyRefunded, true); assert.deepEqual(amounts(), [3000], "never sent again by itself");
+  fake.stripeUnreachable = true; try { assert.ok(!(await show(id)).warnings.some((w: string) => failed.test(w)), "no guess when Stripe can't be asked"); } finally { fake.stripeUnreachable = false; }
+});
+
 // ---------------------------------------------------------------- found by the independent review (15 Dec 2026)
 const later = async <T>(minutes: number, run: () => Promise<T>): Promise<T> => { const was = clock; clock = new Date(clock.getTime() + minutes * 60_000); try { return await run(); } finally { clock = was; } };
 const bothFailed = async () => {

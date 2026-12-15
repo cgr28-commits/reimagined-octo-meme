@@ -44,7 +44,7 @@ import {
   type UnsuccessfulPickupReport,
 } from "../shared/unsuccessful-pickup";
 import { buildUnsuccessfulPickupNotice, noticePaymentLine } from "../shared/unsuccessful-pickup-email";
-import { buildIncidentReport, renderIncidentReportPdf, type EmailEvidence, type IncidentReport, type PortalJobFacts, type ProcessorFacts } from "../shared/unsuccessful-pickup-report";
+import { buildIncidentReport, refundShortfall, renderIncidentReportPdf, type EmailEvidence, type IncidentReport, type PortalJobFacts, type ProcessorFacts } from "../shared/unsuccessful-pickup-report";
 
 export type UnsuccessfulPickupEnv = RefundEnv & { DRIVER_DB?: unknown };
 
@@ -889,6 +889,9 @@ async function detailView(ctx: Ctx, row: Row, includePayment: boolean) {
   const onBooking = Boolean(booking?.unsuccessfulPickups?.some((m) => m.incidentId === row.id));
   const markerLost = Boolean(booking) && settledFor > 120_000 && ((row.state === "closed" && !onBooking) || (row.state === "corrected" && onBooking));
   const preview = booking ? await noticeFor(ctx, row, booking, includePayment) : null;
+  // A refund Stripe accepted can still fail days later (it starts as "pending" for Revolut Pay).
+  const facts = booking && !booking.manualPayment && amountRefundedOf(booking) > 0 ? await ctx.deps.processorFacts(booking).catch(() => null) : null;
+  const short = booking ? refundShortfall(booking, facts) : 0;
   const airport = Boolean(booking?.isAirportTrip) && (row.leg === "return" ? booking?.isFromAirport === false : booking?.isFromAirport === true);
   return {
     ...listView(row),
@@ -898,10 +901,10 @@ async function detailView(ctx: Ctx, row: Row, includePayment: boolean) {
     correction: await ctx.db.prepare("SELECT at, reason, decision, refunded_pence, customer_message FROM unsuccessful_pickup_corrections WHERE incident_id = ?").bind(row.id).first(),
     reviewedAt: row.reviewed_at,
     evidenceIntact: intact,
-    warnings: ownerWarnings({
+    warnings: [...(short ? [`Stripe shows ${pounds(short)} less refunded than this booking does, so a refund may have failed. Check the payment in Stripe before telling the customer it's on its way.`] : []), ...ownerWarnings({
       reason: row.reason, isAirportPickup: airport, scheduledPickupAt: row.scheduled_pickup_at, reportedArrivalAt: row.reported_arrival_at, systemArrivalAt: row.system_arrival_at,
       incidentAt: row.incident_at, contactAttempts: parse<ContactAttempt[]>(row.contact_attempts, []),
-    }),
+    })],
     money: booking ? withSavedTotals(moneyOf(booking, row), events) : null,
     otherJourneyOpen: Boolean(booking?.returnJourney && !bookingClosedAsUnsuccessful(booking)),
     decisionSeq: row.decision_seq,

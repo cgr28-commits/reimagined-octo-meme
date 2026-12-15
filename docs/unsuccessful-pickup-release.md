@@ -16,6 +16,16 @@ Nothing here has been done on the live system. Each step needs the owner's "go l
    `cd workers/addresses && node ../../scripts/d1-snapshot.mjs take /tmp/before.json matni-drivers`
 4. Note the restore point: `npx wrangler d1 time-travel info matni-drivers`
 
+## Stripe test mode
+
+The Stripe test key sits in the protected GitHub environment `staging`, which only accepts branches the owner has listed. This branch is not listed, so the rehearsal's payments use a stand-in. Nothing here works around that. To run it against Stripe's test mode:
+
+1. The owner opens GitHub, **Settings → Environments → staging**. Under **Deployment branches and tags**, add `claude/unsuccessful-pickup`.
+2. Re-run the latest *Incident staging rehearsal*. Only its small `stripe` job can see the key. It refuses anything that isn't a test key, and puts it on the staging Worker only.
+3. Afterwards the owner can remove the branch from the list.
+
+Checked directly in the Stripe sandbox on 15 Dec 2026, on old test payments: partial refunds on a card and on Revolut Pay; a refund larger than what is left is refused; two refunds at once that together exceed the balance, one accepted; a refund made outside the dashboard shows in the payment's total straight away.
+
 ## Go live
 
 1. `npx wrangler d1 migrations apply matni-drivers --remote`

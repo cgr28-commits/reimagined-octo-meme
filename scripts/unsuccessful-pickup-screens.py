@@ -23,6 +23,10 @@ def settle(page):
     """On Cloudflare a saved booking can take a minute to show everywhere. Locally there is nothing to wait for."""
     if os.environ.get("UP_API_HOST"): page.wait_for_timeout(65000)
 
+def quiet(page):
+    """Let the page finish its requests before leaving it: Safari reports every request a reload cuts off as an error."""
+    page.wait_for_load_state("load"); page.wait_for_timeout(5000 if os.environ.get("UP_API_HOST") else 800)
+
 with sync_playwright() as p:
     browser = p.webkit.launch() if ENGINE == "webkit" else p.chromium.launch(args=["--lang=en-GB"], env={**os.environ, "LANGUAGE": "en_GB", "LANG": "en_GB.UTF-8"})
     agent = {"user_agent": p.devices["iPhone 14"]["user_agent"]} if ENGINE == "webkit" else {}
@@ -97,7 +101,7 @@ with sync_playwright() as p:
         check("starts as refund decision pending", o.get_by_text("Decision pending").count() > 0)
 
         # ---- owner records one directly
-        settle(o); o.goto(f"{SITE}/owner/?ui=mobile#bookings"); o.reload()
+        settle(o); o.goto(f"{SITE}/owner/?ui=mobile#bookings"); quiet(o); o.reload()
         card = o.locator("[data-owner-booking-card]").filter(has_text="Casey Example"); card.wait_for(timeout=60000)
         check("closed driver job left the to-do list and is labelled", o.locator("[data-owner-booking-card]").filter(has_text="Robin Sample").get_by_text("Unsuccessful pickup").count() == 1)
         card.click()
@@ -152,13 +156,13 @@ with sync_playwright() as p:
         with o.expect_download() as dl: o.locator("[data-incident-save-report]").click()
         dl.value.save_as(f"{OUT}/evidence-report.pdf")
         check("PDF downloads", open(f"{OUT}/evidence-report.pdf", "rb").read(5) == b"%PDF-")
-        o.goto(f"{SITE}/owner/?ui=mobile#incidents"); o.reload()
+        o.goto(f"{SITE}/owner/?ui=mobile#incidents"); quiet(o); o.reload()
         o.locator("[data-incident]").nth(1).wait_for(timeout=60000); shot(o, "15-owner-list", False)
-        settle(o); o.goto(f"{SITE}/owner/?ui=mobile#bookings"); o.reload()
+        settle(o); o.goto(f"{SITE}/owner/?ui=mobile#bookings"); quiet(o); o.reload()
         o.locator("[data-owner-booking-card]").first.wait_for(timeout=60000); shot(o, "16-bookings-after")
 
         # ---- closed by mistake: correct the driver's one
-        o.goto(f"{SITE}/owner/?ui=mobile#incidents"); o.reload()
+        o.goto(f"{SITE}/owner/?ui=mobile#incidents"); quiet(o); o.reload()
         o.locator("[data-incident]").filter(has_text="Robin Sample").filter(has_text="Decision pending").first.click(timeout=60000)
         o.locator("[data-incident-open-correct]").click()
         send = o.locator("[data-incident-send-correct]")
@@ -171,7 +175,7 @@ with sync_playwright() as p:
         o.locator("[data-incident-corrected]").wait_for(timeout=20000)
         check("no refund choices after a correction", o.locator("[data-incident-money]").count() == 0)
         shot(o, "21-corrected")
-        d.goto(f"{SITE}/driver-portal/"); d.reload(); d.get_by_role("button", name="Complete job").wait_for(timeout=60000)
+        d.goto(f"{SITE}/driver-portal/"); quiet(d); d.reload(); d.get_by_role("button", name="Complete job").wait_for(timeout=60000)
         check("the driver has the job back, once", d.locator("[data-job]").count() == 1)
 
         # ---- other widths

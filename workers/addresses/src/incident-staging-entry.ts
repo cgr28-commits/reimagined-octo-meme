@@ -41,6 +41,7 @@ function mergePatch(target: Record<string, unknown>, patch: Record<string, unkno
   }
 }
 const STANDIN = "sk_test_standin";
+const revolut = (pi: string) => pi.startsWith("pi_standinrev");
 async function stripeFetch(request: Request): Promise<Response> {
   if (env.STRIPE_SECRET_KEY !== STANDIN) return nativeFetch(request);
   const url = new URL(request.url);
@@ -54,11 +55,12 @@ async function stripeFetch(request: Request): Promise<Response> {
     const refunded = (await refundsOf(id)).reduce((n, r) => n + r.amount, 0);
     return {
       id, object: "payment_intent", status: "succeeded", amount: p.amount, amount_capturable: 0, amount_received: p.amount, currency: "gbp", created: p.created, livemode: false,
-      latest_charge: { id: `ch_${id.slice(3)}`, created: p.created, amount_captured: p.amount, amount_refunded: refunded, disputed: p.disputed === 1, outcome: { risk_level: "normal" }, payment_method_details: { type: "card", card: { brand: "visa", last4: "4242", checks: { cvc_check: "pass", address_postal_code_check: null }, three_d_secure: null } } },
+      latest_charge: { id: `ch_${id.slice(3)}`, created: p.created, amount_captured: p.amount, amount_refunded: refunded, disputed: p.disputed === 1, outcome: { risk_level: "normal" }, payment_method_details: revolut(id) ? { type: "revolut_pay", revolut_pay: { funding: { type: null } } } : { type: "card", card: { brand: "visa", last4: "4242", checks: { cvc_check: "pass", address_postal_code_check: null }, three_d_secure: null } } },
     };
   };
   if (request.method === "POST" && url.pathname === "/v1/payment_intents") {
-    const id = `pi_standin${crypto.randomUUID().replace(/-/g, "")}`;
+    // "revolut" in the stand-in copies how Stripe's test mode answers a Revolut Pay payment and refund.
+    const id = `pi_standin${form.get("payment_method") === "standin_revolut" ? "rev" : ""}${crypto.randomUUID().replace(/-/g, "")}`;
     await db.prepare("INSERT INTO incident_staging_payments (id, amount, disputed, created) VALUES (?, ?, ?, ?)").bind(id, Number(form.get("amount")), form.get("payment_method") === "pm_card_createDispute" ? 1 : 0, Math.floor(Date.now() / 1000)).run();
     return Response.json(await view(id));
   }
@@ -78,10 +80,10 @@ async function stripeFetch(request: Request): Promise<Response> {
     // One statement, so simultaneous requests can never refund more than was paid.
     await db
       .prepare("INSERT OR IGNORE INTO incident_staging_refunds (id, idem, pi, amount) SELECT ?, ?, ?, ? WHERE ? > 0 AND (SELECT COALESCE(SUM(amount), 0) FROM incident_staging_refunds WHERE pi = ?) + ? <= ?")
-      .bind(`re_${crypto.randomUUID().replace(/-/g, "")}`, key, pi, amount, amount, pi, amount, p.amount)
+      .bind(`${revolut(pi) ? "pyr" : "re"}_${crypto.randomUUID().replace(/-/g, "")}`, key, pi, amount, amount, pi, amount, p.amount)
       .run();
     const made = await db.prepare("SELECT id, amount FROM incident_staging_refunds WHERE idem = ?").bind(key).first<{ id: string; amount: number }>();
-    return made ? Response.json({ ...made, currency: "gbp", status: "succeeded" }) : fail("Refund amount is greater than unrefunded amount on charge");
+    return made ? Response.json({ ...made, currency: "gbp", status: revolut(pi) ? "pending" : "succeeded" }) : fail("Refund amount is greater than unrefunded amount on charge");
   }
   return fail(`Stand-in has no ${request.method} ${url.pathname}`, 404);
 }
@@ -223,6 +225,11 @@ async function stagingRoute(request: Request, url: URL): Promise<unknown> {
   if (!ref.startsWith(REF)) throw new Error("Only rehearsal bookings can be used here.");
   if (action === "state") return state(ref);
   if (action === "stripe-refund") return stripe("POST", "/refunds", { payment_intent: String((await getPaidBookingRecord(env.TRACKING_STORE, ref))!.transactionId), amount: String(b.pence) });
+  if (action === "fail-refunds") {
+    if (env.STRIPE_SECRET_KEY !== STANDIN) throw new Error("Only the stand-in can fail a refund afterwards.");
+    await env.DRIVER_DB.prepare("DELETE FROM incident_staging_refunds WHERE pi = ?").bind(String((await getPaidBookingRecord(env.TRACKING_STORE, ref))!.transactionId)).run();
+    return { ok: true };
+  }
   if (action === "expire-soon") {
     // Real Cloudflare expiry (60 seconds is the shortest allowed) in place of 45 and 400 days.
     const n = ref.slice(-12);

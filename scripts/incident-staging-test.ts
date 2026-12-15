@@ -103,6 +103,13 @@ async function main() {
     assert.equal((await refund(cid, cseq)).body.refund.alreadyRefunded, true); assert.equal((await stg("state", { ref: c.ref })).stripe.refunds.length, 1);
   });
 
+  if (!(await stg("stripe")).realStripeTestMode) await test("Revolut Pay: pending refund counted once, a later failure is shown to the owner and not re-sent", async () => {
+    const b = await stg("seed", { card: "standin_revolut" }); const { id } = (await record(b)).body.incident; const seq = await decide(id, "partial", 30);
+    const r = await refund(id, seq); assert.equal(r.status, 200, r.raw.slice(0, 300)); const s = await until(b.ref, (x) => x.booking.amountRefunded === 30); assert.match(s.stripe.refunds[0].id, /^pyr_/);
+    assert.ok(!(await detail(id)).warnings.some((w: string) => /less refunded/.test(w))); await stg("fail-refunds", { ref: b.ref });
+    assert.ok((await detail(id)).warnings.some((w: string) => /£30\.00 less refunded/.test(w))); assert.equal((await refund(id, seq)).body.refund.alreadyRefunded, true); assert.equal(total(await stg("state", { ref: b.ref })), 0);
+  });
+
   await test("Stripe unreachable: nothing sent, and the same refund works once when it is back", async () => {
     const b = await stg("seed"); const { id } = (await record(b)).body.incident; const seq = await decide(id, "partial", 25);
     await stg("flag", { name: "stripe-down", on: true });

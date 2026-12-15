@@ -10,7 +10,8 @@ For a pickup where the driver turned up and the journey did not happen. It is it
 4. **Refund decision.** Pending, no refund, partial or full. Saving a decision moves no money.
 5. **Refund, if decided.** A separate step: tick a box, re-enter the owner key, send. It uses the existing refund engine.
 6. **Customer message (optional).** Neutral wording. The owner approves the exact text. Off until approved for go-live.
-7. **Evidence report.** A PDF for a payment dispute, with every section marked as a verified record, reported but not verified, a business decision, or a limit of the report.
+7. **Closed by mistake?** *Closed by mistake?* on the incident needs a reason and the owner key. The journey, the driver's job and the diary entry go back to how they were. The report, its history and the correction are all kept, the PDF is marked WITHDRAWN, and no refund or customer message can follow from it. The pickup can be recorded again. Money already refunded stays refunded.
+8. **Evidence report.** A PDF for a payment dispute, with every section marked as a verified record, reported but not verified, a business decision, or a limit of the report.
 
 ## Rules the code keeps
 
@@ -19,6 +20,9 @@ For a pickup where the driver turned up and the journey did not happen. It is it
 | A report can't be changed afterwards | Database triggers lock the report columns. Events and evidence are append-only. |
 | One live incident per booking leg | Unique index, plus an idempotency key on each form. |
 | No duplicate refunds | Refunds aim for a *total* refunded, read what Stripe has already refunded first, are claimed in the database, and reuse one Stripe key per decision. |
+| A refund that fails later is noticed | Revolut Pay refunds start as "pending" in Stripe. If Stripe ever shows less refunded than the booking does, the incident and the report say so. Nothing is re-sent automatically. |
+| A correction can't race a refund | Both claim the incident in the database first. One wins. |
+| A denied booking isn't treated as a no-show | It is its own reason. The decision starts as pending and the owner is reminded it doesn't settle whether a refund is due. |
 | The old Cancel / Refund route can't bypass this | It refuses the affected leg. The other leg of a return can still be cancelled. |
 | No review requests, return offers, reminders or tracking messages | Each sender skips a leg marked unsuccessful. |
 | Private notes stay private | Not in the report, the customer message or the diary. |
@@ -46,16 +50,17 @@ python3 scripts/unsuccessful-pickup-screens.py
 
 Without those two variables a local site talks to the live Worker.
 
+The staging rehearsal (`.github/workflows/incident-staging.yml`) runs the real Worker in the separate staging account. It uses Stripe's test mode when the owner lets this branch use the protected `staging` environment, and a stand-in otherwise. The log says which.
+
 ## Go-live, after the owner approves
 
-1. Apply the migration **before** deploying: `cd workers/addresses && npx wrangler d1 migrations apply matni-drivers --remote`. Without it these screens answer "not set up yet" and everything else carries on.
-2. Merge, which deploys.
-3. The customer message is a separate approval: add `unsuccessful_pickup_notice` to `EMAIL_CENTRE_LIVE_TYPES`.
+See `unsuccessful-pickup-release.md`: go-live steps, rollback, how long records are kept and who can see them. The customer message is a separate approval (`unsuccessful_pickup_notice` in `EMAIL_CENTRE_LIVE_TYPES`).
 
 ## Limits
 
-- A closed incident can't be reopened. Notes can be added.
+- The report of an incident can't be edited. Correct it and record it again, or add a note.
 - Card-balance payments taken separately have to be refunded in Stripe.
 - Golf bookings are still refunded through Golf enquiries.
 - The driver's fee for an unsuccessful pickup is not decided or paid here.
-- Journey job records are deleted after 45 days. The evidence copy is taken when the incident is recorded, so record it promptly.
+- Journey job records are deleted after 45 days. The evidence copy is taken when the incident is recorded and kept for 6 years, so record an older pickup before then.
+- The report shows when it was written as well as when the pickup happened.

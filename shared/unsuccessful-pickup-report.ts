@@ -43,6 +43,16 @@ export type ProcessorFacts = {
   disputed?: boolean;
 };
 
+/**
+ * Pounds recorded as refunded that the payment processor does not show. 0 when they agree, or when they
+ * can't be compared: extra payments on the booking are separate transactions with their own refunds.
+ */
+export function refundShortfall(booking: PaidBookingRecord, processor: ProcessorFacts | null): number {
+  if (!processor || booking.additionalPayments?.length) return 0;
+  const short = Math.round((amountActuallyRefundedOf(booking) - processor.refundedGbp) * 100) / 100;
+  return short > 0.005 ? short : 0;
+}
+
 export type PortalJobFacts = {
   id: string;
   status: string;
@@ -179,6 +189,9 @@ export function buildIncidentReport(input: {
   } else missing.push("The payment processor could not be asked about this payment when the report was made.");
   const refunded = amountActuallyRefundedOf(money_);
   payment.push({ label: "Refunded so far", value: refunded > 0 ? money(refunded) : "Nothing refunded" });
+  // Wallet refunds (Revolut Pay) start as pending in Stripe and can still fail, which lowers Stripe's total again.
+  const short = refundShortfall(money_, processor);
+  if (short) payment.push({ label: "Refund not confirmed", value: `${processor!.provider} shows ${money(processor!.refundedGbp)} refunded`, source: `${processor!.provider} record read ${when(processor!.checkedAt)}` });
   payment.push({ label: "Retained", value: money(netAmountRetainedOf(money_)) });
 
   const emailRows: ReportRow[] = (emails?.rows ?? [])

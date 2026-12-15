@@ -73,7 +73,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => 
     await new Promise((r) => setTimeout(r, 5));
     pi.refunded += amount;
     fake.stripeRefunds.push({ pi: id, amount });
-    const made = { id: `re_${fake.stripeRefunds.length}`, amount, currency: "gbp", status: "succeeded" };
+    // As seen in Stripe's test mode (15 Dec 2026): a Revolut Pay refund is accepted as "pending" with a pyr_ number.
+    const made = pi.revolut ? { id: `pyr_${fake.stripeRefunds.length}`, amount, currency: "gbp", status: "pending", pending_reason: "processing" } : { id: `re_${fake.stripeRefunds.length}`, amount, currency: "gbp", status: "succeeded" };
     if (key) stripeKeys.set(key, made);
     if (fake.stripeLosesReply) throw new TypeError("connection lost after Stripe acted");
     return Response.json(made);
