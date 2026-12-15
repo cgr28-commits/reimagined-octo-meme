@@ -101,23 +101,26 @@ const NUMBER_FIELD = 'input[name="number"], #Field-numberInput, input[autocomple
 const isStripeFrame = (f) => /^https:\/\/([a-z0-9-]+\.)*stripe\.com\//.test(f.url());
 async function findCardFrame(page) {
   const deadline = Date.now() + 60_000;
-  let opened = false;
+  let openedCard = false;
   while (Date.now() < deadline) {
     for (const frame of page.frames()) {
       if (!isStripeFrame(frame)) continue;
       const field = frame.locator(NUMBER_FIELD).first();
       if ((await field.count().catch(() => 0)) > 0 && (await field.isVisible().catch(() => false))) return frame;
     }
-    if (!opened && Date.now() > deadline - 50_000) {
+    if (!openedCard && Date.now() > deadline - 50_000) {
       for (const frame of page.frames()) {
         if (!isStripeFrame(frame) || !/elements-inner-payment/.test(frame.url())) continue;
+        // The sandbox may recognise the tester inbox as a Link customer and offer its saved card.
+        // The journey always pays with Stripe's test card instead: choose "another way" / "Card".
         const option = frame
-          .locator('[data-testid="card"], [data-testid="card-accordion-item-button"], #card-tab, button[value="card"]')
-          .or(frame.getByRole("button", { name: /pay another way|use (a )?different|another (card|payment)|new card|not you/i }))
+          .locator('[data-testid="card"], [data-testid="card-accordion-item-button"], #card-tab, button[value="card"], [role="button"][aria-label^="Card" i], [role="tab"][aria-label^="Card" i]')
+          .or(frame.getByRole("button", { name: /pay another way|use (a )?different|another (card|payment)|new card|other payment|log ?out|not you/i }))
+          .or(frame.getByText(/^(pay another way|use a different (card|payment method)|card|not you\?)$/i))
           .first();
         if ((await option.count().catch(() => 0)) > 0 && (await option.isVisible().catch(() => false))) {
           await option.click({ timeout: 3000 }).catch(() => undefined);
-          opened = true;
+          openedCard = true;
           await sleep(1500);
         }
       }
@@ -125,6 +128,40 @@ async function findCardFrame(page) {
     await sleep(500);
   }
   return null;
+}
+async function describeFrames(page) {
+  const lines = [];
+  for (const frame of page.frames()) {
+    let where = "";
+    try {
+      const url = new URL(frame.url());
+      where = `${url.origin}${url.pathname}`.slice(0, 90);
+    } catch {
+      where = frame.url().slice(0, 60);
+    }
+    if (!isStripeFrame(frame)) {
+      lines.push(`- ${where}`);
+      continue;
+    }
+    const controls = await frame
+      .evaluate(() =>
+        Array.from(document.querySelectorAll("input, select, button, a, [role=button], [role=tab], [role=link], [role=radio]"))
+          .slice(0, 40)
+          .map((el) => {
+            const attr = (name) => el.getAttribute(name);
+            const visible = el instanceof HTMLElement && el.offsetParent !== null;
+            return [el.tagName.toLowerCase(), attr("name") && `name=${attr("name")}`, el.id && `id=${el.id}`, attr("type") && `type=${attr("type")}`, attr("data-testid") && `testid=${attr("data-testid")}`, attr("aria-label") && `label=${String(attr("aria-label")).slice(0, 40)}`, attr("value") && el.tagName === "BUTTON" && `value=${attr("value")}`, visible ? "visible" : "hidden"]
+              .filter(Boolean)
+              .join(" ");
+          }),
+      )
+      .catch(() => []);
+    const words = /elements-inner-payment|elements-inner-express/.test(where)
+      ? await frame.evaluate(() => (document.body?.innerText || "").replace(/\s+/g, " ").replace(/\S+@\S+/g, "[email]").slice(0, 400)).catch(() => "")
+      : "";
+    lines.push(`- ${where}${controls.length ? `\n    ${controls.join("\n    ")}` : " (no controls)"}${words ? `\n    text: ${words}` : ""}`);
+  }
+  return lines.join("\n").slice(0, 6000);
 }
 async function typeInto(frame, selector, value) {
   const field = frame.locator(selector).first();
@@ -185,7 +222,7 @@ async function payOnCardPage(page) {
   await pay.waitFor({ state: "visible", timeout: 60_000 });
   const label = (await pay.innerText()).trim();
   const card = await findCardFrame(page);
-  need(card, "Stripe's card fields were not found");
+  need(card, `Stripe's card fields were not found. Frames seen:\n${await describeFrames(page)}`);
   await typeInto(card, NUMBER_FIELD, TEST_CARD.number);
   await typeInto(card, 'input[name="expiry"], #Field-expiryInput, input[autocomplete="cc-exp"]', TEST_CARD.expiry);
   await typeInto(card, 'input[name="cvc"], #Field-cvcInput, input[autocomplete="cc-csc"]', TEST_CARD.cvc);
