@@ -1,0 +1,98 @@
+/** Connects unsuccessful pickups to Stripe, the diary, the Email Centre, owner alerts and the refund route. */
+import { closePickupReportEscalation, raisePickupReportEscalation, type DriverJobsDeps } from "./driver-jobs";
+import type { DriverAccountsEnv } from "./driver-accounts";
+import { listEmailsForBooking, type EmailCentreEnv } from "./email-centre";
+import { emailCentreDeps } from "./email-centre-wiring";
+import { getCalendarEvent, getGoogleAccessToken, markCalendarEventUnsuccessful, parseServiceAccountJson } from "./google-calendar";
+import { journeyEmailLive, sendJourneyEmailViaCentre } from "./journey-email-centre";
+import { handleRefundRequest, type RefundEnv } from "./refund-handlers";
+import type { UnsuccessfulPickupDeps } from "./unsuccessful-pickups";
+import type { PaidBookingRecord } from "../shared/paid-booking-record";
+import { isStripePaymentIntentId, retrieveStripePaymentIntent, stripeConfigured, stripeModeFromKey } from "../shared/stripe-payments";
+import { UNSUCCESSFUL_PICKUP_EMAIL_TYPE, UNSUCCESSFUL_PICKUP_RELEVANCE } from "../shared/unsuccessful-pickup-email";
+import type { ProcessorFacts } from "../shared/unsuccessful-pickup-report";
+
+/** The parts of a Stripe charge used as evidence. Everything is optional: only what came back is reported. */
+type ChargeFacts = {
+  created?: number;
+  amount_captured?: number;
+  amount_refunded?: number;
+  disputed?: boolean;
+  outcome?: { risk_level?: string } | null;
+  payment_method_details?: {
+    card?: {
+      brand?: string;
+      last4?: string;
+      checks?: { cvc_check?: string | null; address_postal_code_check?: string | null } | null;
+      three_d_secure?: { result?: string | null } | null;
+      wallet?: { type?: string } | null;
+    };
+  };
+};
+
+const words = (value: string | null | undefined) => (value ? value.replace(/_/g, " ") : undefined);
+
+export async function stripeFactsFor(record: PaidBookingRecord, secretKey: string | undefined, now = new Date()): Promise<ProcessorFacts | null> {
+  if (!stripeConfigured() || !isStripePaymentIntentId(record.transactionId)) return null;
+  const pi = await retrieveStripePaymentIntent(record.transactionId!);
+  const charge = (pi.latest_charge && typeof pi.latest_charge === "object" ? pi.latest_charge : {}) as ChargeFacts;
+  const card = charge.payment_method_details?.card;
+  const facts: ProcessorFacts = {
+    checkedAt: now.toISOString(),
+    provider: "Stripe",
+    paymentId: pi.id,
+    mode: stripeModeFromKey(secretKey ?? ""),
+    status: words(pi.status) ?? "unknown",
+    amountGbp: pi.amount / 100,
+    capturedGbp: (charge.amount_captured ?? pi.amount_received) / 100,
+    refundedGbp: (charge.amount_refunded ?? 0) / 100,
+    paidAt: new Date((charge.created ?? pi.created) * 1000).toISOString(),
+  };
+  if (card?.brand || card?.last4) facts.card = `${(words(card.brand) ?? "card").replace(/^./, (c) => c.toUpperCase())} ending ${card.last4 ?? "unknown"}`;
+  if (card?.wallet?.type) facts.wallet = words(card.wallet.type);
+  if (card?.three_d_secure?.result) facts.threeDSecure = words(card.three_d_secure.result);
+  if (card?.checks?.cvc_check) facts.cvcCheck = words(card.checks.cvc_check);
+  if (card?.checks?.address_postal_code_check) facts.postcodeCheck = words(card.checks.address_postal_code_check);
+  if (charge.outcome?.risk_level) facts.riskLevel = words(charge.outcome.risk_level);
+  if (charge.disputed) facts.disputed = true;
+  return facts;
+}
+
+type Env = RefundEnv & DriverAccountsEnv & { STRIPE_SECRET_KEY?: string };
+
+export function buildUnsuccessfulPickupDeps(
+  env: Env,
+  base: Pick<UnsuccessfulPickupDeps, "ownerAuthorized" | "corsHeaders">,
+  driverJobsDeps: DriverJobsDeps,
+): UnsuccessfulPickupDeps {
+  const calendarId = env.GOOGLE_CALENDAR_ID?.trim() ?? "";
+  const token = () => getGoogleAccessToken(parseServiceAccountJson(env.GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON!));
+  const centreEnv = env as unknown as EmailCentreEnv;
+  return {
+    ...base,
+    processorFacts: async (record) => stripeFactsFor(record, env.STRIPE_SECRET_KEY).catch(() => null),
+    emailEvidence: async (record, now) =>
+      listEmailsForBooking(centreEnv, [record.customerReference ?? "", record.paymentReference], record.createdAt, now.toISOString()),
+    calendar: {
+      configured: Boolean(env.GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON?.trim() && calendarId),
+      mark: async (eventId, note) => markCalendarEventUnsuccessful(await token(), calendarId, eventId, note),
+      startOf: async (eventId) => (await getCalendarEvent(await token(), calendarId, eventId))?.start?.dateTime,
+    },
+    refund: (request, unsuccessfulPickupId) => handleRefundRequest(request, env, request.headers.get("Origin"), { unsuccessfulPickupId }),
+    notice: {
+      live: (to) => journeyEmailLive(env, UNSUCCESSFUL_PICKUP_EMAIL_TYPE, to),
+      send: (input) =>
+        sendJourneyEmailViaCentre(env, emailCentreDeps(env), {
+          type: UNSUCCESSFUL_PICKUP_EMAIL_TYPE,
+          sendKey: input.sendKey,
+          to: input.to,
+          toName: input.toName,
+          ref: input.ref,
+          email: input.email,
+          relevance: { kind: UNSUCCESSFUL_PICKUP_RELEVANCE, ref: `${input.paymentReference}|${input.incidentId}` },
+        }),
+    },
+    alertOwner: (input) => raisePickupReportEscalation(env, driverJobsDeps, input),
+    closeOwnerAlert: (incidentId, note) => closePickupReportEscalation(env, driverJobsDeps, incidentId, note),
+  };
+}

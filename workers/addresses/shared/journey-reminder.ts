@@ -35,7 +35,7 @@ export function evaluateJourneyReminder(input: JourneyReminderInput, now = new D
   if (input.isRefundTest) return skip("not_customer_booking");
   if (isCancelledBooking(input)) return skip("cancelled");
   if (!["confirmed", "partially_refunded", "refunded_active"].includes(input.bookingStatus ?? "")) return skip("not_confirmed");
-  if (["completed", "en_route", "arrived_destination"].includes(input.journeyStatus ?? "")) return skip("journey_finished");
+  if (["completed", "unsuccessful_pickup", "en_route", "arrived_destination"].includes(input.journeyStatus ?? "")) return skip("journey_finished");
   if (!input.customerEmail?.trim()) return skip("missing_email");
   if (!input.pickupLabel?.trim() || !input.dropoffLabel?.trim()) return skip("missing_addresses");
   const pickupAt = parseLondonLocalDateTime(input.tripDate ?? "", input.tripTime ?? "");

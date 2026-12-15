@@ -203,6 +203,8 @@ function londonNowKey(now: Date): string {
 export function customerBookingStatus(record: PaidBookingRecord, now: Date = new Date()): CustomerBookingStatus {
   if (
     record.operationalStatus === "cancelled" ||
+    // The customer list has no wording of its own for this: it is simply no longer an active booking.
+    record.operationalStatus === "unsuccessful_pickup" ||
     record.status === "cancelled" ||
     record.status === "refunded"
   ) {

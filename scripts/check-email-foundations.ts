@@ -1040,6 +1040,9 @@ async function main() {
       // Guest Wi-Fi invitation by email (owner request, 13 Dec 2026): a service message about the current
       // journey, gated by the owner's Tap & Scan switches AND routeToEmailCentre (EMAIL_CENTRE_LIVE_TYPES).
       "workers/addresses/src/tap-wifi-email-send.ts",
+      // Unsuccessful pickup message (draft PR, for owner approval): its type, unsuccessful_pickup_notice, is
+      // deliberately absent from the approved live types above, so it can't send until the owner approves it.
+      "workers/addresses/src/unsuccessful-pickups-wiring.ts",
     ].sort(),
     `only the Email Centre itself and the approved migrated senders: ${users.join(", ")}`,
   );

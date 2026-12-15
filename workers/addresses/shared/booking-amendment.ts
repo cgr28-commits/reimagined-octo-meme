@@ -178,7 +178,7 @@ export function isValidScheduleTime(value: string): boolean {
 }
 
 function bookingIsActiveForAmendment(booking: PaidBookingAmendmentView): boolean {
-  if (booking.operationalStatus === "cancelled") return false;
+  if (booking.operationalStatus === "cancelled" || booking.operationalStatus === "unsuccessful_pickup") return false;
   if (booking.status === "cancelled" || booking.status === "refunded") return false;
   if (booking.paymentStatus === "fully_refunded") return false;
   const refunded = Number(booking.amountRefunded) || 0;
@@ -560,6 +560,7 @@ export function validatePendingAmendmentForPayment(input: {
     booking.status === "cancelled" ||
     booking.status === "refunded" ||
     booking.operationalStatus === "cancelled" ||
+    booking.operationalStatus === "unsuccessful_pickup" ||
     booking.paymentStatus === "fully_refunded"
   ) {
     return {

@@ -26,7 +26,7 @@ export function isWhatsAppDriverContactQuestion(text: string): boolean {
   return DRIVER_CONTACT_QUESTION.test(text.replace(/[’‘]/g, "'"));
 }
 
-const FINISHED = new Set(["arrived_destination", "completed", "stopped"]);
+const FINISHED = new Set(["arrived_destination", "completed", "stopped", "unsuccessful_pickup"]);
 
 /** The customer's next live journey: from 4 hours ago up to 24 hours ahead. */
 export function pickDriverContactJob(

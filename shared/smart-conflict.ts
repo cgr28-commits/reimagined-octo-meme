@@ -615,7 +615,7 @@ function requestedWindow(requested: SmartRequestedJourney, config: SmartOpsConfi
 
 function isCancelledJob(job: SmartOccupiedJob): boolean {
   if (job.cancelled) return true;
-  if (job.operationalStatus === "cancelled") return true;
+  if (job.operationalStatus === "cancelled" || job.operationalStatus === "unsuccessful_pickup") return true;
   const status = String(job.status || "").toLowerCase();
   return status === "cancelled";
 }
@@ -1383,7 +1383,12 @@ export function occupiedJobsFromPaidBooking(
   booking: PaidBookingLikeForJobs,
 ): SmartOccupiedJob[] {
   if (booking.isRefundTest || booking.isAmendmentTestFixture) return [];
-  if (booking.operationalStatus === "cancelled" || booking.status === "cancelled" || booking.cancelled) {
+  if (
+    booking.operationalStatus === "cancelled" ||
+    booking.operationalStatus === "unsuccessful_pickup" ||
+    booking.status === "cancelled" ||
+    booking.cancelled
+  ) {
     return [];
   }
   const id = String(booking.paymentReference || booking.id || "").trim();

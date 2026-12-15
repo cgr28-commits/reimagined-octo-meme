@@ -670,6 +670,43 @@ export async function cancelCalendarEvent(
   }
 }
 
+const UNSUCCESSFUL_SUMMARY_PREFIX = "UNSUCCESSFUL PICKUP — ";
+
+/**
+ * Marks one diary entry as an unsuccessful pickup. Unlike a cancellation the entry stays in the
+ * diary (status is not changed), keeps its time and original notes, and no longer shows as busy.
+ * Safe to repeat: an entry already marked is left alone. No invitations are sent.
+ */
+export async function markCalendarEventUnsuccessful(
+  accessToken: string,
+  calendarId: string,
+  eventId: string,
+  note: string,
+): Promise<"marked" | "already_marked" | "not_found"> {
+  const event = await getCalendarEvent(accessToken, calendarId, eventId);
+  if (!event || event.status === "cancelled") return "not_found";
+  if (event.summary?.startsWith(UNSUCCESSFUL_SUMMARY_PREFIX)) return "already_marked";
+  const response = await fetch(
+    `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}` +
+      `/events/${encodeURIComponent(eventId)}?sendUpdates=none`,
+    {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        summary: `${UNSUCCESSFUL_SUMMARY_PREFIX}${event.summary ?? "Booking"}`,
+        description: `${event.description ?? ""}\n\n--- UNSUCCESSFUL PICKUP ---\n${note}`.trim(),
+        colorId: "8",
+        transparency: "transparent",
+      }),
+    },
+  );
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`Calendar update failed (${response.status}): ${detail.slice(0, 200)}`);
+  }
+  return "marked";
+}
+
 export async function cancelCalendarEvents(
   accessToken: string,
   calendarId: string,

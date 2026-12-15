@@ -1,4 +1,5 @@
 import { formatUkDateTimeValue, parseLondonLocalIso } from "./uk-time";
+import type { UnsuccessfulPickupMarker } from "./unsuccessful-pickup";
 
 /** Lifecycle of an active/completed driver journey (owner/driver controls). */
 export type JourneyStatus =
@@ -8,7 +9,9 @@ export type JourneyStatus =
   | "en_route"
   | "arrived_destination"
   | "completed"
-  | "stopped";
+  | "stopped"
+  /** The driver attended but the journey did not go ahead. Never counts as completed or cancelled. */
+  | "unsuccessful_pickup";
 
 export type JourneyAction =
   | "start_tracking"
@@ -26,9 +29,13 @@ export const JOURNEY_STATUS_LABELS: Record<JourneyStatus, string> = {
   arrived_destination: "Arrived at destination",
   completed: "Journey completed",
   stopped: "Tracking stopped",
+  // Neutral on purpose: this label can reach the customer's tracking page.
+  unsuccessful_pickup: "Booking closed",
 };
 
 export type TrackingJobRecord = {
+  /** Set when this journey was closed as an unsuccessful pickup (shared/unsuccessful-pickup.ts). */
+  unsuccessfulPickup?: UnsuccessfulPickupMarker & { previousStatus: JourneyStatus };
   /**
    * Explicit booking type. "bespoke" = manually priced Event / Business Class
    * quotation (not an instant airport booking). Airport automations (return-offer
@@ -276,6 +283,7 @@ export function allowedJourneyActions(status: JourneyStatus): JourneyAction[] {
     case "arrived_destination":
       return ["complete_journey", "stop_tracking"];
     case "completed":
+    case "unsuccessful_pickup":
       return [];
     default:
       // Unknown/legacy statuses: still allow arrive + complete (safe fallbacks).
@@ -367,6 +375,8 @@ export function ownerReopenStatusLabel(status: JourneyStatus): string {
       return "Completed";
     case "stopped":
       return "Tracking stopped";
+    case "unsuccessful_pickup":
+      return "Unsuccessful pickup";
   }
 }
 
@@ -379,7 +389,7 @@ export function proposedStatusBeforeCompletion(
     TrackingJobRecord,
     "arrivedDestinationAt" | "journeyStartedAt" | "arrivedPickupAt" | "trackingStartedAt"
   >,
-): Exclude<JourneyStatus, "completed" | "stopped"> {
+): Exclude<JourneyStatus, "completed" | "stopped" | "unsuccessful_pickup"> {
   if (job.arrivedDestinationAt?.trim()) return "arrived_destination";
   if (job.journeyStartedAt?.trim()) return "en_route";
   if (job.arrivedPickupAt?.trim()) return "arrived_pickup";
@@ -905,7 +915,7 @@ export function isTrackingAvailableReminderDue(pickupAt: string, now = Date.now(
 export function evaluateTrackingAvailableReminder(
   job: Pick<
     TrackingJobRecord,
-    "token" | "refundedAt" | "sharingReminderSentAt" | "customerEmail" | "pickupAt"
+    "token" | "refundedAt" | "sharingReminderSentAt" | "customerEmail" | "pickupAt" | "unsuccessfulPickup"
   >,
   now = Date.now(),
 ): "not_eligible" | "eligible" {
@@ -915,7 +925,7 @@ export function evaluateTrackingAvailableReminder(
   if (!job.customerEmail?.trim()) {
     return "not_eligible";
   }
-  if (job.refundedAt?.trim()) {
+  if (job.refundedAt?.trim() || job.unsuccessfulPickup) {
     return "not_eligible";
   }
   if (!resolveEmailTrackUrl(job)) {
@@ -932,14 +942,14 @@ export function evaluateTrackingAvailableReminder(
  * refunded/cancelled, or has no token — never invents links from payment refs or secrets.
  */
 export function resolveEmailTrackUrl(
-  job: Pick<TrackingJobRecord, "token" | "refundedAt"> | null | undefined,
+  job: Pick<TrackingJobRecord, "token" | "refundedAt" | "unsuccessfulPickup"> | null | undefined,
   siteUrl?: string,
 ): string | undefined {
   const token = job?.token?.trim();
   if (!token) {
     return undefined;
   }
-  if (job?.refundedAt?.trim()) {
+  if (job?.refundedAt?.trim() || job?.unsuccessfulPickup) {
     return undefined;
   }
   return buildPublicTrackUrl(token, siteUrl);

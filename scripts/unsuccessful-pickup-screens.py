@@ -1,0 +1,149 @@
+"""Walks the whole unsuccessful-pickup workflow in a phone-sized browser against the isolated harness,
+checks each step, and saves screenshots. Never touches the live site: every request that is not to
+localhost is blocked.  UP_OUT=/tmp/shots python3 scripts/unsuccessful-pickup-screens.py"""
+import os, re, sys
+from playwright.sync_api import sync_playwright, expect
+
+SITE = os.environ.get("UP_SITE", "http://localhost:3007")
+OUT = os.environ.get("UP_OUT", "/tmp/up-shots")
+os.makedirs(OUT, exist_ok=True)
+fails = []
+
+def check(name, ok):
+    print(("ok   " if ok else "FAIL ") + name)
+    if not ok: fails.append(name)
+
+with sync_playwright() as p:
+    browser = p.chromium.launch(args=["--lang=en-GB"], env={**os.environ, "LANGUAGE": "en_GB", "LANG": "en_GB.UTF-8"})
+    def phone(width=390, height=844):
+        ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="en-GB", timezone_id="Europe/London", accept_downloads=True, geolocation={"latitude": 54.5975, "longitude": -5.9303, "accuracy": 14}, permissions=["geolocation"])
+        blocked = []
+        ctx.route(re.compile(r"^https?://(?!localhost)"), lambda r: (blocked.append(r.request.url), r.abort()))
+        ctx.add_init_script("""sessionStorage.setItem('matni-owner-key','isolated-owner-key');localStorage.setItem('matni-driver-account-session','dacc_isolated');document.addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent='nextjs-portal{display:none!important}';document.head.append(s)});""")
+        page = ctx.new_page()
+        page.errors = []
+        # The site header's menu button already gives a dev-only aria-controls id warning on every page now and then.
+        known = lambda t: "ERR_FAILED" in t or ("hydrated" in t and "aria-controls" in t)
+        page.on("console", lambda m: m.type == "error" and not known(m.text) and page.errors.append(m.text[:6000]))
+        page.on("pageerror", lambda e: page.errors.append(str(e)))
+        return page
+    def shot(page, name, full=True):
+        page.wait_for_timeout(350)
+        over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+        check(f"{name}: no sideways scrolling", over <= 1)
+        # A fixed footer would be drawn across the middle of a full-page picture, so it is pinned to the end.
+        page.screenshot(path=f"{OUT}/{name}.png", full_page=full)
+    def cookies(page):
+        b = page.get_by_role("button", name=re.compile("decline|reject|necessary", re.I))
+        if b.count() and b.first.is_visible(): b.first.click()
+
+    # ---- driver reports
+    d = phone()
+    d.goto(f"{SITE}/driver-portal/"); cookies(d)
+    d.locator("[data-report-pickup]").wait_for(timeout=90000)
+    d.locator("[data-job]").scroll_into_view_if_needed()
+    shot(d, "01-driver-job")
+    d.locator("[data-report-pickup]").click()
+    cont = d.locator("[data-up-continue]")
+    check("driver can't continue with an empty form", cont.is_disabled())
+    d.get_by_text("Customer no-show").click()
+    for _ in range(2): d.locator("[data-up-add-attempt]").click()
+    d.locator("[data-up-attempt]").nth(1).get_by_label("How").select_option("whatsapp")
+    d.locator("[data-up-attempt]").nth(1).get_by_label("Result").select_option("sent_no_reply")
+    d.get_by_label("No response").check()
+    d.get_by_label(re.compile("What happened, step by step")).fill("Waited outside number 22 with the car in view of the front door. Rang the bell twice and nobody came. The house was dark.")
+    shot(d, "02-driver-form")
+    cont.click()
+    shot(d, "03-driver-check", False)
+    d.locator("[data-up-submit]").click()
+    d.locator("[data-pickup-reported]").wait_for(timeout=20000)
+    check("driver sees it is with the office", True)
+    check("driver can't complete a reported job", d.get_by_role("button", name="Complete job").count() == 0)
+    check("driver never sees the fare", "£92" not in d.content())
+    shot(d, "04-driver-sent")
+
+    # ---- owner reviews it
+    o = phone()
+    o.goto(f"{SITE}/owner/?ui=mobile"); cookies(o)
+    o.locator("[data-incidents-banner]").wait_for(timeout=90000)
+    shot(o, "05-owner-home", False)
+    o.locator("[data-incidents-banner]").click()
+    o.locator("[data-incident]").first.click()
+    o.locator("[data-incident-review]").wait_for()
+    check("no refund choice before review", o.locator("[data-incident-money]").count() == 0)
+    shot(o, "06-owner-review")
+    o.locator("[data-incident-start-confirm]").click()
+    o.locator("[data-incident-confirm]").click()
+    o.locator("[data-incident-money]").wait_for(timeout=20000)
+    check("starts as refund decision pending", o.get_by_text("Decision pending").count() > 0)
+
+    # ---- owner records one directly
+    o.goto(f"{SITE}/owner/?ui=mobile#bookings")
+    card = o.locator("[data-owner-booking-card]").filter(has_text="Casey Example"); card.wait_for(timeout=60000)
+    check("closed driver job left the to-do list and is labelled", o.locator("[data-owner-booking-card]").filter(has_text="Robin Sample").get_by_text("Unsuccessful pickup").count() == 1)
+    card.click()
+    o.locator("[data-record-incident]").wait_for()
+    shot(o, "07-owner-booking", False)
+    o.locator("[data-record-incident]").click()
+    o.locator("[data-up-form]").wait_for(timeout=30000)
+    o.get_by_text("Customer denies making booking").click()
+    o.get_by_label("Driver", exact=True).fill("Sam Owner")
+    o.locator("[data-up-add-attempt]").click()
+    o.locator("[data-up-attempt]").first.get_by_label("How").select_option("in_person")
+    o.locator("[data-up-attempt]").first.get_by_label("Result").select_option("spoke")
+    o.get_by_label("Customer's response").fill("Said they had not booked a taxi and did not recognise the booking.")
+    o.get_by_label(re.compile("What happened, step by step")).fill("A person answered the door at the booked address and said they had not made a booking. I read out the name on the booking. They said they did not need a taxi and closed the door.")
+    o.get_by_label(re.compile("Private notes")).fill("Same mobile number as an earlier booking.")
+    shot(o, "08-owner-form")
+    o.locator("[data-up-continue]").click()
+    shot(o, "09-owner-check", False)
+    o.locator("[data-up-submit]").click()
+    o.locator("[data-incident-money]").wait_for(timeout=20000)
+    shot(o, "10-owner-incident")
+    # decision, then refund
+    o.get_by_text("Partial refund", exact=True).click()
+    o.get_by_label(re.compile("Amount to refund")).fill("30")
+    o.locator("[data-incident-money]").scroll_into_view_if_needed()
+    shot(o, "11-decision", False)
+    o.locator("[data-incident-save-decision]").click()
+    o.locator("[data-incident-open-refund]").wait_for(timeout=20000)
+    check("saving the decision refunded nothing", "£0.00" in o.locator("[data-incident-money]").inner_text())
+    o.locator("[data-incident-open-refund]").click()
+    check("refund button needs the tick and the key", o.locator("[data-incident-send-refund]").is_disabled())
+    o.get_by_label("I want to send this refund").check()
+    o.get_by_label("Re-enter your owner key").fill("isolated-owner-key")
+    o.locator("[data-incident-refund]").scroll_into_view_if_needed()
+    shot(o, "12-refund", False)
+    o.locator("[data-incident-send-refund]").dblclick()
+    o.wait_for_function("document.querySelector('[data-incident-money]').innerText.includes('£30.00') && !document.querySelector('[data-incident-refund]')", timeout=20000)
+    check("a double tap refunded £30 once", "£60.00" not in o.locator("[data-incident-money]").inner_text())
+    # customer message: preview only
+    o.locator("[data-incident-open-notice]").click()
+    notice = o.locator("[data-incident-notice]"); text = notice.inner_text()
+    check("message leaves out the account and private notes", not re.search("Same mobile|door|denies|did not recognise", text))
+    check("message can't be sent while switched off", notice.locator("[data-incident-send-notice]").count() == 0 and "switched off" in text)
+    notice.scroll_into_view_if_needed(); shot(o, "13-customer-message", False)
+    # report
+    o.locator("[data-incident-read-report]").click()
+    o.locator("[data-incident-report]").scroll_into_view_if_needed()
+    shot(o, "14-after-refund")
+    check("private notes are not in the report", "Same mobile" not in o.locator("[data-incident-report]").inner_text())
+    o.locator("[data-incident-download]").click()
+    o.locator("[data-incident-save-report]").wait_for(timeout=20000)
+    with o.expect_download() as dl: o.locator("[data-incident-save-report]").click()
+    dl.value.save_as(f"{OUT}/evidence-report.pdf")
+    check("PDF downloads", open(f"{OUT}/evidence-report.pdf", "rb").read(5) == b"%PDF-")
+    o.goto(f"{SITE}/owner/?ui=mobile#incidents"); o.reload()
+    o.locator("[data-incident]").nth(1).wait_for(timeout=60000); shot(o, "15-owner-list", False)
+    o.goto(f"{SITE}/owner/?ui=mobile#bookings"); o.reload()
+    o.locator("[data-owner-booking-card]").first.wait_for(timeout=60000); shot(o, "16-bookings-after")
+
+    # ---- other widths
+    for w, name in ((320, "17-narrow-320"), (1280, "18-desktop-1280")):
+        x = phone(w, 800 if w > 600 else 640)
+        x.goto(f"{SITE}/owner/?ui=mobile#incidents"); x.locator("[data-incident]").first.click(timeout=60000)
+        x.locator("[data-incident-money]").wait_for(timeout=20000); cookies(x); shot(x, name)
+    dd = phone(); dd.goto(f"{SITE}/driver-portal/"); dd.get_by_text("Past jobs").click(timeout=60000); shot(dd, "19-driver-past")
+    check("no page errors", not (d.errors or o.errors)); print(d.errors, o.errors)
+    browser.close()
+print(f"\n{len(fails)} failed"); sys.exit(bool(fails))

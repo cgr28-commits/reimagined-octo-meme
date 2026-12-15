@@ -613,6 +613,9 @@ export async function handleCustomerAmendSchedule(
     if (!job) {
       job = await findTrackingJobByPaymentReference(env.TRACKING_STORE, record.paymentReference);
     }
+    if (job && journeyStatusOf(job) === "unsuccessful_pickup") {
+      return jsonResponse({ error: "This booking is closed and cannot be changed online. Please contact us." }, 409, origin);
+    }
     if (job && journeyStatusOf(job) === "completed") {
       return jsonResponse(
         { error: "This journey has already been completed and cannot be changed online." },

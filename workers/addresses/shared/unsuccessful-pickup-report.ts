@@ -1,0 +1,267 @@
+/**
+ * Incident evidence report. Each section says what it rests on, so a reader (for example a card
+ * issuer reviewing a dispute) can tell system records from what the driver says happened.
+ * Private notes and the owner's warnings are not inputs: they cannot appear here.
+ */
+import type { EmailSummary } from "./email-ledger";
+import { EMAIL_STATUS_LABELS } from "./email-ledger";
+import { grossAmountCollectedOf, netAmountRetainedOf, type PaidBookingRecord } from "./paid-booking-record";
+import { amountActuallyRefundedOf } from "./paid-booking-record";
+import { SimplePdf } from "./simple-pdf";
+import { haversineMeters, type DriverLocationPoint, type TrackingJobRecord } from "./tracking";
+import { formatUkDateTime, formatUkInstant } from "./uk-time";
+import {
+  CONTACT_METHOD_LABELS,
+  CONTACT_OUTCOME_LABELS,
+  REFUND_DECISION_LABELS,
+  UNSUCCESSFUL_PICKUP_REASON_LABELS,
+  type ContactAttempt,
+  type PickupLeg,
+  type RefundDecision,
+  type UnsuccessfulPickupReason,
+} from "./unsuccessful-pickup";
+
+/** What the payment processor returned when asked. Absent fields were not returned. */
+export type ProcessorFacts = {
+  checkedAt: string;
+  provider: "Stripe";
+  paymentId: string;
+  mode: "live" | "test" | "unknown";
+  status: string;
+  amountGbp: number;
+  capturedGbp: number;
+  refundedGbp: number;
+  paidAt: string;
+  card?: string;
+  wallet?: string;
+  threeDSecure?: string;
+  cvcCheck?: string;
+  postcodeCheck?: string;
+  riskLevel?: string;
+  disputed?: boolean;
+};
+
+export type PortalJobFacts = {
+  id: string;
+  status: string;
+  on_the_way_at: string | null;
+  arrived_at: string | null;
+  completed_at: string | null;
+  arrived_lat: number | null;
+  arrived_lng: number | null;
+  arrived_accuracy_m: number | null;
+};
+
+export type EmailEvidence = { available: boolean; complete: boolean; rows: EmailSummary[] };
+
+export type IncidentForReport = {
+  reference: string;
+  leg: PickupLeg;
+  reason: UnsuccessfulPickupReason;
+  reportedBy: "owner" | "driver";
+  reporterName: string;
+  driverName: string;
+  scheduledPickupAt: string;
+  reportedArrivalAt: string;
+  systemArrivalAt: string;
+  incidentAt: string;
+  waitingMinutes: number;
+  contactAttempts: ContactAttempt[];
+  customerResponse: string;
+  statement: string;
+  device: { lat: number; lng: number; accuracyMetres: number | null } | null;
+  evidenceSha256: string;
+  createdAt: string;
+  state: "awaiting_review" | "closed" | "dismissed";
+  reviewedAt: string;
+  decision: RefundDecision;
+  decisionAmountGbp: number | null;
+  decisionAt: string;
+};
+
+export type ReportBasis = "verified" | "reported" | "decision" | "limits";
+export type ReportRow = { label: string; value: string; source?: string };
+export type ReportSection = { title: string; basis: ReportBasis; intro?: string; rows: ReportRow[] };
+export type IncidentReport = { title: string; reference: string; generatedAt: string; summary: string; sections: ReportSection[]; evidenceSha256: string };
+
+export const REPORT_BASIS_LABELS: Record<ReportBasis, string> = {
+  verified: "VERIFIED RECORD",
+  reported: "REPORTED, NOT VERIFIED",
+  decision: "BUSINESS DECISION",
+  limits: "LIMITS OF THIS REPORT",
+};
+
+const when = (iso?: string | null) => (iso ? formatUkInstant(iso, { includeYear: true, withZoneLabel: false }) : "");
+const money = (n: number) => `£${n.toFixed(2)}`;
+const minutes = (n: number) => `${n} minute${n === 1 ? "" : "s"}`;
+
+function metres(a: { lat: number; lng: number }, lat?: number | null, lng?: number | null): number | null {
+  return typeof lat === "number" && typeof lng === "number" ? Math.round(haversineMeters(a.lat, a.lng, lat, lng)) : null;
+}
+
+export function buildIncidentReport(input: {
+  incident: IncidentForReport;
+  /** The booking, journey, GPS, emails and portal job exactly as copied when the incident was recorded. */
+  booking: PaidBookingRecord;
+  journey: TrackingJobRecord | null;
+  gps: DriverLocationPoint[];
+  emails: EmailEvidence | null;
+  portalJob: PortalJobFacts | null;
+  /** Newest processor answer available, and the booking's money today. */
+  processor: ProcessorFacts | null;
+  currentBooking: PaidBookingRecord | null;
+  generatedAt: string;
+}): IncidentReport {
+  const { incident: i, booking: b, journey: j, gps, emails, portalJob, processor } = input;
+  const isReturn = i.leg === "return";
+  const from = isReturn ? b.dropoffLabel : b.pickupLabel;
+  const to = isReturn ? b.pickupLabel : b.dropoffLabel;
+  const pickupPoint = isReturn ? { lat: b.dropoffLat, lng: b.dropoffLng } : { lat: b.pickupLat, lng: b.pickupLng };
+  const reporter = i.reportedBy === "driver" ? "the driver" : "the business owner";
+  const money_ = input.currentBooking ?? b;
+  const missing: string[] = [];
+
+  const booking: ReportRow[] = [
+    { label: "Booking reference", value: b.customerReference || b.paymentReference },
+    { label: "Booked by", value: [b.customerName, b.customerEmail, b.mobileNumber].filter(Boolean).join("\n"), source: "Details entered when the booking was made" },
+    { label: "Booking made", value: when(b.createdAt) },
+    { label: "Journey", value: `${from} → ${to}${b.returnJourney ? `\n(${isReturn ? "return" : "outbound"} journey of a return booking)` : ""}` },
+    { label: "Scheduled pickup", value: when(i.scheduledPickupAt) },
+  ];
+  if (b.termsAcceptedAt) {
+    booking.push({ label: "Terms accepted", value: `${when(b.termsAcceptedAt)}${b.termsVersion ? ` (Terms version: ${b.termsVersion})` : ""}`, source: "Recorded at checkout" });
+  } else missing.push("No record of when the Terms were accepted is stored on this booking.");
+  const amendments = (b.amendmentHistory ?? []).length + (b.dateTimeAmendmentHistory ?? []).length;
+  booking.push({ label: "Changes to the booking", value: amendments ? `${amendments} recorded change${amendments === 1 ? "" : "s"} before this incident` : "None recorded" });
+
+  const payment: ReportRow[] = [
+    { label: "Paid by customer", value: money(grossAmountCollectedOf(money_)), source: "Booking payment record" },
+  ];
+  if (processor) {
+    payment.push({ label: `${processor.provider} payment`, value: `${processor.paymentId}\nStatus: ${processor.status} · ${money(processor.capturedGbp)} collected${processor.mode === "test" ? " · TEST MODE" : ""}`, source: `${processor.provider} record read ${when(processor.checkedAt)}` });
+    if (processor.card) payment.push({ label: "Card used", value: [processor.card, processor.wallet].filter(Boolean).join(" · ") });
+    const checks = [
+      processor.threeDSecure && `3D Secure: ${processor.threeDSecure}`,
+      processor.cvcCheck && `Security code check: ${processor.cvcCheck}`,
+      processor.postcodeCheck && `Postcode check: ${processor.postcodeCheck}`,
+      processor.riskLevel && `Risk level: ${processor.riskLevel}`,
+    ].filter(Boolean) as string[];
+    if (checks.length) payment.push({ label: "Card checks", value: checks.join("\n"), source: `Results returned by ${processor.provider}` });
+    if (processor.disputed) payment.push({ label: "Dispute", value: "This payment is marked as disputed" });
+  } else missing.push("The payment processor could not be asked about this payment when the report was made.");
+  const refunded = amountActuallyRefundedOf(money_);
+  payment.push({ label: "Refunded so far", value: refunded > 0 ? money(refunded) : "Nothing refunded" });
+  payment.push({ label: "Retained", value: money(netAmountRetainedOf(money_)) });
+
+  const emailRows: ReportRow[] = (emails?.rows ?? [])
+    .filter((e) => !e.isTest)
+    .sort((x, y) => x.createdAt.localeCompare(y.createdAt))
+    .map((e) => ({ label: when(e.createdAt), value: `${e.subject}\nTo ${e.to} · ${EMAIL_STATUS_LABELS[e.status]}`, source: `Last status ${when(e.updatedAt)}` }));
+  if (!emails?.available) missing.push("Email delivery records were not available when the incident was recorded.");
+  else if (!emails.complete) missing.push("There were too many emails to search in one go, so the email list may be incomplete.");
+  else if (!emailRows.length) missing.push("No emails for this booking were found in the delivery records (they go back 90 days).");
+
+  const journey: ReportRow[] = [];
+  const step = (label: string, iso: string | null | undefined, source: string) => iso && journey.push({ label, value: when(iso), source });
+  step("Driver set off", j?.trackingStartedAt ?? portalJob?.on_the_way_at, "Saved by the system when the button was tapped");
+  if (i.systemArrivalAt) step("Driver marked as arrived", i.systemArrivalAt, "Saved by the system when the button was tapped");
+  else missing.push("Nobody tapped Arrived for this job, so there is no system record of the arrival time.");
+  if (j?.arrivalNotificationSentAt) journey.push({ label: "Arrival message", value: `Sent to the customer ${when(j.arrivalNotificationSentAt)}${j.arrivalNotificationProvider ? ` by ${j.arrivalNotificationProvider}` : ""}` });
+  if (portalJob?.arrived_lat != null && portalJob.arrived_lng != null) {
+    const far = metres({ lat: portalJob.arrived_lat, lng: portalJob.arrived_lng }, pickupPoint.lat, pickupPoint.lng);
+    journey.push({
+      label: "Phone location at arrival",
+      value: `${portalJob.arrived_lat.toFixed(5)}, ${portalJob.arrived_lng.toFixed(5)}${far != null ? `\nAbout ${far} metres from the booked pickup point` : ""}`,
+      source: `Recorded by the driver's phone${portalJob.arrived_accuracy_m != null ? `, accurate to about ${Math.round(portalJob.arrived_accuracy_m)} metres` : ""}`,
+    });
+  }
+  if (i.device) {
+    const far = metres(i.device, pickupPoint.lat, pickupPoint.lng);
+    journey.push({
+      label: "Phone location when the incident was sent",
+      value: `${i.device.lat.toFixed(5)}, ${i.device.lng.toFixed(5)}${far != null ? `\nAbout ${far} metres from the booked pickup point` : ""}`,
+      source: `Recorded by the phone at ${when(i.createdAt)}${i.device.accuracyMetres != null ? `, accurate to about ${i.device.accuracyMetres} metres` : ""}. The incident may have been written up after leaving.`,
+    });
+  }
+  if (gps.length) {
+    journey.push({ label: "GPS trail", value: `${gps.length} points from ${when(gps[0].recordedAt)} to ${when(gps[gps.length - 1].recordedAt)}`, source: "Recorded by the driver's phone; full trail kept with the incident" });
+  }
+  if (!gps.length && !i.device && portalJob?.arrived_lat == null) missing.push("No phone location was recorded for this pickup.");
+  const completedAt = j?.journeyCompletedAt || portalJob?.completed_at;
+  if (completedAt) journey.push({ label: "Marked complete", value: when(completedAt), source: "Saved by the system. This conflicts with an unsuccessful pickup." });
+  journey.push({ label: "Incident recorded", value: when(i.createdAt), source: "Server time" });
+
+  const reported: ReportRow[] = [
+    { label: "Reason", value: UNSUCCESSFUL_PICKUP_REASON_LABELS[i.reason] },
+    { label: "Driver", value: i.driverName },
+    { label: "Reported by", value: i.reporterName === "Owner" ? "The business owner" : `${i.reporterName} (${i.reportedBy === "driver" ? "driver" : "owner"})` },
+    { label: "Arrived", value: when(i.reportedArrivalAt) },
+    { label: "Pickup given up", value: when(i.incidentAt) },
+    { label: "Waited", value: minutes(i.waitingMinutes), source: i.systemArrivalAt ? "From the system arrival time to the reported end" : "Worked out from the two reported times" },
+    {
+      label: "Attempts to contact the customer",
+      value: i.contactAttempts.length
+        ? i.contactAttempts.map((a) => `${when(a.at)} · ${CONTACT_METHOD_LABELS[a.method]} · ${CONTACT_OUTCOME_LABELS[a.outcome]}`).join("\n")
+        : "None reported",
+    },
+    { label: "Customer's response", value: i.customerResponse },
+    { label: "What happened", value: i.statement },
+  ];
+
+  const decision: ReportRow[] = [
+    { label: "Incident", value: i.state === "closed" ? `Confirmed by the owner ${when(i.reviewedAt)}` : i.state === "dismissed" ? `Not upheld by the owner ${when(i.reviewedAt)}` : "Waiting for the owner's review" },
+    { label: "Refund decision", value: `${REFUND_DECISION_LABELS[i.decision]}${i.decision === "partial" && i.decisionAmountGbp != null ? ` (${money(i.decisionAmountGbp)})` : ""}${i.decisionAt ? `, recorded ${when(i.decisionAt)}` : ""}` },
+  ];
+
+  const sections: ReportSection[] = [
+    { title: "Booking", basis: "verified", rows: booking },
+    { title: "Payment", basis: "verified", rows: payment },
+    ...(emailRows.length ? [{ title: "Emails sent to the customer", basis: "verified" as const, intro: "“Delivered” means the customer's mail server accepted the email, not that it was read.", rows: emailRows }] : []),
+    { title: "Journey records", basis: "verified", rows: journey },
+    { title: "What was reported", basis: "reported", intro: `This is the account given by ${reporter}. The system did not check it.`, rows: reported },
+    { title: "Decision", basis: "decision", rows: decision },
+    {
+      title: "What this report does not show",
+      basis: "limits",
+      rows: [
+        ...missing.map((value) => ({ label: "Not available", value })),
+        { label: "Identity", value: "These records do not prove who was at the pickup address or who was using the card." },
+        { label: "Outcome", value: "This is supporting evidence. It does not decide any payment dispute." },
+      ],
+    },
+  ];
+  return {
+    title: "Unsuccessful pickup: incident evidence report",
+    reference: i.reference,
+    generatedAt: input.generatedAt,
+    summary: `${UNSUCCESSFUL_PICKUP_REASON_LABELS[i.reason]} · ${formatUkDateTime(isReturn ? b.returnDate ?? "" : b.tripDate, isReturn ? b.returnTime ?? "" : b.tripTime, { withZoneLabel: false })} · Booking ${b.customerReference || b.paymentReference}`,
+    sections,
+    evidenceSha256: i.evidenceSha256,
+  };
+}
+
+const TAGS: Record<ReportBasis, { bg: [number, number, number]; fg: [number, number, number] }> = {
+  verified: { bg: [228, 246, 233], fg: [22, 101, 52] },
+  reported: { bg: [255, 244, 219], fg: [138, 90, 0] },
+  decision: { bg: [234, 241, 251], fg: [29, 78, 137] },
+  limits: { bg: [238, 241, 245], fg: [71, 85, 105] },
+};
+
+export function renderIncidentReportPdf(report: IncidentReport): Uint8Array {
+  const pdf = new SimplePdf({ title: `${report.title} ${report.reference}`, footer: `My Airport Taxi NI · ${report.reference} · Made ${when(report.generatedAt)}` });
+  pdf.banner("Incident evidence report", `My Airport Taxi NI · ${report.reference} · Made ${when(report.generatedAt)}`, [7, 28, 56], [47, 191, 74]);
+  pdf.text(report.summary, { size: 12, bold: true, color: [7, 28, 56] });
+  pdf.gap(4);
+  pdf.text("Each section is marked with what it rests on. Times are UK local time.", { size: 9, color: [91, 107, 128] });
+  for (const section of report.sections) {
+    pdf.heading(section.title, { label: REPORT_BASIS_LABELS[section.basis], ...TAGS[section.basis] });
+    if (section.intro) {
+      pdf.text(section.intro, { size: 9, color: [91, 107, 128] });
+      pdf.gap(4);
+    }
+    for (const row of section.rows) pdf.row(row.label, row.value, row.source);
+  }
+  pdf.gap(10);
+  pdf.text(`Fingerprint of the records copied when the incident was recorded (SHA-256): ${report.evidenceSha256}`, { size: 7.5, color: [91, 107, 128] });
+  return pdf.build();
+}

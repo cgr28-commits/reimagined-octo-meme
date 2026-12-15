@@ -46,7 +46,7 @@ export function flightWatchPickupMs(job: Pick<FlightWatchJob, "tripDate" | "trip
 /** Is this collection's flight due a check right now? */
 export function isFlightCheckDue(job: FlightWatchJob, now: Date): boolean {
   if (!job.isFromAirport || !job.flightNumber?.trim() || !job.airportCode?.trim()) return false;
-  if (job.journeyStatus === "completed" || job.journeyStatus === "en_route" || job.journeyStatus === "arrived_destination") {
+  if (job.journeyStatus === "unsuccessful_pickup" || job.journeyStatus === "completed" || job.journeyStatus === "en_route" || job.journeyStatus === "arrived_destination") {
     return false;
   }
   if (job.flightWatch?.landed) return false;

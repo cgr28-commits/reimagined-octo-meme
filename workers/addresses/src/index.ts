@@ -18,6 +18,8 @@ import { handleDriverAccountsRequest, type D1Like } from "./driver-accounts";
 // Aliased: this file already has its own (older) handleDriverJobsRequest for the assigned-driver "My Jobs" list.
 import { handleDriverJobsRequest as handleDriverPortalStage2Request, raiseUrgentReportEscalation, runDriverJobsMaintenance } from "./driver-jobs";
 import { buildDriverJobsDeps } from "./driver-jobs-wiring";
+import { handleUnsuccessfulPickupRequest, isUnsuccessfulPickupPath } from "./unsuccessful-pickups";
+import { buildUnsuccessfulPickupDeps } from "./unsuccessful-pickups-wiring";
 import { handleStagingTestBooking } from "./staging-test-booking";
 import { handleOwnerPushRequest } from "./owner-push";
 import { checkBookingAssignment, londonTodayYmd, upcomingBookingsForDriver } from "./driver-upcoming-bookings";
@@ -5566,6 +5568,15 @@ export default {
     const driverJobsDeps = buildDriverJobsDeps(env, { ownerAuthorized: (req) => ownerAuthorized(req, env), corsHeaders });
     const driverJobsResponse = await handleDriverPortalStage2Request(request, env, driverJobsDeps);
     if (driverJobsResponse) return driverJobsResponse;
+    // Record Unsuccessful Pickup (owner dashboard + driver portal).
+    if (isUnsuccessfulPickupPath(url.pathname)) {
+      const incident = await handleUnsuccessfulPickupRequest(
+        request,
+        env,
+        buildUnsuccessfulPickupDeps(env, { ownerAuthorized: (req) => ownerAuthorized(req, env), corsHeaders }, driverJobsDeps),
+      );
+      if (incident) return incident;
+    }
     // Stage 1 driver accounts — answers 404 unless a DRIVER_DB binding exists (staging only).
     const driverAccountsResponse = await handleDriverAccountsRequest(request, env, {
       ownerAuthorized: (req) => ownerAuthorized(req, env),

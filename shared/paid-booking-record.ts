@@ -3,6 +3,7 @@ import type { MeetGreetUpgrade } from "./meet-greet-upgrade";
 import type { RefundAuditEntry, PaidBookingMoneyStatus } from "./refund-ops";
 import type { DateTimeAmendmentAuditEntry } from "./booking-amendment";
 import type { AdsAttribution } from "./ads-attribution";
+import type { UnsuccessfulPickupMarker } from "./unsuccessful-pickup";
 import type { EmptyRunBookingChannel, EmptyRunLegDirection } from "./empty-run-record";
 
 export type PaidBookingStatus = PaidBookingMoneyStatus;
@@ -305,7 +306,12 @@ export type PaidBookingRecord = {
    */
   status: PaidBookingStatus;
   /** Journey/calendar/tracking state — independent of refund money. */
-  operationalStatus?: "confirmed" | "cancelled";
+  operationalStatus?: "confirmed" | "cancelled" | "unsuccessful_pickup";
+  /**
+   * Journeys closed as an unsuccessful pickup (one per leg, append-only). The payment, amendment
+   * and journey fields are left exactly as they were; the incident itself is in the database.
+   */
+  unsuccessfulPickups?: UnsuccessfulPickupMarker[];
   /** SumUp money state — independent of journey cancel. */
   paymentStatus?: "paid" | "partially_refunded" | "fully_refunded";
   createdAt: string;

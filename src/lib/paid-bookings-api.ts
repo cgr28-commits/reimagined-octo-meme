@@ -120,6 +120,7 @@ export type OwnerPaidBookingSummary = Pick<
   outboundTrackingToken?: string;
   returnTrackingToken?: string;
   cancelledLegs?: Array<"outbound" | "return">;
+  unsuccessfulPickups?: PaidBookingRecord["unsuccessfulPickups"];
   outboundCancelledAt?: string;
   returnCancelledAt?: string;
   calendarEventIdsByLeg?: { outbound?: string; return?: string };
