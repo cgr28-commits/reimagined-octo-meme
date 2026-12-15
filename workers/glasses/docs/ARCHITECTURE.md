@@ -57,3 +57,7 @@ Glasses ── HttpOnly cookie ──> Glasses Worker ── private service cal
 | 5 Alerts and Smart Journey | Which alerts matter. A short list of recent alerts has to be stored, because today they are sent and not kept. Smart Journey stays display only. |
 | 6 Driver steps | Approval to unlock changes, driver by driver |
 | 7 Real glasses | A pair to test, Developer Mode, and the checklist in the test report |
+
+## Running cost
+
+**No new subscription in this design.** At one update a minute for 16 hours, one pair makes about 960 requests a day. Cloudflare's free plan allows 100,000 a day for the whole account and does not charge for the app's own files. The free plan also limits each request to 10 ms of processing, another reason to keep a prepared summary. Your current plan and daily use were not checked, so confirm the headroom in Stage 4. WhatsApp owner alerts, if ever chosen, could carry Meta message charges. The glasses are a one-off purchase from £749 a pair.

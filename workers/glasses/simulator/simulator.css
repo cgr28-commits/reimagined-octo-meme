@@ -49,7 +49,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 .choices { display: flex; flex-wrap: wrap; gap: 8px; }
 .choices button, .act { min-height: 44px; padding: 8px 16px; border: 1.5px solid var(--line); border-radius: 12px; background: none; font-weight: 600; text-align: left; cursor: pointer; }
 .choices button[aria-pressed="true"] { border-color: var(--emerald); background: light-dark(#e2f7e6, #123a26); box-shadow: inset 0 0 0 1px var(--emerald); }
-.switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; padding: 8px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
 .switch small { display: block; color: var(--soft); font-size: 14px; line-height: 1.35; }
 .switch input { appearance: none; flex: none; width: 52px; height: 32px; margin: 0; border-radius: 16px; background: light-dark(#8493a8, #51627a); position: relative; cursor: pointer; }
 .switch input::before { content: ""; position: absolute; width: 26px; height: 26px; top: 3px; left: 3px; border-radius: 50%; background: #fff; transition: left 0.15s; }
