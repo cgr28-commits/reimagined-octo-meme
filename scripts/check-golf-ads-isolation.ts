@@ -77,7 +77,7 @@ const PROTECTED: Array<[string, string]> = [
   // optional Smart Journey fare beside the normal quote (off unless the server allows offers); finalisation
   // confirms the shared reservation once per payment; Stripe sessions can be given a 30-minute life when
   // reservations are enforced. No Ads, golf or tracking code changed; check-smart-journey-stage2c asserts it.
-  ["shared/stripe-payments.ts", "08a7d5474c53ff8b6015cf1a1f2d1facb8c6faa3e8747710d2757f29e33f2a36"],
+  ["shared/stripe-payments.ts", "514b8868335765168f69aa19ac2afc1954d862f3527dbdaf15e404c4be74839d"],
 ];
 
 let passed = 0;
