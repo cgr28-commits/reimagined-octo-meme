@@ -1,0 +1,42 @@
+# READ-ONLY audit of the production Worker's deployments and versions (15 Dec 2026), after the
+# Worker release for 0b800c8 stopped with "the latest version of your Worker isn't currently deployed".
+# Runs only from the claude/worker-version-audit branch. Every command below is a GET / list / view:
+# nothing is uploaded, deployed, rolled back or changed, and no secret value is printed.
+name: Worker version audit (read-only)
+
+"on":
+  push:
+    branches: [claude/worker-version-audit]
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Deployments, versions and Workers Builds settings (read-only)
+        run: |
+          set -uo pipefail
+          cd "$RUNNER_TEMP"   # no wrangler config here: nothing can be built or uploaded
+          W="npx --yes wrangler@3.114.17"
+          echo "===== deployments status"; $W deployments status --name reimagined-octo-meme 2>&1 | grep -v WARNING | tail -15
+          echo "===== deployments (newest last)"; $W deployments list --name reimagined-octo-meme --json 2>/dev/null > d.json
+          node -e 'const d=JSON.parse(require("fs").readFileSync("d.json","utf8"));d.sort((a,b)=>String(a.created_on).localeCompare(String(b.created_on)));for(const x of d.slice(-8))console.log(x.created_on,"|",x.source,"|",(x.versions||[]).map(v=>v.version_id+" "+v.percentage+"%").join(", "),"|",x.annotations?.["workers/message"]||"","|",x.annotations?.["workers/triggered_by"]||"",x.author_email||"")'
+          echo "===== versions (newest last)"; $W versions list --name reimagined-octo-meme --json 2>/dev/null > v.json
+          node -e 'const v=JSON.parse(require("fs").readFileSync("v.json","utf8"));const a=Array.isArray(v)?v:(v.items||[]);a.sort((x,y)=>String(x.metadata?.created_on).localeCompare(String(y.metadata?.created_on)));for(const x of a.slice(-8))console.log(x.metadata?.created_on,"|",x.id,"|",x.metadata?.source,"|",x.annotations?.["workers/triggered_by"]||"","|",x.annotations?.["workers/message"]||"","|",x.metadata?.author_email||"")'
+          for V in a7a17c12-1fb0-4c9d-924d-25cc33c2acf5; do
+            echo "===== version $V (metadata and binding NAMES only)"
+            $W versions view "$V" --name reimagined-octo-meme --json 2>/dev/null | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));console.log(JSON.stringify({id:j.id,meta:j.metadata,annotations:j.annotations,bindings:(j.resources?.bindings||[]).map(b=>b.type+":"+b.name),compatibility_date:j.resources?.script_runtime?.compatibility_date,usage_model:j.resources?.script_runtime?.usage_model,handlers:j.resources?.script?.handlers},null,1))' || echo "(not readable)"
+          done
+          echo "===== Workers Builds triggers for this Worker (read-only API)"
+          TAG="$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/reimagined-octo-meme/settings" >/dev/null 2>&1; curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/services/reimagined-octo-meme" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).result?.default_environment?.script_tag||""' 2>/dev/null)"
+          echo "script tag: ${TAG:-unknown}"
+          [ -n "$TAG" ] && curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/builds/workers/$TAG/triggers" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));if(!j.success){console.log("not readable with this token:",JSON.stringify(j.errors));process.exit(0)}for(const t of j.result||[])console.log(JSON.stringify({name:t.trigger_name,branch_includes:t.branch_includes,branch_excludes:t.branch_excludes,build_command:t.build_command,deploy_command:t.deploy_command,root_directory:t.root_directory,path_includes:t.path_includes,created:t.created_on}))'
+          echo "===== recent Workers Builds (read-only API)"
+          [ -n "$TAG" ] && curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/builds/workers/$TAG/builds?per_page=10" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));if(!j.success){console.log("not readable with this token:",JSON.stringify(j.errors));process.exit(0)}for(const b of j.result||[])console.log(b.created_on,"|",b.build_uuid,"|",b.status,"|",b.build_outcome,"|",b.build_trigger_metadata?.branch,"|",b.build_trigger_metadata?.commit_hash?.slice(0,7),"|",b.trigger?.deploy_command||"")'
+          exit 0
