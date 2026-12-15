@@ -415,7 +415,11 @@ async function main() {
     record("That drive is no longer offered once taken", again.json?.offer === null ? "PASS" : "FAIL");
 
     // ── API scenarios (the browser's own request body as the template) ─────────────────────
-    const T = paid.template;
+    // A new customer's request, not a retry of the paid one: no earlier checkout reference.
+    const { checkoutReference: _paidRef, supersedesCheckoutId: _paidPage, ...T } = paid.template;
+    void _paidRef;
+    void _paidPage;
+    console.log("TEMPLATE-FIELDS", Object.keys(T).join(","), "booking:", Object.keys(T.booking || {}).filter((k) => /ref|checkout|token|id$/i.test(k)).join(","));
     // Same route and day as the paid browser booking, so its fields (the fare the browser sent as
     // "amount" included) stay as the browser sent them; only the time, offer and total change.
     // Each call is a different customer, as in real life (the same customer is already de-duplicated).
