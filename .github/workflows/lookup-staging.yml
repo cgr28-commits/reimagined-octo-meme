@@ -32,13 +32,26 @@ jobs:
     timeout-minutes: 150
     permissions:
       contents: write # only to push this run's results to claude/booking-lookup-staging-results
+      actions: read # to find the commit of the last successful live deploy
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
     steps:
+      # "Live" = the commit of the last successful production Worker deploy, not main: main can hold
+      # merged work whose deploy has not gone live (e.g. 15 Dec 2026, PR #1197's deploy failed).
+      - name: Find the commit running live
+        id: live
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHA="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/workflows/deploy-worker.yml/runs?branch=main&status=success&per_page=1" | jq -r '.workflow_runs[0].head_sha')"
+          [ -n "$SHA" ] && [ "$SHA" != null ]
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          echo "::notice::Live Worker commit (last successful deploy): $SHA"
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ steps.live.outputs.sha }}
           path: previous
       - uses: actions/setup-node@v4
         with:
@@ -245,7 +258,7 @@ jobs:
           D="$RUNNER_TEMP/out"; mkdir -p "$D"
           cp -r results "$D/" ; [ -d shots ] && cp -r shots "$D/" || true
           cp results-bundle-check.txt "$D/" 2>/dev/null || true
-          echo "run ${{ github.run_id }}, commit ${{ github.sha }}" > "$D/RUN.txt"
+          echo "run ${{ github.run_id }}, commit ${{ github.sha }}, live commit ${{ steps.live.outputs.sha }}" > "$D/RUN.txt"
           cd "$D" && git init -q && git checkout -q -b claude/booking-lookup-staging-results
           git -c user.name="lookup staging" -c user.email="noreply@github.com" add -A
           git -c user.name="lookup staging" -c user.email="noreply@github.com" commit -q -m "Staging results, run ${{ github.run_id }}"
