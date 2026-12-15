@@ -105,7 +105,7 @@ jobs:
           node scripts/preview-smart-journey-e2e.mjs; code=$?
           sleep 5; pkill -f "wrangler tail" || true
           echo "tail bytes: $(wc -c < /tmp/tail.json)"; head -c 300 /tmp/tail.err
-          grep -oE '"(message|exceptions)":[^]]{0,600}' /tmp/tail.json | grep -iE "fail|error|stripe|exception" | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/[email]/g' | sort | uniq -c | head -30
+          tr -d '\n' < /tmp/tail.json | grep -oE '"message": *\[[^]]{0,500}\]' | grep -viE "MailChannels" | grep -iE "fail|error|stripe|refus|reserv" | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/[email]/g' | sort | uniq -c | head -40
           exit $code
       - name: Screenshots into the log
         if: always()
