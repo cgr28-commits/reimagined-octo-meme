@@ -345,7 +345,7 @@ async function main() {
     assert.equal(d.ok && d.amountGbp, 56, "the price comes from the signed offer");
     const tampered = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: { ...r.claims, passengers: 6 }, nowMs });
     assert.equal(tampered.ok, false, "an offer for a different party is refused");
-    const forged = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token.replace(/.$/, "x"), receipt: r.claims, nowMs });
+    const forged = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token.replace(/.$/, (c) => (c === "x" ? "y" : "x")), receipt: r.claims, nowMs });
     assert.equal(forged.ok, false, "a changed offer is refused");
     const expired = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: r.claims, nowMs: NOW.getTime() + 21 * 60_000 });
     assert.ok(!expired.ok && expired.reason === "expired", "offers expire after 20 minutes");
@@ -555,6 +555,16 @@ async function main() {
     assert.equal((src("src/lib/submit-booking.ts").match(/if \(isTestBookingsBackend\(\)\) throw/g) ?? []).length, 2, "Web3Forms and FormSubmit enquiry backups");
     assert.match(src("src/lib/quote-assistant-submit.ts"), /if \(isTestBookingsBackend\(\)\) return false;/);
     ok("staging and preview builds never send browser backup emails to the live bookings inbox (live unchanged)");
+  }
+
+  {
+    // "£69 instead of £87": the Smart Journey fare replaces exactly the normal fare the customer was shown.
+    const { shownTransferGbp } = await import("../workers/addresses/src/smart-journey-offers");
+    assert.equal(shownTransferGbp({ transferAmountGbp: 86.9, preserveBfsMinimumPence: false }), 87, "shown and charged in whole pounds");
+    assert.equal(shownTransferGbp({ transferAmountGbp: 34.5, preserveBfsMinimumPence: true }), 34.5, "a fare that keeps its pence keeps them");
+    const idx = readFileSync("workers/addresses/src/index.ts", "utf8");
+    assert.match(idx, /standardFinalAmountGbp - shownTransferGbp\(receiptClaims\) \+ smartJourneyCheckout\.amountGbp/, "the total swaps exactly the shown fare (no odd pence)");
+    ok("Smart Journey total: the offer replaces exactly the normal fare shown (pays £69, not £69.10)");
   }
 
   console.log(`\nAll ${passed} Smart Journey Stage 2c checks passed.`);
