@@ -153,6 +153,13 @@ jobs:
           FAIL=0
           # staging-datasets.txt (optional) narrows a re-run, e.g. to repeat one volume.
           DATASETS="$(cat staging-datasets.txt 2>/dev/null || echo scenarios year:100 year:300 year:500 year:1000)"
+          if [ "$(cat staging-mode.txt 2>/dev/null)" = rollback-only ]; then
+            # Rollback timing re-run: load the scenario data only (live fails its Money page, the fix answers).
+            npx tsx scripts/lookup-staging-seed.ts scenarios results/seed-scenarios.json
+            node scripts/lookup-staging-kv.mjs clear && node scripts/lookup-staging-kv.mjs put results/seed-scenarios.json
+            node scripts/lookup-staging-kv.mjs wait results/seed-scenarios.json; sleep 60
+            exit 0
+          fi
           echo "datasets: $DATASETS"
           for D in $DATASETS; do
             F="results/seed-${D/:/}.json"; T="${D/:/}"
@@ -205,6 +212,7 @@ jobs:
         run: |
           set -uo pipefail
           FAIL=0
+          if [ "$(cat staging-mode.txt 2>/dev/null)" = rollback-only ]; then echo "skipped in the rollback timing re-run"; exit 0; fi
           for W in matni-lookup-staging matni-lookup-staging-prev; do
             sed "s/matni-dashboard-staging\\\\\./$W\\\\./" scripts/staging-cloud-test.ts > /tmp/cloud-$W.ts
             U="$([ $W = matni-lookup-staging ] && echo "$NEW_URL" || echo "$PREV_URL")"
@@ -221,20 +229,16 @@ jobs:
           set -uo pipefail
           FAIL=0
           echo "Rolling matni-lookup-staging back to version A ($VERSION_A, main's code)" | tee ../../results/rollback.txt
-          npx wrangler rollback "$VERSION_A" -c $CONFIG -m "Staging rollback rehearsal" -y | tail -3 | tee -a ../../results/rollback.txt || FAIL=1
-          sleep 20
-          # With 1,000 bookings loaded, main's code cannot answer the Money page; the fix can.
           Q='mode=upcoming&pastDays=349&futureDays=120&limit=400'
-          S="$(curl -s -o /dev/null -w '%{http_code}' "$NEW_URL/paid-bookings?$Q" -H "X-Owner-Key: $OWNER_KEY")"
-          P="$(curl -s -o /dev/null -w '%{http_code}' "$PREV_URL/paid-bookings?$Q" -H "X-Owner-Key: $OWNER_KEY")"
-          echo "after rollback: Money page on the rolled-back Worker $S, on main's Worker $P (should match)" | tee -a ../../results/rollback.txt
-          [ "$S" = "$P" ] || FAIL=1
+          code() { curl -s -o /dev/null -m 150 -w '%{http_code}' "$1/paid-bookings?$Q" -H "X-Owner-Key: $OWNER_KEY"; }
+          # Polls the Money page every 10 s (up to 6 minutes) until it answers like the target version.
+          wait_for() { local want="$1" label="$2" t0=$SECONDS got=""; while [ $((SECONDS - t0)) -lt 360 ]; do got="$(code "$NEW_URL")"; echo "  +$((SECONDS - t0))s: $got" >> ../../results/rollback.txt; [ "$got" = "$want" ] && { echo "$label: answered like $want after $((SECONDS - t0)) s" | tee -a ../../results/rollback.txt; return 0; }; sleep 10; done; echo "$label: still $got after 6 minutes" | tee -a ../../results/rollback.txt; return 1; }
+          P="$(code "$PREV_URL")"; echo "main's Worker answers the Money page with $P on this data (the fix: 200)" | tee -a ../../results/rollback.txt
+          npx wrangler rollback "$VERSION_A" -c $CONFIG -m "Staging rollback rehearsal" -y | tail -3 | tee -a ../../results/rollback.txt || FAIL=1
+          wait_for "$P" "after rollback to version A" || FAIL=1
           echo "Forward again to version B ($VERSION_B, the fix)" | tee -a ../../results/rollback.txt
           npx wrangler rollback "$VERSION_B" -c $CONFIG -m "Staging: back to the fix" -y | tail -3 | tee -a ../../results/rollback.txt || FAIL=1
-          sleep 20
-          S="$(curl -s -o /dev/null -w '%{http_code}' "$NEW_URL/paid-bookings?$Q" -H "X-Owner-Key: $OWNER_KEY")"
-          echo "after going forward: Money page on the fix's Worker $S (should be 200)" | tee -a ../../results/rollback.txt
-          [ "$S" = 200 ] || FAIL=1
+          wait_for 200 "after going forward to version B" || FAIL=1
           npx wrangler deployments list -c $CONFIG | tail -12 >> ../../results/rollback.txt
           exit $FAIL
 
