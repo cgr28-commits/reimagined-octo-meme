@@ -70,7 +70,19 @@ with sync_playwright() as p:
         page.on("requestfailed", lambda r: (NEW_HOST in r.url or PREV_HOST in r.url) and page.failed.append(f"failed {r.url.split('.dev')[-1].split('?')[0]}"))
         return page
 
+    def loaded(page, ms=240000):
+        # Staging storage is cold, so lists can take a minute or more: wait until nothing says it is
+        # still loading or updating (or give up after 4 minutes and say so in the notes).
+        try:
+            page.wait_for_function(r"""() => !/Updating…|Loading…|Loading\.\.\./.test(document.body.innerText)""", timeout=ms)
+        except Exception:
+            note("  (still loading after 4 minutes when the picture was taken)")
+        page.wait_for_timeout(1500)
+
     def shot(page, name):
+        loaded(page)
+        # The fixed bottom bar would be drawn across the middle of a full-page picture.
+        page.add_style_tag(content='nav[aria-label="Owner dashboard"]{position:static!important}')
         page.wait_for_timeout(800)
         page.screenshot(path=f"{OUT}/{name}.png", full_page=True)
         bad = sorted(set(page.failed))
@@ -117,6 +129,7 @@ with sync_playwright() as p:
                             break
                         more.first.click()
                         settle(o, 30000)
+                        loaded(o)
                 shot(o, f"{tag}-{n}")
                 if n == "3-past-jobs" and REF:
                     box = o.get_by_placeholder("Search a reference")

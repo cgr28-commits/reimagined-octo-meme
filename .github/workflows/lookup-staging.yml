@@ -138,7 +138,10 @@ jobs:
         run: |
           set -uo pipefail
           FAIL=0
-          for D in scenarios year:100 year:300 year:500 year:1000; do
+          # staging-datasets.txt (optional) narrows a re-run, e.g. to repeat one volume.
+          DATASETS="$(cat staging-datasets.txt 2>/dev/null || echo scenarios year:100 year:300 year:500 year:1000)"
+          echo "datasets: $DATASETS"
+          for D in $DATASETS; do
             F="results/seed-${D/:/}.json"; T="${D/:/}"
             echo "================ $D"
             npx tsx scripts/lookup-staging-seed.ts "$D" "$F" || { FAIL=1; continue; }

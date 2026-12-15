@@ -23,7 +23,7 @@ async function call(base: string, method: string, path: string, body?: unknown, 
   return { status: r.status, body: parsed };
 }
 const owner = { "X-Owner-Key": KEY };
-const drv = (t: string) => ({ "X-Driver-Session": t });
+const drv = (t: string) => ({ "X-Driver-Account-Session": t });
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const inYears = (n: number) => new Date(Date.now() + n * 365 * 864e5).toISOString().slice(0, 10);
 const london = (d: Date) => ({
