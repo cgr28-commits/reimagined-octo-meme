@@ -99,7 +99,14 @@ jobs:
           SJ_SHOTS: shots/staging
         run: |
           for address in $(printf '%s' "${PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do echo "::add-mask::$address"; done
-          node scripts/preview-smart-journey-e2e.mjs
+          (cd workers/addresses && npx wrangler tail -c "$WRANGLER_CONFIG" --format json > /tmp/tail.json 2>/tmp/tail.err &)
+          sleep 20
+          set +e
+          node scripts/preview-smart-journey-e2e.mjs; code=$?
+          sleep 5; pkill -f "wrangler tail" || true
+          echo "tail bytes: $(wc -c < /tmp/tail.json)"; head -c 300 /tmp/tail.err
+          grep -oE '"(message|exceptions)":[^]]{0,600}' /tmp/tail.json | grep -iE "fail|error|stripe|exception" | sed -E 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+/[email]/g' | sort | uniq -c | head -30
+          exit $code
       - name: Screenshots into the log
         if: always()
         run: |
