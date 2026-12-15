@@ -80,6 +80,7 @@ Read from the Cloudflare dashboard on 15 December 2026. **Both accounts are alre
 | --- | --- | --- | --- |
 | Requests | 99,540 | 10 million | 29,000 |
 | Processing time | 1.6 million ms | 30 million ms | Under 0.3 million ms |
+| Shared-memory requests (Durable Objects) | 25,400 | 1 million | 29,000 |
 | Store reads | 3.2 million | 10 million | About 0.4 to 1.4 million |
 
 The estimate is one refresh a minute for 16 hours a day, every day: 480 journey reads and 32 money reads a day. The lower store-read figure uses today's staging sizes; the higher one allows for 60 reads per journey refresh and 500 per money refresh. Extra pairs add requests, not store reads.

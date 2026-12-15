@@ -8,6 +8,7 @@
 /* The display adds light to the world: black is see-through, so text sits on dark navy cards. */
 .lens {
   --emerald: #2fbf4a;
+  --picked: #0a6b2c; /* white text on this: dark text would be see-through on the glasses */
   --navy: #071c38;
   --card: #0b2342;
   --card-focus: #103a37;
@@ -121,8 +122,8 @@
 .lens .rows dd { font-weight: 700; font-size: 26px; text-align: right; line-height: 1.2; }
 .lens .rows dd small { display: block; font-size: 20px; font-weight: 500; color: var(--soft); }
 
-.lens .primary { background: var(--emerald); border-color: var(--emerald); color: var(--navy); font-size: 32px; font-weight: 800; text-align: center; flex: none; }
-.lens .primary:focus { background: var(--emerald); border-color: #fff; box-shadow: none; }
+.lens .primary { background: var(--picked); border-color: var(--emerald); color: #fff; font-size: 32px; font-weight: 800; text-align: center; flex: none; }
+.lens .primary:focus { background: var(--picked); border-color: #fff; box-shadow: none; }
 .lens .lock { font-size: 25px; line-height: 1.4; }
 .lens .empty { margin: auto; text-align: center; display: grid; gap: 10px; padding: 0 24px; }
 .lens .empty h2 { font-size: 32px; line-height: 1.2; }
@@ -130,7 +131,7 @@
 
 .lens .dock { flex: none; display: flex; gap: 10px; }
 .lens .dock button { flex: 1 1 auto; min-height: 72px; padding: 0 12px; text-align: center; font-weight: 700; font-size: 23px; border-radius: 36px; white-space: nowrap; }
-.lens .dock button[aria-selected="true"], .lens .dock .yes:focus { background: var(--emerald); border-color: var(--emerald); color: var(--navy); box-shadow: none; }
+.lens .dock button[aria-selected="true"], .lens .dock .yes:focus { background: var(--picked); border-color: var(--emerald); color: #fff; box-shadow: none; }
 .lens .dock button[aria-selected="true"]:focus, .lens .dock .yes:focus { border-color: #fff; }
 .lens .dock button:disabled { opacity: 0.5; }
 
