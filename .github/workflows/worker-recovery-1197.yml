@@ -1,0 +1,125 @@
+# One-off production recovery for PR #1197 — owner-approved option A (Colin, 15 Dec 2026, 20:39).
+# Runs only from the claude/worker-recovery-1197 branch; never merged.
+# mode "recover": read-only pre-checks -> the normal release build and checks -> ONE `wrangler deploy`
+#   of main's reviewed commit 0b800c8 with no secret edits (secrets carry over) -> read-only verification.
+# mode "verify": the read-only verification only (used after the normal deploy is re-run).
+# Smart Journey offers, reservations, Empty Run and Smart Return are never changed here.
+name: Worker recovery 1197 (owner-approved)
+
+"on":
+  push:
+    branches: [claude/worker-recovery-1197]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: cloudflare-worker # same group as deploy-worker.yml: never runs alongside a normal deploy
+  cancel-in-progress: false
+
+env:
+  RELEASE_SHA: 0b800c80218b3242d5fee719a27d1437d5a77ca5
+
+jobs:
+  precheck:
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      OWNER_ACCESS_KEY: ${{ secrets.OWNER_ACCESS_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: mode
+        run: echo "mode=$(cat recovery-mode.txt)" >> "$GITHUB_OUTPUT"
+      - name: Stop unless main is still the reviewed commit and no other deploy is running
+        run: |
+          set -euo pipefail
+          MAIN="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/${{ github.repository }}/commits/main | jq -r .sha)"
+          echo "main = $MAIN"
+          [ "$MAIN" = "$RELEASE_SHA" ] || { echo "::error::main moved to $MAIN — stop."; exit 1; }
+          RUNNING="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/workflows/deploy-worker.yml/runs?status=in_progress" | jq '.total_count')"
+          [ "$RUNNING" = 0 ] || { echo "::error::a normal Worker deploy is running — stop."; exit 1; }
+      - name: Required production bindings present (names only)
+        run: node scripts/check-production-worker-bindings.mjs
+      - name: Baseline (read-only)
+        run: node scripts/worker-release-verify.mjs before.json
+      - uses: actions/upload-artifact@v4
+        with: { name: before, path: before.json, retention-days: 14 }
+
+  build:
+    needs: precheck
+    if: needs.precheck.outputs.mode == 'recover'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.RELEASE_SHA }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: workers/addresses/package-lock.json }
+      - run: node scripts/sync-worker-shared.mjs
+      - working-directory: workers/addresses
+        run: npm ci
+      - name: Typecheck and build worker (as deploy-worker.yml)
+        working-directory: workers/addresses
+        run: npm run build
+      - run: npm ci
+      - name: Golf Transfers and protected-file checks (release stops if any fails)
+        run: npm run -s check:golf-release
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CI: "true"
+      WORKERS_CI: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ env.RELEASE_SHA }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: workers/addresses/package-lock.json }
+      - run: node scripts/sync-worker-shared.mjs
+      - working-directory: workers/addresses
+        run: npm ci
+      - name: Deploy main's reviewed commit (no secret edits; one retry only for Cloudflare error 10013)
+        working-directory: workers/addresses
+        run: |
+          set -uo pipefail
+          for attempt in 1 2; do
+            npm run deploy 2>&1 | tee /tmp/deploy.txt
+            rc=${PIPESTATUS[0]}
+            [ "$rc" = 0 ] && exit 0
+            if [ "$attempt" = 1 ] && grep -q "code: 10013" /tmp/deploy.txt; then echo "::warning::Cloudflare 10013 — retrying once in 60 s"; sleep 60; continue; fi
+            echo "::error::deploy failed — stop (no automatic rollback; see the PR)"; exit 1
+          done
+          exit 1
+
+  verify:
+    needs: [precheck, deploy]
+    if: always() && needs.precheck.result == 'success' && (needs.precheck.outputs.mode == 'verify' || needs.deploy.result == 'success')
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      OWNER_ACCESS_KEY: ${{ secrets.OWNER_ACCESS_KEY }}
+      EXPECT_LATEST_ACTIVE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: before }
+      - run: sleep 30
+      - name: Production verification (read-only)
+        run: node scripts/worker-release-verify.mjs after.json before.json
+      - name: Required production bindings present (names only)
+        run: node scripts/check-production-worker-bindings.mjs
+      - name: Website and API health check (no email, no auto-redeploy)
+        run: npm ci --ignore-scripts >/dev/null 2>&1 || true; node scripts/daily-health-check.mjs
