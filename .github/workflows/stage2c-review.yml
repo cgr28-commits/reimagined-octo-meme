@@ -128,3 +128,20 @@ jobs:
             convert "$f" -resize 800x -quality 50 "/tmp/$n.jpg"
             echo "SHOT-BEGIN $n"; base64 -w 900 "/tmp/$n.jpg" | sed 's/^/B64 /'; echo "SHOT-END $n"
           done
+
+  realroads:
+    # Real road routes (OSRM) for matching and pricing. Reads the live pricing settings with GET only; writes nothing.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm --prefix workers/addresses ci && node scripts/sync-worker-shared.mjs
+      - name: Smart Journey on real road routes
+        env:
+          LIVE_WORKER_URL: https://reimagined-octo-meme.cgr28.workers.dev
+          LIVE_OWNER_KEY: ${{ secrets.OWNER_ACCESS_KEY }}
+        run: npx tsx scripts/check-smart-journey-real-roads.mjs
