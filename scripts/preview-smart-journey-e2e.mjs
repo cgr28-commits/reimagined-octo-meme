@@ -400,7 +400,7 @@ async function main() {
       }
       await page.screenshot({ path: `${SHOTS}/${engine}-4-confirmed.png`, fullPage: true });
       const text = await page.locator("main").innerText();
-      record(`${engine}: paid with Stripe's test card; booking confirmed`, /Thank You/i.test(text) ? "PASS" : "FAIL", `card page button "${label}"`);
+      record(`${engine}: paid with Stripe's test card; booking confirmed showing the Smart Journey fare`, /Thank You/i.test(text) && /Smart Journey fare: £/.test(text) ? "PASS" : "FAIL", `card page button "${label}"`);
       await context.close();
       return { template: sent, checkoutId, amount: after };
     };
