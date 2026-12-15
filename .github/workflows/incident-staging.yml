@@ -167,6 +167,22 @@ jobs:
             echo "== $ENGINE"
             UP_SITE="$SITE" UP_API_HOST="${API#https://}" UP_OWNER_KEY="$OWNER_KEY" UP_DRIVER_SESSION="$SESSION" UP_ENGINE=$ENGINE UP_OUT="shots/$ENGINE" python scripts/unsuccessful-pickup-screens.py || FAIL=1
           done
+          # A small overview in the log, so the Safari-engine screens can be checked without the download.
+          pip install --quiet pillow && python - <<'PY'
+          import base64, io
+          from PIL import Image
+          names = ["05-owner-home", "06-owner-review", "10-owner-incident", "20-correct", "21-corrected", "19-driver-job-back"]
+          ims = []
+          for n in names:
+              try: i = Image.open(f"shots/webkit/{n}.png").convert("RGB")
+              except OSError: continue
+              i = i.resize((300, int(i.height * 300 / i.width))); ims.append(i.crop((0, 0, 300, min(i.height, 1150))))
+          if ims:
+              sheet = Image.new("RGB", (310 * len(ims), max(i.height for i in ims)), "#DDE3EA")
+              for k, i in enumerate(ims): sheet.paste(i, (310 * k, 0))
+              b = io.BytesIO(); sheet.save(b, "JPEG", quality=60)
+              print("SHEET " + base64.b64encode(b.getvalue()).decode())
+          PY
           exit $FAIL
       - name: Server tests (real Workers, D1, KV, Durable Objects and Stripe test mode)
         id: server

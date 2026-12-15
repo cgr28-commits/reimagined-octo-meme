@@ -36,8 +36,8 @@ export type IncidentFormBody = {
   customerResponse: string; statement: string; privateNotes?: string; driverName?: string; reporterName?: string; idempotencyKey: string; location: { lat: number; lng: number; accuracy: number } | null;
 };
 
-// Full addresses on purpose. The publishing step (scripts/fix-github-pages-paths.mjs) rewrites any
-// assigned ="/owner/…" text as a page link, which would break these requests on the live site only.
+// Full addresses on purpose. The publishing step (scripts/fix-github-pages-paths.mjs) rewrites
+// an address held in a constant as if it were a page link, which would break these requests on the live site only.
 const owner = (key: string) => ({ "X-Owner-Key": key.trim() });
 type WithIncident = { incident: IncidentDetail };
 

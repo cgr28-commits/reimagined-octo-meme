@@ -159,7 +159,7 @@ with sync_playwright() as p:
 
         # ---- closed by mistake: correct the driver's one
         o.goto(f"{SITE}/owner/?ui=mobile#incidents"); o.reload()
-        o.locator("[data-incident]").filter(has_text="Robin Sample").first.click(timeout=60000)
+        o.locator("[data-incident]").filter(has_text="Robin Sample").filter(has_text="Decision pending").first.click(timeout=60000)
         o.locator("[data-incident-open-correct]").click()
         send = o.locator("[data-incident-send-correct]")
         check("a correction needs a reason and the key", send.is_disabled())
