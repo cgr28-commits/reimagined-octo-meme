@@ -416,8 +416,15 @@ async function main() {
 
     // ── API scenarios (the browser's own request body as the template) ─────────────────────
     const T = paid.template;
+    // Same route and day as the paid browser booking, so its fields (the fare the browser sent as
+    // "amount" included) stay as the browser sent them; only the time, offer and total change.
+    // Each call is a different customer, as in real life (the same customer is already de-duplicated).
+    let customerNo = 0;
     const payWith = async (time, offer, receipt, amount, extra = {}) => {
-      const body = { ...T, quoteReceipt: receipt, acceptedFinalAmountGbp: amount, amount, booking: { ...T.booking, tripTime: time, ...extra }, ...(offer ? { smartJourneyOffer: offer.token } : { smartJourneyOffer: undefined }) };
+      customerNo += 1;
+      const [user, domain] = String(T.booking.customerEmail || TESTER).split("@");
+      const who = { customerName: `Stage 2c Customer ${customerNo}`, customerEmail: `${user}+sj${customerNo}@${domain}` };
+      const body = { ...T, quoteReceipt: receipt, acceptedFinalAmountGbp: amount, booking: { ...T.booking, tripTime: time, ...who, ...extra }, ...(offer ? { smartJourneyOffer: offer.token } : { smartJourneyOffer: undefined }) };
       return api("POST", "/payments", { body });
     };
     const fresh = async (time) => {
@@ -471,7 +478,7 @@ async function main() {
 
     // A normal booking still works with reservations enforced; a clash is refused.
     const qn = (await api("POST", "/quote/calculate", { body: { ...quoteBody("08:00"), outboundDate: isoDate(BASE + 1) } })).json;
-    const normalBody = (ref) => ({ ...T, smartJourneyOffer: undefined, quoteReceipt: qn.quoteReceipt, acceptedFinalAmountGbp: Math.round((qn.amount + EXTRAS) * 100) / 100, amount: qn.amount, booking: { ...T.booking, tripDate: isoDate(BASE + 1), tripTime: "08:00", customerName: ref } });
+    const normalBody = (ref) => ({ ...T, smartJourneyOffer: undefined, quoteReceipt: qn.quoteReceipt, acceptedFinalAmountGbp: Math.round((qn.amount + EXTRAS) * 100) / 100, amount: qn.amount, booking: { ...T.booking, tripDate: isoDate(BASE + 1), tripTime: "08:00", customerName: ref, customerEmail: `${String(T.booking.customerEmail || TESTER).split("@")[0]}+${ref.toLowerCase().replace(/[^a-z0-9]/g, "")}@${String(T.booking.customerEmail || TESTER).split("@")[1]}` } });
     const normals = await Promise.all(["Normal A", "Normal B"].map((n) => api("POST", "/payments", { body: normalBody(n) })));
     const normalOk = normals.filter((r) => r.status === 200).length;
     const normalClash = normals.filter((r) => r.status === 409 && r.json?.code === "reservation_unavailable").length;
