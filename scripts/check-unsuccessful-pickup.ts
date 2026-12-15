@@ -18,12 +18,13 @@ import { handlePaidBookingsListRequest } from "../workers/addresses/src/paid-boo
 import { handleRefundRequest } from "../workers/addresses/src/refund-handlers";
 import { processDueReturnOffers } from "../workers/addresses/src/return-offer-handlers";
 import { processDueReviewRequests } from "../workers/addresses/src/review-request-handlers";
+import { customerBookingStatus } from "../workers/addresses/src/customer-account-store";
 import { getTrackingJob } from "../workers/addresses/src/tracking-store";
-import { handleUnsuccessfulPickupRequest, type UnsuccessfulPickupDeps } from "../workers/addresses/src/unsuccessful-pickups";
+import { handleUnsuccessfulPickupRequest, purgeExpiredIncidents, type UnsuccessfulPickupDeps } from "../workers/addresses/src/unsuccessful-pickups";
 import { buildUnsuccessfulPickupDeps } from "../workers/addresses/src/unsuccessful-pickups-wiring";
 import { buildOwnerOperationalMetrics, expandOwnerPaidBookingLegs } from "../shared/owner-dashboard-ops";
 import { isCompletedWorkBooking, isUpcomingWorkBooking } from "../shared/upcoming-jobs";
-import { UNSUCCESSFUL_PICKUP_REASONS } from "../shared/unsuccessful-pickup";
+import { UNSUCCESSFUL_PICKUP_REASONS, keepUnsuccessfulPickup } from "../shared/unsuccessful-pickup";
 import { KV, OWNER, booking, calendarEvents, env, fake, kvData, sqlite, stripe } from "./unsuccessful-pickup-fakes";
 
 let passed = 0;
@@ -399,7 +400,7 @@ test("evidence can't be edited or deleted, survives the booking expiring, and ma
   for (const sql of [
     "UPDATE unsuccessful_pickups SET statement = 'x'", "UPDATE unsuccessful_pickups SET state = 'awaiting_review'", "DELETE FROM unsuccessful_pickups", "UPDATE unsuccessful_pickup_events SET detail = '{}'", "DELETE FROM unsuccessful_pickup_events",
     "UPDATE unsuccessful_pickup_evidence SET content = 'x'", "DELETE FROM unsuccessful_pickup_evidence",
-  ]) assert.throws(() => sqlite.exec(sql), /permanent|append-only|keeps its outcome/, sql);
+  ]) assert.throws(() => sqlite.exec(sql), /permanent|append-only|not allowed|6 years/, sql);
   const stored = (sqlite.prepare("SELECT content FROM unsuccessful_pickup_evidence WHERE incident_id = ?").all(id) as Array<{ content: string }>).map((r) => r.content).join("");
   const ref = (await paid(b.ref)).customerReference!;
   const emails = JSON.parse((sqlite.prepare("SELECT content FROM unsuccessful_pickup_evidence WHERE incident_id = ? AND kind = 'emails'").get(id) as { content: string }).content);
@@ -458,6 +459,402 @@ test("customer message never announces a refund that has not gone through", asyn
   assert.doesNotMatch(before.text, /refund/i); assert.equal(before.paymentLineAvailable, false);
   await call("POST", "/owner/unsuccessful-pickups/refund", await refundBody(id));
   assert.match((await call("GET", `/owner/unsuccessful-pickups/detail?id=${id}&payment=1`)).body.incident.notice.preview.text, /A refund of £25\.00 has been issued/);
+});
+
+// ---------------------------------------------------------------- correcting a mistake
+const correctIt = (id: string, o: Record<string, unknown> = {}) => call("POST", "/owner/unsuccessful-pickups/correct", { id, reason: "Closed the wrong booking by mistake", confirmOwnerKey: OWNER, ...o });
+const ordinary = (ref: string, o: Record<string, unknown>, key: string) =>
+  handleRefundRequest(new Request("https://w.test/bookings/refund", { method: "POST", headers: { "X-Owner-Key": OWNER }, body: JSON.stringify({ paymentReference: ref, reasonCategory: "other", ownerNotes: "x", confirmOwnerKey: OWNER, idempotencyKey: key, ...o }) }), env as never, null);
+const rowsOf = (table: string, id: string) => JSON.stringify(sqlite.prepare(`SELECT * FROM ${table} WHERE incident_id = ?`).all(id));
+const liveJobs = (ref: string) => sqlite.prepare("SELECT id, driver_id, status FROM driver_jobs WHERE booking_reference = ? AND status IN ('confirmed','on_the_way','arrived')").all(ref) as Array<{ id: string; driver_id: string; status: string }>;
+const REPORT_COLUMNS = "id, reference, reason, reported_by, reporter_name, driver_name, scheduled_pickup_at, reported_arrival_at, system_arrival_at, incident_at, waiting_minutes, contact_attempts, customer_response, statement, private_notes, evidence_sha256, created_at, reviewed_at, closing";
+
+test("correction: needs a reason and the owner key, and puts everything back while keeping the report", async () => {
+  const b = await booking();
+  Object.assign(calendarEvents.get(b.ids[0])!, { colorId: "5" });
+  const before = { booking: await paid(b.ref), job: (await getTrackingJob(KV, b.token))!, event: structuredClone(calendarEvents.get(b.ids[0])!) };
+  driverRow("cor1", "Dana Driver"); portalJob("job-cor1", "cor1", b.ref);
+  const { id, reference } = (await recordIt(b.ref)).body.incident;
+  assert.equal(liveJobs(b.ref).length, 0);
+  const report = JSON.stringify(sqlite.prepare(`SELECT ${REPORT_COLUMNS} FROM unsuccessful_pickups WHERE id = ?`).get(id));
+  const evidence = rowsOf("unsuccessful_pickup_evidence", id); const events = rowsOf("unsuccessful_pickup_events", id).slice(0, -1);
+  assert.equal((await correctIt(id, { reason: "oops" })).status, 400);
+  assert.equal((await correctIt(id, { confirmOwnerKey: "wrong" })).status, 401);
+  assert.equal((await correctIt(id, { confirmOwnerKey: "" })).status, 401);
+  assert.equal((await call("POST", "/owner/unsuccessful-pickups/correct", { id, reason: "long enough reason", confirmOwnerKey: OWNER }, {})).status, 401);
+  assert.equal((await paid(b.ref)).operationalStatus, "unsuccessful_pickup", "refused attempts change nothing");
+  fake.stripeRefunds = [];
+  const r = await correctIt(id);
+  assert.equal(r.status, 200, r.raw); assert.equal(r.body.incident.state, "corrected"); assert.equal(r.body.incident.needsFinishing, false, r.raw);
+  // The journey is back exactly as it was.
+  const rec = await paid(b.ref); const { correctedPickups, unsuccessfulPickups, ...rest } = rec;
+  assert.equal(unsuccessfulPickups, undefined); assert.deepEqual(correctedPickups!.map((c) => c.reference), [reference]);
+  assert.deepEqual(JSON.parse(JSON.stringify(rest)), JSON.parse(JSON.stringify(before.booking)));
+  const job = (await getTrackingJob(KV, b.token))!;
+  assert.equal(job.unsuccessfulPickup, undefined); assert.equal(job.journeyStatus, before.job.journeyStatus); assert.equal(job.arrivedPickupAt, before.job.arrivedPickupAt); assert.equal(job.sharingActive, false);
+  const ev = calendarEvents.get(b.ids[0])!;
+  assert.equal(ev.summary, before.event.summary); assert.equal(ev.colorId, "5"); assert.equal(ev.transparency, "opaque"); assert.deepEqual(ev.start, before.event.start); assert.match(String(ev.description), /^Original diary notes[\s\S]*CORRECTED/);
+  assert.deepEqual(liveJobs(b.ref).map((j) => [j.id, j.status]), [["job-cor1", "arrived"]]);
+  // The report, evidence and earlier history are untouched; the correction is added.
+  assert.equal(JSON.stringify(sqlite.prepare(`SELECT ${REPORT_COLUMNS} FROM unsuccessful_pickups WHERE id = ?`).get(id)), report);
+  assert.ok(rowsOf("unsuccessful_pickup_evidence", id).length > evidence.length); assert.ok(rowsOf("unsuccessful_pickup_events", id).startsWith(events));
+  assert.equal(r.body.incident.correction.reason, "Closed the wrong booking by mistake");
+  assert.equal(fake.stripeRefunds.length, 0);
+  for (const sql of ["UPDATE unsuccessful_pickup_corrections SET reason = 'something else'", "DELETE FROM unsuccessful_pickup_corrections", `UPDATE unsuccessful_pickups SET state = 'closed' WHERE id = '${id}'`, `UPDATE unsuccessful_pickups SET decision = 'full' WHERE id = '${id}'`]) assert.throws(() => sqlite.exec(sql), undefined, sql);
+  const html = JSON.stringify(r.body.incident.report); assert.match(html, /WITHDRAWN/); assert.match(html, /should not be relied on/); assert.doesNotMatch(html, /Closed the wrong booking/);
+  assert.equal((await call("GET", `/owner/unsuccessful-pickups/report.pdf?id=${id}`)).status, 200);
+});
+
+test("correction: no refund or message can follow it, an unsent refund decision dies with it, and it can be recorded again", async () => {
+  const b = await booking();
+  const { id } = (await recordIt(b.ref)).body.incident;
+  const d = await call("POST", "/owner/unsuccessful-pickups/decision", { id, decision: "full" });
+  fake.stripeRefunds = [];
+  assert.equal((await correctIt(id)).status, 200);
+  assert.equal((await call("POST", "/owner/unsuccessful-pickups/refund", { id, decisionSeq: d.body.incident.decisionSeq, confirm: true, confirmOwnerKey: OWNER })).status, 409);
+  assert.equal((await call("POST", "/owner/unsuccessful-pickups/decision", { id, decision: "full" })).status, 409);
+  const p = d.body.incident.notice.preview;
+  assert.equal((await call("POST", "/owner/unsuccessful-pickups/notice", { id, approved: true, previewHash: p.hash })).status, 409);
+  assert.equal((await call("POST", "/owner/unsuccessful-pickups/close", { id })).status, 409);
+  // Even a direct call into the refund engine with the corrected incident's id is refused.
+  const direct = await handleRefundRequest(new Request("https://w.test/r", { method: "POST", headers: { "X-Owner-Key": OWNER }, body: JSON.stringify({ paymentReference: b.ref, actionKind: "partial_refund_keep_active", amount: 5, reasonCategory: "other", ownerNotes: "x", confirmOwnerKey: OWNER, idempotencyKey: "direct-1" }) }), env as never, null, { unsuccessfulPickupId: id });
+  assert.notEqual((await direct.json() as { ok?: boolean }).ok, true);
+  assert.equal(fake.stripeRefunds.length, 0);
+  const again = await recordIt(b.ref, { reason: "customer_no_show" });
+  assert.equal(again.status, 201, again.raw); assert.notEqual(again.body.incident.id, id); assert.equal((await paid(b.ref)).unsuccessfulPickups!.length, 1);
+  // Retrying the old correction must not undo the new incident.
+  assert.equal((await correctIt(id)).status, 409); assert.equal((await paid(b.ref)).operationalStatus, "unsuccessful_pickup");
+  assert.match(String(calendarEvents.get(b.ids[0])!.summary), /^UNSUCCESSFUL PICKUP — Casey/);
+  assert.equal((await getTrackingJob(KV, b.token))!.unsuccessfulPickup!.incidentId, again.body.incident.id);
+});
+
+test("correction and refund at the same moment: one wins, never both", async () => {
+  for (let i = 0; i < 12; i++) {
+    const b = await booking();
+    const { id } = (await recordIt(b.ref)).body.incident;
+    await call("POST", "/owner/unsuccessful-pickups/decision", { id, decision: "partial", amount: 20 });
+    fake.stripeRefunds = [];
+    const body = await refundBody(id);
+    const wait = (n: number) => new Promise((r) => setTimeout(r, n));
+    const [r, c] = await Promise.all([wait(i % 3).then(() => call("POST", "/owner/unsuccessful-pickups/refund", body)), wait(i % 4).then(() => correctIt(id))]);
+    const { state, refundState } = (await call("GET", `/owner/unsuccessful-pickups/detail?id=${id}`)).body.incident;
+    if (state === "corrected") { assert.equal(fake.stripeRefunds.length, 0, "no refund after a correction"); assert.equal(r.status, 409); assert.equal((await paid(b.ref)).unsuccessfulPickups, undefined); }
+    else { assert.equal(c.status, 409); assert.equal(refundState, "refunded"); assert.equal(fake.stripeRefunds.length, 1); }
+  }
+  // Two taps on Correct: one correction, one live job.
+  const b = await booking(); driverRow("cor2", "Two Taps"); portalJob("job-cor2", "cor2", b.ref);
+  const { id } = (await recordIt(b.ref)).body.incident;
+  await Promise.all([correctIt(id), correctIt(id), correctIt(id)]);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM unsuccessful_pickup_corrections WHERE incident_id = ?").get(id) as { n: number }).n, 1);
+  assert.equal(liveJobs(b.ref).length, 1); assert.equal((await paid(b.ref)).correctedPickups!.length, 1);
+});
+
+test("correction after a refund: says the money stays refunded, and a new decision counts it", async () => {
+  const b = await booking();
+  const { id } = (await recordIt(b.ref)).body.incident;
+  await call("POST", "/owner/unsuccessful-pickups/decision", { id, decision: "partial", amount: 30 });
+  await call("POST", "/owner/unsuccessful-pickups/refund", await refundBody(id));
+  const refused = await correctIt(id); assert.equal(refused.status, 409); assert.match(refused.body.error, /£30\.00 has already been refunded and stays refunded/);
+  const ok = await correctIt(id, { acknowledgeSent: true }); assert.equal(ok.status, 200, ok.raw); assert.equal(ok.body.incident.correction.refunded_pence, 3000);
+  const rec = await paid(b.ref); assert.equal(rec.amountRefunded, 30); assert.equal(rec.refundHistory!.length, 1); assert.equal(rec.operationalStatus, "confirmed");
+  fake.stripeRefunds = [];
+  const again = (await recordIt(b.ref)).body.incident.id;
+  await call("POST", "/owner/unsuccessful-pickups/decision", { id: again, decision: "full" });
+  await call("POST", "/owner/unsuccessful-pickups/refund", await refundBody(again));
+  assert.deepEqual(fake.stripeRefunds.map((r) => r.amount), [7000], "only what was left");
+});
+
+test("correction never makes a duplicate job: another driver, a suspended driver, an expired journey", async () => {
+  const b = await booking(); driverRow("cor3", "First Driver"); driverRow("cor4", "Second Driver"); portalJob("job-cor3", "cor3", b.ref);
+  const { id } = (await recordIt(b.ref)).body.incident;
+  portalJob("job-cor4", "cor4", b.ref, "confirmed"); // given to someone else meanwhile
+  const r = await correctIt(id); assert.equal(r.status, 200); assert.match(r.body.incident.closing.driverJob.note, /Another driver already has this job/);
+  assert.deepEqual(liveJobs(b.ref).map((j) => j.id), ["job-cor4"]);
+  const c = await booking(); driverRow("cor5", "Gone Driver"); portalJob("job-cor5", "cor5", c.ref);
+  const cid = (await recordIt(c.ref)).body.incident.id;
+  sqlite.prepare("UPDATE drivers SET status = 'suspended' WHERE id = 'cor5'").run();
+  assert.match((await correctIt(cid)).body.incident.closing.driverJob.note, /no longer approved/); assert.equal(liveJobs(c.ref).length, 0);
+  const e = await booking(); const eid = (await recordIt(e.ref)).body.incident.id; const jobs = [...kvData.keys()].length;
+  for (const k of [...kvData.keys()]) if (k.includes(e.token)) kvData.delete(k);
+  const x = await correctIt(eid); assert.equal(x.status, 200); assert.match(x.body.incident.closing.journey.note, /expired/);
+  assert.equal(await getTrackingJob(KV, e.token), null, "no job is made from nothing"); assert.ok([...kvData.keys()].length <= jobs);
+});
+
+test("correction: a diary failure is shown and can be finished later", async () => {
+  const b = await booking(); const { id } = (await recordIt(b.ref)).body.incident;
+  fake.calendarFails = true;
+  const r = await correctIt(id); assert.equal(r.status, 200); assert.equal(r.body.incident.needsFinishing, true); assert.equal((await paid(b.ref)).operationalStatus, "confirmed");
+  fake.calendarFails = false;
+  const again = await correctIt(id, { reason: "", confirmOwnerKey: "" }); assert.equal(again.body.incident.needsFinishing, false, again.raw); assert.doesNotMatch(String(calendarEvents.get(b.ids[0])!.summary), /UNSUCCESSFUL/);
+});
+
+test("a save that started before the correction can't bring the incident back", async () => {
+  const b = await booking({ returnJourney: true, amount: 200, outboundFare: 100, returnFare: 100 });
+  const { id } = (await recordIt(b.ref)).body.incident;
+  const stale = await paid(b.ref);
+  await correctIt(id);
+  const merged = keepUnsuccessfulPickup(stale, await paid(b.ref));
+  assert.equal(merged.unsuccessfulPickups, undefined); assert.equal(merged.correctedPickups!.length, 1);
+});
+
+// ---------------------------------------------------------------- a return with one failed leg
+
+test("return booking, outbound unsuccessful: the return stays live everywhere and can still be cancelled on its own", async () => {
+  const b = await booking({ returnJourney: true, amount: 200, outboundFare: 100, returnFare: 100 });
+  const ret = JSON.stringify(await getTrackingJob(KV, b.returnToken)); const retEvent = JSON.stringify(calendarEvents.get(b.ids[1]));
+  const { id } = (await recordIt(b.ref)).body.incident;
+  assert.equal(JSON.stringify(await getTrackingJob(KV, b.returnToken)), ret); assert.equal(JSON.stringify(calendarEvents.get(b.ids[1])), retEvent);
+  // Whole-booking actions and the failed leg are refused on the ordinary form.
+  fake.stripeRefunds = [];
+  for (const [n, o] of [{ actionKind: "cancel_full_refund" }, { actionKind: "cancel_no_refund" }, { actionKind: "full_refund_keep_active" }, { actionKind: "partial_refund_keep_active", amount: 10 }, { actionKind: "mark_external_refund" }, { actionKind: "cancel_leg_partial_refund", cancelLeg: "outbound", trackingToken: b.token, amount: 10 }].entries()) {
+    const res = await ordinary(b.ref, o, `ret-${n}`); assert.notEqual((await res.json() as { ok?: boolean }).ok, true, o.actionKind);
+  }
+  assert.equal(fake.stripeRefunds.length, 0);
+  // An incident refund and a cancellation of the return leg, at the same time.
+  await call("POST", "/owner/unsuccessful-pickups/decision", { id, decision: "partial", amount: 60 });
+  const body = await refundBody(id);
+  const [r, c] = await Promise.all([call("POST", "/owner/unsuccessful-pickups/refund", body), ordinary(b.ref, { actionKind: "cancel_leg_partial_refund", cancelLeg: "return", trackingToken: b.returnToken, amount: 100 }, "ret-cancel")]);
+  const cancelled = (await c.json()) as { ok?: boolean; error?: string };
+  // Whichever came second is asked to wait; finishing it afterwards must add up exactly.
+  if (r.status !== 200) assert.equal((await call("POST", "/owner/unsuccessful-pickups/refund", body)).status, 200);
+  if (!cancelled.ok) { const z = (await (await ordinary(b.ref, { actionKind: "cancel_leg_partial_refund", cancelLeg: "return", trackingToken: b.returnToken, amount: 100 }, "ret-cancel-2")).json()) as { ok?: boolean; error?: string }; assert.equal(z.ok, true, z.error); }
+  const rec = await paid(b.ref);
+  const sent = fake.stripeRefunds.reduce((sum, x) => sum + x.amount, 0);
+  assert.equal(stripe.get(b.pi)!.refunded, sent); assert.equal(Math.round(rec.amountRefunded! * 100), sent); assert.ok(sent <= 20000);
+  assert.equal(fake.stripeRefunds.filter((x) => x.amount === 10000).length, 1); assert.ok(fake.stripeRefunds.length <= 2);
+  assert.equal(rec.unsuccessfulPickups!.length, 1); assert.deepEqual(rec.cancelledLegs, ["return"]); assert.equal(rec.operationalStatus, "unsuccessful_pickup", "nothing left to do");
+  assert.equal(calendarEvents.get(b.ids[1])!.status, "cancelled"); assert.match(String(calendarEvents.get(b.ids[0])!.summary), /^UNSUCCESSFUL/);
+  // Correcting now gives back only the outbound journey.
+  const back = await correctIt(id, { acknowledgeSent: true }); assert.equal(back.status, 200, back.raw);
+  const after = await paid(b.ref); assert.equal(after.operationalStatus, "confirmed"); assert.deepEqual(after.cancelledLegs, ["return"]); assert.equal(calendarEvents.get(b.ids[1])!.status, "cancelled");
+});
+
+test("return booking, both legs unsuccessful, one corrected: only that one comes back", async () => {
+  const b = await booking({ returnJourney: true, amount: 200, outboundFare: 100, returnFare: 100, returnDate: "2026-12-10", returnTime: "08:30" });
+  const out = (await recordIt(b.ref)).body.incident.id;
+  const back = await call("POST", "/owner/unsuccessful-pickups", { paymentReference: b.ref, leg: "return", ...form({ arrivedAt: "2026-12-10T08:25", incidentAt: "2026-12-10T09:20" }) });
+  assert.equal(back.status, 201, back.raw); assert.equal((await paid(b.ref)).operationalStatus, "unsuccessful_pickup");
+  await correctIt(out);
+  const rec = await paid(b.ref); assert.equal(rec.operationalStatus, "confirmed"); assert.deepEqual(rec.unsuccessfulPickups!.map((m) => m.leg), ["return"]);
+  assert.equal((await getTrackingJob(KV, b.returnToken))!.journeyStatus, "unsuccessful_pickup"); assert.doesNotMatch(String(calendarEvents.get(b.ids[0])!.summary), /UNSUCCESSFUL/); assert.match(String(calendarEvents.get(b.ids[1])!.summary), /^UNSUCCESSFUL/);
+});
+
+// ---------------------------------------------------------------- Stripe
+
+test("Stripe: part refunded separately, unreachable, and disputed", async () => {
+  const b = await booking(); const { id } = (await recordIt(b.ref)).body.incident;
+  await call("POST", "/owner/unsuccessful-pickups/decision", { id, decision: "partial", amount: 40 });
+  fake.stripeRefunds = []; fake.stripeUnreachable = true;
+  const down = await call("POST", "/owner/unsuccessful-pickups/refund", await refundBody(id)); assert.notEqual(down.status, 200); assert.equal(fake.stripeRefunds.length, 0);
+  fake.stripeUnreachable = false;
+  stripe.get(b.pi)!.refunded = 1500; // £15 refunded by hand in Stripe
+  const r = await call("POST", "/owner/unsuccessful-pickups/refund", await refundBody(id));
+  assert.equal(r.status, 200, r.raw); assert.deepEqual(fake.stripeRefunds.map((x) => x.amount), [2500], "only the difference"); assert.equal((await paid(b.ref)).amountRefunded, 40);
+  const c = await booking(); const cid = (await recordIt(c.ref)).body.incident.id;
+  await call("POST", "/owner/unsuccessful-pickups/decision", { id: cid, decision: "full" });
+  stripe.get(c.pi)!.disputed = true; fake.stripeRefunds = [];
+  const disputed = await call("POST", "/owner/unsuccessful-pickups/refund", await refundBody(cid)); assert.equal(disputed.status, 409); assert.match(disputed.body.error, /dispute/); assert.equal(fake.stripeRefunds.length, 0);
+});
+
+test("Stripe is still checked when the old SumUp key is gone", async () => {
+  const b = await booking(); const { id } = (await recordIt(b.ref)).body.incident;
+  await call("POST", "/owner/unsuccessful-pickups/decision", { id, decision: "partial", amount: 40 });
+  const body = await refundBody(id); const key = env.SUMUP_API_KEY; stripe.get(b.pi)!.refunded = 4000; fake.stripeRefunds = [];
+  env.SUMUP_API_KEY = "";
+  try { const r = await call("POST", "/owner/unsuccessful-pickups/refund", body); assert.equal(r.body.refund?.alreadyRefunded, true, r.raw); assert.equal(fake.stripeRefunds.length, 0); } finally { env.SUMUP_API_KEY = key; }
+});
+
+test("the ordinary form is refused even when the booking store hasn't caught up", async () => {
+  const b = await booking(); const stale = new Map(kvData);
+  await recordIt(b.ref);
+  kvData.clear(); for (const [k, v] of stale) kvData.set(k, v); // an old copy, as another location may see for up to a minute
+  assert.equal((await paid(b.ref)).unsuccessfulPickups, undefined); fake.stripeRefunds = [];
+  assert.equal((await ordinary(b.ref, { actionKind: "cancel_full_refund" }, "stale-1")).status, 409); assert.equal(fake.stripeRefunds.length, 0);
+});
+
+// ---------------------------------------------------------------- keeping the evidence
+
+test("evidence outlives the 45-day, 90-day and 400-day deletions, and holds no link keys", async () => {
+  const b = await booking({ bookerAccessToken: "SECRETBOOKER" }, { pairedToken: "SECRETPAIR" });
+  await KV.put(`track:history:${b.token}`, JSON.stringify([]));
+  const { id } = (await recordIt(b.ref)).body.incident;
+  const stored = (sqlite.prepare("SELECT content FROM unsuccessful_pickup_evidence WHERE incident_id = ?").all(id) as Array<{ content: string }>).map((r) => r.content).join("");
+  assert.doesNotMatch(stored, new RegExp(`SECRET|"${b.token}"`));
+  const sections = (s: { title: string; rows: unknown[] }[]) => JSON.stringify(s.filter((x) => ["Booking", "Emails sent to the customer", "Journey records", "What was reported"].includes(x.title)));
+  const before = (await call("GET", `/owner/unsuccessful-pickups/detail?id=${id}`)).body.incident;
+  // 45 days: the journey job goes. 90 days: the email list goes.
+  for (const k of [...kvData.keys()]) if (k.includes(b.token)) kvData.delete(k);
+  const emails = fake.emails.splice(0);
+  let now = (await call("GET", `/owner/unsuccessful-pickups/detail?id=${id}`)).body.incident;
+  assert.equal(sections(now.report.sections), sections(before.report.sections)); assert.equal(now.evidenceIntact, true);
+  // 400 days: the booking goes too.
+  for (const k of [...kvData.keys()]) if (k.includes(b.ref) || kvData.get(k)!.includes(b.ref)) kvData.delete(k);
+  now = (await call("GET", `/owner/unsuccessful-pickups/detail?id=${id}`)).body.incident;
+  assert.equal(sections(now.report.sections), sections(before.report.sections)); assert.equal((await call("GET", `/owner/unsuccessful-pickups/report.pdf?id=${id}`)).status, 200);
+  fake.emails.push(...emails);
+});
+
+test("kept for 6 years, then removed completely", async () => {
+  const b = await booking(); const { id } = (await recordIt(b.ref)).body.incident;
+  const row = sqlite.prepare("SELECT * FROM unsuccessful_pickups WHERE id = ?").get(id) as Record<string, unknown>;
+  const add = (newId: string, at: string) => {
+    const r = { ...row, id: newId, reference: newId, idempotency_key: newId, payment_reference: newId, created_at: at };
+    sqlite.prepare(`INSERT INTO unsuccessful_pickups (${Object.keys(r).join(",")}) VALUES (${Object.keys(r).map(() => "?").join(",")})`).run(...(Object.values(r) as never[]));
+    sqlite.prepare("INSERT INTO unsuccessful_pickup_events (incident_id, at, actor, kind) VALUES (?, ?, 'owner', 'x')").run(newId, at);
+    sqlite.prepare("INSERT INTO unsuccessful_pickup_evidence (incident_id, stage, kind, part, content, sha256, captured_at) VALUES (?, 'reported', 'booking', 0, 'x', 'x', ?)").run(newId, at);
+  };
+  const years = (n: number, days: number) => { const d = new Date(Date.UTC(2026, 11, 15)); d.setUTCFullYear(d.getUTCFullYear() - n); d.setUTCDate(d.getUTCDate() + days); return d.toISOString(); };
+  add("up_old", years(6, -30)); add("up_recent", years(6, 30));
+  assert.equal(await purgeExpiredIncidents(env.DRIVER_DB, new Date(Date.UTC(2026, 11, 15))), 1);
+  const count = (t: string, i: string) => (sqlite.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE ${t === "unsuccessful_pickups" ? "id" : "incident_id"} = ?`).get(i) as { n: number }).n;
+  for (const t of ["unsuccessful_pickups", "unsuccessful_pickup_events", "unsuccessful_pickup_evidence"]) { assert.equal(count(t, "up_old"), 0, t); assert.equal(count(t, "up_recent"), 1, t); }
+  assert.throws(() => sqlite.exec("DELETE FROM unsuccessful_pickup_evidence WHERE incident_id = 'up_recent'"), /kept for 6 years/);
+});
+
+test("recorded weeks later: original times are untouched and the write-up time is shown as later", async () => {
+  // Same shape as the reference case, recorded 30 days on, then again after the journey job has gone.
+  for (const gone of [false, true]) {
+    const b = await booking(); const keep = JSON.stringify(await paid(b.ref)); const job = JSON.stringify(await getTrackingJob(KV, b.token));
+    if (gone) for (const k of [...kvData.keys()]) if (k.includes(b.token)) kvData.delete(k);
+    const was = clock; clock = new Date(gone ? "2027-02-10T10:00:00Z" : "2027-01-09T10:00:00Z");
+    try {
+      const r = await recordIt(b.ref); assert.equal(r.status, 201, r.raw);
+      const i = r.body.incident; assert.equal(i.scheduledPickupAt, "2026-12-10T08:00:00.000Z"); assert.equal(i.decision, "pending"); assert.equal(i.refundState, "none");
+      const { unsuccessfulPickups, operationalStatus, ...rest } = await paid(b.ref); const { operationalStatus: _o, ...orig } = JSON.parse(keep);
+      assert.deepEqual(JSON.parse(JSON.stringify(rest)), orig, "booking, payment, amendment and their times"); assert.equal(unsuccessfulPickups!.length, 1); assert.equal(operationalStatus, "unsuccessful_pickup");
+      if (!gone) { const now = (await getTrackingJob(KV, b.token)) as unknown as Record<string, unknown>; const o = JSON.parse(job); for (const k of Object.keys(o).filter((x) => /At$/.test(x))) assert.equal(now[k], o[k], k); }
+      const text = JSON.stringify(i.report); assert.match(text, /Booking confirmed: MAT-/); assert.match(text, /1 recorded before/); assert.match(text, /3D Secure: authenticated/);
+      assert.match(text, gone ? /10 Feb 2027/ : /9 Jan 2027/, "recorded date is the real one"); assert.match(text, gone ? /Nobody tapped Arrived/ : /Driver marked as arrived/);
+      assert.ok(i.warnings.some((w: string) => /denied booking isn't a no-show/.test(w))); assert.doesNotMatch(i.notice.preview.text, /no.?show|denie|refund/i);
+    } finally { clock = was; }
+  }
+});
+
+test("a real-shaped booking: one change stored twice counts once, paid by Revolut Pay, driver late", async () => {
+  const at = "2026-12-09T14:52:07.191Z";
+  const b = await booking(
+    {
+      amendmentHistory: [{ amendmentId: "a", changedAt: at, changedBy: "Customer", before: { tripDate: "2026-12-10", tripTime: "09:00", flightNumber: undefined, passengers: 1, amount: 150 }, after: { tripDate: "2026-12-10", tripTime: "08:00", flightNumber: "EZY644", passengers: 1, amount: 150 } }],
+      dateTimeAmendmentHistory: [{ changedAt: at, previousTripDate: "2026-12-10", previousTripTime: "09:00", newTripDate: "2026-12-10", newTripTime: "08:00", changedBy: "Customer", farePreserved: true }],
+    },
+    { arrivedPickupAt: "2026-12-10T08:23:06.000Z" },
+  );
+  stripe.get(b.pi)!.revolut = true;
+  const r = await recordIt(b.ref, { arrivedAt: "2026-12-10T08:23", incidentAt: "2026-12-10T08:40" }); assert.equal(r.status, 201, r.raw);
+  const { report, warnings } = r.body.incident; const rows = report.sections.flatMap((s: { rows: Array<{ label: string; value: string; source?: string }> }) => s.rows) as Array<{ label: string; value: string; source?: string }>;
+  assert.equal(rows.find((x) => x.label === "Changes to the booking")!.value, "1 recorded before this incident");
+  const change = rows.find((x) => x.label.startsWith("Changed "))!; assert.equal(change.value, "Pickup time: 09:00 to 08:00\nFlight: not given to EZY644"); assert.match(change.source!, /the customer, online/);
+  assert.equal(rows.find((x) => x.label === "Paid with")!.value, "Revolut Pay"); assert.ok(!rows.some((x) => x.label === "Card used")); assert.ok(rows.some((x) => /returned no card checks/.test(x.value)));
+  assert.ok(warnings.some((w: string) => /Arrived was tapped 23 minutes after the pickup time/.test(w)), warnings.join()); assert.doesNotMatch(JSON.stringify(report), /private note|customer is owed/);
+  fake.stripeRefunds = []; await call("POST", "/owner/unsuccessful-pickups/decision", { id: r.body.incident.id, decision: "partial", amount: 10 });
+  assert.equal((await call("POST", "/owner/unsuccessful-pickups/refund", await refundBody(r.body.incident.id))).status, 200); assert.equal(fake.stripeRefunds.length, 1);
+});
+
+// ---------------------------------------------------------------- found by the independent review (15 Dec 2026)
+const later = async <T>(minutes: number, run: () => Promise<T>): Promise<T> => { const was = clock; clock = new Date(clock.getTime() + minutes * 60_000); try { return await run(); } finally { clock = was; } };
+const bothFailed = async () => {
+  const b = await booking({ returnJourney: true, amount: 200, outboundFare: 100, returnFare: 100, returnDate: "2026-12-10", returnTime: "08:30" });
+  const out = (await recordIt(b.ref)).body.incident.id as string;
+  const back = await call("POST", "/owner/unsuccessful-pickups", { paymentReference: b.ref, leg: "return", ...form({ arrivedAt: "2026-12-10T08:25", incidentAt: "2026-12-10T09:20" }) }); assert.equal(back.status, 201, back.raw);
+  return { b, out, ret: back.body.incident.id as string };
+};
+const decideIt = (id: string, decision: string, amount?: number) => call("POST", "/owner/unsuccessful-pickups/decision", { id, decision, amount });
+const sendIt = async (id: string) => call("POST", "/owner/unsuccessful-pickups/refund", await refundBody(id));
+const show = async (id: string) => (await call("GET", `/owner/unsuccessful-pickups/detail?id=${id}`)).body.incident;
+const amounts = () => fake.stripeRefunds.map((r) => r.amount);
+
+test("review 1: each journey's refund is paid in full, whatever else is refunded on the booking", async () => {
+  const { b, out, ret } = await bothFailed();
+  assert.equal((await decideIt(out, "partial", 50)).status, 200); assert.equal((await decideIt(ret, "partial", 50)).status, 200);
+  fake.stripeRefunds = [];
+  assert.equal((await sendIt(out)).status, 200);
+  const soon = await sendIt(ret); assert.equal(soon.status, 409); assert.match(soon.body.error, /Wait two minutes/, "Stripe merges equal refunds within a minute");
+  await later(3, async () => { const r = await sendIt(ret); assert.equal(r.status, 200, r.raw); });
+  assert.deepEqual(amounts(), [5000, 5000]); assert.equal((await show(out)).money.incidentRefunded, 50); assert.equal((await show(ret)).money.incidentRefunded, 50); assert.equal((await paid(b.ref)).amountRefunded, 100);
+  // Other journey cancelled with its own refund after the decision was saved.
+  const c = await booking({ returnJourney: true, amount: 200, outboundFare: 100, returnFare: 100 }); const id = (await recordIt(c.ref)).body.incident.id;
+  await decideIt(id, "partial", 60); fake.stripeRefunds = [];
+  assert.equal(((await (await ordinary(c.ref, { actionKind: "cancel_leg_partial_refund", cancelLeg: "return", trackingToken: c.returnToken, amount: 100 }, "rv1")).json()) as { ok: boolean }).ok, true);
+  const r = await sendIt(id); assert.equal(r.status, 200, r.raw); assert.deepEqual(amounts(), [10000, 6000]);
+  // "Full" follows what is left instead of asking for more than there is.
+  const d = await booking({ returnJourney: true, amount: 200, outboundFare: 100, returnFare: 100 }); const did = (await recordIt(d.ref)).body.incident.id;
+  await decideIt(did, "full"); fake.stripeRefunds = [];
+  await ordinary(d.ref, { actionKind: "cancel_leg_partial_refund", cancelLeg: "return", trackingToken: d.returnToken, amount: 80 }, "rv2");
+  assert.equal((await sendIt(did)).status, 200); assert.deepEqual(amounts(), [8000, 12000]); assert.equal(stripe.get(d.pi)!.refunded, 20000);
+});
+
+test("review 2: a declined refund never locks the booking", async () => {
+  const b = await booking(); const { id } = (await recordIt(b.ref)).body.incident;
+  await decideIt(id, "partial", 40); fake.stripeRefunds = []; fake.stripeFails = true;
+  assert.notEqual((await sendIt(id)).status, 200); fake.stripeFails = false;
+  assert.equal((await decideIt(id, "partial", 30)).status, 409, "a minute to be sure of Stripe's answer");
+  await later(2, async () => { assert.equal((await decideIt(id, "partial", 30)).status, 200); const r = await sendIt(id); assert.equal(r.status, 200, r.raw); });
+  assert.deepEqual(amounts(), [3000]);
+  // The same after a correction: the ordinary form works again.
+  const c = await booking(); const cid = (await recordIt(c.ref)).body.incident.id; await decideIt(cid, "partial", 40); fake.stripeFails = true; await sendIt(cid); fake.stripeFails = false; fake.stripeRefunds = [];
+  await later(2, async () => { const k = await correctIt(cid); assert.equal(k.status, 200, k.raw); assert.equal((await ordinary(c.ref, { actionKind: "cancel_full_refund" }, "rv3")).status, 200); });
+  assert.deepEqual(amounts(), [10000]);
+});
+
+test("review 3: Stripe refunds but its reply is lost: counted, never repeated, and recorded truthfully", async () => {
+  const b = await booking(); const { id } = (await recordIt(b.ref)).body.incident;
+  await decideIt(id, "partial", 40); fake.stripeRefunds = []; fake.stripeLosesReply = true;
+  assert.notEqual((await sendIt(id)).status, 200); fake.stripeLosesReply = false; assert.deepEqual(amounts(), [4000]);
+  await later(2, async () => {
+    const no = await decideIt(id, "no_refund"); assert.equal(no.status, 409, no.raw); assert.match(no.body.error, /£40\.00 has already been refunded/);
+    const r = await sendIt(id); assert.equal(r.body.refund?.alreadyRefunded, true, r.raw); assert.deepEqual(amounts(), [4000]); assert.equal((await show(id)).money.incidentRefunded, 40);
+    await decideIt(id, "full"); const rest = await sendIt(id); assert.equal(rest.status, 200, rest.raw); assert.deepEqual(amounts(), [4000, 6000]); assert.equal((await show(id)).money.incidentRefunded, 100);
+  });
+  const c = await booking(); const cid = (await recordIt(c.ref)).body.incident.id; await decideIt(cid, "partial", 40); fake.stripeLosesReply = true; await sendIt(cid); fake.stripeLosesReply = false;
+  await later(2, async () => {
+    const k = await correctIt(cid); assert.equal(k.status, 409); assert.equal(k.body.needsAcknowledgement, true);
+    const ok = await correctIt(cid, { acknowledgeSent: true }); assert.equal(ok.status, 200, ok.raw); assert.equal(ok.body.incident.correction.refunded_pence, 4000);
+  });
+});
+
+test("review 4: an open offer to drivers is withdrawn, and can't be accepted on a closed journey", async () => {
+  const b = await booking();
+  const offer = (id: string) => sqlite.prepare("INSERT INTO job_offers (id, booking_reference, leg, mode, trip_date, status, expires_at, created_at) VALUES (?, ?, 'outbound', 'fixed', '2026-12-10', 'open', '2099-01-01T00:00:00Z', 'x')").run(id, b.ref);
+  offer("rv-offer"); const r = await recordIt(b.ref); assert.match(r.body.incident.closing.driverJob.note, /withdrawn/);
+  assert.equal((sqlite.prepare("SELECT status FROM job_offers WHERE id = 'rv-offer'").get() as { status: string }).status, "withdrawn"); assert.equal(liveJobs(b.ref).length, 0);
+  assert.match(readFileSync("workers/addresses/src/driver-jobs.ts", "utf8"), /async function confirmJob[\s\S]{0,1600}This journey has been closed\./);
+});
+
+test("review 5: a diary mark left by an earlier incident is never reported as finished", async () => {
+  const b = await booking(); const ev = () => calendarEvents.get(b.ids[0])!; const title = ev().summary;
+  const one = (await recordIt(b.ref)).body.incident.id; fake.calendarFails = true; assert.equal((await correctIt(one)).body.incident.needsFinishing, true); fake.calendarFails = false;
+  const two = (await recordIt(b.ref)).body.incident; assert.equal(two.needsFinishing, false); assert.equal(ev().summary, `UNSUCCESSFUL PICKUP — ${title}`, "marked once"); assert.match(String(ev().description), new RegExp(two.reference));
+  const done = await correctIt(two.id); assert.equal(done.body.incident.needsFinishing, false, done.raw); assert.equal(ev().summary, title); assert.equal(ev().transparency, "opaque");
+});
+
+test("review 6: an incident marker lost from the booking is noticed and can be put back", async () => {
+  const b = await booking(); const clean = await paid(b.ref); const { id } = (await recordIt(b.ref)).body.incident;
+  for (const [k, v] of kvData) if (v.includes(b.ref) && v.includes("unsuccessfulPickups")) kvData.set(k, JSON.stringify({ ...JSON.parse(v), unsuccessfulPickups: undefined, operationalStatus: clean.operationalStatus }));
+  await later(5, async () => { assert.equal((await show(id)).needsFinishing, true); assert.equal((await call("POST", "/owner/unsuccessful-pickups/close", { id })).body.incident.needsFinishing, false); });
+  assert.equal((await paid(b.ref)).operationalStatus, "unsuccessful_pickup");
+});
+
+test("review 7: who is emailed. Other journey cancelled: yes. Refund from an incident: no. Customer sees Closed, not Cancelled", async () => {
+  const b = await booking({ returnJourney: true, amount: 200, outboundFare: 100, returnFare: 100 }); const { id } = (await recordIt(b.ref)).body.incident;
+  const tries = () => fake.outbound.filter((u) => /mailchannels|resend|web3forms|formsubmit/i.test(u)).length;
+  await decideIt(id, "partial", 20); assert.equal((await sendIt(id)).status, 200); assert.equal((await paid(b.ref)).refundHistory!.at(-1)!.customerEmailStatus, "skipped");
+  const before = tries(); const c = (await (await ordinary(b.ref, { actionKind: "cancel_leg_partial_refund", cancelLeg: "return", trackingToken: b.returnToken, amount: 50 }, "rv7")).json()) as { ok: boolean }; assert.equal(c.ok, true);
+  assert.notEqual((await paid(b.ref)).refundHistory!.at(-1)!.customerEmailStatus, "skipped", "the customer's cancellation email is attempted"); assert.ok(tries() > before);
+  assert.equal(customerBookingStatus((await paid(b.ref)), clock), "closed");
+});
+
+test("the database update leaves every existing row alone, and the previous version still runs on it", async () => {
+  const dir = "workers/addresses/migrations/driver-db/";
+  const db = new DatabaseSync(":memory:");
+  for (const f of readdirSync(dir).sort().filter((x) => x < "0007")) db.exec(readFileSync(dir + f, "utf8"));
+  db.exec("INSERT INTO drivers (id, name, email, status, created_at, updated_at) VALUES ('m1', 'A', 'a@example.invalid', 'approved', 'x', 'x'); INSERT INTO job_offers (id, booking_reference, leg, mode, trip_date, status, expires_at, created_at) VALUES ('mo', 'r', 'outbound', 'direct', '2026-12-10', 'assigned', 'x', 'x'); INSERT INTO driver_jobs (id, offer_id, booking_reference, leg, driver_id, fee_pence, trip_date, created_at) VALUES ('mj', 'mo', 'r', 'outbound', 'm1', 4500, '2026-12-10', 'x');");
+  const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>).map((t) => t.name);
+  const schema = () => JSON.stringify(db.prepare("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'unsuccessful%' AND name <> 'driver_jobs' AND tbl_name NOT LIKE 'unsuccessful%' ORDER BY name").all());
+  const before = [schema(), ...tables.map((t) => JSON.stringify(db.prepare(`SELECT * FROM ${t}`).all()))];
+  db.exec(readFileSync(`${dir}0007_unsuccessful_pickups.sql`, "utf8"));
+  assert.deepEqual([schema(), ...tables.map((t) => JSON.stringify(db.prepare(`SELECT * FROM ${t}`).all().map((r) => { const { closed_as, ...o } = r as Record<string, unknown>; return o; })))], before);
+  db.exec("UPDATE driver_jobs SET status = 'on_the_way' WHERE id = 'mj'"); // what the previous version writes
+  assert.doesNotMatch(readFileSync(`${dir}0007_unsuccessful_pickups.sql`, "utf8").replace(/--.*$/gm, "").replace(/BEFORE (UPDATE|DELETE)[\s\S]*?END;/g, ""), /\b(DROP|DELETE|UPDATE|RENAME)\b/i, "additive only");
 });
 
 test("before the database update is applied, routes say so and nothing else breaks", async () => {

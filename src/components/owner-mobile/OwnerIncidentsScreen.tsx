@@ -26,6 +26,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : "Something wen
 function stateChip(i: IncidentSummary): { label: string; tone: string } {
   if (i.state === "awaiting_review") return { label: "Needs review", tone: styles.red };
   if (i.state === "dismissed") return { label: "Dismissed", tone: styles.grey };
+  if (i.state === "corrected") return i.needsFinishing ? { label: "Not finished", tone: styles.red } : { label: "Corrected", tone: styles.grey };
   if (i.needsFinishing) return { label: "Not finished", tone: styles.red };
   if (i.refundState === "failed") return { label: "Refund failed", tone: styles.red };
   if (i.refundState === "refunded") return { label: i.decision === "partial" ? "Part refunded" : "Refunded", tone: styles.green };
@@ -77,7 +78,7 @@ export default function OwnerIncidentsScreen({
     );
   }
   if (screen.kind === "detail") {
-    return <DetailScreen key={screen.id} ownerKey={ownerKey} id={screen.id} onBack={() => (start.kind === "list" ? setScreen({ kind: "list" }) : onBack())} onChanged={onChanged} onToast={onToast} />;
+    return <DetailScreen key={screen.id} ownerKey={ownerKey} id={screen.id} onBack={() => (start.kind === "list" ? setScreen({ kind: "list" }) : onBack())} onChanged={onChanged} onToast={onToast} onRecordAgain={(i) => setScreen({ kind: "record", paymentReference: i.paymentReference, leg: i.leg, customerName: i.customerName })} />;
   }
   return <ListScreen ownerKey={ownerKey} onBack={onBack} onOpen={(id) => setScreen({ kind: "detail", id })} />;
 }
@@ -157,17 +158,18 @@ function RecordScreen({ ownerKey, ownerName, subject, onBack, onSaved, onOpenExi
 const BASIS_TONE: Record<ReportBasis, string> = { verified: styles.green, reported: styles.amber, decision: styles.blue, limits: styles.grey };
 
 const HISTORY_LABELS: Record<string, string> = {
-  reported: "Reported by the driver", recorded_and_closed: "Recorded and closed", confirmed: "Confirmed by you", dismissed: "Report dismissed", closing_steps: "Job, booking and diary updated",
+  reported: "Reported by the driver", recorded_and_closed: "Recorded and closed", confirmed: "Confirmed by you", corrected: "Corrected: closed by mistake", dismissed: "Report dismissed", closing_steps: "Job, booking and diary updated",
   refund_decision: "Refund decision", refund_requested: "Refund requested", refund_sent: "Refund sent", refund_failed: "Refund failed", refund_already_covered: "Already refunded, nothing sent",
   report_downloaded: "Evidence report downloaded", private_note: "Private note", customer_message_approved: "Customer message approved", customer_message_sent: "Customer message sent", customer_message_queued: "Customer message queued", customer_message_failed: "Customer message failed",
 };
 function historyDetail(kind: string, d: Record<string, unknown>): string {
   if (kind === "refund_decision") return [REFUND_DECISION_LABELS[d.decision as RefundDecision], typeof d.amount === "number" ? pounds(d.amount) : "", d.note].filter(Boolean).join(" · ");
-  if (typeof d.amount === "number") return pounds(d.amount);
+  if (kind === "corrected") return String(d.reason ?? "");
+  if (typeof d.amount === "number") return kind === "refund_already_covered" ? `${pounds(d.amount)}, found in Stripe` : pounds(d.amount);
   return String(d.note ?? d.error ?? d.detail ?? "");
 }
 
-function DetailScreen({ ownerKey, id, onBack, onChanged, onToast }: { ownerKey: string; id: string; onBack: () => void; onChanged: () => void; onToast: (t: string) => void }) {
+function DetailScreen({ ownerKey, id, onBack, onChanged, onToast, onRecordAgain }: { ownerKey: string; id: string; onBack: () => void; onChanged: () => void; onRecordAgain: (incident: IncidentDetail) => void; onToast: (t: string) => void }) {
   const [incident, setIncident] = useState<IncidentDetail | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
@@ -228,7 +230,8 @@ function DetailScreen({ ownerKey, id, onBack, onChanged, onToast }: { ownerKey: 
             <button type="button" className={styles.primaryButton} disabled={Boolean(busy)} onClick={() => run("finish", () => ownerIncidents.close(ownerKey, id, ""), "Finished")}>{busy === "finish" ? "Trying…" : "Try again"}</button>
           </div>
         ) : null}
-        {incident.warnings.length ? (
+        {incident.state === "corrected" ? <CorrectedCard incident={incident} busy={busy} run={run} ownerKey={ownerKey} onRecordAgain={onRecordAgain} /> : null}
+        {incident.state !== "corrected" && incident.warnings.length ? (
           <div className={`${styles.notice} ${styles.amber}`} style={{ display: "grid", gap: 6 }}>
             <b>Worth checking. Only you see this.</b>
             {incident.warnings.map((w) => <span key={w} style={{ fontWeight: 500 }}>{w}</span>)}
@@ -238,6 +241,7 @@ function DetailScreen({ ownerKey, id, onBack, onChanged, onToast }: { ownerKey: 
         {incident.state === "closed" ? <NoticeCard incident={incident} busy={busy} run={run} ownerKey={ownerKey} /> : null}
         <ReportCard incident={incident} ownerKey={ownerKey} onError={setError} onDownloaded={load} />
         <NotesCard incident={incident} busy={busy} run={run} ownerKey={ownerKey} />
+        {incident.state === "closed" ? <CorrectCard incident={incident} busy={busy} run={run} ownerKey={ownerKey} /> : null}
       </main>
     </>
   );
@@ -284,6 +288,67 @@ function ReviewCard({ incident, busy, run, ownerKey }: CardProps) {
           <button type="button" className={styles.secondaryButton} onClick={() => setMode("dismiss")}>Dismiss this report</button>
         </>
       )}
+    </div>
+  );
+}
+
+/** Closed by mistake: a reason and the owner key put the journey back. Nothing is deleted. */
+function CorrectCard({ incident, busy, run, ownerKey }: CardProps) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [key, setKey] = useState("");
+  const [acknowledged, setAcknowledged] = useState(false);
+  const refunded = incident.money?.incidentRefunded ?? 0;
+  const told = Boolean(incident.notice.last && incident.notice.last.status !== "failed");
+  const needsTick = refunded > 0 || told;
+  const ready = reason.trim().length >= 10 && key.trim() && (!needsTick || acknowledged);
+  return (
+    <div className={`${styles.card} ${styles.cardPad}`} style={{ display: "grid", gap: 12 }} data-incident-correct>
+      <h2 className={styles.sectionTitle}>Closed by mistake?</h2>
+      {!open ? (
+        <button type="button" className={styles.secondaryButton} onClick={() => setOpen(true)} data-incident-open-correct>Correct this incident</button>
+      ) : (
+        <>
+          <p style={bodyText}>The journey, the driver&apos;s job and the diary entry go back to how they were. This report and its history are kept, marked as corrected.</p>
+          <p style={bodyText}>If the pickup did fail but a detail is wrong, correct this one, then record it again.</p>
+          <label style={{ display: "grid", gap: 6, fontSize: 14, fontWeight: 800 }}>
+            What was wrong?
+            <textarea style={{ ...input, padding: 12 }} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={1000} />
+          </label>
+          {needsTick ? (
+            <label style={{ display: "flex", gap: 10, alignItems: "flex-start", fontSize: 14, minHeight: 44 }}>
+              <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} style={{ width: 20, height: 20, accentColor: "#B42318", flexShrink: 0 }} />
+              <span>I know this can&apos;t undo {[refunded > 0 ? `the ${pounds(refunded)} already refunded` : "", told ? "the message already sent to the customer" : ""].filter(Boolean).join(" or ")}</span>
+            </label>
+          ) : null}
+          <label style={{ display: "grid", gap: 6, fontSize: 14, fontWeight: 800 }}>
+            Re-enter your owner key
+            <input type="password" autoComplete="off" style={input} value={key} onChange={(e) => setKey(e.target.value)} />
+          </label>
+          <button type="button" className={styles.dangerButton} style={{ minHeight: 52, opacity: ready && !busy ? 1 : 0.5 }} disabled={Boolean(busy) || !ready} data-incident-send-correct
+            onClick={async () => { await run("correct", () => ownerIncidents.correct(ownerKey, incident.id, reason.trim(), key, acknowledged), "Incident corrected"); setKey(""); }}>
+            {busy === "correct" ? "Correcting…" : "Correct and put the job back"}
+          </button>
+          <button type="button" className={styles.secondaryButton} disabled={Boolean(busy)} onClick={() => setOpen(false)}>Cancel</button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function CorrectedCard({ incident, busy, run, ownerKey, onRecordAgain }: CardProps & { onRecordAgain: (incident: IncidentDetail) => void }) {
+  const steps = Object.values(incident.closing);
+  const failed = steps.filter((s) => s && !s.ok);
+  const notes = steps.filter((s) => s?.ok && s.note).map((s) => s!.note!);
+  return (
+    <div className={`${styles.card} ${styles.cardPad}`} style={{ display: "grid", gap: 10, border: failed.length ? "2px solid #D92D20" : undefined }} data-incident-corrected>
+      <h2 className={styles.sectionTitle}>{failed.length ? "Corrected, but one step didn\u2019t finish" : "Corrected. The job is active again."}</h2>
+      <p style={bodyText}>You corrected this {when(incident.correction?.at)}. Reason: {incident.correction?.reason}</p>
+      {failed.length ? <p style={bodyText}>{failed.map((s) => s?.note).filter(Boolean).join(" ")}</p> : null}
+      {notes.length ? <p style={small}>{notes.join(". ")}</p> : null}
+      {incident.correction && incident.correction.refunded_pence > 0 ? <p style={small}>{pounds(incident.correction.refunded_pence / 100)} had already been refunded and stays refunded.</p> : null}
+      {failed.length ? <button type="button" className={styles.primaryButton} disabled={Boolean(busy)} onClick={() => run("finish", () => ownerIncidents.correct(ownerKey, incident.id, "", "", false), "Finished")}>{busy === "finish" ? "Trying…" : "Try again"}</button> : null}
+      <button type="button" className={styles.secondaryButton} disabled={Boolean(busy)} onClick={() => onRecordAgain(incident)} data-incident-record-again>Record this pickup again</button>
     </div>
   );
 }
@@ -341,7 +406,7 @@ function MoneyCard({ incident, busy, run, ownerKey }: CardProps) {
       {!editing && toSend ? (
         sending ? (
           <div style={{ display: "grid", gap: 10, padding: 14, borderRadius: 14, border: "2px solid #D92D20" }} data-incident-refund>
-            <p style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>Send {pounds(incident.decisionAmount ?? 0)} back to the customer&apos;s card?</p>
+            <p style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>Send {pounds(incident.decisionAmount ?? 0)} back to the customer?</p>
             <p style={bodyText}>This moves real money and can&apos;t be undone. The booking stays an unsuccessful pickup, and the customer isn&apos;t emailed.</p>
             <label style={{ display: "flex", gap: 10, alignItems: "flex-start", fontSize: 14, minHeight: 44 }}>
               <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} style={{ width: 20, height: 20, accentColor: "#B42318", flexShrink: 0 }} />
@@ -479,7 +544,7 @@ function NotesCard({ incident, busy, run, ownerKey }: CardProps) {
       <p style={small}>Only you see this. It isn&apos;t in the report or any email.</p>
       {incident.privateNotes ? <p style={{ ...bodyText, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{incident.privateNotes}</p> : null}
       <div style={{ display: "grid", gap: 8 }}>
-        {incident.history.filter((h) => h.kind !== "closing_steps").map((h, n) => (
+        {incident.history.filter((h) => h.kind !== "closing_steps" && h.kind !== "reopening_steps").map((h, n) => (
           <div key={n} style={{ display: "grid", gap: 1, borderLeft: "3px solid #DCE3EC", paddingLeft: 10 }}>
             <span style={{ fontSize: 14, fontWeight: 700 }}>{HISTORY_LABELS[h.kind] ?? h.kind}</span>
             {historyDetail(h.kind, h.detail) ? <span style={{ ...bodyText, fontSize: 13, overflowWrap: "anywhere" }}>{historyDetail(h.kind, h.detail)}</span> : null}

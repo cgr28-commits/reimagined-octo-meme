@@ -699,6 +699,10 @@ export async function processBookingRefundOrCancel(
   // Closed as an unsuccessful pickup: the money is decided on the incident, so the ordinary
   // cancel / refund form can neither cancel it (that would rewrite the outcome and the diary) nor
   // refund it a second time. The other journey of a return can still be cancelled on its own.
+  if (options.unsuccessfulPickupId && !record.unsuccessfulPickups?.some((m) => m.incidentId === options.unsuccessfulPickupId)) {
+    // The incident was corrected (or never closed): its refund step has no authority over this booking.
+    return { ok: false, paymentReference, error: "That unsuccessful pickup is no longer on this booking, so nothing was refunded." };
+  }
   if (record.unsuccessfulPickups?.length) {
     const otherLegCancel = isLegCancel && cancelLeg && !legWasUnsuccessful(record, cancelLeg);
     const fromDecision =
@@ -2610,6 +2614,27 @@ export async function handleRefundRequest(
         actionKind === "full_refund_keep_active" ||
         actionKind === "full_refund_and_cancel" ||
         actionKind === "mark_external_refund";
+
+  // The booking store can be up to a minute behind; the incident database is not. So a pickup closed
+  // moments ago on another screen still can't be cancelled or refunded from the ordinary form.
+  const incidentDb = (env as { DRIVER_DB?: D1Database }).DRIVER_DB;
+  if (incidentDb && !internal.unsuccessfulPickupId) {
+    try {
+      const closed = (
+        await incidentDb.prepare("SELECT leg, reference FROM unsuccessful_pickups WHERE payment_reference = ? AND state = 'closed'").bind(paymentReference).all<{ leg: string; reference: string }>()
+      ).results;
+      if (closed?.length && !(actionKind === "cancel_leg_partial_refund" && cancelLeg && !closed.some((c) => c.leg === cancelLeg))) {
+        return json(
+          { ok: false, paymentReference, error: `This booking has an unsuccessful pickup (${closed[0].reference}). Open that incident to record the refund decision and send any refund.` },
+          409,
+          origin,
+        );
+      }
+    } catch (error) {
+      // Before the database update exists, or if it can't be read, the check inside the refund engine still applies.
+      console.warn("unsuccessful-pickup check skipped", error instanceof Error ? error.message : error);
+    }
+  }
 
   // Guard: refund-test UI may only touch isRefundTest records; normal UI must not.
   if (paidBookingStoreConfigured(env.TRACKING_STORE)) {

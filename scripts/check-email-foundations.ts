@@ -1002,6 +1002,13 @@ async function main() {
     .split("\n")
     .filter(Boolean)
     .sort();
+  {
+    // That file is allowed for one type only. It must never send as a type that is already live.
+    const wiring = readFileSync("workers/addresses/src/unsuccessful-pickups-wiring.ts", "utf8");
+    assert.deepEqual(wiring.match(/\btype: [^,\n]+/g), ["type: UNSUCCESSFUL_PICKUP_EMAIL_TYPE"], "unsuccessful pickups send only their own type");
+    assert.match(wiring, /journeyEmailLive\(env, UNSUCCESSFUL_PICKUP_EMAIL_TYPE, to\)/, "and only when that type is live");
+    assert.match(readFileSync("shared/unsuccessful-pickup-email.ts", "utf8"), /UNSUCCESSFUL_PICKUP_EMAIL_TYPE = "unsuccessful_pickup_notice"/);
+  }
   assert.deepEqual(
     users,
     [

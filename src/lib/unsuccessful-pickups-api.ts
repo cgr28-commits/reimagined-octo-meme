@@ -7,11 +7,12 @@ import type { IncidentReport } from "../../shared/unsuccessful-pickup-report";
 export type IncidentSummary = {
   id: string; reference: string; bookingReference: string; paymentReference: string; leg: PickupLeg; customerName: string; pickup: string; dropoff: string;
   reason: UnsuccessfulPickupReason; reasonLabel: string; reportedBy: "owner" | "driver"; reporterName: string; driverName: string; scheduledPickupAt: string; createdAt: string;
-  state: "awaiting_review" | "closed" | "dismissed"; decision: RefundDecision; refundState: "none" | "processing" | "refunded" | "failed"; needsFinishing: boolean;
+  state: "awaiting_review" | "closed" | "dismissed" | "corrected"; correctedAt: string | null; decision: RefundDecision; refundState: "none" | "processing" | "refunded" | "failed"; needsFinishing: boolean;
 };
 export type IncidentDetail = IncidentSummary & {
   privateNotes: string;
   closing: Partial<Record<"journey" | "booking" | "driverJob" | "calendar", { ok: boolean; note?: string }>>;
+  correction: { at: string; reason: string; decision: RefundDecision; refunded_pence: number; customer_message: string } | null;
   reviewedAt: string | null;
   evidenceIntact: boolean;
   warnings: string[];
@@ -47,6 +48,9 @@ export const ownerIncidents = {
   record: (key: string, paymentReference: string, leg: PickupLeg, body: IncidentFormBody) => request<WithIncident>(BASE, { headers: owner(key), body: { ...body, paymentReference, leg } }),
   close: (key: string, id: string, note: string) => request<WithIncident>(`${BASE}/close`, { headers: owner(key), body: { id, note } }),
   dismiss: (key: string, id: string, note: string) => request<WithIncident>(`${BASE}/dismiss`, { headers: owner(key), body: { id, note } }),
+  /** Puts the journey back after an incident was closed by mistake. Called again, it only finishes failed steps. */
+  correct: (key: string, id: string, reason: string, confirmOwnerKey: string, acknowledgeSent: boolean) =>
+    request<WithIncident>(`${BASE}/correct`, { headers: owner(key), body: { id, reason, confirmOwnerKey, acknowledgeSent } }),
   note: (key: string, id: string, note: string) => request<WithIncident>(`${BASE}/note`, { headers: owner(key), body: { id, note } }),
   decide: (key: string, id: string, decision: RefundDecision, amount: number | null, note: string) => request<WithIncident>(`${BASE}/decision`, { headers: owner(key), body: { id, decision, amount, note } }),
   refund: (key: string, id: string, decisionSeq: number, confirmOwnerKey: string) =>

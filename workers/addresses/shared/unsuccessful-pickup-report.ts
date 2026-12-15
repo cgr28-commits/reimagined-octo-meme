@@ -32,6 +32,8 @@ export type ProcessorFacts = {
   capturedGbp: number;
   refundedGbp: number;
   paidAt: string;
+  /** How it was paid, for example "Card" or "Revolut Pay". */
+  method?: string;
   card?: string;
   wallet?: string;
   threeDSecure?: string;
@@ -72,8 +74,9 @@ export type IncidentForReport = {
   device: { lat: number; lng: number; accuracyMetres: number | null } | null;
   evidenceSha256: string;
   createdAt: string;
-  state: "awaiting_review" | "closed" | "dismissed";
+  state: "awaiting_review" | "closed" | "dismissed" | "corrected";
   reviewedAt: string;
+  correctedAt: string;
   decision: RefundDecision;
   decisionAmountGbp: number | null;
   decisionAt: string;
@@ -97,6 +100,28 @@ const minutes = (n: number) => `${n} minute${n === 1 ? "" : "s"}`;
 
 function metres(a: { lat: number; lng: number }, lat?: number | null, lng?: number | null): number | null {
   return typeof lat === "number" && typeof lng === "number" ? Math.round(haversineMeters(a.lat, a.lng, lat, lng)) : null;
+}
+
+const CHANGE_LABELS: Record<string, string> = {
+  tripDate: "Pickup date", tripTime: "Pickup time", returnDate: "Return date", returnTime: "Return time", pickupLabel: "Pickup", dropoffLabel: "Drop-off", passengers: "Passengers", suitcases: "Suitcases",
+  childSeats: "Child seats", vehicle: "Vehicle", flightNumber: "Flight", returnFlightNumber: "Return flight", customerName: "Name", customerEmail: "Email", mobileNumber: "Mobile",
+};
+
+/** A date or time change is stored in two lists at once, so it is matched up and counted once. */
+export function bookingChanges(b: Pick<PaidBookingRecord, "amendmentHistory" | "dateTimeAmendmentHistory">): Array<{ at: string; by: string; lines: string[] }> {
+  const shown = (v: unknown) => (v === undefined || v === null || v === "" ? "not given" : String(v));
+  const full = (b.amendmentHistory ?? []).map((a) => ({
+    at: a.changedAt,
+    by: a.changedBy,
+    lines: Object.entries(CHANGE_LABELS)
+      .filter(([k]) => (k in (a.before ?? {}) || k in (a.after ?? {})) && shown(a.before?.[k]) !== shown(a.after?.[k]))
+      .map(([k, label]) => `${label}: ${shown(a.before?.[k])} to ${shown(a.after?.[k])}`),
+  }));
+  const close = (x: string, y: string) => Math.abs(Date.parse(x) - Date.parse(y)) < 5000;
+  const dateOnly = (b.dateTimeAmendmentHistory ?? [])
+    .filter((d) => !full.some((f) => close(f.at, d.changedAt)))
+    .map((d) => ({ at: d.changedAt, by: d.changedBy, lines: [`Pickup: ${d.previousTripDate} ${d.previousTripTime} to ${d.newTripDate} ${d.newTripTime}`] }));
+  return [...full, ...dateOnly].sort((x, y) => x.at.localeCompare(y.at));
 }
 
 export function buildIncidentReport(input: {
@@ -131,14 +156,16 @@ export function buildIncidentReport(input: {
   if (b.termsAcceptedAt) {
     booking.push({ label: "Terms accepted", value: `${when(b.termsAcceptedAt)}${b.termsVersion ? ` (Terms version: ${b.termsVersion})` : ""}`, source: "Recorded at checkout" });
   } else missing.push("No record of when the Terms were accepted is stored on this booking.");
-  const amendments = (b.amendmentHistory ?? []).length + (b.dateTimeAmendmentHistory ?? []).length;
-  booking.push({ label: "Changes to the booking", value: amendments ? `${amendments} recorded change${amendments === 1 ? "" : "s"} before this incident` : "None recorded" });
+  const changes = bookingChanges(b);
+  booking.push({ label: "Changes to the booking", value: changes.length ? `${changes.length} recorded before this incident` : "None recorded" });
+  for (const c of changes) booking.push({ label: `Changed ${when(c.at)}`, value: c.lines.join("\n") || "Details confirmed with no change to the journey", source: `Recorded as made by ${c.by === "Customer" ? "the customer, online" : c.by === "Owner" ? "the business" : "the system"}` });
 
   const payment: ReportRow[] = [
     { label: "Paid by customer", value: money(grossAmountCollectedOf(money_)), source: "Booking payment record" },
   ];
   if (processor) {
     payment.push({ label: `${processor.provider} payment`, value: `${processor.paymentId}\nStatus: ${processor.status} · ${money(processor.capturedGbp)} collected${processor.mode === "test" ? " · TEST MODE" : ""}`, source: `${processor.provider} record read ${when(processor.checkedAt)}` });
+    if (processor.method && processor.method !== "Card") payment.push({ label: "Paid with", value: processor.method, source: `Returned by ${processor.provider}` });
     if (processor.card) payment.push({ label: "Card used", value: [processor.card, processor.wallet].filter(Boolean).join(" · ") });
     const checks = [
       processor.threeDSecure && `3D Secure: ${processor.threeDSecure}`,
@@ -147,6 +174,7 @@ export function buildIncidentReport(input: {
       processor.riskLevel && `Risk level: ${processor.riskLevel}`,
     ].filter(Boolean) as string[];
     if (checks.length) payment.push({ label: "Card checks", value: checks.join("\n"), source: `Results returned by ${processor.provider}` });
+    if (!processor.threeDSecure && !processor.cvcCheck && !processor.postcodeCheck) missing.push(`${processor.provider} returned no card checks (3D Secure, security code or postcode) for this payment.`);
     if (processor.disputed) payment.push({ label: "Dispute", value: "This payment is marked as disputed" });
   } else missing.push("The payment processor could not be asked about this payment when the report was made.");
   const refunded = amountActuallyRefundedOf(money_);
@@ -209,7 +237,7 @@ export function buildIncidentReport(input: {
   ];
 
   const decision: ReportRow[] = [
-    { label: "Incident", value: i.state === "closed" ? `Confirmed by the owner ${when(i.reviewedAt)}` : i.state === "dismissed" ? `Not upheld by the owner ${when(i.reviewedAt)}` : "Waiting for the owner's review" },
+    { label: "Incident", value: i.state === "closed" ? `Confirmed by the owner ${when(i.reviewedAt)}` : i.state === "corrected" ? `Closed ${when(i.reviewedAt)}, then withdrawn by the owner ${when(i.correctedAt)} as recorded by mistake. This report is kept for the record and should not be relied on as an unsuccessful pickup.` : i.state === "dismissed" ? `Not upheld by the owner ${when(i.reviewedAt)}` : "Waiting for the owner's review" },
     { label: "Refund decision", value: `${REFUND_DECISION_LABELS[i.decision]}${i.decision === "partial" && i.decisionAmountGbp != null ? ` (${money(i.decisionAmountGbp)})` : ""}${i.decisionAt ? `, recorded ${when(i.decisionAt)}` : ""}` },
   ];
 
@@ -225,7 +253,7 @@ export function buildIncidentReport(input: {
       basis: "limits",
       rows: [
         ...missing.map((value) => ({ label: "Not available", value })),
-        { label: "Identity", value: "These records do not prove who was at the pickup address or who was using the card." },
+        { label: "Identity", value: "These records do not prove who was at the pickup address or who made the booking or the payment." },
         { label: "Outcome", value: "This is supporting evidence. It does not decide any payment dispute." },
       ],
     },
@@ -234,7 +262,7 @@ export function buildIncidentReport(input: {
     title: "Unsuccessful pickup: incident evidence report",
     reference: i.reference,
     generatedAt: input.generatedAt,
-    summary: `${UNSUCCESSFUL_PICKUP_REASON_LABELS[i.reason]} · ${formatUkDateTime(isReturn ? b.returnDate ?? "" : b.tripDate, isReturn ? b.returnTime ?? "" : b.tripTime, { withZoneLabel: false })} · Booking ${b.customerReference || b.paymentReference}`,
+    summary: `${i.state === "corrected" ? "WITHDRAWN · " : ""}${UNSUCCESSFUL_PICKUP_REASON_LABELS[i.reason]} · ${formatUkDateTime(isReturn ? b.returnDate ?? "" : b.tripDate, isReturn ? b.returnTime ?? "" : b.tripTime, { withZoneLabel: false })} · Booking ${b.customerReference || b.paymentReference}`,
     sections,
     evidenceSha256: i.evidenceSha256,
   };

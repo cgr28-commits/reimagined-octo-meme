@@ -18,7 +18,7 @@ import { handleDriverAccountsRequest, type D1Like } from "./driver-accounts";
 // Aliased: this file already has its own (older) handleDriverJobsRequest for the assigned-driver "My Jobs" list.
 import { handleDriverJobsRequest as handleDriverPortalStage2Request, raiseUrgentReportEscalation, runDriverJobsMaintenance } from "./driver-jobs";
 import { buildDriverJobsDeps } from "./driver-jobs-wiring";
-import { handleUnsuccessfulPickupRequest, isUnsuccessfulPickupPath } from "./unsuccessful-pickups";
+import { handleUnsuccessfulPickupRequest, isUnsuccessfulPickupPath, purgeExpiredIncidents } from "./unsuccessful-pickups";
 import { buildUnsuccessfulPickupDeps } from "./unsuccessful-pickups-wiring";
 import { handleStagingTestBooking } from "./staging-test-booking";
 import { handleOwnerPushRequest } from "./owner-push";
@@ -7589,6 +7589,15 @@ export default {
           }),
         );
       }
+    }
+    // Unsuccessful pickups: remove records past their 6-year retention. Inert until migration 0007 exists.
+    if (env.DRIVER_DB && cron !== SHORT_NOTICE_EXPIRY_CRON) {
+      ctx.waitUntil(
+        purgeExpiredIncidents(env.DRIVER_DB as never, new Date()).catch((error) => {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!/no such table/i.test(message)) console.error("incident retention failed", message);
+        }),
+      );
     }
     // Bespoke quote expiry sweep — no-op unless BESPOKE_QUOTES_ENABLED = "1".
     // Isolated: its own promise and catch, so it cannot affect the jobs below.

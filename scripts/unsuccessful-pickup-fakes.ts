@@ -14,7 +14,7 @@ import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-sto
 
 export const OWNER = "isolated-owner-key";
 /** Switches the tests flip, and what the fakes saw. */
-export const fake = { stripeFails: false, calendarFails: false, calendarPatches: 0, coordinatorCalls: 0, stripeRefunds: [] as Array<{ pi: string; amount: number }>, outbound: [] as string[], emails: [] as Array<Record<string, unknown>> };
+export const fake = { stripeFails: false, stripeUnreachable: false, stripeLosesReply: false, sentEmails: [] as Array<{ to: string; subject: string }>, calendarFails: false, calendarPatches: 0, coordinatorCalls: 0, stripeRefunds: [] as Array<{ pi: string; amount: number }>, outbound: [] as string[], emails: [] as Array<Record<string, unknown>> };
 
 export const kvData = new Map<string, string>();
 export const KV = {
@@ -44,13 +44,26 @@ export const DB: D1Like = {
   },
 };
 
-type Pi = { amount: number; refunded: number };
+type Pi = { amount: number; refunded: number; disputed?: boolean; revolut?: boolean };
+const stripeKeys = new Map<string, Record<string, unknown>>();
 export const stripe = new Map<string, Pi>();
+/** Google's PATCH: nested objects merge and null removes a field. */
+function mergePatch(target: Record<string, any>, patch: Record<string, any>) {
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === null) delete target[k];
+    else if (typeof v === "object" && !Array.isArray(v)) mergePatch((target[k] ??= {}), v);
+    else target[k] = v;
+  }
+}
 export const calendarEvents = new Map<string, Record<string, unknown>>();
 globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
   const url = String(input instanceof Request ? input.url : input);
   const method = init.method ?? "GET";
+  if (fake.stripeUnreachable && url.startsWith("https://api.stripe.com/")) throw new TypeError("network down");
   if (url.startsWith("https://api.stripe.com/v1/refunds")) {
+    // As Stripe does: the same key returns the first answer and never refunds again.
+    const key = new Headers(init.headers).get("Idempotency-Key") ?? "";
+    if (key && stripeKeys.has(key)) return Response.json(stripeKeys.get(key));
     const form = new URLSearchParams(String(init.body));
     const id = form.get("payment_intent")!;
     const pi = stripe.get(id)!;
@@ -60,7 +73,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => 
     await new Promise((r) => setTimeout(r, 5));
     pi.refunded += amount;
     fake.stripeRefunds.push({ pi: id, amount });
-    return Response.json({ id: `re_${fake.stripeRefunds.length}`, amount, currency: "gbp", status: "succeeded" });
+    const made = { id: `re_${fake.stripeRefunds.length}`, amount, currency: "gbp", status: "succeeded" };
+    if (key) stripeKeys.set(key, made);
+    if (fake.stripeLosesReply) throw new TypeError("connection lost after Stripe acted");
+    return Response.json(made);
   }
   const piMatch = /api\.stripe\.com\/v1\/payment_intents\/(pi_[A-Za-z0-9]+)/.exec(url);
   if (piMatch && method === "GET") {
@@ -69,8 +85,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => 
     return Response.json({
       id: piMatch[1], object: "payment_intent", status: "succeeded", amount: pi.amount, amount_capturable: 0, amount_received: pi.amount, currency: "gbp", created: 1765000000,
       latest_charge: {
-        id: "ch_1", created: 1765000000, amount_captured: pi.amount, amount_refunded: pi.refunded, disputed: false, outcome: { risk_level: "normal" },
-        payment_method_details: { card: { brand: "visa", last4: "4242", checks: { cvc_check: "pass", address_postal_code_check: "pass" }, three_d_secure: { result: "authenticated" } } },
+        id: "ch_1", created: 1765000000, amount_captured: pi.amount, amount_refunded: pi.refunded, disputed: pi.disputed === true, outcome: { risk_level: "normal" },
+        payment_method_details: pi.revolut ? { type: "revolut_pay", revolut_pay: { funding: { type: null } } } : { type: "card", card: { brand: "visa", last4: "4242", checks: { cvc_check: "pass", address_postal_code_check: "pass" }, three_d_secure: { result: "authenticated" } } },
       },
     });
   }
@@ -80,7 +96,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => 
     if (fake.calendarFails) return new Response("backend error", { status: 500 });
     const event = calendarEvents.get(ev[1]);
     if (!event) return new Response("", { status: 404 });
-    if (method === "PATCH") { Object.assign(event, JSON.parse(String(init.body))); fake.calendarPatches++; }
+    if (method === "PATCH") { mergePatch(event, JSON.parse(String(init.body))); fake.calendarPatches++; }
     else if (method !== "GET") throw new Error(`unexpected calendar ${method}`);
     return Response.json(event);
   }

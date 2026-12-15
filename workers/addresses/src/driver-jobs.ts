@@ -472,6 +472,7 @@ async function confirmJob(ctx: Ctx, offer: OfferRow, driver: DriverRow, feePence
   }
   const booking = await ctx.deps.getBooking(offer.booking_reference);
   if (!booking || booking.status !== "paid" || !legOf(booking, offer.leg)) throw new HttpError(409, "This booking is no longer open for a driver.");
+  if ((await unsuccessfulLegs(db)).some((u) => u.state === "closed" && u.reference === offer.booking_reference && u.leg === offer.leg)) throw new HttpError(409, "This journey has been closed.");
 
   const jobId = newId("job");
   await db.batch([
@@ -619,7 +620,7 @@ function shownStatus(job: Pick<JobRow, "status" | "closed_as">): string {
 /** Journeys closed as an unsuccessful pickup never need a driver again. Empty until the table exists. */
 async function unsuccessfulLegs(db: D1Like): Promise<Array<{ reference: string; leg: string; state: string }>> {
   try {
-    return await rows(db.prepare("SELECT payment_reference AS reference, leg, state FROM unsuccessful_pickups WHERE state <> 'dismissed'"));
+    return await rows(db.prepare("SELECT payment_reference AS reference, leg, state FROM unsuccessful_pickups WHERE state IN ('awaiting_review','closed')"));
   } catch {
     return [];
   }

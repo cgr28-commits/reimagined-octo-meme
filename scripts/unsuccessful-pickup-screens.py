@@ -1,12 +1,17 @@
 """Walks the whole unsuccessful-pickup workflow in a phone-sized browser against the isolated harness,
 checks each step, and saves screenshots. Never touches the live site: every request that is not to
-localhost is blocked.  UP_OUT=/tmp/shots python3 scripts/unsuccessful-pickup-screens.py"""
-import os, re, sys
+localhost is blocked.  UP_OUT=/tmp/shots python3 scripts/unsuccessful-pickup-screens.py
+On staging, the workflow sets UP_SITE, UP_API_HOST, UP_OWNER_KEY, UP_DRIVER_SESSION and UP_ENGINE (webkit = Safari's engine)."""
+import json, os, re, sys
 from playwright.sync_api import sync_playwright, expect
 
 SITE = os.environ.get("UP_SITE", "http://localhost:3007")
 OUT = os.environ.get("UP_OUT", "/tmp/up-shots")
 os.makedirs(OUT, exist_ok=True)
+KEY = os.environ.get("UP_OWNER_KEY", "isolated-owner-key")
+DRIVER = os.environ.get("UP_DRIVER_SESSION", "dacc_isolated")
+ENGINE = os.environ.get("UP_ENGINE", "chromium")
+ALLOWED = "|".join(["localhost"] + [re.escape(h) for h in (re.sub(r"^https?://", "", SITE).split("/")[0], os.environ.get("UP_API_HOST", "")) if h and not h.startswith("localhost")])
 fails = []
 
 def check(name, ok):
@@ -14,16 +19,18 @@ def check(name, ok):
     if not ok: fails.append(name)
 
 with sync_playwright() as p:
-    browser = p.chromium.launch(args=["--lang=en-GB"], env={**os.environ, "LANGUAGE": "en_GB", "LANG": "en_GB.UTF-8"})
+    browser = p.webkit.launch() if ENGINE == "webkit" else p.chromium.launch(args=["--lang=en-GB"], env={**os.environ, "LANGUAGE": "en_GB", "LANG": "en_GB.UTF-8"})
+    agent = {"user_agent": p.devices["iPhone 14"]["user_agent"]} if ENGINE == "webkit" else {}
     def phone(width=390, height=844):
-        ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="en-GB", timezone_id="Europe/London", accept_downloads=True, geolocation={"latitude": 54.5975, "longitude": -5.9303, "accuracy": 14}, permissions=["geolocation"])
+        ctx = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="en-GB", timezone_id="Europe/London", accept_downloads=True, geolocation={"latitude": 54.5975, "longitude": -5.9303, "accuracy": 14}, permissions=["geolocation"], **agent)
         blocked = []
-        ctx.route(re.compile(r"^https?://(?!localhost)"), lambda r: (blocked.append(r.request.url), r.abort()))
-        ctx.add_init_script("""sessionStorage.setItem('matni-owner-key','isolated-owner-key');localStorage.setItem('matni-driver-account-session','dacc_isolated');document.addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent='nextjs-portal{display:none!important}';document.head.append(s)});""")
+        ctx.route(re.compile(rf"^https?://(?!(?:{ALLOWED})[/:])"), lambda r: (blocked.append(r.request.url), r.abort()))
+        ctx.add_init_script(f"sessionStorage.setItem('matni-owner-key',{json.dumps(KEY)});localStorage.setItem('matni-driver-account-session',{json.dumps(DRIVER)});")
+        ctx.add_init_script("""document.addEventListener('DOMContentLoaded',()=>{const s=document.createElement('style');s.textContent='nextjs-portal{display:none!important}';document.head.append(s)});""")
         page = ctx.new_page()
         page.errors = []
         # The site header's menu button already gives a dev-only aria-controls id warning on every page now and then.
-        known = lambda t: "ERR_FAILED" in t or ("hydrated" in t and "aria-controls" in t)
+        known = lambda t: "ERR_FAILED" in t or "Failed to load resource" in t or "Blocked by" in t or "due to access control" in t or ("hydrated" in t and "aria-controls" in t)
         page.on("console", lambda m: m.type == "error" and not known(m.text) and page.errors.append(m.text[:6000]))
         page.on("pageerror", lambda e: page.errors.append(str(e)))
         return page
@@ -111,7 +118,7 @@ with sync_playwright() as p:
     o.locator("[data-incident-open-refund]").click()
     check("refund button needs the tick and the key", o.locator("[data-incident-send-refund]").is_disabled())
     o.get_by_label("I want to send this refund").check()
-    o.get_by_label("Re-enter your owner key").fill("isolated-owner-key")
+    o.get_by_label("Re-enter your owner key").fill(KEY)
     o.locator("[data-incident-refund]").scroll_into_view_if_needed()
     shot(o, "12-refund", False)
     o.locator("[data-incident-send-refund]").dblclick()
@@ -138,12 +145,29 @@ with sync_playwright() as p:
     o.goto(f"{SITE}/owner/?ui=mobile#bookings"); o.reload()
     o.locator("[data-owner-booking-card]").first.wait_for(timeout=60000); shot(o, "16-bookings-after")
 
+    # ---- closed by mistake: correct the driver's one
+    o.goto(f"{SITE}/owner/?ui=mobile#incidents"); o.reload()
+    o.locator("[data-incident]").filter(has_text="Robin Sample").first.click(timeout=60000)
+    o.locator("[data-incident-open-correct]").click()
+    send = o.locator("[data-incident-send-correct]")
+    check("a correction needs a reason and the key", send.is_disabled())
+    o.get_by_label("What was wrong?").fill("The customer came out just after the driver sent the report.")
+    check("a reason alone is not enough", send.is_disabled())
+    o.locator("[data-incident-correct]").get_by_label("Re-enter your owner key").fill(KEY)
+    o.locator("[data-incident-correct]").scroll_into_view_if_needed(); shot(o, "20-correct", False)
+    send.click()
+    o.locator("[data-incident-corrected]").wait_for(timeout=20000)
+    check("no refund choices after a correction", o.locator("[data-incident-money]").count() == 0)
+    shot(o, "21-corrected")
+    d.goto(f"{SITE}/driver-portal/"); d.reload(); d.get_by_role("button", name="Complete job").wait_for(timeout=60000)
+    check("the driver has the job back, once", d.locator("[data-job]").count() == 1)
+
     # ---- other widths
     for w, name in ((320, "17-narrow-320"), (1280, "18-desktop-1280")):
         x = phone(w, 800 if w > 600 else 640)
-        x.goto(f"{SITE}/owner/?ui=mobile#incidents"); x.locator("[data-incident]").first.click(timeout=60000)
+        x.goto(f"{SITE}/owner/?ui=mobile#incidents"); x.locator("[data-incident]").filter(has_text="Casey Example").first.click(timeout=60000)
         x.locator("[data-incident-money]").wait_for(timeout=20000); cookies(x); shot(x, name)
-    dd = phone(); dd.goto(f"{SITE}/driver-portal/"); dd.get_by_text("Past jobs").click(timeout=60000); shot(dd, "19-driver-past")
+    dd = phone(); dd.goto(f"{SITE}/driver-portal/"); dd.locator("[data-job]").wait_for(timeout=60000); shot(dd, "19-driver-job-back")
     check("no page errors", not (d.errors or o.errors)); print(d.errors, o.errors)
     browser.close()
 print(f"\n{len(fails)} failed"); sys.exit(bool(fails))

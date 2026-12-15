@@ -3,7 +3,7 @@ import { closePickupReportEscalation, raisePickupReportEscalation, type DriverJo
 import type { DriverAccountsEnv } from "./driver-accounts";
 import { listEmailsForBooking, type EmailCentreEnv } from "./email-centre";
 import { emailCentreDeps } from "./email-centre-wiring";
-import { getCalendarEvent, getGoogleAccessToken, markCalendarEventUnsuccessful, parseServiceAccountJson } from "./google-calendar";
+import { getCalendarEvent, getGoogleAccessToken, markCalendarEventUnsuccessful, unmarkCalendarEventUnsuccessful, parseServiceAccountJson } from "./google-calendar";
 import { journeyEmailLive, sendJourneyEmailViaCentre } from "./journey-email-centre";
 import { handleRefundRequest, type RefundEnv } from "./refund-handlers";
 import type { UnsuccessfulPickupDeps } from "./unsuccessful-pickups";
@@ -20,6 +20,9 @@ type ChargeFacts = {
   disputed?: boolean;
   outcome?: { risk_level?: string } | null;
   payment_method_details?: {
+    type?: string;
+    /** Wallets such as Revolut Pay report the card behind them here, when there is one. */
+    [method: string]: unknown;
     card?: {
       brand?: string;
       last4?: string;
@@ -48,6 +51,9 @@ export async function stripeFactsFor(record: PaidBookingRecord, secretKey: strin
     refundedGbp: (charge.amount_refunded ?? 0) / 100,
     paidAt: new Date((charge.created ?? pi.created) * 1000).toISOString(),
   };
+  const type = charge.payment_method_details?.type;
+  const label = words(type);
+  if (label) facts.method = label.replace(/\b[a-z]/g, (c) => c.toUpperCase());
   if (card?.brand || card?.last4) facts.card = `${(words(card.brand) ?? "card").replace(/^./, (c) => c.toUpperCase())} ending ${card.last4 ?? "unknown"}`;
   if (card?.wallet?.type) facts.wallet = words(card.wallet.type);
   if (card?.three_d_secure?.result) facts.threeDSecure = words(card.three_d_secure.result);
@@ -75,10 +81,16 @@ export function buildUnsuccessfulPickupDeps(
       listEmailsForBooking(centreEnv, [record.customerReference ?? "", record.paymentReference], record.createdAt, now.toISOString()),
     calendar: {
       configured: Boolean(env.GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON?.trim() && calendarId),
-      mark: async (eventId, note) => markCalendarEventUnsuccessful(await token(), calendarId, eventId, note),
+      mark: async (eventId, note, incidentReference) => markCalendarEventUnsuccessful(await token(), calendarId, eventId, note, incidentReference),
+      unmark: async (eventId, incidentReference, note) => unmarkCalendarEventUnsuccessful(await token(), calendarId, eventId, incidentReference, note),
       startOf: async (eventId) => (await getCalendarEvent(await token(), calendarId, eventId))?.start?.dateTime,
     },
     refund: (request, unsuccessfulPickupId) => handleRefundRequest(request, env, request.headers.get("Origin"), { unsuccessfulPickupId }),
+    releaseRefundAttempt: async (paymentReference, idempotencyKey) => {
+      if (!env.REFUND_COORDINATOR) return false;
+      const stub = env.REFUND_COORDINATOR.get(env.REFUND_COORDINATOR.idFromName(paymentReference.trim().toLowerCase()));
+      return (await stub.fetch(new Request("https://refund-coordinator/release", { method: "POST", body: JSON.stringify({ paymentReference, idempotencyKey }) }))).ok;
+    },
     notice: {
       live: (to) => journeyEmailLive(env, UNSUCCESSFUL_PICKUP_EMAIL_TYPE, to),
       send: (input) =>

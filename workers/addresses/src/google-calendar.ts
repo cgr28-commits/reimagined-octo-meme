@@ -576,6 +576,9 @@ export async function createFlightCalendarEvent(
 const CANCELLED_SUMMARY_PREFIX = "CANCELLED — ";
 
 type CalendarEventPayload = {
+  colorId?: string;
+  transparency?: string;
+  extendedProperties?: { private?: Record<string, string> };
   id?: string;
   status?: string;
   summary?: string;
@@ -682,10 +685,13 @@ export async function markCalendarEventUnsuccessful(
   calendarId: string,
   eventId: string,
   note: string,
+  incidentReference: string,
 ): Promise<"marked" | "already_marked" | "not_found"> {
   const event = await getCalendarEvent(accessToken, calendarId, eventId);
   if (!event || event.status === "cancelled") return "not_found";
-  if (event.summary?.startsWith(UNSUCCESSFUL_SUMMARY_PREFIX)) return "already_marked";
+  const marked = event.summary?.startsWith(UNSUCCESSFUL_SUMMARY_PREFIX) === true;
+  const lastMark = (event.description ?? "").split("--- UNSUCCESSFUL PICKUP ---").pop() ?? "";
+  if (marked && lastMark.includes(incidentReference)) return "already_marked";
   const response = await fetch(
     `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}` +
       `/events/${encodeURIComponent(eventId)}?sendUpdates=none`,
@@ -693,10 +699,13 @@ export async function markCalendarEventUnsuccessful(
       method: "PATCH",
       headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        summary: `${UNSUCCESSFUL_SUMMARY_PREFIX}${event.summary ?? "Booking"}`,
+        summary: marked ? event.summary : `${UNSUCCESSFUL_SUMMARY_PREFIX}${event.summary ?? "Booking"}`,
         description: `${event.description ?? ""}\n\n--- UNSUCCESSFUL PICKUP ---\n${note}`.trim(),
         colorId: "8",
         transparency: "transparent",
+        // So a correction can put the entry back exactly as it was. An entry still carrying an earlier
+        // incident's mark keeps the original it already remembers.
+        ...(marked ? {} : { extendedProperties: { private: { [UNSUCCESSFUL_PREVIOUS_KEY]: JSON.stringify({ colorId: event.colorId ?? null, transparency: event.transparency ?? null }) } } }),
       }),
     },
   );
@@ -705,6 +714,52 @@ export async function markCalendarEventUnsuccessful(
     throw new Error(`Calendar update failed (${response.status}): ${detail.slice(0, 200)}`);
   }
   return "marked";
+}
+
+const UNSUCCESSFUL_PREVIOUS_KEY = "matniBeforeUnsuccessful";
+
+/**
+ * Puts back a diary entry that was marked for an incident closed by mistake: original title, colour
+ * and busy time. The notes keep both the mark and the correction. Only undoes this incident's mark.
+ */
+export async function unmarkCalendarEventUnsuccessful(
+  accessToken: string,
+  calendarId: string,
+  eventId: string,
+  incidentReference: string,
+  note: string,
+): Promise<"restored" | "not_marked" | "other_mark" | "not_found"> {
+  const event = await getCalendarEvent(accessToken, calendarId, eventId);
+  if (!event || event.status === "cancelled") return "not_found";
+  const lastMark = (event.description ?? "").split("--- UNSUCCESSFUL PICKUP ---").pop() ?? "";
+  if (!event.summary?.startsWith(UNSUCCESSFUL_SUMMARY_PREFIX)) return "not_marked";
+  if (!lastMark.includes(incidentReference)) return "other_mark";
+  let previous: { colorId?: string | null; transparency?: string | null } = {};
+  try {
+    previous = JSON.parse(event.extendedProperties?.private?.[UNSUCCESSFUL_PREVIOUS_KEY] ?? "{}");
+  } catch {
+    /* fall back to the calendar's own colour and busy */
+  }
+  const response = await fetch(
+    `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(calendarId)}` +
+      `/events/${encodeURIComponent(eventId)}?sendUpdates=none`,
+    {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        summary: event.summary.slice(UNSUCCESSFUL_SUMMARY_PREFIX.length),
+        description: `${event.description ?? ""}\n\n--- CORRECTED ---\n${note}`.trim(),
+        colorId: previous.colorId ?? null,
+        transparency: previous.transparency ?? "opaque",
+        extendedProperties: { private: { [UNSUCCESSFUL_PREVIOUS_KEY]: null } },
+      }),
+    },
+  );
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "");
+    throw new Error(`Calendar update failed (${response.status}): ${detail.slice(0, 200)}`);
+  }
+  return "restored";
 }
 
 export async function cancelCalendarEvents(

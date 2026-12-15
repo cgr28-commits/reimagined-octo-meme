@@ -75,9 +75,13 @@ export type UnsuccessfulPickupMarker = {
   closedAt: string;
 };
 
+/** Left on the booking when a closed incident is corrected, so an older copy can't bring it back. */
+export type CorrectedPickupMarker = { incidentId: string; reference: string; leg: PickupLeg; closedAt: string; correctedAt: string };
+
 type MarkedBooking = {
   returnJourney?: boolean;
   unsuccessfulPickups?: UnsuccessfulPickupMarker[];
+  correctedPickups?: CorrectedPickupMarker[];
   cancelledLegs?: Array<PickupLeg>;
 };
 
@@ -97,13 +101,17 @@ export function bookingClosedAsUnsuccessful(record: MarkedBooking | null | undef
 
 /**
  * Applied on every refund-engine save: the engine only knows confirmed / cancelled, so without
- * this a refund would turn the booking back into "confirmed".
+ * this a refund would turn the booking back into "confirmed". Also used when an incident is corrected.
  */
 export function keepUnsuccessfulPickup<T extends MarkedBooking & { operationalStatus?: string }>(next: T, stored: T | null): T {
-  const markers = next.unsuccessfulPickups?.length ? next.unsuccessfulPickups : stored?.unsuccessfulPickups;
-  if (!markers?.length) return next;
-  const merged = { ...next, unsuccessfulPickups: markers };
-  return bookingClosedAsUnsuccessful(merged) ? { ...merged, operationalStatus: UNSUCCESSFUL_PICKUP_STATUS } : merged;
+  const union = <M extends { incidentId: string }>(a: M[] = [], b: M[] = []) => [...a, ...b.filter((m) => !a.some((x) => x.incidentId === m.incidentId))];
+  const corrected = union(next.correctedPickups, stored?.correctedPickups);
+  // A correction always wins: a save that started before it must not mark the journey again.
+  const markers = union(next.unsuccessfulPickups, stored?.unsuccessfulPickups).filter((m) => !corrected.some((c) => c.incidentId === m.incidentId));
+  if (!markers.length && !corrected.length) return next;
+  const merged = { ...next, unsuccessfulPickups: markers.length ? markers : undefined, ...(corrected.length ? { correctedPickups: corrected } : {}) };
+  if (bookingClosedAsUnsuccessful(merged)) return { ...merged, operationalStatus: UNSUCCESSFUL_PICKUP_STATUS };
+  return merged.operationalStatus === UNSUCCESSFUL_PICKUP_STATUS ? { ...merged, operationalStatus: "confirmed" } : merged;
 }
 
 // ---------------------------------------------------------------- what was reported
@@ -123,6 +131,9 @@ export type UnsuccessfulPickupReport = {
   location: { lat: number; lng: number; accuracyMetres: number | null } | null;
 };
 
+/** Kept for payment disputes, accounts and legal claims (matches the published privacy notice). */
+export const INCIDENT_RETENTION_YEARS = 6;
+export const CORRECTION_REASON_MIN = 10;
 export const STATEMENT_MIN = 20;
 export const STATEMENT_MAX = 3000;
 /** An incident can be recorded from shortly before the pickup time (the driver may be early). */
@@ -236,9 +247,16 @@ export function ownerWarnings(input: {
       `Waiting stopped ${Math.max(0, waited)} minutes after the pickup time. Your Terms allow ${allowed} minutes${input.isAirportPickup ? " from landing for airport pickups" : " for this pickup"} before a no-show.`,
     );
   }
+  const lateBy = Math.floor((Date.parse(input.systemArrivalAt || input.reportedArrivalAt) - Date.parse(input.scheduledPickupAt)) / 60000);
+  if (!input.isAirportPickup && lateBy >= 5) {
+    out.push(`${input.systemArrivalAt ? "Arrived was tapped" : "The driver arrived"} ${lateBy} minutes after the pickup time. If the driver was there sooner, say so in a private note. If not, it may matter to what the customer is owed.`);
+  }
   if (!input.systemArrivalAt) out.push("Nobody tapped Arrived for this job, so the arrival time rests on the report alone.");
   else if (Math.abs(Date.parse(input.systemArrivalAt) - Date.parse(input.reportedArrivalAt)) > 10 * 60000) {
     out.push("The arrival time reported is more than 10 minutes away from when Arrived was tapped.");
+  }
+  if (input.reason === "customer_denies_booking") {
+    out.push("A denied booking isn't a no-show, and it doesn't settle whether a refund is due. Check who made the booking and how it was paid before you decide.");
   }
   if (!input.contactAttempts.length) out.push("No attempt to contact the customer was recorded.");
   return out;
