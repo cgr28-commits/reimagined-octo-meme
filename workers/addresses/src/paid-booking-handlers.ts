@@ -41,6 +41,7 @@ import {
 import {
   findTrackingJobByPaymentReference,
   findTrackingJobsByPaymentReference,
+  sharedTrackingSearch,
   getTrackingJob,
   listTrackingJobsForDateRange,
 } from "./tracking-store";
@@ -314,6 +315,8 @@ export async function handlePaidBookingsListRequest(
   // Defence in depth: never return owner/test fixtures on the normal list endpoint.
   bookings = bookings.filter((record) => !isOwnerOperationalTestBooking(record));
 
+  // One tracking search per request, shared by bookings whose payment-reference index is missing.
+  const sharedSearch = sharedTrackingSearch(store);
   const enriched = await Promise.all(
     bookings.map(async (booking) => {
       let sharingActive = false;
@@ -356,7 +359,7 @@ export async function handlePaidBookingsListRequest(
         linkedJobs = await findTrackingJobsByPaymentReference(
           store,
           booking.paymentReference.trim(),
-          mode === "range" ? [booking.tripDate, booking.returnDate ?? ""] : undefined,
+          mode === "range" ? [booking.tripDate, booking.returnDate ?? ""] : sharedSearch,
         );
         if (!job) {
           job =
