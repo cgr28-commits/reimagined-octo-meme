@@ -172,7 +172,7 @@ jobs:
           pip install --quiet pillow && python - <<'PY'
           import base64, io
           from PIL import Image
-          names = ["05-owner-home", "20-correct", "12-refund", "12a-refund-pending", "14-after-refund", "12b-refund-failed"]
+          names = ["05-owner-home", "20-correct", "12-refund", "12a-refund-pending", "14-after-refund", "12b-refund-failed", "12c-refund-another-way"]
           ims = []
           for n in names:
               try: i = Image.open(f"shots/webkit/{n}.png").convert("RGB")

@@ -89,6 +89,7 @@ async function stripeFetch(request: Request): Promise<Response> {
     const p = await view(pi);
     if (!p) return fail("No such payment_intent", 404);
     if (p.latest_charge.disputed) return fail("This charge has been charged back");
+    if (/^pi_standinfail/.test(pi) && (await refundsOf(pi)).some((r) => r.status === "failed")) return fail("A previous attempt to refund charge ch_standin to card card_standin failed");
     const amount = Number(form.get("amount") ?? p.amount - p.latest_charge.amount_refunded);
     // One statement, so simultaneous requests can never refund more than was paid.
     await db
@@ -148,8 +149,9 @@ async function seed(b: Record<string, any>) {
   const pi = await stripe("POST", "/payment_intents", {
     amount: String(Math.round(amount * 100)), currency: "gbp", confirm: "true",
     ...(b.card === "revolut_pay"
-      ? { "payment_method_types[]": "revolut_pay", "payment_method_data[type]": "revolut_pay", return_url: "https://example.com/" }
-      : { payment_method: String(b.card ?? "pm_card_visa"), "automatic_payment_methods[enabled]": "true", "automatic_payment_methods[allow_redirects]": "never" }),
+      ? { "payment_method_data[type]": "revolut_pay", return_url: "https://example.com/" }
+      : { payment_method: String(b.card ?? "pm_card_visa"), "automatic_payment_methods[allow_redirects]": "never" }),
+    "automatic_payment_methods[enabled]": "true",
     description: "Staging rehearsal, invented booking", "metadata[staging]": ref,
   });
   const name = String(b.customerName ?? "Casey Example");

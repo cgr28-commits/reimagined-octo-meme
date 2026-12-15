@@ -17,6 +17,8 @@ export type IncidentDetail = IncidentSummary & {
   evidenceIntact: boolean;
   warnings: string[];
   money: { paid: number; refunded: number; remaining: number; refundableHere: number; separatePayments: number; incidentRefunded: number; /** Accepted by Stripe, not yet successful. Included in refunded. */ pending: number } | null;
+  /** Stripe has refused to refund this card again after a failure. */
+  refundNeedsAnotherWay: boolean;
   refunds: Array<{ amount: number; status: "pending" | "succeeded" | "failed" | "unknown"; at: string; reason: string; current: boolean }>;
   otherJourneyOpen: boolean;
   decisionSeq: number;

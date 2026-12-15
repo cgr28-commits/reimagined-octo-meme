@@ -818,6 +818,9 @@ async function decide(ctx: Ctx, row: Row, body: Record<string, unknown>) {
   if (Number(results[0]?.meta?.changes ?? results[0]?.changes ?? 1) === 0) throw new HttpError(409, "This decision was changed on another screen. Reload and try again.");
 }
 
+const CARD_REFUSED = /previous attempt to refund .* failed/i;
+const CARD_REFUSED_TEXT = "Stripe won't send another refund to this card, because the last one failed. Nothing was sent. Pay the customer another way, for example by bank transfer.";
+
 async function refund(ctx: Ctx, request: Request, row: Row, body: Record<string, unknown>) {
   if (row.state !== "closed") throw new HttpError(409, "Confirm the incident first.");
   if (row.decision !== "partial" && row.decision !== "full") throw new HttpError(409, "Record a partial or full refund decision first.");
@@ -914,6 +917,11 @@ async function refund(ctx: Ctx, request: Request, row: Row, body: Record<string,
     return { alreadyRefunded: false, amount: sent };
   } catch (error) {
     const message = error instanceof Error ? error.message : "The refund did not go through.";
+    // Seen in Stripe's test mode: once a refund to a card has failed, Stripe refuses every later one to that card.
+    if (CARD_REFUSED.test(message)) {
+      await finish("failed", "", "refund_failed", { error: CARD_REFUSED_TEXT, cannotRetry: true });
+      throw new HttpError(409, CARD_REFUSED_TEXT);
+    }
     await finish("failed", "", "refund_failed", { error: message.slice(0, 300) });
     throw error;
   }
@@ -1067,6 +1075,7 @@ async function detailView(ctx: Ctx, row: Row, includePayment: boolean) {
       incidentAt: row.incident_at, contactAttempts: parse<ContactAttempt[]>(row.contact_attempts, []),
     })],
     money: booking ? { ...withSavedTotals(moneyOf(booking, row), events, booking), pending: gbp(await pendingOnPayment(ctx, row.payment_reference)) } : null,
+    refundNeedsAnotherWay: row.refund_state === "failed" && events.slice(events.map((e) => e.kind).lastIndexOf("refund_decision") + 1).some((e) => parse<{ cannotRetry?: boolean }>(e.detail, {}).cannotRetry),
     refunds: refundsOf(row).map((r) => ({ amount: gbp(r.p), status: r.status, at: r.at, reason: r.reason ?? "", current: r.seq === row.decision_seq })),
     otherJourneyOpen: Boolean(booking?.returnJourney && !bookingClosedAsUnsuccessful(booking)),
     decisionSeq: row.decision_seq,

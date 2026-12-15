@@ -18,13 +18,12 @@ Nothing here has been done on the live system. Each step needs the owner's "go l
 
 ## Stripe test mode
 
-The Stripe test key sits in the protected GitHub environment `staging`, which only accepts branches the owner has listed. This branch is not listed, so the rehearsal's payments use a stand-in. Nothing here works around that. To run it against Stripe's test mode:
+The Stripe test key sits in the protected GitHub environment `staging`. On 15 Dec 2026 the owner authorised adding this one branch to its allowed list, for testing only. The required reviewer stays in place: the owner approves each run himself. The branch is removed again when testing is finished. Only the small `stripe` job sees the key, refuses anything that isn't a test key, and puts it on the staging Worker only.
 
-1. The owner opens GitHub, **Settings → Environments → staging**. Under **Deployment branches and tags**, add `claude/unsuccessful-pickup`.
-2. Re-run the latest *Incident staging rehearsal*. Only its small `stripe` job can see the key. It refuses anything that isn't a test key, and puts it on the staging Worker only.
-3. Afterwards the owner can remove the branch from the list.
+What Stripe's test mode showed that the stand-in had not:
 
-Checked directly in the Stripe sandbox on 15 Dec 2026, on old test payments: partial refunds on a card and on Revolut Pay; a refund larger than what is left is refused; two refunds at once that together exceed the balance, one accepted; a refund made outside the dashboard shows in the payment's total straight away.
+- Revolut Pay refunds, and some card refunds, start as *pending*.
+- After a card refund fails, Stripe refuses every later refund to that card. The customer has to be paid another way.
 
 ## Go live
 

@@ -86,6 +86,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => 
     const form = new URLSearchParams(String(init.body));
     const id = form.get("payment_intent")!;
     const pi = stripe.get(id)!;
+    // Word for word what Stripe's test mode answers after a failed card refund.
+    if (pi.timed === "fail" && pi.list?.some((r) => r.status === "failed")) return Response.json({ error: { message: `A previous attempt to refund charge ch_1 to card card_1 failed`, type: "invalid_request_error" } }, { status: 400 });
     if (fake.stripeFails) return Response.json({ error: { message: "Stripe is unavailable", type: "api_error" } }, { status: 402 });
     const amount = Number(form.get("amount") ?? pi.amount - pi.refunded);
     if (amount > pi.amount - pi.refunded) return Response.json({ error: { message: "Refund is greater than the unrefunded amount" } }, { status: 400 });

@@ -792,6 +792,14 @@ test("refund status: a successful card refund that fails days later is found by 
   assert.deepEqual(amounts(), [10000]);
 });
 
+test("refund status: after a failed card refund Stripe refuses the card for good; the owner is told plainly, with no Stripe codes", async () => {
+  const b = await booking(); const pi = stripe.get(b.pi)!; pi.timed = "fail"; const { id } = (await recordIt(b.ref)).body.incident; await decideIt(id, "partial", 15); fake.stripeRefunds = []; await sendIt(id);
+  await later(3, async () => {
+    assert.equal((await show(id)).refundNeedsAnotherWay, false); const r = await sendIt(id); assert.equal(r.status, 409); assert.match(r.body.error, /won't send another refund to this card/); assert.doesNotMatch(r.body.error, /ch_|card_/);
+    const i = await show(id); assert.equal(i.refundState, "failed"); assert.equal(i.refundNeedsAnotherWay, true); assert.equal(i.money.refunded, 0); assert.deepEqual(amounts(), [1500]);
+  });
+});
+
 test("refund status: only what failed is sent again when part was refunded in Stripe itself", async () => {
   const b = await booking(); const { id } = (await recordIt(b.ref)).body.incident; await decideIt(id, "partial", 50); fake.stripeRefunds = []; stripe.get(b.pi)!.refunded = 2000;
   await sendIt(id); assert.deepEqual(amounts(), [3000]); settleInStripe(b.pi, "failed", "", 3000); await call("POST", "/owner/unsuccessful-pickups/refund-status", { id });

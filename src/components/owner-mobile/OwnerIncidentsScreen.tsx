@@ -381,7 +381,7 @@ function MoneyCard({ incident, busy, run, ownerKey }: CardProps) {
   if (!money) return <div className={`${styles.notice} ${styles.amber}`}>The live booking record has expired, so refunds can only be made in Stripe.</div>;
   const typed = /^\d{1,5}(\.\d{1,2})?$/.test(amount.trim()) ? Number(amount) : Number.NaN;
   const amountOk = decision !== "partial" || (typed > 0 && typed <= money.refundableHere + 0.001);
-  const toSend = (incident.decision === "partial" || incident.decision === "full") && (incident.refundState === "none" || incident.refundState === "failed");
+  const toSend = (incident.decision === "partial" || incident.decision === "full") && (incident.refundState === "none" || incident.refundState === "failed") && !incident.refundNeedsAnotherWay;
   const failure = incident.refundState === "failed" ? incident.refunds.filter((r) => r.status === "failed").at(-1) : undefined;
   const inFlight = incident.refundState === "pending" || incident.refundState === "unconfirmed";
   return (
@@ -403,7 +403,7 @@ function MoneyCard({ incident, busy, run, ownerKey }: CardProps) {
       {incident.refundState === "failed" ? (
         <div className={`${styles.notice} ${styles.red}`} style={{ display: "grid", gap: 4 }} data-refund-status="failed">
           <b>Refund failed</b>
-          <span style={{ fontWeight: 500 }}>{failure ? `${pounds(failure.amount)} didn\u2019t reach the customer${failure.reason ? ` (${failure.reason})` : ""}. It is back in your Stripe balance. You can try again.` : "Nothing was confirmed as sent. You can try again."}</span>
+          <span style={{ fontWeight: 500 }}>{failure ? `${pounds(failure.amount)} didn\u2019t reach the customer${failure.reason ? ` (${failure.reason})` : ""}. It is back in your Stripe balance. ${incident.refundNeedsAnotherWay ? "Stripe won\u2019t refund this card again, so pay the customer another way, for example by bank transfer. Then add a private note saying how and when." : "You can try again, but Stripe may refuse the same card."}` : "Nothing was confirmed as sent. You can try again."}</span>
         </div>
       ) : null}
       {money.separatePayments > 0 ? <div className={`${styles.notice} ${styles.amber}`}>{pounds(money.separatePayments)} was paid in a separate card payment. It isn&apos;t included here: refund it in Stripe if you decide to.</div> : null}

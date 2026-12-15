@@ -196,9 +196,11 @@ with sync_playwright() as p:
         o.locator("[data-incident-money]").scroll_into_view_if_needed(); shot(o, "12b-refund-failed", False)
         o.wait_for_timeout(125000)
         check("failed refund: one press tries again", o.locator("[data-incident-open-refund]").inner_text() == "Try the refund again"); send_it()
-        o.locator('[data-refund-status="failed"]').wait_for(state="detached", timeout=30000)
+        o.get_by_text("pay the customer another way").first.wait_for(timeout=40000)
+        check("failed refund: Stripe refuses the card again; told what to do, no dead-end button, no Stripe codes", o.locator("[data-incident-open-refund]").count() == 0 and not re.search("ch_|card_", o.locator("main").inner_text()))
+        o.locator("[data-incident-money]").scroll_into_view_if_needed(); shot(o, "12c-refund-another-way", False)
         tries = api(f"/owner/unsuccessful-pickups/detail?id={made['id']}")["incident"]["refunds"]
-        check("failed refund: the retry made exactly one new refund", len(tries) == 2 and tries[0]["status"] == "failed")
+        check("failed refund: nothing was sent twice", len(tries) == 1 and tries[0]["status"] == "failed")
 
         # ---- closed by mistake: correct the driver's one
         o.goto(f"{SITE}/owner/?ui=mobile#incidents"); quiet(o); o.reload()
