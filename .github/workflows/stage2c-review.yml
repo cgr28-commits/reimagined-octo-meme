@@ -70,6 +70,17 @@ jobs:
           set -uo pipefail
           for address in $(printf '%s' "${BESPOKE_PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do echo "::add-mask::$address"; done
           node scripts/bespoke-preview-prepare.mjs
+          # The race test pays as several different customers: allow plus-addresses of the tester inbox
+          # (same inbox) for Stripe TEST mode on this staging deploy only.
+          node -e '
+            const fs = require("fs"); const f = "workers/addresses/" + process.env.WRANGLER_CONFIG;
+            let t = fs.readFileSync(f, "utf8");
+            t = t.replace(/^(STRIPE_TEST_EMAILS|PREVIEW_EMAIL_ALLOWLIST) = "([^"]*)"$/gm, (m, k, v) => {
+              const base = v.split(",").map((e) => e.trim()).filter(Boolean);
+              const extra = base.flatMap((e) => { const [u, d] = e.split("@"); return d ? Array.from({ length: 12 }, (_, i) => `${u}+sj${i + 1}@${d}`) : []; });
+              return `${k} = "${[...base, ...extra].join(",")}"`;
+            });
+            fs.writeFileSync(f, t);'
           grep -q '^account_id = "ecad568dc411e28a3e435ef40b36c2b5"$' "workers/addresses/$WRANGLER_CONFIG" || { echo "::error::not the staging account"; exit 1; }
           grep -q '^BOOKING_RESERVATIONS_MODE = "enforce"$' "workers/addresses/$WRANGLER_CONFIG" || { echo "::error::staging config lost the Stage 2c switch"; exit 1; }
           (cd workers/addresses && npx wrangler deploy -c "$WRANGLER_CONFIG" 2>&1) | tee /tmp/deploy.out | grep -v -i "tester\|EMAIL" | tail -12
