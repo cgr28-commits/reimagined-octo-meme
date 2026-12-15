@@ -20,7 +20,8 @@ const PROTECTED: Array<[string, string]> = [
   ["src/components/GoogleAdsConversion.tsx", "a4adf7d8ce72a98691af268fccf372d6c534a2c68e2c985a4a95d05b710676da"],
     // Owner-approved 9 Dec 2026 (PR #1154, confirmation display): one added line, requestSummaryFormat: true,
   // which only keeps the old wording of the on-screen request summary. No tracking, conversion, pricing or payment code.
-  ["src/app/booking-confirmed/BookingConfirmedClient.tsx", "abe6bab89d97846cdf69a76fb86ffa985db611112cd8571a01a1e696b9d04c92"],
+  // Smart Journey Stage 2c: the confirmation page names a chosen Smart Journey fare (no change otherwise).
+  ["src/app/booking-confirmed/BookingConfirmedClient.tsx", "a8d60dc34972a9f20ff924fd621da18ed3160216d34b5e2135c0dacbdaaed268"],
   ["shared/google-ads-offline-feed.ts", "aea9c5c5c7aff480248f7bb205008fb68c0ab60864c104c417618f873e9c84cf"],
   ["shared/google-ads-click-conversions.ts", "7e430e808f86cbbba8514160749eb9c63a26a3a447f7f540ea800155f2ba3fc1"],
   ["workers/addresses/src/paid-booking-ads-conversion.ts", "c782679765678b99b592d459d4b49309a346553088968c01e563600c23f46e7d"],
@@ -31,11 +32,19 @@ const PROTECTED: Array<[string, string]> = [
   // The diff contains no tracking, attribution, conversion, Save My Quote or golf changes.
   // Owner-approved 12 Dec 2026 (phone return quotes: fare box keeps its space while a new vehicle's fare loads):
   // display only. No tracking, attribution, conversion, pricing, payment, Save My Quote or golf changes.
-  ["src/components/QuoteCard.tsx", "8fb6d9e1628fe7c30f5a15e78072c333d590a2f68744f98fd4ca84a0db591dac"],
+  // Owner-approved 14 Dec 2026 (Smart Journey Stage 2c, staging only until activated): QuoteCard shows an
+  // optional Smart Journey fare beside the normal quote (off unless the server allows offers); finalisation
+  // confirms the shared reservation once per payment; Stripe sessions can be given a 30-minute life when
+  // reservations are enforced. No Ads, golf or tracking code changed; check-smart-journey-stage2c asserts it.
+  ["src/components/QuoteCard.tsx", "5d0adb7bc33ae3042fdb37a1128a442b8de37a48a6f376984c1bd59dee98745a"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
-  ["workers/addresses/src/finalize-paid-checkout.ts", "464a6ccf6a97419f130202070c2d2a03638991dd33e3cd553bf3ec9e861a514d"],
+  // Owner-approved 14 Dec 2026 (Smart Journey Stage 2c, staging only until activated): QuoteCard shows an
+  // optional Smart Journey fare beside the normal quote (off unless the server allows offers); finalisation
+  // confirms the shared reservation once per payment; Stripe sessions can be given a 30-minute life when
+  // reservations are enforced. No Ads, golf or tracking code changed; check-smart-journey-stage2c asserts it.
+  ["workers/addresses/src/finalize-paid-checkout.ts", "70cf5e82dd62b806dc21f4e0fa43726c42cc675b571e8baa733aeafcf9934f40"],
   ["workers/addresses/src/payment-provider.ts", "077b5d8e0e49edaf7a285a919349047c426320420af37ecbeebbcc7cab605a47"],
   ["src/components/BespokeRequestForm.tsx", "aecd88dd0d9053a736ec0030e61770ec914a39b27906556cab9e45bc8c764005"],
   ["src/lib/bespoke-public.ts", "fd40228e060246fd530520733af262e76d470c0268e43e27d3ff0917b186194b"],
@@ -68,7 +77,11 @@ const PROTECTED: Array<[string, string]> = [
   // (no Evening/Night/Weekend row, Meet & Greet once after Journey fare, two-decimal amounts).
   // No fare calculation, payment or Ads code changed; scripts/check-no-surcharge-in-confirmation.ts asserts the rows.
   ["shared/website-promo-pricing.ts", "68d94cf25f96572dfc6ce96f74cbcffa09e74a9bc6ba7008d1c7ee600148eed1"],
-  ["shared/stripe-payments.ts", "fcbfbcb4508ae71eff6d818715aeea79da66b0d7a73928a594e9594cd51560c4"],
+  // Owner-approved 14 Dec 2026 (Smart Journey Stage 2c, staging only until activated): QuoteCard shows an
+  // optional Smart Journey fare beside the normal quote (off unless the server allows offers); finalisation
+  // confirms the shared reservation once per payment; Stripe sessions can be given a 30-minute life when
+  // reservations are enforced. No Ads, golf or tracking code changed; check-smart-journey-stage2c asserts it.
+  ["shared/stripe-payments.ts", "514b8868335765168f69aa19ac2afc1954d862f3527dbdaf15e404c4be74839d"],
 ];
 
 let passed = 0;

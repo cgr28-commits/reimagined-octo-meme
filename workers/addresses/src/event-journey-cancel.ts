@@ -117,6 +117,10 @@ export async function closeCancelledEventJourneys(
         await import("./empty-run-dependents")
           .then(({ onEmptyRunSourceCancelled }) => onEmptyRunSourceCancelled(env as never, closed))
           .catch(() => undefined);
+        // Shared reservations (Stage 2c): free the time and withdraw Smart Journey offers resting on it.
+        await import("./booking-reservations-wiring")
+          .then(({ bookingChanged }) => bookingChanged(env as never, paid, closed))
+          .catch(() => undefined);
       }
       result.journeysClosed += 1;
     }

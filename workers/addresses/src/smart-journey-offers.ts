@@ -1,0 +1,385 @@
+/**
+ * Smart Journey Stage 2c: automatic, optional Smart Journey fares for customers.
+ *
+ *   POST /quote/smart-journey   after the normal instant quote is shown, the page asks whether one of
+ *                               the owner's empty drives can carry this journey for less. The answer
+ *                               is a signed offer, or nothing. It never changes the normal quote.
+ *
+ * Trust: the journey and the normal fare come only from the signed normal-quote receipt; the
+ * addresses are located on the server (never from browser coordinates); the offer is signed and
+ * expires after 20 minutes. At payment the offer is checked again, the time is claimed in the shared
+ * reservation ledger against the diary version the offer was made from, and the price is the
+ * offer's, never the browser's.
+ *
+ * Off unless all of these hold: SMART_JOURNEY_OFFERS=1 on this Worker (production: unset), shared
+ * reservations enforced, Smart Journey switched on, and the owner's emergency switch on.
+ * The emergency switch stops new offers and new Smart Journey payments only; confirmed bookings and
+ * payments already in progress are untouched.
+ *
+ * Rules kept from earlier stages: only Good, confirmed fits on drives that can carry a discount;
+ * one-way journeys; standard saloon or estate; not inside the short-notice window (24 hours);
+ * airport collections only at the landing time or later, and the flight's landing time is never
+ * changed (the later collection time is stored separately); non-airport pickups may move earlier or
+ * later within the owner's limits; drop-offs for a flight never later.
+ */
+
+import { matchServedAirportCode } from "../shared/served-airports";
+import { parseLondonLocalDateTime } from "../shared/uk-time";
+import { ukOnIreland } from "../shared/smart-journey-core";
+import { roundCustomerPayableGbp } from "../shared/gbp";
+import { matchSmartJourneyEnquiry, type SjEnquiryType } from "../shared/smart-journey-match";
+import { bestSmartJourneyOffer, driveKeyOf, priceSmartJourneyLeg, vehicleClassOf, type SjPricedOffer } from "../shared/smart-journey-pricing";
+import { bytesToBase64Url, base64UrlToBytes, hmacSha256, timingSafeEqual, verifyQuoteReceipt, type QuoteReceiptClaims } from "./quote-receipt";
+import { resolveProtectedQuoteRoute } from "./quote-handlers";
+import { buildOwnerDiary, readPricing, smartJourneyActivated, type SmartJourneyDeps, type SmartJourneyEnv } from "./smart-journey-handlers";
+import { reservationLedger } from "./booking-reservations-do";
+import { reservationsMode, type ReservationsEnv, type SmartJourneyClaim } from "./booking-reservations-wiring";
+import { OWNER_DRIVER } from "../shared/booking-occupancy";
+
+export const SJ_OFFERS_KEY = "smart-journey:offers:v1";
+export const SJ_OFFER_TTL_MS = 20 * 60_000;
+/** Safety margin either side of a Smart Journey commitment (same as an ordinary booking's buffer). */
+export const SJ_COMMIT_MARGIN_MS = 30 * 60_000;
+export const SJ_SHORT_NOTICE_MS = 24 * 60 * 60_000;
+const OFFER_FORMAT = "sjo1";
+const OWNER_CAR = "owner-car";
+
+export type SjOffersEnv = SmartJourneyEnv &
+  ReservationsEnv & {
+    SMART_JOURNEY_OFFERS?: string;
+    QUOTE_RECEIPT_SECRET?: string;
+    GOOGLE_PLACES_API_KEY?: string;
+    GETADDRESS_API_KEY?: string;
+  };
+
+/** This Worker may make offers at all (production leaves SMART_JOURNEY_OFFERS unset). */
+export function offersAllowedHere(env: SjOffersEnv): boolean {
+  return String(env.SMART_JOURNEY_OFFERS ?? "").trim() === "1" && reservationsMode(env) === "enforce";
+}
+
+export async function offersSwitch(store: KVNamespace): Promise<{ enabled: boolean; updatedAt: string | null }> {
+  const raw = (await store.get(SJ_OFFERS_KEY, "json").catch(() => null)) as { enabled?: unknown; updatedAt?: unknown } | null;
+  return { enabled: raw?.enabled === true, updatedAt: typeof raw?.updatedAt === "string" ? raw.updatedAt : null };
+}
+
+export async function setOffersSwitch(store: KVNamespace, enabled: boolean, now: Date): Promise<{ enabled: boolean; updatedAt: string }> {
+  const value = { enabled, updatedAt: now.toISOString() };
+  await store.put(SJ_OFFERS_KEY, JSON.stringify(value));
+  return value;
+}
+
+/** Offers are live for customers right now. */
+export async function offersLive(env: SjOffersEnv): Promise<boolean> {
+  if (!offersAllowedHere(env) || !env.TRACKING_STORE) return false;
+  const [sw, active] = await Promise.all([offersSwitch(env.TRACKING_STORE), smartJourneyActivated(env.TRACKING_STORE)]);
+  return sw.enabled && active;
+}
+
+// ── Signed offer ────────────────────────────────────────────────────────────────────────────
+
+/** The parts of the normal-quote receipt an offer is bound to. */
+export type SjOfferJourney = Pick<
+  QuoteReceiptClaims,
+  "pickupAddress" | "dropoffAddress" | "pickupPlaceId" | "dropoffPlaceId" | "vehicleType" | "passengers" | "suitcases" | "outboundDate" | "outboundTime"
+>;
+
+export type SjOfferClaims = {
+  v: 1;
+  id: string;
+  exp: number;
+  journey: SjOfferJourney;
+  type: SjEnquiryType;
+  /** The time the passenger is collected (for a flight: the meeting time after landing). */
+  pickupDate: string;
+  pickupTime: string;
+  priceGbp: number;
+  /** The normal fare the customer was shown (from the signed receipt). */
+  normalFareGbp: number;
+  savingGbp: number;
+  driveKey: string;
+  opportunityId: string;
+  sourceRefs: string[];
+  driver: string;
+  vehicle: string;
+  driverVersion: number;
+  /** The passenger's ride inside the empty drive (what the reservation claims). */
+  rideStartMs: number;
+  rideEndMs: number;
+  /** The whole driver commitment reserved for this fare: travel to the passenger, the ride, onward travel, margins. */
+  commitStartMs?: number;
+  commitEndMs?: number;
+};
+
+const journeyOf = (c: QuoteReceiptClaims): SjOfferJourney => ({
+  pickupAddress: c.pickupAddress,
+  dropoffAddress: c.dropoffAddress,
+  pickupPlaceId: c.pickupPlaceId,
+  dropoffPlaceId: c.dropoffPlaceId,
+  vehicleType: c.vehicleType,
+  passengers: c.passengers,
+  suitcases: c.suitcases,
+  outboundDate: c.outboundDate,
+  outboundTime: c.outboundTime,
+});
+
+export async function signOffer(claims: SjOfferClaims, secret: string): Promise<string> {
+  const body = bytesToBase64Url(new TextEncoder().encode(JSON.stringify(claims)));
+  const sig = await hmacSha256(secret, `${OFFER_FORMAT}.${body}`);
+  return `${OFFER_FORMAT}.${body}.${bytesToBase64Url(sig)}`;
+}
+
+export async function verifyOffer(token: unknown, secret: string, nowMs: number): Promise<{ ok: true; claims: SjOfferClaims } | { ok: false; reason: "malformed" | "bad_signature" | "expired" }> {
+  if (typeof token !== "string") return { ok: false, reason: "malformed" };
+  const [fmt, body, sig] = token.split(".");
+  if (fmt !== OFFER_FORMAT || !body || !sig) return { ok: false, reason: "malformed" };
+  const bytes = base64UrlToBytes(body);
+  const sigBytes = base64UrlToBytes(sig);
+  if (!bytes || !sigBytes) return { ok: false, reason: "malformed" };
+  if (!timingSafeEqual(await hmacSha256(secret, `${OFFER_FORMAT}.${body}`), sigBytes)) return { ok: false, reason: "bad_signature" };
+  let claims: SjOfferClaims;
+  try {
+    claims = JSON.parse(new TextDecoder().decode(bytes)) as SjOfferClaims;
+  } catch {
+    return { ok: false, reason: "malformed" };
+  }
+  if (claims?.v !== 1 || typeof claims.exp !== "number") return { ok: false, reason: "malformed" };
+  if (claims.exp <= nowMs) return { ok: false, reason: "expired" };
+  return { ok: true, claims };
+}
+
+// ── Making an offer ─────────────────────────────────────────────────────────────────────────
+
+export type SjCustomerOffer = {
+  token: string;
+  priceGbp: number;
+  normalFareGbp: number;
+  savingGbp: number;
+  pickupDate: string;
+  pickupTime: string;
+  requestedTime: string;
+  timeChanged: boolean;
+  airportCollection: boolean;
+  expiresAt: string;
+};
+
+export type OfferDeps = SmartJourneyDeps & {
+  /** Tests: server-side address location (defaults to the quote tool's own route resolver). */
+  locate?: (j: SjOfferJourney) => Promise<{ pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number } } | null>;
+  newOfferId?: () => string;
+};
+
+const hhmm = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
+const ymd = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(ms));
+
+/** Never throws: any problem means "no offer", and the normal quote stands. */
+export { ukOnIreland } from "../shared/smart-journey-core";
+
+/**
+ * The normal transfer price exactly as the customer is shown and charged it: the quote rounds the vehicle fare
+ * to whole pounds (unless it keeps its pence, e.g. the BFS minimum). A Smart Journey fare replaces exactly
+ * this amount, so "£69 instead of £87" means the customer pays £69 more or less nothing else changes.
+ */
+export function shownTransferGbp(r: Pick<QuoteReceiptClaims, "transferAmountGbp" | "preserveBfsMinimumPence">): number {
+  return r.preserveBfsMinimumPence ? Math.round(r.transferAmountGbp * 100) / 100 : roundCustomerPayableGbp(r.transferAmountGbp);
+}
+
+export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps = {}): Promise<{ offer: SjCustomerOffer | null; reason: string }> {
+  try {
+    if (!(await offersLive(env))) return { offer: null, reason: "off" };
+    const secret = env.QUOTE_RECEIPT_SECRET?.trim() ?? "";
+    const now = (deps.now ?? (() => new Date()))();
+    const verified = secret ? await verifyQuoteReceipt(quoteReceipt, secret, now.getTime()) : null;
+    if (!verified?.ok) return { offer: null, reason: "no_receipt" };
+    const r = verified.claims;
+    if (r.returnJourney) return { offer: null, reason: "return_journey" };
+    const vehicle = vehicleClassOf(r.vehicleType);
+    if (vehicle !== "standard" && vehicle !== "estate") return { offer: null, reason: "vehicle" };
+    const requestedMs = parseLondonLocalDateTime(r.outboundDate, r.outboundTime)?.getTime();
+    if (!requestedMs || requestedMs - now.getTime() < SJ_SHORT_NOTICE_MS) return { offer: null, reason: "short_notice" };
+
+    const journey = journeyOf(r);
+    const located = await (deps.locate ??
+      (async (j: SjOfferJourney) => {
+        const route = await resolveProtectedQuoteRoute({
+          pickupAddress: j.pickupAddress,
+          dropoffAddress: j.dropoffAddress,
+          pickupPlaceId: j.pickupPlaceId || null,
+          dropoffPlaceId: j.dropoffPlaceId || null,
+          googlePlacesApiKey: env.GOOGLE_PLACES_API_KEY,
+          getAddressApiKey: env.GETADDRESS_API_KEY,
+        });
+        return route?.pickup && route.dropoff ? { pickup: route.pickup, dropoff: route.dropoff } : null;
+      }))(journey);
+    if (!located) return { offer: null, reason: "not_located" };
+
+    const fromAirport = matchServedAirportCode(r.pickupAddress);
+    const toAirport = matchServedAirportCode(r.dropoffAddress);
+    const type: SjEnquiryType = fromAirport && !toAirport ? "airport_collection" : toAirport && !fromAirport ? "airport_dropoff" : "standard";
+    const enquiry = {
+      from: { label: r.pickupAddress, point: located.pickup, airportCode: fromAirport, ...ukOnIreland(r.pickupAddress, located.pickup) },
+      to: { label: r.dropoffAddress, point: located.dropoff, airportCode: toAirport, ...ukOnIreland(r.dropoffAddress, located.dropoff) },
+      date: r.outboundDate,
+      time: r.outboundTime,
+      type,
+    };
+    // The diary for the requested day (a shifted pickup never leaves the day's drives).
+    const [built, pricing] = await Promise.all([buildOwnerDiary(env, r.outboundDate, r.outboundDate, deps), readPricing(env.TRACKING_STORE)]);
+    const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry, settings: built.settings, routes: built.routes, blocked: built.blocked });
+    if (result.enquiryBlockedReason) return { offer: null, reason: "blocked" };
+
+    // The normal fare as the customer sees and pays it (whole pounds unless the fare keeps its pence).
+    const fare = { normalFareGbp: shownTransferGbp(r), airportChargesGbp: r.airportFixedCostsGbp, vehicle };
+    const byId = new Map(built.diary.movements.map((m) => [m.id, m]));
+
+    // The owner's existing reservations around the requested day (bookings, open payment pages, protected
+    // commitments, other Smart Journey bookings).
+    const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+    const listed = await ledger.list(requestedMs - 2 * 86_400_000, requestedMs + 2 * 86_400_000, OWNER_DRIVER);
+    const driverVersion = listed.driverVersions[OWNER_DRIVER] ?? 0;
+    const live = listed.reservations.filter((x) => x.live);
+    // The time physically taken by an existing reservation: bookings and Smart Journey claims carry a 30-minute
+    // safety buffer each side (which may be shared with ours); protected manual commitments are exact.
+    const physical = (x: (typeof live)[number]) => {
+      const buffer = x.idempotencyKey.startsWith("manual:") ? 0 : SJ_COMMIT_MARGIN_MS;
+      return { startMs: x.startMs + buffer, endMs: x.endMs - buffer };
+    };
+    // A candidate is offered only if (1) its ACTUAL pickup is at least 24 hours away (a matched pickup can be
+    // earlier than requested), and (2) nothing already reserved needs the driver during the driving it
+    // requires: to the passenger, the ride, and on to the next commitment. Safety buffers may be shared;
+    // physical driving time may not. The reserved interval then never has to be cut into that driving.
+    const commitmentFor = (m: (typeof result.matches)[number]) => {
+      if (m.pickupMs === null || !m.routes) return null;
+      if (m.pickupMs - now.getTime() < SJ_SHORT_NOTICE_MS) return null;
+      const rideStartMs = m.pickupMs;
+      const rideEndMs = m.pickupMs + ((m.extraWaitingMinutes ?? 0) + m.routes.passenger.minutes) * 60_000;
+      const travelStartMs = rideStartMs - m.routes.toPickup.minutes * 60_000;
+      const travelEndMs = rideEndMs + m.routes.onward.minutes * 60_000;
+      if (live.some((x) => { const p = physical(x); return p.startMs < travelEndMs && p.endMs > travelStartMs; })) return null;
+      // Meet neighbouring reservations without a gap (their buffers already cover that time).
+      const prevEndMs = Math.max(-Infinity, ...live.filter((x) => x.startMs < travelStartMs).map((x) => x.endMs));
+      const nextStartMs = Math.min(Infinity, ...live.filter((x) => x.endMs > travelEndMs).map((x) => x.startMs));
+      const commitStartMs = Math.min(travelStartMs, Math.max(travelStartMs - SJ_COMMIT_MARGIN_MS, prevEndMs));
+      const commitEndMs = Math.max(travelEndMs, Math.min(travelEndMs + SJ_COMMIT_MARGIN_MS, nextStartMs));
+      // A neighbour's buffer may reach into our driving time; the ledger must still see no overlap.
+      const startMs = Math.max(commitStartMs, prevEndMs);
+      const endMs = Math.min(commitEndMs, nextStartMs);
+      if (startMs > rideStartMs || endMs < rideEndMs) return null;
+      return { rideStartMs, rideEndMs, commitStartMs: startMs, commitEndMs: endMs };
+    };
+    const candidates = result.matches
+      .map((m) => ({ m, commitment: commitmentFor(m) }))
+      .filter((x): x is { m: (typeof result.matches)[number]; commitment: NonNullable<ReturnType<typeof commitmentFor>> } => x.commitment !== null)
+      .map(({ m, commitment }) => {
+        const movement = byId.get(m.movementId);
+        const driveKey = movement ? driveKeyOf(movement) : null;
+        const override = driveKey ? pricing.items.overrides[driveKey] ?? null : null;
+        return { m, commitment, movement, driveKey, shiftMinutes: m.shiftMinutes, offer: priceSmartJourneyLeg({ settings: pricing.items.settings, match: m, fare, override }) };
+      })
+      .filter((c) => c.driveKey && c.movement);
+    const best = bestSmartJourneyOffer(candidates);
+    if (!best) return { offer: null, reason: "no_fit" };
+    const priced = best.offer as SjPricedOffer;
+    const m = best.m;
+    const movement = best.movement!;
+    const { rideStartMs, rideEndMs, commitStartMs, commitEndMs } = best.commitment;
+    // What the drive rests on: the owner's own drive (if entered by the owner) and the commitments around it.
+    const sourceRefs = [...new Set([movement.ownId, movement.prevId, movement.nextId, movement.followedById].filter((x): x is string => Boolean(x)))];
+    if (!sourceRefs.length) sourceRefs.push(best.driveKey!);
+
+    const claims: SjOfferClaims = {
+      v: 1,
+      id: (deps.newOfferId ?? (() => crypto.randomUUID().replace(/-/g, "").slice(0, 16)))(),
+      exp: now.getTime() + SJ_OFFER_TTL_MS,
+      journey,
+      type,
+      pickupDate: ymd(m.pickupMs!),
+      pickupTime: hhmm(m.pickupMs!),
+      priceGbp: priced.priceGbp,
+      normalFareGbp: priced.normalFareGbp,
+      savingGbp: priced.savingGbp,
+      driveKey: best.driveKey!,
+      opportunityId: `${best.driveKey}@${movement.day}`.slice(0, 160),
+      sourceRefs,
+      driver: OWNER_DRIVER,
+      vehicle: OWNER_CAR,
+      driverVersion,
+      rideStartMs,
+      rideEndMs,
+      commitStartMs,
+      commitEndMs,
+    };
+    return {
+      reason: "offer",
+      offer: {
+        token: await signOffer(claims, secret),
+        priceGbp: claims.priceGbp,
+        normalFareGbp: claims.normalFareGbp,
+        savingGbp: claims.savingGbp,
+        pickupDate: claims.pickupDate,
+        pickupTime: claims.pickupTime,
+        requestedTime: r.outboundTime,
+        timeChanged: claims.pickupDate !== r.outboundDate || claims.pickupTime !== r.outboundTime,
+        airportCollection: type === "airport_collection",
+        expiresAt: new Date(claims.exp).toISOString(),
+      },
+    };
+  } catch (error) {
+    console.warn(`[smart-journey-offer] no offer: ${error instanceof Error ? error.message : "error"}`);
+    return { offer: null, reason: "error" };
+  }
+}
+
+// ── Paying for an offer ─────────────────────────────────────────────────────────────────────
+
+export type { SmartJourneyBookingFields } from "../shared/smart-journey-booking";
+import type { SmartJourneyBookingFields } from "../shared/smart-journey-booking";
+
+export type SjCheckoutDecision =
+  | {
+      ok: true;
+      amountGbp: number;
+      /** Booking changes: the pickup time for non-airport journeys; airport collections keep the landing time. */
+      tripDate: string;
+      tripTime: string;
+      fields: SmartJourneyBookingFields;
+      claim: SmartJourneyClaim;
+      interval: { startMs: number; endMs: number };
+    }
+  | { ok: false; message: string; reason: string };
+
+export const SJ_OFFER_GONE_MESSAGE = "Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.";
+
+/** Checked again immediately before a Smart Journey payment page is created. */
+export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { token: unknown; receipt: QuoteReceiptClaims; nowMs: number }): Promise<SjCheckoutDecision> {
+  const gone = (reason: string): SjCheckoutDecision => ({ ok: false, reason, message: SJ_OFFER_GONE_MESSAGE });
+  // The emergency switch stops new Smart Journey payments (a page already created can still be paid).
+  if (!(await offersLive(env))) return gone("off");
+  const secret = env.QUOTE_RECEIPT_SECRET?.trim() ?? "";
+  if (!secret) return gone("no_secret");
+  const v = await verifyOffer(input.token, secret, input.nowMs);
+  if (!v.ok) return gone(v.reason);
+  const c = v.claims;
+  const expected = journeyOf(input.receipt);
+  if (JSON.stringify(c.journey) !== JSON.stringify(expected)) return gone("journey_mismatch");
+  if (c.rideStartMs - input.nowMs < SJ_SHORT_NOTICE_MS - SJ_OFFER_TTL_MS) return gone("short_notice");
+  const collection = c.type === "airport_collection";
+  return {
+    ok: true,
+    amountGbp: c.priceGbp,
+    tripDate: collection ? input.receipt.outboundDate : c.pickupDate,
+    tripTime: collection ? input.receipt.outboundTime : c.pickupTime,
+    fields: {
+      offerId: c.id,
+      priceGbp: c.priceGbp,
+      normalFareGbp: c.normalFareGbp,
+      savingGbp: c.savingGbp,
+      requestedTime: input.receipt.outboundTime,
+      pickupDate: c.pickupDate,
+      pickupTime: c.pickupTime,
+      ...(collection ? { collectionTime: c.pickupTime } : {}),
+      driveKey: c.driveKey,
+    },
+    claim: { opportunityId: c.opportunityId, sourceRefs: c.sourceRefs, ifDriverVersion: c.driverVersion },
+    interval: { startMs: c.commitStartMs ?? c.rideStartMs, endMs: c.commitEndMs ?? c.rideEndMs },
+  };
+}

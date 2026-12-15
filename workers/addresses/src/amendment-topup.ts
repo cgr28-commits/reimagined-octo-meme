@@ -524,6 +524,12 @@ export async function finalizeAmendmentTopUpCheckout(input: {
     },
     { appendAudit: true, changedBy: "Customer" },
   );
+  // Shared reservations (Stage 2c): the new time is claimed and offers resting on the old one end.
+  if (updated) {
+    await import("./booking-reservations-wiring")
+      .then(({ bookingChanged }) => bookingChanged(input.env as never, booking, updated))
+      .catch(() => undefined);
+  }
 
   if (!updated) {
     return {

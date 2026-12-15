@@ -1049,6 +1049,12 @@ export async function handleCustomerAmendSchedule(
     },
     { appendAudit: true, changedBy: "Customer" },
   );
+  // Shared reservations (Stage 2c): the new time is claimed and offers resting on the old one end.
+  if (updated) {
+    await import("./booking-reservations-wiring")
+      .then(({ bookingChanged }) => bookingChanged(env as never, record, updated))
+      .catch(() => undefined);
+  }
 
   if (!updated) {
     return jsonResponse({ error: FRIENDLY_UPDATE_ERROR }, 500, origin);

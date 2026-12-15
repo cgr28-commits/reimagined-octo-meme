@@ -352,6 +352,8 @@ export type PaidBookingRecord = {
   emptyRunDirection?: EmptyRunLegDirection;
   emptyRunChannel?: EmptyRunBookingChannel;
   emptyRunRecordedAt?: string;
+  /** Smart Journey fare (Stage 2c): the agreed price and times. Absent on other bookings. */
+  smartJourney?: import("./smart-journey-booking").SmartJourneyBookingFields;
   /**
    * Per-leg fares for return bookings (owner ops / earned revenue).
    * Optional and non-breaking — historic records may omit these.

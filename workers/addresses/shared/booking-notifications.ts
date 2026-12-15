@@ -1,3 +1,4 @@
+import { smartJourneyEmailLines } from "./smart-journey-booking";
 import {
   cardBalanceDueDateLabel,
   cardBalanceExplainer,
@@ -88,6 +89,8 @@ export type PaidBookingDetails = {
   returnJourney: boolean;
   tripDate: string;
   tripTime: string;
+  /** Smart Journey fare (Stage 2c, set by the server only). */
+  smartJourney?: import("./smart-journey-booking").SmartJourneyBookingFields;
   returnDate: string;
   returnTime: string;
   flightNumber: string;
@@ -321,6 +324,7 @@ function formatTripScheduleLines(details: PaidBookingDetails): string[] {
     `${details.returnJourney ? "Outbound date" : "Date"}: ${formatDisplayDateDmy(details.tripDate)}`,
     `${details.returnJourney ? "Outbound time" : "Time"}: ${formatDisplayTime(details.tripTime)} (${UK_LOCAL_TIME_LABEL})`,
   ];
+  lines.push(...smartJourneyEmailLines(details, "owner"));
 
   if (details.returnJourney) {
     lines.push(
@@ -367,6 +371,7 @@ function formatCustomerTripScheduleLines(details: PaidBookingDetails): string[] 
     `${details.returnJourney ? "Outbound date" : "Date"}: ${formatDisplayDateDmy(details.tripDate)}`,
     `${details.returnJourney ? "Outbound time" : "Time"}: ${formatDisplayTime(details.tripTime)} (${UK_LOCAL_TIME_LABEL})`,
   ];
+  lines.push(...smartJourneyEmailLines(details, "customer"));
 
   if (details.returnJourney) {
     lines.push(
@@ -433,6 +438,10 @@ function invoiceRows(details: PaidBookingReceipt): Array<{ label: string; value:
       value: `${formatDisplayTime(details.tripTime)} (${UK_LOCAL_TIME_LABEL})`,
     },
   ];
+  for (const line of smartJourneyEmailLines(details, "customer")) {
+    const at = line.indexOf(": ");
+    rows.push(at > 0 ? { label: line.slice(0, at), value: line.slice(at + 2) } : { label: "Smart Journey", value: line });
+  }
 
   if (details.returnJourney) {
     rows.push({ label: "Return date", value: formatDisplayDateDmy(details.returnDate) });
