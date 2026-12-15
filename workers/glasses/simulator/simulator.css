@@ -70,3 +70,11 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
   .cols { columns: 2; column-gap: 40px; }
   .cols > * { break-inside: avoid; }
 }
+.switcher { margin: -6px 0 14px; font-size: 15px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.switcher a { color: #7fe092; }
+.glass { position: absolute; inset: 0 auto auto 0; width: 600px; height: 600px; border: 0; transform-origin: 0 0; background: #000; mix-blend-mode: screen; }
+.touch { position: absolute; inset: 0; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 12px; margin: 0 0 12px; }
+.facts div { background: var(--fill); border-radius: 12px; padding: 12px 14px; }
+.facts dt { font-size: 14px; color: var(--soft); }
+.facts dd { margin: 0; font-size: 26px; font-weight: 800; line-height: 1.2; }

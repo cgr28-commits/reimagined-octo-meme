@@ -73,7 +73,7 @@ function home(v: ViewState): Html {
     html`<div class="clock"><time data-clock>${clock(now)}</time><span>${dayShort(now)}</span></div>`,
     next
       ? html`<button class="hero" data-key="next" data-go="journey" data-id="${next.id}">
-          <span class="eyebrow">${underway ? next.statusLabel : "Next collection"}</span>
+          <span class="eyebrow">${underway ? next.statusLabel : next.collection ? "Next collection, booked arrival" : "Next collection"}</span>
           ${big(next.collectAt, now)}
           <span class="hero-line"><b>${clock(Date.parse(next.collectAt))}</b> ${next.collectArea}</span>
         </button>`
@@ -158,7 +158,7 @@ function airports(v: ViewState): Html {
     "airports",
     head("Airport collections", list.length || null),
     list.length
-      ? html`<div class="list" data-scroll>${list.map((j) => journeyRow(j, "airport", j.collection!.flightNumber, day(j) || (j.collection!.meetAndGreet ? "Meet & Greet" : "")))}</div>`
+      ? html`<div class="list" data-scroll>${list.map((j) => journeyRow(j, "airport", j.collection!.flightNumber || "No flight number", day(j) || (j.collection!.meetAndGreet ? "Meet & Greet" : "")))}</div>`
       : empty("No airport collections", "None left today or tomorrow."),
   );
 }
@@ -172,8 +172,8 @@ function airport(v: ViewState, s: Screen): Html {
   const body: Record<string, () => Html> = {
     flight: () =>
       panel(
-        html`<p class="eyebrow">Flight</p><p class="flight">${c.flightNumber}</p>`,
-        rows([["Booked arrival", c.bookedArrival ? clock(Date.parse(c.bookedArrival)) : "Not given"], ["Collect at", clock(Date.parse(j.collectAt))]]),
+        html`<p class="eyebrow">Flight</p><p class="flight">${c.flightNumber || "Not given"}</p>`,
+        rows([["Booked arrival", c.bookedArrival ? clock(Date.parse(c.bookedArrival)) : "Not given"], ["Collect at", c.bookedArrival === j.collectAt ? null : clock(Date.parse(j.collectAt))], ["Passenger", j.passengerName]]),
         note("Booked time only. Check the live flight in Flighty."),
       ),
     passenger: () => panel(html`<p class="name">${j.passengerName ?? j.reference}</p>`, rows([["Going to", j.destination], ["Party", people(j)], ["Meet & Greet", c.meetAndGreet ? "Yes, inside arrivals" : "No"]])),

@@ -27,7 +27,7 @@ function journeys(): SourceJourney[] {
       id: "j2", customerReference: "DEMO-102", paymentReference: "DEMO-PAY-102", customerName: "Marcus Testerton", ...contact, ...owner,
       collectAt: at(TODAY, "10:00"), pickupLabel: "Belfast International Airport", pickupArea: "Belfast International", dropoffLabel: "27 Example Avenue, Holywood",
       passengers: 3, suitcases: 4, bookedVehicle: "Estate", notes: "One child seat, age 4. Travelling with a folding pushchair.", quotedPrice: "£72.00", paymentLabel: "Paid in full", journeyStatus: "idle",
-      collection: { airport: "Belfast International", flightNumber: "ZZ 418", bookedArrival: at(TODAY, "09:35"), meetAndGreet: true, instructions: "Meet inside arrivals with the name board, then walk the passenger to the car." },
+      collection: { airport: "Belfast International", flightNumber: "ZZ 418", bookedArrival: at(TODAY, "10:00"), meetAndGreet: true, instructions: "Meet inside arrivals with the name board, then walk the passenger to the car." },
     },
     {
       id: "j3", customerReference: "DEMO-103", paymentReference: "DEMO-PAY-103", customerName: "Priya Placeholder", ...contact, ...sam, driverPayAmount: "£130.00",
@@ -38,13 +38,13 @@ function journeys(): SourceJourney[] {
       id: "j4", customerReference: "DEMO-104", paymentReference: "DEMO-PAY-104", customerName: "Oisin Specimen", ...contact, ...sam, driverPayAmount: "£70.00",
       collectAt: at(TODAY, "17:10"), pickupLabel: "Dublin Airport, Terminal 1", pickupArea: "Dublin Airport", dropoffLabel: "3 Mock Terrace, Newry",
       passengers: 1, suitcases: 1, bookedVehicle: "Saloon", notes: "", quotedPrice: "£118.00", paymentLabel: "Paid in full", journeyStatus: "idle",
-      collection: { airport: "Dublin, Terminal 1", flightNumber: "ZZ 902", bookedArrival: at(TODAY, "16:30"), meetAndGreet: false, instructions: "Passenger walks to the pickup zone and messages when outside." },
+      collection: { airport: "Dublin, Terminal 1", flightNumber: "ZZ 902", bookedArrival: at(TODAY, "17:10"), meetAndGreet: false, instructions: "Passenger walks to the pickup zone and messages when outside." },
     },
     {
       id: "j5", customerReference: "DEMO-105", paymentReference: "DEMO-PAY-105", customerName: "Wren Fictional", ...contact, assignmentStatus: "unassigned",
       collectAt: at(TODAY, "19:30"), pickupLabel: "Belfast City Airport", pickupArea: "Belfast City", dropoffLabel: "Apartment 8, Dummy Court, Bangor",
       passengers: 2, suitcases: 2, bookedVehicle: "Saloon", notes: "", quotedPrice: "£46.00", paymentLabel: "Paid in full", journeyStatus: "idle",
-      collection: { airport: "Belfast City", flightNumber: "ZZ 77", bookedArrival: at(TODAY, "19:05"), meetAndGreet: false, instructions: "Passenger walks to the pick-up area." },
+      collection: { airport: "Belfast City", flightNumber: "ZZ 77", bookedArrival: at(TODAY, "19:30"), meetAndGreet: false, instructions: "Passenger walks to the pick-up area." },
     },
     {
       id: "j6", customerReference: "DEMO-106", paymentReference: "DEMO-PAY-106", customerName: "Dana Invented", ...contact, ...alex, driverPayAmount: "£95.00",
@@ -60,7 +60,7 @@ function journeys(): SourceJourney[] {
       id: "j8", customerReference: "DEMO-108", paymentReference: "DEMO-PAY-108", customerName: "Greta Standin", ...contact, ...owner,
       collectAt: at(TOMORROW, "14:20"), pickupLabel: "Belfast International Airport", pickupArea: "Belfast International", dropoffLabel: "1 Trial Lane, Antrim",
       passengers: 1, suitcases: 1, bookedVehicle: "Saloon", notes: "", quotedPrice: "£45.00", paymentLabel: "Paid in full", journeyStatus: "idle",
-      collection: { airport: "Belfast International", flightNumber: "ZZ 310", bookedArrival: at(TOMORROW, "13:50"), meetAndGreet: false, instructions: "Passenger walks to the pickup zone and messages when outside." },
+      collection: { airport: "Belfast International", flightNumber: "ZZ 310", bookedArrival: at(TOMORROW, "14:20"), meetAndGreet: false, instructions: "Passenger walks to the pickup zone and messages when outside." },
     },
   ];
 }

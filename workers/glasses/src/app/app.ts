@@ -366,7 +366,7 @@ export class GlassesApp {
   private renderStatus() {
     const s = this.snap;
     const age = s ? this.o.now() - Date.parse(s.generatedAt) : 0;
-    const old = !!s && age > Math.max(s.refreshSeconds * 3, 180) * 1000;
+    const old = !!s && age > Math.max(s.refreshSeconds * 3, 300) * 1000;
     const label =
       !s || this.mode.name !== "ready"
         ? ""

@@ -5,6 +5,7 @@ import type { Transport } from "../src/app/transport";
 import { ALERT_KINDS, type AlertKind } from "../src/core/contract";
 import { CONCEAL_CHOICES, DEFAULT_GLASSES_SETTINGS, REFRESH_CHOICES, type GlassesSettings } from "../src/core/settings";
 import { DEMO_WEARERS, FakeServer, type Connection } from "../src/demo/fake-server";
+import { SCENES } from "./scenes";
 import "./simulator.css";
 
 const $ = <T extends HTMLElement>(s: string) => document.querySelector<T>(s)!;
@@ -47,7 +48,7 @@ hold($("#pinch"), "Enter");
 hold($("#back"), "Back");
 /** Keep the lens focused while the on-screen pad is used, as a gesture would. */
 function hold(el: HTMLElement, key: string) {
-  el.addEventListener("pointerdown", (e) => e.preventDefault());
+  el.addEventListener("mousedown", (e) => e.preventDefault());
   el.addEventListener("click", () => press(key));
 }
 let start: { x: number; y: number } | null = null;
@@ -70,15 +71,6 @@ addEventListener("keydown", (e) => {
   else if (e.key === "Escape") press("Back");
 });
 new ResizeObserver(() => { lens.style.transform = `scale(${world.clientWidth / 600})`; }).observe(world);
-
-/* ---------- what the wearer is looking at ---------- */
-const person = (x: number, y: number, s: number, c: string) => `<g transform="translate(${x} ${y}) scale(${s})" fill="${c}"><circle cx="0" cy="-92" r="15"/><path d="M-22-70q22-12 44 0l6 60h-12l2 70H4l-4-60-4 60h-14l2-70h-12z"/></g>`;
-const SCENES: Record<string, { label: string; svg: string }> = {
-  arrivals: { label: "Arrivals hall", svg: `<defs><linearGradient id="g" y2="1" x2="0"><stop stop-color="#3f5a6d"/><stop offset="1" stop-color="#5f7a8a"/></linearGradient></defs><rect width="600" height="600" fill="#3a4a57"/><path d="M0 0h600v90L0 60z" fill="#2b3944"/><path d="M40 110 250 126v200L40 350z" fill="url(#g)"/><path d="M350 126l210-16v240l-210-24z" fill="url(#g)"/><path d="M110 115v227M180 121v212M420 121v213M490 116v226" stroke="#3a4a57" stroke-width="8"/><path d="M262 190h76v140h-76z" fill="#1f2a33"/><path d="M300 190v140" stroke="#51626f" stroke-width="3"/><path d="M0 356 262 330h76l262 26v244H0z" fill="#56646e"/><path d="M262 330h76l90 270H170z" fill="#65747e"/>${person(230, 380, 0.75, "#27333c")}${person(372, 388, 0.8, "#2f3c46")}${person(500, 452, 1.2, "#222d35")}${person(82, 470, 1.3, "#26323b")}` },
-  daylight: { label: "Bright daylight", svg: `<defs><linearGradient id="g" y2="1" x2="0"><stop stop-color="#7fb2dc"/><stop offset="1" stop-color="#d5e6f0"/></linearGradient></defs><rect width="600" height="600" fill="url(#g)"/><path d="M0 330q120-70 260-34t340-30v334H0z" fill="#8aa58d"/><path d="M0 382h600v218H0z" fill="#9a9fa3"/><path d="M0 470h600" stroke="#e6e8ea" stroke-width="10" stroke-dasharray="70 50"/><path d="M60 290h240v96H60z" fill="#c3cbd0"/><path d="M80 310h200v34H80z" fill="#7c93a3"/>` },
-  night: { label: "Night car park", svg: `<rect width="600" height="600" fill="#0a0f18"/><path d="M0 330h600v270H0z" fill="#161c26"/><path d="M60 600 190 350M220 600l60-250M380 600l-60-250M540 600 410 350" stroke="#3a4454" stroke-width="5"/><path d="M120 120v230M480 120v230" stroke="#2b3443" stroke-width="8"/><circle cx="120" cy="116" r="50" fill="#594a2c"/><circle cx="120" cy="116" r="18" fill="#ffe2a0"/><circle cx="480" cy="116" r="50" fill="#594a2c"/><circle cx="480" cy="116" r="18" fill="#ffe2a0"/><path d="M230 420q8-44 44-46h60q34 2 44 46l6 54H224z" fill="#232c3a"/>` },
-  black: { label: "No background", svg: `<rect width="600" height="600"/>` },
-};
 
 /* ---------- controls ---------- */
 const TABS: [string, string][] = [["screens", "Screens"], ["alerts", "Send an alert"], ["whatif", "What if"], ["wearer", "Who is wearing"], ["settings", "Dashboard settings"]];
@@ -153,7 +145,7 @@ $("#panel").addEventListener("click", async (e) => {
       if (!app || wearer !== "owner") { closed = false; await wear("owner"); await new Promise((r) => setTimeout(r, 350)); }
       driving = false;
       app?.jumpTo(JUMPS[Number(v)][1]);
-      world.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      requestAnimationFrame(() => world.scrollIntoView({ block: "center" }));
       break;
     case "scene": scene = v; break;
     case "alert":

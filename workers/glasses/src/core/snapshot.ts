@@ -13,6 +13,7 @@ import {
   ownerOpsCompletionDay,
   selectAwaitingPaymentItems,
   selectJobsForDate,
+  type OwnerOpsBookingJob,
   type OwnerOpsPaidBooking,
 } from "../../../../shared/owner-dashboard-ops";
 import { londonMonthRangeContaining, londonWeekRangeContaining } from "../../../../shared/owner-financial-summary";
@@ -82,12 +83,14 @@ export type SourceData = {
   journeys: SourceJourney[];
   /** null = that list could not be loaded. It must show as a failure, never as £0.00. */
   bookings: OwnerOpsPaidBooking[] | null;
+  /** Booking requests still waiting for payment (the dashboard counts these as outstanding). */
+  bookingJobs?: OwnerOpsBookingJob[];
   alerts: SourceAlert[] | null;
-  smartJourney: { ownerEnabled: boolean; pricing: SjPricingSettings; matches: SourceMatch[] | null };
+  smartJourney: { ownerEnabled: boolean; offReason?: string; pricing: SjPricingSettings; matches: SourceMatch[] | null };
   wifi: TapWifiOwnerSettings;
 };
 
-export type SnapshotContext = { wearer: Wearer; settings: GlassesSettings; now: Date; writesReleased: boolean };
+export type SnapshotContext = { wearer: Wearer; settings: GlassesSettings; now: Date; writesReleased: boolean; readAt?: Date };
 
 /**
  * The server's own lock on changes from the glasses. It stays false until Stage 6 is approved; the
@@ -147,7 +150,7 @@ export function viewJourney(j: SourceJourney, ctx: SnapshotContext, wifi: TapWif
   };
 }
 
-export function moneySection(bookings: OwnerOpsPaidBooking[] | null, ctx: SnapshotContext): Section<MoneyView> {
+export function moneySection(bookings: OwnerOpsPaidBooking[] | null, ctx: SnapshotContext, bookingJobs: OwnerOpsBookingJob[] = []): Section<MoneyView> {
   if (ctx.wearer.role !== "owner") return { state: "off", reason: "Owner only" };
   if (!ctx.settings.showFinancials) return { state: "off", reason: "Financial information is switched off" };
   if (!bookings) return { state: "failed" };
@@ -163,8 +166,14 @@ export function moneySection(bookings: OwnerOpsPaidBooking[] | null, ctx: Snapsh
   };
   const [day, week, month] = [{ fromDay: today, toDay: today }, londonWeekRangeContaining(today), londonMonthRangeContaining(today)].map(period);
   const tomorrow = selectJobsForDate(legs, addDaysYmd(today, 1)).filter((l) => !l.awaitingPayment);
-  const owed = selectAwaitingPaymentItems({ paidBookings: genuine, today });
-  const owedAmounts = owed.map((o) => genuine.find((b) => b.paymentReference === o.id)?.amount);
+  const owed = selectAwaitingPaymentItems({ paidBookings: genuine, bookingJobs, today });
+  const price = (label: string | null | undefined) => {
+    const n = Number(String(label ?? "").replace(/[£,\s]/g, "") || NaN);
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  };
+  const owedAmounts = owed.map((o) =>
+    o.source === "paid" ? genuine.find((b) => b.paymentReference === o.id)?.amount : price(bookingJobs.find((j) => j.id === o.id)?.quotedPrice),
+  );
   return {
     state: "ok",
     data: {
@@ -188,7 +197,7 @@ export function moneySection(bookings: OwnerOpsPaidBooking[] | null, ctx: Snapsh
 
 export function smartSection(sj: SourceData["smartJourney"], ctx: SnapshotContext): Section<SmartMatchView[]> {
   if (ctx.wearer.role !== "owner") return { state: "off", reason: "Owner only" };
-  if (!sj.ownerEnabled) return { state: "off", reason: "Smart Journey is switched off in the dashboard" };
+  if (!sj.ownerEnabled) return { state: "off", reason: sj.offReason ?? "Smart Journey is switched off in the dashboard" };
   if (!sj.matches) return { state: "failed" };
   return {
     state: "ok",
@@ -262,7 +271,8 @@ export function buildSnapshot(data: SourceData, ctx: SnapshotContext): Snapshot 
   const shown = mine.filter((j) => onToday.includes(j) || j === next || (j.collection && open.includes(j) && londonYmd(new Date(j.collectAt)) === tomorrow));
   return {
     version: 1,
-    generatedAt: ctx.now.toISOString(),
+    // When the bookings were read, not when this reply was made, so old information looks old.
+    generatedAt: (ctx.readAt ?? ctx.now).toISOString(),
     role: ctx.wearer.role,
     wearer: ctx.wearer.name,
     writeEnabled: writesAllowed(ctx),
@@ -276,6 +286,6 @@ export function buildSnapshot(data: SourceData, ctx: SnapshotContext): Snapshot 
     journeys: shown.map((j) => viewJourney(j, ctx, data.wifi)),
     alerts: alertsSection(data, ctx),
     smartJourney: smartSection(data.smartJourney, ctx),
-    money: moneySection(data.bookings, ctx),
+    money: moneySection(data.bookings, ctx, data.bookingJobs),
   };
 }
