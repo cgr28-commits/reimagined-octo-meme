@@ -216,7 +216,7 @@ async function newContext(browser, server, device) {
     }
   });
   // No backup emails from the test browser (staging cannot send mail; the Worker already reported it).
-  await context.route("https://api.web3forms.com/**", (route) => route.abort());
+  for (const mail of ["https://api.web3forms.com/**", "https://formsubmit.co/**"]) await context.route(mail, (route) => route.abort());
   // The live website's address (payment page, return page) is answered from the local staging build.
   for (const live of [`${LIVE_SITE}/**`, "https://myairporttaxini.co.uk/**"]) {
     await context.route(live, async (route) => {
