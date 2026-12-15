@@ -67,7 +67,7 @@ jobs:
           echo "PREV_URL=$(grep -Eo 'https://matni-incident-staging-prev\.[a-z0-9-]+\.workers\.dev' /tmp/prev.txt | head -1)" >> "$GITHUB_ENV"
           KEY="$(openssl rand -hex 32)"; echo "::add-mask::$KEY"; echo "PREV_KEY=$KEY" >> "$GITHUB_ENV"
           printf '%s' "$KEY" | npx wrangler secret put OWNER_ACCESS_KEY -c $CONFIG
-          sed -i 's/matni-dashboard-staging\\\./matni-incident-staging-prev\\./' ../../scripts/staging-cloud-test.ts
+          sed 's/matni-dashboard-staging\\\./matni-incident-staging-prev\\./' ../../../scripts/staging-cloud-test.ts > ../../scripts/staging-cloud-test.ts
       - name: Old version, before the database update
         run: STAGING_URL="$PREV_URL" STAGING_OWNER_KEY="$PREV_KEY" npx --yes tsx@4 previous/scripts/staging-cloud-test.ts | tee /tmp/old-before.txt || true
       - name: Fingerprint, update the database, fingerprint again
@@ -172,11 +172,10 @@ jobs:
         if: always()
         run: |
           set -uo pipefail
-          git fetch --depth 1 origin main && git worktree add /tmp/previous FETCH_HEAD
           KEY="$(openssl rand -hex 32)"; echo "::add-mask::$KEY"
           (cd workers/addresses && printf '%s' "$KEY" | npx wrangler secret put OWNER_ACCESS_KEY --name matni-incident-staging-prev)
-          sed -i 's/matni-dashboard-staging\\\./matni-incident-staging-prev\\./' /tmp/previous/scripts/staging-cloud-test.ts
-          STAGING_URL="${API/matni-incident-staging/matni-incident-staging-prev}" STAGING_OWNER_KEY="$KEY" npx tsx /tmp/previous/scripts/staging-cloud-test.ts
+          sed 's/matni-dashboard-staging\\\./matni-incident-staging-prev\\./' scripts/staging-cloud-test.ts > /tmp/staging-cloud-test.ts
+          STAGING_URL="${API/matni-incident-staging/matni-incident-staging-prev}" STAGING_OWNER_KEY="$KEY" npx tsx /tmp/staging-cloud-test.ts
       - name: Result
         if: always()
         run: |
