@@ -52,6 +52,8 @@ async function main() {
   assert.equal(streak, 8, "staging owner key not accepted");
   await stg("flag", { name: "stripe-down", on: false }); await stg("flag", { name: "calendar-down", on: false });
 
+  console.log(`Payments: ${(await stg("stripe")).realStripeTestMode ? "REAL Stripe, test mode" : "Stripe stand-in (the test key is not available to this branch)"}`);
+
   await test("owner key is required; the wrong key is refused", async () => {
     for (const h of [{}, { "X-Owner-Key": "wrong" }]) for (const p of [UP, `${UP}/detail?id=x`, `${UP}/report.pdf?id=x`]) assert.equal((await call("GET", p, undefined, h as Record<string, string>)).status, 401, p);
     for (const p of ["", "/close", "/correct", "/refund", "/decision", "/notice", "/note", "/dismiss"]) assert.equal((await call("POST", UP + p, {}, {})).status, 401, p);

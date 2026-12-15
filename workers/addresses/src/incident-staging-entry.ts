@@ -3,7 +3,8 @@
  * Production uses src/index.ts and never loads this file.
  *
  * It runs the real Worker on Cloudflare with real storage, and controls what can leave it:
- *   - api.stripe.com   real Stripe, TEST keys only
+ *   - api.stripe.com   real Stripe with a TEST key; or, with the key "sk_test_standin", a stand-in kept in the
+ *                      staging database (one row per refund, same idempotency and over-refund rules)
  *   - Google Calendar  answered here by a stand-in diary (kept in the staging database)
  *   - everything else  refused (email, WhatsApp, Google Ads, address look-ups)
  * It also adds owner-only /staging/incident/* routes that make invented bookings.
@@ -39,6 +40,51 @@ function mergePatch(target: Record<string, unknown>, patch: Record<string, unkno
     else target[k] = v;
   }
 }
+const STANDIN = "sk_test_standin";
+async function stripeFetch(request: Request): Promise<Response> {
+  if (env.STRIPE_SECRET_KEY !== STANDIN) return nativeFetch(request);
+  const url = new URL(request.url);
+  const db = env.DRIVER_DB;
+  const form = request.method === "POST" ? new URLSearchParams(await request.text()) : new URLSearchParams();
+  const fail = (message: string, status = 400) => Response.json({ error: { message, type: "invalid_request_error" } }, { status });
+  const refundsOf = async (pi: string) => (await db.prepare("SELECT id, amount FROM incident_staging_refunds WHERE pi = ? ORDER BY rowid DESC").bind(pi).all<{ id: string; amount: number }>()).results;
+  const view = async (id: string) => {
+    const p = await db.prepare("SELECT * FROM incident_staging_payments WHERE id = ?").bind(id).first<{ id: string; amount: number; disputed: number; created: number }>();
+    if (!p) return null;
+    const refunded = (await refundsOf(id)).reduce((n, r) => n + r.amount, 0);
+    return {
+      id, object: "payment_intent", status: "succeeded", amount: p.amount, amount_capturable: 0, amount_received: p.amount, currency: "gbp", created: p.created, livemode: false,
+      latest_charge: { id: `ch_${id.slice(3)}`, created: p.created, amount_captured: p.amount, amount_refunded: refunded, disputed: p.disputed === 1, outcome: { risk_level: "normal" }, payment_method_details: { type: "card", card: { brand: "visa", last4: "4242", checks: { cvc_check: "pass", address_postal_code_check: null }, three_d_secure: null } } },
+    };
+  };
+  if (request.method === "POST" && url.pathname === "/v1/payment_intents") {
+    const id = `pi_standin${crypto.randomUUID().replace(/-/g, "")}`;
+    await db.prepare("INSERT INTO incident_staging_payments (id, amount, disputed, created) VALUES (?, ?, ?, ?)").bind(id, Number(form.get("amount")), form.get("payment_method") === "pm_card_createDispute" ? 1 : 0, Math.floor(Date.now() / 1000)).run();
+    return Response.json(await view(id));
+  }
+  const one = /^\/v1\/payment_intents\/(pi_[A-Za-z0-9]+)$/.exec(url.pathname);
+  if (one && request.method === "GET") {
+    const p = await view(one[1]);
+    return p ? Response.json(p) : fail("No such payment_intent", 404);
+  }
+  if (url.pathname === "/v1/refunds" && request.method === "GET") return Response.json({ data: (await refundsOf(url.searchParams.get("payment_intent") ?? "")).map((r) => ({ ...r, status: "succeeded" })) });
+  if (url.pathname === "/v1/refunds" && request.method === "POST") {
+    const pi = form.get("payment_intent") ?? "";
+    const key = request.headers.get("Idempotency-Key") || crypto.randomUUID();
+    const p = await view(pi);
+    if (!p) return fail("No such payment_intent", 404);
+    if (p.latest_charge.disputed) return fail("This charge has been charged back");
+    const amount = Number(form.get("amount") ?? p.amount - p.latest_charge.amount_refunded);
+    // One statement, so simultaneous requests can never refund more than was paid.
+    await db
+      .prepare("INSERT OR IGNORE INTO incident_staging_refunds (id, idem, pi, amount) SELECT ?, ?, ?, ? WHERE ? > 0 AND (SELECT COALESCE(SUM(amount), 0) FROM incident_staging_refunds WHERE pi = ?) + ? <= ?")
+      .bind(`re_${crypto.randomUUID().replace(/-/g, "")}`, key, pi, amount, amount, pi, amount, p.amount)
+      .run();
+    const made = await db.prepare("SELECT id, amount FROM incident_staging_refunds WHERE idem = ?").bind(key).first<{ id: string; amount: number }>();
+    return made ? Response.json({ ...made, currency: "gbp", status: "succeeded" }) : fail("Refund amount is greater than unrefunded amount on charge");
+  }
+  return fail(`Stand-in has no ${request.method} ${url.pathname}`, 404);
+}
 async function calendar(url: URL, method: string, body: string): Promise<Response> {
   if (await flag("calendar-down")) return new Response("backendError", { status: 500 });
   const id = decodeURIComponent(url.pathname.split("/events/")[1] ?? "");
@@ -57,7 +103,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promis
   if (url.origin === "https://api.stripe.com") {
     if (await flag("stripe-down")) throw new TypeError("Stripe unreachable (staging switch)");
     const key = (request.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
-    if (isTestKey(key)) return nativeFetch(request);
+    if (isTestKey(key)) return stripeFetch(request);
   }
   // A key made for the staging run signs the Google sign-in request; nothing is sent to Google.
   if (url.href === "https://oauth2.googleapis.com/token") return Response.json({ access_token: "staging", expires_in: 3600 });
@@ -70,7 +116,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promis
 const londonYmd = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(d);
 const londonHm = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
 const stripe = async (method: string, path: string, form?: Record<string, string>) => {
-  const r = await nativeFetch(`https://api.stripe.com/v1${path}`, { method, headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) }, body: form ? new URLSearchParams(form).toString() : undefined });
+  const r = await stripeFetch(new Request(`https://api.stripe.com/v1${path}`, { method, headers: { Authorization: `Bearer ${env.STRIPE_SECRET_KEY}`, ...(form ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) }, body: form ? new URLSearchParams(form).toString() : undefined }));
   const body = (await r.json()) as Record<string, any>;
   if (!r.ok) throw new Error(`Stripe ${path}: ${body.error?.message}`);
   return body;
@@ -153,6 +199,9 @@ async function stagingRoute(request: Request, url: URL): Promise<unknown> {
   const b = (await request.json().catch(() => ({}))) as Record<string, any>;
   const ref = String(b.ref ?? "");
   await env.DRIVER_DB.prepare("CREATE TABLE IF NOT EXISTS incident_staging_fakes (id TEXT PRIMARY KEY, json TEXT NOT NULL)").run();
+  await env.DRIVER_DB.prepare("CREATE TABLE IF NOT EXISTS incident_staging_payments (id TEXT PRIMARY KEY, amount INTEGER NOT NULL, disputed INTEGER NOT NULL, created INTEGER NOT NULL)").run();
+  await env.DRIVER_DB.prepare("CREATE TABLE IF NOT EXISTS incident_staging_refunds (id TEXT PRIMARY KEY, idem TEXT NOT NULL UNIQUE, pi TEXT NOT NULL, amount INTEGER NOT NULL)").run();
+  if (action === "stripe") return { realStripeTestMode: env.STRIPE_SECRET_KEY !== STANDIN };
   if (action === "seed") return seed(b);
   if (action === "blocked") return { blocked };
   if (action === "flag") {

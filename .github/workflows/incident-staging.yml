@@ -4,7 +4,8 @@
 #
 #   update   the version now on main runs on staging, the database update is applied while it is
 #            running, every existing row is compared, and the old version is tested again after it
-#   stripe   adds the Stripe TEST key from the protected "staging" environment
+#   stripe   adds the Stripe TEST key from the protected "staging" environment. The owner decides
+#            which branches may use it; without it, payments use a stand-in and the log says so
 #   rehearse the new version: server tests, then phone-sized browsers (Chromium and Safari's engine),
 #            then the old version once more on a database that now holds incidents (= a rollback)
 name: Incident staging rehearsal (isolated account)
@@ -90,11 +91,14 @@ jobs:
     needs: update
     runs-on: ubuntu-latest
     environment: staging
+    outputs:
+      added: ${{ steps.key.outputs.added }}
     steps:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
       - name: Add the Stripe TEST key to the rehearsal Worker
+        id: key
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
           KEY: ${{ secrets.STAGING_STRIPE_SECRET_KEY }}
@@ -103,10 +107,12 @@ jobs:
           printf '%s' "$KEY" | grep -Eq '^(sk|rk)_test_' || { echo "::error::Not a Stripe TEST key. Nothing was sent."; exit 1; }
           cd "$RUNNER_TEMP"
           printf '%s' "$KEY" | npx --yes wrangler@3.109.0 secret put STRIPE_SECRET_KEY --name matni-incident-staging >/dev/null
-          echo "Stripe TEST key added."
+          echo "added=true" >> "$GITHUB_OUTPUT"
 
   rehearse:
     needs: [update, stripe]
+    # If GitHub does not let this branch use the protected environment, payments use the stand-in instead.
+    if: always() && needs.update.result == 'success'
     runs-on: ubuntu-latest
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
@@ -123,6 +129,10 @@ jobs:
           set -euo pipefail
           KEY="$(openssl rand -hex 32)"; echo "::add-mask::$KEY"; echo "OWNER_KEY=$KEY" >> "$GITHUB_ENV"
           printf '%s' "$KEY" | npx wrangler secret put OWNER_ACCESS_KEY -c $CONFIG
+          if [ "${{ needs.stripe.outputs.added }}" != true ]; then
+            echo "::warning::The Stripe TEST key is not available to this branch: payments use a stand-in."
+            printf 'sk_test_standin' | npx wrangler secret put STRIPE_SECRET_KEY -c $CONFIG
+          fi
           openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out /tmp/k.pem 2>/dev/null
           node -e 'process.stdout.write(JSON.stringify({client_email:"rehearsal@example.invalid",private_key:require("fs").readFileSync("/tmp/k.pem","utf8"),token_uri:"https://oauth2.googleapis.com/token"}))' | npx wrangler secret put GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON -c $CONFIG
           rm /tmp/k.pem

@@ -11,13 +11,14 @@ import { readFileSync, writeFileSync } from "node:fs";
 const [mode, a, b, config] = process.argv.slice(2);
 const hash = (v) => createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 16);
 const OURS = /^unsuccessful_pickup/;
+const STAGING = /^incident_staging_/; // the rehearsal's own stand-ins
 
 if (mode === "take") {
   const query = (sql) =>
     JSON.parse(execFileSync("npx", ["wrangler", "d1", "execute", b, "--remote", "--json", "--command", sql, ...(config ? ["-c", config] : [])], { encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] }))[0].results;
   const schema = query("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type, name");
   const tables = {};
-  for (const { name } of schema.filter((s) => s.type === "table" && s.name !== "d1_migrations" && s.name !== "incident_staging_fakes" && !OURS.test(s.name))) {
+  for (const { name } of schema.filter((s) => s.type === "table" && s.name !== "d1_migrations" && !STAGING.test(s.name) && !OURS.test(s.name))) {
     const rows = query(`SELECT * FROM "${name}"`).map((r) => {
       const { closed_as, ...rest } = r; // the one new column; checked separately below
       if (closed_as) throw new Error(`${name}: closed_as is not empty`);
@@ -25,7 +26,7 @@ if (mode === "take") {
     });
     tables[name] = { rows: rows.length, hash: hash(rows.map((r) => JSON.stringify(r)).sort()) };
   }
-  const objects = Object.fromEntries(schema.filter((s) => !OURS.test(s.tbl_name) && s.name !== "driver_jobs" && s.name !== "incident_staging_fakes").map((s) => [`${s.type} ${s.name}`, hash(s.sql)]));
+  const objects = Object.fromEntries(schema.filter((s) => !OURS.test(s.tbl_name) && s.name !== "driver_jobs" && !STAGING.test(s.tbl_name)).map((s) => [`${s.type} ${s.name}`, hash(s.sql)]));
   writeFileSync(a, JSON.stringify({ tables, objects }, null, 1));
   for (const [n, t] of Object.entries(tables)) console.log(`${n.padEnd(26)} ${String(t.rows).padStart(5)} rows  ${t.hash}`);
 } else if (mode === "compare") {
