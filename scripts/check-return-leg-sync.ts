@@ -16,10 +16,14 @@
  *  9. A return moved across a month end (31 Dec to 4 Jan, outbound already completed; and 31 Jan to
  *     4 Feb from Edit Booking): the old day clears, the new day lists the return once, the calendar,
  *     Money page, Past jobs and booking history agree, and the outbound journey is untouched.
- * 10. No booking's payment fields change (asserted inside 1, 6 and 9).
+ * 10. Google Calendar diary (stubbed Google API): a return-leg card edit moves the return's entry and
+ *     never the outbound's; with one entry for the whole booking nothing is moved; Edit Booking moves
+ *     the return's entry and leaves the outbound's on its own date.
+ * 11. No booking's payment fields change (asserted inside 1, 6 and 9).
  * Run: npx tsx scripts/check-return-leg-sync.ts
  */
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { handlePaidBookingEditRequest } from "../workers/addresses/src/paid-booking-edit-handlers";
 import { handleDriverUpdateBookingRequest } from "../workers/addresses/src/driver-booking-handlers";
 import { handlePaidBookingsListRequest } from "../workers/addresses/src/paid-booking-handlers";
@@ -292,6 +296,58 @@ async function main() {
     assert.deepEqual(await onDay(s2, "2027-01-31"), [], "the old day (31 Jan) still lists the return");
     assert.deepEqual(await onDay(s2, "2027-02-04"), ["pi_r1:return"], "the new day (4 Feb) must list the return exactly once");
     assert.deepEqual(await onDay(s2, "2027-01-27"), ["pi_r1:outbound"], "outbound day changed");
+  });
+
+  await check("10. Google Calendar diary: a return-leg card moves the return's entry only; Edit Booking likewise", async () => {
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const serviceAccount = JSON.stringify({ client_email: "calendar@test.iam.gserviceaccount.com", private_key: privateKey.export({ type: "pkcs8", format: "pem" }).toString(), token_uri: "https://oauth2.googleapis.com/token" });
+    const calEnv = (s: MemoryKV) => ({ TRACKING_STORE: kv(s), OWNER_ACCESS_KEY: "k", GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON: serviceAccount, GOOGLE_CALENDAR_ID: "owner@example.com" }) as never;
+    const starts = new Map<string, string>(); // diary entry id -> start
+    let moved: string[] = [];
+    const plainFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const url = String(input);
+      if (url.startsWith("https://oauth2.googleapis.com/token")) return Response.json({ access_token: "ya29.test", expires_in: 3600 });
+      const m = /\/calendars\/[^/]+\/events\/([^/?]+)/.exec(url);
+      if (!m) return new Response("{}", { status: 503 });
+      const id = decodeURIComponent(m[1]);
+      if (!starts.has(id)) return new Response("not found", { status: 404 });
+      if ((init.method ?? "GET").toUpperCase() !== "PATCH") return Response.json({ id, status: "confirmed", description: "" });
+      const start = (JSON.parse(String(init.body)) as { start: { dateTime: string } }).start.dateTime;
+      if (start !== starts.get(id)) moved.push(id);
+      starts.set(id, start);
+      return Response.json({ id });
+    }) as typeof fetch;
+    try {
+      // (a) Outbound and return each have a diary entry: the return-leg card moves the return's only.
+      const s = new MemoryKV(); at("2026-12-01");
+      await make(s, booking({ tripDate: "2026-12-10", returnDate: "2026-12-31", calendarEventIds: ["evt_out", "evt_ret"] }));
+      starts.set("evt_out", "2026-12-10T06:00:00"); starts.set("evt_ret", "2026-12-31T18:30:00");
+      const r = await handleDriverUpdateBookingRequest(ownerReq("/driver/bookings/update", { token: (await legs(s)).ret.token, tripDate: "2027-01-04", tripTime: "16:30" }), calEnv(s), null);
+      assert.equal(r.status, 200, `answered ${r.status}`);
+      assert.deepEqual(moved, ["evt_ret"], "only the return's diary entry may move");
+      assert.equal(starts.get("evt_ret"), "2027-01-04T16:30:00", "return's diary entry not on the new date");
+      assert.equal(starts.get("evt_out"), "2026-12-10T06:00:00", "outbound's diary entry moved");
+      // (b) One diary entry for the whole booking: a return-leg card edit moves nothing.
+      const s2 = new MemoryKV(); at("2026-12-01"); moved = [];
+      await make(s2, booking({ tripDate: "2026-12-10", returnDate: "2026-12-31", calendarEventIds: ["evt_only"] }));
+      starts.set("evt_only", "2026-12-10T06:00:00");
+      const r2 = await handleDriverUpdateBookingRequest(ownerReq("/driver/bookings/update", { token: (await legs(s2)).ret.token, tripDate: "2027-01-04", tripTime: "16:30" }), calEnv(s2), null);
+      assert.equal(r2.status, 200, `answered ${r2.status}`);
+      assert.deepEqual(moved, [], "the booking's only diary entry (the outbound's) was moved to the return time");
+      assert.equal((await getPaidBookingRecord(kv(s2), "pi_r1"))!.returnDate, "2027-01-04");
+      // (c) Edit Booking: the return's entry moves to the new return date; the outbound's stays put.
+      const s3 = new MemoryKV(); at("2027-01-10"); moved = [];
+      await make(s3, booking({ tripDate: "2027-01-27", returnDate: "2027-01-31", calendarEventIds: ["evt_out3", "evt_ret3"] }));
+      starts.set("evt_out3", "2027-01-27T06:00:00"); starts.set("evt_ret3", "2027-01-31T18:30:00");
+      const r3 = await handlePaidBookingEditRequest(ownerReq("/paid-bookings/edit", { paymentReference: "pi_r1", returnDate: "2027-02-04", returnTime: "16:30" }), calEnv(s3), null);
+      assert.equal(r3.status, 200, `answered ${r3.status}`);
+      assert.deepEqual(moved, ["evt_ret3"], "only the return's diary entry may move");
+      assert.equal(starts.get("evt_ret3"), "2027-02-04T16:30:00"); assert.equal(starts.get("evt_out3"), "2027-01-27T06:00:00");
+      assert.deepEqual(await onDay(s3, "2027-02-04"), ["pi_r1:return"], "driver record and diary entry must be on the same day");
+    } finally {
+      globalThis.fetch = plainFetch;
+    }
   });
 
   if (failures) { console.log(`\n${failures} check(s) FAILED`); process.exit(1); }
