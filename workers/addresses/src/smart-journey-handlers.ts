@@ -53,6 +53,7 @@ import {
   assessmentOf,
   enquiryOf,
   expandManualJourneys,
+  manualOccurrenceId,
   normalizeEnquiry,
   normalizeManualJourney,
   normalizeMovementChoice,
@@ -290,7 +291,13 @@ async function syncLedgerAfterJourneyChange(env: SmartJourneyEnv, now: Date, cha
     // Unpaid Smart Journey offers resting on a changed or deleted owner journey are withdrawn.
     if (changed.length) {
       const today = londonToday(now);
-      const ids = expandManualJourneys(changed, addDays(today, -1), addDays(today, 61)).map((c) => c.id);
+      // A one-off journey is withdrawn however far ahead it is (offers can be for any date);
+      // a repeating one covers the next six months of its occurrences.
+      const ids = changed.flatMap((j) =>
+        j.recurrence
+          ? expandManualJourneys([j], addDays(today, -1), addDays(today, 183)).map((c) => c.id)
+          : [manualOccurrenceId(j, today)],
+      );
       await manualJourneyChanged(env as never, ids, deleted ? "cancelled" : "rescheduled");
     }
     await syncManualJourneys(env as never, await manualCommitments(env.TRACKING_STORE, now), now.getTime());
