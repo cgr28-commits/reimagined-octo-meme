@@ -16,6 +16,8 @@ import {
 } from "../../shared/express-drop-off";
 
 export type BookingDetails = {
+  /** Browser-only (confirmation page): the Smart Journey fare the customer chose. Never sent as a price. */
+  smartJourneyFare?: { priceGbp: number; normalFareGbp: number; savingGbp: number };
   /** Personalised-quote record (A2A Quotes) created for this manual-quote request. */
   a2aQuoteReference?: string;
   customerName: string;

@@ -20,7 +20,8 @@ const PROTECTED: Array<[string, string]> = [
   ["src/components/GoogleAdsConversion.tsx", "a4adf7d8ce72a98691af268fccf372d6c534a2c68e2c985a4a95d05b710676da"],
     // Owner-approved 9 Dec 2026 (PR #1154, confirmation display): one added line, requestSummaryFormat: true,
   // which only keeps the old wording of the on-screen request summary. No tracking, conversion, pricing or payment code.
-  ["src/app/booking-confirmed/BookingConfirmedClient.tsx", "abe6bab89d97846cdf69a76fb86ffa985db611112cd8571a01a1e696b9d04c92"],
+  // Smart Journey Stage 2c: the confirmation page names a chosen Smart Journey fare (no change otherwise).
+  ["src/app/booking-confirmed/BookingConfirmedClient.tsx", "a8d60dc34972a9f20ff924fd621da18ed3160216d34b5e2135c0dacbdaaed268"],
   ["shared/google-ads-offline-feed.ts", "aea9c5c5c7aff480248f7bb205008fb68c0ab60864c104c417618f873e9c84cf"],
   ["shared/google-ads-click-conversions.ts", "7e430e808f86cbbba8514160749eb9c63a26a3a447f7f540ea800155f2ba3fc1"],
   ["workers/addresses/src/paid-booking-ads-conversion.ts", "c782679765678b99b592d459d4b49309a346553088968c01e563600c23f46e7d"],
@@ -35,7 +36,7 @@ const PROTECTED: Array<[string, string]> = [
   // optional Smart Journey fare beside the normal quote (off unless the server allows offers); finalisation
   // confirms the shared reservation once per payment; Stripe sessions can be given a 30-minute life when
   // reservations are enforced. No Ads, golf or tracking code changed; check-smart-journey-stage2c asserts it.
-  ["src/components/QuoteCard.tsx", "a370eba445199ffd0a284e41db101bd2c1ecd7bc6ee753ed09d6fa014849a962"],
+  ["src/components/QuoteCard.tsx", "5d0adb7bc33ae3042fdb37a1128a442b8de37a48a6f376984c1bd59dee98745a"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

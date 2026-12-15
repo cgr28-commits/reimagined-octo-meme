@@ -5633,6 +5633,9 @@ function QuoteCard({
           amountLabel,
           booking: {
             ...bookingDetails,
+            ...(smartJourneyActive && smartJourneyOffer
+              ? { smartJourneyFare: { priceGbp: smartJourneyOffer.priceGbp, normalFareGbp: smartJourneyOffer.normalFareGbp, savingGbp: smartJourneyOffer.savingGbp } }
+              : {}),
           },
         },
         returnToken,
