@@ -184,7 +184,10 @@ async function newContext(browser, server, device) {
     }
   });
   const seen = { payments: [] };
-  await context.route(`${LIVE_WORKER}/**`, (route) => route.abort());
+  await context.route(`${LIVE_WORKER}/**`, (route) => {
+    console.log("LIVE-WORKER-BLOCKED", new URL(route.request().url()).pathname);
+    return route.abort();
+  });
   await context.route(`${WORKER}/**`, async (route) => {
     const request = route.request();
     const origin = request.headers().origin || server.origin;
@@ -203,7 +206,11 @@ async function newContext(browser, server, device) {
     }
     try {
       const upstream = await fetch(request.url(), { method: request.method(), headers, body: body && body.length ? body : undefined });
-      return route.fulfill({ status: upstream.status, headers: { "content-type": upstream.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors }, body: await upstream.text() });
+      const upstreamText = await upstream.text();
+      if (/confirm/i.test(new URL(request.url()).pathname)) {
+        console.log("CONFIRM-CALL", new URL(request.url()).pathname, upstream.status, upstreamText.replace(/\S+@\S+/g, "[email]").slice(0, 400));
+      }
+      return route.fulfill({ status: upstream.status, headers: { "content-type": upstream.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors }, body: upstreamText });
     } catch {
       return route.abort();
     }
