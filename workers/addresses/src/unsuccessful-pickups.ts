@@ -14,6 +14,7 @@
 import { findTrackingJobsByPaymentReference, getDriverLocationHistory, getTrackingJob, saveTrackingJob } from "./tracking-store";
 import { getPaidBookingRecord, savePaidBookingRecord } from "./paid-booking-store";
 import { amountPaidOf, amountRefundedOf, isUncertainEntry, syncPaidBookingRefundTotalsFromSumUp, type RefundEnv } from "./refund-handlers";
+import { withKvRetry } from "./kv-retry";
 import { HttpError, auditStatement, corsWithSessionHeader, json, newId, readJson, requireSession, text, type D1Like, type DriverRow } from "./driver-accounts";
 import { calendarEventMatchesTrackingJob, pickStoredCalendarEventIdForLeg } from "../shared/refund-leg-cancel";
 import type { RenderedBrandedEmail } from "../shared/branded-email-template";
@@ -65,7 +66,7 @@ export type UnsuccessfulPickupDeps = {
   /** Clears the refund lock left by an attempt that failed. False when that attempt is running or was accepted. */
   releaseRefundAttempt: (paymentReference: string, idempotencyKey: string) => Promise<boolean>;
   /** The existing refund route (owner key check, RefundCoordinator, reconciliation). */
-  refund: (request: Request, unsuccessfulPickupId: string) => Promise<Response>;
+  refund: (request: Request, incident: UnsuccessfulPickupMarker) => Promise<Response>;
   notice: {
     live: (to: string) => boolean;
     send: (input: { sendKey: string; to: string; toName: string; ref: string; paymentReference: string; incidentId: string; email: RenderedBrandedEmail }) => Promise<{ sent: boolean; held: boolean; error?: string }>;
@@ -339,14 +340,15 @@ async function applyClosing(ctx: Ctx, row: Row): Promise<Closing> {
     if (!job) return "No live job to close";
     if (job.unsuccessfulPickup) return;
     const { leg: _leg, ...rest } = marker;
-    await saveTrackingJob(ctx.store, {
+    const closed = {
       ...job,
       journeyStatus: UNSUCCESSFUL_PICKUP_STATUS,
       unsuccessfulPickup: { ...rest, leg: row.leg, previousStatus: journeyStatusOf(job) },
       // Stops live sharing. Every recorded time, position and message on the job stays as it was.
       sharingActive: false,
       customerSharingActive: false,
-    });
+    };
+    await withKvRetry(() => saveTrackingJob(ctx.store, closed));
   });
 
   await step("booking", async () => {
@@ -354,7 +356,7 @@ async function applyClosing(ctx: Ctx, row: Row): Promise<Closing> {
     if (!booking) throw new Error("Booking not found");
     if (legWasUnsuccessful(booking, row.leg)) return;
     const next = { ...booking, unsuccessfulPickups: [...(booking.unsuccessfulPickups ?? []), marker] };
-    await savePaidBookingRecord(ctx.store, keepUnsuccessfulPickup(next, null));
+    await withKvRetry(() => savePaidBookingRecord(ctx.store, keepUnsuccessfulPickup(next, null)));
   });
 
   await step("driverJob", async () => {
@@ -435,7 +437,7 @@ async function applyReopening(ctx: Ctx, row: Row): Promise<void> {
     if (job.unsuccessfulPickup?.incidentId !== row.id) return;
     const { unsuccessfulPickup, ...rest } = job;
     // Live sharing stays off: the driver starts it again if it is needed.
-    await saveTrackingJob(ctx.store, { ...rest, journeyStatus: unsuccessfulPickup.previousStatus });
+    await withKvRetry(() => saveTrackingJob(ctx.store, { ...rest, journeyStatus: unsuccessfulPickup.previousStatus }));
   });
 
   await step("booking", async () => {
@@ -444,7 +446,7 @@ async function applyReopening(ctx: Ctx, row: Row): Promise<void> {
     const marker = markerOf(row);
     const corrected = { incidentId: row.id, reference: row.reference, leg: row.leg, closedAt: marker.closedAt, correctedAt: row.corrected_at ?? ctx.now().toISOString() };
     const others = (booking.correctedPickups ?? []).filter((m) => m.incidentId !== row.id);
-    await savePaidBookingRecord(ctx.store, keepUnsuccessfulPickup({ ...booking, correctedPickups: [...others, corrected] }, null));
+    await withKvRetry(() => savePaidBookingRecord(ctx.store, keepUnsuccessfulPickup({ ...booking, correctedPickups: [...others, corrected] }, null)));
   });
 
   await step("driverJob", async () => {
@@ -748,7 +750,7 @@ async function refund(ctx: Ctx, request: Request, row: Row, body: Record<string,
           confirmOwnerKey,
         }),
       }),
-      row.id,
+      markerOf(row),
     );
     const result = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string; auditId?: string; refundAmountValue?: number; cumulativeRefunded?: number; warnings?: string[] };
     if (!response.ok || !result.ok) {

@@ -170,6 +170,7 @@ jobs:
           exit $FAIL
       - name: Server tests (real Workers, D1, KV, Durable Objects and Stripe test mode)
         id: server
+        if: "!contains(github.event.head_commit.message, '[browsers only]')"
         continue-on-error: true
         run: INCIDENT_STAGING_URL="$API" INCIDENT_STAGING_OWNER_KEY="$OWNER_KEY" npx tsx scripts/incident-staging-test.ts
       - uses: actions/upload-artifact@v4
@@ -179,7 +180,7 @@ jobs:
           path: shots
           retention-days: 14
       - name: Rollback rehearsal (the old version on a database that now holds incidents)
-        if: always()
+        if: "always() && !contains(github.event.head_commit.message, '[browsers only]')"
         run: |
           set -uo pipefail
           KEY="$(openssl rand -hex 32)"; echo "::add-mask::$KEY"

@@ -34,6 +34,9 @@ with sync_playwright() as p:
         known = lambda t: "ERR_FAILED" in t or "Failed to load resource" in t or "Blocked by" in t or "due to access control" in t or ("hydrated" in t and "aria-controls" in t)
         page.on("console", lambda m: m.type == "error" and not known(m.text) and page.errors.append(m.text[:6000]))
         page.bad = []
+        page.asked = []
+        page.on("requestfinished", lambda r: "workers.dev" in r.url and page.asked.append(f"{r.method} {r.url.split('workers.dev')[-1].split('?')[0]}"))
+        page.on("requestfailed", lambda r: "workers.dev" in r.url and page.asked.append(f"FAILED {r.method} {r.url.split('workers.dev')[-1].split('?')[0]} {r.failure}"))
         page.on("response", lambda r: r.status >= 400 and page.bad.append(f"{r.status} {r.request.method} {r.url.split('?')[0]}"))
         pages.append(page)
         page.on("pageerror", lambda e: page.errors.append(str(e)))
@@ -184,6 +187,9 @@ with sync_playwright() as p:
                 print(f"page {n}", x.url, "| errors", x.errors[:4], "| bad", sorted(set(x.bad))[:12])
                 print("   text:", " / ".join(x.locator("body").inner_text().split("\n"))[:900])
                 x.screenshot(path=f"{OUT}/stopped-{n}.png")
+                if "/owner" in x.url:
+                    print("   list:", x.evaluate("""async ([api,key]) => { try { const r = await fetch(api + '/owner/unsuccessful-pickups', {headers: {'X-Owner-Key': key}}); const t = await r.text(); return r.status + ' ' + t.slice(0, 200); } catch (e) { return String(e); } }""", ["https://" + os.environ.get("UP_API_HOST", "localhost:8788"), KEY]))
+                    print("   asked:", x.asked[-30:])
             except Exception as again:
                 print("   ", str(again)[:120])
     browser.close()

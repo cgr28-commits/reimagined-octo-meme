@@ -85,7 +85,7 @@ export function buildUnsuccessfulPickupDeps(
       unmark: async (eventId, incidentReference, note) => unmarkCalendarEventUnsuccessful(await token(), calendarId, eventId, incidentReference, note),
       startOf: async (eventId) => (await getCalendarEvent(await token(), calendarId, eventId))?.start?.dateTime,
     },
-    refund: (request, unsuccessfulPickupId) => handleRefundRequest(request, env, request.headers.get("Origin"), { unsuccessfulPickupId }),
+    refund: (request, unsuccessfulPickup) => handleRefundRequest(request, env, request.headers.get("Origin"), { unsuccessfulPickup }),
     lastRefund: async (paymentReference) => {
       if (!env.REFUND_COORDINATOR) return null;
       const stub = env.REFUND_COORDINATOR.get(env.REFUND_COORDINATOR.idFromName(paymentReference.trim().toLowerCase()));

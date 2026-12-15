@@ -517,7 +517,7 @@ test("correction: no refund or message can follow it, an unsent refund decision 
   assert.equal((await call("POST", "/owner/unsuccessful-pickups/notice", { id, approved: true, previewHash: p.hash })).status, 409);
   assert.equal((await call("POST", "/owner/unsuccessful-pickups/close", { id })).status, 409);
   // Even a direct call into the refund engine with the corrected incident's id is refused.
-  const direct = await handleRefundRequest(new Request("https://w.test/r", { method: "POST", headers: { "X-Owner-Key": OWNER }, body: JSON.stringify({ paymentReference: b.ref, actionKind: "partial_refund_keep_active", amount: 5, reasonCategory: "other", ownerNotes: "x", confirmOwnerKey: OWNER, idempotencyKey: "direct-1" }) }), env as never, null, { unsuccessfulPickupId: id });
+  const direct = await handleRefundRequest(new Request("https://w.test/r", { method: "POST", headers: { "X-Owner-Key": OWNER }, body: JSON.stringify({ paymentReference: b.ref, actionKind: "partial_refund_keep_active", amount: 5, reasonCategory: "other", ownerNotes: "x", confirmOwnerKey: OWNER, idempotencyKey: "direct-1" }) }), env as never, null, { unsuccessfulPickup: { incidentId: id, reference: "UP-X", leg: "outbound", reason: "other", closedAt: "2026-12-10T09:30:00.000Z" } });
   assert.notEqual((await direct.json() as { ok?: boolean }).ok, true);
   assert.equal(fake.stripeRefunds.length, 0);
   const again = await recordIt(b.ref, { reason: "customer_no_show" });
@@ -853,6 +853,15 @@ test("real store delay: right after a refund an old copy of the booking is never
   for (const r of [await sendIt(ret), await decideIt(ret, "partial", 80), await correctIt(ret)]) { assert.equal(r.status, 409, r.raw); assert.match(r.body.error, /still being saved everywhere/); }
   assert.deepEqual(amounts(), [5000]);
   use(fresh); const r = await sendIt(ret); assert.equal(r.status, 200, r.raw); assert.deepEqual(amounts(), [5000, 7000]); assert.equal((await paid(b.ref)).amountRefunded, 120);
+});
+
+test("the store's save limit and lag: a refund neither stops part-way nor loses the incident", async () => {
+  const b = await booking(); const before = new Map(kvData); const { id } = (await recordIt(b.ref)).body.incident; await decideIt(id, "partial", 20);
+  kvData.clear(); for (const [k, v] of before) kvData.set(k, v); // the refund's location hasn't seen the incident yet
+  const put = KV.put.bind(KV); let n = 0; (KV as unknown as { put: unknown }).put = async (k: string, v: string) => { if (k.includes(b.ref) && ++n % 4 === 2) throw new Error("KV PUT failed: 429 Too Many Requests"); return put(k, v); };
+  fake.stripeRefunds = [];
+  try { const r = await sendIt(id); assert.equal(r.status, 200, r.raw); } finally { (KV as unknown as { put: unknown }).put = put; }
+  assert.deepEqual(amounts(), [2000]); const rec = await paid(b.ref); assert.equal(rec.amountRefunded, 20); assert.equal(rec.operationalStatus, "unsuccessful_pickup"); assert.equal(rec.unsuccessfulPickups!.length, 1);
 });
 
 test("the database update leaves every existing row alone, and the previous version still runs on it", async () => {
