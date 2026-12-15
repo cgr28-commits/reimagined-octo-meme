@@ -42,7 +42,10 @@ const OWNER_KEY = (process.env.PREVIEW_OWNER_KEY || "").trim();
 const TESTER = (process.env.PREVIEW_TESTER_EMAIL || "").split(",")[0].trim().toLowerCase();
 const OUT_DIR = path.resolve(process.env.SITE_OUT_DIR || "out");
 const SHOTS = path.resolve(process.env.SJ_SHOTS || "shots/staging");
-const DAY = isoDate(12);
+// A fresh day each run (changes hourly), so a previous run's still-open payment page or test booking
+// (which the reservation system rightly protects) never blocks this one.
+const BASE = 12 + 3 * (Math.floor(Date.now() / 3_600_000) % 25);
+const DAY = isoDate(BASE);
 const startedAt = Date.now();
 
 const results = [];
@@ -307,7 +310,7 @@ async function main() {
     }
     const earlyOffer = early.json.offer;
     record("Offer made automatically for a fitting journey", "PASS", `normal £${q11.json.amount}, Smart Journey £${earlyOffer.priceGbp} (save £${earlyOffer.savingGbp}) at ${earlyOffer.pickupTime}`);
-    const nofit = await api("POST", "/quote/smart-journey", { body: { quoteReceipt: (await api("POST", "/quote/calculate", { body: { ...quoteBody("11:00"), outboundDate: isoDate(14) } })).json?.quoteReceipt } });
+    const nofit = await api("POST", "/quote/smart-journey", { body: { quoteReceipt: (await api("POST", "/quote/calculate", { body: { ...quoteBody("11:00"), outboundDate: isoDate(BASE + 2) } })).json?.quoteReceipt } });
     need(nofit.status === 200 && nofit.json?.offer === null && Object.keys(nofit.json).length === 1, "a journey with no fitting drive gets no offer (and no reason)");
     record("No fitting drive: no offer, normal quote only", "PASS");
 
@@ -443,8 +446,8 @@ async function main() {
     record("Owner drive deleted: the open Smart Journey payment page is withdrawn and closed", withdrawn && closed ? "PASS" : "FAIL", `claim ${withdrawn ? "withdrawn" : "still held"}; payment page ${closed ? "closed" : "still open"} (HTTP ${session.status} ${String(session.json?.status ?? "")})`);
 
     // A normal booking still works with reservations enforced; a clash is refused.
-    const qn = (await api("POST", "/quote/calculate", { body: { ...quoteBody("08:00"), outboundDate: isoDate(13) } })).json;
-    const normalBody = (ref) => ({ ...T, smartJourneyOffer: undefined, quoteReceipt: qn.quoteReceipt, acceptedFinalAmountGbp: Math.round((qn.amount + EXTRAS) * 100) / 100, amount: qn.amount, booking: { ...T.booking, tripDate: isoDate(13), tripTime: "08:00", customerName: ref } });
+    const qn = (await api("POST", "/quote/calculate", { body: { ...quoteBody("08:00"), outboundDate: isoDate(BASE + 1) } })).json;
+    const normalBody = (ref) => ({ ...T, smartJourneyOffer: undefined, quoteReceipt: qn.quoteReceipt, acceptedFinalAmountGbp: Math.round((qn.amount + EXTRAS) * 100) / 100, amount: qn.amount, booking: { ...T.booking, tripDate: isoDate(BASE + 1), tripTime: "08:00", customerName: ref } });
     const normals = await Promise.all(["Normal A", "Normal B"].map((n) => api("POST", "/payments", { body: normalBody(n) })));
     const normalOk = normals.filter((r) => r.status === 200).length;
     const normalClash = normals.filter((r) => r.status === 409 && r.json?.code === "reservation_unavailable").length;
