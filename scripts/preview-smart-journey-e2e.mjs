@@ -218,6 +218,15 @@ async function main() {
       need(Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lng)), `no coordinates for "${q}"`);
       return { label: d.formattedAddress || d.address || hit.label, lat: Number(d.lat), lng: Number(d.lng), placeId: hit.id };
     };
+    // Like the live Worker, staging must price on the server (profitability protection on), which is
+    // what makes quotes carry the signed receipt that Smart Journey offers are tied to.
+    const pricing = await api("GET", "/owner/pricing", { owner: true });
+    need(pricing.status === 200 && pricing.json?.settings, `staging pricing: HTTP ${pricing.status}`);
+    if (!(Number(pricing.json.settings.profitability?.vehicleMpg) > 0)) {
+      const s = pricing.json.settings;
+      const saved = await api("POST", "/owner/pricing", { owner: true, body: { settings: { ...s, profitability: { ...(s.profitability ?? {}), vehicleMpg: 45 } }, expectedVersion: s.version, postcodeRulesEditorVersion: 2 } });
+      need(saved.status === 200, `staging pricing could not switch on server pricing: HTTP ${saved.status} ${JSON.stringify(saved.json).slice(0, 200)}`);
+    }
     CITY = await findPlace("Market Square Lisburn", /Lisburn/i);
     NEWRY = await findPlace("Hill Street Newry", /Newry/i);
 
