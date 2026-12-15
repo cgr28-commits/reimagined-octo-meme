@@ -7,7 +7,7 @@ import type { IncidentReport } from "../../shared/unsuccessful-pickup-report";
 export type IncidentSummary = {
   id: string; reference: string; bookingReference: string; paymentReference: string; leg: PickupLeg; customerName: string; pickup: string; dropoff: string;
   reason: UnsuccessfulPickupReason; reasonLabel: string; reportedBy: "owner" | "driver"; reporterName: string; driverName: string; scheduledPickupAt: string; createdAt: string;
-  state: "awaiting_review" | "closed" | "dismissed" | "corrected"; correctedAt: string | null; decision: RefundDecision; refundState: "none" | "processing" | "refunded" | "failed"; needsFinishing: boolean;
+  state: "awaiting_review" | "closed" | "dismissed" | "corrected"; correctedAt: string | null; decision: RefundDecision; refundState: "none" | "processing" | "pending" | "unconfirmed" | "successful" | "failed"; needsFinishing: boolean;
 };
 export type IncidentDetail = IncidentSummary & {
   privateNotes: string;
@@ -16,7 +16,8 @@ export type IncidentDetail = IncidentSummary & {
   reviewedAt: string | null;
   evidenceIntact: boolean;
   warnings: string[];
-  money: { paid: number; refunded: number; remaining: number; refundableHere: number; separatePayments: number; incidentRefunded: number } | null;
+  money: { paid: number; refunded: number; remaining: number; refundableHere: number; separatePayments: number; incidentRefunded: number; /** Accepted by Stripe, not yet successful. Included in refunded. */ pending: number } | null;
+  refunds: Array<{ amount: number; status: "pending" | "succeeded" | "failed" | "unknown"; at: string; reason: string; current: boolean }>;
   otherJourneyOpen: boolean;
   decisionSeq: number;
   decisionAmount: number | null;
@@ -56,6 +57,8 @@ export const ownerIncidents = {
   decide: (key: string, id: string, decision: RefundDecision, amount: number | null, note: string) => request<WithIncident>("/owner/unsuccessful-pickups/decision", { headers: owner(key), body: { id, decision, amount, note } }),
   refund: (key: string, id: string, decisionSeq: number, confirmOwnerKey: string) =>
     request<WithIncident & { refund: { alreadyRefunded: boolean; amount?: number } }>("/owner/unsuccessful-pickups/refund", { headers: owner(key), body: { id, decisionSeq, confirm: true, confirmOwnerKey } }),
+  /** Asks Stripe for the refund's current status. Never sends anything. */
+  refundStatus: (key: string, id: string) => request<WithIncident>("/owner/unsuccessful-pickups/refund-status", { headers: owner(key), body: { id } }),
   notify: (key: string, id: string, previewHash: string, includePayment: boolean) => request<WithIncident>("/owner/unsuccessful-pickups/notice", { headers: owner(key), body: { id, approved: true, previewHash, includePayment } }),
   /** The PDF, fetched with the key in a header (never in the web address). */
   report: async (key: string, id: string, reference: string): Promise<File> => {

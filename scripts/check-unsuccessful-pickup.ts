@@ -20,7 +20,7 @@ import { processDueReturnOffers } from "../workers/addresses/src/return-offer-ha
 import { processDueReviewRequests } from "../workers/addresses/src/review-request-handlers";
 import { customerBookingStatus } from "../workers/addresses/src/customer-account-store";
 import { getTrackingJob } from "../workers/addresses/src/tracking-store";
-import { handleUnsuccessfulPickupRequest, purgeExpiredIncidents, type UnsuccessfulPickupDeps } from "../workers/addresses/src/unsuccessful-pickups";
+import { aroundPickup, handleUnsuccessfulPickupRequest, purgeExpiredIncidents, refreshIncidentRefunds, type UnsuccessfulPickupDeps } from "../workers/addresses/src/unsuccessful-pickups";
 import { buildUnsuccessfulPickupDeps } from "../workers/addresses/src/unsuccessful-pickups-wiring";
 import { buildOwnerOperationalMetrics, expandOwnerPaidBookingLegs } from "../shared/owner-dashboard-ops";
 import { isCompletedWorkBooking, isUpcomingWorkBooking } from "../shared/upcoming-jobs";
@@ -539,7 +539,7 @@ test("correction and refund at the same moment: one wins, never both", async () 
     const [r, c] = await Promise.all([wait(i % 3).then(() => call("POST", "/owner/unsuccessful-pickups/refund", body)), wait(i % 4).then(() => correctIt(id))]);
     const { state, refundState } = (await call("GET", `/owner/unsuccessful-pickups/detail?id=${id}`)).body.incident;
     if (state === "corrected") { assert.equal(fake.stripeRefunds.length, 0, "no refund after a correction"); assert.equal(r.status, 409); assert.equal((await paid(b.ref)).unsuccessfulPickups, undefined); }
-    else { assert.equal(c.status, 409); assert.equal(refundState, "refunded"); assert.equal(fake.stripeRefunds.length, 1); }
+    else { assert.equal(c.status, 409); assert.equal(refundState, "successful"); assert.equal(fake.stripeRefunds.length, 1); }
   }
   // Two taps on Correct: one correction, one live job.
   const b = await booking(); driverRow("cor2", "Two Taps"); portalJob("job-cor2", "cor2", b.ref);
@@ -750,15 +750,85 @@ test("a real-shaped booking: one change stored twice counts once, paid by Revolu
   assert.equal((await call("POST", "/owner/unsuccessful-pickups/refund", await refundBody(r.body.incident.id))).status, 200); assert.equal(fake.stripeRefunds.length, 1);
 });
 
-test("Revolut Pay: a pending refund counts once; if Stripe later fails it the owner is told and nothing is re-sent", async () => {
-  const b = await booking(); const pi = stripe.get(b.pi)!; pi.revolut = true; const { id } = (await recordIt(b.ref)).body.incident;
+/** Stripe finishes, or fails, the newest refund on a payment. */
+const settleInStripe = (pi: string, status: "succeeded" | "failed", reason = "", pencePaid = 0) => { const p = stripe.get(pi)!; const r = p.list!.find((x) => x.status !== "failed" && (!pencePaid || x.amount === pencePaid))!; r.status = status; if (status === "failed") { p.refunded -= r.amount; r.failure_reason = reason; } };
+const payRows = (i: { report: { sections: Array<{ rows: Array<{ label: string; value: string }> }> } }) => new Map(i.report.sections.flatMap((x) => x.rows).map((r) => [r.label, r.value]));
+
+test("refund status: a Revolut Pay refund shows pending until Stripe says successful, never before", async () => {
+  const b = await booking(); stripe.get(b.pi)!.revolut = true; const { id } = (await recordIt(b.ref)).body.incident;
   await decideIt(id, "partial", 30); fake.stripeRefunds = [];
-  const r = await sendIt(id); assert.equal(r.status, 200, r.raw); assert.deepEqual(amounts(), [3000]); assert.equal((await paid(b.ref)).amountRefunded, 30);
-  const failed = /less refunded than this booking/; assert.ok(!(await show(id)).warnings.some((w: string) => failed.test(w)), "agrees with Stripe");
-  pi.refunded = 0; // the bank sent it back
-  const after = await show(id); assert.ok(after.warnings.some((w: string) => /£30\.00 less refunded/.test(w)), after.warnings.join());
-  assert.equal((await sendIt(id)).body.refund?.alreadyRefunded, true); assert.deepEqual(amounts(), [3000], "never sent again by itself");
-  fake.stripeUnreachable = true; try { assert.ok(!(await show(id)).warnings.some((w: string) => failed.test(w)), "no guess when Stripe can't be asked"); } finally { fake.stripeUnreachable = false; }
+  const r = await sendIt(id); assert.equal(r.status, 200, r.raw); assert.equal(r.body.incident.refundState, "pending");
+  assert.equal(r.body.incident.money.pending, 30); assert.equal(payRows(r.body.incident).get("Refunded so far"), "Nothing refunded"); assert.match(payRows(r.body.incident).get("Refund in progress")!, /£30\.00 sent, not yet confirmed/);
+  const list = (await call("GET", "/owner/unsuccessful-pickups")).body.incidents.find((x: { id: string }) => x.id === id); assert.equal(list.refundState, "pending");
+  const notice = (await call("GET", `/owner/unsuccessful-pickups/detail?id=${id}&payment=1`)).body.incident.notice.preview; assert.doesNotMatch(notice.text, /refund of/i, "the customer message doesn't announce it either");
+  assert.equal((await sendIt(id)).body.refund.alreadyRefunded, true); assert.equal((await decideIt(id, "full")).status, 409, "no new decision while it is pending"); assert.deepEqual(amounts(), [3000]);
+  settleInStripe(b.pi, "succeeded");
+  const done = (await call("POST", "/owner/unsuccessful-pickups/refund-status", { id })).body.incident;
+  assert.equal(done.refundState, "successful"); assert.equal(done.money.pending, 0); assert.equal(payRows(done).get("Refunded so far"), "£30.00"); assert.ok(!payRows(done).has("Refund in progress"));
+  assert.ok(done.history.some((h: { kind: string }) => h.kind === "refund_confirmed")); assert.equal((await decideIt(id, "full")).status, 200);
+});
+
+test("refund status: Stripe fails it later; the owner is told, the total is put right, and one retry sends it once", async () => {
+  const b = await booking(); stripe.get(b.pi)!.revolut = true; const { id } = (await recordIt(b.ref)).body.incident;
+  await decideIt(id, "partial", 30); fake.stripeRefunds = []; const oldSeq = (await sendIt(id)).body.incident.decisionSeq;
+  settleInStripe(b.pi, "failed", "expired_or_canceled_card"); alerts.length = 0;
+  await Promise.all([1, 2, 3].map(() => call("POST", "/owner/unsuccessful-pickups/refund-status", { id })));
+  const i = await show(id); assert.equal(i.refundState, "failed"); assert.equal(i.money.refunded, 0); assert.equal(i.money.pending, 0); assert.equal(i.money.refundableHere, 100);
+  assert.equal(alerts.filter((a) => /refund failed/i.test(a)).length, 1, "one alert"); assert.match(payRows(i).get("Failed refund")!, /£30\.00.*did not reach the customer/);
+  const rec = await paid(b.ref); assert.equal(rec.amountRefunded, 0); assert.equal(rec.refundsFailedAtProcessor!.length, 1, "taken off once"); assert.equal(rec.operationalStatus, "unsuccessful_pickup"); assert.deepEqual(amounts(), [3000], "nothing re-sent by itself");
+  assert.equal((await call("POST", "/owner/unsuccessful-pickups/refund", await refundBody(id, { decisionSeq: oldSeq }))).status, 409, "the old button can't send it");
+  await later(3, async () => {
+    const body = await refundBody(id); const rs = await Promise.all([1, 2, 3, 4].map(() => call("POST", "/owner/unsuccessful-pickups/refund", body)));
+    assert.equal(rs.filter((r) => r.status === 200 && !r.body.refund.alreadyRefunded).length, 1, rs.map((r) => r.raw.slice(0, 120)).join("|")); assert.deepEqual(amounts(), [3000, 3000]);
+    settleInStripe(b.pi, "succeeded"); const ok = (await call("POST", "/owner/unsuccessful-pickups/refund-status", { id })).body.incident; assert.equal(ok.refundState, "successful"); assert.equal(ok.money.refunded, 30); assert.equal((await paid(b.ref)).amountRefunded, 30);
+  });
+});
+
+test("refund status: a successful card refund that fails days later is found by the timer, without opening the screen", async () => {
+  const b = await booking(); const { id } = (await recordIt(b.ref)).body.incident; await decideIt(id, "full"); fake.stripeRefunds = [];
+  assert.equal((await sendIt(id)).body.incident.refundState, "successful"); alerts.length = 0; settleInStripe(b.pi, "failed");
+  await later(60, async () => { await refreshIncidentRefunds(env as never, deps); assert.equal(alerts.length, 0, "successful ones are checked once a day"); });
+  await later(5 * 24 * 60, async () => { for (let n = 0; n < 8; n++) await refreshIncidentRefunds(env as never, deps); assert.equal(alerts.filter((a) => /refund failed/i.test(a)).length, 1); assert.equal((await show(id)).refundState, "failed"); assert.equal((await paid(b.ref)).amountRefunded, 0); });
+  assert.deepEqual(amounts(), [10000]);
+});
+
+test("refund status: only what failed is sent again when part was refunded in Stripe itself", async () => {
+  const b = await booking(); const { id } = (await recordIt(b.ref)).body.incident; await decideIt(id, "partial", 50); fake.stripeRefunds = []; stripe.get(b.pi)!.refunded = 2000;
+  await sendIt(id); assert.deepEqual(amounts(), [3000]); settleInStripe(b.pi, "failed", "", 3000); await call("POST", "/owner/unsuccessful-pickups/refund-status", { id });
+  await later(3, async () => { const r = await sendIt(id); assert.equal(r.status, 200, r.raw); assert.deepEqual(amounts(), [3000, 3000]); assert.equal((await paid(b.ref)).amountRefunded, 50); });
+});
+
+test("refund status: a refund made in Stripe itself that fails is sent again only for that part", async () => {
+  const b = await booking(); const { id } = (await recordIt(b.ref)).body.incident; await decideIt(id, "partial", 50); fake.stripeRefunds = []; stripe.get(b.pi)!.refunded = 2000;
+  await sendIt(id); settleInStripe(b.pi, "failed", "", 2000); assert.equal((await call("POST", "/owner/unsuccessful-pickups/refund-status", { id })).body.incident.refundState, "failed"); assert.equal((await paid(b.ref)).amountRefunded, 30);
+  await later(3, async () => { const r = await sendIt(id); assert.equal(r.status, 200, r.raw); assert.deepEqual(amounts(), [3000, 2000]); assert.equal((await paid(b.ref)).amountRefunded, 50); });
+});
+
+test("refund status: Stripe can't be asked: shown as not confirmed, then put right", async () => {
+  const b = await booking(); const { id } = (await recordIt(b.ref)).body.incident; await decideIt(id, "partial", 30); const real = deps.stripeRefunds; deps.stripeRefunds = async () => null;
+  try { const r = await sendIt(id); assert.equal(r.body.incident.refundState, "unconfirmed"); assert.equal(r.body.incident.money.pending, 30); } finally { deps.stripeRefunds = real; }
+  assert.equal((await call("POST", "/owner/unsuccessful-pickups/refund-status", { id })).body.incident.refundState, "successful");
+});
+
+test("refund status: both journeys refunded, one fails: only that one is affected", async () => {
+  const { b, out, ret } = await bothFailed(); await decideIt(out, "partial", 50); await decideIt(ret, "partial", 40); fake.stripeRefunds = [];
+  await sendIt(out); await sendIt(ret); settleInStripe(b.pi, "failed"); // the newest: the return's £40
+  await call("POST", "/owner/unsuccessful-pickups/refund-status", { id: ret }); await call("POST", "/owner/unsuccessful-pickups/refund-status", { id: out });
+  assert.equal((await show(ret)).refundState, "failed"); assert.equal((await show(out)).refundState, "successful"); assert.equal((await paid(b.ref)).amountRefunded, 50);
+});
+
+test("refund status: failure after a correction is recorded and the owner told, and nothing can be sent from the corrected incident", async () => {
+  const b = await booking(); stripe.get(b.pi)!.revolut = true; const { id } = (await recordIt(b.ref)).body.incident; await decideIt(id, "partial", 30); await sendIt(id);
+  const asks = await call("POST", "/owner/unsuccessful-pickups/correct", { id, reason: "Closed the wrong booking", confirmOwnerKey: OWNER }); assert.equal(asks.status, 409); assert.match(asks.body.error, /already with Stripe and can't be stopped/);
+  assert.equal((await call("POST", "/owner/unsuccessful-pickups/correct", { id, reason: "Closed the wrong booking", confirmOwnerKey: OWNER, acknowledgeSent: true })).status, 200);
+  alerts.length = 0; settleInStripe(b.pi, "failed"); await call("POST", "/owner/unsuccessful-pickups/refund-status", { id });
+  assert.equal((await paid(b.ref)).amountRefunded, 0); assert.equal(alerts.filter((a) => /refund failed/i.test(a)).length, 1); assert.equal((await sendIt(id)).status, 409);
+});
+
+test("GPS copy: only the part around the pickup is kept, not where the driver set off from", () => {
+  const p = (t: string) => ({ lat: 54, lng: -5, recordedAt: `2026-12-10T${t}:00.000Z`, driverName: "X", speedMps: 3, accuracyMeters: 8 });
+  const kept = aroundPickup([p("07:00"), p("07:40"), p("07:50"), p("08:20"), p("11:00")], "2026-12-10T07:52:00.000Z", "2026-12-10T08:00:00.000Z");
+  assert.deepEqual(kept, [{ lat: 54, lng: -5, recordedAt: "2026-12-10T07:40:00.000Z", accuracyMeters: 8 }, { lat: 54, lng: -5, recordedAt: "2026-12-10T07:50:00.000Z", accuracyMeters: 8 }, { lat: 54, lng: -5, recordedAt: "2026-12-10T08:20:00.000Z", accuracyMeters: 8 }]);
 });
 
 // ---------------------------------------------------------------- found by the independent review (15 Dec 2026)
@@ -883,7 +953,7 @@ test("the database update leaves every existing row alone, and the previous vers
   const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>).map((t) => t.name);
   const schema = () => JSON.stringify(db.prepare("SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'unsuccessful%' AND name <> 'driver_jobs' AND tbl_name NOT LIKE 'unsuccessful%' ORDER BY name").all());
   const before = [schema(), ...tables.map((t) => JSON.stringify(db.prepare(`SELECT * FROM ${t}`).all()))];
-  db.exec(readFileSync(`${dir}0007_unsuccessful_pickups.sql`, "utf8"));
+  for (const f of ["0007_unsuccessful_pickups.sql", "0008_unsuccessful_pickup_refund_status.sql"]) db.exec(readFileSync(dir + f, "utf8"));
   assert.deepEqual([schema(), ...tables.map((t) => JSON.stringify(db.prepare(`SELECT * FROM ${t}`).all().map((r) => { const { closed_as, ...o } = r as Record<string, unknown>; return o; })))], before);
   db.exec("UPDATE driver_jobs SET status = 'on_the_way' WHERE id = 'mj'"); // what the previous version writes
   assert.doesNotMatch(readFileSync(`${dir}0007_unsuccessful_pickups.sql`, "utf8").replace(/--.*$/gm, "").replace(/BEFORE (UPDATE|DELETE)[\s\S]*?END;/g, ""), /\b(DROP|DELETE|UPDATE|RENAME)\b/i, "additive only");

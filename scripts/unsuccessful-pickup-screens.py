@@ -2,7 +2,7 @@
 checks each step, and saves screenshots. Never touches the live site: every request that is not to
 localhost is blocked.  UP_OUT=/tmp/shots python3 scripts/unsuccessful-pickup-screens.py
 On staging, the workflow sets UP_SITE, UP_API_HOST, UP_OWNER_KEY, UP_DRIVER_SESSION and UP_ENGINE (webkit = Safari's engine)."""
-import json, os, re, sys
+import datetime, json, os, re, sys, time, urllib.request, zoneinfo
 from playwright.sync_api import sync_playwright, expect
 
 SITE = os.environ.get("UP_SITE", "http://localhost:3007")
@@ -22,6 +22,12 @@ def check(name, ok):
 def settle(page):
     """On Cloudflare a saved booking can take a minute to show everywhere. Locally there is nothing to wait for."""
     if os.environ.get("UP_API_HOST"): page.wait_for_timeout(65000)
+
+def api(path, body=None):
+    """The dashboard's own requests, for setting up the failed-refund incident without filling the form in twice."""
+    base = "https://" + os.environ["UP_API_HOST"] if os.environ.get("UP_API_HOST") else "http://localhost:8788"
+    req = urllib.request.Request(base + path, data=json.dumps(body).encode() if body is not None else None, headers={"X-Owner-Key": KEY, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0 rehearsal"})
+    return json.load(urllib.request.urlopen(req))
 
 def quiet(page):
     """Let the page finish its requests before leaving it: Safari reports every request a reload cuts off as an error."""
@@ -138,8 +144,15 @@ with sync_playwright() as p:
         o.locator("[data-incident-refund]").scroll_into_view_if_needed()
         shot(o, "12-refund", False)
         o.locator("[data-incident-send-refund]").dblclick()
-        o.wait_for_function("document.querySelector('[data-incident-money]').innerText.includes('£30.00') && !document.querySelector('[data-incident-refund]')", timeout=20000)
-        check("a double tap refunded £30 once", "£60.00" not in o.locator("[data-incident-money]").inner_text())
+        money = o.locator("[data-incident-money]")
+        o.locator('[data-refund-status="pending"]').wait_for(timeout=30000)
+        check("pending refund: says pending, refunded total still £0.00", o.locator("[data-refunded-total]").inner_text() == "£0.00" and o.locator("[data-refund-pending-total]").inner_text() == "£30.00")
+        check("pending refund: never called successful, complete or refunded", not re.search("successful|complete|part refunded", o.locator("main").inner_text() + o.locator("[data-owner-mobile-header]").last.inner_text(), re.I))
+        check("pending refund: can't be sent again or changed", o.locator("[data-incident-open-refund]").count() == 0 and o.get_by_role("button", name="Change decision").count() == 0)
+        money.scroll_into_view_if_needed(); shot(o, "12a-refund-pending", False)
+        o.locator('[data-refund-status="successful"]').wait_for(timeout=360000 if os.environ.get("UP_API_HOST") else 60000)
+        check("it turns successful by itself once Stripe confirms", o.locator("[data-refunded-total]").inner_text() == "£30.00" and o.locator("[data-refund-pending-total]").count() == 0)
+        check("a double tap refunded £30 once", "£60.00" not in money.inner_text())
         # customer message: preview only
         o.locator("[data-incident-open-notice]").click()
         notice = o.locator("[data-incident-notice]"); text = notice.inner_text()
@@ -160,6 +173,32 @@ with sync_playwright() as p:
         o.locator("[data-incident]").nth(1).wait_for(timeout=60000); shot(o, "15-owner-list", False)
         settle(o); o.goto(f"{SITE}/owner/?ui=mobile#bookings"); quiet(o); o.reload()
         o.locator("[data-owner-booking-card]").first.wait_for(timeout=60000); shot(o, "16-bookings-after")
+
+        # ---- a refund that Stripe accepts and then fails
+        uk = zoneinfo.ZoneInfo("Europe/London"); t = lambda m: (datetime.datetime.now(uk) - datetime.timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M")
+        made = api("/owner/unsuccessful-pickups", {"paymentReference": os.environ.get("UP_FAIL_REF", "matni-test-4"), "leg": "outbound", "reason": "incorrect_pickup_address", "arrivedAt": t(50), "incidentAt": t(20), "customerResponse": "Gave a different address by phone", "statement": "The customer was at another address and did not want to wait for me to drive there.", "contactAttempts": [{"method": "call", "at": t(40), "outcome": "spoke"}], "driverName": "Sam Owner", "idempotencyKey": f"walk-{int(time.time())}-fail"})["incident"]
+        api("/owner/unsuccessful-pickups/decision", {"id": made["id"], "decision": "partial", "amount": 15})
+        def open_failing():
+            settle(o); o.goto(f"{SITE}/owner/?ui=mobile#incidents"); quiet(o); o.reload()
+            o.locator("[data-incident]").filter(has_text="Morgan Invented").first.click(timeout=60000)
+            o.locator("[data-incident-money]").wait_for(timeout=30000)
+        def send_it():
+            o.locator("[data-incident-open-refund]").click(); o.get_by_label("I want to send this refund").check(); o.get_by_label("Re-enter your owner key").fill(KEY)
+            o.locator("[data-incident-send-refund]").click()
+        open_failing(); send_it()
+        o.locator("[data-refund-status]").wait_for(timeout=30000)
+        for _ in range(12):
+            if not os.environ.get("UP_API_HOST"): o.wait_for_timeout(11000)
+            open_failing()
+            if o.locator('[data-refund-status="failed"]').count(): break
+        check("failed refund: says failed and that the customer didn't get it", "didn’t reach the customer" in o.locator('[data-refund-status="failed"]').inner_text())
+        check("failed refund: nothing counted as refunded", o.locator("[data-refunded-total]").inner_text() == "£0.00")
+        o.locator("[data-incident-money]").scroll_into_view_if_needed(); shot(o, "12b-refund-failed", False)
+        o.wait_for_timeout(125000)
+        check("failed refund: one press tries again", o.locator("[data-incident-open-refund]").inner_text() == "Try the refund again"); send_it()
+        o.locator('[data-refund-status="failed"]').wait_for(state="detached", timeout=30000)
+        tries = api(f"/owner/unsuccessful-pickups/detail?id={made['id']}")["incident"]["refunds"]
+        check("failed refund: the retry made exactly one new refund", len(tries) == 2 and tries[0]["status"] == "failed")
 
         # ---- closed by mistake: correct the driver's one
         o.goto(f"{SITE}/owner/?ui=mobile#incidents"); quiet(o); o.reload()

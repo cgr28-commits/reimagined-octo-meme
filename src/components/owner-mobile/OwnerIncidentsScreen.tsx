@@ -29,7 +29,9 @@ function stateChip(i: IncidentSummary): { label: string; tone: string } {
   if (i.state === "corrected") return i.needsFinishing ? { label: "Not finished", tone: styles.red } : { label: "Corrected", tone: styles.grey };
   if (i.needsFinishing) return { label: "Not finished", tone: styles.red };
   if (i.refundState === "failed") return { label: "Refund failed", tone: styles.red };
-  if (i.refundState === "refunded") return { label: i.decision === "partial" ? "Part refunded" : "Refunded", tone: styles.green };
+  if (i.refundState === "pending") return { label: "Refund pending", tone: styles.amber };
+  if (i.refundState === "unconfirmed") return { label: "Refund not confirmed", tone: styles.amber };
+  if (i.refundState === "successful") return { label: i.decision === "partial" ? "Part refund successful" : "Refund successful", tone: styles.green };
   if (i.decision === "pending") return { label: "Decision pending", tone: styles.amber };
   if (i.decision === "no_refund") return { label: "No refund", tone: styles.grey };
   return { label: "Refund to send", tone: styles.amber };
@@ -159,12 +161,13 @@ const BASIS_TONE: Record<ReportBasis, string> = { verified: styles.green, report
 
 const HISTORY_LABELS: Record<string, string> = {
   reported: "Reported by the driver", recorded_and_closed: "Recorded and closed", confirmed: "Confirmed by you", corrected: "Corrected: closed by mistake", dismissed: "Report dismissed", closing_steps: "Job, booking and diary updated",
-  refund_decision: "Refund decision", refund_requested: "Refund requested", refund_sent: "Refund sent", refund_failed: "Refund failed", refund_already_covered: "Already refunded, nothing sent",
+  refund_decision: "Refund decision", refund_requested: "Refund requested", refund_sent: "Refund sent to Stripe", refund_confirmed: "Refund successful", refund_failed: "Refund not sent", refund_failed_later: "Refund failed: not received by the customer", refund_already_covered: "Already refunded, nothing sent",
   report_downloaded: "Evidence report downloaded", private_note: "Private note", customer_message_approved: "Customer message approved", customer_message_sent: "Customer message sent", customer_message_queued: "Customer message queued", customer_message_failed: "Customer message failed",
 };
 function historyDetail(kind: string, d: Record<string, unknown>): string {
   if (kind === "refund_decision") return [REFUND_DECISION_LABELS[d.decision as RefundDecision], typeof d.amount === "number" ? pounds(d.amount) : "", d.note].filter(Boolean).join(" · ");
   if (kind === "corrected") return String(d.reason ?? "");
+  if (kind === "refund_failed_later") return [typeof d.amount === "number" ? pounds(d.amount) : "", d.error].filter(Boolean).join(" · ");
   if (typeof d.amount === "number") return kind === "refund_already_covered" ? `${pounds(d.amount)}, found in Stripe` : pounds(d.amount);
   return String(d.note ?? d.error ?? d.detail ?? "");
 }
@@ -182,13 +185,26 @@ function DetailScreen({ ownerKey, id, onBack, onChanged, onToast, onRecordAgain 
   }, [ownerKey, id]);
   useEffect(() => { void load(); }, [load]);
 
+  // A refund usually settles within seconds, so keep asking for a couple of minutes while the screen is open.
+  const waiting = incident?.refundState === "pending" || incident?.refundState === "unconfirmed";
+  useEffect(() => {
+    if (!waiting) return;
+    let left = 12;
+    const timer = setInterval(() => {
+      if (left-- <= 0) return clearInterval(timer);
+      void ownerIncidents.detail(ownerKey, id).then((r) => setIncident((now) => (now && now.refundState === r.incident.refundState ? now : r.incident))).catch(() => undefined);
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [waiting, ownerKey, id]);
+
   /** Runs one action. On failure the incident is reloaded, so the screen never shows a stale state. */
-  const run = async (name: string, action: () => Promise<{ incident: IncidentDetail }>, done: string): Promise<boolean> => {
+  const run = async (name: string, action: () => Promise<{ incident: IncidentDetail }>, done: string | ((i: IncidentDetail) => string)): Promise<boolean> => {
     setBusy(name);
     setError("");
     try {
-      setIncident((await action()).incident);
-      onToast(done);
+      const { incident: after } = await action();
+      setIncident(after);
+      onToast(typeof done === "string" ? done : done(after));
       onChanged();
       return true;
     } catch (e) {
@@ -247,7 +263,7 @@ function DetailScreen({ ownerKey, id, onBack, onChanged, onToast, onRecordAgain 
   );
 }
 
-type Run = (name: string, action: () => Promise<{ incident: IncidentDetail }>, done: string) => Promise<boolean>;
+type Run = (name: string, action: () => Promise<{ incident: IncidentDetail }>, done: string | ((i: IncidentDetail) => string)) => Promise<boolean>;
 type CardProps = { incident: IncidentDetail; busy: string; run: Run; ownerKey: string };
 
 function ReviewCard({ incident, busy, run, ownerKey }: CardProps) {
@@ -318,7 +334,7 @@ function CorrectCard({ incident, busy, run, ownerKey }: CardProps) {
           {needsTick ? (
             <label style={{ display: "flex", gap: 10, alignItems: "flex-start", fontSize: 14, minHeight: 44 }}>
               <input type="checkbox" checked={acknowledged} onChange={(e) => setAcknowledged(e.target.checked)} style={{ width: 20, height: 20, accentColor: "#B42318", flexShrink: 0 }} />
-              <span>I know this can&apos;t undo {[refunded > 0 ? `the ${pounds(refunded)} already refunded` : "", told ? "the message already sent to the customer" : ""].filter(Boolean).join(" or ")}</span>
+              <span>I know this can&apos;t undo {[refunded > 0 ? `the ${pounds(refunded)} ${incident.refundState === "pending" || incident.refundState === "unconfirmed" ? "refund already with Stripe" : "already refunded"}` : "", told ? "the message already sent to the customer" : ""].filter(Boolean).join(" or ")}</span>
             </label>
           ) : null}
           <label style={{ display: "grid", gap: 6, fontSize: 14, fontWeight: 800 }}>
@@ -365,15 +381,31 @@ function MoneyCard({ incident, busy, run, ownerKey }: CardProps) {
   if (!money) return <div className={`${styles.notice} ${styles.amber}`}>The live booking record has expired, so refunds can only be made in Stripe.</div>;
   const typed = /^\d{1,5}(\.\d{1,2})?$/.test(amount.trim()) ? Number(amount) : Number.NaN;
   const amountOk = decision !== "partial" || (typed > 0 && typed <= money.refundableHere + 0.001);
-  const toSend = (incident.decision === "partial" || incident.decision === "full") && incident.refundState !== "refunded";
+  const toSend = (incident.decision === "partial" || incident.decision === "full") && (incident.refundState === "none" || incident.refundState === "failed");
+  const failure = incident.refundState === "failed" ? incident.refunds.filter((r) => r.status === "failed").at(-1) : undefined;
+  const inFlight = incident.refundState === "pending" || incident.refundState === "unconfirmed";
   return (
     <div className={`${styles.card} ${styles.cardPad}`} style={{ display: "grid", gap: 12 }} data-incident-money>
       <h2 className={styles.sectionTitle}>Refund decision</h2>
       <div style={{ display: "grid", gap: 6 }}>
         <div className={styles.kv}><span>Paid</span><span>{pounds(money.paid)}</span></div>
-        <div className={styles.kv}><span>Refunded</span><span>{pounds(money.refunded)}</span></div>
+        <div className={styles.kv}><span>Refunded</span><span data-refunded-total>{pounds(Math.max(0, money.refunded - money.pending))}</span></div>
+        {money.pending > 0 ? <div className={styles.kv}><span>Refund pending</span><span data-refund-pending-total>{pounds(money.pending)}</span></div> : null}
         <div className={styles.kv}><span>Decision</span><span>{REFUND_DECISION_LABELS[incident.decision]}{incident.decision === "partial" && incident.decisionAmount ? ` · ${pounds(incident.decisionAmount)}` : ""}</span></div>
       </div>
+      {inFlight ? (
+        <div className={`${styles.notice} ${styles.amber}`} style={{ display: "grid", gap: 4 }} data-refund-status={incident.refundState}>
+          <b>{incident.refundState === "pending" ? "Refund pending" : "Refund sent, not confirmed"}</b>
+          <span style={{ fontWeight: 500 }}>{incident.refundState === "pending" ? "Stripe has accepted it but hasn\u2019t finished. The customer doesn\u2019t have the money yet. This updates by itself." : "Stripe hasn\u2019t told us how it went yet. Don\u2019t send it again."}</span>
+        </div>
+      ) : null}
+      {incident.refundState === "successful" ? <div className={`${styles.notice} ${styles.green}`} data-refund-status="successful"><b>Refund successful.</b> <span style={{ fontWeight: 500 }}>Confirmed by Stripe. It can take the bank a few days to show it.</span></div> : null}
+      {incident.refundState === "failed" ? (
+        <div className={`${styles.notice} ${styles.red}`} style={{ display: "grid", gap: 4 }} data-refund-status="failed">
+          <b>Refund failed</b>
+          <span style={{ fontWeight: 500 }}>{failure ? `${pounds(failure.amount)} didn\u2019t reach the customer${failure.reason ? ` (${failure.reason})` : ""}. It is back in your Stripe balance. You can try again.` : "Nothing was confirmed as sent. You can try again."}</span>
+        </div>
+      ) : null}
       {money.separatePayments > 0 ? <div className={`${styles.notice} ${styles.amber}`}>{pounds(money.separatePayments)} was paid in a separate card payment. It isn&apos;t included here: refund it in Stripe if you decide to.</div> : null}
       {incident.otherJourneyOpen ? <div className={`${styles.notice} ${styles.amber}`}>This payment also covers the other journey, which is still booked. A full refund returns both.</div> : null}
 
@@ -417,7 +449,7 @@ function MoneyCard({ incident, busy, run, ownerKey }: CardProps) {
               <input type="password" autoComplete="off" style={input} value={key} onChange={(e) => setKey(e.target.value)} />
             </label>
             <button type="button" className={styles.dangerButton} style={{ minHeight: 52, background: "#B42318", color: "#fff", WebkitTextFillColor: "#fff", opacity: !confirmed || !key.trim() || busy ? 0.5 : 1 }} disabled={Boolean(busy) || !confirmed || !key.trim()} data-incident-send-refund
-              onClick={async () => { const ok = await run("refund", () => ownerIncidents.refund(ownerKey, incident.id, incident.decisionSeq, key), "Refund complete"); setKey(""); if (ok) setSending(false); }}>
+              onClick={async () => { const ok = await run("refund", () => ownerIncidents.refund(ownerKey, incident.id, incident.decisionSeq, key), (i) => (i.refundState === "successful" ? "Refund successful" : i.refundState === "pending" ? "Refund pending" : "Refund sent, not confirmed yet")); setKey(""); setConfirmed(false); if (ok) setSending(false); }}>
               {busy === "refund" ? "Sending refund…" : `Refund ${pounds(incident.decisionAmount ?? 0)}`}
             </button>
             <button type="button" className={styles.secondaryButton} disabled={Boolean(busy)} onClick={() => setSending(false)}>Not now</button>
@@ -426,7 +458,8 @@ function MoneyCard({ incident, busy, run, ownerKey }: CardProps) {
           <button type="button" className={styles.primaryButton} disabled={Boolean(busy)} onClick={() => setSending(true)} data-incident-open-refund>{incident.refundState === "failed" ? "Try the refund again" : "Continue to refund"}</button>
         )
       ) : null}
-      {!editing && !sending ? <button type="button" className={styles.secondaryButton} onClick={() => { setDecision(incident.decision); setEditing(true); }}>Change decision</button> : null}
+      {inFlight ? <button type="button" className={styles.secondaryButton} disabled={Boolean(busy)} data-refund-check onClick={() => run("status", () => ownerIncidents.refundStatus(ownerKey, incident.id), (i) => (i.refundState === "successful" ? "Refund successful" : i.refundState === "failed" ? "Refund failed" : "Still pending"))}>{busy === "status" ? "Checking…" : "Check with Stripe now"}</button> : null}
+      {!editing && !sending && !inFlight ? <button type="button" className={styles.secondaryButton} onClick={() => { setDecision(incident.decision); setEditing(true); }}>Change decision</button> : null}
       {editing && incident.decision !== "pending" ? <button type="button" className={styles.secondaryButton} onClick={() => setEditing(false)}>Keep the current decision</button> : null}
     </div>
   );

@@ -1446,6 +1446,39 @@ export async function syncPaidBookingRefundTotalsFromSumUp(
   };
 }
 
+/**
+ * Stripe accepted a refund and later failed it: the money is back in the Stripe balance, not with the
+ * customer. Takes it off the booking's refunded total once (by Stripe's refund number), so it can be sent again.
+ */
+export async function recordRefundFailedAtProcessor(
+  env: RefundEnv,
+  paymentReference: string,
+  failed: { refundId: string; amount: number; reason: string; idempotencyKey: string; at: string },
+): Promise<PaidBookingRecord | null> {
+  if (!env.TRACKING_STORE) return null;
+  const record = await getPaidBookingRecord(env.TRACKING_STORE, paymentReference);
+  if (!record || record.refundsFailedAtProcessor?.some((r) => r.id === failed.refundId)) return record;
+  const total = roundGbp(Math.max(0, amountRefundedOf(record) - failed.amount));
+  const cancelled = resolveOperationalStatus(record) === "cancelled";
+  const statuses = nextBookingStatuses({ cancelBooking: cancelled, previouslyCancelled: cancelled, amountPaid: amountPaidOf(record), amountRefundedAfter: total });
+  const updated: PaidBookingRecord = {
+    ...record,
+    amountRefunded: total,
+    paymentStatus: statuses.paymentStatus,
+    status: statuses.status,
+    refundAmountLabel: total > 0 ? formatPaidAmount(total, record.currency || "GBP") : undefined,
+    refundedAt: total > 0 ? record.refundedAt : undefined,
+    refundsFailedAtProcessor: [...(record.refundsFailedAtProcessor ?? []), { id: failed.refundId, amount: failed.amount, at: failed.at }],
+    refundHistory: record.refundHistory?.map((e) =>
+      failed.idempotencyKey && e.idempotencyKey === failed.idempotencyKey && e.success
+        ? { ...e, success: false, operationState: "failed" as const, processorFailedAt: failed.at, failureDetail: `Stripe accepted this refund and later failed it${failed.reason ? `: ${failed.reason}` : ""}.` }
+        : e,
+    ),
+  };
+  await persistRecord(env, updated, record.tripDate);
+  return getPaidBookingRecord(env.TRACKING_STORE, paymentReference);
+}
+
 async function failRefund(
   env: RefundEnv,
   record: PaidBookingRecord,

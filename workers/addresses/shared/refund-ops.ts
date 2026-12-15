@@ -117,6 +117,8 @@ export type RefundAuditEntry = {
   requestedAt: string;
   completedAt?: string;
   processorAcceptedAt?: string;
+  /** Accepted, but the processor later reported that the refund failed. The money did not reach the customer. */
+  processorFailedAt?: string;
   sumUpStatus?: string;
   sumUpReference?: string;
   success: boolean;

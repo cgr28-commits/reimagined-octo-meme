@@ -4,7 +4,7 @@ Nothing here has been done on the live system. Each step needs the owner's "go l
 
 ## What will change
 
-- Live database `matni-drivers`: five new tables and one new column (`driver_jobs.closed_as`). No existing row or table is rewritten.
+- Live database `matni-drivers`: five new tables and one new column on an existing table (`driver_jobs.closed_as`), in `0007` and `0008`. They are applied together. No existing row or table is rewritten.
 - `0006_christmas_video_stats.sql` will show as waiting too. Its table already exists on the live database (the Worker made it), and the file only creates it if missing, so it changes nothing. It is simply recorded as done.
 - Merging deploys the Worker and the website.
 
@@ -56,7 +56,8 @@ Checked directly in the Stripe sandbox on 15 Dec 2026, on old test payments: par
 - Private notes and the reason for a correction are never in the report or a customer email.
 - Booking links and sign-in keys are stripped from the copies. Reports are sent with caching switched off and are never in a web address.
 - The database refuses edits to reports, history and evidence, and refuses deletion before 6 years.
-- The privacy notice already covers disputes and 6 years for booking records. It says GPS is normally kept for about 400 days, so one sentence should be added saying GPS linked to an incident is kept with it. That is a website wording change for the owner to approve separately.
+- **GPS.** The whole trail isn't needed for a dispute, so it isn't kept. Only the part from 15 minutes before arrival to 2 hours after is copied, without speed, direction or name. That leaves out where the driver started from. This part is kept for 6 years with the incident because it is the only independent record that the driver was at the pickup, and 6 years is the time limit for most contract claims in Northern Ireland. The live trail is still deleted after about 400 days. This is our reasoning, not legal advice.
+- The privacy notice (in this PR) now says so. Drivers should be told the same when the feature is introduced, as it is their phone's location.
 
 ## Staging leftovers
 

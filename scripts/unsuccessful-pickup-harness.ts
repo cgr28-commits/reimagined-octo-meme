@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { hashToken } from "../workers/addresses/src/driver-accounts";
 import { saveBookingJob } from "../workers/addresses/src/booking-job-store";
 import worker from "../workers/addresses/src/index";
-import { KV, booking, calendarEvents, env, sqlite } from "./unsuccessful-pickup-fakes";
+import { KV, booking, calendarEvents, env, sqlite, stripe } from "./unsuccessful-pickup-fakes";
 
 const PORT = Number(process.env.UP_PORT || 8788);
 const ymd = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(d);
@@ -20,11 +20,13 @@ async function seed() {
   const at = (minutesAgo: number) => ({ tripDate: ymd(ago(minutesAgo)), tripTime: hm(ago(minutesAgo)) });
   const job = (pickup: number) => ({ tripDate: at(pickup).tripDate, tripTime: at(pickup).tripTime, pickupAt: `${at(pickup).tripDate}T${at(pickup).tripTime}`, trackingStartedAt: ago(pickup + 40).toISOString(), arrivedPickupAt: ago(pickup + 8).toISOString() });
   // 1. Owner's own job, modelled on "customer denies making booking".
-  await booking({ ...base, ...at(25), customerName: "Casey Example", amount: 68 }, job(25));
+  stripe.get((await booking({ ...base, ...at(25), customerName: "Casey Example", amount: 68 }, job(25))).pi)!.timed = "pending";
   // 2. A job on the driver portal.
   const two = await booking({ ...base, ...at(35), customerName: "Robin Sample", pickupLabel: "22 Sample Avenue, Lisburn", amount: 92, customerEmail: "robin@example.invalid" }, job(35));
   // 3. An ordinary upcoming job, to show the list is otherwise unchanged.
   await booking({ ...base, ...at(-150), customerName: "Alex Ordinary", amount: 54, customerEmail: "alex@example.invalid" }, { ...job(-150), journeyStatus: "idle", trackingStartedAt: undefined, arrivedPickupAt: undefined });
+  // 4. A payment whose refund fails after Stripe accepts it (matni-test-4).
+  stripe.get((await booking({ ...base, ...at(60), customerName: "Morgan Invented", amount: 40, customerEmail: "morgan@example.invalid" }, job(60))).pi)!.timed = "fail";
   sqlite.prepare("INSERT INTO drivers (id, name, email, mobile, status, available, created_at, updated_at, vehicle_reg, vehicle_summary) VALUES ('d1', 'Dana Driver', 'dana@example.invalid', '07700 900456', 'approved', 1, ?, ?, 'AB12 CDE', 'Saloon')").run(base.createdAt, base.createdAt);
   sqlite.prepare("INSERT INTO driver_sessions (token_hash, driver_id, created_at, expires_at) VALUES (?, 'd1', ?, '2099-01-01T00:00:00Z')").run(await hashToken("dacc_isolated"), base.createdAt);
   sqlite.prepare("INSERT INTO job_offers (id, booking_reference, leg, mode, trip_date, status, expires_at, created_at) VALUES ('o1', ?, 'outbound', 'direct', ?, 'assigned', 'x', 'x')").run(two.ref, at(35).tripDate);

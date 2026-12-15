@@ -160,18 +160,19 @@ jobs:
           FAIL=0
           for ENGINE in chromium webkit; do
             post clear '{}' ; echo; sleep 75
-            post seed '{"minutesAgo":25,"amount":68,"customerName":"Casey Example"}' >/dev/null
+            post seed '{"minutesAgo":25,"amount":68,"customerName":"Casey Example","card":"pm_card_pendingRefund"}' >/dev/null
             ROBIN="$(post seed '{"minutesAgo":35,"amount":92,"customerName":"Robin Sample","pickup":"22 Sample Avenue, Lisburn","driver":true}')"
             post seed '{"minutesAgo":-150,"amount":54,"customerName":"Alex Ordinary","arrived":false}' >/dev/null
             SESSION="$(printf '%s' "$ROBIN" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).driverSession')"; echo "::add-mask::$SESSION"
+            FAIL_REF="$(post seed '{"minutesAgo":60,"amount":40,"customerName":"Morgan Invented","card":"pm_card_refundFail"}' | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).ref')"
             echo "== $ENGINE"
-            UP_SITE="$SITE" UP_API_HOST="${API#https://}" UP_OWNER_KEY="$OWNER_KEY" UP_DRIVER_SESSION="$SESSION" UP_ENGINE=$ENGINE UP_OUT="shots/$ENGINE" python scripts/unsuccessful-pickup-screens.py || FAIL=1
+            UP_FAIL_REF="$FAIL_REF" UP_SITE="$SITE" UP_API_HOST="${API#https://}" UP_OWNER_KEY="$OWNER_KEY" UP_DRIVER_SESSION="$SESSION" UP_ENGINE=$ENGINE UP_OUT="shots/$ENGINE" python scripts/unsuccessful-pickup-screens.py || FAIL=1
           done
           # A small overview in the log, so the Safari-engine screens can be checked without the download.
           pip install --quiet pillow && python - <<'PY'
           import base64, io
           from PIL import Image
-          names = ["05-owner-home", "06-owner-review", "10-owner-incident", "20-correct", "21-corrected", "19-driver-job-back"]
+          names = ["05-owner-home", "20-correct", "12-refund", "12a-refund-pending", "14-after-refund", "12b-refund-failed"]
           ims = []
           for n in names:
               try: i = Image.open(f"shots/webkit/{n}.png").convert("RGB")

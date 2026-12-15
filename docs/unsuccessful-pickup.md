@@ -20,7 +20,8 @@ For a pickup where the driver turned up and the journey did not happen. It is it
 | A report can't be changed afterwards | Database triggers lock the report columns. Events and evidence are append-only. |
 | One live incident per booking leg | Unique index, plus an idempotency key on each form. |
 | No duplicate refunds | Refunds aim for a *total* refunded, read what Stripe has already refunded first, are claimed in the database, and reuse one Stripe key per decision. |
-| A refund that fails later is noticed | Revolut Pay refunds start as "pending" in Stripe. If Stripe ever shows less refunded than the booking does, the incident and the report say so. Nothing is re-sent automatically. |
+| A refund is only called successful when Stripe says so | It shows as *pending*, *successful* or *failed* from Stripe's own status for that refund. Checked on opening, every 10 seconds while a pending one is on screen, every 5 minutes by the Worker, and daily for 40 days after success, because Stripe can fail a refund late. |
+| A failed refund is put right once | It comes off the refunded total once, the owner is alerted, and *Try the refund again* sends only what is missing. Nothing is re-sent automatically, and no customer message mentions a refund before it is confirmed. |
 | A correction can't race a refund | Both claim the incident in the database first. One wins. |
 | A denied booking isn't treated as a no-show | It is its own reason. The decision starts as pending and the owner is reminded it doesn't settle whether a refund is due. |
 | The old Cancel / Refund route can't bypass this | It refuses the affected leg. The other leg of a return can still be cancelled. |

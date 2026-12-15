@@ -41,6 +41,7 @@ function mergePatch(target: Record<string, unknown>, patch: Record<string, unkno
   }
 }
 const STANDIN = "sk_test_standin";
+const STANDIN_KINDS: Record<string, string> = { revolut_pay: "rev", pm_card_pendingRefund: "pend", pm_card_refundFail: "fail" };
 const revolut = (pi: string) => pi.startsWith("pi_standinrev");
 async function stripeFetch(request: Request): Promise<Response> {
   if (env.STRIPE_SECRET_KEY !== STANDIN) return nativeFetch(request);
@@ -48,11 +49,23 @@ async function stripeFetch(request: Request): Promise<Response> {
   const db = env.DRIVER_DB;
   const form = request.method === "POST" ? new URLSearchParams(await request.text()) : new URLSearchParams();
   const fail = (message: string, status = 400) => Response.json({ error: { message, type: "invalid_request_error" } }, { status });
-  const refundsOf = async (pi: string) => (await db.prepare("SELECT id, amount FROM incident_staging_refunds WHERE pi = ? ORDER BY rowid DESC").bind(pi).all<{ id: string; amount: number }>()).results;
+  // Same behaviour as Stripe's published test cards: "pend" starts pending then succeeds, "fail" succeeds then fails,
+  // "rev" (Revolut Pay) starts pending. The refund number holds the time it was made.
+  const refundsOf = async (pi: string) => {
+    const rows = (await db.prepare("SELECT id, amount, dead FROM incident_staging_refunds WHERE pi = ? ORDER BY rowid DESC").bind(pi).all<{ id: string; amount: number; dead: number }>()).results;
+    const list = rows.map((r) => {
+      const made = parseInt(/_t([0-9a-z]+)_/.exec(r.id)?.[1] ?? "0", 36);
+      const settled = Date.now() - made > 12_000;
+      const status = r.dead ? "failed" : /^pi_standin(rev|pend)/.test(pi) ? (settled ? "succeeded" : "pending") : /^pi_standinfail/.test(pi) && settled ? "failed" : "succeeded";
+      return { id: r.id, amount: r.amount, status, dead: r.dead, created: Math.floor(made / 1000), ...(status === "failed" ? { failure_reason: "expired_or_canceled_card" } : {}) };
+    });
+    for (const r of list) if (r.status === "failed" && !r.dead) await db.prepare("UPDATE incident_staging_refunds SET dead = 1 WHERE id = ?").bind(r.id).run();
+    return list;
+  };
   const view = async (id: string) => {
     const p = await db.prepare("SELECT * FROM incident_staging_payments WHERE id = ?").bind(id).first<{ id: string; amount: number; disputed: number; created: number }>();
     if (!p) return null;
-    const refunded = (await refundsOf(id)).reduce((n, r) => n + r.amount, 0);
+    const refunded = (await refundsOf(id)).filter((r) => r.status !== "failed").reduce((n, r) => n + r.amount, 0);
     return {
       id, object: "payment_intent", status: "succeeded", amount: p.amount, amount_capturable: 0, amount_received: p.amount, currency: "gbp", created: p.created, livemode: false,
       latest_charge: { id: `ch_${id.slice(3)}`, created: p.created, amount_captured: p.amount, amount_refunded: refunded, disputed: p.disputed === 1, outcome: { risk_level: "normal" }, payment_method_details: revolut(id) ? { type: "revolut_pay", revolut_pay: { funding: { type: null } } } : { type: "card", card: { brand: "visa", last4: "4242", checks: { cvc_check: "pass", address_postal_code_check: null }, three_d_secure: null } } },
@@ -60,7 +73,7 @@ async function stripeFetch(request: Request): Promise<Response> {
   };
   if (request.method === "POST" && url.pathname === "/v1/payment_intents") {
     // "revolut" in the stand-in copies how Stripe's test mode answers a Revolut Pay payment and refund.
-    const id = `pi_standin${form.get("payment_method") === "standin_revolut" ? "rev" : ""}${crypto.randomUUID().replace(/-/g, "")}`;
+    const id = `pi_standin${STANDIN_KINDS[form.get("payment_method") ?? form.get("payment_method_data[type]") ?? ""] ?? ""}${crypto.randomUUID().replace(/-/g, "")}`;
     await db.prepare("INSERT INTO incident_staging_payments (id, amount, disputed, created) VALUES (?, ?, ?, ?)").bind(id, Number(form.get("amount")), form.get("payment_method") === "pm_card_createDispute" ? 1 : 0, Math.floor(Date.now() / 1000)).run();
     return Response.json(await view(id));
   }
@@ -69,7 +82,7 @@ async function stripeFetch(request: Request): Promise<Response> {
     const p = await view(one[1]);
     return p ? Response.json(p) : fail("No such payment_intent", 404);
   }
-  if (url.pathname === "/v1/refunds" && request.method === "GET") return Response.json({ data: (await refundsOf(url.searchParams.get("payment_intent") ?? "")).map((r) => ({ ...r, status: "succeeded" })) });
+  if (url.pathname === "/v1/refunds" && request.method === "GET") return Response.json({ data: (await refundsOf(url.searchParams.get("payment_intent") ?? "")) });
   if (url.pathname === "/v1/refunds" && request.method === "POST") {
     const pi = form.get("payment_intent") ?? "";
     const key = request.headers.get("Idempotency-Key") || crypto.randomUUID();
@@ -79,11 +92,11 @@ async function stripeFetch(request: Request): Promise<Response> {
     const amount = Number(form.get("amount") ?? p.amount - p.latest_charge.amount_refunded);
     // One statement, so simultaneous requests can never refund more than was paid.
     await db
-      .prepare("INSERT OR IGNORE INTO incident_staging_refunds (id, idem, pi, amount) SELECT ?, ?, ?, ? WHERE ? > 0 AND (SELECT COALESCE(SUM(amount), 0) FROM incident_staging_refunds WHERE pi = ?) + ? <= ?")
-      .bind(`${revolut(pi) ? "pyr" : "re"}_${crypto.randomUUID().replace(/-/g, "")}`, key, pi, amount, amount, pi, amount, p.amount)
+      .prepare("INSERT OR IGNORE INTO incident_staging_refunds (id, idem, pi, amount) SELECT ?, ?, ?, ? WHERE ? > 0 AND (SELECT COALESCE(SUM(amount), 0) FROM incident_staging_refunds WHERE pi = ? AND dead = 0) + ? <= ?")
+      .bind(`${revolut(pi) ? "pyr" : "re"}_t${Date.now().toString(36)}_${crypto.randomUUID().replace(/-/g, "")}`, key, pi, amount, amount, pi, amount, p.amount)
       .run();
     const made = await db.prepare("SELECT id, amount FROM incident_staging_refunds WHERE idem = ?").bind(key).first<{ id: string; amount: number }>();
-    return made ? Response.json({ ...made, currency: "gbp", status: revolut(pi) ? "pending" : "succeeded" }) : fail("Refund amount is greater than unrefunded amount on charge");
+    return made ? Response.json({ ...made, currency: "gbp", status: /^pi_standin(rev|pend)/.test(pi) ? "pending" : "succeeded" }) : fail("Refund amount is greater than unrefunded amount on charge");
   }
   return fail(`Stand-in has no ${request.method} ${url.pathname}`, 404);
 }
@@ -133,7 +146,11 @@ async function seed(b: Record<string, any>) {
   const ret = b.returnJourney ? ago(Number(b.returnMinutesAgo ?? -3 * 24 * 60)) : null;
   const made = ago(Number(b.minutesAgo ?? 60) + 2 * 24 * 60);
   const pi = await stripe("POST", "/payment_intents", {
-    amount: String(Math.round(amount * 100)), currency: "gbp", payment_method: String(b.card ?? "pm_card_visa"), confirm: "true", "automatic_payment_methods[enabled]": "true", "automatic_payment_methods[allow_redirects]": "never", description: "Staging rehearsal, invented booking", "metadata[staging]": ref,
+    amount: String(Math.round(amount * 100)), currency: "gbp", confirm: "true",
+    ...(b.card === "revolut_pay"
+      ? { "payment_method_types[]": "revolut_pay", "payment_method_data[type]": "revolut_pay", return_url: "https://example.com/" }
+      : { payment_method: String(b.card ?? "pm_card_visa"), "automatic_payment_methods[enabled]": "true", "automatic_payment_methods[allow_redirects]": "never" }),
+    description: "Staging rehearsal, invented booking", "metadata[staging]": ref,
   });
   const name = String(b.customerName ?? "Casey Example");
   const ids = ret ? [`${n}a`, `${n}b`] : [`${n}a`];
@@ -184,7 +201,7 @@ async function seed(b: Record<string, any>) {
     ]);
     await saveBookingJob(env.TRACKING_STORE, { id: ref, paymentReference: ref, status: "paid", kind: "booking", customerName: name, customerMobile: "07700 900789", pickupLabel, dropoffLabel: record.dropoffLabel, tripDate: record.tripDate, tripTime: record.tripTime, passengers: 2, suitcases: 2, vehicle: "Saloon", createdAt: at, updatedAt: at } as never);
   }
-  return { ref, pi: pi.id, customerReference, token: `${n}out`, returnToken: ret ? `${n}ret` : "", jobId: `j-${n}`, driverSession, pickupAt: out.toISOString() };
+  return { ref, pi: pi.id, authorise: pi.next_action?.redirect_to_url?.url ?? "", customerReference, token: `${n}out`, returnToken: ret ? `${n}ret` : "", jobId: `j-${n}`, driverSession, pickupAt: out.toISOString() };
 }
 
 async function state(ref: string) {
@@ -203,6 +220,7 @@ async function stagingRoute(request: Request, url: URL): Promise<unknown> {
   await env.DRIVER_DB.prepare("CREATE TABLE IF NOT EXISTS incident_staging_fakes (id TEXT PRIMARY KEY, json TEXT NOT NULL)").run();
   await env.DRIVER_DB.prepare("CREATE TABLE IF NOT EXISTS incident_staging_payments (id TEXT PRIMARY KEY, amount INTEGER NOT NULL, disputed INTEGER NOT NULL, created INTEGER NOT NULL)").run();
   await env.DRIVER_DB.prepare("CREATE TABLE IF NOT EXISTS incident_staging_refunds (id TEXT PRIMARY KEY, idem TEXT NOT NULL UNIQUE, pi TEXT NOT NULL, amount INTEGER NOT NULL)").run();
+  await env.DRIVER_DB.prepare("ALTER TABLE incident_staging_refunds ADD COLUMN dead INTEGER NOT NULL DEFAULT 0").run().catch(() => undefined); // already there
   if (action === "stripe") return { realStripeTestMode: env.STRIPE_SECRET_KEY !== STANDIN };
   if (action === "seed") return seed(b);
   if (action === "blocked") return { blocked };
@@ -227,7 +245,7 @@ async function stagingRoute(request: Request, url: URL): Promise<unknown> {
   if (action === "stripe-refund") return stripe("POST", "/refunds", { payment_intent: String((await getPaidBookingRecord(env.TRACKING_STORE, ref))!.transactionId), amount: String(b.pence) });
   if (action === "fail-refunds") {
     if (env.STRIPE_SECRET_KEY !== STANDIN) throw new Error("Only the stand-in can fail a refund afterwards.");
-    await env.DRIVER_DB.prepare("DELETE FROM incident_staging_refunds WHERE pi = ?").bind(String((await getPaidBookingRecord(env.TRACKING_STORE, ref))!.transactionId)).run();
+    await env.DRIVER_DB.prepare("UPDATE incident_staging_refunds SET dead = 1 WHERE pi = ?").bind(String((await getPaidBookingRecord(env.TRACKING_STORE, ref))!.transactionId)).run();
     return { ok: true };
   }
   if (action === "expire-soon") {

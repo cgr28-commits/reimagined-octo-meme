@@ -44,7 +44,16 @@ export const DB: D1Like = {
   },
 };
 
-type Pi = { amount: number; refunded: number; disputed?: boolean; revolut?: boolean };
+function settleTimed(pi: Pi) {
+  for (const r of pi.list ?? []) {
+    if (!pi.timed || Date.now() / 1000 - r.created < 10) continue;
+    if (pi.timed === "pending" && r.status === "pending") r.status = "succeeded";
+    if (pi.timed === "fail" && r.status === "succeeded") { r.status = "failed"; r.failure_reason = "expired_or_canceled_card"; pi.refunded -= r.amount; }
+  }
+}
+type Pi = { amount: number; refunded: number; disputed?: boolean; revolut?: boolean; list?: FakeRefund[]; /** Like Stripe's test cards: refunds start pending then succeed, or succeed then fail. */ timed?: "pending" | "fail" };
+/** later: what the refund turns into when Stripe is next asked (fails or succeeds afterwards). */
+export type FakeRefund = { id: string; amount: number; status: string; created: number; failure_reason?: string };
 const stripeKeys = new Map<string, Record<string, unknown>>();
 export const stripe = new Map<string, Pi>();
 /** Google's PATCH: nested objects merge and null removes a field. */
@@ -60,6 +69,16 @@ globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => 
   const url = String(input instanceof Request ? input.url : input);
   const method = init.method ?? "GET";
   if (fake.stripeUnreachable && url.startsWith("https://api.stripe.com/")) throw new TypeError("network down");
+  if (url.startsWith("https://api.stripe.com/v1/refunds?")) {
+    const id = new URL(url).searchParams.get("payment_intent")!;
+    const pi = stripe.get(id)!;
+    settleTimed(pi);
+    const list = (pi.list ??= []);
+    // Tests make a refund "in Stripe itself" by raising the total.
+    const extra = pi.refunded - list.filter((r) => r.status !== "failed").reduce((n, r) => n + r.amount, 0);
+    if (extra > 0) list.unshift({ id: `re_ext${id}${list.length}`, amount: extra, status: "succeeded", created: Math.floor(Date.now() / 1000) });
+    return Response.json({ object: "list", data: list });
+  }
   if (url.startsWith("https://api.stripe.com/v1/refunds")) {
     // As Stripe does: the same key returns the first answer and never refunds again.
     const key = new Headers(init.headers).get("Idempotency-Key") ?? "";
@@ -74,7 +93,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => 
     pi.refunded += amount;
     fake.stripeRefunds.push({ pi: id, amount });
     // As seen in Stripe's test mode (15 Dec 2026): a Revolut Pay refund is accepted as "pending" with a pyr_ number.
-    const made = pi.revolut ? { id: `pyr_${fake.stripeRefunds.length}`, amount, currency: "gbp", status: "pending", pending_reason: "processing" } : { id: `re_${fake.stripeRefunds.length}`, amount, currency: "gbp", status: "succeeded" };
+    const made = pi.timed === "pending" ? { id: `re_${fake.stripeRefunds.length}`, amount, currency: "gbp", status: "pending" } : pi.revolut ? { id: `pyr_${fake.stripeRefunds.length}`, amount, currency: "gbp", status: "pending", pending_reason: "processing" } : { id: `re_${fake.stripeRefunds.length}`, amount, currency: "gbp", status: "succeeded" };
+    (pi.list ??= []).unshift({ id: made.id, amount, status: made.status, created: Math.floor(Date.now() / 1000) });
     if (key) stripeKeys.set(key, made);
     if (fake.stripeLosesReply) throw new TypeError("connection lost after Stripe acted");
     return Response.json(made);
@@ -83,6 +103,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init: RequestInit = {}) => 
   if (piMatch && method === "GET") {
     const pi = stripe.get(piMatch[1]);
     if (!pi) return Response.json({ error: { message: "No such payment_intent" } }, { status: 404 });
+    settleTimed(pi);
     return Response.json({
       id: piMatch[1], object: "payment_intent", status: "succeeded", amount: pi.amount, amount_capturable: 0, amount_received: pi.amount, currency: "gbp", created: 1765000000,
       latest_charge: {

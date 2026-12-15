@@ -90,6 +90,9 @@ export type IncidentForReport = {
   decision: RefundDecision;
   decisionAmountGbp: number | null;
   decisionAt: string;
+  /** Accepted by the processor but not confirmed as successful, across this payment. */
+  refundPendingGbp: number;
+  failedRefunds: Array<{ amountGbp: number; at: string; reason: string }>;
 };
 
 export type ReportBasis = "verified" | "reported" | "decision" | "limits";
@@ -187,8 +190,10 @@ export function buildIncidentReport(input: {
     if (!processor.threeDSecure && !processor.cvcCheck && !processor.postcodeCheck) missing.push(`${processor.provider} returned no card checks (3D Secure, security code or postcode) for this payment.`);
     if (processor.disputed) payment.push({ label: "Dispute", value: "This payment is marked as disputed" });
   } else missing.push("The payment processor could not be asked about this payment when the report was made.");
-  const refunded = amountActuallyRefundedOf(money_);
+  const refunded = Math.round(Math.max(0, amountActuallyRefundedOf(money_) - i.refundPendingGbp) * 100) / 100;
   payment.push({ label: "Refunded so far", value: refunded > 0 ? money(refunded) : "Nothing refunded" });
+  if (i.refundPendingGbp > 0) payment.push({ label: "Refund in progress", value: `${money(i.refundPendingGbp)} sent, not yet confirmed as successful` });
+  for (const f of i.failedRefunds) payment.push({ label: "Failed refund", value: `${money(f.amountGbp)}, sent ${when(f.at)}, did not reach the customer${f.reason ? ` (${f.reason})` : ""}` });
   // Wallet refunds (Revolut Pay) start as pending in Stripe and can still fail, which lowers Stripe's total again.
   const short = refundShortfall(money_, processor);
   if (short) payment.push({ label: "Refund not confirmed", value: `${processor!.provider} shows ${money(processor!.refundedGbp)} refunded`, source: `${processor!.provider} record read ${when(processor!.checkedAt)}` });
@@ -225,7 +230,7 @@ export function buildIncidentReport(input: {
     });
   }
   if (gps.length) {
-    journey.push({ label: "GPS trail", value: `${gps.length} points from ${when(gps[0].recordedAt)} to ${when(gps[gps.length - 1].recordedAt)}`, source: "Recorded by the driver's phone; full trail kept with the incident" });
+    journey.push({ label: "GPS trail", value: `${gps.length} points from ${when(gps[0].recordedAt)} to ${when(gps[gps.length - 1].recordedAt)}`, source: "Recorded by the driver's phone; the part around the pickup is kept with the incident" });
   }
   if (!gps.length && !i.device && portalJob?.arrived_lat == null) missing.push("No phone location was recorded for this pickup.");
   const completedAt = j?.journeyCompletedAt || portalJob?.completed_at;

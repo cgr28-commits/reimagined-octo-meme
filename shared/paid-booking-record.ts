@@ -322,6 +322,8 @@ export type PaidBookingRecord = {
   refundAmountLabel?: string;
   /** Append-only refund / cancellation audit trail (no secrets). */
   refundHistory?: RefundAuditEntry[];
+  /** Refunds Stripe accepted and later failed. Already taken off amountRefunded; listed so it happens once. */
+  refundsFailedAtProcessor?: Array<{ id: string; amount: number; at: string }>;
   /** Owner/customer edit history (append-only). */
   editHistory?: PaidBookingEditAuditEntry[];
   /** Personal quote code when this booking used an individually agreed fare. */

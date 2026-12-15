@@ -259,7 +259,7 @@ export async function raisePickupReportEscalation(
 ): Promise<void> {
   if (!env.DRIVER_DB) return;
   const ctx: Ctx = { db: env.DRIVER_DB, cors: {}, now: deps.now ?? (() => new Date()), deps };
-  await raiseEscalation(ctx, { sourceType: "job", sourceId: input.incidentId, driverId: input.driverId, priority: "high", title: input.title, body: input.body });
+  await raiseEscalation(ctx, { sourceType: "job", sourceId: input.incidentId, driverId: input.driverId || null, priority: "high", title: input.title, body: input.body });
 }
 
 export async function closePickupReportEscalation(env: DriverAccountsEnv, deps: DriverJobsDeps, incidentId: string, note: string): Promise<void> {

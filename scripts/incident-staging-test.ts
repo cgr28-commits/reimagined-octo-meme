@@ -4,6 +4,7 @@
  * Run by .github/workflows/incident-staging.yml. Needs INCIDENT_STAGING_URL and INCIDENT_STAGING_OWNER_KEY.
  */
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 
 const BASE = (process.env.INCIDENT_STAGING_URL ?? "").replace(/\/+$/, "");
 const KEY = process.env.INCIDENT_STAGING_OWNER_KEY ?? "";
@@ -39,8 +40,8 @@ const ordinary = (ref: string, o: Record<string, unknown>) => call("POST", "/boo
 /** The booking store can be a minute behind in another location, so look again until it has caught up. */
 const until = async (ref: string, ready: (s: Record<string, any>) => boolean) => { let s = await stg("state", { ref }); for (let i = 0; i < 18 && !ready(s); i++) { await sleep(5000); s = await stg("state", { ref }); } return s; };
 /** Repeats a call that is told to wait for the store to catch up. */
-const patiently = async (run: () => ReturnType<typeof call>) => { let r = await run(); for (let i = 0; i < 16 && r.status === 409 && /Wait two minutes|still being saved|isn't showing on this booking|only just failed/.test(r.body.error ?? ""); i++) { await sleep(10_000); r = await run(); } return r; };
-const total = (s: Record<string, any>) => s.stripe.refunds.reduce((sum: number, r: { amount: number }) => sum + r.amount, 0);
+const patiently = async (run: () => ReturnType<typeof call>) => { let r = await run(); for (let i = 0; i < 16 && r.status === 409 && /Wait two minutes|hasn't confirmed|still being saved|isn't showing on this booking|only just failed/.test(r.body.error ?? ""); i++) { await sleep(10_000); r = await run(); } return r; };
+const total = (s: Record<string, any>) => s.stripe.refunds.filter((r: { status: string }) => r.status !== "failed").reduce((sum: number, r: { amount: number }) => sum + r.amount, 0);
 
 let failed = 0; let passed = 0;
 async function test(name: string, run: () => Promise<void>) {
@@ -103,11 +104,41 @@ async function main() {
     assert.equal((await refund(cid, cseq)).body.refund.alreadyRefunded, true); assert.equal((await stg("state", { ref: c.ref })).stripe.refunds.length, 1);
   });
 
-  if (!(await stg("stripe")).realStripeTestMode) await test("Revolut Pay: pending refund counted once, a later failure is shown to the owner and not re-sent", async () => {
-    const b = await stg("seed", { card: "standin_revolut" }); const { id } = (await record(b)).body.incident; const seq = await decide(id, "partial", 30);
-    const r = await refund(id, seq); assert.equal(r.status, 200, r.raw.slice(0, 300)); const s = await until(b.ref, (x) => x.booking.amountRefunded === 30); assert.match(s.stripe.refunds[0].id, /^pyr_/);
-    assert.ok(!(await detail(id)).warnings.some((w: string) => /less refunded/.test(w))); await stg("fail-refunds", { ref: b.ref });
-    assert.ok((await detail(id)).warnings.some((w: string) => /£30\.00 less refunded/.test(w))); assert.equal((await refund(id, seq)).body.refund.alreadyRefunded, true); assert.equal(total(await stg("state", { ref: b.ref })), 0);
+  const status = async (id: string) => (await call("POST", `${UP}/refund-status`, { id })).body.incident;
+  /** Waits for Stripe to finish, or fail, a refund. Never sends anything. */
+  const settles = async (id: string, to: string, minutes = 6) => { let i = await status(id); for (let k = 0; k < minutes * 12 && i.refundState !== to; k++) { await sleep(5000); i = await status(id); } assert.equal(i.refundState, to, `still ${i.refundState}`); return i; };
+  const stripeNow = async (ref: string) => (await stg("state", { ref })).stripe as { refunded: number; refunds: Array<{ id: string; amount: number; status: string }> };
+
+  await test("pending refund: shown as pending, never as refunded, until Stripe confirms it", async () => {
+    const b = await stg("seed", { card: "pm_card_pendingRefund" }); const { id } = (await record(b)).body.incident; const seq = await decide(id, "partial", 30);
+    const r = await refund(id, seq); assert.equal(r.status, 200, r.raw.slice(0, 300)); const first = r.body.incident;
+    console.log(`      straight after sending: ${first.refundState}; Stripe: ${(await stripeNow(b.ref)).refunds.map((x) => `${x.status} ${x.amount}`).join()}`);
+    assert.equal(first.refundState, "pending"); assert.equal(first.money.pending, 30); assert.doesNotMatch(JSON.stringify(first.report), /"Refunded so far","value":"£30/);
+    assert.equal((await refund(id, seq)).body.refund.alreadyRefunded, true); assert.equal((await call("POST", `${UP}/decision`, { id, decision: "full" })).status, 409);
+    const done = await settles(id, "successful"); assert.equal(done.money.pending, 0); assert.match(JSON.stringify(done.report), /"Refunded so far","value":"£30/); assert.equal((await stripeNow(b.ref)).refunds.length, 1);
+  });
+
+  await test("failed refund: found after Stripe first accepted it, total put right, one retry, no duplicates", async () => {
+    const b = await stg("seed", { card: "pm_card_refundFail" }); const { id } = (await record(b)).body.incident; const seq = await decide(id, "partial", 30);
+    const r = await refund(id, seq); assert.equal(r.status, 200, r.raw.slice(0, 300)); console.log(`      straight after sending: ${r.body.incident.refundState}`);
+    const bad = await settles(id, "failed"); const s = await stripeNow(b.ref); console.log(`      Stripe: ${s.refunds.map((x) => x.status).join()}, its refunded total is now ${s.refunded}`);
+    assert.equal(bad.money.refunded, 0); assert.equal(bad.refunds.at(-1).status, "failed"); assert.match(JSON.stringify(bad.report), /did not reach the customer/); assert.equal(s.refunds.length, 1, "nothing re-sent by itself");
+    assert.equal((await refund(id, seq)).status, 409, "the old button can't send it again"); await until(b.ref, (x) => x.booking.amountRefunded === 0);
+    await sleep(95_000); const next = (await detail(id)).decisionSeq; const again = await patiently(() => refund(id, next)); assert.equal(again.status, 200, again.raw.slice(0, 300));
+    const rs = await Promise.all([1, 2, 3, 4].map(() => refund(id, next))); assert.ok(rs.every((x) => x.status !== 200 || x.body.refund.alreadyRefunded), "repeats send nothing"); assert.equal((await stripeNow(b.ref)).refunds.length, 2, "one retry, one new refund");
+  });
+
+  await test("Revolut Pay: paid and refunded, status follows Stripe, over-refund and duplicates refused", async () => {
+    const b = await stg("seed", { card: "revolut_pay", amount: 150 });
+    if (b.authorise) console.log(`      ${execFileSync("python3", ["scripts/authorise-stripe-test-payment.py", b.authorise], { encoding: "utf8" }).trim()}`);
+    let paid = await stg("state", { ref: b.ref }); for (let k = 0; k < 24 && paid.stripe.status !== "succeeded"; k++) { await sleep(5000); paid = await stg("state", { ref: b.ref }); }
+    assert.equal(paid.stripe.status, "succeeded"); assert.equal(paid.stripe.livemode, false);
+    const rec = await record(b); const { id } = rec.body.incident; assert.match(JSON.stringify(rec.body.incident.report), /"Paid with","value":"Revolut Pay"/); assert.equal((await stripeNow(b.ref)).refunds.length, 0, "recording it refunds nothing");
+    assert.equal((await call("POST", `${UP}/decision`, { id, decision: "no_refund" })).status, 200); assert.equal((await stripeNow(b.ref)).refunds.length, 0, "no refund means no refund");
+    const seq = await decide(id, "partial", 40); const rs = await Promise.all([1, 2, 3, 4, 5].map(() => refund(id, seq))); assert.equal(rs.filter((r) => r.status === 200 && !r.body.refund.alreadyRefunded).length, 1, rs.map((r) => `${r.status}:${r.body.error ?? ""}`).join(" | "));
+    console.log(`      straight after sending: ${rs.find((r) => r.status === 200)!.body.incident.refundState}; Stripe: ${(await stripeNow(b.ref)).refunds.map((x) => x.status).join()}`);
+    const done = await settles(id, "successful"); assert.equal(done.money.refunded, 40); const s = await stripeNow(b.ref); assert.equal(s.refunds.length, 1); assert.match(s.refunds[0].id, /^pyr_/);
+    assert.equal((await patiently(() => call("POST", `${UP}/decision`, { id, decision: "partial", amount: 120 }))).status, 400, "more than is left");
   });
 
   await test("Stripe unreachable: nothing sent, and the same refund works once when it is back", async () => {
