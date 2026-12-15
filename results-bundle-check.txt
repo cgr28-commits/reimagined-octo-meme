@@ -1,0 +1,24 @@
+built Worker vs main: 2 lines removed, 20 added
+  - if (tripDays) {
+  - mode === "range" ? [booking.tripDate, booking.returnDate ?? ""] : void 0
+  + };
+  + }
+  + }
+  + const today = londonDateString(/* @__PURE__ */ new Date());
+  + if (typeof tripDays === "function") {
+  + jobs = await tripDays();
+  + } else if (tripDays) {
+  + function sharedTrackingSearch(store) {
+  + let search;
+  + return () => {
+  + if (!search) {
+  + search = listTrackingJobsForDateRange(
+  + store,
+  + shiftDateString(today, -PAYMENT_REF_SEARCH_DAYS_BACK),
+  + shiftDateString(today, PAYMENT_REF_SEARCH_DAYS_AHEAD)
+  + );
+  + return search;
+  + __name(sharedTrackingSearch, "sharedTrackingSearch");
+  + const sharedSearch = sharedTrackingSearch(store);
+  + mode === "range" ? [booking.tripDate, booking.returnDate ?? ""] : sharedSearch
+OK: this fix and nothing else.

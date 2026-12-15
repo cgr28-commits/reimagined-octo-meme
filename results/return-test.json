@@ -1,0 +1,2365 @@
+{
+ "today": "2026-12-15",
+ "monthEnds": [
+  "2026-12-31",
+  "2027-01-31"
+ ],
+ "at": "2026-12-15T21:38:01.921Z",
+ "checks": [
+  {
+   "scenario": "C",
+   "name": "starting point for STGRET-C-LIVE: no index, return leg filed on 2026-12-19, booking return 2026-12-21",
+   "pass": true,
+   "detail": "index null, leg on 2026-12-19"
+  },
+  {
+   "scenario": "C",
+   "name": "starting point for STGRET-C-FIX: no index, return leg filed on 2026-12-23, booking return 2026-12-24",
+   "pass": true,
+   "detail": "index null, leg on 2026-12-23"
+  },
+  {
+   "scenario": "C",
+   "name": "calendar view answers and lists the booking once",
+   "pass": true,
+   "detail": "HTTP 200, listed 1"
+  },
+  {
+   "scenario": "C",
+   "name": "calendar view finds the return leg (filed on the old date)",
+   "pass": true,
+   "detail": "return leg found"
+  },
+  {
+   "scenario": "C",
+   "name": "rebuilt index lists both legs",
+   "pass": true,
+   "detail": "index now lists: outbound, return"
+  },
+  {
+   "scenario": "A1",
+   "name": "starting point for STGRET-A1-LIVE",
+   "pass": true,
+   "detail": "booking 2026-12-27 / return 2026-12-31; return leg on 2026-12-31"
+  },
+  {
+   "scenario": "A2",
+   "name": "starting point for STGRET-A2-LIVE",
+   "pass": true,
+   "detail": "booking 2027-01-27 / return 2027-01-31; return leg on 2027-01-31"
+  },
+  {
+   "scenario": "B",
+   "name": "starting point for STGRET-B-LIVE",
+   "pass": true,
+   "detail": "booking 2026-12-10 / return 2026-12-30; return leg on 2026-12-30"
+  },
+  {
+   "scenario": "D",
+   "name": "starting point for STGRET-D-LIVE",
+   "pass": true,
+   "detail": "booking 2027-01-14 / return 2027-01-18; return leg on 2027-01-16"
+  },
+  {
+   "scenario": "A1",
+   "name": "starting point for STGRET-A1-FIX",
+   "pass": true,
+   "detail": "booking 2026-12-27 / return 2026-12-31; return leg on 2026-12-31"
+  },
+  {
+   "scenario": "A2",
+   "name": "starting point for STGRET-A2-FIX",
+   "pass": true,
+   "detail": "booking 2027-01-27 / return 2027-01-31; return leg on 2027-01-31"
+  },
+  {
+   "scenario": "B",
+   "name": "starting point for STGRET-B-FIX",
+   "pass": true,
+   "detail": "booking 2026-12-10 / return 2026-12-30; return leg on 2026-12-30"
+  },
+  {
+   "scenario": "D",
+   "name": "starting point for STGRET-D-FIX",
+   "pass": true,
+   "detail": "booking 2027-01-14 / return 2027-01-18; return leg on 2027-01-16"
+  },
+  {
+   "scenario": "A1",
+   "name": "STGRET-A1-LIVE: the change was accepted",
+   "pass": true,
+   "detail": "HTTP 200"
+  },
+  {
+   "scenario": "A2",
+   "name": "STGRET-A2-LIVE: the change was accepted",
+   "pass": true,
+   "detail": "HTTP 200"
+  },
+  {
+   "scenario": "B",
+   "name": "STGRET-B-LIVE: the change was accepted",
+   "pass": true,
+   "detail": "HTTP 200"
+  },
+  {
+   "scenario": "D",
+   "name": "STGRET-D-LIVE: the change was accepted",
+   "pass": true,
+   "detail": "HTTP 200"
+  },
+  {
+   "scenario": "A1",
+   "name": "STGRET-A1-FIX: the change was accepted",
+   "pass": true,
+   "detail": "HTTP 200"
+  },
+  {
+   "scenario": "A2",
+   "name": "STGRET-A2-FIX: the change was accepted",
+   "pass": true,
+   "detail": "HTTP 200"
+  },
+  {
+   "scenario": "B",
+   "name": "STGRET-B-FIX: the change was accepted",
+   "pass": true,
+   "detail": "HTTP 200"
+  },
+  {
+   "scenario": "D",
+   "name": "STGRET-D-FIX: the change was accepted",
+   "pass": true,
+   "detail": "HTTP 200"
+  },
+  {
+   "scenario": "C",
+   "name": "after that, booking history still shows both legs",
+   "pass": true,
+   "detail": "HTTP 200; return leg found"
+  },
+  {
+   "scenario": "C",
+   "name": "STGRET-C-LIVE: booking record unchanged (the calendar view only reads)",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "scenario": "C",
+   "name": "STGRET-C-FIX: booking record unchanged (the calendar view only reads)",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "scenario": "A1",
+   "name": "old date 2026-12-31 no longer lists the return leg (stored day list)",
+   "pass": true,
+   "detail": "listed 0 time(s)"
+  },
+  {
+   "scenario": "A1",
+   "name": "new date 2027-01-04 lists the return leg exactly once (stored day list)",
+   "pass": true,
+   "detail": "listed 1 time(s)"
+  },
+  {
+   "scenario": "A1",
+   "name": "return leg's own record is on 2027-01-04 at 16:30",
+   "pass": true,
+   "detail": "2027-01-04 16:30, pickupAt 2027-01-04T16:30"
+  },
+  {
+   "scenario": "A1",
+   "name": "booking's return is 2027-01-04 at 16:30",
+   "pass": true,
+   "detail": "2027-01-04 16:30"
+  },
+  {
+   "scenario": "A1",
+   "name": "index lists both legs, each once",
+   "pass": true,
+   "detail": "2"
+  },
+  {
+   "scenario": "A1",
+   "name": "outbound leg's driver record unchanged",
+   "pass": true,
+   "detail": "byte-for-byte identical: yes"
+  },
+  {
+   "scenario": "A1",
+   "name": "booking's outbound date, time, addresses and completion unchanged",
+   "pass": true,
+   "detail": "{\"tripDate\":\"2026-12-27\",\"tripTime\":\"09:00\",\"pickupLabel\":\"1 Staging Street, Belfast\",\"dropoffLabel\":\"Belfast International Airport\",\"flightNumber\":null,\"outboundCompletedAt\":null}"
+  },
+  {
+   "scenario": "A1",
+   "name": "outbound leg still listed once on 2026-12-27",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "scenario": "A1",
+   "name": "no payment, price or refund field changed on the booking",
+   "pass": true,
+   "detail": "fields changed: amendmentHistory, editHistory, lastUpdatedConfirmationAmendmentId, lastUpdatedConfirmationError, manageBookingToken, returnDate, returnTime"
+  },
+  {
+   "scenario": "A1",
+   "name": "booking record changes exactly as on the live code (same fields)",
+   "pass": true,
+   "detail": "live changed: amendmentHistory, editHistory, lastUpdatedConfirmationAmendmentId, lastUpdatedConfirmationError, manageBookingToken, returnDate, returnTime"
+  },
+  {
+   "scenario": "A1",
+   "name": "Drivers & tracking on 2027-01-04 shows the return journey once (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 1 job(s) return 2027-01-04 16:30"
+  },
+  {
+   "scenario": "A1",
+   "name": "Drivers & tracking on 2026-12-31 no longer shows it (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 0 job(s)"
+  },
+  {
+   "scenario": "A1",
+   "name": "calendar day 2026-12-31 no longer shows the booking (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 0"
+  },
+  {
+   "scenario": "A1",
+   "name": "calendar day 2027-01-04 shows the booking once, with its return leg (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 1, return 2027-01-04"
+  },
+  {
+   "scenario": "A1",
+   "name": "Drivers & tracking on 2027-01-04 shows the return journey once (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 1 job(s) return 2027-01-04 16:30"
+  },
+  {
+   "scenario": "A1",
+   "name": "Drivers & tracking on 2026-12-31 no longer shows it (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 0 job(s)"
+  },
+  {
+   "scenario": "A1",
+   "name": "calendar day 2026-12-31 no longer shows the booking (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 0"
+  },
+  {
+   "scenario": "A1",
+   "name": "calendar day 2027-01-04 shows the booking once, with its return leg (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 1, return 2027-01-04"
+  },
+  {
+   "scenario": "A1",
+   "name": "Money page lists the booking once; Past jobs does not list it (both journeys are still to come)",
+   "pass": true,
+   "detail": "Money 1, Past jobs 0 / 0"
+  },
+  {
+   "scenario": "A1",
+   "name": "history, money, calendar all give the same booking, dates and journey statuses",
+   "pass": true,
+   "detail": "outbound 2026-12-27 idle, return 2027-01-04 idle"
+  },
+  {
+   "scenario": "A2",
+   "name": "old date 2027-01-31 no longer lists the return leg (stored day list)",
+   "pass": true,
+   "detail": "listed 0 time(s)"
+  },
+  {
+   "scenario": "A2",
+   "name": "new date 2027-02-04 lists the return leg exactly once (stored day list)",
+   "pass": true,
+   "detail": "listed 1 time(s)"
+  },
+  {
+   "scenario": "A2",
+   "name": "return leg's own record is on 2027-02-04 at 16:30",
+   "pass": true,
+   "detail": "2027-02-04 16:30, pickupAt 2027-02-04T16:30"
+  },
+  {
+   "scenario": "A2",
+   "name": "booking's return is 2027-02-04 at 16:30",
+   "pass": true,
+   "detail": "2027-02-04 16:30"
+  },
+  {
+   "scenario": "A2",
+   "name": "index lists both legs, each once",
+   "pass": true,
+   "detail": "2"
+  },
+  {
+   "scenario": "A2",
+   "name": "outbound leg's driver record unchanged",
+   "pass": true,
+   "detail": "byte-for-byte identical: yes"
+  },
+  {
+   "scenario": "A2",
+   "name": "booking's outbound date, time, addresses and completion unchanged",
+   "pass": true,
+   "detail": "{\"tripDate\":\"2027-01-27\",\"tripTime\":\"09:00\",\"pickupLabel\":\"1 Staging Street, Belfast\",\"dropoffLabel\":\"Belfast International Airport\",\"flightNumber\":null,\"outboundCompletedAt\":null}"
+  },
+  {
+   "scenario": "A2",
+   "name": "outbound leg still listed once on 2027-01-27",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "scenario": "A2",
+   "name": "no payment, price or refund field changed on the booking",
+   "pass": true,
+   "detail": "fields changed: amendmentHistory, editHistory, lastUpdatedConfirmationAmendmentId, lastUpdatedConfirmationError, manageBookingToken, returnDate, returnTime"
+  },
+  {
+   "scenario": "A2",
+   "name": "booking record changes exactly as on the live code (same fields)",
+   "pass": true,
+   "detail": "live changed: amendmentHistory, editHistory, lastUpdatedConfirmationAmendmentId, lastUpdatedConfirmationError, manageBookingToken, returnDate, returnTime"
+  },
+  {
+   "scenario": "A2",
+   "name": "Drivers & tracking on 2027-02-04 shows the return journey once (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 1 job(s) return 2027-02-04 16:30"
+  },
+  {
+   "scenario": "A2",
+   "name": "Drivers & tracking on 2027-01-31 no longer shows it (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 0 job(s)"
+  },
+  {
+   "scenario": "A2",
+   "name": "calendar day 2027-01-31 no longer shows the booking (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 0"
+  },
+  {
+   "scenario": "A2",
+   "name": "calendar day 2027-02-04 shows the booking once, with its return leg (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 1, return 2027-02-04"
+  },
+  {
+   "scenario": "A2",
+   "name": "Drivers & tracking on 2027-02-04 shows the return journey once (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 1 job(s) return 2027-02-04 16:30"
+  },
+  {
+   "scenario": "A2",
+   "name": "Drivers & tracking on 2027-01-31 no longer shows it (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 0 job(s)"
+  },
+  {
+   "scenario": "A2",
+   "name": "calendar day 2027-01-31 no longer shows the booking (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 0"
+  },
+  {
+   "scenario": "A2",
+   "name": "calendar day 2027-02-04 shows the booking once, with its return leg (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 1, return 2027-02-04"
+  },
+  {
+   "scenario": "A2",
+   "name": "Money page lists the booking once; Past jobs does not list it (both journeys are still to come)",
+   "pass": true,
+   "detail": "Money 1, Past jobs 0 / 0"
+  },
+  {
+   "scenario": "A2",
+   "name": "history, money, calendar all give the same booking, dates and journey statuses",
+   "pass": true,
+   "detail": "outbound 2027-01-27 idle, return 2027-02-04 idle"
+  },
+  {
+   "scenario": "B",
+   "name": "old date 2026-12-30 no longer lists the return leg (stored day list)",
+   "pass": true,
+   "detail": "listed 0 time(s)"
+  },
+  {
+   "scenario": "B",
+   "name": "new date 2027-01-03 lists the return leg exactly once (stored day list)",
+   "pass": true,
+   "detail": "listed 1 time(s)"
+  },
+  {
+   "scenario": "B",
+   "name": "return leg's own record is on 2027-01-03 at 16:30",
+   "pass": true,
+   "detail": "2027-01-03 16:30, pickupAt 2027-01-03T16:30"
+  },
+  {
+   "scenario": "B",
+   "name": "booking's return is 2027-01-03 at 16:30",
+   "pass": true,
+   "detail": "2027-01-03 16:30"
+  },
+  {
+   "scenario": "B",
+   "name": "index lists both legs, each once",
+   "pass": true,
+   "detail": "2"
+  },
+  {
+   "scenario": "B",
+   "name": "outbound leg's driver record unchanged",
+   "pass": true,
+   "detail": "byte-for-byte identical: yes"
+  },
+  {
+   "scenario": "B",
+   "name": "booking's outbound date, time, addresses and completion unchanged",
+   "pass": true,
+   "detail": "{\"tripDate\":\"2026-12-10\",\"tripTime\":\"09:00\",\"pickupLabel\":\"2 Staging Street, Belfast\",\"dropoffLabel\":\"Dublin Airport\",\"flightNumber\":null,\"outboundCompletedAt\":\"2026-12-10T11:00:00Z\"}"
+  },
+  {
+   "scenario": "B",
+   "name": "outbound leg still listed once on 2026-12-10",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "scenario": "B",
+   "name": "no payment, price or refund field changed on the booking",
+   "pass": true,
+   "detail": "fields changed: returnDate, returnTime"
+  },
+  {
+   "scenario": "B",
+   "name": "Drivers & tracking on 2027-01-03 shows the return journey once (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 1 job(s) return 2027-01-03 16:30"
+  },
+  {
+   "scenario": "B",
+   "name": "Drivers & tracking on 2026-12-30 no longer shows it (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 0 job(s)"
+  },
+  {
+   "scenario": "B",
+   "name": "calendar day 2026-12-30 no longer shows the booking (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 0"
+  },
+  {
+   "scenario": "B",
+   "name": "calendar day 2027-01-03 shows the booking once, with its return leg (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 1, return 2027-01-03"
+  },
+  {
+   "scenario": "B",
+   "name": "Drivers & tracking on 2027-01-03 shows the return journey once (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 1 job(s) return 2027-01-03 16:30"
+  },
+  {
+   "scenario": "B",
+   "name": "Drivers & tracking on 2026-12-30 no longer shows it (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 0 job(s)"
+  },
+  {
+   "scenario": "B",
+   "name": "calendar day 2026-12-30 no longer shows the booking (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 0"
+  },
+  {
+   "scenario": "B",
+   "name": "calendar day 2027-01-03 shows the booking once, with its return leg (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 1, return 2027-01-03"
+  },
+  {
+   "scenario": "B",
+   "name": "Money page lists the booking once; Past jobs lists it once",
+   "pass": true,
+   "detail": "Money 1, Past jobs 1 / 1"
+  },
+  {
+   "scenario": "B",
+   "name": "history, money, pastJobs31, pastJobs120, calendar all give the same booking, dates and journey statuses",
+   "pass": true,
+   "detail": "outbound 2026-12-10 completed, return 2027-01-03 idle"
+  },
+  {
+   "scenario": "B",
+   "name": "outbound journey still shown completed, on its original completion time",
+   "pass": true,
+   "detail": "completed at 2026-12-10T11:00:00Z"
+  },
+  {
+   "scenario": "D",
+   "name": "old date 2027-01-16 no longer lists the return leg (stored day list)",
+   "pass": true,
+   "detail": "listed 0 time(s)"
+  },
+  {
+   "scenario": "D",
+   "name": "new date 2027-01-18 lists the return leg exactly once (stored day list)",
+   "pass": true,
+   "detail": "listed 1 time(s)"
+  },
+  {
+   "scenario": "D",
+   "name": "return leg's own record is on 2027-01-18 at 15:30",
+   "pass": true,
+   "detail": "2027-01-18 15:30, pickupAt 2027-01-18T15:30"
+  },
+  {
+   "scenario": "D",
+   "name": "booking's return is 2027-01-18 at 15:30",
+   "pass": true,
+   "detail": "2027-01-18 15:30"
+  },
+  {
+   "scenario": "D",
+   "name": "index lists both legs, each once",
+   "pass": true,
+   "detail": "2"
+  },
+  {
+   "scenario": "D",
+   "name": "outbound leg's driver record unchanged",
+   "pass": true,
+   "detail": "byte-for-byte identical: yes"
+  },
+  {
+   "scenario": "D",
+   "name": "booking's outbound date, time, addresses and completion unchanged",
+   "pass": true,
+   "detail": "{\"tripDate\":\"2027-01-14\",\"tripTime\":\"09:00\",\"pickupLabel\":\"4 Staging Street, Belfast\",\"dropoffLabel\":\"Belfast International Airport\",\"flightNumber\":null,\"outboundCompletedAt\":null}"
+  },
+  {
+   "scenario": "D",
+   "name": "outbound leg still listed once on 2027-01-14",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "scenario": "D",
+   "name": "no payment, price or refund field changed on the booking",
+   "pass": true,
+   "detail": "fields changed: amendmentHistory, editHistory, lastUpdatedConfirmationAmendmentId, lastUpdatedConfirmationError, manageBookingToken, returnTime"
+  },
+  {
+   "scenario": "D",
+   "name": "booking record changes exactly as on the live code (same fields)",
+   "pass": true,
+   "detail": "live changed: amendmentHistory, editHistory, lastUpdatedConfirmationAmendmentId, lastUpdatedConfirmationError, manageBookingToken, returnTime"
+  },
+  {
+   "scenario": "D",
+   "name": "Drivers & tracking on 2027-01-18 shows the return journey once (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 1 job(s) return 2027-01-18 15:30"
+  },
+  {
+   "scenario": "D",
+   "name": "Drivers & tracking on 2027-01-16 no longer shows it (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 0 job(s)"
+  },
+  {
+   "scenario": "D",
+   "name": "calendar day 2027-01-16 no longer shows the booking (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 0"
+  },
+  {
+   "scenario": "D",
+   "name": "calendar day 2027-01-18 shows the booking once, with its return leg (live Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 1, return 2027-01-18"
+  },
+  {
+   "scenario": "D",
+   "name": "Drivers & tracking on 2027-01-18 shows the return journey once (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 1 job(s) return 2027-01-18 15:30"
+  },
+  {
+   "scenario": "D",
+   "name": "Drivers & tracking on 2027-01-16 no longer shows it (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, 0 job(s)"
+  },
+  {
+   "scenario": "D",
+   "name": "calendar day 2027-01-16 no longer shows the booking (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 0"
+  },
+  {
+   "scenario": "D",
+   "name": "calendar day 2027-01-18 shows the booking once, with its return leg (fix Worker reading)",
+   "pass": true,
+   "detail": "HTTP 200, listed 1, return 2027-01-18"
+  },
+  {
+   "scenario": "D",
+   "name": "Money page lists the booking once; Past jobs does not list it (both journeys are still to come)",
+   "pass": true,
+   "detail": "Money 1, Past jobs 0 / 0"
+  },
+  {
+   "scenario": "D",
+   "name": "history, money, calendar all give the same booking, dates and journey statuses",
+   "pass": true,
+   "detail": "outbound 2027-01-14 idle, return 2027-01-18 idle"
+  },
+  {
+   "scenario": "A1",
+   "name": "STGRET-A1-FIX: still exactly one return-leg record after the dashboard's backfill",
+   "pass": true,
+   "detail": "2027-01-04 16:30"
+  },
+  {
+   "scenario": "A2",
+   "name": "STGRET-A2-FIX: still exactly one return-leg record after the dashboard's backfill",
+   "pass": true,
+   "detail": "2027-02-04 16:30"
+  },
+  {
+   "scenario": "B",
+   "name": "STGRET-B-FIX: still exactly one return-leg record after the dashboard's backfill",
+   "pass": true,
+   "detail": "2027-01-03 16:30"
+  },
+  {
+   "scenario": "C",
+   "name": "STGRET-C-FIX: still exactly one return-leg record after the dashboard's backfill",
+   "pass": true,
+   "detail": "2026-12-23 15:00"
+  },
+  {
+   "scenario": "D",
+   "name": "STGRET-D-FIX: still exactly one return-leg record after the dashboard's backfill",
+   "pass": true,
+   "detail": "2027-01-18 15:30"
+  },
+  {
+   "scenario": "CTRL",
+   "name": "STGRET-CTRL-RETURN: booking and driver records unchanged",
+   "pass": true,
+   "detail": ""
+  },
+  {
+   "scenario": "CTRL",
+   "name": "STGRET-CTRL-ONEWAY: booking and driver records unchanged",
+   "pass": true,
+   "detail": ""
+  }
+ ],
+ "live": [
+  {
+   "scenario": "C",
+   "name": "calendar view rebuilds the index with the outbound leg only",
+   "reproduced": true,
+   "detail": "HTTP 200; index now lists: outbound; return leg on the calendar: missing"
+  },
+  {
+   "scenario": "C",
+   "name": "after that, booking history no longer shows the return leg",
+   "reproduced": true,
+   "detail": "HTTP 200; return leg missing"
+  },
+  {
+   "scenario": "A1",
+   "name": "return leg's driver record stays on 2026-12-31",
+   "reproduced": true,
+   "detail": "record on 2026-12-31; old day lists it 1 time(s), new day 0"
+  },
+  {
+   "scenario": "A1",
+   "name": "Drivers & tracking still shows it on 2026-12-31 and not on 2027-01-04",
+   "reproduced": true,
+   "detail": "2026-12-31: 1 job(s); 2027-01-04: 0 job(s)"
+  },
+  {
+   "scenario": "A2",
+   "name": "return leg's driver record stays on 2027-01-31",
+   "reproduced": true,
+   "detail": "record on 2027-01-31; old day lists it 1 time(s), new day 0"
+  },
+  {
+   "scenario": "A2",
+   "name": "Drivers & tracking still shows it on 2027-01-31 and not on 2027-02-04",
+   "reproduced": true,
+   "detail": "2027-01-31: 1 job(s); 2027-02-04: 0 job(s)"
+  },
+  {
+   "scenario": "B",
+   "name": "return-leg card edit overwrites the booking's outbound date",
+   "reproduced": true,
+   "detail": "booking outbound date 2026-12-10 -> 2027-01-03; return date stays 2026-12-30"
+  },
+  {
+   "scenario": "B",
+   "name": "and the booking's outbound addresses",
+   "reproduced": true,
+   "detail": "pickup \"2 Staging Street, Belfast\" -> \"Dublin Airport\""
+  },
+  {
+   "scenario": "D",
+   "name": "return leg's driver record stays on 2027-01-16",
+   "reproduced": true,
+   "detail": "record on 2027-01-16; old day lists it 1 time(s), new day 0"
+  },
+  {
+   "scenario": "D",
+   "name": "Drivers & tracking still shows it on 2027-01-16 and not on 2027-01-18",
+   "reproduced": true,
+   "detail": "2027-01-16: 1 job(s); 2027-01-18: 0 job(s)"
+  }
+ ],
+ "edits": {
+  "STGRET-A1-LIVE": {
+   "via": "live",
+   "status": 200,
+   "ms": 2426,
+   "ok": true,
+   "warnings": [
+    "Could not auto-reprice: We could not measure that route confidently. Please speak to Colin for a personal quote.",
+    "MailChannels request failed"
+   ],
+   "error": null,
+   "changes": [
+    {
+     "changedAt": "2026-12-15T21:40:05.575Z",
+     "field": "returnDate",
+     "previousValue": "2026-12-31",
+     "newValue": "2027-01-04",
+     "changedBy": "Owner"
+    },
+    {
+     "changedAt": "2026-12-15T21:40:05.575Z",
+     "field": "returnTime",
+     "previousValue": "15:00",
+     "newValue": "16:30",
+     "changedBy": "Owner"
+    }
+   ]
+  },
+  "STGRET-A2-LIVE": {
+   "via": "live",
+   "status": 200,
+   "ms": 1649,
+   "ok": true,
+   "warnings": [
+    "Could not auto-reprice: We could not measure that route confidently. Please speak to Colin for a personal quote.",
+    "MailChannels request failed"
+   ],
+   "error": null,
+   "changes": [
+    {
+     "changedAt": "2026-12-15T21:40:07.857Z",
+     "field": "returnDate",
+     "previousValue": "2027-01-31",
+     "newValue": "2027-02-04",
+     "changedBy": "Owner"
+    },
+    {
+     "changedAt": "2026-12-15T21:40:07.857Z",
+     "field": "returnTime",
+     "previousValue": "15:00",
+     "newValue": "16:30",
+     "changedBy": "Owner"
+    }
+   ]
+  },
+  "STGRET-B-LIVE": {
+   "via": "live",
+   "status": 200,
+   "ms": 2222,
+   "ok": true,
+   "warnings": null,
+   "error": null,
+   "changes": null
+  },
+  "STGRET-D-LIVE": {
+   "via": "live",
+   "status": 200,
+   "ms": 1653,
+   "ok": true,
+   "warnings": [
+    "Could not auto-reprice: We could not measure that route confidently. Please speak to Colin for a personal quote.",
+    "MailChannels request failed"
+   ],
+   "error": null,
+   "changes": [
+    {
+     "changedAt": "2026-12-15T21:40:11.777Z",
+     "field": "returnTime",
+     "previousValue": "15:00",
+     "newValue": "15:30",
+     "changedBy": "Owner"
+    }
+   ]
+  },
+  "STGRET-A1-FIX": {
+   "via": "fix",
+   "status": 200,
+   "ms": 3056,
+   "ok": true,
+   "warnings": [
+    "Could not auto-reprice: We could not measure that route confidently. Please speak to Colin for a personal quote.",
+    "MailChannels request failed"
+   ],
+   "error": null,
+   "changes": [
+    {
+     "changedAt": "2026-12-15T21:40:13.478Z",
+     "field": "returnDate",
+     "previousValue": "2026-12-31",
+     "newValue": "2027-01-04",
+     "changedBy": "Owner"
+    },
+    {
+     "changedAt": "2026-12-15T21:40:13.478Z",
+     "field": "returnTime",
+     "previousValue": "15:00",
+     "newValue": "16:30",
+     "changedBy": "Owner"
+    }
+   ]
+  },
+  "STGRET-A2-FIX": {
+   "via": "fix",
+   "status": 200,
+   "ms": 2330,
+   "ok": true,
+   "warnings": [
+    "Could not auto-reprice: We could not measure that route confidently. Please speak to Colin for a personal quote.",
+    "MailChannels request failed"
+   ],
+   "error": null,
+   "changes": [
+    {
+     "changedAt": "2026-12-15T21:40:16.484Z",
+     "field": "returnDate",
+     "previousValue": "2027-01-31",
+     "newValue": "2027-02-04",
+     "changedBy": "Owner"
+    },
+    {
+     "changedAt": "2026-12-15T21:40:16.484Z",
+     "field": "returnTime",
+     "previousValue": "15:00",
+     "newValue": "16:30",
+     "changedBy": "Owner"
+    }
+   ]
+  },
+  "STGRET-B-FIX": {
+   "via": "fix",
+   "status": 200,
+   "ms": 1411,
+   "ok": true,
+   "warnings": null,
+   "error": null,
+   "changes": null
+  },
+  "STGRET-D-FIX": {
+   "via": "fix",
+   "status": 200,
+   "ms": 2096,
+   "ok": true,
+   "warnings": [
+    "Could not auto-reprice: We could not measure that route confidently. Please speak to Colin for a personal quote.",
+    "MailChannels request failed"
+   ],
+   "error": null,
+   "changes": [
+    {
+     "changedAt": "2026-12-15T21:40:20.181Z",
+     "field": "returnTime",
+     "previousValue": "15:00",
+     "newValue": "15:30",
+     "changedBy": "Owner"
+    }
+   ]
+  }
+ },
+ "storage": {
+  "STGRET-C-LIVE calendar": {
+   "status": 200,
+   "ms": 944,
+   "listed": 1,
+   "view": {
+    "paymentReference": "STGRET-C-LIVE",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 90,
+    "amountRefunded": 0,
+    "tripDate": "2026-12-17",
+    "tripTime": "09:00",
+    "returnDate": "2026-12-21",
+    "returnTime": "15:00",
+    "pickupLabel": "3 Staging Street, Belfast",
+    "dropoffLabel": "Belfast City Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "idle",
+    "returnJourneyStatus": null,
+    "allLegsCompleted": false,
+    "outboundCompletedAt": null,
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "24114daca61d828536ca40fdf4de002e",
+    "returnTrackingToken": null
+   },
+   "rebuiltIndexLegs": [
+    "outbound"
+   ]
+  },
+  "STGRET-C-FIX calendar": {
+   "status": 200,
+   "ms": 11719,
+   "listed": 1,
+   "view": {
+    "paymentReference": "STGRET-C-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 90,
+    "amountRefunded": 0,
+    "tripDate": "2026-12-22",
+    "tripTime": "09:00",
+    "returnDate": "2026-12-24",
+    "returnTime": "15:00",
+    "pickupLabel": "3 Staging Street, Belfast",
+    "dropoffLabel": "Belfast City Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "idle",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": null,
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "b308cdf556e9d9a077996f3425f0a50b",
+    "returnTrackingToken": "99972827f445037e53f9a17a00a208c9"
+   },
+   "rebuiltIndexLegs": [
+    "outbound",
+    "return"
+   ]
+  },
+  "STGRET-A1-FIX": {
+   "booking": {
+    "before": {
+     "tripDate": "2026-12-27",
+     "tripTime": "09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": null,
+     "returnDate": "2026-12-31",
+     "returnTime": "15:00",
+     "amount": 120,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    },
+    "after": {
+     "tripDate": "2026-12-27",
+     "tripTime": "09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": null,
+     "returnDate": "2027-01-04",
+     "returnTime": "16:30",
+     "amount": 120,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    }
+   },
+   "outboundLeg": {
+    "before": {
+     "token": "0c35a1a507536ddfa65b5a9903ec8a91",
+     "paymentReference": "STGRET-A1-FIX",
+     "journeyLeg": "outbound",
+     "pairedToken": "a41f11d024b546a44b8bec121c2cae0b",
+     "tripDate": "2026-12-27",
+     "tripTime": "09:00",
+     "pickupAt": "2026-12-27T09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    },
+    "after": {
+     "token": "0c35a1a507536ddfa65b5a9903ec8a91",
+     "paymentReference": "STGRET-A1-FIX",
+     "journeyLeg": "outbound",
+     "pairedToken": "a41f11d024b546a44b8bec121c2cae0b",
+     "tripDate": "2026-12-27",
+     "tripTime": "09:00",
+     "pickupAt": "2026-12-27T09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    }
+   },
+   "returnLeg": {
+    "before": {
+     "token": "a41f11d024b546a44b8bec121c2cae0b",
+     "paymentReference": "STGRET-A1-FIX",
+     "journeyLeg": "return",
+     "pairedToken": "0c35a1a507536ddfa65b5a9903ec8a91",
+     "tripDate": "2026-12-31",
+     "tripTime": "15:00",
+     "pickupAt": "2026-12-31T15:00",
+     "pickupLabel": "Belfast International Airport",
+     "dropoffLabel": "1 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    },
+    "after": {
+     "token": "a41f11d024b546a44b8bec121c2cae0b",
+     "paymentReference": "STGRET-A1-FIX",
+     "journeyLeg": "return",
+     "pairedToken": "0c35a1a507536ddfa65b5a9903ec8a91",
+     "tripDate": "2027-01-04",
+     "tripTime": "16:30",
+     "pickupAt": "2027-01-04T16:30",
+     "pickupLabel": "Belfast International Airport",
+     "dropoffLabel": "1 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    }
+   },
+   "index": {
+    "before": [
+     "0c35a1a507536ddfa65b5a9903ec8a91",
+     "a41f11d024b546a44b8bec121c2cae0b"
+    ],
+    "after": [
+     "0c35a1a507536ddfa65b5a9903ec8a91",
+     "a41f11d024b546a44b8bec121c2cae0b"
+    ]
+   },
+   "bookingFieldsChanged": [
+    "amendmentHistory",
+    "editHistory",
+    "lastUpdatedConfirmationAmendmentId",
+    "lastUpdatedConfirmationError",
+    "manageBookingToken",
+    "returnDate",
+    "returnTime"
+   ]
+  },
+  "STGRET-A1-LIVE": {
+   "booking": {
+    "before": {
+     "tripDate": "2026-12-27",
+     "tripTime": "09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": null,
+     "returnDate": "2026-12-31",
+     "returnTime": "15:00",
+     "amount": 120,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    },
+    "after": {
+     "tripDate": "2026-12-27",
+     "tripTime": "09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": null,
+     "returnDate": "2027-01-04",
+     "returnTime": "16:30",
+     "amount": 120,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    }
+   },
+   "outboundLeg": {
+    "before": {
+     "token": "a00087fbf7479cb86dfe747d23673f27",
+     "paymentReference": "STGRET-A1-LIVE",
+     "journeyLeg": "outbound",
+     "pairedToken": "7d1165c449300a6d97cc4b34a88bc231",
+     "tripDate": "2026-12-27",
+     "tripTime": "09:00",
+     "pickupAt": "2026-12-27T09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    },
+    "after": {
+     "token": "a00087fbf7479cb86dfe747d23673f27",
+     "paymentReference": "STGRET-A1-LIVE",
+     "journeyLeg": "outbound",
+     "pairedToken": "7d1165c449300a6d97cc4b34a88bc231",
+     "tripDate": "2026-12-27",
+     "tripTime": "09:00",
+     "pickupAt": "2026-12-27T09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    }
+   },
+   "returnLeg": {
+    "before": {
+     "token": "7d1165c449300a6d97cc4b34a88bc231",
+     "paymentReference": "STGRET-A1-LIVE",
+     "journeyLeg": "return",
+     "pairedToken": "a00087fbf7479cb86dfe747d23673f27",
+     "tripDate": "2026-12-31",
+     "tripTime": "15:00",
+     "pickupAt": "2026-12-31T15:00",
+     "pickupLabel": "Belfast International Airport",
+     "dropoffLabel": "1 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    },
+    "after": {
+     "token": "7d1165c449300a6d97cc4b34a88bc231",
+     "paymentReference": "STGRET-A1-LIVE",
+     "journeyLeg": "return",
+     "pairedToken": "a00087fbf7479cb86dfe747d23673f27",
+     "tripDate": "2026-12-31",
+     "tripTime": "15:00",
+     "pickupAt": "2026-12-31T15:00",
+     "pickupLabel": "Belfast International Airport",
+     "dropoffLabel": "1 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    }
+   },
+   "index": {
+    "before": [
+     "a00087fbf7479cb86dfe747d23673f27",
+     "7d1165c449300a6d97cc4b34a88bc231"
+    ],
+    "after": [
+     "a00087fbf7479cb86dfe747d23673f27",
+     "7d1165c449300a6d97cc4b34a88bc231"
+    ]
+   },
+   "bookingFieldsChanged": [
+    "amendmentHistory",
+    "editHistory",
+    "lastUpdatedConfirmationAmendmentId",
+    "lastUpdatedConfirmationError",
+    "manageBookingToken",
+    "returnDate",
+    "returnTime"
+   ]
+  },
+  "STGRET-A2-FIX": {
+   "booking": {
+    "before": {
+     "tripDate": "2027-01-27",
+     "tripTime": "09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": null,
+     "returnDate": "2027-01-31",
+     "returnTime": "15:00",
+     "amount": 120,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    },
+    "after": {
+     "tripDate": "2027-01-27",
+     "tripTime": "09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": null,
+     "returnDate": "2027-02-04",
+     "returnTime": "16:30",
+     "amount": 120,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    }
+   },
+   "outboundLeg": {
+    "before": {
+     "token": "8761c74315fffa03dc1c649b8662b622",
+     "paymentReference": "STGRET-A2-FIX",
+     "journeyLeg": "outbound",
+     "pairedToken": "48f79e8a0a299f3c27a39c04110766ad",
+     "tripDate": "2027-01-27",
+     "tripTime": "09:00",
+     "pickupAt": "2027-01-27T09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    },
+    "after": {
+     "token": "8761c74315fffa03dc1c649b8662b622",
+     "paymentReference": "STGRET-A2-FIX",
+     "journeyLeg": "outbound",
+     "pairedToken": "48f79e8a0a299f3c27a39c04110766ad",
+     "tripDate": "2027-01-27",
+     "tripTime": "09:00",
+     "pickupAt": "2027-01-27T09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    }
+   },
+   "returnLeg": {
+    "before": {
+     "token": "48f79e8a0a299f3c27a39c04110766ad",
+     "paymentReference": "STGRET-A2-FIX",
+     "journeyLeg": "return",
+     "pairedToken": "8761c74315fffa03dc1c649b8662b622",
+     "tripDate": "2027-01-31",
+     "tripTime": "15:00",
+     "pickupAt": "2027-01-31T15:00",
+     "pickupLabel": "Belfast International Airport",
+     "dropoffLabel": "1 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    },
+    "after": {
+     "token": "48f79e8a0a299f3c27a39c04110766ad",
+     "paymentReference": "STGRET-A2-FIX",
+     "journeyLeg": "return",
+     "pairedToken": "8761c74315fffa03dc1c649b8662b622",
+     "tripDate": "2027-02-04",
+     "tripTime": "16:30",
+     "pickupAt": "2027-02-04T16:30",
+     "pickupLabel": "Belfast International Airport",
+     "dropoffLabel": "1 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    }
+   },
+   "index": {
+    "before": [
+     "8761c74315fffa03dc1c649b8662b622",
+     "48f79e8a0a299f3c27a39c04110766ad"
+    ],
+    "after": [
+     "8761c74315fffa03dc1c649b8662b622",
+     "48f79e8a0a299f3c27a39c04110766ad"
+    ]
+   },
+   "bookingFieldsChanged": [
+    "amendmentHistory",
+    "editHistory",
+    "lastUpdatedConfirmationAmendmentId",
+    "lastUpdatedConfirmationError",
+    "manageBookingToken",
+    "returnDate",
+    "returnTime"
+   ]
+  },
+  "STGRET-A2-LIVE": {
+   "booking": {
+    "before": {
+     "tripDate": "2027-01-27",
+     "tripTime": "09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": null,
+     "returnDate": "2027-01-31",
+     "returnTime": "15:00",
+     "amount": 120,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    },
+    "after": {
+     "tripDate": "2027-01-27",
+     "tripTime": "09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": null,
+     "returnDate": "2027-02-04",
+     "returnTime": "16:30",
+     "amount": 120,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    }
+   },
+   "outboundLeg": {
+    "before": {
+     "token": "b874c5fe3dc12752693f26b99320430c",
+     "paymentReference": "STGRET-A2-LIVE",
+     "journeyLeg": "outbound",
+     "pairedToken": "9fdd3dfdb7664dadf3ecb1ebd5ef1d0a",
+     "tripDate": "2027-01-27",
+     "tripTime": "09:00",
+     "pickupAt": "2027-01-27T09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    },
+    "after": {
+     "token": "b874c5fe3dc12752693f26b99320430c",
+     "paymentReference": "STGRET-A2-LIVE",
+     "journeyLeg": "outbound",
+     "pairedToken": "9fdd3dfdb7664dadf3ecb1ebd5ef1d0a",
+     "tripDate": "2027-01-27",
+     "tripTime": "09:00",
+     "pickupAt": "2027-01-27T09:00",
+     "pickupLabel": "1 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    }
+   },
+   "returnLeg": {
+    "before": {
+     "token": "9fdd3dfdb7664dadf3ecb1ebd5ef1d0a",
+     "paymentReference": "STGRET-A2-LIVE",
+     "journeyLeg": "return",
+     "pairedToken": "b874c5fe3dc12752693f26b99320430c",
+     "tripDate": "2027-01-31",
+     "tripTime": "15:00",
+     "pickupAt": "2027-01-31T15:00",
+     "pickupLabel": "Belfast International Airport",
+     "dropoffLabel": "1 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    },
+    "after": {
+     "token": "9fdd3dfdb7664dadf3ecb1ebd5ef1d0a",
+     "paymentReference": "STGRET-A2-LIVE",
+     "journeyLeg": "return",
+     "pairedToken": "b874c5fe3dc12752693f26b99320430c",
+     "tripDate": "2027-01-31",
+     "tripTime": "15:00",
+     "pickupAt": "2027-01-31T15:00",
+     "pickupLabel": "Belfast International Airport",
+     "dropoffLabel": "1 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    }
+   },
+   "index": {
+    "before": [
+     "b874c5fe3dc12752693f26b99320430c",
+     "9fdd3dfdb7664dadf3ecb1ebd5ef1d0a"
+    ],
+    "after": [
+     "b874c5fe3dc12752693f26b99320430c",
+     "9fdd3dfdb7664dadf3ecb1ebd5ef1d0a"
+    ]
+   },
+   "bookingFieldsChanged": [
+    "amendmentHistory",
+    "editHistory",
+    "lastUpdatedConfirmationAmendmentId",
+    "lastUpdatedConfirmationError",
+    "manageBookingToken",
+    "returnDate",
+    "returnTime"
+   ]
+  },
+  "STGRET-B-FIX": {
+   "booking": {
+    "before": {
+     "tripDate": "2026-12-10",
+     "tripTime": "09:00",
+     "pickupLabel": "2 Staging Street, Belfast",
+     "dropoffLabel": "Dublin Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": "2026-12-10T11:00:00Z",
+     "returnDate": "2026-12-30",
+     "returnTime": "15:00",
+     "amount": 260,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    },
+    "after": {
+     "tripDate": "2026-12-10",
+     "tripTime": "09:00",
+     "pickupLabel": "2 Staging Street, Belfast",
+     "dropoffLabel": "Dublin Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": "2026-12-10T11:00:00Z",
+     "returnDate": "2027-01-03",
+     "returnTime": "16:30",
+     "amount": 260,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    }
+   },
+   "outboundLeg": {
+    "before": {
+     "token": "a7cca5acf505deeb06d28a905f1b15af",
+     "paymentReference": "STGRET-B-FIX",
+     "journeyLeg": "outbound",
+     "pairedToken": "6003818cafdc7fc41066bc34dfc7182f",
+     "tripDate": "2026-12-10",
+     "tripTime": "09:00",
+     "pickupAt": "2026-12-10T09:00",
+     "pickupLabel": "2 Staging Street, Belfast",
+     "dropoffLabel": "Dublin Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": "completed",
+     "journeyCompletedAt": "2026-12-10T11:00:00Z",
+     "refundedAt": null
+    },
+    "after": {
+     "token": "a7cca5acf505deeb06d28a905f1b15af",
+     "paymentReference": "STGRET-B-FIX",
+     "journeyLeg": "outbound",
+     "pairedToken": "6003818cafdc7fc41066bc34dfc7182f",
+     "tripDate": "2026-12-10",
+     "tripTime": "09:00",
+     "pickupAt": "2026-12-10T09:00",
+     "pickupLabel": "2 Staging Street, Belfast",
+     "dropoffLabel": "Dublin Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": "completed",
+     "journeyCompletedAt": "2026-12-10T11:00:00Z",
+     "refundedAt": null
+    }
+   },
+   "returnLeg": {
+    "before": {
+     "token": "6003818cafdc7fc41066bc34dfc7182f",
+     "paymentReference": "STGRET-B-FIX",
+     "journeyLeg": "return",
+     "pairedToken": "a7cca5acf505deeb06d28a905f1b15af",
+     "tripDate": "2026-12-30",
+     "tripTime": "15:00",
+     "pickupAt": "2026-12-30T15:00",
+     "pickupLabel": "Dublin Airport",
+     "dropoffLabel": "2 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    },
+    "after": {
+     "token": "6003818cafdc7fc41066bc34dfc7182f",
+     "paymentReference": "STGRET-B-FIX",
+     "journeyLeg": "return",
+     "pairedToken": "a7cca5acf505deeb06d28a905f1b15af",
+     "tripDate": "2027-01-03",
+     "tripTime": "16:30",
+     "pickupAt": "2027-01-03T16:30",
+     "pickupLabel": "Dublin Airport",
+     "dropoffLabel": "2 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    }
+   },
+   "index": {
+    "before": [
+     "a7cca5acf505deeb06d28a905f1b15af",
+     "6003818cafdc7fc41066bc34dfc7182f"
+    ],
+    "after": [
+     "a7cca5acf505deeb06d28a905f1b15af",
+     "6003818cafdc7fc41066bc34dfc7182f"
+    ]
+   },
+   "bookingFieldsChanged": [
+    "returnDate",
+    "returnTime"
+   ]
+  },
+  "STGRET-B-LIVE": {
+   "booking": {
+    "before": {
+     "tripDate": "2026-12-10",
+     "tripTime": "09:00",
+     "pickupLabel": "2 Staging Street, Belfast",
+     "dropoffLabel": "Dublin Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": "2026-12-10T11:00:00Z",
+     "returnDate": "2026-12-30",
+     "returnTime": "15:00",
+     "amount": 260,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    },
+    "after": {
+     "tripDate": "2027-01-03",
+     "tripTime": "16:30",
+     "pickupLabel": "Dublin Airport",
+     "dropoffLabel": "2 Staging Street, Belfast",
+     "flightNumber": null,
+     "outboundCompletedAt": "2026-12-10T11:00:00Z",
+     "returnDate": "2026-12-30",
+     "returnTime": "15:00",
+     "amount": 260,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    }
+   },
+   "outboundLeg": {
+    "before": {
+     "token": "de4be182efb42aadf221fa29631e6653",
+     "paymentReference": "STGRET-B-LIVE",
+     "journeyLeg": "outbound",
+     "pairedToken": "a8828813ceda452a4de44a24a78c531e",
+     "tripDate": "2026-12-10",
+     "tripTime": "09:00",
+     "pickupAt": "2026-12-10T09:00",
+     "pickupLabel": "2 Staging Street, Belfast",
+     "dropoffLabel": "Dublin Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": "completed",
+     "journeyCompletedAt": "2026-12-10T11:00:00Z",
+     "refundedAt": null
+    },
+    "after": {
+     "token": "de4be182efb42aadf221fa29631e6653",
+     "paymentReference": "STGRET-B-LIVE",
+     "journeyLeg": "outbound",
+     "pairedToken": "a8828813ceda452a4de44a24a78c531e",
+     "tripDate": "2026-12-10",
+     "tripTime": "09:00",
+     "pickupAt": "2026-12-10T09:00",
+     "pickupLabel": "2 Staging Street, Belfast",
+     "dropoffLabel": "Dublin Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": "completed",
+     "journeyCompletedAt": "2026-12-10T11:00:00Z",
+     "refundedAt": null
+    }
+   },
+   "returnLeg": {
+    "before": {
+     "token": "a8828813ceda452a4de44a24a78c531e",
+     "paymentReference": "STGRET-B-LIVE",
+     "journeyLeg": "return",
+     "pairedToken": "de4be182efb42aadf221fa29631e6653",
+     "tripDate": "2026-12-30",
+     "tripTime": "15:00",
+     "pickupAt": "2026-12-30T15:00",
+     "pickupLabel": "Dublin Airport",
+     "dropoffLabel": "2 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    },
+    "after": {
+     "token": "a8828813ceda452a4de44a24a78c531e",
+     "paymentReference": "STGRET-B-LIVE",
+     "journeyLeg": "return",
+     "pairedToken": "de4be182efb42aadf221fa29631e6653",
+     "tripDate": "2027-01-03",
+     "tripTime": "16:30",
+     "pickupAt": "2027-01-03T16:30",
+     "pickupLabel": "Dublin Airport",
+     "dropoffLabel": "2 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    }
+   },
+   "index": {
+    "before": [
+     "de4be182efb42aadf221fa29631e6653",
+     "a8828813ceda452a4de44a24a78c531e"
+    ],
+    "after": [
+     "de4be182efb42aadf221fa29631e6653",
+     "a8828813ceda452a4de44a24a78c531e"
+    ]
+   },
+   "bookingFieldsChanged": [
+    "dropoffLabel",
+    "pickupLabel",
+    "tripDate",
+    "tripTime"
+   ]
+  },
+  "STGRET-D-FIX": {
+   "booking": {
+    "before": {
+     "tripDate": "2027-01-14",
+     "tripTime": "09:00",
+     "pickupLabel": "4 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": null,
+     "returnDate": "2027-01-18",
+     "returnTime": "15:00",
+     "amount": 110,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    },
+    "after": {
+     "tripDate": "2027-01-14",
+     "tripTime": "09:00",
+     "pickupLabel": "4 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": null,
+     "returnDate": "2027-01-18",
+     "returnTime": "15:30",
+     "amount": 110,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    }
+   },
+   "outboundLeg": {
+    "before": {
+     "token": "f82da5e29695679d91c8df64c2b73d28",
+     "paymentReference": "STGRET-D-FIX",
+     "journeyLeg": "outbound",
+     "pairedToken": "e462f481a46e1cc2a0c51f01c9c73851",
+     "tripDate": "2027-01-14",
+     "tripTime": "09:00",
+     "pickupAt": "2027-01-14T09:00",
+     "pickupLabel": "4 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    },
+    "after": {
+     "token": "f82da5e29695679d91c8df64c2b73d28",
+     "paymentReference": "STGRET-D-FIX",
+     "journeyLeg": "outbound",
+     "pairedToken": "e462f481a46e1cc2a0c51f01c9c73851",
+     "tripDate": "2027-01-14",
+     "tripTime": "09:00",
+     "pickupAt": "2027-01-14T09:00",
+     "pickupLabel": "4 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    }
+   },
+   "returnLeg": {
+    "before": {
+     "token": "e462f481a46e1cc2a0c51f01c9c73851",
+     "paymentReference": "STGRET-D-FIX",
+     "journeyLeg": "return",
+     "pairedToken": "f82da5e29695679d91c8df64c2b73d28",
+     "tripDate": "2027-01-16",
+     "tripTime": "15:00",
+     "pickupAt": "2027-01-16T15:00",
+     "pickupLabel": "Belfast International Airport",
+     "dropoffLabel": "4 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    },
+    "after": {
+     "token": "e462f481a46e1cc2a0c51f01c9c73851",
+     "paymentReference": "STGRET-D-FIX",
+     "journeyLeg": "return",
+     "pairedToken": "f82da5e29695679d91c8df64c2b73d28",
+     "tripDate": "2027-01-18",
+     "tripTime": "15:30",
+     "pickupAt": "2027-01-18T15:30",
+     "pickupLabel": "Belfast International Airport",
+     "dropoffLabel": "4 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    }
+   },
+   "index": {
+    "before": [
+     "f82da5e29695679d91c8df64c2b73d28",
+     "e462f481a46e1cc2a0c51f01c9c73851"
+    ],
+    "after": [
+     "f82da5e29695679d91c8df64c2b73d28",
+     "e462f481a46e1cc2a0c51f01c9c73851"
+    ]
+   },
+   "bookingFieldsChanged": [
+    "amendmentHistory",
+    "editHistory",
+    "lastUpdatedConfirmationAmendmentId",
+    "lastUpdatedConfirmationError",
+    "manageBookingToken",
+    "returnTime"
+   ]
+  },
+  "STGRET-D-LIVE": {
+   "booking": {
+    "before": {
+     "tripDate": "2027-01-14",
+     "tripTime": "09:00",
+     "pickupLabel": "4 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": null,
+     "returnDate": "2027-01-18",
+     "returnTime": "15:00",
+     "amount": 110,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    },
+    "after": {
+     "tripDate": "2027-01-14",
+     "tripTime": "09:00",
+     "pickupLabel": "4 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "outboundCompletedAt": null,
+     "returnDate": "2027-01-18",
+     "returnTime": "15:30",
+     "amount": 110,
+     "paymentStatus": "paid",
+     "status": "confirmed"
+    }
+   },
+   "outboundLeg": {
+    "before": {
+     "token": "e24fe8dca2ab3c624e3443eef7285413",
+     "paymentReference": "STGRET-D-LIVE",
+     "journeyLeg": "outbound",
+     "pairedToken": "09c8633e25d24ee4866daf583e89c3cb",
+     "tripDate": "2027-01-14",
+     "tripTime": "09:00",
+     "pickupAt": "2027-01-14T09:00",
+     "pickupLabel": "4 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    },
+    "after": {
+     "token": "e24fe8dca2ab3c624e3443eef7285413",
+     "paymentReference": "STGRET-D-LIVE",
+     "journeyLeg": "outbound",
+     "pairedToken": "09c8633e25d24ee4866daf583e89c3cb",
+     "tripDate": "2027-01-14",
+     "tripTime": "09:00",
+     "pickupAt": "2027-01-14T09:00",
+     "pickupLabel": "4 Staging Street, Belfast",
+     "dropoffLabel": "Belfast International Airport",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    }
+   },
+   "returnLeg": {
+    "before": {
+     "token": "09c8633e25d24ee4866daf583e89c3cb",
+     "paymentReference": "STGRET-D-LIVE",
+     "journeyLeg": "return",
+     "pairedToken": "e24fe8dca2ab3c624e3443eef7285413",
+     "tripDate": "2027-01-16",
+     "tripTime": "15:00",
+     "pickupAt": "2027-01-16T15:00",
+     "pickupLabel": "Belfast International Airport",
+     "dropoffLabel": "4 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    },
+    "after": {
+     "token": "09c8633e25d24ee4866daf583e89c3cb",
+     "paymentReference": "STGRET-D-LIVE",
+     "journeyLeg": "return",
+     "pairedToken": "e24fe8dca2ab3c624e3443eef7285413",
+     "tripDate": "2027-01-16",
+     "tripTime": "15:00",
+     "pickupAt": "2027-01-16T15:00",
+     "pickupLabel": "Belfast International Airport",
+     "dropoffLabel": "4 Staging Street, Belfast",
+     "flightNumber": null,
+     "customerName": "Test Customer",
+     "customerEmail": "t@example.com",
+     "customerMobile": "07000000000",
+     "journeyStatus": null,
+     "journeyCompletedAt": null,
+     "refundedAt": null
+    }
+   },
+   "index": {
+    "before": [
+     "e24fe8dca2ab3c624e3443eef7285413",
+     "09c8633e25d24ee4866daf583e89c3cb"
+    ],
+    "after": [
+     "e24fe8dca2ab3c624e3443eef7285413",
+     "09c8633e25d24ee4866daf583e89c3cb"
+    ]
+   },
+   "bookingFieldsChanged": [
+    "amendmentHistory",
+    "editHistory",
+    "lastUpdatedConfirmationAmendmentId",
+    "lastUpdatedConfirmationError",
+    "manageBookingToken",
+    "returnTime"
+   ]
+  },
+  "STGRET-A1-LIVE return-leg records at the end": [
+   "2026-12-31 15:00"
+  ],
+  "STGRET-A2-LIVE return-leg records at the end": [
+   "2027-01-31 15:00"
+  ],
+  "STGRET-B-LIVE return-leg records at the end": [
+   "2027-01-03 16:30"
+  ],
+  "STGRET-C-LIVE return-leg records at the end": [
+   "2026-12-19 15:00",
+   "2026-12-21 15:00"
+  ],
+  "STGRET-D-LIVE return-leg records at the end": [
+   "2027-01-16 15:00"
+  ]
+ },
+ "screens": {
+  "live Worker: money": {
+   "status": 200,
+   "ms": 48945,
+   "count": 12,
+   "error": null
+  },
+  "live Worker: pastJobs31": {
+   "status": 200,
+   "ms": 544,
+   "count": 1,
+   "error": null
+  },
+  "live Worker: pastJobs120": {
+   "status": 200,
+   "ms": 1159,
+   "count": 1,
+   "error": null
+  },
+  "live Worker: home": {
+   "status": 200,
+   "ms": 1480,
+   "count": 12,
+   "error": null
+  },
+  "fix Worker: money": {
+   "status": 200,
+   "ms": 5931,
+   "count": 12,
+   "error": null
+  },
+  "fix Worker: pastJobs31": {
+   "status": 200,
+   "ms": 492,
+   "count": 1,
+   "error": null
+  },
+  "fix Worker: pastJobs120": {
+   "status": 200,
+   "ms": 1667,
+   "count": 1,
+   "error": null
+  },
+  "fix Worker: home": {
+   "status": 200,
+   "ms": 1587,
+   "count": 12,
+   "error": null
+  },
+  "STGRET-A1-FIX (PR #1198 Worker)": {
+   "history": {
+    "paymentReference": "STGRET-A1-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 120,
+    "amountRefunded": 0,
+    "tripDate": "2026-12-27",
+    "tripTime": "09:00",
+    "returnDate": "2027-01-04",
+    "returnTime": "16:30",
+    "pickupLabel": "1 Staging Street, Belfast",
+    "dropoffLabel": "Belfast International Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "idle",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": null,
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "0c35a1a507536ddfa65b5a9903ec8a91",
+    "returnTrackingToken": "a41f11d024b546a44b8bec121c2cae0b"
+   },
+   "money": {
+    "paymentReference": "STGRET-A1-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 120,
+    "amountRefunded": 0,
+    "tripDate": "2026-12-27",
+    "tripTime": "09:00",
+    "returnDate": "2027-01-04",
+    "returnTime": "16:30",
+    "pickupLabel": "1 Staging Street, Belfast",
+    "dropoffLabel": "Belfast International Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "idle",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": null,
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "0c35a1a507536ddfa65b5a9903ec8a91",
+    "returnTrackingToken": "a41f11d024b546a44b8bec121c2cae0b"
+   },
+   "pastJobs31": null,
+   "pastJobs120": null,
+   "calendar": {
+    "paymentReference": "STGRET-A1-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 120,
+    "amountRefunded": 0,
+    "tripDate": "2026-12-27",
+    "tripTime": "09:00",
+    "returnDate": "2027-01-04",
+    "returnTime": "16:30",
+    "pickupLabel": "1 Staging Street, Belfast",
+    "dropoffLabel": "Belfast International Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "idle",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": null,
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "0c35a1a507536ddfa65b5a9903ec8a91",
+    "returnTrackingToken": "a41f11d024b546a44b8bec121c2cae0b"
+   }
+  },
+  "STGRET-A2-FIX (PR #1198 Worker)": {
+   "history": {
+    "paymentReference": "STGRET-A2-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 120,
+    "amountRefunded": 0,
+    "tripDate": "2027-01-27",
+    "tripTime": "09:00",
+    "returnDate": "2027-02-04",
+    "returnTime": "16:30",
+    "pickupLabel": "1 Staging Street, Belfast",
+    "dropoffLabel": "Belfast International Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "idle",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": null,
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "8761c74315fffa03dc1c649b8662b622",
+    "returnTrackingToken": "48f79e8a0a299f3c27a39c04110766ad"
+   },
+   "money": {
+    "paymentReference": "STGRET-A2-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 120,
+    "amountRefunded": 0,
+    "tripDate": "2027-01-27",
+    "tripTime": "09:00",
+    "returnDate": "2027-02-04",
+    "returnTime": "16:30",
+    "pickupLabel": "1 Staging Street, Belfast",
+    "dropoffLabel": "Belfast International Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "idle",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": null,
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "8761c74315fffa03dc1c649b8662b622",
+    "returnTrackingToken": "48f79e8a0a299f3c27a39c04110766ad"
+   },
+   "pastJobs31": null,
+   "pastJobs120": null,
+   "calendar": {
+    "paymentReference": "STGRET-A2-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 120,
+    "amountRefunded": 0,
+    "tripDate": "2027-01-27",
+    "tripTime": "09:00",
+    "returnDate": "2027-02-04",
+    "returnTime": "16:30",
+    "pickupLabel": "1 Staging Street, Belfast",
+    "dropoffLabel": "Belfast International Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "idle",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": null,
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "8761c74315fffa03dc1c649b8662b622",
+    "returnTrackingToken": "48f79e8a0a299f3c27a39c04110766ad"
+   }
+  },
+  "STGRET-B-FIX (PR #1198 Worker)": {
+   "history": {
+    "paymentReference": "STGRET-B-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 260,
+    "amountRefunded": 0,
+    "tripDate": "2026-12-10",
+    "tripTime": "09:00",
+    "returnDate": "2027-01-03",
+    "returnTime": "16:30",
+    "pickupLabel": "2 Staging Street, Belfast",
+    "dropoffLabel": "Dublin Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": "2026-12-10T11:00:00Z",
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "a7cca5acf505deeb06d28a905f1b15af",
+    "returnTrackingToken": "6003818cafdc7fc41066bc34dfc7182f"
+   },
+   "money": {
+    "paymentReference": "STGRET-B-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 260,
+    "amountRefunded": 0,
+    "tripDate": "2026-12-10",
+    "tripTime": "09:00",
+    "returnDate": "2027-01-03",
+    "returnTime": "16:30",
+    "pickupLabel": "2 Staging Street, Belfast",
+    "dropoffLabel": "Dublin Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": "2026-12-10T11:00:00Z",
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "a7cca5acf505deeb06d28a905f1b15af",
+    "returnTrackingToken": "6003818cafdc7fc41066bc34dfc7182f"
+   },
+   "pastJobs31": {
+    "paymentReference": "STGRET-B-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 260,
+    "amountRefunded": 0,
+    "tripDate": "2026-12-10",
+    "tripTime": "09:00",
+    "returnDate": "2027-01-03",
+    "returnTime": "16:30",
+    "pickupLabel": "2 Staging Street, Belfast",
+    "dropoffLabel": "Dublin Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": "2026-12-10T11:00:00Z",
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "a7cca5acf505deeb06d28a905f1b15af",
+    "returnTrackingToken": "6003818cafdc7fc41066bc34dfc7182f"
+   },
+   "pastJobs120": {
+    "paymentReference": "STGRET-B-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 260,
+    "amountRefunded": 0,
+    "tripDate": "2026-12-10",
+    "tripTime": "09:00",
+    "returnDate": "2027-01-03",
+    "returnTime": "16:30",
+    "pickupLabel": "2 Staging Street, Belfast",
+    "dropoffLabel": "Dublin Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": "2026-12-10T11:00:00Z",
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "a7cca5acf505deeb06d28a905f1b15af",
+    "returnTrackingToken": "6003818cafdc7fc41066bc34dfc7182f"
+   },
+   "calendar": {
+    "paymentReference": "STGRET-B-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 260,
+    "amountRefunded": 0,
+    "tripDate": "2026-12-10",
+    "tripTime": "09:00",
+    "returnDate": "2027-01-03",
+    "returnTime": "16:30",
+    "pickupLabel": "2 Staging Street, Belfast",
+    "dropoffLabel": "Dublin Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": "2026-12-10T11:00:00Z",
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "a7cca5acf505deeb06d28a905f1b15af",
+    "returnTrackingToken": "6003818cafdc7fc41066bc34dfc7182f"
+   }
+  },
+  "STGRET-B-LIVE (changed on the live code)": {
+   "money": {
+    "paymentReference": "STGRET-B-LIVE",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 260,
+    "amountRefunded": 0,
+    "tripDate": "2027-01-03",
+    "tripTime": "16:30",
+    "returnDate": "2026-12-30",
+    "returnTime": "15:00",
+    "pickupLabel": "Dublin Airport",
+    "dropoffLabel": "2 Staging Street, Belfast",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": "2026-12-10T11:00:00Z",
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "de4be182efb42aadf221fa29631e6653",
+    "returnTrackingToken": "a8828813ceda452a4de44a24a78c531e"
+   },
+   "pastJobs31": null
+  },
+  "STGRET-D-FIX (PR #1198 Worker)": {
+   "history": {
+    "paymentReference": "STGRET-D-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 110,
+    "amountRefunded": 0,
+    "tripDate": "2027-01-14",
+    "tripTime": "09:00",
+    "returnDate": "2027-01-18",
+    "returnTime": "15:30",
+    "pickupLabel": "4 Staging Street, Belfast",
+    "dropoffLabel": "Belfast International Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "idle",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": null,
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "f82da5e29695679d91c8df64c2b73d28",
+    "returnTrackingToken": "e462f481a46e1cc2a0c51f01c9c73851"
+   },
+   "money": {
+    "paymentReference": "STGRET-D-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 110,
+    "amountRefunded": 0,
+    "tripDate": "2027-01-14",
+    "tripTime": "09:00",
+    "returnDate": "2027-01-18",
+    "returnTime": "15:30",
+    "pickupLabel": "4 Staging Street, Belfast",
+    "dropoffLabel": "Belfast International Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "idle",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": null,
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "f82da5e29695679d91c8df64c2b73d28",
+    "returnTrackingToken": "e462f481a46e1cc2a0c51f01c9c73851"
+   },
+   "pastJobs31": null,
+   "pastJobs120": null,
+   "calendar": {
+    "paymentReference": "STGRET-D-FIX",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 110,
+    "amountRefunded": 0,
+    "tripDate": "2027-01-14",
+    "tripTime": "09:00",
+    "returnDate": "2027-01-18",
+    "returnTime": "15:30",
+    "pickupLabel": "4 Staging Street, Belfast",
+    "dropoffLabel": "Belfast International Airport",
+    "journeyStatus": "idle",
+    "outboundJourneyStatus": "idle",
+    "returnJourneyStatus": "idle",
+    "allLegsCompleted": false,
+    "outboundCompletedAt": null,
+    "returnCompletedAt": null,
+    "outboundTrackingToken": "f82da5e29695679d91c8df64c2b73d28",
+    "returnTrackingToken": "e462f481a46e1cc2a0c51f01c9c73851"
+   }
+  }
+ },
+ "notes": [
+  "STGRET-B-LIVE after the live-code change: Past jobs lists it 0 time(s) with outbound date -; Money lists it 1 time(s) with outbound date 2027-01-03.",
+  "STGRET-C-LIVE (changed on the live code) ends with 2 return-leg records: 2026-12-19 15:00; 2026-12-21 15:00."
+ ],
+ "summary": {
+  "checks": 111,
+  "failed": 0,
+  "liveFaults": 10,
+  "liveFaultsNotReproduced": 0
+ }
+}

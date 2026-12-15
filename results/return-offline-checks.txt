@@ -1,0 +1,9 @@
+OK    1. owner edit moves the return leg to the new return date
+OK    2. saving the booking repairs a return leg left on an old date by an earlier edit
+OK    3. a return leg that has started or finished is never moved; the owner is told
+OK    4. only what changed is copied: a hand-adjusted return pickup survives an unrelated edit
+OK    5. customer address changes reach the return leg (it runs the other way)
+OK    6. Drivers & tracking: a return-leg edit changes the booking's return journey only
+OK    7. calendar view finds a return leg still filed under an old date after its index expired
+OK    8. one-way bookings and bookings without a return record are left alone
+OK    9. a return moved across a month end: old day clears, new day once, every screen agrees, outbound untouched
