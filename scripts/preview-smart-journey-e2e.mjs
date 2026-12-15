@@ -262,7 +262,10 @@ async function main() {
     need(q11.status === 200 && q11.json?.ok, `normal quote: HTTP ${q11.status} ${q11.json?.reason ?? ""} ${q11.json?.message ?? ""}`);
     need(typeof q11.json.quoteReceipt === "string", "the staging quote carries no signed receipt, so no offer can be made");
     const early = await api("POST", "/quote/smart-journey", { body: { quoteReceipt: q11.json.quoteReceipt } });
-    need(early.json?.offer?.token, `no offer for the 11:00 journey: ${JSON.stringify(early.json)}`);
+    if (!early.json?.offer?.token) {
+      const why = await api("POST", "/quote/smart-journey", { owner: true, body: { quoteReceipt: q11.json.quoteReceipt } });
+      need(false, `no offer for the 11:00 journey (reason: ${why.json?.reason}); quote £${q11.json.amount}`);
+    }
     const earlyOffer = early.json.offer;
     record("Offer made automatically for a fitting journey", "PASS", `normal £${q11.json.amount}, Smart Journey £${earlyOffer.priceGbp} (save £${earlyOffer.savingGbp}) at ${earlyOffer.pickupTime}`);
     const nofit = await api("POST", "/quote/smart-journey", { body: { quoteReceipt: (await api("POST", "/quote/calculate", { body: { ...quoteBody("11:00"), outboundDate: isoDate(14) } })).json?.quoteReceipt } });
