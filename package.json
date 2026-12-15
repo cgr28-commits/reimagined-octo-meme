@@ -97,6 +97,7 @@
     "check:tracking-email-delivery": "npx tsx scripts/check-tracking-email-delivery.ts",
     "check:save-to-contacts": "npx tsx scripts/check-save-to-contacts.ts",
     "check:tracking-diagnostic": "npx tsx scripts/check-tracking-diagnostic.ts",
+    "check:return-leg-sync": "npx tsx scripts/check-return-leg-sync.ts",
     "check:journey-evidence": "npx tsx scripts/check-journey-evidence.ts",
     "check:owner-push": "npx tsx scripts/check-owner-push.ts",
     "check:owner-mobile-ui": "npx tsx scripts/check-owner-mobile-ui.ts",

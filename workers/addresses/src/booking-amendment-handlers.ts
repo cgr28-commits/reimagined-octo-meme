@@ -66,6 +66,7 @@ import {
   saveTrackingJob,
   trackingStoreConfigured,
 } from "./tracking-store";
+import { syncReturnLegTrackingJob } from "./return-leg-sync";
 import { type WorkerEmailEnv } from "./worker-email";
 import { sendUpdatedConfirmationForPaymentReference } from "./send-updated-confirmation";
 import { createOrReuseAmendmentTopUpCheckout } from "./amendment-topup";
@@ -1079,6 +1080,8 @@ export async function handleCustomerAmendSchedule(
         await reindexTrackingJobDate(env.TRACKING_STORE, job.token, prevDate, job.tripDate);
       }
     }
+    // Addresses changed here also belong on the return leg's tracking record (it runs the other way).
+    await syncReturnLegTrackingJob(env.TRACKING_STORE, record, updated, job);
   }
 
   if (calendarConfigured(env) && updated.calendarEventIds.length > 0) {

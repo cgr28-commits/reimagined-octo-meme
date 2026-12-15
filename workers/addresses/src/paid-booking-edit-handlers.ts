@@ -51,6 +51,7 @@ import {
   saveTrackingJob,
   trackingStoreConfigured,
 } from "./tracking-store";
+import { syncReturnLegTrackingJob } from "./return-leg-sync";
 import { type WorkerEmailEnv } from "./worker-email";
 import {
   sendUpdatedConfirmationForPaymentReference,
@@ -516,6 +517,14 @@ export async function handlePaidBookingEditRequest(
       if (job.tripDate !== prevDate) {
         await reindexTrackingJobDate(env.TRACKING_STORE, job.token, prevDate, job.tripDate);
       }
+    }
+    // The return leg has its own tracking record: keep it on the booking's return date and in step
+    // with the changes made here (it used to stay on the old date).
+    const returnLeg = await syncReturnLegTrackingJob(env.TRACKING_STORE, existing, updated, job);
+    const returnChangedHere =
+      existing.returnDate !== updated.returnDate || existing.returnTime !== updated.returnTime;
+    if (returnLeg.status === "skipped" && returnChangedHere && updated.returnJourney && returnLeg.reason !== "one-way booking") {
+      warnings.push(`Return journey's driver record not moved: ${returnLeg.reason}.`);
     }
   }
 
