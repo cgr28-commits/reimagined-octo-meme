@@ -282,11 +282,21 @@ try {
     const { context, page } = await open({ offer: OFFER({ airportCollection: true, timeChanged: true, pickupTime: "11:45", requestedTime: "11:00" }) });
     const card = page.locator("[data-smart-journey-offer]:visible").first();
     await card.waitFor();
-    assert.match(await card.innerText(), /Your driver meets you at 11:45, after your 11:00 landing. We still track your flight./);
+    assert.match(await card.innerText(), /Your flight lands at 11:00\. Your driver meets you in arrivals at 11:45\. We still track your flight\./);
     await page.locator("[data-smart-journey-choose]:visible").click();
     await shot(page, "390-4-airport-collection", card);
     await context.close();
     console.log(`PASS ${engine}: airport collection wording keeps the landing time and flight tracking`);
+  }
+  {
+    const { context, page } = await open({ offer: OFFER({ airportCollection: true, timeChanged: false, pickupTime: "11:00", requestedTime: "11:00" }) });
+    const card = page.locator("[data-smart-journey-offer]:visible").first();
+    await card.waitFor();
+    const text = await card.innerText();
+    assert.match(text, /Your flight lands at 11:00\. Your driver will be waiting in arrivals, with up to 60 minutes' waiting included\./);
+    assert.ok(!/when you land|meets you at 11:00/.test(text), "no promise of collection at touchdown");
+    await context.close();
+    console.log(`PASS ${engine}: airport collection at the landing time promises arrivals waiting, not collection at touchdown`);
   }
 } finally {
   await Promise.allSettled(browsers.map((b) => b.close()));

@@ -416,7 +416,9 @@ async function main() {
     assert.deepEqual(readSmartJourneyFields({}), {});
     const lines = smartJourneyEmailLines({ smartJourney: fields, tripTime: "10:00" }, "customer");
     assert.equal(lines[0], "Smart Journey fare: £56 (normal fare £70, you saved £14)");
-    assert.match(lines[1], /meets you at 10:45 \(your flight lands 10:00; we still track your flight\)/, "the landing time is kept and shown");
+    assert.equal(lines[1], "Your flight lands at 10:00. Your driver meets you in arrivals at 10:45. We still track your flight.", "the landing time is kept; the meeting time is shown separately");
+    const atLanding = smartJourneyEmailLines({ smartJourney: { ...fields, pickupTime: "10:00", collectionTime: "10:00" }, tripTime: "10:00" }, "customer");
+    assert.equal(atLanding[1], "Your flight lands at 10:00. Your driver will be waiting in arrivals, with up to 60 minutes' waiting included. We still track your flight.", "no promise of collection at touchdown");
     assert.ok(!smartJourneyEmailLines({ smartJourney: fields, tripTime: "10:00" }, "customer").some((l) => /Smart Journey drive:|>/.test(l)), "no internal drive details for the customer");
     assert.deepEqual(smartJourneyEmailLines({}, "customer"), [], "other bookings' emails are unchanged");
     ok("booking keeps the agreed price and times (validated); emails gain lines only for Smart Journey bookings");
@@ -565,6 +567,136 @@ async function main() {
     const idx = readFileSync("workers/addresses/src/index.ts", "utf8");
     assert.match(idx, /standardFinalAmountGbp - shownTransferGbp\(receiptClaims\) \+ smartJourneyCheckout\.amountGbp/, "the total swaps exactly the shown fare (no odd pence)");
     ok("Smart Journey total: the offer replaces exactly the normal fare shown (pays £69, not £69.10)");
+  }
+
+  // ── Review (15 Dec): 24-hour rule on the ACTUAL pickup; no fit squeezed into real driving time ──────────
+  {
+    const roads: SjRouteProvider = async (a, b) => {
+      const miles = Math.round(straightLineMiles(a, b) * 1.3 * 10) / 10;
+      return { miles, minutes: miles < 0.05 ? 0 : Math.round((miles / 45) * 60) + 3, source: "road" };
+    };
+    const BELFAST = { label: "Belfast City Hall, Belfast BT1 5GS", lat: 54.5964, lng: -5.9301 };
+    const LISBURN = { label: "Market Square, Lisburn, UK", lat: 54.5112, lng: -6.0432 };
+    const NEWRY = { label: "Hill St, Newry, UK", lat: 54.1751, lng: -6.3402 };
+    const MIN = 60_000;
+    const at = (hhmm: string) => Date.parse(`${DAY}T${hhmm}:00Z`); // December: London = UTC
+    const hhmmOf = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+    const setup = async (drives: Array<{ time: string; from: typeof BELFAST; to: typeof NEWRY }>, nowMs: number, flex?: number) => {
+      const { ns } = fakeNamespace();
+      const { kv } = fakeKv();
+      const SECRET = "review-secret";
+      const OWNER_KEY = "review-owner-key";
+      const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv, SMART_JOURNEY_OFFERS: "1", QUOTE_RECEIPT_SECRET: SECRET, OWNER_ACCESS_KEY: OWNER_KEY };
+      const now = new Date(nowMs);
+      const owner = (method: string, path: string, body?: unknown) =>
+        handleOwnerSmartJourney(new Request(`https://w.invalid${path}`, { method, headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: body === undefined ? undefined : JSON.stringify(body) }), env as never, { routes: roads, now: () => now });
+      await owner("POST", "/owner/smart-journey/settings", flex === undefined ? { activated: true } : { activated: true, settings: { emptyDriveFlexMinutes: flex } });
+      for (const d of drives) assert.equal((await owner("POST", "/owner/smart-journey/journeys", { kind: "planned_empty", label: `Drive ${d.time}`, date: DAY, time: d.time, from: d.from, to: d.to })).status, 201);
+      await setOffersSwitch(kv, true, now);
+      const receiptFor = (from: typeof BELFAST, time: string) =>
+        signQuoteReceipt({ pricingVersion: 1, pickupPlaceId: "p1", dropoffPlaceId: "p2", pickupAddress: from.label, dropoffAddress: NEWRY.label,
+          vehicleType: "Standard Saloon (1–4 passengers)", passengers: 2, suitcases: 1, outboundDate: DAY, outboundTime: time,
+          returnJourney: false, returnDate: "", returnTime: "", journeyFareGbp: 60, airportFixedCostsGbp: 0, nightWeekendSurchargeGbp: 0,
+          transferAmountGbp: 60, preserveBfsMinimumPence: false, distanceKm: 50, durationMinutes: 40 } as unknown as QuoteReceiptClaims, SECRET, nowMs);
+      const offerFor = async (from: typeof BELFAST, time: string) => {
+        const token = await receiptFor(from, time);
+        const locate = async () => ({ pickup: { lat: from.lat, lng: from.lng }, dropoff: { lat: NEWRY.lat, lng: NEWRY.lng } });
+        const found = await findSmartJourneyOffer(env as never, token, { routes: roads, now: () => now, locate });
+        return { found, token };
+      };
+      const decide = async (token: string, offerToken: string) => {
+        const rc = (await verifyQuoteReceipt(token, SECRET, nowMs)) as { ok: true; claims: QuoteReceiptClaims };
+        return decideSmartJourneyCheckout(env as never, { token: offerToken, receipt: rc.claims, nowMs: nowMs + MIN });
+      };
+      return { env, offerFor, decide };
+    };
+
+    // 1. The 24-hour rule is applied to the actual pickup, not the requested time.
+    {
+      const nowMs = at("11:10") - 86_400_000; // the day before, 11:10
+      // A request 24 h 10 min away whose only fit moves the pickup 20 min EARLIER (to 11:00, 23 h 50 min away).
+      const a = await setup([{ time: "11:00", from: BELFAST, to: NEWRY }], nowMs, 0);
+      const early = await a.offerFor(BELFAST, "11:20");
+      assert.equal(early.found.offer, null, `a pickup moved inside 24 hours is never offered (got ${early.found.offer?.pickupTime})`);
+      // Exactly 24 hours: allowed.
+      const b = await setup([{ time: "11:00", from: BELFAST, to: NEWRY }], at("11:00") - 86_400_000, 0);
+      const boundary = await b.offerFor(BELFAST, "11:20");
+      assert.ok(boundary.found.offer && boundary.found.offer.pickupTime === "11:00", `exactly 24 hours ahead is allowed (${boundary.found.reason})`);
+      const bd = await b.decide(boundary.token, boundary.found.offer!.token);
+      assert.ok(bd.ok, "and it can be paid for at checkout");
+      // A valid alternative (a drive at the requested time) is still offered.
+      const c = await setup([{ time: "11:00", from: BELFAST, to: NEWRY }, { time: "11:20", from: BELFAST, to: NEWRY }], nowMs, 0);
+      const alt = await c.offerFor(BELFAST, "11:20");
+      assert.ok(alt.found.offer && alt.found.offer.pickupTime === "11:20", `the valid alternative is offered instead (${alt.found.offer?.pickupTime ?? alt.found.reason})`);
+      const cd = await c.decide(alt.token, alt.found.offer!.token);
+      assert.ok(cd.ok, "the alternative passes the checkout check");
+      ok("24-hour rule on the ACTUAL pickup: a fit moved inside 24 h is never shown; exactly 24 h allowed; a valid alternative still offered (normal quote always available)");
+    }
+
+    // 2. No Smart Journey fit is squeezed into time an existing booking physically needs. Both orders, both sides.
+    {
+      const nowMs = NOW.getTime();
+      const drives = [{ time: "11:00", from: BELFAST, to: NEWRY }];
+      // Learn the commitment of a clean partial-route offer (Lisburn → Newry on a Belfast → Newry drive).
+      const clean = await setup(drives, nowMs);
+      const base = await clean.offerFor(LISBURN, "11:15");
+      assert.ok(base.found.offer, `clean offer expected (${base.found.reason})`);
+      const baseDecision = (await clean.decide(base.token, base.found.offer!.token)) as Extract<Awaited<ReturnType<typeof clean.decide>>, { ok: true }>;
+      const pickupMs = at(baseDecision.tripTime);
+      const toPickupMin = (await roads(BELFAST, LISBURN)).minutes;
+      const rideMin = (await roads(LISBURN, NEWRY)).minutes;
+      const travelStartMs = pickupMs - toPickupMin * MIN;
+      const travelEndMs = pickupMs + rideMin * MIN;
+      // An ordinary booking reserves pickup − 30 … pickup + journey + 30; physically it is pickup … pickup + journey.
+      const ordinary = (ref: string, physicalStartMs: number, journeyMin: number) => ({ booking: booking(ref, hhmmOf(physicalStartMs), { routeDurationMinutes: journeyMin }), reference: ref, channel: "website" });
+
+      // 2a. Hold BEFORE the offer, physically ending 5 min inside the drive to the passenger → no offer at all.
+      const beforeIn = await setup(drives, nowMs);
+      assert.ok((await reserveForCheckout(beforeIn.env, ordinary("ORD-IN-BEFORE", travelStartMs + 5 * MIN - 30 * MIN, 30), quiet)).ok);
+      assert.equal((await beforeIn.offerFor(LISBURN, "11:15")).found.offer, null, "an existing booking that needs the driving time to the passenger: no offer");
+      // Hold BEFORE the offer, physically ending 5 min before the drive to the passenger starts: its 30-minute
+      // safety buffer would run into the pickup itself → too tight, no offer (at least 30 min between jobs).
+      const tight = await setup(drives, nowMs);
+      assert.ok((await reserveForCheckout(tight.env, ordinary("ORD-TIGHT", travelStartMs - 5 * MIN - 30 * MIN, 30), quiet)).ok);
+      assert.equal((await tight.offerFor(LISBURN, "11:15")).found.offer, null, "a previous job whose safety buffer reaches the pickup: no offer");
+      // Hold BEFORE the offer, physically ending 20 min before the drive starts (only its safety buffer overlaps
+      // the drive) → offered; the reservation meets that booking's buffer with no gap and no overlap.
+      const beforeBuffer = await setup(drives, nowMs);
+      const prevHold = ordinary("ORD-BUF-BEFORE", travelStartMs - 20 * MIN - 30 * MIN, 30);
+      assert.ok((await reserveForCheckout(beforeBuffer.env, prevHold, quiet)).ok);
+      const okBefore = await beforeBuffer.offerFor(LISBURN, "11:15");
+      assert.ok(okBefore.found.offer, `only a shared safety buffer: still offered (${okBefore.found.reason})`);
+      const dBefore = (await beforeBuffer.decide(okBefore.token, okBefore.found.offer!.token)) as Extract<Awaited<ReturnType<typeof beforeBuffer.decide>>, { ok: true }>;
+      // The earlier booking's reservation ends at its physical end + 30 = travelStart + 10 min; ours starts there.
+      assert.equal(dBefore.interval.startMs, travelStartMs + 10 * MIN, "it meets the earlier booking's buffer exactly: no gap, no overlap, so the whole drive is reserved by one or the other");
+      const sjB = booking("SJ-BUF-B", dBefore.tripTime, { pickupLabel: LISBURN.label, dropoffLabel: NEWRY.label, routeDurationMinutes: rideMin });
+      assert.ok((await reserveForCheckout(beforeBuffer.env, { booking: sjB, reference: "SJ-BUF-B", channel: "smart-journey", smartJourney: dBefore.claim, interval: dBefore.interval }, quiet)).ok, "and it can be taken");
+
+      // Same, after the ride: a hold physically starting 5 min inside the ride's end → no offer.
+      const afterIn = await setup(drives, nowMs);
+      assert.ok((await reserveForCheckout(afterIn.env, ordinary("ORD-IN-AFTER", travelEndMs - 5 * MIN, 30), quiet)).ok);
+      assert.equal((await afterIn.offerFor(LISBURN, "11:15")).found.offer, null, "an existing booking that needs the time of the ride / onward drive: no offer");
+      const afterBuffer = await setup(drives, nowMs);
+      assert.ok((await reserveForCheckout(afterBuffer.env, ordinary("ORD-BUF-AFTER", travelEndMs + 35 * MIN, 30), quiet)).ok);
+      const okAfter = await afterBuffer.offerFor(LISBURN, "11:15");
+      assert.ok(okAfter.found.offer, `only a shared safety buffer after: still offered (${okAfter.found.reason})`);
+
+      // 2b. Hold AFTER the offer was made but before checkout, inside the driving time → the Smart Journey
+      // checkout is refused (the reserved interval was never shortened).
+      for (const side of ["before", "after"] as const) {
+        const later = await setup(drives, nowMs);
+        const made = await later.offerFor(LISBURN, "11:15");
+        assert.ok(made.found.offer);
+        const physicalStart = side === "before" ? travelStartMs + 5 * MIN - 30 * MIN : travelEndMs - 5 * MIN;
+        assert.ok((await reserveForCheckout(later.env, ordinary(`ORD-LATE-${side}`, physicalStart, 30), quiet)).ok, "the ordinary booking got there first");
+        const d = await later.decide(made.token, made.found.offer!.token);
+        const sj = d.ok
+          ? await reserveForCheckout(later.env, { booking: booking(`SJ-LATE-${side}`, d.tripTime, { pickupLabel: LISBURN.label, dropoffLabel: NEWRY.label, routeDurationMinutes: rideMin }), reference: `SJ-LATE-${side}`, channel: "smart-journey", smartJourney: d.claim, interval: d.interval }, quiet)
+          : { ok: false as const, code: "offer_changed" as const };
+        assert.ok(!sj.ok && ["time_taken", "offer_changed"].includes(sj.code), `offer first, ordinary booking ${side} the ride second → Smart Journey payment refused (${sj.ok ? "ok" : sj.code})`);
+      }
+      ok(`no fit squeezed into real driving time: existing bookings needing the drive to the passenger (${toPickupMin} min) or the ride/onward time → no offer; shared 30-min buffers only → offered and reservable; a buffer reaching the pickup → no offer; a booking taken after the offer → Smart Journey payment refused (both sides, both orders)`);
+    }
   }
 
   console.log(`\nAll ${passed} Smart Journey Stage 2c checks passed.`);
