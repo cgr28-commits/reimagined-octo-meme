@@ -256,7 +256,9 @@ export async function createStripeCheckoutSession(
       // Sessions can live at most 24h; quotes are re-created on demand after that.
       expires_at:
         typeof request.expiresInSeconds === "number" && request.expiresInSeconds > 0
-          ? Math.floor(Date.now() / 1000) + Math.max(30 * 60, Math.min(23 * 60 * 60, Math.round(request.expiresInSeconds)))
+          ? // Stripe refuses a page that lives under 30 minutes from its own creation time, so a minute
+            // of margin is added: a 30-minute page is sent as 31 minutes.
+            Math.floor(Date.now() / 1000) + Math.max(31 * 60, Math.min(23 * 60 * 60, Math.round(request.expiresInSeconds) + 60))
           : hourBucket * 3600 + 23 * 60 * 60,
       line_items: [
         {
