@@ -264,6 +264,8 @@ async function main() {
     const early = await api("POST", "/quote/smart-journey", { body: { quoteReceipt: q11.json.quoteReceipt } });
     if (!early.json?.offer?.token) {
       const why = await api("POST", "/quote/smart-journey", { owner: true, body: { quoteReceipt: q11.json.quoteReceipt } });
+      const pv = await api("POST", "/owner/smart-journey/pricing/preview", { owner: true, body: { enquiry: { from: CITY, to: NEWRY, date: DAY, time: "11:00", type: "standard" }, normalFareGbp: q11.json.amount } });
+      console.log("SJ-PREVIEW", JSON.stringify(pv.json).slice(0, 3000));
       need(false, `no offer for the 11:00 journey (reason: ${why.json?.reason}); quote £${q11.json.amount}`);
     }
     const earlyOffer = early.json.offer;
