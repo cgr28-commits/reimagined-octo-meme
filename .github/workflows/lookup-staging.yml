@@ -1,0 +1,223 @@
+# PR #1196 (booking lookup) staging rehearsal, approved by the owner on 15 Dec 2026 for isolated
+# staging only. Runs only from the claude/booking-lookup-staging branch (never opened as a PR).
+#
+# Separate "My Airport Taxi NI Staging" Cloudflare account. Its own Workers (matni-lookup-staging,
+# matni-lookup-staging-prev), KV namespaces, driver database and Pages project. Shares nothing with
+# PR #1195 (matni-incident-staging*) or matni-dashboard-staging. Never touches the live Worker,
+# live storage, live Stripe, the website or the custom domain. Outbound email, WhatsApp, Stripe and
+# Ads are blocked by the sandbox build; no crons. Made-up bookings only, deleted after 3 days.
+name: Booking lookup staging (PR 1196, isolated)
+
+"on":
+  push:
+    branches: [claude/booking-lookup-staging]
+  workflow_dispatch:
+
+concurrency:
+  group: lookup-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
+  CONFIG: wrangler.lookup-staging.toml
+  DB: lookup-staging-drivers
+  PAGES_PROJECT: matni-lookup-staging
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          path: previous
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Isolation checks
+        working-directory: workers/addresses
+        run: |
+          set -euo pipefail
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::STAGING_CLOUDFLARE_API_TOKEN is not available."; exit 1; }
+          grep -q '^account_id = "ecad568dc411e28a3e435ef40b36c2b5"' "$CONFIG"
+          grep -q '^name = "matni-lookup-staging"$' "$CONFIG"
+          ACTIVE="$(grep -v '^[[:space:]]*#' "$CONFIG")"
+          # Live resources, PR #1195's staging storage and the dashboard staging storage must not appear.
+          for id in 53fa3cc2bd46436f90ae19200e599ea1 869e2c2e02004d4a88c9cfbf563f1d6a 36c5c88df4c1f0259413d555f2679f3c e3fa0869-2e0a-4b22-acd7-cfc541d386e2 cda548a0fec841f6a97a6c5fb44447c3 8d133016934944c0979535a0fb823108 b4e416eddd674adfb402643d50884663 8771026d-d11a-49cf-9af2-eb3683c3a355 incident dashboard-staging; do
+            if printf '%s' "$ACTIVE" | grep -q "$id"; then echo "::error::$id found in the lookup staging config."; exit 1; fi
+          done
+          printf '%s' "$ACTIVE" | grep -q '980338cb75df4cd39a3857c68f4b30db'
+          printf '%s' "$ACTIVE" | grep -q '0dcc77c5704846df8458cef3153370bb'
+          printf '%s' "$ACTIVE" | grep -q 'b7fa699b-d2a4-4e4d-ac34-630fbaefe262'
+          grep -q '__MATNI_STAGING_SANDBOX__ = "true"' "$CONFIG"
+          grep -q '^crons = \[\]' "$CONFIG"
+          if printf '%s' "$ACTIVE" | grep -q send_email; then echo "::error::Email binding in staging."; exit 1; fi
+          echo "::notice::Isolation checks passed."
+
+      - name: Cloudflare plan of the staging account (information only)
+        continue-on-error: true
+        run: |
+          curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/subscriptions" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));for(const s of j.result||[])console.log("subscription:",s.rate_plan?.id,s.rate_plan?.public_name,s.state)' || echo "Plan not readable with this token."
+
+      - run: npm ci && npm ci --prefix workers/addresses && npm ci --prefix previous/workers/addresses
+
+      - name: Repository checks before any deploy
+        run: |
+          set -euo pipefail
+          npx tsx scripts/check-booking-lookup-shared-search.ts
+          npx tsx scripts/check-golf-ads-isolation.ts
+          npm --prefix workers/addresses run -s typecheck
+
+      - name: Build both versions; the fix must be the only difference
+        run: |
+          set -euo pipefail
+          cp workers/addresses/$CONFIG previous/workers/addresses/$CONFIG
+          (cd previous/workers/addresses && npx wrangler deploy --dry-run -c $CONFIG --outdir /tmp/dist-prev > /dev/null)
+          (cd workers/addresses && npx wrangler deploy --dry-run -c $CONFIG --outdir /tmp/dist-new > /dev/null)
+          node scripts/lookup-staging-bundle-check.mjs /tmp/dist-prev/index.js /tmp/dist-new/index.js | tee results-bundle-check.txt
+
+      - name: Deploy (staging account only) — main's code first, then the fix
+        working-directory: workers/addresses
+        run: |
+          set -euo pipefail
+          mkdir -p ../../results
+          npx wrangler d1 migrations apply $DB --remote -c $CONFIG
+          # matni-lookup-staging-prev always runs main's code (= live), for side-by-side answers.
+          (cd ../../previous/workers/addresses && sed -e 's/^name = "matni-lookup-staging"$/name = "matni-lookup-staging-prev"/' -i $CONFIG && npx wrangler deploy -c $CONFIG > /tmp/prev.txt)
+          KEY="$(openssl rand -hex 32)"; echo "::add-mask::$KEY"; echo "OWNER_KEY=$KEY" >> "$GITHUB_ENV"
+          (cd "$RUNNER_TEMP" && printf '%s' "$KEY" | npx --yes wrangler@3.114.17 secret put OWNER_ACCESS_KEY --name matni-lookup-staging-prev)
+          latest() { npx wrangler deployments list -c $CONFIG --json | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));d.sort((a,b)=>String(a.created_on).localeCompare(String(b.created_on)));console.log(d[d.length-1].versions[0].version_id)'; }
+          # matni-lookup-staging: main's code first, with the owner key (version A = "what is live" to roll
+          # back to), then the fix on top (version B). Secrets carry over to the new version.
+          (cd ../../previous/workers/addresses && sed -e 's/^name = "matni-lookup-staging-prev"$/name = "matni-lookup-staging"/' -i $CONFIG && npx wrangler deploy -c $CONFIG > /tmp/a.txt)
+          printf '%s' "$KEY" | npx wrangler secret put OWNER_ACCESS_KEY -c $CONFIG
+          sleep 5
+          VERSION_A="$(latest)"
+          npx wrangler deploy -c $CONFIG > /tmp/b.txt
+          sleep 5
+          VERSION_B="$(latest)"
+          [ -n "$VERSION_A" ] && [ "$VERSION_A" != "$VERSION_B" ] || { echo "::error::Could not tell the versions apart."; exit 1; }
+          echo "VERSION_A=$VERSION_A" >> "$GITHUB_ENV"; echo "VERSION_B=$VERSION_B" >> "$GITHUB_ENV"
+          echo "version A (main's code, with the owner key): $VERSION_A" | tee -a ../../results/versions.txt
+          echo "version B (PR #1196):                        $VERSION_B" | tee -a ../../results/versions.txt
+          grep -E 'Current Version ID' /tmp/b.txt | tee -a ../../results/versions.txt || true
+          SUB="$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).result.subdomain')"
+          echo "NEW_URL=https://matni-lookup-staging.$SUB.workers.dev" >> "$GITHUB_ENV"
+          echo "PREV_URL=https://matni-lookup-staging-prev.$SUB.workers.dev" >> "$GITHUB_ENV"
+
+      - name: Build the website against the fix's staging Worker (Pages project of its own)
+        run: |
+          set -euo pipefail
+          NEXT_PUBLIC_BOOKINGS_API_URL="$NEW_URL/bookings" NEXT_PUBLIC_ADDRESSES_API_URL="$NEW_URL/addresses" NEXT_PUBLIC_GOOGLE_ADS_ID="" NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY="" NEXT_PUBLIC_GOOGLE_PLACES_API_KEY="" GITHUB_PAGES=true npm run build > /tmp/build.log 2>&1 || { tail -40 /tmp/build.log; exit 1; }
+          node scripts/fix-github-pages-paths.mjs
+          grep -rqs "matni-lookup-staging" out/_next
+          printf '/*\n  X-Robots-Tag: noindex, nofollow\n' > out/_headers
+          printf 'User-agent: *\nDisallow: /\n' > out/robots.txt
+          rm -f out/CNAME
+          (cd "$RUNNER_TEMP" && npx --yes wrangler@3.114.17 pages project create $PAGES_PROJECT --production-branch=main >/dev/null 2>&1 || true)
+          npx --yes wrangler@3.114.17 pages deploy out --project-name=$PAGES_PROJECT --branch=lookup --commit-dirty=true | tee /tmp/pages.txt
+          echo "SITE=$(grep -Eo 'https://[a-z0-9.-]*matni-lookup-staging[a-z0-9-]*\.pages\.dev' /tmp/pages.txt | head -1)" >> "$GITHUB_ENV"
+          pip install --quiet playwright==1.58.0 && python -m playwright install --with-deps chromium webkit > /dev/null
+
+      - name: Staging checks on increasing volumes (scenarios, 100, 300, 500, 1,000 bookings)
+        id: volumes
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          FAIL=0
+          for D in scenarios year:100 year:300 year:500 year:1000; do
+            F="results/seed-${D/:/}.json"; T="${D/:/}"
+            echo "================ $D"
+            npx tsx scripts/lookup-staging-seed.ts "$D" "$F" || { FAIL=1; continue; }
+            node scripts/lookup-staging-kv.mjs clear && node scripts/lookup-staging-kv.mjs put "$F" || { echo "::warning::Could not load $D (KV write limit?)"; FAIL=1; break; }
+            sleep 75
+            node scripts/lookup-staging-kv.mjs snapshot "results/before-$T.json"
+            npx tsx scripts/lookup-staging-probe.ts "$F" "results/probe-$T.json" || FAIL=1
+            if [ "$D" = scenarios ]; then
+              npx tsx scripts/lookup-staging-driver.ts /tmp/driver-session "results/driver.json" || FAIL=1
+            fi
+            if [ "$D" = scenarios ] || [ "$D" = year:300 ]; then
+              REF="$(node -pe 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).refs[process.argv[2]][0]' "$F.meta.json" "$([ "$D" = scenarios ] && echo return-changed-index-missing || echo year-return-changed)")"
+              LS_SITE="$SITE" LS_NEW_HOST="${NEW_URL#https://}" LS_PREV_HOST="${PREV_URL#https://}" LS_OWNER_KEY="$OWNER_KEY" LS_DRIVER_SESSION="$(cat /tmp/driver-session 2>/dev/null)" LS_LABEL="$T" LS_REF="$REF" LS_OUT=shots python scripts/lookup-staging-screens.py || FAIL=1
+            fi
+            node scripts/lookup-staging-kv.mjs snapshot "results/after-$T.json"
+            node scripts/lookup-staging-kv.mjs compare "results/before-$T.json" "results/after-$T.json" | tee "results/integrity-$T.txt" || FAIL=1
+            if [ "$D" = scenarios ]; then
+              echo "---- edit test: change a return booking's return date through the owner API (fix's Worker)"
+              node scripts/lookup-staging-kv.mjs snapshot results/before-edit.json
+              NEWDATE="$(date -u -d '+12 days' +%F)"
+              curl -sS -X POST "$NEW_URL/paid-bookings/edit" -H "X-Owner-Key: $OWNER_KEY" -H 'content-type: application/json' -d "{\"paymentReference\":\"STGLOOKUP-EDIT\",\"returnDate\":\"$NEWDATE\",\"returnTime\":\"15:00\"}" | tee results/edit-response.json | head -c 600; echo
+              sleep 70
+              for U in "$PREV_URL" "$NEW_URL"; do
+                curl -sS "$U/paid-bookings?paymentReference=STGLOOKUP-EDIT" -H "X-Owner-Key: $OWNER_KEY" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));const b=(j.bookings||[])[0]||{};console.log(process.argv[1].includes("-prev")?"live:":"fix: ",JSON.stringify({tripDate:b.tripDate,returnDate:b.returnDate,outbound:b.outboundJourneyStatus,return:b.returnJourneyStatus,returnToken:b.returnTrackingToken?"present":"missing"}))' "$U" | tee -a results/edit-test.txt
+                curl -sS "$U/driver/jobs?scope=date&date=$NEWDATE" -H "X-Owner-Key: $OWNER_KEY" | node -e 'const j=JSON.parse(require("fs").readFileSync(0,"utf8"));const n=(j.jobs||[]).filter(x=>x.paymentReference==="STGLOOKUP-EDIT").length;console.log("  Drivers & tracking on the new return date:",n,"job(s)")' | tee -a results/edit-test.txt
+              done
+              node scripts/lookup-staging-kv.mjs snapshot results/after-edit.json
+              node scripts/lookup-staging-kv.mjs compare results/before-edit.json results/after-edit.json STGLOOKUP-EDIT | tee results/integrity-edit.txt || FAIL=1
+            fi
+          done
+          exit $FAIL
+
+      - name: Existing staging tests (main's staging-cloud-test) on both versions
+        id: cloud
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          FAIL=0
+          for W in matni-lookup-staging matni-lookup-staging-prev; do
+            sed "s/matni-dashboard-staging\\\\\./$W\\\\./" scripts/staging-cloud-test.ts > /tmp/cloud-$W.ts
+            U="$([ $W = matni-lookup-staging ] && echo "$NEW_URL" || echo "$PREV_URL")"
+            echo "==== $W"
+            STAGING_URL="$U" STAGING_OWNER_KEY="$OWNER_KEY" npx tsx /tmp/cloud-$W.ts | tee "results/cloud-$W.txt" || FAIL=1
+          done
+          exit $FAIL
+
+      - name: Rollback rehearsal (exactly the production procedure)
+        id: rollback
+        continue-on-error: true
+        working-directory: workers/addresses
+        run: |
+          set -uo pipefail
+          FAIL=0
+          echo "Rolling matni-lookup-staging back to version A ($VERSION_A, main's code)" | tee ../../results/rollback.txt
+          npx wrangler rollback "$VERSION_A" -c $CONFIG -m "Staging rollback rehearsal" -y | tail -3 | tee -a ../../results/rollback.txt || FAIL=1
+          sleep 20
+          # With 1,000 bookings loaded, main's code cannot answer the Money page; the fix can.
+          Q='mode=upcoming&pastDays=349&futureDays=120&limit=400'
+          S="$(curl -s -o /dev/null -w '%{http_code}' "$NEW_URL/paid-bookings?$Q" -H "X-Owner-Key: $OWNER_KEY")"
+          P="$(curl -s -o /dev/null -w '%{http_code}' "$PREV_URL/paid-bookings?$Q" -H "X-Owner-Key: $OWNER_KEY")"
+          echo "after rollback: Money page on the rolled-back Worker $S, on main's Worker $P (should match)" | tee -a ../../results/rollback.txt
+          [ "$S" = "$P" ] || FAIL=1
+          echo "Forward again to version B ($VERSION_B, the fix)" | tee -a ../../results/rollback.txt
+          npx wrangler rollback "$VERSION_B" -c $CONFIG -m "Staging: back to the fix" -y | tail -3 | tee -a ../../results/rollback.txt || FAIL=1
+          sleep 20
+          S="$(curl -s -o /dev/null -w '%{http_code}' "$NEW_URL/paid-bookings?$Q" -H "X-Owner-Key: $OWNER_KEY")"
+          echo "after going forward: Money page on the fix's Worker $S (should be 200)" | tee -a ../../results/rollback.txt
+          [ "$S" = 200 ] || FAIL=1
+          npx wrangler deployments list -c $CONFIG | tail -12 >> ../../results/rollback.txt
+          exit $FAIL
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lookup-staging-results
+          path: |
+            results
+            shots
+            results-bundle-check.txt
+          retention-days: 14
+
+      - name: Result
+        if: always()
+        run: |
+          echo "volumes/checks: ${{ steps.volumes.outcome }}; existing staging tests: ${{ steps.cloud.outcome }}; rollback: ${{ steps.rollback.outcome }}"
+          [ "${{ steps.volumes.outcome }}" = success ] && [ "${{ steps.cloud.outcome }}" = success ] && [ "${{ steps.rollback.outcome }}" = success ]

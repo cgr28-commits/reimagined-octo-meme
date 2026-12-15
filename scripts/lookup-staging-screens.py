@@ -1,0 +1,133 @@
+"""STAGING ONLY (PR #1196 rehearsal). Phone-sized screenshots of the owner dashboard and driver portal
+on the staging site, once through the live code (main) and once through the fix, on the same staging
+data. One website build points at the fix's Worker; for the "live" pictures the browser sends the
+same API calls to the main-code Worker instead. Every other host is blocked.
+
+LS_SITE, LS_NEW_HOST, LS_PREV_HOST, LS_OWNER_KEY, LS_DRIVER_SESSION, LS_LABEL, LS_REF, LS_OUT
+"""
+import json, os, re
+from playwright.sync_api import sync_playwright
+
+SITE = os.environ["LS_SITE"].rstrip("/")
+NEW_HOST = os.environ["LS_NEW_HOST"]
+PREV_HOST = os.environ["LS_PREV_HOST"]
+KEY = os.environ["LS_OWNER_KEY"]
+DRIVER = os.environ.get("LS_DRIVER_SESSION", "")
+LABEL = os.environ.get("LS_LABEL", "data")
+REF = os.environ.get("LS_REF", "")
+OUT = os.environ.get("LS_OUT", "shots")
+ENGINE = os.environ.get("LS_ENGINE", "chromium")
+os.makedirs(OUT, exist_ok=True)
+SITE_HOST = re.sub(r"^https?://", "", SITE).split("/")[0]
+ALLOWED = "|".join(re.escape(h) for h in (SITE_HOST, NEW_HOST, PREV_HOST))
+notes = []
+
+
+def note(msg):
+    print(msg)
+    notes.append(msg)
+
+
+with sync_playwright() as p:
+    browser = p.webkit.launch() if ENGINE == "webkit" else p.chromium.launch(args=["--lang=en-GB"])
+
+    def phone(target):
+        ctx = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, is_mobile=True, has_touch=True, locale="en-GB", timezone_id="Europe/London")
+        ctx.route(re.compile(rf"^https?://(?!(?:{ALLOWED})[/:])"), lambda r: r.abort())
+        if target == "live":
+            # Same website, same staging data: API calls go to the Worker running main's code.
+            ctx.route(re.compile(rf"^https://{re.escape(NEW_HOST)}/"), lambda r: r.continue_(url=r.request.url.replace(NEW_HOST, PREV_HOST, 1)))
+        ctx.add_init_script(f"sessionStorage.setItem('matni-owner-key',{json.dumps(KEY)});localStorage.setItem('matni-driver-account-session',{json.dumps(DRIVER)});")
+        page = ctx.new_page()
+        page.failed = []
+        page.on("response", lambda r: (NEW_HOST in r.url or PREV_HOST in r.url) and r.status >= 400 and page.failed.append(f"{r.status} {r.url.split('.dev')[-1].split('?')[0]}"))
+        page.on("requestfailed", lambda r: (NEW_HOST in r.url or PREV_HOST in r.url) and page.failed.append(f"failed {r.url.split('.dev')[-1].split('?')[0]}"))
+        return page
+
+    def shot(page, name):
+        page.wait_for_timeout(800)
+        page.screenshot(path=f"{OUT}/{name}.png", full_page=True)
+        bad = sorted(set(page.failed))
+        note(f"{name}: {'failed requests: ' + ', '.join(bad) if bad else 'no failed requests'}")
+        page.failed.clear()
+
+    def cookies(page):
+        b = page.get_by_role("button", name=re.compile("decline|reject|necessary", re.I))
+        if b.count() and b.first.is_visible():
+            b.first.click()
+
+    def settle(page, ms=12000):
+        try:
+            page.wait_for_load_state("networkidle", timeout=ms)
+        except Exception:
+            pass
+        page.wait_for_timeout(1500)
+
+    def open_tool(page, label):
+        page.get_by_role("button", name=re.compile(r"^More$")).first.click()
+        page.wait_for_timeout(800)
+        page.get_by_text(label, exact=True).first.click()
+        settle(page, 30000)
+
+    for target in ("live", "fix"):
+        tag = f"{LABEL}-{target}"
+        o = phone(target)
+        try:
+            o.goto(f"{SITE}/owner/?ui=mobile", timeout=60000)
+            cookies(o)
+            settle(o, 30000)
+            shot(o, f"{tag}-1-home")
+        except Exception as e:
+            note(f"{tag}-1-home: could not load ({str(e)[:120]})")
+        for n, label in (("2-money", "Revenue & driver pay"), ("3-past-jobs", "Past jobs")):
+            try:
+                o.goto(f"{SITE}/owner/?ui=mobile", timeout=60000)
+                settle(o, 20000)
+                open_tool(o, label)
+                if n == "3-past-jobs":
+                    for _ in range(4):
+                        more = o.get_by_role("button", name=re.compile("Load earlier jobs"))
+                        if not more.count() or not more.first.is_visible():
+                            break
+                        more.first.click()
+                        settle(o, 30000)
+                shot(o, f"{tag}-{n}")
+                if n == "3-past-jobs" and REF:
+                    box = o.get_by_placeholder("Search a reference")
+                    if box.count():
+                        box.first.fill(REF)
+                        o.get_by_role("button", name="Find").first.click()
+                        settle(o, 20000)
+                        hit = o.get_by_text(REF).first
+                        if hit.count():
+                            hit.scroll_into_view_if_needed()
+                        shot(o, f"{tag}-4-booking-{REF}")
+                    else:
+                        note(f"{tag}-4-booking: search box not found")
+            except Exception as e:
+                note(f"{tag}-{n}: step failed ({str(e)[:160]})")
+                try:
+                    shot(o, f"{tag}-{n}-error")
+                except Exception:
+                    pass
+        o.context.close()
+
+        if DRIVER:
+            d = phone(target)
+            try:
+                d.goto(f"{SITE}/driver-portal/", timeout=60000)
+                cookies(d)
+                settle(d, 30000)
+                shot(d, f"{tag}-5-driver-portal")
+                job = d.locator("[data-job]").first
+                if job.count():
+                    job.click()
+                    settle(d, 15000)
+                    shot(d, f"{tag}-6-driver-job")
+            except Exception as e:
+                note(f"{tag}-driver: step failed ({str(e)[:160]})")
+            d.context.close()
+    browser.close()
+
+with open(f"{OUT}/{LABEL}-notes.txt", "w") as f:
+    f.write("\n".join(notes) + "\n")
