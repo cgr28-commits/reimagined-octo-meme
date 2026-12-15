@@ -138,10 +138,6 @@ jobs:
           rm /tmp/k.pem
           SUB="$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).result.subdomain')"
           echo "API=https://matni-incident-staging.$SUB.workers.dev" >> "$GITHUB_ENV"
-      - name: Server tests (real Workers, D1, KV, Durable Objects and Stripe test mode)
-        id: server
-        continue-on-error: true
-        run: INCIDENT_STAGING_URL="$API" INCIDENT_STAGING_OWNER_KEY="$OWNER_KEY" npx tsx scripts/incident-staging-test.ts
       - name: Build the website against the rehearsal Worker
         run: |
           set -euo pipefail
@@ -172,6 +168,10 @@ jobs:
             UP_SITE="$SITE" UP_API_HOST="${API#https://}" UP_OWNER_KEY="$OWNER_KEY" UP_DRIVER_SESSION="$SESSION" UP_ENGINE=$ENGINE UP_OUT="shots/$ENGINE" python scripts/unsuccessful-pickup-screens.py || FAIL=1
           done
           exit $FAIL
+      - name: Server tests (real Workers, D1, KV, Durable Objects and Stripe test mode)
+        id: server
+        continue-on-error: true
+        run: INCIDENT_STAGING_URL="$API" INCIDENT_STAGING_OWNER_KEY="$OWNER_KEY" npx tsx scripts/incident-staging-test.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:

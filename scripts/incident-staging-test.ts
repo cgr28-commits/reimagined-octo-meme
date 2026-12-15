@@ -68,7 +68,7 @@ async function main() {
     assert.equal(before.stripe.livemode, false); assert.equal(before.stripe.status, "succeeded");
     const r = await record(b); assert.equal(r.status, 201, r.raw.slice(0, 300));
     const i = r.body.incident; assert.equal(i.needsFinishing, false, JSON.stringify(i.closing)); assert.equal(i.decision, "pending");
-    const after = await stg("state", { ref: b.ref });
+    const after = await until(b.ref, (x) => Boolean(x.booking.unsuccessfulPickups) && x.jobs[0]?.journeyStatus === "unsuccessful_pickup");
     const { unsuccessfulPickups, operationalStatus, ...rest } = after.booking; const { operationalStatus: _, ...orig } = before.booking;
     assert.deepEqual(rest, orig); assert.equal(operationalStatus, "unsuccessful_pickup"); assert.equal(unsuccessfulPickups.length, 1);
     assert.equal(after.jobs[0].arrivedPickupAt, before.jobs[0].arrivedPickupAt); assert.equal(after.jobs[0].trackingStartedAt, before.jobs[0].trackingStartedAt);
@@ -80,7 +80,7 @@ async function main() {
 
   await test("five people record the same pickup at once: one incident", async () => {
     const b = await stg("seed"); const rs = await Promise.all(Array.from({ length: 5 }, () => record(b)));
-    assert.equal(rs.filter((r) => r.status === 201).length, 1, rs.map((r) => r.status).join()); assert.equal((await stg("state", { ref: b.ref })).booking.unsuccessfulPickups.length, 1);
+    assert.equal(rs.filter((r) => r.status === 201).length, 1, rs.map((r) => r.status).join()); assert.equal((await until(b.ref, (x) => Boolean(x.booking.unsuccessfulPickups))).booking.unsuccessfulPickups.length, 1);
   });
 
   await test("eight refund requests at once: one real Stripe refund", async () => {
@@ -138,7 +138,7 @@ async function main() {
 
   await test("return booking: one journey unsuccessful, the other stays live; both refunded at once adds up", async () => {
     const b = await stg("seed", { returnJourney: true, amount: 200 }); const before = await stg("state", { ref: b.ref });
-    const { id } = (await record(b)).body.incident; let s = await stg("state", { ref: b.ref });
+    const { id } = (await record(b)).body.incident; let s = await until(b.ref, (x) => Boolean(x.booking.unsuccessfulPickups));
     const ret = (x: Record<string, any>) => x.jobs.find((j: { journeyLeg: string }) => j.journeyLeg === "return");
     assert.deepEqual(ret(s), ret(before)); assert.deepEqual(s.events[1], before.events[1]); assert.equal(s.booking.operationalStatus, "confirmed");
     for (const o of [{ actionKind: "cancel_full_refund" }, { actionKind: "full_refund_keep_active" }, { actionKind: "partial_refund_keep_active", amount: 10 }, { actionKind: "cancel_leg_partial_refund", cancelLeg: "outbound", trackingToken: b.token, amount: 10 }]) assert.notEqual((await ordinary(b.ref, o)).body.ok, true, o.actionKind);
@@ -158,7 +158,7 @@ async function main() {
     const seq = await decide(id, "full"); assert.equal((await correct(id, { confirmOwnerKey: "wrong" })).status, 401); assert.equal((await correct(id, { reason: "no" })).status, 400);
     const report = (await detail(id)).report.sections.find((x: { title: string }) => x.title === "What was reported");
     const rs = await Promise.all([correct(id), correct(id), correct(id)]); assert.ok(rs.every((r) => r.status === 200), rs.map((r) => `${r.status} ${r.body.error ?? ""}`).join(" | "));
-    const s = await stg("state", { ref: b.ref }); const { correctedPickups, ...rest } = s.booking;
+    const s = await until(b.ref, (x) => Boolean(x.booking.correctedPickups) && x.jobs[0]?.journeyStatus === "arrived_pickup"); const { correctedPickups, ...rest } = s.booking;
     assert.deepEqual(rest, before.booking); assert.equal(correctedPickups.length, 1); assert.equal(s.events[0].summary, before.events[0].summary); assert.equal(s.events[0].colorId, "5"); assert.deepEqual(s.driverJobs.map((j: { status: string }) => j.status), ["arrived"]);
     assert.equal(s.jobs.length, 1); assert.equal(s.jobs[0].journeyStatus, "arrived_pickup"); assert.equal((await refund(id, seq)).status, 409); assert.equal(total(await stg("state", { ref: b.ref })), 0);
     const i = await detail(id); assert.equal(i.state, "corrected"); assert.deepEqual(i.report.sections.find((x: { title: string }) => x.title === "What was reported"), report); assert.match(i.report.summary, /^WITHDRAWN/);
@@ -169,7 +169,7 @@ async function main() {
     for (let k = 0; k < 4; k++) {
       const b = await stg("seed"); const { id } = (await record(b)).body.incident; const seq = await decide(id, "partial", 20);
       const [r, c] = k % 2 ? await Promise.all([refund(id, seq), correct(id)]) : (await Promise.all([correct(id), refund(id, seq)])).reverse();
-      const i = await detail(id); const s = await stg("state", { ref: b.ref });
+      const i = await detail(id); const s = await until(b.ref, (x) => Boolean(x.booking.correctedPickups) === (i.state === "corrected"));
       if (i.state === "corrected") { assert.equal(total(s), 0); assert.equal(s.booking.unsuccessfulPickups, undefined); assert.equal(r.status, 409); } else { assert.equal(c.status, 409); assert.equal(total(s), 2000); }
     }
   });
@@ -192,7 +192,7 @@ async function main() {
 
   await test("recorded a month late, like the reference case: original times kept, later write-up shown as later", async () => {
     const b = await stg("seed", { minutesAgo: 30 * 24 * 60 }); const before = await stg("state", { ref: b.ref }); const r = await record(b); assert.equal(r.status, 201, r.raw.slice(0, 300));
-    const { unsuccessfulPickups: _u, operationalStatus: _s, ...rest } = (await stg("state", { ref: b.ref })).booking; const { operationalStatus: _o, ...orig } = before.booking; assert.deepEqual(rest, orig);
+    const { unsuccessfulPickups: _u, operationalStatus: _s, ...rest } = (await until(b.ref, (x) => Boolean(x.booking.unsuccessfulPickups))).booking; const { operationalStatus: _o, ...orig } = before.booking; assert.deepEqual(rest, orig);
     assert.equal(r.body.incident.scheduledPickupAt, new Date(Math.floor(Date.parse(b.pickupAt) / 60000) * 60000).toISOString()); assert.equal(r.body.incident.decision, "pending"); assert.ok(r.body.incident.warnings.some((w: string) => /isn't a no-show/.test(w)));
   });
 

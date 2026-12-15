@@ -258,6 +258,8 @@ async function record(
   if (existing) return { row: existing, alreadyRecorded: true };
   const blocked = blockedReason(s);
   if (blocked) throw new HttpError(409, blocked);
+  // Never copy, or save over, a booking that a refund has only just changed.
+  await bookingIsUpToDate(ctx, s.booking);
 
   const id = newId("up");
   const at = ctx.now().toISOString();
@@ -1036,6 +1038,7 @@ async function ownerRoute(request: Request, url: URL, path: string, ctx: Ctx): P
       const subject = await loadSubject(ctx, row.payment_reference, row.leg);
       const blocked = blockedReason(subject);
       if (blocked) throw new HttpError(409, blocked);
+      await bookingIsUpToDate(ctx, subject.booking);
       const { parts } = await collectEvidence(ctx, subject);
       try {
         await db.batch([
