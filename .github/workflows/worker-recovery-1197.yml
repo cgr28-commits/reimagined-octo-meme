@@ -38,6 +38,9 @@ jobs:
           node-version: 22
       - id: mode
         run: echo "mode=$(cat recovery-mode.txt)" >> "$GITHUB_OUTPUT"
+      - name: Read-only quote probe (mode probe only)
+        if: steps.mode.outputs.mode == 'probe'
+        run: node scripts/quote-probe.mjs
       - name: Stop unless main is still the reviewed commit and no other deploy is running
         run: |
           set -euo pipefail
@@ -47,10 +50,13 @@ jobs:
           RUNNING="$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/${{ github.repository }}/actions/workflows/deploy-worker.yml/runs?status=in_progress" | jq '.total_count')"
           [ "$RUNNING" = 0 ] || { echo "::error::a normal Worker deploy is running — stop."; exit 1; }
       - name: Required production bindings present (names only)
+        if: steps.mode.outputs.mode != 'probe'
         run: node scripts/check-production-worker-bindings.mjs
       - name: Baseline (read-only)
+        if: steps.mode.outputs.mode != 'probe'
         run: node scripts/worker-release-verify.mjs before.json
       - uses: actions/upload-artifact@v4
+        if: steps.mode.outputs.mode != 'probe'
         with: { name: before, path: before.json, retention-days: 14 }
 
   build:
