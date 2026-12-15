@@ -6,7 +6,15 @@
 # PR #1195 (matni-incident-staging*) or matni-dashboard-staging. Never touches the live Worker,
 # live storage, live Stripe, the website or the custom domain. Outbound email, WhatsApp, Stripe and
 # Ads are blocked by the sandbox build; no crons. Made-up bookings only, deleted after 3 days.
-name: Booking lookup staging (PR 1196, isolated)
+#
+# 15 Dec 2026 (owner: "resume outstanding testing on #1196 and #1198 against the latest main"):
+#  - PR #1196 part: unchanged, now on the combined release candidate (main with #1197 + #1196),
+#    compared with the commit running live.
+#  - PR #1198 part (added): PR #1198's build is deployed on top to the same isolated staging Worker,
+#    and return journeys are moved across a month end on twin bookings (live code vs the fix).
+# staging-mode.txt: "full" (everything), "return-only" (PR #1198 part only, no website build or
+# screenshots) or "rollback-only" (rollback timing only).
+name: Booking lookup staging (PR 1196 and PR 1198, isolated)
 
 "on":
   push:
@@ -29,7 +37,7 @@ env:
 jobs:
   rehearse:
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 190
     permissions:
       contents: write # only to push this run's results to claude/booking-lookup-staging-results
       actions: read # to find the commit of the last successful live deploy
@@ -49,6 +57,12 @@ jobs:
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "::notice::Live Worker commit (last successful deploy): $SHA"
       - uses: actions/checkout@v4
+      - name: Mode of this run
+        run: |
+          MODE="$(cat staging-mode.txt 2>/dev/null || echo full)"
+          case "$MODE" in full|return-only|rollback-only) ;; *) echo "::error::unknown staging-mode.txt: $MODE"; exit 1;; esac
+          echo "MODE=$MODE" >> "$GITHUB_ENV"
+          echo "::notice::Mode: $MODE"
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.live.outputs.sha }}
@@ -134,6 +148,7 @@ jobs:
           set -euo pipefail
           # main's copy was only needed to deploy main's code; Next.js would typecheck it as part of the site.
           rm -rf previous
+          if [ "$MODE" = return-only ]; then echo "website build and screenshots skipped in a return-only run"; exit 0; fi
           NEXT_PUBLIC_BOOKINGS_API_URL="$NEW_URL/bookings" NEXT_PUBLIC_ADDRESSES_API_URL="$NEW_URL/addresses" NEXT_PUBLIC_GOOGLE_ADS_ID="" NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY="" NEXT_PUBLIC_GOOGLE_PLACES_API_KEY="" GITHUB_PAGES=true npm run build > /tmp/build.log 2>&1 || { tail -40 /tmp/build.log; exit 1; }
           node scripts/fix-github-pages-paths.mjs
           grep -rqs "matni-lookup-staging" out/_next
@@ -153,7 +168,8 @@ jobs:
           FAIL=0
           # staging-datasets.txt (optional) narrows a re-run, e.g. to repeat one volume.
           DATASETS="$(cat staging-datasets.txt 2>/dev/null || echo scenarios year:100 year:300 year:500 year:1000)"
-          if [ "$(cat staging-mode.txt 2>/dev/null)" = rollback-only ]; then
+          if [ "$MODE" = return-only ]; then echo "skipped in a return-only run"; exit 0; fi
+          if [ "$MODE" = rollback-only ]; then
             # Rollback timing re-run: load the scenario data only (live fails its Money page, the fix answers).
             npx tsx scripts/lookup-staging-seed.ts scenarios results/seed-scenarios.json
             node scripts/lookup-staging-kv.mjs clear && node scripts/lookup-staging-kv.mjs put results/seed-scenarios.json
@@ -212,7 +228,7 @@ jobs:
         run: |
           set -uo pipefail
           FAIL=0
-          if [ "$(cat staging-mode.txt 2>/dev/null)" = rollback-only ]; then echo "skipped in the rollback timing re-run"; exit 0; fi
+          if [ "$MODE" != full ]; then echo "skipped in a $MODE run"; exit 0; fi
           for W in matni-lookup-staging matni-lookup-staging-prev; do
             sed "s/matni-dashboard-staging\\\\\./$W\\\\./" scripts/staging-cloud-test.ts > /tmp/cloud-$W.ts
             U="$([ $W = matni-lookup-staging ] && echo "$NEW_URL" || echo "$PREV_URL")"
@@ -228,6 +244,7 @@ jobs:
         run: |
           set -uo pipefail
           FAIL=0
+          if [ "$MODE" = return-only ]; then echo "skipped in a return-only run"; exit 0; fi
           echo "Rolling matni-lookup-staging back to version A ($VERSION_A, main's code)" | tee ../../results/rollback.txt
           Q='mode=upcoming&pastDays=349&futureDays=120&limit=400'
           code() { curl -s -o /dev/null -m 150 -w '%{http_code}' "$1/paid-bookings?$Q" -H "X-Owner-Key: $OWNER_KEY"; }
@@ -240,6 +257,74 @@ jobs:
           npx wrangler rollback "$VERSION_B" -c $CONFIG -m "Staging: back to the fix" -y | tail -3 | tee -a ../../results/rollback.txt || FAIL=1
           wait_for 200 "after going forward to version B" || FAIL=1
           npx wrangler deployments list -c $CONFIG | tail -12 >> ../../results/rollback.txt
+          exit $FAIL
+
+      # ---------------- PR #1198 (return journeys after a date change) ----------------
+      # Checked out only now: Next.js would typecheck a second copy of the repo during the site build.
+      - uses: actions/checkout@v4
+        if: env.MODE != 'rollback-only'
+        with:
+          ref: claude/return-date-tracking-fix
+          path: returnfix
+
+      - name: "PR 1198 — only its six Worker files differ; deploy its build to the isolated staging Worker"
+        if: env.MODE != 'rollback-only'
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          RETURN_SHA="$(git -C returnfix rev-parse HEAD)"
+          echo "PR #1198 branch commit: $RETURN_SHA" | tee results/return-versions.txt
+          # The Worker source may differ from this branch (main + PR #1196) only in PR #1198's files.
+          EXPECT="$(printf '%s\n' amendment-topup.ts booking-amendment-handlers.ts driver-booking-handlers.ts paid-booking-edit-handlers.ts paid-booking-handlers.ts return-leg-sync.ts | sort)"
+          GOT="$( { diff -rq workers/addresses/src returnfix/workers/addresses/src || true; } | sed -E 's#^Files workers/addresses/src/(.*) and .* differ$#\1#; s#^Only in returnfix/workers/addresses/src: (.*)$#\1#' | sort)"
+          echo "Worker source files that differ from the PR #1196 build:"; echo "$GOT" | sed 's/^/  /'
+          [ "$GOT" = "$EXPECT" ] || { echo "::error::The Worker source differs beyond PR #1198's six files."; exit 1; }
+          diff -rq shared returnfix/shared
+          diff -rq src returnfix/src
+          echo "shared/ and the website source are identical to the PR #1196 build" | tee -a results/return-versions.txt
+          cp workers/addresses/$CONFIG returnfix/workers/addresses/$CONFIG
+          npm ci --prefix returnfix/workers/addresses > /dev/null
+          (cd returnfix && "$GITHUB_WORKSPACE/node_modules/.bin/tsx" scripts/check-return-leg-sync.ts > /tmp/return-check.txt 2>&1) || { tail -30 /tmp/return-check.txt; exit 1; }
+          grep -E '^(OK|FAIL)' /tmp/return-check.txt | tee results/return-offline-checks.txt
+          (cd returnfix/workers/addresses && npx wrangler deploy --dry-run -c $CONFIG --outdir /tmp/dist-return > /dev/null)
+          node scripts/return-staging-bundle-diff.mjs /tmp/dist-new/index.js /tmp/dist-return/index.js > results/return-bundle-diff.txt
+          head -1 results/return-bundle-diff.txt
+          (cd returnfix/workers/addresses && npx wrangler deploy -c $CONFIG > /tmp/c.txt)
+          sleep 5
+          VERSION_C="$(cd workers/addresses && npx wrangler deployments list -c $CONFIG --json | node -e 'const d=JSON.parse(require("fs").readFileSync(0,"utf8"));d.sort((a,b)=>String(a.created_on).localeCompare(String(b.created_on)));console.log(d[d.length-1].versions[0].version_id)')"
+          [ -n "$VERSION_C" ] && [ "$VERSION_C" != "$VERSION_B" ] || { echo "::error::PR #1198's version could not be told apart from PR #1196's."; exit 1; }
+          echo "version C (PR #1198 on PR #1196 on main): $VERSION_C" | tee -a results/return-versions.txt
+          echo "matni-lookup-staging-prev: the commit running live (${{ steps.live.outputs.sha }})" | tee -a results/return-versions.txt
+          node scripts/lookup-staging-wait-version.mjs matni-lookup-staging "$NEW_URL" "$VERSION_C" | tee -a results/return-versions.txt
+
+      - name: "PR 1198 — return journeys moved across a month end (twin bookings, live code and the fix)"
+        id: returntest
+        if: env.MODE != 'rollback-only'
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          FAIL=0
+          npx tsx scripts/return-staging-seed.ts results/seed-return.json | tee results/return-cases.txt || exit 1
+          node scripts/lookup-staging-kv.mjs clear && node scripts/lookup-staging-kv.mjs put results/seed-return.json || exit 1
+          node scripts/lookup-staging-kv.mjs wait results/seed-return.json
+          sleep 75
+          node scripts/lookup-staging-kv.mjs snapshot results/before-return.json
+          (cd "$RUNNER_TEMP" && timeout 900 npx --yes wrangler@3.114.17 tail matni-lookup-staging --format json > "$GITHUB_WORKSPACE/results/tail-fix-return.jsonl" 2>/dev/null &)
+          (cd "$RUNNER_TEMP" && timeout 900 npx --yes wrangler@3.114.17 tail matni-lookup-staging-prev --format json > "$GITHUB_WORKSPACE/results/tail-live-return.jsonl" 2>/dev/null &)
+          sleep 20
+          PREV_URL="$PREV_URL" NEW_URL="$NEW_URL" OWNER_KEY="$OWNER_KEY" node scripts/return-staging-test.mjs results/seed-return.json results/return-test.json results/return-test.md || FAIL=1
+          sleep 15
+          pkill -f "wrangler.*tail" || true
+          node scripts/lookup-staging-tail.mjs results/tail-live-return.jsonl "live(return)" | tee results/tail-summary-return.txt
+          node scripts/lookup-staging-tail.mjs results/tail-fix-return.jsonl "fix(return) " | tee -a results/tail-summary-return.txt
+          node scripts/lookup-staging-kv.mjs snapshot results/after-return.json
+          # Every other booking record must be untouched; the eight below were changed on purpose.
+          node scripts/lookup-staging-kv.mjs compare results/before-return.json results/after-return.json STGRET-A1-LIVE STGRET-A1-FIX STGRET-A2-LIVE STGRET-A2-FIX STGRET-B-LIVE STGRET-B-FIX STGRET-D-LIVE STGRET-D-FIX | tee results/integrity-return.txt || FAIL=1
+          if [ -n "${SITE:-}" ]; then
+            for REF in STGRET-B-FIX STGRET-B-LIVE; do
+              LS_SITE="$SITE" LS_NEW_HOST="${NEW_URL#https://}" LS_PREV_HOST="${PREV_URL#https://}" LS_OWNER_KEY="$OWNER_KEY" LS_DRIVER_SESSION="" LS_LABEL="return-$REF" LS_REF="$REF" LS_OUT=shots python scripts/lookup-staging-screens.py || echo "::warning::screenshots for $REF did not complete"
+            done
+          fi
           exit $FAIL
 
       - uses: actions/upload-artifact@v4
@@ -271,5 +356,5 @@ jobs:
       - name: Result
         if: always()
         run: |
-          echo "volumes/checks: ${{ steps.volumes.outcome }}; existing staging tests: ${{ steps.cloud.outcome }}; rollback: ${{ steps.rollback.outcome }}"
-          [ "${{ steps.volumes.outcome }}" = success ] && [ "${{ steps.cloud.outcome }}" = success ] && [ "${{ steps.rollback.outcome }}" = success ]
+          echo "volumes/checks: ${{ steps.volumes.outcome }}; existing staging tests: ${{ steps.cloud.outcome }}; rollback: ${{ steps.rollback.outcome }}; PR 1198 return test: ${{ steps.returntest.outcome }}"
+          [ "${{ steps.volumes.outcome }}" = success ] && [ "${{ steps.cloud.outcome }}" = success ] && [ "${{ steps.rollback.outcome }}" = success ] && { [ "$MODE" = rollback-only ] || [ "${{ steps.returntest.outcome }}" = success ]; }
