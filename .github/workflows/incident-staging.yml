@@ -80,9 +80,7 @@ jobs:
           node ../../scripts/d1-snapshot.mjs take /tmp/after.json $DB $CONFIG
           node ../../scripts/d1-snapshot.mjs compare /tmp/before.json /tmp/after.json
       - name: Old version again, after the database update (no gap between update and deploy)
-        run: |
-          STAGING_URL="$PREV_URL" STAGING_OWNER_KEY="$PREV_KEY" npx --yes tsx@4 previous/scripts/staging-cloud-test.ts | tee /tmp/old-after.txt || true
-          diff <(grep -Eo '^(PASS|FAIL)  [^—]*' /tmp/old-before.txt) <(grep -Eo '^(PASS|FAIL)  [^—]*' /tmp/old-after.txt) && echo "Same results before and after: $(grep -c ^PASS /tmp/old-after.txt) passed, $(grep -c ^FAIL /tmp/old-after.txt) failed"
+        run: STAGING_URL="$PREV_URL" STAGING_OWNER_KEY="$PREV_KEY" npx --yes tsx@4 previous/scripts/staging-cloud-test.ts
       - name: Deploy the new version (staging account only)
         working-directory: workers/addresses
         run: npx wrangler deploy -c $CONFIG
