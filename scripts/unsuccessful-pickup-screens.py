@@ -19,6 +19,10 @@ def check(name, ok):
     print(("ok   " if ok else "FAIL ") + name)
     if not ok: fails.append(name)
 
+def settle(page):
+    """On Cloudflare a saved booking can take a minute to show everywhere. Locally there is nothing to wait for."""
+    if os.environ.get("UP_API_HOST"): page.wait_for_timeout(65000)
+
 with sync_playwright() as p:
     browser = p.webkit.launch() if ENGINE == "webkit" else p.chromium.launch(args=["--lang=en-GB"], env={**os.environ, "LANGUAGE": "en_GB", "LANG": "en_GB.UTF-8"})
     agent = {"user_agent": p.devices["iPhone 14"]["user_agent"]} if ENGINE == "webkit" else {}
@@ -93,7 +97,7 @@ with sync_playwright() as p:
         check("starts as refund decision pending", o.get_by_text("Decision pending").count() > 0)
 
         # ---- owner records one directly
-        o.goto(f"{SITE}/owner/?ui=mobile#bookings")
+        settle(o); o.goto(f"{SITE}/owner/?ui=mobile#bookings"); o.reload()
         card = o.locator("[data-owner-booking-card]").filter(has_text="Casey Example"); card.wait_for(timeout=60000)
         check("closed driver job left the to-do list and is labelled", o.locator("[data-owner-booking-card]").filter(has_text="Robin Sample").get_by_text("Unsuccessful pickup").count() == 1)
         card.click()
@@ -150,7 +154,7 @@ with sync_playwright() as p:
         check("PDF downloads", open(f"{OUT}/evidence-report.pdf", "rb").read(5) == b"%PDF-")
         o.goto(f"{SITE}/owner/?ui=mobile#incidents"); o.reload()
         o.locator("[data-incident]").nth(1).wait_for(timeout=60000); shot(o, "15-owner-list", False)
-        o.goto(f"{SITE}/owner/?ui=mobile#bookings"); o.reload()
+        settle(o); o.goto(f"{SITE}/owner/?ui=mobile#bookings"); o.reload()
         o.locator("[data-owner-booking-card]").first.wait_for(timeout=60000); shot(o, "16-bookings-after")
 
         # ---- closed by mistake: correct the driver's one

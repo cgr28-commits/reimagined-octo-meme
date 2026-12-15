@@ -888,6 +888,11 @@ test("before the database update is applied, routes say so and nothing else brea
   assert.equal((await handleDriverJobsRequest(new Request("https://w.test/owner/driver-jobs", h), e as never, jobDeps))!.status, 200);
 });
 
+test("the publishing step leaves the dashboard's request addresses alone", () => {
+  for (const f of ["src/lib/unsuccessful-pickups-api.ts", "src/components/UnsuccessfulPickupForm.tsx", "src/components/owner-mobile/OwnerIncidentsScreen.tsx"])
+    assert.doesNotMatch(readFileSync(f, "utf8"), /=\s*["']\/(owner|driver|track|contact|tours|terms|images)\//, `${f}: assigned paths are rewritten as page links on the live site`);
+});
+
 test("the customer message type stays switched off until the owner approves it", () => {
   assert.doesNotMatch(/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"/m.exec(readFileSync("workers/addresses/wrangler.toml", "utf8"))![1], /unsuccessful_pickup_notice/);
 });

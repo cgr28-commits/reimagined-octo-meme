@@ -36,29 +36,30 @@ export type IncidentFormBody = {
   customerResponse: string; statement: string; privateNotes?: string; driverName?: string; reporterName?: string; idempotencyKey: string; location: { lat: number; lng: number; accuracy: number } | null;
 };
 
-const BASE = "/owner/unsuccessful-pickups";
+// Full addresses on purpose. The publishing step (scripts/fix-github-pages-paths.mjs) rewrites any
+// assigned ="/owner/…" text as a page link, which would break these requests on the live site only.
 const owner = (key: string) => ({ "X-Owner-Key": key.trim() });
 type WithIncident = { incident: IncidentDetail };
 
 export const ownerIncidents = {
-  list: (key: string) => request<{ awaitingReview: number; incidents: IncidentSummary[] }>(BASE, { headers: owner(key) }),
+  list: (key: string) => request<{ awaitingReview: number; incidents: IncidentSummary[] }>("/owner/unsuccessful-pickups", { headers: owner(key) }),
   prefill: (key: string, paymentReference: string, leg: PickupLeg) =>
-    request<IncidentPrefill>(`${BASE}/prefill?paymentReference=${encodeURIComponent(paymentReference)}&leg=${leg}`, { headers: owner(key) }),
-  detail: (key: string, id: string, includePayment = false) => request<WithIncident>(`${BASE}/detail?id=${encodeURIComponent(id)}${includePayment ? "&payment=1" : ""}`, { headers: owner(key) }),
-  record: (key: string, paymentReference: string, leg: PickupLeg, body: IncidentFormBody) => request<WithIncident>(BASE, { headers: owner(key), body: { ...body, paymentReference, leg } }),
-  close: (key: string, id: string, note: string) => request<WithIncident>(`${BASE}/close`, { headers: owner(key), body: { id, note } }),
-  dismiss: (key: string, id: string, note: string) => request<WithIncident>(`${BASE}/dismiss`, { headers: owner(key), body: { id, note } }),
+    request<IncidentPrefill>(`/owner/unsuccessful-pickups/prefill?paymentReference=${encodeURIComponent(paymentReference)}&leg=${leg}`, { headers: owner(key) }),
+  detail: (key: string, id: string, includePayment = false) => request<WithIncident>(`/owner/unsuccessful-pickups/detail?id=${encodeURIComponent(id)}${includePayment ? "&payment=1" : ""}`, { headers: owner(key) }),
+  record: (key: string, paymentReference: string, leg: PickupLeg, body: IncidentFormBody) => request<WithIncident>("/owner/unsuccessful-pickups", { headers: owner(key), body: { ...body, paymentReference, leg } }),
+  close: (key: string, id: string, note: string) => request<WithIncident>("/owner/unsuccessful-pickups/close", { headers: owner(key), body: { id, note } }),
+  dismiss: (key: string, id: string, note: string) => request<WithIncident>("/owner/unsuccessful-pickups/dismiss", { headers: owner(key), body: { id, note } }),
   /** Puts the journey back after an incident was closed by mistake. Called again, it only finishes failed steps. */
   correct: (key: string, id: string, reason: string, confirmOwnerKey: string, acknowledgeSent: boolean) =>
-    request<WithIncident>(`${BASE}/correct`, { headers: owner(key), body: { id, reason, confirmOwnerKey, acknowledgeSent } }),
-  note: (key: string, id: string, note: string) => request<WithIncident>(`${BASE}/note`, { headers: owner(key), body: { id, note } }),
-  decide: (key: string, id: string, decision: RefundDecision, amount: number | null, note: string) => request<WithIncident>(`${BASE}/decision`, { headers: owner(key), body: { id, decision, amount, note } }),
+    request<WithIncident>("/owner/unsuccessful-pickups/correct", { headers: owner(key), body: { id, reason, confirmOwnerKey, acknowledgeSent } }),
+  note: (key: string, id: string, note: string) => request<WithIncident>("/owner/unsuccessful-pickups/note", { headers: owner(key), body: { id, note } }),
+  decide: (key: string, id: string, decision: RefundDecision, amount: number | null, note: string) => request<WithIncident>("/owner/unsuccessful-pickups/decision", { headers: owner(key), body: { id, decision, amount, note } }),
   refund: (key: string, id: string, decisionSeq: number, confirmOwnerKey: string) =>
-    request<WithIncident & { refund: { alreadyRefunded: boolean; amount?: number } }>(`${BASE}/refund`, { headers: owner(key), body: { id, decisionSeq, confirm: true, confirmOwnerKey } }),
-  notify: (key: string, id: string, previewHash: string, includePayment: boolean) => request<WithIncident>(`${BASE}/notice`, { headers: owner(key), body: { id, approved: true, previewHash, includePayment } }),
+    request<WithIncident & { refund: { alreadyRefunded: boolean; amount?: number } }>("/owner/unsuccessful-pickups/refund", { headers: owner(key), body: { id, decisionSeq, confirm: true, confirmOwnerKey } }),
+  notify: (key: string, id: string, previewHash: string, includePayment: boolean) => request<WithIncident>("/owner/unsuccessful-pickups/notice", { headers: owner(key), body: { id, approved: true, previewHash, includePayment } }),
   /** The PDF, fetched with the key in a header (never in the web address). */
   report: async (key: string, id: string, reference: string): Promise<File> => {
-    const response = await fetch(`${resolveWorkerBaseUrl()}${BASE}/report.pdf?id=${encodeURIComponent(id)}`, { headers: owner(key), cache: "no-store" });
+    const response = await fetch(`${resolveWorkerBaseUrl()}/owner/unsuccessful-pickups/report.pdf?id=${encodeURIComponent(id)}`, { headers: owner(key), cache: "no-store" });
     if (!response.ok) {
       const payload = (await response.json().catch(() => ({}))) as { error?: string };
       throw new DriverAccountsError(payload.error || "The report could not be made.", response.status);
