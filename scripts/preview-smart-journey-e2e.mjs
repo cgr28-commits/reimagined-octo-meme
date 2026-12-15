@@ -56,8 +56,8 @@ const need = (c, m) => {
   if (!c) throw new Stop(m);
 };
 
-async function api(method, route, { body, owner } = {}) {
-  const headers = { Accept: "application/json", Origin: SITE_ORIGIN };
+async function api(method, route, { body, owner, noOrigin } = {}) {
+  const headers = noOrigin ? { Accept: "application/json" } : { Accept: "application/json", Origin: SITE_ORIGIN };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (owner) headers["X-Owner-Key"] = OWNER_KEY;
   const r = await fetch(`${WORKER}${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -224,7 +224,8 @@ async function main() {
     need(pricing.status === 200 && pricing.json?.settings, `staging pricing: HTTP ${pricing.status}`);
     if (!(Number(pricing.json.settings.profitability?.vehicleMpg) > 0)) {
       const s = pricing.json.settings;
-      const saved = await api("POST", "/owner/pricing", { owner: true, body: { settings: { ...s, profitability: { ...(s.profitability ?? {}), vehicleMpg: 45 } }, expectedVersion: s.version, postcodeRulesEditorVersion: 2 } });
+      // Sent without the preview website origin: this writes the staging Worker's own store, not live pricing.
+      const saved = await api("POST", "/owner/pricing", { owner: true, noOrigin: true, body: { settings: { ...s, profitability: { ...(s.profitability ?? {}), vehicleMpg: 45 } }, expectedVersion: s.version, postcodeRulesEditorVersion: 2 } });
       need(saved.status === 200, `staging pricing could not switch on server pricing: HTTP ${saved.status} ${JSON.stringify(saved.json).slice(0, 200)}`);
     }
     CITY = await findPlace("Market Square Lisburn", /Lisburn/i);
