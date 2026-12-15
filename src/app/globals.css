@@ -5538,6 +5538,9 @@ a[data-call-us-pill="compact"] [data-phone-number] { display: none; }
   html[data-mobile-light] .quote-flow :is(.form-label, label) { color: #1c2d49 !important; }
   html[data-mobile-light] .quote-flow :is(p, span, small, div, dt, dd, li, summary):is(.text-white, [class*="text-white/"], [class*="text-[#c"], [class*="text-[#d"], [class*="text-[#e"], .quote-secondary):not(:is(.btn-primary, .bg-emerald) *):not(.btn-primary):not(.bg-emerald) { color: #24364f !important; }
   html[data-mobile-light] .quote-flow :is(h1, h2, h3, h4, legend, strong) { color: #071c38 !important; }
+  /* Payment, availability and address errors: dark red on pale red, readable on the light design (Safari too). */
+  html[data-mobile-light] .quote-flow [role="alert"]:is(.text-red-100, :has(> .text-red-100)) { background-color: #fef3f2 !important; border-color: #fda29b !important; }
+  html[data-mobile-light] .quote-flow [role="alert"]:is(.text-red-100, .text-red-100 *, :has(> .text-red-100)), html[data-mobile-light] .quote-flow [role="alert"] .text-red-100 { color: #b42318 !important; -webkit-text-fill-color: #b42318; }
   html[data-mobile-light] .btn-primary:disabled, html[data-mobile-light] .btn-primary[aria-disabled="true"] { background: #d6eadb !important; color: #4a6a55 !important; box-shadow: none !important; }
 
   /* Section furniture */
