@@ -20,6 +20,7 @@
 import { sendCallFollowUpWhatsApp, whatsAppRecipient, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 import { appendVoiceCallLog } from "./voice-call-log-store";
 import { normalizeReceiptConfirmed } from "../shared/voice-call-log";
+import { claimLinkDeliveryAlert } from "./voice-link-delivery";
 import { notifyOwnerPush, type OwnerPushEnv } from "./owner-push";
 
 export const VOICE_FOLLOWUP_QUEUE_KEY = "voice:followup:queue";
@@ -304,7 +305,23 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
     console.log(JSON.stringify({ event: "voice_missed_quote_alert", sent: pushed.sent, phoneSuffix: callerNumber.slice(-4) }));
   }
 
-  return reply({ ok: true, queued: followUpQueued, ownerAlerted, ...(followUpQueued ? {} : { reason: followUpReason || "logged" }), logged: true });
+  // Owner, 14 Dec 2026: the caller wanted the booking link but it never reached them (and no
+  // other way worked before the call ended) → one immediate alert with the number, journey,
+  // price and why. Never for a price-only call, a declined link or "I'll book later".
+  let linkDeliveryAlerted = false;
+  const linkAlert = await claimLinkDeliveryAlert(store, { quoteId, conversationId, callerNumber, name }).catch(() => null);
+  if (linkAlert) {
+    const pushed = await notifyOwnerPush(
+      env,
+      { category: "calls", title: linkAlert.title, body: linkAlert.body, url: "/owner/?ui=mobile#home", tag: linkAlert.tag },
+      fetch,
+      { ignorePrefs: true },
+    ).catch(() => ({ sent: 0, removed: 0 }));
+    linkDeliveryAlerted = pushed.sent > 0;
+    console.log(JSON.stringify({ event: "voice_link_delivery_alert", sent: pushed.sent, phoneSuffix: callerNumber.slice(-4) }));
+  }
+
+  return reply({ ok: true, queued: followUpQueued, ownerAlerted, linkDeliveryAlerted, ...(followUpQueued ? {} : { reason: followUpReason || "logged" }), logged: true });
 }
 
 /** 5-minute cron: send due follow-ups. Empty or not-yet-due queue costs one read. */

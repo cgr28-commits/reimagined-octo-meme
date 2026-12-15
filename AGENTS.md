@@ -13,6 +13,24 @@ the site went down twice because of hosting changes. Never do, suggest or instru
 - `site-watchdog.yml` checks the live site every 15 minutes, redeploys if it is broken and emails
   the owner. Do not disable it.
 
+## GitHub collaboration and independent review
+
+Use the pull request as the shared record for every development session in this repository.
+
+- When starting or resuming work, read the relevant PR description, discussion, reviews and
+  inline comments. Check recent merges and open PRs for overlap before editing.
+- Keep the PR description current as work progresses. Summarise what changed, the commit
+  tested, test results and gaps, unresolved risks, deployment and activation status, and
+  decisions Colin needs to make. Distinguish staging results from live verification.
+- Before asking Colin for final approval, check GitHub again for independent reviews from
+  ChatGPT and other reviewers. Reply on GitHub to each point, in the original thread where
+  possible. Link the fix and test evidence, or explain what remains open and why.
+- If you cannot read or post reviews, tell Colin what is missing. Keep private customer
+  details, credentials and sensitive logs out of GitHub.
+- Only merge or deploy with Colin's explicit approval for that action. Flag automatic
+  deployments triggered by merging. A review comment or passing check does not grant approval.
+  Keep all existing hosting, SEO and other safeguards in force.
+
 ## SEO stability freeze (owner decision, 26 Nov 2026)
 **Exceptions the owner authorised (6 Dec 2026):** the Golf Transfers project (master implementation plan,
 including its page, enquiry tool, SEO and internal links as agreed) and the site-wide emerald colour change
