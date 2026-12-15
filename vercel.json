@@ -18,7 +18,8 @@
       "claude/smart-journey-activate": false,
       "claude/smart-journey-stage2a": false,
       "claude/smart-journey-stage2b": false,
-      "claude/smart-journey-stage2c": false
+      "claude/smart-journey-stage2c": false,
+      "claude/social-media-centre-stage2": false
     }
   }
 }

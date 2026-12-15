@@ -26,6 +26,7 @@ export type OwnerDashboardToolTab =
   | "google-ads"
   | "empty-legs"
   | "smart-journey"
+  | "social-media"
   | "name-board"
   | "tap-scan";
 
@@ -76,6 +77,10 @@ export const OWNER_MORE_DESTINATIONS: {
   // The flag is read inline so production builds drop the entry (and the panel) entirely.
   ...(process.env.NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD === "1"
     ? [{ id: "smart-journey" as const, label: "Smart Journey", hint: "Your car's diary, empty drives and which passengers could fit. Owner only, planning only" }]
+    : []),
+  // Social Media Centre (owner-only drafts): listed only in builds with NEXT_PUBLIC_SOCIAL_CENTRE_DASHBOARD=1.
+  ...(process.env.NEXT_PUBLIC_SOCIAL_CENTRE_DASHBOARD === "1"
+    ? [{ id: "social-media" as const, label: "Social Media Centre", hint: "Prepare, approve and plan Facebook posts. Nothing is sent to Facebook" }]
     : []),
   { id: "postcode-pricing", label: "Postcode Pricing", hint: "Fixed district-to-airport Saloon fares and the configured Estate supplement" },
   {
