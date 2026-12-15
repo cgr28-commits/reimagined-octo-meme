@@ -49,11 +49,14 @@ let seed = 1;
 const resetSeed = () => {
   seed = 1;
 };
+// mulberry32: deterministic, and no repeats at the volumes used here (the low bits of a plain LCG repeat quickly).
 crypto.getRandomValues = (<T extends ArrayBufferView | null>(array: T): T => {
   const bytes = array as unknown as Uint8Array;
   for (let i = 0; i < bytes.length; i++) {
-    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
-    bytes[i] = seed & 0xff;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    bytes[i] = ((t ^ (t >>> 14)) >>> 24) & 0xff;
   }
   return array;
 }) as typeof crypto.getRandomValues;
