@@ -44,8 +44,10 @@ const OUT_DIR = path.resolve(process.env.SITE_OUT_DIR || "out");
 const SHOTS = path.resolve(process.env.SJ_SHOTS || "shots/staging");
 // A fresh day each run (changes every run), so a previous run's still-open payment page or test booking
 // (which the reservation system rightly protects) never blocks this one.
-const BASE = 12 + 3 * ((Math.floor(Number(process.env.GITHUB_RUN_NUMBER) || Date.now() / 60_000) * 3 + Number(process.env.GITHUB_RUN_ATTEMPT || 1)) % 100);
-const DAY = isoDate(BASE);
+// Three consecutive test days with nothing on them yet (chosen at the start of the run, see pickTestDays):
+// earlier runs' paid bookings and drives stay in staging and are rightly protected.
+let BASE = 12;
+let DAY = isoDate(BASE);
 const startedAt = Date.now();
 
 const results = [];
@@ -267,6 +269,17 @@ async function main() {
     const provider = await api("GET", "/payments/provider-status");
     need(provider.json?.paymentProvider === "stripe-test" && /\(test\)$/.test(String(provider.json?.secretKey)), "The staging Worker is not on Stripe TEST keys. Nothing was done.");
     record("Staging Worker only, Stripe test keys only", "PASS");
+    {
+      const journeys = (await api("GET", "/owner/smart-journey/journeys", { owner: true })).json?.journeys ?? [];
+      const seed = Math.floor(Date.now() / 60_000);
+      for (let k = 0; k < 110; k++) {
+        const base = 12 + 3 * ((seed + k) % 110);
+        const days = [0, 1, 2].map((d) => isoDate(base + d));
+        const held = (await api("GET", `/owner/reservations?from=${days[0]}&to=${days[2]}`, { owner: true })).json?.reservations ?? [];
+        const busy = held.some((r) => r.stage !== "released" && r.stage !== "invalidated") || journeys.some((j) => days.includes(j.date));
+        if (!busy) { BASE = base; DAY = days[0]; break; }
+      }
+    }
     const findPlace = async (q, re) => {
       const list = await api("GET", `/addresses?q=${encodeURIComponent(q)}`);
       const hit = (list.json?.suggestions ?? []).find((x) => re.test(`${x.label} ${x.mainText ?? ""}`));
