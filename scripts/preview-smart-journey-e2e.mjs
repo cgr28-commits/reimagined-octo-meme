@@ -372,7 +372,7 @@ async function main() {
       const after = Number((await payBtn.innerText()).match(/£([\d.]+)/)[1]);
       await card.evaluate((el) => el.scrollIntoView({ block: "center" }));
       await page.screenshot({ path: `${SHOTS}/${engine}-3-chosen.png` });
-      record(`${engine}: optional card beside the normal quote; normal fare by default`, before > after ? "PASS" : "FAIL", `£${before} → £${after} when chosen`);
+      record(`${engine}: optional card beside the normal quote; normal fare by default; total is exactly the Smart Journey fare`, before > after && Number.isInteger(after) ? "PASS" : "FAIL", `£${before} → £${after} when chosen`);
       if (!payToo) {
         await context.close();
         return null;
@@ -487,11 +487,11 @@ async function main() {
 
     // A normal booking still works with reservations enforced; a clash is refused.
     const qn = (await api("POST", "/quote/calculate", { body: { ...quoteBody("11:00"), outboundDate: isoDate(BASE + 1) } })).json;
-    const normalBody = (ref) => ({ ...T, ...API_JOURNEY.top, smartJourneyOffer: undefined, quoteReceipt: qn.quoteReceipt, acceptedFinalAmountGbp: Math.round((qn.amount + EXTRAS) * 100) / 100, amount: qn.amount, booking: { ...T.booking, ...API_JOURNEY.booking, tripDate: isoDate(BASE + 1), tripTime: "11:00", customerName: ref, customerEmail: `${String(T.booking.customerEmail || TESTER).split("@")[0]}+sj${++customerNo}@${String(T.booking.customerEmail || TESTER).split("@")[1]}` } });
+    const normalBody = (ref) => ({ ...T, ...API_JOURNEY.top, smartJourneyOffer: undefined, quoteReceipt: qn.quoteReceipt, acceptedFinalAmountGbp: Math.round((Math.round(qn.amount) + EXTRAS) * 100) / 100, amount: qn.amount, booking: { ...T.booking, ...API_JOURNEY.booking, tripDate: isoDate(BASE + 1), tripTime: "11:00", customerName: ref, customerEmail: `${String(T.booking.customerEmail || TESTER).split("@")[0]}+sj${++customerNo}@${String(T.booking.customerEmail || TESTER).split("@")[1]}` } });
     const normals = await Promise.all(["Normal A", "Normal B"].map((n) => api("POST", "/payments", { body: normalBody(n) })));
     const normalOk = normals.filter((r) => r.status === 200).length;
     const normalClash = normals.filter((r) => r.status === 409 && r.json?.code === "reservation_unavailable").length;
-    record("Normal bookings: same journey and price as before; two at the same time → one payment page", normalOk === 1 && normalClash === 1 ? "PASS" : "FAIL", normals.map((r) => `${r.status}${r.json?.code ? ` ${r.json.code}` : ""}${r.json?.serverAmountGbp != null ? ` (server £${r.json.serverAmountGbp}, sent £${Math.round((qn.amount + EXTRAS) * 100) / 100})` : ""}`).join(", "));
+    record("Normal bookings: same journey and price as before; two at the same time → one payment page", normalOk === 1 && normalClash === 1 ? "PASS" : "FAIL", normals.map((r) => `${r.status}${r.json?.code ? ` ${r.json.code}` : ""}${r.json?.serverAmountGbp != null ? ` (server £${r.json.serverAmountGbp}, sent £${Math.round((Math.round(qn.amount) + EXTRAS) * 100) / 100})` : ""}`).join(", "));
 
     // An offer used after it expired (20 minutes).
     const wait = earlyOffer && Date.parse(earlyOffer.expiresAt) - Date.now() + 30_000;

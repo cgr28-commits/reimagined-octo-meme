@@ -28,7 +28,7 @@ import {
   ownerRequestPriceUrl,
 } from "./owner-request-link";
 import { indexEmptyRunCheckout, indexEmptyRunRequest, retryEmptyRunSourceActions } from "./empty-run-dependents";
-import { decideSmartJourneyCheckout, findSmartJourneyOffer, SJ_OFFER_GONE_MESSAGE, type SjCheckoutDecision } from "./smart-journey-offers";
+import { decideSmartJourneyCheckout, findSmartJourneyOffer, shownTransferGbp, SJ_OFFER_GONE_MESSAGE, type SjCheckoutDecision } from "./smart-journey-offers";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { attachCheckout, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
 import { supersedeEarlierCheckouts } from "./supersede-checkout";
@@ -3805,7 +3805,7 @@ async function handlePaymentRequest(
     // Smart Journey replaces only the transfer price; optional extras stay at their normal price.
     const serverFinalAmountGbp =
       smartJourneyCheckout && receiptClaims
-        ? Math.round((standardFinalAmountGbp - receiptClaims.transferAmountGbp + smartJourneyCheckout.amountGbp) * 100) / 100
+        ? Math.round((standardFinalAmountGbp - shownTransferGbp(receiptClaims) + smartJourneyCheckout.amountGbp) * 100) / 100
         : standardFinalAmountGbp;
     // Customer must have been shown/agreed this exact final amount (consent + breakdown).
     // Never silently substitute a recalculated SumUp charge.

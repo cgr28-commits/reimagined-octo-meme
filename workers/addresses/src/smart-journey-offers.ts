@@ -25,6 +25,7 @@
 
 import { matchServedAirportCode } from "../shared/served-airports";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
+import { roundCustomerPayableGbp } from "../shared/gbp";
 import { matchSmartJourneyEnquiry, type SjEnquiryType } from "../shared/smart-journey-match";
 import { bestSmartJourneyOffer, driveKeyOf, priceSmartJourneyLeg, vehicleClassOf, type SjPricedOffer } from "../shared/smart-journey-pricing";
 import { bytesToBase64Url, base64UrlToBytes, hmacSha256, timingSafeEqual, verifyQuoteReceipt, type QuoteReceiptClaims } from "./quote-receipt";
@@ -181,6 +182,15 @@ export function ukOnIreland(label: string, point: { lat: number; lng: number }):
   return uk && onIreland ? { area: "NI" } : {};
 }
 
+/**
+ * The normal transfer price exactly as the customer is shown and charged it: the quote rounds the vehicle fare
+ * to whole pounds (unless it keeps its pence, e.g. the BFS minimum). A Smart Journey fare replaces exactly
+ * this amount, so "£69 instead of £87" means the customer pays £69 more or less nothing else changes.
+ */
+export function shownTransferGbp(r: Pick<QuoteReceiptClaims, "transferAmountGbp" | "preserveBfsMinimumPence">): number {
+  return r.preserveBfsMinimumPence ? Math.round(r.transferAmountGbp * 100) / 100 : roundCustomerPayableGbp(r.transferAmountGbp);
+}
+
 export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps = {}): Promise<{ offer: SjCustomerOffer | null; reason: string }> {
   try {
     if (!(await offersLive(env))) return { offer: null, reason: "off" };
@@ -225,7 +235,8 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
     const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry, settings: built.settings, routes: built.routes, blocked: built.blocked });
     if (result.enquiryBlockedReason) return { offer: null, reason: "blocked" };
 
-    const fare = { normalFareGbp: r.transferAmountGbp, airportChargesGbp: r.airportFixedCostsGbp, vehicle };
+    // The normal fare as the customer sees and pays it (whole pounds unless the fare keeps its pence).
+    const fare = { normalFareGbp: shownTransferGbp(r), airportChargesGbp: r.airportFixedCostsGbp, vehicle };
     const byId = new Map(built.diary.movements.map((m) => [m.id, m]));
     const candidates = result.matches
       .filter((m) => m.pickupMs !== null && m.routes)
