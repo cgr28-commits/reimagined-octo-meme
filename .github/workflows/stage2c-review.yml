@@ -83,18 +83,6 @@ jobs:
           if [ -n "${GOOGLE_PLACES_API_KEY:-}" ]; then printf '%s' "$GOOGLE_PLACES_API_KEY" | (cd workers/addresses && npx wrangler secret put GOOGLE_PLACES_API_KEY -c "$WRANGLER_CONFIG" >/dev/null) && echo "staging address key set"; else echo "no address key secret"; fi
           sleep 20
           curl -s -o /dev/null -w "events/public %{http_code}\n" -H "Origin: https://matni-bespoke-preview.pages.dev" "$URL/events/public"
-      - name: Routing check on staging (why road routes cannot be measured)
-        env:
-          URL: ${{ steps.deploy.outputs.url }}
-        run: |
-          set +e
-          (cd workers/addresses && timeout 60 npx wrangler tail reimagined-octo-meme-bespoke-preview --format json > /tmp/tail.json 2>/dev/null) &
-          sleep 15
-          for t in 11:00 12:00; do curl -s -o /dev/null -w "quote %{http_code}\n" -H "Origin: https://matni-bespoke-preview.pages.dev" -H "Content-Type: application/json" -X POST "$URL/quote/calculate" --data "{\"pickupAddress\":\"Market Square, Lisburn, UK\",\"dropoffAddress\":\"Hill St, Newry, UK\",\"pickupLat\":54.51104,\"pickupLng\":-6.0432,\"dropoffLat\":54.1751,\"dropoffLng\":-6.3402,\"returnJourney\":false,\"journeyMode\":\"one-way\",\"outboundDate\":\"2027-01-27\",\"outboundTime\":\"$t\",\"passengers\":2,\"suitcases\":1,\"quoteProtocol\":\"optional-terminal-access-v4\"}"; done
-          curl -s -o /dev/null -w "runner to OSRM %{http_code}\n" "https://router.project-osrm.org/route/v1/driving/-6.0432,54.51104;-6.3402,54.1751?overview=false"
-          wait
-          grep -io '[^"]*osrm[^"]*' /tmp/tail.json | sort | uniq -c | head -20
-          tr ',' '\n' < /tmp/tail.json | grep -iE 'osrm|hostname|status|category' | sort | uniq -c | head -30
       - name: Build the website against the staging Worker (stays on this runner)
         env:
           PREVIEW_WORKER_ORIGIN: ${{ steps.deploy.outputs.url }}
