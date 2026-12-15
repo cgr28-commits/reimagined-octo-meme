@@ -20,9 +20,9 @@ if (mode === "take") {
   const tables = {};
   for (const { name } of schema.filter((s) => s.type === "table" && s.name !== "d1_migrations" && !STAGING.test(s.name) && !OURS.test(s.name))) {
     const rows = query(`SELECT * FROM "${name}"`).map((r) => {
-      const { closed_as, ...rest } = r; // the one new column; checked separately below
-      if (closed_as) throw new Error(`${name}: closed_as is not empty`);
-      return rest;
+      // The one new column is empty on every existing row; a row that uses it is compared whole.
+      const { closed_as, ...rest } = r;
+      return closed_as ? r : rest;
     });
     tables[name] = { rows: rows.length, hash: hash(rows.map((r) => JSON.stringify(r)).sort()) };
   }
