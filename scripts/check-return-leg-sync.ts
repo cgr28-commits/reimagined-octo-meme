@@ -13,7 +13,10 @@
  *     the index it rebuilds lists both legs (it used to list the outbound only, hiding the return leg
  *     from the Money page, Past jobs and booking history until the index expired again).
  *  8. One-way bookings and bookings without a return record are left alone.
- *  9. No booking's payment fields change.
+ *  9. A return moved across a month end (31 Dec to 4 Jan, outbound already completed; and 31 Jan to
+ *     4 Feb from Edit Booking): the old day clears, the new day lists the return once, the calendar,
+ *     Money page, Past jobs and booking history agree, and the outbound journey is untouched.
+ * 10. No booking's payment fields change (asserted inside 1, 6 and 9).
  * Run: npx tsx scripts/check-return-leg-sync.ts
  */
 import assert from "node:assert/strict";
@@ -245,6 +248,50 @@ async function main() {
     const b2 = (await getPaidBookingRecord(kv(s2), "pi_r1"))!;
     const r = await syncReturnLegTrackingJob(kv(s2), b2, b2, null);
     assert.equal(r.status, "skipped");
+  });
+
+  await check("9. a return moved across a month end: old day clears, new day once, every screen agrees, outbound untouched", async () => {
+    // Outbound travelled on 10 Dec; the return was booked for 31 Dec and is moved to 4 Jan. With the
+    // outbound completed, Edit Booking is closed, so the owner moves it from the return-leg card.
+    const s = new MemoryKV(); at("2026-12-01");
+    const out0 = await make(s, booking({ tripDate: "2026-12-10", returnDate: "2026-12-31" }));
+    at("2026-12-10");
+    await tracking.saveTrackingJob(kv(s), { ...(await legs(s)).out, journeyStatus: "completed", journeyCompletedAt: "2026-12-10T07:10:00Z" } as TrackingJobRecord);
+    await savePaidBookingRecord(kv(s), { ...(await getPaidBookingRecord(kv(s), "pi_r1"))!, outboundCompletedAt: "2026-12-10T07:10:00Z" });
+    at("2026-12-15");
+    const before = (await getPaidBookingRecord(kv(s), "pi_r1"))!;
+    const outBefore = JSON.stringify(await tracking.getTrackingJob(kv(s), out0.token));
+    const { ret } = await legs(s);
+    const r = await handleDriverUpdateBookingRequest(ownerReq("/driver/bookings/update", { token: ret.token, tripDate: "2027-01-04", tripTime: "16:30" }), env(s), null);
+    assert.equal(r.status, 200, `answered ${r.status}`);
+    assert.deepEqual(await onDay(s, "2026-12-31"), [], "the old day (31 Dec) still lists the return");
+    assert.deepEqual(await onDay(s, "2027-01-04"), ["pi_r1:return"], "the new day (4 Jan) must list the return exactly once");
+    assert.equal(JSON.stringify(await tracking.getTrackingJob(kv(s), out0.token)), outBefore, "outbound leg's record changed");
+    const b = (await getPaidBookingRecord(kv(s), "pi_r1"))!;
+    assert.equal(b.tripDate, "2026-12-10", "outbound date overwritten"); assert.equal(b.returnDate, "2027-01-04"); assert.equal(b.returnTime, "16:30");
+    assert.equal(b.outboundCompletedAt, "2026-12-10T07:10:00Z", "outbound completion time changed");
+    assert.equal(money(b), money(before), "payment fields unchanged");
+    const list = async (q: string) => {
+      const res = await handlePaidBookingsListRequest(new Request(`https://x/paid-bookings?${q}`, { headers: { "X-Owner-Key": "k" } }), env(s), null);
+      return ((await res.json()) as { bookings: Array<Record<string, unknown>> }).bookings.filter((x) => x.paymentReference === "pi_r1");
+    };
+    const view = (x?: Record<string, unknown>) => x && JSON.stringify([x.tripDate, x.returnDate, x.returnTime, x.outboundJourneyStatus, x.returnJourneyStatus, x.outboundCompletedAt, x.returnTrackingToken, x.amount]);
+    const moneyPage = await list("mode=upcoming&pastDays=349&futureDays=120&limit=400");
+    const pastJobs = await list("mode=upcoming&pastDays=31&futureDays=1&limit=250");
+    const history = await list("paymentReference=pi_r1");
+    const calendarNew = await list("mode=range&from=2027-01-04&to=2027-01-04");
+    assert.equal((await list("mode=range&from=2026-12-31&to=2026-12-31")).length, 0, "calendar still shows the booking on 31 Dec");
+    assert.equal(calendarNew.length, 1, "calendar must show the booking once on 4 Jan");
+    assert.equal(moneyPage.length, 1, "Money page"); assert.equal(pastJobs.length, 1, "Past jobs");
+    for (const [name, x] of [["Past jobs", pastJobs[0]], ["calendar", calendarNew[0]], ["booking history", history[0]]] as const) assert.equal(view(x), view(moneyPage[0]), `${name} disagrees with the Money page`);
+    assert.equal(moneyPage[0].outboundJourneyStatus, "completed"); assert.equal(moneyPage[0].returnTrackingToken, ret.token, "return leg missing");
+    // A month end inside the year, from Edit Booking (both journeys still to come).
+    const s2 = new MemoryKV(); at("2027-01-10");
+    await make(s2, booking({ tripDate: "2027-01-27", returnDate: "2027-01-31" }));
+    await ownerEdit(s2, { returnDate: "2027-02-04", returnTime: "16:30" });
+    assert.deepEqual(await onDay(s2, "2027-01-31"), [], "the old day (31 Jan) still lists the return");
+    assert.deepEqual(await onDay(s2, "2027-02-04"), ["pi_r1:return"], "the new day (4 Feb) must list the return exactly once");
+    assert.deepEqual(await onDay(s2, "2027-01-27"), ["pi_r1:outbound"], "outbound day changed");
   });
 
   if (failures) { console.log(`\n${failures} check(s) FAILED`); process.exit(1); }
