@@ -381,7 +381,13 @@ async function main() {
       need(/^cs_test_/.test(checkoutId), "the payment page is not a Stripe TEST session");
       const label = await payOnCardPage(page);
       await page.waitForURL(/booking-confirmed/, { timeout: 90_000 });
-      await page.getByRole("heading", { name: /Thank You for Your Booking/i }).waitFor({ timeout: 60_000 });
+      try {
+        await page.getByRole("heading", { name: /Thank You for Your Booking/i }).waitFor({ timeout: 60_000 });
+      } catch {
+        await page.screenshot({ path: `${SHOTS}/${engine}-4-return-page.png`, fullPage: true }).catch(() => undefined);
+        const seenText = (await page.locator("body").innerText().catch(() => "")).replace(/\s+/g, " ").replace(/\S+@\S+/g, "[email]").slice(0, 500);
+        throw new Stop(`paid, but the return page did not show the confirmation: ${seenText}`);
+      }
       await page.screenshot({ path: `${SHOTS}/${engine}-4-confirmed.png`, fullPage: true });
       const text = await page.locator("main").innerText();
       record(`${engine}: paid with Stripe's test card; booking confirmed`, /Thank You/i.test(text) ? "PASS" : "FAIL", `card page button "${label}"`);
