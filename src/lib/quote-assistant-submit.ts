@@ -1,3 +1,4 @@
+import { isTestBookingsBackend } from "@/lib/preview-notifications";
 import { AIRPORTS, SITE, isVehicleEnquiryOnly, isVehicleRequestQuote } from "@/lib/data";
 import {
   isValidEmailAddress,
@@ -125,6 +126,7 @@ async function submitQuoteViaWeb3Forms(
   text: string,
   html: string,
 ): Promise<boolean> {
+  if (isTestBookingsBackend()) return false; // staging/preview builds never email the live inbox
   if (!WEB3FORMS_ACCESS_KEY) {
     return false;
   }

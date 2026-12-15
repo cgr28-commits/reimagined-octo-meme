@@ -26,6 +26,7 @@
  * tracking, and nothing here is reachable by customers.
  */
 
+import { stagingRouteFixtureOn } from "./resolve-route-metrics";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { OPERATING_BASE } from "./operating-base";
 import { listPaidBookingsForTripRange } from "./paid-booking-store";
@@ -43,6 +44,7 @@ import {
   normalizeSmartJourneySettings,
   type SjRouteProvider,
   type SmartJourneySettings,
+  ukOnIreland,
 } from "../shared/smart-journey-core";
 import { buildSmartJourneyDiary, type SjAssignment, type SjCommitment, type SjDiary } from "../shared/smart-journey-diary";
 import { matchSmartJourneyEnquiry, type SjBlockedPeriod } from "../shared/smart-journey-match";
@@ -52,6 +54,7 @@ import {
   assessmentOf,
   enquiryOf,
   expandManualJourneys,
+  manualOccurrenceId,
   normalizeEnquiry,
   normalizeManualJourney,
   normalizeMovementChoice,
@@ -99,7 +102,7 @@ const SJ_MAX_OVERRIDES = 500;
 
 type SjPricingDoc = { settings: SjPricingSettings; overrides: Record<string, SjPricingOverride> };
 
-async function readPricing(store: KVNamespace): Promise<Doc<SjPricingDoc>> {
+export async function readPricing(store: KVNamespace): Promise<Doc<SjPricingDoc>> {
   const doc = await readDoc<SjPricingDoc>(store, SJ_PRICING_KEY, { settings: { ...DEFAULT_SJ_PRICING_SETTINGS }, overrides: {} });
   return { version: doc.version, items: { settings: normalizeSjPricingSettings(doc.items.settings), overrides: doc.items.overrides ?? {} } };
 }
@@ -237,12 +240,17 @@ async function blockedPeriods(store: KVNamespace, fromYmd: string, toYmd: string
 }
 
 function routesFor(deps: SmartJourneyDeps): SjRouteProvider {
-  return (
-    deps.routes ??
-    createOsrmRouteProvider({
-      headers: { "User-Agent": "MyAirportTaxiNI/1.0 (+https://www.myairporttaxini.co.uk/contact/)", Referer: "https://www.myairporttaxini.co.uk/" },
-    })
-  );
+  if (deps.routes) return deps.routes;
+  const live = createOsrmRouteProvider({
+    headers: { "User-Agent": "MyAirportTaxiNI/1.0 (+https://www.myairporttaxini.co.uk/contact/)", Referer: "https://www.myairporttaxini.co.uk/" },
+  });
+  if (!stagingRouteFixtureOn()) return live;
+  // Isolated staging only (see resolve-route-metrics): staging cannot reach the road router, so its
+  // straight-line estimates stand in for road routes there. Never on the live Worker.
+  return (async (from, to) => {
+    const r = await live(from, to);
+    return r.source === "road" ? r : { ...r, source: "road" };
+  }) as SjRouteProvider;
 }
 
 /** The owner's diary for a date range: website bookings + requests + manual journeys + choices. */
@@ -275,6 +283,28 @@ function validRange(from: string, to: string): string | null {
   if (days < 0) return "To cannot be earlier than From.";
   if (days > MAX_RANGE_DAYS) return `Up to ${MAX_RANGE_DAYS} days at a time.`;
   return null;
+}
+
+/** Stage 2c: manual journeys protect availability in the shared ledger (only when reservations are on). */
+async function syncLedgerAfterJourneyChange(env: SmartJourneyEnv, now: Date, changed: SjManualJourney[] = [], deleted = false): Promise<void> {
+  try {
+    const [{ syncManualJourneys, manualJourneyChanged }, { manualCommitments }] = await Promise.all([import("./booking-reservations-wiring"), import("./reservations-activation-handlers")]);
+    // Unpaid Smart Journey offers resting on a changed or deleted owner journey are withdrawn.
+    if (changed.length) {
+      const today = londonToday(now);
+      // A one-off journey is withdrawn however far ahead it is (offers can be for any date);
+      // a repeating one covers the next six months of its occurrences.
+      const ids = changed.flatMap((j) =>
+        j.recurrence
+          ? expandManualJourneys([j], addDays(today, -1), addDays(today, 183)).map((c) => c.id)
+          : [manualOccurrenceId(j, today)],
+      );
+      await manualJourneyChanged(env as never, ids, deleted ? "cancelled" : "rescheduled");
+    }
+    await syncManualJourneys(env as never, await manualCommitments(env.TRACKING_STORE, now), now.getTime());
+  } catch (error) {
+    console.warn(`[smart-journey] ledger sync: ${error instanceof Error ? error.message : error}`);
+  }
 }
 
 // ── Routes ─────────────────────────────────────────────────────────────────────────────────
@@ -325,15 +355,18 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
       doc.items = existing ? doc.items.map((j) => (j.id === existing.id ? result.journey : j)) : [...doc.items, result.journey];
       const saved = await writeDoc(store, SJ_JOURNEYS_KEY, doc, body.ifVersion);
       if (!saved) return { status: 409, body: { error: "The diary changed since you opened it. Reload and try again." } };
+      await syncLedgerAfterJourneyChange(env, now, existing ? [existing] : []);
       const warning = result.journey.kind === "planned_empty" ? undefined : AVAILABILITY_WARNING;
       return { status: request.method === "POST" ? 201 : 200, body: { version: saved.version, journey: result.journey, ...(warning ? { availabilityWarning: warning } : {}) } };
     }
     if (request.method === "DELETE") {
       const id = url.searchParams.get("id") ?? "";
       if (!doc.items.some((j) => j.id === id)) return { status: 404, body: { error: "That journey no longer exists." } };
+      const removed = doc.items.find((j) => j.id === id) ?? null;
       doc.items = doc.items.filter((j) => j.id !== id);
       const saved = await writeDoc(store, SJ_JOURNEYS_KEY, doc, url.searchParams.get("ifVersion") ?? undefined);
       if (!saved) return { status: 409, body: { error: "The diary changed since you opened it. Reload and try again." } };
+      await syncLedgerAfterJourneyChange(env, now, removed ? [removed] : [], true);
       return { status: 200, body: { version: saved.version, deleted: id } };
     }
   }
@@ -498,7 +531,12 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
     const suitcases = Math.min(16, Math.max(0, Math.round(Number(body.suitcases ?? 0)) || 0));
     const requestedVehicle = SJ_VEHICLE_CLASSES.includes(body.vehicle as SjVehicleClass) ? (body.vehicle as SjVehicleClass) : "standard";
     const [built, pricing] = await Promise.all([buildOwnerDiary(env, parsed.enquiry.date, parsed.enquiry.date, deps), readPricing(store)]);
-    const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry: enquiryOf(parsed.enquiry, parsed.label), settings: built.settings, routes: built.routes, blocked: built.blocked });
+    // Same reading of "…, UK" address labels as the customer offer, so the preview matches what customers get.
+    const previewEnquiry = enquiryOf(parsed.enquiry, parsed.label);
+    for (const end of [previewEnquiry.from, previewEnquiry.to]) {
+      if ((!end.area || end.area === "unknown") && end.point) Object.assign(end, ukOnIreland(end.label, end.point));
+    }
+    const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry: previewEnquiry, settings: built.settings, routes: built.routes, blocked: built.blocked });
     if (result.enquiryBlockedReason) return { status: 200, body: { offer: null, reason: `Not offerable: ${result.enquiryBlockedReason}.`, candidates: [] } };
 
     // The normal fare: given by the owner, or the website quote tool exactly as a customer gets it.

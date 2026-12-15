@@ -1,3 +1,4 @@
+import { readSmartJourneyFields } from "../shared/smart-journey-booking";
 import { removeFlightyFlightEvents } from "./flighty-calendar";
 /**
  * Paid booking refund / cancellation — extends the existing SumUp refund pipeline.
@@ -242,6 +243,16 @@ async function persistRecord(
       previousReturnDate: existing?.returnDate,
     }),
   );
+  // Shared reservations (Stage 2c): a cancellation or a new time updates the ledger and withdraws
+  // Smart Journey offers resting on this booking. Never blocks the change.
+  if (existing) {
+    try {
+      const { bookingChanged } = await import("./booking-reservations-wiring");
+      await bookingChanged(env as never, existing, record);
+    } catch {
+      // Fail-open: the booking change stands.
+    }
+  }
   const becameCancelled =
     record.operationalStatus === "cancelled" && existing?.operationalStatus !== "cancelled";
   if (becameCancelled && env.TRACKING_STORE) {
@@ -2532,6 +2543,8 @@ export async function savePaidBookingRecordFromConfirm(input: {
       : {}),
     // Empty Run special price: kept for the owner's records (validated; absent on other bookings).
     ...readEmptyRunBookingFields(input.booking),
+    // Smart Journey fare (Stage 2c): validated; absent on other bookings.
+    ...readSmartJourneyFields(input.booking),
     ...(typeof input.booking.outboundFare === "number" &&
     Number.isFinite(input.booking.outboundFare) &&
     input.booking.outboundFare > 0 &&

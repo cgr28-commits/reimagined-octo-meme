@@ -14,6 +14,7 @@
  *  I6  Nothing here issues a refund.
  */
 
+import { attachCheckout, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
 import { stripeActiveFor, type PaymentProviderEnv } from "./payment-provider";
 import {
   createStripeCheckoutSession,
@@ -241,6 +242,13 @@ export async function startBespokeCheckout(
   // released; the retry uses the SAME checkout reference, and Stripe's idempotency
   // key returns the same session (I1).
   const site = siteOrigin(env);
+  // Shared reservations (Stage 2c): claim the time before the payment page exists (off in production
+  // until approved). A retry with the same checkout reference reuses the same claim.
+  const reservationBooking = buildBespokeBookingDetails(begun.record);
+  const reservation = await reserveForCheckout(env as never, { booking: reservationBooking, reference: attempt.checkoutReference, channel: "bespoke" });
+  if (!reservation.ok) return fail(409, "reservation_unavailable", reservation.message);
+  const reservedPageSeconds = reservation.payableMinutes ? reservation.payableMinutes * 60 : undefined;
+  let reservedPayableUntilMs: number | null = null;
   type CreateOutcome = { ok: true; checkoutId: string; paymentUrl: string } | { ok: false; error: string };
   let created: CreateOutcome;
   try {
@@ -258,7 +266,9 @@ export async function startBespokeCheckout(
             manualCapture: false, // approved: charge immediately
             siteOrigin: site,
             metadata: { bespoke_reference: reference, quote_version: String(attempt.quoteVersion), attempt_id: attempt.attemptId },
+            ...(reservedPageSeconds ? { expiresInSeconds: reservedPageSeconds } : {}),
           });
+          reservedPayableUntilMs = session.expiresAtMs ?? null;
           return { ok: true, checkoutId: session.checkoutId, paymentUrl: session.paymentUrl };
         } catch (error) {
           return { ok: false, error: error instanceof Error ? error.message : "checkout_failed" };
@@ -275,11 +285,13 @@ export async function startBespokeCheckout(
   }
   if (!created.ok) {
     // The attempt is kept (not released): a retry re-uses the same reference.
+    await releaseCheckout(env as never, attempt.checkoutReference, "payment page not created");
     console.error("bespoke checkout creation failed", reference, created.error);
     return fail(503, "checkout_failed", "We couldn't start the payment just now. Please try again in a moment.");
   }
 
-  const booking = buildBespokeBookingDetails(begun.record);
+  await attachCheckout(env as never, reservation, created.checkoutId, reservedPayableUntilMs);
+  const booking = reservationBooking;
   await savePendingCheckout(env.TRACKING_STORE!, {
     checkoutId: created.checkoutId,
     checkoutReference: attempt.checkoutReference,

@@ -2,7 +2,7 @@
 # Cloudflare account, with real Stripe in TEST mode. It never touches the live Worker, live storage,
 # live Stripe or the website. Invented bookings only; email and WhatsApp cannot leave the Worker.
 #
-#   update   the version now on main runs on staging, the database update is applied while it is
+#   update   the version that is live (LIVE_REF) runs on staging, the database update is applied while it is
 #            running, every existing row is compared, and the old version is tested again after it
 #   stripe   adds the Stripe TEST key from the protected "staging" environment. The owner decides
 #            which branches may use it; without it, payments use a stand-in and the log says so
@@ -33,6 +33,9 @@ env:
   CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
   CONFIG: wrangler.incident-staging.toml
   DB: dashboard-staging-drivers
+  # The Worker version customers are using, which is not always the newest on main: #1197 (0b800c8) is on main
+  # but its Worker deployment failed on 15 Dec 2026. Update this when a Worker deployment succeeds.
+  LIVE_REF: dee40c455d2e9bf19e0b7f5539b0e766a4e501ad
 
 jobs:
   update:
@@ -43,7 +46,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ env.LIVE_REF }}
           path: previous
       - uses: actions/setup-node@v4
         with:
@@ -59,7 +62,7 @@ jobs:
           grep -q '^crons = \[\]' "$CONFIG"
           if grep -v '^[[:space:]]*#' "$CONFIG" | grep -q send_email; then exit 1; fi
       - run: npm ci --prefix workers/addresses && npm ci --prefix previous/workers/addresses
-      - name: Run the version now on main (staging account only)
+      - name: Run the version that is live now (staging account only)
         working-directory: previous/workers/addresses
         run: |
           set -euo pipefail
@@ -70,7 +73,10 @@ jobs:
           printf '%s' "$KEY" | npx wrangler secret put OWNER_ACCESS_KEY -c $CONFIG
           sed 's/matni-dashboard-staging\\\./matni-incident-staging-prev\\./' ../../../scripts/staging-cloud-test.ts > ../../scripts/staging-cloud-test.ts
       - name: Old version, before the database update
-        run: STAGING_URL="$PREV_URL" STAGING_OWNER_KEY="$PREV_KEY" npx --yes tsx@4 previous/scripts/staging-cloud-test.ts | tee /tmp/old-before.txt || true
+        run: |
+          # A new password takes a minute to reach every Cloudflare location.
+          OK=0; for i in $(seq 1 60); do if [ "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Owner-Key: $PREV_KEY" "$PREV_URL/owner/driver-jobs")" = 200 ]; then OK=$((OK+1)); else OK=0; fi; [ $OK -ge 8 ] && break; sleep 3; done
+          STAGING_URL="$PREV_URL" STAGING_OWNER_KEY="$PREV_KEY" npx --yes tsx@4 previous/scripts/staging-cloud-test.ts | tee /tmp/old-before.txt || true
       - name: Fingerprint, update the database, fingerprint again
         working-directory: workers/addresses
         run: |
@@ -202,7 +208,8 @@ jobs:
           set -uo pipefail
           KEY="$(openssl rand -hex 32)"; echo "::add-mask::$KEY"
           # From an empty folder: the repository's own config names the live account.
-          (mkdir -p "$RUNNER_TEMP/empty" && cd "$RUNNER_TEMP/empty" && printf '%s' "$KEY" | npx --yes wrangler@3.109.0 secret put OWNER_ACCESS_KEY --name matni-incident-staging-prev)
+          mkdir -p "$RUNNER_TEMP/empty"
+          for TRY in 1 2 3 4 5; do (cd "$RUNNER_TEMP/empty" && printf '%s' "$KEY" | npx --yes wrangler@3.109.0 secret put OWNER_ACCESS_KEY --name matni-incident-staging-prev) && break; [ $TRY = 5 ] && exit 1; sleep 20; done
           sed 's/matni-dashboard-staging\\\./matni-incident-staging-prev\\./' scripts/staging-cloud-test.ts > /tmp/staging-cloud-test.ts
           STAGING_URL="${API/matni-incident-staging/matni-incident-staging-prev}" STAGING_OWNER_KEY="$KEY" npx tsx /tmp/staging-cloud-test.ts
       - name: Result

@@ -377,20 +377,23 @@ function main() {
     ok("privacy: a reservation holds references, times, driver and vehicle keys only — no names, emails, phone numbers or addresses");
   }
 
-  // ── Dormant: nothing in booking, payment or cancellation uses it yet ───────────────────
+  // ── Stage 2c: booking channels use it only through the one wiring module ───────────────
   {
     const users = execSync('grep -rlE "booking-reservations" src workers/addresses/src shared --include=*.ts --include=*.tsx || true', { encoding: "utf8" })
       .split("\n")
       .filter(Boolean)
       .filter((f) => !/shared\/booking-reservations\.ts$/.test(f))
       .sort();
+    // Only the wiring module talks to the ledger; every channel calls the wiring.
+    const direct = execSync('grep -rlE "reservationLedger\\(" workers/addresses/src --include=*.ts || true', { encoding: "utf8" }).split("\n").filter(Boolean).sort();
     assert.deepEqual(
-      users,
-      ["workers/addresses/src/booking-reservations-do.ts", "workers/addresses/src/booking-reservations-handlers.ts", "workers/addresses/src/index.ts"],
-      "only the ledger itself and the owner's read-only view use it in Stage 2a",
+      direct,
+      ["workers/addresses/src/booking-reservations-do.ts", "workers/addresses/src/booking-reservations-handlers.ts", "workers/addresses/src/booking-reservations-wiring.ts", "workers/addresses/src/smart-journey-offers.ts"],
+      "only the ledger, the owner's view, the wiring and the offer (to read the diary version) call the ledger",
     );
+    assert.ok(users.includes("workers/addresses/src/booking-reservations-wiring.ts"));
     const index = readFileSync("workers/addresses/src/index.ts", "utf8");
-    assert.equal((index.match(/from "\.\/booking-reservations/g) ?? []).length, 2, "index.ts only registers the class and the owner view");
+    assert.equal((index.match(/from "\.\/booking-reservations/g) ?? []).length, 3, "index.ts registers the class, the owner view and the wiring");
     assert.ok(!/reservationLedger\(/.test(index), "index.ts never calls the ledger directly");
     const handlers = readFileSync("workers/addresses/src/booking-reservations-handlers.ts", "utf8");
     assert.match(handlers, /if \(!ownerAuthorized\(request, env\)\) return \{ status: 401/);
@@ -399,7 +402,7 @@ function main() {
     for (const f of readdirSync("workers/addresses").filter((x) => x.startsWith("wrangler") && x.endsWith(".toml"))) {
       assert.ok(!/RESERVATIONS_TEST_CLOCK/.test(readFileSync(`workers/addresses/${f}`, "utf8")), `${f} never enables the test clock`);
     }
-    ok("dormant: no checkout, payment or cancellation code calls it; the only route is the owner's read-only view; no config enables the test clock");
+    ok("only the wiring module claims time for booking channels; the owner view only lists; no config enables the test clock");
   }
 
   // ── Every Worker config's entry file exports every Durable Object class it binds ─────────

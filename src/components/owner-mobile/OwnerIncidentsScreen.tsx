@@ -185,13 +185,13 @@ function DetailScreen({ ownerKey, id, onBack, onChanged, onToast, onRecordAgain 
   }, [ownerKey, id]);
   useEffect(() => { void load(); }, [load]);
 
-  // A refund usually settles within seconds, so keep asking for a couple of minutes while the screen is open.
+  // Stripe can take seconds or days. Ask every 10 seconds for 2 minutes, then once a minute, while the screen is open.
   const waiting = incident?.refundState === "pending" || incident?.refundState === "unconfirmed";
   useEffect(() => {
     if (!waiting) return;
-    let left = 12;
+    let asked = 0;
     const timer = setInterval(() => {
-      if (left-- <= 0) return clearInterval(timer);
+      if (++asked > 12 && asked % 6 !== 0) return;
       void ownerIncidents.detail(ownerKey, id).then((r) => setIncident((now) => (now && now.refundState === r.incident.refundState ? now : r.incident))).catch(() => undefined);
     }, 10_000);
     return () => clearInterval(timer);

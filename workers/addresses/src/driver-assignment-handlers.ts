@@ -680,6 +680,19 @@ export async function handleDriverAssignmentResponseRequest(
 
   await saveTrackingJob(env.TRACKING_STORE, record);
 
+  // Shared reservations (Stage 2c): an accepted job is now that driver's time, not the owner's.
+  if (action === "accept" && record.paymentReference && record.assignedDriverName && paidBookingStoreConfigured(env.TRACKING_STORE)) {
+    try {
+      const paidRecord = await getPaidBookingRecord(env.TRACKING_STORE, record.paymentReference);
+      if (paidRecord) {
+        const { driverAssigned } = await import("./booking-reservations-wiring");
+        await driverAssigned(env as never, paidRecord, record.journeyLeg === "return" ? "return" : "outbound", record.assignedDriverName);
+      }
+    } catch {
+      // Fail-open: the driver's acceptance stands.
+    }
+  }
+
   if (action === "accept") {
     // Email the customer their driver's first name, mobile and partial reg.
     // Never blocks the driver's accept: failures are logged only.

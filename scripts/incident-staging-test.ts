@@ -124,9 +124,9 @@ async function main() {
     const bad = await settles(id, "failed"); const s = await stripeNow(b.ref); console.log(`      Stripe: ${s.refunds.map((x) => x.status).join()}, its refunded total is now ${s.refunded}`);
     assert.equal(bad.money.refunded, 0); assert.equal(bad.refunds.at(-1).status, "failed"); assert.match(JSON.stringify(bad.report), /did not reach the customer/); assert.equal(s.refunds.length, 1, "nothing re-sent by itself");
     assert.equal((await refund(id, seq)).status, 409, "the old button can't send it again"); await until(b.ref, (x) => x.booking.amountRefunded === 0);
-await sleep(95_000); const next = (await detail(id)).decisionSeq; const again = await patiently(() => refund(id, next)); assert.equal(again.status, 409); assert.match(again.body.error, /Stripe won't send another refund to this card/);
+    await sleep(95_000); const next = (await detail(id)).decisionSeq; const again = await patiently(() => refund(id, next)); assert.equal(again.status, 409); assert.match(again.body.error, /Stripe won't send another refund to this card/);
     const left = await detail(id); assert.equal(left.refundState, "failed"); assert.equal(left.refundNeedsAnotherWay, true); assert.equal(left.money.refunded, 0); assert.equal((await stripeNow(b.ref)).refunds.length, 1, "no second refund");
-    const rs = await Promise.all([1, 2, 3, 4].map(() => refund(id, next))); assert.ok(rs.every((x) => x.status !== 200 || x.body.refund.alreadyRefunded), "repeats send nothing"); assert.equal((await stripeNow(b.ref)).refunds.length, 2, "one retry, one new refund");
+    const rs = await Promise.all([1, 2, 3, 4].map(() => refund(id, next))); assert.ok(rs.every((x) => x.status !== 200), "repeats send nothing"); assert.equal((await stripeNow(b.ref)).refunds.length, 1, "still one refund in Stripe");
   });
 
   await test("Revolut Pay: paid and refunded, status follows Stripe, over-refund and duplicates refused", async () => {

@@ -141,6 +141,13 @@ EMAIL_CENTRE_LIVE_TYPES = "event_quotation,event_confirmation"
 EMAIL_CENTRE_TEST_HOOKS = "1"
 EMAIL_CENTRE_ALLOWLIST = "REPLACE_WITH_TESTER_EMAIL"
 PAYMENT_PROVIDER = "stripe-test"
+# Smart Journey Stage 2c, staging only: shared reservations enforced and Smart Journey offers
+# allowed (the owner's switch and Smart Journey's own switch still apply). The live Worker leaves
+# both unset, so reservations stay off and no offer can ever be made there until approved.
+BOOKING_RESERVATIONS_MODE = "enforce"
+SMART_JOURNEY_OFFERS = "1"
+# Staging cannot reach the public road router; with a Stripe TEST key only, unmeasurable routes use the straight-line estimate.
+STAGING_ROUTE_FIXTURE = "1"
 # Comma-separated tester inboxes. Replace before deploy; only these can pay with Stripe test cards.
 STRIPE_TEST_EMAILS = "REPLACE_WITH_TESTER_EMAIL"
 # Bespoke emails are skipped for every other address.

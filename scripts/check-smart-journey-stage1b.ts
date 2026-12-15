@@ -362,6 +362,7 @@ async function main() {
       "./main-quote-pricing", // Stage 2b preview: reads the normal website fare (never changes it)
       "./operating-base",
       "./paid-booking-store", // read
+      "./resolve-route-metrics", // Stage 2c: the isolated-staging road-route flag only (read)
       "./short-notice-store", // read
       "./smart-ops-store", // read
       "./tracking-store", // read
