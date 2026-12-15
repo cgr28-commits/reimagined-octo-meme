@@ -440,7 +440,7 @@ async function main() {
     // The normal quote is untouched: the quote handler never calls Smart Journey.
     assert.ok(!/smart-journey-offers|findSmartJourneyOffer/.test(src("workers/addresses/src/quote-handlers.ts")), "the normal instant quote never calls Smart Journey");
     assert.match(index, /new Promise<\{ offer: null; reason: string \}>\(\(resolve\) => setTimeout\(\(\) => resolve\(\{ offer: null, reason: "timeout" \}\), 8000\)\)/, "offers time out to 'no offer'");
-    assert.match(index, /return new Response\(JSON\.stringify\(\{ offer: found\.offer \}\)/, "customers never see why there was no offer");
+    assert.match(index, /const sjOut = ownerAuthorized\(request, env\) \? \{ offer: found\.offer, reason: found\.reason \} : \{ offer: found\.offer \};/, "customers never see why there was no offer (owner key only)");
     ok("wiring: every channel reserves; one confirmation; all change paths notify; the normal quote is untouched");
   }
 

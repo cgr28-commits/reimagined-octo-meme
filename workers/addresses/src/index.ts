@@ -5896,7 +5896,9 @@ export default {
             new Promise<{ offer: null; reason: string }>((resolve) => setTimeout(() => resolve({ offer: null, reason: "timeout" }), 8000)),
           ])
         : { offer: null, reason: "invalid" };
-      return new Response(JSON.stringify({ offer: found.offer }), {
+      // Customers never see why there was no offer; the owner key (testing) does.
+      const sjOut = ownerAuthorized(request, env) ? { offer: found.offer, reason: found.reason } : { offer: found.offer };
+      return new Response(JSON.stringify(sjOut), {
         status: 200,
         headers: { ...corsHeaders(origin), "Content-Type": "application/json", "Cache-Control": "no-store" },
       });
