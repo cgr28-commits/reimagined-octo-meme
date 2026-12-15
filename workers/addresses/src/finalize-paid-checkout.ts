@@ -55,6 +55,7 @@ import { paidConfirmationRoutesToEmailCentre, sendPaidConfirmationViaEmailCentre
 import { emailCentreDeps as emailCentreDepsFor } from "./email-centre-wiring";
 import { redeemPromoForPaidBooking } from "./promo-checkout";
 import { notifyOwnerPush } from "./owner-push";
+import { confirmPaid } from "./booking-reservations-wiring";
 import { maybeUploadPaidBookingAdsConversion } from "./paid-booking-ads-conversion";
 import {
   PAYMENT_METHOD_DEPOSIT_CASH,
@@ -631,6 +632,24 @@ async function finalizePaidCheckoutOnce(input: {
           : {}),
       })
     : undefined;
+
+  // Shared reservations (Stage 2c): this payment confirms its claim (this function runs once per
+  // payment). A paid booking is never refused here; a clash or late payment is sent to the owner.
+  if (paymentReference && !pendingForAudit?.isRefundTest) {
+    const reservations = await confirmPaid(env as never, {
+      booking: bookingForSave,
+      checkoutReference: pendingForAudit?.checkoutReference ?? "",
+      paymentReference,
+    }).catch(() => null);
+    if (reservations?.conflicts.length) {
+      await notifyOwnerPush(env as never, {
+        category: "bookings",
+        title: "Check this booking's time",
+        body: reservations.conflicts.join("; ").slice(0, 140),
+        url: "/owner/?ui=mobile#bookings",
+      }).catch(() => undefined);
+    }
+  }
 
   if (
     depositSnapshot?.paymentMethod === "DEPOSIT_CARD_BALANCE" &&

@@ -117,6 +117,11 @@ export type PaymentCheckoutRequest = {
    */
   promoCode?: string;
   /**
+   * Smart Journey (Stage 2c): the signed optional fare the customer chose. The Worker checks it
+   * again and charges the offer's price; the browser never sets that price.
+   */
+  smartJourneyOffer?: string;
+  /**
    * Homepage / normal website instant quote only. Worker ignores this on
    * Personal Quotes, Quick Quotes, saved quotes, short-notice, A2A tokens.
    * Do not send client percent/minimum/deposit — Worker recalculates.
@@ -390,6 +395,7 @@ export async function createPaymentCheckout(
       ...(request.a2aQuoteToken ? { a2aQuoteToken: request.a2aQuoteToken } : {}),
       ...(request.a2aQuoteToken && request.quoteFlightDetails ? { quoteFlightDetails: request.quoteFlightDetails } : {}),
       ...(request.personalQuoteCode ? { personalQuoteCode: request.personalQuoteCode } : {}),
+      ...(request.smartJourneyOffer ? { smartJourneyOffer: request.smartJourneyOffer } : {}),
       ...(request.quickQuoteId ? { quickQuoteId: request.quickQuoteId } : {}),
       ...(request.savedQuoteToken ? { savedQuoteToken: request.savedQuoteToken } : {}),
       ...(typeof request.standardWebsiteAmount === "number"
@@ -486,6 +492,15 @@ export async function createPaymentCheckout(
       const unavailable = new Error(message) as PaymentVehicleUnavailableError;
       unavailable.code = "vehicle_unavailable";
       throw unavailable;
+    }
+    if (response.status === 409 && (payload as { code?: unknown }).code === "smart_journey_unavailable") {
+      const gone = new Error(
+        typeof (payload as { error?: unknown }).error === "string"
+          ? String((payload as { error: string }).error)
+          : "Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.",
+      ) as Error & { code: string };
+      gone.code = "smart_journey_unavailable";
+      throw gone;
     }
     if (
       response.status === 409 &&

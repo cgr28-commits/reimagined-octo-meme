@@ -21,7 +21,30 @@ import {
   type RouteResolveOutcome,
   type TripRouteMetricsLike,
 } from "../shared/route-metrics-resolver";
-import { fetchRoadTripRouteMetrics } from "../../../src/lib/trip-route";
+import { estimateTripRouteMetrics, fetchRoadTripRouteMetrics } from "../../../src/lib/trip-route";
+
+/**
+ * Isolated staging only. The staging Cloudflare account cannot reach the public road router
+ * (the live Worker can), so Stage 2c's end-to-end test could not get a quote there. When the
+ * staging config sets STAGING_ROUTE_FIXTURE = "1" AND the Worker holds a Stripe TEST key, a road
+ * route that cannot be measured falls back to the straight-line estimate. Never active on the
+ * live Worker: wrangler.toml never sets the flag (guarded by check-smart-journey-stage2c) and the
+ * live Stripe key is not a test key.
+ */
+let stagingRouteFixture = false;
+export function configureStagingRouteFixture(env: { STAGING_ROUTE_FIXTURE?: string; STRIPE_SECRET_KEY?: string } | undefined): void {
+  stagingRouteFixture =
+    env?.STAGING_ROUTE_FIXTURE === "1" && String(env?.STRIPE_SECRET_KEY ?? "").trim().startsWith("sk_test_");
+}
+export function stagingRouteFixtureOn(): boolean {
+  return stagingRouteFixture;
+}
+export async function roadRouteMetrics(oLat: number, oLng: number, dLat: number, dLng: number) {
+  const measured = await fetchRoadTripRouteMetrics(oLat, oLng, dLat, dLng);
+  if (measured || !stagingRouteFixture) return measured;
+  const estimate = estimateTripRouteMetrics(oLat, oLng, dLat, dLng);
+  return estimate ? { ...estimate, source: "osrm" as const } : null;
+}
 
 export type WorkerRouteMetricsEnv = {
   googlePlacesApiKey?: string;
@@ -154,7 +177,7 @@ export async function resolveWorkerTripRouteMetrics(options: {
     dropoffLng: options.dropoffLng,
     geocode,
     resolvePlaceId,
-    fetchRouteMetrics: fetchRoadTripRouteMetrics,
+    fetchRouteMetrics: roadRouteMetrics,
   });
 
   if (outcome.ok) return outcome.metrics;
@@ -180,7 +203,7 @@ export async function resolveWorkerTripRouteMetrics(options: {
       },
       {
         geocode,
-        fetchRouteMetrics: fetchRoadTripRouteMetrics,
+        fetchRouteMetrics: roadRouteMetrics,
       },
     );
   }
@@ -221,6 +244,6 @@ export async function resolveWorkerTripRouteMetricsForPayment(options: {
       googlePlacesApiKey: options.googlePlacesApiKey,
       getAddressApiKey: options.getAddressApiKey,
     }),
-    fetchRouteMetrics: fetchRoadTripRouteMetrics,
+    fetchRouteMetrics: roadRouteMetrics,
   });
 }

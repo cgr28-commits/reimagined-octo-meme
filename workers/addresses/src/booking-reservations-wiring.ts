@@ -1,0 +1,391 @@
+/**
+ * Smart Journey Stage 2c: the one place every booking channel uses the shared reservation ledger.
+ *
+ *   reserveForCheckout   before a payment page is created (website quotes, quote links, personal,
+ *                        quick and saved quotes, phone links, A2A, bespoke, short-notice holds)
+ *   attachCheckout       after the page exists: the hold lasts while it can be paid + 15 minutes
+ *   releaseCheckout      the page could not be created, was replaced or was closed
+ *   confirmPaid          in the shared finalisation, exactly once per payment
+ *   bookingChanged       cancelled / rescheduled bookings (and the Smart Journey offers resting on them)
+ *   driverAssigned       another driver accepted a job: the claim moves to them
+ *
+ * Mode (BOOKING_RESERVATIONS_MODE): "off" (default, production until approved) does nothing at all;
+ * "shadow" records claims but never blocks a booking; "enforce" refuses a payment page when the time
+ * is taken or the ledger cannot be reached ("Booking and payment must not proceed if essential
+ * reservation safety checks fail"). Cancellations, reschedules and confirmations never fail because
+ * of the ledger: they log, and the owner is alerted where it matters.
+ */
+
+import { reservationLedger, type ReservationsNamespace } from "./booking-reservations-do";
+import { occupancyClaimsForBooking, OWNER_DRIVER, ledgerKey, type OccupancyClaim } from "../shared/booking-occupancy";
+import type { PaidBookingLikeForJobs } from "../shared/smart-conflict";
+import type { SjCommitment } from "../shared/smart-journey-diary";
+import { expireStripeCheckoutSession, isStripeCheckoutId } from "../shared/stripe-payments";
+import { parseLondonLocalDateTime } from "../shared/uk-time";
+
+export type ReservationsMode = "off" | "shadow" | "enforce";
+
+export type ReservationsEnv = {
+  BOOKING_RESERVATIONS?: ReservationsNamespace;
+  BOOKING_RESERVATIONS_MODE?: string;
+};
+
+/** Payment pages created while reservations are enforced can be paid for this long (owner decision). */
+export const CHECKOUT_PAGE_MINUTES = 30;
+/** Extra time a hold lasts after its payment page stops being payable (owner decision). */
+export const RESERVATION_GRACE_MINUTES = 15;
+
+export const RESERVATION_TAKEN_MESSAGE =
+  "Sorry, that time has just been booked by someone else. Please choose another time, or contact us and we will help.";
+export const RESERVATION_UNAVAILABLE_MESSAGE =
+  "We couldn't confirm availability just now, so no payment has been taken. Please try again in a moment.";
+
+export function reservationsMode(env: ReservationsEnv): ReservationsMode {
+  if (!env.BOOKING_RESERVATIONS) return "off";
+  const m = String(env.BOOKING_RESERVATIONS_MODE ?? "").trim().toLowerCase();
+  return m === "enforce" ? "enforce" : m === "shadow" ? "shadow" : "off";
+}
+
+const checkoutKey = (reference: string, leg: string) => `chk:${reference}:${leg}`;
+const paidKey = (paymentReference: string, leg: string, when: number) => `paid:${paymentReference}:${leg}:${when}`;
+
+export type SmartJourneyClaim = { opportunityId: string; sourceRefs: string[]; ifDriverVersion?: number | null };
+
+export type ReserveOutcome =
+  | { ok: true; mode: ReservationsMode; keys: string[]; payableMinutes: number | null }
+  | { ok: false; mode: ReservationsMode; code: "time_taken" | "unavailable" | "offer_taken" | "offer_changed"; message: string };
+
+type Log = (msg: string) => void;
+const defaultLog: Log = (m) => console.warn(`[reservations] ${m}`);
+
+export async function reserveForCheckout(
+  env: ReservationsEnv,
+  input: {
+    booking: PaidBookingLikeForJobs;
+    reference: string;
+    channel: string;
+    driver?: string | null;
+    stage?: "held" | "requested";
+    /** Requested (short-notice) holds wait for a decision; default: the payment page + grace. */
+    holdMinutes?: number;
+    smartJourney?: SmartJourneyClaim;
+    /** Smart Journey: the whole driver commitment (travel to the passenger, ride, onward travel and margins). */
+    interval?: { startMs: number; endMs: number };
+  },
+  log: Log = defaultLog,
+): Promise<ReserveOutcome> {
+  const mode = reservationsMode(env);
+  if (mode === "off") return { ok: true, mode, keys: [], payableMinutes: null };
+  const claims = occupancyClaimsForBooking(input.booking, { reference: input.reference, driver: input.driver });
+  if (!claims.length) return { ok: true, mode, keys: [], payableMinutes: mode === "enforce" ? CHECKOUT_PAGE_MINUTES : null };
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  const held: string[] = [];
+  const fail = async (code: Extract<ReserveOutcome, { ok: false }>["code"], message: string, detail: string): Promise<ReserveOutcome> => {
+    for (const key of held) await ledger.release({ idempotencyKey: key }, "checkout not started").catch(() => undefined);
+    log(`${mode} ${input.channel} ${input.reference}: ${detail}`);
+    // Shadow mode records what would have happened, but never stops a booking.
+    return mode === "shadow" ? { ok: true, mode, keys: [], payableMinutes: null } : { ok: false, mode, code, message };
+  };
+  const holdMs = (input.holdMinutes ?? CHECKOUT_PAGE_MINUTES + RESERVATION_GRACE_MINUTES) * 60_000;
+  for (const c of claims) {
+    const key = checkoutKey(input.reference, c.leg);
+    const sj = input.smartJourney && c.leg === "outbound" ? input.smartJourney : null;
+    const span = sj && input.interval ? input.interval : { startMs: c.startMs, endMs: c.endMs };
+    try {
+      const r = await ledger.hold({
+        idempotencyKey: key,
+        kind: sj ? "smart_journey" : "booking",
+        driver: c.driver,
+        vehicle: c.vehicle,
+        startMs: span.startMs,
+        endMs: span.endMs,
+        stage: input.stage ?? "held",
+        holdMs,
+        ...(sj ? { opportunityId: sj.opportunityId, sourceRefs: sj.sourceRefs, ifDriverVersion: sj.ifDriverVersion ?? null } : {}),
+      });
+      if (!r.ok) {
+        if (r.code === "opportunity_taken") return fail("offer_taken", "Sorry, that Smart Journey fare has just been taken. Your normal quote is still available.", r.message);
+        if (r.code === "source_changed" || r.code === "diary_changed") return fail("offer_changed", "Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.", r.message);
+        if (r.code === "time_taken") return fail("time_taken", RESERVATION_TAKEN_MESSAGE, r.message);
+        return fail("unavailable", RESERVATION_UNAVAILABLE_MESSAGE, `${r.code}: ${r.message}`);
+      }
+      held.push(key);
+    } catch (error) {
+      return fail("unavailable", RESERVATION_UNAVAILABLE_MESSAGE, error instanceof Error ? error.message : "ledger error");
+    }
+  }
+  return { ok: true, mode, keys: held, payableMinutes: mode === "enforce" ? CHECKOUT_PAGE_MINUTES : null };
+}
+
+/** The payment page exists: tie the hold to it (it lasts while payable + 15 minutes). */
+export async function attachCheckout(env: ReservationsEnv, outcome: ReserveOutcome, checkoutId: string, payableUntilMs: number | null, log: Log = defaultLog): Promise<void> {
+  if (!outcome.ok || !outcome.keys.length) return;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  for (const key of outcome.keys) {
+    await ledger.attach({ idempotencyKey: key }, checkoutId, payableUntilMs).catch((e) => log(`attach ${key}: ${e instanceof Error ? e.message : e}`));
+  }
+}
+
+/** No payment page after all (creation failed, replaced or closed): free the time. */
+export async function releaseCheckout(env: ReservationsEnv, reference: string, reason: string, log: Log = defaultLog): Promise<void> {
+  if (reservationsMode(env) === "off") return;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  for (const leg of ["outbound", "return"]) {
+    await ledger.release({ idempotencyKey: checkoutKey(reference, leg) }, reason).catch((e) => log(`release ${reference}:${leg}: ${e instanceof Error ? e.message : e}`));
+  }
+}
+
+/**
+ * Withdrawn Smart Journey checkouts: their payment pages are closed at once so they can't be paid.
+ * (If one was paid in the same moment, the payment is honoured and the owner is alerted.)
+ */
+async function closePaymentPages(withdrawn: Array<{ checkoutId?: string | null }>, log: Log): Promise<void> {
+  for (const r of withdrawn) {
+    if (!r.checkoutId || !isStripeCheckoutId(r.checkoutId)) continue;
+    await expireStripeCheckoutSession(r.checkoutId).catch((e) => log(`close page ${r.checkoutId}: ${e instanceof Error ? e.message : e}`));
+  }
+}
+
+export type ConfirmSummary = { confirmed: number; late: number; conflicts: string[] };
+
+/**
+ * Exactly once per payment (called from the shared finalisation). A booking paid without a claim
+ * (made before reservations, or on a channel that could not reserve) is recorded so its time is
+ * protected from then on. A payment that arrived after its hold lapsed, or that clashes, is still
+ * honoured: the conflict is returned for the owner.
+ */
+export async function confirmPaid(
+  env: ReservationsEnv,
+  input: { booking: PaidBookingLikeForJobs; checkoutReference: string; paymentReference: string; driver?: string | null },
+  log: Log = defaultLog,
+): Promise<ConfirmSummary> {
+  const summary: ConfirmSummary = { confirmed: 0, late: 0, conflicts: [] };
+  if (reservationsMode(env) === "off") return summary;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  const claims = occupancyClaimsForBooking(input.booking, { reference: input.paymentReference, driver: input.driver });
+  for (const c of claims) {
+    try {
+      const r = (await ledger.confirm({
+        idempotencyKey: checkoutKey(input.checkoutReference, c.leg),
+        paymentReference: input.paymentReference,
+        fallback: { idempotencyKey: paidKey(input.paymentReference, c.leg, c.startMs), kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs },
+      })) as { ok: boolean; outcome?: string; ownerAlert?: boolean };
+      if (r.ok) summary.confirmed++;
+      if (r.outcome === "confirmed_late") summary.late++;
+      if (r.ownerAlert) summary.conflicts.push(`${input.paymentReference} (${c.leg}): ${r.outcome === "confirmed_with_conflict" ? "paid, but the time clashes with another booking" : "paid after its hold lapsed"}`);
+    } catch (error) {
+      log(`confirm ${input.paymentReference}:${c.leg}: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+  return summary;
+}
+
+type BookingSnapshot = PaidBookingLikeForJobs & { paymentReference: string; checkoutReference?: string };
+
+function isCancelled(b: BookingSnapshot | null | undefined): boolean {
+  return Boolean(b && (b.operationalStatus === "cancelled" || b.status === "cancelled" || b.cancelled));
+}
+
+/** Every key a booking's claims may have been stored under. */
+function keysFor(b: BookingSnapshot, claims: OccupancyClaim[]): string[] {
+  const keys = new Set<string>();
+  for (const c of claims) {
+    if (b.checkoutReference) keys.add(checkoutKey(b.checkoutReference, c.leg));
+    keys.add(paidKey(b.paymentReference, c.leg, c.startMs));
+  }
+  return [...keys];
+}
+
+export type ChangeSummary = { released: number; reclaimed: number; offersWithdrawn: number; smartJourneyBookingsAffected: string[] };
+
+/**
+ * A paid booking was cancelled or its times changed. Its old claims are released (and replaced by
+ * new ones for a reschedule), and every unpaid Smart Journey offer or checkout resting on it is
+ * withdrawn. Confirmed Smart Journey bookings keep their agreed price; they are returned for the owner.
+ * Never throws: a cancellation or reschedule must not depend on the ledger.
+ */
+export async function bookingChanged(env: ReservationsEnv, previous: BookingSnapshot | null, current: BookingSnapshot, log: Log = defaultLog): Promise<ChangeSummary> {
+  const summary: ChangeSummary = { released: 0, reclaimed: 0, offersWithdrawn: 0, smartJourneyBookingsAffected: [] };
+  if (reservationsMode(env) === "off" || !previous) return summary;
+  const cancelled = isCancelled(current) && !isCancelled(previous);
+  const before = occupancyClaimsForBooking(previous, { reference: previous.paymentReference });
+  const after = cancelled ? [] : occupancyClaimsForBooking(current, { reference: current.paymentReference });
+  const same = (a: OccupancyClaim[], b: OccupancyClaim[]) => a.length === b.length && a.every((x, i) => x.startMs === b[i].startMs && x.endMs === b[i].endMs && x.vehicle === b[i].vehicle);
+  if (!cancelled && same(before, after)) return summary;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  try {
+    for (const key of keysFor(previous, before)) {
+      const r = (await ledger.release({ idempotencyKey: key }, cancelled ? "booking cancelled" : "booking rescheduled").catch(() => null)) as { ok?: boolean } | null;
+      if (r?.ok) summary.released++;
+    }
+    for (const c of after) {
+      const r = (await ledger.confirm({
+        idempotencyKey: paidKey(current.paymentReference, c.leg, c.startMs),
+        paymentReference: current.paymentReference,
+        fallback: { idempotencyKey: paidKey(current.paymentReference, c.leg, c.startMs), kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs },
+      })) as { ok?: boolean; ownerAlert?: boolean };
+      if (r?.ok) summary.reclaimed++;
+      if (r?.ownerAlert) summary.smartJourneyBookingsAffected.push(`${current.paymentReference} (${c.leg}): new time clashes with another booking`);
+    }
+    // Smart Journey offers name the diary commitment ids: the payment reference and "<ref>:return".
+    for (const sourceRef of new Set(before.map((c) => c.legId))) {
+      const r = await ledger.sourceChanged(sourceRef, cancelled ? "cancelled" : "rescheduled");
+      summary.offersWithdrawn += r.invalidated.length;
+      await closePaymentPages(r.invalidated, log);
+      summary.smartJourneyBookingsAffected.push(...r.confirmedAffected.map((x) => x.paymentReference ?? x.id));
+      if (!cancelled) await ledger.sourceRestored(sourceRef).catch(() => undefined);
+    }
+  } catch (error) {
+    log(`booking change ${current.paymentReference}: ${error instanceof Error ? error.message : error}`);
+  }
+  return summary;
+}
+
+/** Another driver accepted a job: the claim (and any offer resting on the owner's drive) moves. */
+export async function driverAssigned(env: ReservationsEnv, booking: BookingSnapshot, leg: "outbound" | "return", driverName: string, log: Log = defaultLog): Promise<void> {
+  if (reservationsMode(env) === "off") return;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  const claims = occupancyClaimsForBooking(booking, { reference: booking.paymentReference }).filter((c) => c.leg === leg);
+  const driver = ledgerKey(driverName, OWNER_DRIVER);
+  for (const key of keysFor(booking, claims)) {
+    // Another driver drives their own car: the owner's car and the owner are both free again.
+    const vehicle = driver === OWNER_DRIVER ? undefined : `${driver}-car`.slice(0, 60);
+    const r = (await ledger.reassign({ idempotencyKey: key }, { driver, ...(vehicle ? { vehicle } : {}) }).catch(() => null)) as { ok?: boolean; code?: string } | null;
+    if (r && r.ok === false && r.code === "time_taken") log(`reassign ${booking.paymentReference}:${leg} to ${driver}: that driver is already booked`);
+  }
+  for (const c of claims) {
+    const r = await ledger.sourceChanged(c.legId, "reassigned").catch((e) => {
+      log(`reassign offers ${c.legId}: ${e instanceof Error ? e.message : e}`);
+      return null;
+    });
+    if (r) await closePaymentPages(r.invalidated, log);
+  }
+}
+
+// ── Manual journeys and activation ────────────────────────────────────────────────────────────
+
+
+export const MANUAL_SYNC_KEY = "smart-journey:ledger-sync:v1";
+export const MANUAL_SYNC_DAYS = 60;
+/** Commitments that take the owner's time (planned empty drives are available, not taken). */
+const PROTECTING_KINDS = new Set(["external_booking", "personal", "school_run", "repositioning"]);
+
+type StoreEnv = ReservationsEnv & { TRACKING_STORE?: KVNamespace };
+
+/**
+ * External bookings, school runs, personal commitments and repositioning drives protect the owner's
+ * availability: each occurrence over the next 60 days is a confirmed claim in the shared ledger, so
+ * a customer payment for that time is refused. Removed or moved occurrences are released.
+ * Runs when a manual journey changes, and daily to roll the window forward.
+ */
+export async function syncManualJourneys(env: StoreEnv, commitments: SjCommitment[], nowMs: number, log: Log = defaultLog): Promise<{ claimed: number; released: number; clashes: string[] }> {
+  const out = { claimed: 0, released: 0, clashes: [] as string[] };
+  if (reservationsMode(env) === "off" || !env.TRACKING_STORE) return out;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  const previous = ((await env.TRACKING_STORE.get(MANUAL_SYNC_KEY, "json").catch(() => null)) as { keys?: string[] } | null)?.keys ?? [];
+  const wanted = new Map<string, { startMs: number; endMs: number }>();
+  for (const c of commitments) {
+    if (!PROTECTING_KINDS.has(c.kind)) continue;
+    const startMs = parseLondonLocalDateTime(c.date, c.time)?.getTime();
+    if (!startMs || startMs < nowMs - 86_400_000 || startMs > nowMs + MANUAL_SYNC_DAYS * 86_400_000) continue;
+    const minutes = Math.max(15, Math.min(24 * 60, Math.round(c.durationMinutes ?? c.drivingMinutes ?? 60)));
+    const endMs = startMs + minutes * 60_000;
+    if (endMs <= nowMs) continue;
+    // The key includes the time, so a moved occurrence is a new claim and the old one is released.
+    wanted.set(`manual:${c.id}:${startMs}:${endMs}`.slice(0, 160), { startMs, endMs });
+  }
+  for (const key of previous) {
+    if (wanted.has(key)) continue;
+    const r = (await ledger.release({ idempotencyKey: key }, "manual journey changed").catch(() => null)) as { ok?: boolean } | null;
+    if (r?.ok) out.released++;
+  }
+  for (const [key, span] of wanted) {
+    try {
+      const r = (await ledger.confirm({
+        idempotencyKey: key,
+        paymentReference: key,
+        fallback: { idempotencyKey: key, kind: "booking", driver: OWNER_DRIVER, vehicle: "owner-car", startMs: span.startMs, endMs: span.endMs },
+      })) as { ok?: boolean; outcome?: string; ownerAlert?: boolean };
+      if (r?.ok && r.outcome !== "already_confirmed") out.claimed++;
+      if (r?.ownerAlert) out.clashes.push(key);
+    } catch (error) {
+      log(`manual ${key}: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+  await env.TRACKING_STORE.put(MANUAL_SYNC_KEY, JSON.stringify({ keys: [...wanted.keys()], syncedAt: new Date(nowMs).toISOString() }));
+  return out;
+}
+
+export type ActivationReport = {
+  mode: ReservationsMode;
+  dryRun: boolean;
+  paidBookings: { checked: number; claimed: number; clashes: string[] };
+  openPaymentPages: { checked: number; held: number; clashes: string[] };
+};
+
+/**
+ * Before reservations are switched on: every upcoming confirmed booking and every payment page that
+ * could still be paid is put in the ledger, so nothing already agreed can be double-booked.
+ * A dry run counts them and writes nothing. Safe to run more than once.
+ */
+export async function backfillReservations(
+  env: StoreEnv,
+  input: {
+    dryRun: boolean;
+    nowMs: number;
+    paid: Array<BookingSnapshot & { checkoutReference?: string }>;
+    pending: Array<{ checkoutReference: string; checkoutId: string; booking: PaidBookingLikeForJobs; createdAt: string; finalizedAt?: string; supersededAt?: string; checkoutKind?: string; isRefundTest?: boolean }>;
+  },
+): Promise<ActivationReport> {
+  const mode = reservationsMode(env);
+  const report: ActivationReport = { mode, dryRun: input.dryRun, paidBookings: { checked: 0, claimed: 0, clashes: [] }, openPaymentPages: { checked: 0, held: 0, clashes: [] } };
+  const ledger = mode === "off" ? null : reservationLedger(env.BOOKING_RESERVATIONS!);
+  for (const b of input.paid) {
+    if (isCancelled(b) || (b as { isRefundTest?: boolean }).isRefundTest) continue;
+    const claims = occupancyClaimsForBooking(b, { reference: b.paymentReference }).filter((c) => c.endMs > input.nowMs);
+    if (!claims.length) continue;
+    report.paidBookings.checked++;
+    if (input.dryRun || !ledger) continue;
+    const s = await confirmPaid(env, { booking: b, checkoutReference: b.checkoutReference ?? "", paymentReference: b.paymentReference });
+    report.paidBookings.claimed += s.confirmed;
+    report.paidBookings.clashes.push(...s.conflicts);
+  }
+  const STRIPE_PAGE_MS = 23 * 60 * 60_000;
+  for (const p of input.pending) {
+    if (p.finalizedAt || p.supersededAt || p.isRefundTest || p.checkoutKind === "amendment-topup" || p.checkoutKind === "refund-test") continue;
+    const created = Date.parse(p.createdAt);
+    const payableUntilMs = created + STRIPE_PAGE_MS;
+    if (!Number.isFinite(created) || payableUntilMs <= input.nowMs) continue;
+    report.openPaymentPages.checked++;
+    if (input.dryRun || !ledger) continue;
+    for (const c of occupancyClaimsForBooking(p.booking, { reference: p.checkoutReference })) {
+      const r = await ledger
+        .hold({ idempotencyKey: checkoutKey(p.checkoutReference, c.leg), kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs, holdMs: RESERVATION_GRACE_MINUTES * 60_000, payableUntilMs })
+        .catch((e) => ({ ok: false as const, code: "invalid" as const, message: e instanceof Error ? e.message : "error" }));
+      if (r.ok) {
+        report.openPaymentPages.held++;
+        await ledger.attach({ idempotencyKey: checkoutKey(p.checkoutReference, c.leg) }, p.checkoutId, payableUntilMs).catch(() => undefined);
+      } else report.openPaymentPages.clashes.push(`${p.checkoutReference} (${c.leg}): ${r.message}`);
+    }
+  }
+  return report;
+}
+
+/** An owner journey was edited or deleted: unpaid Smart Journey offers resting on it are withdrawn. */
+export async function manualJourneyChanged(env: ReservationsEnv, commitmentIds: string[], change: "cancelled" | "rescheduled", log: Log = defaultLog): Promise<number> {
+  if (reservationsMode(env) === "off") return 0;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  let withdrawn = 0;
+  for (const id of new Set(commitmentIds)) {
+    try {
+      const r = await ledger.sourceChanged(id, change);
+      withdrawn += r.invalidated.length;
+      await closePaymentPages(r.invalidated, log);
+      // An edited journey can carry new offers once rebuilt (it gets a new diary version anyway).
+      if (change === "rescheduled") await ledger.sourceRestored(id);
+    } catch (error) {
+      log(`manual change ${id}: ${error instanceof Error ? error.message : error}`);
+    }
+  }
+  return withdrawn;
+}

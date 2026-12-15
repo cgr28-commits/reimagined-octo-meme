@@ -7,6 +7,7 @@ import {
 } from "../../shared/booking-notifications";
 import { sendViaFormSubmitEmail } from "../../shared/email-delivery";
 import { SITE } from "@/lib/data";
+import { isTestBookingsBackend } from "@/lib/preview-notifications";
 
 const WEB3FORMS_ACCESS_KEY =
   process.env.NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY?.trim() ?? "";
@@ -68,6 +69,7 @@ export async function sendPaidBookingEmailsFromBrowser(
   booking: BookingDetails,
   payment: PaymentConfirmationResult,
 ): Promise<{ customerEmailSent: boolean; ownerEmailSent: boolean }> {
+  if (isTestBookingsBackend()) return { customerEmailSent: false, ownerEmailSent: false };
   const receipt = toReceipt(booking, payment);
   const customerEmail = buildCustomerConfirmationEmail(receipt, "My Airport Taxi NI", {
     trackUrl: payment.trackUrl,
