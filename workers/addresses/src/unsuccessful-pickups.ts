@@ -13,8 +13,9 @@
  */
 import { findTrackingJobsByPaymentReference, getDriverLocationHistory, getTrackingJob, saveTrackingJob } from "./tracking-store";
 import { getPaidBookingRecord, savePaidBookingRecord } from "./paid-booking-store";
-import { amountPaidOf, amountRefundedOf, isUncertainEntry, syncPaidBookingRefundTotalsFromSumUp, type RefundEnv } from "./refund-handlers";
+import { CARD_REFUSED, CARD_REFUSED_TEXT, amountPaidOf, amountRefundedOf, isUncertainEntry, syncPaidBookingRefundTotalsFromSumUp, type RefundEnv } from "./refund-handlers";
 import { withKvRetry } from "./kv-retry";
+import type { StripeRefund } from "./refund-status";
 import { HttpError, auditStatement, corsWithSessionHeader, json, newId, readJson, requireSession, text, type D1Like, type DriverRow } from "./driver-accounts";
 import { calendarEventMatchesTrackingJob, pickStoredCalendarEventIdForLeg } from "../shared/refund-leg-cancel";
 import type { RenderedBrandedEmail } from "../shared/branded-email-template";
@@ -47,8 +48,6 @@ import { buildUnsuccessfulPickupNotice, noticePaymentLine } from "../shared/unsu
 import { buildIncidentReport, refundShortfall, renderIncidentReportPdf, type EmailEvidence, type IncidentReport, type PortalJobFacts, type ProcessorFacts } from "../shared/unsuccessful-pickup-report";
 
 export type UnsuccessfulPickupEnv = RefundEnv & { DRIVER_DB?: unknown };
-
-export type StripeRefund = { id: string; pence: number; status: "pending" | "succeeded" | "failed"; createdMs: number; reason: string };
 
 export type UnsuccessfulPickupDeps = {
   ownerAuthorized: (request: Request) => boolean;
@@ -818,9 +817,6 @@ async function decide(ctx: Ctx, row: Row, body: Record<string, unknown>) {
   if (Number(results[0]?.meta?.changes ?? results[0]?.changes ?? 1) === 0) throw new HttpError(409, "This decision was changed on another screen. Reload and try again.");
 }
 
-const CARD_REFUSED = /previous attempt to refund .* failed/i;
-const CARD_REFUSED_TEXT = "Stripe won't send another refund to this card, because the last one failed. Nothing was sent. Pay the customer another way, for example by bank transfer.";
-
 async function refund(ctx: Ctx, request: Request, row: Row, body: Record<string, unknown>) {
   if (row.state !== "closed") throw new HttpError(409, "Confirm the incident first.");
   if (row.decision !== "partial" && row.decision !== "full") throw new HttpError(409, "Record a partial or full refund decision first.");
@@ -918,7 +914,7 @@ async function refund(ctx: Ctx, request: Request, row: Row, body: Record<string,
   } catch (error) {
     const message = error instanceof Error ? error.message : "The refund did not go through.";
     // Seen in Stripe's test mode: once a refund to a card has failed, Stripe refuses every later one to that card.
-    if (CARD_REFUSED.test(message)) {
+    if (CARD_REFUSED.test(message) || message === CARD_REFUSED_TEXT) {
       await finish("failed", "", "refund_failed", { error: CARD_REFUSED_TEXT, cannotRetry: true });
       throw new HttpError(409, CARD_REFUSED_TEXT);
     }

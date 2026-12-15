@@ -8,6 +8,7 @@
  * fares, deposits, refunds, payments and booking changes still go through the existing
  * screens, which open from here ("full controls") with a back button to this view.
  */
+import { refundProgressLabel } from "../../../shared/refund-status";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import styles from "./OwnerMobile.module.css";
 import {
@@ -173,6 +174,8 @@ type PaymentChip = { label: string; tone: "green" | "amber" | "red" | "grey" };
 function paymentChip(booking: MobilePaidBooking | undefined): PaymentChip {
   if (!booking) return { label: "—", tone: "grey" };
   const status = String(booking.status || "").toLowerCase();
+  const refund = refundProgressLabel(booking.refundProgress);
+  if (refund) return { label: refund, tone: booking.refundProgress?.state === "failed" ? "red" : "amber" };
   if (paidBookingIsCancelled(booking)) return { label: "Cancelled", tone: "grey" };
   if (isOwnerOpsAwaitingPaymentStatus(status)) return { label: "Awaiting payment", tone: "red" };
   if (status === "refunded" || status === "refunded_active") return { label: "Refunded", tone: "grey" };

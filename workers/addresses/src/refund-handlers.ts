@@ -99,6 +99,9 @@ import { sendJourneyEmailViaCentre } from "./journey-email-centre";
 import { emailCentreDeps } from "./email-centre-wiring";
 import { readEmptyRunBookingFields } from "../shared/empty-run-record";
 import { keepUnsuccessfulPickup, legWasUnsuccessful, type UnsuccessfulPickupMarker } from "../shared/unsuccessful-pickup";
+import { isStripePaymentIntentId } from "../shared/stripe-payments";
+import { requestRefundRefresh, startWatchingRefunds } from "./refund-status";
+import type { RefundProgress } from "../shared/refund-status";
 import { withKvRetry } from "./kv-retry";
 
 /** Cancellation / refund confirmation via the Email Centre: no time limit (the customer must get it). */
@@ -273,7 +276,13 @@ async function persistRecord(
   }
 }
 
+/** Seen in Stripe's test mode: once a refund to a card has failed, Stripe refuses every later one to that card. */
+export const CARD_REFUSED = /previous attempt to refund .* failed/i;
+export const CARD_REFUSED_TEXT = "Stripe won't send another refund to this card, because the last one failed. Nothing was sent. Pay the customer another way, for example by bank transfer.";
+
 export type RefundIssueResult = {
+  /** Where the refund stands with Stripe. Never "successful" just because it was accepted. */
+  refundProgress?: RefundProgress;
   ok: boolean;
   alreadyRefunded?: boolean;
   alreadyProcessed?: boolean;
@@ -1104,7 +1113,8 @@ export async function processBookingRefundOrCancel(
       sumUpHttpStatus = refund.httpStatus;
       // Never trust refund.responseAmount / empty 204 body for books.
     } catch (error) {
-      const detail = error instanceof Error ? error.message : "SumUp refund failed";
+      const raw = error instanceof Error ? error.message : "SumUp refund failed";
+      const detail = CARD_REFUSED.test(raw) ? CARD_REFUSED_TEXT : raw;
       await failRefund(env, record, auditId, paymentReference, detail, {
         sumUpStatus: "failed",
         sumUpTransactionId: record.transactionId,
@@ -1195,6 +1205,9 @@ export async function processBookingRefundOrCancel(
       fullOrPartial: remainingAfter <= 0.001 ? "full" : "partial",
       operationState,
       processorAcceptedAt,
+      // Accepted is not the same as received. Stripe's own status is followed from here (refund-status.ts).
+      // A released card hold is finished at once, and an incident follows its own refunds.
+      ...(isStripePaymentIntentId(record.transactionId) && actualMoved > 0.005 && !options.unsuccessfulPickup && !/^(cancel_hold|capture_partial)/.test(sumUpRequestBody) ? { processorStatus: "unknown" as const } : {}),
       success: !processorMismatch,
       sumUpStatus: processorMismatch
         ? `processor_mismatch:${sumUpEndpoint}:http${sumUpHttpStatus}:body=${sumUpRequestBody || "(empty)"}`
@@ -1457,6 +1470,17 @@ export async function syncPaidBookingRefundTotalsFromSumUp(
   };
 }
 
+export async function tellOwnerRefundFailed(env: RefundEnv, record: PaidBookingRecord, failed: { amountGbp: number; reason: string }): Promise<void> {
+  await trySendOwnerOperationalEmail(env, {
+    to: "bookings@myairporttaxini.co.uk",
+    subject: `REFUND FAILED: ${record.customerName}, ${record.customerReference || record.paymentReference}`,
+    body:
+      `Stripe accepted this refund and later failed it. The customer does not have the money.\n` +
+      `Booking: ${record.customerReference || record.paymentReference}\nCustomer: ${record.customerName}\nAmount: £${failed.amountGbp.toFixed(2)}\n${failed.reason ? `Reason: ${failed.reason}\n` : ""}` +
+      `The money is back in your Stripe balance. Nothing was sent again and the customer was not told.\nOpen the booking in the Owner Dashboard to decide what to do.`,
+  }).catch(() => undefined);
+}
+
 /**
  * Stripe accepted a refund and later failed it: the money is back in the Stripe balance, not with the
  * customer. Takes it off the booking's refunded total once (by Stripe's refund number), so it can be sent again.
@@ -1576,6 +1600,7 @@ async function finishUncertainRefund(
       record = patchAuditEntry(record, prior.id, {
         operationState: "processor_accepted",
         processorAcceptedAt: new Date().toISOString(),
+        ...(isStripePaymentIntentId(record.transactionId) && prior.refundAmount > 0.005 && !prior.idempotencyKey.startsWith("up-") ? { processorStatus: "unknown" as const } : {}),
         success: true,
         cumulativeRefundedAmount: cumulative,
         remainingBalance: remainingRefundableBalance(paidAfter, cumulative),
@@ -2578,6 +2603,19 @@ export async function savePaidBookingRecordFromConfirm(input: {
   return customerReference;
 }
 
+export const REFUND_STATUS_PATH = "/bookings/refund-status";
+/** Owner only: asks Stripe how this booking's refunds stand. Never sends one. */
+export async function handleRefundStatusRequest(request: Request, env: RefundEnv, origin: string | null): Promise<Response> {
+  if (request.method !== "POST") return json({ ok: false, error: "Method not allowed" }, 405, origin);
+  if (!ownerAuthorized(request, env)) return json({ ok: false, error: "Owner sign-in required." }, 401, origin);
+  const body = (await request.json().catch(() => ({}))) as { paymentReference?: unknown };
+  const paymentReference = String(body.paymentReference ?? "").trim();
+  if (!paymentReference) return json({ ok: false, error: "Missing paymentReference" }, 400, origin);
+  const latest = await requestRefundRefresh(env, paymentReference).catch(() => null);
+  if (!latest) return json({ ok: false, error: "Couldn't check just now. Try again in a minute." }, 503, origin);
+  return json({ ok: true, paymentReference, ...latest }, 200, origin);
+}
+
 export async function handleRefundRequest(
   request: Request,
   env: RefundEnv,
@@ -2763,6 +2801,19 @@ export async function handleRefundRequest(
   );
 
   const responseBody = await doResponse.text();
+  if (doResponse.ok && !internal.unsuccessfulPickup) {
+    // The refund is sent whatever happens here; without an answer it shows as not confirmed.
+    try {
+      const result = JSON.parse(responseBody) as RefundIssueResult;
+      if (result.ok && (result.refundAmountValue ?? 0) > 0) {
+        await startWatchingRefunds(env, paymentReference);
+        const latest = await requestRefundRefresh(env, paymentReference);
+        if (latest) return json({ ...result, refundProgress: latest.progress }, doResponse.status, origin);
+      }
+    } catch (error) {
+      console.error("refund status check failed", error instanceof Error ? error.message : error);
+    }
+  }
   return withCors(new Response(responseBody, { status: doResponse.status }), origin);
 }
 

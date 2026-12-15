@@ -17,11 +17,12 @@ export const OWNER = "isolated-owner-key";
 export const fake = { stripeFails: false, stripeUnreachable: false, stripeLosesReply: false, sentEmails: [] as Array<{ to: string; subject: string }>, calendarFails: false, calendarPatches: 0, coordinatorCalls: 0, stripeRefunds: [] as Array<{ pi: string; amount: number }>, outbound: [] as string[], emails: [] as Array<Record<string, unknown>> };
 
 export const kvData = new Map<string, string>();
+const kvMeta = new Map<string, unknown>();
 export const KV = {
   async get(k: string, t?: unknown) { const v = kvData.get(k); if (v == null) return null; return t === "json" || (t as { type?: string })?.type === "json" ? JSON.parse(v) : v; },
-  async put(k: string, v: string) { kvData.set(k, v); },
+  async put(k: string, v: string, o?: { metadata?: unknown }) { kvData.set(k, v); kvMeta.set(k, o?.metadata); },
   async delete(k: string) { kvData.delete(k); },
-  async list(o?: { prefix?: string }) { return { keys: [...kvData.keys()].filter((k) => !o?.prefix || k.startsWith(o.prefix)).map((name) => ({ name })), list_complete: true, cursor: "" }; },
+  async list(o?: { prefix?: string }) { return { keys: [...kvData.keys()].filter((k) => !o?.prefix || k.startsWith(o.prefix)).map((name) => ({ name, metadata: kvMeta.get(name) })), list_complete: true, cursor: "" }; },
 } as unknown as KVNamespace;
 
 export const sqlite = new DatabaseSync(":memory:");
