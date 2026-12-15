@@ -86,6 +86,12 @@ export function buildUnsuccessfulPickupDeps(
       startOf: async (eventId) => (await getCalendarEvent(await token(), calendarId, eventId))?.start?.dateTime,
     },
     refund: (request, unsuccessfulPickupId) => handleRefundRequest(request, env, request.headers.get("Origin"), { unsuccessfulPickupId }),
+    lastRefund: async (paymentReference) => {
+      if (!env.REFUND_COORDINATOR) return null;
+      const stub = env.REFUND_COORDINATOR.get(env.REFUND_COORDINATOR.idFromName(paymentReference.trim().toLowerCase()));
+      const response = await stub.fetch(new Request("https://refund-coordinator/last", { method: "POST", body: JSON.stringify({ paymentReference }) }));
+      return ((await response.json()) as { last: { idempotencyKey: string; state: string; updatedAt: string } | null }).last;
+    },
     releaseRefundAttempt: async (paymentReference, idempotencyKey) => {
       if (!env.REFUND_COORDINATOR) return false;
       const stub = env.REFUND_COORDINATOR.get(env.REFUND_COORDINATOR.idFromName(paymentReference.trim().toLowerCase()));

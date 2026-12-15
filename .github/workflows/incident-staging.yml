@@ -113,7 +113,7 @@ jobs:
     needs: [update, stripe]
     # If GitHub does not let this branch use the protected environment, payments use the stand-in instead.
     if: always() && needs.update.result == 'success'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # the newest image has no Safari engine build yet
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
     steps:
@@ -183,7 +183,8 @@ jobs:
         run: |
           set -uo pipefail
           KEY="$(openssl rand -hex 32)"; echo "::add-mask::$KEY"
-          (cd workers/addresses && printf '%s' "$KEY" | npx wrangler secret put OWNER_ACCESS_KEY --name matni-incident-staging-prev)
+          # From an empty folder: the repository's own config names the live account.
+          (mkdir -p "$RUNNER_TEMP/empty" && cd "$RUNNER_TEMP/empty" && printf '%s' "$KEY" | npx --yes wrangler@3.109.0 secret put OWNER_ACCESS_KEY --name matni-incident-staging-prev)
           sed 's/matni-dashboard-staging\\\./matni-incident-staging-prev\\./' scripts/staging-cloud-test.ts > /tmp/staging-cloud-test.ts
           STAGING_URL="${API/matni-incident-staging/matni-incident-staging-prev}" STAGING_OWNER_KEY="$KEY" npx tsx /tmp/staging-cloud-test.ts
       - name: Result

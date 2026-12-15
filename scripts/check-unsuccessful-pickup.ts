@@ -843,6 +843,18 @@ test("review 7: who is emailed. Other journey cancelled: yes. Refund from an inc
   assert.equal(customerBookingStatus((await paid(b.ref)), clock), "closed");
 });
 
+test("real store delay: right after a refund an old copy of the booking is never used to work out what is owed", async () => {
+  const { b, out, ret } = await bothFailed();
+  await decideIt(out, "partial", 50); await decideIt(ret, "partial", 70); fake.stripeRefunds = [];
+  const old = new Map(kvData); assert.equal((await sendIt(out)).status, 200); const fresh = new Map(kvData);
+  const use = (m: Map<string, string>) => { kvData.clear(); for (const [k, v] of m) kvData.set(k, v); };
+  use(old); // what another Cloudflare location can return for up to a minute
+  const view = await show(out); assert.equal(view.money.refunded, 50, "the owner sees the true total straight away"); assert.equal(view.money.incidentRefunded, 50);
+  for (const r of [await sendIt(ret), await decideIt(ret, "partial", 80), await correctIt(ret)]) { assert.equal(r.status, 409, r.raw); assert.match(r.body.error, /still being saved everywhere/); }
+  assert.deepEqual(amounts(), [5000]);
+  use(fresh); const r = await sendIt(ret); assert.equal(r.status, 200, r.raw); assert.deepEqual(amounts(), [5000, 7000]); assert.equal((await paid(b.ref)).amountRefunded, 120);
+});
+
 test("the database update leaves every existing row alone, and the previous version still runs on it", async () => {
   const dir = "workers/addresses/migrations/driver-db/";
   const db = new DatabaseSync(":memory:");

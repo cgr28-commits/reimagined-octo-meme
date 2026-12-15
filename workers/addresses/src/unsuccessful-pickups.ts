@@ -60,6 +60,8 @@ export type UnsuccessfulPickupDeps = {
     unmark: (eventId: string, incidentReference: string, note: string) => Promise<"restored" | "not_marked" | "other_mark" | "not_found">;
     startOf: (eventId: string) => Promise<string | undefined>;
   };
+  /** The newest refund or cancellation on this booking, from the refund lock's own store (always up to date). */
+  lastRefund: (paymentReference: string) => Promise<{ idempotencyKey: string; state: string; updatedAt: string } | null>;
   /** Clears the refund lock left by an attempt that failed. False when that attempt is running or was accepted. */
   releaseRefundAttempt: (paymentReference: string, idempotencyKey: string) => Promise<boolean>;
   /** The existing refund route (owner key check, RefundCoordinator, reconciliation). */
@@ -499,6 +501,7 @@ async function correct(ctx: Ctx, request: Request, row: Row, body: Record<string
 
   await settleFailedAttempt(ctx, row);
   const booking = await getPaidBookingRecord(ctx.store, row.payment_reference);
+  if (booking) await bookingIsUpToDate(ctx, booking);
   if ((booking?.refundHistory ?? []).some(isUncertainEntry)) throw new HttpError(409, "A refund on this booking is still being confirmed. Try again once it has finished.");
   const refunded = booking ? moneyOf(booking, row).incidentRefunded : gbp(row.refunded_pence + (row.refund_state === "refunded" ? row.decision_amount_pence ?? 0 : 0));
   const notice = await ctx.db.prepare("SELECT status FROM unsuccessful_pickup_notices WHERE incident_id = ?").bind(row.id).first<{ status: string }>();
@@ -585,6 +588,18 @@ function moneyOf(booking: PaidBookingRecord, row: Row): Money {
 }
 
 /**
+ * The booking store can be a minute behind after a refund. Working out what is owed from an old copy
+ * could count one journey's refund as the other's, so wait until the newest refund shows on the booking.
+ */
+async function bookingIsUpToDate(ctx: Ctx, booking: PaidBookingRecord): Promise<void> {
+  const last = await ctx.deps.lastRefund(booking.paymentReference);
+  if (!last || (last.state !== "completed" && last.state !== "processor_accepted")) return;
+  if (ctx.now().getTime() - Date.parse(last.updatedAt) > 10 * 60_000) return;
+  if ((booking.refundHistory ?? []).some((e) => e.idempotencyKey === last.idempotencyKey && accepted(e))) return;
+  throw new HttpError(409, "The last refund or cancellation on this booking is still being saved everywhere. Wait two minutes, then try again.");
+}
+
+/**
  * After a failed attempt, Stripe is asked what really happened before anything else is allowed, and
  * only then is the refund lock for that attempt cleared. A minute's grace covers a slow reply.
  */
@@ -619,6 +634,8 @@ async function decide(ctx: Ctx, row: Row, body: Record<string, unknown>) {
   if (!REFUND_DECISIONS.includes(decision)) throw new HttpError(400, "Choose a refund decision.");
   const note = text(body.note, 1000);
   await settleFailedAttempt(ctx, row);
+  const stored = await getPaidBookingRecord(ctx.store, row.payment_reference);
+  if (stored) await bookingIsUpToDate(ctx, stored);
   const booking = await reconciledBooking(ctx, row.payment_reference);
   const money = moneyOf(booking, row);
   if (money.incidentRefunded > 0 && (decision === "no_refund" || decision === "pending")) {
@@ -657,6 +674,9 @@ async function refund(ctx: Ctx, request: Request, row: Row, body: Record<string,
   if (!confirmOwnerKey) throw new HttpError(400, "Re-enter your owner key to confirm the refund.");
   if (row.refund_state === "refunded") return { alreadyRefunded: true };
 
+  // Checked before the claim, so being asked to wait is not recorded as a failed refund; checked again after it.
+  const before = await getPaidBookingRecord(ctx.store, row.payment_reference);
+  if (before) await bookingIsUpToDate(ctx, before);
   const now = ctx.now();
   const staleBefore = new Date(now.getTime() - REFUND_STALE_MS).toISOString();
   // Only one request can move this decision to "processing". A second tap, or a second device,
@@ -678,6 +698,8 @@ async function refund(ctx: Ctx, request: Request, row: Row, body: Record<string,
     ]);
   };
   try {
+    const stored = await getPaidBookingRecord(ctx.store, row.payment_reference);
+    if (stored) await bookingIsUpToDate(ctx, stored);
     const booking = await reconciledBooking(ctx, row.payment_reference);
     const money = moneyOf(booking, row);
     // Ask Stripe directly as well. Without a definite answer nothing is sent, because a refund made in
@@ -696,7 +718,7 @@ async function refund(ctx: Ctx, request: Request, row: Row, body: Record<string,
     if (row.decision === "full") due = Math.min(due, money.refundableHere);
     if (due <= 0.005) {
       if (row.refund_state === "failed") await ctx.deps.releaseRefundAttempt(row.payment_reference, refundKey(row));
-      await finish("refunded", "", "refund_already_covered", { amount: gbp(covered) });
+      await finish("refunded", "", "refund_already_covered", { amount: gbp(covered), refundedTotal: Math.max(money.refunded, facts?.refundedGbp ?? 0), incidentTotal: gbp(row.refunded_pence + covered) });
       return { alreadyRefunded: true };
     }
     if (booking.manualPayment) throw new HttpError(409, "This booking was paid by bank transfer or cash, so it can't be refunded from here.");
@@ -726,13 +748,13 @@ async function refund(ctx: Ctx, request: Request, row: Row, body: Record<string,
       }),
       row.id,
     );
-    const result = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string; auditId?: string; refundAmountValue?: number; warnings?: string[] };
+    const result = (await response.json().catch(() => ({}))) as { ok?: boolean; error?: string; auditId?: string; refundAmountValue?: number; cumulativeRefunded?: number; warnings?: string[] };
     if (!response.ok || !result.ok) {
       throw new HttpError(response.status === 401 ? 401 : 409, result.error || "The refund did not go through.");
     }
     const sent = result.refundAmountValue ?? 0;
     if (sent < due - 0.005) throw new HttpError(409, `Stripe shows ${pounds(sent)} sent instead of ${pounds(due)}. Wait a minute, then press Try the refund again: only what is missing will be sent.`);
-    await finish("refunded", result.auditId ?? "", "refund_sent", { amount: sent, auditId: result.auditId ?? "", warnings: result.warnings ?? [] });
+    await finish("refunded", result.auditId ?? "", "refund_sent", { amount: sent, refundedTotal: result.cumulativeRefunded ?? roundGbp(money.refunded + sent), incidentTotal: roundGbp(gbp(row.refunded_pence + covered) + sent), auditId: result.auditId ?? "", warnings: result.warnings ?? [] });
     return { alreadyRefunded: false, amount: sent };
   } catch (error) {
     const message = error instanceof Error ? error.message : "The refund did not go through.";
@@ -803,6 +825,18 @@ async function sendNotice(ctx: Ctx, row: Row, body: Record<string, unknown>) {
 
 // ---------------------------------------------------------------- views
 
+/** Straight after a refund the booking store can still show the old total; the incident's own history doesn't. */
+function withSavedTotals(money: Money, events: Array<{ detail: string }>): Money {
+  let { refunded, incidentRefunded } = money;
+  for (const e of events) {
+    const d = parse<{ refundedTotal?: number; incidentTotal?: number }>(e.detail, {});
+    if (typeof d.refundedTotal === "number") refunded = Math.max(refunded, d.refundedTotal);
+    if (typeof d.incidentTotal === "number") incidentRefunded = Math.max(incidentRefunded, d.incidentTotal);
+  }
+  const ahead = roundGbp(refunded - money.refunded);
+  return { ...money, refunded, incidentRefunded, remaining: roundGbp(Math.max(0, money.remaining - ahead)), refundableHere: roundGbp(Math.max(0, money.refundableHere - ahead)) };
+}
+
 function listView(row: Row) {
   const closing = parse<Closing>(row.closing, {});
   return {
@@ -846,14 +880,17 @@ async function detailView(ctx: Ctx, row: Row, includePayment: boolean) {
   const { report, intact } = await reportFor(ctx, row);
   // If the marker has gone from the booking (an older copy was saved over it), say so and let the owner
   // put it back. The booking store can lag by a minute, so a fresh incident isn't reported.
-  const markerLost = row.state === "closed" && booking && !legWasUnsuccessful(booking, row.leg) && ctx.now().getTime() - Date.parse(row.reviewed_at ?? row.created_at) > 120_000;
+  // The same the other way round after a correction.
+  const settledFor = ctx.now().getTime() - Date.parse(row.corrected_at ?? row.reviewed_at ?? row.created_at);
+  const onBooking = Boolean(booking?.unsuccessfulPickups?.some((m) => m.incidentId === row.id));
+  const markerLost = Boolean(booking) && settledFor > 120_000 && ((row.state === "closed" && !onBooking) || (row.state === "corrected" && onBooking));
   const preview = booking ? await noticeFor(ctx, row, booking, includePayment) : null;
   const airport = Boolean(booking?.isAirportTrip) && (row.leg === "return" ? booking?.isFromAirport === false : booking?.isFromAirport === true);
   return {
     ...listView(row),
     privateNotes: row.private_notes,
     ...(markerLost ? { needsFinishing: true } : {}),
-    closing: { ...parse<Closing>(row.state === "corrected" ? row.reopening : row.closing, {}), ...(markerLost ? { booking: { ok: false, note: "The booking no longer shows this incident." } } : {}) },
+    closing: { ...parse<Closing>(row.state === "corrected" ? row.reopening : row.closing, {}), ...(markerLost ? { booking: { ok: false, note: "The booking doesn't match this incident." } } : {}) },
     correction: await ctx.db.prepare("SELECT at, reason, decision, refunded_pence, customer_message FROM unsuccessful_pickup_corrections WHERE incident_id = ?").bind(row.id).first(),
     reviewedAt: row.reviewed_at,
     evidenceIntact: intact,
@@ -861,7 +898,7 @@ async function detailView(ctx: Ctx, row: Row, includePayment: boolean) {
       reason: row.reason, isAirportPickup: airport, scheduledPickupAt: row.scheduled_pickup_at, reportedArrivalAt: row.reported_arrival_at, systemArrivalAt: row.system_arrival_at,
       incidentAt: row.incident_at, contactAttempts: parse<ContactAttempt[]>(row.contact_attempts, []),
     }),
-    money: booking ? moneyOf(booking, row) : null,
+    money: booking ? withSavedTotals(moneyOf(booking, row), events) : null,
     otherJourneyOpen: Boolean(booking?.returnJourney && !bookingClosedAsUnsuccessful(booking)),
     decisionSeq: row.decision_seq,
     decisionAmount: row.decision_amount_pence == null ? null : gbp(row.decision_amount_pence),

@@ -701,7 +701,7 @@ export async function processBookingRefundOrCancel(
   // refund it a second time. The other journey of a return can still be cancelled on its own.
   if (options.unsuccessfulPickupId && !record.unsuccessfulPickups?.some((m) => m.incidentId === options.unsuccessfulPickupId)) {
     // The incident was corrected (or never closed): its refund step has no authority over this booking.
-    return { ok: false, paymentReference, error: "That unsuccessful pickup is no longer on this booking, so nothing was refunded." };
+    return { ok: false, paymentReference, error: "That unsuccessful pickup isn't showing on this booking, so nothing was refunded. If you recorded it moments ago, wait a minute and try again." };
   }
   if (record.unsuccessfulPickups?.length) {
     const otherLegCancel = isLegCancel && cancelLeg && !legWasUnsuccessful(record, cancelLeg);

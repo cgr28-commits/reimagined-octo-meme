@@ -115,6 +115,11 @@ export class RefundCoordinator implements DurableObject {
     // Only Worker code can reach this address (no public route leads here). An unsuccessful pickup
     // uses it after checking Stripe itself, so one failed attempt can't block the booking for ever.
     if (new URL(request.url).pathname === "/release") return this.releaseFailed(String(body.idempotencyKey ?? "").trim());
+    // This store is always up to date, unlike the booking store, which can lag by a minute after a refund.
+    if (new URL(request.url).pathname === "/last") {
+      const last = await this.ctx.storage.get<StoredRefundOp>(OP_KEY);
+      return Response.json({ last: last ? { idempotencyKey: last.idempotencyKey, state: last.state, updatedAt: last.updatedAt } : null });
+    }
     if (body.confirmOwnerKeyVerified !== true) {
       return Response.json(
         {

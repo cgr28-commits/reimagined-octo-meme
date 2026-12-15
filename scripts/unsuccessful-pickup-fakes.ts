@@ -110,7 +110,7 @@ const REFUND_COORDINATOR = {
   idFromName: (n: string) => n,
   get: (n: string) => ({
     fetch: (r: Request) => {
-      fake.coordinatorCalls++;
+      if (!new URL(r.url).pathname.endsWith("/last")) fake.coordinatorCalls++;
       if (!coordinators.has(n)) {
         const data = new Map<string, unknown>();
         let tail: Promise<unknown> = Promise.resolve();

@@ -32,10 +32,14 @@ const form = (pickupAt: string, o: Record<string, unknown> = {}) => {
 };
 const record = (b: Record<string, any>, o: Record<string, unknown> = {}) => call("POST", UP, { paymentReference: b.ref, leg: "outbound", ...form(b.pickupAt, o) });
 const detail = async (id: string) => (await call("GET", `${UP}/detail?id=${id}`)).body.incident;
-const decide = async (id: string, decision: string, amount?: number) => { const r = await call("POST", `${UP}/decision`, { id, decision, amount }); assert.equal(r.status, 200, r.raw); return r.body.incident.decisionSeq as number; };
+const decide = async (id: string, decision: string, amount?: number) => { const r = await patiently(() => call("POST", `${UP}/decision`, { id, decision, amount })); assert.equal(r.status, 200, r.raw); return r.body.incident.decisionSeq as number; };
 const refund = (id: string, decisionSeq: number) => call("POST", `${UP}/refund`, { id, decisionSeq, confirm: true, confirmOwnerKey: KEY });
 const correct = (id: string, o: Record<string, unknown> = {}) => call("POST", `${UP}/correct`, { id, reason: "Closed the wrong booking by mistake", confirmOwnerKey: KEY, ...o });
 const ordinary = (ref: string, o: Record<string, unknown>) => call("POST", "/bookings/refund", { paymentReference: ref, reasonCategory: "other", ownerNotes: "staging", confirmOwnerKey: KEY, idempotencyKey: `stg-ord-${Date.now()}-${++n}`, ...o });
+/** The booking store can be a minute behind in another location, so look again until it has caught up. */
+const until = async (ref: string, ready: (s: Record<string, any>) => boolean) => { let s = await stg("state", { ref }); for (let i = 0; i < 18 && !ready(s); i++) { await sleep(5000); s = await stg("state", { ref }); } return s; };
+/** Repeats a call that is told to wait for the store to catch up. */
+const patiently = async (run: () => ReturnType<typeof call>) => { let r = await run(); for (let i = 0; i < 16 && r.status === 409 && /Wait two minutes|still being saved|isn't showing on this booking|only just failed/.test(r.body.error ?? ""); i++) { await sleep(10_000); r = await run(); } return r; };
 const total = (s: Record<string, any>) => s.stripe.refunds.reduce((sum: number, r: { amount: number }) => sum + r.amount, 0);
 
 let failed = 0; let passed = 0;
@@ -84,17 +88,17 @@ async function main() {
     assert.equal(total(await stg("state", { ref: b.ref })), 0, "the decision moved no money");
     const rs = await Promise.all(Array.from({ length: 8 }, () => refund(id, seq)));
     assert.equal(rs.filter((r) => r.status === 200 && !r.body.refund?.alreadyRefunded).length, 1, rs.map((r) => `${r.status}:${r.body.error ?? ""}`).join(" | "));
-    const s = await stg("state", { ref: b.ref }); assert.deepEqual(s.stripe.refunds.map((r: { amount: number }) => r.amount), [4000]); assert.equal(s.booking.amountRefunded, 40); assert.equal(s.booking.operationalStatus, "unsuccessful_pickup");
+    assert.equal((await detail(id)).money.refunded, 40, "the owner sees the new total at once"); const s = await until(b.ref, (x) => x.booking.amountRefunded === 40); assert.deepEqual(s.stripe.refunds.map((r: { amount: number }) => r.amount), [4000]); assert.equal(s.booking.amountRefunded, 40); assert.equal(s.booking.operationalStatus, "unsuccessful_pickup");
     assert.equal((await refund(id, seq)).body.refund.alreadyRefunded, true); assert.equal((await decide(id, "full")) > seq, true);
     assert.equal((await refund(id, seq)).status, 409, "an old decision can't be used");
-    assert.equal((await refund(id, seq + 1)).status, 200); assert.equal(total(await stg("state", { ref: b.ref })), 10000);
+    const rest = await patiently(() => refund(id, seq + 1)); assert.equal(rest.status, 200, rest.raw.slice(0, 300)); assert.equal(total(await stg("state", { ref: b.ref })), 10000);
   });
 
   await test("refunds made separately in Stripe are found: only the difference is sent, then nothing", async () => {
     const b = await stg("seed"); const { id } = (await record(b)).body.incident; const seq = await decide(id, "partial", 50);
     await stg("stripe-refund", { ref: b.ref, pence: 2000 });
     const r = await refund(id, seq); assert.equal(r.status, 200, r.raw.slice(0, 300)); assert.equal(r.body.refund.amount, 30);
-    const s = await stg("state", { ref: b.ref }); assert.deepEqual(s.stripe.refunds.map((x: { amount: number }) => x.amount).sort(), [2000, 3000]); assert.equal(s.booking.amountRefunded, 50);
+    const s = await until(b.ref, (x) => x.booking.amountRefunded === 50); assert.deepEqual(s.stripe.refunds.map((x: { amount: number }) => x.amount).sort(), [2000, 3000]); assert.equal(s.booking.amountRefunded, 50);
     const c = await stg("seed"); const cid = (await record(c)).body.incident.id; const cseq = await decide(cid, "full"); await stg("stripe-refund", { ref: c.ref, pence: 10000 });
     assert.equal((await refund(cid, cseq)).body.refund.alreadyRefunded, true); assert.equal((await stg("state", { ref: c.ref })).stripe.refunds.length, 1);
   });
@@ -119,8 +123,8 @@ async function main() {
     const out = (await record(b)).body.incident.id; const t = (m: number) => uk(new Date(Date.now() - m * 60_000));
     const back = await call("POST", UP, { paymentReference: b.ref, leg: "return", ...form(b.pickupAt, { arrivedAt: t(60), incidentAt: t(20), contactAttempts: [{ method: "call", at: t(30), outcome: "no_answer" }] }) }); assert.equal(back.status, 201, back.raw.slice(0, 300));
     const ret = back.body.incident.id; const [x, y] = [await decide(out, "partial", 50), await decide(ret, "partial", 50)];
-    assert.equal((await refund(out, x)).status, 200); const soon = await refund(ret, y); assert.equal(soon.status, 409); assert.match(soon.body.error, /Wait two minutes/);
-    await sleep(125_000); const r = await refund(ret, y); assert.equal(r.status, 200, r.raw.slice(0, 300)); assert.equal(total(await stg("state", { ref: b.ref })), 10000);
+    assert.equal((await refund(out, x)).status, 200); const soon = await refund(ret, y); assert.equal(soon.status, 409, soon.raw.slice(0, 300)); assert.match(soon.body.error, /Wait two minutes/);
+    const r = await patiently(() => refund(ret, y)); assert.equal(r.status, 200, r.raw.slice(0, 300)); assert.equal(total(await stg("state", { ref: b.ref })), 10000);
   });
 
   await test("a payment the customer's bank is disputing is not refunded as well", async () => {
@@ -141,10 +145,10 @@ async function main() {
     assert.equal(total(await stg("state", { ref: b.ref })), 0);
     const seq = await decide(id, "partial", 60); const leg = { actionKind: "cancel_leg_partial_refund", cancelLeg: "return", trackingToken: b.returnToken, amount: 100 };
     const [r, c] = await Promise.all([refund(id, seq), ordinary(b.ref, leg)]);
-    if (r.status !== 200) { const again = await refund(id, seq); assert.equal(again.status, 200, again.raw.slice(0, 300)); }
+    if (r.status !== 200) { const again = await patiently(() => refund(id, seq)); assert.equal(again.status, 200, again.raw.slice(0, 300)); }
     if (!c.body.ok) { const again = await ordinary(b.ref, leg); assert.equal(again.body.ok, true, again.raw.slice(0, 300)); }
-    s = await stg("state", { ref: b.ref });
-    assert.equal(s.stripe.refunds.filter((x: { amount: number }) => x.amount === 10000).length, 1, JSON.stringify(s.stripe.refunds)); assert.ok(s.stripe.refunds.length <= 2); assert.ok(total(s) <= 16000);
+    s = await until(b.ref, (x) => Math.round((x.booking.amountRefunded ?? 0) * 100) === total(x) && x.booking.operationalStatus === "unsuccessful_pickup");
+    assert.equal(s.stripe.refunds.filter((x: { amount: number }) => x.amount === 10000).length, 1, JSON.stringify(s.stripe.refunds)); assert.deepEqual(s.stripe.refunds.map((x: { amount: number }) => x.amount).sort(), [10000, 6000], "both paid in full");
     assert.equal(Math.round(s.booking.amountRefunded * 100), total(s)); assert.equal(s.booking.operationalStatus, "unsuccessful_pickup"); assert.equal(s.events[1].status, "cancelled"); assert.match(s.events[0].summary, /^UNSUCCESSFUL/);
   });
 
