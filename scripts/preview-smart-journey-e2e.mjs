@@ -439,6 +439,12 @@ async function main() {
     const fresh = async (time) => {
       const q = await api("POST", "/quote/calculate", { body: quoteBody(time) });
       const o = await api("POST", "/quote/smart-journey", { body: { quoteReceipt: q.json?.quoteReceipt } });
+      if (!o.json?.offer) {
+        // Why (owner key, testing only), and the owner's preview of the fit.
+        const why = await api("POST", "/quote/smart-journey", { owner: true, body: { quoteReceipt: q.json?.quoteReceipt } });
+        const pv = await api("POST", "/owner/smart-journey/pricing/preview", { owner: true, body: { enquiry: { from: CITY, to: NEWRY, date: DAY, time, type: "standard" }, normalFareGbp: q.json?.amount } });
+        console.log(`NO-OFFER ${time}: ${why.json?.reason} · ${JSON.stringify(pv.json?.candidates?.map((c) => ({ drive: c.driveLabel, rating: c.rating, at: c.pickupMs && new Date(c.pickupMs).toISOString().slice(11, 16), reasons: c.reasons, offer: c.offer?.reason ?? (c.offer?.offer ? "ok" : null) })) ?? pv.json).slice(0, 1500)}`);
+      }
       return { quote: q.json, offer: o.json?.offer };
     };
     // Optional extras the customer chose stay at their normal price on top of either fare (none on this route).
