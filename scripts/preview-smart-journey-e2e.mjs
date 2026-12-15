@@ -222,7 +222,15 @@ async function newContext(browser, server, device) {
 async function payOnCardPage(page) {
   await page.locator("[data-stripe-pay]").first().waitFor({ state: "attached", timeout: 45_000 });
   const pay = page.getByRole("button", { name: /^Pay\b/ });
-  await pay.waitFor({ state: "visible", timeout: 60_000 });
+  try {
+    await pay.waitFor({ state: "visible", timeout: 60_000 });
+  } catch {
+    await page.screenshot({ path: `${SHOTS}/card-page-not-ready.png`, fullPage: true }).catch(() => undefined);
+    const state = await page.locator("[data-stripe-pay]").first().getAttribute("data-stripe-pay").catch(() => "unknown");
+    const alert = await page.locator('[role="alert"]').first().innerText().catch(() => "");
+    const text = (await page.locator("main").first().innerText().catch(() => "")).replace(/\s+/g, " ").replace(/\S+@\S+/g, "[email]").slice(0, 300);
+    throw new Stop(`the card page did not become ready (state: ${state}${alert ? `, message: ${alert.slice(0, 160)}` : ""}; page: ${text}; url: ${page.url().replace(/checkout=[^&]+/, "checkout=…")})`);
+  }
   const label = (await pay.innerText()).trim();
   const card = await findCardFrame(page);
   need(card, `Stripe's card fields were not found. Frames seen:\n${await describeFrames(page)}`);
