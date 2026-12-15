@@ -117,6 +117,8 @@ jobs:
       - name: Build the website against the fix's staging Worker (Pages project of its own)
         run: |
           set -euo pipefail
+          # main's copy was only needed to deploy main's code; Next.js would typecheck it as part of the site.
+          rm -rf previous
           NEXT_PUBLIC_BOOKINGS_API_URL="$NEW_URL/bookings" NEXT_PUBLIC_ADDRESSES_API_URL="$NEW_URL/addresses" NEXT_PUBLIC_GOOGLE_ADS_ID="" NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY="" NEXT_PUBLIC_GOOGLE_PLACES_API_KEY="" GITHUB_PAGES=true npm run build > /tmp/build.log 2>&1 || { tail -40 /tmp/build.log; exit 1; }
           node scripts/fix-github-pages-paths.mjs
           grep -rqs "matni-lookup-staging" out/_next
