@@ -459,7 +459,7 @@ function MoneyCard({ incident, busy, run, ownerKey }: CardProps) {
         )
       ) : null}
       {inFlight ? <button type="button" className={styles.secondaryButton} disabled={Boolean(busy)} data-refund-check onClick={() => run("status", () => ownerIncidents.refundStatus(ownerKey, incident.id), (i) => (i.refundState === "successful" ? "Refund successful" : i.refundState === "failed" ? "Refund failed" : "Still pending"))}>{busy === "status" ? "Checking…" : "Check with Stripe now"}</button> : null}
-      {!editing && !sending && !inFlight ? <button type="button" className={styles.secondaryButton} onClick={() => { setDecision(incident.decision); setEditing(true); }}>Change decision</button> : null}
+      {!editing && (!sending || !toSend) && !inFlight ? <button type="button" className={styles.secondaryButton} onClick={() => { setDecision(incident.decision); setEditing(true); }}>Change decision</button> : null}
       {editing && incident.decision !== "pending" ? <button type="button" className={styles.secondaryButton} onClick={() => setEditing(false)}>Keep the current decision</button> : null}
     </div>
   );
