@@ -79,13 +79,14 @@ const day = (() => {
   return d.toISOString().slice(0, 10);
 })();
 const SECRET = "real-roads-check-secret";
+const GOOGLE_KEY = process.env.GOOGLE_PLACES_API_KEY || "";
 const OWNER_KEY = "real-roads-owner";
 
 const roads = createOsrmRouteProvider({ headers: { "User-Agent": "MyAirportTaxiNI/1.0 (+https://www.myairporttaxini.co.uk/contact/)", Referer: "https://www.myairporttaxini.co.uk/" } });
 
 async function scenario({ name, drive, passenger, time = "10:00", expectOffer }) {
   const kv = fakeKv(livePricing ? { "owner:pricing-settings": JSON.stringify(livePricing) } : {});
-  const env = { BOOKING_RESERVATIONS: fakeNamespace(), BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv, SMART_JOURNEY_OFFERS: "1", QUOTE_RECEIPT_SECRET: SECRET, OWNER_ACCESS_KEY: OWNER_KEY };
+  const env = { BOOKING_RESERVATIONS: fakeNamespace(), BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv, SMART_JOURNEY_OFFERS: "1", QUOTE_RECEIPT_SECRET: SECRET, OWNER_ACCESS_KEY: OWNER_KEY, GOOGLE_PLACES_API_KEY: GOOGLE_KEY };
   const owner = (method, path, body) =>
     handleOwnerSmartJourney(new Request(`https://w.invalid${path}`, { method, headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: body === undefined ? undefined : JSON.stringify(body) }), env, { routes: roads });
   await owner("POST", "/owner/smart-journey/settings", { activated: true });
@@ -98,7 +99,9 @@ async function scenario({ name, drive, passenger, time = "10:00", expectOffer })
   await setOffersSwitch(kv, true, new Date());
 
   // The normal fare, from the website's own quote tool on real roads.
-  const quoteEnv = { TRACKING_STORE: kv, QUOTE_RECEIPT_SECRET: SECRET };
+  // Like the live Worker: with profitability protection on, addresses are located on the server (Google),
+  // never from coordinates the browser sends.
+  const quoteEnv = { TRACKING_STORE: kv, QUOTE_RECEIPT_SECRET: SECRET, GOOGLE_PLACES_API_KEY: GOOGLE_KEY };
   const body = { ...mainQuoteRequestBody({ pickupAddress: passenger[0].label, dropoffAddress: passenger[1].label, returnJourney: false, outboundDate: day, outboundTime: time, passengers: 2, suitcases: 1, vehicleChoice: "Saloon" }), pickupLat: passenger[0].lat, pickupLng: passenger[0].lng, dropoffLat: passenger[1].lat, dropoffLng: passenger[1].lng, quoteProtocol: "optional-terminal-access-v4" };
   const normal = await priceWithMainQuoteTool(body, quoteEnv);
   assert.ok(normal.ok, `${name}: normal quote failed: ${normal.message}`);
@@ -111,7 +114,7 @@ async function scenario({ name, drive, passenger, time = "10:00", expectOffer })
     nightWeekendSurchargeGbp: 0, transferAmountGbp: normal.amount, preserveBfsMinimumPence: false, distanceKm: Math.max(0.1, rideRoute.miles * 1.609344), durationMinutes: Math.max(1, rideRoute.minutes),
   }, SECRET, Date.now());
   const locate = async () => ({ pickup: { lat: passenger[0].lat, lng: passenger[0].lng }, dropoff: { lat: passenger[1].lat, lng: passenger[1].lng } });
-  const found = await findSmartJourneyOffer(env, receipt, { routes: roads, locate });
+  const found = await findSmartJourneyOffer(env, receipt, { routes: roads, ...(GOOGLE_KEY ? {} : { locate }) });
 
   // The owner's preview gives the road figures behind the decision.
   const pv = await owner("POST", "/owner/smart-journey/pricing/preview", { enquiry: { from: passenger[0], to: passenger[1], date: day, time, type: "standard" }, normalFareGbp: normal.amount });
@@ -141,7 +144,7 @@ async function scenario({ name, drive, passenger, time = "10:00", expectOffer })
   return pass;
 }
 
-console.log(`# Smart Journey on real road routes — ${day} — ${settingsSource}`);
+console.log(`# Smart Journey on real road routes — ${day} — ${settingsSource}; addresses located ${GOOGLE_KEY ? "by the server (as live)" : "from fixed coordinates"}`);
 const results = [];
 results.push(await scenario({ name: "Belfast → Armagh, same journey (full route)", drive: [P.belfast, P.armagh], passenger: [P.belfast, P.armagh], expectOffer: true }));
 results.push(await scenario({ name: "Belfast → Dublin, same journey (full route)", drive: [P.belfast, P.dublin], passenger: [P.belfast, P.dublin], expectOffer: true }));
