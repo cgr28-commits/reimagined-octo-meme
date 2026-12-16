@@ -18,6 +18,11 @@ on:
       - '.github/workflows/booking-funnel-review.yml'
 permissions:
   contents: read
+concurrency:
+  # A newer push to the same pull request cancels this run; the newest commit always gets every check.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   booking-funnel:
     runs-on: ubuntu-24.04
@@ -49,6 +54,11 @@ jobs:
           done
           exit 1
       - run: npm install --no-save --package-lock=false playwright@1.56.1
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
       - run: npx playwright install --with-deps chromium
       - run: node --import tsx scripts/check-booking-funnel-browser.cjs
       - uses: actions/upload-artifact@v4

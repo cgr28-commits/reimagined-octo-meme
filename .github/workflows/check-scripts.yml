@@ -1,0 +1,44 @@
+# Every check script in scripts/ (452 on 16 Dec 2026), split into six parts that run side by side.
+#
+# Before this, pull requests ran about 150 of them and sessions ran the rest by hand, comparing the
+# results with main. Checks that already fail on main are listed in scripts/known-failing-checks.txt:
+# they still run and are reported, but only a NEW failure fails this check. A listed check that now
+# passes is reported, so the list can be shortened. Nothing here deploys or uses a secret.
+#
+# While developing, run only the affected checks locally:  node scripts/run-checks.mjs --changed origin/main
+# The full run (this workflow, the routine PR checks and the staging rehearsals) stays the release gate.
+name: Check scripts (all, in six parts)
+
+"on":
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A newer push to the same pull request cancels this run; the newest commit always gets every check.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Check scripts ${{ matrix.part }}/6
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm ci --prefix workers/addresses
+      - run: node scripts/sync-worker-shared.mjs
+      - name: Part ${{ matrix.part }} of 6
+        run: node scripts/run-checks.mjs --all --shard ${{ matrix.part }}/6 --jobs 3 --timeout 300

@@ -59,6 +59,11 @@ jobs:
             sleep $((attempt * 5))
           done
           exit 1
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
       - name: Install test browsers
         working-directory: candidate
         run: |
