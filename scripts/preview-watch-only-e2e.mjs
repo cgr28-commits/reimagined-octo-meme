@@ -370,7 +370,7 @@ class PushDevice {
         this.seen.push(String(m.messageType ?? "?"));
         if (m.messageType === "hello") {
           if (m.status !== 200) return done(reject, new Error(`push service hello answered ${m.status}`));
-          ws.send(JSON.stringify({ messageType: "register", channelID: this.channelID, key: vapidPublicKey }));
+          ws.send(JSON.stringify({ messageType: "register", channelID: this.channelID, ...(vapidPublicKey ? { key: vapidPublicKey } : {}) }));
         } else if (m.messageType === "register") {
           if (m.status !== 200 || !m.pushEndpoint) return done(reject, new Error(`push service register answered ${m.status}`));
           this.endpoint = String(m.pushEndpoint);
@@ -746,7 +746,8 @@ async function main() {
       const status = await api("GET", "/owner/push", { owner: true });
       need(status.status === 200 && status.json?.publicKey, `owner notifications status: HTTP ${status.status}`);
       const d = new PushDevice();
-      await d.start(String(status.json.publicKey));
+      // Registered without tying it to the Worker's key: the tied form was refused (HTTP 403) by the push service.
+      await d.start("");
       const sub = await api("POST", "/owner/push/subscribe", { owner: true, body: { subscription: { endpoint: d.endpoint, keys: d.keys }, label: "Watch-only staging test" } });
       need(sub.status === 200, `registering the test device: HTTP ${sub.status}`);
       device = d;
@@ -788,11 +789,17 @@ async function main() {
     let day1 = await claimsOn(D[1]);
     const aHold = day1.find((r) => r.checkoutId === A.checkoutId);
     const life = aHold?.payableUntilMs ? (aHold.payableUntilMs - aHold.createdAtMs) / HOUR : null;
-    record(
-      "Watch-only: the payment page keeps today's lifetime (it ends 23 hours after the start of the hour it was made in, not after 30 minutes)",
-      aHold && aHold.stage === "held" && life !== null && aHold.payableUntilMs % HOUR === 0 && life > 21.98 && life <= 23.01 ? "PASS" : "FAIL",
-      aHold ? `payable for ${life === null ? "?" : life.toFixed(2)} hours` : "the first customer's page was not recorded",
-    );
+    if (aHold && aHold.stage === "held" && aHold.payableUntilMs == null) {
+      // A build with the watch-only timing proposal: the ledger no longer copies the real page's lifetime.
+      const open = await pageStatus(A.checkoutId);
+      record("Watch-only: the payment page itself is untouched (this build does not copy its lifetime onto the ledger; it was measured as 22 to 23 hours on the PR #1204 build)", open === "open" ? "PASS" : "FAIL", `the page is ${open}`);
+    } else {
+      record(
+        "Watch-only: the payment page keeps today's lifetime (it ends 23 hours after the start of the hour it was made in, not after 30 minutes)",
+        aHold && aHold.stage === "held" && life !== null && aHold.payableUntilMs % HOUR === 0 && life > 21.98 && life <= 23.01 ? "PASS" : "FAIL",
+        aHold ? `payable for ${life === null ? "?" : life.toFixed(2)} hours` : "the first customer's page was not recorded",
+      );
+    }
     if (aHold) {
       record("How long watch-only keeps an UNPAID page's time on the ledger", "INFO", `${aHold.expiresAtMs ? ((aHold.expiresAtMs - aHold.createdAtMs) / HOUR).toFixed(2) : "?"} hours (under enforcement it would be 0.75: a 30-minute page plus 15 minutes)`);
       record("Driver time one Lisburn → Newry booking at 10:00 takes up on the ledger", "INFO", `${londonTime(aHold.startMs)} to ${londonTime(aHold.endMs)} (driver "${aHold.driver}", vehicle "${aHold.vehicle}")`);
@@ -887,24 +894,23 @@ async function main() {
     );
     const dRef = payD.paymentReference || dClaim?.paymentReference || "";
     const cancelBody = (actionKind) => ({ paymentReference: dRef, confirmOwnerKey: OWNER_KEY, actionKind, idempotencyKey: crypto.randomUUID(), reasonCategory: "other", ownerNotes: "Watch-only staging test" });
-    let cancel = await api("POST", "/bookings/refund", { owner: true, body: cancelBody("cancel_full_refund") });
-    let how = "cancelled with a full refund (Stripe test mode)";
-    if (cancel.status !== 200) {
-      const first = `HTTP ${cancel.status} ${String(cancel.json?.error ?? "").slice(0, 120)}`;
-      cancel = await api("POST", "/bookings/refund", { owner: true, body: cancelBody("cancel_no_refund") });
-      how = `cancelled without a refund (the full-refund request answered ${first})`;
-    }
-    await sleep(3000);
+    // The owner's own cancellation, without a refund: this staging Worker is not set up for refunds, and the
+    // reservation step is the same either way (refunds were rehearsed separately for PR #1195).
+    const cancel = await api("POST", "/bookings/refund", { owner: true, body: cancelBody("cancel_no_refund") });
+    const cancelled = cancel.status === 200 && cancel.json?.ok !== false;
+    await sleep(4000);
     day3 = await claimsOn(D[3]);
     const dAfter = day3.find((r) => r.id === dClaim?.id);
-    record("Cancellation works as normal and the booking's time is released on the ledger", cancel.status === 200 && dAfter?.stage === "released" ? "PASS" : "FAIL", `${cancel.status === 200 ? how : `HTTP ${cancel.status} ${String(cancel.json?.error ?? "").slice(0, 120)}`}; ledger entry: ${dAfter?.stage ?? "not found"}`);
+    record("The owner's cancellation goes through as normal", cancelled ? "PASS" : "FAIL", cancelled ? "cancelled (no refund requested in this test)" : `HTTP ${cancel.status} ${String(cancel.json?.error ?? "").slice(0, 140)}`);
+    record("The cancelled booking's time is released on the ledger", cancelled && dAfter?.stage === "released" ? "PASS" : "FAIL", `ledger entry: ${dAfter?.stage ?? "not found"}`);
     const eOpen = E.ok ? await pageStatus(E.checkoutId) : describe(E);
     record("Cancelling one booking does not close another customer's open payment page", eOpen === "open" ? "PASS" : "FAIL", `the other customer's page: ${eOpen}`);
     const F = await openPage(D[3], "10:00", "F");
     await sleep(2000);
     day3 = await claimsOn(D[3]);
     const fHold = day3.find((r) => r.checkoutId && r.checkoutId === F.checkoutId);
-    record("After the cancellation the next customer gets a payment page, recorded as holding the freed time", F.ok && fHold?.live ? "PASS" : "FAIL", `${describe(F)}; ledger: ${fHold ? fHold.stage : "no entry"}`);
+    record("After the cancellation the next customer gets a payment page", F.ok ? "PASS" : "FAIL", describe(F));
+    record("…and that page is recorded as holding the freed time (no false clash)", F.ok && fHold?.live ? "PASS" : "FAIL", `ledger: ${fHold ? fHold.stage : "no entry: the time still shows as taken"}`);
 
     // ── Amendments (each booking has one free online change) ────────────────────────────────
     const amendB = B.ok ? await amend(B.paymentReference, B.email, { tripTime: later }) : null;
@@ -928,10 +934,11 @@ async function main() {
       baseAmend && amendA ? (amendA.accepted === baseAmend.accepted ? "PASS" : "FAIL") : "INFO",
       `today: ${amendText(baseAmend)}; watch-only: ${amendText(amendA)}`,
     );
+    record("After that amendment the booking's old time is released on the ledger", amendA?.accepted && aOld?.stage === "released" ? "PASS" : "FAIL", `old entry: ${aOld?.stage ?? "not found"}`);
     record(
       "What watch-only records when an amendment creates a clash",
       "INFO",
-      `ledger: old entry ${aOld?.stage ?? "not found"}; new entry ${aNew ? (aNew.conflict ? `flagged as a clash ("${aNew.conflict.reason}")` : "confirmed, not flagged") : "not found"}; notifications: ${told(amTold)}`,
+      `new entry ${aNew ? (aNew.conflict ? `flagged as a clash ("${aNew.conflict.reason}")` : "confirmed, not flagged") : "not found"}; notifications: ${told(amTold)}`,
     );
 
     // ══ 3. Watch-only with the ledger FAILING ════════════════════════════════════════════════
