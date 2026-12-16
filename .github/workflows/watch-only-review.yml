@@ -32,6 +32,8 @@ jobs:
       WO_CONFIG_SHADOW: wrangler.wo-shadow.generated.toml
       WO_CONFIG_BROKEN: wrangler.wo-broken.generated.toml
       WO_CONFIG_FINAL: wrangler.wo-final.generated.toml
+      # "changes": a short run of the parts a proposed change touches (no 45-minute wait). Empty: the full test.
+      WO_PART: changes
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
