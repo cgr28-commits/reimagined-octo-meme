@@ -6,15 +6,21 @@
 #   - changes the production deploy / auto-merge workflows, CODEOWNERS or this guard, or
 #   - targets main without the "tours-go-live-approved" label (the owner adds the label).
 #
-# Safety: runs on pull_request_target but checks out ONLY the base branch (the trusted
-# copy of the rules) and never runs code from the pull request. It reads the list of
-# changed file names through the API and needs read-only permissions.
+# Safety: checks out ONLY the base commit (the trusted copy of the rules) and never runs code
+# from the pull request. It reads the list of changed file names through the API and needs
+# read-only permissions.
 # Make "Tours branch guard" a required check in the GitHub branch rule (docs/branch-rules.md).
+#
+# Trigger (16 Dec 2026): this used pull_request_target, which GitHub now blocks by default on
+# public repositories ("startup failure" on every pull request since 2 Dec), so the guard never ran.
+# It now runs on pull_request. Branches in this repository come only from the owner's own sessions,
+# so the pull request's copy of this workflow file is the one that runs; the rules themselves are
+# still read from the base commit, and a tours/* pull request that changes this file still fails.
 
 name: Tours branch guard
 
 "on":
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
 
 permissions:
@@ -30,8 +36,11 @@ jobs:
     name: Tours branch guard
     runs-on: ubuntu-latest
     steps:
-      # Default ref for pull_request_target is the base branch: trusted rules only.
+      # The base commit only: the trusted copy of the rules, never the pull request's code.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
 
       - name: Evaluate
         uses: actions/github-script@v7

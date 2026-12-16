@@ -1,5 +1,6 @@
 import { logFlightyFlightEvents } from "./flighty-calendar";
 // Must stay first: disables all outbound requests on the dashboard staging build only.
+import { runSiteWatch } from "./site-watch";
 import { processDueTapWifiInvites } from "./tap-wifi-invite";
 import { sendGuestWifiEmailViaCentre, sendGuestWifiTestEmail } from "./tap-wifi-email-send";
 import { GUEST_WIFI_EMAIL_TYPE } from "../shared/tap-wifi-email";
@@ -7747,6 +7748,10 @@ export default {
     // Four-hour customer journey reminders use the existing five-minute trigger.
     // Other scheduled work keeps its existing hourly cadence.
     if (!cron || cron === "*/5 * * * *") {
+      // Live website check (every 15 minutes; a suspected problem every 5). Reads and alerts only.
+      ctx.waitUntil(runSiteWatch(env as never, new Date(event.scheduledTime)).then((result) => {
+        if (result.problem || result.outcome === "recovered") console.log("Site watch", JSON.stringify(result));
+      }).catch((error) => console.error("Site watch failed", error)));
       // Weekly events automation: applies the events list the owner's Claude scheduled task commits
       // to the events-feed branch (checked every 30 min; one small step per tick). No paid services.
       // Off unless EVENTS_AUTOMATION = "1". Never touches pricing, bookings or owner-entered events.
