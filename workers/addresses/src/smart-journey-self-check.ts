@@ -14,8 +14,9 @@
  *   - stale_hold    a hold / request still open well after it should have lapsed;
  *   - false_clash   an entry flagged as clashing although no live entry on that driver overlaps it;
  *   - real_clash    a flagged clash that is real (two live entries on one driver overlap).
- * New discrepancies are emailed to the owner at once (each one once). At 19:30 UK time the owner gets a
- * daily summary. If the check itself fails, or did not complete for more than 26 hours, the owner is
+ * New discrepancies are emailed to the owner on the first hourly run that sees them: within about an
+ * hour of the change (up to two if one run is missed). At 19:30 UK time the owner gets a daily summary;
+ * if that run is missed or its email fails, it is retried every hour until delivered (once per day). If the check itself fails, or did not complete for more than 26 hours, the owner is
  * emailed; a GitHub watchdog also reads the public heartbeat (time and status only) in case the Worker's
  * timer itself stops.
  *
@@ -288,6 +289,24 @@ export type SelfCheckDeps = {
   emailOwner: (subject: string, body: string) => Promise<{ ok: boolean } | unknown>;
 };
 
+/** The London calendar day before `ymd`. */
+export function dayBefore(ymd: string): string {
+  const d = new Date(`${ymd}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * Which day's summary is due now. From 19:00 London time it is today's; before that, yesterday's.
+ * A summary is due until it has been DELIVERED, so a missed timer or a failed email is retried on the
+ * next hourly run (same evening, or the next morning, marked late), and never sent twice for a day.
+ */
+export function summaryDue(sentDay: string | null, ymd: string, hour: number): string | null {
+  const due = hour >= DAILY_SUMMARY_HOUR ? ymd : dayBefore(ymd);
+  if (sentDay === null) return null;
+  return sentDay < due ? due : null;
+}
+
 const londonParts = (d: Date) => {
   const p = Object.fromEntries(
     new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" })
@@ -367,9 +386,17 @@ export async function runSmartJourneySelfCheck(deps: SelfCheckDeps): Promise<Sel
   await deps.store.put(SELF_CHECK_LAST_KEY, JSON.stringify(report)).catch(() => undefined);
   await deps.store.put(`smart-journey:self-check:day:${ymd}:${String(hour).padStart(2, "0")}`, JSON.stringify(report), { expirationTtl: HISTORY_DAYS * 86400 }).catch(() => undefined);
 
-  if (hour === DAILY_SUMMARY_HOUR && (await deps.store.get(SELF_CHECK_SUMMARY_KEY).catch(() => null)) !== ymd) {
+  // Daily summary. On the very first run there is no record yet: start counting from yesterday, so the
+  // first summary is today's at 19:30 rather than an immediate one.
+  const sentDay = (await deps.store.get(SELF_CHECK_SUMMARY_KEY).catch(() => null)) as string | null;
+  if (sentDay === null) await deps.store.put(SELF_CHECK_SUMMARY_KEY, dayBefore(ymd)).catch(() => undefined);
+  const due = summaryDue(sentDay, ymd, hour);
+  if (due) {
+    const late = !(due === ymd && hour === DAILY_SUMMARY_HOUR);
     const { subject, body } = summaryEmail(report, missed);
-    if (await send(subject, body)) await deps.store.put(SELF_CHECK_SUMMARY_KEY, ymd).catch(() => undefined);
+    const lateNote = late ? `This is the ${due === ymd ? "" : `${due} `}summary, sent late (normally 19:30) because the 19:30 run was missed or its email failed. The figures are as checked now.` : "";
+    if (await send(late ? `${subject} (sent late)` : subject, lateNote ? `${lateNote}\n\n${body}` : body))
+      await deps.store.put(SELF_CHECK_SUMMARY_KEY, due).catch(() => undefined);
   }
 
   const heartbeat: Heartbeat = { lastAttemptAt: now.toISOString(), lastSuccessAt: now.toISOString(), status: report.ok ? "ok" : "issues" };

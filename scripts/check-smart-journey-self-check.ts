@@ -247,24 +247,73 @@ async function runner() {
   assert.equal(mails.length, 4, "one summary per day");
   ok("daily summary at 19:30 UK time, once a day");
 
+  // Missed timer: no run at 19:30 on 11 Jan; the 21:30 run sends it, marked late, once.
+  inputs = base();
+  await at("2027-01-11T18:30:00Z");
+  assert.equal(mails.length, 4, "18:30: not yet due");
+  await at("2027-01-11T21:30:00Z");
+  assert.equal(mails.length, 5);
+  assert.match(mails[4].subject, /all normal \(sent late\)/);
+  assert.match(mails[4].body, /sent late \(normally 19:30\)/);
+  await at("2027-01-11T22:30:00Z");
+  assert.equal(mails.length, 5, "not sent twice");
+  ok("missed 19:30 timer → summary sent on the next run, marked late, once");
+
+  // Failed delivery at 19:30 on 12 Jan, then the whole evening missed: sent the next morning for 12 Jan.
+  mailFails = true;
+  await at("2027-01-12T19:30:00Z");
+  mailFails = false;
+  assert.equal(mails.length, 5, "the failed send is not counted");
+  await at("2027-01-13T07:30:00Z");
+  assert.equal(mails.length, 6);
+  assert.match(mails[5].subject, /\(sent late\)/);
+  assert.match(mails[5].body, /2027-01-12 summary, sent late/);
+  await at("2027-01-13T08:30:00Z");
+  assert.equal(mails.length, 6, "once per day");
+  await at("2027-01-13T19:30:00Z");
+  assert.equal(mails.length, 7, "13 Jan's own summary still goes at 19:30");
+  assert.doesNotMatch(mails[6].subject, /late/);
+  ok("failed summary email → retried until delivered (next morning if needed), once per day; the next day's summary unaffected");
+
   // British Summer Time: 19:30 London is 18:30 UTC.
   inputs = base();
   await at("2027-07-01T18:30:00Z");
-  assert.equal(mails.length, 5);
-  assert.match(mails[4].subject, /all normal/);
-  assert.match(mails[4].body, /checks were missed/i, "the gap since 10 Jan is reported");
+  assert.equal(mails.length, 8);
+  assert.match(mails[7].subject, /all normal/);
+  assert.doesNotMatch(mails[7].subject, /late/, "summer time: 18:30 UTC is the 19:30 run");
+  assert.match(mails[7].body, /checks were missed/i, "the gap since 13 Jan is reported");
   ok("summer time handled (19:30 London = 18:30 UTC); a gap of more than 26 hours is noted");
 
   fail = true;
   await at("2027-07-01T20:30:00Z");
   await at("2027-07-01T21:30:00Z");
-  assert.equal(mails.length, 6, "one failure email per day, not every hour");
-  assert.match(mails[5].subject, /could not run/);
+  assert.equal(mails.length, 9, "one failure email per day, not every hour");
+  assert.match(mails[8].subject, /could not run/);
   assert.equal(((await selfCheckHeartbeat(kv)).body as { status: string }).status, "error");
   fail = false;
   await at("2027-07-01T22:30:00Z");
   assert.equal(((await selfCheckHeartbeat(kv)).body as { status: string }).status, "ok");
   ok("the check itself fails → owner emailed once that day; heartbeat shows error, then recovers");
+}
+
+// ── GitHub watchdog decision ──────────────────────────────────────────────────────────────────
+async function watchdog() {
+  const { decide } = (await import("./smart-journey-watchdog-decide.mjs")) as { decide: (hb: string, now: number, since: number | null) => string };
+  const now = Date.parse("2027-01-10T12:00:00Z");
+  const hb = (status: string, minutesAgo: number | null) => JSON.stringify({ status, lastAttemptAt: null, lastSuccessAt: minutesAgo === null ? null : new Date(now - minutesAgo * 60000).toISOString() });
+  const sinceLongAgo = now - 3 * 86400000;
+  assert.equal(decide(hb("ok", 50), now, sinceLongAgo), "", "ran 50 minutes ago: fine");
+  assert.equal(decide(hb("issues", 150), now, sinceLongAgo), "", "two missed runs: still quiet");
+  assert.match(decide(hb("ok", 200), now, sinceLongAgo), /last completed 200 minutes ago/, "three missed runs: alarm");
+  assert.match(decide(hb("error", 400), now, sinceLongAgo), /400 minutes ago/, "failing for hours: alarm");
+  assert.match(decide("", now, sinceLongAgo), /could not be read/, "heartbeat unreachable: alarm");
+  assert.match(decide("<html>", now, sinceLongAgo), /could not be read/);
+  assert.match(decide(hb("never_run", null), now, sinceLongAgo), /not completed a run since it was switched on/, "timer never started: alarm");
+  assert.match(decide(JSON.stringify({ status: "disabled" }), now, sinceLongAgo), /reports itself disabled/, "deploy didn't take effect: alarm");
+  assert.equal(decide(hb("never_run", null), now, now - 30 * 60000), "", "just switched on: grace period");
+  assert.equal(decide(hb("never_run", null), now, null), "", "switched off in the code: quiet");
+  assert.equal(decide("", now, null), "", "switched off and unreachable: quiet");
+  ok("GitHub watchdog: alarms on a missing or stale heartbeat (3 missed runs), never-run or disabled after switch-on; quiet when off or just deployed");
 }
 
 // ── Wiring and safety ────────────────────────────────────────────────────────────────────────
@@ -282,12 +331,15 @@ function wiring() {
   assert.match(w, /SELF_CHECK_OWNER_PATHS\.has\(pathname\)\) \{\s*if \(!ownerAuthorized\(request, env\)\)/, "the full report needs the owner key");
   const wf = readFileSync(".github/workflows/smart-journey-monitor-watchdog.yml", "utf8");
   assert.match(wf, /health\/smart-journey-monitor/);
+  assert.match(wf, /node scripts\/smart-journey-watchdog-decide\.mjs/, "the workflow uses the tested decision");
+  assert.match(wf, /git log -1 --first-parent -m --format=%ct -S/, "switch-on time is when the change reached main");
   assert.ok(!/OWNER_KEY|X-Owner-Key/i.test(wf), "the GitHub watchdog never uses the owner key");
   ok("read-only (no ledger, booking, Stripe or customer-email calls); hourly trigger; owner key needed for the report; watchdog keyless");
 }
 
 async function main() {
   await runner();
+  await watchdog();
   wiring();
   console.log(`\nAll Smart Journey self-check checks passed (${passed}). Fictional bookings only — nothing was sent.`);
 }

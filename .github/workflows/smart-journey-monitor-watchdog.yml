@@ -3,8 +3,9 @@
 # one case it can't: the Worker's timer stopping altogether. It reads the PUBLIC heartbeat only
 # (last run times and ok / issues / error). It never uses the owner key and sees no booking details.
 #
-# Owner approved building this on 16 Dec 2026. It does nothing until the self-check is live
-# (the heartbeat answers "disabled" or "never_run" until then).
+# Owner approved building this on 16 Dec 2026. It stays quiet while the check is switched off in
+# wrangler.toml. Once switched on, "never run" or "disabled" for more than about three hours is an alarm
+# too (the deployment didn't take effect, or the timer never started). Alarms after three missed hourly runs.
 
 name: Smart Journey monitor watchdog
 
@@ -30,41 +31,36 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       WEB3FORMS_ACCESS_KEY: ${{ secrets.WEB3FORMS_ACCESS_KEY }}
       NOTIFY_EMAIL: ${{ secrets.HEALTH_CHECK_NOTIFY_EMAIL || 'bookings@myairporttaxini.co.uk' }}
-      # Three missed hourly runs before alerting, so one slow tick never raises an alarm.
-      MAX_AGE_MINUTES: "190"
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Read the heartbeat
         id: check
         run: |
           set -u
           body=$(curl -sS --max-time 20 -H 'Cache-Control: no-cache' "$HEARTBEAT_URL" || true)
-          status=$(printf '%s' "$body" | jq -r '.status // "unreadable"' 2>/dev/null || echo unreadable)
-          last=$(printf '%s' "$body" | jq -r '.lastSuccessAt // empty' 2>/dev/null || true)
-          echo "status=$status last=$last"
-          problem=""
-          case "$status" in
-            disabled|never_run) echo "Self-check not live yet: nothing to watch."; echo "problem=" >> "$GITHUB_OUTPUT"; exit 0 ;;
-            unreadable) problem="The self-check heartbeat could not be read." ;;
-          esac
-          if [ -z "$problem" ]; then
-            if [ -z "$last" ]; then
-              problem="The self-check has not completed a run yet (status: $status)."
-            else
-              age=$(( ( $(date -u +%s) - $(date -u -d "$last" +%s) ) / 60 ))
-              echo "minutes since last completed run: $age"
-              if [ "$age" -gt "$MAX_AGE_MINUTES" ]; then
-                problem="The Smart Journey self-check last completed ${age} minutes ago (${last} UTC). It should run every hour."
-              fi
-            fi
+          echo "heartbeat: $body"
+          # When the check was switched on in the live config (empty if it is switched off).
+          since=""
+          if grep -qE '^SMART_JOURNEY_SELF_CHECK = "1"$' workers/addresses/wrangler.toml; then
+            # Along main's own history, so a merge counts from when it reached main (not the branch commit).
+            since=$(( $(git log -1 --first-parent -m --format=%ct -S'SMART_JOURNEY_SELF_CHECK = "1"' -- workers/addresses/wrangler.toml) * 1000 ))
           fi
-          echo "problem=$problem" >> "$GITHUB_OUTPUT"
+          problem=$(node scripts/smart-journey-watchdog-decide.mjs "$body" "$(( $(date -u +%s) * 1000 ))" "$since")
+          echo "problem: ${problem:-none}"
+          {
+            echo "problem<<EOF_PROBLEM"
+            echo "$problem"
+            echo "EOF_PROBLEM"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Email the owner (once per incident) and keep a record
         env:
           PROBLEM: ${{ steps.check.outputs.problem }}
         run: |
           existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "Smart Journey monitor watchdog in:title" --json number --jq '.[0].number // empty')
-          problem="${PROBLEM:-}"
+          problem="$(printf '%s' "${PROBLEM:-}" | tr -d '\n')"
           send() {
             if [ -n "${WEB3FORMS_ACCESS_KEY:-}" ]; then
               jq -n --arg k "$WEB3FORMS_ACCESS_KEY" --arg s "$1" --arg e "$NOTIFY_EMAIL" --arg m "$2" \
