@@ -231,6 +231,12 @@ VOICE_ENABLE_BOOKING_TOOLS = "1"
 FLIGHTY_CALENDAR_EVENTS = "false"
 # AeroDataBox switched off (owner, 14 Dec 2026): flights are tracked in Flighty. No automatic flight checks.
 FLIGHT_WATCH_ENABLED = "false"
+# Shared booking reservations, watch-only (Smart Journey Stage 2c, step 2; owner approval needed
+# before this is merged). "shadow" records each booking's time in the reservation ledger and logs
+# what enforcement would have refused. It never refuses a booking, never closes or shortens a
+# payment page and never makes a customer offer. Enforcement and customer offers are separate,
+# later approvals with their own switches, which stay unset here. To go back: delete this line.
+BOOKING_RESERVATIONS_MODE = "shadow"
 # Minutes after journey COMPLETE before automated Google review email (hourly cron sends when due).
 REVIEW_REQUEST_DELAY_MINUTES = "120"
 # Return Journey Offer delays (hours). JSON defaults live in shared/return-offer-config.json.
