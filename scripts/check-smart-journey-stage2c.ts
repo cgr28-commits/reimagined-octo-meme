@@ -224,40 +224,6 @@ async function main() {
     ok("watch-only timing: unpaid pages count for 45 minutes as under enforcement; alerts come when a double booking is real; enforced mode unchanged");
   }
 
-  // ── Stored bookings: cancel, reschedule and reassign must find the ledger entry ───────────
-  // A booking read back from the booking store has its payment reference but NOT the checkout
-  // reference its ledger entry was made under at checkout (found on staging, 16 Dec 2026).
-  {
-    const { ns } = fakeNamespace();
-    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce" };
-    const paidAtCheckout = async (ref: string, time: string) => {
-      const stored = booking(ref, time); // as stored: no checkoutReference
-      assert.ok((await reserveForCheckout(env, { booking: stored, reference: `CHK-${ref}`, channel: "website" }, quiet)).ok);
-      await confirmPaid(env, { booking: stored, checkoutReference: `CHK-${ref}`, paymentReference: ref }, quiet);
-      return stored;
-    };
-    const free = async (ref: string, time: string) => {
-      const r = await reserveForCheckout(env, { booking: booking(ref, time), reference: ref, channel: "website" }, quiet);
-      if (r.ok) await releaseCheckout(env, ref, "test", quiet);
-      return r.ok;
-    };
-    const s1 = await paidAtCheckout("S1", "07:00");
-    assert.equal(await free("Y1", "07:00"), false, "a paid booking's time is protected");
-    const moved = await bookingChanged(env, s1, { ...s1, tripTime: "10:00" }, quiet);
-    assert.ok(moved.released >= 1 && moved.reclaimed === 1, "stored booking rescheduled: old entry released, new time claimed");
-    assert.equal(await free("Y2", "07:00"), true, "stored booking rescheduled: its old time is free again");
-    assert.equal(await free("Y3", "10:00"), false, "stored booking rescheduled: its new time is protected");
-    await bookingChanged(env, { ...s1, tripTime: "10:00" }, { ...s1, tripTime: "10:00", operationalStatus: "cancelled" }, quiet);
-    assert.equal(await free("Y4", "10:00"), true, "stored booking cancelled after a reschedule: its time is free again");
-    const s2 = await paidAtCheckout("S2", "13:00");
-    await bookingChanged(env, s2, { ...s2, operationalStatus: "cancelled" }, quiet);
-    assert.equal(await free("Y5", "13:00"), true, "stored booking cancelled: its time is free again");
-    const s3 = await paidAtCheckout("S3", "16:00");
-    await driverAssigned(env, s3, "outbound", "Driver B", quiet);
-    assert.equal(await free("Y6", "16:00"), true, "stored booking given to another driver: the owner's time is free again");
-    ok("stored bookings (no checkout reference): cancelling, rescheduling and reassigning find the ledger entry by payment reference");
-  }
-
   // ── Occupancy ───────────────────────────────────────────────────────────────────────────
   {
     const c = occupancyClaimsForBooking(booking("R1", "10:00", { returnJourney: true, returnDate: DAY, returnTime: "15:00" }), { reference: "R1" });

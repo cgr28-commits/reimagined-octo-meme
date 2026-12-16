@@ -204,19 +204,6 @@ function keysFor(b: BookingSnapshot, claims: OccupancyClaim[]): string[] {
   return [...keys];
 }
 
-/**
- * A paid booking's entries on the ledger, found by its payment reference. A booking read back
- * from the booking store does not carry the checkout reference its entry was made under at
- * checkout, so keysFor() alone cannot find that entry. Every confirmed entry carries the payment.
- */
-async function entriesOfPayment(ledger: ReturnType<typeof reservationLedger>, paymentReference: string, claims: OccupancyClaim[]): Promise<Array<{ id: string; startMs: number; endMs: number }>> {
-  if (!paymentReference || !claims.length) return [];
-  const listed = await ledger.list(Math.min(...claims.map((c) => c.startMs)), Math.max(...claims.map((c) => c.endMs)));
-  return listed.reservations
-    .filter((r) => r.paymentReference === paymentReference && r.stage !== "released" && r.stage !== "invalidated")
-    .map((r) => ({ id: r.id, startMs: r.startMs, endMs: r.endMs }));
-}
-
 export type ChangeSummary = { released: number; reclaimed: number; offersWithdrawn: number; smartJourneyBookingsAffected: string[] };
 
 /**
@@ -235,19 +222,9 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
   if (!cancelled && same(before, after)) return summary;
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
   try {
-    const why = cancelled ? "booking cancelled" : "booking rescheduled";
-    const done = new Set<string>();
-    // The booking's own entries, found by payment reference, then any stored under its keys.
-    for (const entry of await entriesOfPayment(ledger, previous.paymentReference, before).catch(() => [])) {
-      const r = (await ledger.release({ id: entry.id }, why).catch(() => null)) as { ok?: boolean } | null;
-      if (r?.ok) {
-        summary.released++;
-        done.add(entry.id);
-      }
-    }
     for (const key of keysFor(previous, before)) {
-      const r = (await ledger.release({ idempotencyKey: key }, why).catch(() => null)) as { ok?: boolean; reservation?: { id?: string } } | null;
-      if (r?.ok && !done.has(String(r.reservation?.id ?? ""))) summary.released++;
+      const r = (await ledger.release({ idempotencyKey: key }, cancelled ? "booking cancelled" : "booking rescheduled").catch(() => null)) as { ok?: boolean } | null;
+      if (r?.ok) summary.released++;
     }
     for (const c of after) {
       const r = (await ledger.confirm({
@@ -278,17 +255,12 @@ export async function driverAssigned(env: ReservationsEnv, booking: BookingSnaps
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
   const claims = occupancyClaimsForBooking(booking, { reference: booking.paymentReference }).filter((c) => c.leg === leg);
   const driver = ledgerKey(driverName, OWNER_DRIVER);
-  // Another driver drives their own car: the owner's car and the owner are both free again.
-  const vehicle = driver === OWNER_DRIVER ? undefined : `${driver}-car`.slice(0, 60);
-  const move = async (ref: { id?: string; idempotencyKey?: string }) => {
-    const r = (await ledger.reassign(ref, { driver, ...(vehicle ? { vehicle } : {}) }).catch(() => null)) as { ok?: boolean; code?: string } | null;
+  for (const key of keysFor(booking, claims)) {
+    // Another driver drives their own car: the owner's car and the owner are both free again.
+    const vehicle = driver === OWNER_DRIVER ? undefined : `${driver}-car`.slice(0, 60);
+    const r = (await ledger.reassign({ idempotencyKey: key }, { driver, ...(vehicle ? { vehicle } : {}) }).catch(() => null)) as { ok?: boolean; code?: string } | null;
     if (r && r.ok === false && r.code === "time_taken") log(`reassign ${booking.paymentReference}:${leg} to ${driver}: that driver is already booked`);
-  };
-  // This leg's own entries (found by payment reference), then any stored under the booking's keys.
-  const entries = await entriesOfPayment(ledger, booking.paymentReference, claims).catch(() => []);
-  const exact = entries.filter((e) => claims.some((c) => c.startMs === e.startMs && c.endMs === e.endMs));
-  for (const entry of exact.length ? exact : entries) await move({ id: entry.id });
-  for (const key of keysFor(booking, claims)) await move({ idempotencyKey: key });
+  }
   for (const c of claims) {
     const r = await ledger.sourceChanged(c.legId, "reassigned").catch((e) => {
       log(`reassign offers ${c.legId}: ${e instanceof Error ? e.message : e}`);
