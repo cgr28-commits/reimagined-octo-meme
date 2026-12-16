@@ -944,6 +944,20 @@ test("real store delay: right after a refund an old copy of the booking is never
   use(fresh); const r = await sendIt(ret); assert.equal(r.status, 200, r.raw); assert.deepEqual(amounts(), [5000, 7000]); assert.equal((await paid(b.ref)).amountRefunded, 120);
 });
 
+test("an old copy of the booking, just after a refund: the report agrees with the status, and a quick failure keeps the refund's history", async () => {
+  const b = await booking(); stripe.get(b.pi)!.revolut = true; const { id } = (await recordIt(b.ref)).body.incident; await decideIt(id, "partial", 30); fake.stripeRefunds = [];
+  const old = new Map(kvData); await sendIt(id); const fresh = new Map(kvData);
+  const see = (copy: Map<string, string>) => { kvData.clear(); for (const [k, v] of copy) kvData.set(k, v); };
+  const ask = async () => (await call("POST", "/owner/unsuccessful-pickups/refund-status", { id })).body.incident;
+  see(old); assert.equal(payRows(await ask()).get("Refunded so far"), "Nothing refunded", "still pending"); settleInStripe(b.pi, "succeeded");
+  await later(0.2, async () => { const i = await ask(); assert.equal(i.refundState, "successful"); assert.equal(payRows(i).get("Refunded so far"), "£30.00"); assert.equal(payRows(i).get("Retained"), "£70.00"); });
+  settleInStripe(b.pi, "failed", "expired_or_canceled_card");
+  await later(0.5, async () => { await ask(); assert.equal((await paid(b.ref)).refundsFailedAtProcessor, undefined, "an old copy is never saved over the refund"); });
+  see(fresh);
+  await later(1, async () => { const i = await ask(); assert.equal(i.refundState, "failed"); assert.equal(payRows(i).get("Refunded so far"), "Nothing refunded"); const rec = await paid(b.ref); assert.equal(rec.amountRefunded, 0); assert.ok(rec.refundHistory!.some((e) => e.idempotencyKey.startsWith(`up-${id}`) && e.processorFailedAt), "its history entry is kept"); });
+  assert.deepEqual(amounts(), [3000]);
+});
+
 test("the store's save limit and lag: a refund neither stops part-way nor loses the incident", async () => {
   const b = await booking(); const before = new Map(kvData); const { id } = (await recordIt(b.ref)).body.incident; await decideIt(id, "partial", 20);
   kvData.clear(); for (const [k, v] of before) kvData.set(k, v); // the refund's location hasn't seen the incident yet

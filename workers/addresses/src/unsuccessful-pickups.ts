@@ -666,6 +666,8 @@ async function refreshRefund(ctx: Ctx, row: Row, force = false): Promise<Row> {
   if (failed.length) {
     const last = await ctx.deps.lastRefund(row.payment_reference);
     if (last?.state === "processing") return row; // Another refund on this booking is being sent; look again shortly.
+    // Failed before this copy of the booking shows it was sent: saving now would wipe the refund's history entry. Look again shortly.
+    if (failed.some((r) => !r.outside && now.getTime() - Date.parse(r.at) < 10 * 60_000 && !(booking.refundHistory ?? []).some((e) => e.idempotencyKey === r.key && (accepted(e) || e.processorFailedAt)))) return row;
     for (const r of failed) updated = (await ctx.deps.refundFailed(row.payment_reference, { refundId: r.id, amount: gbp(r.p), reason: r.reason ?? "", idempotencyKey: r.outside ? "" : r.key, at: now.toISOString() })) ?? updated;
   }
   const closed = row.state === "closed";
@@ -1049,8 +1051,15 @@ function listView(row: Row) {
   };
 }
 
+async function eventsOf(ctx: Ctx, row: Row) {
+  return (await ctx.db.prepare("SELECT at, actor, kind, detail FROM unsuccessful_pickup_events WHERE incident_id = ? ORDER BY seq").bind(row.id).all<{ at: string; actor: string; kind: string; detail: string }>()).results ?? [];
+}
+
 async function reportFor(ctx: Ctx, row: Row, processor?: ProcessorFacts | null): Promise<{ report: IncidentReport; intact: boolean }> {
   const evidence = await readEvidence(ctx, row.id);
+  const booking = await getPaidBookingRecord(ctx.store, row.payment_reference);
+  // The same total as the screen shows, so a report made straight after a refund doesn't say "Nothing refunded".
+  const refunded = booking ? withSavedTotals(moneyOf(booking, row), await eventsOf(ctx, row), booking).refunded : 0;
   if (!evidence.booking) throw new HttpError(500, "The stored evidence for this incident could not be read.");
   return {
     intact: evidence.intact,
@@ -1067,14 +1076,14 @@ async function reportFor(ctx: Ctx, row: Row, processor?: ProcessorFacts | null):
       },
       booking: evidence.booking, journey: evidence.journey, gps: evidence.gps, emails: evidence.emails, portalJob: evidence.portalJob,
       processor: processor ?? evidence.payment,
-      currentBooking: await getPaidBookingRecord(ctx.store, row.payment_reference),
+      currentBooking: booking && refunded !== amountRefundedOf(booking) ? { ...booking, amountRefunded: refunded } : booking,
       generatedAt: ctx.now().toISOString(),
     }),
   };
 }
 
 async function detailView(ctx: Ctx, row: Row, includePayment: boolean) {
-  const events = (await ctx.db.prepare("SELECT at, actor, kind, detail FROM unsuccessful_pickup_events WHERE incident_id = ? ORDER BY seq").bind(row.id).all<{ at: string; actor: string; kind: string; detail: string }>()).results ?? [];
+  const events = await eventsOf(ctx, row);
   const notice = await ctx.db.prepare("SELECT * FROM unsuccessful_pickup_notices WHERE incident_id = ?").bind(row.id).first<NoticeRow>();
   const booking = await getPaidBookingRecord(ctx.store, row.payment_reference);
   const { report, intact } = await reportFor(ctx, row);

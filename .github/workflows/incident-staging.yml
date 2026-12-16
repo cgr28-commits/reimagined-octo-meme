@@ -33,9 +33,9 @@ env:
   CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
   CONFIG: wrangler.incident-staging.toml
   DB: dashboard-staging-drivers
-  # The Worker version customers are using, which is not always the newest on main: #1197 (0b800c8) is on main
-  # but its Worker deployment failed on 15 Dec 2026. Update this when a Worker deployment succeeds.
-  LIVE_REF: dee40c455d2e9bf19e0b7f5539b0e766a4e501ad
+  # The Worker version customers are using: main's #1197, live since 21:00 on 15 Dec 2026 (version 29dad2da).
+  # It is not always the newest on main. Update this when a Worker deployment succeeds.
+  LIVE_REF: 0b800c80218b3242d5fee719a27d1437d5a77ca5
 
 jobs:
   update:
