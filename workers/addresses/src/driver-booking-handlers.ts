@@ -23,6 +23,7 @@ import {
   updatePaidBookingFields,
 } from "./paid-booking-store";
 import { getBookingJob } from "./booking-job-store";
+import { calendarEventIdsForEdit } from "../shared/refund-leg-cancel";
 import {
   getTrackingJob,
   reindexTrackingJobDate,
@@ -410,21 +411,34 @@ export async function handleDriverUpdateBookingRequest(
   const warnings: string[] = [];
 
   if (record.paymentReference && paidBookingStoreConfigured(env.TRACKING_STORE)) {
+    // A return-leg card belongs to the booking's return journey. Its date and time go to the
+    // booking's return fields; they must never be copied over the outbound journey (which used to
+    // happen). The leg keeps its own addresses, so the booking's outbound addresses are left alone.
+    const isReturnLeg = record.journeyLeg === "return";
     const updated = await updatePaidBookingFields(
       env.TRACKING_STORE,
       record.paymentReference,
-      {
-        tripDate: record.tripDate,
-        tripTime: record.tripTime,
-        pickupLabel: record.pickupLabel,
-        dropoffLabel: record.dropoffLabel,
-        mobileNumber: record.customerMobile,
-      },
+      isReturnLeg
+        ? {
+            returnDate: record.tripDate,
+            returnTime: record.tripTime,
+            mobileNumber: record.customerMobile,
+          }
+        : {
+            tripDate: record.tripDate,
+            tripTime: record.tripTime,
+            pickupLabel: record.pickupLabel,
+            dropoffLabel: record.dropoffLabel,
+            mobileNumber: record.customerMobile,
+          },
       { appendAudit: false },
     );
+    const returnEventId = isReturnLeg && updated ? calendarEventIdsForEdit(updated).return : null;
 
     if (!updated) {
       warnings.push("Paid booking record could not be updated");
+    } else if (isReturnLeg && !returnEventId) {
+      // No separate calendar entry for the return: leave the outbound entry where it is.
     } else if (calendarConfigured(env) && updated.calendarEventIds.length > 0) {
       try {
         const serviceAccount = parseServiceAccountJson(env.GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON!);
@@ -445,7 +459,7 @@ export async function handleDriverUpdateBookingRequest(
         const result = await rescheduleCalendarEvents(
           accessToken,
           env.GOOGLE_CALENDAR_ID!.trim(),
-          [updated.calendarEventIds[0]!],
+          isReturnLeg && returnEventId ? [returnEventId] : [updated.calendarEventIds[0]!],
           {
             startDateTime,
             endDateTime: transferEventEndDateTime(startDateTime),
