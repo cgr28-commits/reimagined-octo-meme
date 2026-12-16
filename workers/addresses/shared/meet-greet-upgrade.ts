@@ -25,7 +25,7 @@ export const MEET_GREET_EMAIL_DELAY_MS = 30 * 60 * 1000;
 export const MEET_GREET_AIRPORT_NAMES = { BFS: "Belfast International Airport", BHD: "Belfast City Airport", DUB: "Dublin Airport" };
 export { MEET_GREET_BENEFITS };
 export function airportPickupOffers(booking: PaidBookingRecord, pricing: OwnerPricingSettings, now = new Date(), requireDelay = true, manual = false) {
-  if (!booking.customerReference || !booking.customerEmail || booking.isRefundTest || booking.isAmendmentTestFixture || booking.operationalStatus === "cancelled" || ["cancelled", "refunded"].includes(booking.status) || isExecutiveVehicle(booking.vehicle ?? "")) return [];
+  if (!booking.customerReference || !booking.customerEmail || booking.isRefundTest || booking.isAmendmentTestFixture || booking.operationalStatus === "cancelled" || booking.operationalStatus === "unsuccessful_pickup" || ["cancelled", "refunded"].includes(booking.status) || isExecutiveVehicle(booking.vehicle ?? "")) return [];
   if (requireDelay && now.getTime() < Date.parse(booking.createdAt) + MEET_GREET_EMAIL_DELAY_MS) return [];
   const resolved = resolvePaymentAirportContextFromAddresses(booking.pickupLabel, booking.dropoffLabel);
   if (!resolved.ok || !resolved.context.isAirportTrip) return [];
