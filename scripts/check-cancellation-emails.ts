@@ -306,7 +306,14 @@ async function main() {
     assert.match(refunds, /const centreType = input\.cancelBooking \|\| cancelledLeg \? CANCELLATION_EMAIL_TYPE : REFUND_EMAIL_TYPE;/, "a cancelled journey is always a cancellation email");
     assert.match(refunds, /buildCancellationRefundBrandedEmail\(customerExisting, \{\s*cancelBooking: input\.cancelBooking,\s*\.\.\.\(cancelledLeg \? \{ cancelledLeg \} : \{\}\),\s*cancelledLegsAfter: record\.cancelledLegs \?\? \[\],/, "the engine's own facts decide which journey is cancelled");
     assert.match(refunds, /sendKey: `refund-email-\$\{record\.paymentReference\}-\$\{input\.auditId\}`/, "one email per refund action");
-    assert.match(refunds, /const suppressCustomerEmails = record\.isRefundTest === true;/, "refund tests still never email the customer");
+    assert.match(refunds, /const suppressCustomerEmails = record\.isRefundTest === true \|\| unsuccessfulPickupRefund;/, "refund tests still never email the customer");
+    // The exact rule, so it can't be widened: only a refund that neither cancels the booking nor one journey of it.
+    assert.match(
+      refunds,
+      /const unsuccessfulPickupRefund =\s*Boolean\(record\.unsuccessfulPickups\?\.length\) && !input\.cancelBooking && !cancelledLeg;/,
+      "only a refund sent from an unsuccessful pickup is held back; cancelling the other journey still emails the customer",
+    );
+    assert.equal((refunds.match(/suppressCustomerEmails\b/g) ?? []).length, 3, "no other use of the suppression switch");
     const bespoke = readFileSync("workers/addresses/src/bespoke-quote-handlers.ts", "utf8");
     assert.equal(bespoke.match(/golfCancellationHandover\(env, latest, /g)?.length, 1, "golf cancellation: one hand-over");
   }

@@ -465,7 +465,7 @@ export function buildAirportPickupReminderMessage(
 }
 
 export function isCancelledBooking(input: AirportPickupReminderInput): boolean {
-  if (input.operationalStatus === "cancelled") return true;
+  if (input.operationalStatus === "cancelled" || input.operationalStatus === "unsuccessful_pickup") return true;
   const status = String(input.bookingStatus ?? "").trim().toLowerCase();
   if (status === "cancelled" || status === "refunded") return true;
   const leg = reminderLeg(input);
@@ -497,7 +497,7 @@ export function evaluateAirportPickupReminder(
   if (input.isRefundTest) return skip("not_customer_booking");
   if (input.bookingType === "bespoke") return skip("bespoke_quotation");
   if (isCancelledBooking(input)) return skip("cancelled");
-  if (input.journeyStatus === "completed") return skip("journey_finished");
+  if (input.journeyStatus === "completed" || input.journeyStatus === "unsuccessful_pickup") return skip("journey_finished");
   if (!isAirportCollection(input)) return skip("not_from_airport");
 
   const tripDate = String(input.tripDate ?? "").trim();

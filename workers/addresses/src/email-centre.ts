@@ -130,6 +130,26 @@ async function callIndex<T>(env: EmailCentreEnv, action: string, body: unknown =
   return (await res.json()) as T;
 }
 
+/**
+ * Delivery records for one booking (read-only), used as evidence. The list is kept for 90 days.
+ * `complete` is false when the window held more emails than one lookup returns.
+ */
+export async function listEmailsForBooking(
+  env: EmailCentreEnv,
+  refs: string[],
+  from: string,
+  to: string,
+): Promise<{ available: boolean; complete: boolean; rows: EmailSummary[] }> {
+  if (!emailCentreEnabled(env) || !env.EMAIL_INDEX) return { available: false, complete: false, rows: [] };
+  const wanted = new Set(refs.map((r) => r.trim().toUpperCase()).filter(Boolean));
+  const { rows } = await callIndex<{ rows: EmailIndexRow[] }>(env, "list", { from, to, limit: 2000 });
+  return {
+    available: true,
+    complete: rows.length < 2000,
+    rows: rows.filter((r) => wanted.has(String(r.ref ?? "").trim().toUpperCase())).map(indexRowToSummary),
+  };
+}
+
 function nowOf(deps: EmailCentreDeps): Date {
   return deps.now ? deps.now() : new Date();
 }

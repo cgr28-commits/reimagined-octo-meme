@@ -70,7 +70,7 @@ async function driverInfo(store: KVNamespace, booking: PaidBookingRecord): Promi
     const jobs = await listTrackingJobsForDateRange(store, addCalendarDays(today, -1), addCalendarDays(today, 1));
     const job = jobs
       .filter((j) => j.paymentReference === booking.paymentReference && !j.refundedAt)
-      .filter((j) => !["arrived_destination", "completed", "stopped"].includes(j.journeyStatus ?? "idle"))
+      .filter((j) => !["arrived_destination", "completed", "stopped", "unsuccessful_pickup"].includes(j.journeyStatus ?? "idle"))
       .sort((a, b) => a.pickupAt.localeCompare(b.pickupAt))[0];
     if (!job) return null;
     const name = job.assignmentStatus === "accepted" ? job.assignedDriverName?.trim().split(/\s+/)[0] : undefined;

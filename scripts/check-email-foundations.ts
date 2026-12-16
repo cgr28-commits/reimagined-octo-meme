@@ -1002,6 +1002,13 @@ async function main() {
     .split("\n")
     .filter(Boolean)
     .sort();
+  {
+    // That file is allowed for one type only. It must never send as a type that is already live.
+    const wiring = readFileSync("workers/addresses/src/unsuccessful-pickups-wiring.ts", "utf8");
+    assert.deepEqual(wiring.match(/\btype: [^,\n]+/g), ["type: UNSUCCESSFUL_PICKUP_EMAIL_TYPE"], "unsuccessful pickups send only their own type");
+    assert.match(wiring, /journeyEmailLive\(env, UNSUCCESSFUL_PICKUP_EMAIL_TYPE, to\)/, "and only when that type is live");
+    assert.match(readFileSync("shared/unsuccessful-pickup-email.ts", "utf8"), /UNSUCCESSFUL_PICKUP_EMAIL_TYPE = "unsuccessful_pickup_notice"/);
+  }
   assert.deepEqual(
     users,
     [
@@ -1040,6 +1047,9 @@ async function main() {
       // Guest Wi-Fi invitation by email (owner request, 13 Dec 2026): a service message about the current
       // journey, gated by the owner's Tap & Scan switches AND routeToEmailCentre (EMAIL_CENTRE_LIVE_TYPES).
       "workers/addresses/src/tap-wifi-email-send.ts",
+      // Unsuccessful pickup message (draft PR, for owner approval): its type, unsuccessful_pickup_notice, is
+      // deliberately absent from the approved live types above, so it can't send until the owner approves it.
+      "workers/addresses/src/unsuccessful-pickups-wiring.ts",
     ].sort(),
     `only the Email Centre itself and the approved migrated senders: ${users.join(", ")}`,
   );

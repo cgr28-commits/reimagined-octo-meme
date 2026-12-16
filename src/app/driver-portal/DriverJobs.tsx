@@ -6,7 +6,9 @@
  * Accept Change / Can't Do New Time, and past jobs. Only this driver's own fee is ever shown.
  */
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import UnsuccessfulPickupForm from "@/components/UnsuccessfulPickupForm";
 import styles from "@/components/owner-mobile/OwnerMobile.module.css";
+import { driverIncidents } from "@/lib/unsuccessful-pickups-api";
 import { DriverAccountsError, ukDate } from "@/lib/driver-accounts-api";
 import {
   JOB_STATUS_LABEL,
@@ -252,6 +254,7 @@ function JobCard({ job, session, onDone, onToast }: { job: DriverJob; session: s
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [confirmDone, setConfirmDone] = useState(false);
+  const [reporting, setReporting] = useState(false);
 
   const advance = async () => {
     setBusy("status");
@@ -282,6 +285,29 @@ function JobCard({ job, session, onDone, onToast }: { job: DriverJob; session: s
       onDone();
     }
   };
+  if (reporting) {
+    return (
+      <div style={{ display: "grid", gap: 12 }} data-job-reporting={job.id}>
+        <section className={`${styles.card} ${styles.cardPad}`} style={{ display: "grid", gap: 4 }}>
+          <h2 className={styles.sectionTitle}>Report unsuccessful pickup</h2>
+          <p style={body}>
+            {job.customerFirstName || "Customer"} · {trip(job.tripDate, job.tripTime)}
+          </p>
+        </section>
+        <UnsuccessfulPickupForm
+          mode="driver"
+          systemArrivalAt={job.arrivedAt ?? ""}
+          onCancel={() => setReporting(false)}
+          onSubmit={async (report) => {
+            const result = await driverIncidents.report(session, job.id, report);
+            onToast(result.alreadyRecorded ? "Already sent to the office" : "Sent to the office");
+            setReporting(false);
+            onDone();
+          }}
+        />
+      </div>
+    );
+  }
   const tone = job.status === "confirmed" ? styles.blue : job.status === "on_the_way" ? styles.amber : styles.green;
 
   return (
@@ -342,7 +368,11 @@ function JobCard({ job, session, onDone, onToast }: { job: DriverJob; session: s
       ) : null}
       {error ? <div className={`${styles.notice} ${styles.red}`}>{error}</div> : null}
 
-      {job.nextStatus === "completed" && !confirmDone ? (
+      {job.pickupReported ? (
+        <div className={`${styles.notice} ${styles.amber}`} data-pickup-reported>
+          You reported this pickup as unsuccessful. The office is reviewing it, so there&apos;s nothing more to do unless they call you.
+        </div>
+      ) : job.nextStatus === "completed" && !confirmDone ? (
         <button type="button" className={styles.primaryButton} style={bigButton} disabled={Boolean(busy)} onClick={() => setConfirmDone(true)}>
           Complete job
         </button>
@@ -361,7 +391,12 @@ function JobCard({ job, session, onDone, onToast }: { job: DriverJob; session: s
           {busy === "status" ? "Saving…" : NEXT_STATUS_LABEL[job.nextStatus]}
         </button>
       )}
-      {job.nextStatus !== "on_the_way" ? <p style={{ ...body, fontSize: 13 }}>Your phone&apos;s location is saved privately with Arrived and Complete, as a record of the job.</p> : null}
+      {!job.pickupReported && !confirmDone && (job.status === "arrived" || job.status === "on_the_way") ? (
+        <button type="button" className={styles.secondaryButton} style={{ minHeight: 48 }} disabled={Boolean(busy)} onClick={() => setReporting(true)} data-report-pickup>
+          Report unsuccessful pickup
+        </button>
+      ) : null}
+      {!job.pickupReported && job.nextStatus !== "on_the_way" ? <p style={{ ...body, fontSize: 13 }}>Your phone&apos;s location is saved privately with Arrived and Complete, as a record of the job.</p> : null}
     </section>
   );
 }

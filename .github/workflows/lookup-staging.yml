@@ -280,7 +280,9 @@ jobs:
           echo "Worker source files that differ from the PR #1196 build:"; echo "$GOT" | sed 's/^/  /'
           [ "$GOT" = "$EXPECT" ] || { echo "::error::The Worker source differs beyond PR #1198's six files."; exit 1; }
           diff -rq shared returnfix/shared
-          diff -rq src returnfix/src
+          # src/generated/quote-schedule-default.ts is rewritten by the website build earlier in this job
+          # (scripts/snapshot-quote-schedule-default.mjs), so only that one built file is left out.
+          diff -rq -x quote-schedule-default.ts src returnfix/src
           echo "shared/ and the website source are identical to the PR #1196 build" | tee -a results/return-versions.txt
           cp workers/addresses/$CONFIG returnfix/workers/addresses/$CONFIG
           npm ci --prefix returnfix/workers/addresses > /dev/null

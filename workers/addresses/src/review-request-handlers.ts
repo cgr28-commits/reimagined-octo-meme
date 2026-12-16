@@ -113,7 +113,7 @@ async function reviewEligibilityFlags(
     const paid = await getPaidBookingRecord(env.TRACKING_STORE, paymentReference);
     if (paid) {
       if (paid.isRefundTest || paid.isAmendmentTestFixture) testBooking = true;
-      if (paid.operationalStatus === "cancelled" || paid.cancelledAt?.trim()) cancelled = true;
+      if (paid.operationalStatus === "cancelled" || paid.operationalStatus === "unsuccessful_pickup" || paid.cancelledAt?.trim()) cancelled = true;
       if (!email) email = paid.customerEmail?.trim() ?? "";
     }
   }
