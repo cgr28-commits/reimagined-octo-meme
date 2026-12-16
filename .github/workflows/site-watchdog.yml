@@ -11,7 +11,9 @@ name: Live site watchdog
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
+    # Off the quarter-hour marks: GitHub drops scheduled runs at busy times such as the start of the hour.
+    # (It is still best-effort; the Worker's own 5-minute schedule now checks the site every 15 minutes too.)
+    - cron: "7,22,37,52 * * * *"
   workflow_dispatch:
 
 permissions:
