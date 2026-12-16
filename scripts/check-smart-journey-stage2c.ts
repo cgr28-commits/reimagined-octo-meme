@@ -9,7 +9,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BookingReservations } from "../workers/addresses/src/booking-reservations-do";
+import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
 import {
   attachCheckout,
   backfillReservations,
@@ -161,6 +161,67 @@ async function main() {
     assert.equal(paid.conflicts.length, 1, "watch-only: the owner is told about the clash");
     assert.equal(offersAllowedHere({ ...env, SMART_JOURNEY_OFFERS: "1" } as never), false, "watch-only: no customer offers, whatever the offers switch says");
     ok("watch-only: times recorded, clashes logged and reported to the owner, nothing refused, no offers");
+  }
+
+  // ── Watch-only timing: an unpaid page holds its time only for as long as enforcement would ─
+  {
+    const { ns } = fakeNamespace();
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "shadow" };
+    const ledger = reservationLedger(ns as never);
+    const dayOf = (d: string) => [Date.parse(`${d}T00:00:00Z`), Date.parse(`${d}T23:59:59Z`)] as const;
+    const realNow = Date.now;
+    const t0 = realNow();
+    try {
+      // The first customer opens a payment page and leaves. The real page stays payable for about 23 hours.
+      const a = await reserveForCheckout(env, { booking: booking("T1", "10:00"), reference: "T1", channel: "website" }, quiet);
+      await attachCheckout(env, a, "cs_test_T1", t0 + 23 * 3_600_000, quiet);
+      const held = (await ledger.list(...dayOf(DAY))).reservations.find((r) => r.checkoutId === "cs_test_T1")!;
+      assert.equal(held.expiresAtMs! - held.createdAtMs, 45 * 60_000, "watch-only: an unpaid page holds its time for 45 minutes, as an enforced 30-minute page would");
+      assert.equal(held.payableUntilMs, null, "watch-only: the real page's 23-hour lifetime does not stretch the hold");
+      // Twenty minutes later: enforcement would refuse a second customer, so it is noted. The booking still goes ahead.
+      Date.now = () => t0 + 20 * 60_000;
+      const notes: string[] = [];
+      const b = await reserveForCheckout(env, { booking: booking("T2", "10:00"), reference: "T2", channel: "website" }, (m) => notes.push(m));
+      assert.ok(b.ok && b.keys.length === 0 && notes.length === 1, "watch-only: inside 45 minutes the clash is noted and the booking still proceeds");
+      // Fifty minutes later: under enforcement that page would have closed, so the next customer is not a clash.
+      Date.now = () => t0 + 50 * 60_000;
+      const c = await reserveForCheckout(env, { booking: booking("T3", "10:00"), reference: "T3", channel: "website" }, (m) => notes.push(m));
+      assert.ok(c.ok && c.keys.length === 1 && notes.length === 1, "watch-only: an abandoned page is not reported as a clash after 45 minutes");
+      await attachCheckout(env, c, "cs_test_T3", t0 + 23 * 3_600_000, quiet);
+      const paidC = await confirmPaid(env, { booking: booking("T3", "10:00"), checkoutReference: "T3", paymentReference: "PAY-T3" }, quiet);
+      assert.deepEqual([paidC.confirmed, paidC.conflicts.length], [1, 0], "watch-only: no owner alert when the only other claim was an abandoned page");
+      // Hours later the first customer returns to the page that is still open and pays: now two paid bookings share the time.
+      Date.now = () => t0 + 3 * 3_600_000;
+      const paidA = await confirmPaid(env, { booking: booking("T1", "10:00"), checkoutReference: "T1", paymentReference: "PAY-T1" }, quiet);
+      assert.deepEqual([paidA.confirmed, paidA.conflicts.length], [1, 1], "watch-only: the late payment is honoured and the owner is alerted when the double booking becomes real");
+    } finally {
+      Date.now = realNow;
+    }
+
+    // Enforced mode is unchanged: the hold follows the real payment page.
+    const { ns: nsE } = fakeNamespace();
+    const envE = { BOOKING_RESERVATIONS: nsE, BOOKING_RESERVATIONS_MODE: "enforce" };
+    const e = await reserveForCheckout(envE, { booking: booking("E1", "10:00"), reference: "E1", channel: "website" }, quiet);
+    const until = Date.now() + 31 * 60_000;
+    await attachCheckout(envE, e, "cs_test_E1", until, quiet);
+    const heldE = (await reservationLedger(nsE as never).list(...dayOf(DAY))).reservations.find((r) => r.checkoutId === "cs_test_E1")!;
+    assert.deepEqual([heldE.payableUntilMs, heldE.expiresAtMs], [until, until + 15 * 60_000], "enforced: the hold lasts while the page is payable, plus 15 minutes");
+
+    // Activation in watch-only: a page opened two hours ago is not held; one opened ten minutes ago is, until 45 minutes after it opened.
+    const { ns: nsB } = fakeNamespace();
+    const envB = { BOOKING_RESERVATIONS: nsB, BOOKING_RESERVATIONS_MODE: "shadow" };
+    const now = Date.now();
+    const pending = [
+      { checkoutReference: "OLD", checkoutId: "cs_test_old", booking: { ...booking("OLD", "12:00"), tripDate: "2027-03-01" }, createdAt: new Date(now - 2 * 3_600_000).toISOString() },
+      { checkoutReference: "NEW", checkoutId: "cs_test_new", booking: { ...booking("NEW", "12:00"), tripDate: "2027-03-02" }, createdAt: new Date(now - 10 * 60_000).toISOString() },
+    ];
+    const report = await backfillReservations(envB as never, { dryRun: false, nowMs: now, paid: [], pending } as never);
+    assert.deepEqual([report.openPaymentPages.checked, report.openPaymentPages.held, report.openPaymentPages.clashes.length], [1, 1, 0], "watch-only activation: only the recently opened page is put on record");
+    const onLedger = (await reservationLedger(nsB as never).list(Date.parse("2027-03-01T00:00:00Z"), Date.parse("2027-03-03T00:00:00Z"))).reservations;
+    assert.equal(onLedger.length, 1);
+    const left = onLedger[0].expiresAtMs! - now;
+    assert.ok(left > 34 * 60_000 && left < 36 * 60_000, "watch-only activation: held until 45 minutes after the page was opened");
+    ok("watch-only timing: unpaid pages count for 45 minutes as under enforcement; alerts come when a double booking is real; enforced mode unchanged");
   }
 
   // ── Occupancy ───────────────────────────────────────────────────────────────────────────
