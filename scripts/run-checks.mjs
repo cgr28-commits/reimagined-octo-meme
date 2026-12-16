@@ -22,7 +22,13 @@
  * release gate.
  *
  *   node scripts/run-checks.mjs --record-known     (on main only) re-run the listed checks and record how each
- *                                                  fails now; checks that pass are dropped from the list
+ *                                                  fails now; checks that pass are dropped from the list.
+ *                                                  CI records it with its own workflow (record-known-failures.yml)
+ *                                                  so the baseline comes from the environment that enforces it.
+ *
+ * Live checks: scripts/live-settings-checks.txt lists checks that read LIVE production settings or an outside
+ * service. Their result depends on today's live settings or the network, not on the code, so they are not part
+ * of the release gate: --all leaves them out, and --live runs only them as a report (never fails the run).
  */
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -39,6 +45,12 @@ const JOBS = Math.max(1, Number(opt("--jobs", "4")) || 4);
 const TIMEOUT_S = Math.max(10, Number(opt("--timeout", "300")) || 300);
 const KNOWN_FILE = opt("--known-failing", "scripts/known-failing-checks.txt");
 const SHARD = opt("--shard", "");
+const LIVE_FILE = opt("--live-list", "scripts/live-settings-checks.txt");
+const LIVE = new Set(
+  existsSync(LIVE_FILE)
+    ? readFileSync(LIVE_FILE, "utf8").split("\n").map((l) => l.replace(/#.*/, "").trim()).filter(Boolean)
+    : [],
+);
 
 const ALL = readdirSync("scripts")
   .filter((f) => /^check-.*\.(ts|tsx|mts|mjs|cjs)$/.test(f))
@@ -94,18 +106,22 @@ function affected(changed) {
   });
 }
 
-let list = ALL;
-if (has("--changed")) {
+let list = ALL.filter((f) => !LIVE.has(f));
+const LIVE_REPORT = has("--live");
+if (LIVE_REPORT) {
+  list = ALL.filter((f) => LIVE.has(f));
+  console.log(`Live settings report: ${list.length} checks that read live settings or outside services (not part of the release gate).`);
+} else if (has("--changed")) {
   const base = opt("--changed", "origin/main");
   const changed = execFileSync("git", ["diff", "--name-only", `${base}...HEAD`], { encoding: "utf8" })
     .split("\n")
     .concat(execFileSync("git", ["diff", "--name-only", "HEAD"], { encoding: "utf8" }).split("\n"))
     .map((s) => s.trim())
     .filter(Boolean);
-  list = affected([...new Set(changed)]);
+  list = affected([...new Set(changed)]).filter((f) => !LIVE.has(f));
   console.log(`Targeted run: ${changed.length} changed file(s) since ${base} choose ${list.length} of ${ALL.length} checks.`);
 } else if (!has("--all")) {
-  console.error("Say --all or --changed <base>.");
+  console.error("Say --all, --changed <base> or --live.");
   process.exit(2);
 }
 if (has("--no-browser")) {
@@ -221,11 +237,20 @@ if (RECORD) {
       continue;
     }
     const file = raw.split(" | ")[0].trim();
+    const ran = results.find((r) => r.file === file);
     if (bySig.has(file)) out.push(`${file} | ${bySig.get(file)}`);
-    else console.log(`${results.find((r) => r.file === file)?.timedOut ? "timed out (not recorded)" : "passes now (dropped)"}: ${file}`);
+    else if (!ran) out.push(raw); // not run here (e.g. a browser check with --no-browser): left unchanged
+    else console.log(`${ran.timedOut ? "timed out (not recorded)" : "passes now (dropped)"}: ${file}`);
   }
   writeFileSync(KNOWN_FILE, out.join("\n").replace(/\n*$/, "\n"));
   console.log(`Recorded ${bySig.size} known failures in ${KNOWN_FILE}.`);
+  process.exit(0);
+}
+
+if (LIVE_REPORT) {
+  // A report, not a gate: show what live settings and outside services look like today.
+  for (const r of results) if (!r.ok) console.log(`\n── ${r.file}: ${r.signature}\n${r.tail}`);
+  console.log(`\nLive settings report: ${results.filter((r) => r.ok).length} passed, ${results.filter((r) => !r.ok).length} reported. Not part of the release gate.`);
   process.exit(0);
 }
 

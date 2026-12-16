@@ -43,3 +43,22 @@ jobs:
       - run: node scripts/sync-worker-shared.mjs
       - name: Part ${{ matrix.part }} of 6
         run: node scripts/run-checks.mjs --all --no-browser --shard ${{ matrix.part }}/6 --jobs 3 --timeout 300
+
+  # Live settings report (owner, 16 Dec 2026): checks that read live production settings or an outside
+  # service (scripts/live-settings-checks.txt). Shown for information; never blocks a pull request.
+  live-settings-report:
+    name: Live settings report (not a gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node scripts/sync-worker-shared.mjs
+      - run: node scripts/run-checks.mjs --live --jobs 2 --timeout 300

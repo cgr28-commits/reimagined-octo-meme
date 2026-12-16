@@ -3,13 +3,13 @@
 # known failure only when it fails exactly like this; any other failure, a crash or a timeout is a new failure.
 # Re-record only on main, and review the diff: a changed line means a known-failing check now fails differently.
 # check-promo-checkout: started failing on main on 16 Dec 2026 ("This promo code has expired": a dated test fixture). Fix separately.
+# check-approved-profitability-routes, check-ideal-postcodes: moved to scripts/live-settings-checks.txt (live report, not the gate).
 # check-desktop-quote-layout: removed. It passes on main; it only failed when temporary test pages from other checks were present.
 scripts/check-a2a-personalised-quote.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /# August|#-#-#/. Input: 'Hi Test,\n' + @ scripts/check-a2a-personalised-quote.ts:215
 scripts/check-address-autocomplete-quota.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /position: "absolute"/. Input: '"use client";\n' + @ scripts/check-address-autocomplete-quota.ts:74
 scripts/check-address-space-typing.ts | AssertionError [ERR_ASSERTION]: QuoteCard must sync from untrimmed display/formatted text @ scripts/check-address-space-typing.ts:34
 scripts/check-airport-fee-product-rules.ts | TypeError: Cannot read properties of undefined (reading 'removable') @ scripts/check-airport-fee-product-rules.ts:207
 scripts/check-airport-hero-images.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression <path>/. Input: 'import { SITE } from "./data";\n' + @ scripts/check-airport-hero-images.ts:99
-scripts/check-approved-profitability-routes.ts | TypeError: fetch failed @ scripts/check-approved-profitability-routes.ts:67
 scripts/check-bfs-bhd-surcharge-waiver.ts | AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: # !== # @ scripts/check-bfs-bhd-surcharge-waiver.ts:42
 scripts/check-booking-conversion-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<path>/owner-pricing-config' imported from <path>/check-booking-conversion-browser.mjs
 scripts/check-booking-funnel-browser.cjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<path>/special-date-fares' imported from <path>/owner-pricing-config.ts
@@ -47,7 +47,6 @@ scripts/check-homepage-mobile-quote-ui.ts | AssertionError [ERR_ASSERTION]: The 
 scripts/check-homepage-premium-cards.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /hidden items-center gap-# md:flex/. Input: '"use client";\n' + @ scripts/check-homepage-premium-cards.ts:59
 scripts/check-homepage-quote-height-compare.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-homepage-quote-height-compare.mjs
 scripts/check-hub-quote-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-hub-quote-browser.mjs
-scripts/check-ideal-postcodes.ts | TypeError: fetch failed @ scripts/check-ideal-postcodes.ts:13
 scripts/check-ireland-pickups-into-belfast.ts | AssertionError [ERR_ASSERTION]: no drive-charge details leak @ scripts/check-ireland-pickups-into-belfast.ts:103
 scripts/check-landing-hero-media.ts | AssertionError [ERR_ASSERTION]: src<path>/page.tsx @ scripts/check-landing-hero-media.ts:61
 scripts/check-long-distance-tiers-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-long-distance-tiers-browser.mjs

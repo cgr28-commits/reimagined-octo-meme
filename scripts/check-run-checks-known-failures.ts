@@ -124,12 +124,43 @@ try {
   assert.ok(r.out.trim().split("\n").filter((l) => /^pass /.test(l)).pop()!.includes("check-writes-page.mjs"), "the page writer runs last, on its own");
   console.log("OK  checks that write temporary pages run on their own, so page-scanning checks never see them");
 
+  // Live checks (read live settings / outside services) are not part of the gate, and --live reports them.
+  fixture("check-live-pricing.mjs", `throw new Error("night pricing must stay off");\n`);
+  writeFileSync(path.join(dir, "live.txt"), "scripts/check-live-pricing.mjs\n");
+  const gate = (() => {
+    try {
+      return { code: 0, out: execFileSync("node", [runner, "--all", "--jobs", "8", "--timeout", "10", "--known-failing", knownFile, "--live-list", "live.txt"], { cwd: dir, encoding: "utf8" }) };
+    } catch (e) {
+      const err = e as { status: number; stdout: string };
+      return { code: err.status, out: err.stdout };
+    }
+  })();
+  assert.equal(gate.code, 0, gate.out);
+  assert.doesNotMatch(gate.out, /check-live-pricing/, "a live check never runs in the gate");
+  const live = execFileSync("node", [runner, "--live", "--jobs", "2", "--timeout", "10", "--live-list", "live.txt"], { cwd: dir, encoding: "utf8" });
+  assert.match(live, /check-live-pricing\.mjs: Error: night pricing must stay off/);
+  assert.match(live, /Not part of the release gate/);
+  console.log("OK  live-settings checks are left out of the gate and run only as a report (--live), which never fails");
+
+  // Recording without browser checks keeps listed entries it did not run, unchanged.
+  fixture("check-browser-thing.mjs", `import "playwright"; throw new Error("x");\n`);
+  writeFileSync(knownFile, "scripts/check-browser-thing.mjs | Error: recorded with browsers\n");
+  execFileSync("node", [runner, "--all", "--no-browser", "--record-known", "--jobs", "2", "--timeout", "10", "--known-failing", knownFile, "--live-list", "live.txt"], { cwd: dir, encoding: "utf8" });
+  assert.equal(readFileSync(knownFile, "utf8"), "scripts/check-browser-thing.mjs | Error: recorded with browsers\n", "a check not run is never dropped as 'passes now'");
+  console.log("OK  recording with --no-browser keeps the browser checks' entries untouched");
+  rmSync(path.join(dir, "scripts", "check-browser-thing.mjs"));
+
   // The real list: every line carries a recorded failure.
   const real = readFileSync("scripts/known-failing-checks.txt", "utf8")
     .split("\n")
     .filter((l) => l.trim() && !l.startsWith("#"));
   assert.ok(real.length > 0);
   for (const l of real) assert.match(l, /^scripts\/check-[\w.-]+ \| \S/, `no recorded failure: ${l}`);
+  const liveReal = readFileSync("scripts/live-settings-checks.txt", "utf8").split("\n").filter((l) => l.trim() && !l.startsWith("#"));
+  for (const l of liveReal) assert.ok(!real.some((k) => k.startsWith(l + " ")), `${l} is a live check and must not also be a known failure`);
+  for (const wf of [".github/workflows/record-known-failures.yml", ".github/workflows/check-scripts.yml"]) assert.ok(readFileSync(wf, "utf8").includes("--no-browser"), `${wf} uses CI's settings`);
+  assert.match(readFileSync(".github/workflows/record-known-failures.yml", "utf8"), /ref: main/);
+  assert.match(readFileSync(".github/workflows/check-scripts.yml", "utf8"), /live-settings-report:[\s\S]*continue-on-error: true/);
   console.log(`OK  all ${real.length} lines of scripts/known-failing-checks.txt carry a failure recorded on main`);
   console.log("\nAll check-runner known-failure checks passed.");
 } finally {
