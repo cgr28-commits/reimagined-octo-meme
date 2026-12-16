@@ -67,12 +67,14 @@ export async function supersedeEarlierCheckouts(
   store: KVNamespace,
   input: { newCheckoutId: string; clientPreviousCheckoutId?: string | null },
   ops: SessionOps = stripeOps,
-): Promise<{ superseded: string[] }> {
+): Promise<{ superseded: string[]; supersededReferences: string[] }> {
   const superseded: string[] = [];
+  /** The closed pages' checkout references: what their reservation holds were made under. */
+  const supersededReferences: string[] = [];
   try {
     const newId = input.newCheckoutId.trim();
     const current = await getPendingCheckout(store, newId);
-    if (!current || !isPlainWebsiteCheckout(current)) return { superseded };
+    if (!current || !isPlainWebsiteCheckout(current)) return { superseded, supersededReferences };
 
     const txn = String(current.booking?.quoteTransactionId ?? "").trim();
     const candidates = new Set<string>();
@@ -105,6 +107,8 @@ export async function supersedeEarlierCheckouts(
         });
         await ops.expire(oldId);
         superseded.push(oldId);
+        const oldReference = String(old.checkoutReference ?? "").trim();
+        if (oldReference) supersededReferences.push(oldReference);
       } catch (error) {
         console.error("Supersede earlier checkout failed", error instanceof Error ? error.message : "");
       }
@@ -115,5 +119,5 @@ export async function supersedeEarlierCheckouts(
   } catch (error) {
     console.error("Supersede earlier checkouts failed", error instanceof Error ? error.message : "");
   }
-  return { superseded };
+  return { superseded, supersededReferences };
 }
