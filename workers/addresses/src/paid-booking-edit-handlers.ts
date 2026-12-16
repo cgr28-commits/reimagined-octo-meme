@@ -304,6 +304,9 @@ export async function handlePaidBookingEditRequest(
   if (existing.status === "refunded" || existing.status === "cancelled") {
     return jsonResponse({ error: "Refunded bookings cannot be edited." }, 409, origin);
   }
+  if (existing.operationalStatus === "unsuccessful_pickup") {
+    return jsonResponse({ error: "This booking was closed as an unsuccessful pickup. Its details are kept as evidence and cannot be edited." }, 409, origin);
+  }
 
   if (trackingStoreConfigured(env.TRACKING_STORE)) {
     const token = existing.trackingToken?.trim();

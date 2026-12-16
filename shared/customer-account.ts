@@ -15,7 +15,8 @@ export const CUSTOMER_LOGIN_MAX_CODES_PER_HOUR = 5;
 export const CUSTOMER_LOGIN_MAX_REQUESTS_PER_IP_PER_HOUR = 30;
 export const CUSTOMER_SESSION_TTL_SECONDS = 60 * 60 * 24 * 30;
 
-export type CustomerBookingStatus = "upcoming" | "completed" | "cancelled";
+/** "closed": did not go ahead and is finished with. Neutral, because nobody cancelled it. */
+export type CustomerBookingStatus = "upcoming" | "completed" | "cancelled" | "closed";
 
 /** One booking as shown in My bookings — never includes payment ids or internal notes. */
 export type CustomerBookingSummary = {
