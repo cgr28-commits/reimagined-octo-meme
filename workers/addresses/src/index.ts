@@ -1,5 +1,6 @@
 import { logFlightyFlightEvents } from "./flighty-calendar";
 // Must stay first: disables all outbound requests on the dashboard staging build only.
+import { runSiteWatch } from "./site-watch";
 import { processDueTapWifiInvites } from "./tap-wifi-invite";
 import { sendGuestWifiEmailViaCentre, sendGuestWifiTestEmail } from "./tap-wifi-email-send";
 import { GUEST_WIFI_EMAIL_TYPE } from "../shared/tap-wifi-email";
@@ -693,6 +694,7 @@ import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
 import { handleOwnerSmartJourney, isOwnerSmartJourneyPath } from "./smart-journey-handlers";
 import { handleOwnerReservations, isOwnerReservationsPath } from "./booking-reservations-handlers";
 import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, handleOffersSwitch, handleReservationsActivation, scheduledManualJourneySync } from "./reservations-activation-handlers";
+import { handleSelfCheckRoutes, scheduledSmartJourneySelfCheck, SELF_CHECK_CRON } from "./smart-journey-self-check-wiring";
 import {
   emptyRunPreviewForced,
   evaluateEmptyRunSafely,
@@ -6281,6 +6283,13 @@ export default {
       return json(result.body, result.status, origin);
     }
 
+    // Smart Journey daily self-check: public heartbeat (times and status only) and the owner's last report.
+    if (url.pathname.includes("smart-journey-monitor") || url.pathname.includes("smart-journey/self-check")) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      const result = await handleSelfCheckRoutes(request, env as never, url.pathname);
+      if (result) return json(result.body, result.status, origin);
+    }
+
     // Smart Journey Stage 2a: owner-only, read-only view of the booking reservations ledger.
     // Smart Journey Stage 2c: reservation activation (owner) and the Smart Journey offers switch.
     if (ACTIVATION_PATHS.has(url.pathname) || OFFERS_SWITCH_PATHS.has(url.pathname)) {
@@ -7699,6 +7708,8 @@ export default {
     // Shared reservations (Stage 2c): keep manual journeys protected 60 days ahead. Off in production.
     await scheduledManualJourneySync(env as never, new Date());
     const cron = event.cron;
+    // Smart Journey self-check (read-only; hourly, daily summary at 19:30 UK). Off unless SMART_JOURNEY_SELF_CHECK = "1".
+    if (cron === SELF_CHECK_CRON) ctx.waitUntil(scheduledSmartJourneySelfCheck(env as never, new Date(event.scheduledTime)));
     // Driver portal housekeeping (expired offers, repeat alerts). Inert without a DRIVER_DB binding.
     if (env.DRIVER_DB) {
       ctx.waitUntil(
@@ -7772,6 +7783,10 @@ export default {
     // Four-hour customer journey reminders use the existing five-minute trigger.
     // Other scheduled work keeps its existing hourly cadence.
     if (!cron || cron === "*/5 * * * *") {
+      // Live website check (every 15 minutes; a suspected problem every 5). Reads and alerts only.
+      ctx.waitUntil(runSiteWatch(env as never, new Date(event.scheduledTime)).then((result) => {
+        if (result.problem || result.outcome === "recovered") console.log("Site watch", JSON.stringify(result));
+      }).catch((error) => console.error("Site watch failed", error)));
       // Weekly events automation: applies the events list the owner's Claude scheduled task commits
       // to the events-feed branch (checked every 30 min; one small step per tick). No paid services.
       // Off unless EVENTS_AUTOMATION = "1". Never touches pricing, bookings or owner-entered events.
