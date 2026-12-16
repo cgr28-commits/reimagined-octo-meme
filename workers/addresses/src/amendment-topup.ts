@@ -53,6 +53,7 @@ import {
   saveTrackingJob,
   trackingStoreConfigured,
 } from "./tracking-store";
+import { syncReturnLegTrackingJob } from "./return-leg-sync";
 import type { WorkerEmailEnv } from "./worker-email";
 
 export {
@@ -569,6 +570,8 @@ export async function finalizeAmendmentTopUpCheckout(input: {
         await reindexTrackingJobDate(input.env.TRACKING_STORE, job.token, prevDate, job.tripDate);
       }
     }
+    // Addresses changed here also belong on the return leg's tracking record (it runs the other way).
+    await syncReturnLegTrackingJob(input.env.TRACKING_STORE, booking, updated, job);
   }
 
   if (

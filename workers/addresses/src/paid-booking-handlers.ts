@@ -43,7 +43,9 @@ import {
 import {
   findTrackingJobByPaymentReference,
   findTrackingJobsByPaymentReference,
+  sharedTrackingSearch,
   getTrackingJob,
+  listTrackingJobsForDate,
   listTrackingJobsForDateRange,
 } from "./tracking-store";
 import {
@@ -321,6 +323,8 @@ export async function handlePaidBookingsListRequest(
   // Defence in depth: never return owner/test fixtures on the normal list endpoint.
   bookings = bookings.filter((record) => !isOwnerOperationalTestBooking(record));
 
+  // One tracking search per request, shared by bookings whose payment-reference index is missing.
+  const sharedSearch = sharedTrackingSearch(store);
   const enriched = await Promise.all(
     bookings.map(async (booking) => {
       let sharingActive = false;
@@ -360,10 +364,25 @@ export async function handlePaidBookingsListRequest(
       let job = token ? await getTrackingJob(store, token) : null;
       let linkedJobs: TrackingJobRecord[] = [];
       if (booking.paymentReference?.trim()) {
+        const ref = booking.paymentReference.trim();
         linkedJobs = await findTrackingJobsByPaymentReference(
           store,
-          booking.paymentReference.trim(),
-          mode === "range" ? [booking.tripDate, booking.returnDate ?? ""] : undefined,
+          ref,
+          mode !== "range"
+            ? sharedSearch
+            : !booking.returnJourney
+              ? [booking.tripDate, booking.returnDate ?? ""]
+              : async () => {
+                  // Calendar view, return booking without an index: the jobs on the booking's own dates,
+                  // plus the request's shared search when the return leg is not among them (it can be
+                  // filed under an older date). Both legs are then found, so the index that
+                  // findTrackingJobsByPaymentReference rebuilds lists both legs, not the outbound alone.
+                  const days = [...new Set([booking.tripDate, booking.returnDate ?? ""].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))];
+                  const byDay = (await Promise.all(days.map((d) => listTrackingJobsForDate(store, d)))).flat();
+                  if (byDay.some((j) => j.paymentReference?.trim() === ref && j.journeyLeg === "return")) return byDay;
+                  const seen = new Set(byDay.map((j) => j.token));
+                  return [...byDay, ...(await sharedSearch()).filter((j) => !seen.has(j.token))];
+                },
         );
         if (!job) {
           job =
