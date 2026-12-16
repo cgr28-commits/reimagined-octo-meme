@@ -23,6 +23,12 @@ import {
 } from "../shared/bespoke-quote";
 import { a2aBookingFingerprint, isIdenticalOpenA2aApproval } from "../shared/a2a-personalised-quote";
 import { decideInboundAcknowledgement, type InboundEmailFacts } from "../shared/inbound-email-guard";
+import type { PaidBookingDetails } from "../shared/booking-notifications";
+import { createA2aQuoteRequest, handleOwnerApproveA2aQuote, type A2aApproveDeps } from "../workers/addresses/src/a2a-quote-handlers";
+import { getA2aQuoteByReference } from "../workers/addresses/src/a2a-quote-store";
+import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-store";
+import { claimConfirmationResendWindow, CONFIRMATION_RESEND_WINDOW_SECONDS } from "../workers/addresses/src/confirmation-resend-window";
+import { fakeQuoteLeadCoordinatorNamespace } from "./fake-quote-lead-coordinator";
 
 function read(rel: string): string {
   return readFileSync(join(process.cwd(), rel), "utf8");
@@ -91,6 +97,171 @@ function email(overrides: Partial<InboundEmailFacts>): InboundEmailFacts {
     senderAcknowledgedRecently: false,
     ...overrides,
   };
+}
+
+
+// ---------------------------------------------------------------------------
+// D2 (PR #1207 review, point 1): real concurrent approvals against the real handler, the real
+// Durable Object claim and a slow fake payment provider. Fictional customer; nothing is sent.
+// ---------------------------------------------------------------------------
+async function approvalRaces(): Promise<void> {
+  const data = new Map<string, string>();
+  const pause = () => new Promise((r) => setTimeout(r, Math.random() * 4));
+  const store = {
+    async get(key: string, mode?: string) {
+      await pause();
+      const v = data.get(key);
+      return v == null ? null : mode === "json" ? JSON.parse(v) : v;
+    },
+    async put(key: string, value: string) {
+      await pause();
+      data.set(key, value);
+    },
+    async delete(key: string) {
+      data.delete(key);
+    },
+    async list() {
+      return { keys: [], list_complete: true };
+    },
+  } as unknown as KVNamespace;
+  const env = {
+    TRACKING_STORE: store,
+    QUOTE_LEAD_COORDINATOR: fakeQuoteLeadCoordinatorNamespace({ delayMs: 3 }),
+    OWNER_ACCESS_KEY: "test-owner",
+    SUMUP_API_KEY: "test-key",
+    SUMUP_MERCHANT_CODE: "test-merchant",
+    PUBLIC_SITE_ORIGIN: "https://www.myairporttaxini.co.uk",
+  };
+  const checkouts: string[] = [];
+  const emails: Array<{ payUrl: string; key?: string }> = [];
+  const deps: A2aApproveDeps = {
+    // A slow provider: plenty of time for a second request to arrive mid-approval.
+    createCheckout: async (_env, req) => {
+      await new Promise((r) => setTimeout(r, 60));
+      const id = `co_test_${checkouts.length + 1}`;
+      checkouts.push(id);
+      return { checkoutId: id, checkoutReference: req.checkoutReference, paymentUrl: `https://pay.example/${id}` };
+    },
+    sendPaymentEmail: async (_env, _record, payUrl, opts) => {
+      await pause();
+      emails.push({ payUrl, ...(opts?.approvalKey ? { key: opts.approvalKey } : {}) });
+      return { sent: true, provider: "test" };
+    },
+  };
+  // A journey with no flight blockers (address to address) and reservations enforcement off.
+  const booking = {
+    customerName: "Test Customer",
+    customerEmail: "test.customer@example.com",
+    mobileNumber: "07700900123",
+    pickupLabel: "Belfast City Hall, Belfast BT1 5GS",
+    dropoffLabel: "1 Example Road, Lisburn BT27 4AA",
+    tripLabel: "Address to address",
+    tripDate: isoDate(10),
+    tripTime: "12:00",
+    returnDate: isoDate(12),
+    returnTime: "12:00",
+    returnJourney: false,
+    flightNumber: "",
+    passengers: 6,
+    suitcases: 2,
+    vehicle: "Minibus (5–7 passengers)",
+    isAirportTrip: false,
+    isFromAirport: false,
+    amount: 0,
+  } as unknown as PaidBookingDetails;
+  const created = await createA2aQuoteRequest({ store, booking });
+  const approve = (body: Record<string, unknown>) =>
+    handleOwnerApproveA2aQuote(new Request("https://worker.example/owner/a2a-quotes/approve", { headers: { "X-Owner-Key": "test-owner" } }), env as never, { reference: created.reference, validityMinutes: 60, ...body }, deps);
+
+  // Five simultaneous presses of the same approval.
+  const results = await Promise.all([1, 2, 3, 4, 5].map((n) => approve({ quotedPrice: 95, requestId: `press-${n}` })));
+  const winners = results.filter((r) => "ok" in r);
+  const refused = results.filter((r) => "error" in r) as Array<{ code?: string; status: number }>;
+  assert.equal(winners.length, 1, `exactly one approval runs (${JSON.stringify(results)})`);
+  assert.equal(checkouts.length, 1, "exactly one payment page");
+  assert.equal(emails.length, 1, "exactly one email");
+  assert.ok(refused.every((r) => r.status === 409 && (r.code === "approval_in_progress" || r.code === "identical_quote_open")), JSON.stringify(refused));
+  const saved = await getA2aQuoteByReference(store, created.reference);
+  assert.equal(saved?.checkoutId, checkouts[0], "stored checkout is the one created");
+  assert.equal(saved?.paymentUrl, emails[0].payUrl, "stored link is the link that was emailed");
+  assert.equal(saved?.paymentLinkEmailPayUrl, emails[0].payUrl);
+  assert.ok(await getPendingCheckout(store, checkouts[0]), "the emailed checkout is the saved, payable one");
+  ok("5 simultaneous approvals → 1 payment page, 1 email; the stored link is the emailed link");
+
+  // A retry after it finished (e.g. a network retry of the same press).
+  const retry = await approve({ quotedPrice: 95, requestId: "press-1" });
+  assert.equal(checkouts.length, 1, "retry creates no payment page");
+  assert.equal(emails.length, 1, "retry sends nothing");
+  assert.ok("ok" in retry || (retry as { code?: string }).code === "identical_quote_open", JSON.stringify(retry));
+  if ("ok" in retry) assert.equal(retry.payUrl, emails[0].payUrl, "a replayed retry returns the same link");
+  ok("retry after the approval finished → no new payment page, no second email");
+
+  // Explicit, confirmed re-send of the identical quote: exactly one more, even if pressed twice at once.
+  const again = await Promise.all([approve({ quotedPrice: 95, confirmIdenticalReissue: true, requestId: "again-1" }), approve({ quotedPrice: 95, confirmIdenticalReissue: true, requestId: "again-1" })]);
+  assert.equal(again.filter((r) => "ok" in r).length >= 1, true);
+  assert.equal(checkouts.length, 2, "one new payment page for the confirmed re-send");
+  assert.equal(emails.length, 2, "one new email for the confirmed re-send");
+  const afterAgain = await getA2aQuoteByReference(store, created.reference);
+  assert.equal(afterAgain?.paymentUrl, emails[1].payUrl, "stored link matches the newest email");
+  ok("confirmed identical re-send (pressed twice) → exactly one more payment page and email, links consistent");
+
+  // A revised price is a new quote.
+  const revised = await approve({ quotedPrice: 99, requestId: "rev-1" });
+  assert.ok("ok" in revised, JSON.stringify(revised));
+  assert.equal(checkouts.length, 3);
+  assert.equal(emails.length, 3);
+  ok("revised price → a new quote is sent");
+
+  // A provider failure releases the claim so the owner can simply retry.
+  const failing: A2aApproveDeps = { ...deps, createCheckout: async () => { throw new Error("provider down"); } };
+  const failed = await handleOwnerApproveA2aQuote(new Request("https://worker.example/owner/a2a-quotes/approve", { headers: { "X-Owner-Key": "test-owner" } }), env as never, { reference: created.reference, validityMinutes: 60, quotedPrice: 101, requestId: "f-1" }, failing);
+  assert.ok("error" in failed && failed.status === 502);
+  const afterFailure = await approve({ quotedPrice: 101, requestId: "f-2" });
+  assert.ok("ok" in afterFailure, JSON.stringify(afterFailure));
+  assert.equal(emails.length, 4);
+  ok("payment provider failure → nothing sent, claim released, the retry works");
+
+  // Without the Durable Object binding the approval refuses rather than risk a duplicate.
+  const unbound = await handleOwnerApproveA2aQuote(new Request("https://worker.example/owner/a2a-quotes/approve", { headers: { "X-Owner-Key": "test-owner" } }), { ...env, QUOTE_LEAD_COORDINATOR: undefined } as never, { reference: created.reference, validityMinutes: 60, quotedPrice: 120 }, deps);
+  assert.ok("error" in unbound && unbound.status === 503);
+  ok("approval lock missing → refused (fails safe)");
+}
+
+// ---------------------------------------------------------------------------
+// D3 (PR #1207 review, point 3): owner "Resend confirmation" rolling 2-minute window.
+// ---------------------------------------------------------------------------
+async function resendWindowChecks(): Promise<void> {
+  assert.equal(CONFIRMATION_RESEND_WINDOW_SECONDS, 120);
+  const realNow = Date.now;
+  let t = Date.parse("2026-12-16T12:01:59.000Z");
+  Date.now = () => t;
+  try {
+    const env = { QUOTE_LEAD_COORDINATOR: fakeQuoteLeadCoordinatorNamespace() };
+    assert.equal(await claimConfirmationResendWindow(env, "MAT-TEST-1"), "claimed");
+    t = Date.parse("2026-12-16T12:02:00.000Z");
+    assert.equal(await claimConfirmationResendWindow(env, "MAT-TEST-1"), "recent", "12:01:59 then 12:02:00 → second refused");
+    ok("taps at 12:01:59 and 12:02:00 → one email (the old clock-bucket gap is closed)");
+    t = Date.parse("2026-12-16T12:03:58.999Z");
+    assert.equal(await claimConfirmationResendWindow(env, "MAT-TEST-1"), "recent");
+    t = Date.parse("2026-12-16T12:03:59.000Z");
+    assert.equal(await claimConfirmationResendWindow(env, "MAT-TEST-1"), "claimed", "exactly 2 minutes after the first send → allowed");
+    ok("window runs 2 minutes from the send: refused at 1m59.999s, allowed at 2m00s");
+    const simultaneous = await Promise.all([1, 2, 3, 4].map(() => claimConfirmationResendWindow(env, "MAT-TEST-2")));
+    assert.equal(simultaneous.filter((r) => r === "claimed").length, 1);
+    ok("4 simultaneous resends → exactly one claimed");
+    assert.equal(await claimConfirmationResendWindow(env, "MAT-TEST-3"), "claimed", "another booking is unaffected");
+    ok("a different booking has its own window");
+  } finally {
+    Date.now = realNow;
+  }
+  for (const file of ["workers/addresses/src/paid-booking-handlers.ts", "workers/addresses/src/paid-booking-edit-handlers.ts"]) {
+    const src = read(file);
+    assert.match(src, /claimConfirmationResendWindow\(env as ResendWindowEnv, record\.paymentReference\)\) === "recent"/, `${file}: manual resend gated`);
+  }
+  const sender = read("workers/addresses/src/send-updated-confirmation.ts");
+  assert.doesNotMatch(sender, /claimConfirmationResendWindow/, "amendment confirmations are never held back by the resend window");
+  assert.match(sender, /`updated-confirmation-\$\{input\.amendmentId\}`/, "each amendment keeps its own once-only key");
+  ok("only the owner's manual resend is windowed; genuine amendment confirmations always send (one per amendment)");
 }
 
 async function main(): Promise<void> {
@@ -165,27 +336,20 @@ async function main(): Promise<void> {
   assert.equal(isIdenticalOpenA2aApproval({ ...open, status: "NEW" as never }, { quotedPrice: 59 }, now), false);
   ok("first approval → allowed");
 
+  await approvalRaces();
   const a2a = read("workers/addresses/src/a2a-quote-handlers.ts");
-  const guardAt = a2a.indexOf("isIdenticalOpenA2aApproval(existing");
-  const checkoutAt = a2a.indexOf("createHostedCheckout(", guardAt);
-  assert.ok(guardAt > 0 && checkoutAt > guardAt, "the duplicate check runs before any payment page is created");
-  assert.match(a2a, /approvalKey = `p\$\{Math\.round\(quotedPrice \* 100\)\}-after-\$\{replaces\}/, "two simultaneous presses share one Email Centre key");
-  assert.match(a2a, /sendA2aPaymentEmail\(env, record, emailPayUrl, \{ approvalKey \}\)/);
-  assert.match(a2a, /sendA2aPaymentEmail\(env, record, emailPayUrl, \{ resend: true \}\)/, "Resend payment email unchanged");
-  assert.match(read("workers/addresses/src/index.ts"), /code: result\.code/, "the duplicate code reaches the dashboard");
+  const claimAt = a2a.indexOf("approvalBegin(coordinator");
+  assert.ok(claimAt > 0 && claimAt < a2a.indexOf("deps.createCheckout ?? createHostedCheckout"), "the claim is taken before any payment page");
+  assert.match(read("workers/addresses/src/index.ts"), /code: result\.code/, "the duplicate / in-progress code reaches the dashboard");
   assert.match(read("src/components/OwnerA2aQuotesPanel.tsx"), /approvingInFlight\.current/);
-  ok("checked before a payment page is made; simultaneous presses share one key; resend unchanged");
+  assert.match(read("src/lib/a2a-quote-api.ts"), /requestId:/, "one id per press");
 
   console.log("=== D3. Other customer emails checked for the same weakness ===");
   const sn = read("workers/addresses/src/short-notice-handlers.ts");
   assert.match(sn, /This exact alternative time was already offered and is still open/);
   assert.match(sn, /const base = `sn-\$\{record\.reference\}-pay-\$\{record\.approvedAt \?\? "approved"\}`/, "booking request accepted: one key per approval (approvedAt kept)");
   ok("alternative pickup time: the same offer again while open → refused; acceptance email already one per approval");
-  for (const file of ["workers/addresses/src/paid-booking-handlers.ts", "workers/addresses/src/send-updated-confirmation.ts"]) {
-    assert.doesNotMatch(read(file), /updated-confirmation[-\w]*\$\{[^}]*paymentReference\}-\$\{Date\.now\(\)\}/, `${file}: no per-millisecond key`);
-    assert.match(read(file), /Math\.floor\(Date\.now\(\) \/ 120_000\)/);
-  }
-  ok("owner Resend confirmation: taps within 2 minutes share one key (one email)");
+  await resendWindowChecks();
 
   console.log("=== A. Automatic Thank You reply: who gets one ===");
   const genuine: Array<[string, Partial<InboundEmailFacts>]> = [
@@ -232,6 +396,31 @@ async function main(): Promise<void> {
     assert.equal(d.acknowledge, false, `${label} should get no reply`);
     ok(`automatic / service mail — ${label} → no reply (${d.reason})`);
   }
+
+  // PR #1207 review regressions.
+  const holiday = decideInboundAcknowledgement(email({ subject: "Taxi", bodyText: "I am on holiday and need a taxi from Dublin Airport to Belfast on Friday." }));
+  assert.equal(holiday.acknowledge, false);
+  assert.equal(holiday.review, true, "a body-only out-of-office match with journey wording goes to the owner");
+  ok(`"I am on holiday and need a taxi from Dublin Airport" → no automatic reply, flagged for the owner (${holiday.reason})`);
+  const leave = decideInboundAcknowledgement(email({ subject: "Re: hello", bodyText: "I am on annual leave until 4 January with limited access to email." }));
+  assert.equal(leave.acknowledge, false);
+  assert.equal(leave.review, true);
+  ok(`body-only out-of-office with no journey → no reply, still shown to the owner (${leave.reason})`);
+  const strongOoo = decideInboundAcknowledgement(email({ subject: "Out of Office: taxi", headers: { "Auto-Submitted": "auto-replied" }, bodyText: "I need a taxi" }));
+  assert.equal(strongOoo.acknowledge, false);
+  assert.notEqual(strongOoo.review, true, "header-marked automatic mail stays a firm exclusion");
+  ok("out-of-office marked by header or subject → firm exclusion (unchanged)");
+  const invest = decideInboundAcknowledgement(email({ subject: "Website", bodyText: "We offer website design. How much would you invest?" }));
+  assert.equal(invest.acknowledge, false, "\"We offer website design. How much would you invest?\" gets no reply");
+  assert.equal(invest.review, true);
+  ok(`"We offer website design. How much would you invest?" → no reply, flagged (${invest.reason})`);
+  const onePitchOneCustomer = decideInboundAcknowledgement(email({ subject: "Hello", bodyText: "We help taxi businesses. How much is it to Belfast International?" }));
+  assert.equal(onePitchOneCustomer.acknowledge, false);
+  assert.equal(onePitchOneCustomer.review, true);
+  ok(`one pitch phrase + one booking phrase → unclear, flagged for the owner (${onePitchOneCustomer.reason})`);
+  const priceQuestion = decideInboundAcknowledgement(email({ subject: "Price", bodyText: "How much is it from Lisburn to Dublin Airport for 4 people?" }));
+  assert.equal(priceQuestion.acknowledge, true, priceQuestion.reason);
+  ok("plain price question with no sales wording → acknowledged");
 
   const unclear = decideInboundAcknowledgement(
     email({ subject: "Partnership opportunity", bodyText: "We are a hotel and would like to partner with you. Would you be interested? Also, can you pick us up from the airport for 6 passengers on 3 January?" }),

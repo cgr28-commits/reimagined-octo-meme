@@ -45,6 +45,31 @@ export class QuoteLeadCoordinator implements DurableObject {
       });
     }
 
+    // Owner approval of a personal quote (PR #1207 review, 16 Dec 2026): one approval runs at a
+    // time per quote request, before any payment page is created. A finished approval with the same
+    // digest returns its stored result (a retry sends and creates nothing). An approval that started
+    // but never finished (Worker died) can be taken over once its lease has run out.
+    if (action === "approval-begin" || action === "approval-finish") {
+      const body = (await request.json()) as { token: string; digest?: string; leaseSeconds?: number; result?: unknown; failed?: boolean };
+      return this.ctx.blockConcurrencyWhile(async () => {
+        type Approval = { token: string; digest: string; startedAt: number; leaseUntil: number; complete?: boolean; result?: unknown };
+        const now = Date.now();
+        const existing = await this.ctx.storage.get<Approval>("approval");
+        if (action === "approval-begin") {
+          if (existing && !existing.complete && existing.leaseUntil > now) return Response.json({ state: "busy" });
+          if (existing?.complete && existing.digest === body.digest) return Response.json({ state: "complete", result: existing.result });
+          const lease = Math.min(Math.max(Number(body.leaseSeconds) || 120, 30), 600);
+          await this.ctx.storage.put("approval", { token: body.token, digest: String(body.digest ?? ""), startedAt: now, leaseUntil: now + lease * 1000 });
+          await this.ctx.storage.setAlarm(now + 30 * 86400000);
+          return Response.json({ state: "acquired" });
+        }
+        if (!existing || existing.token !== body.token) return new Response("Claim mismatch", { status: 409 });
+        if (body.failed) await this.ctx.storage.delete("approval");
+        else await this.ctx.storage.put("approval", { ...existing, complete: true, result: body.result });
+        return Response.json({ ok: true });
+      });
+    }
+
     if (action === "limit") {
       const allowed = await this.ctx.blockConcurrencyWhile(async () => {
         const now = Date.now();
@@ -142,4 +167,27 @@ export async function coordinatorRelease(
 ): Promise<void> {
   const stub = ns.get(ns.idFromName(fingerprint));
   await stub.fetch("https://quote-lead-coordinator/release", { method: "POST" });
+}
+
+export type ApprovalBegin = { state: "acquired" } | { state: "busy" } | { state: "complete"; result: unknown };
+
+/** Atomic per-request approval claim (personal quotes). See "approval-begin" above. */
+export async function approvalBegin(
+  ns: QuoteLeadCoordinatorNamespace,
+  name: string,
+  input: { token: string; digest: string; leaseSeconds?: number },
+): Promise<ApprovalBegin> {
+  const stub = ns.get(ns.idFromName(name));
+  const response = await stub.fetch("https://quote-lead-coordinator/approval-begin", { method: "POST", body: JSON.stringify(input) });
+  if (!response.ok) throw new Error(`approval claim failed (${response.status})`);
+  return (await response.json()) as ApprovalBegin;
+}
+
+export async function approvalFinish(
+  ns: QuoteLeadCoordinatorNamespace,
+  name: string,
+  input: { token: string; result?: unknown; failed?: boolean },
+): Promise<void> {
+  const stub = ns.get(ns.idFromName(name));
+  await stub.fetch("https://quote-lead-coordinator/approval-finish", { method: "POST", body: JSON.stringify(input) });
 }

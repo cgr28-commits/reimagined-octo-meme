@@ -216,6 +216,8 @@ export async function approveOwnerA2aQuote(
       reference: input.reference,
       quotedPrice: input.quotedPrice,
       validityMinutes: input.validityMinutes,
+      // One id per press: a deliberate identical re-send is its own approval, a retry of it is not.
+      requestId: typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       ...(input.confirmIdenticalReissue ? { confirmIdenticalReissue: true } : {}),
     }),
   });

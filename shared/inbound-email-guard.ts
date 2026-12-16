@@ -81,6 +81,8 @@ const PITCH_SIGNALS: RegExp[] = [
   /\bwe (help|work with|specialise in|specialize in) (taxi|transport|small|local)? ?(businesses|companies|firms|operators)\b/i,
   /\bwould you be (interested|open)\b|\b(book|schedule|arrange) a (quick |short )?(call|chat|meeting|demo)\b|\b\d{1,2}[- ]min(ute)? (call|chat)\b/i,
   /\bfree (audit|consultation|trial|demo|quote for your (website|business))\b|\baffordable (rates|packages|prices) for (your|small)\b/i,
+  /\bwe (offer|provide|deliver|build|design) (professional |affordable |expert |custom )?(website|web|seo|marketing|digital|apps?|software|call|virtual|lead|branding|social media)\b/i,
+  /\bhow much (would|could|are) you (invest|spend|budget)\b|\byour (marketing )?budget\b/i,
 ];
 
 /** Wording that marks a real customer enquiry: a booking, a journey or a question about one. */
@@ -88,7 +90,7 @@ const CUSTOMER_SIGNALS: RegExp[] = [
   /\bMAT(NI)?-[A-Z0-9-]{3,}\b/i,
   /\b(my|our) (booking|flight|pick ?up|pickup|journey|transfer|reservation)\b/i,
   /\b(pick (me|us) up|collect (me|us)|take (me|us) to|drop (me|us) (off|at))\b/i,
-  /\b(need|want|looking for) a (taxi|cab|car|transfer|lift)\b|\b(i|we)('d| would) like to book\b|\bhow much (would|is|for|does)\b/i,
+  /\b(need|want|looking for) a (taxi|cab|car|transfer|lift)\b|\b(i|we)('d| would) like to book\b|\bhow much (would|is|does) (it|a|the|that|this)\b|\bhow much for\b/i,
   /\b\d{1,2}\s*(passengers|people|adults|persons|of us)\b/i,
   /\b(arriv(e|ing)|land(s|ing)|depart(s|ing)|flying) (at|into|from|on)\b/i,
 ];
@@ -138,16 +140,27 @@ export function decideInboundAcknowledgement(f: InboundEmailFacts): InboundDecis
   }
   if (AUTO_SUBJECT.test(f.subject.trim())) return { acknowledge: false, reason: "automatic reply or failure subject" };
   if (f.bodyText && MARKETING_FOOTER.test(f.bodyText)) return { acknowledge: false, reason: "marketing email (unsubscribe footer)" };
-  if (f.bodyText && OUT_OF_OFFICE_BODY.test(f.bodyText)) return { acknowledge: false, reason: "out-of-office reply" };
+  const text = `${f.subject}\n${f.bodyText ?? ""}`;
+  const customer = countMatches(CUSTOMER_SIGNALS, text);
+  // Out-of-office wording found only in the body (no automatic-mail header or subject) is an
+  // inference, not proof (PR #1207 review: "I am on holiday and need a taxi…"). No automatic reply,
+  // and the owner reviews it; with booking wording it is flagged as possibly a real enquiry.
+  if (f.bodyText && OUT_OF_OFFICE_BODY.test(f.bodyText)) {
+    return customer > 0
+      ? { acknowledge: false, reason: "unclear — reads like an out-of-office reply but mentions a journey", review: true }
+      : { acknowledge: false, reason: "looks like an out-of-office reply", review: true };
+  }
 
   // Sales pitches (owner decision 16 Dec 2026): no automatic reply. Clear pitches and anything
   // mixing pitch and booking language are flagged for the owner to review; the email is kept.
-  const text = `${f.subject}\n${f.bodyText ?? ""}`;
+  // Only a single pitch-like phrase outweighed by at least two clear booking signals is treated as
+  // a customer (e.g. "I came across your website. I need a taxi… 3 passengers…").
   const pitch = countMatches(PITCH_SIGNALS, text) + (SUBJECT_NAMES_US.test(f.subject) ? 2 : 0);
-  const customer = countMatches(CUSTOMER_SIGNALS, text);
   if (pitch >= 2 && customer === 0) return { acknowledge: false, reason: "looks like a sales pitch", review: true };
-  if (pitch >= 2 || (pitch === 1 && customer === 0)) {
-    return { acknowledge: false, reason: "unclear — possible sales pitch, kept for the owner to review", review: true };
+  if (pitch >= 1 && !(pitch === 1 && customer >= 2)) {
+    return customer === 0
+      ? { acknowledge: false, reason: "looks like a sales pitch", review: true }
+      : { acknowledge: false, reason: "unclear — mixes sales and booking wording, kept for the owner to review", review: true };
   }
   if (f.spamVerdict === "spam" || /^yes/i.test(header(f.headers, "X-Spam-Flag")) || /^yes/i.test(header(f.headers, "X-Spam-Status"))) {
     return { acknowledge: false, reason: "spam" };

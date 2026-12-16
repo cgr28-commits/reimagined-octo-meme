@@ -131,8 +131,7 @@ export async function sendUpdatedConfirmationFromCanonicalRecord(input: {
   const sendResult: { sent: boolean; held?: boolean; error?: string } = routeToEmailCentre(input.env as unknown as EmailCentreEnv, UPDATED_CONFIRMATION_EMAIL_TYPE, { to: input.record.customerEmail, isTest: false })
     ? await sendJourneyEmailViaCentre(input.env, emailCentreDeps(input.env), {
         type: UPDATED_CONFIRMATION_EMAIL_TYPE,
-        // Without an amendment (owner resend), taps within the same 2 minutes share one key (16 Dec 2026).
-        sendKey: input.amendmentId ? `updated-confirmation-${input.amendmentId}` : `updated-confirmation-${input.record.paymentReference}-${Math.floor(Date.now() / 120_000)}`,
+        sendKey: input.amendmentId ? `updated-confirmation-${input.amendmentId}` : `updated-confirmation-${input.record.paymentReference}-${Date.now()}`,
         to: input.record.customerEmail,
         toName: input.record.customerName,
         ref: input.record.customerReference || input.record.paymentReference,
