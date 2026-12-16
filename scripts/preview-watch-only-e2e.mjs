@@ -630,22 +630,28 @@ async function main() {
     CITY = await findPlace("Market Square Lisburn", /Lisburn/i);
     NEWRY = await findPlace("Hill Street Newry", /Newry/i);
 
-    // Seven consecutive test days with nothing on them (earlier runs' bookings stay in staging), all of which quote normally.
-    const existingJourneys = (await api("GET", "/owner/smart-journey/journeys", { owner: true })).json?.journeys ?? [];
-    const seed = Math.floor(Date.now() / 60_000);
-    let D = null;
+    // Seven test days with nothing on them (earlier runs' bookings stay in staging), all of which quote normally.
     // Kept inside the next 150 days: the activation step looks 180 days ahead.
-    for (let k = 0; k < 19 && !D; k++) {
-      const base = 14 + 7 * ((seed + k) % 19);
-      const days = Array.from({ length: 7 }, (_, i) => isoDate(base + i));
-      const held = await api("GET", `/owner/reservations?from=${days[0]}&to=${days[6]}`, { owner: true });
-      if (held.status !== 200) continue;
-      if ((held.json?.reservations ?? []).some((r) => r.stage !== "released" && r.stage !== "invalidated")) continue;
-      if (existingJourneys.some((j) => days.includes(j.date))) continue;
-      const probe = await Promise.all(days.map((d) => api("POST", "/quote/calculate", { body: quoteBody(d, "10:00") })));
-      if (probe.every((q) => q.status === 200 && q.json?.ok && typeof q.json.quoteReceipt === "string")) D = days;
+    const existingJourneys = (await api("GET", "/owner/smart-journey/journeys", { owner: true })).json?.journeys ?? [];
+    const londonDay = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(ms));
+    const busy = new Set(existingJourneys.map((j) => j.date));
+    for (let from = 13; from <= 150; from += 46) {
+      const held = await api("GET", `/owner/reservations?from=${isoDate(from)}&to=${isoDate(Math.min(from + 46, 151))}`, { owner: true });
+      need(held.status === 200, `the owner's ledger view: HTTP ${held.status}`);
+      for (const r of held.json?.reservations ?? []) {
+        if (r.stage === "released" || r.stage === "invalidated") continue;
+        for (let t = r.startMs - 3 * HOUR; t <= r.endMs + 3 * HOUR; t += HOUR) busy.add(londonDay(t));
+      }
     }
-    need(D, "no free week of test days was found on staging");
+    const free = Array.from({ length: 136 }, (_, i) => isoDate(14 + i)).filter((d) => !busy.has(d));
+    const turn = free.length ? Math.floor(Date.now() / 60_000) % free.length : 0;
+    const D = [];
+    for (const d of [...free.slice(turn), ...free.slice(0, turn)]) {
+      if (D.length === 7) break;
+      const q = await api("POST", "/quote/calculate", { body: quoteBody(d, "10:00") });
+      if (q.status === 200 && q.json?.ok && typeof q.json.quoteReceipt === "string") D.push(d);
+    }
+    need(D.length === 7, `only ${D.length} free test days were found on staging (${free.length} days had nothing on the ledger)`);
 
     const PRICE_CASES = [
       { key: "10:00", day: D[1], time: "10:00" },
