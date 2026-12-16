@@ -50,6 +50,7 @@ export async function sendPaidConfirmationViaEmailCentre(
 export async function paidBookingStillActive(store: KVNamespace, paymentReference: string): Promise<{ ok: boolean; reason?: string }> {
   const record = await getPaidBookingRecord(store, paymentReference);
   if (!record) return { ok: false, reason: "booking not found" };
+  if (record.operationalStatus === "unsuccessful_pickup") return { ok: false, reason: "booking closed" };
   if (record.cancelledAt) return { ok: false, reason: "booking cancelled" };
   return { ok: true };
 }

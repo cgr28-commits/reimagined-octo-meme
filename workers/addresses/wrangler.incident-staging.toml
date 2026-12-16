@@ -1,0 +1,133 @@
+# Rehearsal Worker for Record Unsuccessful Pickup (PR #1195). Staging account only.
+#
+# Same isolation as wrangler.dashboard-staging.toml (separate account, no crons, no email binding), plus:
+# - its own empty booking store, so it never mixes with other staging work
+# - the existing staging driver database, so the database update is tried on a database already in use
+# - src/incident-staging-entry.ts: real Stripe with TEST keys only; a stand-in diary; nothing else can leave
+# Deploy only via .github/workflows/incident-staging.yml.
+
+name = "matni-incident-staging"
+main = "src/incident-staging-entry.ts"
+compatibility_date = "2025-08-01"
+account_id = "ecad568dc411e28a3e435ef40b36c2b5" # My Airport Taxi NI Staging (not the live account)
+workers_dev = true
+
+[define]
+__MATNI_STAGING_SANDBOX__ = "true"
+
+[build]
+command = "node ../../scripts/sync-worker-shared.mjs"
+
+[observability]
+enabled = true
+
+# Explicitly no scheduled jobs.
+[triggers]
+crons = []
+
+[[kv_namespaces]]
+binding = "TRACKING_STORE"
+id = "cda548a0fec841f6a97a6c5fb44447c3" # INCIDENT_STAGING_TRACKING_STORE (staging account)
+
+[[kv_namespaces]]
+binding = "BOOKING_COUNTER"
+id = "b4e416eddd674adfb402643d50884663" # DASHBOARD_STAGING_BOOKING_COUNTER (staging account)
+
+# Stage 1 driver accounts, documents metadata, approvals and the append-only audit log.
+[[d1_databases]]
+binding = "DRIVER_DB"
+database_name = "dashboard-staging-drivers"
+database_id = "8771026d-d11a-49cf-9af2-eb3683c3a355"
+migrations_dir = "migrations/driver-db"
+
+[[durable_objects.bindings]]
+name = "REFUND_COORDINATOR"
+class_name = "RefundCoordinator"
+
+[[durable_objects.bindings]]
+name = "QUOTE_LEAD_COORDINATOR"
+class_name = "QuoteLeadCoordinator"
+
+[[durable_objects.bindings]]
+name = "MEET_GREET_COORDINATOR"
+class_name = "MeetGreetCoordinator"
+
+[[durable_objects.bindings]]
+name = "CONSENT_LEDGER"
+class_name = "ConsentLedger"
+
+[[durable_objects.bindings]]
+name = "WHATSAPP_REPLY_RUNNER"
+class_name = "WhatsAppReplyRunner"
+
+[[durable_objects.bindings]]
+name = "SHORT_NOTICE_DECISION_COORDINATOR"
+class_name = "ShortNoticeDecisionCoordinator"
+
+[[durable_objects.bindings]]
+name = "BESPOKE_QUOTE_COORDINATOR"
+class_name = "BespokeQuoteCoordinator"
+
+[[durable_objects.bindings]]
+name = "EMAIL_LEDGER"
+class_name = "EmailLedger"
+
+[[durable_objects.bindings]]
+name = "EMAIL_INDEX"
+class_name = "EmailIndex"
+
+[[durable_objects.bindings]]
+name = "BOOKING_RESERVATIONS"
+class_name = "BookingReservations"
+
+[[migrations]]
+tag = "v1-refund-coordinator"
+new_sqlite_classes = ["RefundCoordinator"]
+
+[[migrations]]
+tag = "v2-quote-lead-coordinator"
+new_sqlite_classes = ["QuoteLeadCoordinator"]
+
+[[migrations]]
+tag = "v3-meet-greet-coordinator"
+new_sqlite_classes = ["MeetGreetCoordinator"]
+
+[[migrations]]
+tag = "v4-consent-ledger"
+new_sqlite_classes = ["ConsentLedger"]
+
+[[migrations]]
+tag = "v5-whatsapp-reply-runner"
+new_sqlite_classes = ["WhatsAppReplyRunner"]
+
+[[migrations]]
+tag = "v6-short-notice-decision-coordinator"
+new_sqlite_classes = ["ShortNoticeDecisionCoordinator"]
+
+[[migrations]]
+tag = "v7-bespoke-quote-coordinator"
+new_sqlite_classes = ["BespokeQuoteCoordinator"]
+
+[[migrations]]
+tag = "v8-email-ledger"
+new_sqlite_classes = ["EmailLedger"]
+
+[[migrations]]
+tag = "v9-email-index"
+new_sqlite_classes = ["EmailIndex"]
+
+[[migrations]]
+tag = "v10-booking-reservations"
+new_sqlite_classes = ["BookingReservations"]
+
+[vars]
+INCIDENT_STAGING = "1"
+PAYMENT_PROVIDER = "stripe"
+# The refund engine was written for SumUp and still needs these names to be set. Stripe payments never use them.
+SUMUP_API_KEY = "not-used-on-staging"
+SUMUP_MERCHANT_CODE = "NOTUSED"
+EMAIL_CENTRE_ENABLED = "1"
+GOOGLE_CALENDAR_ID = "rehearsal@example.invalid"
+DASHBOARD_STAGING = "1"
+WHATSAPP_BOT_ENABLED = "false"
+VOICE_ENABLE_BOOKING_TOOLS = "0"

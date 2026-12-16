@@ -183,7 +183,8 @@ export async function handleRecordDriverPaidRequest(
       cancelled: await journeyCancelled(store, tracking),
     });
     if (!result.ok) {
-      return jsonResponse({ error: result.error }, result.status, origin);
+      const error = tracking.unsuccessfulPickup ? "This pickup was recorded as unsuccessful. If you pay the driver for the trip, keep your own record of it." : result.error;
+      return jsonResponse({ error }, result.status, origin);
     }
     if (!result.idempotent) {
       mutateDriverPayFields(tracking, result.record);

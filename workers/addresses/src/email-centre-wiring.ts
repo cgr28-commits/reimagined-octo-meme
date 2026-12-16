@@ -26,6 +26,7 @@ import { SHORT_NOTICE_UNAVAILABLE_RELEVANCE, shortNoticeStillUnavailable } from 
 import { AIRPORT_COLLECTION_RELEVANCE, airportCollectionStillCurrent } from "./airport-pickup-reminder-handlers";
 import { GUEST_WIFI_EMAIL_RELEVANCE } from "../shared/tap-wifi-email";
 import { guestWifiEmailStillCurrent } from "./tap-wifi-invite";
+import { UNSUCCESSFUL_PICKUP_RELEVANCE } from "../shared/unsuccessful-pickup-email";
 import { getTrackingJob } from "./tracking-store";
 import { DRIVER_DETAILS_RELEVANCE, DRIVER_STATUS_RELEVANCE, JOURNEY_REMINDER_RELEVANCE, driverDetailsStillCurrent, driverStatusStillCurrent } from "./journey-email-centre";
 
@@ -116,6 +117,13 @@ export async function emailStillRelevant(
   if (relevance.kind === PAID_BOOKING_ACTIVE_RELEVANCE) {
     if (!store) throw new Error("tracking store not bound");
     return paidBookingStillActive(store, relevance.ref);
+  }
+  // Neutral message after an unsuccessful pickup: only while that incident is the one on the journey.
+  if (relevance.kind === UNSUCCESSFUL_PICKUP_RELEVANCE) {
+    if (!store) throw new Error("tracking store not bound");
+    const [paymentReference, incidentId] = relevance.ref.split("|");
+    const booking = await getPaidBookingRecord(store, paymentReference);
+    return booking?.unsuccessfulPickups?.some((m) => m.incidentId === incidentId) ? { ok: true } : { ok: false, reason: "incident not found on the booking" };
   }
   // Journey reminder: still due, journey not cancelled or under way, details unchanged.
   if (relevance.kind === JOURNEY_REMINDER_RELEVANCE) {

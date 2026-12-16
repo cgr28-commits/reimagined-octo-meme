@@ -1521,7 +1521,10 @@ export default function OwnerPaidBookingsPanel({
       (displayLeg === "outbound"
         ? Boolean(booking.outboundCancelledAt?.trim())
         : Boolean(booking.returnCancelledAt?.trim()));
-    const isClosed = isOperationallyCancelled(booking.status) || thisLegCancelled;
+    /** Closed as an unsuccessful pickup: its own outcome, never "Cancelled" or "Completed". */
+    const unsuccessfulPickup = (booking.unsuccessfulPickups ?? []).find((m) => m.leg === displayLeg);
+    const anyUnsuccessfulPickup = Boolean(booking.unsuccessfulPickups?.length);
+    const isClosed = isOperationallyCancelled(booking.status) || thisLegCancelled || Boolean(unsuccessfulPickup);
     const isCompleted = thisLegCompleted;
     const isActiveCard = !options?.compact && !isClosed && thisLegActive;
     const paymentStatusKey = String(booking.status || "");
@@ -1555,9 +1558,12 @@ export default function OwnerPaidBookingsPanel({
           ? paidNum
           : 0;
     const remainingNum = remainingRefundableBalance(paidNum, refundedNum);
+    // After an unsuccessful pickup, refunds are decided and sent from the incident.
     const canRefundOrCancel =
-      !isOperationallyCancelled(booking) || remainingNum > 0.001;
-    const showMarkExternalRefund = canMarkExternalRefund({
+      !unsuccessfulPickup &&
+      booking.operationalStatus !== "unsuccessful_pickup" &&
+      (!isOperationallyCancelled(booking) || remainingNum > 0.001);
+    const showMarkExternalRefund = !anyUnsuccessfulPickup && canMarkExternalRefund({
       status: booking.status,
       operationalStatus: booking.operationalStatus,
       paymentStatus: booking.paymentStatus,
@@ -1967,6 +1973,11 @@ export default function OwnerPaidBookingsPanel({
                 {isClosed ? "Issue refund on cancelled booking" : "Cancel / Refund"}
               </button>
             ) : null}
+            {unsuccessfulPickup ? (
+              <p className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100" data-owner-unsuccessful-pickup>
+                Unsuccessful pickup {unsuccessfulPickup.reference}. Refunds and the evidence report are in the mobile dashboard, under More, Unsuccessful pickups.
+              </p>
+            ) : null}
             {showMarkExternalRefund && !externalConfirmOpen ? (
               <button
                 type="button"
@@ -2240,7 +2251,9 @@ export default function OwnerPaidBookingsPanel({
           </div>
           <span
             className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider ${
-              isClosed
+              unsuccessfulPickup
+                ? "border-amber-400/30 bg-amber-500/10 text-amber-100"
+                : isClosed
                 ? "border-red-400/30 bg-red-500/10 text-red-100"
                 : awaitingPayment
                   ? "border-amber-400/30 bg-amber-500/10 text-amber-100"
@@ -2251,7 +2264,9 @@ export default function OwnerPaidBookingsPanel({
                       : "border-emerald/40 bg-emerald/15 text-emerald"
             }`}
           >
-            {isClosed
+            {unsuccessfulPickup
+              ? "Unsuccessful pickup"
+              : isClosed
               ? booking.status === "cancelled"
                 ? "Cancelled"
                 : "Refunded"
@@ -2378,7 +2393,7 @@ export default function OwnerPaidBookingsPanel({
           </div>
         ) : (
           <div className="mt-3 space-y-3">
-            {isClosed ? (
+            {isClosed && !unsuccessfulPickup ? (
               <p className="text-sm text-white/60">
                 This booking is {booking.status === "cancelled" ? "cancelled" : "fully refunded"}.
                 Journey evidence is retained.

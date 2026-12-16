@@ -61,11 +61,13 @@ const STATUS_STYLE: Record<CustomerBookingSummary["status"], string> = {
   upcoming: "bg-emerald/15 text-emerald",
   completed: "bg-white/10 text-white/65",
   cancelled: "bg-red-500/15 text-red-300",
+  closed: "bg-white/10 text-white/65",
 };
 const STATUS_LABEL: Record<CustomerBookingSummary["status"], string> = {
   upcoming: "Upcoming",
   completed: "Completed",
   cancelled: "Cancelled",
+  closed: "Closed",
 };
 
 function BookingCard({ booking }: { booking: CustomerBookingSummary }) {

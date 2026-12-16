@@ -98,6 +98,8 @@ import { routeToEmailCentre, type EmailCentreEnv } from "./email-centre";
 import { sendJourneyEmailViaCentre } from "./journey-email-centre";
 import { emailCentreDeps } from "./email-centre-wiring";
 import { readEmptyRunBookingFields } from "../shared/empty-run-record";
+import { keepUnsuccessfulPickup, legWasUnsuccessful, type UnsuccessfulPickupMarker } from "../shared/unsuccessful-pickup";
+import { withKvRetry } from "./kv-retry";
 
 /** Cancellation / refund confirmation via the Email Centre: no time limit (the customer must get it). */
 function sendRefundEmailViaCentre(
@@ -153,7 +155,7 @@ function calendarConfigured(env: RefundEnv): boolean {
 }
 
 /** Gross money collected — never the current journey fare when they differ. */
-function amountPaidOf(record: PaidBookingRecord): number {
+export function amountPaidOf(record: PaidBookingRecord): number {
   // A card balance refunded against its own SumUp transaction is no longer refundable here.
   return Math.max(
     0,
@@ -185,7 +187,7 @@ function moneyFieldsAfterRefund(
 }
 
 /** Treat legacy refunded / refunded_active as fully refunded when amountRefunded is missing. */
-function amountRefundedOf(record: PaidBookingRecord): number {
+export function amountRefundedOf(record: PaidBookingRecord): number {
   if (typeof record.amountRefunded === "number" && record.amountRefunded >= 0) {
     return roundGbp(record.amountRefunded);
   }
@@ -202,7 +204,7 @@ function isTerminalMoneySuccess(entry: RefundAuditEntry): boolean {
   );
 }
 
-function isUncertainEntry(entry: RefundAuditEntry): boolean {
+export function isUncertainEntry(entry: RefundAuditEntry): boolean {
   if (entry.operationState === "completed" || entry.operationState === "failed") return false;
   if (entry.operationState === "processing" || entry.operationState === "reconciliation_required") {
     return true;
@@ -233,10 +235,14 @@ async function persistRecord(
   const existing = env.TRACKING_STORE
     ? await getPaidBookingRecord(env.TRACKING_STORE, record.paymentReference)
     : null;
-  await savePaidBookingRecord(env.TRACKING_STORE!, record, {
-    previousTripDate,
-    previousReturnDate: existing?.returnDate,
-  });
+  // A refund never turns an unsuccessful pickup back into a confirmed booking, and never drops an
+  // incident that was recorded while this refund was running.
+  await withKvRetry(() =>
+    savePaidBookingRecord(env.TRACKING_STORE!, keepUnsuccessfulPickup(record, existing), {
+      previousTripDate,
+      previousReturnDate: existing?.returnDate,
+    }),
+  );
   // Shared reservations (Stage 2c): a cancellation or a new time updates the ledger and withdraws
   // Smart Journey offers resting on this booking. Never blocks the change.
   if (existing) {
@@ -311,6 +317,8 @@ export type ProcessRefundOptions = {
   actionKind?: RefundActionKind;
   /** One tracking/calendar leg only — never implies cancelBooking. */
   cancelLeg?: JourneyCancelLeg;
+  /** Set only by the unsuccessful-pickup refund step, after a recorded decision. */
+  unsuccessfulPickup?: UnsuccessfulPickupMarker;
   /** Owner portal vs refund-test vs legacy — stored on audit only. */
   initiatedBy?: "owner" | "owner_refund_test" | "legacy";
   /**
@@ -700,6 +708,32 @@ export async function processBookingRefundOrCancel(
       paymentReference,
       error: `This is journey ${record.eventJourneyNumber ?? 2} of an event booking and holds no payment. Cancel or refund the main booking instead; every journey is closed with it.`,
     };
+  }
+
+  // Closed as an unsuccessful pickup: the money is decided on the incident, so the ordinary
+  // cancel / refund form can neither cancel it (that would rewrite the outcome and the diary) nor
+  // refund it a second time. The other journey of a return can still be cancelled on its own.
+  const incident = options.unsuccessfulPickup;
+  // The incident database is always up to date; the booking store can lag by a minute. So the marker
+  // comes with the request and is added if this copy of the booking doesn't show it yet.
+  if (incident) record = keepUnsuccessfulPickup({ ...record, unsuccessfulPickups: [...(record.unsuccessfulPickups ?? []).filter((m) => m.incidentId !== incident.incidentId), incident] }, null);
+  if (incident && !record.unsuccessfulPickups?.some((m) => m.incidentId === incident.incidentId)) {
+    // The incident was corrected: its refund step has no authority over this booking.
+    return { ok: false, paymentReference, error: "That unsuccessful pickup was corrected, so nothing was refunded." };
+  }
+  if (record.unsuccessfulPickups?.length) {
+    const otherLegCancel = isLegCancel && cancelLeg && !legWasUnsuccessful(record, cancelLeg);
+    const fromDecision =
+      !cancelBooking &&
+      !isLegCancel &&
+      record.unsuccessfulPickups.some((m) => m.incidentId === incident?.incidentId);
+    if (!otherLegCancel && !fromDecision) {
+      return {
+        ok: false,
+        paymentReference,
+        error: `This booking has an unsuccessful pickup (${record.unsuccessfulPickups[0].reference}). Open that incident to record the refund decision and send any refund.`,
+      };
+    }
   }
 
   if (isLegCancel) {
@@ -1423,6 +1457,39 @@ export async function syncPaidBookingRefundTotalsFromSumUp(
   };
 }
 
+/**
+ * Stripe accepted a refund and later failed it: the money is back in the Stripe balance, not with the
+ * customer. Takes it off the booking's refunded total once (by Stripe's refund number), so it can be sent again.
+ */
+export async function recordRefundFailedAtProcessor(
+  env: RefundEnv,
+  paymentReference: string,
+  failed: { refundId: string; amount: number; reason: string; idempotencyKey: string; at: string },
+): Promise<PaidBookingRecord | null> {
+  if (!env.TRACKING_STORE) return null;
+  const record = await getPaidBookingRecord(env.TRACKING_STORE, paymentReference);
+  if (!record || record.refundsFailedAtProcessor?.some((r) => r.id === failed.refundId)) return record;
+  const total = roundGbp(Math.max(0, amountRefundedOf(record) - failed.amount));
+  const cancelled = resolveOperationalStatus(record) === "cancelled";
+  const statuses = nextBookingStatuses({ cancelBooking: cancelled, previouslyCancelled: cancelled, amountPaid: amountPaidOf(record), amountRefundedAfter: total });
+  const updated: PaidBookingRecord = {
+    ...record,
+    amountRefunded: total,
+    paymentStatus: statuses.paymentStatus,
+    status: statuses.status,
+    refundAmountLabel: total > 0 ? formatPaidAmount(total, record.currency || "GBP") : undefined,
+    refundedAt: total > 0 ? record.refundedAt : undefined,
+    refundsFailedAtProcessor: [...(record.refundsFailedAtProcessor ?? []), { id: failed.refundId, amount: failed.amount, at: failed.at }],
+    refundHistory: record.refundHistory?.map((e) =>
+      failed.idempotencyKey && e.idempotencyKey === failed.idempotencyKey && e.success
+        ? { ...e, success: false, operationState: "failed" as const, processorFailedAt: failed.at, failureDetail: `Stripe accepted this refund and later failed it${failed.reason ? `: ${failed.reason}` : ""}.` }
+        : e,
+    ),
+  };
+  await persistRecord(env, updated, record.tripDate);
+  return getPaidBookingRecord(env.TRACKING_STORE, paymentReference);
+}
+
 async function failRefund(
   env: RefundEnv,
   record: PaidBookingRecord,
@@ -1990,8 +2057,12 @@ async function completeRefundSideEffects(
   let customerEmailStatus: RefundAuditEntry["customerEmailStatus"] = "skipped";
   let ownerEmailStatus: RefundAuditEntry["ownerEmailStatus"] = "skipped";
 
+  // A refund after an unsuccessful pickup: the standard email says the journey "remains booked",
+  // which is wrong here, and customer messages about the incident need the owner's approval first.
+  const unsuccessfulPickupRefund =
+    Boolean(record.unsuccessfulPickups?.length) && !input.cancelBooking && !cancelledLeg;
   // Owner £1 live refund tests: suppress customer-facing cancellation/refund emails.
-  const suppressCustomerEmails = record.isRefundTest === true;
+  const suppressCustomerEmails = record.isRefundTest === true || unsuccessfulPickupRefund;
 
   // Owner decision (8 Dec 2026): one journey of a return cancelled with no refund also gets a
   // cancellation confirmation (naming the cancelled journey, confirming no refund is due and that
@@ -2059,7 +2130,11 @@ async function completeRefundSideEffects(
     }
   } else if (suppressCustomerEmails) {
     customerEmailStatus = "skipped";
-    warnings.push("Refund test — customer refund/cancellation email suppressed.");
+    warnings.push(
+      unsuccessfulPickupRefund
+        ? "The customer was not emailed. You can send the neutral message from the incident."
+        : "Refund test — customer refund/cancellation email suppressed.",
+    );
   }
 
   const ownerEmail =
@@ -2507,6 +2582,8 @@ export async function handleRefundRequest(
   request: Request,
   env: RefundEnv,
   origin: string | null,
+  /** Never read from the request body: only the incident's own refund step passes this. */
+  internal: { unsuccessfulPickup?: UnsuccessfulPickupMarker } = {},
 ): Promise<Response> {
   if (!ownerAuthorized(request, env)) {
     return json(
@@ -2591,6 +2668,27 @@ export async function handleRefundRequest(
         actionKind === "full_refund_and_cancel" ||
         actionKind === "mark_external_refund";
 
+  // The booking store can be up to a minute behind; the incident database is not. So a pickup closed
+  // moments ago on another screen still can't be cancelled or refunded from the ordinary form.
+  const incidentDb = (env as { DRIVER_DB?: D1Database }).DRIVER_DB;
+  if (incidentDb && !internal.unsuccessfulPickup) {
+    try {
+      const closed = (
+        await incidentDb.prepare("SELECT leg, reference FROM unsuccessful_pickups WHERE payment_reference = ? AND state = 'closed'").bind(paymentReference).all<{ leg: string; reference: string }>()
+      ).results;
+      if (closed?.length && !(actionKind === "cancel_leg_partial_refund" && cancelLeg && !closed.some((c) => c.leg === cancelLeg))) {
+        return json(
+          { ok: false, paymentReference, error: `This booking has an unsuccessful pickup (${closed[0].reference}). Open that incident to record the refund decision and send any refund.` },
+          409,
+          origin,
+        );
+      }
+    } catch (error) {
+      // Before the database update exists, or if it can't be read, the check inside the refund engine still applies.
+      console.warn("unsuccessful-pickup check skipped", error instanceof Error ? error.message : error);
+    }
+  }
+
   // Guard: refund-test UI may only touch isRefundTest records; normal UI must not.
   if (paidBookingStoreConfigured(env.TRACKING_STORE)) {
     const existing = await getPaidBookingRecord(env.TRACKING_STORE, paymentReference);
@@ -2651,6 +2749,7 @@ export async function handleRefundRequest(
     cancelLeg,
     initiatedBy: refundTestRequested ? "owner_refund_test" : "owner",
     confirmOwnerKeyVerified: true,
+    ...(internal.unsuccessfulPickup ? { unsuccessfulPickup: internal.unsuccessfulPickup } : {}),
   };
 
   const id = env.REFUND_COORDINATOR.idFromName(paymentReference.trim().toLowerCase());

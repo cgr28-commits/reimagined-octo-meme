@@ -72,6 +72,7 @@ export type CustomerOfferCandidate = {
 export function bookingCancelledOrRefunded(b: CustomerOfferBooking): boolean {
   return (
     b.operationalStatus === "cancelled" ||
+    b.operationalStatus === "unsuccessful_pickup" ||
     b.paymentStatus === "fully_refunded" ||
     Boolean(b.cancelledAt)
   );
