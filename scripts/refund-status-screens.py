@@ -48,6 +48,18 @@ with sync_playwright() as p:
         open_booking("Morgan Invented"); n = note("failed")
         ratio = n.evaluate("""e => { const c = s => s.match(/[\\d.]+/g).slice(0,3).map(v => { v/=255; return v<=.03928 ? v/12.92 : ((v+.055)/1.055)**2.4; }); const l = a => .2126*a[0]+.7152*a[1]+.0722*a[2]; const s = getComputedStyle(e.querySelector('p')); const t = l(c(s.webkitTextFillColor)), b = l(c(getComputedStyle(e).backgroundColor)); return (Math.max(t,b)+.05)/(Math.min(t,b)+.05); }""")
         check(f"readable: contrast {ratio:.1f} to 1", ratio >= 4.5)
+        # ---- paid another way
+        sent = []; o.on("request", lambda r: r.method == "POST" and sent.append(r.url.split("8788")[-1]))
+        o.locator("[data-paid-another-way-open]").first.click(); f = o.locator("[data-paid-another-way]").first; save = f.locator("[data-paid-another-way-save]")
+        check("another way: can't be recorded without the tick, name and key", save.is_disabled())
+        check("another way: says it sends no money", "doesn't send any money" in f.inner_text())
+        f.get_by_label(re.compile("^Reference")).fill("Faster payment"); f.get_by_label("Your name").fill("Sam Owner")
+        f.get_by_label("Amount paid (£)").fill("15.01"); check("another way: can't go over the failed refund", "most you can record is £15.00" in f.inner_text() and save.is_disabled()); f.get_by_label("Amount paid (£)").fill("15.00")
+        f.get_by_label(re.compile("already paid the customer")).check(); f.get_by_label("Re-enter your owner key").fill(KEY); f.scroll_into_view_if_needed(); o.wait_for_timeout(300); o.screenshot(path=f"{OUT}/b1-form-top.png")
+        save.scroll_into_view_if_needed(); shot("b2-form"); save.dblclick()
+        n = note("paid_another_way"); n.scroll_into_view_if_needed(); o.wait_for_timeout(400); check("another way: recorded once, with who and when, failed refund kept", o.locator("[data-paid-another-way-row]").count() == 1 and "Sam Owner" in n.inner_text() and "failed and is kept on record" in n.inner_text()); shot("b3-recorded")
+        check("another way: only the record was sent", set(u for u in sent if "refund" in u) <= {"/bookings/refund-paid-another-way", "/bookings/refund-status"})
+        o.goto(f"{SITE}/owner/?ui=mobile#bookings"); o.reload(); o.locator("[data-owner-booking-card]").first.wait_for(timeout=60000); check("the bookings list shows it", "Refunded another way" in o.locator("[data-owner-booking-card]").filter(has_text="Morgan Invented").first.inner_text()); shot("b4-list")
         check("no sideways scrolling", o.evaluate("document.documentElement.scrollWidth - window.innerWidth") <= 1); check("no page errors", not errors); print(errors)
     try: walk()
     except Exception as e:

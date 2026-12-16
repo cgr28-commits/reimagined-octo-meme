@@ -1,3 +1,8 @@
+import { noteIncidentPaidAnotherWay } from "./unsuccessful-pickups";
+import type { PaidAnotherWayResult } from "./paid-another-way";
+import { refundProgressOf } from "../shared/refund-status";
+import { londonYmd } from "../shared/personal-quote";
+import { checkPaidAnotherWay, paidAnotherWayTotal } from "../shared/paid-another-way";
 import { readSmartJourneyFields } from "../shared/smart-journey-booking";
 import { removeFlightyFlightEvents } from "./flighty-calendar";
 /**
@@ -1464,7 +1469,8 @@ async function reconcileRecordWithSumUp(
     updated.transactionId,
     sumUpMerchantCode || undefined,
   );
-  const processorRefunded = details?.amountRefunded ?? 0;
+  // Money the owner has recorded as paid outside Stripe counts too, or a later refund would look like a mismatch.
+  const processorRefunded = roundGbp((details?.amountRefunded ?? 0) + paidAnotherWayTotal(updated));
   const authoritativeAlready = Math.max(localAlready, processorRefunded);
 
   if (processorRefunded > localAlready) {
@@ -2686,6 +2692,27 @@ export async function savePaidBookingRecordFromConfirm(input: {
   });
   void withToken;
   return customerReference;
+}
+
+export const PAID_ANOTHER_WAY_PATH = "/bookings/refund-paid-another-way";
+/** Owner only, with the key re-entered: records a payment already made outside Stripe. Never sends one. */
+export async function handlePaidAnotherWayRequest(request: Request, env: RefundEnv, origin: string | null): Promise<Response> {
+  if (request.method !== "POST") return json({ ok: false, error: "Method not allowed" }, 405, origin);
+  if (!ownerAuthorized(request, env)) return json({ ok: false, error: "Owner sign-in required." }, 401, origin);
+  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  const checked = checkPaidAnotherWay(body, londonYmd());
+  if (!checked.ok) return json({ ok: false, error: checked.error, field: checked.field }, 400, origin);
+  if (!verifyConfirmOwnerKey(env, String(body.confirmOwnerKey ?? "").trim())) return json({ ok: false, error: "Re-enter your owner key to record this.", field: "confirmOwnerKey" }, 401, origin);
+  if (!env.REFUND_COORDINATOR) return json({ ok: false, error: "Not available." }, 503, origin);
+  const stub = env.REFUND_COORDINATOR.get(env.REFUND_COORDINATOR.idFromName(checked.input.paymentReference.toLowerCase()));
+  const response = await stub.fetch(new Request("https://refund-coordinator/paid-another-way", { method: "POST", body: JSON.stringify(checked.input) }));
+  const result = (await response.json()) as PaidAnotherWayResult;
+  if (!result.ok) return json({ ok: false, error: result.error }, response.status, origin);
+  // If the refund was for an unsuccessful pickup, the incident shows it too. A repeat tap finishes this if it fails.
+  const db = (env as { DRIVER_DB?: unknown }).DRIVER_DB;
+  if (db) await noteIncidentPaidAnotherWay(env, checked.input.paymentReference, result.entry);
+  const record = env.TRACKING_STORE ? await getPaidBookingRecord(env.TRACKING_STORE, checked.input.paymentReference) : null;
+  return json({ ok: true, alreadyRecorded: result.alreadyRecorded, amountRefunded: result.amountRefunded, ...(record ? { progress: refundProgressOf(record), status: record.status, paymentStatus: record.paymentStatus } : {}) }, 200, origin);
 }
 
 export const REFUND_STATUS_PATH = "/bookings/refund-status";

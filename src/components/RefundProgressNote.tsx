@@ -2,6 +2,8 @@
 
 /** Where a refund from the Cancel / Refund form stands, as Stripe reports it. Never sends anything. */
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import PaidAnotherWayForm from "@/components/PaidAnotherWayForm";
+import { PAID_ANOTHER_WAY_LABELS } from "../../shared/paid-another-way";
 import { checkRefundStatus, type RefundStatusResponse } from "@/lib/refund-api";
 import type { RefundProgress } from "../../shared/refund-status";
 
@@ -35,7 +37,12 @@ export default function RefundProgressNote({ paymentReference, progress, ownerKe
 
   if (!progress || progress.state === "none") return null;
   if (progress.state === "successful") return <p className="mt-3 rounded-xl px-3 py-2 text-sm font-semibold" style={REFUND_NOTE_COLOURS.green} data-refund-progress="successful">Refund successful. Confirmed by Stripe.</p>;
+  const paidRows = progress.paidAnotherWay.map((p) => (
+    <p key={p.id} className="mt-1" data-paid-another-way-row>{`${pounds(p.amount)} paid another way on ${p.paidOn.split("-").reverse().join("-")} (${PAID_ANOTHER_WAY_LABELS[p.method].toLowerCase()}). Recorded by ${p.recordedBy}.`}</p>
+  ));
+  if (progress.state === "paid_another_way") return <div className="mt-3 rounded-xl px-3 py-2 text-sm" style={REFUND_NOTE_COLOURS.green} data-refund-progress="paid_another_way"><p className="font-semibold">Refunded another way</p>{paidRows}<p className="mt-1">{`The ${pounds(progress.failed.at(-1)?.amountGbp ?? 0)} Stripe refund failed and is kept on record.`}</p></div>;
   const failed = progress.failed.at(-1);
+  const owed = progress.failed.filter((f) => f.refundId && f.owedGbp > 0);
   const bad = progress.state === "failed";
   return (
     <div data-refund-progress={progress.state} className="mt-3 rounded-xl px-3 py-2 text-sm" style={bad ? REFUND_NOTE_COLOURS.red : REFUND_NOTE_COLOURS.amber}>
@@ -70,6 +77,8 @@ export default function RefundProgressNote({ paymentReference, progress, ownerKe
           {busy ? "Checking…" : "Check with Stripe now"}
         </button>
       ) : null}
+      {bad ? paidRows : null}
+      {bad ? owed.map((f) => <PaidAnotherWayForm key={`${f.refundId}-${f.owedGbp}`} ownerKey={ownerKey} paymentReference={paymentReference} failedRefundId={f.refundId} owedGbp={f.owedGbp} onRecorded={onUpdate} />) : null}
       {note ? <p className="mt-1 text-xs" role="status">{note}</p> : null}
     </div>
   );

@@ -1,3 +1,4 @@
+import type { PaidAnotherWayInput } from "../../shared/paid-another-way";
 import type { RefundProgress } from "../../shared/refund-status";
 import type {
   RefundActionKind,
@@ -32,6 +33,13 @@ export type RefundStatusResponse = { ok: boolean; error?: string; progress?: Ref
 export async function checkRefundStatus(ownerKey: string, paymentReference: string): Promise<RefundStatusResponse> {
   const response = await fetch(`${WORKER_BASE}/bookings/refund-status`, { method: "POST", headers: { "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() }, body: JSON.stringify({ paymentReference }) });
   return (await response.json()) as RefundStatusResponse;
+}
+
+export type PaidAnotherWayResponse = RefundStatusResponse & { alreadyRecorded?: boolean; field?: string };
+/** Records money already paid outside Stripe after a failed refund. Sends nothing. */
+export async function recordPaidAnotherWay(ownerKey: string, input: PaidAnotherWayInput): Promise<PaidAnotherWayResponse> {
+  const response = await fetch(`${WORKER_BASE}/bookings/refund-paid-another-way`, { method: "POST", headers: { "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() }, body: JSON.stringify(input) });
+  return (await response.json()) as PaidAnotherWayResponse;
 }
 
 /** What to tell the owner straight after sending. Accepted is never described as received. */

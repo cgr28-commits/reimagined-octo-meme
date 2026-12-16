@@ -17,6 +17,7 @@
  * Email/calendar failures must never allow another monetary refund.
  */
 
+import { recordPaidAnotherWay, type PaidAnotherWayResult } from "./paid-another-way";
 import { refreshBookingRefunds } from "./refund-status";
 import { configureStripe } from "../shared/stripe-payments";
 import {
@@ -123,6 +124,7 @@ export class RefundCoordinator implements DurableObject {
       const last = await this.ctx.storage.get<StoredRefundOp>(OP_KEY);
       return Response.json({ last: last ? { idempotencyKey: last.idempotencyKey, state: last.state, updatedAt: last.updatedAt } : null });
     }
+    if (new URL(request.url).pathname === "/paid-another-way") return this.paidAnotherWay(body);
     if (new URL(request.url).pathname === "/refresh") return this.refreshStatus(paymentReference);
     if (body.confirmOwnerKeyVerified !== true) {
       return Response.json(
@@ -273,6 +275,18 @@ export class RefundCoordinator implements DurableObject {
         : 502;
 
     return Response.json(result, { status });
+  }
+
+  /** A record of money already paid outside Stripe. Blocks refunds on this booking while it is saved. */
+  private async paidAnotherWay(body: RefundCoordinatorRequest): Promise<Response> {
+    await this.refreshing?.catch(() => undefined);
+    const result = await this.ctx.blockConcurrencyWhile(async (): Promise<PaidAnotherWayResult> => {
+      const op = await this.ctx.storage.get<StoredRefundOp>(OP_KEY);
+      if (op?.state === "processing") return { ok: false, status: 409, error: "A refund is being sent on this booking. Wait for it to finish, then try again." };
+      const saved = (await this.ctx.storage.get<Parameters<typeof recordPaidAnotherWay>[2]>("paid-another-way")) ?? [];
+      return recordPaidAnotherWay(this.env, body as never, saved, (next) => this.ctx.storage.put("paid-another-way", next));
+    });
+    return Response.json(result, { status: result.ok ? 200 : result.status });
   }
 
   private refreshing: Promise<Response> | null = null;

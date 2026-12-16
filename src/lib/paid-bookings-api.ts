@@ -56,6 +56,8 @@ export type OwnerPaidBookingSummary = Pick<
   | "lastUpdatedConfirmationSentAt"
   | "lastUpdatedConfirmationError"
   | "refundHistory"
+  | "refundsFailedAtProcessor"
+  | "refundsPaidAnotherWay"
   | "cancelledAt"
   | "refundedAt"
   | "termsAcceptedAt"
