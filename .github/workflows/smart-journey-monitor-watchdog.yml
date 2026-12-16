@@ -1,0 +1,80 @@
+# Every hour: make sure the Smart Journey self-check on Cloudflare is still running.
+# The self-check emails the owner itself when it finds a discrepancy or fails. This watchdog covers the
+# one case it can't: the Worker's timer stopping altogether. It reads the PUBLIC heartbeat only
+# (last run times and ok / issues / error). It never uses the owner key and sees no booking details.
+#
+# Owner approved building this on 16 Dec 2026. It stays quiet while the check is switched off in
+# wrangler.toml. Once switched on, "never run" or "disabled" for more than about three hours is an alarm
+# too (the deployment didn't take effect, or the timer never started). Alarms after three missed hourly runs.
+
+name: Smart Journey monitor watchdog
+
+on:
+  schedule:
+    - cron: "50 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: smart-journey-monitor-watchdog
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      HEARTBEAT_URL: https://reimagined-octo-meme.cgr28.workers.dev/health/smart-journey-monitor
+      GH_TOKEN: ${{ github.token }}
+      WEB3FORMS_ACCESS_KEY: ${{ secrets.WEB3FORMS_ACCESS_KEY }}
+      NOTIFY_EMAIL: ${{ secrets.HEALTH_CHECK_NOTIFY_EMAIL || 'bookings@myairporttaxini.co.uk' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Read the heartbeat
+        id: check
+        run: |
+          set -u
+          body=$(curl -sS --max-time 20 -H 'Cache-Control: no-cache' "$HEARTBEAT_URL" || true)
+          echo "heartbeat: $body"
+          # When the check was switched on in the live config (empty if it is switched off).
+          since=""
+          if grep -qE '^SMART_JOURNEY_SELF_CHECK = "1"$' workers/addresses/wrangler.toml; then
+            # Along main's own history, so a merge counts from when it reached main (not the branch commit).
+            since=$(( $(git log -1 --first-parent -m --format=%ct -S'SMART_JOURNEY_SELF_CHECK = "1"' -- workers/addresses/wrangler.toml) * 1000 ))
+          fi
+          problem=$(node scripts/smart-journey-watchdog-decide.mjs "$body" "$(( $(date -u +%s) * 1000 ))" "$since")
+          echo "problem: ${problem:-none}"
+          {
+            echo "problem<<EOF_PROBLEM"
+            echo "$problem"
+            echo "EOF_PROBLEM"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Email the owner (once per incident) and keep a record
+        env:
+          PROBLEM: ${{ steps.check.outputs.problem }}
+        run: |
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "Smart Journey monitor watchdog in:title" --json number --jq '.[0].number // empty')
+          problem="$(printf '%s' "${PROBLEM:-}" | tr -d '\n')"
+          send() {
+            if [ -n "${WEB3FORMS_ACCESS_KEY:-}" ]; then
+              jq -n --arg k "$WEB3FORMS_ACCESS_KEY" --arg s "$1" --arg e "$NOTIFY_EMAIL" --arg m "$2" \
+                '{access_key:$k, subject:$s, email:$e, replyto:$e, name:"My Airport Taxi NI", from_name:"Smart Journey watchdog", message:$m}' \
+                | curl -sS -X POST https://api.web3forms.com/submit -H 'Content-Type: application/json' -H 'Accept: application/json' -d @- || true
+            fi
+          }
+          run="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          if [ -n "$problem" ]; then
+            if [ -n "$existing" ]; then echo "Already reported in issue #$existing"; exit 0; fi
+            msg="$problem"$'\n\n'"Bookings and payments are not affected; only the automatic checking has stopped. The laptop daily report still runs."$'\n\n'"Run: $run"
+            send "Smart Journey monitoring has stopped" "$msg"
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "Smart Journey monitor watchdog: monitoring has stopped" --body "$msg"
+          elif [ -n "$existing" ]; then
+            send "Smart Journey monitoring is running again" "The Smart Journey self-check is completing its hourly runs again. Run: $run"
+            gh issue close "$existing" --repo "$GITHUB_REPOSITORY" --comment "Running again ($(date -u '+%d %b %H:%M') UTC)."
+          fi
