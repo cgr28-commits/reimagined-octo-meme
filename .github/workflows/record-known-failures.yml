@@ -61,6 +61,9 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           cp "$RUNNER_TEMP/known.txt" known-failing-checks.recorded.txt
+          echo "===== recorded list (review, then commit as scripts/known-failing-checks.txt) ====="
+          cat known-failing-checks.recorded.txt
+          echo "===== end of recorded list ====="
       - uses: actions/upload-artifact@v4
         with:
           name: known-failing-checks-recorded
