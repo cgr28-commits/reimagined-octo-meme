@@ -155,6 +155,11 @@ jobs:
           rm -f out/CNAME
           npx --yes wrangler@3.109.0 pages deploy out --project-name=matni-dashboard-staging --branch=incident --commit-dirty=true | tee /tmp/pages.txt
           echo "SITE=$(grep -Eo 'https://incident\.matni-dashboard-staging[a-z0-9-]*\.pages\.dev' /tmp/pages.txt | head -1)" >> "$GITHUB_ENV"
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
       - name: Phone-sized browsers (Chromium, then Safari's engine)
         id: browsers
         continue-on-error: true

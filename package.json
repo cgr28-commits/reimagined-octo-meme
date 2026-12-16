@@ -240,6 +240,8 @@
     "check:smart-journey-pricing": "npx tsx scripts/check-smart-journey-pricing.ts",
     "check:smart-journey-stage2c": "npx tsx scripts/check-smart-journey-stage2c.ts",
     "check:booking-reservations": "npx tsx scripts/check-booking-reservations.ts && npx tsx scripts/check-booking-reservations-do.ts",
+    "check:changed": "node scripts/run-checks.mjs --changed origin/main",
+    "check:all": "node scripts/run-checks.mjs --all",
     "check:smart-journey-self-check": "tsx scripts/check-smart-journey-self-check.ts",
     "check:site-watch": "npx tsx scripts/check-site-watch.ts",
     "check:journey-durations": "npx tsx scripts/check-journey-durations.ts"
