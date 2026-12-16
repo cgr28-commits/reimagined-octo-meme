@@ -1,0 +1,6 @@
+node_modules
+dist
+dist-simulator
+.wearables-test
+dist-staging
+.wrangler

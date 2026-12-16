@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <title>Taxi glasses staging test</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+  </head>
+  <body>
+    <main>
+      <section class="stage-band">
+        <div class="stage-inner">
+          <div class="view">
+            <h1>My Airport Taxi NI on glasses</h1>
+            <p class="switcher"><b>Live staging test</b> <a href="../simulator/">See every feature</a></p>
+            <div class="world" id="world">
+              <svg class="scene" id="scene" viewBox="0 0 600 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true"></svg>
+              <iframe class="glass" id="glass" title="Glasses display" width="600" height="600"></iframe>
+              <div class="touch" id="touch"></div>
+              <div class="pairing" id="pairing"><b>Pairing for you</b><span>Opens by itself in about 5 seconds</span></div>
+            </div>
+          </div>
+          <div class="pad">
+            <div class="dpad" role="group" aria-label="Thumb swipe">
+              <button data-key-press="ArrowUp" aria-label="Swipe up"><svg viewBox="0 0 24 24"><path d="m5 15 7-7 7 7" /></svg></button>
+              <button data-key-press="ArrowLeft" aria-label="Swipe left"><svg viewBox="0 0 24 24"><path d="m15 5-7 7 7 7" /></svg></button>
+              <button data-key-press="ArrowRight" aria-label="Swipe right"><svg viewBox="0 0 24 24"><path d="m9 5 7 7-7 7" /></svg></button>
+              <button data-key-press="ArrowDown" aria-label="Swipe down"><svg viewBox="0 0 24 24"><path d="m5 9 7 7 7-7" /></svg></button>
+              <span>Swipe</span>
+            </div>
+            <div class="pinches">
+              <button id="pinch"><b>Pinch</b><small>Index finger: select</small></button>
+              <button id="back"><b>Back</b><small>Middle finger</small></button>
+            </div>
+            <p class="hint">You can also swipe and tap on the picture. Every booking is invented, but the sign-in, permissions and server are real.</p>
+          </div>
+        </div>
+      </section>
+      <section class="controls">
+        <div id="panel"><p>Opening your test room…</p></div>
+        <p id="log" role="status"></p>
+      </section>
+    </main>
+    <script type="module" src="./try.ts"></script>
+  </body>
+</html>

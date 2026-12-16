@@ -1,0 +1,28 @@
+{
+  "name": "matni-glasses",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "My Airport Taxi NI for Meta Ray-Ban Display. Phase 1 prototype: fictional data only, never deployed by production workflows.",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
+    "build": "vite build",
+    "build:simulator": "vite build --config vite.simulator.config.ts",
+    "preview": "vite preview",
+    "test": "node --import tsx --test \"test/*.test.ts\" \"test/worker/*.test.ts\"",
+    "test:browser": "node --import tsx test/browser/run.ts",
+    "build:staging": "vite build --config vite.staging.config.ts",
+    "dev:worker": "npm run build:staging && wrangler dev -c wrangler.staging.toml -c wrangler.reader.staging.toml --port 8799"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261214.1",
+    "@types/node": "22.19.0",
+    "playwright": "1.55.0",
+    "sharp": "0.35.4",
+    "tsx": "4.23.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.4",
+    "wrangler": "4.173.1"
+  }
+}

@@ -1,0 +1,100 @@
+# Meta Ray-Ban Display glasses app: Stage 4 on STAGING ONLY (PR #1202, owner approval 15 Dec 2026).
+#
+# Deploys two small Workers to the separate "My Airport Taxi NI Staging" Cloudflare account:
+#   matni-glasses-reader-staging  reads invented bookings; no public address
+#   matni-glasses-staging         the app and its API
+# It has its own storage, no crons, no secrets and no link to any live system. It never touches the
+# live Worker, the website, or the storage other staging tests use. Runs only from this branch.
+name: Glasses staging (isolated account)
+
+"on":
+  push:
+    branches: [claude/glasses-display-app]
+    paths:
+      - ".github/workflows/glasses-staging.yml"
+      - "workers/glasses/**"
+  workflow_dispatch:
+
+concurrency:
+  group: glasses-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
+  WRANGLER_SEND_METRICS: "false"
+
+jobs:
+  staging:
+    if: github.ref == 'refs/heads/claude/glasses-display-app'
+    runs-on: ubuntu-24.04 # has a Safari engine build for Playwright
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: workers/glasses
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: workers/glasses/package-lock.json
+
+      - name: Isolation checks
+        run: |
+          set -euo pipefail
+          for f in wrangler.staging.toml wrangler.reader.staging.toml; do
+            grep -q '^account_id = "ecad568dc411e28a3e435ef40b36c2b5"' "$f"
+            grep -q '^crons = \[\]' "$f"
+            ACTIVE="$(grep -v '^[[:space:]]*#' "$f")"
+            # Live resources, and the storage other staging tests use, must not appear.
+            for id in 36c5c88df4c1f0259413d555f2679f3c 53fa3cc2bd46436f90ae19200e599ea1 869e2c2e02004d4a88c9cfbf563f1d6a e3fa0869-2e0a-4b22-acd7-cfc541d386e2 8d133016934944c0979535a0fb823108 b4e416eddd674adfb402643d50884663 cda548a0fec841f6a97a6c5fb44447c3 980338cb75df4cd39a3857c68f4b30db 8771026d-d11a-49cf-9af2-eb3683c3a355; do
+              if printf '%s' "$ACTIVE" | grep -q "$id"; then echo "::error::$id found in $f"; exit 1; fi
+            done
+            if printf '%s' "$ACTIVE" | grep -Eq 'send_email|routes|custom_domain'; then echo "::error::Unexpected binding in $f"; exit 1; fi
+          done
+          grep -q '^workers_dev = false' wrangler.reader.staging.toml
+          grep -q 'WRITE_ACTIONS_RELEASED = false;' src/core/snapshot.ts
+          echo "::notice::Isolation checks passed."
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build:staging
+
+      - name: Deploy (staging account only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "$CLOUDFLARE_API_TOKEN" ] || { echo "::error::STAGING_CLOUDFLARE_API_TOKEN is not available."; exit 1; }
+          npx wrangler deploy -c wrangler.reader.staging.toml
+          npx wrangler deploy -c wrangler.staging.toml | tee /tmp/deploy.txt
+          URL="$(grep -Eo 'https://matni-glasses-staging\.[a-z0-9-]+\.workers\.dev' /tmp/deploy.txt | head -1)"
+          [ -n "$URL" ]
+          echo "GLASSES_URL=$URL" >> "$GITHUB_ENV"
+          # A new address or version takes a little while to reach every Cloudflare location.
+          OK=0; for i in $(seq 1 40); do if [ "$(curl -s -o /dev/null -w '%{http_code}' "$URL/glasses/try/")" = 200 ]; then OK=$((OK+1)); else OK=0; fi; [ $OK -ge 5 ] && break; sleep 4; done
+          echo "::notice::iPhone test page: $URL/glasses/try/"
+          echo "::notice::Every-feature simulator: $URL/glasses/simulator/"
+
+      - name: Server tests on the deployed Worker
+        run: npx tsx test/staging/server.ts
+
+      - name: iPhone-sized browsers (Chromium, then Safari's engine)
+        run: |
+          set -uo pipefail
+          npx playwright install --with-deps chromium webkit > /dev/null
+          FAIL=0
+          for ENGINE in chromium webkit; do ENGINE=$ENGINE SHOTS="/tmp/shots/$ENGINE" npx tsx test/staging/browser.ts || FAIL=1; done
+          exit $FAIL
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: glasses-staging-screens
+          path: /tmp/shots
+          retention-days: 14
+          if-no-files-found: ignore
