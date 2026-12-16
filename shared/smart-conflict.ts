@@ -1346,6 +1346,8 @@ export type PaidBookingLikeForJobs = {
   returnTime?: string;
   journeyDuration?: string;
   routeDurationMinutes?: number | null;
+  /** Road time of the return route, when measured separately (16 Dec 2026). Otherwise the outbound's is used. */
+  returnRouteDurationMinutes?: number | null;
   routeDistanceKm?: number | null;
   pickupLat?: number | null;
   pickupLng?: number | null;
@@ -1447,6 +1449,10 @@ export function occupiedJobsFromPaidBooking(
       dropoff: pickup,
       tripDate: returnDate,
       tripTime: returnTime,
+      // The return route's own road time when it was measured; otherwise the outbound's (same roads, reversed).
+      ...(booking.returnRouteDurationMinutes && booking.returnRouteDurationMinutes > 0
+        ? { durationMinutes: Math.round(booking.returnRouteDurationMinutes), routeDurationMinutes: booking.returnRouteDurationMinutes }
+        : {}),
       airportCode: matchServedAirportCode(booking.dropoffLabel || "") || booking.airportCode,
       isFromAirport: Boolean(matchServedAirportCode(booking.dropoffLabel || "")),
       leg: "return",

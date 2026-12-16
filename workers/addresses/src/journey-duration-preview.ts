@@ -35,10 +35,14 @@ export type DurationPreviewRow = {
   protectedJourneyMinutes: number;
   /** Road time measured now (only for journeys without a stored one, when measuring is on). */
   measuredMinutes: number | null;
-  /** The journey time the ledger entry currently holds (its length minus margins and waiting), or null if none. */
+  /** Which route that measurement is for: this leg itself, or (if the return couldn't be measured) the outbound reversed. */
+  measuredFrom: "this_leg" | "outbound_reversed" | null;
+  /** ACTUAL protection today: the driving time the ledger entry holds (its length minus margins and waiting), or null if none. */
   reservedJourneyMinutes: number | null;
-  /** The journey time a correction would store. */
+  /** PROPOSED protection: the journey time a correction would store. */
   proposedJourneyMinutes: number;
+  /** How far the actual reservation falls short of the proposed journey time (0 if it covers it). */
+  shortfallMinutes: number | null;
   verdict: "ok" | "under_protected" | "over_protected" | "no_reservation" | "not_measured";
   differenceMinutes: number | null;
 };
@@ -63,10 +67,13 @@ export async function buildDurationPreview(env: Env, opts: { nowMs: number; meas
     if (!b?.paymentReference || b.isRefundTest || bookingInactive(b)) continue;
     const claims = occupancyClaimsForBooking(b, { reference: b.paymentReference }).filter((c) => c.endMs > opts.nowMs);
     if (!claims.length) continue;
-    let measured: number | null = null;
+    // Each leg measured on its own route (the return reversed), so a return with different roads gets its own time.
+    let measuredOut: number | null = null;
+    let measuredBack: number | null = null;
     if (opts.measure && claims.some((c) => c.durationSource !== "stored")) {
-      const fields = await routeFieldsForUnmeasuredBooking(env, b as never, measureRoute).catch(() => ({}) as { routeDurationMinutes?: number | null });
-      measured = Number(fields.routeDurationMinutes) > 0 ? Math.round(Number(fields.routeDurationMinutes)) : null;
+      const fields = await routeFieldsForUnmeasuredBooking(env, b as never, measureRoute).catch(() => ({}) as { routeDurationMinutes?: number | null; returnRouteDurationMinutes?: number | null });
+      measuredOut = Number(fields.routeDurationMinutes) > 0 ? Math.round(Number(fields.routeDurationMinutes)) : null;
+      measuredBack = Number(fields.returnRouteDurationMinutes) > 0 ? Math.round(Number(fields.returnRouteDurationMinutes)) : null;
     }
     const jobs = occupiedJobsFromPaidBooking({ ...b, paymentReference: b.paymentReference });
     for (const c of claims) {
@@ -76,8 +83,12 @@ export async function buildDurationPreview(env: Env, opts: { nowMs: number; meas
       const entry = live.find((r) => r.paymentReference === b.paymentReference && r.startMs === c.startMs) ??
         live.find((r) => r.paymentReference === b.paymentReference && r.startMs < c.endMs && c.startMs < r.endMs);
       const reserved = entry ? Math.round((entry.endMs - entry.startMs) / 60_000) - 2 * s.safetyMarginMinutes - wait : null;
+      const own = c.leg === "return" ? measuredBack : measuredOut;
+      const measured = own ?? (c.leg === "return" ? measuredOut : null);
+      const measuredFrom: DurationPreviewRow["measuredFrom"] = own !== null ? "this_leg" : measured !== null ? "outbound_reversed" : null;
       const proposed = c.durationSource === "stored" ? c.journeyMinutes : measured ?? c.journeyMinutes;
       const difference = reserved === null ? null : proposed - reserved;
+      const shortfall = reserved === null ? null : Math.max(0, proposed - reserved);
       const verdict: DurationPreviewRow["verdict"] =
         reserved === null ? "no_reservation"
         : c.durationSource !== "stored" && measured === null ? "not_measured"
@@ -93,8 +104,10 @@ export async function buildDurationPreview(env: Env, opts: { nowMs: number; meas
         source: c.durationSource,
         protectedJourneyMinutes: c.journeyMinutes,
         measuredMinutes: c.durationSource === "stored" ? null : measured,
+        measuredFrom: c.durationSource === "stored" ? null : measuredFrom,
         reservedJourneyMinutes: reserved,
         proposedJourneyMinutes: proposed,
+        shortfallMinutes: shortfall,
         verdict,
         differenceMinutes: difference,
       });
@@ -119,15 +132,18 @@ export async function buildDurationPreview(env: Env, opts: { nowMs: number; meas
       source: w.durationSource,
       protectedJourneyMinutes: w.journeyMinutes,
       measuredMinutes: null,
+      measuredFrom: null,
+      // Owner journeys: compared on the whole held window (margins, waiting and journey included).
       reservedJourneyMinutes: reservedLen,
-      proposedJourneyMinutes: w.journeyMinutes,
+      proposedJourneyMinutes: proposedLen,
+      shortfallMinutes: reservedLen === null ? null : Math.max(0, proposedLen - reservedLen),
       verdict: reservedLen === null ? "no_reservation" : (difference ?? 0) > 5 ? "under_protected" : (difference ?? 0) < -15 ? "over_protected" : "ok",
       differenceMinutes: difference,
     });
   }
 
   rows.sort((a, b) => a.pickupLondon.localeCompare(b.pickupLondon));
-  const summary: Record<string, number> = { journeys: rows.length };
+  const summary: Record<string, number> = { journeys: rows.length, totalShortfallMinutes: rows.reduce((t, r) => t + (r.shortfallMinutes ?? 0), 0) };
   for (const r of rows) {
     summary[`source_${r.source}`] = (summary[`source_${r.source}`] ?? 0) + 1;
     summary[r.verdict] = (summary[r.verdict] ?? 0) + 1;

@@ -2522,6 +2522,9 @@ export async function savePaidBookingRecordFromConfirm(input: {
     ...(Number.isFinite(Number(input.booking.routeDurationMinutes))
       ? { routeDurationMinutes: Number(input.booking.routeDurationMinutes) }
       : {}),
+    ...(Number((input.booking as { returnRouteDurationMinutes?: number | null }).returnRouteDurationMinutes) > 0
+      ? { returnRouteDurationMinutes: Number((input.booking as { returnRouteDurationMinutes?: number | null }).returnRouteDurationMinutes) }
+      : {}),
     isAirportTrip: input.booking.isAirportTrip,
     airportCode: input.booking.airportCode,
     isFromAirport: input.booking.isFromAirport,

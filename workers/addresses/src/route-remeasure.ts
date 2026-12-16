@@ -9,6 +9,8 @@ import { resolveWorkerTripRouteMetricsForPayment } from "./resolve-route-metrics
 
 export type RouteFields = {
   routeDurationMinutes?: number | null;
+  /** Return route measured on its own (roads can differ in each direction). */
+  returnRouteDurationMinutes?: number | null;
   routeDistanceKm?: number | null;
   journeyDuration?: string;
   journeyDistance?: string;
@@ -18,7 +20,17 @@ export type RouteFields = {
   dropoffLng?: number | null;
 };
 
-type Booking = { pickupLabel?: string | null; dropoffLabel?: string | null; pickupPlaceId?: string | null; dropoffPlaceId?: string | null };
+type Booking = { pickupLabel?: string | null; dropoffLabel?: string | null; pickupPlaceId?: string | null; dropoffPlaceId?: string | null; returnJourney?: boolean | null };
+
+/** Road minutes of one leg, or null. Never throws. */
+async function measureLeg(env: Env, measure: Measure, from: string, to: string, fromPlaceId: string | null, toPlaceId: string | null) {
+  try {
+    const outcome = await measure({ pickupAddress: from, dropoffAddress: to, pickupPlaceId: fromPlaceId, dropoffPlaceId: toPlaceId, googlePlacesApiKey: env.GOOGLE_PLACES_API_KEY, getAddressApiKey: env.GETADDRESS_API_KEY });
+    return outcome.ok && outcome.metrics.durationMinutes > 0 ? outcome : null;
+  } catch {
+    return null;
+  }
+}
 type Env = { GOOGLE_PLACES_API_KEY?: string; GETADDRESS_API_KEY?: string };
 export type Measure = typeof resolveWorkerTripRouteMetricsForPayment;
 
@@ -36,6 +48,7 @@ export async function routeFieldsAfterAddressChange(
   if (!pickupChanged && !dropoffChanged) return {};
   const cleared: RouteFields = {
     routeDurationMinutes: null,
+    returnRouteDurationMinutes: null,
     routeDistanceKm: null,
     journeyDuration: "",
     journeyDistance: "",
@@ -54,9 +67,11 @@ export async function routeFieldsAfterAddressChange(
       getAddressApiKey: env.GETADDRESS_API_KEY,
     });
     if (!outcome.ok || !(outcome.metrics.durationMinutes > 0)) return cleared;
+    const back = existing.returnJourney ? await measureLeg(env, measure, dropoff, pickup, null, null) : null;
     return {
       ...cleared,
       routeDurationMinutes: Math.round(outcome.metrics.durationMinutes * 10) / 10,
+      ...(back ? { returnRouteDurationMinutes: Math.round(back.metrics.durationMinutes * 10) / 10 } : {}),
       routeDistanceKm: outcome.metrics.distanceKm,
       ...(outcome.pickup ? { pickupLat: outcome.pickup.lat, pickupLng: outcome.pickup.lng } : {}),
       ...(outcome.dropoff ? { dropoffLat: outcome.dropoff.lat, dropoffLng: outcome.dropoff.lng } : {}),
@@ -81,8 +96,10 @@ export async function routeFieldsForUnmeasuredBooking(env: Env, booking: Booking
       getAddressApiKey: env.GETADDRESS_API_KEY,
     });
     if (!outcome.ok || !(outcome.metrics.durationMinutes > 0)) return {};
+    const back = booking.returnJourney ? await measureLeg(env, measure, dropoff, pickup, booking.dropoffPlaceId ?? null, booking.pickupPlaceId ?? null) : null;
     return {
       routeDurationMinutes: Math.round(outcome.metrics.durationMinutes * 10) / 10,
+      ...(back ? { returnRouteDurationMinutes: Math.round(back.metrics.durationMinutes * 10) / 10 } : {}),
       routeDistanceKm: outcome.metrics.distanceKm,
       ...(outcome.pickup ? { pickupLat: outcome.pickup.lat, pickupLng: outcome.pickup.lng } : {}),
       ...(outcome.dropoff ? { dropoffLat: outcome.dropoff.lat, dropoffLng: outcome.dropoff.lng } : {}),
