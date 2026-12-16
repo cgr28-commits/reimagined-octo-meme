@@ -11,10 +11,12 @@
  * Nothing here deletes or rewrites booking, payment, amendment, email, GPS or journey records. They
  * are copied into permanent storage first, then given a marker.
  */
+import { owedAfterFailures, paidAnotherWayTotal, type PaidAnotherWay } from "../shared/paid-another-way";
 import { findTrackingJobsByPaymentReference, getDriverLocationHistory, getTrackingJob, saveTrackingJob } from "./tracking-store";
 import { getPaidBookingRecord, savePaidBookingRecord } from "./paid-booking-store";
-import { amountPaidOf, amountRefundedOf, isUncertainEntry, syncPaidBookingRefundTotalsFromSumUp, type RefundEnv } from "./refund-handlers";
+import { CARD_REFUSED, CARD_REFUSED_TEXT, amountPaidOf, amountRefundedOf, isUncertainEntry, syncPaidBookingRefundTotalsFromSumUp, type RefundEnv } from "./refund-handlers";
 import { withKvRetry } from "./kv-retry";
+import type { StripeRefund } from "./refund-status";
 import { HttpError, auditStatement, corsWithSessionHeader, json, newId, readJson, requireSession, text, type D1Like, type DriverRow } from "./driver-accounts";
 import { calendarEventMatchesTrackingJob, pickStoredCalendarEventIdForLeg } from "../shared/refund-leg-cancel";
 import type { RenderedBrandedEmail } from "../shared/branded-email-template";
@@ -47,8 +49,6 @@ import { buildUnsuccessfulPickupNotice, noticePaymentLine } from "../shared/unsu
 import { buildIncidentReport, refundShortfall, renderIncidentReportPdf, type EmailEvidence, type IncidentReport, type PortalJobFacts, type ProcessorFacts } from "../shared/unsuccessful-pickup-report";
 
 export type UnsuccessfulPickupEnv = RefundEnv & { DRIVER_DB?: unknown };
-
-export type StripeRefund = { id: string; pence: number; status: "pending" | "succeeded" | "failed"; createdMs: number; reason: string };
 
 export type UnsuccessfulPickupDeps = {
   ownerAuthorized: (request: Request) => boolean;
@@ -601,7 +601,7 @@ function coveredPence(row: Row, booking: PaidBookingRecord, stripeRefundedGbp = 
 // ---------------------------------------------------------------- refund status, from Stripe
 
 /** One refund for an incident. `id` is empty until it has been found in Stripe; "*" stands for several made outside the dashboard. */
-type TrackedRefund = { id: string; p: number; status: "pending" | "succeeded" | "failed" | "unknown"; seq: number; at: string; key: string; outside: boolean; reason?: string };
+type TrackedRefund = { id: string; p: number; status: "pending" | "succeeded" | "failed" | "unknown" | "paid_another_way"; seq: number; at: string; key: string; outside: boolean; reason?: string };
 const refundsOf = (row: Pick<Row, "refunds">) => parse<TrackedRefund[]>(row.refunds ?? "[]", []);
 const unconfirmed = (r: TrackedRefund) => r.status === "pending" || r.status === "unknown";
 /** The part of what Stripe already sent for this decision that isn't being followed yet. */
@@ -612,12 +612,13 @@ const incidentPendingPence = (row: Pick<Row, "refunds">) => refundsOf(row).filte
 const REFUND_WATCH_MS = 40 * 24 * 60 * 60_000;
 
 /** What the owner sees. "refunded" in the database only means accepted, so it is never shown as it is. */
-export function shownRefundState(row: Pick<Row, "refund_state" | "refunds" | "decision_seq" | "decision_at">): "none" | "processing" | "pending" | "unconfirmed" | "successful" | "failed" {
+export function shownRefundState(row: Pick<Row, "refund_state" | "refunds" | "decision_seq" | "decision_at">): "none" | "processing" | "pending" | "unconfirmed" | "successful" | "failed" | "paid_another_way" {
   if (row.refund_state !== "refunded") return row.refund_state;
   const mine = refundsOf(row).filter((r) => r.status !== "failed" && (r.seq === row.decision_seq || r.at >= (row.decision_at ?? "")));
   if (mine.some((r) => r.status === "unknown")) return "unconfirmed";
   if (!mine.length) return "successful"; // Nothing was left to send for this decision.
-  return mine.some((r) => r.status === "pending") ? "pending" : "successful";
+  if (mine.some((r) => r.status === "pending")) return "pending";
+  return mine.some((r) => r.status === "paid_another_way") ? "paid_another_way" : "successful";
 }
 
 async function incidentsOnPayment(ctx: Ctx, paymentReference: string): Promise<Row[]> {
@@ -699,6 +700,34 @@ async function refreshRefund(ctx: Ctx, row: Row, force = false): Promise<Row> {
     await ctx.deps.alertOwner({ incidentId: row.id, driverId: row.driver_id, title: "A refund failed", body: `${pounds(gbp(sum(failed)))} for ${row.customer_reference || row.reference} didn't reach the customer. Open the incident to decide what to do.` }).catch(() => undefined);
   }
   return next;
+}
+
+/**
+ * Shows a payment made outside Stripe on the incident whose refund failed. The booking already has it; this
+ * only updates the incident, once per payment. The failed refund stays on the record as it was.
+ */
+export async function noteIncidentPaidAnotherWay(env: UnsuccessfulPickupEnv, paymentReference: string, entry: PaidAnotherWay): Promise<void> {
+  if (!env.DRIVER_DB || !env.TRACKING_STORE) return;
+  const ctx = { db: env.DRIVER_DB as D1Like, store: env.TRACKING_STORE, env, cors: {}, now: () => new Date() } as unknown as Ctx;
+  let rows: Row[];
+  try {
+    rows = await incidentsOnPayment(ctx, paymentReference);
+  } catch (error) {
+    if (/no such (table|column)/i.test(error instanceof Error ? error.message : String(error))) return; // not set up yet
+    throw error;
+  }
+  const row = rows.find((r) => refundsOf(r).some((x) => x.id === entry.failedRefundId));
+  if (!row || refundsOf(row).some((r) => r.id === entry.id)) return;
+  const booking = await getPaidBookingRecord(ctx.store, paymentReference);
+  if (!booking) return;
+  const refunds = JSON.stringify([...refundsOf(row), { id: entry.id, p: pence(entry.amount), status: "paid_another_way", seq: row.decision_seq, at: entry.recordedAt, key: "", outside: true } satisfies TrackedRefund]);
+  const settled = row.state === "closed" && row.refund_state === "failed" && coveredPence({ ...row, refunds }, booking) >= (row.decision_amount_pence ?? 0);
+  const saved = await ctx.db
+    .prepare(settled ? "UPDATE unsuccessful_pickups SET refunds = ?, refund_state = 'refunded' WHERE id = ? AND refunds = ? AND decision_seq = ? RETURNING id" : "UPDATE unsuccessful_pickups SET refunds = ? WHERE id = ? AND refunds = ? AND decision_seq = ? RETURNING id")
+    .bind(refunds, row.id, row.refunds, row.decision_seq)
+    .first<{ id: string }>();
+  if (!saved) throw new HttpError(409, "This incident changed on another screen. Reload and press the button again: it won't be recorded twice.");
+  await eventStatement(ctx, row.id, "owner", "refund_paid_another_way", { amount: entry.amount, paidOn: entry.paidOn, method: entry.method, reference: entry.reference, recordedBy: entry.recordedBy, failedRefundId: entry.failedRefundId, refundedTotal: amountRefundedOf(booking), incidentTotal: moneyOf(booking, { ...row, refunds }).incidentRefunded }).run();
 }
 
 /** Run by the cron: pending refunds each time, successful ones once a day while Stripe could still fail them. */
@@ -820,9 +849,6 @@ async function decide(ctx: Ctx, row: Row, body: Record<string, unknown>) {
   if (Number(results[0]?.meta?.changes ?? results[0]?.changes ?? 1) === 0) throw new HttpError(409, "This decision was changed on another screen. Reload and try again.");
 }
 
-const CARD_REFUSED = /previous attempt to refund .* failed/i;
-const CARD_REFUSED_TEXT = "Stripe won't send another refund to this card, because the last one failed. Nothing was sent. Pay the customer another way, for example by bank transfer.";
-
 async function refund(ctx: Ctx, request: Request, row: Row, body: Record<string, unknown>) {
   if (row.state !== "closed") throw new HttpError(409, "Confirm the incident first.");
   if (row.decision !== "partial" && row.decision !== "full") throw new HttpError(409, "Record a partial or full refund decision first.");
@@ -920,7 +946,7 @@ async function refund(ctx: Ctx, request: Request, row: Row, body: Record<string,
   } catch (error) {
     const message = error instanceof Error ? error.message : "The refund did not go through.";
     // Seen in Stripe's test mode: once a refund to a card has failed, Stripe refuses every later one to that card.
-    if (CARD_REFUSED.test(message)) {
+    if (CARD_REFUSED.test(message) || message === CARD_REFUSED_TEXT) {
       await finish("failed", "", "refund_failed", { error: CARD_REFUSED_TEXT, cannotRetry: true });
       throw new HttpError(409, CARD_REFUSED_TEXT);
     }
@@ -946,8 +972,9 @@ async function noticeFor(ctx: Ctx, row: Row, booking: PaidBookingRecord, include
     otherJourneyStillBooked: otherOpen ? { date: booking.returnDate ?? "", time: booking.returnTime ?? "" } : null,
     includePayment,
     decision: row.decision,
-    // Nothing is said about a refund until Stripe has confirmed all of it.
-    refundedGbp: incidentPendingPence(row) > 0 ? 0 : money.incidentRefunded,
+    // Nothing is said about a refund until Stripe has confirmed all of it, nor about one paid another way:
+    // the approved wording says it went back to the original payment method.
+    refundedGbp: incidentPendingPence(row) > 0 || refundsOf(row).some((r) => r.status === "paid_another_way") ? 0 : money.incidentRefunded,
   };
   const email = buildUnsuccessfulPickupNotice(input);
   const to = booking.customerEmail.trim();
@@ -1083,7 +1110,8 @@ async function detailView(ctx: Ctx, row: Row, includePayment: boolean) {
       reason: row.reason, isAirportPickup: airport, scheduledPickupAt: row.scheduled_pickup_at, reportedArrivalAt: row.reported_arrival_at, systemArrivalAt: row.system_arrival_at,
       incidentAt: row.incident_at, contactAttempts: parse<ContactAttempt[]>(row.contact_attempts, []),
     })],
-    money: booking ? { ...withSavedTotals(moneyOf(booking, row), events, booking), pending: gbp(await pendingOnPayment(ctx, row.payment_reference)) } : null,
+    money: booking ? { ...withSavedTotals(moneyOf(booking, row), events, booking), pending: gbp(await pendingOnPayment(ctx, row.payment_reference)), paidAnotherWay: paidAnotherWayTotal(booking) } : null,
+    failedRefundsOwed: booking ? owedAfterFailures(booking).filter((f) => f.owedGbp > 0 && refundsOf(row).some((r) => r.id === f.refundId)) : [],
     refundNeedsAnotherWay: row.refund_state === "failed" && events.slice(events.map((e) => e.kind).lastIndexOf("refund_decision") + 1).some((e) => parse<{ cannotRetry?: boolean }>(e.detail, {}).cannotRetry),
     refunds: refundsOf(row).map((r) => ({ amount: gbp(r.p), status: r.status, at: r.at, reason: r.reason ?? "", current: r.seq === row.decision_seq })),
     otherJourneyOpen: Boolean(booking?.returnJourney && !bookingClosedAsUnsuccessful(booking)),

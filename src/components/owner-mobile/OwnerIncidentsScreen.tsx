@@ -8,7 +8,9 @@
  * Cards are <div>s: the site-wide mobile styles add large padding to every <section> inside <main>.
  */
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import PaidAnotherWayForm from "@/components/PaidAnotherWayForm";
 import UnsuccessfulPickupForm from "@/components/UnsuccessfulPickupForm";
+import { PAID_ANOTHER_WAY_LABELS, type PaidAnotherWayMethod } from "../../../shared/paid-another-way";
 import { ownerIncidents, type IncidentDetail, type IncidentPrefill, type IncidentSummary } from "@/lib/unsuccessful-pickups-api";
 import { REFUND_DECISION_LABELS, REFUND_DECISIONS, type PickupLeg, type RefundDecision } from "../../../shared/unsuccessful-pickup";
 import { REPORT_BASIS_LABELS, type ReportBasis } from "../../../shared/unsuccessful-pickup-report";
@@ -31,6 +33,7 @@ function stateChip(i: IncidentSummary): { label: string; tone: string } {
   if (i.refundState === "failed") return { label: "Refund failed", tone: styles.red };
   if (i.refundState === "pending") return { label: "Refund pending", tone: styles.amber };
   if (i.refundState === "unconfirmed") return { label: "Refund not confirmed", tone: styles.amber };
+  if (i.refundState === "paid_another_way") return { label: "Refunded another way", tone: styles.green };
   if (i.refundState === "successful") return { label: i.decision === "partial" ? "Part refund successful" : "Refund successful", tone: styles.green };
   if (i.decision === "pending") return { label: "Decision pending", tone: styles.amber };
   if (i.decision === "no_refund") return { label: "No refund", tone: styles.grey };
@@ -161,12 +164,13 @@ const BASIS_TONE: Record<ReportBasis, string> = { verified: styles.green, report
 
 const HISTORY_LABELS: Record<string, string> = {
   reported: "Reported by the driver", recorded_and_closed: "Recorded and closed", confirmed: "Confirmed by you", corrected: "Corrected: closed by mistake", dismissed: "Report dismissed", closing_steps: "Job, booking and diary updated",
-  refund_decision: "Refund decision", refund_requested: "Refund requested", refund_sent: "Refund sent to Stripe", refund_confirmed: "Refund successful", refund_failed: "Refund not sent", refund_failed_later: "Refund failed: not received by the customer", refund_already_covered: "Already refunded, nothing sent",
+  refund_decision: "Refund decision", refund_requested: "Refund requested", refund_sent: "Refund sent to Stripe", refund_confirmed: "Refund successful", refund_failed: "Refund not sent", refund_paid_another_way: "Paid another way, recorded by you", refund_failed_later: "Refund failed: not received by the customer", refund_already_covered: "Already refunded, nothing sent",
   report_downloaded: "Evidence report downloaded", private_note: "Private note", customer_message_approved: "Customer message approved", customer_message_sent: "Customer message sent", customer_message_queued: "Customer message queued", customer_message_failed: "Customer message failed",
 };
 function historyDetail(kind: string, d: Record<string, unknown>): string {
   if (kind === "refund_decision") return [REFUND_DECISION_LABELS[d.decision as RefundDecision], typeof d.amount === "number" ? pounds(d.amount) : "", d.note].filter(Boolean).join(" · ");
   if (kind === "corrected") return String(d.reason ?? "");
+  if (kind === "refund_paid_another_way") return [typeof d.amount === "number" ? pounds(d.amount) : "", PAID_ANOTHER_WAY_LABELS[d.method as PaidAnotherWayMethod] ?? "", `paid ${String(d.paidOn ?? "").split("-").reverse().join("-")}`, d.reference, `recorded by ${String(d.recordedBy ?? "")}`].filter(Boolean).join(" · ");
   if (kind === "refund_failed_later") return [typeof d.amount === "number" ? pounds(d.amount) : "", d.error].filter(Boolean).join(" · ");
   if (typeof d.amount === "number") return kind === "refund_already_covered" ? `${pounds(d.amount)}, found in Stripe` : pounds(d.amount);
   return String(d.note ?? d.error ?? d.detail ?? "");
@@ -389,7 +393,8 @@ function MoneyCard({ incident, busy, run, ownerKey }: CardProps) {
       <h2 className={styles.sectionTitle}>Refund decision</h2>
       <div style={{ display: "grid", gap: 6 }}>
         <div className={styles.kv}><span>Paid</span><span>{pounds(money.paid)}</span></div>
-        <div className={styles.kv}><span>Refunded</span><span data-refunded-total>{pounds(Math.max(0, money.refunded - money.pending))}</span></div>
+        <div className={styles.kv}><span>Refunded</span><span data-refunded-total>{pounds(Math.max(0, money.refunded - money.pending - money.paidAnotherWay))}</span></div>
+        {money.paidAnotherWay > 0 ? <div className={styles.kv}><span>Paid another way</span><span data-paid-another-way-total>{pounds(money.paidAnotherWay)}</span></div> : null}
         {money.pending > 0 ? <div className={styles.kv}><span>Refund pending</span><span data-refund-pending-total>{pounds(money.pending)}</span></div> : null}
         <div className={styles.kv}><span>Decision</span><span>{REFUND_DECISION_LABELS[incident.decision]}{incident.decision === "partial" && incident.decisionAmount ? ` · ${pounds(incident.decisionAmount)}` : ""}</span></div>
       </div>
@@ -403,9 +408,13 @@ function MoneyCard({ incident, busy, run, ownerKey }: CardProps) {
       {incident.refundState === "failed" ? (
         <div className={`${styles.notice} ${styles.red}`} style={{ display: "grid", gap: 4 }} data-refund-status="failed">
           <b>Refund failed</b>
-          <span style={{ fontWeight: 500 }}>{failure ? `${pounds(failure.amount)} didn\u2019t reach the customer${failure.reason ? ` (${failure.reason})` : ""}. It is back in your Stripe balance. ${incident.refundNeedsAnotherWay ? "Stripe won\u2019t refund this card again, so pay the customer another way, for example by bank transfer. Then add a private note saying how and when." : "You can try again, but Stripe may refuse the same card."}` : "Nothing was confirmed as sent. You can try again."}</span>
+          <span style={{ fontWeight: 500 }}>{failure ? `${pounds(failure.amount)} didn\u2019t reach the customer${failure.reason ? ` (${failure.reason})` : ""}. It is back in your Stripe balance. ${incident.refundNeedsAnotherWay ? "Stripe won\u2019t refund this card again, so pay the customer another way, for example by bank transfer. Then record it below." : "You can try again, but Stripe may refuse the same card."}` : "Nothing was confirmed as sent. You can try again."}</span>
         </div>
       ) : null}
+      {incident.refundState === "paid_another_way" ? <div className={`${styles.notice} ${styles.green}`} data-refund-status="paid_another_way"><b>Refunded another way.</b> <span style={{ fontWeight: 500 }}>You recorded this payment. The failed Stripe refund is kept in the history.</span></div> : null}
+      {incident.refundState === "failed" ? incident.failedRefundsOwed.map((f) => (
+        <PaidAnotherWayForm key={`${f.refundId}-${f.owedGbp}`} ownerKey={ownerKey} paymentReference={incident.paymentReference} failedRefundId={f.refundId} owedGbp={f.owedGbp} onRecorded={async () => { await run("paid", () => ownerIncidents.detail(ownerKey, incident.id), "Payment recorded"); }} />
+      )) : null}
       {money.separatePayments > 0 ? <div className={`${styles.notice} ${styles.amber}`}>{pounds(money.separatePayments)} was paid in a separate card payment. It isn&apos;t included here: refund it in Stripe if you decide to.</div> : null}
       {incident.otherJourneyOpen ? <div className={`${styles.notice} ${styles.amber}`}>This payment also covers the other journey, which is still booked. A full refund returns both.</div> : null}
 

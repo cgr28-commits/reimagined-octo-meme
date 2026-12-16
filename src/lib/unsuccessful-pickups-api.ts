@@ -7,7 +7,7 @@ import type { IncidentReport } from "../../shared/unsuccessful-pickup-report";
 export type IncidentSummary = {
   id: string; reference: string; bookingReference: string; paymentReference: string; leg: PickupLeg; customerName: string; pickup: string; dropoff: string;
   reason: UnsuccessfulPickupReason; reasonLabel: string; reportedBy: "owner" | "driver"; reporterName: string; driverName: string; scheduledPickupAt: string; createdAt: string;
-  state: "awaiting_review" | "closed" | "dismissed" | "corrected"; correctedAt: string | null; decision: RefundDecision; refundState: "none" | "processing" | "pending" | "unconfirmed" | "successful" | "failed"; needsFinishing: boolean;
+  state: "awaiting_review" | "closed" | "dismissed" | "corrected"; correctedAt: string | null; decision: RefundDecision; refundState: "none" | "processing" | "pending" | "unconfirmed" | "successful" | "failed" | "paid_another_way"; needsFinishing: boolean;
 };
 export type IncidentDetail = IncidentSummary & {
   privateNotes: string;
@@ -16,10 +16,11 @@ export type IncidentDetail = IncidentSummary & {
   reviewedAt: string | null;
   evidenceIntact: boolean;
   warnings: string[];
-  money: { paid: number; refunded: number; remaining: number; refundableHere: number; separatePayments: number; incidentRefunded: number; /** Accepted by Stripe, not yet successful. Included in refunded. */ pending: number } | null;
+  money: { paid: number; refunded: number; remaining: number; refundableHere: number; separatePayments: number; incidentRefunded: number; /** Accepted by Stripe, not yet successful. Included in refunded. */ pending: number; /** Paid outside Stripe after a refund failed. Included in refunded. */ paidAnotherWay: number } | null;
+  failedRefundsOwed: Array<{ refundId: string; failedGbp: number; owedGbp: number; at: string }>;
   /** Stripe has refused to refund this card again after a failure. */
   refundNeedsAnotherWay: boolean;
-  refunds: Array<{ amount: number; status: "pending" | "succeeded" | "failed" | "unknown"; at: string; reason: string; current: boolean }>;
+  refunds: Array<{ amount: number; status: "pending" | "succeeded" | "failed" | "unknown" | "paid_another_way"; at: string; reason: string; current: boolean }>;
   otherJourneyOpen: boolean;
   decisionSeq: number;
   decisionAmount: number | null;
