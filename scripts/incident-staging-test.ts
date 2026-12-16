@@ -249,6 +249,51 @@ async function main() {
     assert.equal(after.evidenceIntact, true); assert.deepEqual(keep(after), keep(before)); assert.match((await call("GET", `${UP}/report.pdf?id=${id}`)).raw, /^%PDF-/);
   });
 
+  // ── PR #1200 / #1201: the ordinary Cancel / Refund form, on real Stripe test mode (owner approval, 16 Dec 2026) ──
+  const formStatus = async (ref: string) => (await call("POST", "/bookings/refund-status", { paymentReference: ref })).body;
+  const formSettles = async (ref: string, to: string, minutes = 6) => { let p = await formStatus(ref); for (let k = 0; k < minutes * 12 && p?.progress?.state !== to; k++) { await sleep(5000); p = await formStatus(ref); } assert.equal(p?.progress?.state, to, `refund still ${p?.progress?.state}`); return p; };
+  const tracked = (s: Record<string, any>) => (s.booking.refundHistory ?? []).filter((e: Record<string, any>) => e.processorStatus).at(-1);
+  let failedFormRef = "";
+  await test("#1200 ordinary form, pending refund: shown as pending; the customer email waits until Stripe confirms, then is sent once", async () => {
+    const b = await stg("seed", { card: "pm_card_pendingRefund" });
+    const r = await ordinary(b.ref, { actionKind: "partial_refund_keep_active", amount: 30 }); assert.equal(r.status, 200, r.raw.slice(0, 300));
+    console.log(`      straight after sending: ${r.body.refundProgress?.state}; Stripe: ${(await stripeNow(b.ref)).refunds.map((x) => `${x.status} ${x.amount}`).join()}`);
+    assert.notEqual(r.body.refundProgress?.state, "successful", "not shown as refunded while Stripe has it pending");
+    const held = await until(b.ref, (x) => Boolean(tracked(x)));
+    assert.equal(tracked(held).customerEmailStatus, "waiting_for_stripe", "the customer email is held while the refund is pending");
+    await formSettles(b.ref, "successful");
+    const after = await until(b.ref, (x) => tracked(x)?.customerEmailStatus !== "waiting_for_stripe");
+    console.log(`      once Stripe confirmed: customer email ${tracked(after).customerEmailStatus} at ${tracked(after).customerEmailStatusAt} (email cannot leave staging)`);
+    assert.notEqual(tracked(after).customerEmailStatus, "waiting_for_stripe"); assert.ok(tracked(after).customerEmailStatusAt);
+    await formStatus(b.ref); await formStatus(b.ref);
+    assert.equal((await stg("state", { ref: b.ref })).booking.refundHistory.filter((e: Record<string, any>) => e.customerEmailStatusAt).length, 1, "released once");
+    assert.equal((await stripeNow(b.ref)).refunds.length, 1, "one Stripe refund");
+  });
+  await test("#1200 ordinary form, refund that fails: total put right; nothing re-sent; the customer email is not left waiting", async () => {
+    const b = await stg("seed", { card: "pm_card_refundFail" }); failedFormRef = b.ref;
+    const r = await ordinary(b.ref, { actionKind: "partial_refund_keep_active", amount: 30 }); assert.equal(r.status, 200, r.raw.slice(0, 300));
+    console.log(`      straight after sending: ${r.body.refundProgress?.state}`);
+    await formSettles(b.ref, "failed");
+    const s = await until(b.ref, (x) => x.booking.amountRefunded === 0 && ["skipped", "sent", "failed", "pending"].includes(tracked(x)?.customerEmailStatus));
+    console.log(`      customer email: ${tracked(s).customerEmailStatus}; Stripe: ${(await stripeNow(b.ref)).refunds.map((x) => x.status).join()}`);
+    assert.equal(s.booking.amountRefunded, 0);
+    // Never announced if it fails before Stripe confirms; a refund Stripe first reports "succeeded" and fails later was emailed at success, as before.
+    assert.ok(["skipped", "sent", "failed"].includes(tracked(s).customerEmailStatus), tracked(s).customerEmailStatus);
+    assert.equal((await stripeNow(b.ref)).refunds.length, 1, "nothing re-sent");
+  });
+  await test("#1201 Paid another way after that failure: recorded once; repeats and over-payment refused; nothing through Stripe", async () => {
+    assert.ok(failedFormRef, "needs the failed refund above");
+    const s = await until(failedFormRef, (x) => (x.booking.refundsFailedAtProcessor ?? []).length > 0);
+    const failedId = s.booking.refundsFailedAtProcessor[0].id;
+    const body = { paymentReference: failedFormRef, failedRefundId: failedId, amount: 30, paidOn: uk(new Date()).slice(0, 10), method: "bank_transfer", reference: "STG-BANK-1", recordedBy: "Staging", idempotencyKey: `stg-paw-${Date.now()}`, confirmed: true, confirmOwnerKey: KEY };
+    const first = await patiently(() => call("POST", "/bookings/refund-paid-another-way", body)); assert.equal(first.status, 200, first.raw.slice(0, 300));
+    const again = await call("POST", "/bookings/refund-paid-another-way", body); assert.equal(again.body.alreadyRecorded, true, again.raw.slice(0, 300));
+    const over = await call("POST", "/bookings/refund-paid-another-way", { ...body, idempotencyKey: `stg-paw-over-${Date.now()}` }); assert.notEqual(over.status, 200, "the failed refund is already covered");
+    const after = await until(failedFormRef, (x) => x.booking.amountRefunded === 30);
+    console.log(`      recorded: £${after.booking.amountRefunded} refunded in total; Stripe refunds: ${(await stripeNow(failedFormRef)).refunds.length}`);
+    assert.equal((await stripeNow(failedFormRef)).refunds.length, 1, "nothing sent through Stripe");
+  });
+
   await test("nothing tried to reach a customer, and no live address was contacted", async () => {
     const { blocked } = await stg("blocked"); console.log(`      blocked in this location: ${JSON.stringify([...new Set(blocked)])}`);
     assert.equal((await call("GET", "/staging/sandbox-status")).body.sandbox, true);
