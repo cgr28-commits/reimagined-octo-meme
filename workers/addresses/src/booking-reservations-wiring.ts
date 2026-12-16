@@ -217,16 +217,36 @@ async function entriesOfPayment(ledger: ReturnType<typeof reservationLedger>, pa
     .map((r) => ({ id: r.id, startMs: r.startMs, endMs: r.endMs }));
 }
 
-export type ChangeSummary = { released: number; reclaimed: number; offersWithdrawn: number; smartJourneyBookingsAffected: string[] };
+export type ChangeSummary = { released: number; reclaimed: number; offersWithdrawn: number; smartJourneyBookingsAffected: string[]; clashes: string[] };
+
+/**
+ * The owner's phone alert for a clash found outside a payment (a reschedule, or a job coming back
+ * to the owner): the same notification a clashing payment sends. Never throws and never blocks.
+ */
+async function alertOwnerOfClash(env: ReservationsEnv, lines: string[], log: Log): Promise<void> {
+  if (!lines.length) return;
+  try {
+    const { notifyOwnerPush } = await import("./owner-push");
+    await notifyOwnerPush(env as never, {
+      category: "bookings",
+      title: "Check this booking's time",
+      body: lines.join("; ").slice(0, 140),
+      url: "/owner/?ui=mobile#bookings",
+    });
+  } catch (error) {
+    log(`clash alert: ${error instanceof Error ? error.message : error}`);
+  }
+}
 
 /**
  * A paid booking was cancelled or its times changed. Its old claims are released (and replaced by
  * new ones for a reschedule), and every unpaid Smart Journey offer or checkout resting on it is
  * withdrawn. Confirmed Smart Journey bookings keep their agreed price; they are returned for the owner.
+ * A new time that clashes with another booking is still accepted (as today); the owner is alerted.
  * Never throws: a cancellation or reschedule must not depend on the ledger.
  */
 export async function bookingChanged(env: ReservationsEnv, previous: BookingSnapshot | null, current: BookingSnapshot, log: Log = defaultLog): Promise<ChangeSummary> {
-  const summary: ChangeSummary = { released: 0, reclaimed: 0, offersWithdrawn: 0, smartJourneyBookingsAffected: [] };
+  const summary: ChangeSummary = { released: 0, reclaimed: 0, offersWithdrawn: 0, smartJourneyBookingsAffected: [], clashes: [] };
   if (reservationsMode(env) === "off" || !previous) return summary;
   const cancelled = isCancelled(current) && !isCancelled(previous);
   const before = occupancyClaimsForBooking(previous, { reference: previous.paymentReference });
@@ -256,7 +276,7 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
         fallback: { idempotencyKey: paidKey(current.paymentReference, c.leg, c.startMs), kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs },
       })) as { ok?: boolean; ownerAlert?: boolean };
       if (r?.ok) summary.reclaimed++;
-      if (r?.ownerAlert) summary.smartJourneyBookingsAffected.push(`${current.paymentReference} (${c.leg}): new time clashes with another booking`);
+      if (r?.ownerAlert) summary.clashes.push(`${current.paymentReference} (${c.leg}): new time clashes with another booking`);
     }
     // Smart Journey offers name the diary commitment ids: the payment reference and "<ref>:return".
     for (const sourceRef of new Set(before.map((c) => c.legId))) {
@@ -269,6 +289,7 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
   } catch (error) {
     log(`booking change ${current.paymentReference}: ${error instanceof Error ? error.message : error}`);
   }
+  await alertOwnerOfClash(env, summary.clashes, log);
   return summary;
 }
 
