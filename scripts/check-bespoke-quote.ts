@@ -741,9 +741,19 @@ async function main(): Promise<void> {
   assert.ok(!res.text.includes(await sha256Hex(parseBespokeCustomerToken(customerToken)!.secret)), "token hash never returned");
   assert.equal(res.json.request.estimatedProfitGbp, 80);
   version = res.json.request.version;
-  assert.equal(sent.length, sentBeforeQuote + 1, "one quotation email");
-  const quoteMail = sent[sent.length - 1];
+  assert.equal(sent.length, sentBeforeQuote + 2, "customer quotation email plus the owner's copy");
+  const quoteMail = sent[sent.length - 2];
   assert.equal(quoteMail.to, "jane.doe@example.com");
+  const ownerCopy = sent[sent.length - 1];
+  assert.equal(ownerCopy.audience, "owner", "owner copy goes to the owner mailbox");
+  assert.match(ownerCopy.subject, /^Quotation sent: £140\.00 to /);
+  assert.match(ownerCopy.body, /£140\.00/);
+  assert.ok(!ownerCopy.body.includes(customerLink) && !ownerCopy.html.includes(customerLink), "owner copy never carries the private link");
+  assert.ok(!/quotation\/#t=|#t=/.test(ownerCopy.body + ownerCopy.html), "owner copy has no token fragment");
+  assert.ok(!ownerCopy.body.includes(customerToken) && !ownerCopy.html.includes(customerToken), "owner copy has no token");
+  for (const forbidden of ["PRIVATE-NOTE", "profit", "owner-key"]) {
+    assert.ok(!ownerCopy.body.includes(forbidden) && !ownerCopy.html.includes(forbidden), `owner copy leaks ${forbidden}`);
+  }
   assert.ok(quoteMail.body.includes(customerLink), "email contains the link");
   assert.match(quoteMail.body, /£140\.00/);
   for (const forbidden of ["PRIVATE-NOTE", "£55", "£80.00", "profit", "Driver One", "owner-key"]) {
@@ -753,7 +763,7 @@ async function main(): Promise<void> {
   const replayRes = await act({ type: "owner_issue_quote", amountGbp: 140, validityHours: 48 }, "k-quote-0001", version - 1);
   assert.equal(replayRes.json.replayed, true);
   assert.equal(replayRes.json.customerLink, undefined);
-  assert.equal(sent.length, sentBeforeQuote + 1, "replay sends nothing");
+  assert.equal(sent.length, sentBeforeQuote + 2, "replay sends nothing");
   // Stale version → 409.
   const staleRes = await act({ type: "owner_cancel" }, "k-cancel-001", version - 1);
   assert.equal(staleRes.status, 409);
