@@ -382,6 +382,13 @@ export async function backfillReservations(
     if (!claims.length) continue;
     report.paidBookings.checked++;
     if (input.dryRun || !ledger) continue;
+    // Already on record (its entry was made at checkout, or by an earlier run of this step): leave it.
+    // Without this, a booking stored without its checkout reference would be recorded a second time.
+    const onRecord = await entriesOfPayment(ledger, b.paymentReference, claims).catch(() => []);
+    if (claims.every((c) => onRecord.some((e) => e.startMs < c.endMs && c.startMs < e.endMs))) {
+      report.paidBookings.claimed += claims.length;
+      continue;
+    }
     const s = await confirmPaid(env, { booking: b, checkoutReference: b.checkoutReference ?? "", paymentReference: b.paymentReference });
     report.paidBookings.claimed += s.confirmed;
     report.paidBookings.clashes.push(...s.conflicts);
