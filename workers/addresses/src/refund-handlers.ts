@@ -1,3 +1,5 @@
+import { routeFieldsForUnmeasuredBooking } from "./route-remeasure";
+import { parseJourneyDurationMinutes } from "../shared/smart-conflict";
 import { noteIncidentPaidAnotherWay } from "./unsuccessful-pickups";
 import type { PaidAnotherWayResult } from "./paid-another-way";
 import { refundProgressOf } from "../shared/refund-status";
@@ -2440,6 +2442,14 @@ export async function savePaidBookingRecordFromConfirm(input: {
 }): Promise<string | undefined> {
   if (!paidBookingStoreConfigured(input.env.TRACKING_STORE)) {
     return undefined;
+  }
+  // Journey time (16 Dec 2026): a booking saved at payment without a road time (personal quotes, events,
+  // golf, owner bookings) has its route measured now, so its reservation protects the real journey. The
+  // reservation step reads the saved booking. If measuring fails, the reservation uses a cautious estimate.
+  if (!(Number(input.booking.routeDurationMinutes) > 0) && !parseJourneyDurationMinutes(input.booking.journeyDuration)) {
+    const measured = await routeFieldsForUnmeasuredBooking(input.env as never, input.booking).catch(() => ({}));
+    // In place, so the caller's later reservation step sees the measured time too.
+    if (Object.keys(measured).length) Object.assign(input.booking, measured);
   }
 
   const existing = await getPaidBookingRecord(

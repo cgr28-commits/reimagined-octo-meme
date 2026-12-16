@@ -23,7 +23,8 @@
 
 import { reservationLedger, type ReservationsNamespace } from "./booking-reservations-do";
 import { occupancyClaimsForBooking, OWNER_DRIVER, OCCUPANCY_DEFAULTS, ledgerKey, type JourneyDurationSource, type OccupancyClaim } from "../shared/booking-occupancy";
-import { estimateDurationMinutes } from "../shared/smart-conflict";
+import { estimateDurationMinutes, parseJourneyDurationMinutes } from "../shared/smart-conflict";
+import { getPaidBookingRecord } from "./paid-booking-store";
 import type { PaidBookingLikeForJobs } from "../shared/smart-conflict";
 import type { SjCommitment } from "../shared/smart-journey-diary";
 import { expireStripeCheckoutSession, isStripeCheckoutId } from "../shared/stripe-payments";
@@ -171,7 +172,14 @@ export async function confirmPaid(
   const summary: ConfirmSummary = { confirmed: 0, late: 0, conflicts: [] };
   if (reservationsMode(env) === "off") return summary;
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
-  const claims = occupancyClaimsForBooking(input.booking, { reference: input.paymentReference, driver: input.driver });
+  // The booking passed in can predate its saved record: payment saves first and may measure the road time
+  // then (16 Dec 2026). Use the saved record's road time when the one given has none.
+  let booking = input.booking;
+  if (!(Number(booking.routeDurationMinutes) > 0) && !parseJourneyDurationMinutes(booking.journeyDuration) && (env as { TRACKING_STORE?: KVNamespace }).TRACKING_STORE) {
+    const saved = await getPaidBookingRecord((env as { TRACKING_STORE: KVNamespace }).TRACKING_STORE, input.paymentReference).catch(() => null);
+    if (saved && Number(saved.routeDurationMinutes) > 0) booking = { ...booking, routeDurationMinutes: saved.routeDurationMinutes, routeDistanceKm: saved.routeDistanceKm };
+  }
+  const claims = occupancyClaimsForBooking(booking, { reference: input.paymentReference, driver: input.driver });
   for (const c of claims) {
     try {
       const r = (await ledger.confirm({
