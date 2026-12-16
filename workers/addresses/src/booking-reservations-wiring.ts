@@ -14,6 +14,11 @@
  * is taken or the ledger cannot be reached ("Booking and payment must not proceed if essential
  * reservation safety checks fail"). Cancellations, reschedules and confirmations never fail because
  * of the ledger: they log, and the owner is alerted where it matters.
+ *
+ * Shadow timing: the real payment page keeps its normal lifetime (about 23 hours), but the ledger
+ * holds an unpaid page's time only for as long as enforcement would (a 30-minute page plus grace).
+ * So what shadow mode logs and alerts on is what enforcement would actually have refused, and a page
+ * abandoned hours ago is not reported as a clash.
  */
 
 import { reservationLedger, type ReservationsNamespace } from "./booking-reservations-do";
@@ -121,8 +126,11 @@ export async function reserveForCheckout(
 export async function attachCheckout(env: ReservationsEnv, outcome: ReserveOutcome, checkoutId: string, payableUntilMs: number | null, log: Log = defaultLog): Promise<void> {
   if (!outcome.ok || !outcome.keys.length) return;
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  // Shadow: the hold keeps the length it was made with (the 30-minute page plus grace that
+  // enforcement would give it), whatever the real page's lifetime. See "Shadow timing" above.
+  const until = outcome.mode === "shadow" ? null : payableUntilMs;
   for (const key of outcome.keys) {
-    await ledger.attach({ idempotencyKey: key }, checkoutId, payableUntilMs).catch((e) => log(`attach ${key}: ${e instanceof Error ? e.message : e}`));
+    await ledger.attach({ idempotencyKey: key }, checkoutId, until).catch((e) => log(`attach ${key}: ${e instanceof Error ? e.message : e}`));
   }
 }
 
@@ -354,13 +362,26 @@ export async function backfillReservations(
   for (const p of input.pending) {
     if (p.finalizedAt || p.supersededAt || p.isRefundTest || p.checkoutKind === "amendment-topup" || p.checkoutKind === "refund-test") continue;
     const created = Date.parse(p.createdAt);
-    const payableUntilMs = created + STRIPE_PAGE_MS;
-    if (!Number.isFinite(created) || payableUntilMs <= input.nowMs) continue;
+    if (!Number.isFinite(created)) continue;
+    // Enforced: an open page holds its time until it can no longer be paid. Shadow: only for as long as
+    // enforcement would have held a page opened at that moment (see "Shadow timing" above).
+    const shadowUntilMs = created + (CHECKOUT_PAGE_MINUTES + RESERVATION_GRACE_MINUTES) * 60_000;
+    const payableUntilMs = mode === "shadow" ? null : created + STRIPE_PAGE_MS;
+    if ((payableUntilMs ?? shadowUntilMs) <= input.nowMs) continue;
     report.openPaymentPages.checked++;
     if (input.dryRun || !ledger) continue;
     for (const c of occupancyClaimsForBooking(p.booking, { reference: p.checkoutReference })) {
       const r = await ledger
-        .hold({ idempotencyKey: checkoutKey(p.checkoutReference, c.leg), kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs, holdMs: RESERVATION_GRACE_MINUTES * 60_000, payableUntilMs })
+        .hold({
+          idempotencyKey: checkoutKey(p.checkoutReference, c.leg),
+          kind: "booking",
+          driver: c.driver,
+          vehicle: c.vehicle,
+          startMs: c.startMs,
+          endMs: c.endMs,
+          holdMs: payableUntilMs === null ? Math.max(5 * 60_000, shadowUntilMs - input.nowMs) : RESERVATION_GRACE_MINUTES * 60_000,
+          payableUntilMs,
+        })
         .catch((e) => ({ ok: false as const, code: "invalid" as const, message: e instanceof Error ? e.message : "error" }));
       if (r.ok) {
         report.openPaymentPages.held++;
