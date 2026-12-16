@@ -920,6 +920,9 @@ async function main() {
     record("The cancelled booking's time is released on the ledger", cancelled && dAfter?.stage === "released" ? "PASS" : "FAIL", `ledger entry: ${dAfter?.stage ?? "not found"}`);
     const eOpen = E.ok ? await pageStatus(E.checkoutId) : describe(E);
     record("Cancelling one booking does not close another customer's open payment page", eOpen === "open" ? "PASS" : "FAIL", `the other customer's page: ${eOpen}`);
+    // The site's own clash rule reads the booking store, which can take up to a minute to show a cancellation.
+    // (That rule is not part of reservations. Asked sooner, the next customer can still be sent to the owner for a decision.)
+    await sleep(75_000);
     const F = await openPage(D[3], "10:00", "F");
     await sleep(2000);
     day3 = await claimsOn(D[3]);
