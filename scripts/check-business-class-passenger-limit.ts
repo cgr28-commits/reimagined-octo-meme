@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fakeQuoteLeadCoordinatorNamespace } from "./fake-quote-lead-coordinator";
 import { EXECUTIVE_CUSTOMER_CAPACITY } from "../shared/vehicle-display";
 import { getPaymentBookingBlockers } from "../shared/paid-booking-gate";
 import { EXECUTIVE_VEHICLE, SALOON_VEHICLE, ESTATE_VEHICLE, MINIBUS_VEHICLE, vehicleFitsParty, resolvePublicVehicleChoice, keepOrSmallestSuitableVehicle } from "../src/lib/vehicle-selection";
@@ -26,7 +27,7 @@ assert.match(getPaymentBookingBlockers(booking).join(" "), /Business Class accom
 assert.deepEqual(getPaymentBookingBlockers({...booking, passengers:3}), []);
 const data = new Map<string,string>();
 const store = { async get(key:string, mode?:string) {const v=data.get(key);return v==null?null:mode==="json"?JSON.parse(v):v}, async put(key:string,v:string){data.set(key,v)}, async delete(key:string){data.delete(key)}, async list(){return {keys:[], list_complete:true}}} as unknown as KVNamespace;
-const env = {TRACKING_STORE:store, OWNER_ACCESS_KEY:"test-owner", SUMUP_API_KEY:"test-key", SUMUP_MERCHANT_CODE:"test-merchant", PUBLIC_SITE_ORIGIN:"https://www.myairporttaxini.co.uk"};
+const env = {TRACKING_STORE:store, QUOTE_LEAD_COORDINATOR:fakeQuoteLeadCoordinatorNamespace(), OWNER_ACCESS_KEY:"test-owner", SUMUP_API_KEY:"test-key", SUMUP_MERCHANT_CODE:"test-merchant", PUBLIC_SITE_ORIGIN:"https://www.myairporttaxini.co.uk"};
 const realFetch=globalThis.fetch; let calls=0;
 globalThis.fetch=async()=>{calls++;throw new Error("Unexpected external request")};
 try {

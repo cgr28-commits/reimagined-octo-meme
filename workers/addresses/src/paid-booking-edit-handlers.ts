@@ -1,4 +1,5 @@
 import { removeFlightyFlightEvents, resyncFlightyFlightEvents } from "./flighty-calendar";
+import { claimConfirmationResendWindow, CONFIRMATION_RESENT_RECENTLY_MESSAGE, type ResendWindowEnv } from "./confirmation-resend-window";
 import { calendarEventIdsForEdit } from "../shared/refund-leg-cancel";
 /**
  * Owner-only paid booking edit + automatic updated confirmation email.
@@ -51,6 +52,7 @@ import {
   saveTrackingJob,
   trackingStoreConfigured,
 } from "./tracking-store";
+import { syncReturnLegTrackingJob } from "./return-leg-sync";
 import { type WorkerEmailEnv } from "./worker-email";
 import {
   sendUpdatedConfirmationForPaymentReference,
@@ -527,6 +529,14 @@ export async function handlePaidBookingEditRequest(
         await reindexTrackingJobDate(env.TRACKING_STORE, job.token, prevDate, job.tripDate);
       }
     }
+    // The return leg has its own tracking record: keep it on the booking's return date and in step
+    // with the changes made here (it used to stay on the old date).
+    const returnLeg = await syncReturnLegTrackingJob(env.TRACKING_STORE, existing, updated, job);
+    const returnChangedHere =
+      existing.returnDate !== updated.returnDate || existing.returnTime !== updated.returnTime;
+    if (returnLeg.status === "skipped" && returnChangedHere && updated.returnJourney && returnLeg.reason !== "one-way booking") {
+      warnings.push(`Return journey's driver record not moved: ${returnLeg.reason}.`);
+    }
   }
 
   if (calendarConfigured(env) && updated.calendarEventIds.length > 0) {
@@ -723,6 +733,16 @@ export async function handlePaidBookingSendUpdatedConfirmationRequest(
     return jsonResponse(
       { error: "That booking was cancelled or refunded — confirmation not resent." },
       400,
+      origin,
+    );
+  }
+
+  // Owner manual resend: rolling 2-minute window per booking (PR #1207 review). Amendment
+  // confirmations are sent elsewhere and are never held back by this.
+  if ((await claimConfirmationResendWindow(env as ResendWindowEnv, record.paymentReference)) === "recent") {
+    return jsonResponse(
+      { error: CONFIRMATION_RESENT_RECENTLY_MESSAGE, code: "resent_recently", paymentReference: record.paymentReference, customerEmailSent: false },
+      409,
       origin,
     );
   }
