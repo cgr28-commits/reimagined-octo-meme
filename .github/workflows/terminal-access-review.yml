@@ -12,6 +12,11 @@ on:
       - '.github/workflows/terminal-access-review.yml'
 permissions:
   contents: read
+concurrency:
+  # A newer push to the same pull request cancels this run; the newest commit always gets every check.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   booking-and-mobile:
     if: github.head_ref == 'feat/optional-terminal-access'
@@ -54,6 +59,11 @@ jobs:
           node --import tsx scripts/check-payment-operation.ts
       - run: GITHUB_PAGES=true npm run build
       - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
       - run: npx playwright install --with-deps chromium webkit
       - name: Check 375px and 390px on Chromium and WebKit
         run: |

@@ -1,4 +1,6 @@
 /**
+ * LIVE SETTINGS REPORT, not a release-gate test (listed in scripts/live-settings-checks.txt): it reads the
+ * live pricing and live quotes, so its result depends on today's settings and the network.
  * Route regression for the approved production preset (47 MPG, £38 minimum).
  * Reads the live Saloon curve. Does not save settings and does not deploy.
  * Run: npx tsx scripts/check-approved-profitability-routes.ts
@@ -207,8 +209,11 @@ function estatePrice(outboundProtected: number, returnProtected: number | null, 
 
 async function main() {
   const pricing = await loadLivePricing();
-  assert.equal(pricing.night.enabled, false, "night pricing must stay off");
-  assert.equal(pricing.weekend.enabled, false, "weekend pricing must stay off");
+  // Live surcharges are the owner's choice in the dashboard (16 Dec 2026: leave live pricing unchanged), so
+  // they are reported here, not asserted. The comparison below always prices without them.
+  const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+  const n = pricing.night as { enabled: boolean; surchargeRate?: number; startMinutes?: number; endMinutes?: number };
+  console.log(`LIVE SETTINGS (report only): night ${n.enabled ? `on ${Math.round((n.surchargeRate ?? 0) * 100)}% ${hhmm(n.startMinutes ?? 0)}–${hhmm(n.endMinutes ?? 0)}` : "off"}; weekend ${pricing.weekend.enabled ? `on ${Math.round(((pricing.weekend as { surchargeRate?: number }).surchargeRate ?? 0) * 100)}%` : "off"}.`);
   assert.equal(pricing.returnDiscount.rate, 0.05);
   const profitability = approvedProductionProfitabilitySettings();
   assert.equal(profitability.vehicleMpg, 47);

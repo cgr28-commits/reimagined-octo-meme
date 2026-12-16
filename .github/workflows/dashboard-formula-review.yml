@@ -4,6 +4,11 @@ on:
     branches: [main]
 permissions:
   contents: read
+concurrency:
+  # A newer push to the same pull request cancels this run; the newest commit always gets every check.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   isolated-review:
     # Pin 24.04: Playwright 1.58.2 cannot install Chromium on ubuntu-latest (26.04).

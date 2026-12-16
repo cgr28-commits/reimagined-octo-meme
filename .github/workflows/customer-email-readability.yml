@@ -10,6 +10,11 @@ on:
       - '.github/workflows/customer-email-readability.yml'
 permissions:
   contents: read
+concurrency:
+  # A newer push to the same pull request cancels this run; the newest commit always gets every check.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   email-readability:
     runs-on: ubuntu-24.04
@@ -26,6 +31,11 @@ jobs:
       - run: node --import tsx scripts/check-customer-confirm-email.ts
       - run: npx tsc shared/business-email.ts shared/booking-notifications.ts shared/airport-pickup-reminder.ts --noEmit --skipLibCheck --target ES2022 --module ESNext --moduleResolution bundler
       - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
       - run: npx playwright install --with-deps chromium
       - run: node scripts/check-email-readability-browser.mjs
       - uses: actions/upload-artifact@v4

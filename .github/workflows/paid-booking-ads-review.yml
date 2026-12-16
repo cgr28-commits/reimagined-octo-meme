@@ -8,6 +8,11 @@ on:
       - '.github/workflows/paid-booking-ads-review.yml'
 permissions:
   contents: read
+concurrency:
+  # A newer push to the same pull request cancels this run; the newest commit always gets every check.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   upload-regressions:
     runs-on: ubuntu-latest

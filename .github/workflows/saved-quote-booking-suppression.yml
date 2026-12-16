@@ -9,6 +9,11 @@ on:
       - '.github/workflows/saved-quote-booking-suppression.yml'
 permissions:
   contents: read
+concurrency:
+  # A newer push to the same pull request cancels this run; the newest commit always gets every check.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   saved-quote-reminders:
     runs-on: ubuntu-latest
