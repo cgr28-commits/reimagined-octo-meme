@@ -9,7 +9,13 @@ name: Watch-only review (never merged)
 # Owner notifications: the staging Worker blocks every outside address it has not been told to allow.
 # The three TEST configs allow one push service (the one the test's stand-in device is registered
 # with) through the guard's own PREVIEW_EXTRA_ALLOWED_HOSTS setting. The config staging is left with
-# at the end of the run does not. No SumUp setting is ever put on the staging Worker.
+# at the end of the run does not.
+#
+# Refunds (owner approval, 16 Dec 2026, isolated staging refund testing only): the refund engine needs two
+# SumUp-named settings to exist even for Stripe payments. A fifth config, used only for the refund phase,
+# sets them to dummy values. SumUp itself is never reached (the staging guard blocks its address). The
+# next deploy removes them, the last step deploys a config without them, and the run fails if the staging
+# Worker still reports them afterwards.
 on:
   push:
     branches: [claude/watch-only-review]
@@ -32,8 +38,9 @@ jobs:
       WO_CONFIG_SHADOW: wrangler.wo-shadow.generated.toml
       WO_CONFIG_BROKEN: wrangler.wo-broken.generated.toml
       WO_CONFIG_FINAL: wrangler.wo-final.generated.toml
+      WO_CONFIG_REFUNDS: wrangler.wo-refunds.generated.toml
       # "changes": a short run of the parts a proposed change touches (no 45-minute wait). Empty: the full test.
-      WO_PART: changes
+      WO_PART: ""
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -79,7 +86,10 @@ jobs:
             const PUSH_HOST = "updates.push.services.mozilla.com";
             if (/PREVIEW_EXTRA_ALLOWED_HOSTS/.test(t)) fail("the staging config already allows extra hosts");
             const allowPush = (s) => s.replace(/^PREVIEW_ENVIRONMENT = "bespoke-preview"$/m, (m) => m + "\nPREVIEW_EXTRA_ALLOWED_HOSTS = \"" + PUSH_HOST + "\"");
-            const configs = { off: allowPush(off), shadow: allowPush(shadow), broken: allowPush(broken), final: shadow };
+            // Refund phase only: the two SumUp-named settings the refund engine requires, as dummy values.
+            const DUMMY = ["SUMUP_API_KEY = \"not-used-on-staging\"", "SUMUP_MERCHANT_CODE = \"NOTUSED\""];
+            const refunds = allowPush(shadow).replace(/^PREVIEW_ENVIRONMENT = "bespoke-preview"$/m, (m) => m + "\n" + DUMMY.join("\n"));
+            const configs = { off: allowPush(off), shadow: allowPush(shadow), broken: allowPush(broken), final: shadow, refunds };
             const active = (s) => s.split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
             for (const [name, s] of Object.entries(configs)) {
               const a = active(s);
@@ -87,19 +97,22 @@ jobs:
               if (!/^name = "reimagined-octo-meme-bespoke-preview"$/m.test(a)) fail(name + ": not the staging Worker");
               if (/SMART_JOURNEY_OFFERS/.test(a)) fail(name + ": customer offers must stay unset");
               if (/"enforce"/.test(a)) fail(name + ": enforcement must stay unset");
-              if (/SUMUP/i.test(a)) fail(name + ": no SumUp setting may be on the staging Worker");
+              const sumup = a.split("\n").filter((line) => /SUMUP/i.test(line));
+              if (name === "refunds" ? JSON.stringify(sumup) !== JSON.stringify(DUMMY) : sumup.length) fail(name + ": unexpected SumUp settings " + JSON.stringify(sumup));
               const modes = [...a.matchAll(/^BOOKING_RESERVATIONS_MODE = (.*)$/gm)].map((m) => m[1]);
               if (JSON.stringify(modes) !== JSON.stringify(name === "off" ? [] : ["\"shadow\""])) fail(name + ": unexpected reservations mode " + JSON.stringify(modes));
               const hosts = [...a.matchAll(/^PREVIEW_EXTRA_ALLOWED_HOSTS = (.*)$/gm)].map((m) => m[1]);
               if (JSON.stringify(hosts) !== JSON.stringify(name === "final" ? [] : ["\"" + PUSH_HOST + "\""])) fail(name + ": unexpected extra allowed hosts " + JSON.stringify(hosts));
             }
             if (configs.broken === configs.shadow || !/name = "BOOKING_RESERVATIONS"\nclass_name = "ConsentLedger"/.test(configs.broken)) fail("the failing-ledger config was not produced");
-            for (const name of ["shadow", "final"]) if (!/name = "BOOKING_RESERVATIONS"\nclass_name = "BookingReservations"/.test(configs[name])) fail("the " + name + " config lost the real ledger");
+            for (const name of ["shadow", "final", "refunds"]) if (!/name = "BOOKING_RESERVATIONS"\nclass_name = "BookingReservations"/.test(configs[name])) fail("the " + name + " config lost the real ledger");
+            if (configs.refunds.split("\n").filter((l) => !configs.shadow.split("\n").includes(l)).sort().join("|") !== DUMMY.slice().sort().join("|")) fail("the refund config differs from watch-only by more than the two dummy settings");
             fs.writeFileSync(dir + process.env.WO_CONFIG_OFF, configs.off);
             fs.writeFileSync(dir + process.env.WO_CONFIG_SHADOW, configs.shadow);
             fs.writeFileSync(dir + process.env.WO_CONFIG_BROKEN, configs.broken);
             fs.writeFileSync(dir + process.env.WO_CONFIG_FINAL, configs.final);
-            console.log("four staging configs written: off, watch-only, watch-only with a failing ledger (all three allowing the test push service), and the plain watch-only config staging is left with");'
+            fs.writeFileSync(dir + process.env.WO_CONFIG_REFUNDS, configs.refunds);
+            console.log("five staging configs written: off, watch-only, watch-only with a failing ledger, the refund phase (dummy SumUp-named settings), all allowing the test push service; and the plain watch-only config staging is left with");'
       - name: Deploy to the staging Worker with reservations off (staging account only)
         id: deploy
         env:
@@ -137,9 +150,22 @@ jobs:
             for i in $(seq 1 40); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
           done
           node scripts/preview-watch-only-e2e.mjs
-      - name: Leave the staging Worker in the plain watch-only state, without the test push service (also after a failed run)
+      - name: Leave the staging Worker in the plain watch-only state, without the test push service or the dummy settings (also after a failed run)
         if: always()
+        env:
+          STAGING_URL: ${{ steps.deploy.outputs.url }}
         run: |
           if [ -f "workers/addresses/$WO_CONFIG_FINAL" ]; then
-            (cd workers/addresses && npx wrangler deploy -c "$WO_CONFIG_FINAL" >/dev/null 2>&1) && echo "staging Worker: plain watch-only config deployed (no extra allowed hosts)" || { echo "::error::could not redeploy the plain watch-only config"; exit 1; }
+            (cd workers/addresses && npx wrangler deploy -c "$WO_CONFIG_FINAL" >/dev/null 2>&1) && echo "staging Worker: plain watch-only config deployed (no extra allowed hosts, no SumUp-named settings)" || { echo "::error::could not redeploy the plain watch-only config"; exit 1; }
+          fi
+          if [ -n "${STAGING_URL:-}" ]; then
+            # The dummy refund settings must be gone: six answers in a row from the redeployed Worker.
+            ok=0
+            for i in $(seq 1 60); do
+              v=$(curl -s -H "Origin: https://matni-bespoke-preview.pages.dev" "$STAGING_URL/payment-status" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{process.stdout.write(String(JSON.parse(d).sumUpConfigured))}catch{process.stdout.write("?")}})')
+              if [ "$v" = "false" ]; then ok=$((ok+1)); else ok=0; fi
+              [ "$ok" -ge 6 ] && break
+              sleep 3
+            done
+            [ "$ok" -ge 6 ] && echo "staging Worker: SumUp-named settings absent (checked six times in a row)" || { echo "::error::the staging Worker still reports SumUp-named settings"; exit 1; }
           fi

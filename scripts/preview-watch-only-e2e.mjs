@@ -21,6 +21,10 @@
  *   - the same customer changing their booking and starting payment again (their earlier page is replaced)
  *   - duplicate protection: the same payment confirmed again, and the activation step run again
  *   - a job given to another driver: accepted from the emailed link, accepted in the driver portal, taken back
+ *   - the owner's own edit of a booking's time, to a free time and into a taken time
+ *   - refunds (full refund and cancel, a repeated request, a partial refund that keeps the booking). The refund
+ *     engine needs two SumUp-named settings to exist even for Stripe payments; for this phase only, a separate
+ *     staging config sets them to dummy values ("not-used-on-staging"), and the next deploy removes them.
  *   - owner notifications: every notification the Worker sends in this run is received and read by a test device.
  *     (The staging Worker blocks every outside address it has not been told to allow, so the test configs allow
  *     the one push service the test device uses. The config staging is left with does not.)
@@ -285,7 +289,7 @@ async function payOnCardPage(page) {
 const run = promisify(execFile);
 const HOUR = 3_600_000;
 const WRANGLER_DIR = path.resolve("workers/addresses");
-const CONFIGS = { off: process.env.WO_CONFIG_OFF || "", shadow: process.env.WO_CONFIG_SHADOW || "", broken: process.env.WO_CONFIG_BROKEN || "" };
+const CONFIGS = { off: process.env.WO_CONFIG_OFF || "", shadow: process.env.WO_CONFIG_SHADOW || "", broken: process.env.WO_CONFIG_BROKEN || "", refunds: process.env.WO_CONFIG_REFUNDS || "" };
 const CLASH_TITLE = "Check this booking's time";
 /** "changes": a short run of the parts a proposed change touches (no 45-minute expiry wait, no failing-ledger deploy). */
 const SHORT = (process.env.WO_PART || "").trim() === "changes";
@@ -695,7 +699,7 @@ async function main() {
     CITY = await findPlace("Market Square Lisburn", /Lisburn/i);
     NEWRY = await findPlace("Hill Street Newry", /Newry/i);
 
-    // Twelve test days with nothing on them (earlier runs' bookings stay in staging), all of which quote normally.
+    // Fourteen test days with nothing on them (earlier runs' bookings stay in staging), all of which quote normally.
     // Kept inside the next 150 days: the activation step looks 180 days ahead.
     const existingJourneys = (await api("GET", "/owner/smart-journey/journeys", { owner: true })).json?.journeys ?? [];
     const londonDay = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(ms));
@@ -712,11 +716,11 @@ async function main() {
     const turn = free.length ? Math.floor(Date.now() / 60_000) % free.length : 0;
     const D = [];
     for (const d of [...free.slice(turn), ...free.slice(0, turn)]) {
-      if (D.length === 12) break;
+      if (D.length === 14) break;
       const q = await api("POST", "/quote/calculate", { body: quoteBody(d, "10:00") });
       if (q.status === 200 && q.json?.ok && typeof q.json.quoteReceipt === "string") D.push(d);
     }
-    need(D.length === 12, `only ${D.length} free test days were found on staging (${free.length} days had nothing on the ledger)`);
+    need(D.length === 14, `only ${D.length} free test days were found on staging (${free.length} days had nothing on the ledger)`);
 
     const PRICE_CASES = [
       { key: "10:00", day: D[1], time: "10:00" },
@@ -1122,6 +1126,9 @@ async function main() {
     // ── A job given to another driver ───────────────────────────────────────────────────────
     // A fictional driver with a saved profile. His email is a plus-address of the staging tester inbox, and the
     // staging Worker can only email that inbox.
+    const entryOf = async (day, ref) => (ref ? (await claimsOn(day)).find((r) => r.stage === "confirmed" && r.paymentReference === ref) : null);
+    const who = (e) => (e ? `driver "${e.driver}", vehicle "${e.vehicle}"` : "no entry");
+    const answer = (r) => (r ? `HTTP ${r.status}${r.json?.error ? ` (${String(r.json.error).slice(0, 90)})` : ""}` : "not run");
     await section("A job given to another driver", async () => {
     const DRIVER = { first: "Wotest", email: `${tUser}+wo40@${tDomain}`, mobile: "07700900140", make: "Skoda", model: "Superb", colour: "Grey", reg: "WO40 TST" };
     const profile = await api("POST", "/driver/vehicle", { owner: true, body: { createNew: true, displayName: DRIVER.first, email: DRIVER.email, mobile: DRIVER.mobile, make: DRIVER.make, model: DRIVER.model, colour: DRIVER.colour, registration: DRIVER.reg } });
@@ -1138,9 +1145,6 @@ async function main() {
     };
     const assign = (token) =>
       api("POST", "/driver/assign", { owner: true, body: { token, driverFirstName: DRIVER.first, driverEmail: DRIVER.email, driverMobile: DRIVER.mobile, driverCarMake: DRIVER.make, driverCarModel: DRIVER.model, driverCarColour: DRIVER.colour, driverReg: DRIVER.reg, driverPayAmount: "20", ...(profileKey ? { driverProfileKey: profileKey } : {}) } });
-    const entryOf = async (day, ref) => (ref ? (await claimsOn(day)).find((r) => r.stage === "confirmed" && r.paymentReference === ref) : null);
-    const who = (e) => (e ? `driver "${e.driver}", vehicle "${e.vehicle}"` : "no entry");
-    const answer = (r) => (r ? `HTTP ${r.status}${r.json?.error ? ` (${String(r.json.error).slice(0, 90)})` : ""}` : "not run");
     const G1 = await openPage(D[10], "10:00", "G1");
     const payG1 = G1.ok ? await payPage(G1.checkoutId, "driver-g1") : { ok: false, error: describe(G1), paymentReference: "" };
     const G2 = await openPage(D[11], "10:00", "G2");
@@ -1206,6 +1210,37 @@ async function main() {
     } else {
       record("Reassignment could not be tested: the two test bookings did not complete", "FAIL", `${payG1.ok ? "" : payG1.error} ${payG2.ok ? "" : payG2.error}`.trim());
     }
+    });
+
+    // ── The owner's own edit of a booking's time (Owner Dashboard → Edit booking) ───────────────
+    await section("The owner's own edit", async () => {
+      const E1 = await openPage(D[12], "10:00", "E1");
+      const payE1 = E1.ok ? await payPage(E1.checkoutId, "edit-e1") : { ok: false, error: describe(E1), paymentReference: "" };
+      const E2 = await openPage(D[12], "16:00", "E2");
+      const payE2 = E2.ok ? await payPage(E2.checkoutId, "edit-e2") : { ok: false, error: describe(E2), paymentReference: "" };
+      need(payE1.ok && payE2.ok, `the owner-edit test bookings did not complete: ${payE1.ok ? "" : payE1.error} ${payE2.ok ? "" : payE2.error}`);
+      const ownerEdit = (time) => api("POST", "/paid-bookings/edit", { owner: true, body: { paymentReference: payE1.paymentReference, tripTime: time, keepAgreedFare: true } });
+      const e1Before = await entryOf(D[12], payE1.paymentReference);
+      const edit1 = await ownerEdit("13:00");
+      await sleep(4000);
+      const day12 = await claimsOn(D[12]);
+      const e1Old = day12.find((r) => r.id === e1Before?.id);
+      const e1New = day12.find((r) => r.stage === "confirmed" && r.paymentReference === payE1.paymentReference && r.id !== e1Before?.id);
+      record(
+        "The owner moves a booking to a free time (10:00 → 13:00): the change is saved as today, the old time is released on the ledger and the new time recorded",
+        edit1.status === 200 && e1Old?.stage === "released" && e1New && !e1New.conflict && londonTime(e1New.startMs + 30 * 60_000) === "13:00" ? "PASS" : "FAIL",
+        `edit: ${answer(edit1)}; old entry: ${e1Old?.stage ?? "not found"}; new entry: ${e1New ? `${e1New.stage} from ${londonTime(e1New.startMs)}${e1New.conflict ? ", flagged" : ", not flagged"}` : "not found"}`,
+      );
+      const tE = Date.now();
+      const edit2 = await ownerEdit("16:00");
+      const eTold = await alertsSince(tE);
+      const day12b = await claimsOn(D[12]);
+      const e1Clash = day12b.find((r) => r.stage === "confirmed" && r.paymentReference === payE1.paymentReference);
+      record(
+        "The owner moves it into a time another paid booking has (13:00 → 16:00): saved as today, recorded at the new time as a clash, and the owner is alerted once",
+        edit2.status === 200 && e1Clash?.conflict && londonTime(e1Clash.startMs + 30 * 60_000) === "16:00" && (eTold === null || clash(eTold).length === 1) ? "PASS" : "FAIL",
+        `edit: ${answer(edit2)}; ledger: ${e1Clash ? `${e1Clash.stage} from ${londonTime(e1Clash.startMs)}${e1Clash.conflict ? `, flagged ("${e1Clash.conflict.reason}")` : ", not flagged"}` : "no confirmed entry"}; notifications: ${told(eTold)}`,
+      );
     });
 
     if (!SHORT) {
@@ -1276,6 +1311,89 @@ async function main() {
         `first: ${xHold1 ? `${xHold1.stage}, ends ${londonTime(xHold1.expiresAtMs ?? 0)}` : "not found"} (was ${londonTime(xHold0?.expiresAtMs ?? 0)}); second: ${wHold1 ? `${wHold1.stage}, ends ${londonTime(wHold1.expiresAtMs ?? 0)}` : "not found"} (was ${londonTime(wHold0?.expiresAtMs ?? 0)})`,
       );
     }
+    // ── Refunds (Stripe test mode). This phase only, a separate staging config sets the two SumUp-named settings
+    // the refund engine requires to dummy values; the next deploy removes them. SumUp itself is never called:
+    // the staging Worker blocks its address, and these are Stripe payments.
+    await section("Refunds", async () => {
+      need(CONFIGS.refunds, "the refund config is missing");
+      const sumUpSettings = async () => (await api("GET", "/payment-status")).json?.sumUpConfigured;
+      const before = await sumUpSettings();
+      const R1 = await openPage(D[13], "10:00", "R1");
+      const payR1 = R1.ok ? await payPage(R1.checkoutId, "refund-r1") : { ok: false, error: describe(R1), paymentReference: "" };
+      const R2 = await openPage(D[13], "14:00", "R2");
+      const payR2 = R2.ok ? await payPage(R2.checkoutId, "refund-r2") : { ok: false, error: describe(R2), paymentReference: "" };
+      need(payR1.ok && payR2.ok, `the refund test bookings did not complete: ${payR1.ok ? "" : payR1.error} ${payR2.ok ? "" : payR2.error}`);
+      const r1Entry = await entryOf(D[13], payR1.paymentReference);
+      const r2Entry = await entryOf(D[13], payR2.paymentReference);
+      stopTail(tail);
+      tail = null;
+      await deploy("refunds");
+      try {
+      await waitFor("the refund config", async () => (await sumUpSettings()) === true && (await modeNow()) === "shadow");
+      tail = startTail("refunds");
+      await sleep(15_000);
+      record("Refund config deployed: watch-only, and the two dummy SumUp-named settings present for this phase only", before === false ? "PASS" : "FAIL", `SumUp-named settings before: ${before ? "present" : "absent"}; during: present`);
+
+      const refund = (ref, actionKind, key, extra = {}) =>
+        api("POST", "/bookings/refund", { owner: true, body: { paymentReference: ref, confirmOwnerKey: OWNER_KEY, actionKind, idempotencyKey: key, reasonCategory: "other", ownerNotes: "Watch-only staging refund test", ...extra } });
+      const money = (r) => (r?.json ? `HTTP ${r.status}; ok ${r.json.ok}; refunded now £${r.json.refundAmountValue ?? "?"}; refunded in total £${r.json.cumulativeRefunded ?? "?"}; payment ${r.json.paymentStatus ?? "?"}; booking ${r.json.operationalStatus ?? r.json.status ?? "?"}${r.json.alreadyProcessed ? "; already processed" : ""}${r.json.error ? `; error: ${String(r.json.error).slice(0, 120)}` : ""}` : `HTTP ${r?.status}`);
+
+      // Full refund and cancel.
+      const k1 = crypto.randomUUID();
+      const tR = Date.now();
+      const full = await refund(payR1.paymentReference, "cancel_full_refund", k1);
+      await sleep(5000);
+      const rTold = await alertsSince(tR, 8000);
+      const r1After = (await claimsOn(D[13])).find((r) => r.id === r1Entry?.id);
+      record(
+        "Full refund and cancel (Stripe test mode): the refund goes through and the booking is cancelled",
+        full.status === 200 && full.json?.ok === true && Number(full.json?.cumulativeRefunded) > 0 ? "PASS" : "FAIL",
+        `${money(full)}; notifications: ${told(rTold)}`,
+      );
+      record("…and the refunded booking's time is released on the ledger", r1After?.stage === "released" ? "PASS" : "FAIL", `ledger entry: ${r1After?.stage ?? "not found"}`);
+
+      // The same request again (a double tap or a retried request): no second refund.
+      const again = await refund(payR1.paymentReference, "cancel_full_refund", k1);
+      record(
+        "Duplicate protection: the same refund request sent again refunds nothing more",
+        (again.status === 200 || again.status === 409) && (again.json?.alreadyProcessed === true || again.json?.ok === false || Number(again.json?.cumulativeRefunded) === Number(full.json?.cumulativeRefunded)) && Number(again.json?.refundAmountValue ?? 0) === 0 ? "PASS" : "FAIL",
+        money(again),
+      );
+
+      // A partial refund that keeps the booking: its time stays on record.
+      const part = await refund(payR2.paymentReference, "partial_refund_keep_active", crypto.randomUUID(), { amount: 10 });
+      await sleep(4000);
+      const r2After = (await claimsOn(D[13])).find((r) => r.id === r2Entry?.id);
+      record(
+        "Partial refund (£10) that keeps the booking: the refund goes through and the booking's time stays on record",
+        part.status === 200 && part.json?.ok === true && r2After?.stage === "confirmed" && r2After.startMs === r2Entry?.startMs ? "PASS" : "FAIL",
+        `${money(part)}; ledger entry: ${r2After ? `${r2After.stage} from ${londonTime(r2After.startMs)}` : "not found"}`,
+      );
+
+      // After the refund the freed time can be booked again (the site's own clash rule needs a minute to catch up).
+      await sleep(75_000);
+      const markN = tail.text.length;
+      const N = await openPage(D[13], "10:00", "N");
+      await sleep(3000);
+      const nHold = N.ok ? await holdOf(D[13], N) : null;
+      record(
+        "After the refund and cancellation, the next customer for that time gets a payment page and holds the freed time cleanly",
+        N.ok && nHold?.live && reservationLogs(tail, markN).filter((l) => /\] shadow /.test(l)).length === 0 ? "PASS" : "FAIL",
+        `${describe(N)}; ledger: ${nHold ? nHold.stage : "not holding"}`,
+      );
+
+      } finally {
+        // Back to the watch-only config, whatever happened above: the dummy settings are removed.
+        stopTail(tail);
+        tail = null;
+        await deploy("shadow");
+        await waitFor("the watch-only config without the dummy settings", async () => (await sumUpSettings()) === false && (await modeNow()) === "shadow");
+        tail = startTail("shadow");
+        await sleep(10_000);
+      }
+      record("The dummy SumUp-named settings are removed again (watch-only config redeployed)", (await sumUpSettings()) === false ? "PASS" : "FAIL", "SumUp-named settings now: absent");
+    });
+
     const waitMs = lapseAt + 75_000 - Date.now();
     console.log(`WAITING    ${Math.max(0, Math.ceil(waitMs / 60_000))} minutes for the 45-minute holds to lapse (they end at ${londonTime(lapseAt)} UK time)`);
     stopTail(tail);
