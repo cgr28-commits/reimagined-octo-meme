@@ -314,24 +314,33 @@ const stopTail = (tail) => {
 };
 const reservationLogs = (tail, from = 0) => (tail ? [...tail.text.slice(from).matchAll(/\[reservations\] [^"\\]{0,300}/g)].map((m) => m[0]) : []);
 
-async function waitFor(what, fn, ms = 150_000) {
+/** After a deploy the old and new versions can both answer for a few seconds: wait for six answers in a row from the new one. */
+async function waitFor(what, fn, ms = 180_000) {
   const end = Date.now() + ms;
+  let streak = 0;
   while (Date.now() < end) {
+    let ok = false;
     try {
-      if (await fn()) return;
+      ok = Boolean(await fn());
     } catch {
-      /* try again */
+      ok = false;
     }
-    await sleep(3000);
+    streak = ok ? streak + 1 : 0;
+    if (streak >= 6) return;
+    await sleep(1500);
   }
   throw new Stop(`timed out waiting for ${what}`);
 }
 const modeNow = async () => (await api("GET", "/owner/reservations/activation", { owner: true })).json?.mode;
 const ledgerStatus = async (day) => (await api("GET", `/owner/reservations?from=${day}&to=${day}`, { owner: true })).status;
 async function claimsOn(day) {
-  const r = await api("GET", `/owner/reservations?from=${day}&to=${day}`, { owner: true });
-  need(r.status === 200, `the owner's ledger view for ${day}: HTTP ${r.status}`);
-  return r.json?.reservations ?? [];
+  let r = null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    r = await api("GET", `/owner/reservations?from=${day}&to=${day}`, { owner: true });
+    if (r.status === 200) return r.json?.reservations ?? [];
+    await sleep(2500);
+  }
+  throw new Stop(`the owner's ledger view for ${day}: HTTP ${r?.status}`);
 }
 
 /**
