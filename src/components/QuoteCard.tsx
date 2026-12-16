@@ -51,6 +51,7 @@ import {
   focusFirstInvalidField,
   quoteStepTargetId,
   scheduleScrollToBookNowAfterExpressAck,
+  openBookingDetailsAtSchedule,
   scheduleBookTransferGlide,
   scheduleQuoteRevealScroll,
   scrollJourneySummaryAfterTimeConfirm,
@@ -6688,24 +6689,10 @@ function QuoteCard({
     const glideToDetails = bookTransferGlideRef.current;
     bookTransferGlideRef.current = false;
     if (glideToDetails && target === 2) {
-      // The longer homepage headline must not push booking fields below the viewport.
-      // Legacy homepage presentations retain their introduction and benefits.
-      // Tablet/desktop use the card because their hero columns have a different order.
-      const introduction =
-        presentation === "homepage" && !homepagePolish && window.matchMedia("(max-width: 767px)").matches
-          ? document.getElementById("homepage-booking-intro")
-          : null;
-      const bookingHeading = cardRef.current?.querySelector<HTMLElement>(
-        '[data-site-nav-heading="quote"]',
-      );
-      // Mobile Design 3: stop with the progress line (Journey / Vehicle / Details & Payment) just
-      // below the fixed header, so it stays visible and tappable.
-      const design3Steps = mobileDesign3
-        ? cardRef.current?.querySelector<HTMLElement>("[data-mobile-steps]")
-        : null;
-      return scheduleBookTransferGlide(
-        design3Steps ?? introduction ?? bookingHeading ?? cardRef.current ?? step2TravelDetailsRef.current ?? "step2-travel-details",
-      );
+      // Pickup date and time sit at the top of the booking form, under the
+      // sticky header. Do not land on the progress line, the hero, or the
+      // name / phone / email fields.
+      return openBookingDetailsAtSchedule();
     }
     const element =
       target === 1
@@ -6717,7 +6704,7 @@ function QuoteCard({
       focusHeading: true,
       correctAfterMs: 150,
     });
-  }, [quoteStep, presentation, homepagePolish, mobileDesign3]);
+  }, [quoteStep]);
 
   // Availability-confirmation result: scroll once to the confirmation card.
   useEffect(() => {
@@ -7849,7 +7836,6 @@ function QuoteCard({
           id="step2-travel-details"
           ref={step2TravelDetailsRef}
           onBlurCapture={handleCheckoutBoxBlur}
-          data-d2-schedule-done={design2Home && isScheduleComplete ? "true" : undefined}
           className="scroll-mt-44 space-y-3 md:scroll-mt-28"
         >
           <h2

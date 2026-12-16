@@ -1,0 +1,16 @@
+name: Hold booking details scroll
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+jobs:
+  await-approval:
+    if: github.head_ref == 'cursor/booking-details-scroll-514b'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for approval before merge and production deploy
+        run: |
+          echo "Booking details scroll is waiting for approval."
+          echo "This check blocks automatic merge so production is not deployed yet."
+          exit 1

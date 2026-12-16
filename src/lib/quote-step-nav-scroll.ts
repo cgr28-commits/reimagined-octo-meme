@@ -921,6 +921,174 @@ export function scheduleBookTransferGlide(
   return trackScrollJob(cancel);
 }
 
+/** Name, phone and email. Focusing these on arrival scrolls them into view. */
+export const BOOKING_CUSTOMER_FIELDS = "#name, #mobile, #email";
+
+export type BookingAnchorBox = { width: number; height: number } | null;
+
+/** Clipped or hidden boxes (1px headings, display:none) are not scroll targets. */
+export function isBookingAnchorVisible(box: BookingAnchorBox): boolean {
+  return !!box && box.width > 8 && box.height > 8;
+}
+
+/**
+ * Pickup date and time first. A visually hidden heading falls through to the
+ * schedule fields, then the travel-details block. Customer details are never
+ * a candidate.
+ */
+export function chooseBookingScheduleAnchor(candidates: {
+  heading: BookingAnchorBox;
+  schedule: BookingAnchorBox;
+  travel: BookingAnchorBox;
+}): "heading" | "schedule" | "travel" | null {
+  if (isBookingAnchorVisible(candidates.heading)) return "heading";
+  if (isBookingAnchorVisible(candidates.schedule)) return "schedule";
+  if (isBookingAnchorVisible(candidates.travel)) return "travel";
+  return null;
+}
+
+function bookingAnchorBox(element: HTMLElement | null): BookingAnchorBox {
+  if (!element || element.getClientRects().length === 0) return null;
+  const rect = element.getBoundingClientRect();
+  return { width: rect.width, height: rect.height };
+}
+
+/** Visible pickup date/time block on the booking details step. */
+export function bookingScheduleScrollTarget(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  const heading = document.querySelector<HTMLElement>(
+    "#step2-travel-details > h2[data-booking-nav-heading]",
+  );
+  const schedule = document.querySelector<HTMLElement>(
+    "#step2-travel-details [data-quote-schedule]",
+  );
+  const travel = document.getElementById("step2-travel-details");
+  const choice = chooseBookingScheduleAnchor({
+    heading: bookingAnchorBox(heading),
+    schedule: bookingAnchorBox(schedule),
+    travel: bookingAnchorBox(travel),
+  });
+  if (choice === "heading") return heading;
+  if (choice === "schedule") return schedule;
+  if (choice === "travel") return travel;
+  return null;
+}
+
+function focusBookingAnchor(element: HTMLElement): void {
+  if (!element.hasAttribute("tabindex")) {
+    element.tabIndex = -1;
+  }
+  try {
+    element.focus({ preventScroll: true });
+  } catch {
+    // A focus that scrolls would hide the date and time fields again.
+  }
+}
+
+function dismissAutomaticCustomerFocus(): void {
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active.matches(BOOKING_CUSTOMER_FIELDS)) {
+    active.blur();
+  }
+}
+
+/**
+ * Book This Transfer opens with pickup date and time under the sticky header.
+ * Return date and time follow in the same block. Name, phone and email do not
+ * take focus on arrival — that focus was scrolling them into view and hiding
+ * the date fields. A later tap on those fields still focuses them.
+ */
+export function openBookingDetailsAtSchedule(): () => void {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return () => {};
+  }
+
+  let stopped = false;
+  let userTookOver = false;
+  let glideCancel = () => {};
+  let attempts = 0;
+  let retryTimer = 0;
+  let settleTimer = 0;
+  let pointerOnCustomerField = false;
+  const root = document.documentElement;
+  const previousOverflowAnchor = root.style.overflowAnchor;
+  root.style.overflowAnchor = "none";
+
+  const realign = () => {
+    if (userTookOver) return;
+    const element = bookingScheduleScrollTarget();
+    if (!element) return;
+    dismissAutomaticCustomerFocus();
+    focusBookingAnchor(element);
+    const nextTop = computeBookTransferScrollTop(measureBookTransferHeading(element));
+    if (nextTop != null) window.scrollTo(0, nextTop);
+  };
+
+  const onPointerDown = (event: Event) => {
+    const target = event.target;
+    pointerOnCustomerField =
+      target instanceof Element && target.closest(BOOKING_CUSTOMER_FIELDS) != null;
+    if (
+      target instanceof Element &&
+      target.closest("input, textarea, select, button, a, label")
+    ) {
+      userTookOver = true;
+    }
+  };
+
+  const onUserMove = () => {
+    userTookOver = true;
+  };
+
+  const onFocusIn = (event: FocusEvent) => {
+    const fromPointer = pointerOnCustomerField;
+    pointerOnCustomerField = false;
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || !target.matches(BOOKING_CUSTOMER_FIELDS)) return;
+    if (fromPointer) return;
+    target.blur();
+    realign();
+  };
+
+  document.addEventListener("pointerdown", onPointerDown, true);
+  document.addEventListener("focusin", onFocusIn, true);
+  window.addEventListener("wheel", onUserMove, { passive: true });
+  window.addEventListener("touchstart", onUserMove, { passive: true });
+  window.addEventListener("touchmove", onUserMove, { passive: true });
+
+  const start = () => {
+    if (stopped) return;
+    dismissAutomaticCustomerFocus();
+    const element = bookingScheduleScrollTarget();
+    if (!element) {
+      if (attempts < 8) {
+        attempts += 1;
+        retryTimer = window.setTimeout(start, 50);
+      }
+      return;
+    }
+    glideCancel = scheduleBookTransferGlide(element);
+    focusBookingAnchor(element);
+    settleTimer = window.setTimeout(() => {
+      if (!stopped) realign();
+    }, QUOTE_REVEAL_SCROLL_MS + 250);
+  };
+  start();
+
+  return () => {
+    stopped = true;
+    window.clearTimeout(retryTimer);
+    window.clearTimeout(settleTimer);
+    glideCancel();
+    document.removeEventListener("pointerdown", onPointerDown, true);
+    document.removeEventListener("focusin", onFocusIn, true);
+    window.removeEventListener("wheel", onUserMove);
+    window.removeEventListener("touchstart", onUserMove);
+    window.removeEventListener("touchmove", onUserMove);
+    root.style.overflowAnchor = previousOverflowAnchor;
+  };
+}
+
 /** Map quote step number → stable section id. */
 export function quoteStepTargetId(step: QuoteStepNavTarget): BookingNavTargetId {
   if (step === 2) return "step2-travel-details";

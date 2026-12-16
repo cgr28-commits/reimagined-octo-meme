@@ -2230,9 +2230,8 @@ html:has(.cookie-consent-banner) {
   :where(html:not([data-mobile-d3])) #step2-travel-details #step2-flight-details { padding: 0.55rem 0.75rem; }
   :where(html:not([data-mobile-d3])) #step2-travel-details #step2-flight-details .quote-helper-text { font-size: 0.68rem; line-height: 1.3; margin-top: 0.3rem; }
   :where(html:not([data-mobile-d3])) #step2-travel-details #step2-flight-details input { height: 2.5rem; min-height: 2.5rem; }
-  /* Date and time were chosen on the first screen and show in the summary (Edit journey
-     changes them), so the boxes only reappear if something needs fixing. */
-  :where(html:not([data-mobile-d3])) #step2-travel-details [data-quote-schedule]:not([data-schedule-error]):not(:has(input:invalid)) { display: none; }
+  /* Pickup date and time stay on the booking step, under the heading, even when they
+     were already chosen. Hiding them opened the form on the name, phone and email fields. */
 }
 
 /* Desktop booking screen: final tightening so airport pickups with a return fit too. */
@@ -5965,8 +5964,8 @@ mark[data-suggestion-match] { background: none; color: inherit; }
   html[data-mobile-light] [data-d2-pay-lines] [data-d2-pay-total] { color: #fff !important; font-weight: 800; }
   html[data-mobile-light] [data-d2-pay-note] { margin-top: .7rem; padding-top: .65rem; border-top: 1px solid rgba(255,255,255,.14); font-size: .8rem; font-weight: 700; color: #2fbf4a !important; }
   html[data-mobile-light] [data-d2-pay-note]::before { content: "✓ "; }
-  html[data-mobile-light] [data-d2-schedule-done] > h2[data-booking-nav-heading]:first-child,
-  html[data-mobile-light] [data-d2-schedule-done] > [data-quote-schedule] { display: none !important; }
+  /* Pickup date and time stay visible on the booking step. Hiding a completed schedule
+     opened the form on the name, phone and email fields. */
   html[data-mobile-light] [data-d2="details"] :is(#step3-customer-details, #step2-flight-details, #step3-payment-actions) { counter-increment: d2card; background: #fff !important; border: 1px solid var(--d2-line) !important; border-radius: 1rem !important; padding: 1rem !important; box-shadow: 0 4px 16px rgba(7,28,56,.05); }
   html[data-mobile-light] [data-d2="details"] #step3-customer-details > p[data-booking-nav-heading],
   html[data-mobile-light] [data-d2="details"] #step2-flight-details > div:first-child > p,

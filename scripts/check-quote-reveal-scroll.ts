@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   BOOK_TRANSFER_CLEARANCE_PX,
+  chooseBookingScheduleAnchor,
   computeBookTransferScrollTop,
   computeQuoteRevealScrollTop,
   quoteRevealEaseInOut,
@@ -206,11 +207,40 @@ check("Book This Transfer uses the booking heading for the longer homepage hero 
   assert.doesNotMatch(glide, /correctAfterMs|behavior:\s*"smooth"|vibrate|quote-result-reveal/);
   const card = fs.readFileSync(path.join(root, "src/components/QuoteCard.tsx"), "utf8");
   assert.match(card, /bookTransferGlideRef\.current = true/);
-  // Mobile Design 3 stops at its progress line first; everything else keeps the original order.
-  assert.match(card, /scheduleBookTransferGlide\(\s*design3Steps \?\? introduction \?\? bookingHeading \?\? cardRef\.current \?\? step2TravelDetailsRef\.current \?\? "step2-travel-details"/);
-  assert.match(card, /const design3Steps = mobileDesign3\s*\?/);
-  assert.match(card, /presentation === "homepage" && !homepagePolish && window\.matchMedia\("\(max-width: 767px\)"\)\.matches/);
-  assert.match(card, /document\.getElementById\("homepage-booking-intro"\)/);
+  assert.match(card, /return openBookingDetailsAtSchedule\(\)/);
+  assert.doesNotMatch(
+    card,
+    /scheduleBookTransferGlide\(\s*design3Steps \?\? introduction \?\? bookingHeading/,
+  );
+  assert.match(scrollLib, /export function openBookingDetailsAtSchedule/);
+  assert.match(scrollLib, /BOOKING_CUSTOMER_FIELDS = "#name, #mobile, #email"/);
+  assert.match(scrollLib, /overflowAnchor = "none"/);
+  assert.match(scrollLib, /focus\(\{ preventScroll: true \}\)/);
+  assert.equal(
+    chooseBookingScheduleAnchor({
+      heading: { width: 280, height: 24 },
+      schedule: { width: 320, height: 120 },
+      travel: { width: 320, height: 400 },
+    }),
+    "heading",
+  );
+  assert.equal(
+    chooseBookingScheduleAnchor({
+      heading: { width: 1, height: 1 },
+      schedule: { width: 320, height: 160 },
+      travel: null,
+    }),
+    "schedule",
+    "a clipped date heading must not hide the date and time fields",
+  );
+  assert.equal(
+    chooseBookingScheduleAnchor({
+      heading: null,
+      schedule: null,
+      travel: { width: 1, height: 1 },
+    }),
+    null,
+  );
   const hero = fs.readFileSync(path.join(root, "src/components/HeroSlideshow.tsx"), "utf8");
   assert.match(hero, /id="homepage-booking-intro"/);
   assert.match(hero, /<QuoteCard\s+presentation="homepage"\s+homepagePolish/);
