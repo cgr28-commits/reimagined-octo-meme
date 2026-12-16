@@ -980,6 +980,13 @@ async function main() {
       before === 0 && again.status === 200 && hClaim ? "PASS" : "FAIL",
       `entries for that day before: ${before}; activation step HTTP ${again.status} (recorded ${again.json?.paidBookings?.claimed ?? "?"} bookings, held ${again.json?.openPaymentPages?.held ?? "?"} open pages); booking now on the ledger: ${hClaim ? `yes, ${londonTime(hClaim.startMs)} to ${londonTime(hClaim.endMs)}` : "no"}`,
     );
+    // The activation step was run twice in this test. A booking that was already on record must appear once.
+    const day5End = await claimsOn(D[5]);
+    const onRecord = day5End.filter((r) => r.stage === "confirmed");
+    const perBooking = new Map();
+    for (const r of onRecord) perBooking.set(r.paymentReference, (perBooking.get(r.paymentReference) ?? 0) + 1);
+    const most = Math.max(0, ...perBooking.values());
+    record("Running the activation step again does not duplicate bookings already on record", perBooking.size >= 1 && most === 1 ? "PASS" : "FAIL", `${perBooking.size} paid booking(s) on that day; most entries for one booking: ${most}`);
     const endMode = await modeNow();
     const endSwitch = await api("GET", "/owner/smart-journey/offers", { owner: true });
     record("Staging is left as PR #1204 would leave the live Worker: watch-only, customer offers not allowed", endMode === "shadow" && endSwitch.json?.allowedOnThisServer === false ? "PASS" : "FAIL", `mode: ${endMode}; offers allowed on this server: ${endSwitch.json?.allowedOnThisServer}`);
