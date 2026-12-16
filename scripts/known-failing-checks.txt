@@ -1,92 +1,94 @@
-# Checks that already fail on main (0490235, 16 Dec 2026). They still run; only a NEW failure fails the run.
-# Remove a line when its check passes again (the runner reports it). Measured locally; reconciled with the first CI run.
+# Checks that already fail on main, each with the failure it gives there (recorded on main 40ae45a, 16 Dec 2026,
+# twice, with identical results: node scripts/run-checks.mjs --all --record-known). A listed check counts as a
+# known failure only when it fails exactly like this; any other failure, a crash or a timeout is a new failure.
+# Re-record only on main, and review the diff: a changed line means a known-failing check now fails differently.
 # check-promo-checkout: started failing on main on 16 Dec 2026 ("This promo code has expired": a dated test fixture). Fix separately.
-scripts/check-a2a-personalised-quote.ts
-scripts/check-address-autocomplete-quota.ts
-scripts/check-address-space-typing.ts
-scripts/check-airport-fee-product-rules.ts
-scripts/check-airport-hero-images.ts
-scripts/check-approved-profitability-routes.ts
-scripts/check-bfs-bhd-surcharge-waiver.ts
-scripts/check-booking-conversion-browser.mjs
-scripts/check-booking-funnel-browser.cjs
-scripts/check-booking-meet-greet-browser.mjs
-scripts/check-bot-site-knowledge.ts
-scripts/check-business-class-quote-selector.ts
-scripts/check-checkout-loading-browser.mjs
-scripts/check-cookie-banner-browser.mjs
-scripts/check-cork-transfer-pages-browser.mjs
-scripts/check-cork-transfer-pages.ts
-scripts/check-cruise-terminal-page.ts
-scripts/check-dashboard-formula-browser.mjs
-scripts/check-deferred-quote-flights-browser.cjs
-scripts/check-deferred-quote-flights.ts
-scripts/check-desktop-homepage-layout.ts
-scripts/check-desktop-quote-enquiry.ts
-scripts/check-desktop-quote-layout.ts
-scripts/check-dublin-city-transfer-page.mjs
-scripts/check-dublin-enniskillen-corridors.ts
-scripts/check-dublin-terminal-search.ts
-scripts/check-email-logo-browser.mjs
-scripts/check-email-readability-browser.mjs
-scripts/check-executive-multiplier.ts
-scripts/check-final-correction-pass.ts
-scripts/check-global-pricing-routes.ts
-scripts/check-gps-ingestion.ts
-scripts/check-gps-session-cors.ts
-scripts/check-grand-central-station.ts
-scripts/check-greater-belfast-ireland-browser.mjs
-scripts/check-homepage-booking-browser.mjs
-scripts/check-homepage-desktop-roomy.ts
-scripts/check-homepage-field-layout.mjs
-scripts/check-homepage-hero-copy.ts
-scripts/check-homepage-hero-ctas.ts
-scripts/check-homepage-mobile-quote-ui.ts
-scripts/check-homepage-premium-cards.ts
-scripts/check-homepage-quote-height-compare.mjs
-scripts/check-hub-quote-browser.mjs
-scripts/check-ideal-postcodes.ts
-scripts/check-ireland-pickups-into-belfast.ts
-scripts/check-landing-hero-media.ts
-scripts/check-long-distance-tiers-browser.mjs
-scripts/check-mobile-quote-step-scroll.ts
-scripts/check-mobile-quote-top-spacing.ts
-scripts/check-mobile-result-action-browser.cjs
-scripts/check-no-public-from-prices.ts
-scripts/check-ots-pricing-daily.ts
-scripts/check-owner-daily-driver-layout.ts
-scripts/check-owner-dashboard-today-sections.ts
-scripts/check-owner-mobile-ui.ts
-scripts/check-owner-name-board-browser.ts
-scripts/check-payment-confirmation-browser.mjs
-scripts/check-personal-quote-codes.ts
-scripts/check-positioning-charge.ts
-scripts/check-postcode-pricing-browser.cjs
-scripts/check-postcode-release-compatibility.ts
-scripts/check-pre-xl-desktop-header.ts
-scripts/check-premium-desktop-vehicles.cjs
-scripts/check-pricing-benchmarks.ts
-scripts/check-production-worker-bindings.mjs
-scripts/check-promo-checkout.ts
-scripts/check-public-help-fabs.ts
-scripts/check-quick-quote-knocknagoney-e2e.ts
-scripts/check-quote-calculator-browser.cjs
-scripts/check-quote-daylight-contrast.ts
-scripts/check-quote-flight-booking-stage.ts
-scripts/check-quote-funnel-analytics.ts
-scripts/check-quote-party-selection.ts
-scripts/check-quote-request-recovery-browser.mjs
-scripts/check-quote-step-highlight.ts
-scripts/check-quote-tool-ux.ts
-scripts/check-receipt-release-compatibility.ts
-scripts/check-receipt-storage-rollback.ts
-scripts/check-refund-test-one-pound.ts
-scripts/check-return-leg-tracking.ts
-scripts/check-return-vehicle-stability.mjs
-scripts/check-save-my-quote-browser.mjs
-scripts/check-smart-journey-offer-browser.mjs
-scripts/check-smart-journey-real-roads.mjs
-scripts/check-station-wording-scope.ts
-scripts/check-terminal-access-browser.mjs
-scripts/check-town-landing-pages.ts
-scripts/check-whatsapp-row-external-refund.ts
+scripts/check-a2a-personalised-quote.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /# August|#-#-#/. Input: 'Hi Test,\n' + @ scripts/check-a2a-personalised-quote.ts:215
+scripts/check-address-autocomplete-quota.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /position: "absolute"/. Input: '"use client";\n' + @ scripts/check-address-autocomplete-quota.ts:74
+scripts/check-address-space-typing.ts | AssertionError [ERR_ASSERTION]: QuoteCard must sync from untrimmed display/formatted text @ scripts/check-address-space-typing.ts:34
+scripts/check-airport-fee-product-rules.ts | TypeError: Cannot read properties of undefined (reading 'removable') @ scripts/check-airport-fee-product-rules.ts:207
+scripts/check-airport-hero-images.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression <path>/. Input: 'import { SITE } from "./data";\n' + @ scripts/check-airport-hero-images.ts:99
+scripts/check-approved-profitability-routes.ts | TypeError: fetch failed @ scripts/check-approved-profitability-routes.ts:67
+scripts/check-bfs-bhd-surcharge-waiver.ts | AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: # !== # @ scripts/check-bfs-bhd-surcharge-waiver.ts:42
+scripts/check-booking-conversion-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<path>/owner-pricing-config' imported from <path>/check-booking-conversion-browser.mjs
+scripts/check-booking-funnel-browser.cjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<path>/special-date-fares' imported from <path>/owner-pricing-config.ts
+scripts/check-booking-meet-greet-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<path>/owner-pricing-config' imported from <path>/check-booking-meet-greet-browser.mjs
+scripts/check-bot-site-knowledge.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /arranged by enquiry/. Input: 'Are airport fees included? Yes where they apply — they are part of your fixed fare, not op @ scripts/check-bot-site-knowledge.ts:75
+scripts/check-business-class-quote-selector.ts | AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: #.# !== # @ scripts/check-business-class-quote-selector.ts:55
+scripts/check-checkout-loading-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-checkout-loading-browser.mjs
+scripts/check-cookie-banner-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-cookie-banner-browser.mjs
+scripts/check-cork-transfer-pages-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-cork-transfer-pages-browser.mjs
+scripts/check-cork-transfer-pages.ts | Error: ENOENT: no such file or directory, open 'out<path>/index.html' @ scripts/check-cork-transfer-pages.ts:10
+scripts/check-cruise-terminal-page.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Enquire about # Seater Minibus availability/. Input: '/** Shared Belfast cruise-terminal service page copy — used by the @ scripts/check-cruise-terminal-page.ts:57
+scripts/check-dashboard-formula-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-dashboard-formula-browser.mjs
+scripts/check-deferred-quote-flights-browser.cjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<path>/special-date-fares' imported from <path>/owner-pricing-config.ts
+scripts/check-deferred-quote-flights.ts | AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: true !== false @ scripts/check-deferred-quote-flights.ts:32
+scripts/check-desktop-homepage-layout.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression <path>/. Input: 'import Link from "next/link";\n' + @ scripts/check-desktop-homepage-layout.ts:27
+scripts/check-desktop-quote-enquiry.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /@media \(min-width: #px\) \{\s*\.desktop-enquiry-trigger \{ display: flex; \}/. Input: "/* Declared before Tailwind's la @ scripts/check-desktop-quote-enquiry.ts:33
+scripts/check-desktop-quote-layout.ts | exit 1: ✗ src<path>/page.tsx places a quote calculator outside the shared desktop layout. Build the page on HeroSlideshow, or mark its wrapper with data-desktop-split-page and add #px+ rules (see AGENTS.md → 
+scripts/check-dublin-city-transfer-page.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-dublin-city-transfer-page.mjs
+scripts/check-dublin-enniskillen-corridors.ts | AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: false !== true @ scripts/check-dublin-enniskillen-corridors.ts:115
+scripts/check-dublin-terminal-search.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /shapeDublinAirportSuggestions\([^)]*\], dublinIntent\)|shapeDublinAirportSuggestions\(collapsed, dublinIntent\)/. Input: @ scripts/check-dublin-terminal-search.ts:90
+scripts/check-email-logo-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-email-logo-browser.mjs
+scripts/check-email-readability-browser.mjs | Error: ENOENT: no such file or directory, scandir 'test-results/email-readability' @ scripts/check-email-readability-browser.mjs:7
+scripts/check-executive-multiplier.ts | AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: # !== # @ scripts/check-executive-multiplier.ts:161
+scripts/check-final-correction-pass.ts | AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: false !== true @ scripts/check-final-correction-pass.ts:247
+scripts/check-global-pricing-routes.ts | AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: # !== # @ scripts/check-global-pricing-routes.ts:122
+scripts/check-gps-ingestion.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /"X-Driver-Key":\s*driverKey/. Input: 'import {\n' + @ scripts/check-gps-ingestion.ts:167
+scripts/check-gps-session-cors.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /"X-Driver-Key":\s*driverKey/. Input: 'import {\n' + @ scripts/check-gps-session-cors.ts:38
+scripts/check-grand-central-station.ts | AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: # !== # @ scripts/check-grand-central-station.ts:23
+scripts/check-greater-belfast-ireland-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-greater-belfast-ireland-browser.mjs
+scripts/check-homepage-booking-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-homepage-booking-browser.mjs
+scripts/check-homepage-desktop-roomy.ts | AssertionError [ERR_ASSERTION]: The input was expected to not match the regular expression <path>/. Input: "/* Declared before Tailwind's layers so its !important brand overrides (tablet-d#-brand.css) @ scripts/check-homepage-desktop-roomy.ts:63
+scripts/check-homepage-field-layout.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-homepage-field-layout.mjs
+scripts/check-homepage-hero-copy.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Belfast &amp; Dublin<\/span>\{\" \"\}[\s\S]*?Airport Transfers/. Input: 'import Link from "next/link";\n' + @ scripts/check-homepage-hero-copy.ts:18
+scripts/check-homepage-hero-ctas.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Fixed-price private transfers to and from Belfast International, Belfast City and Dublin Airport\./. Input: 'import Link @ scripts/check-homepage-hero-ctas.ts:42
+scripts/check-homepage-mobile-quote-ui.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Premium, fixed-price private transfers to and from Belfast International, Belfast City and Dublin Airport\./. Input: 'im @ scripts/check-homepage-mobile-quote-ui.ts:30
+scripts/check-homepage-premium-cards.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /hidden items-center gap-# md:flex/. Input: '"use client";\n' + @ scripts/check-homepage-premium-cards.ts:59
+scripts/check-homepage-quote-height-compare.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-homepage-quote-height-compare.mjs
+scripts/check-hub-quote-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-hub-quote-browser.mjs
+scripts/check-ideal-postcodes.ts | TypeError: fetch failed @ scripts/check-ideal-postcodes.ts:13
+scripts/check-ireland-pickups-into-belfast.ts | AssertionError [ERR_ASSERTION]: no drive-charge details leak @ scripts/check-ireland-pickups-into-belfast.ts:103
+scripts/check-landing-hero-media.ts | AssertionError [ERR_ASSERTION]: src<path>/page.tsx @ scripts/check-landing-hero-media.ts:61
+scripts/check-long-distance-tiers-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-long-distance-tiers-browser.mjs
+scripts/check-mobile-quote-step-scroll.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /scheduleBookTransferGlide\(\s*step#CustomerDetailsRef\.current \?\? "step#-customer-details"/. Input: '"use client";\n'  @ scripts/check-mobile-quote-step-scroll.ts:63
+scripts/check-mobile-quote-top-spacing.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /order-# min-w-# md:order-# lg:order-#/. Input: 'import Link from "next/link";\n' + @ scripts/check-mobile-quote-top-spacing.ts:23
+scripts/check-mobile-result-action-browser.cjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<path>/special-date-fares' imported from <path>/owner-pricing-config.ts
+scripts/check-no-public-from-prices.ts | AssertionError [ERR_ASSERTION]: Forbidden public price marketing: src<path>/page.tsx matches /from\s*£\s*\d+/i @ scripts/check-no-public-from-prices.ts:79
+scripts/check-ots-pricing-daily.ts | exit 1: Summary: # pass / # fail / # error / # skipped
+scripts/check-owner-daily-driver-layout.ts | AssertionError [ERR_ASSERTION]: The input was expected to not match the regular expression <path>/. Input: '"use client";\n' + @ scripts/check-owner-daily-driver-layout.ts:206
+scripts/check-owner-dashboard-today-sections.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /setAwaitingOpen\(true\)/. Input: '"use client";\n' + @ scripts/check-owner-dashboard-today-sections.ts:583
+scripts/check-owner-mobile-ui.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Driver updates/. Input: '"use client";\n' + @ scripts/check-owner-mobile-ui.ts:82
+scripts/check-owner-name-board-browser.ts | exit 1: }
+scripts/check-payment-confirmation-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-payment-confirmation-browser.mjs
+scripts/check-personal-quote-codes.ts | AssertionError [ERR_ASSERTION]: The input was expected to not match the regular expression /voucher|coupon|promo code/i. Input: '"use client";\n' + @ scripts/check-personal-quote-codes.ts:184
+scripts/check-positioning-charge.ts | AssertionError [ERR_ASSERTION]: quick quotes (owner + WhatsApp) price the charge from server-resolved coordinates @ scripts/check-positioning-charge.ts:430
+scripts/check-postcode-pricing-browser.cjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<path>/flighty-calendar' imported from <path>/index.ts
+scripts/check-postcode-release-compatibility.ts | Error: Command failed: git archive --format=tar <sha> src shared workers<path>/src workers<path>/shared workers<path>/tsconfig.json tsconfig.json next.config.ts package.json postcss.config.mjs @ scripts/postcode-legacy-harness.cjs:46
+scripts/check-pre-xl-desktop-header.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /rounded-full border border-white\/#[\s\S]*Manage Your Booking/. Input: '"use client";\n' + @ scripts/check-pre-xl-desktop-header.ts:25
+scripts/check-premium-desktop-vehicles.cjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<path>/special-date-fares' imported from <path>/owner-pricing-config.ts
+scripts/check-pricing-benchmarks.ts | AssertionError [ERR_ASSERTION]: City Hall → BFS S: expected £#, got £# @ scripts/check-pricing-benchmarks.ts:184
+scripts/check-production-worker-bindings.mjs | AssertionError [ERR_ASSERTION]: Production configuration cannot be verified: Cloudflare read credentials unavailable @ scripts/check-production-worker-bindings.mjs:5
+scripts/check-promo-checkout.ts | AssertionError [ERR_ASSERTION]: The validation function is expected to return "true". Received false @ scripts/check-promo-checkout.ts:248
+scripts/check-public-help-fabs.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression <path>/. Input: 'import type { Metadata, Viewport } from "next";\n' + @ scripts/check-public-help-fabs.ts:59
+scripts/check-quick-quote-knocknagoney-e2e.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Valid browser OSRM metrics are priced immediately/. Input: 'import { specialFareLabel } from "..<path>/point-to-point-pr @ scripts/check-quick-quote-knocknagoney-e2e.ts:102
+scripts/check-quote-calculator-browser.cjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<path>/special-date-fares' imported from <path>/owner-pricing-config.ts
+scripts/check-quote-daylight-contrast.ts | AssertionError [ERR_ASSERTION]: only the four existing mobile payment labels retain legacy opacity @ scripts/check-quote-daylight-contrast.ts:58
+scripts/check-quote-flight-booking-stage.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /journey\.isFromAirport/. Input: '"use client";\n' + @ scripts/check-quote-flight-booking-stage.ts:77
+scripts/check-quote-funnel-analytics.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression <path>/. Input: '"use client";\n' + @ scripts/check-quote-funnel-analytics.ts:186
+scripts/check-quote-party-selection.ts | AssertionError [ERR_ASSERTION]: The input was expected to not match the regular expression /setPassengers\(#\)/. Input: '"use client";\n' + @ scripts/check-quote-party-selection.ts:38
+scripts/check-quote-request-recovery-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<path>/owner-pricing-config' imported from <path>/check-quote-request-recovery-browser.mjs
+scripts/check-quote-step-highlight.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /quoteStep >= #\s*\? "COMPLETE YOUR BOOKING"\s*: presentation === "homepage"\s*\? "Get Your Fixed Quote"/. Input: '"use c @ scripts/check-quote-step-highlight.ts:71
+scripts/check-quote-tool-ux.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Standard suitcases \(#kg\)/. Input: '"use client";\n' + @ scripts/check-quote-tool-ux.ts:59
+scripts/check-receipt-release-compatibility.ts | AssertionError [ERR_ASSERTION]: Use the pinned reviewed main checkout @ scripts/check-receipt-release-compatibility.ts:26
+scripts/check-receipt-storage-rollback.ts | AssertionError [ERR_ASSERTION]: Set PR#_BASELINE_ROOT to the reviewed main checkout @ scripts/check-receipt-storage-rollback.ts:10
+scripts/check-refund-test-one-pound.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /\/owner\/refund-test\//. Input: '"use client";\n' + @ scripts/check-refund-test-one-pound.ts:166
+scripts/check-return-leg-tracking.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression <path>/. Input: '"use client";\n' + @ scripts/check-return-leg-tracking.ts:97
+scripts/check-return-vehicle-stability.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-return-vehicle-stability.mjs
+scripts/check-save-my-quote-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<path>/special-date-fares' imported from <path>/owner-pricing-config.ts
+scripts/check-smart-journey-offer-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find module '<path>/owner-pricing-config' imported from <path>/check-smart-journey-offer-browser.mjs
+scripts/check-smart-journey-real-roads.mjs | SyntaxError [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX]: TypeScript parameter property is not supported in strip-only mode
+scripts/check-station-wording-scope.ts | AssertionError [ERR_ASSERTION]: Run GITHUB_PAGES=true npm run build first @ scripts/check-station-wording-scope.ts:7
+scripts/check-terminal-access-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-terminal-access-browser.mjs
+scripts/check-town-landing-pages.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /initialAirportCode|airportCode=\{page\.airport\.code\}/. Input: 'import type { Metadata } from "next";\n' + @ scripts/check-town-landing-pages.ts:256
+scripts/check-whatsapp-row-external-refund.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /h-# w-#/. Input: '"use client";\n' + @ scripts/check-whatsapp-row-external-refund.ts:31

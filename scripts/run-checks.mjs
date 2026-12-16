@@ -13,9 +13,16 @@
  * files), changed, or when it names a changed file in a string (checks that read source files). Changes to
  * package.json, the lockfiles, tsconfig or this runner choose every check.
  *
- * Known failures: scripts/known-failing-checks.txt lists checks that already fail on main. They are still
- * run and reported, but only a NEW failure fails this command. A known failure that now passes is reported,
- * so the list can be shortened. Targeted runs are for development only: the full run stays the release gate.
+ * Known failures: scripts/known-failing-checks.txt lists checks that already fail on main, each with the
+ * failure it gives there:   scripts/check-x.ts | AssertionError [ERR_ASSERTION]: expected # got #
+ * A listed check counts as a known failure only when it fails in exactly that way (its first error line,
+ * with digits, paths and spacing normalised). A different error, a crash without one, a timeout, or a listed
+ * check with no recorded failure is a NEW failure and fails this command. A known failure that now passes is
+ * reported, so the list can be shortened. Targeted runs are for development only: the full run stays the
+ * release gate.
+ *
+ *   node scripts/run-checks.mjs --record-known     (on main only) re-run the listed checks and record how each
+ *                                                  fails now; checks that pass are dropped from the list
  */
 import { spawn, execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -120,14 +127,42 @@ if (has("--list")) {
   process.exit(0);
 }
 
-const known = new Set(
-  existsSync(KNOWN_FILE)
-    ? readFileSync(KNOWN_FILE, "utf8")
-        .split("\n")
-        .map((l) => l.replace(/#.*/, "").trim())
-        .filter(Boolean)
-    : [],
-);
+/**
+ * How a failed run failed, normalised so the same failure gives the same signature on every run:
+ * the first error line (plus the next line when it ends with ":"), and where in the check script it was
+ * raised (file:line). Commit hashes, digits in messages, paths and spacing are normalised.
+ * A run with no error line is identified by its last line of output.
+ */
+function failureSignature(output, code) {
+  const lines = String(output ?? "").replace(/\x1b\[[0-9;]*m/g, "").split("\n").map((l) => l.trim());
+  const norm = (t) =>
+    t
+      .replace(/\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b/g, "<sha>")
+      .replace(/(?:\/[\w.@+-]+)+\/([\w.@+-]+)/g, "<path>/$1")
+      .replace(/\d+/g, "#")
+      .replace(/\s+/g, " ")
+      .slice(0, 200);
+  const at = lines.findIndex((l) => /^(?:[A-Z]\w*(?:Error|Exception)|Error)(?: \[[A-Z_]+\])?:/.test(l) && !/DeprecationWarning|ExperimentalWarning/.test(l));
+  if (at < 0) {
+    const last = [...lines].reverse().find((l) => l && !/^\[agent-proxy\]|^npm (notice|warn)/i.test(l)) ?? "";
+    return `exit ${code ?? "?"}: ${norm(last)}`;
+  }
+  let message = lines[at];
+  if (/:$/.test(message)) message += " " + (lines.slice(at + 1).find((l) => l) ?? "");
+  const where = lines.slice(at + 1).map((l) => /(scripts\/[\w.-]+\.(?:ts|tsx|mts|mjs|cjs|js)):(\d+)/.exec(l)).find(Boolean);
+  return norm(message) + (where ? ` @ ${where[1]}:${where[2]}` : "");
+}
+
+/** path -> recorded signature ("" when none is recorded: such a line protects nothing). */
+const knownLines = existsSync(KNOWN_FILE) ? readFileSync(KNOWN_FILE, "utf8").split("\n") : [];
+const known = new Map();
+for (const raw of knownLines) {
+  if (/^\s*#/.test(raw) || !raw.trim()) continue;
+  const [file, ...rest] = raw.split(" | ");
+  known.set(file.trim(), rest.join(" | ").trim());
+}
+const RECORD = has("--record-known");
+if (RECORD) list = list.filter((f) => known.has(f));
 
 function runOne(file) {
   const command = /\.(mjs|cjs)$/.test(file) ? ["node", [file]] : ["npx", ["tsx", file]];
@@ -140,10 +175,21 @@ function runOne(file) {
     const timer = setTimeout(() => child.kill("SIGKILL"), TIMEOUT_S * 1000);
     child.on("close", (code, signal) => {
       clearTimeout(timer);
-      resolve({ file, ok: code === 0, timedOut: signal === "SIGKILL", seconds: Math.round((Date.now() - started) / 1000), tail: out.trim().split("\n").slice(-25).join("\n") });
+      const timedOut = signal === "SIGKILL";
+      resolve({
+        file,
+        ok: code === 0,
+        timedOut,
+        signature: code === 0 ? "" : timedOut ? "timed out" : failureSignature(out, code),
+        seconds: Math.round((Date.now() - started) / 1000),
+        tail: out.trim().split("\n").slice(-25).join("\n"),
+      });
     });
   });
 }
+
+/** A failure is known only if the check is listed AND fails exactly as recorded (never a timeout). */
+const isKnown = (r) => !r.ok && !r.timedOut && known.has(r.file) && known.get(r.file) !== "" && known.get(r.file) === r.signature;
 
 const results = [];
 let next = 0;
@@ -153,16 +199,43 @@ await Promise.all(
       const file = list[next++];
       const r = await runOne(file);
       results.push(r);
-      const mark = r.ok ? "pass" : known.has(file) ? "fail (known)" : "FAIL";
+      const mark = r.ok ? "pass" : isKnown(r) ? "fail (known)" : "FAIL";
       console.log(`${mark.padEnd(13)} ${file} (${r.seconds}s${r.timedOut ? ", timed out" : ""})`);
     }
   }),
 );
 
+if (RECORD) {
+  const { writeFileSync } = await import("node:fs");
+  const bySig = new Map(results.filter((r) => !r.ok && !r.timedOut).map((r) => [r.file, r.signature]));
+  const out = [];
+  for (const raw of knownLines) {
+    if (/^\s*#/.test(raw) || !raw.trim()) {
+      out.push(raw);
+      continue;
+    }
+    const file = raw.split(" | ")[0].trim();
+    if (bySig.has(file)) out.push(`${file} | ${bySig.get(file)}`);
+    else console.log(`${results.find((r) => r.file === file)?.timedOut ? "timed out (not recorded)" : "passes now (dropped)"}: ${file}`);
+  }
+  writeFileSync(KNOWN_FILE, out.join("\n").replace(/\n*$/, "\n"));
+  console.log(`Recorded ${bySig.size} known failures in ${KNOWN_FILE}.`);
+  process.exit(0);
+}
+
 const failed = results.filter((r) => !r.ok);
-const fresh = failed.filter((r) => !known.has(r.file));
+const fresh = failed.filter((r) => !isKnown(r));
 const fixed = results.filter((r) => r.ok && known.has(r.file));
-for (const r of fresh) console.log(`\n── New failure: ${r.file}\n${r.tail}`);
+for (const r of fresh) {
+  const why = r.timedOut
+    ? "timed out"
+    : known.has(r.file)
+      ? known.get(r.file)
+        ? `listed as a known failure, but it failed differently.\n   expected: ${known.get(r.file)}\n   got:      ${r.signature}`
+        : "listed as a known failure with no recorded failure, so it counts as new"
+      : r.signature;
+  console.log(`\n── New failure: ${r.file} (${why})\n${r.tail}`);
+}
 console.log(
   `\n${results.length} checks run: ${results.length - failed.length} passed, ${failed.length - fresh.length} known failures, ${fresh.length} new failures.` +
     (fixed.length ? ` Now passing, can leave the known list: ${fixed.map((r) => r.file).join(", ")}.` : ""),
