@@ -84,7 +84,7 @@ import {
   type JourneyEvidencePack,
 } from "@/lib/tracking-api";
 import OwnerCancelRefundModal from "@/components/OwnerCancelRefundModal";
-import { markBookingRefundedExternally, type RefundIssueResponse } from "@/lib/refund-api";
+import { markBookingRefundedExternally, refundSentLabel, type RefundIssueResponse } from "@/lib/refund-api";
 import { remainingCashDueGbp } from "../../../shared/deposit-cash";
 import { formatGbpAmount } from "../../../shared/gbp";
 import {
@@ -1692,7 +1692,7 @@ function DriverJobCard({
         : result.alreadyRefunded
           ? "Already fully refunded"
           : result.sumUpRefunded
-            ? `Refund ${result.refundAmount ?? "issued"}`
+            ? refundSentLabel(result).replace(/^r/, "R")
             : "Action completed",
       result.cancelBooking ? "booking cancelled" : "booking remains active",
     ];

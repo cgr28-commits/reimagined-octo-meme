@@ -24,6 +24,7 @@ import {
 export const WHATSAPP_SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export type MobilePaidBooking = OwnerOpsPaidBooking & {
+  refundProgress?: import("../../../shared/refund-status").RefundProgress;
   customerName?: string;
   customerEmail?: string;
   mobileNumber?: string;

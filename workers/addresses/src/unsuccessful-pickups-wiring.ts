@@ -6,7 +6,8 @@ import { emailCentreDeps } from "./email-centre-wiring";
 import { getCalendarEvent, getGoogleAccessToken, markCalendarEventUnsuccessful, unmarkCalendarEventUnsuccessful, parseServiceAccountJson } from "./google-calendar";
 import { journeyEmailLive, sendJourneyEmailViaCentre } from "./journey-email-centre";
 import { handleRefundRequest, recordRefundFailedAtProcessor, type RefundEnv } from "./refund-handlers";
-import type { StripeRefund, UnsuccessfulPickupDeps } from "./unsuccessful-pickups";
+import { listStripeRefunds } from "./refund-status";
+import type { UnsuccessfulPickupDeps } from "./unsuccessful-pickups";
 import type { PaidBookingRecord } from "../shared/paid-booking-record";
 import { isStripePaymentIntentId, retrieveStripePaymentIntent, stripeConfigured, stripeModeFromKey } from "../shared/stripe-payments";
 import { UNSUCCESSFUL_PICKUP_EMAIL_TYPE, UNSUCCESSFUL_PICKUP_RELEVANCE } from "../shared/unsuccessful-pickup-email";
@@ -64,22 +65,6 @@ export async function stripeFactsFor(record: PaidBookingRecord, secretKey: strin
   return facts;
 }
 
-/** Every refund on this payment, as Stripe has it now. Null when Stripe can't be asked. */
-export async function stripeRefundsFor(record: PaidBookingRecord, secretKey: string | undefined): Promise<StripeRefund[] | null> {
-  if (!secretKey?.trim() || !isStripePaymentIntentId(record.transactionId)) return null;
-  const response = await fetch(`https://api.stripe.com/v1/refunds?payment_intent=${encodeURIComponent(record.transactionId!)}&limit=100`, { headers: { Authorization: `Bearer ${secretKey.trim()}` } });
-  if (!response.ok) return null;
-  const { data } = (await response.json()) as { data?: Array<{ id: string; amount: number; status: string | null; created: number; failure_reason?: string }> };
-  return (data ?? []).map((r) => ({
-    id: r.id,
-    pence: r.amount,
-    // Anything that isn't definitely finished counts as pending (Stripe also has "requires_action").
-    status: r.status === "succeeded" ? "succeeded" : r.status === "failed" || r.status === "canceled" ? "failed" : "pending",
-    createdMs: r.created * 1000,
-    reason: (words(r.failure_reason) ?? "").replace("canceled", "cancelled"),
-  }));
-}
-
 type Env = RefundEnv & DriverAccountsEnv & { STRIPE_SECRET_KEY?: string };
 
 export function buildUnsuccessfulPickupDeps(
@@ -93,7 +78,7 @@ export function buildUnsuccessfulPickupDeps(
   return {
     ...base,
     processorFacts: async (record) => stripeFactsFor(record, env.STRIPE_SECRET_KEY).catch(() => null),
-    stripeRefunds: (record) => stripeRefundsFor(record, env.STRIPE_SECRET_KEY).catch(() => null),
+    stripeRefunds: (record) => listStripeRefunds(record, env.STRIPE_SECRET_KEY).catch(() => null),
     refundFailed: (paymentReference, failed) => recordRefundFailedAtProcessor(env, paymentReference, failed),
     emailEvidence: async (record, now) =>
       listEmailsForBooking(centreEnv, [record.customerReference ?? "", record.paymentReference], record.createdAt, now.toISOString()),
