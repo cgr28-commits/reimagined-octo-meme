@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { fakeQuoteLeadCoordinatorNamespace } from './fake-quote-lead-coordinator';
 import { approvedQuoteFlightBlockers, approvedQuoteFlightRequirements, completeApprovedQuoteFlights } from '../shared/approved-quote-flights';
 import { validateUnpaidBookingRequest } from '../shared/booking-request-validation';
 import { publicVehicleRequiresPersonalQuote, defaultOwnerPricingSettings } from '../shared/owner-pricing-config';
@@ -55,7 +56,7 @@ globalThis.fetch=async (input,init)=>{
  throw new Error('Unexpected external request in isolated test: '+url);
 };
 async function main(){try{
- const env={TRACKING_STORE:store,OWNER_ACCESS_KEY:'test-owner',SUMUP_API_KEY:'test-sumup',SUMUP_MERCHANT_CODE:'test-merchant',RESEND_API_KEY:'test-resend',PUBLIC_SITE_ORIGIN:'https://www.myairporttaxini.co.uk'};
+ const env={TRACKING_STORE:store,QUOTE_LEAD_COORDINATOR:fakeQuoteLeadCoordinatorNamespace(),OWNER_ACCESS_KEY:'test-owner',SUMUP_API_KEY:'test-sumup',SUMUP_MERCHANT_CODE:'test-merchant',RESEND_API_KEY:'test-resend',PUBLIC_SITE_ORIGIN:'https://www.myairporttaxini.co.uk'};
  const created=await createA2aQuoteRequest({store,booking:booking()});
  const approved=await handleOwnerApproveA2aQuote(new Request('https://worker.example/owner/a2a-quotes/approve',{headers:{'X-Owner-Key':'test-owner'}}),env,{reference:created.reference,quotedPrice:123,validityMinutes:60});
  assert.ok('ok' in approved);if(!('ok'in approved))throw new Error(approved.error);

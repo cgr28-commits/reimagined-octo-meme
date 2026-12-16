@@ -1,5 +1,6 @@
 import { refundProgressOf } from "../shared/refund-status";
 import { cardBalanceOwnerStatusLine } from "../shared/deposit-card-balance";
+import { claimConfirmationResendWindow, CONFIRMATION_RESENT_RECENTLY_MESSAGE, type ResendWindowEnv } from "./confirmation-resend-window";
 import { buildUpdatedConfirmationBrandedEmail, UPDATED_CONFIRMATION_EMAIL_TYPE } from "../shared/updated-confirmation-branded";
 import { routeToEmailCentre, type EmailCentreEnv } from "./email-centre";
 import { sendJourneyEmailViaCentre } from "./journey-email-centre";
@@ -752,6 +753,16 @@ export async function handlePaidBookingResendRequest(
     );
   }
 
+  // Rolling 2-minute window per booking (PR #1207 review): a second tap, a retry or another device
+  // within 2 minutes of a resend sends nothing.
+  if ((await claimConfirmationResendWindow(env as ResendWindowEnv, record.paymentReference)) === "recent") {
+    return jsonResponse(
+      { error: CONFIRMATION_RESENT_RECENTLY_MESSAGE, code: "resent_recently", paymentReference: record.paymentReference, customerEmailSent: false },
+      409,
+      origin,
+    );
+  }
+
   const receipt = recordToReceipt(record);
   const trackUrl = await resolvePaidBookingTrackUrl(env.TRACKING_STORE, record);
   // Resend uses updated-confirmation template from the canonical record only
@@ -770,6 +781,7 @@ export async function handlePaidBookingResendRequest(
   const customerEmailResult: { sent: boolean; held?: boolean; error?: string; provider?: string; ownerBcc?: unknown } = routeToEmailCentre(env as unknown as EmailCentreEnv, UPDATED_CONFIRMATION_EMAIL_TYPE, { to: record.customerEmail, isTest: false })
     ? await sendJourneyEmailViaCentre(env, emailCentreDeps(env), {
         type: UPDATED_CONFIRMATION_EMAIL_TYPE,
+        // One email per claimed resend: the rolling 2-minute window above stops a second tap.
         sendKey: `updated-confirmation-resend-${record.paymentReference}-${Date.now()}`,
         to: record.customerEmail,
         toName: record.customerName,

@@ -1,4 +1,5 @@
 import { removeFlightyFlightEvents, resyncFlightyFlightEvents } from "./flighty-calendar";
+import { claimConfirmationResendWindow, CONFIRMATION_RESENT_RECENTLY_MESSAGE, type ResendWindowEnv } from "./confirmation-resend-window";
 import { calendarEventIdsForEdit } from "../shared/refund-leg-cancel";
 /**
  * Owner-only paid booking edit + automatic updated confirmation email.
@@ -732,6 +733,16 @@ export async function handlePaidBookingSendUpdatedConfirmationRequest(
     return jsonResponse(
       { error: "That booking was cancelled or refunded — confirmation not resent." },
       400,
+      origin,
+    );
+  }
+
+  // Owner manual resend: rolling 2-minute window per booking (PR #1207 review). Amendment
+  // confirmations are sent elsewhere and are never held back by this.
+  if ((await claimConfirmationResendWindow(env as ResendWindowEnv, record.paymentReference)) === "recent") {
+    return jsonResponse(
+      { error: CONFIRMATION_RESENT_RECENTLY_MESSAGE, code: "resent_recently", paymentReference: record.paymentReference, customerEmailSent: false },
+      409,
       origin,
     );
   }
