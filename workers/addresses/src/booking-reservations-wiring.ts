@@ -413,6 +413,12 @@ export async function syncManualJourneys(env: StoreEnv, commitments: SjCommitmen
   return out;
 }
 
+/** Read-only listing of the ledger for monitoring (the Smart Journey self-check). Throws if it can't be read. */
+export async function listReservationsForMonitoring(env: ReservationsEnv, fromMs: number, toMs: number) {
+  if (!env.BOOKING_RESERVATIONS) throw new Error("reservation ledger not configured");
+  return reservationLedger(env.BOOKING_RESERVATIONS).list(fromMs, toMs);
+}
+
 export type ActivationReport = {
   mode: ReservationsMode;
   dryRun: boolean;

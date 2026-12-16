@@ -6,8 +6,7 @@
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { listUpcomingPaidBookings } from "./paid-booking-store";
 import { findTrackingJobsByPaymentReference } from "./tracking-store";
-import { reservationLedger } from "./booking-reservations-do";
-import { reservationsMode, type ReservationsEnv } from "./booking-reservations-wiring";
+import { listReservationsForMonitoring, reservationsMode, type ReservationsEnv } from "./booking-reservations-wiring";
 import { offersAllowedHere, offersSwitch, type SjOffersEnv } from "./smart-journey-offers";
 import { trySendOwnerOperationalEmail, type WorkerEmailEnv } from "./worker-email";
 import { BUSINESS_MAILBOX } from "../shared/business-email";
@@ -47,7 +46,7 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
   const [bookings, switchState, listed] = await Promise.all([
     listUpcomingPaidBookings(store, { pastDays: 1, futureDays: 180, limit: 250 }),
     offersSwitch(store),
-    reservationLedger(env.BOOKING_RESERVATIONS).list(nowMs - 2 * 86_400_000, nowMs + 182 * 86_400_000),
+    listReservationsForMonitoring(env, nowMs - 2 * 86_400_000, nowMs + 182 * 86_400_000),
   ]);
   const acceptedDrivers = new Map<string, string>();
   for (const b of bookings as unknown as SelfCheckBooking[]) {
