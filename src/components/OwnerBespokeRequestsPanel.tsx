@@ -6,7 +6,7 @@
  * dashboard sign-in (header only). No second dashboard, no second login.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BESPOKE_PAYMENT_REVIEW_REASON_LABELS,
   BESPOKE_QUOTE_CATEGORY_LABELS,
@@ -257,13 +257,19 @@ function RequestDetail({ ownerKey, reference, onBack }: { ownerKey: string; refe
     void reload();
   }, [reload]);
 
+  // Set synchronously, so a fast second tap cannot start a second request before React re-renders.
+  const inFlight = useRef(false);
+  const runRef = useRef<((label: string, action: BespokeOwnerActionInput) => Promise<void>) | null>(null);
+
   /** One idempotency key per click; the button is disabled while it runs. */
   const run = useCallback(
     async (label: string, action: BespokeOwnerActionInput, confirmText?: string) => {
-      if (!request || busy) return;
+      if (!request || busy || inFlight.current) return;
       if (confirmText && !window.confirm(confirmText)) return;
+      inFlight.current = true;
       setBusy(label);
       setMessage(null);
+      let sendAgain: BespokeOwnerActionInput | null = null;
       try {
         const result = await postOwnerBespokeAction(ownerKey, {
           reference,
@@ -292,15 +298,27 @@ function RequestDetail({ ownerKey, reference, onBack }: { ownerKey: string; refe
         if (e instanceof BespokeApiError && e.code === "version_conflict") {
           setMessage({ tone: "error", text: "This request was changed elsewhere. It has been refreshed — please check and try again." });
           await reload();
+        } else if (e instanceof BespokeApiError && e.code === "identical_quote_open" && action.type === "owner_issue_quote") {
+          // The same quotation is already open with the customer: nothing was sent. Only a
+          // deliberate second confirmation sends it again.
+          setMessage({ tone: "error", text: e.message });
+          if (window.confirm(`${e.message}\n\nSend this identical quotation to the customer again anyway?`)) {
+            sendAgain = { ...action, confirmIdenticalReissue: true };
+          }
         } else {
           setMessage({ tone: "error", text: e instanceof Error ? e.message : "Action failed." });
         }
       } finally {
+        inFlight.current = false;
         setBusy(null);
       }
+      if (sendAgain) await runRef.current?.(label, sendAgain);
     },
     [busy, ownerKey, reference, reload, request],
   );
+  useEffect(() => {
+    runRef.current = run;
+  }, [run]);
 
   if (!request) {
     return (

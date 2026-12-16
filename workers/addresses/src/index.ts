@@ -6566,7 +6566,7 @@ export default {
         { ...env, TRACKING_STORE: env.TRACKING_STORE },
         body,
       );
-      if ("error" in result) return json({ error: result.error }, result.status, origin);
+      if ("error" in result) return json({ error: result.error, ...("code" in result && result.code ? { code: result.code } : {}) }, result.status, origin);
       return json(result, 200, origin);
     }
 

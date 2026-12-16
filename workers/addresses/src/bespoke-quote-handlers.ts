@@ -1369,6 +1369,7 @@ function buildOwnerAction(raw: Record<string, unknown>): BespokeQuoteAction | Ow
         validityHours: num(raw.validityHours) ?? Number.NaN,
         customerMessage: str(raw.customerMessage),
         tokenHash: "", // replaced server-side below
+        ...(raw.confirmIdenticalReissue === true ? { confirmIdenticalReissue: true } : {}),
       };
     case "resend_quote_email":
       return { type: "resend_quote_email" };

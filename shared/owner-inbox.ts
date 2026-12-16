@@ -47,6 +47,11 @@ export type InboxMessage = {
   read?: boolean;
   archived?: boolean;
   threadKey: string;
+  /**
+   * Received email that got no automatic acknowledgement because it looks like a sales pitch (or
+   * is unclear): the reason, shown to the owner so he can decide himself (16 Dec 2026).
+   */
+  autoReplyHeld?: string;
 };
 
 export type InboxThreadSummary = {

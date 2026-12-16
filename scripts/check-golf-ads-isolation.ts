@@ -53,10 +53,18 @@ const PROTECTED: Array<[string, string]> = [
   // import and one <OwnerEventJourneys /> element. Display-only; that component renders nothing
   // for golf and Business Class requests. No tracking, pricing, payment or Ads code. This is the
   // only pinned file the Events project changes; scripts/check-event-journeys.ts asserts the hook.
-  ["src/components/OwnerBespokeRequestsPanel.tsx", "5bcb8ab1d49917a95224fc8a5a0b3febe6536b63e00e2beb0070a987006495c6"],
-  // Unsuccessful pickups (draft PR, for owner approval): isTrackingJobCancelled() also skips a leg closed as an
-  // unsuccessful pickup, so it gets no reviews or reminders. No Ads, conversion, pricing or payment code changed.
-  ["workers/addresses/src/tracking-store.ts", "3e02b8d229871b3e9e9710e48ee303fc47fcb859162dc5af5b9c119c4ec4caac"],
+  // Owner-approved 16 Dec 2026 (duplicate quotation fix): the action runner blocks a second tap while a
+  // request is in flight, and an identical quotation that is still open is only sent again after a
+  // second confirmation. No tracking, pricing, payment or Ads code; scripts/check-duplicate-quote-autoreply.ts.
+  ["src/components/OwnerBespokeRequestsPanel.tsx", "a8bf16f11f44b54799df6422c004599ced2f0dc5289c9dd1c65e3599895aecd1"],
+  // tracking-store.ts carries two owner-approved changes, and the fingerprint covers both:
+  // - Unsuccessful pickups (#1195, live): isTrackingJobCancelled() also skips a leg closed as an
+  //   unsuccessful pickup, so it gets no reviews or reminders.
+  // - Booking lookup fix (#1196, draft awaiting owner approval; fingerprint approved 15 Dec): adds
+  //   sharedTrackingSearch and lets findTrackingJobsByPaymentReference take it. Same search window and
+  //   matching. Merged with main on 16 Dec: the file is main's plus exactly #1196's 27-line change.
+  // No Ads, attribution, conversion, pricing or payment code changed by either.
+  ["workers/addresses/src/tracking-store.ts", "974c1ea02e6ad5de9a1b50915fa4fbf00b8bddbfe00fffd34c5fb568fd640e4d"],
   ["shared/bfs-minimum-fare.ts", "cc7b6cb3e7db82bccd336c44edb78a29065c67e20d59a7feeb2ecb9f7622f6a5"],
   ["shared/corridor-fares.ts", "55c5e8c79e2bcf38360389ff17ed03d80efcf68bc5c471910c6101d8cf3c8129"],
   // Smart Journey Phase 0 safety fix (owner instruction, 12 Dec 2026; awaiting his review of the PR):
