@@ -296,6 +296,11 @@ export function isEligibleForReturnOffer(
   if (booking.returnJourney === true || booking.returnDate?.trim() || booking.returnTime?.trim()) {
     return { eligible: false, reason: "return_already_included" };
   }
+  // Airport collections are offered a return on an ASSUMED finish time, so a journey that never
+  // happened must be ruled out here, not only by its missing completion.
+  if (booking.operationalStatus === "unsuccessful_pickup") {
+    return { eligible: false, reason: "unsuccessful_pickup" };
+  }
   if (isInvalidatingMoneyStatus(booking.status) || booking.operationalStatus === "cancelled") {
     return { eligible: false, reason: "cancelled_or_refunded" };
   }
@@ -690,6 +695,8 @@ export function returnOfferIneligibleReasonLabel(reason: string): string {
       return "Customer booked the return separately";
     case "cancelled_or_refunded":
       return "Booking cancelled or refunded";
+    case "unsuccessful_pickup":
+      return "Unsuccessful pickup: no return offer is sent";
     case "missing_email":
       return "No valid customer email";
     case "not_airport_transfer":

@@ -83,6 +83,26 @@ function legStatusCompleted(status?: string | null): boolean {
   return status === "completed";
 }
 
+/** Nothing left to do on this leg: completed, or closed as an unsuccessful pickup. */
+function legStatusFinished(status?: string | null): boolean {
+  return status === "completed" || status === "unsuccessful_pickup";
+}
+
+/**
+ * True when every leg is finished and at least one was an unsuccessful pickup. Kept apart from
+ * bookingFullyCompleted so it can never be read as a completed (earned) journey.
+ */
+export function bookingClosedWithUnsuccessfulPickup(booking: LegAwareBooking & { operationalStatus?: string }): boolean {
+  if (booking.operationalStatus === "unsuccessful_pickup") return true;
+  const outbound = booking.outboundJourneyStatus ?? (booking.returnJourney ? undefined : booking.journeyStatus);
+  if (!booking.returnJourney) return outbound === "unsuccessful_pickup";
+  return (
+    legStatusFinished(outbound) &&
+    legStatusFinished(booking.returnJourneyStatus) &&
+    [outbound, booking.returnJourneyStatus].includes("unsuccessful_pickup")
+  );
+}
+
 /**
  * True when every journey leg that exists for this paid booking is completed.
  * Return bookings stay unfinished until BOTH outbound and return are completed.
@@ -95,6 +115,8 @@ export function bookingFullyCompleted(
   booking: LegAwareBooking,
   today = londonYmd(),
 ): boolean {
+  // A closed unsuccessful pickup is finished but never "completed", whatever the older fallbacks say.
+  if ([booking.outboundJourneyStatus, booking.returnJourneyStatus].includes("unsuccessful_pickup")) return false;
   if (booking.returnJourney) {
     const outboundCompleted = legStatusCompleted(booking.outboundJourneyStatus);
     const returnCompleted = legStatusCompleted(booking.returnJourneyStatus);
@@ -164,7 +186,7 @@ export function relevantUpcomingJourneyDate(
   today = londonYmd(),
 ): string {
   // Never advertise a leftover nextUnfinishedLegDate once the booking is done.
-  if (bookingFullyCompleted(booking, today)) {
+  if (bookingFullyCompleted(booking, today) || bookingClosedWithUnsuccessfulPickup(booking)) {
     const returnDate = booking.returnDate?.trim() ?? "";
     if (booking.returnJourney && /^\d{4}-\d{2}-\d{2}$/.test(returnDate)) {
       return returnDate;
@@ -181,13 +203,13 @@ export function relevantUpcomingJourneyDate(
   const returnDate = booking.returnDate?.trim() ?? "";
 
   if (booking.returnJourney) {
-    const outboundDone = legStatusCompleted(
+    const outboundDone = legStatusFinished(
       booking.outboundJourneyStatus ?? booking.journeyStatus,
     );
     if (!outboundDone) {
       return tripDate;
     }
-    if (!legStatusCompleted(booking.returnJourneyStatus)) {
+    if (!legStatusFinished(booking.returnJourneyStatus)) {
       return returnDate || tripDate;
     }
   }
@@ -272,6 +294,8 @@ export function journeyStatusLabel(status?: string): string {
       return "Arrived at destination";
     case "completed":
       return "Completed";
+    case "unsuccessful_pickup":
+      return "Unsuccessful pickup";
     case "stopped":
       return "Tracking stopped";
     default:
@@ -303,7 +327,7 @@ export function ownerUpcomingPrimaryJourneyActions(input: {
   }
 
   const raw = (input.journeyStatus || "idle").trim() || "idle";
-  if (raw === "completed") {
+  if (raw === "completed" || raw === "unsuccessful_pickup") {
     return [];
   }
 
@@ -372,7 +396,7 @@ export function isUpcomingWorkBooking(
   if (isOwnerOperationalTestBooking(booking)) return false;
   // refunded_active = money fully returned but journey still live — keep in upcoming.
   if (booking.status === "refunded" || booking.status === "cancelled") return false;
-  if (bookingFullyCompleted(booking)) return false;
+  if (bookingFullyCompleted(booking) || bookingClosedWithUnsuccessfulPickup(booking)) return false;
 
   const nextDate = relevantUpcomingJourneyDate(booking, today);
   if (/^\d{4}-\d{2}-\d{2}$/.test(nextDate) && nextDate < today) {
@@ -390,7 +414,7 @@ export function isCompletedWorkBooking(
 ): boolean {
   if (isOwnerOperationalTestBooking(booking)) return false;
   if (booking.status === "refunded" || booking.status === "cancelled") return true;
-  return bookingFullyCompleted(booking);
+  return bookingFullyCompleted(booking) || bookingClosedWithUnsuccessfulPickup(booking);
 }
 
 export type CompletionTimestampSource =

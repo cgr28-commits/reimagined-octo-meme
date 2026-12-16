@@ -112,6 +112,14 @@ export class RefundCoordinator implements DurableObject {
     if (!paymentReference) {
       return Response.json({ ok: false, error: "Missing paymentReference" }, { status: 400 });
     }
+    // Only Worker code can reach this address (no public route leads here). An unsuccessful pickup
+    // uses it after checking Stripe itself, so one failed attempt can't block the booking for ever.
+    if (new URL(request.url).pathname === "/release") return this.releaseFailed(String(body.idempotencyKey ?? "").trim());
+    // This store is always up to date, unlike the booking store, which can lag by a minute after a refund.
+    if (new URL(request.url).pathname === "/last") {
+      const last = await this.ctx.storage.get<StoredRefundOp>(OP_KEY);
+      return Response.json({ last: last ? { idempotencyKey: last.idempotencyKey, state: last.state, updatedAt: last.updatedAt } : null });
+    }
     if (body.confirmOwnerKeyVerified !== true) {
       return Response.json(
         {
@@ -261,6 +269,18 @@ export class RefundCoordinator implements DurableObject {
         : 502;
 
     return Response.json(result, { status });
+  }
+
+  /** Clears an attempt that ended without a result. Never one that is running or was accepted. */
+  private async releaseFailed(idempotencyKey: string): Promise<Response> {
+    const released = await this.ctx.blockConcurrencyWhile(async () => {
+      const current = await this.ctx.storage.get<StoredRefundOp>(OP_KEY);
+      if (!current || !idempotencyKey || current.idempotencyKey !== idempotencyKey) return true;
+      if (current.state === "processing" || current.state === "processor_accepted") return false;
+      if (current.state === "reconciliation_required") await this.ctx.storage.put(OP_KEY, { ...current, state: "failed", updatedAt: new Date().toISOString() });
+      return true;
+    });
+    return Response.json({ ok: released }, { status: released ? 200 : 409 });
   }
 
   private async reserveOperation(input: {

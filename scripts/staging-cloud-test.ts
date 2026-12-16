@@ -246,7 +246,8 @@ async function main() {
     expect(view.jobs.length === 1, "winner has no job");
     jobId = view.jobs[0].id;
     expect(view.jobs[0].pickup.includes("Test Street") && view.jobs[0].customerMobile === "07700900555", "winner lacks full details");
-    expect(!raw.includes("185") && !/fare|margin|quotedPrice|amountPaid/i.test(raw), "customer price reached the driver");
+    // The fare as a price (£185, 185.00, 18500 pence). A bare "185" also turns up by chance inside ids and times.
+    expect(!/£\s*185|\b185(\.00)?\b|\b18500\b/.test(raw) && !/fare|margin|quotedPrice|amountPaid/i.test(raw), "customer price reached the driver");
     const other = await call("GET", "/driver-portal/jobs", undefined, drv(b.token));
     expect(other.body.jobs.length === 0 && other.body.offers.length === 0, "other driver can see the job");
   });

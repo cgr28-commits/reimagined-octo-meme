@@ -6,7 +6,7 @@ import { DRIVER_ACCOUNT_SESSION_HEADER, request } from "@/lib/driver-accounts-ap
 
 export type Leg = "outbound" | "return";
 export type OfferMode = "fixed" | "bids" | "direct";
-export type JobStatus = "confirmed" | "on_the_way" | "arrived" | "completed" | "released" | "booking_cancelled";
+export type JobStatus = "confirmed" | "on_the_way" | "arrived" | "completed" | "released" | "booking_cancelled" | "unsuccessful_pickup";
 export type LegValues = { tripDate: string; tripTime: string; pickup: string; dropoff: string };
 export type JobChange = { id: string; status: "pending" | "cant_do" | "accepted" | "superseded"; from: LegValues; to: LegValues; createdAt: string; respondedAt: string | null };
 
@@ -75,6 +75,8 @@ export type DriverJob = {
   feePence: number; feeLabel: string; status: JobStatus; onTheWayAt: string | null; arrivedAt: string | null; completedAt: string | null;
   passengers: number | null; suitcases: number | null; vehicle: string; flightNumber: string;
   customerFirstName: string; customerMobile: string; notes: string; change: JobChange | null; nextStatus: "on_the_way" | "arrived" | "completed";
+  /** Reported as unsuccessful and waiting for the office. */
+  pickupReported?: boolean;
 };
 export type DriverPastJob = {
   id: string; leg: Leg; tripDate: string; tripTime: string; pickup: string; dropoff: string; feePence: number; feeLabel: string;
@@ -102,6 +104,7 @@ export const JOB_STATUS_LABEL: Record<JobStatus, string> = {
   completed: "Completed",
   released: "Removed by office",
   booking_cancelled: "Booking cancelled",
+  unsuccessful_pickup: "Unsuccessful pickup",
 };
 
 export const NEXT_STATUS_LABEL: Record<string, string> = { on_the_way: "On the way", arrived: "Arrived", completed: "Complete job" };

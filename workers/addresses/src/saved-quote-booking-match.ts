@@ -23,7 +23,7 @@ function sameLeg(
 /** Never suppress a different journey merely because the customer email matches. */
 export function savedQuoteMatchesConfirmedBooking(quote: SavedQuoteRecord, booking: PaidBookingRecord): boolean {
   if (!normalized(quote.customerEmail) || normalized(quote.customerEmail) !== normalized(booking.customerEmail)) return false;
-  if (isOwnerOperationalTestBooking(booking) || resolveOperationalStatus(booking) !== "confirmed") return false;
+  if (isOwnerOperationalTestBooking(booking) || resolveOperationalStatus(booking) === "cancelled") return false;
   if (!["confirmed", "partially_refunded", "refunded_active"].includes(booking.status)) return false;
   const outboundActive = !booking.cancelledLegs?.includes("outbound") && !booking.outboundCancelledAt;
   const returnActive = booking.returnJourney && !booking.cancelledLegs?.includes("return") && !booking.returnCancelledAt;

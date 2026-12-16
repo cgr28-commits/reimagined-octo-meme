@@ -94,6 +94,11 @@ function ownerJourneyLegSnapshot(job: TrackingJobRecord | null | undefined) {
   };
 }
 
+/** Nothing left to do on this leg: completed, or closed as an unsuccessful pickup. */
+function legFinished(status: string | undefined): boolean {
+  return status === "completed" || status === "unsuccessful_pickup";
+}
+
 function londonYmdNow(): string {
   return new Intl.DateTimeFormat("en-CA", {
     timeZone: "Europe/London",
@@ -282,7 +287,7 @@ export async function handlePaidBookingsListRequest(
     const byRef = new Map(bookings.map((b) => [b.paymentReference, b]));
 
     for (const job of trackJobs) {
-      if (journeyStatusOf(job) === "completed") continue;
+      if (journeyStatusOf(job) === "completed" || job.unsuccessfulPickup) continue;
       if (job.refundedAt) continue;
       const paymentReference = job.paymentReference?.trim();
       if (!paymentReference || byRef.has(paymentReference)) continue;
@@ -386,9 +391,9 @@ export async function handlePaidBookingsListRequest(
 
       // Active leg for dashboard controls: first unfinished leg (never skip past unfinished outbound).
       if (booking.returnJourney) {
-        if (outboundJourneyStatus !== "completed" && outboundJob) {
+        if (!legFinished(outboundJourneyStatus) && outboundJob) {
           job = outboundJob;
-        } else if (returnJourneyStatus !== "completed" && returnJob) {
+        } else if (!legFinished(returnJourneyStatus) && returnJob) {
           job = returnJob;
         } else if (returnJob) {
           job = returnJob;
@@ -402,8 +407,8 @@ export async function handlePaidBookingsListRequest(
       let nextUnfinishedLegDate: string | undefined = booking.tripDate;
       let nextUnfinishedLegTime: string | undefined = booking.tripTime;
       if (booking.returnJourney) {
-        const outboundDone = outboundJourneyStatus === "completed";
-        const returnDone = returnJourneyStatus === "completed";
+        const outboundDone = legFinished(outboundJourneyStatus);
+        const returnDone = legFinished(returnJourneyStatus);
         if (outboundDone && returnDone) {
           // Fully finished — do not advertise a fake "next" unfinished leg.
           nextUnfinishedLegDate = undefined;
@@ -416,8 +421,8 @@ export async function handlePaidBookingsListRequest(
           nextUnfinishedLegTime = booking.tripTime;
         }
       } else if (
-        outboundJourneyStatus === "completed" ||
-        (job && journeyStatusOf(job) === "completed")
+        legFinished(outboundJourneyStatus) ||
+        (job && legFinished(journeyStatusOf(job)))
       ) {
         nextUnfinishedLegDate = undefined;
         nextUnfinishedLegTime = undefined;
@@ -464,6 +469,8 @@ export async function handlePaidBookingsListRequest(
       if (
         booking.returnJourney &&
         !resolvedAllLegsCompleted &&
+        // An unsuccessful return leg is finished, but must never be reported as completed (earned).
+        returnJourneyStatus !== "unsuccessful_pickup" &&
         outboundJourneyStatus === "completed" &&
         (journeyStatus === "completed" || Boolean(journeyCompletedAt?.trim())) &&
         returnDayPast
@@ -614,6 +621,7 @@ export async function handlePaidBookingsListRequest(
         outboundTrackingToken: outboundJob?.token,
         returnTrackingToken: returnJob?.token,
         cancelledLegs: booking.cancelledLegs,
+        unsuccessfulPickups: booking.unsuccessfulPickups,
         outboundCancelledAt: booking.outboundCancelledAt,
         returnCancelledAt: booking.returnCancelledAt,
         calendarEventIdsByLeg: booking.calendarEventIdsByLeg,
