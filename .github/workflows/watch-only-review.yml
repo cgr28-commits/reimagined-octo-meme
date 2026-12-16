@@ -3,7 +3,13 @@ name: Watch-only review (never merged)
 # PR #1204 (shared reservations, watch-only) on the ISOLATED staging Worker only, Stripe TEST mode,
 # fictional customers. The same Worker code is deployed with reservations off (today's behaviour),
 # watch-only (what PR #1204 sets), watch-only with the ledger failing, then watch-only again.
+# The run includes a real 45-minute wait (reservation expiry), so it takes about 70 minutes.
 # The live Worker, the live site and live bookings are never touched. This branch is never merged.
+#
+# Owner notifications: the staging Worker blocks every outside address it has not been told to allow.
+# The three TEST configs allow one push service (the one the test's stand-in device is registered
+# with) through the guard's own PREVIEW_EXTRA_ALLOWED_HOSTS setting. The config staging is left with
+# at the end of the run does not. No SumUp setting is ever put on the staging Worker.
 on:
   push:
     branches: [claude/watch-only-review]
@@ -14,7 +20,7 @@ permissions:
 jobs:
   staging:
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 130
     concurrency:
       group: bespoke-preview
       cancel-in-progress: false
@@ -25,6 +31,7 @@ jobs:
       WO_CONFIG_OFF: wrangler.wo-off.generated.toml
       WO_CONFIG_SHADOW: wrangler.wo-shadow.generated.toml
       WO_CONFIG_BROKEN: wrangler.wo-broken.generated.toml
+      WO_CONFIG_FINAL: wrangler.wo-final.generated.toml
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -42,7 +49,7 @@ jobs:
           # The tester inbox and its plus-addresses (same inbox) are never shown in this log.
           for address in $(printf '%s' "${BESPOKE_PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do
             echo "::add-mask::$address"
-            for i in $(seq 1 24); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
+            for i in $(seq 1 40); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
           done
           node scripts/bespoke-preview-prepare.mjs > /dev/null
           node -e '
@@ -53,7 +60,7 @@ jobs:
             // Each test customer is a plus-address of the staging tester inbox, allowed for Stripe TEST mode on staging only.
             t = t.replace(/^(STRIPE_TEST_EMAILS|PREVIEW_EMAIL_ALLOWLIST) = "([^"]*)"$/gm, (m, k, v) => {
               const base = v.split(",").map((e) => e.trim()).filter(Boolean);
-              const extra = base.flatMap((e) => { const [u, d] = e.split("@"); return d ? Array.from({ length: 24 }, (_, i) => `${u}+wo${i + 1}@${d}`) : []; });
+              const extra = base.flatMap((e) => { const [u, d] = e.split("@"); return d ? Array.from({ length: 40 }, (_, i) => `${u}+wo${i + 1}@${d}`) : []; });
               return `${k} = "${[...base, ...extra].join(",")}"`;
             });
             if (!/^BOOKING_RESERVATIONS_MODE = "enforce"$/m.test(t) || !/^SMART_JOURNEY_OFFERS = "1"$/m.test(t)) fail("the staging config is not the one this test was written for");
@@ -64,22 +71,33 @@ jobs:
             const shadow = noOffers.replace(/^BOOKING_RESERVATIONS_MODE = "enforce"$/m, "BOOKING_RESERVATIONS_MODE = \"shadow\"");
             // Failing ledger: the binding points at a class that answers every ledger call with an error and stores nothing.
             const broken = shadow.replace(/(name = "BOOKING_RESERVATIONS"\nclass_name = ")BookingReservations(")/, "$1ConsentLedger$2");
+            // Owner notifications: the staging Worker blocks every outside address it has not been told to allow.
+            // The three TEST configs allow the one push service the test device is registered with.
+            // The config staging is left with ("final") is the plain watch-only config, without it.
+            const PUSH_HOST = "updates.push.services.mozilla.com";
+            if (/PREVIEW_EXTRA_ALLOWED_HOSTS/.test(t)) fail("the staging config already allows extra hosts");
+            const allowPush = (s) => s.replace(/^PREVIEW_ENVIRONMENT = "bespoke-preview"$/m, (m) => m + "\nPREVIEW_EXTRA_ALLOWED_HOSTS = \"" + PUSH_HOST + "\"");
+            const configs = { off: allowPush(off), shadow: allowPush(shadow), broken: allowPush(broken), final: shadow };
             const active = (s) => s.split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
-            for (const [name, s] of Object.entries({ off, shadow, broken })) {
+            for (const [name, s] of Object.entries(configs)) {
               const a = active(s);
               if (!/^account_id = "ecad568dc411e28a3e435ef40b36c2b5"$/m.test(a)) fail(name + ": not the staging account");
               if (!/^name = "reimagined-octo-meme-bespoke-preview"$/m.test(a)) fail(name + ": not the staging Worker");
               if (/SMART_JOURNEY_OFFERS/.test(a)) fail(name + ": customer offers must stay unset");
               if (/"enforce"/.test(a)) fail(name + ": enforcement must stay unset");
+              if (/SUMUP/i.test(a)) fail(name + ": no SumUp setting may be on the staging Worker");
               const modes = [...a.matchAll(/^BOOKING_RESERVATIONS_MODE = (.*)$/gm)].map((m) => m[1]);
               if (JSON.stringify(modes) !== JSON.stringify(name === "off" ? [] : ["\"shadow\""])) fail(name + ": unexpected reservations mode " + JSON.stringify(modes));
+              const hosts = [...a.matchAll(/^PREVIEW_EXTRA_ALLOWED_HOSTS = (.*)$/gm)].map((m) => m[1]);
+              if (JSON.stringify(hosts) !== JSON.stringify(name === "final" ? [] : ["\"" + PUSH_HOST + "\""])) fail(name + ": unexpected extra allowed hosts " + JSON.stringify(hosts));
             }
-            if (broken === shadow || !/name = "BOOKING_RESERVATIONS"\nclass_name = "ConsentLedger"/.test(broken)) fail("the failing-ledger config was not produced");
-            if (!/name = "BOOKING_RESERVATIONS"\nclass_name = "BookingReservations"/.test(shadow)) fail("the watch-only config lost the real ledger");
-            fs.writeFileSync(dir + process.env.WO_CONFIG_OFF, off);
-            fs.writeFileSync(dir + process.env.WO_CONFIG_SHADOW, shadow);
-            fs.writeFileSync(dir + process.env.WO_CONFIG_BROKEN, broken);
-            console.log("three staging configs written: off, watch-only, watch-only with a failing ledger");'
+            if (configs.broken === configs.shadow || !/name = "BOOKING_RESERVATIONS"\nclass_name = "ConsentLedger"/.test(configs.broken)) fail("the failing-ledger config was not produced");
+            for (const name of ["shadow", "final"]) if (!/name = "BOOKING_RESERVATIONS"\nclass_name = "BookingReservations"/.test(configs[name])) fail("the " + name + " config lost the real ledger");
+            fs.writeFileSync(dir + process.env.WO_CONFIG_OFF, configs.off);
+            fs.writeFileSync(dir + process.env.WO_CONFIG_SHADOW, configs.shadow);
+            fs.writeFileSync(dir + process.env.WO_CONFIG_BROKEN, configs.broken);
+            fs.writeFileSync(dir + process.env.WO_CONFIG_FINAL, configs.final);
+            console.log("four staging configs written: off, watch-only, watch-only with a failing ledger (all three allowing the test push service), and the plain watch-only config staging is left with");'
       - name: Deploy to the staging Worker with reservations off (staging account only)
         id: deploy
         env:
@@ -114,12 +132,12 @@ jobs:
         run: |
           for address in $(printf '%s' "${PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do
             echo "::add-mask::$address"
-            for i in $(seq 1 24); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
+            for i in $(seq 1 40); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
           done
           node scripts/preview-watch-only-e2e.mjs
-      - name: Leave the staging Worker in the watch-only state (also after a failed run)
+      - name: Leave the staging Worker in the plain watch-only state, without the test push service (also after a failed run)
         if: always()
         run: |
-          if [ -f "workers/addresses/$WO_CONFIG_SHADOW" ]; then
-            (cd workers/addresses && npx wrangler deploy -c "$WO_CONFIG_SHADOW" >/dev/null 2>&1) && echo "staging Worker: watch-only config deployed" || echo "::warning::could not redeploy the watch-only config"
+          if [ -f "workers/addresses/$WO_CONFIG_FINAL" ]; then
+            (cd workers/addresses && npx wrangler deploy -c "$WO_CONFIG_FINAL" >/dev/null 2>&1) && echo "staging Worker: plain watch-only config deployed (no extra allowed hosts)" || { echo "::error::could not redeploy the plain watch-only config"; exit 1; }
           fi

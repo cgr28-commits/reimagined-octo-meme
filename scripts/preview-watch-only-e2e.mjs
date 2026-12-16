@@ -17,6 +17,13 @@
  *   - several customers booking the same time in the same second
  *   - a cancellation, and customer amendments (to a free time and to a taken time)
  *   - the ledger failing: bookings, payments and amendments carry on, and the records catch up afterwards
+ *   - reservation expiry: a real 45-minute wait, then a new customer, a late payer and a late payer nobody clashes with
+ *   - the same customer changing their booking and starting payment again (their earlier page is replaced)
+ *   - duplicate protection: the same payment confirmed again, and the activation step run again
+ *   - a job given to another driver: accepted from the emailed link, accepted in the driver portal, taken back
+ *   - owner notifications: every notification the Worker sends in this run is received and read by a test device.
+ *     (The staging Worker blocks every outside address it has not been told to allow, so the test configs allow
+ *     the one push service the test device uses. The config staging is left with does not.)
  *
  * Safety (same rules as preview-smart-journey-e2e.mjs):
  *  - refuses any Worker except the isolated staging Worker; refuses unless it reports Stripe TEST keys;
@@ -72,10 +79,11 @@ const need = (c, m) => {
   if (!c) throw new Stop(m);
 };
 
-async function api(method, route, { body, owner, noOrigin } = {}) {
+async function api(method, route, { body, owner, noOrigin, headers: extra } = {}) {
   const headers = noOrigin ? { Accept: "application/json" } : { Accept: "application/json", Origin: SITE_ORIGIN };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (owner) headers["X-Owner-Key"] = OWNER_KEY;
+  if (extra) Object.assign(headers, extra);
   const r = await fetch(`${WORKER}${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await r.text();
   let json = null;
@@ -305,7 +313,9 @@ function startTail(which) {
   child.on("error", () => undefined);
   return tail;
 }
+const finishedLogs = [];
 const stopTail = (tail) => {
+  if (tail) finishedLogs.push(tail.text);
   try {
     tail?.child.kill("SIGTERM");
   } catch {
@@ -313,6 +323,13 @@ const stopTail = (tail) => {
   }
 };
 const reservationLogs = (tail, from = 0) => (tail ? [...tail.text.slice(from).matchAll(/\[reservations\] [^"\\]{0,300}/g)].map((m) => m[0]) : []);
+/** Everything the Worker logged while this run was listening (every deploy's log together). */
+const allLogs = (tail) => finishedLogs.join("\n") + (tail ? `\n${tail.text}` : "");
+/** Notifications the Worker tried to send and could not (the Worker logs each one). */
+const pushFailures = (text) => [...text.matchAll(/owner_push_(failed|error)[^0-9}]{0,40}(\d{3})?/g)].map((m) => (m[1] === "failed" ? `refused (${m[2] || "?"})` : "error"));
+/** Outside addresses the staging Worker's own guard refused to call (it allows only a short list). */
+const blockedCalls = (text) => [...text.matchAll(/blocked outbound call[\\",\s]+([a-z0-9.-]+)[\\",\s]+([^"\\]{0,60})/g)].map((m) => `${m[1]} (${m[2].trim()})`);
+const tally = (list) => [...new Set(list)].map((x) => `${x} × ${list.filter((y) => y === x).length}`).join(", ");
 
 /** After a deploy the old and new versions can both answer for a few seconds: wait for six answers in a row from the new one. */
 async function waitFor(what, fn, ms = 180_000) {
@@ -362,11 +379,11 @@ class PushDevice {
       const ws = protocols ? new WebSocket("wss://push.services.mozilla.com/", protocols) : new WebSocket("wss://push.services.mozilla.com/");
       this.ws = ws;
       this.closed = false;
-      this.seen = [];
-      ws.addEventListener("open", () => ws.send(JSON.stringify({ messageType: "hello", use_webpush: true, broadcasts: {} })));
+      this.seen = this.seen ?? [];
+      ws.addEventListener("open", () => ws.send(JSON.stringify({ messageType: "hello", use_webpush: true, broadcasts: {}, ...(this.uaid ? { uaid: this.uaid } : {}) })));
       ws.addEventListener("error", () => done(reject, new Error("could not connect to the push service")));
       ws.addEventListener("close", () => {
-        this.closed = true;
+        if (this.ws === ws) this.closed = true;
       });
       ws.addEventListener("message", (event) => {
         let m;
@@ -379,6 +396,12 @@ class PushDevice {
         this.seen.push(String(m.messageType ?? "?"));
         if (m.messageType === "hello") {
           if (m.status !== 200) return done(reject, new Error(`push service hello answered ${m.status}`));
+          if (this.endpoint) {
+            // Reconnecting: the push service keeps the registration (and anything sent meanwhile) under the same id.
+            if (m.uaid && this.uaid && String(m.uaid) !== this.uaid) this.lost = true;
+            return done(resolve);
+          }
+          if (m.uaid) this.uaid = String(m.uaid);
           ws.send(JSON.stringify({ messageType: "register", channelID: this.channelID, ...(vapidPublicKey ? { key: vapidPublicKey } : {}) }));
         } else if (m.messageType === "register") {
           if (m.status !== 200 || !m.pushEndpoint) return done(reject, new Error(`push service register answered ${m.status}`));
@@ -416,6 +439,15 @@ class PushDevice {
         /* ignore */
       }
       await this.connect(null, vapidPublicKey);
+    }
+  }
+  /** Connects again if the push service closed the connection (it holds undelivered notifications until then). */
+  async reopen() {
+    if (!this.closed) return;
+    try {
+      await this.connect(["push-notification"], "");
+    } catch {
+      await this.connect(null, "");
     }
   }
   /** RFC 8291 (aes128gcm): the same scheme a phone's browser uses. */
@@ -472,12 +504,13 @@ async function main() {
   };
 
   /** A new customer asks for a payment page through the API, exactly as the website does (the browser's own request is the template). */
-  const openPage = async (day, time, label) => {
-    const email = nextEmail();
+  const openPage = async (day, time, label, who = {}) => {
+    const email = who.email ?? nextEmail();
     const q = await quoteFor(day, time);
     // A separate person with their own quote and phone. (The site closes a customer's EARLIER unpaid page when the
     // same quote or the same customer starts a new payment; sharing the template's quote id would trigger that here.)
-    const own = { quoteTransactionId: `wo-${crypto.randomUUID()}`, ...(T.booking.mobileNumber ? { mobileNumber: `07700900${String(100 + customerNo)}` } : {}) };
+    // "who" repeats an earlier customer on purpose: the same person coming back with a changed booking.
+    const own = who.own ?? { quoteTransactionId: `wo-${crypto.randomUUID()}`, ...(T.booking.mobileNumber ? { mobileNumber: `07700900${String(100 + customerNo)}` } : {}) };
     const build = (accepted) => ({
       ...T,
       ...(T.quoteTransactionId ? { quoteTransactionId: own.quoteTransactionId } : {}),
@@ -487,6 +520,8 @@ async function main() {
       quoteReceipt: q.quoteReceipt,
       amount: q.amount,
       acceptedFinalAmountGbp: accepted,
+      // What the website sends when the customer goes back and pays again: the page they left behind.
+      ...(who.replaces ? { supersedesCheckoutId: who.replaces } : {}),
       booking: { ...T.booking, pickupLabel: CITY.label, dropoffLabel: NEWRY.label, passengers: 2, suitcases: 1, tripDate: day, tripTime: time, customerName: `Watch-only Test ${label}`, customerEmail: email, ...own },
     });
     let accepted = round2(Math.round(q.amount) + EXTRAS);
@@ -499,7 +534,7 @@ async function main() {
     const request = r.status === 200 && !ok && r.json?.shortNotice === true;
     const kind = ok ? "payment page" : request ? "request for the owner's decision, no payment page" : `HTTP ${r.status} ${r.json?.code ?? ""}`.trim();
     const why = request ? [r.json?.blockingPeriodLabel || (r.json?.blockingPeriodId ? "an unavailable period" : ""), r.json?.underMinimumNotice ? "under minimum notice" : "", Array.isArray(r.json?.holdReasons) && r.json.holdReasons.length ? `reasons: ${r.json.holdReasons.join(", ")}` : "", r.json?.cardHoldUrl ? "card hold offered" : "no card hold"].filter(Boolean).join("; ") : "";
-    return { ok, request, kind, why: String(why).slice(0, 160), status: r.status, code: r.json?.code ?? "", error: String(r.json?.error ?? "").slice(0, 140), checkoutId: ok ? r.json.checkoutId : "", amount: r.json?.amount ?? null, email, label, quote: q.amount };
+    return { ok, request, kind, why: String(why).slice(0, 160), status: r.status, code: r.json?.code ?? "", error: String(r.json?.error ?? "").slice(0, 140), checkoutId: ok ? r.json.checkoutId : "", amount: r.json?.amount ?? null, email, own, label, quote: q.amount };
   };
   const describe = (p) => (p.ok ? `payment page created (£${p.amount})` : p.request ? `${p.kind}${p.why ? ` (${p.why})` : ""}` : `HTTP ${p.status} ${p.code} ${p.error}`);
   const amend = async (paymentReference, customerEmail, change) => {
@@ -595,10 +630,29 @@ async function main() {
 
   /** Notifications the test device received since a moment (waits a little for delivery). Null when no device is attached. */
   const alertsSince = async (sinceMs, waitMs = 12_000) => {
-    if (!device || device.closed) return null;
+    if (!device) return null;
     await sleep(waitMs);
-    return device.closed ? null : device.since(sinceMs);
+    if (device.closed) {
+      // The push service holds undelivered notifications; they arrive when the device connects again.
+      try {
+        await device.reopen();
+        await sleep(6000);
+      } catch {
+        return null;
+      }
+    }
+    return device.lost || device.closed ? null : device.since(sinceMs);
   };
+  const NEW_BOOKING_TITLE = "New confirmed booking";
+  /** A part of the test that must never stop the parts after it (the expiry check at the end needs the whole run). */
+  const section = async (name, fn) => {
+    try {
+      await fn();
+    } catch (error) {
+      record(`${name}: this part of the test stopped early`, "FAIL", error instanceof Error ? error.message.slice(0, 300) : String(error));
+    }
+  };
+  const titled = (list, title) => (list ?? []).filter((n) => n?.title === title);
   const clash = (list) => (list ?? []).filter((n) => n?.title === CLASH_TITLE);
   const told = (list) => (list === null ? "test device not available" : list.length ? list.map((n) => `"${n.title}"${n.title === CLASH_TITLE ? ` (${String(n.body || "").replace(/^\S+\s*/, "").slice(0, 80)})` : ""}`).join(", ") : "no notification");
 
@@ -639,7 +693,7 @@ async function main() {
     CITY = await findPlace("Market Square Lisburn", /Lisburn/i);
     NEWRY = await findPlace("Hill Street Newry", /Newry/i);
 
-    // Seven test days with nothing on them (earlier runs' bookings stay in staging), all of which quote normally.
+    // Twelve test days with nothing on them (earlier runs' bookings stay in staging), all of which quote normally.
     // Kept inside the next 150 days: the activation step looks 180 days ahead.
     const existingJourneys = (await api("GET", "/owner/smart-journey/journeys", { owner: true })).json?.journeys ?? [];
     const londonDay = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(ms));
@@ -656,11 +710,11 @@ async function main() {
     const turn = free.length ? Math.floor(Date.now() / 60_000) % free.length : 0;
     const D = [];
     for (const d of [...free.slice(turn), ...free.slice(0, turn)]) {
-      if (D.length === 7) break;
+      if (D.length === 12) break;
       const q = await api("POST", "/quote/calculate", { body: quoteBody(d, "10:00") });
       if (q.status === 200 && q.json?.ok && typeof q.json.quoteReceipt === "string") D.push(d);
     }
-    need(D.length === 7, `only ${D.length} free test days were found on staging (${free.length} days had nothing on the ledger)`);
+    need(D.length === 12, `only ${D.length} free test days were found on staging (${free.length} days had nothing on the ledger)`);
 
     const PRICE_CASES = [
       { key: "10:00", day: D[1], time: "10:00" },
@@ -748,7 +802,7 @@ async function main() {
       dry.status === 200 && applied.status === 200 ? "PASS" : "FAIL",
       dry.status === 200 && applied.status === 200 ? `dry run counted ${dry.json?.paidBookings?.checked} bookings and ${dry.json?.openPaymentPages?.checked} open pages; applied: ${applied.json?.paidBookings?.claimed} recorded, ${applied.json?.openPaymentPages?.held} held` : `dry run HTTP ${dry.status}, apply HTTP ${applied.status}`,
     );
-    for (const d of D.slice(1, 6)) {
+    for (const d of [...D.slice(1, 6), ...D.slice(7)]) {
       const live = (await claimsOn(d)).filter((r) => r.live);
       need(live.length === 0, `test day ${d} is not free after the activation step (${live.length} live entries)`);
     }
@@ -760,13 +814,26 @@ async function main() {
     try {
       const status = await api("GET", "/owner/push", { owner: true });
       need(status.status === 200 && status.json?.publicKey, `owner notifications status: HTTP ${status.status}`);
+      // Test devices left by earlier runs are removed. Anything else registered on staging is left alone and counted.
+      const LABEL = "Watch-only staging test";
+      const already = Array.isArray(status.json.devices) ? status.json.devices : [];
+      for (const old of already.filter((x) => x?.label === LABEL)) await api("POST", "/owner/push/unsubscribe", { owner: true, body: { endpointId: old.endpointId } }).catch(() => undefined);
+      const others = already.filter((x) => x?.label !== LABEL).length;
       const d = new PushDevice();
-      // Registered without tying it to the Worker's key: the tied form was refused (HTTP 403) by the push service.
-      await d.start("");
-      const sub = await api("POST", "/owner/push/subscribe", { owner: true, body: { subscription: { endpoint: d.endpoint, keys: d.keys }, label: "Watch-only staging test" } });
+      // Registered the way a phone's browser does it: tied to the Worker's own notification key.
+      let tied = true;
+      try {
+        await d.start(String(status.json.publicKey));
+      } catch {
+        tied = false;
+        d.stop();
+        await d.start("");
+      }
+      const sub = await api("POST", "/owner/push/subscribe", { owner: true, body: { subscription: { endpoint: d.endpoint, keys: d.keys }, label: LABEL } });
       need(sub.status === 200, `registering the test device: HTTP ${sub.status}`);
       device = d;
       const t0 = Date.now();
+      const markPush = tail.text.length;
       let test = null;
       let got = [];
       // The Worker's stored device list can take up to a minute to show a new device: try for 100 seconds.
@@ -778,24 +845,50 @@ async function main() {
           got = device.since(t0);
         }
       }
+      const setup = `registered ${tied ? "with the Worker's notification key, as a phone's browser does" : "without the Worker's key (the keyed form was not accepted)"}; other devices registered on staging: ${others}; "New paid bookings" notifications on: ${status.json?.prefs?.bookings}`;
       if (got.length && got[0]?.title && got[0].title !== "(unreadable)") {
-        record("Test device attached: owner notifications sent by the Worker can be received and read", "PASS", `test notification received: "${got[0].title}"; "New paid bookings" notifications on: ${status.json?.prefs?.bookings}`);
+        record("Test device attached: owner notifications sent by the staging Worker are received and read", "PASS", `test notification received: "${got[0].title}"; ${setup}`);
       } else {
-        const refused = [...tail.text.matchAll(/owner_push_(?:failed|error)[^0-9]{0,24}(\d{3})?/g)].map((m) => m[1] || "error");
+        const text = tail.text.slice(markPush);
         record(
           "Test device attached, but the test notification did not arrive",
-          "INFO",
-          `last test call HTTP ${test?.status}: sent ${test?.json?.sent}, removed ${test?.json?.removed}; device connection ${d.closed ? "closed" : "open"}; messages from the push service: ${d.seen.join(", ") || "none"}; push refusals in the Worker log: ${refused.join(", ") || "none"}; alerts below are judged from the ledger's clash flag`,
+          "FAIL",
+          `last test call HTTP ${test?.status}: sent ${test?.json?.sent}, removed ${test?.json?.removed}; device connection ${d.closed ? "closed" : "open"}; messages from the push service: ${d.seen.join(", ") || "none"}; sends the Worker logged as failed: ${tally(pushFailures(text)) || "none"}; calls the staging Worker's own guard blocked: ${tally(blockedCalls(text)) || "none"}; ${setup}; alerts below are judged from the ledger's clash flag`,
         );
         await api("POST", "/owner/push/unsubscribe", { owner: true, body: { endpoint: device.endpoint } }).catch(() => undefined);
         device.stop();
         device = null;
       }
     } catch (error) {
-      record("No test device could be attached for notifications", "INFO", `${error instanceof Error ? error.message.slice(0, 160) : error}; alerts below are judged from the ledger's clash flag`);
+      record("No test device could be attached for notifications", "FAIL", `${error instanceof Error ? error.message.slice(0, 160) : error}; alerts below are judged from the ledger's clash flag`);
       device?.stop();
       device = null;
     }
+
+    // ── Reservation expiry: two unpaid pages are opened now and looked at again after their 45 minutes (see the end) ──
+    const X = await openPage(D[7], "10:00", "X");
+    const W = await openPage(D[8], "10:00", "W");
+    need(X.ok && W.ok, `the expiry test's payment pages: ${describe(X)}; ${describe(W)}`);
+    await sleep(2500);
+    const holdOf = async (day, page) => (await claimsOn(day)).find((r) => r.checkoutId && r.checkoutId === page.checkoutId);
+    const holdMinutes = (h) => (h?.expiresAtMs ? (h.expiresAtMs - h.createdAtMs) / 60_000 : null);
+    const xHold0 = await holdOf(D[7], X);
+    const wHold0 = await holdOf(D[8], W);
+    const fortyFive = (h) => h?.stage === "held" && h.live && holdMinutes(h) !== null && Math.abs(holdMinutes(h) - 45) <= 0.5;
+    record(
+      "Reservation expiry: an unpaid payment page holds its time on the ledger for 45 minutes (a 30-minute page plus 15 minutes, as enforcement would)",
+      fortyFive(xHold0) && fortyFive(wHold0) ? "PASS" : "FAIL",
+      `first page: ${xHold0 ? `${xHold0.stage}, ${holdMinutes(xHold0)?.toFixed(1) ?? "?"} minutes` : "not recorded"}; second page (another day): ${wHold0 ? `${wHold0.stage}, ${holdMinutes(wHold0)?.toFixed(1) ?? "?"} minutes` : "not recorded"}`,
+    );
+    const markY = tail.text.length;
+    const Y = await openPage(D[7], "10:00", "Y");
+    await sleep(2500);
+    const yHold0 = Y.ok ? await holdOf(D[7], Y) : null;
+    record(
+      "While that hold is live, another customer asking for the same time still gets a payment page; the ledger keeps the first customer as the holder and notes the clash",
+      Y.ok && !yHold0?.live && reservationLogs(tail, markY).filter((l) => /\] shadow /.test(l)).length === 1 ? "PASS" : "FAIL",
+      `second customer: ${describe(Y)}; on the ledger: ${yHold0 ? (yHold0.live ? "also holding" : yHold0.stage) : "not holding"}; clash notes in the Worker log: ${reservationLogs(tail, markY).filter((l) => /\] shadow /.test(l)).length}`,
+    );
 
     // ── One time, two customers with payment pages open; the LATER customer pays first ─────────
     const A = await openPage(D[1], "10:00", "A");
@@ -805,9 +898,9 @@ async function main() {
     const aHold = day1.find((r) => r.checkoutId === A.checkoutId);
     const life = aHold?.payableUntilMs ? (aHold.payableUntilMs - aHold.createdAtMs) / HOUR : null;
     if (aHold && aHold.stage === "held" && aHold.payableUntilMs == null) {
-      // A build with the watch-only timing proposal: the ledger no longer copies the real page's lifetime.
+      // The ledger does not copy the real page's lifetime (its own hold is 45 minutes): the page itself is as today.
       const open = await pageStatus(A.checkoutId);
-      record("Watch-only: the payment page itself is untouched (this build does not copy its lifetime onto the ledger; it was measured as 22 to 23 hours on the PR #1204 build)", open === "open" ? "PASS" : "FAIL", `the page is ${open}`);
+      record("Watch-only: the customer's payment page itself is untouched (the ledger keeps its own 45-minute hold and does not copy or change the page's lifetime)", open === "open" ? "PASS" : "FAIL", `the page is ${open}`);
     } else {
       record(
         "Watch-only: the payment page keeps today's lifetime (it ends 23 hours after the start of the hour it was made in, not after 30 minutes)",
@@ -873,9 +966,23 @@ async function main() {
       const b2Claim = payB2.ok ? day5.find((r) => r.stage === "confirmed" && r.paymentReference && r.paymentReference === payB2.paymentReference) ?? day5.find((r) => r.stage === "confirmed" && r.id !== a2Claim?.id) : null;
       record(
         "Two customers with pages open for one time, paying in the order they arrived: both are confirmed, and the second is flagged as a clash at the moment it becomes a double booking (that flag is what alerts the owner)",
-        payA2.ok && payB2.ok && a2Claim?.stage === "confirmed" && !a2Claim.conflict && b2Claim?.conflict && (b2Told === null || clash(b2Told).length >= 1) ? "PASS" : "FAIL",
+        payA2.ok && payB2.ok && a2Claim?.stage === "confirmed" && !a2Claim.conflict && b2Claim?.conflict && (b2Told === null || clash(b2Told).length === 1) ? "PASS" : "FAIL",
         payA2.ok && payB2.ok ? `first: ${a2Claim ? `${a2Claim.stage}${a2Claim.conflict ? ", flagged" : ", not flagged"}` : "no entry"}; second: ${b2Claim ? (b2Claim.conflict ? `flagged as a clash ("${b2Claim.conflict.reason}")` : "confirmed, NOT flagged") : "no entry"}; notifications: ${told(b2Told)}` : `${payA2.ok ? "" : payA2.error} ${payB2.ok ? "" : payB2.error}`,
       );
+      // ── Duplicate protection: the same payment is confirmed again (a reloaded confirmation page, a repeated notice) ──
+      if (payB2.ok) {
+        const tDup = Date.now();
+        const repeats = [];
+        for (let i = 0; i < 2; i++) repeats.push(await api("POST", "/payments/confirm", { body: { checkoutId: B2.checkoutId } }));
+        const dupTold = await alertsSince(tDup, 15_000);
+        day5 = await claimsOn(D[5]);
+        const b2Entries = day5.filter((r) => r.paymentReference && r.paymentReference === payB2.paymentReference && r.stage === "confirmed").length;
+        record(
+          "Duplicate protection: confirming the same payment two more times does not add a second ledger entry or send the owner anything again",
+          b2Entries === 1 && day5.filter((r) => r.stage === "confirmed").length === 2 && (dupTold === null || dupTold.length === 0) ? "PASS" : "FAIL",
+          `the repeats answered HTTP ${repeats.map((r) => r.status).join(" and ")}; ledger entries for that booking: ${b2Entries}; confirmed entries for that time: ${day5.filter((r) => r.stage === "confirmed").length}; notifications: ${told(dupTold)}`,
+        );
+      }
     } else {
       record("Two customers with pages open for one time, paying in the order they arrived", "FAIL", `first: ${describe(A2)}; second: ${describe(B2)}`);
     }
@@ -907,6 +1014,9 @@ async function main() {
       payD.ok && dClaim?.stage === "confirmed" && !dClaim.conflict && clash(dTold).length === 0 ? "PASS" : "FAIL",
       payD.ok ? `ledger: ${dClaim ? `${dClaim.stage}${dClaim.conflict ? ", flagged" : ", not flagged"}` : "no entry found"}; notifications: ${told(dTold)}` : payD.error,
     );
+    if (dTold !== null) {
+      record("…and the owner gets the usual new-booking notification, once, with no clash alert", titled(dTold, NEW_BOOKING_TITLE).length === 1 && clash(dTold).length === 0 ? "PASS" : "FAIL", `notifications: ${told(dTold)}`);
+    }
     const dRef = payD.paymentReference || dClaim?.paymentReference || "";
     const cancelBody = (actionKind) => ({ paymentReference: dRef, confirmOwnerKey: OWNER_KEY, actionKind, idempotencyKey: crypto.randomUUID(), reasonCategory: "other", ownerNotes: "Watch-only staging test" });
     // The owner's own cancellation, without a refund: this staging Worker is not set up for refunds, and the
@@ -958,6 +1068,134 @@ async function main() {
       "INFO",
       `new entry ${aNew ? (aNew.conflict ? `flagged as a clash ("${aNew.conflict.reason}")` : "confirmed, not flagged") : "not found"}; notifications: ${told(amTold)}`,
     );
+    if (amendA?.accepted && amTold !== null) {
+      record("The owner is alerted when a customer's amendment creates a clash", clash(amTold).length >= 1 ? "PASS" : "FAIL", `ledger: ${aNew?.conflict ? "flagged as a clash" : "not flagged"}; notifications: ${told(amTold)}`);
+    }
+
+    // ── The same customer changes their booking and starts payment again ─────────────────────
+    // (What the website does today: the earlier unpaid page is closed and a new one made. Here the time moves by 15 minutes.)
+    await section("The same customer changing their booking", async () => {
+    const kWho = { email: nextEmail(), own: { quoteTransactionId: `wo-${crypto.randomUUID()}`, ...(T.booking.mobileNumber ? { mobileNumber: "07700900199" } : {}) } };
+    const K1 = await openPage(D[9], "10:00", "K", kWho);
+    await sleep(2500);
+    const markK = tail.text.length;
+    const K2 = K1.ok ? await openPage(D[9], "10:15", "K", { ...kWho, replaces: K1.checkoutId }) : null;
+    await sleep(4000);
+    const k1Page = K1.ok ? await pageStatus(K1.checkoutId) : describe(K1);
+    let day9 = await claimsOn(D[9]);
+    const k1Hold = K1.ok ? day9.find((r) => r.checkoutId === K1.checkoutId) : null;
+    const k2Hold = K2?.ok ? day9.find((r) => r.checkoutId === K2.checkoutId) : null;
+    const kNotes = reservationLogs(tail, markK).filter((l) => /\] shadow /.test(l)).length;
+    record(
+      "A customer who changes their booking (10:00 → 10:15) and starts payment again gets a new payment page, and their earlier unpaid page is closed (as today)",
+      K2?.ok && k1Page !== "open" ? "PASS" : "FAIL",
+      `new page: ${K2 ? describe(K2) : `not run (${describe(K1)})`}; earlier page: ${k1Page}`,
+    );
+    record(
+      "…and on the ledger the hold moves to the new page: the replaced page no longer holds the time",
+      k2Hold?.live && !k1Hold?.live && kNotes === 0 ? "PASS" : "FAIL",
+      `replaced page: ${k1Hold ? (k1Hold.live ? "still holding the time" : k1Hold.stage) : "no entry"}; new page: ${k2Hold ? (k2Hold.live ? "holding" : k2Hold.stage) : "not recorded as holding"}; clash notes in the Worker log: ${kNotes}`,
+    );
+    const tK = Date.now();
+    const payK = K2?.ok ? await payPage(K2.checkoutId, "replace-k") : { ok: false, error: "no page", paymentReference: "" };
+    const kTold = await alertsSince(tK);
+    day9 = await claimsOn(D[9]);
+    const kPaid = payK.ok ? day9.find((r) => r.stage === "confirmed" && r.paymentReference && r.paymentReference === payK.paymentReference) ?? day9.find((r) => r.stage === "confirmed") : null;
+    record(
+      "…and when they pay, their booking is not reported as clashing with their own replaced page",
+      payK.ok && kPaid && !kPaid.conflict && clash(kTold).length === 0 ? "PASS" : "FAIL",
+      payK.ok ? `ledger: ${kPaid ? (kPaid.conflict ? `flagged as a clash ("${kPaid.conflict.reason}")` : "confirmed, not flagged") : "no entry found"}; notifications: ${told(kTold)}` : payK.error,
+    );
+    });
+
+    // ── A job given to another driver ───────────────────────────────────────────────────────
+    // A fictional driver with a saved profile. His email is a plus-address of the staging tester inbox, and the
+    // staging Worker can only email that inbox.
+    await section("A job given to another driver", async () => {
+    const DRIVER = { first: "Wotest", email: `${tUser}+wo40@${tDomain}`, mobile: "07700900140", make: "Skoda", model: "Superb", colour: "Grey", reg: "WO40 TST" };
+    const profile = await api("POST", "/driver/vehicle", { owner: true, body: { createNew: true, displayName: DRIVER.first, email: DRIVER.email, mobile: DRIVER.mobile, make: DRIVER.make, model: DRIVER.model, colour: DRIVER.colour, registration: DRIVER.reg } });
+    const profiles = (await api("GET", "/driver/vehicle/profiles", { owner: true })).json?.profiles ?? [];
+    const profileKey = String(profiles.find((p) => String(p?.displayName ?? "").toLowerCase() === DRIVER.first.toLowerCase())?.profileKey ?? "");
+    const jobFor = async (day, ref) => {
+      for (let i = 0; i < 8; i++) {
+        const r = await api("GET", `/driver/jobs?date=${day}`, { owner: true });
+        const job = (r.json?.jobs ?? []).find((j) => j?.paymentReference && j.paymentReference === ref);
+        if (job?.token) return job;
+        await sleep(4000);
+      }
+      return null;
+    };
+    const assign = (token) =>
+      api("POST", "/driver/assign", { owner: true, body: { token, driverFirstName: DRIVER.first, driverEmail: DRIVER.email, driverMobile: DRIVER.mobile, driverCarMake: DRIVER.make, driverCarModel: DRIVER.model, driverCarColour: DRIVER.colour, driverReg: DRIVER.reg, driverPayAmount: "20", ...(profileKey ? { driverProfileKey: profileKey } : {}) } });
+    const entryOf = async (day, ref) => (ref ? (await claimsOn(day)).find((r) => r.stage === "confirmed" && r.paymentReference === ref) : null);
+    const who = (e) => (e ? `driver "${e.driver}", vehicle "${e.vehicle}"` : "no entry");
+    const answer = (r) => (r ? `HTTP ${r.status}${r.json?.error ? ` (${String(r.json.error).slice(0, 90)})` : ""}` : "not run");
+    const G1 = await openPage(D[10], "10:00", "G1");
+    const payG1 = G1.ok ? await payPage(G1.checkoutId, "driver-g1") : { ok: false, error: describe(G1), paymentReference: "" };
+    const G2 = await openPage(D[11], "10:00", "G2");
+    const payG2 = G2.ok ? await payPage(G2.checkoutId, "driver-g2") : { ok: false, error: describe(G2), paymentReference: "" };
+    if (payG1.ok && payG2.ok) {
+      // (a) The driver accepts from the link in the assignment email.
+      const g1Owner = await entryOf(D[10], payG1.paymentReference);
+      const job1 = await jobFor(D[10], payG1.paymentReference);
+      const as1 = job1 ? await assign(job1.token) : null;
+      const acceptToken = as1?.json?.acceptUrl ? new URL(as1.json.acceptUrl).searchParams.get("token") || "" : "";
+      if (acceptToken.length >= 4) secrets.push(acceptToken);
+      const g1Pending = await entryOf(D[10], payG1.paymentReference);
+      const acc1 = acceptToken ? await api("POST", "/driver-accept/confirm", { body: { token: acceptToken, action: "accept" } }) : null;
+      await sleep(4000);
+      const g1Accepted = await entryOf(D[10], payG1.paymentReference);
+      const sent1 = as1?.status === 200 ? "sent" : as1?.status === 502 ? "not sent from staging (the job was still offered to the driver)" : "";
+      record(
+        "Reassignment: while the other driver has not answered yet, the job's time stays with the owner on the ledger",
+        job1 && acceptToken && g1Pending && g1Owner && g1Pending.driver === g1Owner.driver ? "PASS" : "FAIL",
+        `driver profile saved: ${answer(profile)}; job found: ${job1 ? "yes" : "no"}; offered to the driver: ${answer(as1)}${sent1 ? `, assignment email ${sent1}` : ""}; ledger: ${who(g1Pending)}`,
+      );
+      record(
+        "Reassignment: when the other driver accepts from the emailed link, the ledger moves the job's time from the owner to that driver",
+        acc1?.status === 200 && g1Accepted && g1Owner && g1Accepted.driver !== g1Owner.driver ? "PASS" : "FAIL",
+        `driver's acceptance: ${answer(acc1)}${acc1?.json?.assignmentStatus ? `, ${acc1.json.assignmentStatus}` : ""}; ledger before: ${who(g1Owner)}; after: ${who(g1Accepted)}`,
+      );
+
+      // (b) The driver accepts inside the driver portal (signed in through his own "My Jobs" link).
+      const access = acc1?.json?.portalUrl ? new URL(acc1.json.portalUrl).searchParams.get("access") || "" : "";
+      if (access.length >= 4) secrets.push(access);
+      const exchanged = access ? await api("POST", "/driver/portal/exchange", { body: { access } }) : null;
+      const session = String(exchanged?.json?.sessionToken ?? "");
+      if (session.length >= 4) secrets.push(session);
+      const g2Owner = await entryOf(D[11], payG2.paymentReference);
+      const job2 = await jobFor(D[11], payG2.paymentReference);
+      const as2 = job2 ? await assign(job2.token) : null;
+      const acc2 = session && job2 && as2 && (as2.status === 200 || as2.status === 502) ? await api("POST", "/driver/assignment", { headers: { "X-Driver-Session": session }, body: { token: job2.token, action: "accept" } }) : null;
+      await sleep(4000);
+      const g2Accepted = await entryOf(D[11], payG2.paymentReference);
+      if (acc2) {
+        record(
+          "Reassignment: when the other driver accepts in the driver portal, the ledger moves the job's time from the owner to that driver",
+          acc2.status === 200 && g2Accepted && g2Owner && g2Accepted.driver !== g2Owner.driver ? "PASS" : "FAIL",
+          `driver's acceptance: ${answer(acc2)}; ledger before: ${who(g2Owner)}; after: ${who(g2Accepted)}`,
+        );
+      } else {
+        record("Reassignment: acceptance inside the driver portal could not be tested", "INFO", `driver portal sign-in: ${access ? answer(exchanged) : "no My Jobs link was issued"}; job found: ${job2 ? "yes" : "no"}; offered to the driver: ${answer(as2)}`);
+      }
+
+      // (c) The owner takes that job back.
+      const back = job2 && acc2?.status === 200 ? await api("POST", "/driver/deassign", { owner: true, body: { token: job2.token } }) : null;
+      if (back) {
+        await sleep(4000);
+        const g2Back = await entryOf(D[11], payG2.paymentReference);
+        record(
+          "Reassignment: when the owner takes the job back, the ledger moves its time back to the owner",
+          back.status === 200 && g2Back && g2Owner && g2Back.driver === g2Owner.driver ? "PASS" : "FAIL",
+          `taking the job back: ${answer(back)}; ledger before the driver had it: ${who(g2Owner)}; while he had it: ${who(g2Accepted)}; after taking it back: ${who(g2Back)}`,
+        );
+      }
+      const others = await Promise.all([pageStatus(X.checkoutId), pageStatus(W.checkoutId)]);
+      record("Giving a job to another driver and taking it back closes no customer's payment page", others.every((x) => x === "open") ? "PASS" : "FAIL", `two other customers' open pages: ${others.join(", ")}`);
+    } else {
+      record("Reassignment could not be tested: the two test bookings did not complete", "FAIL", `${payG1.ok ? "" : payG1.error} ${payG2.ok ? "" : payG2.error}`.trim());
+    }
+    });
 
     // ══ 3. Watch-only with the ledger FAILING ════════════════════════════════════════════════
     stopTail(tail);
@@ -970,8 +1208,13 @@ async function main() {
     const mark3 = tail.text.length;
     const H = await openPage(D[4], "10:00", "H");
     record("Ledger failing: a customer still gets a payment page", H.ok ? "PASS" : "FAIL", describe(H));
+    const tH = Date.now();
     const payH = H.ok ? await payPage(H.checkoutId, "broken-h") : { ok: false, error: "no page", paymentReference: "" };
     record("Ledger failing: the payment completes and the booking is confirmed", payH.ok ? "PASS" : "FAIL", payH.ok ? `pay button "${payH.label}"; confirmation shown` : payH.error);
+    const hTold = payH.ok ? await alertsSince(tH) : null;
+    if (hTold !== null) {
+      record("Ledger failing: the owner still gets the usual new-booking notification, and nothing else", titled(hTold, NEW_BOOKING_TITLE).length === 1 && hTold.length === 1 ? "PASS" : "FAIL", `notifications: ${told(hTold)}`);
+    }
     const racers2 = await Promise.all(Array.from({ length: 4 }, (_, i) => openPage(D[4], "06:30", `HS${i + 1}`)));
     record("Ledger failing: four customers booking the same time in the same second all get payment pages", racers2.every((p) => p.ok) ? "PASS" : "FAIL", racers2.map((p) => (p.ok ? "page" : describe(p))).join(", "));
     const amendH = payH.ok ? await amend(payH.paymentReference, H.email, { tripTime: later }) : null;
@@ -987,6 +1230,8 @@ async function main() {
     tail = null;
     await deploy("shadow");
     await waitFor("the working ledger", async () => (await ledgerStatus(D[4])) === 200);
+    tail = startTail("shadow");
+    await sleep(15_000);
     let day4 = await claimsOn(D[4]);
     const before = day4.length;
     const again = await api("POST", "/owner/reservations/activation", { owner: true, body: { dryRun: false } });
@@ -1005,6 +1250,99 @@ async function main() {
     for (const r of onRecord) perBooking.set(r.paymentReference, (perBooking.get(r.paymentReference) ?? 0) + 1);
     const most = Math.max(0, ...perBooking.values());
     record("Running the activation step again does not duplicate bookings already on record", perBooking.size >= 1 && most === 1 ? "PASS" : "FAIL", `${perBooking.size} paid booking(s) on that day; most entries for one booking: ${most}`);
+
+    // ── Reservation expiry, continued: wait until the two 45-minute holds made earlier have really lapsed ──
+    const xHold1 = (await claimsOn(D[7])).find((r) => r.id === xHold0?.id);
+    const wHold1 = (await claimsOn(D[8])).find((r) => r.id === wHold0?.id);
+    const lapseAt = Math.max(xHold1?.expiresAtMs ?? 0, wHold1?.expiresAtMs ?? 0, xHold0?.expiresAtMs ?? 0, wHold0?.expiresAtMs ?? 0);
+    need(lapseAt > 0, "the expiry test's holds were not found on the ledger");
+    if (Date.now() < Math.min(xHold0?.expiresAtMs ?? 0, wHold0?.expiresAtMs ?? 0) - 30_000) {
+      const unchanged = xHold1?.expiresAtMs === xHold0?.expiresAtMs && wHold1?.expiresAtMs === wHold0?.expiresAtMs;
+      record(
+        "Nothing in this run so far (other bookings, a failing ledger, the activation step run again) lengthened or shortened those two holds",
+        unchanged && xHold1?.live && wHold1?.live ? "PASS" : "FAIL",
+        `first: ${xHold1 ? `${xHold1.stage}, ends ${londonTime(xHold1.expiresAtMs ?? 0)}` : "not found"} (was ${londonTime(xHold0?.expiresAtMs ?? 0)}); second: ${wHold1 ? `${wHold1.stage}, ends ${londonTime(wHold1.expiresAtMs ?? 0)}` : "not found"} (was ${londonTime(wHold0?.expiresAtMs ?? 0)})`,
+      );
+    }
+    const waitMs = lapseAt + 75_000 - Date.now();
+    console.log(`WAITING    ${Math.max(0, Math.ceil(waitMs / 60_000))} minutes for the 45-minute holds to lapse (they end at ${londonTime(lapseAt)} UK time)`);
+    stopTail(tail);
+    tail = null;
+    for (let left = waitMs; left > 0; left -= 240_000) {
+      await sleep(Math.min(left, 240_000));
+      // Keeps the test device's connection in use, so nothing sent during the wait is lost.
+      if (device?.closed) await device.reopen().catch(() => undefined);
+    }
+    tail = startTail("shadow");
+    await sleep(15_000);
+    const waited = Math.round((Date.now() - (xHold0?.createdAtMs ?? Date.now())) / 60_000);
+    const xLapsed = (await claimsOn(D[7])).find((r) => r.id === xHold0?.id);
+    const wLapsed = (await claimsOn(D[8])).find((r) => r.id === wHold0?.id);
+    const state = (h) => (h ? (h.live ? `${h.stage}, still holding` : `${h.stage}, no longer holding`) : "no longer listed");
+    record(`Reservation expiry: ${waited} minutes after the pages were opened, neither unpaid page holds its time on the ledger any more`, !xLapsed?.live && !wLapsed?.live ? "PASS" : "FAIL", `first: ${state(xLapsed)}; second: ${state(wLapsed)}`);
+    const pagesNow = await Promise.all([pageStatus(X.checkoutId), Y.ok ? pageStatus(Y.checkoutId) : "not made", pageStatus(W.checkoutId)]);
+    record("…and the customers' own payment pages are untouched: all still open, as today", pagesNow.every((x) => x === "open") ? "PASS" : "FAIL", `the three unpaid pages: ${pagesNow.join(", ")}`);
+
+    // A new customer asks for the time the lapsed hold used to cover.
+    const markZ = tail.text.length;
+    const Z = await openPage(D[7], "10:00", "Z");
+    await sleep(3000);
+    const zHold = Z.ok ? await holdOf(D[7], Z) : null;
+    const zNotes = reservationLogs(tail, markZ).filter((l) => /\] shadow /.test(l)).length;
+    record(
+      "After the hold lapsed, a new customer asking for that time gets a payment page and is recorded as holding it cleanly (no clash noted)",
+      Z.ok && zHold?.live && zHold.stage === "held" && zNotes === 0 ? "PASS" : "FAIL",
+      `${describe(Z)}; ledger: ${zHold ? (zHold.live ? `${zHold.stage}, holding` : zHold.stage) : "not recorded as holding"}; clash notes in the Worker log: ${zNotes}`,
+    );
+
+    // The first customer comes back and pays on the page that is still open: a late payment.
+    const tX = Date.now();
+    const payX = await payPage(X.checkoutId, "expiry-x");
+    const xTold = await alertsSince(tX);
+    const d7 = await claimsOn(D[7]);
+    const xPaid = payX.ok ? d7.find((r) => r.stage === "confirmed" && r.paymentReference && r.paymentReference === payX.paymentReference) ?? d7.find((r) => r.stage === "confirmed") : null;
+    record("A late payment is never refused: the customer whose hold lapsed can still pay and is confirmed", payX.ok && xPaid ? "PASS" : "FAIL", payX.ok ? `pay button "${payX.label}"; confirmation shown; ledger: ${xPaid ? xPaid.stage : "no entry found"}` : payX.error);
+    record(
+      "…and because another customer now holds that time, the late payment is flagged as a clash and the owner is alerted once",
+      payX.ok && xPaid?.conflict && (xTold === null || clash(xTold).length === 1) ? "PASS" : "FAIL",
+      `ledger: ${xPaid ? (xPaid.conflict ? `flagged ("${xPaid.conflict.reason}")` : "not flagged") : "no entry found"}; notifications: ${told(xTold)}`,
+    );
+
+    // A late payment for a time nobody else asked for: nothing to alert about.
+    const tW = Date.now();
+    const payW = await payPage(W.checkoutId, "expiry-w");
+    const wTold = await alertsSince(tW);
+    const d8 = await claimsOn(D[8]);
+    const wPaid = payW.ok ? d8.find((r) => r.stage === "confirmed" && r.paymentReference && r.paymentReference === payW.paymentReference) ?? d8.find((r) => r.stage === "confirmed") : null;
+    record(
+      "A late payment for a time nobody else wants is confirmed with no clash flag and no clash alert",
+      payW.ok && wPaid && !wPaid.conflict && clash(wTold).length === 0 ? "PASS" : "FAIL",
+      payW.ok ? `ledger: ${wPaid ? `${wPaid.stage}${wPaid.conflict ? `, flagged ("${wPaid.conflict.reason}")` : ", not flagged"}` : "no entry found"}; notifications: ${told(wTold)}` : payW.error,
+    );
+
+    // The new customer then pays as well: two paid bookings now share the time.
+    const tZ = Date.now();
+    const payZ = Z.ok ? await payPage(Z.checkoutId, "expiry-z") : { ok: false, error: describe(Z), paymentReference: "" };
+    const zTold = await alertsSince(tZ);
+    const d7b = await claimsOn(D[7]);
+    const zPaid = payZ.ok ? d7b.find((r) => r.stage === "confirmed" && r.paymentReference && r.paymentReference === payZ.paymentReference) : null;
+    record(
+      "What the owner is told when the new customer then pays as well (the moment two paid bookings share that time)",
+      "INFO",
+      payZ.ok ? `ledger: ${zPaid ? `${zPaid.stage}${zPaid.conflict ? `, flagged ("${zPaid.conflict.reason}")` : ", not flagged"}` : "no entry found"}; confirmed entries for that time: ${d7b.filter((r) => r.stage === "confirmed").length}; notifications: ${told(zTold)}` : payZ.error,
+    );
+
+    // ── Owner notifications over the whole run ──────────────────────────────────────────────
+    await sleep(5000);
+    const logged = allLogs(tail);
+    const failedSends = pushFailures(logged);
+    const blocked = blockedCalls(logged);
+    if (device) {
+      const titles = device.messages.map((m) => `"${m.notice?.title ?? "(unreadable)"}"`);
+      record("Owner notifications received and read by the test device in this run", titles.length && !titles.includes('"(unreadable)"') ? "PASS" : "FAIL", tally(titles) || "none");
+    }
+    record("Notifications the staging Worker tried to send and could not", failedSends.length === 0 ? "PASS" : "FAIL", failedSends.length ? tally(failedSends) : "none logged");
+    record("Outside addresses the staging Worker's own guard refused to call during this run", "INFO", blocked.length ? tally(blocked) : "none logged");
     const endMode = await modeNow();
     const endSwitch = await api("GET", "/owner/smart-journey/offers", { owner: true });
     record("Staging is left as PR #1204 would leave the live Worker: watch-only, customer offers not allowed", endMode === "shadow" && endSwitch.json?.allowedOnThisServer === false ? "PASS" : "FAIL", `mode: ${endMode}; offers allowed on this server: ${endSwitch.json?.allowedOnThisServer}`);
