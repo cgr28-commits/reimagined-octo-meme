@@ -303,7 +303,7 @@ export async function handleDriverAssignRequest(
   }
 
   if (isTrackingJobCancelled(record)) {
-    return jsonResponse({ error: "This booking has been cancelled" }, 409, origin);
+    return jsonResponse({ error: record.unsuccessfulPickup ? "This pickup was recorded as unsuccessful, so the job is closed" : "This booking has been cancelled" }, 409, origin);
   }
 
   const paidBlock = driverPayBlocksReassignment(record);
@@ -590,7 +590,7 @@ export async function handleDriverDeassignRequest(
   }
 
   if (isTrackingJobCancelled(record)) {
-    return jsonResponse({ error: "This booking has been cancelled" }, 409, origin);
+    return jsonResponse({ error: record.unsuccessfulPickup ? "This pickup was recorded as unsuccessful, so the job is closed" : "This booking has been cancelled" }, 409, origin);
   }
 
   const paidDeassignBlock = driverPayBlocksDeassignment(record);
@@ -654,7 +654,7 @@ export async function handleDriverAssignmentResponseRequest(
   }
 
   if (isTrackingJobCancelled(record)) {
-    return jsonResponse({ error: "This booking has been cancelled" }, 409, origin);
+    return jsonResponse({ error: record.unsuccessfulPickup ? "This pickup was recorded as unsuccessful, so the job is closed" : "This booking has been cancelled" }, 409, origin);
   }
 
   if (jobAssignmentStatus(record) !== "pending") {

@@ -14,6 +14,7 @@ import {
   londonWeekRangeContaining,
   londonYearRangeContaining,
 } from "./owner-financial-summary";
+import { legWasUnsuccessful, UNSUCCESSFUL_PICKUP_STATUS, type UnsuccessfulPickupMarker } from "./unsuccessful-pickup";
 import { addDaysYmd, londonYmd } from "./upcoming-jobs";
 
 export type OwnerJourneyLeg = "outbound" | "return";
@@ -58,6 +59,7 @@ export type OwnerOpsPaidBooking = {
   quoteSnapshot?: Record<string, unknown> | null;
   cancelledAt?: string;
   cancelledLegs?: Array<"outbound" | "return">;
+  unsuccessfulPickups?: UnsuccessfulPickupMarker[];
   outboundCancelledAt?: string;
   returnCancelledAt?: string;
   expressDropOffFee?: number | null;
@@ -102,8 +104,11 @@ export type OwnerOpsLeg = {
   fareKnown: boolean;
   bookingAmountGbp: number;
   awaitingPayment: boolean;
+  /** Not going ahead: cancelled, or closed as an unsuccessful pickup (see `unsuccessful`). */
   cancelled: boolean;
   completed: boolean;
+  /** Closed as an unsuccessful pickup: out of upcoming jobs, earns nothing, shown as its own outcome. */
+  unsuccessful?: boolean;
 };
 
 export type OwnerDateGroup<T> = {
@@ -522,19 +527,27 @@ export function expandOwnerPaidBookingLegs(booking: OwnerOpsPaidBooking): OwnerO
   });
   const bookingCancelled = paidBookingIsCancelled(booking);
   const awaitingPayment = isOwnerOpsAwaitingPaymentStatus(booking.status);
+  const outboundUnsuccessful =
+    booking.outboundJourneyStatus === UNSUCCESSFUL_PICKUP_STATUS || legWasUnsuccessful(booking, "outbound");
+  const returnUnsuccessful =
+    booking.returnJourneyStatus === UNSUCCESSFUL_PICKUP_STATUS || legWasUnsuccessful(booking, "return");
   const outboundLegCancelled =
+    outboundUnsuccessful ||
     bookingCancelled ||
     Boolean(booking.outboundCancelledAt?.trim()) ||
     (booking.cancelledLegs ?? []).includes("outbound");
   const returnLegCancelled =
+    returnUnsuccessful ||
     bookingCancelled ||
     Boolean(booking.returnCancelledAt?.trim()) ||
     (booking.cancelledLegs ?? []).includes("return");
   const outboundCompleted =
-    isOwnerOpsCompletedStatus(booking.outboundJourneyStatus) ||
-    (!booking.returnJourney &&
-      (isOwnerOpsCompletedStatus(booking.journeyStatus) || Boolean(booking.allLegsCompleted)));
+    !outboundUnsuccessful &&
+    (isOwnerOpsCompletedStatus(booking.outboundJourneyStatus) ||
+      (!booking.returnJourney &&
+        (isOwnerOpsCompletedStatus(booking.journeyStatus) || Boolean(booking.allLegsCompleted))));
   const returnCompleted =
+    !returnUnsuccessful &&
     Boolean(booking.returnJourney) &&
     (isOwnerOpsCompletedStatus(booking.returnJourneyStatus) ||
       (Boolean(booking.allLegsCompleted) && outboundCompleted));
@@ -559,6 +572,7 @@ export function expandOwnerPaidBookingLegs(booking: OwnerOpsPaidBooking): OwnerO
     awaitingPayment,
     cancelled: outboundLegCancelled,
     completed: outboundCompleted,
+    ...(outboundUnsuccessful ? { unsuccessful: true } : {}),
   };
 
   if (!booking.returnJourney) return [outbound];
@@ -585,6 +599,7 @@ export function expandOwnerPaidBookingLegs(booking: OwnerOpsPaidBooking): OwnerO
       awaitingPayment,
       cancelled: returnLegCancelled,
       completed: returnCompleted,
+      ...(returnUnsuccessful ? { unsuccessful: true } : {}),
     },
   ];
 }
@@ -647,11 +662,11 @@ export function selectTodayUpcomingLegs(legs: OwnerOpsLeg[], today = ownerOpsTod
     .sort((a, b) => ownerOpsPickupKey(a).localeCompare(ownerOpsPickupKey(b)) || a.reference.localeCompare(b.reference));
 }
 
-/** Every non-cancelled leg due on one calendar day, including completed journeys. */
+/** Every non-cancelled leg due on one calendar day, including completed journeys and unsuccessful pickups. */
 export function selectJobsForDate(legs: OwnerOpsLeg[], date: string): OwnerOpsLeg[] {
   const day = String(date || "").slice(0, 10);
   return legs
-    .filter((leg) => !leg.cancelled && leg.scheduledDate === day)
+    .filter((leg) => (!leg.cancelled || leg.unsuccessful) && leg.scheduledDate === day)
     .sort((a, b) => ownerOpsPickupKey(a).localeCompare(ownerOpsPickupKey(b)) || a.reference.localeCompare(b.reference));
 }
 

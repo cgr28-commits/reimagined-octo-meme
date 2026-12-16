@@ -101,7 +101,7 @@ type JobRow = {
   on_the_way_at: string | null; arrived_at: string | null; completed_at: string | null;
   arrived_lat: number | null; arrived_lng: number | null; arrived_accuracy_m: number | null;
   completed_lat: number | null; completed_lng: number | null; completed_accuracy_m: number | null;
-  released_at: string | null; release_reason: string; customer_notified_at: string | null; created_at: string;
+  released_at: string | null; release_reason: string; closed_as?: string; customer_notified_at: string | null; created_at: string;
 };
 type ChangeRow = { id: string; job_id: string; old_values: string; new_values: string; status: string; created_at: string; responded_at: string | null };
 type EscalationRow = {
@@ -249,6 +249,22 @@ export async function raiseUrgentReportEscalation(
     title: `${report.categoryLabel}: ${report.driverName}`,
     body: report.body.slice(0, 160),
   });
+}
+
+/** A driver has reported an unsuccessful pickup: alert the owner until it is acknowledged. */
+export async function raisePickupReportEscalation(
+  env: DriverAccountsEnv,
+  deps: DriverJobsDeps,
+  input: { incidentId: string; driverId: string; title: string; body: string },
+): Promise<void> {
+  if (!env.DRIVER_DB) return;
+  const ctx: Ctx = { db: env.DRIVER_DB, cors: {}, now: deps.now ?? (() => new Date()), deps };
+  await raiseEscalation(ctx, { sourceType: "job", sourceId: input.incidentId, driverId: input.driverId || null, priority: "high", title: input.title, body: input.body });
+}
+
+export async function closePickupReportEscalation(env: DriverAccountsEnv, deps: DriverJobsDeps, incidentId: string, note: string): Promise<void> {
+  if (!env.DRIVER_DB) return;
+  await closeEscalations({ db: env.DRIVER_DB, cors: {}, now: deps.now ?? (() => new Date()), deps }, "job", incidentId, note);
 }
 
 async function closeEscalations(ctx: Ctx, sourceType: string, sourceId: string, note: string): Promise<void> {
@@ -456,6 +472,7 @@ async function confirmJob(ctx: Ctx, offer: OfferRow, driver: DriverRow, feePence
   }
   const booking = await ctx.deps.getBooking(offer.booking_reference);
   if (!booking || booking.status !== "paid" || !legOf(booking, offer.leg)) throw new HttpError(409, "This booking is no longer open for a driver.");
+  if ((await unsuccessfulLegs(db)).some((u) => u.state === "closed" && u.reference === offer.booking_reference && u.leg === offer.leg)) throw new HttpError(409, "This journey has been closed.");
 
   const jobId = newId("job");
   await db.batch([
@@ -595,6 +612,20 @@ async function openEscalations(db: D1Like) {
   }));
 }
 
+/** "released" covers two endings; closed_as tells an unsuccessful pickup from a driver taken off a job. */
+function shownStatus(job: Pick<JobRow, "status" | "closed_as">): string {
+  return job.status === "released" && job.closed_as === "unsuccessful_pickup" ? "unsuccessful_pickup" : job.status;
+}
+
+/** Journeys closed as an unsuccessful pickup never need a driver again. Empty until the table exists. */
+async function unsuccessfulLegs(db: D1Like): Promise<Array<{ reference: string; leg: string; state: string }>> {
+  try {
+    return await rows(db.prepare("SELECT payment_reference AS reference, leg, state FROM unsuccessful_pickups WHERE state IN ('awaiting_review','closed')"));
+  } catch {
+    return [];
+  }
+}
+
 async function ownerJobView(ctx: Ctx, job: JobRow & { driver_name: string; driver_status: string; driver_mobile: string }, changes: ChangeRow[]) {
   // `changes` arrives oldest first (rowid order); the last one for this job is the latest.
   const latest = changes.filter((c) => c.job_id === job.id).pop();
@@ -602,7 +633,7 @@ async function ownerJobView(ctx: Ctx, job: JobRow & { driver_name: string; drive
     id: job.id, reference: job.booking_reference, leg: job.leg, driverId: job.driver_id, driverName: job.driver_name,
     driverStatus: job.driver_status, driverMobile: job.driver_mobile,
     feePence: job.fee_pence, feeLabel: feeLabel(job.fee_pence), tripDate: job.trip_date, tripTime: job.trip_time,
-    pickup: job.pickup, dropoff: job.dropoff, status: job.status,
+    pickup: job.pickup, dropoff: job.dropoff, status: shownStatus(job),
     onTheWayAt: job.on_the_way_at, arrivedAt: job.arrived_at, completedAt: job.completed_at,
     arrivedLocation: locationView(job.arrived_lat, job.arrived_lng, job.arrived_accuracy_m, job.arrived_at),
     completedLocation: locationView(job.completed_lat, job.completed_lng, job.completed_accuracy_m, job.completed_at),
@@ -670,7 +701,7 @@ async function ownerRoute(request: Request, url: URL, ctx: Ctx): Promise<Respons
     });
 
     // Paid bookings in the next 60 days with a leg that has no driver job and no open offer.
-    const taken = new Set([...jobs.filter((j) => ["confirmed", "on_the_way", "arrived", "completed"].includes(j.status)).map((j) => `${j.booking_reference}:${j.leg}`), ...offers.map((o) => `${o.booking_reference}:${o.leg}`)]);
+    const taken = new Set([...jobs.filter((j) => ["confirmed", "on_the_way", "arrived", "completed"].includes(j.status)).map((j) => `${j.booking_reference}:${j.leg}`), ...offers.map((o) => `${o.booking_reference}:${o.leg}`), ...(await unsuccessfulLegs(db)).filter((u) => u.state === "closed").map((u) => `${u.reference}:${u.leg}`)]);
     const horizon = ymd(new Date(now.getTime() + 60 * 86_400_000));
     const needsDriver: Array<Record<string, unknown>> = [];
     let bookingLookupFailed = false;
@@ -900,6 +931,7 @@ async function driverRoute(request: Request, url: URL, ctx: Ctx): Promise<Respon
     await db.prepare("UPDATE job_offer_recipients SET seen_at = ? WHERE driver_id = ? AND seen_at IS NULL AND offer_id IN (SELECT id FROM job_offers WHERE status = 'open')").bind(at, driver.id).run();
     const jobs = await rows<JobRow>(db.prepare("SELECT * FROM driver_jobs WHERE driver_id = ? ORDER BY trip_date DESC, trip_time DESC LIMIT 200").bind(driver.id));
     const changes = await rows<ChangeRow>(db.prepare("SELECT c.* FROM job_change_requests c JOIN driver_jobs j ON j.id = c.job_id WHERE j.driver_id = ? AND c.status = 'pending'").bind(driver.id));
+    const reported = new Set((await unsuccessfulLegs(db)).filter((u) => u.state === "awaiting_review").map((u) => `${u.reference}:${u.leg}`));
     const upcoming = [];
     const past = [];
     for (const job of jobs) {
@@ -907,11 +939,11 @@ async function driverRoute(request: Request, url: URL, ctx: Ctx): Promise<Respon
       const base = {
         id: job.id, leg: job.leg, tripDate: job.trip_date, tripTime: job.trip_time, pickup: job.pickup, dropoff: job.dropoff,
         // The driver's own agreed fee — the only money figure a driver ever sees.
-        feePence: job.fee_pence, feeLabel: feeLabel(job.fee_pence), status: job.status,
+        feePence: job.fee_pence, feeLabel: feeLabel(job.fee_pence), status: shownStatus(job),
         onTheWayAt: job.on_the_way_at, arrivedAt: job.arrived_at, completedAt: job.completed_at,
       };
       if (!live) {
-        past.push({ ...base, note: job.status === "released" ? "The office took you off this job." : job.status === "booking_cancelled" ? "The customer booking was cancelled." : "" });
+        past.push({ ...base, note: shownStatus(job) === "unsuccessful_pickup" ? "Closed by the office after your report. They will talk to you about your fee." : job.status === "released" ? "The office took you off this job." : job.status === "booking_cancelled" ? "The customer booking was cancelled." : "" });
         continue;
       }
       // Customer contact details are read from the booking when needed, for live jobs only.
@@ -920,6 +952,8 @@ async function driverRoute(request: Request, url: URL, ctx: Ctx): Promise<Respon
       upcoming.push({
         ...base,
         reference: job.booking_reference,
+        // Already reported as unsuccessful and waiting for the office.
+        pickupReported: reported.has(`${job.booking_reference}:${job.leg}`),
         passengers: booking?.passengers ?? null, suitcases: booking?.suitcases ?? null, vehicle: booking?.vehicle ?? "",
         flightNumber: info?.flightNumber ?? "",
         customerFirstName: booking?.customerFirstName ?? "", customerMobile: booking?.customerMobile ?? "",
@@ -1015,6 +1049,9 @@ async function driverRoute(request: Request, url: URL, ctx: Ctx): Promise<Respon
     }
     if (next === "on_the_way" && londonToUtcMs(job.trip_date, job.trip_time) - now.getTime() > 12 * 3_600_000) {
       throw new HttpError(409, "It's too early to set off for this job.");
+    }
+    if (next === "completed" && (await unsuccessfulLegs(db)).some((u) => u.reference === job.booking_reference && u.leg === job.leg)) {
+      throw new HttpError(409, "You reported this pickup as unsuccessful. The office is reviewing it.");
     }
     // Location is optional evidence: the status always updates, with or without it.
     const loc = (body.location ?? null) as { lat?: unknown; lng?: unknown; accuracy?: unknown } | null;

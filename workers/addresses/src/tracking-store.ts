@@ -567,8 +567,12 @@ export async function cancelTrackingJob(store: KVNamespace, token: string): Prom
   return true;
 }
 
+/**
+ * The journey is not going ahead: refunded / cancelled, or closed as an unsuccessful pickup. Every
+ * follow-up that skips cancelled jobs (reviews, reminders, flight checks, driver pay) skips both.
+ */
 export function isTrackingJobCancelled(record: TrackingJobRecord): boolean {
-  return Boolean(record.refundedAt?.trim());
+  return Boolean(record.refundedAt?.trim()) || Boolean(record.unsuccessfulPickup);
 }
 
 export { selectTrackingJobsForRefundMark };
