@@ -586,6 +586,17 @@ export async function handleBookingJobAssignDriverRequest(
   if (!synced.ok) {
     return jsonResponse({ error: synced.error }, 409, origin);
   }
+  // Shared reservations (Stage 2c): until the new driver accepts, the whole booking is the owner's
+  // time (also when it was another driver's before this change). Never blocks the assignment.
+  try {
+    const stored = await getPaidBookingRecord(env.TRACKING_STORE, updated.paymentReference || updated.id);
+    if (stored) {
+      const { jobReturnedToOwner } = await import("./booking-reservations-wiring");
+      for (const leg of ["outbound", "return"] as const) await jobReturnedToOwner(env as never, stored, leg);
+    }
+  } catch {
+    // Fail-open: the assignment stands.
+  }
 
   const acceptUrl = `${siteUrl(env).replace(/\/$/, "")}/driver-accept/?token=${encodeURIComponent(acceptToken)}`;
   let portalUrl: string | undefined;
@@ -742,6 +753,24 @@ export async function handleDriverAcceptConfirmRequest(
 
   const accepted = acceptedJob as BookingJobRecord | null;
   if (action === "accept" && accepted) {
+    // Shared reservations (Stage 2c): a job accepted from the emailed link is that driver's time,
+    // not the owner's (the same step as an acceptance inside the driver portal). A whole-booking
+    // assignment moves both legs. Never blocks the driver's accept.
+    const acceptedBy = accepted.driverFirstName?.trim();
+    const acceptedRef = (accepted.paymentReference || accepted.id || "").trim();
+    if (acceptedBy && acceptedRef) {
+      try {
+        const paidRecord = await getPaidBookingRecord(store, acceptedRef);
+        if (paidRecord) {
+          const { driverAssigned } = await import("./booking-reservations-wiring");
+          for (const leg of accepted.assignedLeg ? [accepted.assignedLeg] : (["outbound", "return"] as const)) {
+            await driverAssigned(env as never, paidRecord, leg === "return" ? "return" : "outbound", acceptedBy);
+          }
+        }
+      } catch {
+        // Fail-open: the driver's acceptance stands.
+      }
+    }
     // Email the customer their driver's first name, mobile and partial reg.
     // Never blocks the driver's accept: failures are logged only.
     // Describe the leg that was assigned (a return booking's booking job holds the outbound details).
