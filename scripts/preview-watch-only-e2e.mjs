@@ -466,15 +466,19 @@ async function main() {
   const openPage = async (day, time, label) => {
     const email = nextEmail();
     const q = await quoteFor(day, time);
+    // A separate person with their own quote and phone. (The site closes a customer's EARLIER unpaid page when the
+    // same quote or the same customer starts a new payment; sharing the template's quote id would trigger that here.)
+    const own = { quoteTransactionId: `wo-${crypto.randomUUID()}`, ...(T.booking.mobileNumber ? { mobileNumber: `07700900${String(100 + customerNo)}` } : {}) };
     const build = (accepted) => ({
       ...T,
+      ...(T.quoteTransactionId ? { quoteTransactionId: own.quoteTransactionId } : {}),
       pickupPlaceId: CITY.placeId,
       dropoffPlaceId: NEWRY.placeId,
       smartJourneyOffer: undefined,
       quoteReceipt: q.quoteReceipt,
       amount: q.amount,
       acceptedFinalAmountGbp: accepted,
-      booking: { ...T.booking, pickupLabel: CITY.label, dropoffLabel: NEWRY.label, passengers: 2, suitcases: 1, tripDate: day, tripTime: time, customerName: `Watch-only Test ${label}`, customerEmail: email },
+      booking: { ...T.booking, pickupLabel: CITY.label, dropoffLabel: NEWRY.label, passengers: 2, suitcases: 1, tripDate: day, tripTime: time, customerName: `Watch-only Test ${label}`, customerEmail: email, ...own },
     });
     let accepted = round2(Math.round(q.amount) + EXTRAS);
     let r = await api("POST", "/payments", { body: build(accepted) });
@@ -747,11 +751,16 @@ async function main() {
       need(sub.status === 200, `registering the test device: HTTP ${sub.status}`);
       device = d;
       const t0 = Date.now();
-      const test = await api("POST", "/owner/push/test", { owner: true, body: {} });
+      let test = null;
       let got = [];
-      for (let i = 0; i < 15 && !got.length; i++) {
-        await sleep(2000);
-        got = device.since(t0);
+      // The Worker's stored device list can take up to a minute to show a new device: try for 100 seconds.
+      for (let attempt = 0; attempt < 7 && !got.length; attempt++) {
+        if (attempt) await sleep(10_000);
+        test = await api("POST", "/owner/push/test", { owner: true, body: {} });
+        for (let i = 0; i < 3 && !got.length; i++) {
+          await sleep(2000);
+          got = device.since(t0);
+        }
       }
       if (got.length && got[0]?.title && got[0].title !== "(unreadable)") {
         record("Test device attached: owner notifications sent by the Worker can be received and read", "PASS", `test notification received: "${got[0].title}"; "New paid bookings" notifications on: ${status.json?.prefs?.bookings}`);
@@ -760,7 +769,7 @@ async function main() {
         record(
           "Test device attached, but the test notification did not arrive",
           "INFO",
-          `test call HTTP ${test.status}: sent ${test.json?.sent}, removed ${test.json?.removed}; device connection ${d.closed ? "closed" : "open"}; messages from the push service: ${d.seen.join(", ") || "none"}; push refusals in the Worker log: ${refused.join(", ") || "none"}; alerts below are judged from the ledger's clash flag`,
+          `last test call HTTP ${test?.status}: sent ${test?.json?.sent}, removed ${test?.json?.removed}; device connection ${d.closed ? "closed" : "open"}; messages from the push service: ${d.seen.join(", ") || "none"}; push refusals in the Worker log: ${refused.join(", ") || "none"}; alerts below are judged from the ledger's clash flag`,
         );
         await api("POST", "/owner/push/unsubscribe", { owner: true, body: { endpoint: device.endpoint } }).catch(() => undefined);
         device.stop();
