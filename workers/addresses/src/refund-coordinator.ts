@@ -17,8 +17,11 @@
  * Email/calendar failures must never allow another monetary refund.
  */
 
+import { refreshBookingRefunds } from "./refund-status";
 import { configureStripe } from "../shared/stripe-payments";
 import {
+  tellOwnerRefundFailed,
+  releaseHeldRefundEmail,
   processBookingRefundOrCancel,
   type ProcessRefundOptions,
   type RefundIssueResult,
@@ -120,6 +123,7 @@ export class RefundCoordinator implements DurableObject {
       const last = await this.ctx.storage.get<StoredRefundOp>(OP_KEY);
       return Response.json({ last: last ? { idempotencyKey: last.idempotencyKey, state: last.state, updatedAt: last.updatedAt } : null });
     }
+    if (new URL(request.url).pathname === "/refresh") return this.refreshStatus(paymentReference);
     if (body.confirmOwnerKeyVerified !== true) {
       return Response.json(
         {
@@ -269,6 +273,36 @@ export class RefundCoordinator implements DurableObject {
         : 502;
 
     return Response.json(result, { status });
+  }
+
+  private refreshing: Promise<Response> | null = null;
+  /** Checks refunds with Stripe, one check at a time, never while a refund is being sent. Sends nothing. */
+  private async refreshStatus(paymentReference: string): Promise<Response> {
+    const op = await this.ctx.storage.get<StoredRefundOp>(OP_KEY);
+    if (op?.state === "processing") return Response.json({ error: "busy" }, { status: 409 });
+    this.refreshing ??= (async () => {
+      const result = await refreshBookingRefunds(this.env, paymentReference);
+      if (!result) return Response.json({ error: "Booking not found." }, { status: 404 });
+      // Customer refund emails held until Stripe confirmed (owner decision, 16 Dec 2026): sent once on
+      // success, dropped on failure. The flag in this store makes a repeat check send nothing.
+      for (const e of result.record.refundHistory ?? []) {
+        if (e.customerEmailStatus !== "waiting_for_stripe" || (e.processorStatus !== "succeeded" && e.processorStatus !== "failed")) continue;
+        const done = `refund-email:${e.id}`;
+        if (await this.ctx.storage.get(done)) continue;
+        await this.ctx.storage.put(done, true);
+        await releaseHeldRefundEmail(this.env, paymentReference, e.id, e.processorStatus);
+      }
+      for (const f of result.newlyFailed) {
+        // This store is always up to date, so the owner is told once even if the booking store is behind.
+        const told = `refund-failed:${f.refundId}`;
+        if (await this.ctx.storage.get(told)) continue;
+        await this.ctx.storage.put(told, true);
+        await tellOwnerRefundFailed(this.env, result.record, f);
+      }
+      const { record, progress } = result;
+      return Response.json({ progress, amountRefunded: record.amountRefunded ?? 0, status: record.status, paymentStatus: record.paymentStatus });
+    })().finally(() => { this.refreshing = null; });
+    return (await this.refreshing).clone() as unknown as Response;
   }
 
   /** Clears an attempt that ended without a result. Never one that is running or was accepted. */

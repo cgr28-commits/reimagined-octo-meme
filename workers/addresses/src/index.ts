@@ -18,6 +18,7 @@ import { handleDriverAccountsRequest, type D1Like } from "./driver-accounts";
 // Aliased: this file already has its own (older) handleDriverJobsRequest for the assigned-driver "My Jobs" list.
 import { handleDriverJobsRequest as handleDriverPortalStage2Request, raiseUrgentReportEscalation, runDriverJobsMaintenance } from "./driver-jobs";
 import { buildDriverJobsDeps } from "./driver-jobs-wiring";
+import { refreshWatchedRefunds } from "./refund-status";
 import { handleUnsuccessfulPickupRequest, isUnsuccessfulPickupPath, purgeExpiredIncidents, refreshIncidentRefunds } from "./unsuccessful-pickups";
 import { buildUnsuccessfulPickupDeps } from "./unsuccessful-pickups-wiring";
 import { handleStagingTestBooking } from "./staging-test-booking";
@@ -406,6 +407,8 @@ import {
 } from "./driver-vehicle-handlers";
 import {
   handleRefundDiagnosticsRequest,
+  REFUND_STATUS_PATH,
+  handleRefundStatusRequest,
   handleRefundRequest,
   isRefundDiagnosticsPath,
   processBookingRefundOrCancel,
@@ -1099,7 +1102,7 @@ function routePath(
     return "payments";
   }
 
-  if (pathname === "/bookings/refund" || pathname === "/api/bookings/refund") {
+  if (pathname === "/bookings/refund" || pathname === "/api/bookings/refund" || pathname === "/bookings/refund-status") {
     return "bookings-refund";
   }
   if (isAdFraudIngestPath(pathname)) {
@@ -7023,6 +7026,7 @@ export default {
         return json({ error: "Method not allowed" }, 405, origin);
       }
 
+      if (new URL(request.url).pathname.endsWith(REFUND_STATUS_PATH)) return handleRefundStatusRequest(request, env, origin);
       return handleRefundRequest(request, env, origin);
     }
 
@@ -7721,6 +7725,10 @@ export default {
           if (!/no such (table|column)/i.test(message)) console.error("incident refund check failed", message);
         }),
       );
+    }
+    // Ordinary refunds still being followed with Stripe. Reads only; never sends one. Every 15 minutes.
+    if (new Date(event.scheduledTime).getUTCMinutes() % 15 === 0) {
+      ctx.waitUntil(refreshWatchedRefunds(env).catch((error) => console.error("refund status check failed", error instanceof Error ? error.message : error)));
     }
     // Unsuccessful pickups: remove records past their 6-year retention. Inert until migration 0007 exists.
     if (env.DRIVER_DB && cron !== SHORT_NOTICE_EXPIRY_CRON) {

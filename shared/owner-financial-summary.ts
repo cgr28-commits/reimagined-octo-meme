@@ -3,6 +3,7 @@
  * Periods use Europe/London calendar days. One payment reference = one booking.
  */
 
+import { refundProgressLabel, refundProgressOf, refundUnconfirmed } from "./refund-status";
 import {
   amountActuallyRefundedOf,
   grossAmountCollectedOf,
@@ -151,7 +152,9 @@ function refundStatusLabel(input: {
   paymentStatus?: string;
   amountPaid: number;
   amountRefunded: number;
+  unconfirmed?: string;
 }): string {
+  if (input.unconfirmed) return input.unconfirmed;
   if (input.status === "refunded" || input.paymentStatus === "fully_refunded") {
     return "REFUNDED";
   }
@@ -177,6 +180,7 @@ export function successfulRefundOps(
   return history.filter(
     (entry) =>
       entry.success === true &&
+      !refundUnconfirmed(entry) &&
       (entry.operationState === "completed" ||
         entry.operationState === "processor_accepted") &&
       Number(entry.refundAmount) > 0.001,
@@ -208,7 +212,8 @@ export function refundAmountInPeriod(
     return { amount, opCount };
   }
 
-  const refunded = amountActuallyRefundedOf(booking);
+  // Refunds Stripe hasn't confirmed are not counted as completed.
+  const refunded = roundGbp(amountActuallyRefundedOf(booking) - refundProgressOf(booking).pendingGbp);
   if (refunded <= 0.001) return { amount: 0, opCount: 0 };
   const day = londonPaymentDay(booking.refundedAt || booking.createdAt);
   if (!dayInInclusiveRange(day, fromDay, toDay)) return { amount: 0, opCount: 0 };
@@ -248,6 +253,7 @@ export function toFinancialLineItem(
       paymentStatus: booking.paymentStatus,
       amountPaid,
       amountRefunded,
+      unconfirmed: refundProgressLabel(refundProgressOf(booking)),
     }),
     tripDate: booking.tripDate,
   };

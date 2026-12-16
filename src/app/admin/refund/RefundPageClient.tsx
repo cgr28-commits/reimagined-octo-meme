@@ -3,7 +3,7 @@
 import { FormEvent, useEffect, useState } from "react";
 import Footer from "@/components/Footer";
 import OwnerPortalHeader from "@/components/OwnerPortalHeader";
-import { issueBookingRefund, type RefundIssueResponse } from "@/lib/refund-api";
+import { issueBookingRefund, refundSentLabel, type RefundIssueResponse } from "@/lib/refund-api";
 
 const OWNER_KEY_STORAGE = "matni-owner-key";
 
@@ -157,7 +157,7 @@ export default function RefundPageClient() {
                 ) : (
                   <>
                     <p className="font-semibold text-white">
-                      Refund issued: {result.refundAmount}
+                      {refundSentLabel(result).replace(/^r/, "R")}
                     </p>
                     <ul className="mt-2 space-y-1 text-white/75">
                       <li>Customer email: {result.customerEmailSent ? "sent" : "failed / skipped"}</li>
