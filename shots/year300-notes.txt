@@ -1,0 +1,15 @@
+year300-live-1-home: no failed requests
+year300-live-2-money: failed requests: 500 /paid-bookings
+year300-live-3-past-jobs: no failed requests
+year300-live-4-booking-STGLOOKUP-Y0000: no failed requests
+api call failed: GET /paid-bookings (Route.fetch: Target page, context or browser has been closed
+Call log:
+  - → GET)
+year300-live-5-driver-portal: no failed requests
+year300-live-6-driver-job: no failed requests
+year300-fix-1-home: no failed requests
+year300-fix-2-money: no failed requests
+year300-fix-3-past-jobs: no failed requests
+year300-fix-4-booking-STGLOOKUP-Y0000: no failed requests
+year300-fix-5-driver-portal: no failed requests
+year300-fix-6-driver-job: no failed requests

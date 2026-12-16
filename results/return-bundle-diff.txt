@@ -1,0 +1,102 @@
+built Worker, PR #1198 on top of PR #1196: 4 lines removed, 97 added
+  - {
+  - [updated.calendarEventIds[0]],
+  - booking.paymentReference.trim(),
+  - mode === "range" ? [booking.tripDate, booking.returnDate ?? ""] : sharedSearch
+  + }
+  + }
+  + }
+  + }
+  + }
+  + }
+  + }
+  + }
+  + return job;
+  + return null;
+  + const status = journeyStatusOf(job);
+  + const next = { ...job };
+  + init_tracking();
+  + if (!job)
+  + } : {
+  + init_tracking_store();
+  + if (job.refundedAt?.trim())
+  + if (!pickupAt)
+  + const ref = paymentReference.trim();
+  + const jobs = await findTrackingJobsByPaymentReference(store, ref);
+  + function returnLegIsSettled(job) {
+  + return "the return leg was refunded";
+  + const record2 = job;
+  + if (record2.unsuccessfulPickup)
+  + return "the return leg was closed as an unsuccessful pickup";
+  + if (status && status !== "idle")
+  + return `the return leg is ${status.replace(/_/g, " ")}`;
+  + __name(returnLegIsSettled, "returnLegIsSettled");
+  + async function findReturnLegJob(store, paymentReference, outbound) {
+  + const paired = outbound?.pairedToken?.trim();
+  + if (paired) {
+  + const job = await getTrackingJob(store, paired);
+  + if (job && job.journeyLeg === "return" && job.paymentReference?.trim() === ref)
+  + return jobs.find((job) => job.journeyLeg === "return") ?? null;
+  + __name(findReturnLegJob, "findReturnLegJob");
+  + async function syncReturnLegTrackingJob(store, before, after, outbound) {
+  + if (!after.returnJourney)
+  + return { status: "skipped", reason: "one-way booking" };
+  + const returnDate = after.returnDate?.trim() ?? "";
+  + const returnTime = after.returnTime?.trim() ?? "";
+  + if (!returnDate || !returnTime)
+  + return { status: "skipped", reason: "no return date or time" };
+  + const job = await findReturnLegJob(store, after.paymentReference, outbound);
+  + return { status: "skipped", reason: "no return-leg tracking record" };
+  + const settled = returnLegIsSettled(job);
+  + if (settled)
+  + return { status: "skipped", reason: settled, token: job.token };
+  + const changed = /* @__PURE__ */ __name((a, b) => (a ?? "").trim() !== (b ?? "").trim(), "changed");
+  + next.tripDate = returnDate;
+  + next.tripTime = returnTime;
+  + const pickupAt = buildPickupDateTimeLocal(returnDate, returnTime);
+  + return { status: "skipped", reason: "invalid return date or time", token: job.token };
+  + next.pickupAt = pickupAt;
+  + if (before) {
+  + if (changed(before.dropoffLabel, after.dropoffLabel) && after.dropoffLabel?.trim())
+  + next.pickupLabel = after.dropoffLabel;
+  + if (changed(before.pickupLabel, after.pickupLabel) && after.pickupLabel?.trim())
+  + next.dropoffLabel = after.pickupLabel;
+  + if (changed(before.returnFlightNumber, after.returnFlightNumber))
+  + next.flightNumber = after.returnFlightNumber?.trim() || void 0;
+  + if (changed(before.customerName, after.customerName) && after.customerName?.trim())
+  + next.customerName = after.customerName;
+  + if (changed(before.customerEmail, after.customerEmail) && after.customerEmail?.trim())
+  + next.customerEmail = after.customerEmail;
+  + if (changed(before.mobileNumber, after.mobileNumber) && after.mobileNumber?.trim())
+  + next.customerMobile = after.mobileNumber;
+  + if (JSON.stringify(next) === JSON.stringify(job))
+  + return { status: "unchanged", token: job.token };
+  + await saveTrackingJob(store, next);
+  + if (next.tripDate !== job.tripDate) {
+  + await reindexTrackingJobDate(store, job.token, job.tripDate, next.tripDate);
+  + return { status: "moved", token: job.token, previousDate: job.tripDate };
+  + return { status: "updated", token: job.token };
+  + __name(syncReturnLegTrackingJob, "syncReturnLegTrackingJob");
+  + await syncReturnLegTrackingJob(input.env.TRACKING_STORE, booking, updated, job);
+  + const isReturnLeg = record2.journeyLeg === "return";
+  + isReturnLeg ? {
+  + returnDate: record2.tripDate,
+  + returnTime: record2.tripTime,
+  + mobileNumber: record2.customerMobile
+  + const returnEventId = isReturnLeg && updated ? calendarEventIdsForEdit(updated).return : null;
+  + } else if (isReturnLeg && !returnEventId) {
+  + isReturnLeg && returnEventId ? [returnEventId] : [updated.calendarEventIds[0]],
+  + await syncReturnLegTrackingJob(env.TRACKING_STORE, record2, updated, job);
+  + const ref = booking.paymentReference.trim();
+  + ref,
+  + mode !== "range" ? sharedSearch : !booking.returnJourney ? [booking.tripDate, booking.returnDate ?? ""] : async () => {
+  + const days2 = [...new Set([booking.tripDate, booking.returnDate ?? ""].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))];
+  + const byDay = (await Promise.all(days2.map((d) => listTrackingJobsForDate(store, d)))).flat();
+  + if (byDay.some((j) => j.paymentReference?.trim() === ref && j.journeyLeg === "return"))
+  + return byDay;
+  + const seen = new Set(byDay.map((j) => j.token));
+  + return [...byDay, ...(await sharedSearch()).filter((j) => !seen.has(j.token))];
+  + const returnLeg = await syncReturnLegTrackingJob(env.TRACKING_STORE, existing, updated, job);
+  + const returnChangedHere = existing.returnDate !== updated.returnDate || existing.returnTime !== updated.returnTime;
+  + if (returnLeg.status === "skipped" && returnChangedHere && updated.returnJourney && returnLeg.reason !== "one-way booking") {
+  + warnings.push(`Return journey's driver record not moved: ${returnLeg.reason}.`);

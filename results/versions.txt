@@ -1,0 +1,3 @@
+version A (main's code, with the owner key): e1946fe4-0603-4e62-8d89-8c7aac3e251e
+version B (PR #1196):                        6f9d1a22-d005-4197-b1c4-f6ed3e4aa05b
+Current Version ID: 6f9d1a22-d005-4197-b1c4-f6ed3e4aa05b

@@ -1,0 +1,669 @@
+{
+ "dataset": "scenarios",
+ "today": "2026-12-16",
+ "keys": 278,
+ "at": "2026-11-01T12:00:00.000Z",
+ "money (Revenue & driver pay)": {
+  "query": "mode=upcoming&pastDays=350&futureDays=120&limit=400",
+  "verdict": "live failed, fix answered correctly",
+  "live": {
+   "status": 500,
+   "ms": 82246,
+   "error": "Worker threw exception | matni-lookup-staging-prev.my-airport-taxi-ni-staging.workers.dev | Cloudflare | code 1101",
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "fix": {
+   "status": 200,
+   "ms": 62105,
+   "count": 121,
+   "completedLegs": 11,
+   "completionDates": 118
+  },
+  "expected": {
+   "count": 121,
+   "completedLegs": 11
+  }
+ },
+ "pastJobs (first 31 days)": {
+  "query": "mode=upcoming&pastDays=31&futureDays=1&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 1955,
+   "count": 9,
+   "completedLegs": 11,
+   "completionDates": 7
+  },
+  "fix": {
+   "status": 200,
+   "ms": 443,
+   "count": 9,
+   "completedLegs": 11,
+   "completionDates": 7
+  },
+  "expected": {
+   "count": 9,
+   "completedLegs": 11
+  }
+ },
+ "pastJobs (Load earlier, 120 days)": {
+  "query": "mode=upcoming&pastDays=120&futureDays=1&limit=250",
+  "verdict": "live failed, fix answered correctly",
+  "live": {
+   "status": 500,
+   "ms": 16003,
+   "error": "Worker threw exception | matni-lookup-staging-prev.my-airport-taxi-ni-staging.workers.dev | Cloudflare | code 1101",
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "fix": {
+   "status": 200,
+   "ms": 1795,
+   "count": 120,
+   "completedLegs": 11,
+   "completionDates": 118
+  },
+  "expected": {
+   "count": 120,
+   "completedLegs": 11
+  }
+ },
+ "home (today and next 120 days)": {
+  "query": "mode=upcoming&pastDays=1&futureDays=120&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 1472,
+   "count": 1,
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "fix": {
+   "status": 200,
+   "ms": 1092,
+   "count": 1,
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "expected": {
+   "count": 1,
+   "completedLegs": 0
+  }
+ },
+ "bookings list (next 120 days)": {
+  "query": "mode=upcoming&pastDays=0&futureDays=120&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 827,
+   "count": 1,
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "fix": {
+   "status": 200,
+   "ms": 955,
+   "count": 1,
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "expected": {
+   "count": 1,
+   "completedLegs": 0
+  }
+ },
+ "customers (last 400 days)": {
+  "query": "mode=recent&days=400&limit=500",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 34944,
+   "count": 86,
+   "completedLegs": 11,
+   "completionDates": 83
+  },
+  "fix": {
+   "status": 200,
+   "ms": 1834,
+   "count": 86,
+   "completedLegs": 11,
+   "completionDates": 83
+  },
+  "expected": {
+   "count": 86,
+   "completedLegs": 11
+  }
+ },
+ "customers (next 180 days)": {
+  "query": "mode=upcoming&pastDays=0&futureDays=180&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 16433,
+   "count": 1,
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "fix": {
+   "status": 200,
+   "ms": 1335,
+   "count": 1,
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "expected": {
+   "count": 1,
+   "completedLegs": 0
+  }
+ },
+ "calendar day (changed return's new date)": {
+  "query": "mode=range&from=2026-12-06&to=2026-12-06&limit=400",
+  "verdict": "CHECK: differs from offline expectation",
+  "live": {
+   "status": 200,
+   "ms": 180,
+   "count": 3,
+   "completedLegs": 6,
+   "completionDates": 3
+  },
+  "fix": {
+   "status": 200,
+   "ms": 86,
+   "count": 3,
+   "completedLegs": 6,
+   "completionDates": 3
+  },
+  "expected": {
+   "count": 3,
+   "completedLegs": 5
+  },
+  "fixSample": [
+   {
+    "paymentReference": "STGLOOKUP-SC4",
+    "tripDate": "2026-11-21",
+    "returnDate": "2026-12-06",
+    "journeyStatus": "completed",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "completed",
+    "allLegsCompleted": true,
+    "journeyCompletedAt": "2026-12-06T12:00:00Z",
+    "outboundCompletedAt": "2026-11-21T12:00:00Z",
+    "returnCompletedAt": "2026-12-06T12:00:00Z",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 200,
+    "amountRefunded": 0
+   },
+   {
+    "paymentReference": "STGLOOKUP-SC5",
+    "tripDate": "2026-11-21",
+    "returnDate": "2026-12-06",
+    "journeyStatus": "completed",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "completed",
+    "allLegsCompleted": true,
+    "journeyCompletedAt": "2026-12-06T12:00:00Z",
+    "outboundCompletedAt": "2026-11-21T12:00:00Z",
+    "returnCompletedAt": "2026-12-06T12:00:00Z",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 200,
+    "amountRefunded": 0
+   },
+   {
+    "paymentReference": "STGLOOKUP-SC6",
+    "tripDate": "2026-11-21",
+    "returnDate": "2026-12-06",
+    "journeyStatus": "completed",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "completed",
+    "allLegsCompleted": true,
+    "journeyCompletedAt": "2026-12-06T12:00:00Z",
+    "outboundCompletedAt": "2026-11-21T12:00:00Z",
+    "returnCompletedAt": "2026-12-06T12:00:00Z",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 200,
+    "amountRefunded": 0
+   }
+  ],
+  "expectedSample": [
+   {
+    "paymentReference": "STGLOOKUP-SC4",
+    "tripDate": "2026-11-21",
+    "returnDate": "2026-12-06",
+    "journeyStatus": "completed",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "completed",
+    "allLegsCompleted": true,
+    "journeyCompletedAt": "2026-12-06T12:00:00Z",
+    "outboundCompletedAt": "2026-11-21T12:00:00Z",
+    "returnCompletedAt": "2026-12-06T12:00:00Z",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 200,
+    "amountRefunded": 0
+   },
+   {
+    "paymentReference": "STGLOOKUP-SC5",
+    "tripDate": "2026-11-21",
+    "returnDate": "2026-12-06",
+    "journeyStatus": "completed",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "completed",
+    "allLegsCompleted": true,
+    "journeyCompletedAt": "2026-12-06T12:00:00Z",
+    "outboundCompletedAt": "2026-11-21T12:00:00Z",
+    "returnCompletedAt": "2026-12-06T12:00:00Z",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 200,
+    "amountRefunded": 0
+   },
+   {
+    "paymentReference": "STGLOOKUP-SC6",
+    "tripDate": "2026-11-21",
+    "returnDate": "2026-12-06",
+    "journeyStatus": "completed",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": null,
+    "allLegsCompleted": true,
+    "journeyCompletedAt": "2026-11-21T12:00:00Z",
+    "outboundCompletedAt": "2026-11-21T12:00:00Z",
+    "returnCompletedAt": "2026-12-06T12:00:00Z",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 200,
+    "amountRefunded": 0
+   }
+  ]
+ },
+ "calendar month grid (42 days)": {
+  "query": "mode=range&from=2026-11-26&to=2027-01-06",
+  "verdict": "CHECK: differs from offline expectation",
+  "live": {
+   "status": 200,
+   "ms": 478,
+   "count": 9,
+   "completedLegs": 10,
+   "completionDates": 6
+  },
+  "fix": {
+   "status": 200,
+   "ms": 359,
+   "count": 9,
+   "completedLegs": 10,
+   "completionDates": 6
+  },
+  "expected": {
+   "count": 9,
+   "completedLegs": 7
+  },
+  "fixSample": [
+   {
+    "paymentReference": "STGLOOKUP-SC7",
+    "tripDate": "2026-11-21",
+    "returnDate": "2026-12-04",
+    "journeyStatus": "completed",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "completed",
+    "allLegsCompleted": true,
+    "journeyCompletedAt": "2026-12-04T12:00:00Z",
+    "outboundCompletedAt": "2026-11-21T12:00:00Z",
+    "returnCompletedAt": "2026-12-04T12:00:00Z",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 200,
+    "amountRefunded": 0
+   },
+   {
+    "paymentReference": "STGLOOKUP-SC4",
+    "tripDate": "2026-11-21",
+    "returnDate": "2026-12-06",
+    "journeyStatus": "completed",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "completed",
+    "allLegsCompleted": true,
+    "journeyCompletedAt": "2026-12-06T12:00:00Z",
+    "outboundCompletedAt": "2026-11-21T12:00:00Z",
+    "returnCompletedAt": "2026-12-06T12:00:00Z",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 200,
+    "amountRefunded": 0
+   },
+   {
+    "paymentReference": "STGLOOKUP-SC5",
+    "tripDate": "2026-11-21",
+    "returnDate": "2026-12-06",
+    "journeyStatus": "completed",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "completed",
+    "allLegsCompleted": true,
+    "journeyCompletedAt": "2026-12-06T12:00:00Z",
+    "outboundCompletedAt": "2026-11-21T12:00:00Z",
+    "returnCompletedAt": "2026-12-06T12:00:00Z",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 200,
+    "amountRefunded": 0
+   }
+  ],
+  "expectedSample": [
+   {
+    "paymentReference": "STGLOOKUP-SC7",
+    "tripDate": "2026-11-21",
+    "returnDate": "2026-12-04",
+    "journeyStatus": "completed",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": null,
+    "allLegsCompleted": true,
+    "journeyCompletedAt": "2026-11-21T12:00:00Z",
+    "outboundCompletedAt": "2026-11-21T12:00:00Z",
+    "returnCompletedAt": "2026-12-04T12:00:00Z",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 200,
+    "amountRefunded": 0
+   },
+   {
+    "paymentReference": "STGLOOKUP-SC4",
+    "tripDate": "2026-11-21",
+    "returnDate": "2026-12-06",
+    "journeyStatus": "completed",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "completed",
+    "allLegsCompleted": true,
+    "journeyCompletedAt": "2026-12-06T12:00:00Z",
+    "outboundCompletedAt": "2026-11-21T12:00:00Z",
+    "returnCompletedAt": "2026-12-06T12:00:00Z",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 200,
+    "amountRefunded": 0
+   },
+   {
+    "paymentReference": "STGLOOKUP-SC5",
+    "tripDate": "2026-11-21",
+    "returnDate": "2026-12-06",
+    "journeyStatus": "completed",
+    "outboundJourneyStatus": "completed",
+    "returnJourneyStatus": "completed",
+    "allLegsCompleted": true,
+    "journeyCompletedAt": "2026-12-06T12:00:00Z",
+    "outboundCompletedAt": "2026-11-21T12:00:00Z",
+    "returnCompletedAt": "2026-12-06T12:00:00Z",
+    "status": "confirmed",
+    "paymentStatus": "paid",
+    "amount": 200,
+    "amountRefunded": 0
+   }
+  ]
+ },
+ "history:return-changed-index-missing": {
+  "query": "paymentReference=STGLOOKUP-SC6",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 32,
+   "count": 1,
+   "completedLegs": 2,
+   "completionDates": 1
+  },
+  "fix": {
+   "status": 200,
+   "ms": 33,
+   "count": 1,
+   "completedLegs": 2,
+   "completionDates": 1
+  },
+  "expected": {
+   "count": 1,
+   "completedLegs": 2
+  },
+  "fixBooking": {
+   "paymentReference": "STGLOOKUP-SC6",
+   "tripDate": "2026-11-21",
+   "returnDate": "2026-12-06",
+   "journeyStatus": "completed",
+   "outboundJourneyStatus": "completed",
+   "returnJourneyStatus": "completed",
+   "allLegsCompleted": true,
+   "journeyCompletedAt": "2026-12-06T12:00:00Z",
+   "outboundCompletedAt": "2026-11-21T12:00:00Z",
+   "returnCompletedAt": "2026-12-06T12:00:00Z",
+   "status": "confirmed",
+   "paymentStatus": "paid",
+   "amount": 200,
+   "amountRefunded": 0
+  },
+  "liveBooking": {
+   "paymentReference": "STGLOOKUP-SC6",
+   "tripDate": "2026-11-21",
+   "returnDate": "2026-12-06",
+   "journeyStatus": "completed",
+   "outboundJourneyStatus": "completed",
+   "returnJourneyStatus": "completed",
+   "allLegsCompleted": true,
+   "journeyCompletedAt": "2026-12-06T12:00:00Z",
+   "outboundCompletedAt": "2026-11-21T12:00:00Z",
+   "returnCompletedAt": "2026-12-06T12:00:00Z",
+   "status": "confirmed",
+   "paymentStatus": "paid",
+   "amount": 200,
+   "amountRefunded": 0
+  }
+ },
+ "history:return-changed-index-expired": {
+  "query": "paymentReference=STGLOOKUP-SC7",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 40,
+   "count": 1,
+   "completedLegs": 2,
+   "completionDates": 1
+  },
+  "fix": {
+   "status": 200,
+   "ms": 47,
+   "count": 1,
+   "completedLegs": 2,
+   "completionDates": 1
+  },
+  "expected": {
+   "count": 1,
+   "completedLegs": 2
+  },
+  "fixBooking": {
+   "paymentReference": "STGLOOKUP-SC7",
+   "tripDate": "2026-11-21",
+   "returnDate": "2026-12-04",
+   "journeyStatus": "completed",
+   "outboundJourneyStatus": "completed",
+   "returnJourneyStatus": "completed",
+   "allLegsCompleted": true,
+   "journeyCompletedAt": "2026-12-04T12:00:00Z",
+   "outboundCompletedAt": "2026-11-21T12:00:00Z",
+   "returnCompletedAt": "2026-12-04T12:00:00Z",
+   "status": "confirmed",
+   "paymentStatus": "paid",
+   "amount": 200,
+   "amountRefunded": 0
+  },
+  "liveBooking": {
+   "paymentReference": "STGLOOKUP-SC7",
+   "tripDate": "2026-11-21",
+   "returnDate": "2026-12-04",
+   "journeyStatus": "completed",
+   "outboundJourneyStatus": "completed",
+   "returnJourneyStatus": "completed",
+   "allLegsCompleted": true,
+   "journeyCompletedAt": "2026-12-04T12:00:00Z",
+   "outboundCompletedAt": "2026-11-21T12:00:00Z",
+   "returnCompletedAt": "2026-12-04T12:00:00Z",
+   "status": "confirmed",
+   "paymentStatus": "paid",
+   "amount": 200,
+   "amountRefunded": 0
+  }
+ },
+ "history:historical-completed-tracking-gone": {
+  "query": "paymentReference=STGLOOKUP-SC9",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 824,
+   "count": 1,
+   "completedLegs": 0,
+   "completionDates": 1
+  },
+  "fix": {
+   "status": 200,
+   "ms": 415,
+   "count": 1,
+   "completedLegs": 0,
+   "completionDates": 1
+  },
+  "expected": {
+   "count": 1,
+   "completedLegs": 0
+  },
+  "fixBooking": {
+   "paymentReference": "STGLOOKUP-SC9",
+   "tripDate": "2026-09-07",
+   "returnDate": null,
+   "journeyStatus": null,
+   "outboundJourneyStatus": null,
+   "returnJourneyStatus": null,
+   "allLegsCompleted": false,
+   "journeyCompletedAt": null,
+   "outboundCompletedAt": "2026-09-07T12:00:00Z",
+   "returnCompletedAt": null,
+   "status": "confirmed",
+   "paymentStatus": "paid",
+   "amount": 200,
+   "amountRefunded": 0
+  },
+  "liveBooking": {
+   "paymentReference": "STGLOOKUP-SC9",
+   "tripDate": "2026-09-07",
+   "returnDate": null,
+   "journeyStatus": null,
+   "outboundJourneyStatus": null,
+   "returnJourneyStatus": null,
+   "allLegsCompleted": false,
+   "journeyCompletedAt": null,
+   "outboundCompletedAt": "2026-09-07T12:00:00Z",
+   "returnCompletedAt": null,
+   "status": "confirmed",
+   "paymentStatus": "paid",
+   "amount": 200,
+   "amountRefunded": 0
+  }
+ },
+ "history:edit-test": {
+  "query": "paymentReference=STGLOOKUP-EDIT",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 34,
+   "count": 1,
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "fix": {
+   "status": 200,
+   "ms": 48,
+   "count": 1,
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "expected": {
+   "count": 1,
+   "completedLegs": 0
+  },
+  "fixBooking": {
+   "paymentReference": "STGLOOKUP-EDIT",
+   "tripDate": "2026-12-19",
+   "returnDate": "2026-12-26",
+   "journeyStatus": "idle",
+   "outboundJourneyStatus": "idle",
+   "returnJourneyStatus": "idle",
+   "allLegsCompleted": false,
+   "journeyCompletedAt": null,
+   "outboundCompletedAt": null,
+   "returnCompletedAt": null,
+   "status": "confirmed",
+   "paymentStatus": "paid",
+   "amount": 200,
+   "amountRefunded": 0
+  },
+  "liveBooking": {
+   "paymentReference": "STGLOOKUP-EDIT",
+   "tripDate": "2026-12-19",
+   "returnDate": "2026-12-26",
+   "journeyStatus": "idle",
+   "outboundJourneyStatus": "idle",
+   "returnJourneyStatus": "idle",
+   "allLegsCompleted": false,
+   "journeyCompletedAt": null,
+   "outboundCompletedAt": null,
+   "returnCompletedAt": null,
+   "status": "confirmed",
+   "paymentStatus": "paid",
+   "amount": 200,
+   "amountRefunded": 0
+  }
+ },
+ "Money page totals (financial summary)": {
+  "path": "/paid-bookings/financial-summary",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 35433
+  },
+  "fix": {
+   "status": 200,
+   "ms": 25343
+  }
+ },
+ "Drivers & tracking: today": {
+  "path": "/driver/jobs?scope=date&date=2026-12-16",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 16424
+  },
+  "fix": {
+   "status": 200,
+   "ms": 110
+  }
+ },
+ "Drivers & tracking: upcoming": {
+  "path": "/driver/jobs?scope=upcoming&days=60",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 311
+  },
+  "fix": {
+   "status": 200,
+   "ms": 235
+  }
+ },
+ "Drivers & tracking: range": {
+  "path": "/driver/jobs?scope=range&from=2026-11-26&to=2027-01-06",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 229
+  },
+  "fix": {
+   "status": 200,
+   "ms": 214
+  }
+ },
+ "problems": 0
+}

@@ -1,0 +1,1 @@
+compared 121 booking records: 0 changed, 0 deleted (excluding the deliberately edited booking:ref:STGLOOKUP-EDIT)

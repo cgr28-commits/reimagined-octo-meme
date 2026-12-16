@@ -1,0 +1,233 @@
+{
+ "dataset": "year:1000",
+ "today": "2026-12-16",
+ "keys": 2815,
+ "at": "2026-11-01T12:00:00.000Z",
+ "money (Revenue & driver pay)": {
+  "query": "mode=upcoming&pastDays=350&futureDays=120&limit=400",
+  "verdict": "FAIL: fix did not answer",
+  "live": {
+   "status": 0,
+   "ms": 120002,
+   "error": "TimeoutError: The operation was aborted due to timeout",
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "fix": {
+   "status": 0,
+   "ms": 120001,
+   "error": "TimeoutError: The operation was aborted due to timeout",
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "expected": {
+   "count": 400,
+   "completedLegs": 119
+  }
+ },
+ "pastJobs (first 31 days)": {
+  "query": "mode=upcoming&pastDays=31&futureDays=1&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 17571,
+   "count": 77,
+   "completedLegs": 98,
+   "completionDates": 74
+  },
+  "fix": {
+   "status": 200,
+   "ms": 3190,
+   "count": 77,
+   "completedLegs": 98,
+   "completionDates": 74
+  },
+  "expected": {
+   "count": 77,
+   "completedLegs": 98
+  }
+ },
+ "pastJobs (Load earlier, 120 days)": {
+  "query": "mode=upcoming&pastDays=120&futureDays=1&limit=250",
+  "verdict": "live failed, fix answered correctly",
+  "live": {
+   "status": 500,
+   "ms": 30893,
+   "error": "Worker threw exception | matni-lookup-staging-prev.my-airport-taxi-ni-staging.workers.dev | Cloudflare | code 1101",
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "fix": {
+   "status": 200,
+   "ms": 24393,
+   "count": 250,
+   "completedLegs": 115,
+   "completionDates": 250
+  },
+  "expected": {
+   "count": 250,
+   "completedLegs": 115
+  }
+ },
+ "home (today and next 120 days)": {
+  "query": "mode=upcoming&pastDays=1&futureDays=120&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 27379,
+   "count": 250,
+   "completedLegs": 9,
+   "completionDates": 8
+  },
+  "fix": {
+   "status": 200,
+   "ms": 7432,
+   "count": 250,
+   "completedLegs": 9,
+   "completionDates": 8
+  },
+  "expected": {
+   "count": 250,
+   "completedLegs": 9
+  }
+ },
+ "bookings list (next 120 days)": {
+  "query": "mode=upcoming&pastDays=0&futureDays=120&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 6594,
+   "count": 250,
+   "completedLegs": 7,
+   "completionDates": 6
+  },
+  "fix": {
+   "status": 200,
+   "ms": 5747,
+   "count": 250,
+   "completedLegs": 7,
+   "completionDates": 6
+  },
+  "expected": {
+   "count": 250,
+   "completedLegs": 7
+  }
+ },
+ "customers (last 400 days)": {
+  "query": "mode=recent&days=400&limit=500",
+  "verdict": "live failed, fix answered correctly",
+  "live": {
+   "status": 0,
+   "ms": 120000,
+   "error": "TimeoutError: The operation was aborted due to timeout",
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "fix": {
+   "status": 200,
+   "ms": 74094,
+   "count": 200,
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "expected": {
+   "count": 200,
+   "completedLegs": 0
+  }
+ },
+ "customers (next 180 days)": {
+  "query": "mode=upcoming&pastDays=0&futureDays=180&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 43958,
+   "count": 250,
+   "completedLegs": 7,
+   "completionDates": 6
+  },
+  "fix": {
+   "status": 200,
+   "ms": 8022,
+   "count": 250,
+   "completedLegs": 7,
+   "completionDates": 6
+  },
+  "expected": {
+   "count": 250,
+   "completedLegs": 7
+  }
+ },
+ "calendar month grid (42 days)": {
+  "query": "mode=range&from=2026-11-26&to=2027-01-06",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 7440,
+   "count": 94,
+   "completedLegs": 64,
+   "completionDates": 49
+  },
+  "fix": {
+   "status": 200,
+   "ms": 1729,
+   "count": 94,
+   "completedLegs": 64,
+   "completionDates": 49
+  },
+  "expected": {
+   "count": 94,
+   "completedLegs": 64
+  }
+ },
+ "Money page totals (financial summary)": {
+  "path": "/paid-bookings/financial-summary",
+  "verdict": "same as live (both 0)",
+  "live": {
+   "status": 0,
+   "ms": 120001
+  },
+  "fix": {
+   "status": 0,
+   "ms": 120000
+  }
+ },
+ "Drivers & tracking: today": {
+  "path": "/driver/jobs?scope=date&date=2026-12-16",
+  "verdict": "live failed, fix answered",
+  "live": {
+   "status": 0,
+   "ms": 120000
+  },
+  "fix": {
+   "status": 200,
+   "ms": 698
+  },
+  "liveBody": "\"TimeoutError: The operation was aborted due to timeout\"",
+  "fixBody": "{\"date\":\"2026-12-16\",\"jobs\":[{\"airportCode\":null,\"allowedJourneyActions\":[\"arrived_pickup\",\"complete_journey\",\"start_tracking\"],\"amountPaidLabel\":\"£200.00\",\"assignmentStatus\":\"unassigned\",\"bookingReference\":\"STGLOOKUP-Y0745\",\"bookingStatus\":\"confirmed\",\"customer\":null,\"customerMobile\":\"07000000000\",\"customerName\":\"Test Customer\",\"customerSharingActive\":false,\"driver\":null,\"dropoffLabel\":\"Airport\",\"flight\":null,\"flightNumber\":null,\"isAirportPickup\":false,\"journeyLeg\":\"outbound\",\"journeyStatus\":\"idle\",\"journeyStatusLabel\":\"Driver preparing\",\"ok\":true,\"paymentReference\":\"STGLOOKUP-Y0745\",\"pickupAt\":\"2026-12-16T10:00\",\"pickupDisplay\":\"Wed 16 Dec, 10:00 (UK local time)\",\"pickupLabel\":\"Home\",\"sharingActive\":false,\"token\":\"948e6daf11a430ab93c6971dd0dd2d0f\",\"trackUrl\":\"https://www.myairporttaxini.co.uk/track/?id=948e6daf11a430ab93c6971dd0dd2d0f\",\"tripDate\":\"2026-12-16\",\"tripTime\":\"10:00\"},{\"airportCode\":null,\"allowedJourneyActions\":[],\"amountPaidLabel\":\"£200.00\",\"assignmentStatus\":\"unassigned\",\"bookingReference\":\"STGLOOKUP-Y0729\",\"bookingStatus\":\"confirmed\",\"customer\":null,\"customerMobile\":\"07000000000\",\"customerName\":\"Test Customer\",\"customerSharingActive\":false,\"driver\":null,\"dropoffLabel\":\"Home\",\"flight\":null,\"flightNumber\":null,\"isAirportPickup\":false,\"journeyCompletedAt\":\"2026-12-16T10:37:26.400Z\",\"journeyLeg\":\"return\",\"journeyStatus\":\"completed\",\"journeyStatusLabel\":\"Journey completed\",\"ok\":true,\"paymentReference\":\"STGLOOKUP-Y0729\",\"pickupAt\":\"2026-12-16T18:00\",\"pickupDisplay\":"
+ },
+ "Drivers & tracking: upcoming": {
+  "path": "/driver/jobs?scope=upcoming&days=60",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 18497
+  },
+  "fix": {
+   "status": 200,
+   "ms": 1269
+  }
+ },
+ "Drivers & tracking: range": {
+  "path": "/driver/jobs?scope=range&from=2026-11-26&to=2027-01-06",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 6984
+  },
+  "fix": {
+   "status": 200,
+   "ms": 837
+  }
+ },
+ "problems": 1
+}

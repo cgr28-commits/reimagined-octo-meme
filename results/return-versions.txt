@@ -1,0 +1,5 @@
+PR #1198 branch commit: 10d6d145c66b6fa631f0f0c2e38c6e5642585e96
+shared/ and the website source are identical to the PR #1196 build
+version C (PR #1198 on PR #1196 on main): c8e23db6-7d23-4673-adc2-2d1c6e7e5582
+matni-lookup-staging-prev: the commit running live (04902359d0728a5418fcedbbf52f67ffc14eb820)
+matni-lookup-staging: the last three requests were answered by version c8e23db6-7d23-4673-adc2-2d1c6e7e5582 (after 25 s, 3 requests watched)

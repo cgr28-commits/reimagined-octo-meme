@@ -1,0 +1,1 @@
+compared 1000 booking records: 0 changed, 0 deleted

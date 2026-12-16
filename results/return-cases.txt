@@ -1,0 +1,12 @@
+return scenarios: 79 keys, 12 bookings, today 2026-12-16, month ends 2026-12-31 and 2027-01-31
+  STGRET-A1-LIVE       outbound 2026-12-27  return leg filed 2026-12-31  booking return 2026-12-31 -> 2027-01-04 16:30
+  STGRET-A2-LIVE       outbound 2027-01-27  return leg filed 2027-01-31  booking return 2027-01-31 -> 2027-02-04 16:30
+  STGRET-B-LIVE        outbound 2026-12-11  return leg filed 2026-12-30  booking return 2026-12-30 -> 2027-01-03 16:30
+  STGRET-C-LIVE        outbound 2026-12-18  return leg filed 2026-12-20  booking return 2026-12-22 -> 2026-12-22 15:00
+  STGRET-D-LIVE        outbound 2027-01-15  return leg filed 2027-01-17  booking return 2027-01-19 -> 2027-01-19 15:30
+  STGRET-A1-FIX        outbound 2026-12-27  return leg filed 2026-12-31  booking return 2026-12-31 -> 2027-01-04 16:30
+  STGRET-A2-FIX        outbound 2027-01-27  return leg filed 2027-01-31  booking return 2027-01-31 -> 2027-02-04 16:30
+  STGRET-B-FIX         outbound 2026-12-11  return leg filed 2026-12-30  booking return 2026-12-30 -> 2027-01-03 16:30
+  STGRET-C-FIX         outbound 2026-12-23  return leg filed 2026-12-24  booking return 2026-12-25 -> 2026-12-25 15:00
+  STGRET-D-FIX         outbound 2027-01-15  return leg filed 2027-01-17  booking return 2027-01-19 -> 2027-01-19 15:30
+  STGRET-CTRL-RETURN   outbound 2027-01-05  return leg filed 2027-01-09  booking return 2027-01-09 -> 2027-01-09 15:00

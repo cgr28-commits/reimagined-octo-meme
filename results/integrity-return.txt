@@ -1,0 +1,1 @@
+compared 12 booking records: 0 changed, 0 deleted (excluding the deliberately edited booking:ref:STGRET-A1-LIVE, booking:ref:STGRET-A1-FIX, booking:ref:STGRET-A2-LIVE, booking:ref:STGRET-A2-FIX, booking:ref:STGRET-B-LIVE, booking:ref:STGRET-B-FIX, booking:ref:STGRET-D-LIVE, booking:ref:STGRET-D-FIX)

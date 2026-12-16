@@ -1,0 +1,233 @@
+{
+ "dataset": "year:500",
+ "today": "2026-12-16",
+ "keys": 1896,
+ "at": "2026-11-01T12:00:00.000Z",
+ "money (Revenue & driver pay)": {
+  "query": "mode=upcoming&pastDays=350&futureDays=120&limit=400",
+  "verdict": "live failed, fix answered correctly",
+  "live": {
+   "status": 500,
+   "ms": 108592,
+   "error": "Worker threw exception | matni-lookup-staging-prev.my-airport-taxi-ni-staging.workers.dev | Cloudflare | code 1101",
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "fix": {
+   "status": 200,
+   "ms": 84215,
+   "count": 259,
+   "completedLegs": 63,
+   "completionDates": 132
+  },
+  "expected": {
+   "count": 259,
+   "completedLegs": 63
+  }
+ },
+ "pastJobs (first 31 days)": {
+  "query": "mode=upcoming&pastDays=31&futureDays=1&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 4997,
+   "count": 38,
+   "completedLegs": 49,
+   "completionDates": 37
+  },
+  "fix": {
+   "status": 200,
+   "ms": 1587,
+   "count": 38,
+   "completedLegs": 49,
+   "completionDates": 37
+  },
+  "expected": {
+   "count": 38,
+   "completedLegs": 49
+  }
+ },
+ "pastJobs (Load earlier, 120 days)": {
+  "query": "mode=upcoming&pastDays=120&futureDays=1&limit=250",
+  "verdict": "live failed, fix answered correctly",
+  "live": {
+   "status": 500,
+   "ms": 17813,
+   "error": "Worker threw exception | matni-lookup-staging-prev.my-airport-taxi-ni-staging.workers.dev | Cloudflare | code 1101",
+   "completedLegs": 0,
+   "completionDates": 0
+  },
+  "fix": {
+   "status": 200,
+   "ms": 21161,
+   "count": 133,
+   "completedLegs": 63,
+   "completionDates": 132
+  },
+  "expected": {
+   "count": 133,
+   "completedLegs": 63
+  }
+ },
+ "home (today and next 120 days)": {
+  "query": "mode=upcoming&pastDays=1&futureDays=120&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 19742,
+   "count": 131,
+   "completedLegs": 4,
+   "completionDates": 4
+  },
+  "fix": {
+   "status": 200,
+   "ms": 5169,
+   "count": 131,
+   "completedLegs": 4,
+   "completionDates": 4
+  },
+  "expected": {
+   "count": 131,
+   "completedLegs": 4
+  }
+ },
+ "bookings list (next 120 days)": {
+  "query": "mode=upcoming&pastDays=0&futureDays=120&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 5143,
+   "count": 130,
+   "completedLegs": 3,
+   "completionDates": 3
+  },
+  "fix": {
+   "status": 200,
+   "ms": 3431,
+   "count": 130,
+   "completedLegs": 3,
+   "completionDates": 3
+  },
+  "expected": {
+   "count": 130,
+   "completedLegs": 3
+  }
+ },
+ "customers (last 400 days)": {
+  "query": "mode=recent&days=400&limit=500",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 41382,
+   "count": 200,
+   "completedLegs": 63,
+   "completionDates": 73
+  },
+  "fix": {
+   "status": 200,
+   "ms": 71204,
+   "count": 200,
+   "completedLegs": 63,
+   "completionDates": 73
+  },
+  "expected": {
+   "count": 200,
+   "completedLegs": 63
+  }
+ },
+ "customers (next 180 days)": {
+  "query": "mode=upcoming&pastDays=0&futureDays=180&limit=250",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 22272,
+   "count": 130,
+   "completedLegs": 3,
+   "completionDates": 3
+  },
+  "fix": {
+   "status": 200,
+   "ms": 3888,
+   "count": 130,
+   "completedLegs": 3,
+   "completionDates": 3
+  },
+  "expected": {
+   "count": 130,
+   "completedLegs": 3
+  }
+ },
+ "calendar month grid (42 days)": {
+  "query": "mode=range&from=2026-11-26&to=2027-01-06",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 1122,
+   "count": 46,
+   "completedLegs": 31,
+   "completionDates": 24
+  },
+  "fix": {
+   "status": 200,
+   "ms": 1074,
+   "count": 46,
+   "completedLegs": 31,
+   "completionDates": 24
+  },
+  "expected": {
+   "count": 46,
+   "completedLegs": 31
+  }
+ },
+ "Money page totals (financial summary)": {
+  "path": "/paid-bookings/financial-summary",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 43040
+  },
+  "fix": {
+   "status": 200,
+   "ms": 118298
+  }
+ },
+ "Drivers & tracking: today": {
+  "path": "/driver/jobs?scope=date&date=2026-12-16",
+  "verdict": "live failed, fix answered",
+  "live": {
+   "status": 0,
+   "ms": 120001
+  },
+  "fix": {
+   "status": 200,
+   "ms": 510
+  },
+  "liveBody": "\"TimeoutError: The operation was aborted due to timeout\"",
+  "fixBody": "{\"date\":\"2026-12-16\",\"jobs\":[{\"airportCode\":null,\"allowedJourneyActions\":[],\"amountPaidLabel\":\"£200.00\",\"assignmentStatus\":\"unassigned\",\"bookingReference\":\"STGLOOKUP-Y0372\",\"bookingStatus\":\"confirmed\",\"customer\":null,\"customerMobile\":\"07000000000\",\"customerName\":\"Test Customer\",\"customerSharingActive\":false,\"driver\":null,\"dropoffLabel\":\"Airport\",\"flight\":null,\"flightNumber\":null,\"isAirportPickup\":false,\"journeyCompletedAt\":\"2026-12-16T11:27:50.400Z\",\"journeyLeg\":\"outbound\",\"journeyStatus\":\"completed\",\"journeyStatusLabel\":\"Journey completed\",\"ok\":true,\"paymentReference\":\"STGLOOKUP-Y0372\",\"pickupAt\":\"2026-12-16T10:00\",\"pickupDisplay\":\"Wed 16 Dec, 10:00 (UK local time)\",\"pickupLabel\":\"Home\",\"sharingActive\":false,\"token\":\"2eacd074874de0ff06f6c27a6dfb8f2d\",\"trackUrl\":\"https://www.myairporttaxini.co.uk/track/?id=2eacd074874de0ff06f6c27a6dfb8f2d\",\"tripDate\":\"2026-12-16\",\"tripTime\":\"10:00\"}],\"ok\":true,\"role\":\"owner\",\"scope\":\"date\"}"
+ },
+ "Drivers & tracking: upcoming": {
+  "path": "/driver/jobs?scope=upcoming&days=60",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 13478
+  },
+  "fix": {
+   "status": 200,
+   "ms": 887
+  }
+ },
+ "Drivers & tracking: range": {
+  "path": "/driver/jobs?scope=range&from=2026-11-26&to=2027-01-06",
+  "verdict": "same as live",
+  "live": {
+   "status": 200,
+   "ms": 992
+  },
+  "fix": {
+   "status": 200,
+   "ms": 627
+  }
+ },
+ "problems": 0
+}

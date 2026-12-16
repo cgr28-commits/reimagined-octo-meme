@@ -1,0 +1,18 @@
+live(year300) exception          /paid-bookings?mode=upcoming&pastDays=350&futureDays=120&limit=400  |  Error: Too many API requests by single Worker invocation. To configure this limit, refer to https://developers.cloudflare.com/workers/wrangler/configuration/#limits
+live(year300) ok                 /paid-bookings?mode=upcoming&pastDays=31&futureDays=1&limit=250
+live(year300) exception          /paid-bookings?mode=upcoming&pastDays=120&futureDays=1&limit=250  |  Error: Too many API requests by single Worker invocation. To configure this limit, refer to https://developers.cloudflare.com/workers/wrangler/configuration/#limits
+live(year300) ok                 /paid-bookings?mode=upcoming&pastDays=1&futureDays=120&limit=250
+live(year300) ok                 /paid-bookings?mode=upcoming&pastDays=0&futureDays=120&limit=250
+live(year300) ok                 /paid-bookings?mode=recent&days=400&limit=500
+live(year300) ok                 /paid-bookings?mode=upcoming&pastDays=0&futureDays=180&limit=250
+live(year300) ok                 /paid-bookings?mode=range&from=2026-11-26&to=2027-01-06
+live(year300) ok                 /paid-bookings/financial-summary?
+fix(year300)  ok                 /paid-bookings?mode=upcoming&pastDays=350&futureDays=120&limit=400
+fix(year300)  ok                 /paid-bookings?mode=upcoming&pastDays=31&futureDays=1&limit=250
+fix(year300)  ok                 /paid-bookings?mode=upcoming&pastDays=120&futureDays=1&limit=250
+fix(year300)  ok                 /paid-bookings?mode=upcoming&pastDays=1&futureDays=120&limit=250
+fix(year300)  ok                 /paid-bookings?mode=upcoming&pastDays=0&futureDays=120&limit=250
+fix(year300)  ok                 /paid-bookings?mode=recent&days=400&limit=500
+fix(year300)  ok                 /paid-bookings?mode=upcoming&pastDays=0&futureDays=180&limit=250
+fix(year300)  ok                 /paid-bookings?mode=range&from=2026-11-26&to=2027-01-06
+fix(year300)  ok                 /paid-bookings/financial-summary?

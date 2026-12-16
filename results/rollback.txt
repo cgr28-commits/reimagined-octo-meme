@@ -1,0 +1,28 @@
+Rolling matni-lookup-staging back to version A (e1946fe4-0603-4e62-8d89-8c7aac3e251e, main's code)
+main's Worker answers the Money page with 500 on this data (the fix: 200)
+╰  SUCCESS  Worker Version e1946fe4-0603-4e62-8d89-8c7aac3e251e has been deployed to 100% of traffic.
+
+Current Version ID: e1946fe4-0603-4e62-8d89-8c7aac3e251e
+  +144s: 200
+  +304s: 000
+  +461s: 500
+after rollback to version A: answered like 500 after 461 s
+Forward again to version B (6f9d1a22-d005-4197-b1c4-f6ed3e4aa05b, the fix)
+╰  SUCCESS  Worker Version 6f9d1a22-d005-4197-b1c4-f6ed3e4aa05b has been deployed to 100% of traffic.
+
+Current Version ID: 6f9d1a22-d005-4197-b1c4-f6ed3e4aa05b
+  +142s: 500
+  +300s: 200
+after going forward to version B: answered like 200 after 300 s
+                 Created:  2026-12-16T13:06:32.680Z
+                     Tag:  -
+                 Message:  -
+
+Created:     2026-12-16T14:33:45.682Z
+Author:      cgr28@hotmail.co.uk
+Source:      Unknown (deployment)
+Message:     Staging: back to the fix
+Version(s):  (100%) 6f9d1a22-d005-4197-b1c4-f6ed3e4aa05b
+                 Created:  2026-12-16T13:06:41.235Z
+                     Tag:  -
+                 Message:  -
