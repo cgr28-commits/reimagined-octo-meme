@@ -55,7 +55,7 @@ export class QuoteLeadCoordinator implements DurableObject {
     // of the same approval resumes it: the same payment page, and no second email, so the saved quote always
     // matches what the customer was sent.
     if (action === "approval-begin" || action === "approval-finish" || action === "approval-progress") {
-      const body = (await request.json()) as { token: string; digest?: string; leaseSeconds?: number; result?: unknown; failed?: boolean; progress?: Record<string, unknown> };
+      const body = (await request.json()) as { token: string; digest?: string; leaseSeconds?: number; result?: unknown; failed?: boolean; discard?: boolean; progress?: Record<string, unknown> };
       return this.ctx.blockConcurrencyWhile(async () => {
         type Approval = { token: string; digest: string; startedAt: number; leaseUntil: number; complete?: boolean; result?: unknown; progress?: Record<string, unknown> };
         const now = Date.now();
@@ -76,8 +76,9 @@ export class QuoteLeadCoordinator implements DurableObject {
           return Response.json({ ok: true });
         }
         // A failure before anything was made is forgotten; after that, the progress is kept for the retry.
+        // "discard": the approval is over and must not be resumed (for example, it expired before sending).
         if (body.failed) {
-          if (existing.progress) await this.ctx.storage.put("approval", { ...existing, leaseUntil: 0 });
+          if (existing.progress && !body.discard) await this.ctx.storage.put("approval", { ...existing, leaseUntil: 0 });
           else await this.ctx.storage.delete("approval");
         } else await this.ctx.storage.put("approval", { ...existing, complete: true, result: body.result });
         return Response.json({ ok: true });
@@ -222,7 +223,7 @@ export async function approvalProgress(
 export async function approvalFinish(
   ns: QuoteLeadCoordinatorNamespace,
   name: string,
-  input: { token: string; result?: unknown; failed?: boolean },
+  input: { token: string; result?: unknown; failed?: boolean; discard?: boolean },
 ): Promise<void> {
   const stub = ns.get(ns.idFromName(name));
   await stub.fetch("https://quote-lead-coordinator/approval-finish", { method: "POST", body: JSON.stringify(input) });

@@ -140,7 +140,11 @@ async function approvalRaces(): Promise<void> {
   };
   const checkouts: string[] = [];
   const emails: Array<{ payUrl: string; key?: string }> = [];
+  const expired: string[] = [];
   const deps: A2aApproveDeps = {
+    expireCheckout: async (id) => {
+      expired.push(id);
+    },
     // A slow provider: plenty of time for a second request to arrive mid-approval.
     createCheckout: async (_env, req) => {
       await new Promise((r) => setTimeout(r, 60));
@@ -328,7 +332,55 @@ async function approvalRaces(): Promise<void> {
   const storedD = await getA2aQuoteByReference(store, created.reference);
   assert.equal(storedD?.paymentUrl, emails[emails.length - 1].payUrl, "(d) stored link = delivered link");
   assert.notEqual(emails[emails.length - 1].payUrl, `https://pay.example/${checkouts[c0]}`, "(d) the unrecorded page was never sent");
-  ok("progress could not be recorded → stop before sending; the retry sends one link and stores that link");
+  assert.ok(expired.includes(checkouts[c0]), "(d) the unsent page is cancelled at once, so it can never be paid");
+  ok("progress could not be recorded → stop before sending; the unsent page is cancelled; the retry sends one link and stores that link");
+
+  // (e) One-minute validity. The page was made, saving it failed, nothing was sent, and the owner retries after
+  // the quote has expired. Refused clearly; nothing sent; the unsent page cancelled; the next press is a fresh quote.
+  const minutesAgo = (m: number): A2aApproveDeps => ({ ...deps, now: () => new Date(Date.now() - m * 60_000) });
+  c0 = checkouts.length;
+  e0 = emails.length;
+  failPut = (key) => key.startsWith("pending-checkout:");
+  const x1 = await tryApprove({ quotedPrice: 106, validityMinutes: 1, requestId: "e-1" }, minutesAgo(3));
+  assert.ok("thrown" in x1, JSON.stringify(x1));
+  const x2 = await tryApprove({ quotedPrice: 106, validityMinutes: 1, requestId: "e-2" });
+  assert.ok("error" in x2 && x2.status === 409 && x2.code === "quote_expired_before_send", JSON.stringify(x2));
+  assert.match((x2 as { error: string }).error, /Nothing was sent/);
+  assert.equal(emails.length, e0, "(e) an expired quote is never emailed");
+  assert.ok(expired.includes(checkouts[c0]), "(e) the unsent payment page is cancelled");
+  const x3 = await tryApprove({ quotedPrice: 106, validityMinutes: 1, requestId: "e-3" });
+  assert.ok("ok" in x3, JSON.stringify(x3));
+  assert.equal(checkouts.length, c0 + 2, "(e) the fresh quote has its own new page");
+  assert.equal(emails.length, e0 + 1, "(e) one email, for the fresh quote");
+  const storedE = await getA2aQuoteByReference(store, created.reference);
+  assert.equal(storedE?.paymentUrl, emails[emails.length - 1].payUrl, "(e) stored link = delivered link");
+  assert.ok(Date.parse(storedE?.quoteExpiresAt ?? "") > Date.now(), "(e) the fresh quote is valid from now");
+  ok("expired before sending → retry refused clearly, nothing sent, unsent page cancelled; the next press sends a fresh quote");
+
+  // (f) One-minute validity. The email WAS delivered, the final save failed, and the owner retries after expiry.
+  // Nothing more is sent; the saved quote is reconciled to exactly what the customer received; a fresh quote is deliberate.
+  c0 = checkouts.length;
+  e0 = emails.length;
+  failPut = (key) => key === a2aQuoteRefKey(created.reference);
+  const y1 = await tryApprove({ quotedPrice: 107, validityMinutes: 1, requestId: "f-1" }, minutesAgo(3));
+  assert.ok("thrown" in y1, JSON.stringify(y1));
+  assert.equal(emails.length, e0 + 1, "(f) the email went before the failure");
+  const deliveredF = emails[emails.length - 1].payUrl;
+  const y2 = await tryApprove({ quotedPrice: 107, validityMinutes: 1, requestId: "f-2" });
+  assert.ok("error" in y2 && y2.status === 409 && y2.code === "quote_expired_before_finish", JSON.stringify(y2));
+  assert.equal(emails.length, e0 + 1, "(f) nothing sent again");
+  assert.equal(checkouts.length, c0 + 1, "(f) no new page");
+  assert.ok(!expired.includes(checkouts[c0]), "(f) the delivered page is not cancelled behind the customer's back");
+  const storedF = await getA2aQuoteByReference(store, created.reference);
+  assert.equal(storedF?.paymentUrl, deliveredF, "(f) saved link = the link the customer received");
+  assert.equal(storedF?.paymentLinkEmailPayUrl, deliveredF);
+  assert.equal(storedF?.quotedPrice, 107);
+  assert.ok(Date.parse(storedF?.quoteExpiresAt ?? "") <= Date.now(), "(f) saved as expired, as it is");
+  const y3 = await tryApprove({ quotedPrice: 107, validityMinutes: 1, requestId: "f-3" });
+  assert.ok("ok" in y3, JSON.stringify(y3));
+  assert.equal(emails.length, e0 + 2, "(f) the deliberate fresh quote is sent");
+  assert.notEqual(emails[emails.length - 1].payUrl, deliveredF, "(f) with a new page");
+  ok("delivered, then expired before saving → retry sends nothing, saved quote matches what the customer got; a fresh quote is a deliberate new press");
 
   // Without the Durable Object binding the approval refuses rather than risk a duplicate.
   const unbound = await handleOwnerApproveA2aQuote(new Request("https://worker.example/owner/a2a-quotes/approve", { headers: { "X-Owner-Key": "test-owner" } }), { ...env, QUOTE_LEAD_COORDINATOR: undefined } as never, { reference: created.reference, validityMinutes: 60, quotedPrice: 120 }, deps);

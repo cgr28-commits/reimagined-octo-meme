@@ -1,6 +1,7 @@
 import { reservationsMode } from "./booking-reservations-wiring";
 import { approvalBegin, approvalFinish, approvalProgress, type ApprovalProgress } from "./quote-lead-coordinator";
 import { cardPaymentsConfigured, createHostedCheckout } from "./payment-provider";
+import { configureStripe, expireStripeCheckoutSession, isStripeCheckoutId } from "../shared/stripe-payments";
 import { businessClassPassengerLimitError } from "../shared/business-class-capacity";
 /**
  * Address-to-Address personalised quotes: create / list / approve / pay.
@@ -627,6 +628,8 @@ type A2aApproveResult =
 export type A2aApproveDeps = {
   createCheckout?: typeof createHostedCheckout;
   sendPaymentEmail?: typeof sendA2aPaymentEmail;
+  /** Cancels a payment page that was made but never sent, so it can never be paid. */
+  expireCheckout?: (checkoutId: string) => Promise<void>;
   now?: () => Date;
 };
 
@@ -716,12 +719,71 @@ export async function handleOwnerApproveA2aQuote(
   // from there with the same page, so the saved quote matches what the customer received.
   const resume: ApprovalProgress | undefined = claim.state === "resume" ? claim.progress : undefined;
   const recordProgress = (progress: ApprovalProgress) => approvalProgress(coordinator, claimName, { token, progress });
+  const expireUnsentCheckout = async (checkoutId: string, why: string) => {
+    try {
+      if (deps.expireCheckout) await deps.expireCheckout(checkoutId);
+      else if (isStripeCheckoutId(checkoutId)) {
+        configureStripe(env as never);
+        await expireStripeCheckoutSession(checkoutId);
+      }
+    } catch (error) {
+      // The page was never sent, so nobody has its link; it also lapses on its own.
+      console.warn(JSON.stringify({ event: "a2a_unsent_checkout_expiry_failed", reference, why, message: error instanceof Error ? error.message : "unknown" }));
+    }
+  };
+  // How the claim is closed when the approval returns: "auto" (finished, or failed and retryable),
+  // "complete" (keep this answer for retries of the same approval) or "discard" (forget it entirely).
+  let finish: "auto" | "complete" | "discard" = "auto";
 
   const run = async (): Promise<A2aApproveResult> => {
     const now = deps.now?.() ?? new Date();
     const approvedAt = resume?.approvedAt ?? now.toISOString();
     const quoteExpiresAt = computeA2aQuoteExpiresAtIso(approvedAt, validityMinutes);
     const siteOrigin = siteOriginFrom(env, request);
+
+    // An interrupted approval retried after its quote's validity ran out (second review, 12:43).
+    // Never send an expired quote. Reconcile what the customer already has, and ask for a fresh quote.
+    if (resume && Date.parse(quoteExpiresAt) <= now.getTime()) {
+      const expiredAt = quoteExpiresAt.slice(11, 16);
+      if (resume.emailSent && resume.emailPayUrl) {
+        // The customer received this quote. Save it exactly as sent, so the dashboard matches their email.
+        const asSent: A2aQuoteRequestRecord = {
+          ...existing,
+          originalBooking: existing.originalBooking ?? { ...existing.booking },
+          status: "QUOTE_APPROVED_AWAITING_PAYMENT",
+          quotedPrice,
+          quoteApprovedAt: approvedAt,
+          quoteValidityMinutes: validityMinutes,
+          quoteExpiresAt,
+          quoteApprovedBookingFingerprint: a2aBookingFingerprint(existing.booking),
+          checkoutId: resume.checkout?.checkoutId,
+          checkoutReference: resume.checkout?.checkoutReference,
+          paymentUrl: resume.checkout?.paymentUrl,
+          paymentLinkEmailSentAt: approvedAt,
+          paymentLinkEmailPayUrl: resume.emailPayUrl,
+          updatedAt: now.toISOString(),
+        };
+        await saveA2aQuoteRequest(env.TRACKING_STORE, asSent);
+        finish = "complete";
+        return {
+          error:
+            `This quote was emailed to the customer but expired at ${expiredAt} UTC before it finished saving. ` +
+            "It is now saved exactly as the customer received it. Nothing was sent again. Approve again to send a fresh quote.",
+          status: 409,
+          code: "quote_expired_before_finish",
+        };
+      }
+      // Never sent: cancel the unsent payment page and forget this approval, so the next press is a fresh quote.
+      if (resume.checkout?.checkoutId) await expireUnsentCheckout(resume.checkout.checkoutId, "expired before sending");
+      finish = "discard";
+      return {
+        error:
+          `This quote's validity ran out at ${expiredAt} UTC before it could be sent. Nothing was sent to the customer, ` +
+          "and the unsent payment page has been cancelled. Approve again to send a fresh quote.",
+        status: 409,
+        code: "quote_expired_before_send",
+      };
+    }
     const payPageUrl = buildA2aQuotePayUrl(siteOrigin, existing.paymentToken);
     const checkoutReference = `${existing.reference}-${Date.now().toString(36)}`.slice(0, 100);
     const redirectUrl = `${siteOrigin}/booking-confirmed/?payment=return`;
@@ -752,7 +814,15 @@ export async function handleOwnerApproveA2aQuote(
     }
     // Record the payment page before anything can reach the customer. If this cannot be recorded,
     // stop: the page was never sent, and a retry starts cleanly.
-    if (!resume) await recordProgress({ approvedAt, checkout: checkout ? { checkoutId: checkout.checkoutId, checkoutReference: checkout.checkoutReference, paymentUrl: checkout.paymentUrl } : null });
+    if (!resume) {
+      try {
+        await recordProgress({ approvedAt, checkout: checkout ? { checkoutId: checkout.checkoutId, checkoutReference: checkout.checkoutReference, paymentUrl: checkout.paymentUrl } : null });
+      } catch (error) {
+        // Not recorded, so a retry will make a new page: cancel this one now, as it will never be sent.
+        if (checkout) await expireUnsentCheckout(checkout.checkoutId, "progress not recorded");
+        throw error;
+      }
+    }
 
     if (checkout) await savePendingCheckout(env.TRACKING_STORE, {
       checkoutId: checkout.checkoutId,
@@ -824,13 +894,21 @@ export async function handleOwnerApproveA2aQuote(
   try {
     outcome = await run();
   } catch (error) {
-    // Nothing reliable was recorded: release the claim so the owner can simply try again.
+    // Release the claim (keeping any recorded progress) so the owner can simply try again.
     await approvalFinish(coordinator, claimName, { token, failed: true }).catch(() => undefined);
     throw error;
   }
   // A failure before anything reached the customer can be retried; a finished approval is kept
   // so a retry returns this same result.
-  await approvalFinish(coordinator, claimName, "error" in outcome ? { token, failed: true } : { token, result: outcome }).catch(() => undefined);
+  // (finish is set inside run(); read it through its declared type.)
+  const mode = finish as "auto" | "complete" | "discard";
+  const closing =
+    mode === "discard"
+      ? { token, failed: true, discard: true }
+      : mode === "complete" || !("error" in outcome)
+        ? { token, result: outcome }
+        : { token, failed: true };
+  await approvalFinish(coordinator, claimName, closing).catch(() => undefined);
   return outcome;
 }
 
