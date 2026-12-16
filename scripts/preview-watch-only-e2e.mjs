@@ -1284,7 +1284,8 @@ async function main() {
     tail = startTail("shadow");
     await sleep(15_000);
     let day4 = await claimsOn(D[4]);
-    const before = day4.length;
+    // Only entries still holding time count: released ones from earlier runs can sit on a "free" day.
+    const before = day4.filter((r) => r.stage !== "released").length;
     const beforeList = entryList(day4);
     const again = await api("POST", "/owner/reservations/activation", { owner: true, body: { dryRun: false } });
     await sleep(3000);
