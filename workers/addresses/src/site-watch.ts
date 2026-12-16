@@ -9,7 +9,9 @@
  *     (HTTP 200, not the repository README, the built site's markers present);
  *   - a failure is checked again at the next 5-minute run, so one slow answer is not an alarm;
  *   - a confirmed problem sends the owner a phone notification and an email, at most once an hour
- *     while it lasts, and one "back up" message when it is over.
+ *     while it lasts, and one "back up" message when it is over;
+ *   - each channel counts as sent only when it reports delivery. A channel that failed is tried again
+ *     at the next 5-minute run (the one that worked is not repeated) until it gets through.
  *
  * It only reads the website and alerts. It never redeploys or changes anything: the GitHub watchdog
  * keeps doing the automatic redeploy when it runs. No new credentials are needed.
@@ -30,7 +32,11 @@ export type SiteWatchState = {
   /** A confirmed problem is in progress. */
   down?: boolean;
   problem?: string;
+  /** When the current alert (or hourly reminder) became due. */
   alertedAt?: string;
+  /** When each channel last delivered; a channel is due again if this is older than alertedAt. */
+  pushSentAt?: string;
+  emailSentAt?: string;
   lastCheckedAt?: string;
 };
 
@@ -44,7 +50,26 @@ export type SiteWatchResult = {
   checked: boolean;
   problem: string | null;
   /** "suspected": first failure, rechecked at the next run. "alerted" / "reminded": the owner was told. */
-  outcome: "skipped" | "ok" | "suspected" | "alerted" | "reminded" | "still_down" | "recovered";
+  outcome: "skipped" | "ok" | "suspected" | "alerted" | "reminded" | "alert_retried" | "alert_failed" | "still_down" | "recovered";
+  /** Which channels delivered on this run. */
+  delivered?: { push: boolean; email: boolean };
+};
+
+/** A send counts only when it reports delivery: push to at least one device, or an email accepted. */
+export function deliveredResult(result: unknown): boolean {
+  if (result === undefined || result === null) return true; // test seams that return nothing
+  if (typeof result !== "object") return Boolean(result);
+  const sent = (result as { sent?: unknown }).sent;
+  if (typeof sent === "number") return sent > 0;
+  if (typeof sent === "boolean") return sent;
+  return true;
+}
+const attempt = async (send: () => Promise<unknown>): Promise<boolean> => {
+  try {
+    return deliveredResult(await send());
+  } catch {
+    return false;
+  }
 };
 
 /** The watchdog's rules (.github/workflows/site-watchdog.yml). Null when the live site is fine. */
@@ -109,26 +134,40 @@ export async function runSiteWatch(env: Env, now: Date, deps: SiteWatchDeps = {}
     }
 
     const lastAlertMs = state.alertedAt ? Date.parse(state.alertedAt) : 0;
-    const alertNow = !state.down || !Number.isFinite(lastAlertMs) || now.getTime() - lastAlertMs >= SITE_WATCH_REALERT_MS;
+    const newCycle = !state.down || !Number.isFinite(lastAlertMs) || now.getTime() - lastAlertMs >= SITE_WATCH_REALERT_MS;
+    const cycleAt = newCycle ? checkedAt : state.alertedAt!;
+    const due = (sentAt?: string) => !sentAt || Date.parse(sentAt) < Date.parse(cycleAt);
+    const pushDue = due(newCycle ? undefined : state.pushSentAt);
+    const emailDue = due(newCycle ? undefined : state.emailSentAt);
     const next: SiteWatchState = {
       pendingSince: state.pendingSince ?? checkedAt,
       down: true,
       problem,
-      alertedAt: alertNow ? checkedAt : state.alertedAt,
+      alertedAt: cycleAt,
+      pushSentAt: newCycle ? undefined : state.pushSentAt,
+      emailSentAt: newCycle ? undefined : state.emailSentAt,
       lastCheckedAt: checkedAt,
     };
-    await store.put(SITE_WATCH_STATE_KEY, JSON.stringify(next));
-    if (alertNow) {
-      const body =
-        `The website check found a problem twice in a row: ${problem}.\n\n` +
-        `First seen: ${next.pendingSince}. Checked again: ${checkedAt}.\n\n` +
-        "Nothing was changed automatically from here. The GitHub watchdog redeploys the website when it runs; " +
-        "you can also run \"Deploy GitHub Pages\" from the repository's Actions tab.";
-      await d.notify("Website problem", `www.myairporttaxini.co.uk: ${problem}`).catch(() => undefined);
-      await d.email("Website problem: www.myairporttaxini.co.uk", body).catch(() => undefined);
-      return { checked: true, problem, outcome: state.down ? "reminded" : "alerted" };
+    if (!pushDue && !emailDue) {
+      await store.put(SITE_WATCH_STATE_KEY, JSON.stringify(next));
+      return { checked: true, problem, outcome: "still_down" };
     }
-    return { checked: true, problem, outcome: "still_down" };
+    const body =
+      `The website check found a problem twice in a row: ${problem}.\n\n` +
+      `First seen: ${next.pendingSince}. Checked again: ${checkedAt}.\n\n` +
+      "Nothing was changed automatically from here. The GitHub watchdog redeploys the website when it runs; " +
+      "you can also run \"Deploy GitHub Pages\" from the repository's Actions tab.";
+    const push = pushDue ? await attempt(() => d.notify("Website problem", `www.myairporttaxini.co.uk: ${problem}`)) : false;
+    const email = emailDue ? await attempt(() => d.email("Website problem: www.myairporttaxini.co.uk", body)) : false;
+    if (push) next.pushSentAt = checkedAt;
+    if (email) next.emailSentAt = checkedAt;
+    await store.put(SITE_WATCH_STATE_KEY, JSON.stringify(next));
+    const delivered = { push, email };
+    if (!push && !email) {
+      console.warn(JSON.stringify({ event: "site_watch_alert_undelivered", problem }));
+      return { checked: true, problem, outcome: "alert_failed", delivered };
+    }
+    return { checked: true, problem, outcome: newCycle ? (state.down ? "reminded" : "alerted") : "alert_retried", delivered };
   } catch (error) {
     console.warn(JSON.stringify({ event: "site_watch_error", message: error instanceof Error ? error.message : "unknown" }));
     return { checked: false, problem: null, outcome: "skipped" };

@@ -90,7 +90,59 @@ async function main() {
   const k2 = kv();
   page = { status: 500, body: "" };
   await runSiteWatch({ TRACKING_STORE: k2.store } as never, at("13:00"), broken);
-  assert.equal((await runSiteWatch({ TRACKING_STORE: k2.store } as never, at("13:05"), broken)).outcome, "alerted");
+  assert.equal((await runSiteWatch({ TRACKING_STORE: k2.store } as never, at("13:05"), broken)).outcome, "alert_failed", "both channels failing is not reported as alerted");
+
+  // Review of ac6232e: an alert only counts once a channel reports delivery; undelivered channels are retried
+  // at the next run, and a channel that worked is not repeated.
+  {
+    const k = kv();
+    const e = { TRACKING_STORE: k.store } as never;
+    let pushOk = false;
+    let mailOk = false;
+    const pushes: string[] = [];
+    const mails: string[] = [];
+    const flaky = {
+      fetchImpl,
+      notify: async (t: string) => {
+        if (!pushOk) throw new Error("push down");
+        pushes.push(t);
+        return { sent: 1, removed: 0 };
+      },
+      email: async (s: string) => {
+        if (!mailOk) return { sent: false, error: "mail down" };
+        mails.push(s);
+        return { sent: true };
+      },
+    };
+    page = { status: 500, body: "" };
+    assert.equal((await runSiteWatch(e, at("14:00"), flaky)).outcome, "suspected");
+    // Both channels fail: not reported as alerted, and retried on every run.
+    const r1 = await runSiteWatch(e, at("14:05"), flaky);
+    assert.equal(r1.outcome, "alert_failed");
+    assert.deepEqual(r1.delivered, { push: false, email: false });
+    assert.equal((await runSiteWatch(e, at("14:10"), flaky)).outcome, "alert_failed", "still retrying, not silenced for an hour");
+    // Email recovers: sent once. Push still down: still retried.
+    mailOk = true;
+    const r2 = await runSiteWatch(e, at("14:15"), flaky);
+    assert.equal(r2.outcome, "alert_retried");
+    assert.deepEqual(r2.delivered, { push: false, email: true });
+    assert.equal(mails.length, 1);
+    // Push recovers: sent once; email not repeated.
+    pushOk = true;
+    const r3 = await runSiteWatch(e, at("14:20"), flaky);
+    assert.deepEqual(r3.delivered, { push: true, email: false });
+    assert.deepEqual([pushes.length, mails.length], [1, 1], "each channel delivered exactly once");
+    assert.equal((await runSiteWatch(e, at("14:25"), flaky)).outcome, "still_down", "nothing left to send");
+    // The hourly reminder counts from when the alert became due (14:05).
+    assert.equal((await runSiteWatch(e, at("15:05"), flaky)).outcome, "reminded");
+    assert.deepEqual([pushes.length, mails.length], [2, 2]);
+    // A push "sent" to no device is not a delivery.
+    const k3 = kv();
+    const noDevices = { fetchImpl, notify: async () => ({ sent: 0, removed: 0 }), email: async () => ({ sent: false }) };
+    await runSiteWatch({ TRACKING_STORE: k3.store } as never, at("16:00"), noDevices);
+    assert.equal((await runSiteWatch({ TRACKING_STORE: k3.store } as never, at("16:05"), noDevices)).outcome, "alert_failed");
+    page = { status: 200, body: GOOD };
+  }
 
   // Wiring: the 5-minute cron runs it; it never redeploys or calls GitHub.
   const index = readFileSync("workers/addresses/src/index.ts", "utf8");
