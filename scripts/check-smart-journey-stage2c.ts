@@ -255,7 +255,12 @@ async function main() {
     const s3 = await paidAtCheckout("S3", "16:00");
     await driverAssigned(env, s3, "outbound", "Driver B", quiet);
     assert.equal(await free("Y6", "16:00"), true, "stored booking given to another driver: the owner's time is free again");
-    ok("stored bookings (no checkout reference): cancelling, rescheduling and reassigning find the ledger entry by payment reference");
+    // The activation step run again (as after a ledger outage) must not record such a booking twice.
+    const s5 = { ...(await paidAtCheckout("S5", "19:00")), tripDate: DAY };
+    const again = await backfillReservations(env as never, { dryRun: false, nowMs: NOW.getTime(), paid: [s5], pending: [] } as never);
+    const s5Entries = (await reservationLedger(ns as never).list(Date.parse(`${DAY}T00:00:00Z`), Date.parse(`${DAY}T23:59:59Z`))).reservations.filter((r) => r.paymentReference === "S5");
+    assert.deepEqual([again.paidBookings.checked, again.paidBookings.claimed, again.paidBookings.clashes.length, s5Entries.length], [1, 1, 0, 1], "activation step run again: a booking already on record is counted once, not duplicated or reported as a clash");
+    ok("stored bookings (no checkout reference): cancelling, rescheduling, reassigning and re-running the activation step all find the ledger entry by payment reference");
   }
 
   // ── Occupancy ───────────────────────────────────────────────────────────────────────────
