@@ -17,6 +17,8 @@
  * published test cards are typed (4242… succeeds, 4000 0000 0000 0002 is declined); customers are
  * plus-addresses of the staging tester inbox; no secret, address or token is printed.
  */
+import crypto from "node:crypto";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import http from "node:http";
 import { appendFileSync, mkdirSync } from "node:fs";
