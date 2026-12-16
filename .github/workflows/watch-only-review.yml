@@ -1,0 +1,125 @@
+name: Watch-only review (never merged)
+
+# PR #1204 (shared reservations, watch-only) on the ISOLATED staging Worker only, Stripe TEST mode,
+# fictional customers. The same Worker code is deployed with reservations off (today's behaviour),
+# watch-only (what PR #1204 sets), watch-only with the ledger failing, then watch-only again.
+# The live Worker, the live site and live bookings are never touched. This branch is never merged.
+on:
+  push:
+    branches: [claude/watch-only-review]
+
+permissions:
+  contents: read
+
+jobs:
+  staging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    concurrency:
+      group: bespoke-preview
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
+      WRANGLER_CONFIG: wrangler.bespoke-preview.generated.toml
+      WO_CONFIG_OFF: wrangler.wo-off.generated.toml
+      WO_CONFIG_SHADOW: wrangler.wo-shadow.generated.toml
+      WO_CONFIG_BROKEN: wrangler.wo-broken.generated.toml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm --prefix workers/addresses ci
+      - name: PR 1204's own check (the live config is watch-only, exactly once, and never enforce or offers)
+        run: node scripts/sync-worker-shared.mjs && npx tsx scripts/check-smart-journey-stage2c.ts
+      - name: Staging configs (reservations off, watch-only, watch-only with a failing ledger)
+        env:
+          BESPOKE_PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
+        run: |
+          set -euo pipefail
+          # The tester inbox and its plus-addresses (same inbox) are never shown in this log.
+          for address in $(printf '%s' "${BESPOKE_PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do
+            echo "::add-mask::$address"
+            for i in $(seq 1 24); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
+          done
+          node scripts/bespoke-preview-prepare.mjs > /dev/null
+          node -e '
+            const fs = require("fs");
+            const dir = "workers/addresses/";
+            const fail = (m) => { console.error("::error::" + m); process.exit(1); };
+            let t = fs.readFileSync(dir + process.env.WRANGLER_CONFIG, "utf8");
+            // Each test customer is a plus-address of the staging tester inbox, allowed for Stripe TEST mode on staging only.
+            t = t.replace(/^(STRIPE_TEST_EMAILS|PREVIEW_EMAIL_ALLOWLIST) = "([^"]*)"$/gm, (m, k, v) => {
+              const base = v.split(",").map((e) => e.trim()).filter(Boolean);
+              const extra = base.flatMap((e) => { const [u, d] = e.split("@"); return d ? Array.from({ length: 24 }, (_, i) => `${u}+wo${i + 1}@${d}`) : []; });
+              return `${k} = "${[...base, ...extra].join(",")}"`;
+            });
+            if (!/^BOOKING_RESERVATIONS_MODE = "enforce"$/m.test(t) || !/^SMART_JOURNEY_OFFERS = "1"$/m.test(t)) fail("the staging config is not the one this test was written for");
+            const without = (s, re) => s.split("\n").filter((line) => !re.test(line)).join("\n");
+            // Customer offers are never allowed in any of the three configs (as on the live Worker).
+            const noOffers = without(t, /^SMART_JOURNEY_OFFERS\s*=/);
+            const off = without(noOffers, /^BOOKING_RESERVATIONS_MODE\s*=/);
+            const shadow = noOffers.replace(/^BOOKING_RESERVATIONS_MODE = "enforce"$/m, "BOOKING_RESERVATIONS_MODE = \"shadow\"");
+            // Failing ledger: the binding points at a class that answers every ledger call with an error and stores nothing.
+            const broken = shadow.replace(/(name = "BOOKING_RESERVATIONS"\nclass_name = ")BookingReservations(")/, "$1ConsentLedger$2");
+            const active = (s) => s.split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
+            for (const [name, s] of Object.entries({ off, shadow, broken })) {
+              const a = active(s);
+              if (!/^account_id = "ecad568dc411e28a3e435ef40b36c2b5"$/m.test(a)) fail(name + ": not the staging account");
+              if (!/^name = "reimagined-octo-meme-bespoke-preview"$/m.test(a)) fail(name + ": not the staging Worker");
+              if (/SMART_JOURNEY_OFFERS/.test(a)) fail(name + ": customer offers must stay unset");
+              if (/"enforce"/.test(a)) fail(name + ": enforcement must stay unset");
+              const modes = [...a.matchAll(/^BOOKING_RESERVATIONS_MODE = (.*)$/gm)].map((m) => m[1]);
+              if (JSON.stringify(modes) !== JSON.stringify(name === "off" ? [] : ["\"shadow\""])) fail(name + ": unexpected reservations mode " + JSON.stringify(modes));
+            }
+            if (broken === shadow || !/name = "BOOKING_RESERVATIONS"\nclass_name = "ConsentLedger"/.test(broken)) fail("the failing-ledger config was not produced");
+            if (!/name = "BOOKING_RESERVATIONS"\nclass_name = "BookingReservations"/.test(shadow)) fail("the watch-only config lost the real ledger");
+            fs.writeFileSync(dir + process.env.WO_CONFIG_OFF, off);
+            fs.writeFileSync(dir + process.env.WO_CONFIG_SHADOW, shadow);
+            fs.writeFileSync(dir + process.env.WO_CONFIG_BROKEN, broken);
+            console.log("three staging configs written: off, watch-only, watch-only with a failing ledger");'
+      - name: Deploy to the staging Worker with reservations off (staging account only)
+        id: deploy
+        env:
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY || secrets.GOOGLE_API_KEY || secrets.GOOGLE_MAPS_API_KEY }}
+        run: |
+          set -uo pipefail
+          (cd workers/addresses && npx wrangler deploy -c "$WO_CONFIG_OFF" > /tmp/deploy.out 2>&1) || { echo "::error::staging deploy failed"; grep -i -E "error|✘" /tmp/deploy.out | grep -v -i "email" | head -5; exit 1; }
+          URL=$(grep -Eo "https://reimagined-octo-meme-bespoke-preview\.[a-z0-9-]+\.workers\.dev" /tmp/deploy.out | head -1)
+          test -n "$URL" || { echo "::error::no staging Worker URL"; exit 1; }
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "deployed to the staging Worker"
+          # Staging-only signing secret for quote receipts (new each run).
+          SECRET="$(openssl rand -hex 32)"; echo "::add-mask::$SECRET"
+          printf '%s' "$SECRET" | (cd workers/addresses && npx wrangler secret put QUOTE_RECEIPT_SECRET -c "$WO_CONFIG_OFF" >/dev/null) && echo "staging receipt secret set"
+          # Same address key the other staging deploys use, so routes can be measured (never printed).
+          if [ -n "${GOOGLE_PLACES_API_KEY:-}" ]; then printf '%s' "$GOOGLE_PLACES_API_KEY" | (cd workers/addresses && npx wrangler secret put GOOGLE_PLACES_API_KEY -c "$WO_CONFIG_OFF" >/dev/null) && echo "staging address key set"; else echo "no address key secret"; fi
+          sleep 20
+          curl -s -o /dev/null -w "events/public %{http_code}\n" -H "Origin: https://matni-bespoke-preview.pages.dev" "$URL/events/public"
+      - name: Build the website against the staging Worker (stays on this runner)
+        env:
+          PREVIEW_WORKER_ORIGIN: ${{ steps.deploy.outputs.url }}
+          NEXT_PUBLIC_GOOGLE_ADS_ID: ""
+          NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY: ""
+        run: |
+          for attempt in 1 2 3; do node scripts/build-bespoke-preview-site.mjs && break; [ "$attempt" = 3 ] && exit 1; sleep 15; done
+      - run: npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium
+      - name: Watch-only reservations end to end (Stripe TEST mode)
+        env:
+          PREVIEW_WORKER_URL: ${{ steps.deploy.outputs.url }}
+          PREVIEW_OWNER_KEY: ${{ secrets.BESPOKE_PREVIEW_OWNER_KEY }}
+          PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
+        run: |
+          for address in $(printf '%s' "${PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do
+            echo "::add-mask::$address"
+            for i in $(seq 1 24); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
+          done
+          node scripts/preview-watch-only-e2e.mjs
+      - name: Leave the staging Worker in the watch-only state (also after a failed run)
+        if: always()
+        run: |
+          if [ -f "workers/addresses/$WO_CONFIG_SHADOW" ]; then
+            (cd workers/addresses && npx wrangler deploy -c "$WO_CONFIG_SHADOW" >/dev/null 2>&1) && echo "staging Worker: watch-only config deployed" || echo "::warning::could not redeploy the watch-only config"
+          fi
