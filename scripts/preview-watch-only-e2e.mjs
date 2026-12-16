@@ -307,6 +307,9 @@ async function deploy(which) {
   }
   const url = (stdout.match(/https:\/\/reimagined-octo-meme-bespoke-preview\.[a-z0-9-]+\.workers\.dev/) || [])[0];
   need(url === WORKER, `the "${which}" deploy did not report the staging Worker`);
+  // Cloudflare can keep serving some requests with the previous version for a short while after a deploy.
+  // Two checks on 16 Dec (run 49773517573) saw ledger writes that fit that, so every switch now settles first.
+  await sleep(30_000);
 }
 
 /** Live Worker log (staging). Only "[reservations] …" lines are ever read out of it. */
@@ -349,11 +352,12 @@ async function waitFor(what, fn, ms = 180_000) {
       ok = false;
     }
     streak = ok ? streak + 1 : 0;
-    if (streak >= 6) return;
+    if (streak >= 12) return;
     await sleep(1500);
   }
   throw new Stop(`timed out waiting for ${what}`);
 }
+const entryList = (list) => (list.length ? list.map((r) => `${r.stage} ${r.channel ?? "?"} ${String(r.paymentReference || r.checkoutId || r.id || "").slice(-10)} made ${r.createdAtMs ? londonTime(r.createdAtMs) : "?"}`).join("; ") : "none");
 const modeNow = async () => (await api("GET", "/owner/reservations/activation", { owner: true })).json?.mode;
 const ledgerStatus = async (day) => (await api("GET", `/owner/reservations?from=${day}&to=${day}`, { owner: true })).status;
 async function claimsOn(day) {
@@ -759,7 +763,7 @@ async function main() {
     record(
       "Baseline (reservations off): website booking paid with Stripe's test card and confirmed",
       base.offerCards === 0 && /Thank You/i.test(base.text) && !/Smart Journey fare/i.test(base.text) && baseClaims.length === 0 ? "PASS" : "FAIL",
-      `pay button "${base.label}"; Smart Journey cards shown: ${base.offerCards}; ledger entries: ${baseClaims.length}`,
+      `pay button "${base.label}"; Smart Journey cards shown: ${base.offerCards}; ledger entries: ${baseClaims.length} (${entryList(baseClaims)})`,
     );
 
     // A later time on the same day at the same price, well clear of the 10:00 booking's driver time.
@@ -1281,6 +1285,7 @@ async function main() {
     await sleep(15_000);
     let day4 = await claimsOn(D[4]);
     const before = day4.length;
+    const beforeList = entryList(day4);
     const again = await api("POST", "/owner/reservations/activation", { owner: true, body: { dryRun: false } });
     await sleep(3000);
     day4 = await claimsOn(D[4]);
@@ -1288,7 +1293,7 @@ async function main() {
     record(
       "After the failure: the booking taken meanwhile was not on the ledger; running the activation step again puts it on record at its amended time",
       before === 0 && again.status === 200 && hClaim ? "PASS" : "FAIL",
-      `entries for that day before: ${before}; activation step HTTP ${again.status} (recorded ${again.json?.paidBookings?.claimed ?? "?"} bookings, held ${again.json?.openPaymentPages?.held ?? "?"} open pages); booking now on the ledger: ${hClaim ? `yes, ${londonTime(hClaim.startMs)} to ${londonTime(hClaim.endMs)}` : "no"}`,
+      `entries for that day before: ${before} (${beforeList}); activation step HTTP ${again.status} (recorded ${again.json?.paidBookings?.claimed ?? "?"} bookings, held ${again.json?.openPaymentPages?.held ?? "?"} open pages); booking now on the ledger: ${hClaim ? `yes, ${londonTime(hClaim.startMs)} to ${londonTime(hClaim.endMs)}` : "no"}`,
     );
     // The activation step was run twice in this test. A booking that was already on record must appear once.
     const day5End = await claimsOn(D[5]);
@@ -1356,7 +1361,8 @@ async function main() {
       const again = await refund(payR1.paymentReference, "cancel_full_refund", k1);
       record(
         "Duplicate protection: the same refund request sent again refunds nothing more",
-        (again.status === 200 || again.status === 409) && (again.json?.alreadyProcessed === true || again.json?.ok === false || Number(again.json?.cumulativeRefunded) === Number(full.json?.cumulativeRefunded)) && Number(again.json?.refundAmountValue ?? 0) === 0 ? "PASS" : "FAIL",
+        // The engine answers a repeat with the ORIGINAL result, marked "already processed": the refunded total must not grow.
+        (again.status === 200 || again.status === 409) && (again.json?.ok === false || (again.json?.alreadyProcessed === true && Number(again.json?.cumulativeRefunded) === Number(full.json?.cumulativeRefunded))) ? "PASS" : "FAIL",
         money(again),
       );
 
