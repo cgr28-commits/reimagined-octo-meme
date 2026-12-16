@@ -1,6 +1,7 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import OwnerFareRecommendation from "@/components/OwnerFareRecommendation";
 import { groupOwnerRequests } from "../../shared/owner-request-groups";
 import {
   bookingJobAssignmentLabel,
@@ -426,6 +427,10 @@ export default function OwnerBookingJobsPanel({ ownerKey }: OwnerBookingJobsPane
                     <dd>{bookingJobAssignmentLabel(job.driverAssignmentStatus)}</dd>
                   </div>
                 </dl>
+
+                {job.status === "awaiting_payment" ? (
+                  <OwnerFareRecommendation ownerKey={ownerKey} source="website_request" reference={job.id} onDemand />
+                ) : null}
 
                 {job.status === "awaiting_payment" ? (
                   <div className="mt-4 rounded-xl border border-emerald/40 bg-emerald/[0.07] p-4">

@@ -31,6 +31,7 @@ import {
   type BespokeCalendarStatus,
 } from "@/lib/bespoke-quote-api";
 import OwnerEventJourneys from "@/components/OwnerEventJourneys";
+import OwnerFareRecommendation from "@/components/OwnerFareRecommendation";
 
 type Props = { ownerKey: string };
 
@@ -464,6 +465,7 @@ function RequestDetail({ ownerKey, reference, onBack }: { ownerKey: string; refe
         </dl>
       </section>
       <OwnerEventJourneys ownerKey={ownerKey} request={r} />
+      <OwnerFareRecommendation ownerKey={ownerKey} source="bespoke" reference={r.reference} revision={r.version} />
 
       {r.status === "NEW" ? (
         <button type="button" className={primaryButton} disabled={Boolean(busy)} onClick={() => void run("Start review", { type: "owner_start_review" })}>

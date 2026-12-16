@@ -36,6 +36,7 @@ import {
 import { formatUkDate, formatUkInstant } from "../../shared/uk-time";
 import GolfManualPaymentCard from "./golf/GolfManualPaymentCard";
 import GolfCancelCard from "./golf/GolfCancelCard";
+import OwnerFareRecommendation from "@/components/OwnerFareRecommendation";
 
 type Props = { ownerKey: string };
 
@@ -526,6 +527,8 @@ function GolfDetail({ ownerKey, reference, onBack }: { ownerKey: string; referen
           </div>
         ) : null}
       </div>
+
+      {editable ? <OwnerFareRecommendation ownerKey={ownerKey} source="bespoke" reference={r.reference} revision={r.version} /> : null}
 
       {editable ? (
         <div className={card}>

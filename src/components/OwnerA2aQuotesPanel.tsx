@@ -10,6 +10,7 @@ import {
 } from "../../shared/a2a-personalised-quote";
 import { parseLondonLocalDateTime } from "../../shared/uk-time";
 import AddressInput from "@/components/AddressInput";
+import OwnerFareRecommendation from "@/components/OwnerFareRecommendation";
 import {
   approveOwnerA2aQuote,
   fetchOwnerA2aQuotes,
@@ -787,6 +788,8 @@ export default function OwnerA2aQuotesPanel({ ownerKey }: OwnerA2aQuotesPanelPro
                       {pickupWarning}
                     </p>
                   ) : null}
+
+                  <OwnerFareRecommendation ownerKey={ownerKey} source="personal_quote" reference={quote.reference} revision={quote.updatedAt} onDemand />
 
                   <div className="mt-4 grid w-full min-w-0 max-w-full grid-cols-1 gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
                     <label className="block min-w-0 text-sm text-white/80">
