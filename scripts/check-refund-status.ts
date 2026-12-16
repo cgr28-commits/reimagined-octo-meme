@@ -12,6 +12,16 @@ import { getPaidBookingRecord } from "../workers/addresses/src/paid-booking-stor
 import { handleRefundRequest, handleRefundStatusRequest } from "../workers/addresses/src/refund-handlers";
 import { refreshWatchedRefunds } from "../workers/addresses/src/refund-status";
 import { KV, OWNER, booking, env, fake, kvData, stripe } from "./unsuccessful-pickup-fakes";
+import { heldRefundEmailKey } from "../workers/addresses/src/refund-handlers";
+
+// Every email request's body, so a test can count the ones addressed to the customer.
+const emailBodies: string[] = [];
+const innerFetch = globalThis.fetch;
+globalThis.fetch = (async (u: RequestInfo | URL, i?: RequestInit) => {
+  if (!/stripe\.com|googleapis/.test(String(u))) emailBodies.push(String(i?.body ?? ""));
+  return innerFetch(u, i);
+}) as typeof fetch;
+const toCustomer = (address: string) => emailBodies.filter((b) => b.includes(address)).length;
 
 let passed = 0; let failed = 0; let n = 0;
 const RealDate = Date; let shift = 0;
@@ -86,6 +96,36 @@ async function main() {
     assert.doesNotMatch(readFileSync("workers/addresses/src/refund-status.ts", "utf8"), /"\/refunds"|refundStripePayment|refundSumUpTransaction/, "the follower has no way to send one");
   });
   await test("finished refunds leave the timer's list after 40 days", async () => { await later(60 * 24 * 41, async () => { for (let i = 0; i < 6; i++) await refreshWatchedRefunds(env as never); }); const left = [...kvData.keys()].filter((k) => k.startsWith("refund-watch:")); for (const k of left) assert.equal(refundProgressOf(await rec(k.slice(13))).state, "pending", "only one still pending with Stripe stays on the list"); });
+  // Owner decision, 16 Dec 2026: the customer's refund email waits until Stripe confirms the refund succeeded.
+  await test("refund email: a pending refund's email waits for Stripe, then goes once when Stripe confirms; repeat checks send nothing", async () => {
+    const b = await booking(); stripe.get(b.pi)!.revolut = true; fake.stripeRefunds = [];
+    const to = (await rec(b.ref)).customerEmail; const before = toCustomer(to);
+    const r = await refund(b.ref); assert.equal(r.body.refundProgress.state, "pending");
+    let entry = (await rec(b.ref)).refundHistory!.find((e) => e.processorStatus)!;
+    assert.equal(entry.customerEmailStatus, "waiting_for_stripe"); assert.equal(toCustomer(to), before, "nothing sent to the customer while pending");
+    assert.ok(kvData.has(heldRefundEmailKey(b.ref, entry.id)), "the email is built and held");
+    await check(b.ref); assert.equal(toCustomer(to), before, "still pending: still nothing sent");
+    settle(b.pi, "succeeded"); await check(b.ref);
+    entry = (await rec(b.ref)).refundHistory!.find((e) => e.id === entry.id)!;
+    assert.equal(toCustomer(to), before + 1, "sent once Stripe confirmed"); assert.notEqual(entry.customerEmailStatus, "waiting_for_stripe"); assert.ok(entry.customerEmailStatusAt);
+    // The fakes block every email provider, so this send fails: the owner must then be told, with no customer address in it.
+    assert.equal(entry.customerEmailStatus, "failed"); assert.ok(emailBodies.some((x) => x.includes("Refund email not sent") && !x.includes(to)), "the owner is told the customer email did not go");
+    await Promise.all([1, 2, 3].map(() => check(b.ref))); await later(60 * 24 * 2, () => refreshWatchedRefunds(env as never).then(() => undefined));
+    assert.equal(toCustomer(to), before + 1, "and only once"); assert.ok(!kvData.has(heldRefundEmailKey(b.ref, entry.id)), "the held copy is removed");
+  });
+  await test("refund email: a refund that fails is never announced to the customer", async () => {
+    const b = await booking(); stripe.get(b.pi)!.revolut = true; fake.stripeRefunds = [];
+    const to = (await rec(b.ref)).customerEmail; const before = toCustomer(to);
+    await refund(b.ref); settle(b.pi, "failed"); await check(b.ref); await check(b.ref);
+    const entry = (await rec(b.ref)).refundHistory!.find((e) => e.processorStatus)!;
+    assert.equal(toCustomer(to), before, "no refund email to the customer"); assert.equal(entry.customerEmailStatus, "skipped");
+    assert.ok(!kvData.has(heldRefundEmailKey(b.ref, entry.id)), "the held copy is dropped");
+  });
+  await test("refund email: a card refund Stripe confirms at once is emailed straight away, once", async () => {
+    const b = await booking(); const to = (await rec(b.ref)).customerEmail; const before = toCustomer(to);
+    const r = await refund(b.ref); assert.equal(r.body.refundProgress.state, "successful");
+    assert.equal(toCustomer(to), before + 1, "sent during the refund request itself"); await check(b.ref); assert.equal(toCustomer(to), before + 1);
+  });
   console.log(`\nrefund status: ${passed} passed, ${failed} failed`); process.exit(failed ? 1 : 0);
 }
 void main();
