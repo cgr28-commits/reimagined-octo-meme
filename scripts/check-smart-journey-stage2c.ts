@@ -121,10 +121,13 @@ const booking = (ref: string, time: string, extra: Record<string, unknown> = {})
 });
 
 async function main() {
-  // ── Production stays off ────────────────────────────────────────────────────────────────
+  // ── Production: reservations watch-only at most, never enforced, no customer offers ─────────
   {
     const live = readFileSync("workers/addresses/wrangler.toml", "utf8");
-    assert.ok(!/BOOKING_RESERVATIONS_MODE|SMART_JOURNEY_OFFERS/.test(live), "the live Worker sets neither switch");
+    // Every uncommented setting of the switch anywhere in the live config (any section).
+    const liveModes = [...live.matchAll(/^[ \t]*BOOKING_RESERVATIONS_MODE[ \t]*=[ \t]*(.*)$/gm)].map((m) => m[1].trim());
+    assert.deepEqual(liveModes, ['"shadow"'], "the live Worker sets reservations to watch-only, exactly once, and never to enforce");
+    assert.ok(!/SMART_JOURNEY_OFFERS/.test(live), "the live Worker never mentions the customer-offers switch");
     const staging = readFileSync("workers/addresses/wrangler.bespoke-preview.toml", "utf8");
     assert.match(staging, /^BOOKING_RESERVATIONS_MODE = "enforce"$/m);
     assert.match(staging, /^SMART_JOURNEY_OFFERS = "1"$/m);
@@ -134,7 +137,30 @@ async function main() {
     assert.equal(offersAllowedHere({ BOOKING_RESERVATIONS: ns, SMART_JOURNEY_OFFERS: "1" } as never), false, "offers need reservations enforced");
     const off = await reserveForCheckout({ BOOKING_RESERVATIONS: ns }, { booking: booking("A", "10:00"), reference: "A", channel: "website" }, quiet);
     assert.deepEqual(off, { ok: true, mode: "off", keys: [], payableMinutes: null }, "off: nothing happens at all");
-    ok("production: both switches unset (reservations off, no offers); staging: enforced with offers allowed");
+    ok("production: reservations watch-only, offers switch absent; staging: enforced with offers allowed");
+  }
+
+  // ── Watch-only (shadow), as set for production: record, never refuse ───────────────────────
+  {
+    const { ns } = fakeNamespace();
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "shadow" };
+    assert.equal(reservationsMode(env), "shadow");
+    const first = await reserveForCheckout(env, { booking: booking("W1", "10:00"), reference: "W1", channel: "website" }, quiet);
+    assert.ok(first.ok && first.mode === "shadow" && first.keys.length === 1, "watch-only: the first booking's time is recorded");
+    assert.ok(first.ok && first.payableMinutes === null, "watch-only: the payment page keeps its normal lifetime");
+    const notes: string[] = [];
+    const clash = await reserveForCheckout(env, { booking: booking("W2", "10:00"), reference: "W2", channel: "quick-quote" }, (m) => notes.push(m));
+    assert.deepEqual(clash, { ok: true, mode: "shadow", keys: [], payableMinutes: null }, "watch-only: a clashing booking still gets its payment page");
+    assert.ok(notes.some((n) => n.startsWith("shadow quick-quote W2:")), "watch-only: the clash is logged for review");
+    const crowd = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => reserveForCheckout(env, { booking: booking(`W-${i}`, "14:00"), reference: `W-${i}`, channel: "website" }, quiet)),
+    );
+    assert.ok(crowd.every((r) => r.ok && r.payableMinutes === null), "watch-only: twelve simultaneous checkouts all proceed");
+    const paid = await confirmPaid(env, { booking: booking("W2", "10:00"), checkoutReference: "W2", paymentReference: "PAY-W2" }, quiet);
+    assert.equal(paid.confirmed, 1, "watch-only: the paid clashing booking is recorded");
+    assert.equal(paid.conflicts.length, 1, "watch-only: the owner is told about the clash");
+    assert.equal(offersAllowedHere({ ...env, SMART_JOURNEY_OFFERS: "1" } as never), false, "watch-only: no customer offers, whatever the offers switch says");
+    ok("watch-only: times recorded, clashes logged and reported to the owner, nothing refused, no offers");
   }
 
   // ── Occupancy ───────────────────────────────────────────────────────────────────────────
