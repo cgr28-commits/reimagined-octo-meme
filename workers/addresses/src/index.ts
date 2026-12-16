@@ -693,6 +693,7 @@ import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
 import { handleOwnerSmartJourney, isOwnerSmartJourneyPath } from "./smart-journey-handlers";
 import { handleOwnerReservations, isOwnerReservationsPath } from "./booking-reservations-handlers";
 import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, handleOffersSwitch, handleReservationsActivation, scheduledManualJourneySync } from "./reservations-activation-handlers";
+import { handleSelfCheckRoutes, scheduledSmartJourneySelfCheck, SELF_CHECK_CRON } from "./smart-journey-self-check-wiring";
 import {
   emptyRunPreviewForced,
   evaluateEmptyRunSafely,
@@ -6281,6 +6282,13 @@ export default {
       return json(result.body, result.status, origin);
     }
 
+    // Smart Journey daily self-check: public heartbeat (times and status only) and the owner's last report.
+    if (url.pathname.includes("smart-journey-monitor") || url.pathname.includes("smart-journey/self-check")) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      const result = await handleSelfCheckRoutes(request, env as never, url.pathname);
+      if (result) return json(result.body, result.status, origin);
+    }
+
     // Smart Journey Stage 2a: owner-only, read-only view of the booking reservations ledger.
     // Smart Journey Stage 2c: reservation activation (owner) and the Smart Journey offers switch.
     if (ACTIVATION_PATHS.has(url.pathname) || OFFERS_SWITCH_PATHS.has(url.pathname)) {
@@ -7699,6 +7707,8 @@ export default {
     // Shared reservations (Stage 2c): keep manual journeys protected 60 days ahead. Off in production.
     await scheduledManualJourneySync(env as never, new Date());
     const cron = event.cron;
+    // Smart Journey self-check (read-only; hourly, daily summary at 19:30 UK). Off unless SMART_JOURNEY_SELF_CHECK = "1".
+    if (cron === SELF_CHECK_CRON) ctx.waitUntil(scheduledSmartJourneySelfCheck(env as never, new Date(event.scheduledTime)));
     // Driver portal housekeeping (expired offers, repeat alerts). Inert without a DRIVER_DB binding.
     if (env.DRIVER_DB) {
       ctx.waitUntil(
