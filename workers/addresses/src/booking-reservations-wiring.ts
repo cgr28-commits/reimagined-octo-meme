@@ -319,6 +319,46 @@ export async function driverAssigned(env: ReservationsEnv, booking: BookingSnaps
   }
 }
 
+/**
+ * A job is the owner's own again: he took it back from another driver, or offered it to someone who
+ * has not accepted yet. Its claim returns to the owner and the owner's vehicle. Safe to call after
+ * any assignment change: a claim that is already the owner's is left exactly as it is.
+ * If the owner already has another booking at that time the ledger cannot show both, so the claim
+ * stays where it is and the owner is alerted. Never throws: taking a job back must not depend on
+ * the ledger.
+ */
+export async function jobReturnedToOwner(env: ReservationsEnv, booking: BookingSnapshot, leg: "outbound" | "return", log: Log = defaultLog): Promise<{ moved: number; clashes: string[] }> {
+  const out = { moved: 0, clashes: [] as string[] };
+  if (reservationsMode(env) === "off") return out;
+  try {
+    const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+    // The owner's own claim for this leg: the driver and vehicle the booking would have taken.
+    const claims = occupancyClaimsForBooking(booking, { reference: booking.paymentReference }).filter((c) => c.leg === leg);
+    if (!claims.length) return out;
+    const from = Math.min(...claims.map((c) => c.startMs));
+    const to = Math.max(...claims.map((c) => c.endMs));
+    const listed = await ledger.list(from, to);
+    const mine = listed.reservations.filter((r) => r.paymentReference === booking.paymentReference && r.stage !== "released" && r.stage !== "invalidated");
+    const exact = mine.filter((e) => claims.some((c) => c.startMs === e.startMs && c.endMs === e.endMs));
+    for (const entry of exact.length ? exact : mine) {
+      const claim = claims.find((c) => c.startMs === entry.startMs && c.endMs === entry.endMs) ?? claims[0];
+      if (entry.driver === claim.driver && entry.vehicle === claim.vehicle) continue;
+      const r = (await ledger.reassign({ id: entry.id }, { driver: claim.driver, vehicle: claim.vehicle })) as { ok?: boolean; code?: string };
+      if (r?.ok) out.moved++;
+      else if (r?.code === "time_taken") out.clashes.push(`${booking.paymentReference} (${leg}): this job is yours again, but you already have a booking at that time`);
+      else log(`job back to owner ${booking.paymentReference}:${leg}: ${r?.code ?? "not moved"}`);
+    }
+    // The owner's drive exists again, so later offers may rest on it. Only a "reassigned" mark is lifted.
+    for (const c of claims) {
+      if (out.moved && listed.invalidSources.some((s) => s.sourceRef === c.legId && s.reason === "reassigned")) await ledger.sourceRestored(c.legId).catch(() => undefined);
+    }
+  } catch (error) {
+    log(`job back to owner ${booking.paymentReference}:${leg}: ${error instanceof Error ? error.message : error}`);
+  }
+  await alertOwnerOfClash(env, out.clashes, log);
+  return out;
+}
+
 // ── Manual journeys and activation ────────────────────────────────────────────────────────────
 
 
