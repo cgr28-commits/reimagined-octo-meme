@@ -77,6 +77,11 @@ export type A2aQuoteRequestRecord = {
   quoteValidityMinutes?: number;
   /** Server-computed expiry ISO — never trust the browser. */
   quoteExpiresAt?: string;
+  /**
+   * The journey details the open quote was approved for (16 Dec 2026). Lets a second press of
+   * Approve with nothing changed be told apart from a revised quote. Absent on older quotes.
+   */
+  quoteApprovedBookingFingerprint?: string;
   checkoutId?: string;
   checkoutReference?: string;
   paymentUrl?: string;
@@ -315,3 +320,31 @@ export function a2aQuoteStatusLabel(status: A2aQuoteStatus): string {
 
 export const A2A_QUOTE_EXPIRED_CUSTOMER_MESSAGE =
   "This quote has expired because availability may have changed. Please request a new quote.";
+
+/** A short, stable summary of the journey details a personal quote was approved for. */
+export function a2aBookingFingerprint(booking: unknown): string {
+  const terms = JSON.stringify(booking ?? null);
+  // FNV-1a (32-bit): enough to tell "changed" from "unchanged"; not a security measure.
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < terms.length; i++) {
+    hash ^= terms.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `b1-${hash.toString(16).padStart(8, "0")}-${terms.length}`;
+}
+
+/**
+ * True when an Approve would send the customer the same open quote again: still awaiting
+ * payment and unexpired, same price, and (when recorded) the same journey details.
+ */
+export function isIdenticalOpenA2aApproval(
+  existing: Pick<A2aQuoteRequestRecord, "status" | "quotedPrice" | "quoteExpiresAt" | "quoteApprovedBookingFingerprint" | "booking">,
+  next: { quotedPrice: number },
+  now: Date,
+): boolean {
+  if (existing.status !== "QUOTE_APPROVED_AWAITING_PAYMENT") return false;
+  const expires = existing.quoteExpiresAt ? Date.parse(existing.quoteExpiresAt) : Number.NaN;
+  if (!Number.isFinite(expires) || expires <= now.getTime()) return false;
+  if (typeof existing.quotedPrice !== "number" || Math.round(existing.quotedPrice * 100) !== Math.round(next.quotedPrice * 100)) return false;
+  return !existing.quoteApprovedBookingFingerprint || existing.quoteApprovedBookingFingerprint === a2aBookingFingerprint(existing.booking);
+}

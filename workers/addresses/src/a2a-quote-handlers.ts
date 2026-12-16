@@ -11,11 +11,13 @@ import { approvedQuoteFlightBlockers } from "../shared/approved-quote-flights";
 import {
   A2A_QUOTE_EXPIRED_CUSTOMER_MESSAGE,
   A2A_QUOTE_VALIDITY_DEFAULT_MINUTES,
+  a2aBookingFingerprint,
   a2aQuoteStatusLabel,
   computeA2aQuoteExpiresAtIso,
   formatA2aQuoteValidityLabel,
   isA2aCounterOffer,
   isA2aQuotePayable,
+  isIdenticalOpenA2aApproval,
   listA2aJourneyChanges,
   normalizeA2aQuotedPriceGbp,
   normalizeA2aQuoteValidityMinutes,
@@ -386,7 +388,7 @@ export async function sendA2aPaymentEmail(
   env: A2aQuoteEnv,
   record: A2aQuoteRequestRecord,
   payUrl: string,
-  opts: { resend?: boolean } = {},
+  opts: { resend?: boolean; approvalKey?: string } = {},
 ): Promise<{ sent: boolean; error?: string; provider?: string }> {
   if (!isValidCustomerEmail(record.booking.customerEmail)) {
     return { sent: false, error: "Customer email is missing or invalid." };
@@ -431,7 +433,12 @@ export async function sendA2aPaymentEmail(
   // Stage 2 group 2: via the Email Centre once "personal_quote" is live. One per approval; a held
   // email is re-checked before sending (still approved, unpaid, unexpired, not superseded).
   if (routeToEmailCentre(centreEnv, PERSONAL_QUOTE_EMAIL_TYPE, { to, isTest: false })) {
-    const base = `aq-${record.reference}-${record.quoteApprovedAt ?? "approved"}`;
+    // An approval's key comes from what was quoted (price, and the approval it replaces), not from
+    // the moment it was pressed, so two presses of the same approval share one key and the Email
+    // Centre sends it once (16 Dec 2026). Resends keep their own key, as before.
+    const base = opts.approvalKey
+      ? `aq-${record.reference}-${opts.approvalKey}`
+      : `aq-${record.reference}-${record.quoteApprovedAt ?? "approved"}`;
     const resendOf = opts.resend ? record.paymentLinkEmailSentAt : undefined;
     const r = await sendCentralEmail(centreEnv, {}, {
       sendKey: `${base}${resendOf?.trim() ? `-resend-${resendOf.trim()}` : ""}`.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 190),
@@ -615,7 +622,7 @@ export async function handleOwnerApproveA2aQuote(
       paymentEmailSent: boolean;
       paymentEmailError?: string;
     }
-  | { error: string; status: number }
+  | { error: string; status: number; code?: string }
 > {
   if (!ownerAuthorized(request, env)) {
     return { error: "Unauthorized", status: 401 };
@@ -646,6 +653,20 @@ export async function handleOwnerApproveA2aQuote(
   }
   if (existing.status === "CANCELLED") {
     return { error: "This quote request was cancelled.", status: 409 };
+  }
+
+  // Owner decision 16 Dec 2026: approving the same open quote again (same price, same journey) is
+  // a repeated press, not a revision. Refused unless the owner confirms they mean to send it again.
+  // A changed price or journey is a revision and goes out as before; Resend email is unaffected.
+  const confirmIdenticalReissue = body.confirmIdenticalReissue === true;
+  if (!confirmIdenticalReissue && isIdenticalOpenA2aApproval(existing, { quotedPrice }, new Date())) {
+    return {
+      error:
+        `This exact quote (£${quotedPrice.toFixed(2)}, same journey) was already sent and is still open. ` +
+        "Nothing was sent again. Use Resend email to send the same quote again, or change the price to send a revision.",
+      status: 409,
+      code: "identical_quote_open",
+    };
   }
 
   const capacityError = businessClassPassengerLimitError(existing.booking.vehicle, existing.booking.passengers);
@@ -718,6 +739,7 @@ export async function handleOwnerApproveA2aQuote(
     quoteApprovedAt: approvedAt,
     quoteValidityMinutes: validityMinutes,
     quoteExpiresAt,
+    quoteApprovedBookingFingerprint: a2aBookingFingerprint(existing.booking),
     checkoutId: checkout?.checkoutId,
     checkoutReference: checkout?.checkoutReference,
     paymentUrl: checkout?.paymentUrl,
@@ -727,7 +749,11 @@ export async function handleOwnerApproveA2aQuote(
 
   // Hosted payment only when all required booking details are already present.
   const emailPayUrl = checkout?.paymentUrl || payPageUrl;
-  const send = await sendA2aPaymentEmail(env, record, emailPayUrl);
+  // Two simultaneous presses of the same approval both replace the same earlier state, so they
+  // share this key and only one email is sent. A confirmed deliberate re-send gets its own key.
+  const replaces = existing.status === "QUOTE_APPROVED_AWAITING_PAYMENT" ? existing.quoteApprovedAt ?? "open" : existing.status;
+  const approvalKey = `p${Math.round(quotedPrice * 100)}-after-${replaces}${confirmIdenticalReissue ? `-again-${approvedAt}` : ""}`;
+  const send = await sendA2aPaymentEmail(env, record, emailPayUrl, { approvalKey });
   const next: A2aQuoteRequestRecord = send.sent
     ? {
         ...record,

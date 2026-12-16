@@ -1633,6 +1633,11 @@ function EmailThread({
           <div key={m.id} className={m.direction === "in" ? styles.bubbleIn : styles.bubbleOut}>
             {m.direction === "out" ? <span className={styles.bubbleWho}>You</span> : null}
             <span>{m.text}</span>
+            {m.autoReplyHeld ? (
+              <span style={{ fontSize: 12, fontWeight: 700, color: "#8A5A00" }}>
+                No automatic reply sent — {m.autoReplyHeld}. Please check this one yourself.
+              </span>
+            ) : null}
             {m.attachments?.length ? (
               <span style={{ fontSize: 12, fontWeight: 700, color: "#445468" }}>
                 {m.attachments.length} attachment{m.attachments.length === 1 ? "" : "s"}: {m.attachments.map((a) => a.filename).join(", ")}

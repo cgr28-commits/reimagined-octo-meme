@@ -754,6 +754,14 @@ async function main(): Promise<void> {
   assert.equal(replayRes.json.replayed, true);
   assert.equal(replayRes.json.customerLink, undefined);
   assert.equal(sent.length, sentBeforeQuote + 1, "replay sends nothing");
+  // A second press with a NEW key and nothing changed (the 12 Dec 2026 duplicate): refused, no email,
+  // no new link, the request is unchanged.
+  const identicalRes = await act({ type: "owner_issue_quote", amountGbp: 140, validityHours: 48, customerMessage: "Hi Jane" }, "k-quote-0002");
+  assert.equal(identicalRes.status, 409, identicalRes.text);
+  assert.equal(identicalRes.json.code, "identical_quote_open");
+  assert.equal(identicalRes.json.customerLink, undefined, "no new link for a refused duplicate");
+  assert.equal(sent.length, sentBeforeQuote + 1, "identical second press sends nothing");
+  assert.equal((await detailOf(reference)).request.version, version, "refused duplicate changes nothing");
   // Stale version → 409.
   const staleRes = await act({ type: "owner_cancel" }, "k-cancel-001", version - 1);
   assert.equal(staleRes.status, 409);

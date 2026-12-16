@@ -149,6 +149,11 @@ function MessageBubble({ message }: { message: InboxMessage }) {
       ) : (
         <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-white/90">{message.text}</p>
       )}
+      {message.autoReplyHeld ? (
+        <p className="mt-2 rounded-lg border border-amber-300/30 bg-amber-300/10 px-2 py-1 text-xs text-amber-100">
+          No automatic reply sent — {message.autoReplyHeld}. Please check this one yourself.
+        </p>
+      ) : null}
       {message.attachments?.length ? (
         <p className="mt-2 text-xs text-white/55">
           📎 {message.attachments.map((a) => a.filename).join(", ")} — open in your GoDaddy mail to download

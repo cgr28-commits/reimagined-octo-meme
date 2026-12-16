@@ -747,7 +747,9 @@ export async function handlePaidBookingResendRequest(
   const customerEmailResult: { sent: boolean; held?: boolean; error?: string; provider?: string; ownerBcc?: unknown } = routeToEmailCentre(env as unknown as EmailCentreEnv, UPDATED_CONFIRMATION_EMAIL_TYPE, { to: record.customerEmail, isTest: false })
     ? await sendJourneyEmailViaCentre(env, emailCentreDeps(env), {
         type: UPDATED_CONFIRMATION_EMAIL_TYPE,
-        sendKey: `updated-confirmation-resend-${record.paymentReference}-${Date.now()}`,
+        // Two taps within the same 2 minutes share a key, so the Email Centre sends one email (16 Dec
+        // 2026). A deliberate resend after that is its own email, as before.
+        sendKey: `updated-confirmation-resend-${record.paymentReference}-${Math.floor(Date.now() / 120_000)}`,
         to: record.customerEmail,
         toName: record.customerName,
         ref: record.customerReference || record.paymentReference,

@@ -53,7 +53,10 @@ const PROTECTED: Array<[string, string]> = [
   // import and one <OwnerEventJourneys /> element. Display-only; that component renders nothing
   // for golf and Business Class requests. No tracking, pricing, payment or Ads code. This is the
   // only pinned file the Events project changes; scripts/check-event-journeys.ts asserts the hook.
-  ["src/components/OwnerBespokeRequestsPanel.tsx", "5bcb8ab1d49917a95224fc8a5a0b3febe6536b63e00e2beb0070a987006495c6"],
+  // Owner-approved 16 Dec 2026 (duplicate quotation fix): the action runner blocks a second tap while a
+  // request is in flight, and an identical quotation that is still open is only sent again after a
+  // second confirmation. No tracking, pricing, payment or Ads code; scripts/check-duplicate-quote-autoreply.ts.
+  ["src/components/OwnerBespokeRequestsPanel.tsx", "a8bf16f11f44b54799df6422c004599ced2f0dc5289c9dd1c65e3599895aecd1"],
   // Unsuccessful pickups (draft PR, for owner approval): isTrackingJobCancelled() also skips a leg closed as an
   // unsuccessful pickup, so it gets no reviews or reminders. No Ads, conversion, pricing or payment code changed.
   ["workers/addresses/src/tracking-store.ts", "3e02b8d229871b3e9e9710e48ee303fc47fcb859162dc5af5b9c119c4ec4caac"],
