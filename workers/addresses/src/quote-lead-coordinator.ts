@@ -187,6 +187,8 @@ export async function coordinatorRelease(
 export type ApprovalProgress = {
   approvedAt?: string;
   checkout?: { checkoutId: string; checkoutReference: string; paymentUrl: string } | null;
+  /** Recorded just before the email call, so an interrupted send is never reported as "not sent". */
+  emailAttempted?: boolean;
   emailSent?: boolean;
   emailPayUrl?: string;
   emailError?: string;

@@ -89,6 +89,8 @@ export type A2aQuoteRequestRecord = {
   paidAt?: string;
   paymentLinkEmailSentAt?: string;
   paymentLinkEmailPayUrl?: string;
+  /** The payment email was attempted but its delivery could not be confirmed (an interrupted approval). */
+  paymentLinkEmailDeliveryUncertain?: boolean;
   /** True when approval email was framed as a counter-offer. */
   isCounterOffer?: boolean;
   expiredAt?: string;

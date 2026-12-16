@@ -141,10 +141,15 @@ async function approvalRaces(): Promise<void> {
   const checkouts: string[] = [];
   const emails: Array<{ payUrl: string; key?: string }> = [];
   const expired: string[] = [];
+  const paidPages = new Set<string>();
+  let expiryFailsFor: string | null = null;
   const deps: A2aApproveDeps = {
     expireCheckout: async (id) => {
+      if (id === expiryFailsFor) throw new Error("provider unreachable");
       expired.push(id);
     },
+    // The provider's own status: a page reads "closed" only once it has really been expired.
+    checkoutStatus: async (id) => (paidPages.has(id) ? "paid" : expired.includes(id) ? "closed" : "open"),
     // A slow provider: plenty of time for a second request to arrive mid-approval.
     createCheckout: async (_env, req) => {
       await new Promise((r) => setTimeout(r, 60));
@@ -381,6 +386,62 @@ async function approvalRaces(): Promise<void> {
   assert.equal(emails.length, e0 + 2, "(f) the deliberate fresh quote is sent");
   assert.notEqual(emails[emails.length - 1].payUrl, deliveredF, "(f) with a new page");
   ok("delivered, then expired before saving → retry sends nothing, saved quote matches what the customer got; a fresh quote is a deliberate new press");
+
+  // (g) Cancelling the unsent page FAILS (provider unreachable). It is not reported as cancelled; it is flagged,
+  // and no other payable link is made for this quote until that page is confirmed closed.
+  c0 = checkouts.length;
+  e0 = emails.length;
+  failPut = (key) => key.startsWith("pending-checkout:");
+  expiryFailsFor = `co_test_${c0 + 1}`;
+  const g1 = await tryApprove({ quotedPrice: 108, validityMinutes: 1, requestId: "g-1" }, minutesAgo(3));
+  assert.ok("thrown" in g1, JSON.stringify(g1));
+  const g2 = await tryApprove({ quotedPrice: 108, validityMinutes: 1, requestId: "g-2" });
+  assert.ok("error" in g2 && g2.code === "quote_expired_before_send", JSON.stringify(g2));
+  assert.match((g2 as { error: string }).error, /could not be confirmed as cancelled/);
+  assert.doesNotMatch((g2 as { error: string }).error, /has been cancelled/);
+  const g3 = await tryApprove({ quotedPrice: 108, validityMinutes: 1, requestId: "g-3" });
+  assert.ok("error" in g3 && g3.status === 409 && g3.code === "unsent_page_unconfirmed", JSON.stringify(g3));
+  assert.equal(checkouts.length, c0 + 1, "(g) no new payment page while the old one is unconfirmed");
+  assert.equal(emails.length, e0, "(g) nothing emailed");
+  expiryFailsFor = null; // the provider is reachable again
+  const g4 = await tryApprove({ quotedPrice: 108, validityMinutes: 1, requestId: "g-4" });
+  assert.ok("ok" in g4, JSON.stringify(g4));
+  assert.ok(expired.includes(checkouts[c0]), "(g) the flagged page is now confirmed cancelled");
+  assert.equal(checkouts.length, c0 + 2);
+  assert.equal(emails.length, e0 + 1, "(g) one email, for the fresh quote");
+  assert.equal((await getA2aQuoteByReference(store, created.reference))?.paymentUrl, emails[emails.length - 1].payUrl);
+  ok("cancelling an unsent page fails → not reported as cancelled, flagged; no new link until it is confirmed closed, then one fresh quote");
+
+  // (h) The email call was interrupted (it may have reached the customer), then the retry comes after expiry.
+  // Reported as possibly sent, saved as such, nothing resent, and the link the customer may hold is NOT cancelled.
+  c0 = checkouts.length;
+  e0 = emails.length;
+  let hThrow = true;
+  const ambiguous: A2aApproveDeps = {
+    ...deps,
+    now: () => new Date(Date.now() - 3 * 60_000),
+    sendPaymentEmail: async (_e, _r, payUrl, opts) => {
+      emails.push({ payUrl, ...(opts?.approvalKey ? { key: opts.approvalKey } : {}) });
+      if (hThrow) {
+        hThrow = false;
+        throw new Error("connection reset after sending");
+      }
+      return { sent: true, provider: "test" };
+    },
+  };
+  const h1 = await tryApprove({ quotedPrice: 109, validityMinutes: 1, requestId: "h-1" }, ambiguous);
+  assert.ok("thrown" in h1, JSON.stringify(h1));
+  const maybeDelivered = emails[emails.length - 1].payUrl;
+  const h2 = await tryApprove({ quotedPrice: 109, validityMinutes: 1, requestId: "h-2" });
+  assert.ok("error" in h2 && h2.code === "quote_expired_email_uncertain", JSON.stringify(h2));
+  assert.match((h2 as { error: string }).error, /may or may not have reached the customer/);
+  assert.doesNotMatch((h2 as { error: string }).error, /Nothing was sent to the customer/);
+  assert.equal(emails.length, e0 + 1, "(h) nothing sent again");
+  assert.ok(!expired.includes(checkouts[c0]), "(h) the link the customer may hold is not cancelled");
+  const storedH = await getA2aQuoteByReference(store, created.reference);
+  assert.equal(storedH?.paymentUrl, maybeDelivered, "(h) saved link = the link in the interrupted email");
+  assert.equal(storedH?.paymentLinkEmailDeliveryUncertain, true, "(h) saved as possibly sent");
+  ok("email interrupted, then retried after expiry → reported as possibly sent; nothing resent; that link kept; record flagged");
 
   // Without the Durable Object binding the approval refuses rather than risk a duplicate.
   const unbound = await handleOwnerApproveA2aQuote(new Request("https://worker.example/owner/a2a-quotes/approve", { headers: { "X-Owner-Key": "test-owner" } }), { ...env, QUOTE_LEAD_COORDINATOR: undefined } as never, { reference: created.reference, validityMinutes: 60, quotedPrice: 120 }, deps);

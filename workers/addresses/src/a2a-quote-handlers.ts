@@ -1,7 +1,7 @@
 import { reservationsMode } from "./booking-reservations-wiring";
 import { approvalBegin, approvalFinish, approvalProgress, type ApprovalProgress } from "./quote-lead-coordinator";
 import { cardPaymentsConfigured, createHostedCheckout } from "./payment-provider";
-import { configureStripe, expireStripeCheckoutSession, isStripeCheckoutId } from "../shared/stripe-payments";
+import { configureStripe, expireStripeCheckoutSession, getStripeCheckoutAsSumUp, isStripeCheckoutId } from "../shared/stripe-payments";
 import { businessClassPassengerLimitError } from "../shared/business-class-capacity";
 /**
  * Address-to-Address personalised quotes: create / list / approve / pay.
@@ -630,6 +630,8 @@ export type A2aApproveDeps = {
   sendPaymentEmail?: typeof sendA2aPaymentEmail;
   /** Cancels a payment page that was made but never sent, so it can never be paid. */
   expireCheckout?: (checkoutId: string) => Promise<void>;
+  /** The provider's own status of a payment page: open, closed (expired), paid, or unknown. */
+  checkoutStatus?: (checkoutId: string) => Promise<"open" | "closed" | "paid" | "unknown">;
   now?: () => Date;
 };
 
@@ -719,7 +721,20 @@ export async function handleOwnerApproveA2aQuote(
   // from there with the same page, so the saved quote matches what the customer received.
   const resume: ApprovalProgress | undefined = claim.state === "resume" ? claim.progress : undefined;
   const recordProgress = (progress: ApprovalProgress) => approvalProgress(coordinator, claimName, { token, progress });
-  const expireUnsentCheckout = async (checkoutId: string, why: string) => {
+  // A payment page counts as cancelled only when the provider confirms it (third review, 14:57).
+  const statusOf = async (checkoutId: string): Promise<"open" | "closed" | "paid" | "unknown"> => {
+    try {
+      if (deps.checkoutStatus) return await deps.checkoutStatus(checkoutId);
+      if (!isStripeCheckoutId(checkoutId)) return "unknown";
+      configureStripe(env as never);
+      const s = (await getStripeCheckoutAsSumUp(checkoutId)).status;
+      return s === "PAID" ? "paid" : s === "EXPIRED" ? "closed" : "open";
+    } catch {
+      return "unknown";
+    }
+  };
+  /** Cancels a page that was never sent. "cancelled" only when verified; otherwise the page is flagged. */
+  const expireUnsentCheckout = async (checkoutId: string, why: string): Promise<"cancelled" | "uncertain" | "paid"> => {
     try {
       if (deps.expireCheckout) await deps.expireCheckout(checkoutId);
       else if (isStripeCheckoutId(checkoutId)) {
@@ -727,10 +742,18 @@ export async function handleOwnerApproveA2aQuote(
         await expireStripeCheckoutSession(checkoutId);
       }
     } catch (error) {
-      // The page was never sent, so nobody has its link; it also lapses on its own.
       console.warn(JSON.stringify({ event: "a2a_unsent_checkout_expiry_failed", reference, why, message: error instanceof Error ? error.message : "unknown" }));
     }
+    const status = await statusOf(checkoutId);
+    if (status === "closed") {
+      await env.TRACKING_STORE.delete(unsentFlagKey).catch(() => undefined);
+      return "cancelled";
+    }
+    // Not confirmed: remember it, and check it again before any other payable link is made for this quote.
+    await env.TRACKING_STORE.put(unsentFlagKey, JSON.stringify({ checkoutId, why, status, flaggedAt: new Date().toISOString() })).catch(() => undefined);
+    return status === "paid" ? "paid" : "uncertain";
   };
+  const unsentFlagKey = `a2a-unsent-checkout:${reference}`;
   // How the claim is closed when the approval returns: "auto" (finished, or failed and retryable),
   // "complete" (keep this answer for retries of the same approval) or "discard" (forget it entirely).
   let finish: "auto" | "complete" | "discard" = "auto";
@@ -773,13 +796,46 @@ export async function handleOwnerApproveA2aQuote(
           code: "quote_expired_before_finish",
         };
       }
+      if (resume.emailAttempted) {
+        // The email call was made but its outcome is unknown: it may have reached the customer. Treat it as
+        // possibly sent: save it as such, do not cancel the link they may hold, and send nothing again.
+        const maybeSent: A2aQuoteRequestRecord = {
+          ...existing,
+          originalBooking: existing.originalBooking ?? { ...existing.booking },
+          status: "QUOTE_APPROVED_AWAITING_PAYMENT",
+          quotedPrice,
+          quoteApprovedAt: approvedAt,
+          quoteValidityMinutes: validityMinutes,
+          quoteExpiresAt,
+          quoteApprovedBookingFingerprint: a2aBookingFingerprint(existing.booking),
+          checkoutId: resume.checkout?.checkoutId,
+          checkoutReference: resume.checkout?.checkoutReference,
+          paymentUrl: resume.checkout?.paymentUrl,
+          paymentLinkEmailPayUrl: resume.checkout?.paymentUrl || buildA2aQuotePayUrl(siteOrigin, existing.paymentToken),
+          paymentLinkEmailDeliveryUncertain: true,
+          updatedAt: now.toISOString(),
+        };
+        await saveA2aQuoteRequest(env.TRACKING_STORE, maybeSent);
+        finish = "complete";
+        return {
+          error:
+            `This quote expired at ${expiredAt} UTC, and its email may or may not have reached the customer (the send was interrupted). ` +
+            "It is saved as possibly sent, and nothing was sent again. Check the Email Centre, then approve again to send a fresh quote.",
+          status: 409,
+          code: "quote_expired_email_uncertain",
+        };
+      }
       // Never sent: cancel the unsent payment page and forget this approval, so the next press is a fresh quote.
-      if (resume.checkout?.checkoutId) await expireUnsentCheckout(resume.checkout.checkoutId, "expired before sending");
+      const cancelled = resume.checkout?.checkoutId ? await expireUnsentCheckout(resume.checkout.checkoutId, "expired before sending") : "cancelled";
       finish = "discard";
       return {
         error:
-          `This quote's validity ran out at ${expiredAt} UTC before it could be sent. Nothing was sent to the customer, ` +
-          "and the unsent payment page has been cancelled. Approve again to send a fresh quote.",
+          `This quote's validity ran out at ${expiredAt} UTC before it could be sent. Nothing was sent to the customer. ` +
+          (cancelled === "cancelled"
+            ? "The unsent payment page has been cancelled. Approve again to send a fresh quote."
+            : cancelled === "paid"
+              ? "Its unsent payment page shows as PAID with the payment provider: check that payment before doing anything else."
+              : "Its unsent payment page could not be confirmed as cancelled; it is flagged and will be checked again before another payment link is sent."),
         status: 409,
         code: "quote_expired_before_send",
       };
@@ -790,6 +846,23 @@ export async function handleOwnerApproveA2aQuote(
 
     // Collect missing arrival details on our approved booking page before creating
     // a hosted checkout. Address-only journeys keep their existing payment path.
+    // A page from an earlier interrupted approval that could not be confirmed cancelled: settle it first.
+    if (!resume) {
+      const flagged = (await env.TRACKING_STORE.get(unsentFlagKey, "json").catch(() => null)) as { checkoutId?: string } | null;
+      if (flagged?.checkoutId) {
+        const settled = await expireUnsentCheckout(flagged.checkoutId, "rechecked before a new link");
+        if (settled !== "cancelled") {
+          return {
+            error:
+              settled === "paid"
+                ? "An earlier payment page for this quote that was never emailed shows as PAID. Check that payment before sending another link. Nothing was sent."
+                : "An earlier payment page for this quote (never emailed) could not be confirmed as cancelled yet. Nothing was sent. Try again in a few minutes.",
+            status: 409,
+            code: settled === "paid" ? "unsent_page_paid" : "unsent_page_unconfirmed",
+          };
+        }
+      }
+    }
     let checkout: SumUpCheckoutResult | null = resume?.checkout ? (resume.checkout as SumUpCheckoutResult) : null;
     // Shared reservations (Stage 2c, when enforced): no payment page is made in advance; the
     // customer's payment page creates one (and claims the time) when they pay.
@@ -863,6 +936,8 @@ export async function handleOwnerApproveA2aQuote(
     const emailPayUrl = resume?.emailSent && resume.emailPayUrl ? resume.emailPayUrl : checkout?.paymentUrl || payPageUrl;
     // Same key for the same approval (a retry can never send twice); a confirmed re-send has its own.
     // Resumed after the email already went: it is not sent again.
+    // Recorded before the call, so an interrupted send is never later reported as "not sent".
+    if (!resume?.emailSent) await recordProgress({ emailAttempted: true });
     const send = resume?.emailSent
       ? { sent: true as const }
       : await (deps.sendPaymentEmail ?? sendA2aPaymentEmail)(env, record, emailPayUrl, { approvalKey });
