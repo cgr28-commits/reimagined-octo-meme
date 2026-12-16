@@ -31,6 +31,8 @@ const booking = (ref: string, time: string, extra: Record<string, unknown> = {})
   pickupLabel: "Lisburn BT28",
   dropoffLabel: "Belfast City Hall, Belfast BT1 5GS",
   routeDurationMinutes: 30,
+  // Returns in these fixtures have their own measured road time (a reused one is tested separately).
+  returnRouteDurationMinutes: 30,
   vehicle: "Standard Saloon (1–4 passengers)",
   status: "confirmed",
   ...extra,
@@ -78,14 +80,14 @@ const types = (r: ReturnType<typeof compareBookingsWithLedger>) => r.issues.map(
 {
   const a = booking("PAY-AAAA-0001", "10:00");
   // The return has its own measured road time, so nothing is estimated.
-  const r = booking("PAY-AAAA-0002", "08:00", { returnJourney: true, returnDate: DAY, returnTime: "18:00", returnRouteDurationMinutes: 30 });
+  const r = booking("PAY-AAAA-0002", "08:00", { returnJourney: true, returnDate: DAY, returnTime: "18:00" });
   const report = compareBookingsWithLedger(base({ bookings: [a, r] as never, ledger: [entryFor(a), entryFor(r), entryFor(r, {}, "return")] }));
   assert.equal(report.ok, true, JSON.stringify(report.issues));
   assert.equal(report.counts.activeBookings, 2);
   assert.equal(report.counts.legsChecked, 3);
   ok("matching bookings and ledger → all normal (2 bookings, 3 journeys)");
   // A return that only reuses the outbound's time is flagged as an estimate, never treated as stored.
-  const reused = booking("PAY-AAAA-0003", "08:00", { returnJourney: true, returnDate: DAY, returnTime: "18:00" });
+  const reused = booking("PAY-AAAA-0003", "08:00", { returnJourney: true, returnDate: DAY, returnTime: "18:00", returnRouteDurationMinutes: null });
   const r2 = compareBookingsWithLedger(base({ bookings: [reused] as never, ledger: [entryFor(reused), entryFor(reused, {}, "return")] }));
   assert.deepEqual(r2.issues.map((i) => [i.type, i.leg]), [["estimated_duration", "return"]]);
   ok("a return reusing the outbound's road time is flagged as an estimate");
