@@ -119,11 +119,19 @@ export type RefundAuditEntry = {
   processorAcceptedAt?: string;
   /** Accepted, but the processor later reported that the refund failed. The money did not reach the customer. */
   processorFailedAt?: string;
+  /** Stripe's number and current status for this refund (shared/refund-status.ts). Absent on older refunds. */
+  processorRefundId?: string;
+  processorStatus?: "unknown" | "pending" | "succeeded" | "failed";
+  processorStatusAt?: string;
+  processorFailureReason?: string;
   sumUpStatus?: string;
   sumUpReference?: string;
   success: boolean;
   failureDetail?: string;
-  customerEmailStatus: "sent" | "failed" | "skipped" | "pending";
+  /** "waiting_for_stripe": held until Stripe confirms the refund succeeded (owner decision, 16 Dec 2026). */
+  customerEmailStatus: "sent" | "failed" | "skipped" | "pending" | "waiting_for_stripe";
+  /** When a held email was sent or dropped. */
+  customerEmailStatusAt?: string;
   ownerEmailStatus: "sent" | "failed" | "skipped" | "pending";
   idempotencyKey: string;
   actionKind: RefundActionKind;

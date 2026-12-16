@@ -14,6 +14,11 @@
  * is taken or the ledger cannot be reached ("Booking and payment must not proceed if essential
  * reservation safety checks fail"). Cancellations, reschedules and confirmations never fail because
  * of the ledger: they log, and the owner is alerted where it matters.
+ *
+ * Shadow timing: the real payment page keeps its normal lifetime (about 23 hours), but the ledger
+ * holds an unpaid page's time only for as long as enforcement would (a 30-minute page plus grace).
+ * So what shadow mode logs and alerts on is what enforcement would actually have refused, and a page
+ * abandoned hours ago is not reported as a clash.
  */
 
 import { reservationLedger, type ReservationsNamespace } from "./booking-reservations-do";
@@ -121,8 +126,11 @@ export async function reserveForCheckout(
 export async function attachCheckout(env: ReservationsEnv, outcome: ReserveOutcome, checkoutId: string, payableUntilMs: number | null, log: Log = defaultLog): Promise<void> {
   if (!outcome.ok || !outcome.keys.length) return;
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  // Shadow: the hold keeps the length it was made with (the 30-minute page plus grace that
+  // enforcement would give it), whatever the real page's lifetime. See "Shadow timing" above.
+  const until = outcome.mode === "shadow" ? null : payableUntilMs;
   for (const key of outcome.keys) {
-    await ledger.attach({ idempotencyKey: key }, checkoutId, payableUntilMs).catch((e) => log(`attach ${key}: ${e instanceof Error ? e.message : e}`));
+    await ledger.attach({ idempotencyKey: key }, checkoutId, until).catch((e) => log(`attach ${key}: ${e instanceof Error ? e.message : e}`));
   }
 }
 
@@ -196,16 +204,49 @@ function keysFor(b: BookingSnapshot, claims: OccupancyClaim[]): string[] {
   return [...keys];
 }
 
-export type ChangeSummary = { released: number; reclaimed: number; offersWithdrawn: number; smartJourneyBookingsAffected: string[] };
+/**
+ * A paid booking's entries on the ledger, found by its payment reference. A booking read back
+ * from the booking store does not carry the checkout reference its entry was made under at
+ * checkout, so keysFor() alone cannot find that entry. Every confirmed entry carries the payment.
+ */
+async function entriesOfPayment(ledger: ReturnType<typeof reservationLedger>, paymentReference: string, claims: OccupancyClaim[]): Promise<Array<{ id: string; startMs: number; endMs: number }>> {
+  if (!paymentReference || !claims.length) return [];
+  const listed = await ledger.list(Math.min(...claims.map((c) => c.startMs)), Math.max(...claims.map((c) => c.endMs)));
+  return listed.reservations
+    .filter((r) => r.paymentReference === paymentReference && r.stage !== "released" && r.stage !== "invalidated")
+    .map((r) => ({ id: r.id, startMs: r.startMs, endMs: r.endMs }));
+}
+
+export type ChangeSummary = { released: number; reclaimed: number; offersWithdrawn: number; smartJourneyBookingsAffected: string[]; clashes: string[] };
+
+/**
+ * The owner's phone alert for a clash found outside a payment (a reschedule, or a job coming back
+ * to the owner): the same notification a clashing payment sends. Never throws and never blocks.
+ */
+async function alertOwnerOfClash(env: ReservationsEnv, lines: string[], log: Log): Promise<void> {
+  if (!lines.length) return;
+  try {
+    const { notifyOwnerPush } = await import("./owner-push");
+    await notifyOwnerPush(env as never, {
+      category: "bookings",
+      title: "Check this booking's time",
+      body: lines.join("; ").slice(0, 140),
+      url: "/owner/?ui=mobile#bookings",
+    });
+  } catch (error) {
+    log(`clash alert: ${error instanceof Error ? error.message : error}`);
+  }
+}
 
 /**
  * A paid booking was cancelled or its times changed. Its old claims are released (and replaced by
  * new ones for a reschedule), and every unpaid Smart Journey offer or checkout resting on it is
  * withdrawn. Confirmed Smart Journey bookings keep their agreed price; they are returned for the owner.
+ * A new time that clashes with another booking is still accepted (as today); the owner is alerted.
  * Never throws: a cancellation or reschedule must not depend on the ledger.
  */
 export async function bookingChanged(env: ReservationsEnv, previous: BookingSnapshot | null, current: BookingSnapshot, log: Log = defaultLog): Promise<ChangeSummary> {
-  const summary: ChangeSummary = { released: 0, reclaimed: 0, offersWithdrawn: 0, smartJourneyBookingsAffected: [] };
+  const summary: ChangeSummary = { released: 0, reclaimed: 0, offersWithdrawn: 0, smartJourneyBookingsAffected: [], clashes: [] };
   if (reservationsMode(env) === "off" || !previous) return summary;
   const cancelled = isCancelled(current) && !isCancelled(previous);
   const before = occupancyClaimsForBooking(previous, { reference: previous.paymentReference });
@@ -214,9 +255,19 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
   if (!cancelled && same(before, after)) return summary;
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
   try {
+    const why = cancelled ? "booking cancelled" : "booking rescheduled";
+    const done = new Set<string>();
+    // The booking's own entries, found by payment reference, then any stored under its keys.
+    for (const entry of await entriesOfPayment(ledger, previous.paymentReference, before).catch(() => [])) {
+      const r = (await ledger.release({ id: entry.id }, why).catch(() => null)) as { ok?: boolean } | null;
+      if (r?.ok) {
+        summary.released++;
+        done.add(entry.id);
+      }
+    }
     for (const key of keysFor(previous, before)) {
-      const r = (await ledger.release({ idempotencyKey: key }, cancelled ? "booking cancelled" : "booking rescheduled").catch(() => null)) as { ok?: boolean } | null;
-      if (r?.ok) summary.released++;
+      const r = (await ledger.release({ idempotencyKey: key }, why).catch(() => null)) as { ok?: boolean; reservation?: { id?: string } } | null;
+      if (r?.ok && !done.has(String(r.reservation?.id ?? ""))) summary.released++;
     }
     for (const c of after) {
       const r = (await ledger.confirm({
@@ -225,7 +276,7 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
         fallback: { idempotencyKey: paidKey(current.paymentReference, c.leg, c.startMs), kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs },
       })) as { ok?: boolean; ownerAlert?: boolean };
       if (r?.ok) summary.reclaimed++;
-      if (r?.ownerAlert) summary.smartJourneyBookingsAffected.push(`${current.paymentReference} (${c.leg}): new time clashes with another booking`);
+      if (r?.ownerAlert) summary.clashes.push(`${current.paymentReference} (${c.leg}): new time clashes with another booking`);
     }
     // Smart Journey offers name the diary commitment ids: the payment reference and "<ref>:return".
     for (const sourceRef of new Set(before.map((c) => c.legId))) {
@@ -238,6 +289,7 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
   } catch (error) {
     log(`booking change ${current.paymentReference}: ${error instanceof Error ? error.message : error}`);
   }
+  await alertOwnerOfClash(env, summary.clashes, log);
   return summary;
 }
 
@@ -247,12 +299,17 @@ export async function driverAssigned(env: ReservationsEnv, booking: BookingSnaps
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
   const claims = occupancyClaimsForBooking(booking, { reference: booking.paymentReference }).filter((c) => c.leg === leg);
   const driver = ledgerKey(driverName, OWNER_DRIVER);
-  for (const key of keysFor(booking, claims)) {
-    // Another driver drives their own car: the owner's car and the owner are both free again.
-    const vehicle = driver === OWNER_DRIVER ? undefined : `${driver}-car`.slice(0, 60);
-    const r = (await ledger.reassign({ idempotencyKey: key }, { driver, ...(vehicle ? { vehicle } : {}) }).catch(() => null)) as { ok?: boolean; code?: string } | null;
+  // Another driver drives their own car: the owner's car and the owner are both free again.
+  const vehicle = driver === OWNER_DRIVER ? undefined : `${driver}-car`.slice(0, 60);
+  const move = async (ref: { id?: string; idempotencyKey?: string }) => {
+    const r = (await ledger.reassign(ref, { driver, ...(vehicle ? { vehicle } : {}) }).catch(() => null)) as { ok?: boolean; code?: string } | null;
     if (r && r.ok === false && r.code === "time_taken") log(`reassign ${booking.paymentReference}:${leg} to ${driver}: that driver is already booked`);
-  }
+  };
+  // This leg's own entries (found by payment reference), then any stored under the booking's keys.
+  const entries = await entriesOfPayment(ledger, booking.paymentReference, claims).catch(() => []);
+  const exact = entries.filter((e) => claims.some((c) => c.startMs === e.startMs && c.endMs === e.endMs));
+  for (const entry of exact.length ? exact : entries) await move({ id: entry.id });
+  for (const key of keysFor(booking, claims)) await move({ idempotencyKey: key });
   for (const c of claims) {
     const r = await ledger.sourceChanged(c.legId, "reassigned").catch((e) => {
       log(`reassign offers ${c.legId}: ${e instanceof Error ? e.message : e}`);
@@ -260,6 +317,46 @@ export async function driverAssigned(env: ReservationsEnv, booking: BookingSnaps
     });
     if (r) await closePaymentPages(r.invalidated, log);
   }
+}
+
+/**
+ * A job is the owner's own again: he took it back from another driver, or offered it to someone who
+ * has not accepted yet. Its claim returns to the owner and the owner's vehicle. Safe to call after
+ * any assignment change: a claim that is already the owner's is left exactly as it is.
+ * If the owner already has another booking at that time the ledger cannot show both, so the claim
+ * stays where it is and the owner is alerted. Never throws: taking a job back must not depend on
+ * the ledger.
+ */
+export async function jobReturnedToOwner(env: ReservationsEnv, booking: BookingSnapshot, leg: "outbound" | "return", log: Log = defaultLog): Promise<{ moved: number; clashes: string[] }> {
+  const out = { moved: 0, clashes: [] as string[] };
+  if (reservationsMode(env) === "off") return out;
+  try {
+    const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+    // The owner's own claim for this leg: the driver and vehicle the booking would have taken.
+    const claims = occupancyClaimsForBooking(booking, { reference: booking.paymentReference }).filter((c) => c.leg === leg);
+    if (!claims.length) return out;
+    const from = Math.min(...claims.map((c) => c.startMs));
+    const to = Math.max(...claims.map((c) => c.endMs));
+    const listed = await ledger.list(from, to);
+    const mine = listed.reservations.filter((r) => r.paymentReference === booking.paymentReference && r.stage !== "released" && r.stage !== "invalidated");
+    const exact = mine.filter((e) => claims.some((c) => c.startMs === e.startMs && c.endMs === e.endMs));
+    for (const entry of exact.length ? exact : mine) {
+      const claim = claims.find((c) => c.startMs === entry.startMs && c.endMs === entry.endMs) ?? claims[0];
+      if (entry.driver === claim.driver && entry.vehicle === claim.vehicle) continue;
+      const r = (await ledger.reassign({ id: entry.id }, { driver: claim.driver, vehicle: claim.vehicle })) as { ok?: boolean; code?: string };
+      if (r?.ok) out.moved++;
+      else if (r?.code === "time_taken") out.clashes.push(`${booking.paymentReference} (${leg}): this job is yours again, but you already have a booking at that time`);
+      else log(`job back to owner ${booking.paymentReference}:${leg}: ${r?.code ?? "not moved"}`);
+    }
+    // The owner's drive exists again, so later offers may rest on it. Only a "reassigned" mark is lifted.
+    for (const c of claims) {
+      if (out.moved && listed.invalidSources.some((s) => s.sourceRef === c.legId && s.reason === "reassigned")) await ledger.sourceRestored(c.legId).catch(() => undefined);
+    }
+  } catch (error) {
+    log(`job back to owner ${booking.paymentReference}:${leg}: ${error instanceof Error ? error.message : error}`);
+  }
+  await alertOwnerOfClash(env, out.clashes, log);
+  return out;
 }
 
 // ── Manual journeys and activation ────────────────────────────────────────────────────────────
@@ -346,6 +443,13 @@ export async function backfillReservations(
     if (!claims.length) continue;
     report.paidBookings.checked++;
     if (input.dryRun || !ledger) continue;
+    // Already on record (its entry was made at checkout, or by an earlier run of this step): leave it.
+    // Without this, a booking stored without its checkout reference would be recorded a second time.
+    const onRecord = await entriesOfPayment(ledger, b.paymentReference, claims).catch(() => []);
+    if (claims.every((c) => onRecord.some((e) => e.startMs < c.endMs && c.startMs < e.endMs))) {
+      report.paidBookings.claimed += claims.length;
+      continue;
+    }
     const s = await confirmPaid(env, { booking: b, checkoutReference: b.checkoutReference ?? "", paymentReference: b.paymentReference });
     report.paidBookings.claimed += s.confirmed;
     report.paidBookings.clashes.push(...s.conflicts);
@@ -354,13 +458,26 @@ export async function backfillReservations(
   for (const p of input.pending) {
     if (p.finalizedAt || p.supersededAt || p.isRefundTest || p.checkoutKind === "amendment-topup" || p.checkoutKind === "refund-test") continue;
     const created = Date.parse(p.createdAt);
-    const payableUntilMs = created + STRIPE_PAGE_MS;
-    if (!Number.isFinite(created) || payableUntilMs <= input.nowMs) continue;
+    if (!Number.isFinite(created)) continue;
+    // Enforced: an open page holds its time until it can no longer be paid. Shadow: only for as long as
+    // enforcement would have held a page opened at that moment (see "Shadow timing" above).
+    const shadowUntilMs = created + (CHECKOUT_PAGE_MINUTES + RESERVATION_GRACE_MINUTES) * 60_000;
+    const payableUntilMs = mode === "shadow" ? null : created + STRIPE_PAGE_MS;
+    if ((payableUntilMs ?? shadowUntilMs) <= input.nowMs) continue;
     report.openPaymentPages.checked++;
     if (input.dryRun || !ledger) continue;
     for (const c of occupancyClaimsForBooking(p.booking, { reference: p.checkoutReference })) {
       const r = await ledger
-        .hold({ idempotencyKey: checkoutKey(p.checkoutReference, c.leg), kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs, holdMs: RESERVATION_GRACE_MINUTES * 60_000, payableUntilMs })
+        .hold({
+          idempotencyKey: checkoutKey(p.checkoutReference, c.leg),
+          kind: "booking",
+          driver: c.driver,
+          vehicle: c.vehicle,
+          startMs: c.startMs,
+          endMs: c.endMs,
+          holdMs: payableUntilMs === null ? Math.max(5 * 60_000, shadowUntilMs - input.nowMs) : RESERVATION_GRACE_MINUTES * 60_000,
+          payableUntilMs,
+        })
         .catch((e) => ({ ok: false as const, code: "invalid" as const, message: e instanceof Error ? e.message : "error" }));
       if (r.ok) {
         report.openPaymentPages.held++;

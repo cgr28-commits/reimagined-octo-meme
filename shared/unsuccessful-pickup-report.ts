@@ -3,6 +3,7 @@
  * issuer reviewing a dispute) can tell system records from what the driver says happened.
  * Private notes and the owner's warnings are not inputs: they cannot appear here.
  */
+import { PAID_ANOTHER_WAY_LABELS, paidAnotherWayTotal } from "./paid-another-way";
 import type { EmailSummary } from "./email-ledger";
 import { EMAIL_STATUS_LABELS } from "./email-ledger";
 import { grossAmountCollectedOf, netAmountRetainedOf, type PaidBookingRecord } from "./paid-booking-record";
@@ -49,7 +50,7 @@ export type ProcessorFacts = {
  */
 export function refundShortfall(booking: PaidBookingRecord, processor: ProcessorFacts | null): number {
   if (!processor || booking.additionalPayments?.length) return 0;
-  const short = Math.round((amountActuallyRefundedOf(booking) - processor.refundedGbp) * 100) / 100;
+  const short = Math.round((amountActuallyRefundedOf(booking) - paidAnotherWayTotal(booking) - processor.refundedGbp) * 100) / 100;
   return short > 0.005 ? short : 0;
 }
 
@@ -190,7 +191,7 @@ export function buildIncidentReport(input: {
     if (!processor.threeDSecure && !processor.cvcCheck && !processor.postcodeCheck) missing.push(`${processor.provider} returned no card checks (3D Secure, security code or postcode) for this payment.`);
     if (processor.disputed) payment.push({ label: "Dispute", value: "This payment is marked as disputed" });
   } else missing.push("The payment processor could not be asked about this payment when the report was made.");
-  const refunded = Math.round(Math.max(0, amountActuallyRefundedOf(money_) - i.refundPendingGbp) * 100) / 100;
+  const refunded = Math.round(Math.max(0, amountActuallyRefundedOf(money_) - paidAnotherWayTotal(money_) - i.refundPendingGbp) * 100) / 100;
   payment.push({ label: "Refunded so far", value: refunded > 0 ? money(refunded) : "Nothing refunded" });
   if (i.refundPendingGbp > 0) payment.push({ label: "Refund in progress", value: `${money(i.refundPendingGbp)} sent, not yet confirmed as successful` });
   for (const f of i.failedRefunds) payment.push({ label: "Failed refund", value: `${money(f.amountGbp)}, sent ${when(f.at)}, did not reach the customer${f.reason ? ` (${f.reason})` : ""}` });
@@ -257,6 +258,7 @@ export function buildIncidentReport(input: {
   const decision: ReportRow[] = [
     { label: "Incident", value: i.state === "closed" ? `Confirmed by the owner ${when(i.reviewedAt)}` : i.state === "corrected" ? `Closed ${when(i.reviewedAt)}, then withdrawn by the owner ${when(i.correctedAt)} as recorded by mistake. This report is kept for the record and should not be relied on as an unsuccessful pickup.` : i.state === "dismissed" ? `Not upheld by the owner ${when(i.reviewedAt)}` : "Waiting for the owner's review" },
     { label: "Refund decision", value: `${REFUND_DECISION_LABELS[i.decision]}${i.decision === "partial" && i.decisionAmountGbp != null ? ` (${money(i.decisionAmountGbp)})` : ""}${i.decisionAt ? `, recorded ${when(i.decisionAt)}` : ""}` },
+    ...(money_.refundsPaidAnotherWay ?? []).map((p) => ({ label: "Paid another way", value: `${money(p.amount)} on ${p.paidOn.split("-").reverse().join("-")}, ${PAID_ANOTHER_WAY_LABELS[p.method].toLowerCase()}${p.reference ? ` (${p.reference})` : ""}`, source: `Recorded by ${p.recordedBy}, ${when(p.recordedAt)}, after a refund failed. Paid outside the system, so not verified here` })),
   ];
 
   const sections: ReportSection[] = [

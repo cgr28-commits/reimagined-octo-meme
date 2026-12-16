@@ -18,6 +18,7 @@ import { handleDriverAccountsRequest, type D1Like } from "./driver-accounts";
 // Aliased: this file already has its own (older) handleDriverJobsRequest for the assigned-driver "My Jobs" list.
 import { handleDriverJobsRequest as handleDriverPortalStage2Request, raiseUrgentReportEscalation, runDriverJobsMaintenance } from "./driver-jobs";
 import { buildDriverJobsDeps } from "./driver-jobs-wiring";
+import { refreshWatchedRefunds } from "./refund-status";
 import { handleUnsuccessfulPickupRequest, isUnsuccessfulPickupPath, purgeExpiredIncidents, refreshIncidentRefunds } from "./unsuccessful-pickups";
 import { buildUnsuccessfulPickupDeps } from "./unsuccessful-pickups-wiring";
 import { handleStagingTestBooking } from "./staging-test-booking";
@@ -406,6 +407,10 @@ import {
 } from "./driver-vehicle-handlers";
 import {
   handleRefundDiagnosticsRequest,
+  PAID_ANOTHER_WAY_PATH,
+  handlePaidAnotherWayRequest,
+  REFUND_STATUS_PATH,
+  handleRefundStatusRequest,
   handleRefundRequest,
   isRefundDiagnosticsPath,
   processBookingRefundOrCancel,
@@ -1099,7 +1104,7 @@ function routePath(
     return "payments";
   }
 
-  if (pathname === "/bookings/refund" || pathname === "/api/bookings/refund") {
+  if (pathname === "/bookings/refund" || pathname === "/api/bookings/refund" || pathname === "/bookings/refund-status" || pathname === "/bookings/refund-paid-another-way") {
     return "bookings-refund";
   }
   if (isAdFraudIngestPath(pathname)) {
@@ -4515,13 +4520,16 @@ async function handlePaymentRequest(
     if (shortNoticeReference && booking) await releaseCheckout(env as never, `${shortNoticeReference}-HOLD`, "short-notice approved, paying by link");
     // Shared reservations (Stage 2c): claim the driver's and vehicle's time before any payment page
     // exists. Off in production until approved; when enforced, no page is created without a claim.
-    const reservation = booking
-      ? await reserveForCheckout(env as never, {
+    const reservationRequest = booking
+      ? {
           booking,
           reference: checkoutReference,
           channel: smartJourneyCheckout ? "smart-journey" : shortNoticeToken ? "short-notice" : personalQuoteCode ? "personal-quote" : quickQuoteId ? "quick-quote" : savedQuoteToken ? "saved-quote" : a2aQuoteToken ? "a2a" : "website",
           ...(smartJourneyCheckout ? { smartJourney: smartJourneyCheckout.claim, interval: smartJourneyCheckout.interval } : {}),
-        })
+        }
+      : null;
+    const reservation = booking
+      ? await reserveForCheckout(env as never, reservationRequest!)
       : null;
     if (reservation && !reservation.ok) {
       if (personalQuoteCode && personalQuoteReservationAttemptId) {
@@ -4667,10 +4675,21 @@ async function handlePaymentRequest(
     // A newer payment for a changed booking closes the customer's earlier unpaid payment
     // page, so an old link can never be paid at the old price (plain website bookings only).
     if (stripePaymentsActive(env, booking ?? null)) {
-      await supersedeEarlierCheckouts(env.TRACKING_STORE, {
+      const replaced = await supersedeEarlierCheckouts(env.TRACKING_STORE, {
         newCheckoutId: checkout.checkoutId,
         clientPreviousCheckoutId: String(body.supersedesCheckoutId ?? "").trim() || null,
       });
+      // Shared reservations (Stage 2c): a page that was just closed unpaid no longer holds its time.
+      // Without this the customer's own replaced page counts against their new one for 45 minutes.
+      for (const oldReference of replaced.supersededReferences) {
+        await releaseCheckout(env as never, oldReference, "replaced by the customer's newer payment page");
+      }
+      // Watch-only: if the new page could not be recorded because of the page it replaced, record it now.
+      if (replaced.supersededReferences.length && reservationRequest && reservation?.ok && reservation.mode === "shadow" && !reservation.keys.length) {
+        // Quiet: the first attempt already logged the would-be refusal, so the watch-only log counts it once.
+        const again = await reserveForCheckout(env as never, reservationRequest, () => undefined).catch(() => null);
+        if (again?.ok) await attachCheckout(env as never, again, checkout.checkoutId, checkoutPayableUntilMs);
+      }
     }
 
     if (quickQuoteId) {
@@ -7009,6 +7028,8 @@ export default {
         return json({ error: "Method not allowed" }, 405, origin);
       }
 
+      if (new URL(request.url).pathname === PAID_ANOTHER_WAY_PATH) return handlePaidAnotherWayRequest(request, env, origin);
+      if (new URL(request.url).pathname.endsWith(REFUND_STATUS_PATH)) return handleRefundStatusRequest(request, env, origin);
       return handleRefundRequest(request, env, origin);
     }
 
@@ -7707,6 +7728,10 @@ export default {
           if (!/no such (table|column)/i.test(message)) console.error("incident refund check failed", message);
         }),
       );
+    }
+    // Ordinary refunds still being followed with Stripe. Reads only; never sends one. Every 15 minutes.
+    if (new Date(event.scheduledTime).getUTCMinutes() % 15 === 0) {
+      ctx.waitUntil(refreshWatchedRefunds(env).catch((error) => console.error("refund status check failed", error instanceof Error ? error.message : error)));
     }
     // Unsuccessful pickups: remove records past their 6-year retention. Inert until migration 0007 exists.
     if (env.DRIVER_DB && cron !== SHORT_NOTICE_EXPIRY_CRON) {
