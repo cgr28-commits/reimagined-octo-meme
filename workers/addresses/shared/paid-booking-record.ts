@@ -1,3 +1,4 @@
+import type { PaidAnotherWay } from "./paid-another-way";
 import type { CardBalanceState } from "./deposit-card-balance";
 import type { MeetGreetUpgrade } from "./meet-greet-upgrade";
 import type { RefundAuditEntry, PaidBookingMoneyStatus } from "./refund-ops";
@@ -323,6 +324,8 @@ export type PaidBookingRecord = {
   /** Append-only refund / cancellation audit trail (no secrets). */
   refundHistory?: RefundAuditEntry[];
   /** Refunds Stripe accepted and later failed. Already taken off amountRefunded; listed so it happens once. */
+  /** Paid to the customer outside Stripe after a refund failed (shared/paid-another-way.ts). Counted in amountRefunded. */
+  refundsPaidAnotherWay?: PaidAnotherWay[];
   refundsFailedAtProcessor?: Array<{ id: string; amount: number; at: string }>;
   /** Owner/customer edit history (append-only). */
   editHistory?: PaidBookingEditAuditEntry[];

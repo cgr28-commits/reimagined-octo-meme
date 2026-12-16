@@ -1,3 +1,4 @@
+import type { RefundProgress } from "../../shared/refund-status";
 import type { PaidBookingRecord } from "../../shared/paid-booking-record";
 import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 
@@ -55,12 +56,16 @@ export type OwnerPaidBookingSummary = Pick<
   | "lastUpdatedConfirmationSentAt"
   | "lastUpdatedConfirmationError"
   | "refundHistory"
+  | "refundsFailedAtProcessor"
+  | "refundsPaidAnotherWay"
   | "cancelledAt"
   | "refundedAt"
   | "termsAcceptedAt"
   | "termsVersion"
   | "cancellationPolicyVersion"
 > & {
+  /** Where refunds stand with Stripe (shared/refund-status.ts). */
+  refundProgress?: RefundProgress;
   amountPaid: string;
   /** Current journey fare when provided by the worker. */
   amount?: number;
