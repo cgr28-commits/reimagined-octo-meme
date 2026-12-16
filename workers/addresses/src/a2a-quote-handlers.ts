@@ -49,7 +49,8 @@ import {
 } from "./pending-checkout-store";
 import { resolveWorkerTripRouteMetrics } from "./resolve-route-metrics";
 import { getBookingJob, saveBookingJob } from "./booking-job-store";
-import { trySendResendOnlyCustomerEmail, type WorkerEmailEnv } from "./worker-email";
+import { trySendOwnerOperationalEmail, trySendResendOnlyCustomerEmail, type WorkerEmailEnv } from "./worker-email";
+import { BUSINESS_MAILBOX } from "../shared/business-email";
 import {
   formatJourneyDistance,
   formatJourneyDuration,
@@ -632,6 +633,8 @@ export type A2aApproveDeps = {
   expireCheckout?: (checkoutId: string) => Promise<void>;
   /** The provider's own status of a payment page: open, closed (expired), paid, or unknown. */
   checkoutStatus?: (checkoutId: string) => Promise<"open" | "closed" | "paid" | "unknown">;
+  /** Operational alert to the owner (no customer details). */
+  alertOwner?: (subject: string, body: string) => Promise<unknown>;
   now?: () => Date;
 };
 
@@ -908,9 +911,22 @@ export async function handleOwnerApproveA2aQuote(
           await expireUnsentCheckout(unsent, "progress not recorded").catch(async () => {
             // The durable record is what just failed: leave a note in the booking store as well, so the page is
             // still checked before any new link. (It was never emailed, so nobody has its link.)
-            await env.TRACKING_STORE.put(unsentFlagKey, JSON.stringify({ checkoutId: unsent, why: "progress not recorded", flaggedAt: new Date().toISOString() })).catch((e) =>
-              console.error(JSON.stringify({ event: "a2a_unsent_checkout_unrecorded", reference, checkoutId: unsent, message: e instanceof Error ? e.message : "unknown" })),
-            );
+            await env.TRACKING_STORE.put(unsentFlagKey, JSON.stringify({ checkoutId: unsent, why: "progress not recorded", flaggedAt: new Date().toISOString() })).catch(async (e) => {
+              // Residual case (review of 8a0e8e9): neither store took the note, so it is only logged. Tell the owner
+              // straight away, so the unsent page can be checked by hand. Reference and page ID only.
+              console.error(JSON.stringify({ event: "a2a_unsent_checkout_unrecorded", reference, checkoutId: unsent, message: e instanceof Error ? e.message : "unknown" }));
+              const subject = `Check payment page for quote ${reference}`;
+              const body = [
+                `A payment page for quote ${reference} was made but never emailed, and the system could not confirm it was cancelled or record it for checking.`,
+                `Stripe page ID: ${unsent}`,
+                "Nothing was sent to the customer. Please check this page in Stripe and expire it if it is still open, before approving the quote again.",
+              ].join("\n\n");
+              const owner = (env as { BOOKING_NOTIFICATION_EMAIL?: string; BOOKING_TO_EMAIL?: string });
+              await (deps.alertOwner
+                ? deps.alertOwner(subject, body)
+                : trySendOwnerOperationalEmail(env as never, { to: owner.BOOKING_NOTIFICATION_EMAIL?.trim() || owner.BOOKING_TO_EMAIL?.trim() || BUSINESS_MAILBOX, subject, body })
+              ).catch(() => undefined);
+            });
           });
         }
         throw error;

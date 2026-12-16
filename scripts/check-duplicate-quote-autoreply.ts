@@ -510,6 +510,37 @@ async function approvalRaces(): Promise<void> {
   assert.equal(emails.length, e0 + 1, "(j) after recovery, one quote");
   ok("reconciliation cannot be read (durable record or booking store) → refused, nothing made or sent; recovery → one quote");
 
+  // (k) Residual case: progress can't be recorded, the provider can't confirm the cancel, and BOTH stores fail.
+  // Nothing is sent, and the owner gets one alert naming the quote and the page (no customer details).
+  {
+    c0 = checkouts.length;
+    e0 = emails.length;
+    const alerts: { subject: string; body: string }[] = [];
+    const kDeps = { ...deps, alertOwner: async (subject: string, body: string) => void alerts.push({ subject, body }) };
+    const kPage = `co_test_${c0 + 1}`;
+    expiryFailsFor = kPage;
+    failPut = (key) => key.startsWith("a2a-unsent-checkout:");
+    const kNs = {
+      idFromName: (n: string) => realNs.idFromName(n),
+      get: (id: unknown) => ({
+        fetch: async (url: string, init?: RequestInit) =>
+          url.endsWith("/approval-progress") || url.endsWith("/approval-unresolved")
+            ? new Response("unavailable", { status: 503 })
+            : realNs.get(id).fetch(url, init),
+      }),
+    } as never;
+    const k1 = await tryApprove({ quotedPrice: 117, validityMinutes: 60, requestId: "k-1" }, kDeps, { ...env, QUOTE_LEAD_COORDINATOR: kNs });
+    assert.ok("thrown" in k1 || "error" in k1, JSON.stringify(k1));
+    assert.equal(emails.length, e0, "(k) nothing emailed to the customer");
+    assert.equal(alerts.length, 1, "(k) one owner alert");
+    assert.match(alerts[0].subject, /Check payment page/);
+    assert.ok(alerts[0].body.includes(kPage), "(k) the alert names the page");
+    assert.ok(!/@/.test(alerts[0].body), "(k) no email address in the alert");
+    failPut = null;
+    expiryFailsFor = null;
+    ok("both stores fail while an unsent page can't be confirmed closed → nothing sent; one owner alert naming the page");
+  }
+
   // Without the Durable Object binding the approval refuses rather than risk a duplicate.
   const unbound = await handleOwnerApproveA2aQuote(new Request("https://worker.example/owner/a2a-quotes/approve", { headers: { "X-Owner-Key": "test-owner" } }), { ...env, QUOTE_LEAD_COORDINATOR: undefined } as never, { reference: created.reference, validityMinutes: 60, quotedPrice: 120 }, deps);
   assert.ok("error" in unbound && unbound.status === 503);
