@@ -128,7 +128,7 @@ export const heldRefundEmailKey = (paymentReference: string, auditId: string) =>
 
 function sendHeldRefundEmail(env: RefundEnv, held: HeldRefundEmail) {
   return held.via === "centre"
-    ? sendRefundEmailViaCentre(env as never, { type: held.type, sendKey: held.sendKey, to: held.to, ...(held.toName ? { toName: held.toName } : {}), ...(held.ref ? { ref: held.ref } : {}), email: held.email })
+    ? sendRefundEmailViaCentre(env, { type: held.type, sendKey: held.sendKey, to: held.to, ...(held.toName ? { toName: held.toName } : {}), ...(held.ref ? { ref: held.ref } : {}), email: held.email })
     : trySendBrandedCustomerEmail(env, { to: held.to, ...(held.toName ? { toName: held.toName } : {}), subject: held.subject, body: held.body, htmlBody: held.htmlBody });
 }
 
@@ -386,6 +386,12 @@ export type ProcessRefundOptions = {
   unsuccessfulPickup?: UnsuccessfulPickupMarker;
   /** Owner portal vs refund-test vs legacy — stored on audit only. */
   initiatedBy?: "owner" | "owner_refund_test" | "legacy";
+  /**
+   * Ordinary Cancel / Refund form only (owner decision, 16 Dec 2026): hold the customer's refund email
+   * until Stripe confirms the refund succeeded. Set by handleRefundRequest, which also starts the status
+   * follower that releases it. Other routes leave it unset and keep today's behaviour.
+   */
+  holdCustomerEmailUntilStripeConfirms?: boolean;
   /**
    * Called immediately after monetary success is persisted (`processor_accepted`),
    * before email/calendar/tracking side effects. Used by RefundCoordinator to update
@@ -875,6 +881,7 @@ export async function processBookingRefundOrCancel(
       customerFacingReason: options.customerFacingReason?.trim() || undefined,
       actionKind,
       initialTripDate: initialTripDateRef.value,
+      holdCustomerEmailUntilStripeConfirms: options.holdCustomerEmailUntilStripeConfirms === true,
       onProcessorAccepted: options.onProcessorAccepted,
     });
   }
@@ -1303,6 +1310,7 @@ export async function processBookingRefundOrCancel(
       paymentReference,
       refundAmount: actualMoved,
       refundAmountLabel,
+      holdCustomerEmailUntilStripeConfirms: options.holdCustomerEmailUntilStripeConfirms === true,
       cancelBooking,
       cancelLeg,
       trackingToken: options.trackingToken,
@@ -1603,6 +1611,7 @@ async function finishUncertainRefund(
     customerFacingReason?: string;
     actionKind: RefundActionKind;
     initialTripDate: string;
+    holdCustomerEmailUntilStripeConfirms?: boolean;
     onProcessorAccepted?: (info: {
       auditId: string;
       sumUpRefunded: boolean;
@@ -1676,6 +1685,7 @@ async function finishUncertainRefund(
       auditId: prior.id,
       paymentReference: ctx.paymentReference,
       refundAmount: prior.refundAmount,
+      holdCustomerEmailUntilStripeConfirms: ctx.holdCustomerEmailUntilStripeConfirms === true,
       refundAmountLabel: formatPaidAmount(prior.refundAmount, prior.currency),
       cancelBooking,
       cancelLeg: prior.cancelledLeg,
@@ -1935,6 +1945,7 @@ async function completeRefundSideEffects(
     initialTripDate: string;
     sumUpRefunded?: boolean;
     alreadyProcessed?: boolean;
+    holdCustomerEmailUntilStripeConfirms?: boolean;
   },
 ): Promise<RefundIssueResult> {
   let record = input.record;
@@ -2167,7 +2178,9 @@ async function completeRefundSideEffects(
   // sent by the status follower when Stripe reports success, and dropped if the refund fails.
   const auditNow = (record.refundHistory ?? []).find((e) => e.id === input.auditId);
   const waitForStripe =
-    input.refundAmount > 0.005 && (auditNow?.processorStatus === "unknown" || auditNow?.processorStatus === "pending");
+    input.holdCustomerEmailUntilStripeConfirms === true &&
+    input.refundAmount > 0.005 &&
+    (auditNow?.processorStatus === "unknown" || auditNow?.processorStatus === "pending");
 
   if (customerExisting && !suppressCustomerEmails) {
     // Email migration stages 5 / 6: the branded confirmation through the Email Centre once its
@@ -2858,6 +2871,7 @@ export async function handleRefundRequest(
     actionKind,
     cancelLeg,
     initiatedBy: refundTestRequested ? "owner_refund_test" : "owner",
+    ...(internal.unsuccessfulPickup ? {} : { holdCustomerEmailUntilStripeConfirms: true }),
     confirmOwnerKeyVerified: true,
     ...(internal.unsuccessfulPickup ? { unsuccessfulPickup: internal.unsuccessfulPickup } : {}),
   };
