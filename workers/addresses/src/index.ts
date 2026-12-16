@@ -4681,7 +4681,8 @@ async function handlePaymentRequest(
       }
       // Watch-only: if the new page could not be recorded because of the page it replaced, record it now.
       if (replaced.supersededReferences.length && reservationRequest && reservation?.ok && reservation.mode === "shadow" && !reservation.keys.length) {
-        const again = await reserveForCheckout(env as never, reservationRequest).catch(() => null);
+        // Quiet: the first attempt already logged the would-be refusal, so the watch-only log counts it once.
+        const again = await reserveForCheckout(env as never, reservationRequest, () => undefined).catch(() => null);
         if (again?.ok) await attachCheckout(env as never, again, checkout.checkoutId, checkoutPayableUntilMs);
       }
     }
