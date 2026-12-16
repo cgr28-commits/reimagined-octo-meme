@@ -109,9 +109,14 @@ async function approvalRaces(): Promise<void> {
   const pause = () => new Promise((r) => setTimeout(r, Math.random() * 4));
   // Failure injection: the next save to a matching key throws once.
   let failPut: ((key: string) => boolean) | null = null;
+  let failGet: ((key: string) => boolean) | null = null;
   const store = {
     async get(key: string, mode?: string) {
       await pause();
+      if (failGet?.(key)) {
+        failGet = null;
+        throw new Error("injected storage read failure");
+      }
       const v = data.get(key);
       return v == null ? null : mode === "json" ? JSON.parse(v) : v;
     },
@@ -442,6 +447,68 @@ async function approvalRaces(): Promise<void> {
   assert.equal(storedH?.paymentUrl, maybeDelivered, "(h) saved link = the link in the interrupted email");
   assert.equal(storedH?.paymentLinkEmailDeliveryUncertain, true, "(h) saved as possibly sent");
   ok("email interrupted, then retried after expiry → reported as possibly sent; nothing resent; that link kept; record flagged");
+
+  // Fifth review (16:57): the record of an unresolved page must be durable, and a fault reading or writing it must
+  // never let a fresh payable link through while an earlier page is still open.
+  const failingNs = (failPath: string, times = 1) => {
+    let left = times;
+    return {
+      idFromName: (n: string) => realNs.idFromName(n),
+      get: (id: unknown) => ({
+        fetch: async (url: string, init?: RequestInit) => {
+          if (left > 0 && url.endsWith(failPath)) {
+            left--;
+            return new Response("unavailable", { status: 503 });
+          }
+          return realNs.get(id).fetch(url, init);
+        },
+      }),
+    } as never;
+  };
+
+  // (i) The unresolved-page WRITE fails while the old page is still open (the provider can't cancel it).
+  c0 = checkouts.length;
+  e0 = emails.length;
+  failPut = (key) => key.startsWith("pending-checkout:");
+  const openPage = `co_test_${c0 + 1}`;
+  expiryFailsFor = openPage;
+  const i1 = await tryApprove({ quotedPrice: 110, validityMinutes: 1, requestId: "i-1" }, minutesAgo(3));
+  assert.ok("thrown" in i1, JSON.stringify(i1));
+  const i2 = await tryApprove({ quotedPrice: 110, validityMinutes: 1, requestId: "i-2" }, deps, { ...env, QUOTE_LEAD_COORDINATOR: failingNs("/approval-unresolved") });
+  assert.ok("thrown" in i2, `the approval stops when the unresolved page cannot be recorded: ${JSON.stringify(i2)}`);
+  assert.equal(emails.length, e0, "(i) nothing emailed");
+  const i3 = await tryApprove({ quotedPrice: 110, validityMinutes: 1, requestId: "i-3" });
+  assert.ok("error" in i3 && i3.code === "quote_expired_before_send", `the claim kept the page, so the retry resumes and records it: ${JSON.stringify(i3)}`);
+  assert.match((i3 as { error: string }).error, /could not be confirmed as cancelled/);
+  // A changed price is a different approval: the open page still blocks a fresh link.
+  const i4 = await tryApprove({ quotedPrice: 115, validityMinutes: 60, requestId: "i-4" });
+  assert.ok("error" in i4 && i4.code === "unsent_page_unconfirmed", `across changed details: ${JSON.stringify(i4)}`);
+  assert.equal(checkouts.length, c0 + 1, "(i) no new page while the earlier one is open");
+  assert.equal(emails.length, e0, "(i) nothing emailed");
+  expiryFailsFor = null; // provider recovers
+  const i5 = await tryApprove({ quotedPrice: 115, validityMinutes: 60, requestId: "i-5" });
+  assert.ok("ok" in i5, JSON.stringify(i5));
+  assert.ok(expired.includes(openPage), "(i) the earlier page is confirmed closed first");
+  assert.equal(checkouts.length, c0 + 2);
+  assert.equal(emails.length, e0 + 1, "(i) then exactly one fresh quote");
+  assert.equal((await getA2aQuoteByReference(store, created.reference))?.paymentUrl, emails[emails.length - 1].payUrl);
+  ok("unresolved-page record write fails with the old page open → stops; retry records it; changed price still blocked; recovery → old page closed, one fresh quote");
+
+  // (j) The reconciliation READ fails: no fresh link. Both places are covered: the durable record (read with the
+  // claim itself) and the older booking-store note.
+  c0 = checkouts.length;
+  e0 = emails.length;
+  const j1 = await tryApprove({ quotedPrice: 116, validityMinutes: 60, requestId: "j-1" }, deps, { ...env, QUOTE_LEAD_COORDINATOR: failingNs("/approval-begin") });
+  assert.ok("thrown" in j1 || ("error" in j1 && j1.status >= 500), `claim/record unreadable → refused: ${JSON.stringify(j1)}`);
+  failGet = (key) => key.startsWith("a2a-unsent-checkout:");
+  const j2 = await tryApprove({ quotedPrice: 116, validityMinutes: 60, requestId: "j-2" });
+  assert.ok("error" in j2 && j2.status === 503 && j2.code === "reconciliation_unavailable", JSON.stringify(j2));
+  assert.equal(checkouts.length, c0, "(j) no new page when reconciliation cannot be read");
+  assert.equal(emails.length, e0, "(j) nothing emailed");
+  const j3 = await tryApprove({ quotedPrice: 116, validityMinutes: 60, requestId: "j-3" });
+  assert.ok("ok" in j3, JSON.stringify(j3));
+  assert.equal(emails.length, e0 + 1, "(j) after recovery, one quote");
+  ok("reconciliation cannot be read (durable record or booking store) → refused, nothing made or sent; recovery → one quote");
 
   // Without the Durable Object binding the approval refuses rather than risk a duplicate.
   const unbound = await handleOwnerApproveA2aQuote(new Request("https://worker.example/owner/a2a-quotes/approve", { headers: { "X-Owner-Key": "test-owner" } }), { ...env, QUOTE_LEAD_COORDINATOR: undefined } as never, { reference: created.reference, validityMinutes: 60, quotedPrice: 120 }, deps);

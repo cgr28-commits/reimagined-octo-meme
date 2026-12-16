@@ -54,6 +54,23 @@ export class QuoteLeadCoordinator implements DurableObject {
     // the approval records it here. If anything fails after that, the claim keeps that progress and a retry
     // of the same approval resumes it: the same payment page, and no second email, so the saved quote always
     // matches what the customer was sent.
+    //
+    // Unresolved pages (fourth review, 16 Dec): a payment page that was made but never sent, and that the
+    // provider has not confirmed closed, is kept here under its own key. It survives a changed price or
+    // journey (a new digest), and every approval-begin returns the list, so a new link is only made once
+    // each one is settled. Only "approval-unresolved" with remove:true takes one off.
+    if (action === "approval-unresolved") {
+      const body = (await request.json()) as { checkoutId?: string; remove?: boolean };
+      const id = String(body.checkoutId ?? "").trim();
+      if (!id) return new Response("checkoutId required", { status: 400 });
+      return this.ctx.blockConcurrencyWhile(async () => {
+        const list = (await this.ctx.storage.get<string[]>("unresolved")) ?? [];
+        const next = body.remove ? list.filter((x) => x !== id) : list.includes(id) ? list : [...list, id];
+        await this.ctx.storage.put("unresolved", next);
+        await this.ctx.storage.setAlarm(Date.now() + 30 * 86400000);
+        return Response.json({ ok: true, unresolved: next });
+      });
+    }
     if (action === "approval-begin" || action === "approval-finish" || action === "approval-progress") {
       const body = (await request.json()) as { token: string; digest?: string; leaseSeconds?: number; result?: unknown; failed?: boolean; discard?: boolean; progress?: Record<string, unknown> };
       return this.ctx.blockConcurrencyWhile(async () => {
@@ -63,12 +80,13 @@ export class QuoteLeadCoordinator implements DurableObject {
         if (action === "approval-begin") {
           if (existing && !existing.complete && existing.leaseUntil > now) return Response.json({ state: "busy" });
           if (existing?.complete && existing.digest === body.digest) return Response.json({ state: "complete", result: existing.result });
+          const unresolved = (await this.ctx.storage.get<string[]>("unresolved")) ?? [];
           const lease = Math.min(Math.max(Number(body.leaseSeconds) || 120, 30), 600);
           // The same approval, interrupted after a payment page was made: carry its progress forward.
           const resume = existing && !existing.complete && existing.progress && existing.digest === body.digest ? existing.progress : undefined;
           await this.ctx.storage.put("approval", { token: body.token, digest: String(body.digest ?? ""), startedAt: now, leaseUntil: now + lease * 1000, ...(resume ? { progress: resume } : {}) });
           await this.ctx.storage.setAlarm(now + 30 * 86400000);
-          return Response.json(resume ? { state: "resume", progress: resume } : { state: "acquired" });
+          return Response.json(resume ? { state: "resume", progress: resume, unresolved } : { state: "acquired", unresolved });
         }
         if (!existing || existing.token !== body.token) return new Response("Claim mismatch", { status: 409 });
         if (action === "approval-progress") {
@@ -194,8 +212,8 @@ export type ApprovalProgress = {
   emailError?: string;
 };
 export type ApprovalBegin =
-  | { state: "acquired" }
-  | { state: "resume"; progress: ApprovalProgress }
+  | { state: "acquired"; unresolved?: string[] }
+  | { state: "resume"; progress: ApprovalProgress; unresolved?: string[] }
   | { state: "busy" }
   | { state: "complete"; result: unknown };
 
@@ -209,6 +227,17 @@ export async function approvalBegin(
   const response = await stub.fetch("https://quote-lead-coordinator/approval-begin", { method: "POST", body: JSON.stringify(input) });
   if (!response.ok) throw new Error(`approval claim failed (${response.status})`);
   return (await response.json()) as ApprovalBegin;
+}
+
+/** Adds (or, with remove, takes off) an unsent payment page not yet confirmed closed. Throws on failure. */
+export async function approvalUnresolved(
+  ns: QuoteLeadCoordinatorNamespace,
+  name: string,
+  input: { checkoutId: string; remove?: boolean },
+): Promise<void> {
+  const stub = ns.get(ns.idFromName(name));
+  const response = await stub.fetch("https://quote-lead-coordinator/approval-unresolved", { method: "POST", body: JSON.stringify(input) });
+  if (!response.ok) throw new Error(`unresolved page not recorded (${response.status})`);
 }
 
 /** Records how far an approval got. Throws if it could not be recorded, so nothing further is sent. */

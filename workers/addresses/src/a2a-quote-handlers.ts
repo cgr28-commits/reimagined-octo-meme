@@ -1,5 +1,5 @@
 import { reservationsMode } from "./booking-reservations-wiring";
-import { approvalBegin, approvalFinish, approvalProgress, type ApprovalProgress } from "./quote-lead-coordinator";
+import { approvalBegin, approvalFinish, approvalProgress, approvalUnresolved, type ApprovalProgress } from "./quote-lead-coordinator";
 import { cardPaymentsConfigured, createHostedCheckout } from "./payment-provider";
 import { configureStripe, expireStripeCheckoutSession, getStripeCheckoutAsSumUp, isStripeCheckoutId } from "../shared/stripe-payments";
 import { businessClassPassengerLimitError } from "../shared/business-class-capacity";
@@ -746,13 +746,17 @@ export async function handleOwnerApproveA2aQuote(
     }
     const status = await statusOf(checkoutId);
     if (status === "closed") {
+      // Confirmed closed: off the list. If that fails it is simply checked (and found closed) again next time.
+      await approvalUnresolved(coordinator, claimName, { checkoutId, remove: true }).catch(() => undefined);
       await env.TRACKING_STORE.delete(unsentFlagKey).catch(() => undefined);
       return "cancelled";
     }
-    // Not confirmed: remember it, and check it again before any other payable link is made for this quote.
-    await env.TRACKING_STORE.put(unsentFlagKey, JSON.stringify({ checkoutId, why, status, flaggedAt: new Date().toISOString() })).catch(() => undefined);
+    // Not confirmed: kept in the quote's durable approval record, checked again before any other payable link.
+    // If it cannot be recorded, this throws: the caller stops, and nothing more is sent.
+    await approvalUnresolved(coordinator, claimName, { checkoutId });
     return status === "paid" ? "paid" : "uncertain";
   };
+  /** Older flag location (before the durable record), still honoured when present. */
   const unsentFlagKey = `a2a-unsent-checkout:${reference}`;
   // How the claim is closed when the approval returns: "auto" (finished, or failed and retryable),
   // "complete" (keep this answer for retries of the same approval) or "discard" (forget it entirely).
@@ -848,9 +852,16 @@ export async function handleOwnerApproveA2aQuote(
     // a hosted checkout. Address-only journeys keep their existing payment path.
     // A page from an earlier interrupted approval that could not be confirmed cancelled: settle it first.
     if (!resume) {
-      const flagged = (await env.TRACKING_STORE.get(unsentFlagKey, "json").catch(() => null)) as { checkoutId?: string } | null;
-      if (flagged?.checkoutId) {
-        const settled = await expireUnsentCheckout(flagged.checkoutId, "rechecked before a new link");
+      // The durable list came with the claim itself, so if it could not be read no claim was taken.
+      let legacy: { checkoutId?: string } | null;
+      try {
+        legacy = (await env.TRACKING_STORE.get(unsentFlagKey, "json")) as { checkoutId?: string } | null;
+      } catch {
+        return { error: "Couldn't check earlier payment pages for this quote just now. Nothing was sent. Try again in a minute.", status: 503, code: "reconciliation_unavailable" };
+      }
+      const pending = [...new Set([...(claim.unresolved ?? []), ...(legacy?.checkoutId ? [legacy.checkoutId] : [])])];
+      for (const earlier of pending) {
+        const settled = await expireUnsentCheckout(earlier, "rechecked before a new link");
         if (settled !== "cancelled") {
           return {
             error:
@@ -892,7 +903,16 @@ export async function handleOwnerApproveA2aQuote(
         await recordProgress({ approvedAt, checkout: checkout ? { checkoutId: checkout.checkoutId, checkoutReference: checkout.checkoutReference, paymentUrl: checkout.paymentUrl } : null });
       } catch (error) {
         // Not recorded, so a retry will make a new page: cancel this one now, as it will never be sent.
-        if (checkout) await expireUnsentCheckout(checkout.checkoutId, "progress not recorded");
+        if (checkout) {
+          const unsent = checkout.checkoutId;
+          await expireUnsentCheckout(unsent, "progress not recorded").catch(async () => {
+            // The durable record is what just failed: leave a note in the booking store as well, so the page is
+            // still checked before any new link. (It was never emailed, so nobody has its link.)
+            await env.TRACKING_STORE.put(unsentFlagKey, JSON.stringify({ checkoutId: unsent, why: "progress not recorded", flaggedAt: new Date().toISOString() })).catch((e) =>
+              console.error(JSON.stringify({ event: "a2a_unsent_checkout_unrecorded", reference, checkoutId: unsent, message: e instanceof Error ? e.message : "unknown" })),
+            );
+          });
+        }
         throw error;
       }
     }
