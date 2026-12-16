@@ -1,5 +1,5 @@
 import { reservationsMode } from "./booking-reservations-wiring";
-import { approvalBegin, approvalFinish } from "./quote-lead-coordinator";
+import { approvalBegin, approvalFinish, approvalProgress, type ApprovalProgress } from "./quote-lead-coordinator";
 import { cardPaymentsConfigured, createHostedCheckout } from "./payment-provider";
 import { businessClassPassengerLimitError } from "../shared/business-class-capacity";
 /**
@@ -712,10 +712,14 @@ export async function handleOwnerApproveA2aQuote(
     };
   }
   if (claim.state === "complete") return claim.result as A2aApproveResult;
+  // The same approval was interrupted after its payment page was made (and perhaps emailed): carry on
+  // from there with the same page, so the saved quote matches what the customer received.
+  const resume: ApprovalProgress | undefined = claim.state === "resume" ? claim.progress : undefined;
+  const recordProgress = (progress: ApprovalProgress) => approvalProgress(coordinator, claimName, { token, progress });
 
   const run = async (): Promise<A2aApproveResult> => {
     const now = deps.now?.() ?? new Date();
-    const approvedAt = now.toISOString();
+    const approvedAt = resume?.approvedAt ?? now.toISOString();
     const quoteExpiresAt = computeA2aQuoteExpiresAtIso(approvedAt, validityMinutes);
     const siteOrigin = siteOriginFrom(env, request);
     const payPageUrl = buildA2aQuotePayUrl(siteOrigin, existing.paymentToken);
@@ -724,10 +728,10 @@ export async function handleOwnerApproveA2aQuote(
 
     // Collect missing arrival details on our approved booking page before creating
     // a hosted checkout. Address-only journeys keep their existing payment path.
-    let checkout: SumUpCheckoutResult | null = null;
+    let checkout: SumUpCheckoutResult | null = resume?.checkout ? (resume.checkout as SumUpCheckoutResult) : null;
     // Shared reservations (Stage 2c, when enforced): no payment page is made in advance; the
     // customer's payment page creates one (and claims the time) when they pay.
-    if (approvedQuoteFlightBlockers(existing.booking).length === 0 && reservationsMode(env as never) !== "enforce") {
+    if (!resume && approvedQuoteFlightBlockers(existing.booking).length === 0 && reservationsMode(env as never) !== "enforce") {
       try {
         checkout = await (deps.createCheckout ?? createHostedCheckout)(
           env,
@@ -746,6 +750,9 @@ export async function handleOwnerApproveA2aQuote(
         };
       }
     }
+    // Record the payment page before anything can reach the customer. If this cannot be recorded,
+    // stop: the page was never sent, and a retry starts cleanly.
+    if (!resume) await recordProgress({ approvedAt, checkout: checkout ? { checkoutId: checkout.checkoutId, checkoutReference: checkout.checkoutReference, paymentUrl: checkout.paymentUrl } : null });
 
     if (checkout) await savePendingCheckout(env.TRACKING_STORE, {
       checkoutId: checkout.checkoutId,
@@ -783,9 +790,17 @@ export async function handleOwnerApproveA2aQuote(
     };
 
     // Hosted payment only when all required booking details are already present.
-    const emailPayUrl = checkout?.paymentUrl || payPageUrl;
+    const emailPayUrl = resume?.emailSent && resume.emailPayUrl ? resume.emailPayUrl : checkout?.paymentUrl || payPageUrl;
     // Same key for the same approval (a retry can never send twice); a confirmed re-send has its own.
-    const send = await (deps.sendPaymentEmail ?? sendA2aPaymentEmail)(env, record, emailPayUrl, { approvalKey });
+    // Resumed after the email already went: it is not sent again.
+    const send = resume?.emailSent
+      ? { sent: true as const }
+      : await (deps.sendPaymentEmail ?? sendA2aPaymentEmail)(env, record, emailPayUrl, { approvalKey });
+    if (send.sent && !resume?.emailSent) {
+      // Best effort: if this is not recorded, the email's own idempotency key still stops a second send,
+      // and the retry reuses the same payment page, so the link stays the same.
+      await recordProgress({ emailSent: true, emailPayUrl }).catch(() => undefined);
+    }
     const next: A2aQuoteRequestRecord = send.sent
       ? {
           ...record,

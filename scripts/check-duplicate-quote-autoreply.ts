@@ -21,7 +21,7 @@ import {
   type BespokeQuoteAction,
   type BespokeQuoteRecord,
 } from "../shared/bespoke-quote";
-import { a2aBookingFingerprint, isIdenticalOpenA2aApproval } from "../shared/a2a-personalised-quote";
+import { a2aBookingFingerprint, a2aQuoteRefKey, isIdenticalOpenA2aApproval } from "../shared/a2a-personalised-quote";
 import { decideInboundAcknowledgement, type InboundEmailFacts } from "../shared/inbound-email-guard";
 import type { PaidBookingDetails } from "../shared/booking-notifications";
 import { createA2aQuoteRequest, handleOwnerApproveA2aQuote, type A2aApproveDeps } from "../workers/addresses/src/a2a-quote-handlers";
@@ -107,6 +107,8 @@ function email(overrides: Partial<InboundEmailFacts>): InboundEmailFacts {
 async function approvalRaces(): Promise<void> {
   const data = new Map<string, string>();
   const pause = () => new Promise((r) => setTimeout(r, Math.random() * 4));
+  // Failure injection: the next save to a matching key throws once.
+  let failPut: ((key: string) => boolean) | null = null;
   const store = {
     async get(key: string, mode?: string) {
       await pause();
@@ -115,6 +117,10 @@ async function approvalRaces(): Promise<void> {
     },
     async put(key: string, value: string) {
       await pause();
+      if (failPut?.(key)) {
+        failPut = null;
+        throw new Error(`injected storage failure (${key.split(":")[0]})`);
+      }
       data.set(key, value);
     },
     async delete(key: string) {
@@ -220,6 +226,109 @@ async function approvalRaces(): Promise<void> {
   assert.ok("ok" in afterFailure, JSON.stringify(afterFailure));
   assert.equal(emails.length, 4);
   ok("payment provider failure → nothing sent, claim released, the retry works");
+
+  // Second review (11:29): partial failures. Each case: a failure part-way, then a retry of the same approval.
+  // Always: exactly one payment page and one delivered email, and the stored link is the delivered link.
+  const tryApprove = async (body: Record<string, unknown>, d: A2aApproveDeps = deps, e: typeof env = env) => {
+    try {
+      return await handleOwnerApproveA2aQuote(new Request("https://worker.example/owner/a2a-quotes/approve", { headers: { "X-Owner-Key": "test-owner" } }), e as never, { reference: created.reference, validityMinutes: 60, ...body }, d);
+    } catch (error) {
+      return { thrown: error instanceof Error ? error.message : String(error) };
+    }
+  };
+  const consistent = async (label: string, checkoutsBefore: number, emailsBefore: number, emailsExpected = 1) => {
+    assert.equal(checkouts.length, checkoutsBefore + 1, `${label}: exactly one payment page`);
+    assert.equal(emails.length, emailsBefore + emailsExpected, `${label}: email count`);
+    const stored = await getA2aQuoteByReference(store, created.reference);
+    const delivered = emails[emails.length - 1].payUrl;
+    assert.equal(delivered, `https://pay.example/${checkouts[checkouts.length - 1]}`, `${label}: the email carries the one payment page`);
+    assert.equal(stored?.checkoutId, checkouts[checkouts.length - 1], `${label}: stored checkout is that page`);
+    assert.equal(stored?.paymentUrl, delivered, `${label}: stored link = delivered link`);
+    assert.equal(stored?.paymentLinkEmailPayUrl, delivered, `${label}: recorded email link = delivered link`);
+    assert.ok(await getPendingCheckout(store, checkouts[checkouts.length - 1]), `${label}: the page is saved and payable`);
+  };
+
+  // (a) The provider made the page, then saving it failed: nothing was sent. The retry uses the SAME page.
+  let c0 = checkouts.length;
+  let e0 = emails.length;
+  failPut = (key) => key.startsWith("pending-checkout:");
+  const a1 = await tryApprove({ quotedPrice: 102, requestId: "a-1" });
+  assert.ok("thrown" in a1, JSON.stringify(a1));
+  assert.equal(emails.length, e0, "(a) nothing sent before the failure");
+  const a2 = await tryApprove({ quotedPrice: 102, requestId: "a-2" });
+  assert.ok("ok" in a2, JSON.stringify(a2));
+  await consistent("(a)", c0, e0);
+  ok("failure after the payment page was made, before sending → retry reuses that page; 1 page, 1 email, links match");
+
+  // (b) The email was delivered, then the final save of the quote failed. The retry sends nothing more.
+  c0 = checkouts.length;
+  e0 = emails.length;
+  failPut = (key) => key === a2aQuoteRefKey(created.reference);
+  const b1 = await tryApprove({ quotedPrice: 103, requestId: "b-1" });
+  assert.ok("thrown" in b1, JSON.stringify(b1));
+  assert.equal(emails.length, e0 + 1, "(b) the email went before the failure");
+  const b2 = await tryApprove({ quotedPrice: 103, requestId: "b-2" });
+  assert.ok("ok" in b2 && b2.payUrl === emails[emails.length - 1].payUrl, JSON.stringify(b2));
+  await consistent("(b)", c0, e0);
+  const b3 = await tryApprove({ quotedPrice: 103, requestId: "b-3" });
+  assert.ok("ok" in b3 || (b3 as { code?: string }).code === "identical_quote_open", JSON.stringify(b3));
+  assert.equal(emails.length, e0 + 1, "(b) a further retry sends nothing");
+  ok("failure after the email was delivered, before the final save → retry sends nothing more; stored link = delivered link");
+
+  // (c) The email call failed after the provider may have delivered it. The retry uses the same page and the
+  // same email key (the email service drops a repeat with that key), so the customer can only ever get one link.
+  c0 = checkouts.length;
+  e0 = emails.length;
+  let throwOnce = true;
+  const flaky: A2aApproveDeps = {
+    ...deps,
+    sendPaymentEmail: async (_e, _r, payUrl, opts) => {
+      emails.push({ payUrl, ...(opts?.approvalKey ? { key: opts.approvalKey } : {}) });
+      if (throwOnce) {
+        throwOnce = false;
+        throw new Error("timeout after delivery");
+      }
+      return { sent: true, provider: "test" };
+    },
+  };
+  const f1 = await tryApprove({ quotedPrice: 104, requestId: "c-1" }, flaky);
+  assert.ok("thrown" in f1, JSON.stringify(f1));
+  const f2 = await tryApprove({ quotedPrice: 104, requestId: "c-2" }, flaky);
+  assert.ok("ok" in f2, JSON.stringify(f2));
+  assert.equal(emails[emails.length - 2].payUrl, emails[emails.length - 1].payUrl, "(c) both attempts carry the same link");
+  assert.equal(emails[emails.length - 2].key, emails[emails.length - 1].key, "(c) both attempts carry the same email key");
+  await consistent("(c)", c0, e0, 2);
+  ok("email call failed after possible delivery → retry: same page, same link, same email key (one email reaches the customer)");
+
+  // (d) The page was made but its progress could not be recorded: stop before sending anything.
+  // That page was never emailed; the retry makes a fresh one, and only that one is ever sent.
+  c0 = checkouts.length;
+  e0 = emails.length;
+  let failProgress = true;
+  const realNs = env.QUOTE_LEAD_COORDINATOR as unknown as { idFromName(n: string): unknown; get(id: unknown): { fetch(u: string, i?: RequestInit): Promise<Response> } };
+  const flakyNs = {
+    idFromName: (n: string) => realNs.idFromName(n),
+    get: (id: unknown) => ({
+      fetch: async (url: string, init?: RequestInit) => {
+        if (failProgress && url.endsWith("/approval-progress")) {
+          failProgress = false;
+          return new Response("unavailable", { status: 503 });
+        }
+        return realNs.get(id).fetch(url, init);
+      },
+    }),
+  };
+  const d1 = await tryApprove({ quotedPrice: 105, requestId: "d-1" }, deps, { ...env, QUOTE_LEAD_COORDINATOR: flakyNs as never });
+  assert.ok("thrown" in d1, JSON.stringify(d1));
+  assert.equal(emails.length, e0, "(d) nothing sent when progress could not be recorded");
+  const d2 = await tryApprove({ quotedPrice: 105, requestId: "d-2" });
+  assert.ok("ok" in d2, JSON.stringify(d2));
+  assert.equal(checkouts.length, c0 + 2, "(d) the unsent page is abandoned, one fresh page made");
+  assert.equal(emails.length, e0 + 1, "(d) exactly one email");
+  const storedD = await getA2aQuoteByReference(store, created.reference);
+  assert.equal(storedD?.paymentUrl, emails[emails.length - 1].payUrl, "(d) stored link = delivered link");
+  assert.notEqual(emails[emails.length - 1].payUrl, `https://pay.example/${checkouts[c0]}`, "(d) the unrecorded page was never sent");
+  ok("progress could not be recorded → stop before sending; the retry sends one link and stores that link");
 
   // Without the Durable Object binding the approval refuses rather than risk a duplicate.
   const unbound = await handleOwnerApproveA2aQuote(new Request("https://worker.example/owner/a2a-quotes/approve", { headers: { "X-Owner-Key": "test-owner" } }), { ...env, QUOTE_LEAD_COORDINATOR: undefined } as never, { reference: created.reference, validityMinutes: 60, quotedPrice: 120 }, deps);

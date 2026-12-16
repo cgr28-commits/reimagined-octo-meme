@@ -49,23 +49,37 @@ export class QuoteLeadCoordinator implements DurableObject {
     // time per quote request, before any payment page is created. A finished approval with the same
     // digest returns its stored result (a retry sends and creates nothing). An approval that started
     // but never finished (Worker died) can be taken over once its lease has run out.
-    if (action === "approval-begin" || action === "approval-finish") {
-      const body = (await request.json()) as { token: string; digest?: string; leaseSeconds?: number; result?: unknown; failed?: boolean };
+    //
+    // Progress (second review of 16 Dec): once a payment page exists, and again once the email has gone,
+    // the approval records it here. If anything fails after that, the claim keeps that progress and a retry
+    // of the same approval resumes it: the same payment page, and no second email, so the saved quote always
+    // matches what the customer was sent.
+    if (action === "approval-begin" || action === "approval-finish" || action === "approval-progress") {
+      const body = (await request.json()) as { token: string; digest?: string; leaseSeconds?: number; result?: unknown; failed?: boolean; progress?: Record<string, unknown> };
       return this.ctx.blockConcurrencyWhile(async () => {
-        type Approval = { token: string; digest: string; startedAt: number; leaseUntil: number; complete?: boolean; result?: unknown };
+        type Approval = { token: string; digest: string; startedAt: number; leaseUntil: number; complete?: boolean; result?: unknown; progress?: Record<string, unknown> };
         const now = Date.now();
         const existing = await this.ctx.storage.get<Approval>("approval");
         if (action === "approval-begin") {
           if (existing && !existing.complete && existing.leaseUntil > now) return Response.json({ state: "busy" });
           if (existing?.complete && existing.digest === body.digest) return Response.json({ state: "complete", result: existing.result });
           const lease = Math.min(Math.max(Number(body.leaseSeconds) || 120, 30), 600);
-          await this.ctx.storage.put("approval", { token: body.token, digest: String(body.digest ?? ""), startedAt: now, leaseUntil: now + lease * 1000 });
+          // The same approval, interrupted after a payment page was made: carry its progress forward.
+          const resume = existing && !existing.complete && existing.progress && existing.digest === body.digest ? existing.progress : undefined;
+          await this.ctx.storage.put("approval", { token: body.token, digest: String(body.digest ?? ""), startedAt: now, leaseUntil: now + lease * 1000, ...(resume ? { progress: resume } : {}) });
           await this.ctx.storage.setAlarm(now + 30 * 86400000);
-          return Response.json({ state: "acquired" });
+          return Response.json(resume ? { state: "resume", progress: resume } : { state: "acquired" });
         }
         if (!existing || existing.token !== body.token) return new Response("Claim mismatch", { status: 409 });
-        if (body.failed) await this.ctx.storage.delete("approval");
-        else await this.ctx.storage.put("approval", { ...existing, complete: true, result: body.result });
+        if (action === "approval-progress") {
+          await this.ctx.storage.put("approval", { ...existing, progress: { ...(existing.progress ?? {}), ...(body.progress ?? {}) } });
+          return Response.json({ ok: true });
+        }
+        // A failure before anything was made is forgotten; after that, the progress is kept for the retry.
+        if (body.failed) {
+          if (existing.progress) await this.ctx.storage.put("approval", { ...existing, leaseUntil: 0 });
+          else await this.ctx.storage.delete("approval");
+        } else await this.ctx.storage.put("approval", { ...existing, complete: true, result: body.result });
         return Response.json({ ok: true });
       });
     }
@@ -169,7 +183,18 @@ export async function coordinatorRelease(
   await stub.fetch("https://quote-lead-coordinator/release", { method: "POST" });
 }
 
-export type ApprovalBegin = { state: "acquired" } | { state: "busy" } | { state: "complete"; result: unknown };
+export type ApprovalProgress = {
+  approvedAt?: string;
+  checkout?: { checkoutId: string; checkoutReference: string; paymentUrl: string } | null;
+  emailSent?: boolean;
+  emailPayUrl?: string;
+  emailError?: string;
+};
+export type ApprovalBegin =
+  | { state: "acquired" }
+  | { state: "resume"; progress: ApprovalProgress }
+  | { state: "busy" }
+  | { state: "complete"; result: unknown };
 
 /** Atomic per-request approval claim (personal quotes). See "approval-begin" above. */
 export async function approvalBegin(
@@ -181,6 +206,17 @@ export async function approvalBegin(
   const response = await stub.fetch("https://quote-lead-coordinator/approval-begin", { method: "POST", body: JSON.stringify(input) });
   if (!response.ok) throw new Error(`approval claim failed (${response.status})`);
   return (await response.json()) as ApprovalBegin;
+}
+
+/** Records how far an approval got. Throws if it could not be recorded, so nothing further is sent. */
+export async function approvalProgress(
+  ns: QuoteLeadCoordinatorNamespace,
+  name: string,
+  input: { token: string; progress: ApprovalProgress },
+): Promise<void> {
+  const stub = ns.get(ns.idFromName(name));
+  const response = await stub.fetch("https://quote-lead-coordinator/approval-progress", { method: "POST", body: JSON.stringify(input) });
+  if (!response.ok) throw new Error(`approval progress not recorded (${response.status})`);
 }
 
 export async function approvalFinish(
