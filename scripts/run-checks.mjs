@@ -7,6 +7,7 @@
  *                                                           changed since that commit (for use while developing)
  *   node scripts/run-checks.mjs --all --shard 2/6           one sixth of the list (CI runs the six side by side)
  *   options: --jobs 4  --timeout 300  --known-failing scripts/known-failing-checks.txt  --list
+ *            --no-browser   leave out the browser (Playwright) checks, which have their own review workflows
  *
  * "Targeted" follows imports: a check is chosen when it, or anything it imports (directly or through other
  * files), changed, or when it names a changed file in a string (checks that read source files). Changes to
@@ -99,6 +100,12 @@ if (has("--changed")) {
 } else if (!has("--all")) {
   console.error("Say --all or --changed <base>.");
   process.exit(2);
+}
+if (has("--no-browser")) {
+  // Browser checks (Playwright) run in their own review workflows, which install the browsers they pin.
+  const before = list.length;
+  list = list.filter((f) => !/["']playwright["']|playwright\/test|from ["']playwright/.test(readFileSync(f, "utf8")));
+  console.log(`--no-browser: ${before - list.length} browser checks left to their own workflows.`);
 }
 if (SHARD) {
   const [i, n] = SHARD.split("/").map(Number);

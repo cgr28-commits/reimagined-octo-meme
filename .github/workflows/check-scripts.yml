@@ -1,4 +1,5 @@
 # Every check script in scripts/ (452 on 16 Dec 2026), split into six parts that run side by side.
+# Browser (Playwright) checks are left to their own review workflows, which install the browsers they pin.
 #
 # Before this, pull requests ran about 150 of them and sessions ran the rest by hand, comparing the
 # results with main. Checks that already fail on main are listed in scripts/known-failing-checks.txt:
@@ -41,4 +42,4 @@ jobs:
       - run: npm ci && npm ci --prefix workers/addresses
       - run: node scripts/sync-worker-shared.mjs
       - name: Part ${{ matrix.part }} of 6
-        run: node scripts/run-checks.mjs --all --shard ${{ matrix.part }}/6 --jobs 3 --timeout 300
+        run: node scripts/run-checks.mjs --all --no-browser --shard ${{ matrix.part }}/6 --jobs 3 --timeout 300
