@@ -293,6 +293,8 @@ const CONFIGS = { off: process.env.WO_CONFIG_OFF || "", shadow: process.env.WO_C
 const CLASH_TITLE = "Check this booking's time";
 /** "changes": a short run of the parts a proposed change touches (no 45-minute expiry wait, no failing-ledger deploy). */
 const SHORT = (process.env.WO_PART || "").trim() === "changes";
+// "outage": only the failing-ledger scenario (with old released entries on its day), then two protection passes.
+const OUTAGE = (process.env.WO_PART || "").trim() === "outage";
 const round2 = (n) => Math.round(n * 100) / 100;
 const londonTime = (ms) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
 
@@ -783,6 +785,71 @@ async function main() {
     const baseAmend = payP2?.ok ? await amend(payP2.paymentReference, P2.email, { tripTime: "10:00" }) : null;
     record(`Baseline (reservations off): a customer amendment into a time another paid booking has (${later} → 10:00)`, "INFO", baseAmend ? amendText(baseAmend) : `not run (the ${later} booking: ${P2.ok ? payP2?.error ?? "payment did not complete" : describe(P2)})`);
 
+    if (OUTAGE) {
+    // ══ OUTAGE ONLY: the failing-ledger scenario on its own (PR #1204 review, 16 Dec 12:43) ══════
+    await deploy("shadow");
+    await waitFor("watch-only mode", async () => (await modeNow()) === "shadow");
+    tail = startTail("shadow");
+    await sleep(15_000);
+    // Old released entries on the outage day, as earlier test runs leave behind: two paid bookings, cancelled.
+    for (const t of ["14:00", "16:00"]) {
+      const P = await openPage(D[4], t, `REL${t.slice(0, 2)}`);
+      const payP = P.ok ? await payPage(P.checkoutId, `released-${t.slice(0, 2)}`) : { ok: false, paymentReference: "" };
+      if (payP.ok) await api("POST", "/bookings/refund", { owner: true, body: { paymentReference: payP.paymentReference, confirmOwnerKey: OWNER_KEY, actionKind: "cancel_no_refund", idempotencyKey: crypto.randomUUID(), reasonCategory: "other", ownerNotes: "Watch-only staging outage test" } });
+    }
+    await sleep(4000);
+    const pre = await claimsOn(D[4]);
+    record(
+      "Outage day prepared: old RELEASED entries are present and nothing on that day holds time",
+      pre.filter((r) => r.stage === "released").length >= 2 && pre.filter((r) => r.stage !== "released").length === 0 ? "PASS" : "FAIL",
+      entryList(pre),
+    );
+
+    stopTail(tail);
+    tail = null;
+    await deploy("broken");
+    await waitFor("the failing ledger to be live", async () => (await ledgerStatus(D[4])) === 503);
+    tail = startTail("broken");
+    await sleep(15_000);
+    const H = await openPage(D[4], "10:00", "H");
+    const payH = H.ok ? await payPage(H.checkoutId, "outage-h") : { ok: false, error: describe(H), paymentReference: "" };
+    record("Ledger failing: a customer still gets a payment page, pays, and the booking is confirmed", payH.ok ? "PASS" : "FAIL", payH.ok ? `pay button "${payH.label}"; confirmation shown` : payH.error);
+    const amendH = payH.ok ? await amend(payH.paymentReference, H.email, { tripTime: later }) : null;
+    record("Ledger failing: a customer amendment is still accepted", amendH?.accepted ? "PASS" : "FAIL", `10:00 → ${later}: ${amendText(amendH)}`);
+    need(payH.ok, "the outage booking did not complete");
+
+    stopTail(tail);
+    tail = null;
+    await deploy("shadow");
+    await waitFor("the working ledger", async () => (await ledgerStatus(D[4])) === 200);
+    tail = startTail("shadow");
+    await sleep(15_000);
+    const mine = (list) => list.filter((r) => r.paymentReference === payH.paymentReference && r.stage !== "released");
+    const holding = (list) => list.filter((r) => r.stage !== "released");
+    const afterOutage = await claimsOn(D[4]);
+    record(
+      "After recovery, before any protection pass: the outage booking holds nothing, and the old released entries hold nothing",
+      mine(afterOutage).length === 0 && holding(afterOutage).length === 0 ? "PASS" : "FAIL",
+      entryList(afterOutage),
+    );
+    const pass1 = await api("POST", "/owner/reservations/activation", { owner: true, body: { dryRun: false } });
+    await sleep(3000);
+    const after1 = await claimsOn(D[4]);
+    const h1 = mine(after1);
+    record(
+      "First protection pass: the outage booking is recorded exactly once, at its amended time",
+      pass1.status === 200 && h1.length === 1 && h1[0].stage === "confirmed" && londonTime(h1[0].startMs + 30 * 60_000) === later ? "PASS" : "FAIL",
+      `activation HTTP ${pass1.status}; entries for the booking: ${h1.length} (${entryList(h1)}); all entries that day: ${entryList(after1)}`,
+    );
+    const pass2 = await api("POST", "/owner/reservations/activation", { owner: true, body: { dryRun: false } });
+    await sleep(3000);
+    const after2 = await claimsOn(D[4]);
+    record(
+      "Second protection pass: still exactly one entry for that booking, nothing added that day, released entries unchanged",
+      pass2.status === 200 && mine(after2).length === 1 && holding(after2).length === holding(after1).length && after2.filter((r) => r.stage === "released").length === after1.filter((r) => r.stage === "released").length ? "PASS" : "FAIL",
+      `activation HTTP ${pass2.status}; entries for the booking: ${mine(after2).length}; holding time that day: ${holding(after2).length} (was ${holding(after1).length}); released: ${after2.filter((r) => r.stage === "released").length}`,
+    );
+    } else {
     // ══ 2. WATCH-ONLY: exactly what PR #1204 sets on the live Worker ═════════════════════════
     await deploy("shadow");
     await waitFor("watch-only mode", async () => (await modeNow()) === "shadow");
@@ -1470,6 +1537,8 @@ async function main() {
     );
 
     }
+
+    } // end of the full / short run (not in outage-only mode)
 
     // ── Owner notifications over the whole run ──────────────────────────────────────────────
     await sleep(5000);

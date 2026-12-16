@@ -39,8 +39,9 @@ jobs:
       WO_CONFIG_BROKEN: wrangler.wo-broken.generated.toml
       WO_CONFIG_FINAL: wrangler.wo-final.generated.toml
       WO_CONFIG_REFUNDS: wrangler.wo-refunds.generated.toml
-      # "changes": a short run of the parts a proposed change touches (no 45-minute wait). Empty: the full test.
-      WO_PART: ""
+      # "changes": a short run of the parts a proposed change touches (no 45-minute wait). "outage": only the
+      # failing-ledger scenario and two protection passes. Empty: the full test.
+      WO_PART: outage
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
