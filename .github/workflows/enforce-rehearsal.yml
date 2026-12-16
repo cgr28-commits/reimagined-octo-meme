@@ -28,6 +28,9 @@ jobs:
       EN_CONFIG_BROKEN: wrangler.en-broken.generated.toml
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git fetch --no-tags origin main:refs/remotes/origin/main
       - uses: actions/setup-node@v4
         with:
           node-version: 22
