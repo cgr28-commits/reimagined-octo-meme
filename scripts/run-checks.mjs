@@ -133,7 +133,7 @@ function runOne(file) {
     const timer = setTimeout(() => child.kill("SIGKILL"), TIMEOUT_S * 1000);
     child.on("close", (code, signal) => {
       clearTimeout(timer);
-      resolve({ file, ok: code === 0, timedOut: signal === "SIGKILL", seconds: Math.round((Date.now() - started) / 1000), tail: out.trim().split("\n").slice(-6).join("\n") });
+      resolve({ file, ok: code === 0, timedOut: signal === "SIGKILL", seconds: Math.round((Date.now() - started) / 1000), tail: out.trim().split("\n").slice(-25).join("\n") });
     });
   });
 }
