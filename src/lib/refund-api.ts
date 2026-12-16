@@ -1,3 +1,5 @@
+import type { PaidAnotherWayInput } from "../../shared/paid-another-way";
+import type { RefundProgress } from "../../shared/refund-status";
 import type {
   RefundActionKind,
   RefundReasonCategory,
@@ -25,7 +27,33 @@ function resolveWorkerBaseUrl(): string {
 
 const WORKER_BASE = resolveWorkerBaseUrl();
 
+export type RefundStatusResponse = { ok: boolean; error?: string; progress?: RefundProgress; amountRefunded?: number; status?: string; paymentStatus?: string };
+
+/** Asks Stripe how this booking's refunds stand. Never sends one. */
+export async function checkRefundStatus(ownerKey: string, paymentReference: string): Promise<RefundStatusResponse> {
+  const response = await fetch(`${WORKER_BASE}/bookings/refund-status`, { method: "POST", headers: { "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() }, body: JSON.stringify({ paymentReference }) });
+  return (await response.json()) as RefundStatusResponse;
+}
+
+export type PaidAnotherWayResponse = RefundStatusResponse & { alreadyRecorded?: boolean; field?: string };
+/** Records money already paid outside Stripe after a failed refund. Sends nothing. */
+export async function recordPaidAnotherWay(ownerKey: string, input: PaidAnotherWayInput): Promise<PaidAnotherWayResponse> {
+  const response = await fetch(`${WORKER_BASE}/bookings/refund-paid-another-way`, { method: "POST", headers: { "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() }, body: JSON.stringify(input) });
+  return (await response.json()) as PaidAnotherWayResponse;
+}
+
+/** What to tell the owner straight after sending. Accepted is never described as received. */
+export function refundSentLabel(result: RefundIssueResponse): string {
+  const amount = result.refundAmount ?? "";
+  const state = result.refundProgress?.state;
+  if (state === "successful") return `refund ${amount} successful`;
+  if (state === "failed") return `refund ${amount} FAILED`;
+  if (state === "pending") return `refund ${amount} pending with Stripe`;
+  return state === "unconfirmed" ? `refund ${amount} sent, not confirmed yet` : `refund ${amount}`;
+}
+
 export type RefundIssueResponse = {
+  refundProgress?: RefundProgress;
   ok: boolean;
   alreadyRefunded?: boolean;
   alreadyProcessed?: boolean;

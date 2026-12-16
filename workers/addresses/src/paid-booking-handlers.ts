@@ -1,3 +1,4 @@
+import { refundProgressOf } from "../shared/refund-status";
 import { cardBalanceOwnerStatusLine } from "../shared/deposit-card-balance";
 import { buildUpdatedConfirmationBrandedEmail, UPDATED_CONFIRMATION_EMAIL_TYPE } from "../shared/updated-confirmation-branded";
 import { routeToEmailCentre, type EmailCentreEnv } from "./email-centre";
@@ -510,6 +511,9 @@ export async function handlePaidBookingsListRequest(
         originalAmount: booking.originalAmount,
         transactionId: booking.transactionId,
         refundHistory: booking.refundHistory,
+        refundProgress: refundProgressOf(booking),
+        refundsFailedAtProcessor: booking.refundsFailedAtProcessor,
+        refundsPaidAnotherWay: booking.refundsPaidAnotherWay,
         cancelledAt: booking.cancelledAt,
         refundedAt: booking.refundedAt,
         termsAcceptedAt: booking.termsAcceptedAt,

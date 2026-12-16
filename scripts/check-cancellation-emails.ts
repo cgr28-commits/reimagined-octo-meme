@@ -302,7 +302,9 @@ async function main() {
     }
     const refunds = readFileSync("workers/addresses/src/refund-handlers.ts", "utf8");
     assert.equal(refunds.match(/sendRefundEmailViaCentre\(env, \{/g)?.length, 1, "one hand-over point for cancellation / refund emails");
-    assert.match(refunds, /routeToEmailCentre\(env as unknown as EmailCentreEnv, centreType, \{ to: record\.customerEmail, isTest: false \}\)\s*\? await sendRefundEmailViaCentre/, "either the Email Centre or the existing sender, never both");
+    // Since #1200 (16 Dec 2026) the choice is made first and the email sent (or held for Stripe) after: same rule.
+    assert.match(refunds, /const viaCentre = routeToEmailCentre\(env as unknown as EmailCentreEnv, centreType, \{ to: record\.customerEmail, isTest: false \}\);\s*const held: HeldRefundEmail = viaCentre\s*\? \{\s*via: "centre"/, "either the Email Centre or the existing sender, never both: the choice");
+    assert.match(refunds, /return held\.via === "centre"\s*\? sendRefundEmailViaCentre\(env, \{[^]*?: trySendBrandedCustomerEmail\(/, "either the Email Centre or the existing sender, never both: the send");
     assert.match(refunds, /const centreType = input\.cancelBooking \|\| cancelledLeg \? CANCELLATION_EMAIL_TYPE : REFUND_EMAIL_TYPE;/, "a cancelled journey is always a cancellation email");
     assert.match(refunds, /buildCancellationRefundBrandedEmail\(customerExisting, \{\s*cancelBooking: input\.cancelBooking,\s*\.\.\.\(cancelledLeg \? \{ cancelledLeg \} : \{\}\),\s*cancelledLegsAfter: record\.cancelledLegs \?\? \[\],/, "the engine's own facts decide which journey is cancelled");
     assert.match(refunds, /sendKey: `refund-email-\$\{record\.paymentReference\}-\$\{input\.auditId\}`/, "one email per refund action");
