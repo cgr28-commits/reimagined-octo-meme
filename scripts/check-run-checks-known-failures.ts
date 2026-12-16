@@ -107,6 +107,23 @@ try {
   assert.match(r.out, /check-known-same\.mjs \(listed as a known failure, but it failed differently\.[\s\S]*?expected: [^\n]*:1\n\s+got:[^\n]*:3/);
   console.log("OK  the same message from a different assertion (another line of the script) is a new failure");
 
+  // A check that writes a temporary page into src/app never runs alongside one that scans the pages.
+  for (const f of ["check-known-same.mjs", "check-known-different.mjs", "check-known-crash.mjs", "check-known-timeout.mjs", "check-known-nosig.mjs", "check-known-fixed.mjs", "check-new.mjs"])
+    rmSync(path.join(dir, "scripts", f));
+  mkdirSync(path.join(dir, "src", "app"), { recursive: true });
+  fixture(
+    "check-writes-page.mjs",
+    `import fs from "node:fs"; const p = "src/app/harness-check"; fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(p + "/page.tsx", "x"); await new Promise((r) => setTimeout(r, 3000)); fs.rmSync(p, { recursive: true });\n`,
+  );
+  for (let i = 0; i < 6; i++)
+    fixture(`check-scans-pages-${i}.mjs`, `import fs from "node:fs"; await new Promise((r) => setTimeout(r, ${i * 400})); if (fs.readdirSync("src/app").some((d) => d.endsWith("-check"))) { throw new Error("saw a temporary page"); }\n`);
+  writeFileSync(knownFile, "");
+  r = run();
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /8 checks run: 8 passed, 0 known failures, 0 new failures\./);
+  assert.ok(r.out.trim().split("\n").filter((l) => /^pass /.test(l)).pop()!.includes("check-writes-page.mjs"), "the page writer runs last, on its own");
+  console.log("OK  checks that write temporary pages run on their own, so page-scanning checks never see them");
+
   // The real list: every line carries a recorded failure.
   const real = readFileSync("scripts/known-failing-checks.txt", "utf8")
     .split("\n")

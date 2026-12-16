@@ -1,8 +1,9 @@
 # Checks that already fail on main, each with the failure it gives there (recorded on main 40ae45a, 16 Dec 2026,
-# twice, with identical results: node scripts/run-checks.mjs --all --record-known). A listed check counts as a
+# twice, with identical results, page-writing checks run on their own: node scripts/run-checks.mjs --all --record-known). A listed check counts as a
 # known failure only when it fails exactly like this; any other failure, a crash or a timeout is a new failure.
 # Re-record only on main, and review the diff: a changed line means a known-failing check now fails differently.
 # check-promo-checkout: started failing on main on 16 Dec 2026 ("This promo code has expired": a dated test fixture). Fix separately.
+# check-desktop-quote-layout: removed. It passes on main; it only failed when temporary test pages from other checks were present.
 scripts/check-a2a-personalised-quote.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /# August|#-#-#/. Input: 'Hi Test,\n' + @ scripts/check-a2a-personalised-quote.ts:215
 scripts/check-address-autocomplete-quota.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /position: "absolute"/. Input: '"use client";\n' + @ scripts/check-address-autocomplete-quota.ts:74
 scripts/check-address-space-typing.ts | AssertionError [ERR_ASSERTION]: QuoteCard must sync from untrimmed display/formatted text @ scripts/check-address-space-typing.ts:34
@@ -25,7 +26,6 @@ scripts/check-deferred-quote-flights-browser.cjs | Error [ERR_MODULE_NOT_FOUND]:
 scripts/check-deferred-quote-flights.ts | AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: true !== false @ scripts/check-deferred-quote-flights.ts:32
 scripts/check-desktop-homepage-layout.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression <path>/. Input: 'import Link from "next/link";\n' + @ scripts/check-desktop-homepage-layout.ts:27
 scripts/check-desktop-quote-enquiry.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /@media \(min-width: #px\) \{\s*\.desktop-enquiry-trigger \{ display: flex; \}/. Input: "/* Declared before Tailwind's la @ scripts/check-desktop-quote-enquiry.ts:33
-scripts/check-desktop-quote-layout.ts | exit 1: ✗ src<path>/page.tsx places a quote calculator outside the shared desktop layout. Build the page on HeroSlideshow, or mark its wrapper with data-desktop-split-page and add #px+ rules (see AGENTS.md → 
 scripts/check-dublin-city-transfer-page.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-dublin-city-transfer-page.mjs
 scripts/check-dublin-enniskillen-corridors.ts | AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: false !== true @ scripts/check-dublin-enniskillen-corridors.ts:115
 scripts/check-dublin-terminal-search.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /shapeDublinAirportSuggestions\([^)]*\], dublinIntent\)|shapeDublinAirportSuggestions\(collapsed, dublinIntent\)/. Input: @ scripts/check-dublin-terminal-search.ts:90

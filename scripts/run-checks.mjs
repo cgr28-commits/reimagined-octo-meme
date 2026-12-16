@@ -191,19 +191,25 @@ function runOne(file) {
 /** A failure is known only if the check is listed AND fails exactly as recorded (never a timeout). */
 const isKnown = (r) => !r.ok && !r.timedOut && known.has(r.file) && known.get(r.file) !== "" && known.get(r.file) === r.signature;
 
+// Checks that write a temporary page into src/app (src/app/<name>-check) run on their own, after the others:
+// while such a page exists, checks that scan the site's pages see it, so results would depend on timing.
+const writesPages = (f) => /src\/app\/[A-Za-z_-]+-check/.test(readFileSync(f, "utf8"));
+const solo = list.filter(writesPages);
+const parallel = list.filter((f) => !solo.includes(f));
+
 const results = [];
+const report = (r) => {
+  results.push(r);
+  const mark = r.ok ? "pass" : isKnown(r) ? "fail (known)" : "FAIL";
+  console.log(`${mark.padEnd(13)} ${r.file} (${r.seconds}s${r.timedOut ? ", timed out" : ""})`);
+};
 let next = 0;
 await Promise.all(
-  Array.from({ length: Math.min(JOBS, list.length) }, async () => {
-    while (next < list.length) {
-      const file = list[next++];
-      const r = await runOne(file);
-      results.push(r);
-      const mark = r.ok ? "pass" : isKnown(r) ? "fail (known)" : "FAIL";
-      console.log(`${mark.padEnd(13)} ${file} (${r.seconds}s${r.timedOut ? ", timed out" : ""})`);
-    }
+  Array.from({ length: Math.min(JOBS, parallel.length) }, async () => {
+    while (next < parallel.length) report(await runOne(parallel[next++]));
   }),
 );
+for (const file of solo) report(await runOne(file));
 
 if (RECORD) {
   const { writeFileSync } = await import("node:fs");
