@@ -4518,13 +4518,16 @@ async function handlePaymentRequest(
     if (shortNoticeReference && booking) await releaseCheckout(env as never, `${shortNoticeReference}-HOLD`, "short-notice approved, paying by link");
     // Shared reservations (Stage 2c): claim the driver's and vehicle's time before any payment page
     // exists. Off in production until approved; when enforced, no page is created without a claim.
-    const reservation = booking
-      ? await reserveForCheckout(env as never, {
+    const reservationRequest = booking
+      ? {
           booking,
           reference: checkoutReference,
           channel: smartJourneyCheckout ? "smart-journey" : shortNoticeToken ? "short-notice" : personalQuoteCode ? "personal-quote" : quickQuoteId ? "quick-quote" : savedQuoteToken ? "saved-quote" : a2aQuoteToken ? "a2a" : "website",
           ...(smartJourneyCheckout ? { smartJourney: smartJourneyCheckout.claim, interval: smartJourneyCheckout.interval } : {}),
-        })
+        }
+      : null;
+    const reservation = booking
+      ? await reserveForCheckout(env as never, reservationRequest!)
       : null;
     if (reservation && !reservation.ok) {
       if (personalQuoteCode && personalQuoteReservationAttemptId) {
@@ -4670,10 +4673,21 @@ async function handlePaymentRequest(
     // A newer payment for a changed booking closes the customer's earlier unpaid payment
     // page, so an old link can never be paid at the old price (plain website bookings only).
     if (stripePaymentsActive(env, booking ?? null)) {
-      await supersedeEarlierCheckouts(env.TRACKING_STORE, {
+      const replaced = await supersedeEarlierCheckouts(env.TRACKING_STORE, {
         newCheckoutId: checkout.checkoutId,
         clientPreviousCheckoutId: String(body.supersedesCheckoutId ?? "").trim() || null,
       });
+      // Shared reservations (Stage 2c): a page that was just closed unpaid no longer holds its time.
+      // Without this the customer's own replaced page counts against their new one for 45 minutes.
+      for (const oldReference of replaced.supersededReferences) {
+        await releaseCheckout(env as never, oldReference, "replaced by the customer's newer payment page");
+      }
+      // Watch-only: if the new page could not be recorded because of the page it replaced, record it now.
+      if (replaced.supersededReferences.length && reservationRequest && reservation?.ok && reservation.mode === "shadow" && !reservation.keys.length) {
+        // Quiet: the first attempt already logged the would-be refusal, so the watch-only log counts it once.
+        const again = await reserveForCheckout(env as never, reservationRequest, () => undefined).catch(() => null);
+        if (again?.ok) await attachCheckout(env as never, again, checkout.checkoutId, checkoutPayableUntilMs);
+      }
     }
 
     if (quickQuoteId) {

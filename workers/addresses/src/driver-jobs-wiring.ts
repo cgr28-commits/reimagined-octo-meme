@@ -5,6 +5,7 @@
 import type { BookingJobRecord } from "../shared/booking-job";
 import { getBookingJob, listAllBookingJobs, saveBookingJob } from "./booking-job-store";
 import { sendCustomerDriverDetailsOnAccept } from "./customer-driver-details";
+import { getPaidBookingRecord } from "./paid-booking-store";
 import type { AssignedDriver, DispatchBooking, DriverJobsDeps, OwnerNotice } from "./driver-jobs";
 import { notifyOwnerPush, type OwnerPushEnv } from "./owner-push";
 import { DEFAULT_BOOKING_EMAIL, trySendEmail, trySendOwnerOperationalEmail, type WorkerEmailEnv } from "./worker-email";
@@ -67,6 +68,18 @@ export function buildDriverJobsDeps(
     // recorded only when the booking has no other driver, so one leg never overwrites the other.
     recordAssignment: async (reference, leg, driver: AssignedDriver | null) => {
       if (!store) return;
+      // Shared reservations (Stage 2c): the job's time follows whoever is driving it. A driver who
+      // has the job takes it off the owner; a driver released from it hands it back. Never blocks.
+      try {
+        const paid = await getPaidBookingRecord(store, reference);
+        if (paid) {
+          const wiring = await import("./booking-reservations-wiring");
+          if (driver?.firstName?.trim()) await wiring.driverAssigned(env as never, paid, leg, driver.firstName.trim());
+          else if (!driver) await wiring.jobReturnedToOwner(env as never, paid, leg);
+        }
+      } catch {
+        // Fail-open: the assignment stands.
+      }
       const job = await findBooking(store, reference);
       if (!job) return;
       const current = (job.driverAccountId || "").trim();
