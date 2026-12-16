@@ -353,6 +353,7 @@ class PushDevice {
       const ws = protocols ? new WebSocket("wss://push.services.mozilla.com/", protocols) : new WebSocket("wss://push.services.mozilla.com/");
       this.ws = ws;
       this.closed = false;
+      this.seen = [];
       ws.addEventListener("open", () => ws.send(JSON.stringify({ messageType: "hello", use_webpush: true, broadcasts: {} })));
       ws.addEventListener("error", () => done(reject, new Error("could not connect to the push service")));
       ws.addEventListener("close", () => {
@@ -363,8 +364,10 @@ class PushDevice {
         try {
           m = JSON.parse(String(event.data));
         } catch {
+          this.seen.push("unreadable");
           return;
         }
+        this.seen.push(String(m.messageType ?? "?"));
         if (m.messageType === "hello") {
           if (m.status !== 200) return done(reject, new Error(`push service hello answered ${m.status}`));
           ws.send(JSON.stringify({ messageType: "register", channelID: this.channelID, key: vapidPublicKey }));
@@ -480,9 +483,17 @@ async function main() {
       r = await api("POST", "/payments", { body: build(accepted) });
     }
     const ok = r.status === 200 && /^cs_test_/.test(String(r.json?.checkoutId));
-    return { ok, status: r.status, code: r.json?.code ?? "", error: String(r.json?.error ?? "").slice(0, 140), checkoutId: ok ? r.json.checkoutId : "", amount: r.json?.amount ?? null, email, label, quote: q.amount };
+    const request = r.status === 200 && !ok && r.json?.shortNotice === true;
+    const kind = ok ? "payment page" : request ? "request for the owner's decision, no payment page" : `HTTP ${r.status} ${r.json?.code ?? ""}`.trim();
+    const why = request ? [r.json?.blockingPeriodLabel || (r.json?.blockingPeriodId ? "an unavailable period" : ""), r.json?.underMinimumNotice ? "under minimum notice" : "", Array.isArray(r.json?.holdReasons) && r.json.holdReasons.length ? `reasons: ${r.json.holdReasons.join(", ")}` : "", r.json?.cardHoldUrl ? "card hold offered" : "no card hold"].filter(Boolean).join("; ") : "";
+    return { ok, request, kind, why: String(why).slice(0, 160), status: r.status, code: r.json?.code ?? "", error: String(r.json?.error ?? "").slice(0, 140), checkoutId: ok ? r.json.checkoutId : "", amount: r.json?.amount ?? null, email, label, quote: q.amount };
   };
-  const describe = (p) => (p.ok ? `payment page created (£${p.amount})` : `HTTP ${p.status} ${p.code} ${p.error}`);
+  const describe = (p) => (p.ok ? `payment page created (£${p.amount})` : p.request ? `${p.kind}${p.why ? ` (${p.why})` : ""}` : `HTTP ${p.status} ${p.code} ${p.error}`);
+  const amend = async (paymentReference, customerEmail, change) => {
+    const r = await api("POST", "/paid-bookings/amend-schedule", { body: { paymentReference, customerEmail, ...change } });
+    return { status: r.status, accepted: r.status === 200 && r.json?.ok === true && r.json?.preview !== true, farePreserved: r.json?.farePreserved === true, reason: String(r.json?.reason ?? r.json?.error ?? "").slice(0, 140) };
+  };
+  const amendText = (a) => (a ? (a.accepted ? `accepted${a.farePreserved ? ", fare unchanged" : ""}` : `not accepted (HTTP ${a.status} ${a.reason})`) : "not run");
   const pageStatus = async (checkoutId) => {
     const r = await api("GET", `/payments/stripe-session?checkout=${encodeURIComponent(checkoutId)}`);
     return r.status === 200 ? String(r.json?.status ?? "") : `HTTP ${r.status} ${String(r.json?.status ?? r.json?.code ?? "")}`;
@@ -619,8 +630,9 @@ async function main() {
     const existingJourneys = (await api("GET", "/owner/smart-journey/journeys", { owner: true })).json?.journeys ?? [];
     const seed = Math.floor(Date.now() / 60_000);
     let D = null;
-    for (let k = 0; k < 45 && !D; k++) {
-      const base = 14 + 7 * ((seed + k) % 45);
+    // Kept inside the next 150 days: the activation step looks 180 days ahead.
+    for (let k = 0; k < 19 && !D; k++) {
+      const base = 14 + 7 * ((seed + k) % 19);
       const days = Array.from({ length: 7 }, (_, i) => isoDate(base + i));
       const held = await api("GET", `/owner/reservations?from=${days[0]}&to=${days[6]}`, { owner: true });
       if (held.status !== 200) continue;
@@ -671,6 +683,23 @@ async function main() {
       `pay button "${base.label}"; Smart Journey cards shown: ${base.offerCards}; ledger entries: ${baseClaims.length}`,
     );
 
+    // A later time on the same day at the same price, well clear of the 10:00 booking's driver time.
+    let later = "18:00";
+    for (const t of ["18:00", "17:00", "16:00", "19:00"]) {
+      const [q0, q1] = await Promise.all([D[0], D[1]].map((d) => api("POST", "/quote/calculate", { body: quoteBody(d, t) })));
+      if (q0.json?.ok && q1.json?.ok && q0.json.amount === Number(base.sent.amount) && q1.json.amount === basePrices["10:00"]) {
+        later = t;
+        break;
+      }
+    }
+    // Today's behaviour when the time is already taken by a PAID booking: the comparison for watch-only below.
+    const baseSecond = await openPage(D[0], "10:00", "Baseline second");
+    record("Baseline (reservations off): what a customer gets when asking for a time a paid booking already has", "INFO", describe(baseSecond));
+    const P2 = await openPage(D[0], later, "Baseline later");
+    const payP2 = P2.ok ? await payPage(P2.checkoutId, "baseline-later") : null;
+    const baseAmend = payP2?.ok ? await amend(payP2.paymentReference, P2.email, { tripTime: "10:00" }) : null;
+    record(`Baseline (reservations off): a customer amendment into a time another paid booking has (${later} → 10:00)`, "INFO", baseAmend ? amendText(baseAmend) : `not run (the ${later} booking: ${P2.ok ? payP2?.error ?? "payment did not complete" : describe(P2)})`);
+
     // ══ 2. WATCH-ONLY: exactly what PR #1204 sets on the live Worker ═════════════════════════
     await deploy("shadow");
     await waitFor("watch-only mode", async () => (await modeNow()) === "shadow");
@@ -720,14 +749,19 @@ async function main() {
       const t0 = Date.now();
       const test = await api("POST", "/owner/push/test", { owner: true, body: {} });
       let got = [];
-      for (let i = 0; i < 10 && !got.length; i++) {
+      for (let i = 0; i < 15 && !got.length; i++) {
         await sleep(2000);
         got = device.since(t0);
       }
-      if (got.length && got[0]?.title) {
+      if (got.length && got[0]?.title && got[0].title !== "(unreadable)") {
         record("Test device attached: owner notifications sent by the Worker can be received and read", "PASS", `test notification received: "${got[0].title}"; "New paid bookings" notifications on: ${status.json?.prefs?.bookings}`);
       } else {
-        record("Test device attached, but the test notification did not arrive", "INFO", `test call HTTP ${test.status}; alerts below are judged from the ledger's clash flag`);
+        const refused = [...tail.text.matchAll(/owner_push_(?:failed|error)[^0-9]{0,24}(\d{3})?/g)].map((m) => m[1] || "error");
+        record(
+          "Test device attached, but the test notification did not arrive",
+          "INFO",
+          `test call HTTP ${test.status}: sent ${test.json?.sent}, removed ${test.json?.removed}; device connection ${d.closed ? "closed" : "open"}; messages from the push service: ${d.seen.join(", ") || "none"}; push refusals in the Worker log: ${refused.join(", ") || "none"}; alerts below are judged from the ledger's clash flag`,
+        );
         await api("POST", "/owner/push/unsubscribe", { owner: true, body: { endpoint: device.endpoint } }).catch(() => undefined);
         device.stop();
         device = null;
@@ -738,7 +772,7 @@ async function main() {
       device = null;
     }
 
-    // ── Clashing bookings: one time, three customers ────────────────────────────────────────
+    // ── One time, two customers with payment pages open; the LATER customer pays first ─────────
     const A = await openPage(D[1], "10:00", "A");
     need(A.ok, `the first customer's payment page: ${describe(A)}`);
     await sleep(2000);
@@ -748,16 +782,18 @@ async function main() {
     record(
       "Watch-only: the payment page keeps today's lifetime (it ends 23 hours after the start of the hour it was made in, not after 30 minutes)",
       aHold && aHold.stage === "held" && life !== null && aHold.payableUntilMs % HOUR === 0 && life > 21.98 && life <= 23.01 ? "PASS" : "FAIL",
-      aHold ? `payable for ${life === null ? "?" : life.toFixed(2)} hours; ledger keeps the unpaid page on record for ${aHold.expiresAtMs ? ((aHold.expiresAtMs - aHold.createdAtMs) / HOUR).toFixed(2) : "?"} hours` : "the first customer's page was not recorded",
+      aHold ? `payable for ${life === null ? "?" : life.toFixed(2)} hours` : "the first customer's page was not recorded",
     );
-    if (aHold) record("Driver time one Lisburn → Newry booking at 10:00 takes up on the ledger", "INFO", `${londonTime(aHold.startMs)} to ${londonTime(aHold.endMs)} (driver "${aHold.driver}", vehicle "${aHold.vehicle}")`);
+    if (aHold) {
+      record("How long watch-only keeps an UNPAID page's time on the ledger", "INFO", `${aHold.expiresAtMs ? ((aHold.expiresAtMs - aHold.createdAtMs) / HOUR).toFixed(2) : "?"} hours (under enforcement it would be 0.75: a 30-minute page plus 15 minutes)`);
+      record("Driver time one Lisburn → Newry booking at 10:00 takes up on the ledger", "INFO", `${londonTime(aHold.startMs)} to ${londonTime(aHold.endMs)} (driver "${aHold.driver}", vehicle "${aHold.vehicle}")`);
+    }
 
-    // Second customer: the whole website journey, same time, and pays FIRST.
     const mark1 = tail.text.length;
     const tB = Date.now();
     const B = await websiteJourney({ day: D[1], time: "10:00", name: "Watch-only Test B", email: nextEmail(), tag: "clash-b" });
     record(
-      "Watch-only: a second customer can book and pay on the website for a time that is already taken; the journey looks the same as the baseline",
+      "Watch-only: a second customer can book and pay on the website while another customer's unpaid page holds the time; the journey looks the same as the baseline",
       B.ok && B.offerCards === 0 && /Thank You/i.test(B.text) && !/Smart Journey fare/i.test(B.text) && Math.round(Number(B.sent?.amount)) === Math.round(Number(shadowPrices["10:00"])) && Number(B.sent?.acceptedFinalAmountGbp) === B.shown ? "PASS" : "FAIL",
       B.ok ? `pay button "${B.label}" (the amount the customer agreed: £${B.sent?.acceptedFinalAmountGbp}); quote £${B.sent?.amount} (same journey priced directly: £${shadowPrices["10:00"]}); Smart Journey cards shown: ${B.offerCards}; confirmation shown` : B.error,
     );
@@ -766,12 +802,11 @@ async function main() {
     const bClaim = B.ok ? day1.find((r) => r.stage === "confirmed" && r.paymentReference && r.paymentReference === B.paymentReference) ?? day1.find((r) => r.stage === "confirmed" && r.id !== aHold?.id) : null;
     const notes1 = reservationLogs(tail, mark1).filter((l) => /\] shadow /.test(l));
     record(
-      "What the owner is told when a booking is paid while ANOTHER CUSTOMER'S UNPAID PAGE holds the time",
+      "What the owner is told when a booking is paid while ANOTHER CUSTOMER'S UNPAID PAGE holds the time (no other booking exists yet)",
       "INFO",
-      `ledger: ${bClaim ? (bClaim.conflict ? `flagged as a clash (${bClaim.conflict.reason})` : "confirmed, not flagged") : "no entry found"}; notifications: ${told(bTold)}; clash notes in the Worker log: ${notes1.length}`,
+      `ledger: ${bClaim ? (bClaim.conflict ? `flagged as a clash ("${bClaim.conflict.reason}"), which sends the "${CLASH_TITLE}" alert` : "confirmed, not flagged") : "no entry found"}; notifications: ${told(bTold)}; clash notes in the Worker log: ${notes1.length}`,
     );
 
-    // First customer pays second: this is the moment two PAID bookings share the time.
     const tA = Date.now();
     const payA = await payPage(A.checkoutId, "clash-a");
     record("Watch-only: the first customer's page was not closed and can still be paid", payA.ok ? "PASS" : "FAIL", payA.ok ? `pay button "${payA.label}"; confirmation shown` : payA.error);
@@ -779,26 +814,40 @@ async function main() {
     day1 = await claimsOn(D[1]);
     const aClaim = day1.find((r) => r.checkoutId === A.checkoutId);
     record(
-      "What the owner is told at the moment the double booking becomes real (the first customer pays second)",
+      "What the owner is told at the moment that double booking becomes real (the first customer pays second)",
       "INFO",
-      `ledger: ${aClaim ? `${aClaim.stage}${aClaim.conflict ? `, flagged (${aClaim.conflict.reason})` : ", not flagged"}` : "no entry found"}; notifications: ${told(aTold)}`,
+      `ledger: ${aClaim ? `${aClaim.stage}${aClaim.conflict ? `, flagged ("${aClaim.conflict.reason}")` : ", not flagged, so no alert is sent"}` : "no entry found"}; notifications: ${told(aTold)}`,
     );
+    record("Both paid bookings for the same time stand (none refused, cancelled or changed)", payA.ok && B.ok && day1.filter((r) => r.stage === "confirmed").length === 2 ? "PASS" : "FAIL", `${day1.filter((r) => r.stage === "confirmed").length} confirmed entries for that time`);
 
-    // Third customer books the same time after two are paid, and pays.
+    // A third customer asks for the same time, now that paid bookings have it: must be treated as today.
+    const mark1c = tail.text.length;
     const C = await openPage(D[1], "10:00", "C");
-    record("Watch-only: a third customer still gets a payment page for a time two paid bookings already have", C.ok ? "PASS" : "FAIL", describe(C));
-    const tC = Date.now();
-    const payC = C.ok ? await payPage(C.checkoutId, "clash-c") : { ok: false, error: "no page", paymentReference: "" };
-    const cTold = await alertsSince(tC);
+    record("Watch-only: a customer asking for a time paid bookings already have is treated exactly as today", C.kind === baseSecond.kind ? "PASS" : "FAIL", `today: ${describe(baseSecond)}; watch-only: ${describe(C)}`);
+    await sleep(2500);
     day1 = await claimsOn(D[1]);
-    const cClaim = payC.ok ? day1.find((r) => r.stage === "confirmed" && r.paymentReference && r.paymentReference === payC.paymentReference) ?? day1.find((r) => r.stage === "confirmed" && r.id !== aClaim?.id && r.id !== bClaim?.id) : null;
-    record(
-      "A paid booking that clashes with paid bookings is confirmed, flagged on the ledger, and the owner is alerted",
-      payC.ok && cClaim?.conflict && (cTold === null || clash(cTold).length >= 1) ? "PASS" : "FAIL",
-      payC.ok ? `ledger: ${cClaim ? (cClaim.conflict ? `flagged as a clash (${cClaim.conflict.reason})` : "confirmed, NOT flagged") : "no entry found"}; notifications: ${told(cTold)}` : payC.error,
-    );
-    const paid1 = day1.filter((r) => r.stage === "confirmed");
-    record("All three paid bookings for the same time stand (none refused, cancelled or changed)", payA.ok && B.ok && payC.ok && paid1.length === 3 ? "PASS" : "FAIL", `${paid1.length} confirmed entries for that time`);
+    record("What watch-only puts on record for that request", "INFO", `ledger entries waiting for a decision: ${day1.filter((r) => r.stage === "requested").length}; clash notes in the Worker log: ${reservationLogs(tail, mark1c).filter((l) => /\] shadow /.test(l)).length}`);
+
+    // ── Same situation, paying in the order they arrived ────────────────────────────────────
+    const A2 = await openPage(D[5], "10:00", "A2");
+    const B2 = await openPage(D[5], "10:00", "B2");
+    if (A2.ok && B2.ok) {
+      const payA2 = await payPage(A2.checkoutId, "order-a2");
+      let day5 = await claimsOn(D[5]);
+      const a2Claim = day5.find((r) => r.checkoutId === A2.checkoutId);
+      const tB2 = Date.now();
+      const payB2 = await payPage(B2.checkoutId, "order-b2");
+      const b2Told = await alertsSince(tB2);
+      day5 = await claimsOn(D[5]);
+      const b2Claim = payB2.ok ? day5.find((r) => r.stage === "confirmed" && r.paymentReference && r.paymentReference === payB2.paymentReference) ?? day5.find((r) => r.stage === "confirmed" && r.id !== a2Claim?.id) : null;
+      record(
+        "Two customers with pages open for one time, paying in the order they arrived: both are confirmed, and the second is flagged as a clash at the moment it becomes a double booking (that flag is what alerts the owner)",
+        payA2.ok && payB2.ok && a2Claim?.stage === "confirmed" && !a2Claim.conflict && b2Claim?.conflict && (b2Told === null || clash(b2Told).length >= 1) ? "PASS" : "FAIL",
+        payA2.ok && payB2.ok ? `first: ${a2Claim ? `${a2Claim.stage}${a2Claim.conflict ? ", flagged" : ", not flagged"}` : "no entry"}; second: ${b2Claim ? (b2Claim.conflict ? `flagged as a clash ("${b2Claim.conflict.reason}")` : "confirmed, NOT flagged") : "no entry"}; notifications: ${told(b2Told)}` : `${payA2.ok ? "" : payA2.error} ${payB2.ok ? "" : payB2.error}`,
+      );
+    } else {
+      record("Two customers with pages open for one time, paying in the order they arrived", "FAIL", `first: ${describe(A2)}; second: ${describe(B2)}`);
+    }
 
     // ── Several customers in the same second ────────────────────────────────────────────────
     const mark2 = tail.text.length;
@@ -808,31 +857,32 @@ async function main() {
     const day2 = await claimsOn(D[2]);
     const holding = day2.filter((r) => r.live && r.stage === "held");
     const notes2 = reservationLogs(tail, mark2).filter((l) => /\] shadow /.test(l));
-    record("Watch-only: six customers booking the same time in the same second all get their own payment page", pages.length === 6 && new Set(pages.map((p) => p.checkoutId)).size === 6 ? "PASS" : "FAIL", racers.map((p) => (p.ok ? "page" : `HTTP ${p.status} ${p.code}`)).join(", "));
+    record("Watch-only: six customers booking the same time in the same second all get their own payment page", pages.length === 6 && new Set(pages.map((p) => p.checkoutId)).size === 6 ? "PASS" : "FAIL", racers.map((p) => (p.ok ? "page" : describe(p))).join(", "));
     record("…and the ledger records exactly one of them as holding the time", holding.length === 1 ? "PASS" : "FAIL", `${holding.length} holding; clash notes in the Worker log: ${notes2.length} (5 expected)`);
     const stillOpen = await Promise.all(pages.slice(0, 3).map((p) => pageStatus(p.checkoutId)));
-    record("…and their payment pages stay open", stillOpen.length === 3 && stillOpen.every((s) => s === "open") ? "PASS" : "FAIL", stillOpen.join(", "));
+    record("…and their payment pages stay open", stillOpen.length === 3 && stillOpen.every((x) => x === "open") ? "PASS" : "FAIL", stillOpen.join(", "));
 
     // ── Cancellation ────────────────────────────────────────────────────────────────────────
     const Dn = await openPage(D[3], "10:00", "D");
     need(Dn.ok, `the cancellation test's payment page: ${describe(Dn)}`);
+    const E = await openPage(D[3], "10:00", "E"); // a second customer's page, opened before the first pays
     const tD = Date.now();
     const payD = await payPage(Dn.checkoutId, "cancel-d");
     const dTold = await alertsSince(tD);
     let day3 = await claimsOn(D[3]);
     const dClaim = day3.find((r) => r.checkoutId === Dn.checkoutId);
     record(
-      "A booking with no clash is confirmed, recorded, and raises no clash alert",
+      "A booking whose own page held the time is confirmed and recorded with no clash flag",
       payD.ok && dClaim?.stage === "confirmed" && !dClaim.conflict && clash(dTold).length === 0 ? "PASS" : "FAIL",
       payD.ok ? `ledger: ${dClaim ? `${dClaim.stage}${dClaim.conflict ? ", flagged" : ", not flagged"}` : "no entry found"}; notifications: ${told(dTold)}` : payD.error,
     );
-    const E = await openPage(D[3], "10:00", "E");
     const dRef = payD.paymentReference || dClaim?.paymentReference || "";
-    let cancel = await api("POST", "/bookings/refund", { owner: true, body: { paymentReference: dRef, confirmOwnerKey: OWNER_KEY, actionKind: "cancel_full_refund" } });
+    const cancelBody = (actionKind) => ({ paymentReference: dRef, confirmOwnerKey: OWNER_KEY, actionKind, idempotencyKey: crypto.randomUUID(), reasonCategory: "other", ownerNotes: "Watch-only staging test" });
+    let cancel = await api("POST", "/bookings/refund", { owner: true, body: cancelBody("cancel_full_refund") });
     let how = "cancelled with a full refund (Stripe test mode)";
     if (cancel.status !== 200) {
       const first = `HTTP ${cancel.status} ${String(cancel.json?.error ?? "").slice(0, 120)}`;
-      cancel = await api("POST", "/bookings/refund", { owner: true, body: { paymentReference: dRef, confirmOwnerKey: OWNER_KEY, actionKind: "cancel_no_refund" } });
+      cancel = await api("POST", "/bookings/refund", { owner: true, body: cancelBody("cancel_no_refund") });
       how = `cancelled without a refund (the full-refund request answered ${first})`;
     }
     await sleep(3000);
@@ -844,44 +894,35 @@ async function main() {
     const F = await openPage(D[3], "10:00", "F");
     await sleep(2000);
     day3 = await claimsOn(D[3]);
-    const fHold = day3.find((r) => r.checkoutId === F.checkoutId);
-    record("After the cancellation the next customer's page is recorded as holding the freed time", F.ok && fHold?.live ? "PASS" : "FAIL", `${describe(F)}; ledger: ${fHold ? fHold.stage : "no entry"}`);
+    const fHold = day3.find((r) => r.checkoutId && r.checkoutId === F.checkoutId);
+    record("After the cancellation the next customer gets a payment page, recorded as holding the freed time", F.ok && fHold?.live ? "PASS" : "FAIL", `${describe(F)}; ledger: ${fHold ? fHold.stage : "no entry"}`);
 
     // ── Amendments (each booking has one free online change) ────────────────────────────────
-    // A later time on the same day at the same price, well clear of the 10:00 booking's driver time.
-    let later = "18:00";
-    for (const t of ["18:00", "17:00", "16:00", "19:00"]) {
-      const q = await api("POST", "/quote/calculate", { body: quoteBody(D[1], t) });
-      if (q.status === 200 && q.json?.ok && q.json.amount === shadowPrices["10:00"]) {
-        later = t;
-        break;
-      }
-    }
-    const amendC = await api("POST", "/paid-bookings/amend-schedule", { body: { paymentReference: payC.paymentReference, customerEmail: C.email, tripTime: later } });
+    const amendB = B.ok ? await amend(B.paymentReference, B.email, { tripTime: later }) : null;
     await sleep(3000);
-    day1 = await claimsOn(D[1]);
-    const cOld = day1.find((r) => r.id === cClaim?.id);
-    const cNew = day1.find((r) => r.stage === "confirmed" && r.paymentReference === payC.paymentReference && r.id !== cClaim?.id);
-    record(
-      `Amendment to a free time (10:00 → ${later}) is accepted as normal; the old time is released and the new time recorded`,
-      amendC.status === 200 && amendC.json?.ok === true && cOld?.stage === "released" && cNew && !cNew.conflict ? "PASS" : "FAIL",
-      `amendment: ${amendC.status === 200 && amendC.json?.ok ? `accepted${amendC.json.farePreserved ? ", fare unchanged" : ""}` : `HTTP ${amendC.status} ${String(amendC.json?.error ?? amendC.json?.reason ?? "").slice(0, 140)}`}; old entry: ${cOld?.stage ?? "not found"}; new entry: ${cNew ? `${cNew.stage}${cNew.conflict ? ", flagged" : ", not flagged"}` : "not found"}`,
-    );
-    const tAm = Date.now();
-    const amendB = await api("POST", "/paid-bookings/amend-schedule", { body: { paymentReference: B.paymentReference, customerEmail: B.email, tripTime: later } });
-    const amTold = await alertsSince(tAm, 10_000);
     day1 = await claimsOn(D[1]);
     const bOld = day1.find((r) => r.id === bClaim?.id);
     const bNew = day1.find((r) => r.stage === "confirmed" && r.paymentReference === B.paymentReference && r.id !== bClaim?.id);
     record(
-      `Amendment to a time that is already taken (10:00 → ${later}, now held by the booking above) is still accepted`,
-      amendB.status === 200 && amendB.json?.ok === true ? "PASS" : "FAIL",
-      amendB.status === 200 && amendB.json?.ok ? "accepted" : `HTTP ${amendB.status} ${String(amendB.json?.error ?? amendB.json?.reason ?? "").slice(0, 140)}`,
+      `Amendment to a free time (10:00 → ${later}) is accepted as normal; the old time is released and the new time recorded`,
+      amendB?.accepted && bOld?.stage === "released" && bNew && !bNew.conflict ? "PASS" : "FAIL",
+      `amendment: ${amendText(amendB)}; old entry: ${bOld?.stage ?? "not found"}; new entry: ${bNew ? `${bNew.stage}${bNew.conflict ? ", flagged" : ", not flagged"}` : "not found"}`,
+    );
+    const tAm = Date.now();
+    const amendA = payA.ok ? await amend(payA.paymentReference, A.email, { tripTime: later }) : null;
+    const amTold = await alertsSince(tAm, 10_000);
+    day1 = await claimsOn(D[1]);
+    const aOld = day1.find((r) => r.id === aClaim?.id);
+    const aNew = day1.find((r) => r.stage === "confirmed" && r.paymentReference === payA.paymentReference && r.id !== aClaim?.id);
+    record(
+      `Amendment into a time another paid booking has (10:00 → ${later}) is treated exactly as today`,
+      baseAmend && amendA ? (amendA.accepted === baseAmend.accepted ? "PASS" : "FAIL") : "INFO",
+      `today: ${amendText(baseAmend)}; watch-only: ${amendText(amendA)}`,
     );
     record(
-      "What the owner is told when an amendment creates a clash",
+      "What watch-only records when an amendment creates a clash",
       "INFO",
-      `ledger: old entry ${bOld?.stage ?? "not found"}; new entry ${bNew ? (bNew.conflict ? `flagged as a clash (${bNew.conflict.reason})` : "confirmed, not flagged") : "not found"}; notifications: ${told(amTold)}`,
+      `ledger: old entry ${aOld?.stage ?? "not found"}; new entry ${aNew ? (aNew.conflict ? `flagged as a clash ("${aNew.conflict.reason}")` : "confirmed, not flagged") : "not found"}; notifications: ${told(amTold)}`,
     );
 
     // ══ 3. Watch-only with the ledger FAILING ════════════════════════════════════════════════
@@ -898,9 +939,9 @@ async function main() {
     const payH = H.ok ? await payPage(H.checkoutId, "broken-h") : { ok: false, error: "no page", paymentReference: "" };
     record("Ledger failing: the payment completes and the booking is confirmed", payH.ok ? "PASS" : "FAIL", payH.ok ? `pay button "${payH.label}"; confirmation shown` : payH.error);
     const racers2 = await Promise.all(Array.from({ length: 4 }, (_, i) => openPage(D[4], "06:30", `HS${i + 1}`)));
-    record("Ledger failing: four customers booking the same time in the same second all get payment pages", racers2.every((p) => p.ok) ? "PASS" : "FAIL", racers2.map((p) => (p.ok ? "page" : `HTTP ${p.status} ${p.code}`)).join(", "));
-    const amendH = await api("POST", "/paid-bookings/amend-schedule", { body: { paymentReference: payH.paymentReference, customerEmail: H.email, tripTime: later } });
-    record("Ledger failing: a customer amendment is still accepted", amendH.status === 200 && amendH.json?.ok === true ? "PASS" : "FAIL", amendH.status === 200 && amendH.json?.ok ? `10:00 → ${later} accepted` : `HTTP ${amendH.status} ${String(amendH.json?.error ?? amendH.json?.reason ?? "").slice(0, 140)}`);
+    record("Ledger failing: four customers booking the same time in the same second all get payment pages", racers2.every((p) => p.ok) ? "PASS" : "FAIL", racers2.map((p) => (p.ok ? "page" : describe(p))).join(", "));
+    const amendH = payH.ok ? await amend(payH.paymentReference, H.email, { tripTime: later }) : null;
+    record("Ledger failing: a customer amendment is still accepted", amendH?.accepted ? "PASS" : "FAIL", `10:00 → ${later}: ${amendText(amendH)}`);
     const brokenPrices = await priceTable();
     record("Ledger failing: prices are identical to the baseline", samePrices(basePrices, brokenPrices) ? "PASS" : "FAIL", showPrices(brokenPrices));
     await sleep(5000);
