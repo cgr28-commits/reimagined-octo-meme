@@ -13,7 +13,9 @@
  *   - unknown       a live booking entry whose payment matches no upcoming booking;
  *   - stale_hold    a hold / request still open well after it should have lapsed;
  *   - false_clash   an entry flagged as clashing although no live entry on that driver overlaps it;
- *   - real_clash    a flagged clash that is real (two live entries on one driver overlap).
+ *   - real_clash    a flagged clash that is real (two live entries on one driver overlap);
+ *   - estimated_duration  a booking with no stored road time, protected by a cautious estimate instead
+ *                   (16 Dec 2026). Reported until the booking's real road time is recorded.
  * New discrepancies are emailed to the owner on the first hourly run that sees them: within about an
  * hour of the change (up to two if one run is missed). At 19:30 UK time the owner gets a daily summary;
  * if that run is missed or its email fails, it is retried every hour until delivered (once per day). If the check itself fails, or did not complete for more than 26 hours, the owner is
@@ -49,6 +51,7 @@ export type IssueType =
   | "stale_hold"
   | "false_clash"
   | "real_clash"
+  | "estimated_duration"
   | "check_failed";
 
 export type SelfCheckIssue = { type: IssueType; key: string; ref: string; leg?: string; when?: string; detail: string };
@@ -166,6 +169,17 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
     active++;
     for (const c of claims) {
       legs++;
+      if (c.durationSource !== "stored")
+        add({
+          type: "estimated_duration",
+          key: `estimated_duration:${short(b.paymentReference)}:${c.leg}:${c.journeyMinutes}`,
+          ref: short(b.paymentReference),
+          leg: c.leg,
+          when: fmt(c.startMs + 30 * 60_000),
+          detail: c.durationSource === "estimated"
+            ? `No road time stored; protected by an estimate of ${c.journeyMinutes} minutes.`
+            : `No road time stored and the route could not be placed; protected by a fixed ${c.journeyMinutes} minutes.`,
+        });
       const mine = entries.filter((e) => overlaps(e, c) || (e.startMs === c.startMs && e.endMs === c.endMs));
       const legEntries = mine.length ? mine : [];
       for (const e of legEntries) accounted.add(e.id);
@@ -253,6 +267,7 @@ const LABEL: Record<IssueType, string> = {
   stale_hold: "Old hold not cleared",
   false_clash: "False clash alert",
   real_clash: "Real clash",
+  estimated_duration: "Journey time estimated",
   check_failed: "Self-check failed",
 };
 

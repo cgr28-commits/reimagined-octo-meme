@@ -22,7 +22,8 @@
  */
 
 import { reservationLedger, type ReservationsNamespace } from "./booking-reservations-do";
-import { occupancyClaimsForBooking, OWNER_DRIVER, ledgerKey, type OccupancyClaim } from "../shared/booking-occupancy";
+import { occupancyClaimsForBooking, OWNER_DRIVER, OCCUPANCY_DEFAULTS, ledgerKey, type JourneyDurationSource, type OccupancyClaim } from "../shared/booking-occupancy";
+import { estimateDurationMinutes } from "../shared/smart-conflict";
 import type { PaidBookingLikeForJobs } from "../shared/smart-conflict";
 import type { SjCommitment } from "../shared/smart-journey-diary";
 import { expireStripeCheckoutSession, isStripeCheckoutId } from "../shared/stripe-payments";
@@ -375,6 +376,40 @@ type StoreEnv = ReservationsEnv & { TRACKING_STORE?: KVNamespace };
  * a customer payment for that time is refused. Removed or moved occurrences are released.
  * Runs when a manual journey changes, and daily to roll the window forward.
  */
+/**
+ * The time an owner-entered journey holds (16 Dec 2026). With an end time from the owner, exactly that
+ * block. Otherwise the same rule as a booking: 30 minutes before, then the journey (its driving time, or a
+ * cautious road estimate between its two places, never a flat 60 minutes), 60 minutes' waiting for an
+ * airport collection, and 30 minutes after.
+ */
+export function manualClaimWindow(c: SjCommitment, startMs: number): { fromMs: number; endMs: number; journeyMinutes: number; durationSource: JourneyDurationSource } {
+  if (c.durationMinutes && c.durationMinutes > 0) {
+    const minutes = Math.max(15, Math.min(24 * 60, Math.round(c.durationMinutes)));
+    return { fromMs: startMs, endMs: startMs + minutes * 60_000, journeyMinutes: minutes, durationSource: "stored" };
+  }
+  const s = OCCUPANCY_DEFAULTS;
+  let journey: number;
+  let source: JourneyDurationSource;
+  if (c.drivingMinutes && c.drivingMinutes > 0) {
+    journey = Math.round(c.drivingMinutes);
+    source = "stored";
+  } else if (c.from?.point && c.to?.point) {
+    journey = Math.max(s.minimumEstimatedMinutes, estimateDurationMinutes({ pickup: c.from.point, dropoff: c.to.point, pickupLabel: c.from.label, dropoffLabel: c.to.label, airportCode: c.airport?.code ?? null }));
+    source = "estimated";
+  } else {
+    journey = s.unknownLongJourneyMinutes;
+    source = "unknown";
+  }
+  journey = Math.min(24 * 60, journey);
+  const wait = c.airport?.role === "collection" ? s.airportWaitMinutes : 0;
+  return {
+    fromMs: startMs - s.safetyMarginMinutes * 60_000,
+    endMs: startMs + (wait + journey + s.safetyMarginMinutes) * 60_000,
+    journeyMinutes: journey,
+    durationSource: source,
+  };
+}
+
 export async function syncManualJourneys(env: StoreEnv, commitments: SjCommitment[], nowMs: number, log: Log = defaultLog): Promise<{ claimed: number; released: number; clashes: string[] }> {
   const out = { claimed: 0, released: 0, clashes: [] as string[] };
   if (reservationsMode(env) === "off" || !env.TRACKING_STORE) return out;
@@ -385,11 +420,10 @@ export async function syncManualJourneys(env: StoreEnv, commitments: SjCommitmen
     if (!PROTECTING_KINDS.has(c.kind)) continue;
     const startMs = parseLondonLocalDateTime(c.date, c.time)?.getTime();
     if (!startMs || startMs < nowMs - 86_400_000 || startMs > nowMs + MANUAL_SYNC_DAYS * 86_400_000) continue;
-    const minutes = Math.max(15, Math.min(24 * 60, Math.round(c.durationMinutes ?? c.drivingMinutes ?? 60)));
-    const endMs = startMs + minutes * 60_000;
+    const { fromMs, endMs } = manualClaimWindow(c, startMs);
     if (endMs <= nowMs) continue;
     // The key includes the time, so a moved occurrence is a new claim and the old one is released.
-    wanted.set(`manual:${c.id}:${startMs}:${endMs}`.slice(0, 160), { startMs, endMs });
+    wanted.set(`manual:${c.id}:${fromMs}:${endMs}`.slice(0, 160), { startMs: fromMs, endMs });
   }
   for (const key of previous) {
     if (wanted.has(key)) continue;

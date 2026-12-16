@@ -1,3 +1,5 @@
+import { routeFieldsForUnmeasuredBooking } from "./route-remeasure";
+import { parseJourneyDurationMinutes } from "../shared/smart-conflict";
 import { enqueueCardBalanceBooking } from "./card-balance";
 import { sendAddFlightNumberWhatsApp, sendBookingConfirmedWhatsApp } from "./whatsapp-templates";
 import { missingAirportCollectionFlight } from "../shared/flight-lookup";
@@ -68,6 +70,8 @@ import { parseGbpAmount } from "../shared/quote-session";
 const BUSINESS_NAME = "My Airport Taxi NI";
 
 type FinalizeEnv = {
+  GOOGLE_PLACES_API_KEY?: string;
+  GETADDRESS_API_KEY?: string;
   /** Email promo codes (migration 0005). */
   DRIVER_DB?: unknown;
   PROMO_HASH_SECRET?: string;
@@ -591,6 +595,14 @@ async function finalizePaidCheckoutOnce(input: {
       returnFare: booking.returnFare,
     });
     if (fares) bookingForSave = { ...booking, ...fares };
+  }
+
+  // Journey time (16 Dec 2026): a booking that reaches payment without a road time (personal quotes,
+  // events, golf, owner bookings) has its route measured now, so its reservation protects the real
+  // journey. If that fails, the reservation uses a cautious estimate and the self-check flags it.
+  if (!(Number(bookingForSave.routeDurationMinutes) > 0) && !parseJourneyDurationMinutes(bookingForSave.journeyDuration)) {
+    const measured = await routeFieldsForUnmeasuredBooking(env, bookingForSave).catch(() => ({}));
+    bookingForSave = { ...bookingForSave, ...measured };
   }
 
   // Allocate short MAT-#### before emails so confirmation shows the customer reference.

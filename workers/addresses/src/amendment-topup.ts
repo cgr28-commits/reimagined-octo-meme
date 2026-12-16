@@ -1,3 +1,4 @@
+import { routeFieldsAfterAddressChange } from "./route-remeasure";
 import { removeFlightyFlightEvents, resyncFlightyFlightEvents } from "./flighty-calendar";
 import { calendarEventIdsForEdit } from "../shared/refund-leg-cancel";
 import { cardPaymentsConfigured, createHostedCheckout, hostedCheckoutStillOpen } from "./payment-provider";
@@ -63,6 +64,8 @@ export {
 
 export type AmendmentTopUpEnv = WorkerEmailEnv & {
   TRACKING_STORE: KVNamespace;
+  GOOGLE_PLACES_API_KEY?: string;
+  GETADDRESS_API_KEY?: string;
   SUMUP_API_KEY?: string;
   SUMUP_MERCHANT_CODE?: string;
   PAYMENT_PROVIDER?: string;
@@ -494,10 +497,13 @@ export async function finalizeAmendmentTopUpCheckout(input: {
     idempotencyKey: pending.idempotencyKey,
   };
 
+  // A changed address gets its road time measured again (or cleared): reservations never keep the old route's.
+  const routePatch = await routeFieldsAfterAddressChange(input.env, booking, { pickupLabel: newPickupLabel, dropoffLabel: newDropoffLabel });
   const updated = await updatePaidBookingFields(
     input.env.TRACKING_STORE,
     bookingRef,
     {
+      ...routePatch,
       tripDate: newTripDate,
       tripTime: newTripTime,
       pickupLabel: newPickupLabel,
