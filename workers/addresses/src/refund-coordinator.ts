@@ -22,6 +22,7 @@ import { refreshBookingRefunds } from "./refund-status";
 import { configureStripe } from "../shared/stripe-payments";
 import {
   tellOwnerRefundFailed,
+  releaseHeldRefundEmail,
   processBookingRefundOrCancel,
   type ProcessRefundOptions,
   type RefundIssueResult,
@@ -296,6 +297,15 @@ export class RefundCoordinator implements DurableObject {
     this.refreshing ??= (async () => {
       const result = await refreshBookingRefunds(this.env, paymentReference);
       if (!result) return Response.json({ error: "Booking not found." }, { status: 404 });
+      // Customer refund emails held until Stripe confirmed (owner decision, 16 Dec 2026): sent once on
+      // success, dropped on failure. The flag in this store makes a repeat check send nothing.
+      for (const e of result.record.refundHistory ?? []) {
+        if (e.customerEmailStatus !== "waiting_for_stripe" || (e.processorStatus !== "succeeded" && e.processorStatus !== "failed")) continue;
+        const done = `refund-email:${e.id}`;
+        if (await this.ctx.storage.get(done)) continue;
+        await this.ctx.storage.put(done, true);
+        await releaseHeldRefundEmail(this.env, paymentReference, e.id, e.processorStatus);
+      }
       for (const f of result.newlyFailed) {
         // This store is always up to date, so the owner is told once even if the booking store is behind.
         const told = `refund-failed:${f.refundId}`;

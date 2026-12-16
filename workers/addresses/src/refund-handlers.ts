@@ -124,6 +124,62 @@ function sendRefundEmailViaCentre(
   });
 }
 
+/** A customer refund email, built at refund time; sent at once, or held until Stripe confirms the refund. */
+export type HeldRefundEmail =
+  | { via: "centre"; type: string; sendKey: string; to: string; toName?: string; ref?: string; email: ReturnType<typeof buildCancellationRefundBrandedEmail> }
+  | { via: "direct"; to: string; toName?: string; subject: string; body: string; htmlBody?: string };
+const HELD_EMAIL_TTL_S = 45 * 24 * 60 * 60;
+export const heldRefundEmailKey = (paymentReference: string, auditId: string) => `refund-held-email:${paymentReference}:${auditId}`;
+
+function sendHeldRefundEmail(env: RefundEnv, held: HeldRefundEmail) {
+  return held.via === "centre"
+    ? sendRefundEmailViaCentre(env as never, { type: held.type, sendKey: held.sendKey, to: held.to, ...(held.toName ? { toName: held.toName } : {}), ...(held.ref ? { ref: held.ref } : {}), email: held.email })
+    : trySendBrandedCustomerEmail(env, { to: held.to, ...(held.toName ? { toName: held.toName } : {}), subject: held.subject, body: held.body, htmlBody: held.htmlBody });
+}
+
+/**
+ * Called by the status follower (inside the booking's RefundCoordinator, one at a time) for a refund
+ * whose customer email is waiting for Stripe. Succeeded: the held email is sent once. Failed: it is
+ * dropped (the owner is told about the failure separately). Returns the new email status, or null
+ * when nothing changed.
+ */
+export async function releaseHeldRefundEmail(
+  env: RefundEnv,
+  paymentReference: string,
+  auditId: string,
+  outcome: "succeeded" | "failed",
+): Promise<RefundAuditEntry["customerEmailStatus"] | null> {
+  if (!env.TRACKING_STORE) return null;
+  const key = heldRefundEmailKey(paymentReference, auditId);
+  const held = (await env.TRACKING_STORE.get(key, "json").catch(() => null)) as HeldRefundEmail | null;
+  let status: RefundAuditEntry["customerEmailStatus"];
+  if (outcome === "failed" || !held) {
+    status = "skipped";
+  } else {
+    const result = await sendHeldRefundEmail(env, held);
+    status = result.sent ? "sent" : "held" in result && result.held ? "pending" : "failed";
+    if (status === "failed") {
+      // Nobody is watching at this moment, so the owner is told (as the form would have told him).
+      console.error("held refund email not sent", paymentReference, auditId, "error" in result ? result.error : "");
+      await trySendOwnerOperationalEmail(env, {
+        to: "bookings@myairporttaxini.co.uk",
+        subject: `Refund email not sent: ${paymentReference}`,
+        body:
+          `Stripe has confirmed this refund, but the confirmation email to the customer could not be sent.\n` +
+          `Booking: ${paymentReference}\nThe refund itself is complete. Send the customer a note yourself if needed.`,
+      }).catch(() => undefined);
+    }
+  }
+  // One attempt only, recorded below: a repeat call finds nothing to send.
+  await env.TRACKING_STORE.delete(key).catch(() => undefined);
+  const record = await getPaidBookingRecord(env.TRACKING_STORE, paymentReference);
+  if (record) {
+    const updated = patchAuditEntry(record, auditId, { customerEmailStatus: status, customerEmailStatusAt: new Date().toISOString() });
+    await withKvRetry(() => savePaidBookingRecord(env.TRACKING_STORE!, updated, { previousTripDate: record.tripDate, previousReturnDate: record.returnDate }));
+  }
+  return status;
+}
+
 export type RefundEnv = WorkerEmailEnv &
   DriverAuthEnv & {
     /** Email promo codes (migration 0005). */
@@ -2112,6 +2168,13 @@ async function completeRefundSideEffects(
       : null;
   const customerExisting = emailBundle.customer ?? legNoRefund;
 
+  // Owner decision (16 Dec 2026): the customer's refund email waits until Stripe confirms the refund
+  // succeeded. A Stripe refund still "unknown" or "pending" here has its email built and held; it is
+  // sent by the status follower when Stripe reports success, and dropped if the refund fails.
+  const auditNow = (record.refundHistory ?? []).find((e) => e.id === input.auditId);
+  const waitForStripe =
+    input.refundAmount > 0.005 && (auditNow?.processorStatus === "unknown" || auditNow?.processorStatus === "pending");
+
   if (customerExisting && !suppressCustomerEmails) {
     // Email migration stages 5 / 6: the branded confirmation through the Email Centre once its
     // type is live ("cancellation_confirmation" when the booking or a journey is cancelled,
@@ -2120,8 +2183,10 @@ async function completeRefundSideEffects(
     // sends a second copy. A held email is recorded as "pending", never as "sent".
     // A journey cancelled (whole booking or one journey of a return) is a cancellation email.
     const centreType = input.cancelBooking || cancelledLeg ? CANCELLATION_EMAIL_TYPE : REFUND_EMAIL_TYPE;
-    const customerEmailResult = routeToEmailCentre(env as unknown as EmailCentreEnv, centreType, { to: record.customerEmail, isTest: false })
-      ? await sendRefundEmailViaCentre(env, {
+    const viaCentre = routeToEmailCentre(env as unknown as EmailCentreEnv, centreType, { to: record.customerEmail, isTest: false });
+    const held: HeldRefundEmail = viaCentre
+      ? {
+          via: "centre",
           type: centreType,
           sendKey: `refund-email-${record.paymentReference}-${input.auditId}`,
           to: record.customerEmail,
@@ -2142,14 +2207,20 @@ async function completeRefundSideEffects(
             originalAmountValue: paidAfter,
             bookingReference: normalizeCustomerBookingReference(record.customerReference ?? "") || record.paymentReference,
           }),
-        })
-      : await trySendBrandedCustomerEmail(env, {
+        }
+      : {
+          via: "direct",
           to: record.customerEmail,
           toName: record.customerName,
           subject: customerExisting.subject,
           body: customerExisting.text,
           htmlBody: customerExisting.html,
-        });
+        };
+    if (waitForStripe && env.TRACKING_STORE) {
+      await withKvRetry(() => env.TRACKING_STORE!.put(heldRefundEmailKey(record.paymentReference, input.auditId), JSON.stringify(held), { expirationTtl: HELD_EMAIL_TTL_S }));
+      customerEmailStatus = "waiting_for_stripe";
+    } else {
+    const customerEmailResult = await sendHeldRefundEmail(env, held);
     customerEmailSent = customerEmailResult.sent;
     customerEmailStatus = customerEmailResult.sent ? "sent" : "held" in customerEmailResult && customerEmailResult.held ? "pending" : "failed";
     if (!customerEmailResult.sent) {
@@ -2158,6 +2229,7 @@ async function completeRefundSideEffects(
           ? `Customer email failed: ${customerEmailResult.error}`
           : "Customer email failed",
       );
+    }
     }
   } else if (suppressCustomerEmails) {
     customerEmailStatus = "skipped";

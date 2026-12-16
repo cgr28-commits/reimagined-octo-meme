@@ -479,6 +479,13 @@ export async function handlePaidBookingEditRequest(
     return jsonResponse({ error: "Could not update booking" }, 500, origin);
   }
 
+  // Shared reservations (Stage 2c): the owner's own change of date, time or route updates the
+  // ledger, as a customer's amendment does: the old time is released and the new time recorded.
+  // A new time that clashes with another booking is still saved; the owner is alerted. Never blocks.
+  await import("./booking-reservations-wiring")
+    .then(({ bookingChanged }) => bookingChanged(env as never, existing, updated))
+    .catch(() => undefined);
+
   const warnings: string[] = [];
   const fareMayNeedManualAdjustment = fareSensitive && keepAgreed;
   if (serverFareMessage) {
