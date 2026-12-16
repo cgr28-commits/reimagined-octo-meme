@@ -1,5 +1,6 @@
 import { refundProgressOf } from "../shared/refund-status";
 import { cardBalanceOwnerStatusLine } from "../shared/deposit-card-balance";
+import { claimConfirmationResendWindow, CONFIRMATION_RESENT_RECENTLY_MESSAGE, type ResendWindowEnv } from "./confirmation-resend-window";
 import { buildUpdatedConfirmationBrandedEmail, UPDATED_CONFIRMATION_EMAIL_TYPE } from "../shared/updated-confirmation-branded";
 import { routeToEmailCentre, type EmailCentreEnv } from "./email-centre";
 import { sendJourneyEmailViaCentre } from "./journey-email-centre";
@@ -42,7 +43,9 @@ import {
 import {
   findTrackingJobByPaymentReference,
   findTrackingJobsByPaymentReference,
+  sharedTrackingSearch,
   getTrackingJob,
+  listTrackingJobsForDate,
   listTrackingJobsForDateRange,
 } from "./tracking-store";
 import {
@@ -320,6 +323,8 @@ export async function handlePaidBookingsListRequest(
   // Defence in depth: never return owner/test fixtures on the normal list endpoint.
   bookings = bookings.filter((record) => !isOwnerOperationalTestBooking(record));
 
+  // One tracking search per request, shared by bookings whose payment-reference index is missing.
+  const sharedSearch = sharedTrackingSearch(store);
   const enriched = await Promise.all(
     bookings.map(async (booking) => {
       let sharingActive = false;
@@ -359,10 +364,25 @@ export async function handlePaidBookingsListRequest(
       let job = token ? await getTrackingJob(store, token) : null;
       let linkedJobs: TrackingJobRecord[] = [];
       if (booking.paymentReference?.trim()) {
+        const ref = booking.paymentReference.trim();
         linkedJobs = await findTrackingJobsByPaymentReference(
           store,
-          booking.paymentReference.trim(),
-          mode === "range" ? [booking.tripDate, booking.returnDate ?? ""] : undefined,
+          ref,
+          mode !== "range"
+            ? sharedSearch
+            : !booking.returnJourney
+              ? [booking.tripDate, booking.returnDate ?? ""]
+              : async () => {
+                  // Calendar view, return booking without an index: the jobs on the booking's own dates,
+                  // plus the request's shared search when the return leg is not among them (it can be
+                  // filed under an older date). Both legs are then found, so the index that
+                  // findTrackingJobsByPaymentReference rebuilds lists both legs, not the outbound alone.
+                  const days = [...new Set([booking.tripDate, booking.returnDate ?? ""].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))];
+                  const byDay = (await Promise.all(days.map((d) => listTrackingJobsForDate(store, d)))).flat();
+                  if (byDay.some((j) => j.paymentReference?.trim() === ref && j.journeyLeg === "return")) return byDay;
+                  const seen = new Set(byDay.map((j) => j.token));
+                  return [...byDay, ...(await sharedSearch()).filter((j) => !seen.has(j.token))];
+                },
         );
         if (!job) {
           job =
@@ -733,6 +753,16 @@ export async function handlePaidBookingResendRequest(
     );
   }
 
+  // Rolling 2-minute window per booking (PR #1207 review): a second tap, a retry or another device
+  // within 2 minutes of a resend sends nothing.
+  if ((await claimConfirmationResendWindow(env as ResendWindowEnv, record.paymentReference)) === "recent") {
+    return jsonResponse(
+      { error: CONFIRMATION_RESENT_RECENTLY_MESSAGE, code: "resent_recently", paymentReference: record.paymentReference, customerEmailSent: false },
+      409,
+      origin,
+    );
+  }
+
   const receipt = recordToReceipt(record);
   const trackUrl = await resolvePaidBookingTrackUrl(env.TRACKING_STORE, record);
   // Resend uses updated-confirmation template from the canonical record only
@@ -751,6 +781,7 @@ export async function handlePaidBookingResendRequest(
   const customerEmailResult: { sent: boolean; held?: boolean; error?: string; provider?: string; ownerBcc?: unknown } = routeToEmailCentre(env as unknown as EmailCentreEnv, UPDATED_CONFIRMATION_EMAIL_TYPE, { to: record.customerEmail, isTest: false })
     ? await sendJourneyEmailViaCentre(env, emailCentreDeps(env), {
         type: UPDATED_CONFIRMATION_EMAIL_TYPE,
+        // One email per claimed resend: the rolling 2-minute window above stops a second tap.
         sendKey: `updated-confirmation-resend-${record.paymentReference}-${Date.now()}`,
         to: record.customerEmail,
         toName: record.customerName,

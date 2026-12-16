@@ -64,7 +64,7 @@ export type BespokeOwnerActionInput =
       vehicleNote?: string;
     }
   | { type: "owner_set_costs"; estimatedDriverCostGbp: number | null; estimatedOtherCostsGbp: number | null; internalNotes?: string }
-  | { type: "owner_issue_quote"; amountGbp: number; validityHours: number; customerMessage?: string }
+  | { type: "owner_issue_quote"; amountGbp: number; validityHours: number; customerMessage?: string; confirmIdenticalReissue?: boolean }
   | { type: "resend_quote_email" }
   | { type: "resend_notification"; kind: "acknowledgement" | "expiry" }
   | { type: "retry_calendar" }

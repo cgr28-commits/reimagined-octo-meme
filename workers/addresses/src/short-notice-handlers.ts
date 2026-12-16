@@ -1660,6 +1660,21 @@ export async function handleOwnerOfferAlternativeTime(
     };
   }
 
+  // Owner decision 16 Dec 2026: offering the same alternative time again (same date, time and note)
+  // while it is still open is a repeated press, not a new offer. Nothing is sent; Resend email is
+  // the way to send the same offer again. A different time or note is a new offer, as before.
+  if (
+    existing.status === "SHORT_NOTICE_ALTERNATIVE_OFFERED" &&
+    existing.offeredDate === schedule.offeredDate &&
+    existing.offeredTime === schedule.offeredTime &&
+    (existing.offeredNote ?? "").trim() === (schedule.note ?? "").trim()
+  ) {
+    return {
+      error: "This exact alternative time was already offered and is still open. Nothing was sent again. Use Resend email to send it again.",
+      status: 409,
+    };
+  }
+
   const nowIso = new Date().toISOString();
   const acceptToken = generatePaymentToken();
   const originalRequestedDate =

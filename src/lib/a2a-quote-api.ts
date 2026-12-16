@@ -197,7 +197,7 @@ export async function updateOwnerA2aQuoteJourney(
 
 export async function approveOwnerA2aQuote(
   ownerKey: string,
-  input: { reference: string; quotedPrice: number; validityMinutes: number },
+  input: { reference: string; quotedPrice: number; validityMinutes: number; confirmIdenticalReissue?: boolean },
 ): Promise<{
   record: A2aQuoteOwnerSummary;
   payUrl: string;
@@ -216,6 +216,9 @@ export async function approveOwnerA2aQuote(
       reference: input.reference,
       quotedPrice: input.quotedPrice,
       validityMinutes: input.validityMinutes,
+      // One id per press: a deliberate identical re-send is its own approval, a retry of it is not.
+      requestId: typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      ...(input.confirmIdenticalReissue ? { confirmIdenticalReissue: true } : {}),
     }),
   });
   const payload = (await response.json().catch(() => null)) as {
@@ -225,9 +228,12 @@ export async function approveOwnerA2aQuote(
     paymentEmailSent?: boolean;
     paymentEmailError?: string;
     error?: string;
+    code?: string;
   } | null;
   if (!response.ok || !payload?.record || !payload.payUrl) {
-    throw new Error(String(payload?.error || "Could not approve quote"));
+    const error = new Error(String(payload?.error || "Could not approve quote")) as Error & { code?: string };
+    if (payload?.code) error.code = payload.code;
+    throw error;
   }
   return {
     record: payload.record,

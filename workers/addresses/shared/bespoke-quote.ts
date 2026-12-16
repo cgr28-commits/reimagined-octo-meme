@@ -320,6 +320,12 @@ export type BespokeQuoteOffer = {
   customerMessage?: string;
   /** SHA-256 (hex) of the customer link secret. The secret itself is never stored. */
   tokenHash: string;
+  /**
+   * What the customer was quoted for (journeys, event, service) when this version was issued.
+   * Lets a second press of "Send quotation" with nothing changed be told apart from a revision.
+   * Absent on quotations issued before 16 Dec 2026.
+   */
+  termsFingerprint?: string;
 };
 
 export type BespokePaymentAttempt = {
@@ -888,6 +894,11 @@ export type BespokeQuoteAction =
       customerMessage?: string;
       /** Computed server-side from a fresh secret; never supplied by a browser. */
       tokenHash: string;
+      /**
+       * The owner confirmed they mean to send an identical quotation again while the current one
+       * is still open. Without it, an identical re-issue is refused as a duplicate.
+       */
+      confirmIdenticalReissue?: boolean;
     }
   | {
       /** Replace the customer link (e.g. resend after a failed email). Same price, same version. */
@@ -987,6 +998,33 @@ function note(value: unknown, max: number = TEXT_LIMITS.ownerNote): string | und
 
 function isTooLongInput(value: unknown, max: number): boolean {
   return isTooLong(cleanText(value, max));
+}
+
+/**
+ * A short, stable summary of what a quotation covers: route, dates, passengers, event and golf
+ * journeys. Two issues with the same fingerprint, price and message quote the same thing.
+ */
+export function bespokeQuotedTermsFingerprint(
+  record: Pick<BespokeQuoteRecord, "journey" | "event" | "golf" | "serviceType">,
+): string {
+  const terms = JSON.stringify([record.journey ?? null, record.event ?? null, record.golf?.journeys ?? null, record.serviceType ?? null]);
+  // FNV-1a (32-bit): enough to tell "changed" from "unchanged"; not a security measure.
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < terms.length; i++) {
+    hash ^= terms.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return `t1-${hash.toString(16).padStart(8, "0")}-${terms.length}`;
+}
+
+/** Same price, same customer message and (when recorded) the same journeys as the open quotation. */
+export function isIdenticalBespokeReissue(
+  current: Pick<BespokeQuoteOffer, "amountGbp" | "customerMessage" | "termsFingerprint">,
+  next: { amountGbp: number; customerMessage?: string; termsFingerprint: string },
+): boolean {
+  if (Math.round(current.amountGbp * 100) !== Math.round(next.amountGbp * 100)) return false;
+  if ((current.customerMessage ?? "").trim() !== (next.customerMessage ?? "").trim()) return false;
+  return !current.termsFingerprint || current.termsFingerprint === next.termsFingerprint;
 }
 
 export function isBespokeQuoteExpired(record: BespokeQuoteRecord, now: Date): boolean {
@@ -1191,6 +1229,25 @@ export function applyBespokeQuoteAction(
       if (!pickup || pickup.getTime() <= now.getTime()) {
         return fail("pickup_passed", "The pickup time has passed. This request can no longer be quoted.");
       }
+      const customerMessage = note(action.customerMessage, TEXT_LIMITS.customerMessage);
+      const termsFingerprint = bespokeQuotedTermsFingerprint(record);
+      // Owner decision 16 Dec 2026 (duplicate quotation on 12 Dec): an open quotation sent again
+      // with the same price, message and journeys is a repeated press, not a revision. It is
+      // refused unless the owner confirms they mean to send it again. A changed price, message or
+      // journey is a revision and goes out as before; "Resend email" is unaffected.
+      if (
+        from === "QUOTED" &&
+        record.quote &&
+        !isBespokeQuoteExpired(record, now) &&
+        action.confirmIdenticalReissue !== true &&
+        isIdenticalBespokeReissue(record.quote, { amountGbp: amount, customerMessage, termsFingerprint })
+      ) {
+        return fail(
+          "identical_quote_open",
+          `This exact quotation (£${amount.toFixed(2)}, same message and journeys) was already sent and is still open. ` +
+            "Nothing was sent again. Use Resend email to send the same quotation again, or change the price or message to send a revision.",
+        );
+      }
       // A quote must never be payable after the pickup time.
       const expiresMs = Math.min(now.getTime() + hours * 3_600_000, pickup.getTime());
       const version = (record.quote?.version ?? 0) + 1;
@@ -1199,8 +1256,9 @@ export function applyBespokeQuoteAction(
         amountGbp: amount,
         issuedAt: at,
         expiresAt: new Date(expiresMs).toISOString(),
-        customerMessage: note(action.customerMessage, TEXT_LIMITS.customerMessage),
+        customerMessage,
         tokenHash: action.tokenHash,
+        termsFingerprint,
       };
       record.quote = offer;
       record.quoteHistory = [
