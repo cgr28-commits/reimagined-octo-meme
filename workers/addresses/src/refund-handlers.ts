@@ -1,4 +1,4 @@
-import { routeFieldsForUnmeasuredBooking } from "./route-remeasure";
+import { returnLegFieldsIfMissing, routeFieldsForUnmeasuredBooking } from "./route-remeasure";
 import { parseJourneyDurationMinutes } from "../shared/smart-conflict";
 import { noteIncidentPaidAnotherWay } from "./unsuccessful-pickups";
 import type { PaidAnotherWayResult } from "./paid-another-way";
@@ -2450,6 +2450,10 @@ export async function savePaidBookingRecordFromConfirm(input: {
     const measured = await routeFieldsForUnmeasuredBooking(input.env as never, input.booking).catch(() => ({}));
     // In place, so the caller's later reservation step sees the measured time too.
     if (Object.keys(measured).length) Object.assign(input.booking, measured);
+  } else {
+    // Outbound road time already known: the return leg is still measured on its own (never assumed equal).
+    const back = await returnLegFieldsIfMissing(input.env as never, input.booking as never).catch(() => ({}));
+    if (Object.keys(back).length) Object.assign(input.booking, back);
   }
 
   const existing = await getPaidBookingRecord(

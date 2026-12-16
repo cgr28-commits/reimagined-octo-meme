@@ -94,8 +94,14 @@ type OccupiedJob = ReturnType<typeof occupiedJobsFromPaidBooking>[number];
 
 /** The journey time a leg is protected for, and its source (stored, estimated or unknown). */
 export function journeyTimeFor(job: OccupiedJob, s: typeof OCCUPANCY_DEFAULTS = OCCUPANCY_DEFAULTS): { journey: number; source: JourneyDurationSource } {
-  if (job.durationMinutes > 0) return { journey: Math.round(job.durationMinutes), source: "stored" };
   const where = { pickupLabel: job.pickupLabel, dropoffLabel: job.dropoffLabel, airportCode: job.airportCode ?? null };
+  // A return reusing the outbound's road time was never measured itself: an estimate, never "stored".
+  // It keeps the outbound's time as a floor and takes the cautious road estimate when that is longer.
+  if (job.durationMinutes > 0 && job.durationEstimated) {
+    const estimate = job.pickup && job.dropoff ? Math.max(s.minimumEstimatedMinutes, estimateDurationMinutes({ ...where, pickup: job.pickup, dropoff: job.dropoff })) : 0;
+    return { journey: Math.max(Math.round(job.durationMinutes), estimate), source: "estimated" };
+  }
+  if (job.durationMinutes > 0) return { journey: Math.round(job.durationMinutes), source: "stored" };
   if (job.pickup && job.dropoff) {
     const estimate = estimateDurationMinutes({ ...where, pickup: job.pickup, dropoff: job.dropoff });
     return { journey: Math.max(s.minimumEstimatedMinutes, estimate), source: "estimated" };

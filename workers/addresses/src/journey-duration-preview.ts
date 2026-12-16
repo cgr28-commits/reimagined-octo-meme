@@ -16,7 +16,7 @@ import { manualCommitments } from "./reservations-activation-handlers";
 import { occupancyClaimsForBooking, OCCUPANCY_DEFAULTS } from "../shared/booking-occupancy";
 import { occupiedJobsFromPaidBooking } from "../shared/smart-conflict";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
-import { routeFieldsForUnmeasuredBooking, type Measure } from "./route-remeasure";
+import { returnLegFieldsIfMissing, routeFieldsForUnmeasuredBooking, type Measure } from "./route-remeasure";
 import { resolveWorkerTripRouteMetricsForPayment } from "./resolve-route-metrics";
 import { bookingInactive, type SelfCheckBooking } from "./smart-journey-self-check";
 
@@ -41,6 +41,8 @@ export type DurationPreviewRow = {
   reservedJourneyMinutes: number | null;
   /** PROPOSED protection: the journey time a correction would store. */
   proposedJourneyMinutes: number;
+  /** Where the proposed time comes from: stored, measured for this leg, or still an estimate (e.g. the outbound reversed). */
+  proposedBasis: "stored" | "measured" | "estimated";
   /** How far the actual reservation falls short of the proposed journey time (0 if it covers it). */
   shortfallMinutes: number | null;
   verdict: "ok" | "under_protected" | "over_protected" | "no_reservation" | "not_measured";
@@ -70,10 +72,19 @@ export async function buildDurationPreview(env: Env, opts: { nowMs: number; meas
     // Each leg measured on its own route (the return reversed), so a return with different roads gets its own time.
     let measuredOut: number | null = null;
     let measuredBack: number | null = null;
+    const outboundClaim = claims.find((c) => c.leg === "outbound");
     if (opts.measure && claims.some((c) => c.durationSource !== "stored")) {
-      const fields = await routeFieldsForUnmeasuredBooking(env, b as never, measureRoute).catch(() => ({}) as { routeDurationMinutes?: number | null; returnRouteDurationMinutes?: number | null });
-      measuredOut = Number(fields.routeDurationMinutes) > 0 ? Math.round(Number(fields.routeDurationMinutes)) : null;
-      measuredBack = Number(fields.returnRouteDurationMinutes) > 0 ? Math.round(Number(fields.returnRouteDurationMinutes)) : null;
+      if (outboundClaim?.durationSource === "stored" || (!outboundClaim && claims.every((c) => c.leg === "return"))) {
+        // Verified outbound: keep it, measure only the return leg on its own route.
+        const stored = occupiedJobsFromPaidBooking({ ...b, paymentReference: b.paymentReference }).find((j) => j.leg !== "return");
+        measuredOut = stored && stored.durationMinutes > 0 ? Math.round(stored.durationMinutes) : null;
+        const back = await returnLegFieldsIfMissing(env, b as never, measureRoute).catch(() => ({}) as { returnRouteDurationMinutes?: number | null });
+        measuredBack = Number(back.returnRouteDurationMinutes) > 0 ? Math.round(Number(back.returnRouteDurationMinutes)) : null;
+      } else {
+        const fields = await routeFieldsForUnmeasuredBooking(env, b as never, measureRoute).catch(() => ({}) as { routeDurationMinutes?: number | null; returnRouteDurationMinutes?: number | null });
+        measuredOut = Number(fields.routeDurationMinutes) > 0 ? Math.round(Number(fields.routeDurationMinutes)) : null;
+        measuredBack = Number(fields.returnRouteDurationMinutes) > 0 ? Math.round(Number(fields.returnRouteDurationMinutes)) : null;
+      }
     }
     const jobs = occupiedJobsFromPaidBooking({ ...b, paymentReference: b.paymentReference });
     for (const c of claims) {
@@ -86,12 +97,16 @@ export async function buildDurationPreview(env: Env, opts: { nowMs: number; meas
       const own = c.leg === "return" ? measuredBack : measuredOut;
       const measured = own ?? (c.leg === "return" ? measuredOut : null);
       const measuredFrom: DurationPreviewRow["measuredFrom"] = own !== null ? "this_leg" : measured !== null ? "outbound_reversed" : null;
-      const proposed = c.durationSource === "stored" ? c.journeyMinutes : measured ?? c.journeyMinutes;
+      // A measurement of this leg replaces the estimate. A reverse fallback stays an estimate and never
+      // proposes less than the cautious time the rule already uses.
+      const proposed = c.durationSource === "stored" ? c.journeyMinutes : own !== null ? own : Math.max(measured ?? 0, c.journeyMinutes);
+      const proposedBasis: DurationPreviewRow["proposedBasis"] = c.durationSource === "stored" ? "stored" : own !== null ? "measured" : "estimated";
       const difference = reserved === null ? null : proposed - reserved;
       const shortfall = reserved === null ? null : Math.max(0, proposed - reserved);
       const verdict: DurationPreviewRow["verdict"] =
         reserved === null ? "no_reservation"
-        : c.durationSource !== "stored" && measured === null ? "not_measured"
+        : c.durationSource !== "stored" && own === null && (difference ?? 0) > 5 ? "under_protected"
+        : c.durationSource !== "stored" && own === null ? "not_measured"
         : (difference ?? 0) > 5 ? "under_protected"
         : (difference ?? 0) < -15 ? "over_protected"
         : "ok";
@@ -107,6 +122,7 @@ export async function buildDurationPreview(env: Env, opts: { nowMs: number; meas
         measuredFrom: c.durationSource === "stored" ? null : measuredFrom,
         reservedJourneyMinutes: reserved,
         proposedJourneyMinutes: proposed,
+        proposedBasis,
         shortfallMinutes: shortfall,
         verdict,
         differenceMinutes: difference,
@@ -136,6 +152,7 @@ export async function buildDurationPreview(env: Env, opts: { nowMs: number; meas
       // Owner journeys: compared on the whole held window (margins, waiting and journey included).
       reservedJourneyMinutes: reservedLen,
       proposedJourneyMinutes: proposedLen,
+      proposedBasis: w.durationSource === "stored" ? "stored" : "estimated",
       shortfallMinutes: reservedLen === null ? null : Math.max(0, proposedLen - reservedLen),
       verdict: reservedLen === null ? "no_reservation" : (difference ?? 0) > 5 ? "under_protected" : (difference ?? 0) < -15 ? "over_protected" : "ok",
       differenceMinutes: difference,

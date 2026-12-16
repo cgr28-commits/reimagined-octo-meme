@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { execSync } from "node:child_process";
 import { occupancyClaimsForBooking, OCCUPANCY_DEFAULTS } from "../shared/booking-occupancy";
 import { manualClaimWindow } from "../workers/addresses/src/booking-reservations-wiring";
-import { routeFieldsAfterAddressChange, routeFieldsForUnmeasuredBooking, type Measure } from "../workers/addresses/src/route-remeasure";
+import { returnLegFieldsIfMissing, routeFieldsAfterAddressChange, routeFieldsForUnmeasuredBooking, type Measure } from "../workers/addresses/src/route-remeasure";
 import { compareBookingsWithLedger } from "../workers/addresses/src/smart-journey-self-check";
 import { handleJourneyDurationPreview } from "../workers/addresses/src/journey-duration-preview";
 
@@ -67,7 +67,10 @@ async function main() {
     const [c] = occupancyClaimsForBooking(booking("R-AIR", { routeDurationMinutes: 40, isFromAirport: true, airportCode: "BFS", pickupLabel: "Belfast International Airport" }) as never, { reference: "R-AIR" });
     assert.equal(len(c), S.safetyMarginMinutes + S.airportWaitMinutes + 40 + S.safetyMarginMinutes);
     const ret = occupancyClaimsForBooking(booking("R-RET", { routeDurationMinutes: 35, returnJourney: true, returnDate: "2027-05-28", returnTime: "09:00" }) as never, { reference: "R-RET" });
-    assert.deepEqual(ret.map((r) => [r.leg, r.journeyMinutes, r.durationSource]), [["outbound", 35, "stored"], ["return", 35, "stored"]]);
+    // The return reuses the outbound's time but was never measured itself: an estimate, never "stored".
+    assert.deepEqual(ret.map((r) => [r.leg, r.durationSource]), [["outbound", "stored"], ["return", "estimated"]]);
+    assert.equal(ret[0].journeyMinutes, 35);
+    assert.ok(ret[1].journeyMinutes >= 35, "the reused outbound time is a floor; a longer cautious estimate wins");
     // A return measured on its own route (different roads), collected at the airport: its own time plus the wait.
     const own = occupancyClaimsForBooking(
       booking("R-OWN", { routeDurationMinutes: 35, returnRouteDurationMinutes: 52, returnJourney: true, returnDate: "2027-05-28", returnTime: "09:00", pickupLabel: "Lisburn BT27, UK", dropoffLabel: "Belfast International Airport", airportCode: "BFS" }) as never,
@@ -76,7 +79,7 @@ async function main() {
     assert.deepEqual(own.map((r) => [r.leg, r.journeyMinutes]), [["outbound", 35], ["return", 52]]);
     assert.equal(len(own[1]), 30 + 60 + 52 + 30, "return from the airport: margins + 60 minutes' waiting + its own road time");
     assert.equal(len(own[0]), 30 + 35 + 30, "outbound to the airport: no waiting");
-    ok("airport collections keep their 60 minutes' waiting; a return uses its own measured road time when there is one, otherwise the outbound's");
+    ok("airport collections keep their 60 minutes' waiting; a return uses its own measured road time, otherwise the outbound's flagged as an estimate");
   }
 
   // ── Owner-entered journeys ───────────────────────────────────────────────────────────────────
@@ -230,6 +233,76 @@ async function main() {
     const ret2 = (res2.body as { rows: Array<Record<string, unknown>> }).rows.find((x) => String(x.ref).endsWith("RET-0001") && x.leg === "return")!;
     assert.deepEqual([ret2.measuredMinutes, ret2.measuredFrom], [26, "outbound_reversed"]);
     ok("preview: each leg measured independently (return marked if it falls back to the outbound reversed); actual versus proposed with the shortfall; airport waiting kept; nothing written");
+  }
+
+  // ── Stored 25-minute outbound, return never measured (review of 42b9b99) ──────────────────────
+  {
+    const data = new Map<string, string>();
+    const kv = {
+      async get(k: string, t?: string) { const v = data.get(k); return v === undefined ? null : t === "json" ? JSON.parse(v) : v; },
+      async put(k: string, v: string) { data.set(k, v); },
+      async delete(k: string) { data.delete(k); },
+      async list(o: { prefix?: string }) { return { keys: [...data.keys()].filter((k) => k.startsWith(o.prefix ?? "")).map((name) => ({ name })), list_complete: true }; },
+    } as unknown as KVNamespace;
+    const { savePaidBookingRecord } = await import("../workers/addresses/src/paid-booking-store");
+    const ymd = (d: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + d * 86_400_000));
+    // Fictional: Lisburn → Belfast International stored at 25 min; the return (from the airport) has different roads, 50 min.
+    const rec = { paymentReference: "RETURN-25-50-0003", checkoutId: "cs_ret2550", amount: 100, currency: "GBP", status: "confirmed", tripDate: ymd(21), tripTime: "08:00", returnJourney: true, returnDate: ymd(28), returnTime: "19:00", pickupLabel: "Lisburn BT27, UK", dropoffLabel: "Belfast International Airport", airportCode: "BFS", routeDurationMinutes: 25, passengers: 2, suitcases: 2, vehicle: "Standard Saloon (1–4 passengers)", customerName: "Test", customerEmail: "test@example.com", createdAt: new Date().toISOString() };
+    await savePaidBookingRecord(kv, rec as never);
+    const claims = occupancyClaimsForBooking(rec as never, { reference: rec.paymentReference });
+    const [o, r] = claims;
+    assert.deepEqual([o.durationSource, o.journeyMinutes, r.durationSource], ["stored", 25, "estimated"], "the return is never labelled stored");
+
+    // 1) At payment: the outbound is kept, the return leg alone is measured (reversed).
+    const calls: string[] = [];
+    const m50 = (async (q: { pickupAddress: string; dropoffAddress: string }) => { calls.push(`${q.pickupAddress}>${q.dropoffAddress}`); return { ok: true, metrics: { durationMinutes: q.pickupAddress.startsWith("Belfast International") ? 50 : 25, distanceKm: 30 } }; }) as unknown as Measure;
+    const back = await returnLegFieldsIfMissing({}, rec as never, m50);
+    assert.deepEqual(back, { returnRouteDurationMinutes: 50 });
+    assert.deepEqual(calls, ["Belfast International Airport>Lisburn BT27, UK"], "only the return is measured; the verified outbound is untouched");
+    const measuredClaims = occupancyClaimsForBooking({ ...rec, ...back } as never, { reference: rec.paymentReference });
+    assert.deepEqual(measuredClaims.map((c) => [c.leg, c.journeyMinutes, c.durationSource]), [["outbound", 25, "stored"], ["return", 50, "stored"]]);
+    assert.equal(len(measuredClaims[1]), 30 + 60 + 50 + 30, "airport collection: margins + 60 waiting + its own 50 minutes");
+    assert.deepEqual(await returnLegFieldsIfMissing({}, { ...rec, returnRouteDurationMinutes: 50 } as never, m50), {}, "never re-measured once it has its own time");
+    const failing = (async () => ({ ok: false, reason: "x" })) as unknown as Measure;
+    assert.deepEqual(await returnLegFieldsIfMissing({}, rec as never, failing), {}, "a failed reverse lookup saves nothing, so the return stays an estimate");
+    const save = readFileSync("workers/addresses/src/refund-handlers.ts", "utf8");
+    assert.match(save, /} else \{\s*\/\/ Outbound road time already known[\s\S]{0,200}returnLegFieldsIfMissing\(input\.env as never, input\.booking as never\)/, "payment measures the missing return even when the outbound is known");
+
+    // 2) An EXISTING short reservation: the return holds only 25 minutes of driving (the old reused time).
+    const shortReturn = { id: "r-short", kind: "booking", driver: "owner", stage: "confirmed", paymentReference: rec.paymentReference, idempotencyKey: "rs", startMs: r.startMs, endMs: r.startMs + (30 + 60 + 25 + 30) * 60_000 };
+    const outEntry = { id: "o-ok", kind: "booking", driver: "owner", stage: "confirmed", paymentReference: rec.paymentReference, idempotencyKey: "os", startMs: o.startMs, endMs: o.endMs };
+    const now = Date.now();
+    const report = compareBookingsWithLedger({ nowMs: now, mode: "shadow", expectedMode: "shadow", offers: { enabled: false, allowed: false }, bookings: [rec] as never, ledger: [outEntry, shortReturn] as never, acceptedDrivers: new Map() });
+    const flag = report.issues.find((i) => i.type === "estimated_duration" && i.leg === "return");
+    assert.ok(flag, "the monitor flags the return as an estimate");
+    assert.equal(flag!.actualMinutes, 25);
+    assert.equal(flag!.shortfallMinutes, r.journeyMinutes - 25);
+    assert.ok(!report.issues.some((i) => i.type === "estimated_duration" && i.leg === "outbound"), "the verified outbound is not flagged");
+
+    // 3) Preview with the 50-minute return measured: proposed 50 (measured), actual 25, short by 25.
+    const ns = { idFromName: () => "x", get: () => ({ fetch: async () => Response.json({ reservations: [outEntry, shortReturn], invalidSources: [], driverVersions: {} }) }) };
+    const env = { TRACKING_STORE: kv, BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "shadow", OWNER_ACCESS_KEY: "owner-test-key" };
+    const req = () => new Request("https://x/owner/smart-journey/durations", { headers: { "X-Owner-Key": "owner-test-key" } });
+    const before = JSON.stringify([...data.entries()]);
+    calls.length = 0;
+    const res = await handleJourneyDurationPreview(req(), env as never, { now: () => new Date(now), measureRoute: m50 });
+    const rows = (res.body as { rows: Array<Record<string, unknown>> }).rows.filter((x) => String(x.ref).endsWith("50-0003"));
+    const out = rows.find((x) => x.leg === "outbound")!, ret = rows.find((x) => x.leg === "return")!;
+    assert.deepEqual([out.source, out.proposedJourneyMinutes, out.proposedBasis, out.verdict], ["stored", 25, "stored", "ok"]);
+    assert.deepEqual(calls, ["Belfast International Airport>Lisburn BT27, UK"], "the preview measures the return only");
+    assert.deepEqual([ret.source, ret.measuredMinutes, ret.measuredFrom, ret.proposedJourneyMinutes, ret.proposedBasis], ["estimated", 50, "this_leg", 50, "measured"]);
+    assert.deepEqual([ret.reservedJourneyMinutes, ret.shortfallMinutes, ret.verdict], [25, 25, "under_protected"]);
+
+    // 4) Preview with a failed reverse lookup: the outbound reversed is shown, explicitly as an estimate, with the shortfall.
+    const outOnly = (async (q: { pickupAddress: string }) => (q.pickupAddress.startsWith("Belfast International") ? { ok: false, reason: "x" } : { ok: true, metrics: { durationMinutes: 25, distanceKm: 30 } })) as unknown as Measure;
+    const res2 = await handleJourneyDurationPreview(req(), env as never, { now: () => new Date(now), measureRoute: outOnly });
+    const ret2 = (res2.body as { rows: Array<Record<string, unknown>> }).rows.find((x) => String(x.ref).endsWith("50-0003") && x.leg === "return")!;
+    assert.deepEqual([ret2.measuredMinutes, ret2.measuredFrom, ret2.proposedBasis], [25, "outbound_reversed", "estimated"]);
+    assert.equal(ret2.proposedJourneyMinutes, r.journeyMinutes, "never proposes less than the cautious estimate");
+    assert.equal(ret2.shortfallMinutes, Math.max(0, r.journeyMinutes - 25));
+    assert.notEqual(ret2.verdict, "ok");
+    assert.equal(JSON.stringify([...data.entries()]), before, "the preview wrote nothing");
+    ok("stored 25-min outbound + unmeasured 50-min return: return measured on its own (outbound kept); a failed reverse lookup stays an estimate; an existing short reservation shows its shortfall in monitor and preview");
   }
 
   // ── Preview: owner only, read-only ───────────────────────────────────────────────────────────

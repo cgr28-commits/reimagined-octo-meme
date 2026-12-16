@@ -81,6 +81,20 @@ export async function routeFieldsAfterAddressChange(
   }
 }
 
+/**
+ * A return journey whose outbound road time is known but whose return was never measured: measure the
+ * return leg on its own (reversed route), keeping the verified outbound untouched. {} if it can't be
+ * measured (the return then stays flagged as an estimate). Never throws.
+ */
+export async function returnLegFieldsIfMissing(env: Env, booking: Booking & { returnRouteDurationMinutes?: number | null }, measure: Measure = resolveWorkerTripRouteMetricsForPayment): Promise<RouteFields> {
+  if (!booking.returnJourney || Number(booking.returnRouteDurationMinutes) > 0) return {};
+  const pickup = (booking.pickupLabel ?? "").trim();
+  const dropoff = (booking.dropoffLabel ?? "").trim();
+  if (!pickup || !dropoff) return {};
+  const back = await measureLeg(env, measure, dropoff, pickup, booking.dropoffPlaceId ?? null, booking.pickupPlaceId ?? null);
+  return back ? { returnRouteDurationMinutes: Math.round(back.metrics.durationMinutes * 10) / 10 } : {};
+}
+
 /** Road time for a booking saved without one (at payment). {} if it can't be measured. Never throws. */
 export async function routeFieldsForUnmeasuredBooking(env: Env, booking: Booking, measure: Measure = resolveWorkerTripRouteMetricsForPayment): Promise<RouteFields> {
   const pickup = (booking.pickupLabel ?? "").trim();
