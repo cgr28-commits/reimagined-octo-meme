@@ -137,7 +137,12 @@ export const env: Record<string, unknown> = {
   OWNER_ACCESS_KEY: OWNER, DRIVER_ACCESS_KEY: "test-driver-key", GOOGLE_PLACES_API_KEY: "test", QUOTE_RECEIPT_SECRET: "test",
   TRACKING_STORE: kv, BESPOKE_QUOTE_COORDINATOR: ns, EVENTS_HUB_PUBLIC: "1", OWNER_FARE_RECOMMENDATIONS: "1",
 };
-export const ctx = { waitUntil() {}, passThroughOnException() {} };
+/** Work the Worker finishes after answering. Each call waits for it, so none of it lands in the next test. */
+const background: Promise<unknown>[] = [];
+export const ctx = { waitUntil: (p: Promise<unknown>) => void background.push(p), passThroughOnException() {} };
+// Quote monitoring (once its fix is in) pauses 1.5 seconds before it starts. Not worth waiting for here.
+const realTimeout = globalThis.setTimeout;
+globalThis.setTimeout = ((f: () => void, ms?: number, ...a: unknown[]) => realTimeout(f, ms === 1_500 ? 1 : ms, ...a)) as typeof setTimeout;
 
 export function settings(patch: (s: OwnerPricingSettings) => void = () => {}): OwnerPricingSettings {
   const s = defaultOwnerPricingSettings();
@@ -175,6 +180,7 @@ export async function call(path: string, body?: unknown, headers: Record<string,
     new Request(`https://worker.test${path}`, { method: body === undefined ? "GET" : "POST", headers: { "Content-Type": "application/json", Origin: "https://www.myairporttaxini.co.uk", ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
     env as never, ctx as never,
   );
+  await Promise.all(background.splice(0));
   const text = await r.text();
   return { status: r.status, body: text ? JSON.parse(text) : {}, text };
 }

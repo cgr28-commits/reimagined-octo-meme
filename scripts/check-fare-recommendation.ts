@@ -1113,7 +1113,7 @@ async function main() {
     await settle(); // let records from the quotes above finish
     [LOG, ...separate()].forEach((k) => data.delete(k)); // it keeps 40 at most, so count from empty
     const trip = { pickup: CH, dropoff: DUB, date: "2027-01-14", time: "10:00", passengers: 2, suitcases: 2, vehicle: "saloon" };
-    const quote = { pickupAddress: CH, dropoffAddress: DUB, returnJourney: false, journeyMode: "one-way", outboundDate: trip.date, outboundTime: trip.time, returnDate: "", returnTime: "", passengers: 2, suitcases: 2, vehicleType: SALOON_VEHICLE, quoteProtocol: "optional-terminal-access-v4" };
+    const quote = { pickupAddress: CH, dropoffAddress: DUB, returnJourney: false, journeyMode: "one-way", outboundDate: trip.date, outboundTime: "10:07", returnDate: "", returnTime: "", passengers: 2, suitcases: 2, vehicleType: SALOON_VEHICLE, quoteProtocol: "optional-terminal-access-v4" };
     assert.equal((await getSmartOpsState(kv as never)).config.flags.shadowMode, true, "shadow mode is on");
     const logs: string[] = [];
     const log = console.log;
@@ -1128,13 +1128,13 @@ async function main() {
     await settle();
     const [after, loggedAfter, wrote, same] = [shadow(), quotes(), [...writes], JSON.stringify([...data.entries()].sort()) === everything];
     // A customer can't switch recording or caching off for themselves.
-    for (const extra of [{ comparison: true }, { internals: { comparison: true } }, { synthetic: true }]) await call("/quote/calculate", { ...quote, ...extra }, { "X-Comparison": "1", comparison: "true" });
+    for (const extra of [{ comparison: true, outboundTime: "11:07" }, { internals: { comparison: true }, outboundTime: "12:07" }, { synthetic: true, outboundTime: "13:07" }]) await call("/quote/calculate", { ...quote, ...extra }, { "X-Comparison": "1", comparison: "true" });
     await settle();
     const [tried, triedLogs] = [shadow(), quotes()];
     console.log = log;
     assert.equal(answer.website.ok, true);
     assert.deepEqual([records, logged], [1, 1], "the customer's quote is recorded and logged as before");
-    assert.deepEqual([after, loggedAfter, wrote, same], [records, logged, [], true], "the comparison adds nothing");
+    assert.deepEqual([after, loggedAfter, wrote, same], [records, logged, [], true], "the comparison adds nothing: no record, marker or time");
     assert.deepEqual([tried, triedLogs], [records + 3, logged + 3]);
   });
 
