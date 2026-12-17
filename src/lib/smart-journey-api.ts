@@ -184,12 +184,12 @@ export type SjCorridorReport = {
 };
 
 export const smartJourneyApi = {
-  pilot: (k: string) => callRoot<SjCorridorPilot>("/owner/smart-journey/pilot", k),
+  pilot: (k: string) => call<SjCorridorPilot>("pilot", k),
   savePilot: (k: string, body: { enabled?: boolean; towns?: Array<{ id: string; enabled: boolean }>; extraCostsGbp?: number }) =>
-    callRoot<SjCorridorPilot>("/owner/smart-journey/pilot", k, { method: "POST", body }),
-  stopPilot: (k: string, resume = false) => callRoot<SjCorridorPilot>("/owner/smart-journey/pilot/stop", k, { method: "POST", body: resume ? { resume: true } : {} }),
+    call<SjCorridorPilot>("pilot", k, { method: "POST", body }),
+  stopPilot: (k: string, resume = false) => call<SjCorridorPilot>("pilot/stop", k, { method: "POST", body: resume ? { resume: true } : {} }),
   pilotReport: (k: string, from: string, to: string) =>
-    callRoot<{ report: SjCorridorReport }>(`/owner/smart-journey/pilot/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, k),
+    call<{ report: SjCorridorReport }>(`pilot/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, k),
   offersSwitch: (k: string) => call<SjOffersSwitch>("offers", k),
   setOffersSwitch: (k: string, enabled: boolean) => call<SjOffersSwitch>("offers", k, { method: "POST", body: { enabled } }),
   activationStatus: (k: string) => callRoot<SjActivationStatus>("/owner/reservations/activation", k),
