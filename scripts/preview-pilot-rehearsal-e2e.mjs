@@ -842,7 +842,11 @@ async function main() {
     // ══ BELFAST–DUBLIN PILOT ══════════════════════════════════════════════════════════════════
     const DUB = await findPlace("Dublin Airport", /Dublin Airport/i);
     const CH = await findPlace("Belfast City Hall", /City Hall/i);
-    const GLEN = await findPlace("Glengormley", /Glengormley/i);
+    // The owner's base, fixed (an address search for "Glengormley" can return a different place from run to
+    // run, which made the 07:00 job look hours long and left test days with no fit).
+    const GLEN = { label: "Glengormley, Newtownabbey", lat: 54.6825, lng: -5.9522 };
+    const glenFound = await findPlace("Glengormley", /Glengormley/i).catch(() => null);
+    record("Test setup: owner base fixed at Glengormley", "INFO", glenFound ? `address search returned ${glenFound.lat.toFixed(3)}, ${glenFound.lng.toFixed(3)} (fixed base 54.683, -5.952)` : "address search returned nothing");
     const at = (p) => ({ label: p.label, lat: p.lat, lng: p.lng });
     const pilotQuoteBody = (day, time) => ({ ...quoteBody(day, time), pickupAddress: DUB.label, pickupLat: DUB.lat, pickupLng: DUB.lng, pickupPlaceId: DUB.placeId, dropoffAddress: CH.label, dropoffLat: CH.lat, dropoffLng: CH.lng, dropoffPlaceId: CH.placeId, fromAirport: true, airportCode: "DUB" });
     const pilotPlaces = { places: { pickupPlaceId: DUB.placeId, dropoffPlaceId: CH.placeId }, labels: { pickupLabel: DUB.label, dropoffLabel: CH.label, isFromAirport: true, airportCode: "DUB", flightNumber: "EI3330" } };
