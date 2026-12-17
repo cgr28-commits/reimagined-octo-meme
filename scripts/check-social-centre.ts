@@ -222,7 +222,10 @@ await test("switched off: every route answers 404, even for the owner", async ()
   const s = server();
   for (const v of [undefined, "0", "", "true"]) for (const [m, p] of [["GET", ""], ["POST", "/posts"], ["POST", "/fare"], ["POST", "/settings"]]) assert.equal((await s.call(m, p, m === "POST" ? {} : undefined, { env: { SOCIAL_CENTRE_ENABLED: v } })).status, 404);
   assert.equal(s.data.size, 0);
-  assert.match(readFileSync("workers/addresses/wrangler.toml", "utf8"), /^SOCIAL_CENTRE_ENABLED = "0"$/m);
+  // Production: exactly "0" or "1", and the Worker switch and the dashboard build switch move together.
+  const on = /^SOCIAL_CENTRE_ENABLED = "1"$/m.test(readFileSync("workers/addresses/wrangler.toml", "utf8"));
+  assert.match(readFileSync("workers/addresses/wrangler.toml", "utf8"), /^SOCIAL_CENTRE_ENABLED = "[01]"$/m);
+  assert.equal(/export NEXT_PUBLIC_SOCIAL_CENTRE_DASHBOARD="1"/.test(readFileSync(".github/workflows/deploy-pages.yml", "utf8")), on);
 });
 await test("only the owner gets in: no key, a wrong key and a driver key are refused", async () => {
   const s = server();
@@ -436,7 +439,11 @@ await test("fares are the website’s own quotation, and checking one writes not
 await test("hidden unless the build flag is on, in every place it appears", () => {
   for (const f of ["src/components/OwnerDashboardToolSwitcher.tsx", "src/components/owner-mobile/OwnerMobileApp.tsx", "src/app/driver/DriverPageClient.tsx"]) assert.ok(readFileSync(f, "utf8").includes('process.env.NEXT_PUBLIC_SOCIAL_CENTRE_DASHBOARD === "1"'), f);
   assert.match(readFileSync("next.config.ts", "utf8"), /NEXT_PUBLIC_SOCIAL_CENTRE_DASHBOARD: process\.env\.NEXT_PUBLIC_SOCIAL_CENTRE_DASHBOARD === "1" \? "1" : ""/);
-  for (const f of ["deploy-pages", "deploy-worker"]) assert.ok(!/SOCIAL_CENTRE/.test(readFileSync(`.github/workflows/${f}.yml`, "utf8")), f);
+  // Deploys may set only the dashboard build flag (owner go-live); never a publishing switch or a Meta secret.
+  assert.ok(!/SOCIAL_CENTRE/.test(readFileSync(".github/workflows/deploy-worker.yml", "utf8")), "deploy-worker");
+  const pages = readFileSync(".github/workflows/deploy-pages.yml", "utf8");
+  assert.deepEqual(pages.match(/SOCIAL_CENTRE[A-Z_]*/g) ?? [], pages.includes("NEXT_PUBLIC_SOCIAL_CENTRE_DASHBOARD") ? ["SOCIAL_CENTRE_DASHBOARD"] : [], "deploy-pages");
+  assert.ok(!/FACEBOOK|META_|INSTAGRAM|PAGE_TOKEN/i.test(pages), "deploy-pages has no Meta setting");
 });
 await test("nothing was sent anywhere: only stand-in distance lookups were asked for", () => {
   assert.ok(networkCalls.every((u) => /googleapis\.com|\/route\/v1\/driving/.test(u)), networkCalls.join());
