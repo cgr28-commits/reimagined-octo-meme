@@ -500,11 +500,14 @@ async function main() {
 
   /** A customer asks for a payment page through the API, exactly as the website does (the browser's own request is the template). */
   const openPage = async (day, time, label, who = {}) => {
-    const email = who.email ?? nextEmail();
+    // Each fictional customer gets their own email AND phone, fixed before any await (in run 6 five parallel
+    // customers shared a phone number, which the existing duplicate-payment guard rightly stopped).
+    const n = ++customerNo;
+    const email = who.email ?? `${tUser}+wo${n}@${tDomain}`;
     const airport = who.airport === true;
     const q = await api("POST", "/quote/calculate", { body: airport ? airportBody(day, time) : quoteBody(day, time) });
     if (!(q.status === 200 && q.json?.ok && typeof q.json.quoteReceipt === "string")) return { ok: false, refused: false, status: q.status, code: `quote ${q.json?.reason ?? ""}`, error: "", email, label };
-    const own = who.own ?? { quoteTransactionId: `en-${crypto.randomUUID()}`, ...(T.booking.mobileNumber ? { mobileNumber: `07700900${String(100 + customerNo)}` } : {}) };
+    const own = who.own ?? { quoteTransactionId: `en-${crypto.randomUUID()}`, ...(T.booking.mobileNumber ? { mobileNumber: `07700900${String(100 + (n % 900))}` } : {}) };
     const places = airport ? { pickupPlaceId: AIRPORT.placeId, dropoffPlaceId: CITY.placeId } : { pickupPlaceId: CITY.placeId, dropoffPlaceId: NEWRY.placeId };
     const labels = airport
       ? { pickupLabel: AIRPORT.label, dropoffLabel: CITY.label, isFromAirport: true, airportCode: "BFS", flightNumber: "TS1234" }
@@ -891,18 +894,19 @@ async function main() {
       const TU = await openPage(D[6], "16:00", "TU");
       const payTU = TU.ok ? await payPage(TU.checkoutId, "tu") : { ok: false, error: describe(TU) };
       if (payTU.ok) {
-        const r = await api("POST", "/paid-bookings/amend-schedule", { body: { paymentReference: payTU.paymentReference, customerEmail: TU.email, tripTime: "23:30" } });
+        // A longer journey (to Dublin Airport) costs more, so the customer must pay the difference.
+        const r = await api("POST", "/paid-bookings/amend-schedule", { body: { paymentReference: payTU.paymentReference, customerEmail: TU.email, dropoffLabel: "Dublin Airport, Co. Dublin, Ireland" } });
         await sleep(3000);
-        const hold = (await claimsOn(D[6])).find((x) => x.stage === "held" && x.paymentReference == null && londonTime(x.startMs + 30 * 60_000) === "23:30");
+        const hold = (await claimsOn(D[6])).find((x) => x.stage === "held" && String(x.idempotencyKey ?? "").startsWith(`paid:${payTU.paymentReference}:`));
         const holdMin = hold?.expiresAtMs ? Math.round((hold.expiresAtMs - hold.createdAtMs) / 60_000) : null;
         const pageId = String(r.json?.checkoutId ?? "");
         const pageState = pageId ? await api("GET", `/payments/stripe-session?checkout=${encodeURIComponent(pageId)}`) : null;
         const pageExp = Number(pageState?.json?.expiresAtMs ?? pageState?.json?.expiresAt ?? 0);
         const pageMin = pageExp ? Math.round((pageExp - Date.now()) / 60_000) : null;
         record(
-          "Amendment that costs more: the new time is held (45 min) before the customer pays the difference, and the top-up page cannot outlive that hold",
+          "Amendment that costs more (longer journey): the new time is held (45 min) before the customer pays the difference, and the top-up page cannot outlive that hold",
           r.status === 402 && r.json?.reason === "additional_payment_required" && /^cs_test_/.test(pageId) && holdMin !== null && Math.abs(holdMin - 45) <= 1 && (pageMin === null || pageMin <= 32) ? "PASS" : "FAIL",
-          `amend HTTP ${r.status} ${r.json?.reason ?? ""}; hold on 23:30: ${holdMin ?? "none"} min; top-up page minutes left: ${pageMin ?? "not reported by the session endpoint"}`,
+          `amend HTTP ${r.status} ${r.json?.reason ?? ""}; hold for the longer journey: ${hold ? span(hold) : "none"}, ${holdMin ?? "?"} min; top-up page minutes left: ${pageMin ?? "not reported by the session endpoint"}`,
         );
       } else record("Top-up amendment could not be set up", "FAIL", payTU.error);
     });
