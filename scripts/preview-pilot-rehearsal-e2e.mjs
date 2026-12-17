@@ -1,0 +1,901 @@
+#!/usr/bin/env node
+/**
+ * Smart Journey BELFAST–DUBLIN PILOT rehearsal on the ISOLATED staging Worker, Stripe TEST mode, fictional customers
+ * only. Colin asked for the remaining staging tests of PR #1218 on 17 Dec 2026 (06:03 UK). This branch is never
+ * merged; the live Worker, the live site and live bookings are never touched. Code under test: PR #1218's head.
+ *
+ * Covered: pilot off → no offers; pilot on → a Dublin Airport → Belfast passenger on an empty drive gets a pilot
+ * fare, Lisburn → Newry does not; paying a pilot fare with Stripe's test card; an ordinary booking cannot take the
+ * pilot booking's time; the source job removed → open page withdrawn and the old link refused; the emergency stop
+ * (no offers, old links refused, a payment already in progress honoured); premium dates; the report; normal prices
+ * unchanged with the pilot on or off. Staging is left with the pilot off, offers off and on watch-only.
+ *
+ * Safety: refuses any Worker but the isolated staging Worker and anything but Stripe TEST keys; only Stripe's
+ * published test card is typed; customers are plus-addresses of the staging tester inbox; nothing secret is printed.
+ */
+import crypto from "node:crypto";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
+import http from "node:http";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+
+const STAGING_WORKER = /^https:\/\/reimagined-octo-meme-bespoke-preview\.[a-z0-9-]+\.workers\.dev$/;
+const LIVE_SITE = "https://www.myairporttaxini.co.uk";
+const LIVE_WORKER = "https://reimagined-octo-meme.cgr28.workers.dev";
+const TEST_CARD = { number: "4242424242424242", expiry: "1234", cvc: "123", postcode: "BT1 5GS" };
+// Lisburn → Newry: no airport in either name, so the address can never be read as Belfast City Airport.
+// Real places (looked up through the staging Worker's address search), because the payment step re-checks
+// the route from the place IDs and never trusts coordinates sent by the browser.
+let CITY = { label: "Market Square, Lisburn" };
+let NEWRY = { label: "Hill Street, Newry" };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const isoDate = (daysAhead) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + daysAhead * 86_400_000));
+class Stop extends Error {}
+
+const WORKER = (process.env.PREVIEW_WORKER_URL || "").replace(/\/+$/, "");
+const SITE_ORIGIN = (process.env.PREVIEW_SITE_ORIGIN || "https://matni-bespoke-preview.pages.dev").replace(/\/+$/, "");
+const OWNER_KEY = (process.env.PREVIEW_OWNER_KEY || "").trim();
+const TESTER = (process.env.PREVIEW_TESTER_EMAIL || "").split(",")[0].trim().toLowerCase();
+const OUT_DIR = path.resolve(process.env.SITE_OUT_DIR || "out");
+const SHOTS = path.resolve(process.env.SJ_SHOTS || "shots/watch-only");
+// A fresh day each run (changes every run), so a previous run's still-open payment page or test booking
+// (which the reservation system rightly protects) never blocks this one.
+// Three consecutive test days with nothing on them yet (chosen at the start of the run, see pickTestDays):
+// earlier runs' paid bookings and drives stay in staging and are rightly protected.
+const startedAt = Date.now();
+
+const results = [];
+const secrets = [OWNER_KEY, TESTER].filter((s) => s.length >= 4);
+const safe = (t) => secrets.reduce((a, s) => a.split(s).join("***"), String(t)).replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[email]");
+const record = (name, outcome, detail = "") => {
+  results.push({ name, outcome, detail: safe(detail) });
+  console.log(`${outcome.padEnd(10)} ${name}${detail ? ` — ${safe(detail)}` : ""}`);
+};
+const need = (c, m) => {
+  if (!c) throw new Stop(m);
+};
+
+async function api(method, route, { body, owner, noOrigin, headers: extra } = {}) {
+  const headers = noOrigin ? { Accept: "application/json" } : { Accept: "application/json", Origin: SITE_ORIGIN };
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (owner) headers["X-Owner-Key"] = OWNER_KEY;
+  if (extra) Object.assign(headers, extra);
+  const r = await fetch(`${WORKER}${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const text = await r.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = null;
+  }
+  return { status: r.status, json };
+}
+
+function startStaticServer(root) {
+  const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".ico": "image/x-icon", ".woff2": "font/woff2", ".txt": "text/plain" };
+  const server = http.createServer(async (req, res) => {
+    try {
+      let rel = decodeURIComponent(new URL(req.url || "/", "http://127.0.0.1").pathname);
+      if (rel.endsWith("/")) rel += "index.html";
+      let file = path.join(root, rel);
+      if (file !== root && !file.startsWith(root + path.sep)) return res.writeHead(403).end();
+      let info = await stat(file).catch(() => null);
+      if (info?.isDirectory()) {
+        file = path.join(file, "index.html");
+        info = await stat(file).catch(() => null);
+      }
+      if (!info) {
+        res.writeHead(404, { "Content-Type": types[".html"] });
+        return res.end(await readFile(path.join(root, "404.html")).catch(() => "Not found"));
+      }
+      res.writeHead(200, { "Content-Type": types[path.extname(file).toLowerCase()] || "application/octet-stream", "Cache-Control": "no-store" });
+      res.end(await readFile(file));
+    } catch {
+      res.writeHead(500).end();
+    }
+  });
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, origin: `http://127.0.0.1:${server.address().port}` })));
+}
+
+const NUMBER_FIELD = 'input[name="number"], #Field-numberInput, input[autocomplete="cc-number"]';
+const isStripeFrame = (f) => /^https:\/\/([a-z0-9-]+\.)*stripe\.com\//.test(f.url());
+async function findCardFrame(page) {
+  const deadline = Date.now() + 60_000;
+  let openedCard = false;
+  while (Date.now() < deadline) {
+    for (const frame of page.frames()) {
+      if (!isStripeFrame(frame)) continue;
+      const field = frame.locator(NUMBER_FIELD).first();
+      if ((await field.count().catch(() => 0)) > 0 && (await field.isVisible().catch(() => false))) return frame;
+    }
+    if (!openedCard && Date.now() > deadline - 50_000) {
+      for (const frame of page.frames()) {
+        if (!isStripeFrame(frame) || !/elements-inner-payment/.test(frame.url())) continue;
+        // The sandbox may recognise the tester inbox as a Link customer and offer its saved card.
+        // The journey always pays with Stripe's test card instead: choose "another way" / "Card".
+        const option = frame
+          .locator('[data-testid="card"], [data-testid="card-accordion-item-button"], #card-tab, button[value="card"], [role="button"][aria-label^="Card" i], [role="tab"][aria-label^="Card" i]')
+          .or(frame.getByRole("button", { name: /pay another way|use (a )?different|another (card|payment)|new card|other payment|log ?out|not you/i }))
+          .or(frame.getByText(/^(pay another way|use a different (card|payment method)|card|not you\?)$/i))
+          .first();
+        if ((await option.count().catch(() => 0)) > 0 && (await option.isVisible().catch(() => false))) {
+          await option.click({ timeout: 3000 }).catch(() => undefined);
+          openedCard = true;
+          await sleep(1500);
+        }
+      }
+    }
+    await sleep(500);
+  }
+  return null;
+}
+async function describeFrames(page) {
+  const lines = [];
+  for (const frame of page.frames()) {
+    let where = "";
+    try {
+      const url = new URL(frame.url());
+      where = `${url.origin}${url.pathname}`.slice(0, 90);
+    } catch {
+      where = frame.url().slice(0, 60);
+    }
+    if (!isStripeFrame(frame)) {
+      lines.push(`- ${where}`);
+      continue;
+    }
+    const controls = await frame
+      .evaluate(() =>
+        Array.from(document.querySelectorAll("input, select, button, a, [role=button], [role=tab], [role=link], [role=radio]"))
+          .slice(0, 40)
+          .map((el) => {
+            const attr = (name) => el.getAttribute(name);
+            const visible = el instanceof HTMLElement && el.offsetParent !== null;
+            return [el.tagName.toLowerCase(), attr("name") && `name=${attr("name")}`, el.id && `id=${el.id}`, attr("type") && `type=${attr("type")}`, attr("data-testid") && `testid=${attr("data-testid")}`, attr("aria-label") && `label=${String(attr("aria-label")).slice(0, 40)}`, attr("value") && el.tagName === "BUTTON" && `value=${attr("value")}`, visible ? "visible" : "hidden"]
+              .filter(Boolean)
+              .join(" ");
+          }),
+      )
+      .catch(() => []);
+    const words = /elements-inner-payment|elements-inner-express/.test(where)
+      ? await frame.evaluate(() => (document.body?.innerText || "").replace(/\s+/g, " ").replace(/\S+@\S+/g, "[email]").slice(0, 400)).catch(() => "")
+      : "";
+    lines.push(`- ${where}${controls.length ? `\n    ${controls.join("\n    ")}` : " (no controls)"}${words ? `\n    text: ${words}` : ""}`);
+  }
+  return lines.join("\n").slice(0, 6000);
+}
+async function typeInto(frame, selector, value) {
+  const field = frame.locator(selector).first();
+  await field.waitFor({ state: "visible", timeout: 20_000 });
+  await field.click();
+  await field.pressSequentially(value, { delay: 40 });
+}
+
+/** A browser whose every request stays on this machine or goes to the staging Worker / Stripe test mode. */
+async function newContext(browser, server, device) {
+  const context = await browser.newContext({ ...device, locale: "en-GB", timezoneId: "Europe/London" });
+  await context.addInitScript(() => {
+    try {
+      window.localStorage.setItem("matni-cookie-consent-v1", "rejected");
+    } catch {
+      /* ignore */
+    }
+  });
+  const seen = { payments: [], confirms: [] };
+  await context.route(`${LIVE_WORKER}/**`, (route) => {
+    console.log("LIVE-WORKER-BLOCKED", new URL(route.request().url()).pathname);
+    return route.abort();
+  });
+  await context.route(`${WORKER}/**`, async (route) => {
+    const request = route.request();
+    const origin = request.headers().origin || server.origin;
+    const cors = { "access-control-allow-origin": origin, "access-control-allow-headers": request.headers()["access-control-request-headers"] || "content-type", "access-control-allow-methods": "GET,POST,OPTIONS" };
+    if (request.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+    const sent = request.headers();
+    const headers = { Accept: sent.accept || "application/json", Origin: SITE_ORIGIN, Referer: `${SITE_ORIGIN}/` };
+    if (sent["content-type"]) headers["Content-Type"] = sent["content-type"];
+    const body = request.postDataBuffer();
+    if (request.method() === "POST" && /\/payments$/.test(new URL(request.url()).pathname)) {
+      try {
+        seen.payments.push(JSON.parse(body.toString()));
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      const upstream = await fetch(request.url(), { method: request.method(), headers, body: body && body.length ? body : undefined });
+      const upstreamText = await upstream.text();
+      if (/\/payments\/confirm$/.test(new URL(request.url()).pathname)) {
+        // Kept for the booking's reference only; never printed.
+        try {
+          seen.confirms.push({ status: upstream.status, json: JSON.parse(upstreamText) });
+        } catch {
+          seen.confirms.push({ status: upstream.status, json: null });
+        }
+      }
+      return route.fulfill({ status: upstream.status, headers: { "content-type": upstream.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors }, body: upstreamText });
+    } catch {
+      return route.abort();
+    }
+  });
+  // No backup emails from the test browser (staging cannot send mail; the Worker already reported it).
+  for (const mail of ["https://api.web3forms.com/**", "https://formsubmit.co/**"]) await context.route(mail, (route) => route.abort());
+  // The live website's address (payment page, return page) is answered from the local staging build.
+  for (const live of [`${LIVE_SITE}/**`, "https://myairporttaxini.co.uk/**"]) {
+    await context.route(live, async (route) => {
+      const u = new URL(route.request().url());
+      const local = await fetch(`${server.origin}${u.pathname}${u.search}`);
+      return route.fulfill({ status: local.status, headers: { "content-type": local.headers.get("content-type") || "text/html" }, body: Buffer.from(await local.arrayBuffer()) });
+    });
+  }
+  return { context, seen };
+}
+
+async function payOnCardPage(page, cardNumber = TEST_CARD.number) {
+  await page.locator("[data-stripe-pay]").first().waitFor({ state: "attached", timeout: 45_000 });
+  const pay = page.getByRole("button", { name: /^Pay\b/ });
+  try {
+    await pay.waitFor({ state: "visible", timeout: 60_000 });
+  } catch {
+    await page.screenshot({ path: `${SHOTS}/card-page-not-ready.png`, fullPage: true }).catch(() => undefined);
+    const state = await page.locator("[data-stripe-pay]").first().getAttribute("data-stripe-pay").catch(() => "unknown");
+    const alert = await page.locator('[role="alert"]').first().innerText().catch(() => "");
+    const text = (await page.locator("main").first().innerText().catch(() => "")).replace(/\s+/g, " ").replace(/\S+@\S+/g, "[email]").slice(0, 300);
+    throw new Stop(`the card page did not become ready (state: ${state}${alert ? `, message: ${alert.slice(0, 160)}` : ""}; page: ${text}; url: ${page.url().replace(/checkout=[^&]+/, "checkout=…")})`);
+  }
+  const label = (await pay.innerText()).trim();
+  const card = await findCardFrame(page);
+  need(card, `Stripe's card fields were not found. Frames seen:\n${await describeFrames(page)}`);
+  await typeInto(card, NUMBER_FIELD, cardNumber);
+  await typeInto(card, 'input[name="expiry"], #Field-expiryInput, input[autocomplete="cc-exp"]', TEST_CARD.expiry);
+  await typeInto(card, 'input[name="cvc"], #Field-cvcInput, input[autocomplete="cc-csc"]', TEST_CARD.cvc);
+  const country = card.locator('select[name="country"], #Field-countryInput').first();
+  if (await country.count()) await country.selectOption("GB").catch(() => undefined);
+  const postcode = card.locator('input[name="postalCode"], #Field-postalCodeInput').first();
+  if (await postcode.isVisible().catch(() => false)) await postcode.pressSequentially(TEST_CARD.postcode, { delay: 40 }).catch(() => undefined);
+  await pay.click();
+  return label;
+}
+
+
+// ───────────────────────────────────────────────────────────────── watch-only review: new code
+
+const run = promisify(execFile);
+const HOUR = 3_600_000;
+const WRANGLER_DIR = path.resolve("workers/addresses");
+const CONFIGS = { enforce: process.env.EN_CONFIG_ENFORCE || "", shadow: process.env.EN_CONFIG_SHADOW || "" };
+const CLASH_TITLE = "Check this booking's time";
+const round2 = (n) => Math.round(n * 100) / 100;
+const londonTime = (ms) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
+
+/** Deploys the same Worker code with one of the three staging configs. Output is never printed (it lists settings). */
+async function deploy(which) {
+  let stdout = "";
+  try {
+    ({ stdout } = await run("npx", ["wrangler", "deploy", "-c", CONFIGS[which]], { cwd: WRANGLER_DIR, timeout: 300_000, maxBuffer: 64 * 1024 * 1024 }));
+  } catch (error) {
+    const text = `${error?.stderr ?? ""}`.replace(/\s+/g, " ").slice(-300);
+    throw new Stop(`the "${which}" deploy failed: ${text || (error instanceof Error ? error.message.slice(0, 200) : "unknown error")}`);
+  }
+  const url = (stdout.match(/https:\/\/reimagined-octo-meme-bespoke-preview\.[a-z0-9-]+\.workers\.dev/) || [])[0];
+  need(url === WORKER, `the "${which}" deploy did not report the staging Worker`);
+  // Cloudflare can keep serving some requests with the previous version for a short while after a deploy.
+  // Two checks on 16 Dec (run 49773517573) saw ledger writes that fit that, so every switch now settles first.
+  await sleep(30_000);
+}
+
+/** Live Worker log (staging). Only "[reservations] …" lines are ever read out of it. */
+function startTail(which) {
+  // Its own process group, so stopping it also stops the wrangler process npx starts (run 3 hung on it).
+  const child = spawn("npx", ["wrangler", "tail", "-c", CONFIGS[which], "--format", "json"], { cwd: WRANGLER_DIR, stdio: ["ignore", "pipe", "ignore"], detached: true });
+  const tail = { child, text: "" };
+  child.stdout.on("data", (d) => {
+    tail.text += d.toString();
+  });
+  child.on("error", () => undefined);
+  return tail;
+}
+const finishedLogs = [];
+const stopTail = (tail) => {
+  if (tail) finishedLogs.push(tail.text);
+  try {
+    if (tail?.child.pid) process.kill(-tail.child.pid, "SIGTERM");
+  } catch {
+    try {
+      tail?.child.kill("SIGTERM");
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    tail?.child.stdout?.destroy();
+  } catch {
+    /* ignore */
+  }
+};
+const reservationLogs = (tail, from = 0) => (tail ? [...tail.text.slice(from).matchAll(/\[reservations\] [^"\\]{0,300}/g)].map((m) => m[0]) : []);
+/** Everything the Worker logged while this run was listening (every deploy's log together). */
+const allLogs = (tail) => finishedLogs.join("\n") + (tail ? `\n${tail.text}` : "");
+/** Notifications the Worker tried to send and could not (the Worker logs each one). */
+const pushFailures = (text) => [...text.matchAll(/owner_push_(failed|error)[^0-9}]{0,40}(\d{3})?/g)].map((m) => (m[1] === "failed" ? `refused (${m[2] || "?"})` : "error"));
+/** Outside addresses the staging Worker's own guard refused to call (it allows only a short list). */
+const blockedCalls = (text) => [...text.matchAll(/blocked outbound call[\\",\s]+([a-z0-9.-]+)[\\",\s]+([^"\\]{0,60})/g)].map((m) => `${m[1]} (${m[2].trim()})`);
+const tally = (list) => [...new Set(list)].map((x) => `${x} × ${list.filter((y) => y === x).length}`).join(", ");
+
+/** After a deploy the old and new versions can both answer for a few seconds: wait for six answers in a row from the new one. */
+async function waitFor(what, fn, ms = 180_000) {
+  const end = Date.now() + ms;
+  let streak = 0;
+  while (Date.now() < end) {
+    let ok = false;
+    try {
+      ok = Boolean(await fn());
+    } catch {
+      ok = false;
+    }
+    streak = ok ? streak + 1 : 0;
+    if (streak >= 12) return;
+    await sleep(1500);
+  }
+  throw new Stop(`timed out waiting for ${what}`);
+}
+const entryList = (list) => (list.length ? list.map((r) => `${r.stage} ${r.channel ?? "?"} ${String(r.paymentReference || r.checkoutId || r.id || "").slice(-10)} made ${r.createdAtMs ? londonTime(r.createdAtMs) : "?"}`).join("; ") : "none");
+const modeNow = async () => (await api("GET", "/owner/reservations/activation", { owner: true })).json?.mode;
+const ledgerStatus = async (day) => (await api("GET", `/owner/reservations?from=${day}&to=${day}`, { owner: true })).status;
+async function claimsOn(day) {
+  let r = null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    r = await api("GET", `/owner/reservations?from=${day}&to=${day}`, { owner: true });
+    if (r.status === 200) return r.json?.reservations ?? [];
+    await sleep(2500);
+  }
+  throw new Stop(`the owner's ledger view for ${day}: HTTP ${r?.status}`);
+}
+
+/**
+ * A stand-in for the owner's phone: a real Web Push subscription (Mozilla's push service, one of the
+ * services the Worker accepts), so the notifications the Worker sends can be received and read here.
+ */
+class PushDevice {
+  constructor() {
+    this.messages = [];
+    this.endpoint = "";
+  }
+  connect(protocols, vapidPublicKey) {
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("the push service did not answer in 25 s")), 25_000);
+      const done = (fn, value) => {
+        clearTimeout(timer);
+        fn(value);
+      };
+      const ws = protocols ? new WebSocket("wss://push.services.mozilla.com/", protocols) : new WebSocket("wss://push.services.mozilla.com/");
+      this.ws = ws;
+      this.closed = false;
+      this.seen = this.seen ?? [];
+      ws.addEventListener("open", () => ws.send(JSON.stringify({ messageType: "hello", use_webpush: true, broadcasts: {}, ...(this.uaid ? { uaid: this.uaid } : {}) })));
+      ws.addEventListener("error", () => done(reject, new Error("could not connect to the push service")));
+      ws.addEventListener("close", () => {
+        if (this.ws === ws) this.closed = true;
+      });
+      ws.addEventListener("message", (event) => {
+        let m;
+        try {
+          m = JSON.parse(String(event.data));
+        } catch {
+          this.seen.push("unreadable");
+          return;
+        }
+        this.seen.push(String(m.messageType ?? "?"));
+        if (m.messageType === "hello") {
+          if (m.status !== 200) return done(reject, new Error(`push service hello answered ${m.status}`));
+          if (this.endpoint) {
+            // Reconnecting: the push service keeps the registration (and anything sent meanwhile) under the same id.
+            if (m.uaid && this.uaid && String(m.uaid) !== this.uaid) this.lost = true;
+            return done(resolve);
+          }
+          if (m.uaid) this.uaid = String(m.uaid);
+          ws.send(JSON.stringify({ messageType: "register", channelID: this.channelID, ...(vapidPublicKey ? { key: vapidPublicKey } : {}) }));
+        } else if (m.messageType === "register") {
+          if (m.status !== 200 || !m.pushEndpoint) return done(reject, new Error(`push service register answered ${m.status}`));
+          this.endpoint = String(m.pushEndpoint);
+          done(resolve);
+        } else if (m.messageType === "notification") {
+          let notice = null;
+          try {
+            notice = JSON.parse(this.decrypt(String(m.data || "")));
+          } catch {
+            notice = null;
+          }
+          this.messages.push({ atMs: Date.now(), notice });
+          try {
+            ws.send(JSON.stringify({ messageType: "ack", updates: [{ channelID: m.channelID, version: m.version, code: 100 }] }));
+          } catch {
+            /* ignore */
+          }
+        }
+      });
+    });
+  }
+  async start(vapidPublicKey) {
+    this.ecdh = crypto.createECDH("prime256v1");
+    this.ecdh.generateKeys();
+    this.auth = crypto.randomBytes(16);
+    this.channelID = crypto.randomUUID();
+    this.keys = { p256dh: this.ecdh.getPublicKey().toString("base64url"), auth: this.auth.toString("base64url") };
+    try {
+      await this.connect(["push-notification"], vapidPublicKey);
+    } catch {
+      try {
+        this.ws?.close();
+      } catch {
+        /* ignore */
+      }
+      await this.connect(null, vapidPublicKey);
+    }
+  }
+  /** Connects again if the push service closed the connection (it holds undelivered notifications until then). */
+  async reopen() {
+    if (!this.closed) return;
+    try {
+      await this.connect(["push-notification"], "");
+    } catch {
+      await this.connect(null, "");
+    }
+  }
+  /** RFC 8291 (aes128gcm): the same scheme a phone's browser uses. */
+  decrypt(data) {
+    const buf = Buffer.from(data, "base64url");
+    const salt = buf.subarray(0, 16);
+    const idLen = buf[20];
+    const senderKey = buf.subarray(21, 21 + idLen);
+    const sealed = buf.subarray(21 + idLen);
+    const shared = this.ecdh.computeSecret(senderKey);
+    const info = Buffer.concat([Buffer.from("WebPush: info\0"), this.ecdh.getPublicKey(), senderKey]);
+    const ikm = Buffer.from(crypto.hkdfSync("sha256", shared, this.auth, info, 32));
+    const key = Buffer.from(crypto.hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: aes128gcm\0"), 16));
+    const nonce = Buffer.from(crypto.hkdfSync("sha256", ikm, salt, Buffer.from("Content-Encoding: nonce\0"), 12));
+    const opener = crypto.createDecipheriv("aes-128-gcm", key, nonce);
+    opener.setAuthTag(sealed.subarray(sealed.length - 16));
+    const plain = Buffer.concat([opener.update(sealed.subarray(0, sealed.length - 16)), opener.final()]);
+    let end = plain.length;
+    while (end > 0 && plain[end - 1] === 0) end--;
+    if (end > 0 && (plain[end - 1] === 2 || plain[end - 1] === 1)) end--;
+    return plain.subarray(0, end).toString("utf8");
+  }
+  since(ms) {
+    return this.messages.filter((m) => m.atMs >= ms).map((m) => m.notice ?? { title: "(unreadable)", body: "" });
+  }
+  stop() {
+    try {
+      this.ws?.close();
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+
+
+const DECLINED_CARD = "4000000000000002"; // Stripe's published "generic decline" test card
+const EN_CHECK = { enforce: "enforce", shadow: "shadow" };
+
+async function main() {
+  let server = null;
+  let browser = null;
+  let phoneModel = null;
+  let customerNo = 0;
+  const [tUser, tDomain] = TESTER.split("@");
+  const nextEmail = () => `${tUser}+wo${++customerNo}@${tDomain}`;
+  let EXTRAS = 0;
+  let T = null;
+  let AIRPORT = null;
+
+  const quoteBody = (day, time, o = {}) => ({ pickupAddress: CITY.label, dropoffAddress: NEWRY.label, pickupLat: CITY.lat, pickupLng: CITY.lng, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, pickupPlaceId: CITY.placeId, dropoffPlaceId: NEWRY.placeId, returnJourney: false, journeyMode: "one-way", outboundDate: day, outboundTime: time, passengers: 2, suitcases: 1, quoteProtocol: "optional-terminal-access-v4", ...o });
+  const airportBody = (day, time) => ({ ...quoteBody(day, time), pickupAddress: AIRPORT.label, pickupLat: AIRPORT.lat, pickupLng: AIRPORT.lng, pickupPlaceId: AIRPORT.placeId, dropoffAddress: CITY.label, dropoffLat: CITY.lat, dropoffLng: CITY.lng, dropoffPlaceId: CITY.placeId, fromAirport: true, airportCode: "BFS" });
+
+  /** A customer asks for a payment page through the API, exactly as the website does (the browser's own request is the template). */
+  const openPage = async (day, time, label, who = {}) => {
+    // Each fictional customer gets their own email AND phone, fixed before any await (in run 6 five parallel
+    // customers shared a phone number, which the existing duplicate-payment guard rightly stopped).
+    const n = ++customerNo;
+    const email = who.email ?? `${tUser}+wo${n}@${tDomain}`;
+    const airport = who.airport === true;
+    const q = who.quote ? who.quote : await api("POST", "/quote/calculate", { body: airport ? airportBody(day, time) : quoteBody(day, time) });
+    if (!(q.status === 200 && q.json?.ok && typeof q.json.quoteReceipt === "string")) return { ok: false, refused: false, status: q.status, code: `quote ${q.json?.reason ?? ""}`, error: "", email, label };
+    const own = who.own ?? { quoteTransactionId: `en-${crypto.randomUUID()}`, ...(T.booking.mobileNumber ? { mobileNumber: `07700900${String(100 + (n % 900))}` } : {}) };
+    const places = who.places ?? (airport ? { pickupPlaceId: AIRPORT.placeId, dropoffPlaceId: CITY.placeId } : { pickupPlaceId: CITY.placeId, dropoffPlaceId: NEWRY.placeId });
+    const labels = who.labels ? who.labels : airport
+      ? { pickupLabel: AIRPORT.label, dropoffLabel: CITY.label, isFromAirport: true, airportCode: "BFS", flightNumber: "TS1234" }
+      : { pickupLabel: CITY.label, dropoffLabel: NEWRY.label };
+    const build = (accepted) => ({
+      ...T,
+      ...(T.quoteTransactionId ? { quoteTransactionId: own.quoteTransactionId } : {}),
+      ...places,
+      smartJourneyOffer: who.offerToken,
+      quoteReceipt: q.json.quoteReceipt,
+      amount: q.json.amount,
+      acceptedFinalAmountGbp: accepted,
+      ...(who.replaces ? { supersedesCheckoutId: who.replaces } : {}),
+      booking: { ...T.booking, ...labels, passengers: 2, suitcases: 1, tripDate: day, tripTime: time, customerName: `Pilot Test ${label}`, customerEmail: email, ...own },
+    });
+    let accepted = round2((who.offerPrice ?? Math.round(q.json.amount)) + EXTRAS);
+    let r = await api("POST", "/payments", { body: build(accepted) });
+    if (r.status === 409 && r.json?.code === "fare_mismatch" && Number.isFinite(Number(r.json.serverAmountGbp))) {
+      accepted = Number(r.json.serverAmountGbp);
+      r = await api("POST", "/payments", { body: build(accepted) });
+    }
+    const ok = r.status === 200 && /^cs_test_/.test(String(r.json?.checkoutId));
+    const refused = r.status === 409 && (r.json?.code === "reservation_unavailable" || r.json?.code === "smart_journey_unavailable");
+    // HTTP 200 without a payment page: the existing owner-decision path (no payment taken). Its reason is kept.
+    const request = r.status === 200 && !ok;
+    const requestWhy = request ? [r.json?.shortNotice ? "owner decision request" : "", r.json?.blockingPeriodLabel || "", r.json?.underMinimumNotice ? "under minimum notice" : "", Array.isArray(r.json?.holdReasons) && r.json.holdReasons.length ? `reasons: ${r.json.holdReasons.join(", ")}` : "", r.json?.code ? `code ${r.json.code}` : "", r.json?.message ? String(r.json.message).slice(0, 120) : "", `fields: ${Object.keys(r.json ?? {}).slice(0, 14).join(",")}`].filter(Boolean).join("; ") : "";
+    return { ok, refused, request, requestWhy, json: r.json, status: r.status, code: r.json?.code ?? "", error: String(r.json?.error ?? "").slice(0, 160), checkoutId: ok ? r.json.checkoutId : "", amount: r.json?.amount ?? null, email, own, label, quote: q.json.amount };
+  };
+  const describe = (p) => (p.ok ? `payment page created (£${p.amount})` : p.refused ? `REFUSED: "${p.error}"` : p.request ? `NO PAYMENT PAGE, sent to the owner instead (${p.requestWhy})` : `HTTP ${p.status} ${p.code} ${p.error}`);
+  /** No payment page for the clashing customer, by either route (enforcement refusal, or the existing owner-decision path). */
+  const noPage = (p) => !p.ok && (p.refused || p.request);
+  const amend = async (paymentReference, customerEmail, change) => {
+    const r = await api("POST", "/paid-bookings/amend-schedule", { body: { paymentReference, customerEmail, ...change } });
+    return { status: r.status, accepted: r.status === 200 && r.json?.ok === true && r.json?.preview !== true, refusedForTime: r.status === 409 && r.json?.reason === "reservation_unavailable", reason: String(r.json?.reason ?? r.json?.error ?? "").slice(0, 140), message: String(r.json?.message ?? "").slice(0, 160) };
+  };
+  const amendText = (a) => (a ? (a.accepted ? "accepted" : `not accepted (HTTP ${a.status} ${a.reason})`) : "not run");
+
+  const payPage = async (checkoutId, tag, cardNumber) => {
+    const { context, seen } = await newContext(browser, server, phoneModel);
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000);
+    try {
+      await page.goto(`${LIVE_SITE}/pay/card/?checkout=${encodeURIComponent(checkoutId)}`);
+      const label = await payOnCardPage(page, cardNumber);
+      if (cardNumber === DECLINED_CARD) {
+        // A declined card: the customer stays on the card page with a message; nothing is confirmed.
+        await sleep(12_000);
+        const text = (await page.locator("main").first().innerText().catch(() => "")).replace(/\s+/g, " ");
+        const alert = await page.locator('[role="alert"]').first().innerText().catch(() => "");
+        return { ok: false, declined: true, stillOnCardPage: /\/pay\/card\//.test(page.url()), message: (alert || text).slice(0, 160), paymentReference: "" };
+      }
+      await page.waitForURL(/booking-confirmed/, { timeout: 90_000 });
+      await page.getByRole("heading", { name: /Thank You for Your Booking/i }).waitFor({ timeout: 60_000 });
+      for (let i = 0; i < 20 && !seen.confirms.some((c) => c.json?.paymentReference); i++) await sleep(500);
+      const confirm = seen.confirms.find((c) => c.json?.paymentReference)?.json ?? null;
+      return { ok: true, label, paymentReference: String(confirm?.paymentReference ?? "") };
+    } catch (error) {
+      await page.screenshot({ path: `${SHOTS}/${tag}-failed.png`, fullPage: true }).catch(() => undefined);
+      return { ok: false, error: error instanceof Error ? error.message.slice(0, 400) : String(error), paymentReference: "" };
+    } finally {
+      await context.close().catch(() => undefined);
+    }
+  };
+
+  /** The whole customer journey on the website, used once to capture the website's own payment request. */
+  const websiteJourney = async ({ day, time, name, email, tag }) => {
+    const { context, seen } = await newContext(browser, server, phoneModel);
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000);
+    try {
+      await page.goto(`${LIVE_SITE}/`, { waitUntil: "load" });
+      for (const [id, text, pick] of [["pickup", "Market Square Lisburn", /Lisburn/i], ["dropoff", "Hill Street Newry", /Newry/i]]) {
+        const input = page.locator("#" + id);
+        await input.fill(text);
+        const listbox = await input.getAttribute("aria-controls");
+        await page.locator(`[id="${listbox}"]`).getByRole("button").filter({ hasText: pick }).first().click();
+      }
+      const { setQuoteCount } = await import("./playwright-quote-count.mjs");
+      await setQuoteCount(page, "passengers", 2);
+      await setQuoteCount(page, "suitcases", 1);
+      await page.locator("#date").fill(day);
+      await page.locator("#time").fill(time);
+      await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click();
+      await page.getByRole("button", { name: /Continue (?:with|to booking)|BOOK THIS TRANSFER/i }).first().waitFor({ timeout: 60_000 });
+      const next = page.getByRole("button", { name: /Continue to booking/i }).first();
+      await next.evaluate((el) => el.scrollIntoView({ block: "center" }));
+      await next.click();
+      await page.locator("#name").waitFor();
+      // The no-automatic-keyboard rule (draft #1214): opening the booking step focuses no contact field.
+      const focusedContact = await page.evaluate(() => ["name", "mobile", "email"].includes(document.activeElement?.id ?? ""));
+      const full = page.locator("form").filter({ has: page.locator("#name") }).getByRole("button", { name: /Pay in Full Online/ });
+      if (await full.count()) await full.first().click();
+      const payBtn = page.getByRole("button", { name: /Pay £.*Confirm Booking/ }).first();
+      await payBtn.waitFor({ timeout: 30_000 });
+      await sleep(5000);
+      const offerCards = await page.locator("[data-smart-journey-offer]").count();
+      await page.locator("#name").fill(name);
+      await page.locator("#mobile").fill("07700900123");
+      await page.locator("#email").fill(email);
+      await page.getByRole("checkbox", { name: /I agree to the Terms/ }).check();
+      const ack = page.getByRole("checkbox", { name: "I confirm the updated price." });
+      if (await ack.count()) await ack.check();
+      await payBtn.click();
+      await page.waitForURL(/\/pay\/card\//, { timeout: 60_000 });
+      const sent = seen.payments.at(-1);
+      need(sent && typeof sent === "object", "the browser's payment request was not seen");
+      const checkoutId = new URL(page.url()).searchParams.get("checkout") || "";
+      need(/^cs_test_/.test(checkoutId), "the payment page is not a Stripe TEST session");
+      const label = await payOnCardPage(page);
+      await page.waitForURL(/booking-confirmed/, { timeout: 90_000 });
+      await page.getByRole("heading", { name: /Thank You for Your Booking/i }).waitFor({ timeout: 60_000 });
+      for (let i = 0; i < 20 && !seen.confirms.some((c) => c.json?.paymentReference); i++) await sleep(500);
+      const confirm = seen.confirms.find((c) => c.json?.paymentReference)?.json ?? null;
+      return { ok: true, offerCards, focusedContact, sent, checkoutId, label, paymentReference: String(confirm?.paymentReference ?? ""), email };
+    } catch (error) {
+      await page.screenshot({ path: `${SHOTS}/${tag}-failed.png`, fullPage: true }).catch(() => undefined);
+      return { ok: false, error: error instanceof Error ? error.message.slice(0, 500) : String(error) };
+    } finally {
+      await context.close().catch(() => undefined);
+    }
+  };
+
+  /** Why the older availability check sends a time to the owner (diagnosis only; nothing changes). */
+  const whyOwner = async (day, time) => {
+    const r = await api("POST", "/owner/smart-ops/evaluate", { owner: true, body: { tripDate: day, tripTime: time, pickupLabel: CITY.label, dropoffLabel: NEWRY.label, pickupLat: CITY.lat, pickupLng: CITY.lng, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, vehicle: "Saloon" } });
+    const d = r.json ?? {};
+    const pick = (o) => (o && typeof o === "object" ? Object.fromEntries(Object.entries(o).filter(([k]) => /status|reason|available|blocked|request|conflict|clash|explan|decision/i.test(k)).map(([k, v]) => [k, typeof v === "object" ? JSON.stringify(v).slice(0, 160) : v])) : {});
+    const strip = (o) => JSON.stringify(o, (k, v) => (/lat|lng|place|email|phone|mobile|name/i.test(k) ? undefined : v));
+    return `evaluate HTTP ${r.status}: ${JSON.stringify(pick(d.decision ?? d.availability ?? d)).slice(0, 300)} | full: ${strip(d).slice(0, 900)}`;
+  };
+  const section = async (name, fn) => {
+    try {
+      await fn();
+    } catch (error) {
+      record(`${name}: this part of the rehearsal stopped early`, "FAIL", error instanceof Error ? error.message.slice(0, 300) : String(error));
+    }
+  };
+  const entryOf = async (day, ref) => (ref ? (await claimsOn(day)).find((r) => r.stage === "confirmed" && r.paymentReference === ref) : null);
+  const span = (e) => (e ? `${londonTime(e.startMs)}–${londonTime(e.endMs)} (${Math.round((e.endMs - e.startMs) / 60_000)} min, driver "${e.driver}")` : "no entry");
+  const cancelBooking = (ref) => api("POST", "/bookings/refund", { owner: true, body: { paymentReference: ref, confirmOwnerKey: OWNER_KEY, actionKind: "cancel_no_refund", idempotencyKey: crypto.randomUUID(), reasonCategory: "other", ownerNotes: "Enforcement rehearsal (staging)" } });
+  let tail = null;
+
+  try {
+    mkdirSync(SHOTS, { recursive: true });
+    // ── Safety ──────────────────────────────────────────────────────────────────────────────
+    need(STAGING_WORKER.test(WORKER), "PREVIEW_WORKER_URL is not the isolated staging Worker. Nothing was done.");
+    need(OWNER_KEY.length >= 24, "The staging owner key is missing. Nothing was done.");
+    need(/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(TESTER) && !/@myairporttaxini\.co\.uk$/.test(TESTER), "The staging tester inbox is missing or a business mailbox. Nothing was done.");
+    for (const k of Object.keys(CONFIGS)) need(CONFIGS[k], `The "${k}" staging config is missing. Nothing was done.`);
+    const provider = await api("GET", "/payments/provider-status");
+    need(provider.json?.paymentProvider === "stripe-test" && /\(test\)$/.test(String(provider.json?.secretKey)), "The staging Worker is not on Stripe TEST keys. Nothing was done.");
+    record("Staging Worker only, Stripe test keys only", "PASS");
+
+    // ══ ENFORCE ══════════════════════════════════════════════════════════════════════════════
+    await deploy("enforce");
+    await waitFor("enforcement", async () => (await modeNow()) === EN_CHECK.enforce);
+    tail = startTail("enforce");
+    await sleep(15_000);
+    record("Deployed with enforcement on: the staging Worker reports reservations as enforced", "PASS", "mode: enforce");
+
+    const findPlace = async (q, re) => {
+      const list = await api("GET", `/addresses?q=${encodeURIComponent(q)}`);
+      const hit = (list.json?.suggestions ?? []).find((x) => re.test(`${x.label} ${x.mainText ?? ""}`));
+      need(hit?.id, `address search on staging found nothing for "${q}" (HTTP ${list.status})`);
+      const d = (await api("GET", `/addresses?id=${encodeURIComponent(hit.id)}`)).json ?? {};
+      need(Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lng)), `no coordinates for "${q}"`);
+      return { label: d.formattedAddress || d.address || hit.label, lat: Number(d.lat), lng: Number(d.lng), placeId: hit.id };
+    };
+    const pricing = await api("GET", "/owner/pricing", { owner: true });
+    need(pricing.status === 200 && pricing.json?.settings, `staging pricing: HTTP ${pricing.status}`);
+    if (!(Number(pricing.json.settings.profitability?.vehicleMpg) > 0)) {
+      const s = pricing.json.settings;
+      const saved = await api("POST", "/owner/pricing", { owner: true, noOrigin: true, body: { settings: { ...s, profitability: { ...(s.profitability ?? {}), vehicleMpg: 45 } }, expectedVersion: s.version, postcodeRulesEditorVersion: 2 } });
+      need(saved.status === 200, `staging pricing could not switch on server pricing: HTTP ${saved.status}`);
+    }
+    CITY = await findPlace("Market Square Lisburn", /Lisburn/i);
+    NEWRY = await findPlace("Hill Street Newry", /Newry/i);
+    AIRPORT = await findPlace("Belfast International Airport", /International/i).catch(() => null);
+
+    // Housekeeping (staging only): fictional bookings left by earlier rehearsal runs are cancelled, so their
+    // days are free again. Only bookings whose customer name starts with a test prefix are touched.
+    {
+      const listed = await api("GET", "/paid-bookings?mode=upcoming&pastDays=0&futureDays=180&limit=250", { owner: true });
+      const old = (listed.json?.bookings ?? []).filter((b) => /^(Pilot Test|Enforce Test|Watch-only Test|Watch-only Baseline)\b/.test(String(b.customerName ?? "")) && b.status !== "refunded" && b.operationalStatus !== "cancelled" && b.status !== "cancelled");
+      let cancelled = 0;
+      for (const b of old.slice(0, 120)) {
+        const r = await cancelBooking(b.paymentReference);
+        if (r.status === 200) cancelled++;
+      }
+      record("Housekeeping: earlier runs' fictional staging bookings cancelled", "INFO", `${cancelled} of ${old.length} (listing HTTP ${listed.status})`);
+    }
+
+    // Free test days (earlier runs' bookings stay in staging and are rightly protected).
+    const londonDay = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(ms));
+    const busy = new Set(((await api("GET", "/owner/smart-journey/journeys", { owner: true })).json?.journeys ?? []).map((j) => j.date));
+    for (let from = 13; from <= 175; from += 46) {
+      const held = await api("GET", `/owner/reservations?from=${isoDate(from)}&to=${isoDate(Math.min(from + 46, 176))}`, { owner: true });
+      need(held.status === 200, `the owner's ledger view: HTTP ${held.status}`);
+      for (const r of held.json?.reservations ?? []) {
+        if (r.stage === "released" || r.stage === "invalidated") continue;
+        for (let t = r.startMs - 3 * HOUR; t <= r.endMs + 3 * HOUR; t += HOUR) busy.add(londonDay(t));
+      }
+    }
+    const free = Array.from({ length: 160 }, (_, i) => isoDate(14 + i)).filter((d) => !busy.has(d));
+    const turn = free.length ? Math.floor(Date.now() / 60_000) % free.length : 0;
+    const D = [];
+    for (const d of [...free.slice(turn), ...free.slice(0, turn)]) {
+      if (D.length === 12) break;
+      const q = await api("POST", "/quote/calculate", { body: quoteBody(d, "10:00") });
+      if (q.status === 200 && q.json?.ok && typeof q.json.quoteReceipt === "string") D.push(d);
+    }
+    need(D.length === 12, `only ${D.length} free test days were found on staging`);
+
+    const PRICE_CASES = [["10:00", D[1], "10:00"], ["06:15", D[2], "06:15"], ["22:30", D[3], "22:30"]];
+    const priceTable = async () => {
+      const out = [];
+      for (const [, day, time] of PRICE_CASES) {
+        const q = await api("POST", "/quote/calculate", { body: quoteBody(day, time) });
+        out.push(q.status === 200 && q.json?.ok ? q.json.amount : `HTTP ${q.status}`);
+      }
+      return out;
+    };
+    const enforcedPrices = await priceTable();
+
+    server = await startStaticServer(OUT_DIR);
+    const pw = await import("playwright");
+    browser = await pw.chromium.launch();
+    phoneModel = pw.devices["iPhone 13"];
+
+    // 1. Normal booking on the website, enforced.
+    const A = await websiteJourney({ day: D[0], time: "10:00", name: "Pilot Test A", email: TESTER, tag: "a" });
+    need(A.ok, `the first website booking did not complete under enforcement: ${A.error}`);
+    const { checkoutReference: _ref, supersedesCheckoutId: _page, ...template } = A.sent;
+    void _ref;
+    void _page;
+    T = template;
+    EXTRAS = Number.isFinite(Number(A.sent.acceptedFinalAmountGbp) - Math.round(Number(A.sent.amount))) ? round2(Number(A.sent.acceptedFinalAmountGbp) - Math.round(Number(A.sent.amount))) : 0;
+    const aEntry = await entryOf(D[0], A.paymentReference);
+    record("Enforced: a normal website booking is quoted, paid with Stripe's test card and confirmed; its time is reserved once", A.ok && aEntry && A.offerCards === 0 ? "PASS" : "FAIL", `pay button "${A.label}"; Smart Journey cards: ${A.offerCards}; ledger: ${span(aEntry)}`);
+    record("Booking step opens with no contact field focused (no automatic keyboard)", A.focusedContact === false ? "PASS" : "FAIL", `contact field focused on arrival: ${A.focusedContact}`);
+
+    // ══ BELFAST–DUBLIN PILOT ══════════════════════════════════════════════════════════════════
+    const DUB = await findPlace("Dublin Airport", /Dublin Airport/i);
+    const CH = await findPlace("Belfast City Hall", /City Hall/i);
+    const GLEN = await findPlace("Glengormley", /Glengormley/i);
+    const at = (p) => ({ label: p.label, lat: p.lat, lng: p.lng });
+    const pilotQuoteBody = (day, time) => ({ ...quoteBody(day, time), pickupAddress: DUB.label, pickupLat: DUB.lat, pickupLng: DUB.lng, pickupPlaceId: DUB.placeId, dropoffAddress: CH.label, dropoffLat: CH.lat, dropoffLng: CH.lng, dropoffPlaceId: CH.placeId, fromAirport: true, airportCode: "DUB" });
+    const pilotPlaces = { places: { pickupPlaceId: DUB.placeId, dropoffPlaceId: CH.placeId }, labels: { pickupLabel: DUB.label, dropoffLabel: CH.label, isFromAirport: true, airportCode: "DUB", flightNumber: "EI3330" } };
+    const askOffer = async (body) => {
+      const q = await api("POST", "/quote/calculate", { body });
+      need(q.status === 200 && q.json?.ok && typeof q.json.quoteReceipt === "string", `quote: HTTP ${q.status} ${q.json?.reason ?? ""}`);
+      const o = await api("POST", "/quote/smart-journey", { owner: true, body: { quoteReceipt: q.json.quoteReceipt } });
+      return { q, offer: o.json?.offer ?? null, reason: String(o.json?.reason ?? (o.json?.offer ? "offer" : `HTTP ${o.status}`)) };
+    };
+    const pilotSet = (body) => api("POST", "/owner/smart-journey/pilot", { owner: true, body });
+    const pilotStop = (body = {}) => api("POST", "/owner/smart-journey/pilot/stop", { owner: true, body });
+    const jobs = [];
+    const addJob = async (day, time) => {
+      const r = await api("POST", "/owner/smart-journey/journeys", { owner: true, body: { kind: "external_booking", label: "Pilot rehearsal OTS job", externalSource: "ots", date: day, time, from: at(GLEN), to: at(DUB), confirmed: true } });
+      need(r.status === 201 && r.json?.journey?.id, `owner journey: HTTP ${r.status} ${JSON.stringify(r.json ?? {}).slice(0, 160)}`);
+      jobs.push(r.json.journey.id);
+      return r.json.journey.id;
+    };
+    const removeJob = (id) => api("DELETE", `/owner/smart-journey/journeys?id=${encodeURIComponent(id)}`, { owner: true });
+    const pilotPage = (day, label, found, extra = {}) => openPage(day, "11:00", label, { quote: found.q, offerToken: found.offer?.token, offerPrice: found.offer?.priceGbp, ...pilotPlaces, ...extra });
+    const enforcedNormal = await priceTable();
+
+    try {
+      const sj = await api("POST", "/owner/smart-journey/settings", { owner: true, body: { activated: true } });
+      need(sj.status >= 200 && sj.status < 300, `Smart Journey settings: HTTP ${sj.status}`);
+      const sw = await api("POST", "/owner/smart-journey/offers", { owner: true, body: { enabled: true } });
+      need(sw.status === 200, `offer switch (staging only): HTTP ${sw.status} ${JSON.stringify(sw.json ?? {}).slice(0, 160)}`);
+      await pilotStop({ resume: true });
+      await pilotSet({ enabled: false });
+
+      // P1. Pilot off: no offers anywhere.
+      await addJob(D[1], "07:00");
+      const off = await askOffer(pilotQuoteBody(D[1], "11:00"));
+      record("Pilot off: a Dublin Airport → Belfast quote that fits an empty drive gets the normal quote only", !off.offer && off.reason === "pilot_off" ? "PASS" : "FAIL", `offer: ${off.offer ? "yes" : "no"}; reason: ${off.reason}`);
+
+      // P2. Pilot on: offered on the corridor; Lisburn → Newry is not.
+      const on = await pilotSet({ enabled: true });
+      need(on.status === 200 && on.json?.pilotLive === true, `pilot on: HTTP ${on.status}`);
+      const cov = (await api("GET", "/owner/smart-journey/pilot", { owner: true })).json?.coverage;
+      record("Dashboard data: Belfast side, Dublin side and exclusions are listed in plain words", cov && cov.belfastSide.includes("Lisburn") && cov.dublinSide.length === 2 && cov.notIncluded.includes("Newry") === false && cov.notIncluded.includes("Banbridge") ? "PASS" : "FAIL", cov ? `Belfast side: ${cov.belfastSide.length} places; not included: ${cov.notIncluded.join(", ")}` : "no coverage");
+      const P2 = await askOffer(pilotQuoteBody(D[1], "11:00"));
+      record("Pilot on: a Dublin Airport → Belfast City Hall passenger on the empty drive home gets a pilot fare below the normal price", P2.offer && P2.offer.priceGbp < P2.q.json.amount ? "PASS" : "FAIL", P2.offer ? `normal £${P2.q.json.amount} → pilot £${P2.offer.priceGbp}; pickup ${P2.offer.pickupTime}` : `reason: ${P2.reason}`);
+      const newry = await askOffer(quoteBody(D[1], "11:00"));
+      record("Pilot on: a Lisburn → Newry quote (outside the corridor) gets the normal quote only", !newry.offer && /^outside_pilot/.test(newry.reason) ? "PASS" : "FAIL", `reason: ${newry.reason}`);
+
+      // P3. Paying a pilot fare with Stripe's test card.
+      await section("Paying a pilot fare", async () => {
+        need(P2.offer, "no pilot offer to pay");
+        const page = await pilotPage(D[1], "PILOT-1", P2);
+        need(page.ok, `page: ${describe(page)}`);
+        const paid = await payPage(page.checkoutId, "pilot-1");
+        const entry = paid.ok ? (await claimsOn(D[1])).find((r) => r.paymentReference === paid.paymentReference && r.stage === "confirmed") : null;
+        record("A pilot fare is paid with Stripe's test card at the pilot price and confirmed; its whole driver commitment is reserved", paid.ok && entry && Number(page.amount) < Number(P2.q.json.amount) + EXTRAS && Number(page.amount) >= P2.offer.priceGbp ? "PASS" : "FAIL", paid.ok ? `charged £${page.amount} (pilot £${P2.offer.priceGbp} + extras £${EXTRAS}); ledger: ${span(entry)}` : paid.error);
+        // An ordinary (non-pilot) booking cannot take that time.
+        const rival = await openPage(D[1], "12:00", "PILOT-rival");
+        record("Shared protection: an ordinary Lisburn → Newry booking cannot take the pilot booking's time", noPage(rival) ? "PASS" : "FAIL", describe(rival));
+      });
+
+      // P4. The source job is removed while a pilot page is open.
+      await section("Source job removed", async () => {
+        const job = await addJob(D[2], "07:00");
+        const f = await askOffer(pilotQuoteBody(D[2], "11:00"));
+        need(f.offer, `no offer: ${f.reason}`);
+        const page = await pilotPage(D[2], "PILOT-2", f);
+        need(page.ok, `page: ${describe(page)}`);
+        const before = (await claimsOn(D[2])).find((r) => r.checkoutId === page.checkoutId)?.stage;
+        const del = await removeJob(job);
+        await sleep(3000);
+        const after = (await claimsOn(D[2])).find((r) => r.checkoutId === page.checkoutId)?.stage;
+        const again = await pilotPage(D[2], "PILOT-2b", f);
+        record("Source job removed: the open pilot page stops holding the time, and the old offer link cannot start a new payment", before === "held" && del.status === 200 && after === "invalidated" && noPage(again) ? "PASS" : "FAIL", `hold before: ${before}; owner delete HTTP ${del.status}; hold after: ${after}; reopening: ${describe(again)}`);
+      });
+
+      // P5/P6. Emergency stop: existing links refused, a payment already in progress honoured.
+      await section("Emergency stop", async () => {
+        await addJob(D[3], "07:00");
+        await addJob(D[4], "07:00");
+        const link = await askOffer(pilotQuoteBody(D[3], "11:00"));
+        const inflight = await askOffer(pilotQuoteBody(D[4], "11:00"));
+        need(link.offer && inflight.offer, `offers: ${link.reason} / ${inflight.reason}`);
+        const paying = await pilotPage(D[4], "PILOT-4", inflight);
+        need(paying.ok, `page: ${describe(paying)}`);
+        const t0 = Date.now();
+        const stop = await pilotStop();
+        const stopMs = Date.now() - t0;
+        const fresh = await askOffer(pilotQuoteBody(D[3], "11:00"));
+        const old = await pilotPage(D[3], "PILOT-3", link);
+        const paid = await payPage(paying.checkoutId, "pilot-4");
+        record(`Emergency stop (${stopMs} ms): no new pilot fares; an existing offer link cannot start a payment; a customer already paying is honoured and confirmed`, stop.status === 200 && !fresh.offer && fresh.reason === "pilot_stopped" && noPage(old) && paid.ok ? "PASS" : "FAIL", `new quote: ${fresh.reason}; old link: ${describe(old)}; in-progress payment: ${paid.ok ? "confirmed" : paid.error}`);
+        const relit = await pilotSet({ enabled: true });
+        record("Switching the pilot on again does not lift the emergency stop", relit.json?.pilotLive === false ? "PASS" : "FAIL", `pilotLive after 'on': ${relit.json?.pilotLive}`);
+        const resumed = await pilotStop({ resume: true });
+        record("Lifting the stop is a separate, deliberate step", resumed.status === 200 && resumed.json?.settings?.emergencyStop === false ? "PASS" : "FAIL", `HTTP ${resumed.status}`);
+      });
+
+      // P7. Premium dates: no pilot fare when a surcharge above 0% applies.
+      await section("Premium dates", async () => {
+        const rules = (pricing.json?.settings?.specialDateFares ?? []).filter((r) => r.enabled && Number(r.rate) > 0 && r.direction === "all");
+        const inRange = (d) => rules.some((r) => { const k = r.annual ? d.slice(5) : d; const s0 = r.annual ? r.start.slice(5, 10) : r.start.slice(0, 10); const e0 = r.annual ? r.end.slice(5, 10) : r.end.slice(0, 10); return s0 <= e0 ? k >= s0 && k <= e0 : k >= s0 || k <= e0; });
+        const day = Array.from({ length: 170 }, (_, i) => isoDate(3 + i)).find(inRange);
+        if (!day) return record("Premium dates", "INFO", "staging has no all-journeys surcharge date in the next 170 days to test against");
+        await addJob(day, "07:00");
+        const f = await askOffer(pilotQuoteBody(day, "11:00"));
+        record(`Premium date (${day}): the surcharged normal quote stands, no pilot fare`, !f.offer && f.reason === "premium_date" ? "PASS" : "FAIL", `reason: ${f.reason}`);
+      });
+
+      // P8. Report.
+      await section("Report", async () => {
+        const r = await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(0)}&to=${isoDate(178)}`, { owner: true });
+        const rep = r.json?.report;
+        record("Pilot report: offers made, bookings, extra revenue, extra miles and empty miles carrying a passenger", r.status === 200 && rep && rep.offersGenerated >= 4 && rep.acceptedBookings >= 2 && rep.additionalRevenueGbp > 0 ? "PASS" : "FAIL", rep ? `offers ${rep.offersGenerated}, booked ${rep.acceptedBookings}, revenue £${rep.additionalRevenueGbp}, extra miles ${rep.extraMiles}, empty miles used ${rep.emptyMilesSaved}, contribution £${rep.estimatedContributionGbp}` : `HTTP ${r.status}`);
+      });
+
+      // P9. Normal prices identical with the pilot on.
+      const pilotOnNormal = await priceTable();
+      record("Normal instant quotes are identical with the pilot on and off", JSON.stringify(pilotOnNormal) === JSON.stringify(enforcedNormal) ? "PASS" : "FAIL", `off ${JSON.stringify(enforcedNormal)} vs on ${JSON.stringify(pilotOnNormal)}`);
+    } finally {
+      // Staging clean-up: pilot off, offers off, rehearsal jobs removed (the workflow then redeploys watch-only).
+      await pilotSet({ enabled: false }).catch(() => undefined);
+      await api("POST", "/owner/smart-journey/offers", { owner: true, body: { enabled: false } }).catch(() => undefined);
+      for (const id of jobs) await removeJob(id).catch(() => undefined);
+      record("Staging clean-up: pilot off, offers off, rehearsal jobs removed", "INFO", `${jobs.length} jobs`);
+    }
+  } catch (error) {
+    record(error instanceof Stop ? "Stopped safely" : "Unexpected error", "FAIL", error instanceof Error ? error.message.slice(0, 600) : String(error));
+  } finally {
+    stopTail(tail);
+    await browser?.close().catch(() => undefined);
+    server?.server?.close?.();
+    const logs = finishedLogs.join("\n");
+    const refusals = (logs.match(/\[reservations\] enforce [^\n"\\]{0,200}/g) ?? []).length;
+    record("Worker log: enforcement refusals logged", "INFO", String(refusals));
+    const summary = `${results.filter((r) => r.outcome === "PASS").length} PASS, ${results.filter((r) => r.outcome === "FAIL").length} FAIL, ${results.filter((r) => r.outcome === "INFO").length} INFO`;
+    console.log(`\n${summary}`);
+    if (process.env.GITHUB_STEP_SUMMARY) {
+      appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Belfast–Dublin pilot rehearsal (isolated staging, Stripe test mode)\n\n${summary}\n\n| Result | Check | Detail |\n|---|---|---|\n${results.map((r) => `| ${r.outcome} | ${r.name.replace(/\|/g, "/")} | ${r.detail.replace(/\|/g, "/").slice(0, 600)} |`).join("\n")}\n`);
+    }
+    process.exitCode = results.some((r) => r.outcome === "FAIL") ? 1 : 0;
+    // Never wait on a leftover child process or socket after the report is written (run 3 hung 85 minutes).
+    setTimeout(() => process.exit(process.exitCode), 2000).unref?.();
+    setTimeout(() => process.exit(process.exitCode), 2000);
+  }
+}
+
+// Whole-run limit: report and stop well before the workflow's 90-minute limit, so results are never lost.
+setTimeout(() => {
+  console.log("FAIL       Whole-run time limit (75 minutes) reached — the rehearsal stopped; staging is redeployed on watch-only by the workflow");
+  process.exit(1);
+}, 75 * 60_000).unref();
+main();
