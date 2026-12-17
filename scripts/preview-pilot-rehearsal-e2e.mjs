@@ -886,6 +886,7 @@ async function main() {
     const removeJob = (id) => api("DELETE", `/owner/smart-journey/journeys?id=${encodeURIComponent(id)}`, { owner: true });
     const pilotPage = (day, label, found, extra = {}) => openPage(day, "11:00", label, { quote: found.q, offerToken: found.offer?.token, offerPrice: found.offer?.priceGbp, ...pilotPlaces, ...extra });
     const enforcedNormal = await priceTable();
+    const displayedBefore = (await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(0)}&to=${isoDate(178)}`, { owner: true })).json?.report?.offersDisplayed ?? 0;
 
     try {
       const sj = await api("POST", "/owner/smart-journey/settings", { owner: true, body: { activated: true } });
@@ -1119,8 +1120,12 @@ async function main() {
 
       // P8. Report.
       await section("Report", async () => {
+        const before = displayedBefore;
         const r = await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(0)}&to=${isoDate(178)}`, { owner: true });
         const rep = r.json?.report;
+        // The two mobile journeys showed the pilot card on screen: both must be counted as displayed; offers fetched
+        // only through the API (never shown) must not be.
+        record("Pilot report: offers displayed to customers come only from the customer's screen", rep && rep.offersDisplayed - before === 2 ? "PASS" : "FAIL", rep ? `displayed this run ${rep.offersDisplayed - before} (expected 2: the two mobile journeys); generated ${rep.offersGenerated}` : `HTTP ${r.status}`);
         record("Pilot report: offers made, bookings, extra revenue, extra miles and empty miles carrying a passenger", r.status === 200 && rep && rep.offersGenerated >= 5 && rep.acceptedBookings >= 2 && rep.additionalRevenueGbp > 0 ? "PASS" : "FAIL", rep ? `offers ${rep.offersGenerated}, booked ${rep.acceptedBookings}, revenue £${rep.additionalRevenueGbp}, extra miles ${rep.extraMiles}, empty miles used ${rep.emptyMilesSaved}, contribution £${rep.estimatedContributionGbp}` : `HTTP ${r.status}`);
       });
 
