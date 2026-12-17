@@ -32,6 +32,7 @@ import { resolveDublinTollAllowance, type DublinTollAllowance } from "../shared/
 import { buildOwnerFareBreakdown } from "../../../src/lib/owner-fare-breakdown";
 import { emptyRunPreviewForced, evaluateEmptyRunSafely } from "./empty-run-handlers";
 import { buildEmptyRunPriceSnapshot, type EmptyRunPriceSnapshot } from "../shared/empty-run-record";
+import { noteDriveChargeMiss, type DriveChargeMonitorEnv } from "./drive-charge-monitor";
 import { resolveJourneyAirportFees } from "../shared/airport-fixed-costs";
 import { signQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
 import { isProfitabilityProtectionActive } from "../../../src/lib/owner-profitability-settings";
@@ -268,7 +269,8 @@ export async function handleQuoteCalculateRequest(
     TRACKING_STORE?: KVNamespace;
     CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE?: string;
     QUOTE_RECEIPT_SECRET?: string;
-  },
+  } & DriveChargeMonitorEnv,
+  ctx?: Pick<ExecutionContext, "waitUntil">,
 ): Promise<Response> {
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders(origin) });
@@ -593,6 +595,8 @@ export async function handleQuoteCalculateRequest(
       message: "Choose the pickup date and time for your event venue collection to see the fixed fare." }, 422, origin);
   }
   let appliedPositioningChargeGbp = 0;
+  let driveChargeReason: Parameters<typeof noteDriveChargeMiss>[2] = null;
+  let quoteInput: Parameters<typeof calculateAuthoritativeWebsiteQuote>[0] | undefined;
   let appliedTollAllowance: DublinTollAllowance | undefined;
   let profitabilityApplied = false;
 
@@ -664,6 +668,7 @@ export async function handleQuoteCalculateRequest(
       dropoff: serverDropoff,
     });
     appliedPositioningChargeGbp = positioning.chargeGbp;
+    driveChargeReason = positioning.reason;
     // Dublin tolls (M1 / Port Tunnel / M50) on address-to-address jobs only.
     appliedTollAllowance = airportCode
       ? undefined
@@ -679,7 +684,7 @@ export async function handleQuoteCalculateRequest(
           returnDate: schedule.returnDate,
           returnTime: schedule.returnTime,
         });
-    result = calculateAuthoritativeWebsiteQuote({
+    result = calculateAuthoritativeWebsiteQuote(quoteInput = {
       positioningChargeGbp: positioning.chargeGbp,
       // Server-resolved coordinates only (null when the Worker did not route).
       corridorEndpoints: { pickup: serverPickup, dropoff: serverDropoff },
@@ -821,6 +826,17 @@ export async function handleQuoteCalculateRequest(
             : undefined,
       };
     }
+  }
+
+  if (result.ok && !ownerMode) {
+    // Derry corridor and fixed postcode fares never include the charge, so nothing is missing from them.
+    noteDriveChargeMiss(env, ctx, driveChargeReason, airportCode ? "airport" : "address", () => {
+      const fare = (extra: number) => {
+        const priced = calculateAuthoritativeWebsiteQuote({ ...quoteInput!, positioningChargeGbp: extra });
+        return priced.ok ? priced.amount : null;
+      };
+      return fare(1) !== fare(0);
+    });
   }
 
   const miles = Math.round(drivingMilesFromKm(routeMetrics.distanceKm) * 10) / 10;
