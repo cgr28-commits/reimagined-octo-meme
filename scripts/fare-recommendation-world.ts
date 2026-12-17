@@ -16,6 +16,8 @@ export const world = {
   clock: Date.parse("2026-12-16T12:00:00Z"),
   routesDown: false,
   homeRoutesDown: false,
+  /** Multiplies every road distance, so a remembered route can be told from a new one. */
+  roadFactor: 1,
   /** Runs once, just before the next road route is answered. */
   onNextRoute: null as (() => void) | null,
 };
@@ -59,7 +61,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (world.routesDown) return new Response("down", { status: 503 });
     const [a, b] = decodeURIComponent(url.pathname).split("/driving/")[1]!.split(";").map((p) => p.split(",").map(Number));
     if (world.homeRoutesDown && [a, b].some((p) => Math.abs(p![1]! - 54.66598) < 1e-4)) return Response.json({ code: "NoRoute", routes: [] });
-    const km = Math.hypot((a![1]! - b![1]!) * 111, (a![0]! - b![0]!) * 111 * Math.cos((54.5 * Math.PI) / 180)) * 1.25;
+    const km = Math.hypot((a![1]! - b![1]!) * 111, (a![0]! - b![0]!) * 111 * Math.cos((54.5 * Math.PI) / 180)) * 1.25 * world.roadFactor;
     return Response.json({ code: "Ok", routes: [{ distance: km * 1000, duration: km * 50 }] });
   }
   externalWrites.push(`${request.method} ${url.origin}${url.pathname}`);
