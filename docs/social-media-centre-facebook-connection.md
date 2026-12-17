@@ -257,7 +257,7 @@ It has not been added to the website or to your Facebook Page. Those are public 
 
 ## About the pictures
 
-They come from the dashboard's own code, run in an isolated test with a stand-in for Facebook (iPhone 15 Pro size, Safari's engine; run 50138821041, 52 of 52 browser checks). The alerts behind pictures 8 to 11 were raised by the real automatic check against that stand-in and recorded by the test. Nothing was sent.
+They come from the dashboard's own code, run in an isolated test with a stand-in for Facebook (iPhone 15 Pro size, Safari's engine; run 50143906879, 61 of 61 browser checks). The alerts behind pictures 8 to 11 were raised by the real automatic check against that stand-in and recorded by the test. Nothing was sent.
 
 There are no pictures of Meta's or Cloudflare's own screens, because those screens show keys. If a name on Meta's screen doesn't match this guide, stop and tell me what you see.
 
