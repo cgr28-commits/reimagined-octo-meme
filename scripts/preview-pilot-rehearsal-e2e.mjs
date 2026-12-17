@@ -57,12 +57,17 @@ const need = (c, m) => {
   if (!c) throw new Stop(m);
 };
 
+// Which Cloudflare location answered each request (the last part of the cf-ray header). Staging's settings and
+// the owner's journeys live in KV, where a change shows at once only at the location that made it.
+const COLOS = new Map();
 async function api(method, route, { body, owner, noOrigin, headers: extra } = {}) {
   const headers = noOrigin ? { Accept: "application/json" } : { Accept: "application/json", Origin: SITE_ORIGIN };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (owner) headers["X-Owner-Key"] = OWNER_KEY;
   if (extra) Object.assign(headers, extra);
   const r = await fetch(`${WORKER}${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const colo = String(r.headers.get("cf-ray") ?? "").split("-").pop() || "?";
+  COLOS.set(colo, (COLOS.get(colo) ?? 0) + 1);
   const text = await r.text();
   let json = null;
   try {
@@ -70,7 +75,7 @@ async function api(method, route, { body, owner, noOrigin, headers: extra } = {}
   } catch {
     json = null;
   }
-  return { status: r.status, json };
+  return { status: r.status, json, colo };
 }
 
 function startStaticServer(root) {
@@ -876,14 +881,34 @@ async function main() {
     const pilotSet = (body) => api("POST", "/owner/smart-journey/pilot", { owner: true, body });
     const pilotStop = (body = {}) => api("POST", "/owner/smart-journey/pilot/stop", { owner: true, body });
     const jobs = [];
+    const jobWaits = [];
+    let jobsNeverSeen = 0;
     let satFit = null;
     const addJob = async (day, time) => {
       const r = await api("POST", "/owner/smart-journey/journeys", { owner: true, body: { kind: "external_booking", label: "Pilot rehearsal OTS job", externalSource: "ots", date: day, time, from: at(GLEN), to: at(DUB), confirmed: true } });
       need(r.status === 201 && r.json?.journey?.id, `owner journey: HTTP ${r.status} ${JSON.stringify(r.json ?? {}).slice(0, 160)}`);
       jobs.push(r.json.journey.id);
+      // KV answers from each location's cache for up to 60 s and takes one write a second per key. Asking for an
+      // offer within a second of adding the job (as this script did) can be answered from a diary without it.
+      // Wait until the diary this location serves shows the job (17 Dec evening runs).
+      const t0 = Date.now();
+      let seen = false;
+      while (Date.now() - t0 < 75_000) {
+        const dia = await api("GET", `/owner/smart-journey/diary?from=${day}&to=${day}`, { owner: true });
+        if (dia.status === 200 && (dia.json?.segments ?? []).some((x) => x.type === "commitment" && x.commitment?.kind === "external_booking" && x.commitment?.date === day && x.commitment?.time === time)) { seen = true; break; }
+        await sleep(2500);
+      }
+      const waited = Date.now() - t0;
+      jobWaits.push(waited);
+      if (!seen) jobsNeverSeen++;
+      if (waited < 1300) await sleep(1300 - waited);
       return r.json.journey.id;
     };
-    const removeJob = (id) => api("DELETE", `/owner/smart-journey/journeys?id=${encodeURIComponent(id)}`, { owner: true });
+    const removeJob = async (id) => {
+      const r = await api("DELETE", `/owner/smart-journey/journeys?id=${encodeURIComponent(id)}`, { owner: true });
+      await sleep(1300);
+      return r;
+    };
     const pilotPage = (day, label, found, extra = {}) => openPage(day, "11:00", label, { quote: found.q, offerToken: found.offer?.token, offerPrice: found.offer?.priceGbp, ...pilotPlaces, ...extra });
     const enforcedNormal = await priceTable();
     const displayedBefore = (await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(0)}&to=${isoDate(178)}`, { owner: true })).json?.report?.offersDisplayed ?? 0;
@@ -1015,7 +1040,9 @@ async function main() {
         record("Ordinary surcharge, weekday: the pilot quote above got a pilot fare" + (sur(P2) > 0 ? " while carrying the ordinary surcharge" : " (staging applies no weekday daytime surcharge)"), P2.offer ? "PASS" : "FAIL", `normal £${P2.q.json.amount} incl. surcharge £${sur(P2)} (premiumApplied: ${P2.q.json?.premiumApplied}) → pilot £${P2.offer?.priceGbp ?? "none"}`);
         const isSat = (d) => new Date(`${d}T12:00:00Z`).getUTCDay() === 6;
         const notSeason = (d) => { const md = d.slice(5); return !(md >= "12-14" || md <= "01-03"); };
-        const satDays = Array.from({ length: 170 }, (_, i) => isoDate(14 + i)).filter((d) => isSat(d) && notSeason(d)).slice(0, 6);
+        // Clean Saturdays first (earlier runs' practice bookings sit on the first few Saturdays of the year).
+        const cleanSats = free.filter((d) => isSat(d) && notSeason(d) && !D.includes(d));
+        const satDays = [...cleanSats, ...Array.from({ length: 170 }, (_, i) => isoDate(14 + i)).filter((d) => isSat(d) && notSeason(d) && !cleanSats.includes(d))].slice(0, 6);
         let sat = null;
         const tried = [];
         for (const d of satDays) {
@@ -1039,12 +1066,14 @@ async function main() {
       // P7d. Booking amendments that cost more: the new time is held 45 minutes and the top-up payment page
       // expires after 30 (Stripe's own expiry is read back from the Stripe sandbox afterwards, see #1208).
       await section("Amendment top-up page", async () => {
-        const TU = await openPage(D[7], "16:00", "TU");
+        // Its own clean day: D[7] is also a candidate for the emergency-stop bookings, which then hold the afternoon.
+        const dayTU = free.filter((x) => !D.includes(x) && new Date(`${x}T12:00:00Z`).getUTCDay() !== 6).slice(-2)[0] ?? D[7];
+        const TU = await openPage(dayTU, "16:00", "TU");
         const payTU = TU.ok ? await payPage(TU.checkoutId, "tu") : { ok: false, error: describe(TU) };
         need(payTU.ok, `booking: ${payTU.error}`);
         const r = await api("POST", "/paid-bookings/amend-schedule", { body: { paymentReference: payTU.paymentReference, customerEmail: TU.email, dropoffLabel: "Dublin Airport, Co. Dublin, Ireland" } });
         await sleep(3000);
-        const hold = (await claimsOn(D[7])).find((x) => x.stage === "held" && String(x.idempotencyKey ?? "").startsWith(`paid:${payTU.paymentReference}:`));
+        const hold = (await claimsOn(dayTU)).find((x) => x.stage === "held" && String(x.idempotencyKey ?? "").startsWith(`paid:${payTU.paymentReference}:`));
         const holdMin = hold?.expiresAtMs ? Math.round((hold.expiresAtMs - hold.createdAtMs) / 60_000) : null;
         const payableMin = hold?.payableUntilMs ? Math.round((hold.payableUntilMs - hold.createdAtMs) / 60_000) : null;
         const pageId = String(r.json?.checkoutId ?? "");
@@ -1120,7 +1149,7 @@ async function main() {
         const onQ = await quoteTimes(5);
         const notEl = await askOffer(quoteBody(D[6], "14:00"));
         // A day that has a fit (found above), so the eligible timings include a real offer.
-        const dayE = satFit?.d ?? isoDate(160);
+        const dayE = satFit?.d ?? free.filter((x) => !D.includes(x)).slice(-1)[0] ?? isoDate(160);
         if (!satFit) await addJob(dayE, "07:00");
         const e1 = await askOffer(pilotQuoteBody(dayE, "11:00"));
         const e2 = await askOffer(pilotQuoteBody(dayE, "11:00"));
@@ -1153,6 +1182,8 @@ async function main() {
       const mine = ((await api("GET", "/owner/short-notice", { owner: true }).catch(() => ({ json: null }))).json?.bookings ?? []).filter((r) => /^Pilot Test\b/.test(String(r?.booking?.customerName ?? "")));
       for (const r of mine) await api("POST", "/owner/short-notice/remove-from-dashboard", { owner: true, body: { reference: r.reference } }).catch(() => undefined);
       record("Staging clean-up: pilot off, offers off, rehearsal jobs removed", "INFO", `${jobs.length} jobs`);
+      const waitsSorted = [...jobWaits].sort((x, y) => x - y);
+      record("Practice jobs: how long a newly added job took to show in the diary, and which Cloudflare locations answered", "INFO", `${jobWaits.length} added; median ${waitsSorted[Math.floor(waitsSorted.length / 2)] ?? "?"} ms, longest ${waitsSorted[waitsSorted.length - 1] ?? "?"} ms; not seen within 75 s: ${jobsNeverSeen}; locations (requests): ${[...COLOS].map(([k, v]) => `${k} ${v}`).join(", ")}`);
     }
   } catch (error) {
     record(error instanceof Stop ? "Stopped safely" : "Unexpected error", "FAIL", error instanceof Error ? error.message.slice(0, 600) : String(error));
