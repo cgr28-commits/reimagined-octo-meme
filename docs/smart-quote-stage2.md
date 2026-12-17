@@ -126,12 +126,28 @@ About the same as one website quote per journey. Event, Business Class and golf 
 tap. Address lookups use the existing Google key, so they count towards its usage. An open dashboard with a card on it
 also makes one small status request every half minute.
 
+## Proving the fares before switch-on
+
+`OWNER_FARE_RECOMMENDATIONS` has three positions: `"0"` off, `"check"`, `"1"` on. At `"check"` the feature is still off: no
+enquiry is read, no card is shown and nothing can be saved. One owner-only panel appears under Enquiries, "Check recommended
+fares against the website". It prices 12 trips between public places on the live server. The recommended fare goes first, so it
+does its own address and route look-ups. The website is then asked as a customer's browser asks it, with no owner key.
+A match needs the same price to the penny and the same mileage. A failed look-up counts as not matched. Vehicles the owner
+prices on request have no website price, and the panel says so.
+
+Each position is a separate owner decision. Going from `"0"` to `"check"` and to `"1"` are one-line changes, each undone the same way.
+
+Before that, on 17 Dec 2026, the feature's code was run privately with the owner's live settings. Every address and route it
+asked for was answered by the live address search and the public road router. 35 of 35 trips matched the live website on
+price and mileage.
+
 ## Before it is ever switched on
 
 1. Owner approval to merge and, separately, to switch on. Merging to `main` deploys the Worker and the website.
 2. A run on isolated staging with the real flag and real owner and driver keys, using made-up enquiries of every kind.
 3. A look at it on the owner's own iPhone.
-4. #1213 and #1216 checked again on whatever `main` is by then.
+4. The comparison above on the live server, at `"check"`, with every priced trip matching.
+5. #1213 and #1216 checked again on whatever `main` is by then.
 
 ## Known limits
 

@@ -4,8 +4,10 @@
  *   GET  /owner/fare-recommendation/status     is it switched on?
  *   POST /owner/fare-recommendation            price an enquiry (read-only)
  *   POST /owner/fare-recommendation/decision   save the owner's private price (approve / amend / clear)
+ *   GET, POST /owner/fare-recommendation/check  price a trip that isn't an enquiry, to compare with the website
  *
- * - OFF (404) unless OWNER_FARE_RECOMMENDATIONS = "1".
+ * - OFF (404) unless OWNER_FARE_RECOMMENDATIONS = "1". "check" opens the comparison route alone: no enquiry is
+ *   read, no card is shown and nothing can be saved, so the fares can be proved on the live server before switch-on.
  * - Owner key in the header only, and only when a separate owner key is set up. No customer or driver
  *   route returns any of this.
  * - Every fare is the website's: priceWithMainQuoteTool (the live calculator with the live dashboard
@@ -32,6 +34,7 @@ import {
   parseRecommendationOverrides,
   RECOMMENDATION_SOURCES,
   RECOMMENDATION_VEHICLE_LABELS,
+  RECOMMENDATION_VEHICLES,
   resolveRecommendationInputs,
   type FareDecisionInput,
   type FareDecisionRecord,
@@ -43,6 +46,7 @@ import {
   type RecommendationVehicle,
   type ResolvedRecommendationParty,
 } from "../shared/fare-recommendation";
+import type { BookingJobRecord } from "../shared/booking-job";
 import { roundGbp } from "../shared/gbp";
 import { airportVisitKey, listTerminalAccessVisits, quoteAirportAccessCharges, quoteOptionalMeetGreet, type AirportAccessChoice } from "../shared/meet-greet";
 import { resolvePaymentAirportContextFromAddresses } from "../shared/open-website-payment-fares";
@@ -71,12 +75,32 @@ type LivePricing = StoredOwnerPricingSettings & { eventVenuePickups?: EventVenue
 export type FareRecommendationEnv = BespokeQuoteEnv &
   MainQuoteEnv & { TRACKING_STORE?: KVNamespace; OWNER_FARE_RECOMMENDATIONS?: string; EVENTS_HUB_PUBLIC?: string };
 
-const ROUTE = /^\/(?:api\/)?owner\/fare-recommendation(?:\/(status|decision))?\/?$/;
+const ROUTE = /^\/(?:api\/)?owner\/fare-recommendation(?:\/(status|decision|check))?\/?$/;
 export function isFareRecommendationPath(pathname: string): boolean {
   return ROUTE.test(pathname);
 }
 export function fareRecommendationsEnabled(env: Pick<FareRecommendationEnv, "OWNER_FARE_RECOMMENDATIONS">): boolean {
   return env.OWNER_FARE_RECOMMENDATIONS === "1";
+}
+
+/** A comparison trip. Everything is checked here because it doesn't come from a saved enquiry. */
+function checkTrip(body: Record<string, unknown>): BookingJobRecord | null {
+  const t = (v: unknown, max = 200) => (typeof v === "string" && v.trim() && v.length <= max ? v.trim() : null);
+  const day = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
+  const time = (v: unknown) => (typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null);
+  const pickupLabel = t(body.pickup), dropoffLabel = t(body.dropoff), tripDate = day(body.date), tripTime = time(body.time);
+  const returnJourney = body.returnDate !== undefined || body.returnTime !== undefined;
+  const returnDate = day(body.returnDate), returnTime = time(body.returnTime);
+  const vehicle = RECOMMENDATION_VEHICLES.find((v) => v === body.vehicle);
+  const whole = (v: unknown, least: number) => typeof v === "number" && Number.isInteger(v) && v >= least && v <= 7;
+  if (!pickupLabel || !dropoffLabel || !tripDate || !tripTime || !vehicle || !whole(body.passengers, 1) || !whole(body.suitcases, 0)) return null;
+  if (returnJourney && (!returnDate || !returnTime)) return null;
+  return {
+    id: "FARE-CHECK", createdAt: "", status: "awaiting_payment", kind: "booking-request", customerName: "", customerMobile: "", tripLabel: "",
+    pickupLabel, dropoffLabel, pickupPlaceId: t(body.pickupPlaceId) ?? undefined, dropoffPlaceId: t(body.dropoffPlaceId) ?? undefined,
+    tripDate, tripTime, returnJourney, ...(returnJourney ? { returnDate: returnDate!, returnTime: returnTime! } : {}),
+    passengers: body.passengers as number, suitcases: body.suitcases as number, vehicle: VEHICLE_TYPE[vehicle], isAirportTrip: false,
+  } as BookingJobRecord;
 }
 
 const VEHICLE_TYPE: Record<RecommendationVehicle, string> = {
@@ -550,7 +574,8 @@ export async function handleFareRecommendationRoute(
   };
   const url = new URL(request.url);
   const sub = ROUTE.exec(url.pathname)?.[1] ?? "";
-  if (!fareRecommendationsEnabled(env)) return respond({ error: "Not found" }, 404);
+  const checkOnly = sub === "check" && env.OWNER_FARE_RECOMMENDATIONS === "check";
+  if (!fareRecommendationsEnabled(env) && !checkOnly) return respond({ error: "Not found" }, 404);
   if (url.searchParams.has("key")) return respond({ error: "Send the owner key in the X-Owner-Key header, not the URL." }, 400);
   if (!ownerAuthorized(request, env)) return respond({ error: "Unauthorized — owner access required." }, 401);
   // Elsewhere the driver key stands in for a missing owner key. Never here.
@@ -558,7 +583,18 @@ export async function handleFareRecommendationRoute(
     return respond({ error: "Recommended fares need a separate owner key.", code: "owner_key_required" }, 403);
   }
   if (sub === "status") return request.method === "GET" ? respond({ ok: true, enabled: true }) : respond({ error: "Method not allowed" }, 405);
+  if (sub === "check" && request.method === "GET") return respond({ ok: true });
   if (request.method !== "POST") return respond({ error: "Method not allowed" }, 405);
+  if (sub === "check") {
+    const asked = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const trip = asked && typeof asked === "object" ? checkTrip(asked) : null;
+    if (!trip) return respond({ error: "Enter a complete trip." }, 400);
+    const r = await recommendFare(enquiryFromBookingJob(trip), { airportAccess: "free" }, env, request, now);
+    return respond({
+      ok: true, status: r.status, missing: r.missing, recommendedFareGbp: r.recommendedFareGbp, pricingVersion: r.pricingVersion,
+      journeys: r.journeys.map((j) => ({ calculatorFareGbp: j.calculatorFareGbp, routeMiles: j.routeMiles, lines: j.lines })),
+    });
+  }
   if (!env.TRACKING_STORE || !env.BESPOKE_QUOTE_COORDINATOR) return respond({ error: "Storage is not configured" }, 503);
 
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
