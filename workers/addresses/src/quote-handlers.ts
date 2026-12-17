@@ -27,7 +27,7 @@ import type { VehicleType } from "../../../src/lib/data";
 import { ownerAuthorized } from "./driver-auth";
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
 import { applyProfitabilityProtection } from "./profitability";
-import { isPositioningChargeActive, resolvePositioningChargeGbp } from "./positioning-charge";
+import { isPositioningChargeActive, resolvePositioningChargeGbp, type PositioningChargeResult } from "./positioning-charge";
 import { resolveDublinTollAllowance, type DublinTollAllowance } from "../shared/dublin-tolls";
 import { buildOwnerFareBreakdown } from "../../../src/lib/owner-fare-breakdown";
 import { emptyRunPreviewForced, evaluateEmptyRunSafely } from "./empty-run-handlers";
@@ -257,6 +257,23 @@ export async function resolveProtectedQuoteRoute(input: {
   return promise;
 }
 
+/**
+ * In-process callers only (private recommended fares). Attached to the caller's own env object, never read
+ * from a request. The public route attaches nothing, so its pricing cache and response are exactly as before.
+ */
+export type QuoteCalculateInternals = {
+  /** Price with exactly these settings instead of the calculator's short-lived cached copy. */
+  pricing?: Awaited<ReturnType<typeof loadOwnerPricingOrDefault>>;
+  /** Told whether the drive-to-pickup charge was measured. Never the base, the miles or an address. */
+  onDriveToPickup?: (status: { reason: PositioningChargeResult["reason"]; corridorFareUsed: boolean }) => void;
+};
+const quoteInternals = new WeakMap<object, QuoteCalculateInternals>();
+export function withQuoteInternals<T extends object>(env: T, internals: QuoteCalculateInternals): T {
+  const own = { ...env };
+  quoteInternals.set(own, internals);
+  return own;
+}
+
 export async function handleQuoteCalculateRequest(
   request: Request,
   origin: string | null,
@@ -270,6 +287,7 @@ export async function handleQuoteCalculateRequest(
     QUOTE_RECEIPT_SECRET?: string;
   },
 ): Promise<Response> {
+  const internals = env ? quoteInternals.get(env) : undefined;
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders(origin) });
   }
@@ -335,7 +353,7 @@ export async function handleQuoteCalculateRequest(
   // IDs itself — the same inputs payment would use — and signs that fare.
   const clientMetrics = parseClientRouteMetrics(body.routeMetrics);
   const stageStartedAt = Date.now();
-  const pricingPromise = loadQuotePricingCached(env);
+  const pricingPromise = internals?.pricing ? Promise.resolve(internals.pricing) : loadQuotePricingCached(env);
   const settingsPromise = env?.TRACKING_STORE
     ? loadBookingSettingsCached(env.TRACKING_STORE)
     : Promise.resolve(null);
@@ -703,6 +721,10 @@ export async function handleQuoteCalculateRequest(
       destinationLng: Number.isFinite(dropoffLng) ? dropoffLng : null,
       pricing,
       ownerMode,
+    });
+    internals?.onDriveToPickup?.({
+      reason: positioning.reason,
+      corridorFareUsed: result.ok && typeof result.corridorSaloonFareGbp === "number",
     });
   }
 

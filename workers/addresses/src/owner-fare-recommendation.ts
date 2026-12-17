@@ -6,28 +6,33 @@
  *   POST /owner/fare-recommendation/decision   save the owner's private price (approve / amend / clear)
  *
  * - OFF (404) unless OWNER_FARE_RECOMMENDATIONS = "1".
- * - Owner key in the header only. No customer or driver route returns any of this.
+ * - Owner key in the header only, and only when a separate owner key is set up. No customer or driver
+ *   route returns any of this.
  * - Every fare is the website's: priceWithMainQuoteTool (the live calculator with the live dashboard
  *   settings), then the website's own access charges and final rounding. No pricing lives here.
+ * - One copy of the settings prices, rounds, explains and is saved. If the settings move meanwhile,
+ *   there is no fare.
  * - Pricing runs against a read-only view of storage, so a recommendation cannot write anything.
- * - A decision writes one private key (owner-fare-decision:…). It sends nothing and changes no
- *   enquiry, quotation, booking, payment, reservation or setting.
+ * - A decision is one private durable record of its own (fare-decision:…), saved one at a time. It sends
+ *   nothing and changes no enquiry, quotation, booking, payment, reservation or setting.
  */
 import { isExecutiveVehicle } from "../shared/executive-vehicle";
 import { resolveExpressDropOff } from "../shared/express-drop-off";
 import {
-  applyFareDecision,
+  canonicalJson,
   enquiryFromBespoke,
   enquiryFromBookingJob,
   enquiryFromPersonalQuote,
   enquiryFromShortNotice,
+  enquiryIdentity,
   fareDecisionKey,
   fareDecisionState,
   fareDifference,
   parseRecommendationOverrides,
-  recommendationFingerprint,
   RECOMMENDATION_SOURCES,
+  RECOMMENDATION_VEHICLE_LABELS,
   resolveRecommendationInputs,
+  type FareDecisionInput,
   type FareDecisionRecord,
   type RecommendationEnquiry,
   type RecommendationIssue,
@@ -38,23 +43,25 @@ import {
   type ResolvedRecommendationParty,
 } from "../shared/fare-recommendation";
 import { roundGbp } from "../shared/gbp";
-import { quoteAirportAccessCharges, quoteOptionalMeetGreet } from "../shared/meet-greet";
+import { airportVisitKey, listTerminalAccessVisits, quoteAirportAccessCharges, quoteOptionalMeetGreet } from "../shared/meet-greet";
 import { resolvePaymentAirportContextFromAddresses } from "../shared/open-website-payment-fares";
 import { ownerPricingEngineOptions } from "../shared/owner-pricing-config";
+import { postcodeJourneyLegs } from "../shared/postcode-pricing";
 import { matchServedAirportCode } from "../shared/served-airports";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import type { EventVenuePickup } from "../shared/event-venue-pickups";
 import { ownerFareBreakdownLines, type OwnerFareBreakdown } from "../../../src/lib/owner-fare-breakdown";
-import { isA2aPositioningChargeActive, isAirportPositioningChargeActive } from "../../../src/lib/owner-profitability-settings";
 import { explainLegPremium, lateEventCollection, suggestPremiumWording, type LegPremium, type PremiumLeg } from "../../../src/lib/premium-explanation";
 import { ESTATE_VEHICLE, EXECUTIVE_VEHICLE, MINIBUS_VEHICLE, SALOON_VEHICLE, vehicleFitsParty } from "../../../src/lib/vehicle-selection";
 import { getA2aQuoteByReference } from "./a2a-quote-store";
+import { sha256Hex } from "../shared/bespoke-quote";
 import { getBespokeQuoteRecord, type BespokeQuoteEnv } from "./bespoke-quote-handlers";
 import { getBookingJob } from "./booking-job-store";
-import { ownerAuthorized } from "./driver-auth";
+import { driverAuthStatus, ownerAuthorized } from "./driver-auth";
 import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv } from "./main-quote-pricing";
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
 import type { StoredOwnerPricingSettings } from "./owner-pricing-store";
+import { withQuoteInternals, type QuoteCalculateInternals } from "./quote-handlers";
 import { getShortNoticeByReference } from "./short-notice-store";
 
 type LivePricing = StoredOwnerPricingSettings & { eventVenuePickups?: EventVenuePickup[] };
@@ -97,9 +104,10 @@ export type RecommendedJourney = {
   farePerVehicleGbp: number;
   fareGbp: number;
   lines: FareLine[];
-  /** True when the airport drive-to-pickup charge is switched on but came to nothing (normal close to home). */
-  noDriveCharge: boolean;
-  legs: Array<PremiumLeg & { leg: "outbound" | "return" | "single" } & LegPremium>;
+  /** `surchargeGbp` is what the calculator charged on that leg, or null when that can't be shown for certain. */
+  legs: Array<PremiumLeg & { leg: "outbound" | "return" | "single"; surchargeGbp: number | null } & LegPremium>;
+  /** Airport visits priced as the free area only because nobody has said otherwise. */
+  accessUnknown: string[];
 };
 
 export type FareRecommendation = {
@@ -122,16 +130,33 @@ export type FareRecommendation = {
   premiumWording: string | null;
   pricingVersion: number | null;
   pricingUpdatedAt: string | null;
-  fingerprint: string;
+  /** The enquiry as it stands. The owner's earlier choices are only reused while this is the same. */
+  enquiryDigest: string;
+  /** The priced result and its checks. Null when there is no fare. */
+  resultDigest: string | null;
+  /** Enquiry, choices, settings, result and checks together. Needed to save, and checked again then. */
+  revision: string | null;
 };
 
-/** Reads pass through; writes do nothing. The calculator's background logging cannot store anything. */
-export function readOnlyStore(store: KVNamespace): KVNamespace {
+/**
+ * Reads pass through; writes do nothing. The calculator's background logging cannot store anything.
+ * A failed read is reported: the website carries on with defaults or no listed events, a recommendation must not.
+ * Each call is a new object, so the listed-events loader (which remembers its answer per store) reads afresh.
+ */
+export function readOnlyStore(store: KVNamespace, onReadFailure: () => void = () => {}): KVNamespace {
   return new Proxy(store, {
     get(target, prop) {
       if (prop === "put" || prop === "delete") return async () => undefined;
       const value = Reflect.get(target, prop);
-      return typeof value === "function" ? value.bind(target) : value;
+      if (typeof value !== "function") return value;
+      return async (...args: unknown[]) => {
+        try {
+          return await (value as (...a: unknown[]) => unknown).apply(target, args);
+        } catch (error) {
+          onReadFailure();
+          throw error;
+        }
+      };
     },
   });
 }
@@ -154,6 +179,7 @@ async function priceJourney(
     issue: { code, message: e.journeys.length > 1 ? `${j.label}: ${message}` : message, journeyKey: j.key },
   });
   const vehicleType = VEHICLE_TYPE[party.vehicle];
+  let drive: Parameters<NonNullable<QuoteCalculateInternals["onDriveToPickup"]>>[0] | null = null;
   const quote = await priceWithMainQuoteTool(
     {
       ...mainQuoteRequestBody({
@@ -166,7 +192,7 @@ async function priceJourney(
       }),
       includeOwnerFareBreakdown: true,
     },
-    env,
+    withQuoteInternals(env ?? {}, { pricing, onDriveToPickup: (s) => { drive = s; } }),
     { forwardAuthFrom: request },
   );
   if (!quote.ok) return fail(quote.reason ?? "calculator_refused", quote.message);
@@ -193,6 +219,17 @@ async function priceJourney(
     outboundChoice: single ?? e.access.outbound ?? "free",
     returnChoice: single ?? e.access.back ?? "free",
   });
+  const accessUnknown: string[] = [];
+  if (!single) {
+    for (const v of listTerminalAccessVisits({ ...c, returnJourney: j.returnJourney })) {
+      const pickup = v.service === "pick-up";
+      if (pickup && executive) continue; // Meet & Greet is part of Business Class.
+      if (!e.access.visits[airportVisitKey(v)] && !(v.leg === "return" ? e.access.back : e.access.outbound)) {
+        accessUnknown.push(`${j.returnJourney ? `${v.leg} ` : ""}${pickup ? "collection" : "drop-off"} at ${v.airportCode === "BFS" ? "Belfast International" : "Belfast City"}`);
+      }
+    }
+    if (!executive && matchServedAirportCode(j.pickup) === "DUB" && !e.access.outbound) accessUnknown.push("optional Meet & Greet at Dublin Airport");
+  }
   const dublinMeetGreet = quoteOptionalMeetGreet({
     selected: matchServedAirportCode(j.pickup) === "DUB" && (single ?? e.access.outbound) === "meet-greet",
     pickupAirportCode: matchServedAirportCode(j.pickup), fees: pricing.meetGreet, included: executive,
@@ -219,15 +256,22 @@ async function priceJourney(
   const breakdown = quote.payload.ownerFareBreakdown as OwnerFareBreakdown | undefined;
   const engineSurcharge = quote.nightWeekendSurchargeGbp ?? 0;
   const diagnostics = (quote.payload.diagnostics ?? {}) as { routeMiles?: number; routeDurationMinutes?: number };
-  // The calculator leaves the drive-to-pickup charge out when it can't measure the drive from home, so a
-  // booking is never blocked. Here that would be an unreliable fare. Between two addresses it can be proved:
-  // if they are more than twice the free distance apart, at least one of them is outside it.
-  const drive = pricing.profitability;
-  const noDriveCharge = Boolean(breakdown) && breakdown!.legs.every((l) => l.driveToPickupChargeGbp === 0) && !breakdown!.notes.some((n) => n.startsWith("Derry corridor"));
-  if (
-    noDriveCharge && breakdown!.journeyType === "address-to-address" && isA2aPositioningChargeActive(drive) &&
-    (diagnostics.routeMiles ?? 0) > 2 * drive.positioningA2aFreeMiles + 10
-  ) {
+  // Fixed postcode fares, resolved by the engine's own rule for the same address, vehicle and direction.
+  const airportEnd = c.isAirportToAirport || !c.airportCode ? null : c.airportCode;
+  const fixed = airportEnd
+    ? postcodeJourneyLegs({
+        enabled: pricing.saloonFormula?.enabled === true ? false : pricing.postcodePricingEnabled,
+        rules: pricing.postcodeRules,
+        context: { address: (c.fromAirport ? j.dropoff : j.pickup).trim(), airportCode: airportEnd, fromAirport: Boolean(c.fromAirport) },
+        vehicle: party.vehicle === "estate" ? SALOON_VEHICLE : quote.vehicleType, estateSupplement: options.estatePremiumGbp ?? 0,
+        returnJourney: j.returnJourney, outboundFixed: 0, returnFixed: 0,
+      })
+    : { outbound: null, inbound: null };
+  // The calculator leaves the drive-to-pickup charge out when it can't measure the drive from home, so that a
+  // booking is never blocked. It now says so here, and a fare without it is not a recommendation.
+  const measured = drive as { reason: string | null; corridorFareUsed: boolean } | null;
+  const driveIncludedInFare = Boolean(measured?.corridorFareUsed) || (fixed.outbound !== null && (!j.returnJourney || fixed.inbound !== null));
+  if ((measured?.reason === "missing_point" || measured?.reason === "routing_failed") && !driveIncludedInFare) {
     return fail("drive_charge_unavailable", "the drive from home couldn't be measured, so the fare would be too low. Try again in a moment.");
   }
   // Use the line-by-line explanation only when it agrees with the calculator's own figures.
@@ -246,25 +290,29 @@ async function priceJourney(
   if (adjustment) lines.push({ label: Math.abs(adjustment) < 1 ? "Rounded to the nearest pound, as on the website" : "Business Class minimum fare and rounding", value: gbp(adjustment) });
 
   const out: PremiumLeg = { date: j.date, time: j.time, pickup: j.pickup, dropoff: j.dropoff };
-  const legs: RecommendedJourney["legs"] = [{ ...out, leg: j.returnJourney ? "outbound" : "single", ...explainLegPremium(out, pricing) }];
+  const legs: RecommendedJourney["legs"] = [{ ...out, leg: j.returnJourney ? "outbound" : "single", surchargeGbp: null, ...explainLegPremium(out, pricing, fixed.outbound !== null) }];
   if (j.returnJourney) {
     const back: PremiumLeg = { date: j.returnDate ?? "", time: j.returnTime ?? "", pickup: j.dropoff, dropoff: j.pickup };
-    legs.push({ ...back, leg: "return", ...explainLegPremium(back, pricing) });
+    legs.push({ ...back, leg: "return", surchargeGbp: null, ...explainLegPremium(back, pricing, fixed.inbound !== null) });
   }
-  // Say which rate each surcharge line is and why, but only when that rate really produces the line's amount.
-  if (detailed) {
-    for (const [i, l] of legs.entries()) {
-      const b = breakdown!.legs[i];
-      if (!b?.surchargeGbp) continue;
-      const on = b.baseJourneyFareGbp + b.dublinAirportAdjustmentGbp + b.minimumFareUpliftGbp + b.driveToPickupChargeGbp;
-      const tag = breakdown!.legs.length > 1 ? ` (${l.leg})` : "";
-      const line = lines.find((x) => x.label === `Surcharge${tag}`);
-      if (!line || Math.abs(on * l.rate - b.surchargeGbp) > 0.02) continue;
+  // What each leg was really charged: taken back out of the calculator's own per-leg fares, and believed only
+  // if it adds up to the calculator's own surcharge. Otherwise no rate or reason is given at all.
+  const supplement = party.vehicle === "estate" ? options.estatePremiumGbp ?? 0 : 0;
+  const part = (key: string) => (typeof quote.payload[key] === "number" ? (quote.payload[key] as number) : 0);
+  const perLeg = [
+    { fare: quote.outboundOneWayBeforeAccessGbp, fixedCosts: part("outboundFixedGbp") },
+    { fare: quote.returnOneWayBeforeAccessGbp, fixedCosts: part("returnFixedGbp") },
+  ].slice(0, legs.length).map((f, i) => (f.fare == null ? Number.NaN : ((f.fare - f.fixedCosts - supplement) * legs[i]!.rate) / (1 + legs[i]!.rate)));
+  const proven = Math.abs(perLeg.reduce((s, n) => s + n, 0) - engineSurcharge) < 0.03;
+  legs.forEach((l, i) => {
+    l.surchargeGbp = proven ? roundGbp(perLeg[i]!) : null;
+    if (!proven || !(perLeg[i]! > 0)) l.premium = null;
+    const tag = l.leg === "single" ? "" : ` (${l.leg})`;
+    const line = detailed ? lines.find((x) => x.label === `Surcharge${tag}`) : undefined;
+    if (line && proven) {
       line.label = `Surcharge ${Math.round(l.rate * 1000) / 10}%, ${l.premium ? l.eventName ?? l.premium.ruleName : l.rate === l.normalRate ? "your normal rate" : "a higher rate"}${tag}`;
     }
-  }
-  // A fixed postcode fare can carry no surcharge at all: never explain one that was not charged.
-  if (!(engineSurcharge > 0)) for (const l of legs) l.premium = null;
+  });
 
   return {
     ok: true,
@@ -274,8 +322,7 @@ async function priceJourney(
       routeMiles: diagnostics.routeMiles ?? null,
       routeMinutes: diagnostics.routeDurationMinutes == null ? null : Math.round(diagnostics.routeDurationMinutes),
       calculatorFareGbp: quote.amount, airportAccessGbp: accessGbp, roundingGbp: adjustment,
-      farePerVehicleGbp: payable, fareGbp: roundGbp(payable * party.vehicleCount), lines,
-      noDriveCharge: noDriveCharge && breakdown!.journeyType === "airport-transfer" && isAirportPositioningChargeActive(drive), legs,
+      farePerVehicleGbp: payable, fareGbp: roundGbp(payable * party.vehicleCount), lines, legs, accessUnknown,
     },
   };
 }
@@ -302,22 +349,30 @@ export async function recommendFare(
   request: Request,
   now = new Date(),
 ): Promise<FareRecommendation> {
-  const fingerprint = recommendationFingerprint(e, o);
+  const enquiryDigest = await sha256Hex(enquiryIdentity(e));
   const hasAirportVisit = e.journeys.some((j) => [j.pickup, j.dropoff].some((a) => ["BFS", "BHD", "DUB"].includes(matchServedAirportCode(a) ?? "")));
   const base: FareRecommendation = {
     status: "incomplete", source: e.source, reference: e.reference, missing: [], checks: [], notes: [...e.notes], party: null,
     known: { passengers: e.passengers, suitcases: e.suitcases, vehicle: e.vehicle, ...(e.luggageText ? { luggageText: e.luggageText } : {}), stops: e.stops, airportAccess: hasAirportVisit },
     journeys: [], recommendedFareGbp: null, incompleteFare: false,
     customerPrice: e.customerPriceGbp === undefined ? null : { gbp: e.customerPriceGbp, differenceGbp: null, differencePercent: null },
-    decisionAllowed: false, premiumWording: null, pricingVersion: null, pricingUpdatedAt: null, fingerprint,
+    decisionAllowed: false, premiumWording: null, pricingVersion: null, pricingUpdatedAt: null,
+    enquiryDigest, resultDigest: null, revision: null,
   };
   if (e.closedReason) return { ...base, status: "not_applicable", reason: e.closedReason };
 
   const { missing, party } = resolveRecommendationInputs(e, o, now);
   if (!party) return { ...base, missing };
 
-  const safeEnv = { ...env, ...(env.TRACKING_STORE ? { TRACKING_STORE: readOnlyStore(env.TRACKING_STORE) } : {}) };
+  let readFailed = false;
+  const freshEnv = () => ({ ...env, ...(env.TRACKING_STORE ? { TRACKING_STORE: readOnlyStore(env.TRACKING_STORE, () => { readFailed = true; }) } : {}) });
+  const safeEnv = freshEnv();
   const pricing = (await loadOwnerPricingOrDefault(safeEnv)) as LivePricing;
+
+  const withSettings = { ...base, party, pricingVersion: pricing.version, pricingUpdatedAt: pricing.updatedAt };
+  // The store answers with the built-in prices when it can't read the owner's. Never recommend from those.
+  const unreadable: RecommendationIssue[] = [{ code: "settings_unreadable", message: "Your pricing settings or listed events couldn't be read. Try again in a moment." }];
+  if (readFailed || pricing.updatedAt === new Date(0).toISOString()) return { ...withSettings, missing: unreadable };
 
   const journeys: RecommendedJourney[] = [];
   const failed: RecommendationIssue[] = [];
@@ -326,11 +381,13 @@ export async function recommendFare(
     if (r.ok) journeys.push(r.value);
     else failed.push(r.issue);
   }
-  const withSettings = { ...base, party, pricingVersion: pricing.version, pricingUpdatedAt: pricing.updatedAt };
   // One journey that can't be priced means no total: a part-total would look like a fare.
   if (failed.length) return { ...withSettings, missing: failed, journeys };
-  const after = await loadOwnerPricingOrDefault(safeEnv);
-  if (after.version !== pricing.version) {
+  // Every journey used this one copy. Compare all of it (listed events and offers have no version number).
+  const settingsText = canonicalJson(pricing);
+  const after = canonicalJson(await loadOwnerPricingOrDefault(freshEnv()));
+  if (readFailed) return { ...withSettings, missing: unreadable };
+  if (after !== settingsText) {
     return { ...withSettings, missing: [{ code: "settings_changed", message: "Your pricing settings changed while this was being worked out. Try again." }] };
   }
 
@@ -345,15 +402,25 @@ export async function recommendFare(
   if (e.golfBags) checks.push({ code: "golf_bags", confirm: true, message: `${e.golfBags} golf bag${e.golfBags === 1 ? "" : "s"} to carry as well as suitcases. Check they fit.` });
   if (e.suitcasesAreMinimum && o.suitcases === undefined) checks.push({ code: "five_plus", confirm: true, message: "The customer chose 5 or more large bags. Check the exact number." });
   if (o.priceWithoutStops && e.stops.length) checks.push({ code: "stops_excluded", confirm: true, message: `Extra stops are not in this fare: ${e.stops.join("; ")}.` });
-  if (hasAirportVisit && !o.airportAccess && !e.access.chosen && party.vehicle !== "business") {
-    checks.push({ code: "airport_access", confirm: false, message: "No airport access option was chosen, so the free area is assumed." });
+  const unknownAccess = journeys.flatMap((j) => j.accessUnknown.map((v) => (journeys.length > 1 ? `${j.label} ${v}` : v)));
+  if (unknownAccess.length) {
+    checks.push({ code: "airport_access", confirm: true, message: `The customer hasn't said which airport access they want: ${unknownAccess.join(", ")}. No charge is included for it. Choose an option below${e.source === "short_notice" ? "" : ", or tick to price it as free"}.` });
   }
-
-  if (journeys.some((j) => j.noDriveCharge)) {
-    checks.push({ code: "no_drive_charge", confirm: false, message: "No drive-to-pickup charge was added. That is normal close to home; further away, work the fare out again." });
+  if (e.groupVehicleRequested && party.vehicle !== "seven_seater") {
+    checks.push({ code: "group_vehicle", confirm: true, message: `${e.category === "golf" ? "This group may need" : "The customer asked for"} a group or 7-seater vehicle. This fare is for ${party.vehicleCount > 1 ? `${party.vehicleCount} × ` : party.vehicle === "estate" ? "an " : "a "}${RECOMMENDATION_VEHICLE_LABELS[party.vehicle]}.` });
+  }
+  if (o.vehicle && e.vehicle && o.vehicle !== e.vehicle) {
+    checks.push({ code: "vehicle_changed", confirm: true, message: `The customer asked for ${RECOMMENDATION_VEHICLE_LABELS[e.vehicle]}. This fare is for ${RECOMMENDATION_VEHICLE_LABELS[o.vehicle]}.` });
+  }
+  if ((o.passengers !== undefined && e.passengers !== null && o.passengers !== e.passengers) || (o.suitcases !== undefined && e.suitcases !== null && o.suitcases !== e.suitcases)) {
+    checks.push({ code: "party_changed", confirm: true, message: `The customer gave ${e.passengers ?? "no"} passengers and ${e.suitcases ?? "no"} suitcases. You changed this.` });
+  }
+  if (e.requests.length) {
+    checks.push({ code: "requests", confirm: true, message: `The customer also wrote: “${e.requests.join("” “")}”. Nothing extra is charged for this.` });
   }
   const events = pricing.eventVenuePickups ?? [];
   let ordinaryVenueRate = false;
+  let unexplainedPremium = false;
   const sameEvent = (name: string) => e.event && name.trim().toLowerCase() === e.event.title.trim().toLowerCase();
   for (const j of journeys) {
     for (const leg of j.legs) {
@@ -364,7 +431,8 @@ export async function recommendFare(
           message: `A ${Math.round(leg.rate * 100)}% event collection rate was added because ${leg.pickup.split(",")[0]} is listed for "${leg.eventName}" that day. Check the customer is coming from that event.`,
         });
       }
-      const late = leg.premium ? null : lateEventCollection(leg, events);
+      if (leg.surchargeGbp === null && leg.rate > leg.normalRate) unexplainedPremium = true;
+      const late = leg.rate > leg.normalRate ? null : lateEventCollection(leg, events);
       if (late) {
         checks.push({
           code: "late_event", confirm: true, journeyKey: j.key,
@@ -374,11 +442,17 @@ export async function recommendFare(
     }
   }
 
+  if (unexplainedPremium) {
+    checks.push({ code: "premium_unclear", confirm: true, message: "A higher date or event rate may apply, but the calculator doesn't show which journey it was charged on. Check the fare." });
+  }
+
   const total = roundGbp(journeys.reduce((s, j) => s + j.fareGbp, 0));
   const allLegs = journeys.flatMap((j) => j.legs.map((l) => ({ leg: l.leg, premium: l.premium })));
   const diff = e.customerPriceGbp === undefined ? null : fareDifference(e.customerPriceGbp, total);
+  const resultDigest = await sha256Hex(canonicalJson({ party, journeys, checks, total }));
   return {
-    ...withSettings, status: "ready", journeys, checks, recommendedFareGbp: total,
+    ...withSettings, status: "ready", journeys, checks, recommendedFareGbp: total, resultDigest,
+    revision: await sha256Hex(canonicalJson({ enquiryDigest, choices: o, settings: await sha256Hex(settingsText), resultDigest })),
     incompleteFare: Boolean(o.priceWithoutStops && e.stops.length),
     notes: [...e.notes, ...(party.vehicleCount > 1 ? [`Each journey is priced for ${party.vehicleCount} vehicles.`] : [])],
     customerPrice: e.customerPriceGbp === undefined ? null : { gbp: e.customerPriceGbp, differenceGbp: diff!.gbp, differencePercent: diff!.percent },
@@ -398,7 +472,8 @@ async function loadEnquiry(env: FareRecommendationEnv, source: RecommendationSou
   if (!store) return null;
   if (source === "website_request") {
     const job = await getBookingJob(store, reference);
-    return job ? enquiryFromBookingJob(job) : null;
+    if (!job) return null;
+    return enquiryFromBookingJob(job, job.sentQuoteReference ? await getA2aQuoteByReference(store, job.sentQuoteReference) : null);
   }
   if (source === "personal_quote") {
     const quote = await getA2aQuoteByReference(store, reference);
@@ -406,6 +481,14 @@ async function loadEnquiry(env: FareRecommendationEnv, source: RecommendationSou
   }
   const request = await getShortNoticeByReference(store, reference);
   return request && !request.awaitingCardHold ? enquiryFromShortNotice(request) : null;
+}
+
+/** The owner's private price lives in its own durable record, where saves happen one at a time. */
+async function decisionStore<T>(env: FareRecommendationEnv, key: string, op: "get" | "apply", input?: FareDecisionInput): Promise<T> {
+  const ns = env.BESPOKE_QUOTE_COORDINATOR!;
+  const response = await ns.get(ns.idFromName(key)).fetch(`https://fare-decision/fare-decision-${op}`, { method: "POST", body: JSON.stringify(input ? { input } : {}) });
+  if (!response.ok) throw new Error(`fare decision store ${response.status}`);
+  return (await response.json()) as T;
 }
 
 export async function handleFareRecommendationRoute(
@@ -425,9 +508,13 @@ export async function handleFareRecommendationRoute(
   if (!fareRecommendationsEnabled(env)) return respond({ error: "Not found" }, 404);
   if (url.searchParams.has("key")) return respond({ error: "Send the owner key in the X-Owner-Key header, not the URL." }, 400);
   if (!ownerAuthorized(request, env)) return respond({ error: "Unauthorized — owner access required." }, 401);
+  // Elsewhere the driver key stands in for a missing owner key. Never here.
+  if (!driverAuthStatus(env).hasOwnerKey || String(env.OWNER_ACCESS_KEY).trim() === String(env.DRIVER_ACCESS_KEY ?? "").trim()) {
+    return respond({ error: "Recommended fares need a separate owner key.", code: "owner_key_required" }, 403);
+  }
   if (sub === "status") return request.method === "GET" ? respond({ ok: true, enabled: true }) : respond({ error: "Method not allowed" }, 405);
   if (request.method !== "POST") return respond({ error: "Method not allowed" }, 405);
-  if (!env.TRACKING_STORE) return respond({ error: "Storage is not configured" }, 503);
+  if (!env.TRACKING_STORE || !env.BESPOKE_QUOTE_COORDINATOR) return respond({ error: "Storage is not configured" }, 503);
 
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body || typeof body !== "object" || Array.isArray(body)) return respond({ error: "Invalid request." }, 400);
@@ -440,40 +527,48 @@ export async function handleFareRecommendationRoute(
   if (!overrides.ok) return respond({ error: overrides.error }, 400);
 
   const enquiry = await loadEnquiry(env, source, reference);
-  if (!enquiry) return respond({ error: "Enquiry not found." }, 404);
+  if (!enquiry) return respond({ error: "Enquiry not found.", code: "enquiry_not_found" }, 404);
   const key = fareDecisionKey(source, reference);
-  const saved = await env.TRACKING_STORE.get<FareDecisionRecord>(key, "json");
-  // Re-open with the details the owner entered last time, unless he is changing them now.
-  const inputs = body.overrides === undefined ? saved?.current?.overrides ?? {} : overrides.value;
+  const saved = (await decisionStore<{ decision: FareDecisionRecord | null }>(env, key, "get")).decision;
+  // Re-open with the choices the owner made last time, or the ones on his screen, but only while the customer's
+  // details are still the ones he made them for. Otherwise start again from the new details.
+  const digest = await sha256Hex(enquiryIdentity(enquiry));
+  const asked = body.overrides !== undefined;
+  const basis = asked ? body.enquiryDigest ?? digest : saved?.current?.enquiryDigest ?? digest;
+  const choices = asked ? overrides.value : saved?.current?.overrides ?? {};
+  const choicesDropped = basis !== digest && Object.keys(choices).length > 0;
+  const inputs = choicesDropped ? {} : choices;
   const recommendation = await recommendFare(enquiry, inputs, env, request, now);
   const view = (record: FareDecisionRecord | null) => ({
-    ok: true, recommendation, overrides: inputs,
-    decision: { version: record?.version ?? 0, current: record?.current ?? null, state: fareDecisionState(record, recommendation.fingerprint, recommendation.recommendedFareGbp) },
+    ok: true, recommendation, overrides: inputs, choicesDropped,
+    decision: { version: record?.version ?? 0, current: record?.current ?? null, state: fareDecisionState(record, recommendation) },
   });
   if (sub !== "decision") return respond(view(saved));
 
   const action = body.action;
   if (action !== "approve" && action !== "amend" && action !== "clear") return respond({ error: "Choose approve, amend or clear." }, 400);
-  if (recommendation.status !== "ready" || recommendation.recommendedFareGbp === null || !recommendation.decisionAllowed) {
-    return respond({ error: "There is no recommended fare to decide on yet.", code: "not_ready", ...view(saved), ok: false }, 409);
+  if (action === "clear") {
+    if (!saved?.current) return respond({ error: "There is no saved price to remove.", code: "nothing_saved", ...view(saved), ok: false }, 409);
+  } else {
+    if (recommendation.status !== "ready" || recommendation.recommendedFareGbp === null || !recommendation.decisionAllowed) {
+      return respond({ error: choicesDropped ? "The customer's details have changed. Check them and work the fare out again." : "There is no recommended fare to decide on yet.", code: "not_ready", ...view(saved), ok: false }, 409);
+    }
+    // The owner decides on exactly what he was looking at: details, choices, settings, charges and warnings.
+    if (!recommendation.revision || body.expectedRevision !== recommendation.revision) {
+      return respond({ error: "Something behind this fare has changed. Check it again before saving.", code: "fare_changed", ...view(saved), ok: false }, 409);
+    }
+    const confirmed = Array.isArray(body.confirmedChecks) ? body.confirmedChecks.map(String) : [];
+    if (recommendation.checks.some((c) => c.confirm && !confirmed.includes(c.code))) {
+      return respond({ error: "Tick each check before saving your price.", code: "checks_open", ...view(saved), ok: false }, 409);
+    }
   }
-  // The owner decides on the fare he was looking at, never one that moved underneath him.
-  if (body.expectedFingerprint !== recommendation.fingerprint || Math.round(Number(body.expectedRecommendedFareGbp) * 100) !== Math.round(recommendation.recommendedFareGbp * 100)) {
-    return respond({ error: "The recommended fare has changed. Check the new figure.", code: "fare_changed", ...view(saved), ok: false }, 409);
-  }
-  const confirmed = Array.isArray(body.confirmedChecks) ? body.confirmedChecks.map(String) : [];
-  const unticked = recommendation.checks.filter((c) => c.confirm && !confirmed.includes(c.code));
-  if (action !== "clear" && unticked.length) {
-    return respond({ error: "Tick each check before saving your price.", code: "checks_open", ...view(saved), ok: false }, 409);
-  }
-  const result = applyFareDecision(saved, {
+  const result = await decisionStore<{ ok: boolean; code?: string; error?: string; decision: FareDecisionRecord | null }>(env, key, "apply", {
     action, expectedVersion: Number(body.expectedVersion ?? -1), sellingFareGbp: body.sellingFareGbp, reason: body.reason,
-    recommendedFareGbp: recommendation.recommendedFareGbp, pricingVersion: recommendation.pricingVersion ?? 0,
-    fingerprint: recommendation.fingerprint, overrides: inputs,
+    recommendedFareGbp: recommendation.recommendedFareGbp ?? saved?.current?.recommendedFareGbp ?? 0, pricingVersion: recommendation.pricingVersion ?? 0,
+    enquiryDigest: digest, resultDigest: recommendation.resultDigest ?? "", overrides: inputs,
     journeys: recommendation.journeys.map((j) => ({ key: j.key, label: j.label, fareGbp: j.fareGbp })),
     incompleteFare: recommendation.incompleteFare,
-  }, now);
-  if (!result.ok) return respond({ error: result.error, code: result.code, ...view(saved), ok: false }, result.code === "invalid_price" ? 400 : 409);
-  await env.TRACKING_STORE.put(key, JSON.stringify(result.record), { expirationTtl: 60 * 60 * 24 * 400 });
-  return respond(view(result.record));
+  });
+  if (!result.ok) return respond({ error: result.error, code: result.code, ...view(result.decision), ok: false }, result.code === "invalid_price" ? 400 : 409);
+  return respond(view(result.decision));
 }

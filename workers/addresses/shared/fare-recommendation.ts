@@ -14,8 +14,11 @@ import type { BespokeQuoteRecord } from "./bespoke-quote";
 import type { BookingJobRecord } from "./booking-job";
 import type { PaidBookingDetails } from "./booking-notifications";
 import { roundGbp } from "./gbp";
-import { parseTerminalAccessChoices, type AirportAccessChoice, type TerminalAccessChoices } from "./meet-greet";
+import {
+  airportVisitKey, isAirportAccessChoice, parseTerminalAccessChoices, type AirportAccessChoice, type TerminalAccessChoices,
+} from "./meet-greet";
 import { BUSINESS_CLASS_MAX_PASSENGERS, GROUP_PASSENGER_MAX, MAX_PASSENGERS } from "./passenger-limits";
+import { matchServedAirportCode } from "./served-airports";
 import type { ShortNoticeBookingRecord } from "./short-notice-booking";
 import { parseLondonLocalDateTime } from "./uk-time";
 
@@ -70,7 +73,12 @@ export type RecommendationEnquiry = {
   golfBags?: number;
   vehicle: RecommendationVehicle | null;
   stops: string[];
-  access: { visits: TerminalAccessChoices; outbound: AirportAccessChoice | null; back: AirportAccessChoice | null; chosen: boolean };
+  /** Only choices the customer really made. Anything else stays unknown and is put to the owner. */
+  access: { visits: TerminalAccessChoices; outbound: AirportAccessChoice | null; back: AirportAccessChoice | null };
+  /** A group or 7-seater vehicle was asked for (golf: worked out from the party size). */
+  groupVehicleRequested?: boolean;
+  /** Things the customer added in words that may need a vehicle or an extra charge. Owner only. */
+  requests: string[];
   /** A price the customer has already been given (short notice: the card is held for it). */
   customerPriceGbp?: number;
   /** Set when this enquiry must not be priced (paid, closed, cancelled). */
@@ -117,7 +125,7 @@ export function recommendationVehicleFromLabel(label: string | null | undefined)
   return null;
 }
 
-const NO_ACCESS: RecommendationEnquiry["access"] = { visits: {}, outbound: null, back: null, chosen: false };
+const NO_ACCESS: RecommendationEnquiry["access"] = { visits: {}, outbound: null, back: null };
 
 /** Concerts & Events, Business Class and Golf quotation requests. */
 export function enquiryFromBespoke(r: BespokeQuoteRecord): RecommendationEnquiry {
@@ -154,6 +162,8 @@ export function enquiryFromBespoke(r: BespokeQuoteRecord): RecommendationEnquiry
       golfBags: r.golf.party.golfBags,
       vehicle: r.golf.vehiclePreference === "business_class" ? "business" : null,
       stops: [], access: NO_ACCESS, notes,
+      groupVehicleRequested: j.groupVehicleRequested,
+      requests: [...new Set([r.golf.itineraryNotes, j.specialRequirements, ...legs.map((l) => l.note)].map(text).filter(Boolean))],
       ...(open ? {} : { closedReason: "This enquiry is paid, at checkout or closed. Its price is not recalculated." }),
     };
   }
@@ -186,6 +196,8 @@ export function enquiryFromBespoke(r: BespokeQuoteRecord): RecommendationEnquiry
     ...(j.luggage ? { luggageText: j.luggage } : {}),
     vehicle: r.category === "business_class" ? "business" : null,
     stops: j.additionalStops.map(text).filter(Boolean), access: NO_ACCESS, notes,
+    groupVehicleRequested: j.groupVehicleRequested,
+    requests: [text(j.specialRequirements)].filter(Boolean),
     ...(open ? {} : { closedReason: "This enquiry is paid, at checkout or closed. Its price is not recalculated." }),
   };
 }
@@ -196,9 +208,20 @@ function enquiryFromBooking(
   b: Pick<PaidBookingDetails, "pickupLabel" | "dropoffLabel" | "tripDate" | "tripTime" | "returnJourney" | "passengers" | "suitcases" | "vehicle"> &
     Partial<PaidBookingDetails>,
 ): RecommendationEnquiry {
-  const visits = parseTerminalAccessChoices(b.terminalAccessChoices);
-  const outbound = b.outboundAirportAccessOption ?? null;
-  const back = b.returnAirportAccessOption ?? null;
+  // Every shape a booking has stored its choices in, most specific first. Bookings from before per-visit
+  // choices hold one answer, which was only ever asked about the outbound journey.
+  const visits: TerminalAccessChoices = {};
+  for (const v of Array.isArray(b.terminalAccessVisits) ? b.terminalAccessVisits : []) {
+    if (isAirportAccessChoice(v?.option)) visits[airportVisitKey(v)] = v.option;
+  }
+  Object.assign(visits, parseTerminalAccessChoices(b.terminalAccessChoices));
+  const express = (v: unknown): AirportAccessChoice | null => (v === true ? "express" : v === false ? "free" : null);
+  const choice = (v: unknown): AirportAccessChoice | null => (isAirportAccessChoice(v) ? v : null);
+  // On a return that starts at an address, the single answer described the return collection, so it isn't used.
+  const single = !b.returnJourney || matchServedAirportCode(text(b.pickupLabel)) ? choice(b.airportAccessOption) : null;
+  const outbound = choice(b.outboundAirportAccessOption) ?? single ?? express(b.outboundExpressDropOffSelected) ?? express(b.expressDropOffSelected);
+  const back = choice(b.returnAirportAccessOption) ?? express(b.returnExpressDropOffSelected);
+  const seats = wholeNumber(b.childSeats, 1);
   return {
     source, reference, category: "other",
     journeys: [{
@@ -213,15 +236,32 @@ function enquiryFromBooking(
     ...(b.suitcasesExact === false ? { suitcasesAreMinimum: true } : {}),
     vehicle: recommendationVehicleFromLabel(b.vehicle),
     stops: [],
-    access: { visits, outbound, back, chosen: Boolean(outbound || back || Object.keys(visits).length) },
+    access: { visits, outbound, back },
     notes: [],
+    requests: [
+      ...(seats ? [`${seats} child seat${seats === 1 ? "" : "s"}`] : []),
+      ...[text(b.childSeatNotes)].filter(Boolean),
+    ],
   };
 }
 
-/** Website requests (request-only journeys, 7-seater, long distance, Business Class under the instant distance). */
-export function enquiryFromBookingJob(job: BookingJobRecord): RecommendationEnquiry {
+/**
+ * Website requests (request-only journeys, 7-seater, long distance, Business Class under the instant distance).
+ * The request itself holds no airport access or child seat choice. Its linked quote does when one was saved,
+ * and is used only while it describes the same journey.
+ */
+export function enquiryFromBookingJob(job: BookingJobRecord, linked: A2aQuoteRequestRecord | null = null): RecommendationEnquiry {
+  const same = (a: unknown, b: unknown) => text(a).toLowerCase() === text(b).toLowerCase();
+  const q = linked?.booking;
+  const usable = q && same(q.pickupLabel, job.pickupLabel) && same(q.dropoffLabel, job.dropoffLabel) && Boolean(q.returnJourney) === Boolean(job.returnJourney);
+  const { terminalAccessChoices, terminalAccessVisits, airportAccessOption, outboundAirportAccessOption, returnAirportAccessOption, outboundExpressDropOffSelected, returnExpressDropOffSelected, expressDropOffSelected, childSeats, childSeatNotes, suitcasesExact } = usable ? q : ({} as Partial<PaidBookingDetails>);
+  const e = enquiryFromBooking("website_request", job.id, {
+    ...job, flightNumber: job.flightNumber ?? "", returnDate: job.returnDate ?? "", returnTime: job.returnTime ?? "",
+    terminalAccessChoices, terminalAccessVisits, airportAccessOption, outboundAirportAccessOption, returnAirportAccessOption, outboundExpressDropOffSelected, returnExpressDropOffSelected, expressDropOffSelected, childSeats, childSeatNotes, suitcasesExact,
+  });
   return {
-    ...enquiryFromBooking("website_request", job.id, { ...job, flightNumber: job.flightNumber ?? "", returnDate: job.returnDate ?? "", returnTime: job.returnTime ?? "" }),
+    ...e,
+    requests: [...e.requests, ...[text(job.message)].filter(Boolean)],
     ...(job.status === "awaiting_payment" ? {} : { closedReason: "This request is paid or cancelled. Its price is not recalculated." }),
   };
 }
@@ -335,16 +375,18 @@ export function resolveRecommendationInputs(
   };
 }
 
-/** Changes whenever anything that can affect the fare changes (details only, not settings). */
-export function recommendationFingerprint(e: RecommendationEnquiry, o: RecommendationOverrides): string {
-  const body = JSON.stringify([
-    e.journeys.map((j) => [j.key, j.pickup, j.pickupPlaceId ?? "", j.dropoff, j.dropoffPlaceId ?? "", j.date, j.time, j.returnJourney, j.returnDate ?? "", j.returnTime ?? ""]),
-    e.passengers, e.suitcases, e.vehicle, e.stops, e.access.visits, e.access.outbound, e.access.back,
-    [o.vehicle ?? null, o.vehicleCount ?? 1, o.passengers ?? null, o.suitcases ?? null, o.airportAccess ?? null, o.priceWithoutStops === true],
-  ]);
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < body.length; i++) hash = Math.imul(hash ^ body.charCodeAt(i), 0x01000193) >>> 0;
-  return `r1-${hash.toString(16).padStart(8, "0")}-${body.length}`;
+/** The same text for the same content, whatever order the fields were built in. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map((v) => canonicalJson(v === undefined ? null : v)).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/** Everything the customer asked for. Our own wording and the enquiry's status are left out. */
+export function enquiryIdentity(e: RecommendationEnquiry): string {
+  return canonicalJson({ ...e, notes: undefined, closedReason: undefined });
 }
 
 // ---------------------------------------------------------------------------
@@ -362,7 +404,9 @@ export type FareDecisionEntry = {
   differencePercent: number | null;
   reason?: string;
   pricingVersion: number;
-  fingerprint: string;
+  /** Server-made digests (no customer details): the enquiry, and the priced result with its checks. */
+  enquiryDigest: string;
+  resultDigest: string;
   overrides: RecommendationOverrides;
   /** Fare per journey when the decision was made (no customer details). */
   journeys: Array<{ key: string; label: string; fareGbp: number }>;
@@ -375,8 +419,9 @@ export const FARE_DECISION_MIN_GBP = 1;
 export const FARE_DECISION_MAX_GBP = 10_000;
 const DECISION_HISTORY_LIMIT = 50;
 
+/** Name of the private durable record for one enquiry. Never the quotation's own record. */
 export function fareDecisionKey(source: RecommendationSource, reference: string): string {
-  return `owner-fare-decision:${source}:${reference}`;
+  return `fare-decision:${source}:${reference}`;
 }
 
 export function fareDifference(recommendedGbp: number, sellingGbp: number): { gbp: number; percent: number } {
@@ -384,15 +429,17 @@ export function fareDifference(recommendedGbp: number, sellingGbp: number): { gb
   return { gbp, percent: recommendedGbp > 0 ? Math.round((gbp / recommendedGbp) * 1000) / 10 : 0 };
 }
 
+export type FareDecisionInput = {
+  action: FareDecisionAction; expectedVersion: number; sellingFareGbp?: unknown; reason?: unknown;
+  recommendedFareGbp: number; pricingVersion: number; enquiryDigest: string; resultDigest: string; overrides: RecommendationOverrides;
+  journeys: FareDecisionEntry["journeys"];
+  /** True when something is left out of the recommendation (for example extra stops). */
+  incompleteFare: boolean;
+};
+
 export function applyFareDecision(
   existing: FareDecisionRecord | null,
-  input: {
-    action: FareDecisionAction; expectedVersion: number; sellingFareGbp?: unknown; reason?: unknown;
-    recommendedFareGbp: number; pricingVersion: number; fingerprint: string; overrides: RecommendationOverrides;
-    journeys: FareDecisionEntry["journeys"];
-    /** True when something is left out of the recommendation (for example extra stops). */
-    incompleteFare: boolean;
-  },
+  input: FareDecisionInput,
   now: Date,
 ): { ok: true; record: FareDecisionRecord } | { ok: false; code: string; error: string } {
   const version = existing?.version ?? 0;
@@ -413,7 +460,8 @@ export function applyFareDecision(
   const entry: FareDecisionEntry = {
     at: now.toISOString(), action: input.action, recommendedFareGbp: input.recommendedFareGbp, sellingFareGbp: selling,
     differenceGbp: diff?.gbp ?? null, differencePercent: diff?.percent ?? null, ...(reason ? { reason } : {}),
-    pricingVersion: input.pricingVersion, fingerprint: input.fingerprint, overrides: input.overrides, journeys: input.journeys,
+    pricingVersion: input.pricingVersion,
+    enquiryDigest: input.enquiryDigest, resultDigest: input.resultDigest, overrides: input.overrides, journeys: input.journeys,
   };
   return {
     ok: true,
@@ -424,11 +472,18 @@ export function applyFareDecision(
   };
 }
 
-/** The saved price is always kept; this only says whether the enquiry or recommendation moved since. */
-export function fareDecisionState(record: FareDecisionRecord | null, fingerprint: string, recommendedGbp: number | null): "none" | "current" | "journey_changed" | "fare_changed" {
+export type FareDecisionState = "none" | "current" | "details_changed" | "no_fare" | "fare_changed" | "basis_changed";
+
+/** The saved price is always kept. Anything but "current" means: look at it again before using it. */
+export function fareDecisionState(
+  record: FareDecisionRecord | null,
+  now: { enquiryDigest: string; resultDigest: string | null; recommendedFareGbp: number | null },
+): FareDecisionState {
   const c = record?.current;
   if (!c) return "none";
-  if (c.fingerprint !== fingerprint) return "journey_changed";
-  if (recommendedGbp !== null && Math.round(c.recommendedFareGbp * 100) !== Math.round(recommendedGbp * 100)) return "fare_changed";
-  return "current";
+  if (c.enquiryDigest !== now.enquiryDigest) return "details_changed";
+  if (now.recommendedFareGbp === null || now.resultDigest === null) return "no_fare";
+  if (Math.round(c.recommendedFareGbp * 100) !== Math.round(now.recommendedFareGbp * 100)) return "fare_changed";
+  // Same total, but a charge, rate, route or warning behind it is different.
+  return c.resultDigest === now.resultDigest ? "current" : "basis_changed";
 }

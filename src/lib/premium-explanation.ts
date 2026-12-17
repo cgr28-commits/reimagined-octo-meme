@@ -15,11 +15,11 @@ export type PremiumKind =
   | "new_years_eve" | "new_years_day" | "event" | "special_date";
 
 export type LegPremium = {
-  /** Rate the engine applied to this leg. */
+  /** Rate the engine applies to this leg. */
   rate: number;
   /** Rate the same leg has with no Christmas, special date or event rule. */
   normalRate: number;
-  /** Set only when a premium period raised the rate above normal. */
+  /** Set only when exactly one premium rule explains the higher rate. */
   premium: { kind: PremiumKind; ruleName: string } | null;
   /** The event whose collection rate won, when one did. */
   eventName?: string;
@@ -27,41 +27,42 @@ export type LegPremium = {
 
 export type PremiumLeg = { date: string; time: string; pickup: string; dropoff: string };
 
-export function explainLegPremium(leg: PremiumLeg, pricing: OwnerPricingEngineInput): LegPremium {
+/** `fixedPostcode`: the leg has a fixed postcode fare, which the engine only raises for special date rules. */
+export function explainLegPremium(leg: PremiumLeg, pricing: OwnerPricingEngineInput, fixedPostcode = false): LegPremium {
   const endpoints = { pickup: leg.pickup, dropoff: leg.dropoff };
-  const rate = tripSurchargeRate(leg.date, leg.time, pricing, endpoints);
+  const rate = tripSurchargeRate(leg.date, leg.time, pricing, endpoints, fixedPostcode);
   const plain = {
     ...pricing,
     christmas: { ...(pricing.christmas ?? {}), enabled: false },
     specialDateFares: [],
     eventVenuePickups: [],
   } as OwnerPricingEngineInput;
-  const normalRate = tripSurchargeRate(leg.date, leg.time, plain, endpoints);
+  const normalRate = tripSurchargeRate(leg.date, leg.time, plain, endpoints, fixedPostcode);
   if (!(rate > normalRate)) return { rate, normalRate, premium: null };
 
+  const day = leg.date.slice(5);
+  const found: Array<{ premium: NonNullable<LegPremium["premium"]>; eventName?: string }> = [];
   const options = ownerPricingEngineOptions(pricing);
-  if (options.christmasRate === rate && isChristmasTrip(options, [leg.date])) {
-    const day = leg.date.slice(5);
+  if (!fixedPostcode && options.christmasRate === rate && isChristmasTrip(options, [leg.date])) {
     const kind: PremiumKind = day === "12-24" ? "christmas_eve" : day === "12-25" ? "christmas_day" : day === "12-26" ? "boxing_day" : "christmas_period";
-    return { rate, normalRate, premium: { kind, ruleName: "Christmas" } };
+    found.push({ premium: { kind, ruleName: "Christmas" } });
   }
   const rules = pricing.specialDateFares ?? defaultSpecialDateFares();
   const events = pricing.eventVenuePickups ?? [];
-  const special = matchingSpecialDateFare(rules, leg.date, leg.time, endpoints, events);
-  if (special && special.rate === rate) {
-    const day = leg.date.slice(5);
-    if (special.direction !== "all") return { rate, normalRate, premium: { kind: "event", ruleName: special.name } };
-    if (/new year/i.test(special.name) && (day === "12-31" || day === "01-01")) {
-      return { rate, normalRate, premium: { kind: day === "12-31" ? "new_years_eve" : "new_years_day", ruleName: special.name } };
-    }
-    return { rate, normalRate, premium: { kind: "special_date", ruleName: special.name } };
+  // Each rule on its own, so two rules at the same rate are both seen.
+  for (const rule of rules) {
+    const special = matchingSpecialDateFare([rule], leg.date, leg.time, endpoints, events);
+    if (!special || special.rate !== rate) continue;
+    const newYear = special.direction === "all" && /new year/i.test(special.name) && (day === "12-31" || day === "01-01");
+    const kind: PremiumKind = special.direction !== "all" ? "event" : newYear ? (day === "12-31" ? "new_years_eve" : "new_years_day") : "special_date";
+    found.push({ premium: { kind, ruleName: special.name } });
   }
   const venue = matchingEventVenuePickup(events, rules, `${leg.date}T${leg.time}`, leg.pickup);
   if (venue && venue.rate === rate) {
-    return { rate, normalRate, premium: { kind: "event", ruleName: venue.name }, eventName: venue.name.replace(/ venue pickup$/, "") };
+    found.push({ premium: { kind: "event", ruleName: venue.name }, eventName: venue.name.replace(/ venue pickup$/, "") });
   }
-  // The rate is higher but no rule explains it: say nothing rather than invent a reason.
-  return { rate, normalRate, premium: null };
+  // No rule, or several at the same rate: say nothing rather than pick a reason.
+  return found.length === 1 ? { rate, normalRate, ...found[0]! } : { rate, normalRate, premium: null };
 }
 
 /** Owner's suggested wording (16 Dec 2026). Never shows a percentage. "special_date" has none: he writes it. */

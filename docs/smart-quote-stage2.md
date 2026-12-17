@@ -30,50 +30,45 @@ This repository is public: no live fares, owner-only settings, customer details 
 2. `quoteAirportAccessCharges`: Express and Meet & Greet, from the dashboard fees;
 3. `composeWebsiteFareBreakdown`: Business Class minimum and whole-pound rounding, as at checkout.
 
+The calculator prices with **the same copy of the settings** the rest of the card uses, passed to it in process, not its own
+10-second copy. The whole copy (settings, listed events, any offer) is read afresh and compared when pricing ends. A
+difference, or a failed read, means no fare. The public quote route passes nothing and behaves exactly as before.
+
 The line-by-line explanation is the existing owner-only `buildOwnerFareBreakdown`. If it disagrees with the
 calculator (some airport-to-airport journeys), the card shows the calculator's own totals instead.
 
 ## Safeguards
 
 - **Off by default.** `OWNER_FARE_RECOMMENDATIONS = "0"`: the routes answer 404 and the cards show nothing new.
-- **Owner key, header only.** No customer, driver or public route returns any of it.
+- **A separate owner key, header only.** With no owner key set up, the driver key stands in for it elsewhere; not here.
+  No customer, driver or public route returns any of it.
 - **Read-only pricing.** The calculator runs on a view of storage that ignores writes, so it can't add to the Smart
   Ops log or anything else.
-- **One private write.** A saved price goes to `owner-fare-decision:<source>:<reference>` with the settings version,
-  fares, difference, reason and history. It holds no customer details and nothing else reads it.
-- **Never overwritten.** If the journey or the fare changes later, the owner's price stays and the card says so.
+- **One private record.** A saved price is its own durable record (`fare-decision:<source>:<reference>`, in the existing
+  `BespokeQuoteCoordinator` class, so no migration). Version check and save are one locked step: of two devices saving at
+  once, one wins and the other is told. No customer details; removed 400 days after the last change.
+- **Saved against a revision.** The server makes a digest of the details, the owner's choices, all the settings, every
+  charge and every warning. Saving needs the digest he was shown, and it is worked out again then.
+- **Never overwritten, never shown as current when it isn't.** If the details, the fare, or anything behind an unchanged
+  fare moves, or there is no fare now, his price stays and the card asks him to check it.
+- **Old choices don't hide new details.** If the customer's details change, his earlier vehicle, passenger and luggage
+  choices are cleared, not reused.
+- **Goes when switched off.** An open dashboard asks again on focus and every half minute, and takes the cards down.
 - **Paid, closed and at-checkout enquiries are not priced.**
 - **Gaps stop the fare:** missing vehicle, luggage, passengers, dates or times; past pickups; a return before the
   outbound; too many passengers; extra stops (the calculator can't price them); a route or a drive from home that
   can't be measured. One failed journey means no total.
+- **Drive from home:** the existing resolver's own answer is used (charged, really zero, exempt, switched off, failed).
+  A failure means no fare. The base, miles and addresses never leave the server.
+- **Put to the owner, with a tick:** airport access the customer never chose, a group vehicle request, a different vehicle
+  or party size from the one requested, golf bags, child seats and anything else the customer wrote.
+- **Reasons only for what was charged.** A higher rate is explained only on a leg where the calculator's own per-leg fares
+  prove it was added, and only when exactly one rule explains it. Changing the price hides the suggested wording.
 
-## Event surcharges: what the investigation found
+## Pricing questions for the owner
 
-No pricing rule was changed. Both are existing behaviour, reproduced in `scripts/check-fare-recommendation.ts`.
-
-**1. After midnight.** A listed event's collection rate covers 00:00 to 23:59 on the event date. It runs past midnight
-only if the listing has an end time earlier than its start time. Most listings have no end time, so a 00:30
-collection gets the normal rate. The card now flags it.
-
-| Option | Effect | Code change |
-|---|---|---|
-| A. Special date rule in the dashboard: from the venue, until 03:00 next day | That event only | None |
-| B. Add an end time to the event listing | That event only; also changes what the listing shows | None |
-| C. Extend every listed event's window to 03:00 | All events | Yes, a pricing rule change |
-
-**2. Ordinary journeys from a listed venue.** The rate applies to any collection from the venue's name that day, at any
-hour, whatever the journey is for. A well-known address can therefore be charged the event rate for an airport run. The
-card flags it, adds no event wording, and leaves the fare as the website has it.
-
-| Option | Effect | Code change |
-|---|---|---|
-| A. Special date rule at 0% from that place, on that date | Back to the normal rate there | None |
-| B. A "no collection rate" tick on the event listing | Owner decides per event | Yes |
-| C. Apply the rate only from some hours before the event ends | All events | Yes, a pricing rule change |
-
-**3. Related.** When the drive from home can't be measured, the website calculator leaves the drive-to-pickup charge out
-so the booking isn't blocked. The card refuses to show a fare when it can prove that happened, and otherwise notes it.
-The website is unchanged.
+Event rates after midnight, ordinary journeys from listed venues, the drive-to-pickup charge and golf discounts are
+existing rules. None was changed. Findings and options: [`smart-quote-pricing-decisions.md`](./smart-quote-pricing-decisions.md).
 
 ## Prepared for later stages (not built)
 
@@ -106,9 +101,25 @@ Stage 5 would make the wording editable and add it to the quotation as its own f
 Set `OWNER_FARE_RECOMMENDATIONS` to `"0"`. Saved prices stay in storage, unread. Reverting the change leaves nothing
 behind in any enquiry, quotation, booking or setting.
 
+## Map lookups
+
+Measured with the made-up world, from cold. Repeats within 10 minutes cost nothing.
+
+| Card | Address lookups | Road routes |
+|---|---|---|
+| Address to airport | 1 | 2 |
+| Address to address | 2 | 3 |
+| Six-journey golf trip | 10 | 9 |
+
+About the same as one website quote per journey. Event, Business Class and golf cards price when opened; lists wait for a
+tap. Address lookups use the existing Google key, so they count towards its usage. An open dashboard with a card on it
+also makes one small status request every half minute.
+
 ## Known limits
 
-- Saved prices use key-value storage. Two devices saving within about a minute of each other could conflict; the
-  history keeps the later save. Nothing acts on this price yet. Stage 3 should move it into the quotation record.
-- A long golf trip makes several address and route lookups. If any fails, the card asks to try again.
-- Golf addresses, and others typed rather than picked, must be ticked as checked.
+- Settings are read from key-value storage, which can serve a copy up to about a minute old in another location. The
+  website has the same limit. The revision still protects a save made against an older copy once the new one is visible.
+- If the promotions database can't be read, the website keeps the return discount, and so does the card.
+- Request forms that don't save an airport access choice leave it unknown. The card asks; the forms are unchanged.
+- A long golf trip makes several lookups. If any fails, the card asks to try again.
+- Safari's engine is tested with iPhone profiles in GitHub, not on a real iPhone.

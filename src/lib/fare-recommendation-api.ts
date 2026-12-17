@@ -3,6 +3,7 @@ import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import type {
   FareDecisionAction,
   FareDecisionEntry,
+  FareDecisionState,
   RecommendationIssue,
   RecommendationOverrides,
   RecommendationSource,
@@ -33,10 +34,13 @@ export type FareRecommendationView = {
     decisionAllowed: boolean;
     premiumWording: string | null;
     pricingVersion: number | null;
-    fingerprint: string;
+    enquiryDigest: string;
+    revision: string | null;
   };
   overrides: RecommendationOverrides;
-  decision: { version: number; current: FareDecisionEntry | null; state: "none" | "current" | "journey_changed" | "fare_changed" };
+  /** The customer's details changed, so the owner's earlier choices were not reused. */
+  choicesDropped: boolean;
+  decision: { version: number; current: FareDecisionEntry | null; state: FareDecisionState };
 };
 
 export class FareRecommendationError extends Error {
@@ -47,24 +51,59 @@ export class FareRecommendationError extends Error {
 
 const headers = (ownerKey: string): HeadersInit => ({ Accept: "application/json", "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() });
 
-let enabled: { key: string; value: Promise<boolean> } | null = null;
+/** How long one answer is trusted. Every card shares it, so a long list asks once. */
+export const AVAILABILITY_TTL_MS = 30_000;
+let known: { key: string; on: boolean; at: number } | null = null;
+let asking: { key: string; value: Promise<boolean> } | null = null;
+const watchers = new Set<(on: boolean) => void>();
 
-/** Asked once per dashboard visit. Anything but a clear yes hides the card. */
+function settle(key: string, on: boolean): boolean {
+  known = { key, on, at: Date.now() };
+  for (const tell of watchers) tell(on);
+  return on;
+}
+
+/**
+ * Is the feature on for this owner key? Switched off or refused counts as no straight away. If the server can't be
+ * reached, the last answer stands: losing signal must not wipe a price he is typing, and nothing can be saved offline.
+ */
 export function fareRecommendationsAvailable(ownerKey: string): Promise<boolean> {
-  if (enabled?.key === ownerKey) return enabled.value;
+  if (known?.key === ownerKey && Date.now() - known.at < AVAILABILITY_TTL_MS) return Promise.resolve(known.on);
+  if (asking?.key === ownerKey) return asking.value;
+  const last = known?.key === ownerKey && known.on;
   const value = fetch(`${BASE}/owner/fare-recommendation/status`, { headers: headers(ownerKey), cache: "no-store" })
-    .then(async (r) => r.ok && (await r.json()).enabled === true)
-    .catch(() => false);
-  enabled = { key: ownerKey, value };
-  void value.then((ok) => {
-    if (!ok && enabled?.value === value) enabled = null;
-  });
+    .then(async (r) => (r.status >= 500 ? last : settle(ownerKey, r.ok && (await r.json()).enabled === true)))
+    .catch(() => last)
+    .finally(() => {
+      asking = null;
+    });
+  asking = { key: ownerKey, value };
   return value;
+}
+
+/** Keeps a card in step: asks again when the page is looked at and every half minute while it is open. */
+export function watchFareRecommendations(ownerKey: string, tell: (on: boolean) => void): () => void {
+  const ask = () => {
+    if (document.visibilityState === "visible") void fareRecommendationsAvailable(ownerKey).then(tell);
+  };
+  watchers.add(tell);
+  ask();
+  const timer = window.setInterval(ask, AVAILABILITY_TTL_MS + 1000);
+  window.addEventListener("focus", ask);
+  document.addEventListener("visibilitychange", ask);
+  return () => {
+    watchers.delete(tell);
+    window.clearInterval(timer);
+    window.removeEventListener("focus", ask);
+    document.removeEventListener("visibilitychange", ask);
+  };
 }
 
 async function post(path: string, ownerKey: string, body: unknown): Promise<FareRecommendationView> {
   const response = await fetch(`${BASE}/owner/fare-recommendation${path}`, { method: "POST", headers: headers(ownerKey), cache: "no-store", body: JSON.stringify(body) });
   const data = (await response.json().catch(() => null)) as (FareRecommendationView & { error?: string; code?: string }) | null;
+  // Switched off (404 with no code) or no longer allowed: take every card down at once.
+  if (response.status === 401 || response.status === 403 || (response.status === 404 && !data?.code)) settle(ownerKey, false);
   if (!response.ok || !data?.recommendation) {
     throw new FareRecommendationError(data?.error ?? "Could not work out the fare. Try again.", data?.code, data?.recommendation ? data : undefined);
   }
@@ -73,15 +112,15 @@ async function post(path: string, ownerKey: string, body: unknown): Promise<Fare
 
 export type FareEnquiryRef = { source: RecommendationSource; reference: string };
 
-export function fetchFareRecommendation(ownerKey: string, ref: FareEnquiryRef, overrides?: RecommendationOverrides): Promise<FareRecommendationView> {
-  return post("", ownerKey, { ...ref, ...(overrides ? { overrides } : {}) });
+export function fetchFareRecommendation(ownerKey: string, ref: FareEnquiryRef, overrides?: RecommendationOverrides, enquiryDigest?: string): Promise<FareRecommendationView> {
+  return post("", ownerKey, { ...ref, ...(overrides ? { overrides, enquiryDigest } : {}) });
 }
 
 export function saveFareDecision(
   ownerKey: string,
   input: FareEnquiryRef & {
-    action: FareDecisionAction; overrides: RecommendationOverrides; expectedVersion: number; expectedFingerprint: string;
-    expectedRecommendedFareGbp: number | null; confirmedChecks: string[]; sellingFareGbp?: number; reason?: string;
+    action: FareDecisionAction; overrides: RecommendationOverrides; enquiryDigest: string; expectedVersion: number;
+    expectedRevision: string | null; confirmedChecks: string[]; sellingFareGbp?: number; reason?: string;
   },
 ): Promise<FareRecommendationView> {
   return post("/decision", ownerKey, input);

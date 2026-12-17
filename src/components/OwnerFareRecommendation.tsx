@@ -13,15 +13,16 @@ import {
   RECOMMENDATION_VEHICLE_LABELS,
   RECOMMENDATION_VEHICLES,
   type FareDecisionAction,
+  type FareDecisionState,
   type RecommendationOverrides,
   type RecommendationSource,
 } from "../../shared/fare-recommendation";
 import { formatUkDate } from "../../shared/uk-time";
 import {
   FareRecommendationError,
-  fareRecommendationsAvailable,
   fetchFareRecommendation,
   saveFareDecision,
+  watchFareRecommendations,
   type FareRecommendationView,
 } from "@/lib/fare-recommendation-api";
 
@@ -49,6 +50,13 @@ const gbp = (n: number) => `£${n.toFixed(2)}`;
 const signed = (n: number) => `${n > 0 ? "+" : n < 0 ? "−" : ""}£${Math.abs(n).toFixed(2)}`;
 const hours = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m} min`);
 
+const REVIEW: Record<Exclude<FareDecisionState, "none" | "current">, string> = {
+  details_changed: "The customer's details have changed since you saved it.",
+  no_fare: "There is no recommended fare to compare it with now.",
+  fare_changed: "The recommended fare has changed since you saved it.",
+  basis_changed: "The recommended total is the same, but a charge or check behind it has changed.",
+};
+
 export default function OwnerFareRecommendation({ ownerKey, source, reference, revision, onDemand = false }: Props) {
   const id = useId();
   const [available, setAvailable] = useState(false);
@@ -75,13 +83,13 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
   }, []);
 
   const load = useCallback(
-    async (overrides?: RecommendationOverrides) => {
+    async (overrides?: RecommendationOverrides, enquiryDigest?: string) => {
       const run = ++latest.current;
       setBusy(true);
       setError(null);
       setSaved(null);
       try {
-        const next = await fetchFareRecommendation(ownerKey, { source, reference }, overrides);
+        const next = await fetchFareRecommendation(ownerKey, { source, reference }, overrides, enquiryDigest);
         if (run === latest.current) show(next);
       } catch (e) {
         if (run === latest.current) setError(e instanceof Error ? e.message : "Could not work out the fare.");
@@ -94,9 +102,20 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
 
   useEffect(() => {
     let live = true;
-    void fareRecommendationsAvailable(ownerKey).then((ok) => live && setAvailable(ok));
+    const stop = watchFareRecommendations(ownerKey, (on) => {
+      if (!live) return;
+      setAvailable(on);
+      if (!on) {
+        // Switched off or no longer allowed: forget the fare, and ignore any answer still on its way.
+        latest.current += 1;
+        setView(null);
+        setBusy(false);
+        setSaved(null);
+      }
+    });
     return () => {
       live = false;
+      stop();
     };
   }, [ownerKey]);
 
@@ -131,15 +150,16 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
     setSaved(null);
     try {
       const next = await saveFareDecision(ownerKey, {
-        source, reference, action, overrides: view.overrides, expectedVersion: view.decision.version,
-        expectedFingerprint: r.fingerprint, expectedRecommendedFareGbp: r.recommendedFareGbp, confirmedChecks: ticked,
+        source, reference, action, overrides: view.overrides, enquiryDigest: r.enquiryDigest, expectedVersion: view.decision.version,
+        expectedRevision: r.revision, confirmedChecks: ticked,
         ...(action === "amend" ? { sellingFareGbp: selling } : {}),
         ...(reason.trim() ? { reason: reason.trim() } : {}),
       });
       show(next);
       setSaved(action === "clear" ? "Saved price removed." : `${gbp(next.decision.current?.sellingFareGbp ?? 0)} saved privately. Nothing was sent.`);
     } catch (e) {
-      if (e instanceof FareRecommendationError && e.view) show(e.view, true);
+      // Keep what he typed, unless the customer's details changed under it.
+      if (e instanceof FareRecommendationError && e.view) show(e.view, !e.view.choicesDropped);
       setError(e instanceof Error ? e.message : "Could not save your price.");
     } finally {
       setBusy(false);
@@ -191,7 +211,7 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
             <p className="mt-1 text-4xl font-extrabold tabular-nums">{gbp(recommended)}</p>
           ) : (
             <div className={`mt-3 rounded-xl border border-amber-300/50 bg-amber-500/15 p-3 text-sm ${warn}`}>
-              <p className="font-bold">No fare yet: details are missing</p>
+              <p className="font-bold">No fare yet</p>
               <ul className="mt-1 list-disc space-y-1 pl-5">
                 {r.missing.map((m, i) => (
                   <li key={`${m.code}-${i}`}>{m.message.charAt(0).toUpperCase() + m.message.slice(1)}</li>
@@ -199,6 +219,21 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
               </ul>
             </div>
           )}
+
+          {d?.current && d.state !== "current" && d.state !== "none" ? (
+            <div className={`mt-3 rounded-xl border border-amber-300/50 bg-amber-500/15 p-3 text-sm ${warn}`} data-saved-price-review>
+              <p className="font-bold">Check your saved price of {gbp(d.current.sellingFareGbp ?? 0)}</p>
+              <p className="mt-1">
+                {REVIEW[d.state]}
+                {view?.choicesDropped ? " Your earlier vehicle, passenger and luggage choices were cleared." : ""}
+              </p>
+              {recommended === null ? (
+                <button type="button" className={`${secondary} mt-2`} disabled={busy} onClick={() => void decide("clear")}>
+                  Remove saved price
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
           {r.customerPrice ? (
             <p className="mt-2 text-sm text-white/85">
@@ -285,7 +320,7 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
                 Show the fare without the extra stops
               </label>
             ) : null}
-            <button type="button" className={`${secondary} mt-3`} disabled={busy} onClick={() => void load(draft)}>
+            <button type="button" className={`${secondary} mt-3`} disabled={busy} onClick={() => void load(draft, r.enquiryDigest)}>
               {busy ? "Working…" : recommended === null ? "Work out the fare" : "Work it out again"}
             </button>
           </details>
@@ -327,7 +362,7 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
             </details>
           ) : null}
 
-          {r.premiumWording ? (
+          {r.premiumWording && difference?.gbp === 0 ? (
             <details className="mt-3 rounded-xl border border-white/15 p-3">
               <summary className="min-h-8 cursor-pointer text-sm font-semibold">Suggested wording for the higher fare</summary>
               <p className="mt-2 whitespace-pre-line text-sm text-white/85">{r.premiumWording}</p>
@@ -337,12 +372,6 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
 
           {recommended !== null && r.decisionAllowed ? (
             <div className="mt-4 border-t border-white/15 pt-4">
-              {d?.state === "journey_changed" || d?.state === "fare_changed" ? (
-                <p className={`mb-3 rounded-xl border border-amber-300/50 bg-amber-500/15 p-3 text-sm ${warn}`}>
-                  {d.state === "journey_changed" ? "The journey has changed" : "The recommended fare has changed"} since you saved{" "}
-                  {gbp(d.current?.sellingFareGbp ?? 0)}. Your price is kept until you save a new one.
-                </p>
-              ) : null}
               <label className="block text-sm font-semibold" htmlFor={`${id}-price`}>
                 Your price (£)
                 <input id={`${id}-price`} className={`${field} text-xl font-bold`} inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />

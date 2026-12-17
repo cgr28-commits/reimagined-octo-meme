@@ -1,0 +1,26 @@
+"use client";
+/**
+ * Review page only. scripts/check-fare-recommendation-browser.mjs copies it into src/app while it runs and removes
+ * it again; it is never part of the website. It shows the real dashboard panels in the dashboard's own wrappers.
+ */
+import { useEffect, useState } from "react";
+import A2a from "@/components/OwnerA2aQuotesPanel";
+import Bespoke from "@/components/OwnerBespokeRequestsPanel";
+import Golf from "@/components/OwnerGolfEnquiriesPanel";
+import Jobs from "@/components/OwnerBookingJobsPanel";
+import ShortNotice from "@/components/OwnerShortNoticePanel";
+
+export default function ReviewPage() {
+  const [tab, setTab] = useState("");
+  useEffect(() => setTab(window.location.hash.slice(1)), []);
+  const k = "test-owner-key";
+  return (
+    <main data-staff-page className="min-h-screen overflow-x-clip bg-navy p-4">
+      {tab === "events" ? <div data-bespoke-owner-panel><Bespoke ownerKey={k} /></div> : null}
+      {tab === "golf" ? <div data-bespoke-owner-panel><Golf ownerKey={k} /></div> : null}
+      {tab === "jobs" ? <Jobs ownerKey={k} /> : null}
+      {tab === "quotes" ? <A2a ownerKey={k} /> : null}
+      {tab === "short" ? <ShortNotice ownerKey={k} section="requests" onManageAvailability={() => {}} /> : null}
+    </main>
+  );
+}

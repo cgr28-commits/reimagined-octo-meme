@@ -1,0 +1,43 @@
+# Smart Quote Stage 2 (private recommended fares): the real dashboard panels in WebKit, Safari's engine, with iPhone
+# profiles, and in Chromium. Made-up data only. Nothing here deploys, uses a secret or contacts the live site.
+name: Smart Quote review
+"on":
+  pull_request:
+    paths:
+      - 'shared/fare-recommendation.ts'
+      - 'src/components/OwnerFareRecommendation.tsx'
+      - 'src/lib/fare-recommendation-api.ts'
+      - 'src/lib/premium-explanation.ts'
+      - 'workers/addresses/src/owner-fare-recommendation.ts'
+      - 'scripts/*fare-recommendation*'
+      - 'scripts/fare-recommendation-review/**'
+      - '.github/workflows/smart-quote-review.yml'
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  smart-quote-browsers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm ci --prefix workers/addresses
+      - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Safari's engine, iPhone and iPad profiles
+        run: BROWSER=webkit node scripts/check-fare-recommendation-browser.mjs
+      - name: Chromium
+        if: always()
+        run: BROWSER=chromium node scripts/check-fare-recommendation-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smart-quote-screens
+          path: test-results/fare-recommendation/
