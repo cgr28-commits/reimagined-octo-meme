@@ -236,26 +236,29 @@ await checkAsync("Saved settings without the field read as 60 and do not rewrite
   assert.equal(before.shortNoticeConfirmationWindowHours, 1);
 
   await updateCustomerPaymentWindowMinutes(store, 15);
-  const pickupAt = new Date(Date.now() + 6 * 60 * 60 * 1000);
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Europe/London",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(pickupAt);
-  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
+  // Fixed daytime clock (16 Dec 2026 review of #1213): the request is made at 10:00 UK tomorrow for a 16:00
+  // pickup, so the test no longer depends on the hour it runs. A run between about 16:00 and 01:00 UK used to
+  // land the pickup in the owner's overnight period and correctly fail with PickupTooSoonError.
+  const tomorrow = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + 86_400_000));
+  const requestedAt = parseLondonLocalDateTime(tomorrow, "10:00")!;
   const created = await createShortNoticeRequest({
     store,
-    booking: sampleBooking({
-      tripDate: `${part("year")}-${part("month")}-${part("day")}`,
-      tripTime: `${part("hour")}:${part("minute")}`,
-    }),
+    booking: sampleBooking({ tripDate: tomorrow, tripTime: "16:00" }),
     amount: 38,
-    now: new Date(),
+    now: requestedAt,
   });
+  // The real overnight cutoff is still enforced: the same request made at 23:00 for a 05:00 pickup is refused.
+  const dayAfter = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + 2 * 86_400_000));
+  await assert.rejects(
+    createShortNoticeRequest({
+      store,
+      booking: sampleBooking({ tripDate: dayAfter, tripTime: "05:00" }),
+      amount: 38,
+      now: parseLondonLocalDateTime(tomorrow, "23:00")!,
+    }),
+    (error: Error) => error?.name === "PickupTooSoonError" || /unable to take an online booking/i.test(String(error?.message)),
+    "a 05:00 pickup asked for at 23:00 is still refused (owner overnight)",
+  );
   const env = {
     TRACKING_STORE: store,
     OWNER_ACCESS_KEY: "owner-test",

@@ -696,6 +696,7 @@ import { handleOwnerSmartJourney, isOwnerSmartJourneyPath } from "./smart-journe
 import { handleOwnerReservations, isOwnerReservationsPath } from "./booking-reservations-handlers";
 import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, handleOffersSwitch, handleReservationsActivation, scheduledManualJourneySync } from "./reservations-activation-handlers";
 import { handleSelfCheckRoutes, scheduledSmartJourneySelfCheck, SELF_CHECK_CRON } from "./smart-journey-self-check-wiring";
+import { DURATION_PREVIEW_PATHS, handleJourneyDurationPreview } from "./journey-duration-preview";
 import {
   emptyRunPreviewForced,
   evaluateEmptyRunSafely,
@@ -6282,6 +6283,13 @@ export default {
         return json({ error: "Storage is not configured" }, 503, origin);
       }
       const result = await handleOwnerSmartJourney(request, { ...env, TRACKING_STORE: env.TRACKING_STORE });
+      return json(result.body, result.status, origin);
+    }
+
+    // Journey-time preview (owner only, read-only): which reservations use an estimated journey time.
+    if (DURATION_PREVIEW_PATHS.has(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      const result = await handleJourneyDurationPreview(request, env as never);
       return json(result.body, result.status, origin);
     }
 

@@ -1,3 +1,4 @@
+import { routeFieldsAfterAddressChange } from "./route-remeasure";
 import { removeFlightyFlightEvents, resyncFlightyFlightEvents } from "./flighty-calendar";
 import { calendarEventIdsForEdit } from "../shared/refund-leg-cancel";
 /**
@@ -1023,10 +1024,13 @@ export async function handleCustomerAmendSchedule(
     ? Math.max(0, Number(record.dateTimeAmendmentCount) || 0) + 1
     : Math.max(0, Number(record.dateTimeAmendmentCount) || 0);
 
+  // A changed address gets its road time measured again (or cleared): reservations never keep the old route's.
+  const routePatch = await routeFieldsAfterAddressChange(env, record, { pickupLabel: merged.pickupLabel, dropoffLabel: merged.dropoffLabel });
   const updated = await updatePaidBookingFields(
     env.TRACKING_STORE,
     record.paymentReference,
     {
+      ...routePatch,
       tripDate: merged.tripDate,
       tripTime: merged.tripTime,
       pickupLabel: merged.pickupLabel,
