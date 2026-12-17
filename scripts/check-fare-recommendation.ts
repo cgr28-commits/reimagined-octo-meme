@@ -1107,9 +1107,11 @@ async function main() {
     saveSettings(settings());
     const settle = () => new Promise((r) => setTimeout(r, 60));
     const LOG = "smart-ops:shadow-log";
-    const shadow = () => (JSON.parse(data.get(LOG) ?? "[]") as unknown[]).length;
+    // One shared list today; one key per record once the quote-monitoring fix is in. Either way, count them all.
+    const separate = () => [...data.keys()].filter((k) => k.startsWith("smart-ops:shadow:"));
+    const shadow = () => (JSON.parse(data.get(LOG) ?? "[]") as unknown[]).length + separate().length;
     await settle(); // let records from the quotes above finish
-    data.delete(LOG); // it keeps 40 at most, so count from empty
+    [LOG, ...separate()].forEach((k) => data.delete(k)); // it keeps 40 at most, so count from empty
     const trip = { pickup: CH, dropoff: DUB, date: "2027-01-14", time: "10:00", passengers: 2, suitcases: 2, vehicle: "saloon" };
     const quote = { pickupAddress: CH, dropoffAddress: DUB, returnJourney: false, journeyMode: "one-way", outboundDate: trip.date, outboundTime: trip.time, returnDate: "", returnTime: "", passengers: 2, suitcases: 2, vehicleType: SALOON_VEHICLE, quoteProtocol: "optional-terminal-access-v4" };
     assert.equal((await getSmartOpsState(kv as never)).config.flags.shadowMode, true, "shadow mode is on");
