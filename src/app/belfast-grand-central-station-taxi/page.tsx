@@ -102,10 +102,21 @@ export default function GrandCentralStationPage() {
               <div className={styles.actions}><LandingPageQuoteCta label="Get Instant Quote" /><a href={whatsapp} target="_blank" rel="noopener noreferrer">Ask us on WhatsApp ↗</a></div>
               <ul className={styles.benefits}><li>Fixed-price quotes</li><li>Cars &amp; up to 7 passengers</li><li>Outward &amp; return in one booking</li></ul>
               <figure className={styles.stationPhoto}>
-                {/* Responsive, locally hosted derivative of the documented CC0 photograph. */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/images/station/grand-central-1280.webp" srcSet="/images/station/grand-central-640.webp 640w, /images/station/grand-central-1280.webp 1280w, /images/station/grand-central-1920.webp 1920w" sizes="(max-width: 640px) calc(100vw - 32px), (max-width: 1023px) 760px, 564px" width={1920} height={1440} fetchPriority="high" decoding="async" alt="Glass-fronted Grosvenor Road entrance to Belfast Grand Central Station, with the station name above the doors" />
-                <figcaption>Belfast Grand Central Station · Grosvenor Road entrance. <a href="https://commons.wikimedia.org/wiki/File:Grand_Central_Station,_Belfast_(Feb_25).jpg" target="_blank" rel="noopener noreferrer">Photo: RooneyDonal21 / Wikimedia Commons</a>, CC0. Photo shows the station, not an agreed pickup point.</figcaption>
+                <picture>
+                  <source media="(min-width: 1200px)" srcSet={getGrandCentralDesign3HeroImageUrl(1280)} width={1280} height={853} />
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/images/station/grand-central-1280.webp"
+                    srcSet="/images/station/grand-central-640.webp 640w, /images/station/grand-central-1280.webp 1280w, /images/station/grand-central-1920.webp 1920w"
+                    sizes="(max-width: 640px) calc(100vw - 32px), (max-width: 1023px) 760px, 564px"
+                    width={1920} height={1440} fetchPriority="high" decoding="async"
+                    alt="Glass-fronted entrance to Belfast Grand Central Station, with the station name above the doors"
+                  />
+                </picture>
+                <figcaption>
+                  <span className={styles.entranceCaption}>Belfast Grand Central Station · Grosvenor Road entrance. <a href="https://commons.wikimedia.org/wiki/File:Grand_Central_Station,_Belfast_(Feb_25).jpg" target="_blank" rel="noopener noreferrer">Photo: RooneyDonal21 / Wikimedia Commons</a>, CC0. Photo shows the station, not an agreed pickup point.</span>
+                  <span className={styles.duskCaption}>AI illustration of Belfast Grand Central Station at dusk. Follow the pickup instructions in your booking confirmation.</span>
+                </figcaption>
               </figure>
               <div className={styles.note}><strong>A station transfer, planned around you.</strong><p>Choose either direction in the calculator. Select the station in Belfast, not Grand Central Hotel or Lanyon Place.</p></div>
             </div>
