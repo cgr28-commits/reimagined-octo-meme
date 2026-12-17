@@ -118,6 +118,14 @@ jobs:
             for i in $(seq 1 40); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
           done
           node scripts/preview-pilot-rehearsal-e2e.mjs
+      - name: Screenshots (fictional customers only)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-rehearsal-shots
+          path: shots/pilot
+          if-no-files-found: ignore
+          retention-days: 3
       - name: Leave the staging Worker on plain watch-only (also after a failed run)
         if: always()
         env:

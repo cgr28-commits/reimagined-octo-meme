@@ -206,6 +206,11 @@ async function newContext(browser, server, device) {
     try {
       const upstream = await fetch(request.url(), { method: request.method(), headers, body: body && body.length ? body : undefined });
       const upstreamText = await upstream.text();
+      if (request.method() === "POST" && /\/payments$/.test(new URL(request.url()).pathname)) {
+        let j = null;
+        try { j = JSON.parse(upstreamText); } catch { j = null; }
+        seen.paymentAnswers = [...(seen.paymentAnswers ?? []), { status: upstream.status, code: j?.code ?? null, error: String(j?.error ?? "").slice(0, 160), hasCheckout: Boolean(j?.checkoutId), shortNotice: Boolean(j?.shortNotice) }];
+      }
       if (/\/payments\/confirm$/.test(new URL(request.url()).pathname)) {
         // Kept for the booking's reference only; never printed.
         try {
@@ -607,7 +612,13 @@ async function main() {
       const ack = page.getByRole("checkbox", { name: "I confirm the updated price." });
       if (await ack.count()) await ack.check();
       await payBtn.click();
-      await page.waitForURL(/\/pay\/card\//, { timeout: 60_000 });
+      try {
+        await page.waitForURL(/\/pay\/card\//, { timeout: 60_000 });
+      } catch (e) {
+        const alert = await page.locator('[role="alert"]').first().innerText().catch(() => "");
+        const where = page.url().replace(/[?#].*$/, "");
+        throw new Error(`no card page: url ${where}; message: ${alert.slice(0, 200)}; /payments answers: ${JSON.stringify(seen.paymentAnswers ?? [])}; payment requests sent: ${seen.payments.length}`);
+      }
       const sent = seen.payments.at(-1);
       need(sent && typeof sent === "object", "the browser's payment request was not seen");
       const checkoutId = new URL(page.url()).searchParams.get("checkout") || "";
