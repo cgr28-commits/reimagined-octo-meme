@@ -143,7 +143,7 @@ Until Part 3 is done it simply says it is off:
 
 You asked on 17 Dec for your new Instagram account to be added. It is now recorded as the business's Instagram account, and the Connections card names it:
 
-- It shows as **Instagram · @myairporttaxini — Later**.
+- It shows as **Instagram · @myairporttaxini**, with the label **Later**.
 - Nothing connects to Instagram, and the key in this guide carries no Instagram permission.
 - Once Facebook is connected, the card also tells you whether your Facebook Page is linked to @myairporttaxini, to a different account, or to none, if Meta reveals it.
 
@@ -182,7 +182,7 @@ There are no pictures of Meta's or Cloudflare's own screens. Meta asks for your 
 | Page task for the system user | Reading a Page's posts needs one of CREATE_CONTENT, MANAGE or MODERATE. The guide uses MODERATE ("Community activity"), which can't create posts. |
 | App Review, business verification | Not expected: own Page, own app, Standard Access, development mode. To be confirmed when the real key is checked. |
 | System user limit | One system user and one admin system user at this access level. |
-| Instagram | Designed in as a second channel. `SOCIAL_INSTAGRAM_USERNAME = "myairporttaxini"` is recorded and compared with the Page's linked account when Meta reveals it; nothing connects. Later it needs a professional account linked to the Page and `instagram_basic`, read-only first. Meta's Instagram guide says a role granted through the business portfolio also needs `ads_read` or `ads_management`, so the key type for Instagram is a separate decision. |
+| Instagram | Designed in as a second channel. `SOCIAL_INSTAGRAM_USERNAME = "myairporttaxini"` is recorded and compared with the Page's linked account when Meta reveals it; nothing connects. Later it needs a professional account linked to the Page and `instagram_basic`, read-only first. Meta's Instagram guide lists `ads_management` and `ads_read` as also needed when the role on the Page comes through the business portfolio, so the key for Instagram is a separate decision. |
 
 ### Where the key lives
 
