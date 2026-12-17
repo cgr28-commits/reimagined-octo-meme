@@ -182,12 +182,19 @@ export async function confirmPaid(
   if (reservationsMode(env) === "off") return summary;
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
   // The booking passed in can predate its saved record: payment saves first and may measure the road time
-  // then (16 Dec 2026). Use the saved record's road time when the one given has none.
+  // then (16 Dec 2026). Use the saved record's road time when the one given has none. The same for a return
+  // leg measured on its own at that point (17 Dec 2026): without it the return was reserved as an estimate
+  // although the booking held its real time.
   let booking = input.booking;
-  if (!(Number(booking.routeDurationMinutes) > 0) && !parseJourneyDurationMinutes(booking.journeyDuration) && (env as { TRACKING_STORE?: KVNamespace }).TRACKING_STORE) {
+  const lacksOutbound = !(Number(booking.routeDurationMinutes) > 0) && !parseJourneyDurationMinutes(booking.journeyDuration);
+  const lacksReturn = !!booking.returnJourney && !(Number(booking.returnRouteDurationMinutes) > 0);
+  if ((lacksOutbound || lacksReturn) && (env as { TRACKING_STORE?: KVNamespace }).TRACKING_STORE) {
     const saved = await getPaidBookingRecord((env as { TRACKING_STORE: KVNamespace }).TRACKING_STORE, input.paymentReference).catch(() => null);
-    if (saved && Number(saved.routeDurationMinutes) > 0) booking = { ...booking, routeDurationMinutes: saved.routeDurationMinutes, routeDistanceKm: saved.routeDistanceKm };
+    if (saved && lacksOutbound && Number(saved.routeDurationMinutes) > 0) booking = { ...booking, routeDurationMinutes: saved.routeDurationMinutes, routeDistanceKm: saved.routeDistanceKm };
+    if (saved && lacksReturn && Number(saved.returnRouteDurationMinutes) > 0) booking = { ...booking, returnRouteDurationMinutes: saved.returnRouteDurationMinutes };
   }
+  // Each journey's claim is confirmed at the time the booking needs NOW (the ledger sets an ordinary booking's
+  // entry to it, whatever length its hold was made with: see decidePayment).
   const claims = occupancyClaimsForBooking(booking, { reference: input.paymentReference, driver: input.driver });
   for (const c of claims) {
     try {
@@ -204,6 +211,27 @@ export async function confirmPaid(
     }
   }
   return summary;
+}
+
+/**
+ * One existing entry brought to the time its booking needs, by the same ledger rule a payment uses (owner-approved
+ * corrections of records made before that rule: journey-duration-resize.ts). The entry is named by its id, so a
+ * second entry is never created. Null if the ledger could not be reached.
+ */
+export async function alignBookingEntry(
+  env: ReservationsEnv,
+  input: { entryId: string; paymentReference: string; driver: string; vehicle: string; startMs: number; endMs: number },
+): Promise<{ ok: boolean; outcome?: string; ownerAlert?: boolean; resized?: { fromMinutes: number; toMinutes: number } } | null> {
+  if (reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS) return null;
+  try {
+    return (await reservationLedger(env.BOOKING_RESERVATIONS).confirm({
+      id: input.entryId,
+      paymentReference: input.paymentReference,
+      fallback: { idempotencyKey: paidKey(input.paymentReference, "resize", input.startMs), kind: "booking", driver: input.driver, vehicle: input.vehicle, startMs: input.startMs, endMs: input.endMs },
+    })) as { ok: boolean; outcome?: string; ownerAlert?: boolean; resized?: { fromMinutes: number; toMinutes: number } };
+  } catch {
+    return null;
+  }
 }
 
 type BookingSnapshot = PaidBookingLikeForJobs & { paymentReference: string; checkoutReference?: string };
