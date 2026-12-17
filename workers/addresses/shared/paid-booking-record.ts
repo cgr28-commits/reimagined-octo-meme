@@ -390,6 +390,8 @@ export type PaidBookingRecord = {
   dropoffLng?: number | null;
   routeDistanceKm?: number | null;
   routeDurationMinutes?: number | null;
+  /** Road time of the return route, when measured separately (16 Dec 2026). */
+  returnRouteDurationMinutes?: number | null;
   /** Confirmed Smart Return parent — used if that parent is later cancelled. */
   smartReturnParentPaymentRef?: string;
   smartReturnLinkedFareGbp?: number;

@@ -47,6 +47,11 @@ export type SmartOccupiedJob = {
   routeDistanceKm?: number;
   knownTravelMinutes?: number;
   leg?: "outbound" | "return";
+  /**
+   * The road time was not measured for this leg: it is the outbound's time reused for the return.
+   * Reservations treat it as an estimate (flagged), never as a stored time.
+   */
+  durationEstimated?: boolean;
   /** Stored vehicle label. Missing is owner-operated, never guessed as Minibus. */
   vehicle?: string | null;
   /** Set when the job is built. Missing falls back to the vehicle label. */
@@ -1346,6 +1351,8 @@ export type PaidBookingLikeForJobs = {
   returnTime?: string;
   journeyDuration?: string;
   routeDurationMinutes?: number | null;
+  /** Road time of the return route, when measured separately (16 Dec 2026). Otherwise the outbound's is used. */
+  returnRouteDurationMinutes?: number | null;
   routeDistanceKm?: number | null;
   pickupLat?: number | null;
   pickupLng?: number | null;
@@ -1447,6 +1454,12 @@ export function occupiedJobsFromPaidBooking(
       dropoff: pickup,
       tripDate: returnDate,
       tripTime: returnTime,
+      // The return route's own road time when it was measured; otherwise the outbound's (same roads, reversed).
+      ...(booking.returnRouteDurationMinutes && booking.returnRouteDurationMinutes > 0
+        ? { durationMinutes: Math.round(booking.returnRouteDurationMinutes), routeDurationMinutes: booking.returnRouteDurationMinutes, durationEstimated: false }
+        : outbound.durationMinutes > 0
+          ? { durationEstimated: true }
+          : {}),
       airportCode: matchServedAirportCode(booking.dropoffLabel || "") || booking.airportCode,
       isFromAirport: Boolean(matchServedAirportCode(booking.dropoffLabel || "")),
       leg: "return",

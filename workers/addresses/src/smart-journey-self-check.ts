@@ -13,7 +13,9 @@
  *   - unknown       a live booking entry whose payment matches no upcoming booking;
  *   - stale_hold    a hold / request still open well after it should have lapsed;
  *   - false_clash   an entry flagged as clashing although no live entry on that driver overlaps it;
- *   - real_clash    a flagged clash that is real (two live entries on one driver overlap).
+ *   - real_clash    a flagged clash that is real (two live entries on one driver overlap);
+ *   - estimated_duration  a booking with no stored road time, protected by a cautious estimate instead
+ *                   (16 Dec 2026). Reported until the booking's real road time is recorded.
  * New discrepancies are emailed to the owner on the first hourly run that sees them: within about an
  * hour of the change (up to two if one run is missed). At 19:30 UK time the owner gets a daily summary;
  * if that run is missed or its email fails, it is retried every hour until delivered (once per day). If the check itself fails, or did not complete for more than 26 hours, the owner is
@@ -49,9 +51,21 @@ export type IssueType =
   | "stale_hold"
   | "false_clash"
   | "real_clash"
+  | "estimated_duration"
   | "check_failed";
 
-export type SelfCheckIssue = { type: IssueType; key: string; ref: string; leg?: string; when?: string; detail: string };
+export type SelfCheckIssue = {
+  type: IssueType;
+  key: string;
+  ref: string;
+  leg?: string;
+  when?: string;
+  detail: string;
+  /** Journey-time issues: the driving minutes the reservation actually holds, the proposed minutes, and any shortfall. */
+  actualMinutes?: number | null;
+  proposedMinutes?: number;
+  shortfallMinutes?: number;
+};
 
 export type SelfCheckReport = {
   ranAt: string;
@@ -90,6 +104,8 @@ export type SelfCheckInputs = {
   ledger: SelfCheckLedgerEntry[];
   /** Accepted driver per booking leg, keyed `${paymentReference}:${leg}`; absent = the owner. */
   acceptedDrivers: Map<string, string>;
+  /** Owner-entered journeys (own jobs, external bookings) and the window each should hold. */
+  manual?: Array<{ id: string; kind: string; startMs: number; fromMs: number; endMs: number; journeyMinutes: number; durationSource: string }>;
 };
 
 const short = (ref: string | null | undefined) => String(ref ?? "").slice(-8) || "?";
@@ -166,6 +182,29 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
     active++;
     for (const c of claims) {
       legs++;
+      // Estimated journey time: reported against what the reservation ACTUALLY holds (it may predate the estimate).
+      const flagEstimate = (actualEntry: SelfCheckLedgerEntry | null) => {
+        if (c.durationSource === "stored") return;
+        const extras = Math.round((c.endMs - c.startMs) / 60_000) - c.journeyMinutes; // margins + airport waiting
+        const actual = actualEntry ? Math.round((actualEntry.endMs - actualEntry.startMs) / 60_000) - extras : null;
+        const kind = c.durationSource === "estimated" ? `estimated road time is ${c.journeyMinutes} min` : `route could not be placed; the safe allowance is ${c.journeyMinutes} min`;
+        const cover = actual === null
+          ? "no reservation holds it"
+          : actual < c.journeyMinutes
+            ? `the reservation actually covers ${actual} min of driving: SHORT BY ${c.journeyMinutes - actual} min`
+            : `the reservation covers ${actual} min of driving`;
+        add({
+          type: "estimated_duration",
+          key: `estimated_duration:${short(b.paymentReference)}:${c.leg}:${c.journeyMinutes}:${actual ?? "none"}`,
+          ref: short(b.paymentReference),
+          leg: c.leg,
+          when: fmt(c.startMs + 30 * 60_000),
+          detail: `No road time stored. The ${kind}; ${cover}.`,
+          ...(actual !== null && actual < c.journeyMinutes ? { shortfallMinutes: c.journeyMinutes - actual } : {}),
+          actualMinutes: actual,
+          proposedMinutes: c.journeyMinutes,
+        });
+      };
       const mine = entries.filter((e) => overlaps(e, c) || (e.startMs === c.startMs && e.endMs === c.endMs));
       const legEntries = mine.length ? mine : [];
       for (const e of legEntries) accounted.add(e.id);
@@ -182,11 +221,13 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
         } else {
           add({ type: "missing", key: `missing:${short(b.paymentReference)}:${c.leg}:${c.startMs}`, ref: short(b.paymentReference), leg: c.leg, when, detail: "No reservation recorded for this journey." });
         }
+        flagEstimate(null);
         continue;
       }
       if (confirmed.length > 1)
         add({ type: "duplicate", key: `duplicate:${short(b.paymentReference)}:${c.leg}:${c.startMs}`, ref: short(b.paymentReference), leg: c.leg, when, detail: `${confirmed.length} reservations for one journey.` });
       const e = confirmed[0];
+      flagEstimate(e);
       if (e.startMs !== c.startMs || e.endMs !== c.endMs)
         add({ type: "stale_time", key: `stale_time:${e.id}:${c.startMs}`, ref: short(b.paymentReference), leg: c.leg, when, detail: `Reserved ${fmt(e.startMs)}–${fmt(e.endMs)}, booking needs ${fmt(c.startMs)}–${fmt(c.endMs)}.` });
       const accepted = input.acceptedDrivers.get(`${b.paymentReference}:${c.leg}`);
@@ -194,6 +235,25 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
       if (e.driver !== expected)
         add({ type: "wrong_driver", key: `wrong_driver:${e.id}:${expected}`, ref: short(b.paymentReference), leg: c.leg, when, detail: `Reserved for driver "${e.driver}", but the journey is ${accepted ? `accepted by "${expected}"` : "the owner's (no driver has accepted it)"}.` });
     }
+  }
+
+  // Owner-entered journeys protected by an estimate: actual window held against the proposed one.
+  for (const m of input.manual ?? []) {
+    if (m.durationSource === "stored" || m.endMs <= nowMs) continue;
+    const entry = open.find((r) => String(r.idempotencyKey ?? "").startsWith(`manual:${m.id}:`)) ?? null;
+    const actual = entry ? Math.round((entry.endMs - entry.startMs) / 60_000) : null;
+    const proposed = Math.round((m.endMs - m.fromMs) / 60_000);
+    const cover = actual === null ? "no reservation holds it" : actual < proposed ? `it actually holds ${actual} min: SHORT BY ${proposed - actual} min` : `it holds ${actual} min`;
+    add({
+      type: "estimated_duration",
+      key: `estimated_duration:manual:${m.id}:${proposed}:${actual ?? "none"}`,
+      ref: `owner ${m.kind.replace(/_/g, " ")}`,
+      when: fmt(m.startMs),
+      detail: `Owner journey with no end time or driving time. ${m.durationSource === "estimated" ? "Estimated" : "Safe"} window ${proposed} min (journey ${m.journeyMinutes} min plus margins and any airport waiting); ${cover}.`,
+      actualMinutes: actual,
+      proposedMinutes: proposed,
+      ...(actual !== null && actual < proposed ? { shortfallMinutes: proposed - actual } : {}),
+    });
   }
 
   for (const e of bookingEntries) {
@@ -253,6 +313,7 @@ const LABEL: Record<IssueType, string> = {
   stale_hold: "Old hold not cleared",
   false_clash: "False clash alert",
   real_clash: "Real clash",
+  estimated_duration: "Journey time estimated",
   check_failed: "Self-check failed",
 };
 
