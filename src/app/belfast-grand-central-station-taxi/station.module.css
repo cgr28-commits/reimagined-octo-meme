@@ -12,6 +12,12 @@
 .route{transition:border-color .2s ease,background-color .2s ease}
 .route:hover{border-color:#2fbf4a66;background:#ffffff0f}
 .stationPhoto img{object-fit:contain;background:var(--color-navy)}
+.duskCaption{display:none}
+@media(min-width:1200px){
+  .stationPhoto img{aspect-ratio:1280/853}
+  .entranceCaption{display:none}
+  .duskCaption{display:inline}
+}
 @media(min-width:1024px){.shell{max-width:1400px;padding:0 40px}.section{padding:96px 0}}
 @media(min-width:1280px){.shell{padding:0 48px}}
 @media(prefers-reduced-motion:reduce){.route{transition:none}}

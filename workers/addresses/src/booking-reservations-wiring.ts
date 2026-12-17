@@ -65,6 +65,42 @@ export type ReserveOutcome =
 type Log = (msg: string) => void;
 const defaultLog: Log = (m) => console.warn(`[reservations] ${m}`);
 
+/** Customer wording when a discounted fare cannot be started. The normal quote is never affected. */
+const DISCOUNT_UNVERIFIED_MESSAGE = "Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.";
+
+/** Waits between tries when storing the stop: a short hiccup must not cost the owner the stop. */
+const DISCOUNT_STOP_RETRY_MS = [0, 150, 400];
+
+/**
+ * The owner's emergency stop for discounted checkouts, kept in the reservation ledger (a Durable Object: one
+ * place, strongly consistent, the same everywhere at once). Set or lift it. Tried up to three times. Null means
+ * it could NOT be stored: the caller must say so and must not report the stop as made.
+ */
+export async function setDiscountStop(env: ReservationsEnv, stopped: boolean, note?: string): Promise<{ stopped: boolean; atMs: number | null } | null> {
+  if (!env.BOOKING_RESERVATIONS) return null;
+  for (const waitMs of DISCOUNT_STOP_RETRY_MS) {
+    if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs));
+    try {
+      const r = await reservationLedger(env.BOOKING_RESERVATIONS).discountStop(stopped, note);
+      if (r?.ok && r.stopped === stopped) return { stopped: r.stopped, atMs: r.atMs };
+    } catch {
+      // tried again below
+    }
+  }
+  return null;
+}
+
+/** Reads the stop from the ledger. Null means it could not be verified: discounted checkouts are then refused. */
+export async function readDiscountStop(env: ReservationsEnv): Promise<{ stopped: boolean; atMs: number | null } | null> {
+  if (!env.BOOKING_RESERVATIONS) return null;
+  try {
+    const r = await reservationLedger(env.BOOKING_RESERVATIONS).discountStopState();
+    return r?.ok ? { stopped: r.stopped === true, atMs: r.atMs } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function reserveForCheckout(
   env: ReservationsEnv,
   input: {
@@ -84,8 +120,20 @@ export async function reserveForCheckout(
   log: Log = defaultLog,
 ): Promise<ReserveOutcome> {
   const mode = reservationsMode(env);
+  // A discounted (Smart Journey) checkout exists only under enforced reservations: its claim on the ledger is where
+  // the owner's emergency stop is decided. Where that cannot happen it is refused, never passed without a claim
+  // (owner decision, 17 Dec 2026: refuse new discounted checkouts if the stop cannot be verified).
+  if (input.smartJourney && mode !== "enforce") {
+    log(`${mode} ${input.channel} ${input.reference}: discounted checkout refused, reservations are not enforced`);
+    return { ok: false, mode, code: "offer_changed", message: DISCOUNT_UNVERIFIED_MESSAGE };
+  }
   if (mode === "off") return { ok: true, mode, keys: [], payableMinutes: null };
   const claims = occupancyClaimsForBooking(input.booking, { reference: input.reference, driver: input.driver });
+  // The discounted claim is made on the outbound journey. Without one there is nothing to decide the stop against.
+  if (input.smartJourney && !claims.some((c) => c.leg === "outbound")) {
+    log(`${mode} ${input.channel} ${input.reference}: discounted checkout refused, no journey time to claim`);
+    return { ok: false, mode, code: "offer_changed", message: DISCOUNT_UNVERIFIED_MESSAGE };
+  }
   if (!claims.length) return { ok: true, mode, keys: [], payableMinutes: mode === "enforce" ? CHECKOUT_PAGE_MINUTES : null };
   // Changes the ledger missed during an outage are brought in first (17 Dec 2026).
   if (!(await reconcilePending(env as StoreEnv, Date.now(), log)) && mode === "enforce") {
@@ -121,6 +169,7 @@ export async function reserveForCheckout(
       });
       if (!r.ok) {
         if (r.code === "opportunity_taken") return fail("offer_taken", "Sorry, that Smart Journey fare has just been taken. Your normal quote is still available.", r.message);
+        if (r.code === "discounts_stopped") return fail("offer_changed", DISCOUNT_UNVERIFIED_MESSAGE, r.message);
         if (r.code === "source_changed" || r.code === "diary_changed") return fail("offer_changed", "Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.", r.message);
         if (r.code === "time_taken") return fail("time_taken", RESERVATION_TAKEN_MESSAGE, r.message);
         return fail("unavailable", RESERVATION_UNAVAILABLE_MESSAGE, `${r.code}: ${r.message}`);

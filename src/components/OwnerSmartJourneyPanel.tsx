@@ -2224,6 +2224,7 @@ function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirmStop, setConfirmStop] = useState(false);
+  const [stopError, setStopError] = useState("");
   const monthStart = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date()).slice(0, 8) + "01";
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date());
   const later = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + 180 * 86_400_000));
@@ -2247,7 +2248,30 @@ function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
       setBusy(false);
     }
   };
+  // The emergency stop and its lift. A failure is shown right at the button, and the card is read again so it
+  // shows where things really stand.
+  const runStop = async (resume: boolean) => {
+    setBusy(true);
+    setError("");
+    setStopError("");
+    try {
+      const next = await smartJourneyApi.stopPilot(ownerKey, resume);
+      setData((d) => ({ ...(d ?? next), ...next }));
+      setConfirmStop(false);
+    } catch (e) {
+      setStopError(errorText(e));
+      await smartJourneyApi.pilot(ownerKey).then(setData).catch(() => undefined);
+    } finally {
+      setBusy(false);
+    }
+  };
   const st = data?.settings;
+  // The stop is kept in the reservation ledger, the same everywhere at once. "Everywhere" is said only when the
+  // ledger itself confirms it. A stop showing only in this location's settings copy is a lift still on its way.
+  const central = data?.central;
+  const stopEverywhere = Boolean(st?.emergencyStop && (!central || (central.verified && central.stopped)));
+  const stopLocalOnly = Boolean(st?.emergencyStop && central?.verified && !central.stopped);
+  const stopUnreadable = Boolean(central && !central.verified);
   const money = (n: number) => `£${n.toFixed(2)}`;
   void today;
   return (
@@ -2256,8 +2280,22 @@ function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
       <p className={s.fieldHint} style={{ marginTop: 0 }}>
         Smart Journey fares only for one-way journeys between the Belfast area (including Belfast International and Belfast City airports) and Dublin Airport or Dublin city, in either direction. Everyone else gets the normal instant quote. Customers see pilot fares only when this AND the customer fares switch above are on.
       </p>
-      {st?.emergencyStop ? (
-        <Notice kind="error">Emergency stop is ON: no pilot fares are offered and unpaid ones cannot be paid.</Notice>
+      {stopEverywhere ? (
+        <Notice kind="error">
+          <span data-sj="pilot-stop-on">Emergency stop is ON everywhere: no pilot fares are offered and no new discounted payment can be started. Bookings already confirmed and payments already under way are not affected.</span>
+        </Notice>
+      ) : null}
+      {stopLocalOnly ? (
+        <Notice kind="warning">
+          <span data-sj="pilot-stop-lifting">The emergency stop is still showing as on here, although it has been lifted centrally. A lift can take up to a minute to reach everywhere. If this message stays, press &ldquo;Lift emergency stop&rdquo; again.</span>
+        </Notice>
+      ) : null}
+      {stopUnreadable ? (
+        <Notice kind="warning">
+          <span data-sj="pilot-stop-unreadable">
+            {st?.emergencyStop ? "Emergency stop is showing as on. " : ""}The emergency stop could not be checked just now, so pilot fares are being refused until it can be.
+          </span>
+        </Notice>
       ) : null}
       <div className={s.switchRow}>
         <span>
@@ -2277,11 +2315,11 @@ function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
       </div>
       <div className={s.actions}>
         {st?.emergencyStop ? (
-          <button type="button" className={`${s.btn} ${s.btnSmall}`} disabled={busy} onClick={() => run(() => smartJourneyApi.stopPilot(ownerKey, true))} data-sj="pilot-resume">
+          <button type="button" className={`${s.btn} ${s.btnSmall}`} disabled={busy} onClick={() => runStop(true)} data-sj="pilot-resume">
             Lift emergency stop
           </button>
         ) : confirmStop ? (
-          <button type="button" className={`${s.btn} ${s.btnSmall} ${s.btnDanger}`} disabled={busy} onClick={() => run(() => smartJourneyApi.stopPilot(ownerKey))} data-sj="pilot-stop">
+          <button type="button" className={`${s.btn} ${s.btnSmall} ${s.btnDanger}`} disabled={busy} onClick={() => runStop(false)} data-sj="pilot-stop">
             Confirm emergency stop
           </button>
         ) : (
@@ -2290,6 +2328,14 @@ function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
           </button>
         )}
       </div>
+      {stopError ? (
+        <Notice kind="error">
+          <span data-sj="pilot-stop-error">{stopError}</span>
+        </Notice>
+      ) : null}
+      <p className={s.fieldHint} data-sj="pilot-stop-hint">
+        The emergency stop works everywhere at once. The pilot switch and the town switches are ordinary settings and can take up to a minute to reach everywhere.
+      </p>
       {data?.coverage ? (
         <div data-sj="pilot-coverage" style={{ marginTop: 12 }}>
           <p className={s.fieldHint} style={{ marginTop: 0 }}>

@@ -88,12 +88,21 @@ export type Reservation = {
 
 export type InvalidSource = { sourceRef: string; reason: SourceChange; atMs: number };
 
+/**
+ * The owner's emergency stop for discounted (Smart Journey) checkouts, kept in the ledger so it is the same
+ * everywhere at once (owner decision, 17 Dec 2026). While set, no NEW Smart Journey claim can be made, so no
+ * discounted payment page can be created. Existing claims, confirmed bookings and payments are not touched.
+ */
+export type DiscountStop = { atMs: number; note?: string };
+
 export type LedgerState = {
   reservations: Reservation[];
   /** Sources that were cancelled, rescheduled or reassigned: no new claims may rest on them. */
   invalidSources: InvalidSource[];
   /** Bumped whenever a driver's committed time changes; guards travel-time calculations. */
   driverVersions: Record<string, number>;
+  /** Set while discounted checkouts are stopped. Absent or null: not stopped. */
+  discountStop?: DiscountStop | null;
 };
 
 export type SourceChange = "cancelled" | "rescheduled" | "reassigned";
@@ -242,7 +251,7 @@ export type HoldResult =
   | { ok: true; reservation: Reservation; reused: boolean; driverVersion: number }
   | {
       ok: false;
-      code: "invalid" | "time_taken" | "opportunity_taken" | "source_changed" | "diary_changed";
+      code: "invalid" | "time_taken" | "opportunity_taken" | "source_changed" | "diary_changed" | "discounts_stopped";
       message: string;
       conflictIds?: string[];
       driverVersion?: number;
@@ -288,6 +297,13 @@ export function decideHold(state: LedgerState, input: HoldInput, nowMs: number, 
       existing.driver === driver && existing.vehicle === vehicle && existing.startMs === input.startMs && existing.endMs === input.endMs && existing.opportunityId === opportunityId;
     if (sameClaim) return { state, result: { ok: true, reservation: existing, reused: true, driverVersion: version } };
     return invalid("This checkout already holds a different time. Start a new checkout to change it.");
+  }
+
+  // The owner's emergency stop: no NEW discounted claim, so no discounted payment page. Decided here, in the one
+  // place every discounted checkout must pass, in the same step as the claim itself. A customer who already
+  // holds their claim (above) is not affected: a payment already under way is honoured.
+  if (kind === "smart_journey" && state.discountStop) {
+    return { state, result: { ok: false, code: "discounts_stopped", message: "Smart Journey fares are stopped by the owner.", driverVersion: version } };
   }
 
   // The occupancy period (travel, waiting, buffers) was worked out against the neighbours the
@@ -532,6 +548,25 @@ export function decideConfirm(state: LedgerState, input: PaymentInput, nowMs: nu
   return decidePayment(state, input, "confirmed", nowMs, newId);
 }
 
+/* ---------------------------------------------------------------- emergency stop for discounted checkouts */
+
+export type DiscountStopResult = { ok: true; stopped: boolean; atMs: number | null; changed: boolean };
+
+/**
+ * Sets or lifts the emergency stop. Stopping twice keeps the first time; lifting when not stopped does nothing.
+ * Nothing else in the ledger changes: no claim is released, moved or flagged.
+ */
+export function decideDiscountStop(state: LedgerState, stopped: boolean, nowMs: number, note?: string): { state: LedgerState; result: DiscountStopResult } {
+  const current = state.discountStop ?? null;
+  if (stopped) {
+    if (current) return { state, result: { ok: true, stopped: true, atMs: current.atMs, changed: false } };
+    const text = str(note, 120);
+    return { state: { ...state, discountStop: { atMs: nowMs, ...(text ? { note: text } : {}) } }, result: { ok: true, stopped: true, atMs: nowMs, changed: true } };
+  }
+  if (!current) return { state, result: { ok: true, stopped: false, atMs: null, changed: false } };
+  return { state: { ...state, discountStop: null }, result: { ok: true, stopped: false, atMs: null, changed: true } };
+}
+
 /* ---------------------------------------------------------------- release */
 
 /**
@@ -612,7 +647,7 @@ export function decideSourceChanged(state: LedgerState, sourceRef: string, chang
   });
   const invalidSources = [...state.invalidSources.filter((s) => s.sourceRef !== ref), { sourceRef: ref, reason: change, atMs: nowMs }];
   return {
-    state: { reservations, invalidSources, driverVersions: bump(state.driverVersions, ...invalidated.map((r) => r.driver)) },
+    state: { ...state, reservations, invalidSources, driverVersions: bump(state.driverVersions, ...invalidated.map((r) => r.driver)) },
     result: { invalidated, confirmedAffected },
   };
 }
@@ -659,7 +694,7 @@ export function sweepLedger(
   const invalidSources = state.invalidSources.filter((s) => s.atMs > nowMs - RESERVATION_LIMITS.retentionMs);
   const staleProcessing = kept.filter((r) => r.stage === "processing" && nowMs - r.updatedAtMs > RESERVATION_LIMITS.processingReviewMs);
   return {
-    state: { reservations: kept, invalidSources, driverVersions: lapsed.length ? bump(state.driverVersions, ...lapsed.map((r) => r.driver)) : state.driverVersions },
+    state: { ...state, reservations: kept, invalidSources, driverVersions: lapsed.length ? bump(state.driverVersions, ...lapsed.map((r) => r.driver)) : state.driverVersions },
     nextExpiryMs: expiries.length ? Math.min(...expiries) : null,
     lapsed,
     pruned,

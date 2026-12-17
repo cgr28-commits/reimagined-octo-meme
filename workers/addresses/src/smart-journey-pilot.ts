@@ -7,8 +7,18 @@
  *   GET  /owner/smart-journey/pilot/report   ?from=YYYY-MM-DD&to=YYYY-MM-DD
  *
  * Nothing here makes an offer by itself: offers also need the existing Smart Journey switches (reservations
- * enforced, SMART_JOURNEY_OFFERS on this server, the owner's offers switch). The stop works at once whatever
- * those are, and unpaid pilot offers cannot be paid while it is on.
+ * enforced, SMART_JOURNEY_OFFERS on this server, the owner's offers switch).
+ *
+ * The emergency stop is kept in the reservation ledger (owner decision, 17 Dec 2026). The ledger is one Durable
+ * Object with strongly consistent storage, so the stop is the same everywhere the moment it is stored. Every
+ * discounted checkout must claim its time there, and that claim is refused while the stop is on. The pilot
+ * settings below are a KV value, which other Cloudflare locations can serve from cache for up to a minute: the
+ * copy of the stop kept there follows the ledger and is only a first, cheap check, never the deciding one.
+ * - Stopping: the ledger, tried up to three times. If it cannot be stored the owner is told the stop is NOT
+ *   confirmed and nothing else is changed (while the ledger cannot be reached no discounted checkout can start).
+ * - Lifting: the ledger first. If that fails, nothing is lifted. A lift can take up to a minute to reach every
+ *   location, because the copy in the settings may still say "stopped" there; that only ever refuses a fare.
+ * - A stop in either place counts as on, and so does a stop that cannot be read.
  */
 
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
@@ -22,6 +32,7 @@ import {
   type CorridorPilotSettings,
 } from "../shared/smart-journey-corridor";
 import { listPaidBookingsForTripRange } from "./paid-booking-store";
+import { readDiscountStop, setDiscountStop, type ReservationsEnv } from "./booking-reservations-wiring";
 
 export const PILOT_KEY = "smart-journey:pilot:belfast-dublin:v1";
 const EVENTS_PREFIX = "smart-journey:pilot:offer:";
@@ -31,7 +42,11 @@ const WITHDRAWN_PREFIX = "smart-journey:pilot:withdrawn:";
 const SHOWN_PREFIX = "smart-journey:pilot:shown:";
 const EVENT_TTL = 400 * 86_400;
 
-type Env = DriverAuthEnv & { TRACKING_STORE?: KVNamespace };
+type Env = DriverAuthEnv & { TRACKING_STORE?: KVNamespace } & Partial<ReservationsEnv>;
+
+type CentralStop = { stopped: boolean; atMs: number | null } | null;
+/** The stop in the ledger. Replaceable in tests. */
+export type PilotStopStore = { set: (stopped: boolean) => Promise<CentralStop>; read: () => Promise<CentralStop> };
 
 export async function readCorridorPilot(store: KVNamespace | undefined): Promise<CorridorPilotSettings> {
   if (!store) return normalizeCorridorPilot(null);
@@ -191,13 +206,20 @@ export async function handleOwnerCorridorPilot(
   request: Request,
   env: Env,
   path: "settings" | "stop" | "report",
-  deps: { now?: () => Date; offersLive?: () => Promise<boolean> } = {},
+  deps: { now?: () => Date; offersLive?: () => Promise<boolean>; stop?: PilotStopStore } = {},
 ): Promise<{ status: number; body: unknown }> {
   if (!ownerAuthorized(request, env)) return { status: 401, body: { error: "Unauthorized" } };
   const store = env.TRACKING_STORE;
   if (!store) return { status: 503, body: { error: "Storage unavailable" } };
   const now = (deps.now ?? (() => new Date()))();
   const current = await readCorridorPilot(store);
+  const stop: PilotStopStore = deps.stop ?? {
+    set: (stopped) => setDiscountStop(env as ReservationsEnv, stopped, "Belfast–Dublin pilot emergency stop"),
+    read: () => readDiscountStop(env as ReservationsEnv),
+  };
+  /** Live only when the pilot is on, not stopped locally, and the ledger was read and holds no stop. */
+  const liveWith = (s: CorridorPilotSettings, central: CentralStop) => corridorPilotLive(s) && central !== null && !central.stopped;
+  const centralOut = (central: CentralStop) => ({ verified: central !== null, stopped: central ? central.stopped : null, atMs: central?.atMs ?? null });
 
   if (path === "report") {
     const url = new URL(request.url);
@@ -210,17 +232,46 @@ export async function handleOwnerCorridorPilot(
   if (path === "stop") {
     if (request.method !== "POST") return { status: 405, body: { error: "Method not allowed" } };
     const body = (await request.json().catch(() => ({}))) as { resume?: unknown };
-    const saved = await saveCorridorPilot(store, { ...current, emergencyStop: body.resume !== true }, now);
-    return { status: 200, body: { ok: true, settings: saved, live: false } };
+    const stopping = body.resume !== true;
+    // The ledger first: that is what every discounted checkout is decided against.
+    const central = await stop.set(stopping);
+    if (!central) {
+      // Not stored, so nothing is changed and the owner is told plainly. (The settings copy is not switched on by
+      // itself: it would say "stopped" at one location only and could not be told apart from a late lift.)
+      return {
+        status: 503,
+        body: {
+          ok: false,
+          error: stopping
+            ? "The emergency stop could NOT be confirmed. Press it again now."
+            : "The stop could not be lifted just now. It is still on. Try again.",
+          settings: current,
+          live: false,
+          central: centralOut(null),
+        },
+      };
+    }
+    // The ledger has it: that is what counts. The settings copy follows. If that copy cannot be saved, a confirmed
+    // stop is still reported as confirmed; a lift is reported as failed so the owner presses it again.
+    const next = { ...current, emergencyStop: stopping };
+    const saved = stopping ? await saveCorridorPilot(store, next, now).catch(() => next) : await saveCorridorPilot(store, next, now);
+    // What the dashboard shows straight away: stopped is never live; after a lift the pilot is live again only if
+    // it is switched on.
+    const live = liveWith(saved, central);
+    const offersSwitchedOn = live && deps.offersLive ? await deps.offersLive() : false;
+    return { status: 200, body: { ok: true, settings: saved, live, pilotLive: live, offersLive: offersSwitchedOn && live, central: centralOut(central) } };
   }
 
   if (request.method === "GET") {
     const offersSwitchedOn = deps.offersLive ? await deps.offersLive() : false;
+    const central = await stop.read();
     return {
       status: 200,
       body: {
         ok: true,
-        settings: current,
+        // The ledger's stop wins over the local copy, which can lag behind it at another location.
+        settings: central?.stopped && !current.emergencyStop ? { ...current, emergencyStop: true } : current,
+        central: centralOut(central),
         core: CORRIDOR_CORE,
         // Plain words for the dashboard: exactly what each side covers with every switch off.
         coverage: {
@@ -230,9 +281,9 @@ export async function handleOwnerCorridorPilot(
           townsPartlyCovered: current.towns.filter((t) => townCoverage(t).partlyCovered).map((t) => t.id),
           rules: ["One-way journeys only", "Standard saloon and estate only", "No pilot fares in the Christmas surcharge period or on event / special-date surcharges (ordinary 14% night, evening and weekend fares stay eligible)"],
         },
-        pilotLive: corridorPilotLive(current),
+        pilotLive: liveWith(current, central),
         // Customers see pilot offers only when this AND the existing Smart Journey offer switches are on.
-        offersLive: offersSwitchedOn && corridorPilotLive(current),
+        offersLive: offersSwitchedOn && liveWith(current, central),
       },
     };
   }
@@ -249,5 +300,6 @@ export async function handleOwnerCorridorPilot(
     ...(typeof body.extraCostsGbp === "number" ? { extraCostsGbp: body.extraCostsGbp } : {}),
   };
   const saved = await saveCorridorPilot(store, merged, now);
-  return { status: 200, body: { ok: true, settings: saved, pilotLive: corridorPilotLive(saved) } };
+  const central = await stop.read();
+  return { status: 200, body: { ok: true, settings: central?.stopped && !saved.emergencyStop ? { ...saved, emergencyStop: true } : saved, central: centralOut(central), pilotLive: liveWith(saved, central) } };
 }
