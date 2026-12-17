@@ -50,7 +50,7 @@ export type SocialOp =
 /** The automatic connection check's record. "at" is the time of the scheduled run that made the request. */
 export type HealthOp =
   | { op: "health-get" }
-  | { op: "health-apply"; status: { state: ConnectionState; message: string; expiresAt: string | null }; at: string }
+  | { op: "health-apply"; status: { state: ConnectionState; message: string; expiresAt: string | null; dataAccessExpiresAt?: string | null }; at: string }
   | { op: "health-claim"; at: string }
   | { op: "health-delivered"; raisedAt: string; push: boolean; email: boolean; at: string };
 
@@ -103,8 +103,8 @@ export class SocialCentre {
       const state = body.status?.state;
       // "switched-off" is never recorded: the check does not run while the connection is off.
       if (!CONNECTION_STATES.includes(state) || state === "switched-off") return fail(422, "Unknown connection state.");
-      const expires = typeof body.status.expiresAt === "string" && Number.isFinite(Date.parse(body.status.expiresAt)) ? body.status.expiresAt : null;
-      const r = nextConnectionHealth(prev, { state, message: String(body.status.message ?? "").slice(0, 500), expiresAt: expires }, at);
+      const date = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : null);
+      const r = nextConnectionHealth(prev, { state, message: String(body.status.message ?? "").slice(0, 500), expiresAt: date(body.status.expiresAt), dataAccessExpiresAt: date(body.status.dataAccessExpiresAt) }, at);
       await s.put(HEALTH, r.health);
       return { status: 200, body: { ok: true, health: r.health, alert: r.alert?.kind ?? null } };
     }

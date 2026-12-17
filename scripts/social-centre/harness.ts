@@ -13,6 +13,7 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { addDays, londonLocal, type SocialContent } from "../../shared/social-centre";
+import { FACEBOOK_APP_ID } from "../../shared/social-channels";
 import { writeDraft, type DraftInput } from "../../shared/social-drafts";
 import { handleSocialCentreRoute, type SocialCentreDeps } from "../../workers/addresses/src/social-centre";
 import { runSocialConnectionWatch } from "../../workers/addresses/src/social-connection-watch";
@@ -29,16 +30,16 @@ let extra = 0;
 /**
  * Stage 3 Step 1 pictures: a STAND-IN for Meta, so the real read-only connection code can be shown without a
  * real key. Nothing here reaches Facebook; the ids and key are made up.
- *   /harness/meta?mode=off|connected|refused|login-extra|cancelled   what the stand-in answers
+ *   /harness/meta?mode=off|connected|refused|all-pages|cancelled|posts-blocked   what the stand-in answers
  *   /harness/watch?hoursAgo=N                                        one run of the automatic check, as if N hours ago
  *   /harness/alerts                                                  the alerts that run would have sent (nothing is sent)
  */
-type MetaMode = "off" | "connected" | "refused" | "login-extra" | "cancelled";
-const MODES: MetaMode[] = ["off", "connected", "refused", "login-extra", "cancelled"];
-const SAMPLE = { page: "100000000000001", app: "200000000000002", secret: "sample-app-secret", key: "sample-read-only-key" };
+type MetaMode = "off" | "connected" | "refused" | "all-pages" | "cancelled" | "posts-blocked";
+const MODES: MetaMode[] = ["off", "connected", "refused", "all-pages", "cancelled", "posts-blocked"];
+const SAMPLE = { page: "100000000000001", secret: "sample-app-secret", key: "sample-read-only-key" };
 function setMetaMode(mode: MetaMode) {
   Object.assign(env as Record<string, string>, {
-    SOCIAL_FACEBOOK_READ: mode === "off" ? "0" : "1", SOCIAL_FACEBOOK_PAGE_ID: SAMPLE.page, SOCIAL_FACEBOOK_PAGE_TOKEN: SAMPLE.key, SOCIAL_FACEBOOK_APP_ID: SAMPLE.app, SOCIAL_FACEBOOK_APP_SECRET: SAMPLE.secret,
+    SOCIAL_FACEBOOK_READ: mode === "off" ? "0" : "1", SOCIAL_FACEBOOK_PAGE_ID: SAMPLE.page, SOCIAL_FACEBOOK_PAGE_TOKEN: SAMPLE.key, SOCIAL_FACEBOOK_APP_SECRET: SAMPLE.secret,
   });
   metaMode = mode;
 }
@@ -55,15 +56,20 @@ globalThis.fetch = (async (input: any, init?: any) => {
   const fields = url.searchParams.get("fields") ?? "";
   const read = ["pages_show_list", "pages_read_engagement"];
   if (path === "/debug_token") {
-    // As Meta answers for a Page's own key: its permissions, and the one Page the login behind it was given.
-    const data = { app_id: SAMPLE.app, type: "PAGE", profile_id: SAMPLE.page, is_valid: true, expires_at: 0, data_access_expires_at: 0, scopes: read, granular_scopes: read.map((scope) => ({ scope, target_ids: [SAMPLE.page] })) };
-    if (metaMode === "refused") return json(200, { data: { ...data, scopes: [...read, "pages_manage_posts"] } });
-    if (metaMode === "login-extra") return json(200, { data: { ...data, scopes: [...read, "public_profile"] } });
+    // As Meta answers for a Page's own key made by logging in: the two Page permissions and public_profile, the one
+    // Page the login behind it was given, and the id of that login (which the reader must ignore).
+    const scopes = [...read, "public_profile"];
+    // Meta gives a data-access deadline about 90 days after the login; here it is 80 days away.
+    const dataAccess = Math.floor(Date.now() / 1000) + 80 * 86_400;
+    const data = { app_id: FACEBOOK_APP_ID, type: "PAGE", application: "Sample app", user_id: "300000000000003", profile_id: SAMPLE.page, is_valid: true, expires_at: 0, data_access_expires_at: dataAccess, scopes, granular_scopes: read.map((scope) => ({ scope, target_ids: [SAMPLE.page] })) };
+    if (metaMode === "refused") return json(200, { data: { ...data, scopes: [...scopes, "pages_manage_posts"] } });
+    if (metaMode === "all-pages") return json(200, { data: { ...data, granular_scopes: read.map((scope) => ({ scope })) } });
     if (metaMode === "cancelled") return json(200, { data: { ...data, is_valid: false, error: { code: 190, subcode: 460, message: "stand-in" } } });
     return json(200, { data });
   }
   if (path === `/${SAMPLE.page}` && fields.startsWith("instagram")) return json(400, { error: { code: 10, message: "Needs the Instagram permission." } });
   if (path === `/${SAMPLE.page}`) return json(200, { id: SAMPLE.page, name: "My Airport Taxi NI" });
+  if (path === `/${SAMPLE.page}/published_posts` && metaMode === "posts-blocked") return json(403, { error: { code: 10, message: "Stand-in: Meta says no." } });
   if (path === `/${SAMPLE.page}/published_posts`) {
     const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().replace(/\.\d+Z$/, "+0000");
     return json(200, { data: [

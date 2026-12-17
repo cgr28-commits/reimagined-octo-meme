@@ -9,16 +9,21 @@
  *   returned or logged. Every call carries appsecret_proof.
  * - Before anything is read, Meta is asked what the key is and what it may do (debug_token). The key is used only if
  *   ALL of these hold; otherwise nothing is read from the Page:
- *     1. it is valid and was made for this app;
+ *     1. it is valid and was made for the one approved Meta app (FACEBOOK_APP_ID, fixed in code);
  *     2. it is a Page key, for this Page (a personal-login key or a business system-user key is refused);
  *     3. every permission it carries is on FACEBOOK_ALLOWED_PERMISSIONS (an explicit list; nothing else passes);
- *     4. it has every permission the reads need;
+ *     4. it has every permission the reads need (public_profile is allowed but not needed);
  *     5. Meta confirms the login behind it was given this one Page only, not other Pages and not "all Pages".
+ * - "Connected" also needs one published post to be readable, so the state can't say Connected while reading posts
+ *   is broken. No permission is ever added to make that pass: if Meta refuses, the state says so.
+ * - What may be asked of Meta is an explicit list too (FACEBOOK_APPROVED_READS): the key check, and four reads of
+ *   the Page with fixed fields. Nothing about a person can be requested, so the owner's name, picture or id is
+ *   never retrieved, stored or displayed. The part of Meta's key check that names the login is not read.
  * - Nothing Meta writes in an error is passed on: only its error numbers, with wording written here.
  * - Separate from the WhatsApp integration: different secrets, different code, nothing shared.
  */
 import {
-  FACEBOOK_ALLOWED_PERMISSIONS, FACEBOOK_LOGIN_BASE_PERMISSION, SOCIAL_CHANNELS, cleanInstagramHandle,
+  FACEBOOK_ALLOWED_PERMISSIONS, FACEBOOK_APP_ID, FACEBOOK_APPROVED_READS, SOCIAL_CHANNELS, cleanInstagramHandle,
   type ChannelStatus, type ConnectionState, type FacebookPostSummary,
 } from "../shared/social-channels";
 
@@ -30,7 +35,7 @@ export type FacebookReadEnv = {
   SOCIAL_FACEBOOK_READ?: string;
   SOCIAL_FACEBOOK_PAGE_ID?: string;
   SOCIAL_FACEBOOK_PAGE_TOKEN?: string;
-  SOCIAL_FACEBOOK_APP_ID?: string;
+  /** The secret of the one approved app (FACEBOOK_APP_ID). The app id itself is fixed in code, not configured. */
   SOCIAL_FACEBOOK_APP_SECRET?: string;
   /** The business's Instagram handle (public). Recorded and compared only; nothing here connects to Instagram. */
   SOCIAL_INSTAGRAM_USERNAME?: string;
@@ -65,11 +70,27 @@ class GraphError extends Error {
   }
 }
 
-/** The only way this module talks to Meta: a GET to graph.facebook.com. */
-async function graphGet(path: string, params: Record<string, string>, token: string, appSecret: string, fetchImpl: FetchLike): Promise<any> {
-  if (!/^\/[A-Za-z0-9_/]+$/.test(path)) throw new GraphError(0, undefined, "bad path");
-  const url = new URL(`${GRAPH_ORIGIN}/${GRAPH_VERSION}${path}`);
+export type FacebookRead = "/debug_token" | "/{page}" | "/{page}/published_posts" | "/{page}/scheduled_posts";
+const READ_PARAMS = ["fields", "limit", "input_token"];
+
+/**
+ * The address of an approved read, or an error. Only what FACEBOOK_APPROVED_READS lists can be built: the key check
+ * and reads of the configured Page with fixed fields. There is no way to ask for "/me", a person, or other fields.
+ */
+export function facebookReadUrl(read: string, pageId: string, params: Record<string, string>): URL {
+  const fields = Object.hasOwn(FACEBOOK_APPROVED_READS, read) ? FACEBOOK_APPROVED_READS[read] : undefined;
+  if (!fields || !fields.includes(params.fields ?? "")) throw new GraphError(0, undefined, "That is not an approved read");
+  if (Object.keys(params).some((k) => !READ_PARAMS.includes(k))) throw new GraphError(0, undefined, "That is not an approved read");
+  if ((read === "/debug_token") !== ("input_token" in params)) throw new GraphError(0, undefined, "That is not an approved read");
+  if (!/^\d{5,25}$/.test(pageId)) throw new GraphError(0, undefined, "No Page is configured");
+  const url = new URL(`${GRAPH_ORIGIN}/${GRAPH_VERSION}${read.replace("{page}", pageId)}`);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  return url;
+}
+
+/** The only way this module talks to Meta: a GET of an approved read at graph.facebook.com. */
+async function graphGet(read: FacebookRead, pageId: string, params: Record<string, string>, token: string, appSecret: string, fetchImpl: FetchLike): Promise<any> {
+  const url = facebookReadUrl(read, pageId, params);
   url.searchParams.set("appsecret_proof", await hmacHex(appSecret, token));
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
@@ -117,13 +138,18 @@ export async function verifyFacebookKey(env: FacebookReadEnv, now: Date, fetchIm
   if (!facebookReadEnabled(env)) return refuse("switched-off", "The Facebook connection is switched off.");
   const pageId = env.SOCIAL_FACEBOOK_PAGE_ID?.trim() ?? "";
   const token = env.SOCIAL_FACEBOOK_PAGE_TOKEN?.trim() ?? "";
-  const appId = env.SOCIAL_FACEBOOK_APP_ID?.trim() ?? "";
   const secret = env.SOCIAL_FACEBOOK_APP_SECRET?.trim() ?? "";
-  if (!/^\d{5,25}$/.test(pageId) || !token || !/^\d{5,25}$/.test(appId) || !secret) return refuse("not-set-up", "No Facebook Page key is stored on Cloudflare yet.");
+  if (!/^\d{5,25}$/.test(pageId) || !token || !secret) return refuse("not-set-up", "No Facebook Page key is stored on Cloudflare yet.");
 
-  let d: any;
+  let d: { app_id?: unknown; type?: unknown; profile_id?: unknown; is_valid?: unknown; expires_at?: unknown; data_access_expires_at?: unknown; scopes?: unknown; granular_scopes?: unknown; error?: unknown };
   try {
-    d = (await graphGet("/debug_token", { input_token: token }, `${appId}|${secret}`, secret, fetchImpl))?.data ?? {};
+    const answer = (await graphGet("/debug_token", pageId, { input_token: token }, `${FACEBOOK_APP_ID}|${secret}`, secret, fetchImpl))?.data ?? {};
+    // Only these parts of Meta's answer are looked at. It also names the login that made the key; that part is
+    // dropped here and never read, stored or shown.
+    d = {
+      app_id: answer.app_id, type: answer.type, profile_id: answer.profile_id, is_valid: answer.is_valid, expires_at: answer.expires_at,
+      data_access_expires_at: answer.data_access_expires_at, scopes: answer.scopes, granular_scopes: answer.granular_scopes, error: answer.error,
+    };
   } catch (e) {
     return refuse("error", `Couldn’t check the key with Meta: ${(e as Error).message}.`);
   }
@@ -146,7 +172,7 @@ export async function verifyFacebookKey(env: FacebookReadEnv, now: Date, fetchIm
 
   // 1. Valid, and made for this app.
   if (d.is_valid !== true) return refuse("invalid", invalidReason(d.error), key);
-  if (String(d.app_id ?? "") !== appId) return refuse("invalid", "This key was made for a different Meta app.", key);
+  if (String(d.app_id ?? "") !== FACEBOOK_APP_ID) return refuse("invalid", "This key was made for a different Meta app. Only the separate My Airport Taxi NI app is accepted.", key);
   // 2. A Page key, for this Page.
   if (type !== "PAGE") {
     const kind = type === "USER" ? "personal-login" : type === "SYSTEM_USER" ? "business system-user" : type.toLowerCase();
@@ -158,11 +184,7 @@ export async function verifyFacebookKey(env: FacebookReadEnv, now: Date, fetchIm
   // 3. Nothing beyond the approved list.
   if (key.refusedScopes.length) {
     const only = key.refusedScopes.length === 1;
-    const message =
-      only && key.refusedScopes[0] === FACEBOOK_LOGIN_BASE_PERMISSION
-        ? `This key carries ${FACEBOOK_LOGIN_BASE_PERMISSION}, which Meta adds to every key made by logging in to Facebook. It isn’t on your approved list (${list(FACEBOOK_ALLOWED_PERMISSIONS)}), so the key is not used.`
-        : `This key carries ${list(key.refusedScopes)}, which ${only ? "isn’t" : "aren’t"} on your approved list (${list(FACEBOOK_ALLOWED_PERMISSIONS)}), so the key is not used.`;
-    return refuse("too-broad", message, key);
+    return refuse("too-broad", `This key carries ${list(key.refusedScopes)}, which ${only ? "isn’t" : "aren’t"} on your approved list (${list(FACEBOOK_ALLOWED_PERMISSIONS)}), so the key is not used.`, key);
   }
   // 4. Everything the reads need.
   if (key.missingScopes.length) return refuse("missing-permission", `The key is missing: ${list(key.missingScopes)}.`, key);
@@ -182,19 +204,47 @@ export async function verifyFacebookKey(env: FacebookReadEnv, now: Date, fetchIm
   return { ok: true, token, secret, pageId, status: { ...base, state: "connected", message: "Connected, read-only. Meta confirms the key is limited to this one Page.", key } };
 }
 
-/** The Facebook connection alone: the key check, then the Page's name. Used by the dashboard and by the automatic check. */
+const POST_FIELDS = "id,message,created_time,permalink_url";
+
+/**
+ * What a failed read means. Meta no longer accepting the key is "invalid". Meta being briefly unavailable (no answer,
+ * a server error, or its "try again" and rate-limit numbers) is "error", which is only reported after several
+ * checks in a row. Anything else is Meta saying no, and is given as `refused`.
+ */
+function failedRead(e: unknown, refused: ConnectionState): ConnectionState {
+  if (!(e instanceof GraphError)) return "error";
+  if (e.code === 190) return "invalid";
+  const passing = e.status === 0 || e.status >= 500 || (e.code !== undefined && [1, 2, 4, 17, 32, 341, 613].includes(e.code));
+  return passing ? "error" : refused;
+}
+
+/**
+ * The Facebook connection alone: the key check, the Page's name, and one published post. Used by the dashboard and by
+ * the automatic check, so "Connected" means the same in both: the key is right AND posts can be read.
+ * Scheduled posts and Instagram are deliberately not part of this.
+ */
 async function facebookStatus(env: FacebookReadEnv, now: Date, fetchImpl: FetchLike): Promise<{ v: Verified; status: ChannelStatus }> {
   const v = await verifyFacebookKey(env, now, fetchImpl);
   if (!v.ok) return { v, status: v.status };
+  let page: NonNullable<ChannelStatus["page"]>;
   try {
-    const p = await graphGet(`/${v.pageId}`, { fields: "id,name,link,followers_count" }, v.token, v.secret, fetchImpl);
+    const p = await graphGet("/{page}", v.pageId, { fields: "id,name,link,followers_count" }, v.token, v.secret, fetchImpl);
     if (String(p.id) !== v.pageId) return { v, status: { ...v.status, state: "wrong-page", message: "This key opens a different Facebook Page." } };
-    const page = { id: String(p.id), name: String(p.name ?? ""), ...(p.link ? { link: String(p.link) } : {}), ...(typeof p.followers_count === "number" ? { followers: p.followers_count } : {}) };
-    return { v, status: { ...v.status, page } };
+    page = { id: String(p.id), name: String(p.name ?? ""), ...(p.link ? { link: String(p.link) } : {}), ...(typeof p.followers_count === "number" ? { followers: p.followers_count } : {}) };
   } catch (e) {
-    const gone = e instanceof GraphError && e.code === 190;
-    return { v, status: { ...v.status, state: gone ? "invalid" : "error", message: `The key checked out, but the Page couldn’t be read: ${(e as Error).message}.` } };
+    return { v, status: { ...v.status, state: failedRead(e, "error"), message: `The key checked out, but the Page couldn’t be read: ${(e as Error).message}.` } };
   }
+  // One published post, asked for exactly as "Show recent Facebook posts" asks, to prove that read still works.
+  // What comes back is not kept, returned or logged: only whether the read worked. A Page with no posts passes.
+  try {
+    const r = await graphGet("/{page}/published_posts", v.pageId, { fields: POST_FIELDS, limit: "1" }, v.token, v.secret, fetchImpl);
+    if (!Array.isArray(r?.data)) throw new GraphError(0, undefined, "Meta’s answer wasn’t a list of posts");
+  } catch (e) {
+    const state = failedRead(e, "posts-unreadable");
+    const what = state === "invalid" ? "Meta stopped accepting the key when the Page’s posts were read" : state === "error" ? "The key and the Page are right, but the check that posts can be read got no proper answer" : "The key and the Page are right, but the Page’s published posts couldn’t be read";
+    return { v, status: { ...v.status, page, state, message: `${what}: ${(e as Error).message}.` } };
+  }
+  return { v, status: { ...v.status, page } };
 }
 export async function facebookConnectionStatus(env: FacebookReadEnv, now: Date, fetchImpl: FetchLike = fetch as unknown as FetchLike): Promise<ChannelStatus> {
   return (await facebookStatus(env, now, fetchImpl)).status;
@@ -214,7 +264,7 @@ export async function socialConnectionStatus(env: FacebookReadEnv, now: Date, fe
   // Instagram compatibility: ask (read-only) whether an Instagram professional account is linked. Without the
   // Instagram permission Meta may not say; that is reported as unknown, not as an error.
   try {
-    const ig = await graphGet(`/${v.pageId}`, { fields: "instagram_business_account{id,username}" }, v.token, v.secret, fetchImpl);
+    const ig = await graphGet("/{page}", v.pageId, { fields: "instagram_business_account{id,username}" }, v.token, v.secret, fetchImpl);
     const acct = ig?.instagram_business_account;
     instagram.linked = acct?.id ? { known: true, id: String(acct.id), ...(acct.username ? { username: String(acct.username) } : {}) } : { known: true };
     const found = acct?.username ? String(acct.username).toLowerCase() : "";
@@ -240,15 +290,15 @@ export async function readFacebookPosts(env: FacebookReadEnv, now: Date, fetchIm
   });
   let published: FacebookPostSummary[] = [];
   try {
-    const r = await graphGet(`/${v.pageId}/published_posts`, { fields: "id,message,created_time,permalink_url", limit: "15" }, v.token, v.secret, fetchImpl);
+    const r = await graphGet("/{page}/published_posts", v.pageId, { fields: POST_FIELDS, limit: "15" }, v.token, v.secret, fetchImpl);
     published = (Array.isArray(r?.data) ? r.data : []).map(map("published"));
   } catch (e) {
-    return { status: { ...v.status, state: "error", message: `Couldn’t read the Page’s posts: ${(e as Error).message}.` }, published: [], scheduled: null };
+    return { status: { ...v.status, state: failedRead(e, "posts-unreadable"), message: `Couldn’t read the Page’s posts: ${(e as Error).message}.` }, published: [], scheduled: null };
   }
   // Meta may want a publishing permission to list scheduled posts. Step 1 never asks for one, so a refusal
   // here is expected and shown as "not available yet" rather than as a failure.
   try {
-    const r = await graphGet(`/${v.pageId}/scheduled_posts`, { fields: "id,message,scheduled_publish_time", limit: "15" }, v.token, v.secret, fetchImpl);
+    const r = await graphGet("/{page}/scheduled_posts", v.pageId, { fields: "id,message,scheduled_publish_time", limit: "15" }, v.token, v.secret, fetchImpl);
     return { status: v.status, published, scheduled: (Array.isArray(r?.data) ? r.data : []).map(map("scheduled")) };
   } catch {
     return { status: v.status, published, scheduled: null, scheduledNote: "Facebook doesn’t show scheduled posts to a read-only key. They’ll appear once publishing is approved in a later step." };

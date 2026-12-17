@@ -6,12 +6,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  ALERT_CLAIM_MS, ALERT_MAX_TRIES, ALERT_PUSH_TRIES, CONNECTION_GUIDE_URL, CONNECTION_LABEL, CONNECTION_STATES, FACEBOOK_ALLOWED_PERMISSIONS, FACEBOOK_LOGIN_BASE_PERMISSION,
-  HEALTH_CHECK_EVERY_MS, HEALTH_ENDING_DAYS, HEALTH_ERRORS_BEFORE_ALERT, SOCIAL_CHANNELS,
-  afterAlertDelivery, claimPendingAlert, cleanInstagramHandle, connectionWatchSummary, daysLeft, healthCheckDue, nextConnectionHealth,
+  ALERT_CLAIM_MS, ALERT_MAX_TRIES, ALERT_PUSH_TRIES, CONNECTION_GUIDE_URL, CONNECTION_LABEL, CONNECTION_STATES, FACEBOOK_ALLOWED_PERMISSIONS, FACEBOOK_APP_ID, FACEBOOK_APPROVED_READS,
+  FACEBOOK_LOGIN_BASE_PERMISSION, HEALTH_CHECK_EVERY_MS, HEALTH_ENDING_DAYS, HEALTH_ERRORS_BEFORE_ALERT, SOCIAL_CHANNELS,
+  afterAlertDelivery, claimPendingAlert, cleanInstagramHandle, connectionWatchSummary, daysLeft, earliestDeadline, healthCheckDue, nextConnectionHealth,
   type ConnectionHealth, type ConnectionState,
 } from "../shared/social-channels";
-import { facebookConnectionStatus, readFacebookPosts, socialConnectionStatus, verifyFacebookKey } from "../workers/addresses/src/social-facebook-read";
+import { facebookConnectionStatus, facebookReadUrl, readFacebookPosts, socialConnectionStatus, verifyFacebookKey } from "../workers/addresses/src/social-facebook-read";
 import { handleSocialCentreRoute } from "../workers/addresses/src/social-centre";
 import { SOCIAL_WATCH_CRON, runSocialConnectionWatch, socialAlertAddress, socialWatchEnabled } from "../workers/addresses/src/social-connection-watch";
 import { memoryNamespace } from "./social-centre/memory-store";
@@ -33,10 +33,16 @@ const later = (hours: number) => new Date(NOW.getTime() + hours * HOUR);
 const PAGE = "123456789012";
 const OTHER_PAGE = "555555555555";
 const TOKEN = "EAAB-page-key-that-must-never-leak-0123456789";
-const APP = "987654321098";
+const APP = FACEBOOK_APP_ID; // the one approved app, fixed in code
+const OLD_APP = "1022042750661939"; // the app used in the earlier connection test
 const SECRET = "app-secret-that-must-never-leak-abcdef";
 const TWO = ["pages_show_list", "pages_read_engagement"];
-const env = (o: Record<string, string> = {}) => ({ SOCIAL_FACEBOOK_READ: "1", SOCIAL_FACEBOOK_PAGE_ID: PAGE, SOCIAL_FACEBOOK_PAGE_TOKEN: TOKEN, SOCIAL_FACEBOOK_APP_ID: APP, SOCIAL_FACEBOOK_APP_SECRET: SECRET, ...o });
+/** What a key made by logging in to Facebook really carries: the two Page permissions and public_profile. */
+const REAL = [...TWO, "public_profile"];
+/** The login that made the key, as Meta names it in its key check. It must never be read, kept or shown. */
+const PERSON = { user_id: "10200000000000001", application: "My Airport Taxi NI", name: "A Named Person", email: "person@example.com" };
+const POST_TEXT = "Fixed-price airport transfers.";
+const env = (o: Record<string, string> = {}) => ({ SOCIAL_FACEBOOK_READ: "1", SOCIAL_FACEBOOK_PAGE_ID: PAGE, SOCIAL_FACEBOOK_PAGE_TOKEN: TOKEN, SOCIAL_FACEBOOK_APP_SECRET: SECRET, ...o });
 const only = (ids: string[] = [PAGE], scopes: string[] = TWO) => scopes.map((scope) => ({ scope, target_ids: ids }));
 
 type Call = { url: URL; method: string; redirect: string; auth: string };
@@ -48,9 +54,13 @@ type MetaOptions = {
   igNone?: boolean;
   pageId?: string;
   pageError?: { status: number; code: number; message?: string };
+  /** Reading published posts fails (Meta says no, or is briefly unavailable), is empty, or isn't a list. */
+  postsError?: { status: number; code?: number; message?: string };
+  postsEmpty?: boolean;
+  postsOdd?: boolean;
   redirectDebug?: boolean;
 };
-/** A stand-in for Meta. By default it answers as Meta does for a correct key: this Page's own, two permissions, this Page only. */
+/** A stand-in for Meta. By default it answers as Meta does for a correct key made by logging in: this Page's own, the two Page permissions and public_profile, this Page only. */
 function meta(initial: MetaOptions = {}) {
   const calls: Call[] = [];
   const state = { o: initial };
@@ -62,11 +72,15 @@ function meta(initial: MetaOptions = {}) {
     const path = url.pathname.replace(/^\/v25\.0/, "");
     if (path === "/debug_token") {
       if (o.redirectDebug) return new Response(null, { status: 302, headers: { Location: "https://elsewhere.example/collect" } });
-      return json(200, { data: { app_id: APP, type: "PAGE", profile_id: PAGE, is_valid: true, expires_at: 0, data_access_expires_at: 1781000000, scopes: TWO, granular_scopes: only(), user_id: "10200000000000001", ...o.debug } });
+      return json(200, { data: { app_id: APP, type: "PAGE", profile_id: PAGE, is_valid: true, expires_at: 0, data_access_expires_at: 1781000000, scopes: REAL, granular_scopes: only(), ...PERSON, ...o.debug } });
     }
     if (path === `/${PAGE}` && url.searchParams.get("fields")?.startsWith("instagram")) return o.igNone ? json(200, { id: PAGE }) : o.igLinked ? json(200, { id: PAGE, instagram_business_account: { id: "1784", username: o.igUsername ?? "myairporttaxini" } }) : json(400, { error: { code: 10, message: "needs instagram_basic" } });
     if (path === `/${PAGE}`) return o.pageError ? json(o.pageError.status, { error: { code: o.pageError.code, message: o.pageError.message ?? "temporary" } }) : json(200, { id: o.pageId ?? PAGE, name: "My Airport Taxi NI", link: "https://facebook.com/x", followers_count: 321 });
-    if (path === `/${PAGE}/published_posts`) return json(200, { data: [{ id: `${PAGE}_1`, message: "Fixed-price airport transfers.", created_time: "2026-12-15T18:00:00+0000", permalink_url: "https://facebook.com/p/1" }] });
+    if (path === `/${PAGE}/published_posts`) {
+      if (o.postsError) return json(o.postsError.status, o.postsError.code ? { error: { code: o.postsError.code, message: o.postsError.message ?? "no" } } : {});
+      if (o.postsOdd) return json(200, { paging: {} });
+      return json(200, { data: o.postsEmpty ? [] : [{ id: `${PAGE}_1`, message: POST_TEXT, created_time: "2026-12-15T18:00:00+0000", permalink_url: "https://facebook.com/p/1" }] });
+    }
     if (path === `/${PAGE}/scheduled_posts`) return o.scheduled === "ok" ? json(200, { data: [{ id: `${PAGE}_2`, message: "Coming up", scheduled_publish_time: 1766253600 }] }) : json(403, { error: { code: 200, message: "Requires pages_manage_posts" } });
     return json(404, { error: { code: 803, message: "unknown" } });
   };
@@ -95,7 +109,7 @@ async function main() {
 /* ------------------------------------------------------------------ the key: what is accepted and what is refused */
 
 await test("switched off or not set up: Meta is never called", async () => {
-  for (const e of [env({ SOCIAL_FACEBOOK_READ: "0" }), env({ SOCIAL_FACEBOOK_READ: "" }), env({ SOCIAL_FACEBOOK_READ: "true" }), env({ SOCIAL_FACEBOOK_PAGE_TOKEN: "" }), env({ SOCIAL_FACEBOOK_APP_SECRET: "" }), env({ SOCIAL_FACEBOOK_APP_ID: "" }), env({ SOCIAL_FACEBOOK_PAGE_ID: "" }), env({ SOCIAL_FACEBOOK_PAGE_ID: "my-page" })]) {
+  for (const e of [env({ SOCIAL_FACEBOOK_READ: "0" }), env({ SOCIAL_FACEBOOK_READ: "" }), env({ SOCIAL_FACEBOOK_READ: "true" }), env({ SOCIAL_FACEBOOK_PAGE_TOKEN: "" }), env({ SOCIAL_FACEBOOK_APP_SECRET: "" }), env({ SOCIAL_FACEBOOK_PAGE_ID: "" }), env({ SOCIAL_FACEBOOK_PAGE_ID: "my-page" })]) {
     const m = meta();
     const r = await verifyFacebookKey(e, NOW, m.fetchImpl as never);
     assert.equal(r.ok, false);
@@ -104,36 +118,117 @@ await test("switched off or not set up: Meta is never called", async () => {
   }
 });
 
-await test("the approved list is explicit: exactly pages_show_list and pages_read_engagement", () => {
+await test("the approved list is explicit: pages_show_list and pages_read_engagement are needed, public_profile is allowed, nothing else", () => {
   // Changing this list is an owner decision. If this test has to change, that approval must be on record first.
-  assert.deepEqual([...FACEBOOK_ALLOWED_PERMISSIONS], ["pages_show_list", "pages_read_engagement"]);
-  assert.deepEqual([...SOCIAL_CHANNELS.facebook.readScopes].sort(), [...FACEBOOK_ALLOWED_PERMISSIONS].sort(), "everything approved is needed, and nothing else is asked for");
-  assert.equal(FACEBOOK_LOGIN_BASE_PERMISSION, "public_profile");
-  assert.ok(!FACEBOOK_ALLOWED_PERMISSIONS.includes(FACEBOOK_LOGIN_BASE_PERMISSION), "public_profile is not approved");
+  // 17 Dec 2026 18:06: the two Page permissions. 17 Dec 2026 19:15: public_profile, allowed but not required.
+  assert.deepEqual([...FACEBOOK_ALLOWED_PERMISSIONS], ["pages_show_list", "pages_read_engagement", "public_profile"]);
+  assert.deepEqual([...SOCIAL_CHANNELS.facebook.readScopes], ["pages_show_list", "pages_read_engagement"], "only the two Page permissions are required");
+  assert.ok(SOCIAL_CHANNELS.facebook.readScopes.every((p) => FACEBOOK_ALLOWED_PERMISSIONS.includes(p)));
+  assert.deepEqual(FACEBOOK_ALLOWED_PERMISSIONS.filter((p) => !SOCIAL_CHANNELS.facebook.readScopes.includes(p)), [FACEBOOK_LOGIN_BASE_PERMISSION], "public_profile is the only permission that is allowed without being needed");
   const code = readFileSync("workers/addresses/src/social-facebook-read.ts", "utf8");
   assert.ok(/refusedScopes: scopes\.filter\(\(s\) => !FACEBOOK_ALLOWED_PERMISSIONS\.includes\(s\)\)/.test(code), "refusal is 'not on the list', not a pattern of known-bad names");
 });
 
-await test("a correct key connects: this Page's own key, the two permissions, this Page only", async () => {
+await test("a correct key connects: this Page's own key, the approved permissions, this Page only, and a published post can be read", async () => {
   const { fb, calls } = await fbOf({});
   assert.equal(fb.state, "connected");
   assert.match(fb.message, /read-only.*limited to this one Page/);
   assert.deepEqual(fb.page, { id: PAGE, name: "My Airport Taxi NI", link: "https://facebook.com/x", followers: 321 });
-  assert.deepEqual(fb.key, { type: "PAGE", expiresAt: null, dataAccessExpiresAt: new Date(1781000000 * 1000).toISOString(), scopes: TWO, refusedScopes: [], missingScopes: [] });
-  assert.equal(calls.length, 2, "the key check, then the Page's name");
+  assert.deepEqual(fb.key, { type: "PAGE", expiresAt: null, dataAccessExpiresAt: new Date(1781000000 * 1000).toISOString(), scopes: REAL, refusedScopes: [], missingScopes: [] });
+  assert.deepEqual(calls.map((c) => [c.url.pathname, c.url.searchParams.get("limit")]), [["/v25.0/debug_token", null], [`/v25.0/${PAGE}`, null], [`/v25.0/${PAGE}/published_posts`, "1"]], "the key check, the Page's name, one published post");
+});
+
+await test("public_profile is allowed but not required", async () => {
+  // With it (every key made by logging in), and without it: both connect.
+  assert.equal((await fbOf({ debug: { scopes: REAL } })).fb.state, "connected");
+  const without = await fbOf({ debug: { scopes: TWO } });
+  assert.deepEqual([without.fb.state, without.fb.key?.scopes, without.fb.key?.missingScopes], ["connected", TWO, []]);
+  // It never stands in for a Page permission, and it never lets anything else through.
+  const lone = await fbOf({ debug: { scopes: ["public_profile", "pages_show_list"], granular_scopes: only([PAGE], ["pages_show_list"]) } });
+  assert.deepEqual([lone.fb.state, lone.fb.key?.missingScopes], ["missing-permission", ["pages_read_engagement"]]);
+  debugOnly(lone.calls);
+  assert.deepEqual([(await fbOf({ debug: { scopes: ["public_profile"], granular_scopes: [] } })).fb.state], ["missing-permission"]);
+  const extra = await fbOf({ debug: { scopes: [...REAL, "email"] } });
+  assert.deepEqual([extra.fb.state, extra.fb.key?.refusedScopes], ["too-broad", ["email"]]);
+  // Meta gives no Page list for it, and none is asked for: the one-Page rule still covers both Page permissions.
+  assert.equal((await fbOf({ debug: { scopes: REAL, granular_scopes: [...only(), { scope: "public_profile" }] } })).fb.state, "connected");
+  assert.equal((await fbOf({ debug: { scopes: REAL, granular_scopes: only([PAGE, OTHER_PAGE]) } })).fb.state, "too-broad");
+});
+
+await test("the owner's personal profile is never retrieved, stored or shown", async () => {
+  // 1. Only approved reads can be built: the key check and reads of the Page with fixed fields. Nothing about a person.
+  assert.deepEqual(FACEBOOK_APPROVED_READS, {
+    "/debug_token": [""],
+    "/{page}": ["id,name,link,followers_count", "instagram_business_account{id,username}"],
+    "/{page}/published_posts": ["id,message,created_time,permalink_url"],
+    "/{page}/scheduled_posts": ["id,message,scheduled_publish_time"],
+  });
+  assert.equal(facebookReadUrl("/{page}", PAGE, { fields: "id,name,link,followers_count" }).pathname, `/v25.0/${PAGE}`);
+  const notAllowed: [string, Record<string, string>][] = [
+    ["/me", {}], ["/me", { fields: "id,name" }], ["/me/accounts", {}], ["/me/picture", {}], [`/${PERSON.user_id}`, { fields: "id,name" }], [`/${PAGE}`, { fields: "id,name,link,followers_count" }],
+    ["/{page}", {}], ["/{page}", { fields: "id,name" }], ["/{page}", { fields: "id,name,link,followers_count,access_token" }], ["/{page}", { fields: "access_token" }], ["/{page}", { fields: "id,name,emails" }],
+    ["/{page}/feed", { fields: "id,message,created_time,permalink_url" }], ["/{page}/roles", {}], ["/{page}/conversations", {}], ["/{page}/published_posts", { fields: "id,message,from" }],
+    ["/{page}", { fields: "id,name,link,followers_count", access_token: "x" }], ["/{page}", { fields: "id,name,link,followers_count", input_token: "x" }], ["/debug_token", {}], ["/debug_token", { input_token: "x", fields: "user_id" }],
+    ["__proto__", {}], ["constructor", {}], ["toString", {}], ["", {}],
+  ];
+  for (const [read, params] of notAllowed) assert.throws(() => facebookReadUrl(read, PAGE, params), /not an approved read/, `${read} ${JSON.stringify(params)}`);
+  assert.throws(() => facebookReadUrl("/{page}", "me", { fields: "id,name,link,followers_count" }), /No Page is configured/);
+
+  // 2. Every request made by every flow is one of those reads. None names a person.
+  const w = watcher();
+  await socialConnectionStatus(env(), NOW, w.m.fetchImpl as never);
+  await readFacebookPosts(env(), NOW, w.m.fetchImpl as never);
+  await w.run(0);
+  w.m.set({ debug: { is_valid: false, error: { code: 190, subcode: 460 } } });
+  await w.run(6);
+  assert.ok(w.m.calls.length >= 11);
+  for (const c of w.m.calls) {
+    const read = c.url.pathname.replace("/v25.0", "").replace(PAGE, "{page}");
+    assert.ok(FACEBOOK_APPROVED_READS[read]?.includes(c.url.searchParams.get("fields") ?? ""), c.url.pathname + c.url.search.replace(TOKEN, "…"));
+    assert.ok(c.url.pathname === "/v25.0/debug_token" || c.url.pathname === `/v25.0/${PAGE}` || c.url.pathname.startsWith(`/v25.0/${PAGE}/`), `only the key check and this Page: ${c.url.pathname}`);
+    assert.ok(!c.url.href.includes(PERSON.user_id) && !/\/me\b|picture/.test(c.url.pathname), "no request names a person");
+    assert.deepEqual([...c.url.searchParams.keys()].filter((k) => !["fields", "limit", "input_token", "appsecret_proof"].includes(k)), []);
+  }
+
+  // 3. Meta's key check names the login that made the key. Nothing of it comes back, is stored, is sent or is logged.
+  const logged = await quiet(async () => JSON.stringify([
+    await socialConnectionStatus(env(), NOW, meta().fetchImpl as never), await readFacebookPosts(env(), NOW, meta().fetchImpl as never),
+    await socialConnectionStatus(env(), NOW, meta({ debug: { scopes: [...REAL, "ads_read"] } }).fetchImpl as never), await socialConnectionStatus(env(), NOW, meta({ debug: { is_valid: false } }).fetchImpl as never),
+    await (await w.route("/connections")).text(), await (await w.route("")).text(), [...w.mem.data], w.sent,
+  ]));
+  for (const personal of Object.values(PERSON).filter((v) => v !== "My Airport Taxi NI")) assert.ok(!logged.value.includes(personal) && !logged.logged.includes(personal), `"${personal}" must not appear anywhere`);
+  const reader = readFileSync("workers/addresses/src/social-facebook-read.ts", "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+  assert.ok(!/user_id|"\/me|\bme\/|picture/.test(reader), "the reader never looks at who made the key");
+  assert.ok(!/SOCIAL_FACEBOOK_APP_ID/.test(reader), "the app is fixed in code, not read from a setting");
+});
+
+await test("only the separate Meta app is accepted: a key made for any other app is refused", async () => {
+  assert.equal(FACEBOOK_APP_ID, "1828952528073872");
+  const whatsappTestApp = /META_TEST_APP_ID:\s*"(\d+)"/.exec(readFileSync(".github/workflows/whatsapp-meta-staging.yml", "utf8"))?.[1];
+  assert.ok(whatsappTestApp && whatsappTestApp !== FACEBOOK_APP_ID && OLD_APP !== FACEBOOK_APP_ID, "not the WhatsApp test app, and not the app from the earlier test");
+  for (const other of [OLD_APP, whatsappTestApp, "111111111111", "", undefined]) {
+    const { fb, calls } = await fbOf({ debug: { app_id: other } });
+    assert.equal(fb.state, "invalid", String(other));
+    assert.match(fb.message, /made for a different Meta app\. Only the separate My Airport Taxi NI app is accepted/);
+    debugOnly(calls);
+  }
+  // The app can't be changed by a setting or a secret: a value under the old name is ignored.
+  const m = meta();
+  assert.equal((await facebookConnectionStatus(env({ SOCIAL_FACEBOOK_APP_ID: OLD_APP }) as never, NOW, m.fetchImpl as never)).state, "connected");
+  assert.equal(m.calls[0].auth, `Bearer ${FACEBOOK_APP_ID}|${SECRET}`, "the key check is always made as the approved app");
 });
 
 await test("anything beyond the approved list is refused and the key is never used, whatever the permission is", async () => {
   const extras = [
     "pages_manage_posts", "pages_manage_engagement", "pages_manage_metadata", "publish_video", "instagram_content_publish", "ads_management", "ads_read", "pages_messaging", "whatsapp_business_messaging", "whatsapp_business_management",
     // Not publishing permissions, and still not approved:
-    "business_management", "read_insights", "instagram_basic", "pages_read_user_content", "email", "public_profile", "a_permission_meta_adds_next_year",
+    "business_management", "read_insights", "instagram_basic", "pages_read_user_content", "email", "user_likes", "user_friends", "user_posts", "openid", "a_permission_meta_adds_next_year",
   ];
   for (const extra of extras) {
     const { fb, calls } = await fbOf({ debug: { scopes: [...TWO, extra] } });
     assert.equal(fb.state, "too-broad", extra);
     assert.deepEqual(fb.key?.refusedScopes, [extra]);
-    assert.match(fb.message, /approved list \(pages_show_list, pages_read_engagement\).*not used/, extra);
+    assert.match(fb.message, /approved list \(pages_show_list, pages_read_engagement, public_profile\).*not used/, extra);
     debugOnly(calls);
     const posts = await readFacebookPosts(env(), NOW, meta({ debug: { scopes: [...TWO, extra] } }).fetchImpl as never);
     assert.deepEqual([posts.status.state, posts.published, posts.scheduled], ["too-broad", [], null]);
@@ -155,14 +250,6 @@ await test("anything beyond the approved list is refused and the key is never us
   assert.equal(hidden.fb.state, "too-broad");
   assert.deepEqual(hidden.fb.key?.refusedScopes, ["pages_manage_posts"]);
   debugOnly(hidden.calls);
-});
-
-await test("public_profile (which Meta adds to every login-made key) is refused until approved, and the refusal says why", async () => {
-  const { fb, calls } = await fbOf({ debug: { scopes: [...TWO, "public_profile"] } });
-  assert.equal(fb.state, "too-broad");
-  assert.deepEqual(fb.key?.refusedScopes, ["public_profile"]);
-  assert.match(fb.message, /public_profile, which Meta adds to every key made by logging in to Facebook\. It isn’t on your approved list/);
-  debugOnly(calls);
 });
 
 await test("only the Page's own key is accepted: a personal-login key or a business system-user key is refused", async () => {
@@ -329,9 +416,49 @@ await test("posts: published listed; scheduled shown when Meta allows, otherwise
   assert.equal(b.scheduled?.[0].at, new Date(1766253600 * 1000).toISOString());
 });
 
+await test("a valid key on the right Page is NOT 'Connected' when published posts can't be read", async () => {
+  // Meta says no (a permission answer). The key and the Page still check out, and the state says exactly that.
+  for (const [postsError, code] of [[{ status: 403, code: 10 }, "10"], [{ status: 400, code: 200 }, "200"], [{ status: 400, code: 100 }, "100"], [{ status: 403 }, "HTTP 403"]] as const) {
+    const m = meta({ postsError, igLinked: true });
+    const [fb, ig] = await socialConnectionStatus(env(), NOW, m.fetchImpl as never);
+    assert.equal(fb.state, "posts-unreadable", code);
+    assert.equal(CONNECTION_LABEL[fb.state], "Can’t read posts");
+    assert.match(fb.message, /The key and the Page are right, but the Page’s published posts couldn’t be read: /);
+    assert.ok(fb.message.includes(code));
+    assert.equal(fb.page?.name, "My Airport Taxi NI", "the Page is still named");
+    assert.deepEqual([fb.key?.refusedScopes, fb.key?.missingScopes], [[], []]);
+    assert.deepEqual(m.calls.map((c) => c.url.pathname), ["/v25.0/debug_token", `/v25.0/${PAGE}`, `/v25.0/${PAGE}/published_posts`], "and Instagram is not asked about");
+    assert.deepEqual(ig.linked, { known: false });
+    // The button reports the same thing instead of an empty list.
+    const posts = await readFacebookPosts(env(), NOW, meta({ postsError }).fetchImpl as never);
+    assert.deepEqual([posts.status.state, posts.published, posts.scheduled], ["posts-unreadable", [], null]);
+  }
+  // Meta being briefly unavailable is "couldn't check", which is only reported after several checks in a row.
+  for (const postsError of [{ status: 500, code: 2 }, { status: 400, code: 4 }, { status: 400, code: 17 }, { status: 400, code: 613 }, { status: 503 }]) {
+    const { fb } = await fbOf({ postsError });
+    assert.equal(fb.state, "error", JSON.stringify(postsError));
+    assert.match(fb.message, /check that posts can be read got no proper answer/);
+  }
+  // Meta refusing the key itself at that moment is a key problem.
+  assert.equal((await fbOf({ postsError: { status: 400, code: 190 } })).fb.state, "invalid");
+  // An answer that isn't a list of posts is not taken as success. A Page with no posts yet is fine.
+  assert.equal((await fbOf({ postsOdd: true })).fb.state, "error");
+  assert.equal((await fbOf({ postsEmpty: true })).fb.state, "connected");
+  // The check asks for one post, with the same fields the button asks for, and nothing of the post comes back.
+  const ok = meta();
+  const status = await facebookConnectionStatus(env(), NOW, ok.fetchImpl as never);
+  const probe = ok.calls[2].url;
+  assert.deepEqual([probe.pathname, probe.searchParams.get("limit"), probe.searchParams.get("fields")], [`/v25.0/${PAGE}/published_posts`, "1", "id,message,created_time,permalink_url"]);
+  assert.ok(!JSON.stringify(status).includes(POST_TEXT) && !JSON.stringify(status).includes(`${PAGE}_1`), "the post read by the check is not returned");
+  // No permission is added to make this pass: the approved list is what it was, and a key with the extra
+  // permission Meta might suggest is still refused.
+  assert.deepEqual([...FACEBOOK_ALLOWED_PERMISSIONS], ["pages_show_list", "pages_read_engagement", "public_profile"]);
+  assert.equal((await fbOf({ debug: { scopes: [...REAL, "pages_read_user_content"] } })).fb.state, "too-broad");
+});
+
 /* ------------------------------------------------------------------ the automatic check: when it runs, when it tells the owner */
 
-const check = (state: ConnectionState, expiresAt: string | null = null, message = "what the check found") => ({ state, message, expiresAt });
+const check = (state: ConnectionState, expiresAt: string | null = null, message = "what the check found", dataAccessExpiresAt: string | null = null) => ({ state, message, expiresAt, dataAccessExpiresAt });
 /** Walks a series of check results from a starting record, hours apart, and returns the alerts raised at each step. */
 function walk(steps: [number, ReturnType<typeof check>][], start: ConnectionHealth | null = null) {
   let health = start;
@@ -408,6 +535,38 @@ await test("alert: a key with an end date is flagged once, 14 days ahead; a miss
   assert.deepEqual(walk([[18, check("invalid")]], deliveredAll(near.health, 0)).alerts, ["down"]);
   // A blip while the end date is coming does not repeat the end-date notice.
   assert.deepEqual(walk([[18, check("error")], [19, check("connected", end(9))]], deliveredAll(near.health, 0)).alerts, [null, null]);
+});
+
+await test("alert: Meta's data-access deadline is warned about 14 days ahead, and the earlier of the two dates is the one that counts", () => {
+  const end = (days: number) => new Date(NOW.getTime() + days * 24 * HOUR).toISOString();
+  const withDeadline = (dataDays: number | null, keyDays: number | null = null) => check("connected", keyDays === null ? null : end(keyDays), "ok", dataDays === null ? null : end(dataDays));
+  // Which date counts.
+  assert.deepEqual(earliestDeadline(null, null), null);
+  assert.deepEqual(earliestDeadline(null, end(80)), { at: end(80), kind: "data-access" });
+  assert.deepEqual(earliestDeadline(end(40), end(80)), { at: end(40), kind: "key" });
+  assert.deepEqual(earliestDeadline(end(40), end(10)), { at: end(10), kind: "data-access" });
+  assert.deepEqual(earliestDeadline(end(40), null), { at: end(40), kind: "key" });
+  assert.deepEqual(earliestDeadline("not a date", end(10)), { at: end(10), kind: "data-access" });
+  assert.deepEqual(earliestDeadline(end(40), "not a date"), { at: end(40), kind: "key" });
+  // A key with no end date and a deadline 80 days off: nothing yet. At 14 days: one warning, not repeated.
+  assert.deepEqual(walk([[0, withDeadline(80)], [6, withDeadline(80)]]).alerts, [null, null]);
+  const near = walk([[0, withDeadline(14)], [6, withDeadline(14)], [12, withDeadline(14)]]);
+  assert.deepEqual(near.alerts, ["ending", null, null]);
+  const warned = walk([[0, withDeadline(14)]]).health;
+  assert.deepEqual([warned.dataAccessExpiresAt, warned.expiresAt, warned.alerted], [end(14), null, "ending"]);
+  assert.equal(warned.pending!.subject, "Facebook connection: Meta’s data-access deadline is 31 December 2026");
+  assert.match(warned.pending!.body, /data-access deadline on the login behind your dashboard’s read-only Facebook connection: 31 December 2026 \(in 14 days\)/);
+  assert.match(warned.pending!.body, /still working now\. After that date Meta may stop letting the key read your Page until you log in to Facebook again/);
+  assert.ok(warned.pending!.body.includes(CONNECTION_GUIDE_URL) && warned.pending!.short.length <= 140);
+  // The earlier date decides the wording as well as the timing.
+  assert.match(walk([[0, withDeadline(10, 40)]]).health.pending!.subject, /data-access deadline/);
+  assert.match(walk([[0, withDeadline(60, 5)]]).health.pending!.subject, /^Facebook key ends on/);
+  assert.deepEqual(walk([[0, withDeadline(60, 40)]]).alerts, [null]);
+  // The deadline passes and the connection still works: nothing more is said, and a later deadline (a new key) is warned about afresh.
+  const after = walk([[15 * 24, withDeadline(14)], [15 * 24 + 6, withDeadline(105)], [91 * 24, withDeadline(105)], [91 * 24 + 6, withDeadline(105)]], deliveredAll(warned, 0));
+  assert.deepEqual(after.alerts, [null, null, "ending", null]);
+  // If the connection does stop at the deadline, that is reported as stopped at the next check.
+  assert.deepEqual(walk([[15 * 24, check("invalid")]], deliveredAll(warned, 0)).alerts, ["down"]);
 });
 
 await test("alert delivery: counted only when a channel reports it; retried hourly; a recovery nobody heard about says nothing", () => {
@@ -498,9 +657,9 @@ await test("automatic check is inert unless the Social Media Centre AND the Face
 await test("automatic check, the whole story: works, a password change cancels the key, the owner is told once, it is fixed, the owner is told once", async () => {
   const w = watcher();
   assert.deepEqual(await w.run(0), { outcome: "checked", state: "connected", alert: null });
-  assert.equal(w.m.calls.length, 2, "two reads: the key check and the Page's name");
+  assert.deepEqual(w.m.calls.map((c) => c.url.pathname), ["/v25.0/debug_token", `/v25.0/${PAGE}`, `/v25.0/${PAGE}/published_posts`], "three reads: the key check, the Page's name, one published post");
   assert.deepEqual(await w.run(1), { outcome: "not-due", state: "connected", alert: null });
-  assert.equal(w.m.calls.length, 2, "not due: Meta is not asked");
+  assert.equal(w.m.calls.length, 3, "not due: Meta is not asked");
   assert.equal(w.sent.length, 0);
 
   w.m.set({ debug: { is_valid: false, error: { code: 190, subcode: 460, message: `raw ${TOKEN}` } } });
@@ -529,6 +688,54 @@ await test("automatic check, the whole story: works, a password change cancels t
   // Every request to Meta in the whole story was a read, and no message carried the key.
   assert.ok(w.m.calls.every((c) => c.method === "GET" && c.url.origin === "https://graph.facebook.com"));
   assert.ok(!JSON.stringify(w.sent).includes(TOKEN) && !JSON.stringify(w.sent).includes(SECRET) && !JSON.stringify([...w.mem.data]).includes(TOKEN) && !JSON.stringify([...w.mem.data]).includes(SECRET));
+});
+
+await test("automatic check: it proves one published post can be read, alerts once if that stops, and keeps nothing of the post", async () => {
+  const w = watcher();
+  assert.deepEqual(await w.run(0), { outcome: "checked", state: "connected", alert: null });
+  // Whatever else Meta would answer, the check never asks about scheduled posts or Instagram.
+  w.m.set({ igLinked: true, scheduled: "ok" });
+  await w.run(6);
+  await w.run(12);
+  assert.deepEqual([...new Set(w.m.calls.map((c) => c.url.pathname))], ["/v25.0/debug_token", `/v25.0/${PAGE}`, `/v25.0/${PAGE}/published_posts`]);
+  assert.ok(w.m.calls.every((c) => !(c.url.searchParams.get("fields") ?? "").includes("instagram")), "Instagram is not part of the check");
+  assert.ok(w.m.calls.filter((c) => c.url.pathname.endsWith("/published_posts")).every((c) => c.url.searchParams.get("limit") === "1"), "one post, not the list");
+
+  // The key and the Page stay right, but Meta stops letting posts be read.
+  w.m.set({ postsError: { status: 403, code: 10, message: `(#10) requires another permission ${TOKEN}` } });
+  assert.deepEqual(await w.run(18), { outcome: "checked", state: "posts-unreadable", alert: "down", delivered: { push: true, email: true } });
+  assert.deepEqual(w.sent.map((s) => s.title), ["Facebook posts can’t be read", "Facebook connection can no longer read your Page’s posts"]);
+  assert.match(w.sent[1].body, /What the check found: Can’t read posts\. The key and the Page are right, but the Page’s published posts couldn’t be read: Meta says this key isn’t allowed to read that \(Meta code 10\)\./);
+  assert.match(w.sent[1].body, /The key itself is still valid and still belongs to your Page/);
+  assert.match(w.sent[1].body, /No permission will be added to fix this without your approval/);
+  for (const h of [19, 20]) assert.deepEqual(await w.run(h), { outcome: "checked", state: "posts-unreadable", alert: null });
+  assert.deepEqual(((await (await w.route("")).json()) as { connection: unknown }).connection, { state: "posts-unreadable", since: later(18).toISOString() });
+  w.m.set({});
+  assert.deepEqual(await w.run(21), { outcome: "checked", state: "connected", alert: "restored", delivered: { push: true, email: true } });
+
+  // The posts read failing because Meta is briefly unavailable needs three checks in a row, like any other outage.
+  w.m.set({ postsError: { status: 500, code: 2 } });
+  assert.deepEqual(await w.run(27), { outcome: "checked", state: "error", alert: null });
+  assert.deepEqual(await w.run(28), { outcome: "checked", state: "error", alert: null });
+  assert.deepEqual(await w.run(29), { outcome: "checked", state: "error", alert: "down", delivered: { push: true, email: true } });
+  assert.equal(w.sent.length, 6);
+
+  // Nothing of any post was kept, sent or logged, and no permission was added along the way.
+  const kept = JSON.stringify([[...w.mem.data], w.sent, await (await w.route("/connections")).text()]);
+  assert.ok(!kept.includes(POST_TEXT) && !kept.includes(`${PAGE}_1`) && !kept.includes(TOKEN) && !kept.includes("requires another permission"));
+  assert.deepEqual([...FACEBOOK_ALLOWED_PERMISSIONS], ["pages_show_list", "pages_read_engagement", "public_profile"]);
+});
+
+await test("automatic check: a data-access deadline from Meta is stored and warned about once, 14 days ahead", async () => {
+  const w = watcher();
+  const deadline = new Date(NOW.getTime() + 10 * 24 * HOUR);
+  w.m.set({ debug: { data_access_expires_at: Math.floor(deadline.getTime() / 1000) } });
+  assert.deepEqual(await w.run(0), { outcome: "checked", state: "connected", alert: "ending", delivered: { push: true, email: true } });
+  assert.deepEqual(w.sent.map((s) => s.title), ["Facebook data-access deadline", "Facebook connection: Meta’s data-access deadline is 27 December 2026"]);
+  assert.deepEqual(await w.run(6), { outcome: "checked", state: "connected", alert: null });
+  assert.equal(w.sent.length, 2);
+  const h = await w.health();
+  assert.deepEqual([h?.dataAccessExpiresAt, h?.expiresAt, h?.alerted, h?.lastAlert?.kind], [new Date(Math.floor(deadline.getTime() / 1000) * 1000).toISOString(), null, "ending", "ending"]);
 });
 
 await test("automatic check: a channel that fails is tried again the next hour, and one that worked is not repeated", async () => {
@@ -583,12 +790,13 @@ await test("the store keeps only what the check found: it rejects unknown states
   assert.deepEqual((await op({ op: "health-get" })).body, { ok: true, health: null });
   for (const state of ["switched-off", "publishing", "", undefined]) assert.equal((await op({ op: "health-apply", status: { state, message: "x", expiresAt: null }, at: NOW.toISOString() })).status, 422, String(state));
   assert.equal(mem.data.size, 0);
-  const saved = await op({ op: "health-apply", status: { state: "connected", message: "m".repeat(2000), expiresAt: "not a date" }, at: "not a date either" });
-  assert.deepEqual([saved.status, saved.body.health?.state, saved.body.health?.message.length, saved.body.health?.expiresAt, saved.body.alert], [200, "connected", 500, null, null]);
+  const saved = await op({ op: "health-apply", status: { state: "connected", message: "m".repeat(2000), expiresAt: "not a date", dataAccessExpiresAt: 12345 }, at: "not a date either" });
+  assert.deepEqual([saved.status, saved.body.health?.state, saved.body.health?.message.length, saved.body.health?.expiresAt, saved.body.health?.dataAccessExpiresAt, saved.body.alert], [200, "connected", 500, null, null, null]);
   assert.equal((await op({ op: "health-claim", at: NOW.toISOString() })).body.pending, null);
   assert.equal((await op({ op: "health-delivered", raisedAt: "x", push: true, email: true, at: NOW.toISOString() })).body.health?.lastAlert, null);
+  assert.equal((await op({ op: "health-apply", status: { state: "posts-unreadable", message: "x", expiresAt: null }, at: later(1).toISOString() })).body.alert, "down", "the new state is recorded like any other");
   assert.deepEqual([...mem.data.keys()], ["connection-health:facebook"], "one record, apart from drafts, fares and photos");
-  assert.deepEqual([...CONNECTION_STATES], ["switched-off", "not-set-up", "invalid", "too-broad", "missing-permission", "wrong-page", "error", "connected"]);
+  assert.deepEqual([...CONNECTION_STATES], ["switched-off", "not-set-up", "invalid", "too-broad", "missing-permission", "wrong-page", "posts-unreadable", "error", "connected"]);
 });
 
 /* ------------------------------------------------------------------ routes, code and configuration */
@@ -653,6 +861,7 @@ await test("code and configuration: read-only by construction, separate from Wha
   assert.match(toml, /^SOCIAL_FACEBOOK_PAGE_ID = ""$/m);
   assert.ok(!/SOCIAL_FACEBOOK_ALLOW_BUSINESS_SCOPE/.test(toml), "the business-key approval switch is gone");
   assert.ok(!/^SOCIAL_FACEBOOK_(PAGE_TOKEN|APP_SECRET|APP_ID)\s*=/m.test(toml), "keys are Cloudflare secrets, not settings");
+  assert.ok(!/SOCIAL_FACEBOOK_APP_ID/.test(toml), "the app is fixed in code; there is no app setting to change");
   assert.ok(toml.includes(`"${SOCIAL_WATCH_CRON}"`), "the hourly trigger exists");
   for (const f of [".github/workflows/deploy-worker.yml", ".github/workflows/deploy-pages.yml"]) assert.ok(!/SOCIAL_FACEBOOK/.test(readFileSync(f, "utf8")), f);
   const preview = readFileSync(".github/workflows/deploy-bespoke-preview.yml", "utf8");

@@ -85,7 +85,7 @@ try {
     check(`check connection answered (${expected})`, answer.status() === 200, `HTTP ${answer.status()}`);
     await page.waitForFunction((label) => document.querySelector('[data-social-connection="facebook"]')?.textContent === label, expected, { timeout: 15000 });
   };
-  const APPROVED = /Approved for this connection: pages_show_list, pages_read_engagement\. A key carrying anything else is refused\./;
+  const APPROVED = /Approved for this connection: pages_show_list, pages_read_engagement, public_profile\. A key carrying anything else is refused\./;
 
   // Where the card sits: the Settings screen as it opens.
   await page.evaluate(() => window.scrollTo(0, 0));
@@ -102,31 +102,35 @@ try {
   check("switched off: the automatic check does nothing", (await watch(0)).result.outcome === "off");
   await shot("connection-03-off");
 
-  // First-time set-up, before the connection has ever worked: what a key made by logging in to Facebook looks like
-  // until public_profile is approved.
-  await meta("login-extra");
+  // First-time set-up, before the connection has ever worked. Choosing "all current and future Pages" in Facebook's
+  // window is the likeliest slip, so that refusal is shown first.
+  await meta("all-pages");
   await checkConnection("Key refused");
   text = await cardText();
-  check("public_profile: refused, and the card explains what it is", /This key carries public_profile, which Meta adds to every key made by logging in to Facebook\. It isn’t on your approved list/.test(text) && (await page.locator('[data-social="read-facebook"]').count()) === 0, text.slice(0, 260));
-  check("before the first automatic check: the card says when it will run", /Automatic check\s*The first check runs within the hour\./.test(text), text.slice(260, 620));
-  await shot("connection-07-public-profile-refused");
+  check("all Pages: refused, and the card says how to put it right", /The Facebook login behind this key was given all your Pages, including any added later\. Make the key again and choose only My Airport Taxi NI\./.test(text) && (await page.locator('[data-social="read-facebook"]').count()) === 0, text.slice(0, 260));
+  check("before the first automatic check: the card says what it checks and when it will run", /Automatic check\s*It checks the key, the Page and that a published post can be read\. The post isn’t kept\.\s*The first check runs within the hour\./.test(text), text.slice(260, 700));
+  await shot("connection-07-all-pages-refused");
 
   // A key with a posting permission is refused in the same way.
   await meta("refused");
   await checkConnection("Key refused");
   text = await cardText();
-  const refusedWords = /This key carries pages_manage_posts, which isn’t on your approved list \(pages_show_list, pages_read_engagement\), so the key is not used\./;
+  const refusedWords = /This key carries pages_manage_posts, which isn’t on your approved list \(pages_show_list, pages_read_engagement, public_profile\), so the key is not used\./;
   check("posting permission: refused with the reason, no read button", refusedWords.test(text) && (await page.locator('[data-social="read-facebook"]').count()) === 0, text.slice(0, 260));
   await shot("connection-06-key-refused");
 
-  // Connected. The automatic check ran 9 hours ago and found it working.
+  // Connected, with a key as Facebook really issues it (the two Page permissions and public_profile). The automatic
+  // check ran 30 hours ago and found it working.
   await meta("connected");
-  check("automatic check: first run finds it working and alerts nobody", JSON.stringify((await watch(9)).result) === JSON.stringify({ outcome: "checked", state: "connected", alert: null }));
+  check("automatic check: first run finds it working and alerts nobody", JSON.stringify((await watch(30)).result) === JSON.stringify({ outcome: "checked", state: "connected", alert: null }));
   await checkConnection("Connected, read-only");
   text = await cardText();
   check("connected: Page named, limited to this one Page", /My Airport Taxi NI\. Connected, read-only\. Meta confirms the key is limited to this one Page\./.test(text), text.slice(0, 200));
-  check("connected: key lifetime and exactly what the key carries", /Key: no end date/.test(text) && /On this key: pages_show_list, pages_read_engagement/.test(text) && APPROVED.test(text));
-  check("connected: automatic check shown, with where the alert goes", /Automatic check\s*Last ran \d{1,2} \w+ at \d\d:\d\d: Connected, read-only\. Checked every 6 hours\./.test(text) && /If it stops working you get a phone notification and an email to bookings@myairporttaxini\.co\.uk\./.test(text), text.slice(200, 560));
+  check("connected: key lifetime and exactly what the key carries", /Key: no end date/.test(text) && /On this key: pages_show_list, pages_read_engagement, public_profile/.test(text) && APPROVED.test(text));
+  check("connected: Meta's data-access deadline is shown, with the warning promised", /Meta’s data-access deadline: \d{1,2} \w+ \d{4} \((79|80) days\)\. You’re warned 14 days before it\./.test(text), text.slice(160, 420));
+  check("connected: says plainly that your name and picture are never read", /public_profile is on every key made by logging in to Facebook\. The dashboard never asks for, keeps or shows your name or picture\./.test(text));
+  check("connected: nothing about the person who made the key is on the screen", !/300000000000003|Sample app/.test(await page.locator("body").textContent()));
+  check("connected: automatic check shown, with where the alert goes", /Automatic check\s*It checks the key, the Page and that a published post can be read\. The post isn’t kept\.\s*Last ran \d{1,2} \w+ at \d\d:\d\d: Connected, read-only\. Checked every 6 hours\./.test(text) && /If it stops working you get a phone notification and an email to bookings@myairporttaxini\.co\.uk\./.test(text), text.slice(300, 800));
   check("connected: Instagram marked for later, with the account named", (await page.locator('[data-social-connection="instagram"]').textContent()) === "Later" && /Instagram · @myairporttaxini/.test(text) && /@myairporttaxini is noted as your Instagram account/.test(text));
   await shot("connection-04-connected");
 
@@ -141,17 +145,16 @@ try {
   await checkConnection("Key refused");
   check("refused after being connected: earlier posts cleared, no read button", refusedWords.test(await cardText()) && (await page.locator('[data-social="read-facebook"]').count()) === 0 && (await page.locator("[data-social-facebook-posts]").count()) === 0);
 
-  // The key is cancelled (here: a password change). The automatic check found it three hours ago and raised one alert.
+  // The key is cancelled (here: a password change). The automatic check found it 24 hours ago and raised one alert.
   await meta("cancelled");
-  const found = (await watch(3)).result;
+  const found = (await watch(24)).result;
   check("automatic check: finds the cancelled key and raises one alert on both channels", JSON.stringify(found) === JSON.stringify({ outcome: "checked", state: "invalid", alert: "down", delivered: { push: true, email: true } }), JSON.stringify(found));
-  check("automatic check: still down an hour later, nobody is told again", JSON.stringify((await watch(2)).result) === JSON.stringify({ outcome: "checked", state: "invalid", alert: null }));
+  check("automatic check: still down an hour later, nobody is told again", JSON.stringify((await watch(23)).result) === JSON.stringify({ outcome: "checked", state: "invalid", alert: null }));
   let sent = (await harness("alerts")).alerts;
   check("alerts: one phone notification and one email, in plain words", sent.length === 2 && sent[0].channel === "phone notification" && sent[0].title === "Facebook connection stopped working" && sent[1].channel === "email" && sent[1].title === "Facebook connection has stopped working" && /Key not valid\. Your Facebook password was changed/.test(sent[1].body) && /nothing on Facebook has been changed/.test(sent[1].body), JSON.stringify(sent.map((a) => [a.channel, a.title])));
-  check("alerts: no key or secret in any message", !/sample-read-only-key|sample-app-secret/.test(JSON.stringify(sent)));
   await checkConnection("Key not valid");
   text = await cardText();
-  check("stopped working: the card says why, since when, and that you were told", /Your Facebook password was changed after the key was made/.test(text) && /Automatic check\s*Last ran \d{1,2} \w+ at \d\d:\d\d: Key not valid\. Not working since \d{1,2} \w+ at \d\d:\d\d\. Checked every hour until it works\./.test(text) && /when it is working again\.\s*Last alert: on \d{1,2} \w+ at \d\d:\d\d you were told by phone notification and email that it had stopped working\./.test(text), text.slice(0, 760));
+  check("stopped working: the card says why, since when, and that you were told", /Your Facebook password was changed after the key was made/.test(text) && /Last ran \d{1,2} \w+ at \d\d:\d\d: Key not valid\. Not working since \d{1,2} \w+ at \d\d:\d\d\. Checked every hour until it works\./.test(text) && /when it is working again\.\s*Last alert: on \d{1,2} \w+ at \d\d:\d\d you were told by phone notification and email that it had stopped working\./.test(text), text.slice(0, 900));
   await shot("connection-08-stopped-working");
 
   // The Overview shows it too, the next time the Centre is opened.
@@ -170,10 +173,25 @@ try {
 
   // Fixed (a new key): the next automatic check reports it once.
   await meta("connected");
-  const fixed = (await watch(0)).result;
+  const fixed = (await watch(22)).result;
   check("automatic check: working again is reported once", JSON.stringify(fixed) === JSON.stringify({ outcome: "checked", state: "connected", alert: "restored", delivered: { push: true, email: true } }), JSON.stringify(fixed));
+
+  // The key and the Page stay right, but Meta stops letting published posts be read. The automatic check reads one
+  // post each time, so it notices: "Connected" is never shown while reading posts is broken.
+  await meta("posts-blocked");
+  const blocked = (await watch(16)).result;
+  check("automatic check: notices that posts can no longer be read and raises one alert", JSON.stringify(blocked) === JSON.stringify({ outcome: "checked", state: "posts-unreadable", alert: "down", delivered: { push: true, email: true } }), JSON.stringify(blocked));
+  check("automatic check: posts still unreadable an hour later, nobody is told again", JSON.stringify((await watch(15)).result) === JSON.stringify({ outcome: "checked", state: "posts-unreadable", alert: null }));
   sent = (await harness("alerts")).alerts;
-  check("alerts: four in total (stopped ×2 channels, working again ×2 channels)", sent.length === 4 && sent[3].title === "Facebook connection is working again");
+  check("alerts: the posts alert says the key is still valid and that no permission will be added", sent.length === 6 && sent[4].title === "Facebook posts can’t be read" && sent[5].title === "Facebook connection can no longer read your Page’s posts" && /The key itself is still valid and still belongs to your Page/.test(sent[5].body) && /No permission will be added to fix this without your approval/.test(sent[5].body), JSON.stringify(sent.map((a) => a.title)));
+  await checkConnection("Can’t read posts");
+  text = await cardText();
+  check("posts unreadable: the card names the Page, says what failed, and offers no posts button", /My Airport Taxi NI\. The key and the Page are right, but the Page’s published posts couldn’t be read: Meta says this key isn’t allowed to read that \(Meta code 10\)\./.test(text) && /Last ran \d{1,2} \w+ at \d\d:\d\d: Can’t read posts\./.test(text) && (await page.locator('[data-social="read-facebook"]').count()) === 0, text.slice(0, 500));
+  await shot("connection-10-cannot-read-posts");
+  await meta("connected");
+  check("automatic check: posts readable again is reported once", JSON.stringify((await watch(14)).result) === JSON.stringify({ outcome: "checked", state: "connected", alert: "restored", delivered: { push: true, email: true } }));
+  sent = (await harness("alerts")).alerts;
+  check("alerts: eight in total, none carrying a key, a secret, a post or the login's id", sent.length === 8 && !/sample-read-only-key|sample-app-secret|Sample post|300000000000003/.test(JSON.stringify(sent)), String(sent.length));
 
   check("touch targets in the card are at least 44px", await card.locator("button").evaluateAll((els) => els.every((e) => e.getBoundingClientRect().height >= 44)));
   check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));

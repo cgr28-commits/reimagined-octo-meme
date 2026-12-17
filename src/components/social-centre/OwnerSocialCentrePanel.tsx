@@ -6,7 +6,7 @@ import {
   type SocialDisplayState, type SocialPost, type SocialSettings,
 } from "../../../shared/social-centre";
 import { suggestIdeas } from "../../../shared/social-drafts";
-import { CONNECTION_LABEL, FACEBOOK_ALLOWED_PERMISSIONS, daysLeft, ukMoment as niceWhen, type ChannelStatus, type ConnectionWatchSummary } from "../../../shared/social-channels";
+import { CONNECTION_LABEL, FACEBOOK_ALLOWED_PERMISSIONS, FACEBOOK_LOGIN_BASE_PERMISSION, HEALTH_ENDING_DAYS, daysLeft, ukMoment as niceWhen, type ChannelStatus, type ConnectionWatchSummary } from "../../../shared/social-channels";
 import { SocialApiError, socialApi, socialConnectionApi, type FacebookPosts, type OnFacebook, type SavedPost, type SocialApi, type SocialState } from "@/lib/social-centre-api";
 import Composer, { type ComposerSeed } from "./Composer";
 import { ConfirmButton, FacebookPreview, fullCaption, Issues, niceMoment, PostCard, StateBadge } from "./parts";
@@ -173,7 +173,7 @@ function Overview({ state, now, counts, next, go }: { state: SocialState; now: D
       </section>
       {state.connection ? (
         <div className={`${styles.notice} ${styles.warn}`} role="status" data-social-connection-notice>
-          <strong>The Facebook connection has stopped working.</strong> {CONNECTION_LABEL[state.connection.state]}{state.connection.since ? `, since ${niceWhen(state.connection.since)}` : ""}. Your drafts and calendar are unaffected.
+          <strong>{state.connection.state === "posts-unreadable" ? "The Facebook connection can no longer read your posts." : "The Facebook connection has stopped working."}</strong> {CONNECTION_LABEL[state.connection.state]}{state.connection.since ? `, since ${niceWhen(state.connection.since)}` : ""}. Your drafts and calendar are unaffected.
           <div className={styles.row} style={{ marginTop: 10 }}><button type="button" className={styles.secondary} onClick={() => go({ section: "settings" })}>Open Settings</button></div>
         </div>
       ) : null}
@@ -489,8 +489,9 @@ function Connections({ ownerKey }: { ownerKey: string }) {
   const ig = channels?.find((c) => c.channel === "instagram");
   const now = new Date();
   const when = (isoDate: string | null | undefined) => (isoDate ? new Date(isoDate).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "");
-  const tone = (c?: ChannelStatus) => (c?.state === "connected" ? styles["s-approved"] : c && ["too-broad", "invalid", "wrong-page", "missing-permission", "error"].includes(c.state) ? styles["s-awaiting"] : styles["s-draft"]);
+  const tone = (c?: ChannelStatus) => (c?.state === "connected" ? styles["s-approved"] : c && ["too-broad", "invalid", "wrong-page", "missing-permission", "posts-unreadable", "error"].includes(c.state) ? styles["s-awaiting"] : styles["s-draft"]);
   const ends = fb?.key?.expiresAt ? daysLeft(fb.key.expiresAt, now) : null;
+  const dataEnds = fb?.key?.dataAccessExpiresAt ? daysLeft(fb.key.dataAccessExpiresAt, now) : null;
   const h = watch?.health ?? null;
   const told = (a: { push: boolean; email: boolean }) => (a.push && a.email ? "by phone notification and email" : a.email ? "by email" : "by phone notification");
   const ALERT_WORDS = { down: "it had stopped working", ending: "the key’s end date was coming up", restored: "it was working again" } as const;
@@ -504,16 +505,25 @@ function Connections({ ownerKey }: { ownerKey: string }) {
         <ul className={styles.muted} style={{ margin: 0, paddingLeft: 20, display: "grid", gap: 4, listStyle: "disc" }}>
           <li>Key: {fb.key.expiresAt ? `ends ${when(fb.key.expiresAt)} (${ends !== null && ends <= 0 ? "today" : `${ends} days`})` : "no end date"}</li>
           <li>On this key: {fb.key.scopes.length ? fb.key.scopes.join(", ") : "nothing"}</li>
-          {fb.key.dataAccessExpiresAt ? <li>Meta also shows a data-access date of {when(fb.key.dataAccessExpiresAt)}. Meta lists both permissions as ones that don’t expire, so the connection isn’t expected to stop then.</li> : null}
+          {fb.key.dataAccessExpiresAt && dataEnds !== null ? (
+            <li data-social-data-access>
+              {dataEnds < 0
+                ? `Meta’s data-access deadline passed on ${when(fb.key.dataAccessExpiresAt)}.${fb.state === "connected" ? " The connection is still working." : ""}`
+                : `Meta’s data-access deadline: ${when(fb.key.dataAccessExpiresAt)} (${dataEnds === 0 ? "today" : `${dataEnds} days`}). You’re warned ${HEALTH_ENDING_DAYS} days before it.`}
+            </li>
+          ) : null}
         </ul>
       ) : null}
       {fb?.state === "connected" && fb.key?.expiresAt ? <p className={`${styles.notice} ${styles.warn}`} data-social-key-ending>This key has an end date. A key made by following the whole guide has none, so the “extend” step was probably missed. Make a new key before {when(fb.key.expiresAt)}.</p> : null}
+      {fb?.state === "connected" && fb.key?.dataAccessExpiresAt && dataEnds !== null && dataEnds >= 0 && dataEnds <= HEALTH_ENDING_DAYS ? <p className={`${styles.notice} ${styles.warn}`} data-social-data-access-ending>Meta’s data-access deadline is close. After {when(fb.key.dataAccessExpiresAt)} Meta may stop this key reading your Page until you log in again. To be certain, make a new key before then.</p> : null}
       <p className={styles.muted} data-social-approved-list>Approved for this connection: {FACEBOOK_ALLOWED_PERMISSIONS.join(", ")}. A key carrying anything else is refused.</p>
+      {fb?.key?.scopes.includes(FACEBOOK_LOGIN_BASE_PERMISSION) ? <p className={styles.muted} data-social-profile-note>{FACEBOOK_LOGIN_BASE_PERMISSION} is on every key made by logging in to Facebook. The dashboard never asks for, keeps or shows your name or picture.</p> : null}
       {watch ? (
         <div className={styles.stack} style={{ gap: 4 }} data-social-watch>
           <h4 className={styles.label}>Automatic check</h4>
           {watch.on ? (
             <>
+              <p className={styles.muted}>It checks the key, the Page and that a published post can be read. The post isn’t kept.</p>
               <p className={styles.muted}>
                 {h ? `Last ran ${niceWhen(h.checkedAt)}: ${CONNECTION_LABEL[h.state]}.` : "The first check runs within the hour."}{" "}
                 {h && h.state !== "connected" ? `${h.failingSince ? `Not working since ${niceWhen(h.failingSince)}. ` : ""}Checked every hour until it works.` : `Checked every ${watch.everyHours} hours.`}

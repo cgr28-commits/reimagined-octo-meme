@@ -3,7 +3,8 @@
  *
  * One description per channel, so Instagram can be connected later without changing the screens or the
  * route shapes. Step 1 connects Facebook READ-ONLY with a personal Page key (owner decision, 17 Dec 2026:
- * "option B"). What a key may carry is an explicit list below. Anything that is not on the list is refused.
+ * "option B"). What a key may carry, which app it may come from and what may be read are explicit lists below.
+ * Anything that is not on a list is refused.
  */
 export type SocialChannel = "facebook" | "instagram";
 
@@ -14,14 +15,32 @@ export type SocialChannel = "facebook" | "instagram";
 export const FACEBOOK_ALLOWED_PERMISSIONS: readonly string[] = [
   "pages_show_list", // approved by the owner 17 Dec 2026
   "pages_read_engagement", // approved by the owner 17 Dec 2026
+  // Approved by the owner 17 Dec 2026 (19:15 UK): allowed, NOT required. Meta adds it to every key made through a
+  // Facebook login and it cannot be removed. It names the login's name and profile picture. Nothing here ever
+  // asks Meta for a person: see FACEBOOK_APPROVED_READS. Not retrieved, not stored, not displayed.
+  "public_profile",
 ];
+export const FACEBOOK_LOGIN_BASE_PERMISSION = "public_profile";
 
 /**
- * Meta adds this to every key made through a Facebook login and it cannot be removed (the name, profile picture
- * and an app-specific id of the person who made the key). It is NOT on the approved list above: a key carrying it
- * is refused until the owner approves it. It is named here only so the refusal can explain itself.
+ * The one Meta app whose keys this connection accepts (owner decision 17 Dec 2026: "use the separate Meta app
+ * without existing publishing permissions"). It is the My Airport Taxi NI developer app that had never been used.
+ * App ids are public. A key made for any other app, including the app used in the earlier connection test and the
+ * WhatsApp test app, is refused.
  */
-export const FACEBOOK_LOGIN_BASE_PERMISSION = "public_profile";
+export const FACEBOOK_APP_ID = "1828952528073872";
+
+/**
+ * The ONLY things the reader may ask Meta for: the key check, and these reads of the configured Page, with exactly
+ * these fields. Every one is about the Page. None is about a person, so the login's name, picture or id is never
+ * requested. "{page}" is the configured Page id.
+ */
+export const FACEBOOK_APPROVED_READS: Readonly<Record<string, readonly string[]>> = {
+  "/debug_token": [""],
+  "/{page}": ["id,name,link,followers_count", "instagram_business_account{id,username}"],
+  "/{page}/published_posts": ["id,message,created_time,permalink_url"],
+  "/{page}/scheduled_posts": ["id,message,scheduled_publish_time"],
+};
 
 export type ChannelInfo = {
   label: string;
@@ -37,13 +56,15 @@ export const SOCIAL_CHANNELS: Record<SocialChannel, ChannelInfo> = {
   instagram: { label: "Instagram", readScopes: ["instagram_basic"], connectable: false },
 };
 
-export const CONNECTION_STATES = ["switched-off", "not-set-up", "invalid", "too-broad", "missing-permission", "wrong-page", "error", "connected"] as const;
+export const CONNECTION_STATES = ["switched-off", "not-set-up", "invalid", "too-broad", "missing-permission", "wrong-page", "posts-unreadable", "error", "connected"] as const;
 /**
  * switched-off: SOCIAL_FACEBOOK_READ is not "1".            not-set-up: no Page id or key stored on Cloudflare.
  * invalid: Meta says the key is not valid, or it is not a Page key.   too-broad: the key or the login behind it
  * covers more than the approved list or more than the one Page: refused, never used.
  * missing-permission: an approved permission is missing.    wrong-page: the key belongs to another Page.
- * error: Meta could not be reached or answered unexpectedly. connected: read-only, verified.
+ * posts-unreadable: the key and the Page are right, but Meta would not let the Page's published posts be read.
+ * error: Meta could not be reached or answered unexpectedly. connected: read-only, verified, and a published post
+ * could be read.
  */
 export type ConnectionState = (typeof CONNECTION_STATES)[number];
 
@@ -80,6 +101,7 @@ export const CONNECTION_LABEL: Record<ConnectionState, string> = {
   "too-broad": "Key refused",
   "missing-permission": "Permission missing",
   "wrong-page": "Wrong Page",
+  "posts-unreadable": "Can’t read posts",
   error: "Couldn’t check",
   connected: "Connected, read-only",
 };
@@ -104,7 +126,7 @@ export function daysLeft(iso: string | null | undefined, now: Date): number | nu
 export const HEALTH_CHECK_EVERY_MS = 6 * HOUR;
 /** Meta being unreachable is only reported after this many checks in a row, so a blip doesn't alert the owner. */
 export const HEALTH_ERRORS_BEFORE_ALERT = 3;
-/** A key with an end date is flagged this many days ahead. */
+/** A deadline (the key's end date or Meta's data-access deadline, whichever is earlier) is flagged this many days ahead. */
 export const HEALTH_ENDING_DAYS = 14;
 /** A phone notification that didn't get through is tried again this many times (hourly) while the email has. */
 export const ALERT_PUSH_TRIES = 3;
@@ -139,6 +161,8 @@ export type ConnectionHealth = {
   alerted: "none" | "down" | "ending";
   /** The key's end date at the last check, if it has one. */
   expiresAt: string | null;
+  /** Meta's data-access deadline for the login behind the key at the last check, if Meta gave one. */
+  dataAccessExpiresAt: string | null;
   /** An alert that still has to reach the owner. A channel is marked only when it reports delivery. */
   pending: PendingAlert | null;
   /** The last alert that reached the owner, and how. */
@@ -184,8 +208,25 @@ export const ukMoment = (iso: string) => {
 const WHERE = "In your dashboard: More → Social Media Centre → Settings → Connections → Check connection.";
 const UNAFFECTED = "Your Social Media Centre itself is unaffected: drafts, approvals and the calendar all still work. Nothing is published automatically, and nothing on Facebook has been changed.";
 
+/** The earlier of the key's end date and Meta's data-access deadline, with which of the two it is. */
+export function earliestDeadline(expiresAt: string | null | undefined, dataAccessExpiresAt: string | null | undefined): { at: string; kind: "key" | "data-access" } | null {
+  const key = expiresAt && Number.isFinite(Date.parse(expiresAt)) ? expiresAt : null;
+  const data = dataAccessExpiresAt && Number.isFinite(Date.parse(dataAccessExpiresAt)) ? dataAccessExpiresAt : null;
+  if (key && (!data || Date.parse(key) <= Date.parse(data))) return { at: key, kind: "key" };
+  return data ? { at: data, kind: "data-access" } : null;
+}
+
 function downAlert(state: ConnectionState, message: string, nowIso: string, failingSince: string): ConnectionAlert {
   const since = failingSince !== nowIso ? ` It has been failing since ${ukMoment(failingSince)}.` : "";
+  if (state === "posts-unreadable") {
+    return {
+      kind: "down",
+      title: "Facebook posts can’t be read",
+      short: "The key still works, but your Page’s posts can’t be read. Open the Social Media Centre to check it.",
+      subject: "Facebook connection can no longer read your Page’s posts",
+      body: `Your dashboard’s read-only Facebook connection can no longer read the posts on your Page. It was checked on ${ukMoment(nowIso)}.${since}\n\nWhat the check found: ${CONNECTION_LABEL[state]}. ${message}\n\nThe key itself is still valid and still belongs to your Page.\n\n${UNAFFECTED}\n\nWhat to do: ${WHERE}\nIf it still can’t read posts, tell Claude what the card says. No permission will be added to fix this without your approval.\n\nYou’ll get one more message when it is working again.`,
+    };
+  }
   return {
     kind: "down",
     title: "Facebook connection stopped working",
@@ -194,14 +235,24 @@ function downAlert(state: ConnectionState, message: string, nowIso: string, fail
     body: `Your dashboard’s read-only Facebook connection has stopped working. It was checked on ${ukMoment(nowIso)}.${since}\n\nWhat the check found: ${CONNECTION_LABEL[state]}. ${message}\n\n${UNAFFECTED}\n\nWhat to do: ${WHERE}\nIf it still isn’t working, make a new key by following the set-up guide:\n${CONNECTION_GUIDE_URL}\n\nYou’ll get one more message when it is working again.`,
   };
 }
-function endingAlert(expiresAt: string, left: number): ConnectionAlert {
+function endingAlert(deadline: { at: string; kind: "key" | "data-access" }, left: number): ConnectionAlert {
   const when = left <= 0 ? "today" : left === 1 ? "tomorrow" : `in ${left} days`;
+  const date = ukDate(deadline.at);
+  if (deadline.kind === "data-access") {
+    return {
+      kind: "ending",
+      title: "Facebook data-access deadline",
+      short: `Meta’s data-access deadline for the connection is ${when} (${date}). Details are in the email.`,
+      subject: `Facebook connection: Meta’s data-access deadline is ${date}`,
+      body: `Meta has put a data-access deadline on the login behind your dashboard’s read-only Facebook connection: ${date} (${when}).\n\nIt is still working now. After that date Meta may stop letting the key read your Page until you log in to Facebook again for this app. Meta lists both permissions on the key among those that don’t expire, so the date may pass with no effect. To be certain, make a new key before then by following the set-up guide (about 20 minutes):\n${CONNECTION_GUIDE_URL}\n\nIf you leave it and the connection does stop, you’ll be told at the next check.\n\n${UNAFFECTED}`,
+    };
+  }
   return {
     kind: "ending",
     title: "Facebook key ends soon",
-    short: `The key ends ${when} (${ukDate(expiresAt)}). A new one is needed before then.`,
-    subject: `Facebook key ends on ${ukDate(expiresAt)}`,
-    body: `The key behind your dashboard’s read-only Facebook connection has an end date: ${ukDate(expiresAt)} (${when}).\n\nIt is still working now. A key made by following the whole set-up guide has no end date, so this usually means the “extend” step was missed. To keep the connection working, make a new key before then:\n${CONNECTION_GUIDE_URL}\n\n${UNAFFECTED}`,
+    short: `The key ends ${when} (${date}). A new one is needed before then.`,
+    subject: `Facebook key ends on ${date}`,
+    body: `The key behind your dashboard’s read-only Facebook connection has an end date: ${date} (${when}).\n\nIt is still working now. A key made by following the whole set-up guide has no end date, so this usually means the “extend” step was missed. To keep the connection working, make a new key before then:\n${CONNECTION_GUIDE_URL}\n\n${UNAFFECTED}`,
   };
 }
 function restoredAlert(nowIso: string): ConnectionAlert {
@@ -216,31 +267,36 @@ function restoredAlert(nowIso: string): ConnectionAlert {
 
 /**
  * Decide what to record, and whether to tell the owner, after one automatic check.
- * - Stops working (revoked, no longer valid, refused, wrong Page, key removed): one alert, at the first failed check.
+ * - Stops working (revoked, no longer valid, refused, wrong Page, key removed, posts no longer readable): one alert,
+ *   at the first failed check.
  * - Meta can't be reached: one alert, only after HEALTH_ERRORS_BEFORE_ALERT checks in a row.
- * - A key with an end date: one alert HEALTH_ENDING_DAYS days ahead.
+ * - A deadline: one alert HEALTH_ENDING_DAYS days before the EARLIER of the key's end date and Meta's data-access
+ *   deadline, when Meta supplies either.
  * - Working again after a "stopped" alert: one alert.
  * Nothing is sent before the connection has worked once.
  */
 export function nextConnectionHealth(
   prev: ConnectionHealth | null,
-  status: { state: ConnectionState; message: string; expiresAt: string | null },
+  status: { state: ConnectionState; message: string; expiresAt: string | null; dataAccessExpiresAt?: string | null },
   now: Date,
 ): { health: ConnectionHealth; alert: ConnectionAlert | null } {
   const nowIso = now.toISOString();
   const expiresAt = status.expiresAt ?? null;
+  const dataAccessExpiresAt = status.dataAccessExpiresAt ?? null;
   const carried = { pending: prev?.pending ?? null, lastAlert: prev?.lastAlert ?? null };
   let alert: ConnectionAlert | null = null;
   let health: ConnectionHealth;
 
   if (status.state === "connected") {
-    const left = daysLeft(expiresAt, now);
-    const ending = left !== null && left <= HEALTH_ENDING_DAYS;
+    const deadline = earliestDeadline(expiresAt, dataAccessExpiresAt);
+    const left = deadline ? daysLeft(deadline.at, now) : null;
+    // A deadline that has already passed while the connection still works needs no warning.
+    const ending = deadline !== null && left !== null && left >= 0 && left <= HEALTH_ENDING_DAYS;
     if (prev?.alerted === "down") alert = restoredAlert(nowIso);
-    else if (ending && prev?.alerted !== "ending" && expiresAt) alert = endingAlert(expiresAt, left);
-    // If "working again" is going out now, an end-date notice (when one is due) follows at the next check.
+    else if (ending && prev?.alerted !== "ending") alert = endingAlert(deadline, left);
+    // If "working again" is going out now, a deadline notice (when one is due) follows at the next check.
     const alerted = ending && alert?.kind !== "restored" ? "ending" : "none";
-    health = { state: "connected", message: status.message, checkedAt: nowIso, everConnected: true, failures: 0, failingSince: null, alerted, expiresAt, ...carried };
+    health = { state: "connected", message: status.message, checkedAt: nowIso, everConnected: true, failures: 0, failingSince: null, alerted, expiresAt, dataAccessExpiresAt, ...carried };
   } else {
     const wasFailing = prev !== null && prev.state !== "connected";
     const failures = (wasFailing ? prev.failures : 0) + 1;
@@ -250,7 +306,7 @@ export function nextConnectionHealth(
     const already = prev?.alerted === "down";
     const tell = everConnected && !already && (certain || failures >= HEALTH_ERRORS_BEFORE_ALERT);
     if (tell) alert = downAlert(status.state, status.message, nowIso, failingSince);
-    health = { state: status.state, message: status.message, checkedAt: nowIso, everConnected, failures, failingSince, alerted: tell || already ? "down" : (prev?.alerted ?? "none"), expiresAt, ...carried };
+    health = { state: status.state, message: status.message, checkedAt: nowIso, everConnected, failures, failingSince, alerted: tell || already ? "down" : (prev?.alerted ?? "none"), expiresAt, dataAccessExpiresAt, ...carried };
   }
 
   if (alert) {
