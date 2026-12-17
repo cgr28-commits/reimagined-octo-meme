@@ -500,7 +500,7 @@ function Connections({ ownerKey }: { ownerKey: string }) {
       {ig ? <p className={styles.muted}>{ig.message}</p> : null}
       {error ? <p className={styles.text} role="alert">{error}</p> : null}
       <div className={styles.row}>
-        <button type="button" className={styles.secondary} disabled={busy} onClick={() => void run(async () => setChannels((await api.status()).channels))} data-social="check-connection">Check connection</button>
+        <button type="button" className={styles.secondary} disabled={busy} onClick={() => void run(async () => { setPosts(null); setChannels((await api.status()).channels); })} data-social="check-connection">Check connection</button>
         {fb?.state === "connected" ? <button type="button" className={styles.secondary} disabled={busy} onClick={() => void run(async () => setPosts(await api.facebookPosts()))} data-social="read-facebook">Show recent Facebook posts</button> : null}
       </div>
       {posts ? (

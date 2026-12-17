@@ -24,6 +24,43 @@ const mem = memoryNamespace();
 const env = { SOCIAL_CENTRE_ENABLED: process.env.SOCIAL_OFF === "1" ? "0" : "1", SOCIAL_CENTRE: mem.namespace, OWNER_ACCESS_KEY: KEY } as never;
 /** Set by the screenshot script to show what happens when the website's price moves. */
 let extra = 0;
+
+/**
+ * Stage 3 Step 1 pictures: a STAND-IN for Meta, so the real read-only connection code can be shown without a
+ * real key. /harness/meta?mode=off|connected|refused. Nothing here reaches Facebook; the ids and key are made up.
+ */
+type MetaMode = "off" | "connected" | "refused";
+const SAMPLE = { page: "100000000000001", app: "200000000000002", secret: "sample-app-secret", key: "sample-read-only-key" };
+function setMetaMode(mode: MetaMode) {
+  Object.assign(env as Record<string, string>, {
+    SOCIAL_FACEBOOK_READ: mode === "off" ? "0" : "1", SOCIAL_FACEBOOK_PAGE_ID: SAMPLE.page, SOCIAL_FACEBOOK_PAGE_TOKEN: SAMPLE.key, SOCIAL_FACEBOOK_APP_ID: SAMPLE.app, SOCIAL_FACEBOOK_APP_SECRET: SAMPLE.secret,
+  });
+  metaMode = mode;
+}
+let metaMode: MetaMode = "off";
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (input: any, init?: any) => {
+  const url = new URL(typeof input === "string" ? input : input.url);
+  if (url.origin !== "https://graph.facebook.com") return realFetch(input, init);
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  if ((init?.method ?? "GET") !== "GET") return json(405, { error: { code: 1, message: "The stand-in only answers reads." } });
+  const path = url.pathname.replace(/^\/v[\d.]+/, "");
+  const fields = url.searchParams.get("fields") ?? "";
+  const read = ["pages_show_list", "pages_read_engagement"];
+  if (path === "/debug_token") return json(200, { data: { app_id: SAMPLE.app, type: "SYSTEM_USER", is_valid: true, expires_at: 0, data_access_expires_at: 0, scopes: metaMode === "refused" ? [...read, "pages_manage_posts"] : read } });
+  if (path === `/${SAMPLE.page}` && fields === "access_token") return json(200, { id: SAMPLE.page, access_token: "sample-page-key" });
+  if (path === `/${SAMPLE.page}` && fields.startsWith("instagram")) return json(400, { error: { code: 10, message: "Needs the Instagram permission." } });
+  if (path === `/${SAMPLE.page}`) return json(200, { id: SAMPLE.page, name: "My Airport Taxi NI" });
+  if (path === `/${SAMPLE.page}/published_posts`) {
+    const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().replace(/\.\d+Z$/, "+0000");
+    return json(200, { data: [
+      { id: `${SAMPLE.page}_1`, message: "Sample post. Airport transfers across Northern Ireland, booked in advance at a fixed price.", created_time: at(2) },
+      { id: `${SAMPLE.page}_2`, message: "Sample post. Travelling to Dublin Airport? Our team takes you door to door.", created_time: at(6) },
+    ] });
+  }
+  if (path === `/${SAMPLE.page}/scheduled_posts`) return json(403, { error: { code: 200, message: "Requires a publishing permission." } });
+  return json(404, { error: { code: 803, message: "Unknown" } });
+}) as typeof fetch;
 const deps: SocialCentreDeps = {
   price: async (r) => ({ ok: true, amount: (r.airportCode === "DUB" ? 187 : 62) * (r.returnJourney ? 2 : 1) + (r.vehicle === "business" ? 80 : 0) + extra, vehicleType: { saloon: "Standard Saloon (1–4 passengers)", estate: "Estate Car (1–4 passengers)", business: "Executive Saloon (1–4 passengers)", minibus: "Minibus (5–7 passengers)" }[r.vehicle], returnJourney: r.returnJourney, payload: {} }),
   listed: async () => ({ meetGreetGbp: [15, 15, 15] }),
@@ -72,6 +109,11 @@ void seed().then(() =>
     const send = (status: number, body: unknown) => res.writeHead(status, { "Content-Type": "application/json", ...CORS }).end(JSON.stringify(body));
     if (req.method === "OPTIONS") return void res.writeHead(204, CORS).end();
     if (url.pathname === "/harness/extra") return void ((extra = Number(url.searchParams.get("gbp") ?? 0)), send(200, { extra }));
+    if (url.pathname === "/harness/meta") {
+      const mode = url.searchParams.get("mode");
+      setMetaMode(mode === "connected" || mode === "refused" ? mode : "off");
+      return send(200, { mode: metaMode });
+    }
     if (url.pathname.startsWith("/owner/social")) {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c as Buffer);
