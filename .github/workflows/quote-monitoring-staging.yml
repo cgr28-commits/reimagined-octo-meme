@@ -1,0 +1,78 @@
+name: Quote monitoring rehearsal (isolated staging, never merged)
+# Its own Worker and storage in the separate staging account: the live code first, then the fix. Invented trips only.
+# No Stripe key, no email or WhatsApp, no crons. Both are deleted at the end. Nothing live is touched.
+on:
+  push:
+    branches: [claude/quote-monitoring-staging]
+permissions:
+  contents: read
+concurrency:
+  group: quote-monitoring-staging
+  cancel-in-progress: false
+jobs:
+  rehearse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
+      CONFIG: wrangler.quote-monitoring-staging.toml
+      NAME: matni-quote-monitoring-staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm --prefix workers/addresses ci
+      - name: Isolation checks
+        run: |
+          set -euo pipefail
+          C=workers/addresses/$CONFIG
+          grep -q "^account_id = \"$CLOUDFLARE_ACCOUNT_ID\"" "$C"
+          grep -q "^name = \"$NAME\"" "$C"
+          for id in 53fa3cc2bd46436f90ae19200e599ea1 869e2c2e02004d4a88c9cfbf563f1d6a 36c5c88df4c1f0259413d555f2679f3c e3fa0869-2e0a-4b22-acd7-cfc541d386e2; do
+            if grep -q "$id" "$C"; then echo "::error::Live resource in the staging config."; exit 1; fi
+          done
+          grep -q '__MATNI_STAGING_SANDBOX__ = "true"' "$C"
+          grep -q '^crons = \[\]' "$C"
+          if grep -v '^#' "$C" | grep -qiE 'send_email|stripe|resend|whatsapp_.*token'; then exit 1; fi
+      - name: Own storage and key, made for this run
+        working-directory: workers/addresses
+        run: |
+          set -euo pipefail
+          ID="$(curl -fsS -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'content-type: application/json' -d "{\"title\":\"quote-monitoring-rehearsal-$GITHUB_RUN_ID\"}" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).result.id')"
+          echo "KV_ID=$ID" >> "$GITHUB_ENV"
+          sed -i "s/__KV_ID__/$ID/" $CONFIG
+          V="$(openssl rand -hex 32)"; echo "::add-mask::$V"; echo "QM_OWNER_KEY=$V" >> "$GITHUB_ENV"
+      - name: The code that is live now
+        run: |
+          set -euo pipefail
+          cat > /tmp/deploy.sh <<'S'
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/workers/addresses"
+          npx wrangler deploy -c $CONFIG > /tmp/deploy.txt 2>&1 || { cat /tmp/deploy.txt >&2; exit 1; }
+          grep -Eo "https://$NAME\.[a-z0-9-]+\.workers\.dev" /tmp/deploy.txt | head -1
+          S
+          for f in quote-handlers smart-ops-store smart-ops-handlers; do cp workers/addresses/src/$f.ts /tmp/$f.fix; git show f8c2f1ab:workers/addresses/src/$f.ts > workers/addresses/src/$f.ts; done
+          # The self-check isn't run here; it only needs this name to build.
+          echo 'export async function lastSmartShadowAt(_: KVNamespace): Promise<string | null> { return null; }' >> workers/addresses/src/smart-ops-store.ts
+          echo "QM_URL=$(bash /tmp/deploy.sh)" >> "$GITHUB_ENV"
+          cd workers/addresses
+          printf '%s' "$QM_OWNER_KEY" | npx wrangler secret put OWNER_ACCESS_KEY -c $CONFIG > /dev/null
+          printf '%s' "$QM_OWNER_KEY" | npx wrangler secret put DRIVER_ACCESS_KEY -c $CONFIG > /dev/null
+          openssl rand -hex 32 | npx wrangler secret put QUOTE_RECEIPT_SECRET -c $CONFIG > /dev/null
+      - run: npx tsx scripts/quote-monitoring-staging-test.ts live-code
+      - name: The fix
+        run: |
+          for f in quote-handlers smart-ops-store smart-ops-handlers; do cp /tmp/$f.fix workers/addresses/src/$f.ts; done
+          bash /tmp/deploy.sh && npx tsx scripts/quote-monitoring-staging-test.ts fix
+      - name: Delete the rehearsal Worker and storage
+        if: always()
+        working-directory: workers/addresses
+        run: |
+          api() { curl -sS -X DELETE "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/$1" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).success'; }
+          echo "Worker deleted: $(api "workers/scripts/$NAME?force=true")"
+          [ -z "${KV_ID:-}" ] || echo "Storage deleted: $(api "storage/kv/namespaces/$KV_ID")"
