@@ -809,6 +809,12 @@ async function main() {
       const cov = (await api("GET", "/owner/smart-journey/pilot", { owner: true })).json?.coverage;
       record("Dashboard data: Belfast side, Dublin side and exclusions are listed in plain words", cov && cov.belfastSide.includes("Lisburn") && cov.dublinSide.length === 2 && cov.notIncluded.includes("Newry") === false && cov.notIncluded.includes("Banbridge") ? "PASS" : "FAIL", cov ? `Belfast side: ${cov.belfastSide.length} places; not included: ${cov.notIncluded.join(", ")}` : "no coverage");
       const P2 = await askOffer(pilotQuoteBody(D[1], "11:00"));
+      const why = async (day) => {
+        const c = await api("POST", "/owner/smart-journey/check", { owner: true, body: { enquiry: { from: { ...at(DUB), airportCode: "DUB" }, to: at(CH), date: day, time: "11:00", type: "airport_collection" } } });
+        const m = (c.json?.result?.matches ?? []).map((x) => `${x.movementKind}:${x.rating}:${(x.reasons ?? []).join("/").slice(0, 160)}:routes=${Object.values(x.routes ?? {}).map((r) => r?.source).join(",")}`);
+        return `check HTTP ${c.status}: ${m.join(" | ").slice(0, 900)} | screened ${JSON.stringify(c.json?.result?.screenedOut ?? []).slice(0, 200)}`;
+      };
+      if (!P2.offer) record("Diagnosis: why no offer on the first test day", "INFO", `${P2.reason}; timing ${JSON.stringify(P2.timing)}; ${await why(D[1])}`);
       record("Pilot on: a Dublin Airport → Belfast City Hall passenger on the empty drive home gets a pilot fare below the normal price", P2.offer && P2.offer.priceGbp < P2.q.json.amount ? "PASS" : "FAIL", P2.offer ? `normal £${P2.q.json.amount} → pilot £${P2.offer.priceGbp}; pickup ${P2.offer.pickupTime}` : `reason: ${P2.reason}`);
       const newry = await askOffer(quoteBody(D[1], "11:00"));
       record("Pilot on: a Lisburn → Newry quote (outside the corridor) gets the normal quote only", !newry.offer && /^outside_pilot/.test(newry.reason) ? "PASS" : "FAIL", `reason: ${newry.reason}`);
@@ -931,6 +937,7 @@ async function main() {
         void jobE;
         const e1 = await askOffer(pilotQuoteBody(dayE, "11:00"));
         const e2 = await askOffer(pilotQuoteBody(dayE, "11:00"));
+        if (!e1.offer) record("Diagnosis: why no offer on the timing day", "INFO", `${e1.reason}; ${await why(dayE)}`);
         const fmtT = (x) => `${x.offerMs} ms (${x.offer ? `offer £${x.offer.priceGbp}` : `no offer: ${x.reason}`}; server ${x.timing?.totalMs ?? "?"} ms${x.timing?.routes ? `, routes ${JSON.stringify(x.timing.routes)}` : ""})`;
         record("Ordinary instant quotes take the same time with the pilot off and on (the quote never waits for Smart Journey)", Math.abs(median(onQ) - median(offQ)) < 400 ? "PASS" : "FAIL", `median off ${median(offQ)} ms ${JSON.stringify(offQ)}; on ${median(onQ)} ms ${JSON.stringify(onQ)}`);
         record("Offer lookup times stay well under the 8-second limit", [offOffer, notEl, e1, e2].every((x) => x.offerMs < 5000) ? "PASS" : "FAIL", `pilot off: ${fmtT(offOffer)} | not eligible: ${fmtT(notEl)} | eligible, first: ${fmtT(e1)} | eligible, again: ${fmtT(e2)}`);
