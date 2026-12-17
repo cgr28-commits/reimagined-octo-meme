@@ -75,6 +75,9 @@ jobs:
           OWNER_KEY: ${{ secrets.BESPOKE_PREVIEW_OWNER_KEY }}
           LIVE_OWNER_ACCESS_KEY: ${{ secrets.OWNER_ACCESS_KEY }}
           GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY || secrets.GOOGLE_API_KEY || secrets.GOOGLE_MAPS_API_KEY }}
+          # Staging can't reach the public road router; the staging route estimate only switches on with a Stripe
+          # TEST key present (resolve-route-metrics.ts). No payment is made in this test. TEST keys only.
+          STRIPE_TEST_SECRET_KEY: ${{ secrets.BESPOKE_PREVIEW_STRIPE_SECRET_KEY || secrets.STAGING_STRIPE_SECRET_KEY }}
         run: |
           set -euo pipefail
           # A private random owner key for this run only (never the live key).
@@ -87,6 +90,10 @@ jobs:
           [ -n "$URL" ] || { echo "::error::No Worker URL"; exit 1; }
           printf '%s' "$KEY" | npx wrangler secret put OWNER_ACCESS_KEY -c "$SOCIAL_CONFIG" >/dev/null
           printf '%s' "1x0000000000000000000000000000000AA" | npx wrangler secret put TURNSTILE_SECRET_KEY -c "$SOCIAL_CONFIG" >/dev/null
+          if [ -n "${STRIPE_TEST_SECRET_KEY:-}" ]; then
+            printf '%s' "$STRIPE_TEST_SECRET_KEY" | grep -Eq '^sk_test_' || { echo "::error::Stripe key is not a TEST key"; exit 1; }
+            printf '%s' "$STRIPE_TEST_SECRET_KEY" | npx wrangler secret put STRIPE_SECRET_KEY -c "$SOCIAL_CONFIG" >/dev/null
+          fi
           if [ -n "${GOOGLE_PLACES_API_KEY:-}" ]; then printf '%s' "$GOOGLE_PLACES_API_KEY" | npx wrangler secret put GOOGLE_PLACES_API_KEY -c "$SOCIAL_CONFIG" >/dev/null; fi
           # A new workers.dev address answers from some edges before others: wait for 5 answers in a row.
           OKS=0
