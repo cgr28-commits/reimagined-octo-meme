@@ -104,7 +104,16 @@ const P = {
   dubCity: { label: "Trinity College Dublin, Dublin 2", lat: 53.3438, lng: -6.2546 },
   galway: { label: "Galway", lat: 53.2707, lng: -9.0568 },
 };
-const DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + 10 * 86_400_000));
+// A test day at least 10 days ahead and outside the default Christmas–New Year surcharge period (14 Dec – 3 Jan),
+// so the real owner-pricing defaults apply (ordinary 14% surcharges only) unless a check sets its own.
+const DAY = (() => {
+  for (let i = 10; i < 60; i++) {
+    const d = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + i * 86_400_000));
+    const md = d.slice(5);
+    if (!(md >= "12-14" || md <= "01-03")) return d;
+  }
+  throw new Error("no test day");
+})();
 const NOW = new Date();
 
 async function main() {
@@ -194,10 +203,26 @@ async function main() {
     assert.equal(premiumDateRule({ specialDateFares: rules }, "2027-08-18", "23:00", "Croke Park Stadium, Dublin", P.cityHall.label)?.name, "Concert");
     assert.equal(premiumDateRule({ specialDateFares: rules }, "2027-08-18", "23:00", P.dub.label, P.cityHall.label), null, "the concert surcharge applies only from its venue");
     assert.equal(premiumDateRule({ specialDateFares: rules }, "2027-01-14", "10:00", P.cityHall.label, P.dub.label), null);
+    // The owner's live surcharge settings (17 Dec 2026): ordinary 14% night / evening / weekend, Christmas 100% 24–27 Dec.
+    const live = {
+      specialDateFares: rules,
+      evening: { enabled: true, surchargeRate: 0.14, startMinutes: 1080, endMinutes: 1320 },
+      night: { enabled: true, surchargeRate: 0.14, startMinutes: 1320, endMinutes: 1080 },
+      weekend: { enabled: true, surchargeRate: 0.14, days: [0, 6] },
+      christmas: { enabled: true, surchargeRate: 1, startMonthDay: "12-24", endMonthDay: "12-27" },
+    };
+    for (const d of ["2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27"]) assert.equal(premiumDateRule(live, d, "10:00", P.cityHall.label, P.dub.label)?.name, "Christmas", `${d}: Christmas surcharge excluded`);
+    assert.equal(premiumDateRule(live, "2026-12-23", "10:00", P.cityHall.label, P.dub.label), null, "23 Dec: not Christmas");
+    assert.equal(premiumDateRule(live, "2026-12-28", "10:00", P.cityHall.label, P.dub.label), null, "28 Dec: not Christmas");
+    // Ordinary 14% surcharges are never premium dates: weekday daytime (night window), evening, Saturday, Sunday.
+    for (const [d, t] of [["2027-01-14", "10:00"], ["2027-01-14", "19:30"], ["2027-01-16", "11:00"], ["2027-01-17", "23:30"]]) {
+      assert.equal(premiumDateRule(live, d, t, P.cityHall.label, P.dub.label), null, `${d} ${t}: ordinary 14% surcharge stays eligible`);
+    }
+    assert.equal(premiumDateRule({ ...live, christmas: { ...live.christmas, enabled: false } }, "2026-12-25", "10:00", P.cityHall.label, P.dub.label), null, "Christmas surcharge switched off: not a premium date");
     const offers = readFileSync("workers/addresses/src/smart-journey-offers.ts", "utf8");
     assert.match(offers, /if \(vehicle !== "standard" && vehicle !== "estate"\) return \{ offer: null, reason: "vehicle" \}/, "Business Class and 7-seater never get pilot fares");
     assert.match(offers, /if \(!ownerPricing\) return \{ offer: null, reason: "premium_check_failed" \}/, "if the dates can't be read: no offer");
-    ok("1d. premium dates: no pilot fare when an event or special-date surcharge above 0% applies (New Year, concerts from their venue); 0% rules don't block. Vehicles: saloon and estate only");
+    ok("1d. premium dates: no pilot fare in the Christmas surcharge period (24–27 Dec) or when an event / special-date surcharge above 0% applies (New Year, concerts from their venue); ordinary 14% night, evening and weekend surcharges stay eligible; 0% rules don't block. Vehicles: saloon and estate only");
   }
 
   // ── 2. Owner controls and the emergency stop ─────────────────────────────────────────────────

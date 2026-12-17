@@ -39,6 +39,7 @@ import { reservationsMode, type ReservationsEnv, type SmartJourneyClaim } from "
 import { OWNER_DRIVER } from "../shared/booking-occupancy";
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
 import { matchingSpecialDateFare } from "../shared/special-date-fares";
+import { isMonthDayInRange } from "../shared/owner-pricing-config";
 
 export const SJ_OFFERS_KEY = "smart-journey:offers:v1";
 export const SJ_OFFER_TTL_MS = 20 * 60_000;
@@ -175,15 +176,23 @@ export type OfferDeps = SmartJourneyDeps & {
   /** Tests only: the corridor rule (production always uses corridorEligibility). */
   corridorEligibility?: typeof corridorEligibility;
   /** Tests only: the owner's pricing settings (production reads the live settings). */
-  ownerPricing?: () => Promise<{ specialDateFares?: unknown; eventVenuePickups?: unknown }>;
+  ownerPricing?: () => Promise<{ specialDateFares?: unknown; eventVenuePickups?: unknown; christmas?: { enabled?: boolean; surchargeRate?: number; startMonthDay?: string; endMonthDay?: string } | null }>;
 };
 
 /**
- * Premium dates (pilot rule, 17 Dec 2026): no Smart Journey fare when one of the owner's event or special-date
- * surcharges above 0% applies to the journey (e.g. New Year, concerts). The normal surcharged quote stands. A 0%
- * "normal price" rule does not block. Exported for tests.
+ * Premium dates (pilot rule, 17 Dec 2026): no Smart Journey fare when a SPECIAL-DATE surcharge applies to the
+ * journey: the owner's Christmas period surcharge, or any event / special-date surcharge above 0% (New Year,
+ * concerts). The normal surcharged quote stands. A 0% "normal price" rule does not block. The ORDINARY night,
+ * evening and weekend surcharges (14%) are not premium dates: those fares stay eligible. Exported for tests.
  */
-export function premiumDateRule(settings: { specialDateFares?: unknown; eventVenuePickups?: unknown }, date: string, time: string, pickup: string, dropoff: string): { name: string; rate: number } | null {
+export function premiumDateRule(
+  settings: { specialDateFares?: unknown; eventVenuePickups?: unknown; christmas?: { enabled?: boolean; surchargeRate?: number; startMonthDay?: string; endMonthDay?: string } | null },
+  date: string, time: string, pickup: string, dropoff: string,
+): { name: string; rate: number } | null {
+  const xmas = settings.christmas;
+  if (xmas?.enabled && Number(xmas.surchargeRate) > 0 && /^\d{4}-\d{2}-\d{2}$/.test(date) && isMonthDayInRange(date.slice(5, 10), xmas.startMonthDay ?? "12-24", xmas.endMonthDay ?? "12-27")) {
+    return { name: "Christmas", rate: Number(xmas.surchargeRate) };
+  }
   const rules = Array.isArray(settings.specialDateFares) ? settings.specialDateFares : [];
   const events = Array.isArray(settings.eventVenuePickups) ? settings.eventVenuePickups : [];
   const hit = matchingSpecialDateFare(rules as never, date, time, { pickup, dropoff }, events as never);
