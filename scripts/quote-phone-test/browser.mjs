@@ -51,6 +51,14 @@ try {
   await shot("no-route", card("MATNI-9003"));
   await fits("Enquiries with fares");
   ok("airport trip priced, late concert at 25% and questioned, no route refused");
+  const compare = page.locator("[data-fare-check]");
+  await compare.getByRole("button", { name: "Run the check" }).click();
+  await compare.getByRole("status").waitFor({ timeout: 120_000 });
+  console.log(`     ${await compare.getByRole("status").innerText()}`);
+  await shot("comparison", compare);
+  await fits("comparison");
+  assert.match(await compare.getByRole("status").innerText(), /^10 of 10 match/, (await compare.innerText()).slice(0, 1500));
+  ok("comparison panel: 10 of 10 priced trips match the website's calculator");
   await page.getByText("Quote stats & booking journey").click();
   const box = page.locator("[data-drive-charge-misses]");
   await box.waitFor();
