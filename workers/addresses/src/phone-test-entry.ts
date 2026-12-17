@@ -35,13 +35,15 @@ export class PhoneTestSwitches {
 // Real points and road distances for a few public places, as the live address search and road router gave them on
 // 17 Dec 2026. The staging account can't reach the road router itself.
 const PLACES: Array<[RegExp, string, string, number, number]> = [
-  [/croke park/i, "pt-croke", "Croke Park, Jones' Rd, Drumcondra, Dublin 3, Ireland", 53.3607478, -6.251134200000001],
+  [/croke park/i, "pt-croke", "Croke Park, Jones' Rd, Drumcondra, Dublin 3, Co. Dublin, Ireland", 53.3607478, -6.251134200000001],
   [/city hall/i, "pt-hall", "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK", 54.5966472, -5.9300676999999995],
   [/europa/i, "pt-europa", "Europa Hotel, Great Victoria St, Belfast BT2 7AP, UK", 54.5948741, -5.9351144],
   [/titanic/i, "pt-titanic", "Titanic Belfast, 1 Olympic Wy, Belfast BT3 9EP, UK", 54.608110599999996, -5.909951100000001],
   [/slieve donard/i, "pt-donard", "Marine & Lawn Slieve Donard, Downs Rd, Newcastle BT33 0AH, UK", 54.216003199999996, -5.8841573],
   [/portrush/i, "pt-portrush", "Royal Portrush Golf Club, Dunluce Rd, Portrush BT56 8JQ, UK", 55.1996775, -6.635430599999999],
   [/armagh/i, "pt-armagh", "Armagh City Hotel, City Hotel, 2 Friary Rd, Armagh BT60 4FR, UK", 54.344718699999994, -6.6508889],
+  [/antrim castle/i, "pt-antrim", "Antrim Castle Gardens, Randalstown Rd, Antrim BT41 4LH, UK", 54.7168232, -6.2217981],
+  [/guildhall/i, "pt-guildhall", "Guildhall, Guildhall St, Londonderry BT48 6DQ, UK", 54.997601800000005, -7.3193965],
   [/ardglass/i, "pt-ardglass", "Harbour St, Ardglass, UK", 54.2621548, -5.607215699999999],
 ];
 /** Longitude,latitude of both ends: metres, seconds. */
@@ -69,6 +71,8 @@ const ROADS: Record<string, [number, number]> = {
   "-6.635430599999999,55.1996775;-5.8841573,54.216003199999996": [147365.6, 6770.2],
   "-5.8841573,54.216003199999996;-6.2158,54.6575": [68468, 3506.2],
   "-6.2158,54.6575;-5.9300676999999995,54.5966472": [26160.8, 1558.2],
+  "-6.2217981,54.7168232;-6.2158,54.6575": [10815.4, 766.7],
+  "-7.3193965,54.997601800000005;-6.2158,54.6575": [97701.6, 4818.5],
   "-5.607215699999999,54.2621548;-6.2499,53.4264": [155970.2, 7284]
 };
 /** From the operating base (already public in operating-base.ts). Ardglass is left out on purpose: it can never be measured here. */
@@ -79,6 +83,8 @@ const FROM_BASE: Record<string, [number, number]> = {
   "-6.6508889,54.344718699999994": [70734.7, 3463.5],
   "-6.635430599999999,55.1996775": [85576.3, 3828.8],
   "-5.8841573,54.216003199999996": [67547.8, 3421.4],
+  "-6.2217981,54.7168232": [20988.2, 1125],
+  "-7.3193965,54.997601800000005": [104589.1, 4738.2],
   "-6.251134200000001,53.3607478": [178185.7, 7530.0]
 };
 const refused: string[] = [];
@@ -92,7 +98,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!hit) return id ? Response.json({}, { status: 404 }) : Response.json({ places: [], suggestions: [] });
     const [, key, address, latitude, longitude] = hit;
     const [name, ...rest] = address.split(", ");
-    const place = { id: key, formattedAddress: address, displayName: { text: name }, types: ["premise"], location: { latitude, longitude }, addressComponents: [{ longText: "United Kingdom", shortText: "GB", types: ["country"] }] };
+    const place = { id: key, formattedAddress: address, displayName: { text: name }, types: ["premise"], location: { latitude, longitude }, addressComponents: address.endsWith("Ireland")
+      ? [{ longText: "Dublin", shortText: "Dublin", types: ["locality"] }, { longText: "Ireland", shortText: "IE", types: ["country"] }]
+      : [{ longText: "United Kingdom", shortText: "GB", types: ["country"] }] };
     if (url.pathname.endsWith(":autocomplete")) return Response.json({ suggestions: [{ placePrediction: { placeId: key, text: { text: address }, structuredFormat: { mainText: { text: name }, secondaryText: { text: rest.join(", ") } }, types: ["premise"] } }] });
     return Response.json(id ? place : { places: [place] });
   }

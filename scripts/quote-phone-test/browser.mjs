@@ -57,8 +57,8 @@ try {
   console.log(`     ${await compare.getByRole("status").innerText()}`);
   await shot("comparison", compare);
   await fits("comparison");
-  assert.match(await compare.getByRole("status").innerText(), /^10 of 10 match/, (await compare.innerText()).slice(0, 1500));
-  ok("comparison panel: 10 of 10 priced trips match the website's calculator");
+  assert.match(await compare.getByRole("status").innerText(), /^Check passed\s+13 matched · 0 failed · 2 not compared/, (await compare.innerText()).slice(0, 1500));
+  ok("comparison panel: all 13 saloon and estate trips match, none failed, 2 quoted by hand");
   await page.getByText("Quote stats & booking journey").click();
   const box = page.locator("[data-drive-charge-misses]");
   await box.waitFor();
