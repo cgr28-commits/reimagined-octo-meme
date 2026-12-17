@@ -418,7 +418,7 @@ export const WHY_CHOOSE_US = [
   {
     title: "Cars and 7-seater airport transfers",
     description:
-      "Choose Saloon, Estate, Business Class or a 7 Seater Minibus when available. Saloon and Estate carry up to 4 passengers, Business Class up to 3 and the minibus up to 7; enter your travel date, time, passengers and luggage for a suitable vehicle and a fixed quote.",
+      "Choose Saloon, Estate, Business Class or a 7 Seater Minibus when available. Saloon and Estate carry up to 4 passengers, Business Class up to 3 and the minibus up to 7; enter your luggage for a suitable vehicle recommendation and a fixed quote.",
   },
 ] as const;
 
@@ -486,7 +486,7 @@ export const FAQS = [
   {
     question: "How many passengers can I book for?",
     answer:
-      "Cars carry up to 4 passengers. A 7 Seater Minibus carries up to 7 when available. Enter your travel date and time with your passenger and suitcase numbers; the quote recommends a vehicle and shows the options available for your booking.",
+      "Cars carry up to 4 passengers. A 7 Seater Minibus carries up to 7 when available. Enter your passenger and suitcase numbers; the quote recommends a vehicle and shows the options available for your booking.",
   },
   {
     question: "Are tolls included?",

@@ -290,7 +290,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
     metaDescription:
       "Private taxi between Dublin Airport and Belfast or anywhere in Northern Ireland. Door-to-door, fixed price, tolls included, flight tracking.",
     intro:
-      `Pre-book a private transfer to or from Dublin Airport (DUB), with Belfast, Bangor, Lisburn and surrounding towns in our Northern Ireland service area. Choose a departure transfer from your home or hotel to the airport, or an arrival collection from Dublin Airport to your Northern Ireland address. Tell us whether you need Terminal 1 or Terminal 2 when known. Enter your pickup and destination, travel date, time, passengers and suitcases for a fixed-price quote with applicable tolls included. ${FLIGHT_MONITORING_SHORT}`,
+      `Pre-book a private transfer to or from Dublin Airport (DUB), with Belfast, Bangor, Lisburn and surrounding towns in our Northern Ireland service area. Choose a departure transfer from your home or hotel to the airport, or an arrival collection from Dublin Airport to your Northern Ireland address. Tell us whether you need Terminal 1 or Terminal 2 when known. Enter your journey details for a fixed-price quote with applicable tolls included. ${FLIGHT_MONITORING_SHORT}`,
     highlights: [
       "Fixed prices for NI ↔ Dublin Airport journeys",
       "Applicable tolls included on Dublin Airport fares",

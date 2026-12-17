@@ -80,7 +80,7 @@ export const CRUISE_TERMINAL_NOTES = [
   },
   {
     title: "How to book",
-    body: "Use the quote tool at the top of this page for a fixed price — choose Belfast Cruise Terminal as your pickup or destination, then add your travel date, time, passengers and suitcases. We confirm the exact meeting point at the terminal before you travel. You can also message us on WhatsApp if you would rather book that way.",
+    body: "Use the quote tool at the top of this page for a fixed price — choose Belfast Cruise Terminal as your pickup or destination. We confirm the exact meeting point at the terminal before you travel. You can also message us on WhatsApp if you would rather book that way.",
   },
 ] as const;
 
