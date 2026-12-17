@@ -1523,7 +1523,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     townSlug: "belfast",
     airportCode: "DUB",
     direction: "from-airport",
-    title: "Dublin Airport to Belfast Taxi & Transfer – Met in Arrivals",
+    title: "Dublin Airport to Belfast Taxi | Meet in Arrivals",
     h1: "Dublin Airport to Belfast Taxi & Private Transfer",
     metaDescription:
       "Yes, you can pre-book a taxi from Dublin Airport to Belfast. We meet you in Arrivals and track your flight. Fixed-price private transfer, tolls included.",
