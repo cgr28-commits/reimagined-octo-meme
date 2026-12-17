@@ -767,11 +767,16 @@ async function main() {
     const pilotQuoteBody = (day, time) => ({ ...quoteBody(day, time), pickupAddress: DUB.label, pickupLat: DUB.lat, pickupLng: DUB.lng, pickupPlaceId: DUB.placeId, dropoffAddress: CH.label, dropoffLat: CH.lat, dropoffLng: CH.lng, dropoffPlaceId: CH.placeId, fromAirport: true, airportCode: "DUB" });
     const pilotPlaces = { places: { pickupPlaceId: DUB.placeId, dropoffPlaceId: CH.placeId }, labels: { pickupLabel: DUB.label, dropoffLabel: CH.label, isFromAirport: true, airportCode: "DUB", flightNumber: "EI3330" } };
     const askOffer = async (body) => {
+      const tq = Date.now();
       const q = await api("POST", "/quote/calculate", { body });
+      const quoteMs = Date.now() - tq;
       need(q.status === 200 && q.json?.ok && typeof q.json.quoteReceipt === "string", `quote: HTTP ${q.status} ${q.json?.reason ?? ""}`);
+      const to = Date.now();
       const o = await api("POST", "/quote/smart-journey", { owner: true, body: { quoteReceipt: q.json.quoteReceipt } });
-      return { q, offer: o.json?.offer ?? null, reason: String(o.json?.reason ?? (o.json?.offer ? "offer" : `HTTP ${o.status}`)) };
+      const offerMs = Date.now() - to;
+      return { q, quoteMs, offerMs, timing: o.json?.timing ?? null, offer: o.json?.offer ?? null, reason: String(o.json?.reason ?? (o.json?.offer ? "offer" : `HTTP ${o.status}`)) };
     };
+    const median = (xs) => { const a = [...xs].sort((x, y) => x - y); return a[Math.floor(a.length / 2)]; };
     const pilotSet = (body) => api("POST", "/owner/smart-journey/pilot", { owner: true, body });
     const pilotStop = (body = {}) => api("POST", "/owner/smart-journey/pilot/stop", { owner: true, body });
     const jobs = [];
@@ -910,6 +915,25 @@ async function main() {
         await addJob(xDay, "07:00");
         const fx = await askOffer(pilotQuoteBody(xDay, "11:00"));
         record(`Christmas surcharge period (${xDay}, staging setting ${Math.round(Number(xmas.surchargeRate) * 100)}% ${xmas.startMonthDay}–${xmas.endMonthDay}): the surcharged normal quote stands, no pilot fare`, !fx.offer && fx.reason === "premium_date" ? "PASS" : "FAIL", `normal £${fx.q.json.amount} incl. surcharge £${sur(fx)}; reason: ${fx.reason}`);
+      });
+
+      // P7c. Response times (Colin, 17 Dec 10:01): ordinary quotes never delayed; offers quick or absent.
+      await section("Response times", async () => {
+        const quoteTimes = async (n) => { const out = []; for (let i = 0; i < n; i++) { const t = Date.now(); const q = await api("POST", "/quote/calculate", { body: quoteBody(D[6], "14:00") }); need(q.status === 200, `quote HTTP ${q.status}`); out.push(Date.now() - t); } return out; };
+        await pilotSet({ enabled: false });
+        const offQ = await quoteTimes(5);
+        const offOffer = await askOffer(pilotQuoteBody(D[1], "11:00"));
+        await pilotSet({ enabled: true });
+        const onQ = await quoteTimes(5);
+        const notEl = await askOffer(quoteBody(D[6], "14:00"));
+        const dayE = isoDate(160);
+        const jobE = await addJob(dayE, "07:00");
+        void jobE;
+        const e1 = await askOffer(pilotQuoteBody(dayE, "11:00"));
+        const e2 = await askOffer(pilotQuoteBody(dayE, "11:00"));
+        const fmtT = (x) => `${x.offerMs} ms (${x.offer ? `offer £${x.offer.priceGbp}` : `no offer: ${x.reason}`}; server ${x.timing?.totalMs ?? "?"} ms${x.timing?.routes ? `, routes ${JSON.stringify(x.timing.routes)}` : ""})`;
+        record("Ordinary instant quotes take the same time with the pilot off and on (the quote never waits for Smart Journey)", Math.abs(median(onQ) - median(offQ)) < 400 ? "PASS" : "FAIL", `median off ${median(offQ)} ms ${JSON.stringify(offQ)}; on ${median(onQ)} ms ${JSON.stringify(onQ)}`);
+        record("Offer lookup times stay well under the 8-second limit", [offOffer, notEl, e1, e2].every((x) => x.offerMs < 5000) ? "PASS" : "FAIL", `pilot off: ${fmtT(offOffer)} | not eligible: ${fmtT(notEl)} | eligible, first: ${fmtT(e1)} | eligible, again: ${fmtT(e2)}`);
       });
 
       // P8. Report.
