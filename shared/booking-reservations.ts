@@ -223,6 +223,19 @@ export type HoldInput = {
   sourceRefs?: string[];
   checkoutId?: string | null;
   requestReference?: string | null;
+  /**
+   * The same customer's own unpaid payment pages this hold replaces (their idempotency keys, worked out on
+   * the server). Only HELD (unpaid) entries under these keys are set aside for the conflict check, so a
+   * customer going back to change their time is never refused by their own earlier page. They are NOT
+   * released here: they keep protecting the earlier page until the new page actually exists (the caller
+   * releases them then, only if still unpaid), so a failed replacement never leaves the old page unprotected.
+   */
+  replacesKeys?: string[];
+  /**
+   * A paid booking moving to a new time (an amendment): its own current entries never count against the
+   * new time. They are released only once the amendment is saved (bookingChanged), never here.
+   */
+  ownPaymentReference?: string | null;
 };
 
 export type HoldResult =
@@ -294,7 +307,13 @@ export function decideHold(state: LedgerState, input: HoldInput, nowMs: number, 
     };
   }
 
-  const conflicts = findConflicts(state, { driver, vehicle, startMs: input.startMs, endMs: input.endMs, opportunityId }, nowMs);
+  const replaceKeys = new Set((Array.isArray(input.replacesKeys) ? input.replacesKeys : []).map((k) => str(k, 160)).filter(Boolean));
+  replaceKeys.delete(idempotencyKey);
+  const ownPayment = str(input.ownPaymentReference, 160);
+  const replaceable = (r: Reservation) => r.stage === "held" && replaceKeys.has(r.idempotencyKey);
+  const own = (r: Reservation) => Boolean(ownPayment) && r.paymentReference === ownPayment;
+  const found = findConflicts(state, { driver, vehicle, startMs: input.startMs, endMs: input.endMs, opportunityId }, nowMs);
+  const conflicts = { time: found.time.filter((r) => !replaceable(r) && !own(r)), opportunity: found.opportunity.filter((r) => !replaceable(r)) };
   if (conflicts.opportunity.length) {
     return {
       state,
@@ -329,9 +348,10 @@ export function decideHold(state: LedgerState, input: HoldInput, nowMs: number, 
     conflict: null,
     history: [{ atMs: nowMs, event: stage }],
   };
-  const driverVersions = bump(state.driverVersions, driver);
+  const base = state;
+  const driverVersions = bump(base.driverVersions, driver);
   return {
-    state: { ...state, reservations: [...state.reservations, reservation], driverVersions },
+    state: { ...base, reservations: [...base.reservations, reservation], driverVersions },
     result: { ok: true, reservation, reused: false, driverVersion: driverVersions[driver] },
   };
 }
@@ -450,8 +470,13 @@ function decidePayment(state: LedgerState, input: PaymentInput, target: "process
   const stillHeld = isLive(r, nowMs) && (r.stage === "held" || r.stage === "requested");
   const bad = invalidSourceOf(state, r.sourceRefs);
   if (stillHeld && !bad) {
-    const next = withEvent({ ...r, stage: target, paymentReference, expiresAtMs: null }, nowMs, target);
-    return { state: replace(state, next), result: { ok: true, reservation: next, outcome: target, ownerAlert: false } };
+    // Holds are normally exclusive. The one exception is a customer's replacement page, held alongside their
+    // earlier page (17 Dec 2026): if BOTH get paid (a race), the second payment is flagged for the owner,
+    // never recorded silently as a second booking for that time.
+    const overlapping = findConflicts(state, r, nowMs).time.filter((o) => o.stage === "confirmed" || o.stage === "processing");
+    const flagged = overlapping.length ? { conflict: { withIds: [...new Set([...(r.conflict?.withIds ?? []), ...overlapping.map((o) => o.id)])], reason: "paid while the same time was already paid (a replaced payment page)" } } : {};
+    const next = withEvent({ ...r, ...flagged, stage: target, paymentReference, expiresAtMs: null }, nowMs, target);
+    return { state: replace(state, next), result: { ok: true, reservation: next, outcome: overlapping.length && target === "confirmed" ? "confirmed_with_conflict" : target, ownerAlert: overlapping.length > 0 } };
   }
 
   // Late payment (hold lapsed, released, invalidated, or the source changed): honour it.
@@ -505,9 +530,11 @@ export function decideConfirm(state: LedgerState, input: PaymentInput, nowMs: nu
  * Gives up a claim: an abandoned or closed checkout, a failed payment, a declined or expired
  * request, or a cancelled booking. Releasing twice is harmless.
  */
-export function decideRelease(state: LedgerState, ref: Ref, reason: string, nowMs: number): { state: LedgerState; result: { ok: boolean; reservation?: Reservation; message?: string } } {
+export function decideRelease(state: LedgerState, ref: Ref, reason: string, nowMs: number, opts: { onlyIfHeld?: boolean } = {}): { state: LedgerState; result: { ok: boolean; reservation?: Reservation; message?: string } } {
   const r = findClaim(state, ref);
   if (!r) return { state, result: { ok: false, message: "Reservation not found." } };
+  // A replaced page is let go only while still unpaid: if it was paid (or is being paid) meanwhile, it stays.
+  if (opts.onlyIfHeld && r.stage !== "held") return { state, result: { ok: false, reservation: r, message: `Not released: ${r.stage}.` } };
   if (r.stage === "released" || r.stage === "invalidated") return { state, result: { ok: true, reservation: r } };
   const next = withEvent({ ...r, stage: "released", expiresAtMs: null }, nowMs, "released", str(reason, 120) || undefined);
   return { state: replace(state, next, [r.driver]), result: { ok: true, reservation: next } };
@@ -522,9 +549,9 @@ export function decideRelease(state: LedgerState, ref: Ref, reason: string, nowM
 export function decideReassign(
   state: LedgerState,
   ref: Ref,
-  to: { driver?: string | null; vehicle?: string | null },
+  to: { driver?: string | null; vehicle?: string | null; force?: boolean },
   nowMs: number,
-): { state: LedgerState; result: { ok: true; reservation: Reservation } | { ok: false; code: "not_found" | "invalid" | "time_taken"; message: string; conflictIds?: string[] } } {
+): { state: LedgerState; result: { ok: true; reservation: Reservation; conflictIds?: string[] } | { ok: false; code: "not_found" | "invalid" | "time_taken"; message: string; conflictIds?: string[] } } {
   const r = findClaim(state, ref);
   if (!r) return { state, result: { ok: false, code: "not_found", message: "Reservation not found." } };
   if (!isLive(r, nowMs)) return { state, result: { ok: false, code: "invalid", message: "Only live reservations can be reassigned." } };
@@ -533,11 +560,14 @@ export function decideReassign(
   if (!KEY.test(driver) || !KEY.test(vehicle)) return { state, result: { ok: false, code: "invalid", message: "Unknown driver or vehicle." } };
   if (driver === r.driver && vehicle === r.vehicle) return { state, result: { ok: true, reservation: r } };
   const clash = findConflicts(state, { ...r, driver, vehicle }, nowMs).time;
-  if (clash.length) {
+  if (clash.length && !to.force) {
     return { state, result: { ok: false, code: "time_taken", message: "That driver or vehicle is already committed at that time.", conflictIds: clash.map((c) => c.id) } };
   }
-  const next = withEvent({ ...r, driver, vehicle }, nowMs, "reassigned", `${r.driver}/${r.vehicle} → ${driver}/${vehicle}`);
-  return { state: replace(state, next, [r.driver, driver]), result: { ok: true, reservation: next } };
+  // Forced (a PAID job coming back to the owner): the ledger must show who really drives it, so the move
+  // always happens. A clash is recorded on the entry for the owner, never hidden by leaving the time free.
+  const moved = { ...r, driver, vehicle, ...(clash.length ? { conflict: { withIds: [...new Set([...(r.conflict?.withIds ?? []), ...clash.map((c) => c.id)])], reason: "job returned to the owner while that time was already committed" } } : {}) };
+  const next = withEvent(moved, nowMs, "reassigned", `${r.driver}/${r.vehicle} → ${driver}/${vehicle}${clash.length ? " (clash flagged)" : ""}`);
+  return { state: replace(state, next, [r.driver, driver]), result: { ok: true, reservation: next, ...(clash.length ? { conflictIds: clash.map((c) => c.id) } : {}) } };
 }
 
 /* ---------------------------------------------------------------- source changes */
