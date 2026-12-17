@@ -496,7 +496,20 @@ async function main() {
   // same address doesn't trip the existing payment-in-progress guard.
   let customerNo = Math.floor(Math.random() * 12);
   const [tUser, tDomain] = TESTER.split("@");
-  const nextEmail = () => `${tUser}+wo${++customerNo}@${tDomain}`;
+  // Each fictional customer gets an allowed test address (+wo1..+wo40) not yet used in this run, picked at random,
+  // so addresses from earlier runs (whose unpaid pages the payment guard remembers) rarely come back.
+  const usedNos = new Set();
+  const freshNo = () => {
+    for (let i = 0; i < 200; i++) {
+      const n = 1 + Math.floor(Math.random() * 40);
+      if (!usedNos.has(n)) {
+        usedNos.add(n);
+        return n;
+      }
+    }
+    return 1 + (usedNos.size % 40);
+  };
+  const nextEmail = () => `${tUser}+wo${freshNo()}@${tDomain}`;
   let EXTRAS = 0;
   let T = null;
   let AIRPORT = null;
@@ -509,7 +522,7 @@ async function main() {
     // Each fictional customer gets their own email AND phone, fixed before any await (in run 6 five parallel
     // customers shared a phone number, which the existing duplicate-payment guard rightly stopped).
     const n = ++customerNo;
-    const email = who.email ?? `${tUser}+wo${n}@${tDomain}`;
+    const email = who.email ?? nextEmail();
     const airport = who.airport === true;
     const q = who.quote ? who.quote : await api("POST", "/quote/calculate", { body: airport ? airportBody(day, time) : quoteBody(day, time) });
     if (!(q.status === 200 && q.json?.ok && typeof q.json.quoteReceipt === "string")) return { ok: false, refused: false, status: q.status, code: `quote ${q.json?.reason ?? ""}`, error: "", email, label };
@@ -1047,9 +1060,10 @@ async function main() {
               j.ok ? `pilot card on screen ${j.offerShownMs} ms after the booking step opened; pay button "${j.chosenLabel}" (pilot £${fit.f.offer.priceGbp}, normal £${fit.f.q.json.amount}); ledger ${span(entry)}` : j.error,
             );
           }
-          const normalDay = D.slice(8).find((d) => !used.includes(d)) ?? D[6];
-          const q = await api("POST", "/quote/calculate", { body: quoteBody(normalDay, "15:00") });
-          let n = await websiteJourney({ day: normalDay, time: "15:00", name: "Pilot Test N", email: nextEmail(), tag: "n", br: wk, device: pw.devices["iPhone 13"], slowMs: 600, stopAtCardPage: true });
+          // The first test day: an ordinary booking there was already accepted straight to payment in this run.
+          const normalDay = D[0];
+          const q = await api("POST", "/quote/calculate", { body: quoteBody(normalDay, "16:30") });
+          let n = await websiteJourney({ day: normalDay, time: "16:30", name: "Pilot Test N", email: nextEmail(), tag: "n", br: wk, device: pw.devices["iPhone 13"], slowMs: 600, stopAtCardPage: true });
           if (n.ok && n.cardPageOnly) {
             const paid = await payPage(n.checkoutId, "n-pay");
             n = { ...n, ok: paid.ok, paymentReference: paid.paymentReference, error: paid.error, label: `${n.label} (card typed from Chrome)` };
