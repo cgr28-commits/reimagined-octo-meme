@@ -190,8 +190,26 @@ try {
   await shot("connection-10-cannot-read-posts");
   await meta("connected");
   check("automatic check: posts readable again is reported once", JSON.stringify((await watch(14)).result) === JSON.stringify({ outcome: "checked", state: "connected", alert: "restored", delivered: { push: true, email: true } }));
+
+  // Meta answers, but with no posts at all. This Page has posts, so that is a warning, never "all is well".
+  await checkConnection("Connected, read-only");
+  await meta("posts-empty");
+  await page.click('[data-social="read-facebook"]');
+  await page.waitForSelector("[data-social-facebook-posts-problem]");
+  const emptyNote = (await page.locator("[data-social-facebook-posts-problem]").textContent()).replace(/\s+/g, " ");
+  check("no posts returned: the button shows a warning, not an empty list", /No posts returned\. The key and the Page are right and Meta answered, but it returned no published posts\. Your Page has posts, so this is unexpected and needs looking into\./.test(emptyNote) && (await page.locator("[data-social-facebook-posts]").count()) === 0, emptyNote);
+  const empty = (await watch(8)).result;
+  check("automatic check: no posts returned raises one alert", JSON.stringify(empty) === JSON.stringify({ outcome: "checked", state: "posts-empty", alert: "down", delivered: { push: true, email: true } }), JSON.stringify(empty));
+  check("automatic check: still no posts an hour later, nobody is told again", JSON.stringify((await watch(7)).result) === JSON.stringify({ outcome: "checked", state: "posts-empty", alert: null }));
+  await checkConnection("No posts returned");
+  text = await cardText();
+  check("no posts returned: the card names the Page, says it is unexpected, and offers no posts button", /My Airport Taxi NI\. The key and the Page are right and Meta answered, but it returned no published posts\./.test(text) && /Last ran \d{1,2} \w+ at \d\d:\d\d: No posts returned\./.test(text) && (await page.locator('[data-social="read-facebook"]').count()) === 0, text.slice(0, 400));
+  await shot("connection-11-no-posts-returned");
+  await meta("connected");
+  check("automatic check: posts coming back is reported once", JSON.stringify((await watch(6)).result) === JSON.stringify({ outcome: "checked", state: "connected", alert: "restored", delivered: { push: true, email: true } }));
   sent = (await harness("alerts")).alerts;
-  check("alerts: eight in total, none carrying a key, a secret, a post or the login's id", sent.length === 8 && !/sample-read-only-key|sample-app-secret|Sample post|300000000000003/.test(JSON.stringify(sent)), String(sent.length));
+  check("alerts: the no-posts alert calls it a warning, not a healthy connection", sent.length === 12 && sent[8].title === "Facebook returned no posts" && sent[9].title === "Facebook connection: no posts came back for your Page" && /treated as a warning and not as a healthy connection/.test(sent[9].body), JSON.stringify(sent.map((a) => a.title)));
+  check("alerts: twelve in total, none carrying a key, a secret, a post or the login's id", sent.length === 12 && !/sample-read-only-key|sample-app-secret|Sample post|300000000000003/.test(JSON.stringify(sent)), String(sent.length));
 
   check("touch targets in the card are at least 44px", await card.locator("button").evaluateAll((els) => els.every((e) => e.getBoundingClientRect().height >= 44)));
   check("no page errors", errors.length === 0, errors.slice(0, 2).join(" | "));

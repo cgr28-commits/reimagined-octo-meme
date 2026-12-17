@@ -2,13 +2,14 @@
 
 **Status:** prepared for Colin on 17 Dec 2026 (evening), for the option he chose: a personal Page key ("option B"). PR #1222 is a draft and everything is switched off.
 
-**Nothing in this guide should be done yet.** The independent final review of #1222 comes first. After that I'll take you through Parts 1 and 2. Merging, deploying and switching the connection on each need your separate approval.
+**Where things stand (17 Dec, 19:52):** the independent review of #1222 is complete, and you approved merging and deploying it with the Facebook connection switched **off**. Once that is verified on the live site I'll take you through Parts 1 and 2, one step at a time. Switching the real connection on needs your separate approval.
 
 Your decisions on 17 Dec, all built in:
 
 - 18:06: personal Page key, `pages_show_list` and `pages_read_engagement` only, one Page, a notification if it stops.
 - 19:15: `public_profile` allowed but not required; your personal profile never retrieved, stored or displayed; the separate Meta app; Instagram stays disconnected.
 - 19:18: the automatic check must prove a published post can still be read, and warn before Meta's data-access deadline.
+- 19:52: zero published posts from your Page is a warning to look into, not a healthy connection. The read-only question about a linked Instagram account stays.
 
 ## What this connection does
 
@@ -54,9 +55,11 @@ Each check does three things:
 
 So the card can't say Connected while reading posts is broken. Scheduled posts and Instagram are not part of the check.
 
+Your Page has posts, so **no posts coming back is treated as a warning**, never as healthy. If Meta answers with none, the check asks for the list once more. If it is still empty, the card says "No posts returned", you are told, and it gets looked into.
+
 **You get a phone notification and an email:**
 
-- when it stops working, including when the key is fine but posts can no longer be read;
+- when it stops working, including when the key is fine but posts can no longer be read, or none come back;
 - 14 days before the earlier of the key's end date and Meta's data-access deadline, if Meta gives either;
 - when it is working again.
 
@@ -181,6 +184,7 @@ The pictures below are the real screens, running against a stand-in for Facebook
 | **Connected, read-only** | The key is right and a published post could be read. | Nothing. |
 | **Key refused** | The key, or the login behind it, covers more than you approved. The message names the permission, or says the login was given other Pages or all Pages. | Make a new key (Part 1), store it (Part 2). |
 | **Can't read posts** | The key and the Page are right, but Meta wouldn't let a published post be read. The message gives Meta's error number. | Tell me what it says. No permission is added without your approval. |
+| **No posts returned** | The key and the Page are right and Meta answered, but with no posts. Your Page has posts, so this is unexpected. | Tell me. It needs looking into before the connection is treated as healthy. |
 | **Permission missing** | One of the two Page permissions wasn't ticked. | Make a new key with both. |
 | **Wrong Page** | The key belongs to a different Page. | Make a new key, choosing My Airport Taxi NI. |
 | **Key not valid** | Cancelled, expired, made for a different app, or not a Page key. The message says which. | Make a new key. |
@@ -208,6 +212,10 @@ When the key is fine but posts can't be read, the card says exactly that:
 
 ![10. Can't read posts](./social-media-centre/connection-10-cannot-read-posts.webp)
 
+And when Meta answers but returns no posts at all:
+
+![11. No posts returned](./social-media-centre/connection-11-no-posts-returned.webp)
+
 Until Part 3 is done the card simply says it is off:
 
 ![Switched off](./social-media-centre/connection-03-off.webp)
@@ -229,7 +237,7 @@ Instagram stays disconnected until you approve it separately.
 
 - It shows as **Instagram · @myairporttaxini**, with the label **Later**.
 - Nothing connects to Instagram, no Instagram permission is on the approved list, and Instagram is not part of the automatic check.
-- Once Facebook is connected, **Check connection** also asks Meta whether your Facebook Page has an Instagram account linked to it, and the card says so if Meta reveals it. That is a question about the Page, asked with the Facebook key.
+- Once Facebook is connected, **Check connection** also asks Meta whether your Facebook Page has an Instagram account linked to it, and the card says so if Meta reveals it. That is a read-only question about the Page, asked with the Facebook key. You confirmed on 17 Dec (19:52) that it stays. It connects nothing and needs no extra permission.
 
 Connecting Instagram later will need two things first, both in your own hands:
 
@@ -249,7 +257,7 @@ It has not been added to the website or to your Facebook Page. Those are public 
 
 ## About the pictures
 
-They come from the dashboard's own code, run in an isolated test with a stand-in for Facebook (iPhone 15 Pro size, Safari's engine; run 50138821041, 52 of 52 browser checks). The alerts behind pictures 8, 9 and 10 were raised by the real automatic check against that stand-in and recorded by the test. Nothing was sent.
+They come from the dashboard's own code, run in an isolated test with a stand-in for Facebook (iPhone 15 Pro size, Safari's engine; run 50138821041, 52 of 52 browser checks). The alerts behind pictures 8 to 11 were raised by the real automatic check against that stand-in and recorded by the test. Nothing was sent.
 
 There are no pictures of Meta's or Cloudflare's own screens, because those screens show keys. If a name on Meta's screen doesn't match this guide, stop and tell me what you see.
 
@@ -268,7 +276,8 @@ There are no pictures of Meta's or Cloudflare's own screens, because those scree
 | Approved reads only | `FACEBOOK_APPROVED_READS` lists the key check and four reads of the Page with fixed fields. `facebookReadUrl` builds nothing else | 23 other requests refused (`/me`, a user id, `/feed`, `/roles`, extra fields, a key in the fields, prototype names); every request recorded across every flow is on the list |
 | No personal profile | Only named parts of Meta's key-check answer are copied out; the part naming the login is dropped. No read is about a person | a stand-in answer carrying a user id, name and email: none appears in any output, stored record, alert, route answer or log line; the reader's code never mentions `user_id`, `/me` or `picture` |
 | Reads only, one host | A single `fetch` call site: `GET`, `https://graph.facebook.com`, `redirect: "manual"`, key in the Authorization header, `appsecret_proof` on every call | every recorded request inspected; a 302 answer is treated as a failure |
-| "Connected" means posts can be read | `facebookStatus` reads one published post (same fields as the button, `limit=1`) after the key check and the Page's name. Meta saying no is `posts-unreadable`; Meta briefly unavailable is `error`; Meta refusing the key is `invalid` | valid key, right Page, posts read refused (four kinds), temporarily failing (five kinds), refused as a key problem, not a list, empty list; the post never returned or stored; the approved list unchanged and `pages_read_user_content` still refused |
+| "Connected" means posts can be read | `facebookStatus` reads one published post (same fields as the button, `limit=1`) after the key check and the Page's name. Meta saying no is `posts-unreadable`; Meta briefly unavailable is `error`; Meta refusing the key is `invalid` | valid key, right Page, posts read refused (four kinds), temporarily failing (five kinds), refused as a key problem, not a list; the post never returned or stored; the approved list unchanged and `pages_read_user_content` still refused |
+| Zero posts is a warning | If that read returns no post, the list is read once more (`limit=15`). Still none is `posts-empty`: not Connected, an alert once the connection has worked before, and the posts button shows the warning instead of an empty list | no posts on both reads; none on the first read but posts on the second (not an alarm); the second read failing; the button's result; the alert's wording; first set-up (shown, no alert) |
 | No secret leaves | Meta's error text is never passed on, only its error numbers with wording written here; anything in Meta's permission lists that isn't shaped like a permission name is shown as "(unrecognised)" and refused; nothing is logged by the reader | a stand-in error message containing the key and secret never appears in any output, alert, stored record or log line |
 | Fail closed | Any rule not confirmed by Meta means "not connected". Nothing is read from the Page | each refusal asserts that only the key check was called |
 
@@ -278,7 +287,7 @@ There are no pictures of Meta's or Cloudflare's own screens, because those scree
 | --- | --- |
 | Where | `workers/addresses/src/social-connection-watch.ts`, called from the Worker's `scheduled` handler on the existing hourly trigger (`30 * * * *`). One line and one import added to `index.ts`. |
 | Inert unless | `SOCIAL_CENTRE_ENABLED = "1"`, the `SOCIAL_CENTRE` binding exists, and `SOCIAL_FACEBOOK_READ = "1"`. It does not run on staging (`scheduled` returns early there). |
-| What it calls | `facebookConnectionStatus` in the reader, so every rule above applies. Three `GET`s per check: the key check, the Page's name, one published post. Never scheduled posts, never the Instagram question. |
+| What it calls | `facebookConnectionStatus` in the reader, so every rule above applies. Three `GET`s per check: the key check, the Page's name, one published post (and the list once more if no post came back). Never scheduled posts, never the Instagram question. |
 | How often | Every 6 hours while connected, every hour while not. |
 | State | One record, `connection-health:facebook`, in the Social Centre Durable Object: the state, Meta's two dates, and what the owner has been told. No post content. The decision to alert is made inside the object, one request at a time. |
 | Alerts | Phone notification (`notifyOwnerPush`, `ignorePrefs`, as the live-site check does) and email (`trySendOwnerOperationalEmail`). Once per event. |
@@ -318,7 +327,7 @@ No real key exists, so these rest on Meta's documentation and a stand-in:
 | The check's record | `workers/addresses/src/social-centre-do.ts` (`health-*` requests) |
 | Owner routes `GET /owner/social/connections` and `/owner/social/facebook/posts` | `workers/addresses/src/social-centre.ts` |
 | Connections card and Overview notice | `src/components/social-centre/OwnerSocialCentrePanel.tsx` |
-| Checks, 32 tests, no network | `scripts/check-social-facebook-read.ts` (`npm run check:social-facebook-read`) |
+| Checks, 33 tests, no network | `scripts/check-social-facebook-read.ts` (`npm run check:social-facebook-read`) |
 | Pictures and browser checks | `scripts/social-centre/harness.ts` (stand-in for Meta) and `scripts/social-centre/screens-connection.mjs` |
 
 ### Sources

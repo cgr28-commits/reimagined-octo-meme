@@ -57,6 +57,8 @@ type MetaOptions = {
   /** Reading published posts fails (Meta says no, or is briefly unavailable), is empty, or isn't a list. */
   postsError?: { status: number; code?: number; message?: string };
   postsEmpty?: boolean;
+  /** Meta's list comes back short: no post when one is asked for, posts when the list is asked for. */
+  postsEmptyFirst?: boolean;
   postsOdd?: boolean;
   redirectDebug?: boolean;
 };
@@ -79,7 +81,8 @@ function meta(initial: MetaOptions = {}) {
     if (path === `/${PAGE}/published_posts`) {
       if (o.postsError) return json(o.postsError.status, o.postsError.code ? { error: { code: o.postsError.code, message: o.postsError.message ?? "no" } } : {});
       if (o.postsOdd) return json(200, { paging: {} });
-      return json(200, { data: o.postsEmpty ? [] : [{ id: `${PAGE}_1`, message: POST_TEXT, created_time: "2026-12-15T18:00:00+0000", permalink_url: "https://facebook.com/p/1" }] });
+      const none = o.postsEmpty || (o.postsEmptyFirst && url.searchParams.get("limit") === "1");
+      return json(200, { data: none ? [] : [{ id: `${PAGE}_1`, message: POST_TEXT, created_time: "2026-12-15T18:00:00+0000", permalink_url: "https://facebook.com/p/1" }] });
     }
     if (path === `/${PAGE}/scheduled_posts`) return o.scheduled === "ok" ? json(200, { data: [{ id: `${PAGE}_2`, message: "Coming up", scheduled_publish_time: 1766253600 }] }) : json(403, { error: { code: 200, message: "Requires pages_manage_posts" } });
     return json(404, { error: { code: 803, message: "unknown" } });
@@ -416,6 +419,50 @@ await test("posts: published listed; scheduled shown when Meta allows, otherwise
   assert.equal(b.scheduled?.[0].at, new Date(1766253600 * 1000).toISOString());
 });
 
+await test("zero published posts from this Page is a warning to look into, never 'Connected'", async () => {
+  // Meta answers, with no posts at all. The list is asked for once more before anything is concluded.
+  const m = meta({ postsEmpty: true, igLinked: true });
+  const [fb, ig] = await socialConnectionStatus(env(), NOW, m.fetchImpl as never);
+  assert.equal(fb.state, "posts-empty");
+  assert.equal(CONNECTION_LABEL[fb.state], "No posts returned");
+  assert.match(fb.message, /The key and the Page are right and Meta answered, but it returned no published posts\. Your Page has posts, so this is unexpected and needs looking into\./);
+  assert.equal(fb.page?.name, "My Airport Taxi NI");
+  assert.deepEqual(m.calls.map((c) => [c.url.pathname.replace("/v25.0", ""), c.url.searchParams.get("limit")]), [["/debug_token", null], [`/${PAGE}`, null], [`/${PAGE}/published_posts`, "1"], [`/${PAGE}/published_posts`, "15"]], "one post, then the list, then stop: Instagram is not asked about");
+  assert.deepEqual(ig.linked, { known: false });
+  // The button says the same, instead of an empty list as if all were well, and doesn't go on to scheduled posts.
+  const b = meta({ postsEmpty: true, scheduled: "ok" });
+  const posts = await readFacebookPosts(env(), NOW, b.fetchImpl as never);
+  assert.deepEqual([posts.status.state, posts.published, posts.scheduled], ["posts-empty", [], null]);
+  assert.ok(b.calls.every((c) => !c.url.pathname.endsWith("/scheduled_posts")));
+  // Meta's list coming back short (nothing when one post is asked for, posts when the list is) is not a false alarm.
+  const short = meta({ postsEmptyFirst: true });
+  assert.equal((await facebookConnectionStatus(env(), NOW, short.fetchImpl as never)).state, "connected");
+  assert.equal(short.calls.length, 4);
+  // If the second read fails, that failure is what is reported.
+  const failing = meta({ postsEmptyFirst: true });
+  const realFetch = failing.fetchImpl;
+  const flaky = (async (input: string, init: never) => (new URL(input).searchParams.get("limit") === "15" ? new Response(JSON.stringify({ error: { code: 10, message: "no" } }), { status: 403 }) : realFetch(input, init))) as never;
+  assert.equal((await facebookConnectionStatus(env(), NOW, flaky)).state, "posts-unreadable");
+  // The automatic check reports it once, in its own words, and once more when posts come back.
+  const w = watcher();
+  await w.run(0);
+  w.m.set({ postsEmpty: true });
+  assert.deepEqual(await w.run(6), { outcome: "checked", state: "posts-empty", alert: "down", delivered: { push: true, email: true } });
+  assert.deepEqual(w.sent.map((s) => s.title), ["Facebook returned no posts", "Facebook connection: no posts came back for your Page"]);
+  assert.match(w.sent[1].body, /What the check found: No posts returned\. /);
+  assert.match(w.sent[1].body, /treated as a warning and not as a healthy connection/);
+  assert.match(w.sent[1].body, /No permission will be added to fix this without your approval/);
+  assert.deepEqual(await w.run(7), { outcome: "checked", state: "posts-empty", alert: null });
+  assert.deepEqual(((await (await w.route("")).json()) as { connection: unknown }).connection, { state: "posts-empty", since: later(6).toISOString() });
+  w.m.set({});
+  assert.deepEqual(await w.run(8), { outcome: "checked", state: "connected", alert: "restored", delivered: { push: true, email: true } });
+  // During first set-up (never connected yet) it is shown on the card but nobody is alerted.
+  const first = watcher();
+  first.m.set({ postsEmpty: true });
+  assert.deepEqual(await first.run(0), { outcome: "checked", state: "posts-empty", alert: null });
+  assert.equal(first.sent.length, 0);
+});
+
 await test("a valid key on the right Page is NOT 'Connected' when published posts can't be read", async () => {
   // Meta says no (a permission answer). The key and the Page still check out, and the state says exactly that.
   for (const [postsError, code] of [[{ status: 403, code: 10 }, "10"], [{ status: 400, code: 200 }, "200"], [{ status: 400, code: 100 }, "100"], [{ status: 403 }, "HTTP 403"]] as const) {
@@ -441,9 +488,8 @@ await test("a valid key on the right Page is NOT 'Connected' when published post
   }
   // Meta refusing the key itself at that moment is a key problem.
   assert.equal((await fbOf({ postsError: { status: 400, code: 190 } })).fb.state, "invalid");
-  // An answer that isn't a list of posts is not taken as success. A Page with no posts yet is fine.
+  // An answer that isn't a list of posts is not taken as success.
   assert.equal((await fbOf({ postsOdd: true })).fb.state, "error");
-  assert.equal((await fbOf({ postsEmpty: true })).fb.state, "connected");
   // The check asks for one post, with the same fields the button asks for, and nothing of the post comes back.
   const ok = meta();
   const status = await facebookConnectionStatus(env(), NOW, ok.fetchImpl as never);
@@ -796,7 +842,7 @@ await test("the store keeps only what the check found: it rejects unknown states
   assert.equal((await op({ op: "health-delivered", raisedAt: "x", push: true, email: true, at: NOW.toISOString() })).body.health?.lastAlert, null);
   assert.equal((await op({ op: "health-apply", status: { state: "posts-unreadable", message: "x", expiresAt: null }, at: later(1).toISOString() })).body.alert, "down", "the new state is recorded like any other");
   assert.deepEqual([...mem.data.keys()], ["connection-health:facebook"], "one record, apart from drafts, fares and photos");
-  assert.deepEqual([...CONNECTION_STATES], ["switched-off", "not-set-up", "invalid", "too-broad", "missing-permission", "wrong-page", "posts-unreadable", "error", "connected"]);
+  assert.deepEqual([...CONNECTION_STATES], ["switched-off", "not-set-up", "invalid", "too-broad", "missing-permission", "wrong-page", "posts-unreadable", "posts-empty", "error", "connected"]);
 });
 
 /* ------------------------------------------------------------------ routes, code and configuration */

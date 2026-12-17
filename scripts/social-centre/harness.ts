@@ -30,12 +30,12 @@ let extra = 0;
 /**
  * Stage 3 Step 1 pictures: a STAND-IN for Meta, so the real read-only connection code can be shown without a
  * real key. Nothing here reaches Facebook; the ids and key are made up.
- *   /harness/meta?mode=off|connected|refused|all-pages|cancelled|posts-blocked   what the stand-in answers
+ *   /harness/meta?mode=off|connected|refused|all-pages|cancelled|posts-blocked|posts-empty   what the stand-in answers
  *   /harness/watch?hoursAgo=N                                        one run of the automatic check, as if N hours ago
  *   /harness/alerts                                                  the alerts that run would have sent (nothing is sent)
  */
-type MetaMode = "off" | "connected" | "refused" | "all-pages" | "cancelled" | "posts-blocked";
-const MODES: MetaMode[] = ["off", "connected", "refused", "all-pages", "cancelled", "posts-blocked"];
+type MetaMode = "off" | "connected" | "refused" | "all-pages" | "cancelled" | "posts-blocked" | "posts-empty";
+const MODES: MetaMode[] = ["off", "connected", "refused", "all-pages", "cancelled", "posts-blocked", "posts-empty"];
 const SAMPLE = { page: "100000000000001", secret: "sample-app-secret", key: "sample-read-only-key" };
 function setMetaMode(mode: MetaMode) {
   Object.assign(env as Record<string, string>, {
@@ -70,6 +70,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
   if (path === `/${SAMPLE.page}` && fields.startsWith("instagram")) return json(400, { error: { code: 10, message: "Needs the Instagram permission." } });
   if (path === `/${SAMPLE.page}`) return json(200, { id: SAMPLE.page, name: "My Airport Taxi NI" });
   if (path === `/${SAMPLE.page}/published_posts` && metaMode === "posts-blocked") return json(403, { error: { code: 10, message: "Stand-in: Meta says no." } });
+  if (path === `/${SAMPLE.page}/published_posts` && metaMode === "posts-empty") return json(200, { data: [] });
   if (path === `/${SAMPLE.page}/published_posts`) {
     const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().replace(/\.\d+Z$/, "+0000");
     return json(200, { data: [
