@@ -14,6 +14,7 @@ import { createBespokeQuoteRecord, toBespokeQuotePublicView, validateBespokeQuot
 import { bookingJobKey, type BookingJobRecord } from "../shared/booking-job";
 import { applyFareDecision, enquiryFromBespoke, enquiryFromBookingJob, enquiryIdentity, fareDecisionKey, parseRecommendationOverrides, resolveRecommendationInputs } from "../shared/fare-recommendation";
 import { type OwnerPricingSettings } from "../shared/owner-pricing-config";
+import { calculateUniversalJourneyFareGbp } from "../shared/universal-distance-pricing";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import { explainLegPremium, lateEventCollection, RETURN_ONLY_FESTIVE_WORDING, suggestPremiumWording } from "../src/lib/premium-explanation";
 import { tripSurchargeRate } from "../src/lib/point-to-point-premium";
@@ -1036,6 +1037,78 @@ async function main() {
     const pack = (await recommend("bespoke", "MATNI-BQ-270510-DDDDDD", { vehicle: "estate" })).body.recommendation;
     assert.ok(pack.journeys.length > 2 && !pack.journeys.some((j: Json) => j.lines.some((l: Json) => /^Return discount/.test(l.label))));
     assert.ok(pack.notes.some((n: string) => /set your own price/.test(n)));
+  });
+
+  await check("check-only position: the comparison works, everything else stays off, nothing is read or saved", async () => {
+    saveSettings(settings());
+    const C = "/owner/fare-recommendation/check";
+    const trip = { pickup: CH, dropoff: DUB, date: "2027-01-14", time: "10:00", passengers: 2, suitcases: 2, vehicle: "saloon" };
+    env.OWNER_FARE_RECOMMENDATIONS = "0";
+    assert.equal((await call(C)).status, 404);
+    assert.equal((await call(C, trip)).status, 404);
+    for (const almost of ["Check", "true", "check ", ""]) { env.OWNER_FARE_RECOMMENDATIONS = almost; assert.equal((await call(C, trip)).status, 404, almost); }
+    env.OWNER_FARE_RECOMMENDATIONS = "check";
+    for (const [path, body] of [["/owner/fare-recommendation/status", undefined], ["/owner/fare-recommendation", { source: "website_request", reference: job("JOB-CHECK", {}) }], [D, { source: "website_request", reference: "JOB-CHECK", action: "approve" }]] as const) {
+      assert.equal((await call(path, body)).status, 404, path);
+    }
+    for (const h of [{}, { "X-Driver-Key": "test-driver-key" }, { "X-Owner-Key": "wrong" }] as Array<Record<string, string>>) assert.ok([401, 403].includes((await call(C, trip, h)).status));
+    for (const bad of [{}, { ...trip, pickup: "" }, { ...trip, pickup: "x".repeat(201) }, { ...trip, date: "14/01/2027" }, { ...trip, time: "25:00" }, { ...trip, passengers: 0 }, { ...trip, passengers: "2" }, { ...trip, vehicle: "coach" }, { ...trip, returnDate: "2027-01-18" }, null, []]) assert.equal((await call(C, bad)).status, 400, JSON.stringify(bad));
+    writes.length = 0;
+    doActions.length = 0;
+    const back = { returnDate: "2027-01-18", returnTime: "08:00" };
+    for (const [patch, vehicle] of [[{}, SALOON_VEHICLE], [{ pickup: DUB, dropoff: CH, vehicle: "estate" }, ESTATE_VEHICLE], [back, SALOON_VEHICLE], [{ dropoff: "The Mall, Armagh", date: "2026-12-26" }, SALOON_VEHICLE]] as const) {
+      const t = { ...trip, ...patch };
+      const r = (await call(C, t)).body;
+      const site = await websitePrice({ ...t, vehicle } as never);
+      assert.equal(r.status, "ready", JSON.stringify(r.missing));
+      assert.deepEqual([r.journeys[0].calculatorFareGbp, r.recommendedFareGbp], [site.calculator, site.payable]);
+    }
+    assert.deepEqual(doActions, [], "no enquiry or saved price is opened");
+    assert.deepEqual(writes.filter((k) => /fare|decision|job/i.test(k)), []);
+    world.routesDown = true;
+    world.clock += 60 * 60_000;
+    assert.equal((await call(C, trip)).body.recommendedFareGbp, null, "no fare when the route can't be measured");
+    world.routesDown = false;
+    world.clock += 60 * 60_000;
+    env.OWNER_FARE_RECOMMENDATIONS = "1";
+    assert.equal((await call(C)).status, 200);
+  });
+
+  await check("the dashboard's comparison: its own look-ups first, no owner key to the website, and no false match", async () => {
+    const { checkFareAgainstWebsite } = await import("../src/lib/fare-recommendation-api");
+    const inner = globalThis.fetch;
+    const seen: Array<[string, boolean]> = [];
+    let site: Json = { ok: true, amount: 267.8, diagnostics: { routeMiles: 98.6 } };
+    globalThis.fetch = (async (input: string, init?: RequestInit) => {
+      const u = new URL(String(input), "https://worker.test");
+      seen.push([u.pathname, new Headers(init?.headers).has("X-Owner-Key")]);
+      if (u.pathname === "/addresses") return Response.json(u.searchParams.has("id") ? { address: "Belfast City Hall, Donegall Square N, Belfast" } : { suggestions: [{ id: "p1", address: "x" }] });
+      if (u.pathname.endsWith("/check")) { assert.equal(JSON.parse(String(init!.body)).pickupPlaceId, "p1"); return Response.json({ ok: true, recommendedFareGbp: 268, journeys: [{ calculatorFareGbp: 267.8, routeMiles: 98.6 }] }); }
+      return Response.json(site);
+    }) as typeof fetch;
+    const trip = { from: "Belfast City Hall", to: "Dublin Airport (DUB)", vehicle: "saloon" as const, date: "2027-01-14", time: "10:00" };
+    assert.deepEqual(await checkFareAgainstWebsite("k", trip), { recommendedGbp: 268, recommendedMiles: 98.6, websiteGbp: 268, websiteMiles: 98.6, agrees: true });
+    assert.deepEqual(seen.slice(-2).map(([p, key]) => [p.split("/").pop(), key]), [["check", true], ["calculate", false]]);
+    site = { ok: true, amount: 267.9, diagnostics: { routeMiles: 98.6 } };
+    assert.equal((await checkFareAgainstWebsite("k", trip)).agrees, false, "10p out is different");
+    site = { ok: true, amount: 267.8, diagnostics: { routeMiles: 98.7 } };
+    assert.equal((await checkFareAgainstWebsite("k", trip)).agrees, false, "same price on different mileage is different");
+    site = { ok: false, reason: "personal_quote_required" };
+    assert.equal((await checkFareAgainstWebsite("k", trip)).agrees, null);
+    site = { ok: false, reason: "routing_unavailable", message: "No route" };
+    await assert.rejects(checkFareAgainstWebsite("k", trip), /No route/);
+    globalThis.fetch = inner;
+  });
+
+  await check("7-seater is the estate fare times its own setting, Business Class the saloon fare times its own", async () => {
+    // With these example settings they give the same whole-pound price near a £250 saloon fare only.
+    for (const [miles, sevenDearer] of [[10, true], [250, false]] as const) {
+      const fare = (vehicle: string) => calculateUniversalJourneyFareGbp(miles, vehicle, { estatePremiumGbp: 10, minibusMultiplier: 1.25, executiveMultiplier: 1.3 });
+      const saloon = fare(SALOON_VEHICLE).journeyFareGbp;
+      assert.equal(fare(MINIBUS_VEHICLE).journeyFareGbp, Math.round((saloon + 10) * 125) / 100);
+      assert.equal(fare(EXECUTIVE_VEHICLE).journeyFareGbp, Math.round(saloon * 130) / 100);
+      assert.equal(fare(MINIBUS_VEHICLE).journeyFareGbp > fare(EXECUTIVE_VEHICLE).journeyFareGbp, sevenDearer);
+    }
   });
 
   assert.deepEqual(externalWrites, [], "no email, payment, WhatsApp, calendar or other outside call was attempted");
