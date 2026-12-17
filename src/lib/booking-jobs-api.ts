@@ -57,6 +57,12 @@ export type OwnerQuoteStats = {
   bookingsIssuedTotal: number;
   nextBookingRef: number | null;
   counterConfigured: boolean;
+  /** How often the drive-to-pickup charge couldn't be worked out. Null when unknown. */
+  driveChargeMisses: {
+    last7Days: { quotes: number; payments: number };
+    last30Days: { quotes: number; payments: number };
+    more: boolean;
+  } | null;
 };
 
 export async function fetchOwnerQuoteStats(ownerKey: string, day?: string): Promise<OwnerQuoteStats> {
@@ -78,6 +84,7 @@ export async function fetchOwnerQuoteStats(ownerKey: string, day?: string): Prom
 
   return {
     funnel: payload.funnel as OwnerQuoteStats["funnel"] ?? null,
+    driveChargeMisses: (payload.driveChargeMisses as OwnerQuoteStats["driveChargeMisses"]) ?? null,
     quoteLeadsTotal: Number(payload.quoteLeadsTotal) || 0,
     quoteLeadsDedupedTotal: Number(payload.quoteLeadsDedupedTotal) || 0,
     quoteLeadsLastAt:

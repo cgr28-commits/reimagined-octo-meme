@@ -690,6 +690,7 @@ import {
 } from "./profitability-handlers";
 import { applyProfitabilityProtection } from "./profitability";
 import { isPositioningChargeActive, resolvePositioningChargeGbp } from "./positioning-charge";
+import { recordDriveChargeMiss } from "./drive-charge-monitor";
 import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
 import { handleOwnerSmartJourney, isOwnerSmartJourneyPath } from "./smart-journey-handlers";
 import { handleOwnerReservations, isOwnerReservationsPath } from "./booking-reservations-handlers";
@@ -3251,6 +3252,7 @@ async function handlePaymentRequest(
       pickup: routeOutcome.pickup ?? null,
       dropoff: routeOutcome.dropoff ?? null,
     });
+    await recordDriveChargeMiss(env.TRACKING_STORE, positioning.reason, { stage: "payment", trip: airportContext.isAirportTrip ? "airport" : "address" });
     // Dublin tolls on address-to-address jobs — same resolver as the quote.
     const dublinTolls = airportContext.isAirportTrip
       ? undefined

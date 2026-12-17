@@ -695,6 +695,27 @@ export default function OwnerBookingJobsPanel({ ownerKey }: OwnerBookingJobsPane
           </div>
         ) : null}
   
+        <div className="mt-6 rounded-xl border border-white/10 bg-navy p-4" data-drive-charge-misses>
+          <h3 className="text-lg font-bold text-white">Drive-to-pickup charge missed</h3>
+          <p className="mt-2 text-sm text-white/80">Times the drive from home couldn’t be measured, so the price was shown without it. One trip can count more than once.</p>
+          {stats?.driveChargeMisses ? (
+            <dl className="mt-4 grid grid-cols-2 gap-3">
+              {([["Last 7 days", stats.driveChargeMisses.last7Days], ["Last 30 days", stats.driveChargeMisses.last30Days]] as const).map(([label, n]) => (
+                <div key={label} className="rounded-lg bg-white/5 p-3">
+                  <dt className="text-xs text-white/70">{label}</dt>
+                  <dd className="mt-1 text-sm text-white/80">
+                    <strong className="text-2xl text-white">{n.quotes}</strong> {n.quotes === 1 ? "quote" : "quotes"}
+                    <br />
+                    <strong className="text-2xl text-white">{n.payments}</strong> at payment
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p className="mt-3 text-sm text-white/60">These counts aren’t available.</p>
+          )}
+          {stats?.driveChargeMisses?.more ? <p className="mt-2 text-sm text-white/80">There were more than 1,000, so these counts are too low.</p> : null}
+        </div>
         <div className="mt-6 rounded-xl border border-white/10 bg-navy p-4" data-booking-funnel>
           <h3 className="text-lg font-bold text-white">Customer booking journey</h3>
           <label className="mt-3 block text-sm text-white/80">Quote date (London)

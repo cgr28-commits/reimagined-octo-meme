@@ -1,4 +1,5 @@
 import { readBookingFunnel } from "./booking-funnel";
+import { readDriveChargeMisses } from "./drive-charge-monitor";
 import { todayLondonDate } from "../shared/uk-time";
 import { STARTING_BOOKING_REF } from "../shared/booking-reference";
 import { corsHeaders } from "../shared/google-places";
@@ -127,5 +128,6 @@ export async function handleQuoteStatsRequest(
   const day = new URL(request.url).searchParams.get("day") || todayLondonDate(new Date());
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day))) return jsonResponse({ error: "Invalid day" }, 400, origin);
   const funnel = env.TRACKING_STORE ? await readBookingFunnel(env.TRACKING_STORE, day) : null;
-  return jsonResponse({ ok: true, ...stats, funnel }, 200, origin);
+  const driveChargeMisses = env.TRACKING_STORE ? await readDriveChargeMisses(env.TRACKING_STORE) : null;
+  return jsonResponse({ ok: true, ...stats, funnel, driveChargeMisses }, 200, origin);
 }
