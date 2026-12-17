@@ -1,0 +1,57 @@
+name: Social Media Centre — connection guide pictures (never merged)
+
+# PR #1222 (Stage 3 Step 1, read-only Facebook connection): pictures of the Connections card for Colin's set-up guide,
+# requested 17 Dec 2026 (16:40 UK). Everything runs inside this job: the dashboard is built and served locally with
+# in-memory storage and a STAND-IN for Meta (sample Page and sample key). Nothing is deployed, no Cloudflare or Meta
+# account is used, and no real key exists. Pictures go to the branch claude/social-centre-staging-shots.
+on:
+  push:
+    branches: [claude/social-centre-staging]
+
+permissions:
+  contents: write
+
+jobs:
+  pictures:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm --prefix workers/addresses ci
+      - name: The code under test passes its own checks
+        run: |
+          node scripts/sync-worker-shared.mjs
+          npx tsx scripts/check-social-facebook-read.ts
+          npx tsx scripts/check-social-centre.ts
+      - name: Build the dashboard against the local stand-in
+        run: |
+          set -euo pipefail
+          GITHUB_PAGES=true NEXT_PUBLIC_SOCIAL_CENTRE_DASHBOARD=1 NEXT_PUBLIC_BOOKINGS_API_URL=http://localhost:8798/bookings NEXT_PUBLIC_ADDRESSES_API_URL=http://localhost:8798/addresses \
+            npm run build > /tmp/build.log 2>&1 || { tail -60 /tmp/build.log; exit 1; }
+          tail -3 /tmp/build.log
+          if grep -rl "graph.facebook.com" out/_next/static > /dev/null 2>&1; then echo "::error::The dashboard bundle mentions graph.facebook.com"; exit 1; fi
+          echo "dashboard bundle has no Meta address"
+      - run: npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps webkit
+      - name: Pictures (iPhone 15 Pro, Safari's engine)
+        run: |
+          set -euo pipefail
+          npx tsx scripts/social-centre/harness.ts out > /tmp/harness.log 2>&1 &
+          for i in $(seq 1 40); do curl -sf -o /dev/null http://localhost:8798/harness/meta && break; sleep 1; done
+          SOCIAL_OUT=shots node scripts/social-centre/screens-connection.mjs 2>&1 | tee browser-results.txt
+      - name: Publish pictures to claude/social-centre-staging-shots
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/pub && cp -r shots /tmp/pub/ 2>/dev/null || true
+          cp browser-results.txt /tmp/pub/ 2>/dev/null || true
+          tail -20 /tmp/harness.log > /tmp/pub/harness-tail.txt 2>/dev/null || true
+          echo "connection pictures: run ${GITHUB_RUN_ID} commit ${GITHUB_SHA}" > /tmp/pub/RUN.txt
+          cd /tmp/pub && git init -q && git checkout -q -b shots
+          git -c user.name="github-actions" -c user.email="actions@users.noreply.github.com" add -A
+          git -c user.name="github-actions" -c user.email="actions@users.noreply.github.com" commit -qm "Social Media Centre connection pictures (run ${GITHUB_RUN_ID})"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" shots:claude/social-centre-staging-shots
+          echo "pictures pushed"
