@@ -239,6 +239,7 @@
     "check:smart-journey-stage1b": "npx tsx scripts/check-smart-journey-stage1b.ts",
     "check:smart-journey-stage1c": "npx tsx scripts/check-smart-journey-stage1c.ts",
     "check:smart-journey-pricing": "npx tsx scripts/check-smart-journey-pricing.ts",
+    "check:social-facebook-read": "tsx scripts/check-social-facebook-read.ts",
     "check:social-centre": "npx tsx scripts/check-social-centre.ts",
     "check:smart-journey-stage2c": "npx tsx scripts/check-smart-journey-stage2c.ts",
     "check:booking-reservations": "npx tsx scripts/check-booking-reservations.ts && npx tsx scripts/check-booking-reservations-do.ts",

@@ -206,6 +206,18 @@ EMAIL_CENTRE_ENABLED = "1"
 # Social Media Centre (owner-only drafts and planning; owner go-live required). On: owner-key routes only.
 # It contains no publishing code, so it cannot post to Facebook or Instagram. Rollback: "0".
 SOCIAL_CENTRE_ENABLED = "1"
+# Stage 3 Step 1: READ-ONLY Facebook connection (owner approval 17 Dec 2026, "option B": the Page's own key, made
+# from the owner's Facebook login). Off until the key is stored: secrets SOCIAL_FACEBOOK_PAGE_TOKEN and
+# SOCIAL_FACEBOOK_APP_SECRET (never in GitHub). The Meta app, the permissions a key may carry and the reads that
+# may be made are fixed lists in shared/social-channels.ts, not settings: the separate never-used app;
+# pages_show_list and pages_read_engagement, with public_profile allowed; the key check and reads of this Page.
+# "1" also starts the connection check (every 6 hours) and its owner alert. Rollback: "0".
+SOCIAL_FACEBOOK_READ = "0"
+# The My Airport Taxi NI Facebook Page id (public). Set when the key is stored.
+SOCIAL_FACEBOOK_PAGE_ID = ""
+# The business's Instagram handle (public; named by the owner 17 Dec 2026). Recorded and shown only: nothing
+# connects to Instagram, and no Instagram permission is requested. Connecting it is a later, separate approval.
+SOCIAL_INSTAGRAM_USERNAME = "myairporttaxini"
 # short_notice_received + quote_saved (Stage 2 group 1, owner order 7 Dec 2026): the short-notice
 # "Booking Request Received" acknowledgement and the "Quote saved" email. Remove either to move it back.
 # short_notice_payment + short_notice_alternative + personal_quote (Stage 2 group 2 part 1, owner

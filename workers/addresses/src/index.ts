@@ -432,6 +432,7 @@ export { BookingReservations } from "./booking-reservations-do";
 // Social Media Centre Stage 2: owner-only drafts. Off unless SOCIAL_CENTRE_ENABLED = "1"; cannot publish.
 export { SocialCentre } from "./social-centre-do";
 import { handleSocialCentreRoute, isSocialCentrePath } from "./social-centre";
+import { runSocialConnectionWatch, SOCIAL_WATCH_CRON } from "./social-connection-watch";
 import { setShortNoticeDeadlineRunner } from "./short-notice-decision-coordinator";
 import {
   alertOwnerApprovalRequest,
@@ -7753,6 +7754,9 @@ export default {
     const cron = event.cron;
     // Smart Journey self-check (read-only; hourly, daily summary at 19:30 UK). Off unless SMART_JOURNEY_SELF_CHECK = "1".
     if (cron === SELF_CHECK_CRON) ctx.waitUntil(scheduledSmartJourneySelfCheck(env as never, new Date(event.scheduledTime)));
+    // Social Media Centre: hourly check that the read-only Facebook connection still works, with an owner alert if not.
+    // Reads only. Inert unless SOCIAL_CENTRE_ENABLED = "1" and SOCIAL_FACEBOOK_READ = "1". Never throws.
+    if (cron === SOCIAL_WATCH_CRON) ctx.waitUntil(runSocialConnectionWatch(env as never, new Date(event.scheduledTime)));
     // Driver portal housekeeping (expired offers, repeat alerts). Inert without a DRIVER_DB binding.
     if (env.DRIVER_DB) {
       ctx.waitUntil(
