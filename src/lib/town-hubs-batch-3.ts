@@ -137,7 +137,7 @@ export const TOWN_HUB_BATCH_3: TownHubContent[] = [
     metaDescription:
       "Pre-book a Carryduff airport taxi to Belfast International, Belfast City or Dublin Airport. Fixed-price transfers from the A24 Saintfield Road.",
     intro:
-      "Pre-book a fixed-price airport taxi from Carryduff to George Best Belfast City, Belfast International or Dublin Airport. We collect door to door from Carryduff, Cairnshill, Knockbracken, Four Winds, Newtownbreda and Saintfield. Most journeys start on the A24 Saintfield Road. Belfast City Airport is a run across east Belfast to Sydenham. Belfast International means heading through south Belfast and up the M1 and M2 to Aldergrove. Dublin Airport is a straightforward trip south on the A1/M1, with M1 tolls included in the fare. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. Cairnshill, Knockbracken, Four Winds and Newtownbreda pickups are priced from your own street. If you are in Saintfield or Moneyreagh, type that address in full so the quote starts from the right place.",
+      "Pre-book a fixed-price airport taxi from Carryduff to George Best Belfast City, Belfast International or Dublin Airport. We collect door to door from Carryduff, Cairnshill, Knockbracken, Four Winds, Newtownbreda and Saintfield. Most journeys start on the A24 Saintfield Road. Belfast City Airport is a run across east Belfast to Sydenham. Belfast International means heading through south Belfast to the M2, then the A57 to Aldergrove. Dublin Airport is a straightforward trip south on the A1/M1, with M1 tolls included in the fare. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. Cairnshill, Knockbracken, Four Winds and Newtownbreda pickups are priced from your own street. If you are in Saintfield or Moneyreagh, type that address in full so the quote starts from the right place.",
     blurb:
       "Carryduff and the Saintfield Road are a south-Belfast pickup zone for Aldergrove, City Airport and Dublin.",
     areas: ["Carryduff", "Cairnshill", "Knockbracken", "Four Winds", "Newtownbreda", "Saintfield"],
@@ -177,7 +177,7 @@ export const TOWN_HUB_BATCH_3: TownHubContent[] = [
     metaDescription:
       "Book a Hillsborough airport taxi to Belfast International, Belfast City or Dublin Airport. Fixed-price A1 transfers, quoted from the village.",
     intro:
-      "Pre-book a fixed-price airport taxi from Hillsborough to Belfast International, George Best Belfast City or Dublin Airport. We collect door to door from Hillsborough village, Culcavy, Annahilt and Dromore. Belfast International is reached up the A1 to Sprucefield, then the M1 and M2 to Aldergrove. Belfast City Airport is via the M1 and the Westlink into Belfast and out to Sydenham. Dublin Airport is often the easiest long trip from here, because the A1 already heads south, and M1 tolls are included in the fare. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. For homes or hotels in the village, near the fort or the castle, include the house or hotel name. Culcavy and Annahilt are priced from your own address, so type the full street rather than just Hillsborough. Moira and Lisburn have their own airport taxi pages.",
+      "Pre-book a fixed-price airport taxi from Hillsborough to Belfast International, George Best Belfast City or Dublin Airport. We collect door to door from Hillsborough village, Culcavy, Annahilt and Dromore. Belfast International is reached up the A1 to Sprucefield, then the M1 to the Moira junction and the A26 to Aldergrove. Belfast City Airport is via the M1 and the Westlink into Belfast and out to Sydenham. Dublin Airport is often the easiest long trip from here, because the A1 already heads south, and M1 tolls are included in the fare. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. For homes or hotels in the village, near the fort or the castle, include the house or hotel name. Culcavy and Annahilt are priced from your own address, so type the full street rather than just Hillsborough. Moira and Lisburn have their own airport taxi pages.",
     blurb:
       "Hillsborough village and the A1 bypass are priced from the address you enter.",
     areas: ["Hillsborough", "Culcavy", "Annahilt", "Dromore"],
@@ -192,7 +192,7 @@ export const TOWN_HUB_BATCH_3: TownHubContent[] = [
       {
         code: "BFS",
         label: "Belfast International",
-        text: "North on the A1 to Sprucefield, then the M1 and the M2/M22 to Aldergrove.",
+        text: "North on the A1 to Sprucefield, the M1 to the Moira junction, then the A26 to Aldergrove.",
       },
       {
         code: "BHD",
@@ -217,7 +217,7 @@ export const TOWN_HUB_BATCH_3: TownHubContent[] = [
     metaDescription:
       "Pre-book a Moira airport taxi to Belfast International, Belfast City or Dublin Airport. Fixed-price M1 transfers, quoted from your street online.",
     intro:
-      "Pre-book a fixed-price airport taxi from Moira to Belfast International, George Best Belfast City or Dublin Airport. We collect door to door from Moira village, Main Street, Maghaberry and Aghalee. Being right beside the M1 makes every airport easy to reach. Belfast International is east on the M1, then the M2 and M22 to Aldergrove. Belfast City Airport stays on the M1 into the Westlink and out to Sydenham. Dublin Airport goes east on the M1 to Sprucefield, then south on the A1 without going into Belfast, with M1 tolls included in the fare. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. Maghaberry and Aghalee pickups are priced from your own address, so type the full street rather than just Moira. Hillsborough and Lisburn have their own airport taxi pages if you are starting there.",
+      "Pre-book a fixed-price airport taxi from Moira to Belfast International, George Best Belfast City or Dublin Airport. We collect door to door from Moira village, Main Street, Maghaberry and Aghalee. Being right beside the M1 makes every airport easy to reach. Belfast International is north on the A26 from the Moira junction to Aldergrove. Belfast City Airport stays on the M1 into the Westlink and out to Sydenham. Dublin Airport goes east on the M1 to Sprucefield, then south on the A1 without going into Belfast, with M1 tolls included in the fare. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. Maghaberry and Aghalee pickups are priced from your own address, so type the full street rather than just Moira. Hillsborough and Lisburn have their own airport taxi pages if you are starting there.",
     blurb:
       "Moira and the M1 junction are a regular pickup for Dublin Airport and for both Belfast airports.",
     areas: ["Moira", "Maghaberry", "Aghalee", "Main Street"],
@@ -232,7 +232,7 @@ export const TOWN_HUB_BATCH_3: TownHubContent[] = [
       {
         code: "BFS",
         label: "Belfast International",
-        text: "East on the M1 from the Moira junction, then the M2/M22. Maghaberry joins from the north of the motorway.",
+        text: "North on the A26 from the Moira junction, through Nutts Corner. Maghaberry joins from the north of the motorway.",
       },
       {
         code: "BHD",

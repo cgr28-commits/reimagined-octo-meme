@@ -15,16 +15,16 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
     title: "Belfast to Belfast International Airport Taxi",
     h1: "Belfast to Belfast International Airport Taxi",
     metaDescription:
-      "Private taxi from Belfast to Belfast International at Aldergrove. Pre-book the M2/M22 journey, including early flights and a return collection.",
+      "Private taxi from Belfast to Belfast International at Aldergrove. Pre-book the M2 and A57 journey, including early flights and a return collection.",
     intro:
-      "Belfast to Belfast International Airport is the Aldergrove journey from the city itself: hotels around the city centre, offices, south Belfast and the Titanic Quarter, rather than a suburban pickup further along the motorway. My Airport Taxi NI pre-books that door-to-door run so an early long-haul or holiday departure is not left to a car that still has to reach you through the morning peak. The quote box on this page already has Belfast International selected. Enter the Belfast street or hotel, your travel date, time, passengers and suitcases, and the calculator returns your fixed price. Most city departures use the M2 and then the M22 towards Aldergrove. The airport guide already describes this as around 30 minutes from Belfast city centre in normal traffic; the quote tool maps the time from the address you enter, because a Titanic Quarter hotel is not the same start as a south Belfast street. Express Drop-Off and the applicable airport access charge are included in your fixed fare. If you are flying back into Aldergrove, add a return or book the inbound on its own and share the flight number so the collection can be adjusted where we can monitor the arrival.",
-    journeyInfo: `Belfast to Belfast International usually leaves the city on the M2 and continues on the M22 towards Aldergrove. The airport guide describes this as around 30 minutes from Belfast city centre in normal traffic. ${TRAFFIC}`,
+      "Belfast to Belfast International Airport is the Aldergrove journey from the city itself: hotels around the city centre, offices, south Belfast and the Titanic Quarter, rather than a suburban pickup further along the motorway. My Airport Taxi NI pre-books that door-to-door run so an early long-haul or holiday departure is not left to a car that still has to reach you through the morning peak. The quote box on this page already has Belfast International selected. Enter the Belfast street or hotel, your travel date, time, passengers and suitcases, and the calculator returns your fixed price. Most city departures use the M2 and then the A57 towards Aldergrove. The airport guide already describes this as around 30 minutes from Belfast city centre in normal traffic; the quote tool maps the time from the address you enter, because a Titanic Quarter hotel is not the same start as a south Belfast street. Express Drop-Off and the applicable airport access charge are included in your fixed fare. If you are flying back into Aldergrove, add a return or book the inbound on its own and share the flight number so the collection can be adjusted where we can monitor the arrival.",
+    journeyInfo: `Belfast to Belfast International usually leaves the city on the M2, then takes the A57 to Aldergrove. The airport guide describes this as around 30 minutes from Belfast city centre in normal traffic. ${TRAFFIC}`,
     goingToAirport:
       "We collect from your Belfast hotel, home or office and drive you to Belfast International. Book ahead of check-in, especially for an early long-haul departure when the M2 is already busy. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
     fromAirport:
       "Travelling from Belfast International to Belfast is booked as a return or a one-way inbound. Share the flight number so we can monitor the arrival where possible and adjust the planned collection. After you clear arrivals, use the private-hire pickup point confirmed in the booking. Airport pickups include up to 60 minutes complimentary waiting.",
     whyBookIntro:
-      "This page is the Belfast city departure to Aldergrove: a reserved car for the M2/M22 run, with the fare confirmed before you pay.",
+      "This page is the Belfast city departure to Aldergrove: a reserved car for the M2 and A57 run, with the fare confirmed before you pay.",
     localAreasText:
       "City-centre hotels, business districts, south Belfast and the Titanic Quarter are the usual starts. Enter the full street or hotel name. A Titanic Quarter collection joins the M2 later than a city-centre address, so the quote should use that pin.",
     faqs: [
@@ -36,7 +36,7 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
       {
         question: "How long does Belfast to Belfast International take?",
         answer:
-          "The airport guide describes Belfast International as around 30 minutes from Belfast city centre in normal traffic. Most city departures use the M2 and then the M22. The quote tool maps the time from the address you enter. Journey times are approximate and can vary depending on traffic and time of day.",
+          "The airport guide describes Belfast International as around 30 minutes from Belfast city centre in normal traffic. Most city departures use the M2 and then the A57. The quote tool maps the time from the address you enter. Journey times are approximate and can vary depending on traffic and time of day.",
       },
       {
         question: "Can I book an early-morning taxi from Belfast to Aldergrove?",

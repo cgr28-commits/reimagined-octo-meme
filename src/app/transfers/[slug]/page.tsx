@@ -227,8 +227,6 @@ export default async function TransferRoutePage({ params }: Props) {
           {...(identity
             ? { heroBackground: identity.heroBackground, showRotatingCards: identity.showRotatingCards }
             : {})}
-          benefits={isFromAirport ? "airport-collection" : "airport-departure"}
-          benefitsFromAirport={isFromAirport ? undefined : "airport-collection"}
           journeyLinks={DUBLIN_JOURNEY_LINKS[page.slug]}
           journey={{
             airportCode: page.airport.code,

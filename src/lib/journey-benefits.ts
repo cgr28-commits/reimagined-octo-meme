@@ -25,10 +25,10 @@ export type JourneyBenefitId =
   | "driver"
   | "tracking";
 
-export const JOURNEY_BENEFIT_TEXT: Record<JourneyBenefitId, { title: string; text: string; compactTitle?: string }> = {
+export const JOURNEY_BENEFIT_TEXT: Record<JourneyBenefitId, { title: string; text: string }> = {
   fixed: { title: "Fixed price, no meter", text: "The price you see is the price you pay." },
   flight: { title: "Flight monitoring", text: "We track your flight and adjust to the actual landing time." },
-  waiting: { title: "Up to 60 mins free airport waiting", compactTitle: "60 mins free airport waiting", text: "Up to 60 minutes' free waiting on airport pickups." },
+  waiting: { title: "Up to 60 mins free airport waiting", text: "Up to 60 minutes' free waiting on airport pickups." },
   door: { title: "Door-to-door service", text: "From your own address to the place you need to be." },
   early: { title: "Early morning pickups", text: "Book ahead for an early flight." },
   address: { title: "Hotel and home pickup", text: "We collect from your hotel, home or workplace." },
@@ -52,7 +52,7 @@ const AIRPORT_PICKUP: BenefitSet = {
 };
 
 export const JOURNEY_BENEFITS: Record<JourneyBenefitType, BenefitSet> = {
-  // Homepage, airport guides and town pages: both directions, so the airport benefits apply.
+  // No journey chosen yet, or a return that includes an airport pickup.
   general: AIRPORT_PICKUP,
   "airport-collection": AIRPORT_PICKUP,
   "airport-departure": {
@@ -68,3 +68,23 @@ export const JOURNEY_BENEFITS: Record<JourneyBenefitType, BenefitSet> = {
     compact: ["fixed", "collection", "meeting", "cancel"],
   },
 };
+
+/**
+ * The journey now in the calculator, so the benefits follow the customer's own choices (for example
+ * after they swap pickup and drop-off). Null until there is enough to go on: the page's own set shows.
+ */
+export function journeyBenefitTypeFor(journey: {
+  hasPickup: boolean;
+  hasDropoff: boolean;
+  pickupIsAirport: boolean;
+  dropoffIsAirport: boolean;
+  /** Either end is Belfast Grand Central Station. */
+  includesStation: boolean;
+  returnJourney: boolean;
+}): JourneyBenefitType | null {
+  if (journey.pickupIsAirport) return "airport-collection";
+  // Flight monitoring and airport waiting apply to the way home, so a return shows them too.
+  if (journey.dropoffIsAirport) return journey.returnJourney ? "general" : "airport-departure";
+  if (!journey.hasPickup || !journey.hasDropoff) return null;
+  return journey.includesStation ? "station" : "city";
+}

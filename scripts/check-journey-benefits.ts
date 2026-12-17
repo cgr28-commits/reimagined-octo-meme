@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { DUBLIN_JOURNEY_LINKS } from "../src/lib/dublin-journey-links";
-import { JOURNEY_BENEFITS, JOURNEY_BENEFIT_TEXT } from "../src/lib/journey-benefits";
+import { JOURNEY_BENEFITS, JOURNEY_BENEFIT_TEXT, journeyBenefitTypeFor } from "../src/lib/journey-benefits";
 import { AIRPORT_PAGES, TRANSFER_ROUTE_PAGES } from "../src/lib/location-pages";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -27,6 +27,16 @@ assert.doesNotMatch(copy, /whatsapp|guarantee|gps/i, "no messaging service or gu
 assert.match(JOURNEY_BENEFIT_TEXT.cancel.text, /at least 24 hours before pickup/);
 assert.match(JOURNEY_BENEFIT_TEXT.waiting.title, /^Up to 60 mins/);
 console.log("OK  six desktop and four compact benefits per journey type");
+
+const trip = { hasPickup: true, hasDropoff: true, pickupIsAirport: false, dropoffIsAirport: false, includesStation: false, returnJourney: false };
+assert.equal(journeyBenefitTypeFor({ ...trip, dropoffIsAirport: true }), "airport-departure");
+assert.equal(journeyBenefitTypeFor({ ...trip, pickupIsAirport: true }), "airport-collection", "swapped");
+assert.equal(journeyBenefitTypeFor({ ...trip, dropoffIsAirport: true, returnJourney: true }), "general", "the way home is an airport pickup");
+assert.equal(journeyBenefitTypeFor({ ...trip, pickupIsAirport: true, dropoffIsAirport: true }), "airport-collection");
+assert.equal(journeyBenefitTypeFor(trip), "city");
+assert.equal(journeyBenefitTypeFor({ ...trip, includesStation: true }), "station");
+assert.equal(journeyBenefitTypeFor({ ...trip, hasDropoff: false }), null, "the page's own set until a journey is chosen");
+console.log("OK  benefits follow the chosen pickup and drop-off");
 
 const asksForDateAndTime = (text: string) => /date/i.test(text) && /time/i.test(text) && /passenger/i.test(text) && /suitcase/i.test(text);
 let fareFaqs = 0;

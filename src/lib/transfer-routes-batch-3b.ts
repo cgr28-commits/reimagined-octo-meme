@@ -169,8 +169,8 @@ export const TRANSFER_ROUTE_BATCH_3B: TransferRouteContent[] = [
     metaDescription:
       "Private taxi from Hillsborough to Belfast International Airport. Fixed-price A1 transfer with flight monitoring and online booking from the village.",
     intro:
-      "Hillsborough to Belfast International is an A1 then M1 booking, and it is not a Lisburn city-centre fare with the village name pasted on. The bypass and the village streets are different starts. If you are staying off the A1, near the fort or the castle grounds, include the house or hotel name. Culcavy, on the Lisburn side, and Annahilt, to the south, should be written as those places. The usual line goes north toward Sprucefield, then the M1 and the M2/M22 toward Aldergrove. The quote box already has Belfast International selected, so add your pickup, travel date, time, passengers and suitcases for your fixed price. Book ahead of check-in. A busy spell at Sprucefield can slow the first part of the run even when the village itself is quiet. The return is monitored where possible when you share the flight number, and airport pickups include complimentary waiting. Add a return on the form if both legs should be reserved. WhatsApp can confirm a hotel name that shares a postcode with neighbouring houses. Moira has its own page if you are starting there.",
-    journeyInfo: `Hillsborough to Belfast International usually uses the A1 toward Sprucefield, then the M1 and M2/M22. A village street is not the bypass. ${TRAFFIC}`,
+      "Hillsborough to Belfast International is an A1 then M1 booking, and it is not a Lisburn city-centre fare with the village name pasted on. The bypass and the village streets are different starts. If you are staying off the A1, near the fort or the castle grounds, include the house or hotel name. Culcavy, on the Lisburn side, and Annahilt, to the south, should be written as those places. The usual line goes north toward Sprucefield, then the M1 to the Moira junction and the A26 toward Aldergrove. The quote box already has Belfast International selected, so add your pickup, travel date, time, passengers and suitcases for your fixed price. Book ahead of check-in. A busy spell at Sprucefield can slow the first part of the run even when the village itself is quiet. The return is monitored where possible when you share the flight number, and airport pickups include complimentary waiting. Add a return on the form if both legs should be reserved. WhatsApp can confirm a hotel name that shares a postcode with neighbouring houses. Moira has its own page if you are starting there.",
+    journeyInfo: `Hillsborough to Belfast International usually uses the A1 toward Sprucefield, the M1 to the Moira junction, then the A26 north. A village street is not the bypass. ${TRAFFIC}`,
     goingToAirport:
       "We collect door to door in Hillsborough and drive you to Belfast International. Book so the pickup sits ahead of check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
     fromAirport:
@@ -188,7 +188,7 @@ export const TRANSFER_ROUTE_BATCH_3B: TransferRouteContent[] = [
       {
         question: "How long does Hillsborough to Belfast International take?",
         answer:
-          "The usual line is the A1 toward Sprucefield, then the M1 and M2/M22. The quote tool maps the time from your street. Journey times are approximate and can vary depending on traffic and time of day.",
+          "The usual line is the A1 toward Sprucefield, the M1 to the Moira junction, then the A26 north. The quote tool maps the time from your street. Journey times are approximate and can vary depending on traffic and time of day.",
       },
       {
         question: "Can I book a return from Aldergrove to Hillsborough?",
@@ -325,14 +325,14 @@ export const TRANSFER_ROUTE_BATCH_3B: TransferRouteContent[] = [
     metaDescription:
       "Private taxi from Moira to Belfast International Airport. Fixed-price M1 transfer with flight monitoring and online booking from your street.",
     intro:
-      "Moira to Belfast International leaves east on the M1 from the village junction, then uses the M2/M22 toward Aldergrove. Main Street and the A3 through the village are not the same start as the motorway itself, so the quote needs the real address. Maghaberry sits north of the M1 and should be entered as Maghaberry. Aghalee is the Lough Neagh side and is not a Hillsborough pickup. The quote box already has Belfast International selected. My Airport Taxi NI reserves the driver for that pin, including early holiday flights when the M1 is the first road you meet. Book ahead of check-in. The return from Aldergrove is monitored where possible when you share the flight number, and airport pickups include complimentary waiting. A return can be added on the form. Hillsborough has its own airport pages if the stay is in that village rather than Moira. WhatsApp can confirm a lane in Aghalee if the house name is the only clear landmark.",
-    journeyInfo: `Moira to Belfast International runs east on the M1, then the M2/M22. Maghaberry joins from the north of the motorway. ${TRAFFIC}`,
+      "Moira to Belfast International heads north on the A26 from the Moira junction, through Nutts Corner, toward Aldergrove. Main Street and the A3 through the village are not the same start as the motorway itself, so the quote needs the real address. Maghaberry sits north of the M1 and should be entered as Maghaberry. Aghalee is the Lough Neagh side and is not a Hillsborough pickup. The quote box already has Belfast International selected. My Airport Taxi NI reserves the driver for that pin, including early holiday flights when the A26 is the main road you meet. Book ahead of check-in. The return from Aldergrove is monitored where possible when you share the flight number, and airport pickups include complimentary waiting. A return can be added on the form. Hillsborough has its own airport pages if the stay is in that village rather than Moira. WhatsApp can confirm a lane in Aghalee if the house name is the only clear landmark.",
+    journeyInfo: `Moira to Belfast International runs north on the A26 from the Moira junction. Maghaberry joins from the north of the motorway. ${TRAFFIC}`,
     goingToAirport:
       "We collect door to door in Moira and drive you to Belfast International. Book so the pickup sits ahead of check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
     fromAirport:
       "Belfast International → Moira is the return or a one-way inbound. Share the flight number so we can monitor the landing. Airport pickups include up to 60 minutes complimentary waiting time.",
     whyBookIntro:
-      "This Moira–Aldergrove page is the eastbound M1 booking, priced from Main Street, Maghaberry or Aghalee rather than from Lisburn.",
+      "This Moira–Aldergrove page is the A26 booking, priced from Main Street, Maghaberry or Aghalee rather than from Lisburn.",
     localAreasText:
       "Main Street, the M1 junction, Maghaberry and Aghalee are different Moira-area starts. Hillsborough is the neighbouring village and has its own pages.",
     faqs: [
@@ -344,7 +344,7 @@ export const TRANSFER_ROUTE_BATCH_3B: TransferRouteContent[] = [
       {
         question: "How long does Moira to Belfast International take?",
         answer:
-          "The usual path is east on the M1, then the M2/M22. The quote tool maps the time from your street. Journey times are approximate and can vary depending on traffic and time of day.",
+          "The usual path is north on the A26 from the Moira junction. The quote tool maps the time from your street. Journey times are approximate and can vary depending on traffic and time of day.",
       },
       {
         question: "Can I book a return from Aldergrove to Moira?",
