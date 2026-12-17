@@ -8,9 +8,9 @@ import { readFileSync } from "node:fs";
 import { BookingReservations } from "../workers/addresses/src/booking-reservations-do";
 import { straightLineMiles, type SjRouteProvider } from "../shared/smart-journey-core";
 import { signQuoteReceipt, type QuoteReceiptClaims } from "../workers/addresses/src/quote-receipt";
-import { findSmartJourneyOffer, setOffersSwitch, SJ_OFFER_BUDGET } from "../workers/addresses/src/smart-journey-offers";
+import { findSmartJourneyOffer, markSmartJourneyOfferShown, setOffersSwitch, SJ_OFFER_BUDGET } from "../workers/addresses/src/smart-journey-offers";
 import { handleOwnerSmartJourney } from "../workers/addresses/src/smart-journey-handlers";
-import { PILOT_KEY } from "../workers/addresses/src/smart-journey-pilot";
+import { PILOT_KEY, pilotReport } from "../workers/addresses/src/smart-journey-pilot";
 
 let passed = 0;
 const ok = (name: string) => {
@@ -262,6 +262,42 @@ async function main() {
     const noRec = await findSmartJourneyOffer(s.env as never, rec, { now: () => NOW, locate: s.at(P.dub, P.cityHall), innerRoutes: roadsWithDelay(0, { n: 0 }), reportStore: brokenStore });
     assert.deepEqual([noRec.offer, noRec.reason], [null, "report_unavailable"]);
     ok("9. a search that runs out of time records nothing, even when it finishes later; one record per offer actually returned; if the record can't be stored the offer isn't shown");
+  }
+
+  // 10. A report write that is slow but lands AFTER the timeout: the offer isn't shown, and it is never counted.
+  //     Generated offers and offers actually displayed are counted separately (review, 17 Dec 14:31).
+  {
+    const s = await setup();
+    const rec = await s.receipt(P.dub, P.cityHall);
+    const realPut = (s.kv as unknown as { put: (k: string, v: string, o?: unknown) => Promise<void> }).put.bind(s.kv);
+    const lateStore = Object.create(s.kv) as KVNamespace;
+    (lateStore as unknown as { put: typeof realPut }).put = async (k: string, v: string, o?: unknown) => {
+      if (k.startsWith("smart-journey:pilot:offer:")) await sleep(SJ_OFFER_BUDGET.recordMs + 800); // lands late
+      return realPut(k, v, o);
+    };
+    const late = await findSmartJourneyOffer(s.env as never, rec, { now: () => NOW, locate: s.at(P.dub, P.cityHall), innerRoutes: roadsWithDelay(0, { n: 0 }), reportStore: lateStore });
+    assert.deepEqual([late.offer, late.reason], [null, "report_unavailable"], "not shown when the record is slow");
+    await sleep(1200); // the slow record has now landed
+    assert.equal([...s.data!.keys()].filter((k) => k.startsWith("smart-journey:pilot:offer:")).length, 1, "the late record did land");
+    let rep = await pilotReport(s.kv, DAY, DAY);
+    assert.deepEqual([rep.offersGenerated, rep.offersDisplayed], [0, 0], "…but it is never counted (marked withdrawn)");
+
+    // A normal offer: generated 1, displayed 0 until the customer's screen shows it.
+    const ok1 = await findSmartJourneyOffer(s.env as never, rec, { now: () => NOW, locate: s.at(P.dub, P.cityHall), innerRoutes: roadsWithDelay(0, { n: 0 }) });
+    assert.ok(ok1.offer);
+    rep = await pilotReport(s.kv, DAY, DAY);
+    assert.deepEqual([rep.offersGenerated, rep.offersDisplayed, rep.acceptanceRatePercent], [1, 0, null]);
+    // The website reports it displayed (signed token only); repeats are harmless; forged tokens count nothing.
+    assert.equal((await markSmartJourneyOfferShown(s.env as never, ok1.offer!.token, { now: () => NOW })).counted, true);
+    await markSmartJourneyOfferShown(s.env as never, ok1.offer!.token, { now: () => NOW });
+    assert.equal((await markSmartJourneyOfferShown(s.env as never, ok1.offer!.token.slice(0, -2) + "xx", { now: () => NOW })).counted, false, "a forged token counts nothing");
+    assert.equal((await markSmartJourneyOfferShown(s.env as never, "made-up", { now: () => NOW })).counted, false);
+    rep = await pilotReport(s.kv, DAY, DAY);
+    assert.deepEqual([rep.offersGenerated, rep.offersDisplayed], [1, 1], "displayed counted once, from the customer's screen");
+    // The website's card reports itself as displayed, once, with the token only.
+    const card = readFileSync("src/components/SmartJourneyOfferCard.tsx", "utf8");
+    assert.match(card, /useEffect\(\(\) => \{\s*reportSmartJourneyOfferShown\(offer\.token\);\s*\}, \[offer\.token\]\)/);
+    ok("10. a report record landing after the timeout is never counted (offer not shown, marked withdrawn); 'generated' and 'displayed' are separate; displayed comes only from the customer's screen with a valid signed token");
   }
 
   // 7. The ordinary instant quote never waits for Smart Journey.

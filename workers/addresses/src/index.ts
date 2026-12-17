@@ -32,7 +32,7 @@ import {
   ownerRequestPriceUrl,
 } from "./owner-request-link";
 import { indexEmptyRunCheckout, indexEmptyRunRequest, retryEmptyRunSourceActions } from "./empty-run-dependents";
-import { decideSmartJourneyCheckout, findSmartJourneyOffer, shownTransferGbp, SJ_OFFER_GONE_MESSAGE, type SjCheckoutDecision } from "./smart-journey-offers";
+import { decideSmartJourneyCheckout, findSmartJourneyOffer, markSmartJourneyOfferShown, shownTransferGbp, SJ_OFFER_GONE_MESSAGE, type SjCheckoutDecision } from "./smart-journey-offers";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { attachCheckout, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
 import { replaceableCheckoutReferences, supersedeEarlierCheckouts } from "./supersede-checkout";
@@ -5929,6 +5929,16 @@ export default {
 
     // Smart Journey (Stage 2c): an optional fare after the normal quote. Answers "no offer" whenever
     // offers are off (always, in production, until approved); never changes the normal quote.
+    // The website reports a pilot offer it actually displayed (signed offer token only; for the pilot report).
+    if (url.pathname === "/quote/smart-journey/shown" || url.pathname === "/api/quote/smart-journey/shown") {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, origin);
+      const shownBody = (await request.json().catch(() => null)) as { token?: unknown } | null;
+      const allowed = await allowBookingFunnelRequest(request, env).catch(() => true);
+      if (allowed && shownBody) await markSmartJourneyOfferShown(env as never, shownBody.token).catch(() => undefined);
+      return new Response(null, { status: 204, headers: corsHeaders(origin) });
+    }
+
     if (url.pathname === "/quote/smart-journey" || url.pathname === "/api/quote/smart-journey") {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
       if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, origin);

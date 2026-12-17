@@ -35,3 +35,23 @@ export async function fetchSmartJourneyOffer(quoteReceipt: string, signal?: Abor
     return null;
   }
 }
+
+/**
+ * Tells the server the offer card was actually shown (pilot report: offers displayed vs generated). Sends only
+ * the signed offer token; fire-and-forget, once per offer, never affects the page.
+ */
+const reportedShown = new Set<string>();
+export function reportSmartJourneyOfferShown(token: string): void {
+  if (!token || reportedShown.has(token)) return;
+  reportedShown.add(token);
+  try {
+    void fetch(`${resolveWorkerBaseUrl()}/quote/smart-journey/shown`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token }),
+      keepalive: true,
+    }).catch(() => undefined);
+  } catch {
+    /* never affects the page */
+  }
+}
