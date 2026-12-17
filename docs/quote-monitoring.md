@@ -7,8 +7,8 @@ Code: `workers/addresses/src/quote-monitoring.ts`. Tests: `scripts/check-quote-m
 One record for each journey a visitor prices with the public calculator: same pickup, drop-off, date, time, and one-way or
 return with its return time. **Only the outward leg and the first vehicle priced are evaluated.** The quote form asks again for each
 vehicle and passenger count, often from several running copies of the Worker at once. They all use the same storage key, so a
-trip has one record in each ten minutes of the clock. (Two neighbours in one district pricing the same date and time in the same ten
-minutes have a 1 in 256 chance of sharing a record.) Count records as trips priced, not customers.
+trip has one record in each ten minutes of the clock. (Two addresses in one district, or two without a postcode, pricing the same date and time in the
+same ten minutes have a 1 in 256 chance of sharing a record.) Count records as trips priced, not customers.
 
 **It doesn't prove that every price was recorded, or that return legs and other vehicles are protected.** Don't use it on its own to
 decide that enforcement is safe. The reservation checks are separate.

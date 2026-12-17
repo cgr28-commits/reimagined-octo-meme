@@ -109,8 +109,8 @@ const decision = (at: number) => ({ at: new Date(at).toISOString(), fingerprint:
 async function priced(at: number, n: number, fate: "recorded" | "fails" | "cut off" = "recorded", store = always) {
   const waits: Promise<unknown>[] = [];
   const life = { over: false };
-  monitorPublicQuote(fate === "cut off" ? storeFor(life) : store, { waitUntil: (p) => void waits.push(p) }, trip(n), async () => { if (fate === "fails") throw new Error("x"); return decision(at); }, at);
-  if (fate === "cut off") { await tick(5); life.over = true; } else await Promise.all(waits);
+  monitorPublicQuote(fate === "cut off" ? storeFor(life) : store, { waitUntil: (p) => void waits.push(p) }, trip(n), async () => { if (fate === "fails") throw new Error("x"); life.over = fate === "cut off"; return decision(at); }, at);
+  if (fate === "cut off") { while (!life.over) await tick(); } else await Promise.all(waits);
 }
 /** The website's own message, sent as a separate request. */
 const shown = async (at: number) => { resetQuoteMonitoringMemory(); const w: Promise<unknown>[] = []; noteWebsitePriceShown(ON, { waitUntil: (p) => void w.push(p) }, at); await Promise.all(w); };
