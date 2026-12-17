@@ -304,7 +304,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     const routes = deps.routes ?? budgetedRoutes(deps.innerRoutes ?? routesFor({}), { store: env.TRACKING_STORE, deadlineAtMs: t0 + SJ_OFFER_BUDGET.routesDeadlineMs, perCallMs: SJ_OFFER_BUDGET.routeCallMs });
     mark("diary");
     const tDiary = Date.now();
-    const [built, pricing] = await Promise.all([buildOwnerDiary(env, r.outboundDate, r.outboundDate, { ...deps, routes }), readPricing(env.TRACKING_STORE)]);
+    const [built, pricing] = await Promise.all([buildOwnerDiary(env, r.outboundDate, r.outboundDate, { ...deps, routes, onTiming: (step, ms) => { timing.marks![`diary.${step}_ms`] = ms; } }), readPricing(env.TRACKING_STORE)]);
     timing.diaryMs = Date.now() - tDiary;
     mark("match");
     const tMatch = Date.now();
