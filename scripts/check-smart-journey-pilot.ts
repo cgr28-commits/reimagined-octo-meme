@@ -260,6 +260,11 @@ async function main() {
     const rep = (await handleOwnerCorridorPilot(new Request(`https://w.invalid/owner/smart-journey/pilot/report?from=${DAY}&to=${DAY}`, { headers: { "X-Owner-Key": OWNER_KEY } }), env as never, "report")).body as { report: { offersGenerated: number; byDirection: { southbound: { offers: number } } } };
     assert.equal(rep.report.offersGenerated, 1);
     assert.equal(rep.report.byDirection.southbound.offers, 1);
+    // A paid booking of that offer is counted as accepted (looked up by its trip date), even among many others.
+    for (let i = 0; i < 300; i++) await savePaidBookingRecord(kv as never, { paymentReference: `FILL-${i}`, checkoutId: `cs_f${i}`, amount: 50, currency: "GBP", status: "confirmed", tripDate: DAY, tripTime: "05:00", pickupLabel: "x", dropoffLabel: "y" } as never);
+    await savePaidBookingRecord(kv as never, { paymentReference: "PILOT-PAID-1", checkoutId: "cs_pp1", amount: found.offer!.priceGbp, currency: "GBP", status: "confirmed", tripDate: DAY, tripTime: "11:15", pickupLabel: P.cityHall.label, dropoffLabel: P.dub.label, smartJourney: { offerId: (await verifyOffer(found.offer!.token, SECRET, NOW.getTime()) as { claims: { id: string } }).claims.id, priceGbp: found.offer!.priceGbp } } as never);
+    const rep2 = (await handleOwnerCorridorPilot(new Request(`https://w.invalid/owner/smart-journey/pilot/report?from=${DAY}&to=${DAY}`, { headers: { "X-Owner-Key": OWNER_KEY } }), env as never, "report")).body as { report: { acceptedBookings: number; additionalRevenueGbp: number; byDirection: { southbound: { accepted: number } } } };
+    assert.deepEqual([rep2.report.acceptedBookings, rep2.report.byDirection.southbound.accepted, rep2.report.additionalRevenueGbp], [1, 1, found.offer!.priceGbp], "the paid pilot booking is counted, with its revenue");
     const stored = JSON.stringify([...((kv as unknown as { list: (o: unknown) => Promise<{ keys: { name: string }[] }> }).list ? [] : [])]);
     void stored;
     ok("3. with the pilot on, a Belfast → Dublin Airport passenger on an empty drive gets an offer; a Belfast → Newry passenger on another empty drive gets only the normal quote; the offer is reported");

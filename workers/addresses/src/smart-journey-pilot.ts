@@ -21,7 +21,7 @@ import {
   normalizeCorridorPilot,
   type CorridorPilotSettings,
 } from "../shared/smart-journey-corridor";
-import { listUpcomingPaidBookings } from "./paid-booking-store";
+import { listPaidBookingsForTripRange } from "./paid-booking-store";
 
 export const PILOT_KEY = "smart-journey:pilot:belfast-dublin:v1";
 const EVENTS_PREFIX = "smart-journey:pilot:offer:";
@@ -102,7 +102,11 @@ export async function pilotReport(store: KVNamespace, from: string, to: string):
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
   const byOffer = new Map(events.map((e) => [e.offerId, e]));
-  const bookings = await listUpcomingPaidBookings(store, { pastDays: 120, futureDays: 180, limit: 250 }).catch(() => []);
+  // Bookings on the offers' own trip dates (not a capped "upcoming" list, which a busy store can cut short).
+  const bookings = [];
+  for (const day of [...new Set(events.map((e) => e.pickupDate))].sort()) {
+    bookings.push(...(await listPaidBookingsForTripRange(store, day, day, { limit: 400 }).catch(() => [])));
+  }
   const accepted = bookings.filter((b) => {
     const sj = (b as { smartJourney?: { offerId?: string } }).smartJourney;
     const cancelled = b.status === "cancelled" || b.operationalStatus === "cancelled" || b.status === "refunded";
