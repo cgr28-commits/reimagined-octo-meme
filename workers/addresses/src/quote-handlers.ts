@@ -595,6 +595,8 @@ export async function handleQuoteCalculateRequest(
       message: "Choose the pickup date and time for your event venue collection to see the fixed fare." }, 422, origin);
   }
   let appliedPositioningChargeGbp = 0;
+  let driveChargeReason: Parameters<typeof noteDriveChargeMiss>[2] = null;
+  let quoteInput: Parameters<typeof calculateAuthoritativeWebsiteQuote>[0] | undefined;
   let appliedTollAllowance: DublinTollAllowance | undefined;
   let profitabilityApplied = false;
 
@@ -666,6 +668,7 @@ export async function handleQuoteCalculateRequest(
       dropoff: serverDropoff,
     });
     appliedPositioningChargeGbp = positioning.chargeGbp;
+    driveChargeReason = positioning.reason;
     // Dublin tolls (M1 / Port Tunnel / M50) on address-to-address jobs only.
     appliedTollAllowance = airportCode
       ? undefined
@@ -681,7 +684,7 @@ export async function handleQuoteCalculateRequest(
           returnDate: schedule.returnDate,
           returnTime: schedule.returnTime,
         });
-    const quoteInput: Parameters<typeof calculateAuthoritativeWebsiteQuote>[0] = {
+    result = calculateAuthoritativeWebsiteQuote(quoteInput = {
       positioningChargeGbp: positioning.chargeGbp,
       // Server-resolved coordinates only (null when the Worker did not route).
       corridorEndpoints: { pickup: serverPickup, dropoff: serverDropoff },
@@ -705,16 +708,7 @@ export async function handleQuoteCalculateRequest(
       destinationLng: Number.isFinite(dropoffLng) ? dropoffLng : null,
       pricing,
       ownerMode,
-    };
-    result = calculateAuthoritativeWebsiteQuote(quoteInput);
-    if (result.ok && !ownerMode) {
-      const fare = result.amount;
-      // Derry corridor and fixed postcode fares never include the charge, so nothing is missing from them.
-      noteDriveChargeMiss(env, ctx, positioning.reason, airportCode ? "airport" : "address", () => {
-        const withCharge = calculateAuthoritativeWebsiteQuote({ ...quoteInput, positioningChargeGbp: 1 });
-        return withCharge.ok && withCharge.amount !== fare;
-      });
-    }
+    });
   }
 
   if (result.ok) {
@@ -832,6 +826,17 @@ export async function handleQuoteCalculateRequest(
             : undefined,
       };
     }
+  }
+
+  if (result.ok && !ownerMode) {
+    // Derry corridor and fixed postcode fares never include the charge, so nothing is missing from them.
+    noteDriveChargeMiss(env, ctx, driveChargeReason, airportCode ? "airport" : "address", () => {
+      const fare = (extra: number) => {
+        const priced = calculateAuthoritativeWebsiteQuote({ ...quoteInput!, positioningChargeGbp: extra });
+        return priced.ok ? priced.amount : null;
+      };
+      return fare(1) !== fare(0);
+    });
   }
 
   const miles = Math.round(drivingMilesFromKm(routeMetrics.distanceKm) * 10) / 10;
