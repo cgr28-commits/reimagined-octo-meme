@@ -632,7 +632,8 @@ async function main() {
     const r = await api("POST", "/owner/smart-ops/evaluate", { owner: true, body: { tripDate: day, tripTime: time, pickupLabel: CITY.label, dropoffLabel: NEWRY.label, pickupLat: CITY.lat, pickupLng: CITY.lng, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, vehicle: "Saloon" } });
     const d = r.json ?? {};
     const pick = (o) => (o && typeof o === "object" ? Object.fromEntries(Object.entries(o).filter(([k]) => /status|reason|available|blocked|request|conflict|clash|explan|decision/i.test(k)).map(([k, v]) => [k, typeof v === "object" ? JSON.stringify(v).slice(0, 160) : v])) : {});
-    return `evaluate HTTP ${r.status}: ${JSON.stringify(pick(d.decision ?? d.availability ?? d)).slice(0, 420)}`;
+    const strip = (o) => JSON.stringify(o, (k, v) => (/lat|lng|place|email|phone|mobile|name/i.test(k) ? undefined : v));
+    return `evaluate HTTP ${r.status}: ${JSON.stringify(pick(d.decision ?? d.availability ?? d)).slice(0, 300)} | full: ${strip(d).slice(0, 900)}`;
   };
   const section = async (name, fn) => {
     try {
@@ -828,7 +829,13 @@ async function main() {
       await sleep(4000);
       const kEntries = (await claimsOn(D[7])).filter((r) => r.paymentReference === payK.paymentReference);
       const after = await openPage(D[7], "10:00", "K-other-after");
-      if (!after.ok) record("Diagnosis: why the older check still sent the next customer to the owner after the cancellation", "INFO", await whyOwner(D[7], "10:00"));
+      if (!after.ok) {
+        record("Diagnosis: why the older check still sent the next customer to the owner after the cancellation", "INFO", await whyOwner(D[7], "10:00"));
+        // Booking records are eventually consistent: try again a minute later.
+        await sleep(65_000);
+        const later = await openPage(D[7], "10:00", "K-other-later");
+        record("Cancellation: the same time asked again 65 s after the cancellation", later.ok ? "PASS" : "FAIL", later.ok ? describe(later) : `${describe(later)}; ${await whyOwner(D[7], "10:00")}`);
+      }
       record("Cancellation: before it the time gives others no payment page; the owner's cancellation releases it; afterwards a new customer gets a page", noPage(blocked) && cancel.status === 200 && kEntries.every((r) => r.stage === "released") && after.ok ? "PASS" : "FAIL", `before: ${describe(blocked)}; cancel HTTP ${cancel.status}; booking's entries: ${kEntries.map((r) => r.stage).join(", ")}; after: ${describe(after)}`);
     });
 
@@ -976,7 +983,10 @@ async function main() {
       const newPage = await openPage(D[11], "16:00", "L-new");
       record("Ledger failing while enforced: a NEW customer is refused with 'no payment has been taken' (fails safe, never double-books)", newPage.refused && /no payment has been taken/i.test(newPage.error) ? "PASS" : "FAIL", describe(newPage));
       const amendL = await amend(payL.paymentReference, L.email, { tripTime: "13:00" });
-      record("Ledger failing while enforced: an existing customer's amendment is still accepted (it never fails because of the ledger)", amendL.accepted ? "PASS" : "FAIL", amendText(amendL));
+      record("Ledger failing while enforced: a CUSTOMER amendment is refused with nothing changed (fail-safe, as for new bookings; Colin to confirm this choice in #1216)", amendL.refusedForTime && !amendL.accepted ? "PASS" : "FAIL", `${amendText(amendL)}${amendL.message ? ` — "${amendL.message}"` : ""}`);
+      // The owner's own edit is never refused: it is saved even while the ledger is down (the case to reconcile).
+      const ownerL = await api("POST", "/paid-bookings/edit", { owner: true, body: { paymentReference: payL.paymentReference, tripTime: "13:00", keepAgreedFare: true } });
+      record("Ledger failing while enforced: the owner's own edit is still saved", ownerL.status === 200 ? "PASS" : "FAIL", `owner edit HTTP ${ownerL.status}`);
       await deploy("enforce");
       await waitFor("the working ledger", async () => (await ledgerStatus(D[11])) === 200);
       const pass = await api("POST", "/owner/reservations/activation", { owner: true, body: { dryRun: false } });
