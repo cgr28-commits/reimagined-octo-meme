@@ -124,7 +124,8 @@ const roadsWithDelay = (ms: number | "never", calls: { n: number }): SjRouteProv
 
 async function setup() {
   const { ns } = fakeNamespace();
-  const { kv } = fakeKv();
+  const { kv, data } = fakeKv();
+  (kv as unknown as { __data: Map<string, string> }).__data = data;
   const SECRET = "speed-secret";
   const OWNER_KEY = "speed-owner";
   const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv, SMART_JOURNEY_OFFERS: "1", QUOTE_RECEIPT_SECRET: SECRET, OWNER_ACCESS_KEY: OWNER_KEY };
@@ -140,7 +141,7 @@ async function setup() {
       returnJourney: false, returnDate: "", returnTime: "", journeyFareGbp: 263.8, airportFixedCostsGbp: 9, nightWeekendSurchargeGbp: 32.4,
       transferAmountGbp: 272.8, preserveBfsMinimumPence: false, distanceKm: 159, durationMinutes: 111, ...over }, SECRET, NOW.getTime());
   const at = (from: typeof P.dub, to: typeof P.dub) => async () => ({ pickup: { lat: from.lat, lng: from.lng }, dropoff: { lat: to.lat, lng: to.lng } });
-  return { env, kv, receipt, at };
+  return { env, kv, data: (kv as unknown as { __data?: Map<string, string> }).__data, receipt, at };
 }
 const timed = async <T,>(f: () => Promise<T>) => {
   const t = Date.now();
@@ -238,6 +239,29 @@ async function main() {
     assert.ok(t.ms < SJ_OFFER_BUDGET.totalMs + 400, `${t.ms} ms`);
     rows.push(`Reservation ledger never answers: ${t.ms} ms, no offer (budget; slow step: ${t.v.timing?.phase})`);
     ok(`8. any other slow step (ledger never answering): answered in ${t.ms} ms (overall budget ${SJ_OFFER_BUDGET.totalMs} ms), no offer, slow step named`);
+  }
+
+  // 9. A search that runs out of time but finishes later in the background never records an offer.
+  {
+    const s = await setup();
+    const rec = await s.receipt(P.dub, P.cityHall);
+    const events = () => [...s.data!.keys()].filter((k) => k.startsWith("smart-journey:pilot:offer:")).length;
+    // Normal case first: exactly one record per offer returned.
+    const fine = await findSmartJourneyOffer(s.env as never, rec, { now: () => NOW, locate: s.at(P.dub, P.cityHall), innerRoutes: roadsWithDelay(0, { n: 0 }) });
+    assert.ok(fine.offer);
+    assert.equal(events(), 1, "one record for the one offer returned");
+    // Slow: the reservation ledger answers only after 7 s, so the 6 s budget ends the search first.
+    const real = s.env.BOOKING_RESERVATIONS as unknown as { get: () => { fetch: (u: string, i: RequestInit) => Promise<Response> } };
+    const slow = { ...s.env, BOOKING_RESERVATIONS: { idFromName: (n: string) => n, get: () => ({ fetch: async (u: string, i: RequestInit) => { await sleep(7000); return real.get().fetch(u, i); } }) } };
+    const late = await findSmartJourneyOffer(slow as never, rec, { now: () => NOW, locate: s.at(P.dub, P.cityHall), innerRoutes: roadsWithDelay(0, { n: 0 }) });
+    assert.deepEqual([late.offer, late.reason], [null, "budget"]);
+    await sleep(2500); // the abandoned search has now finished in the background
+    assert.equal(events(), 1, "the abandoned search recorded nothing");
+    // The report record can't be stored: the offer is not shown either (report and customers always match).
+    const brokenStore = { get: async () => null, put: async () => { throw new Error("store down (test)"); }, list: async () => ({ keys: [], list_complete: true }) } as unknown as KVNamespace;
+    const noRec = await findSmartJourneyOffer(s.env as never, rec, { now: () => NOW, locate: s.at(P.dub, P.cityHall), innerRoutes: roadsWithDelay(0, { n: 0 }), reportStore: brokenStore });
+    assert.deepEqual([noRec.offer, noRec.reason], [null, "report_unavailable"]);
+    ok("9. a search that runs out of time records nothing, even when it finishes later; one record per offer actually returned; if the record can't be stored the offer isn't shown");
   }
 
   // 7. The ordinary instant quote never waits for Smart Journey.
