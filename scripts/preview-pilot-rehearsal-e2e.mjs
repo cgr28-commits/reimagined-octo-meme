@@ -173,7 +173,8 @@ async function typeInto(frame, selector, value) {
 }
 
 /** A browser whose every request stays on this machine or goes to the staging Worker / Stripe test mode. */
-async function newContext(browser, server, device) {
+async function newContext(browser, server, device, slowMs = 0) {
+  // slowMs: a slow mobile connection — every website and Worker request waits this long first.
   const context = await browser.newContext({ ...device, locale: "en-GB", timezoneId: "Europe/London" });
   await context.addInitScript(() => {
     try {
@@ -188,6 +189,7 @@ async function newContext(browser, server, device) {
     return route.abort();
   });
   await context.route(`${WORKER}/**`, async (route) => {
+    if (slowMs) await sleep(slowMs);
     const request = route.request();
     const origin = request.headers().origin || server.origin;
     const cors = { "access-control-allow-origin": origin, "access-control-allow-headers": request.headers()["access-control-request-headers"] || "content-type", "access-control-allow-methods": "GET,POST,OPTIONS" };
@@ -229,6 +231,7 @@ async function newContext(browser, server, device) {
   // The live website's address (payment page, return page) is answered from the local staging build.
   for (const live of [`${LIVE_SITE}/**`, "https://myairporttaxini.co.uk/**"]) {
     await context.route(live, async (route) => {
+      if (slowMs) await sleep(slowMs);
       const u = new URL(route.request().url());
       const local = await fetch(`${server.origin}${u.pathname}${u.search}`);
       return route.fulfill({ status: local.status, headers: { "content-type": local.headers.get("content-type") || "text/html" }, body: Buffer.from(await local.arrayBuffer()) });
@@ -576,13 +579,13 @@ async function main() {
   };
 
   /** The whole customer journey on the website, used once to capture the website's own payment request. */
-  const websiteJourney = async ({ day, time, name, email, tag }) => {
-    const { context, seen } = await newContext(browser, server, phoneModel);
+  const websiteJourney = async ({ day, time, name, email, tag, br = null, device = null, slowMs = 0, from = ["Market Square Lisburn", /Lisburn/i], to = ["Hill Street Newry", /Newry/i], pilot = false }) => {
+    const { context, seen } = await newContext(br ?? browser, server, device ?? phoneModel, slowMs);
     const page = await context.newPage();
-    page.setDefaultTimeout(30_000);
+    page.setDefaultTimeout(slowMs ? 60_000 : 30_000);
     try {
-      await page.goto(`${LIVE_SITE}/`, { waitUntil: "load" });
-      for (const [id, text, pick] of [["pickup", "Market Square Lisburn", /Lisburn/i], ["dropoff", "Hill Street Newry", /Newry/i]]) {
+      await page.goto(`${LIVE_SITE}/`, { waitUntil: "load", timeout: 120_000 });
+      for (const [id, text, pick] of [["pickup", from[0], from[1]], ["dropoff", to[0], to[1]]]) {
         const input = page.locator("#" + id);
         await input.fill(text);
         const listbox = await input.getAttribute("aria-controls");
@@ -605,8 +608,22 @@ async function main() {
       if (await full.count()) await full.first().click();
       const payBtn = page.getByRole("button", { name: /Pay £.*Confirm Booking/ }).first();
       await payBtn.waitFor({ timeout: 30_000 });
-      await sleep(5000);
-      const offerCards = await page.locator("[data-smart-journey-offer]").count();
+      let offerCards = 0;
+      let offerShownMs = null;
+      let chosenLabel = "";
+      if (pilot) {
+        // The pilot fare appears on the booking step, after the normal price is already shown.
+        const t = Date.now();
+        await page.locator("[data-smart-journey-offer]").first().waitFor({ timeout: 30_000 });
+        offerShownMs = Date.now() - t;
+        offerCards = await page.locator("[data-smart-journey-offer]").count();
+        await page.locator("[data-smart-journey-choose]").first().click();
+        await page.locator("[data-smart-journey-selected]").first().waitFor({ timeout: 10_000 });
+        chosenLabel = (await page.getByRole("button", { name: /Pay £.*Confirm Booking/ }).first().innerText()).trim();
+      } else {
+        await sleep(5000);
+        offerCards = await page.locator("[data-smart-journey-offer]").count();
+      }
       await page.locator("#name").fill(name);
       await page.locator("#mobile").fill(`07700900${String(100 + Math.floor(Math.random() * 899))}`);
       await page.locator("#email").fill(email);
@@ -630,7 +647,7 @@ async function main() {
       await page.getByRole("heading", { name: /Thank You for Your Booking/i }).waitFor({ timeout: 60_000 });
       for (let i = 0; i < 20 && !seen.confirms.some((c) => c.json?.paymentReference); i++) await sleep(500);
       const confirm = seen.confirms.find((c) => c.json?.paymentReference)?.json ?? null;
-      return { ok: true, offerCards, focusedContact, sent, checkoutId, label, paymentReference: String(confirm?.paymentReference ?? ""), email };
+      return { ok: true, offerCards, offerShownMs, chosenLabel, focusedContact, sent, checkoutId, label, paymentReference: String(confirm?.paymentReference ?? ""), email, amount: sent?.acceptedFinalAmountGbp ?? null };
     } catch (error) {
       await page.screenshot({ path: `${SHOTS}/${tag}-failed.png`, fullPage: true }).catch(() => undefined);
       return { ok: false, error: error instanceof Error ? error.message.slice(0, 500) : String(error) };
@@ -707,6 +724,25 @@ async function main() {
         if (r.status === 200) cancelled++;
       }
       record("Housekeeping: earlier runs' fictional staging bookings cancelled", "INFO", `${cancelled} of ${old.length} (listing HTTP ${listed.status})`);
+      // Owner-approval requests left open by earlier runs' fictional customers (they sit in the diary as
+      // tentative jobs and can leave a test day with no fit). Only test customers' requests are archived.
+      const open = await api("GET", "/owner/short-notice", { owner: true });
+      const isTest = (r) => /^(Pilot Test|Enforce Test|Watch-only Test|Watch-only Baseline)\b/.test(String(r?.booking?.customerName ?? r?.customerName ?? ""));
+      const leftover = (open.json?.bookings ?? []).filter(isTest);
+      let archived = 0;
+      for (const r of leftover.slice(0, 200)) {
+        const x = await api("POST", "/owner/short-notice/remove-from-dashboard", { owner: true, body: { reference: r.reference } });
+        if (x.status === 200) archived++;
+      }
+      const otherOpen = (open.json?.bookings ?? []).filter((r) => !isTest(r)).length;
+      // Rehearsal owner journeys left by earlier runs.
+      const js = (await api("GET", "/owner/smart-journey/journeys", { owner: true })).json?.journeys ?? [];
+      let removedJobs = 0;
+      for (const j of js.filter((j) => /^Pilot rehearsal/.test(String(j.label ?? "")))) {
+        const d = await api("DELETE", `/owner/smart-journey/journeys?id=${encodeURIComponent(j.id)}`, { owner: true });
+        if (d.status === 200) removedJobs++;
+      }
+      record("Housekeeping: earlier runs' fictional owner-approval requests archived and rehearsal journeys removed", "INFO", `requests archived ${archived} of ${leftover.length} (open requests from non-test customers left alone: ${otherOpen}); rehearsal journeys removed ${removedJobs}`);
     }
 
     // Free test days (earlier runs' bookings stay in staging and are rightly protected).
@@ -720,7 +756,12 @@ async function main() {
         for (let t = r.startMs - 3 * HOUR; t <= r.endMs + 3 * HOUR; t += HOUR) busy.add(londonDay(t));
       }
     }
-    const free = Array.from({ length: 160 }, (_, i) => isoDate(14 + i)).filter((d) => !busy.has(d));
+    // Also skip staging's Christmas–New Year surcharge period and days with open owner-approval requests.
+    for (const r of (await api("GET", "/owner/short-notice", { owner: true })).json?.bookings ?? []) {
+      for (const d of [r?.booking?.tripDate, r?.booking?.returnDate]) if (typeof d === "string") busy.add(d);
+    }
+    const seasonal = (d) => { const md = d.slice(5); return md >= "12-14" || md <= "01-03"; };
+    const free = Array.from({ length: 160 }, (_, i) => isoDate(14 + i)).filter((d) => !busy.has(d) && !seasonal(d));
     const turn = free.length ? Math.floor(Date.now() / 60_000) % free.length : 0;
     const D = [];
     for (const d of [...free.slice(turn), ...free.slice(0, turn)]) {
@@ -927,6 +968,68 @@ async function main() {
         record(`Christmas surcharge period (${xDay}, staging setting ${Math.round(Number(xmas.surchargeRate) * 100)}% ${xmas.startMonthDay}–${xmas.endMonthDay}): the surcharged normal quote stands, no pilot fare`, !fx.offer && fx.reason === "premium_date" ? "PASS" : "FAIL", `normal £${fx.q.json.amount} incl. surcharge £${sur(fx)}; reason: ${fx.reason}`);
       });
 
+      // P7d. Booking amendments that cost more: the new time is held 45 minutes and the top-up payment page
+      // expires after 30 (Stripe's own expiry is read back from the Stripe sandbox afterwards, see #1208).
+      await section("Amendment top-up page", async () => {
+        const TU = await openPage(D[7], "16:00", "TU");
+        const payTU = TU.ok ? await payPage(TU.checkoutId, "tu") : { ok: false, error: describe(TU) };
+        need(payTU.ok, `booking: ${payTU.error}`);
+        const r = await api("POST", "/paid-bookings/amend-schedule", { body: { paymentReference: payTU.paymentReference, customerEmail: TU.email, dropoffLabel: "Dublin Airport, Co. Dublin, Ireland" } });
+        await sleep(3000);
+        const hold = (await claimsOn(D[7])).find((x) => x.stage === "held" && String(x.idempotencyKey ?? "").startsWith(`paid:${payTU.paymentReference}:`));
+        const holdMin = hold?.expiresAtMs ? Math.round((hold.expiresAtMs - hold.createdAtMs) / 60_000) : null;
+        const payableMin = hold?.payableUntilMs ? Math.round((hold.payableUntilMs - hold.createdAtMs) / 60_000) : null;
+        const pageId = String(r.json?.checkoutId ?? "");
+        record(
+          "Amendment costing more: the new time is held 45 minutes before payment and the top-up page is payable for 30 (Stripe expiry checked separately)",
+          r.status === 402 && r.json?.reason === "additional_payment_required" && /^cs_test_/.test(pageId) && holdMin !== null && Math.abs(holdMin - 45) <= 1 && (payableMin === null || Math.abs(payableMin - 30) <= 1) ? "PASS" : "FAIL",
+          `amend HTTP ${r.status} ${r.json?.reason ?? ""}; hold ${holdMin ?? "?"} min; payable ${payableMin ?? "?"} min; top-up page …${pageId.slice(-10)} created ${new Date().toISOString()}`,
+        );
+      });
+
+      // P7e. The whole customer experience on mobile, Chrome (Android) and Safari's engine (WebKit, iPhone),
+      // on a slow connection; then an ordinary booking on WebKit with the pilot on (unchanged).
+      await section("Mobile customer journeys", async () => {
+        const used = [];
+        const fitDay = async () => {
+          for (const d of D.slice(8)) {
+            if (used.includes(d)) continue;
+            const id = await addJob(d, "07:00");
+            const f = await askOffer(pilotQuoteBody(d, "11:00"));
+            if (f.offer) return { d, f };
+            await removeJob(id);
+          }
+          return null;
+        };
+        const wk = await pw.webkit.launch();
+        try {
+          const runs = [["Chrome on Android (Pixel 7)", browser, pw.devices["Pixel 7"]], ["Safari's engine (WebKit, iPhone 13)", wk, pw.devices["iPhone 13"]]];
+          for (const [label, br, dev] of runs) {
+            const fit = await fitDay();
+            need(fit, `${label}: no test day with a fit`);
+            used.push(fit.d);
+            const j = await websiteJourney({ day: fit.d, time: "11:00", name: `Pilot Test M${used.length}`, email: nextEmail(), tag: `m${used.length}`, br, device: dev, slowMs: 600, from: ["Dublin Airport", /Dublin Airport/i], to: ["Belfast City Hall", /City Hall/i], pilot: true });
+            const entry = j.ok ? (await claimsOn(fit.d)).find((x) => x.paymentReference === j.paymentReference && x.stage === "confirmed") : null;
+            record(
+              `Mobile, ${label}, slow connection (+600 ms per request): normal price shown first; the pilot fare appears on the booking step; chosen, paid with the test card, confirmed and reserved`,
+              j.ok && j.offerCards === 1 && entry && new RegExp(`£${Math.round(fit.f.offer.priceGbp)}`).test(j.chosenLabel) ? "PASS" : "FAIL",
+              j.ok ? `pilot card on screen ${j.offerShownMs} ms after the booking step opened; pay button "${j.chosenLabel}" (pilot £${fit.f.offer.priceGbp}, normal £${fit.f.q.json.amount}); ledger ${span(entry)}` : j.error,
+            );
+          }
+          const normalDay = D.slice(8).find((d) => !used.includes(d)) ?? D[6];
+          const q = await api("POST", "/quote/calculate", { body: quoteBody(normalDay, "15:00") });
+          const n = await websiteJourney({ day: normalDay, time: "15:00", name: "Pilot Test N", email: nextEmail(), tag: "n", br: wk, device: pw.devices["iPhone 13"], slowMs: 600 });
+          const nEntry = n.ok ? (await claimsOn(normalDay)).find((x) => x.paymentReference === n.paymentReference && x.stage === "confirmed") : null;
+          record(
+            "Ordinary booking on Safari's engine with the pilot ON (Lisburn → Newry, slow connection): no pilot card, normal price, checkout and confirmation unchanged, time reserved",
+            n.ok && n.offerCards === 0 && nEntry ? "PASS" : "FAIL",
+            n.ok ? `pay button "${n.label}" (quote £${q.json?.amount}); Smart Journey cards: ${n.offerCards}; ledger ${span(nEntry)}` : n.error,
+          );
+        } finally {
+          await wk.close().catch(() => undefined);
+        }
+      });
+
       // P7c. Response times (Colin, 17 Dec 10:01): ordinary quotes never delayed; offers quick or absent.
       await section("Response times", async () => {
         const quoteTimes = async (n) => { const out = []; for (let i = 0; i < n; i++) { const t = Date.now(); const q = await api("POST", "/quote/calculate", { body: quoteBody(D[6], "14:00") }); need(q.status === 200, `quote HTTP ${q.status}`); out.push(Date.now() - t); } return out; };
@@ -962,6 +1065,9 @@ async function main() {
       await pilotSet({ enabled: false }).catch(() => undefined);
       await api("POST", "/owner/smart-journey/offers", { owner: true, body: { enabled: false } }).catch(() => undefined);
       for (const id of jobs) await removeJob(id).catch(() => undefined);
+      // Owner-approval requests this run's fictional customers created (e.g. the shared-protection check).
+      const mine = ((await api("GET", "/owner/short-notice", { owner: true }).catch(() => ({ json: null }))).json?.bookings ?? []).filter((r) => /^Pilot Test\b/.test(String(r?.booking?.customerName ?? "")));
+      for (const r of mine) await api("POST", "/owner/short-notice/remove-from-dashboard", { owner: true, body: { reference: r.reference } }).catch(() => undefined);
       record("Staging clean-up: pilot off, offers off, rehearsal jobs removed", "INFO", `${jobs.length} jobs`);
     }
   } catch (error) {
