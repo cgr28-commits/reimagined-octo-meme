@@ -44,9 +44,8 @@ jobs:
         run: |
           set -euo pipefail
           V="$(openssl rand -hex 32)"; echo "::add-mask::$V"; echo "QM_OWNER_KEY=$V" >> "$GITHUB_ENV"
-          git worktree add -q --detach /tmp/live $GITHUB_SHA; git worktree add -q --detach /tmp/fix $GITHUB_SHA
-          cd /tmp/live
-          for f in quote-handlers smart-ops-store smart-ops-handlers smart-journey-self-check smart-journey-self-check-wiring index; do git show $LIVE:workers/addresses/src/$f.ts > workers/addresses/src/$f.ts; done
+          git worktree add -q --detach /tmp/live $GITHUB_SHA; git worktree add -q --detach /tmp/again $GITHUB_SHA; git worktree add -q --detach /tmp/fix $GITHUB_SHA
+          for D in live again; do cd /tmp/$D; for f in quote-handlers smart-ops-store smart-ops-handlers smart-journey-self-check smart-journey-self-check-wiring index; do git show $LIVE:workers/addresses/src/$f.ts > workers/addresses/src/$f.ts; done; done
           # The hourly limit is tested separately. Here it would stop the work being measured.
           sed -i 's/^export const RECORDS_PER_HOUR = 60;/export const RECORDS_PER_HOUR = 100_000;/' /tmp/fix/workers/addresses/src/quote-monitoring.ts
           grep -q 'RECORDS_PER_HOUR = 100_000' /tmp/fix/workers/addresses/src/quote-monitoring.ts
@@ -56,7 +55,7 @@ jobs:
           for TRY in 1 2 3; do npx wrangler deploy -c $CONFIG --var "PHASE:$1" --var "ROUND:$2" > /tmp/deploy-$1.txt 2>&1 && break; cat /tmp/deploy-$1.txt >&2; [ "$TRY" = 3 ] && exit 1; sleep 15; done
           grep -Eo "https://$NAME-$1\.[a-z0-9-]+\.workers\.dev" /tmp/deploy-$1.txt | head -1
           S
-          for P in live fix; do
+          for P in live again fix; do
             ln -s $GITHUB_WORKSPACE/node_modules /tmp/$P/node_modules; ln -s $GITHUB_WORKSPACE/workers/addresses/node_modules /tmp/$P/workers/addresses/node_modules
             cd /tmp/$P/workers/addresses
             ID="$(curl -fsS -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'content-type: application/json' -d "{\"title\":\"quote-monitoring-$P-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT\"}" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).result.id')"
@@ -71,4 +70,4 @@ jobs:
         if: always()
         run: |
           api() { curl -sS -X DELETE "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/$1" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).success'; }
-          for P in live fix; do echo "Worker $P deleted: $(api "workers/scripts/$NAME-$P?force=true")"; V="KV_$P"; [ -z "${!V:-}" ] || echo "Storage $P deleted: $(api "storage/kv/namespaces/${!V}")"; done
+          for P in live again fix; do echo "Worker $P deleted: $(api "workers/scripts/$NAME-$P?force=true")"; V="KV_$P"; [ -z "${!V:-}" ] || echo "Storage $P deleted: $(api "storage/kv/namespaces/${!V}")"; done

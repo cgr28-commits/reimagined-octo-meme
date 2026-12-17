@@ -5,9 +5,9 @@ import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
 import { ESTATE_VEHICLE, SALOON_VEHICLE } from "../src/lib/vehicle-selection";
 import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 
-type P = "live" | "fix";
-const BOTH: P[] = ["live", "fix"];
-const URLS: Record<P, string> = { live: process.env.QM_URL_live!, fix: process.env.QM_URL_fix! };
+type P = "live" | "again" | "fix"; // "again" is the live code a second time: how much two identical copies differ
+const BOTH: P[] = ["live", "again", "fix"];
+const URLS: Record<P, string> = { live: process.env.QM_URL_live!, again: process.env.QM_URL_again!, fix: process.env.QM_URL_fix! };
 const OWNER = process.env.QM_OWNER_KEY!;
 const sleep = (s: number) => new Promise((r) => setTimeout(r, s * 1000));
 const post = async (p: P, path: string, body: unknown, headers: Record<string, string> = {}) => {
@@ -56,13 +56,14 @@ void (async () => {
   await sleep(70);
 
   const results: Record<string, Record<P, Sample[]>> = {};
-  const add = (name: string, p: P, xs: Sample[]) => ((results[name] ??= { live: [], fix: [] })[p].push(...xs));
-  const pair = async (round: number, run: (p: P) => Promise<void>) => { for (const p of round % 2 ? [...BOTH].reverse() : BOTH) await run(p); };
+  const add = (name: string, p: P, xs: Sample[]) => ((results[name] ??= { live: [], again: [], fix: [] })[p].push(...xs));
+  const pair = async (round: number, run: (p: P) => Promise<void>) => { for (let i = 0; i < 3; i++) await run(BOTH[(i + round) % 3]!); };
   let distinct = 0;
 
   for (let i = 0; i < 12; i++) { const t = newTrip(); distinct++; await pair(i, async (p) => void (await price(p, t))); } // warm up, not counted
   for (let i = 0; i < 160; i++) { const t = newTrip(); distinct++; await pair(i, async (p) => add("one price at a time", p, [await price(p, t)])); }
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 70; i++) { const t = newTrip(); distinct++; await pair(i, async (p) => add("one price every 3 seconds", p, [await price(p, t)])); await sleep(3); }
+  for (let i = 0; i < 40; i++) {
     const t = newTrip(); distinct++;
     await pair(i, async (p) => { add("the quote form: 8 prices for one trip at once", p, await Promise.all(Array.from({ length: 8 }, (_, n) => price(p, t, 1 + (n % 4), n % 2 ? ESTATE_VEHICLE : SALOON_VEHICLE)))); });
     await sleep(0.3);
@@ -80,7 +81,7 @@ void (async () => {
     console.log(`RECORDS ${p}: ${p === "fix" ? n("smart-ops:shadow:") : old} for ${distinct} different trips; unfinished markers ${n("smart-ops:quote-open:")}`);
     if (p === "fix") { assert.ok(n("smart-ops:shadow:") >= distinct, "a trip has no record"); assert.equal(n("smart-ops:quote-open:"), 0); }
   }
-  for (let i = 0; i < 25; i++) { const t = newTrip(); await pair(i, async (p) => add("storage refusing every watch-only write", p, [await price(p, t, 2, SALOON_VEHICLE, { "X-Rehearsal-Fault": "records" })])); }
+  for (let i = 0; i < 60; i++) { const t = newTrip(); await pair(i, async (p) => add("storage refusing every watch-only write", p, [await price(p, t, 2, SALOON_VEHICLE, { "X-Rehearsal-Fault": "records" })])); }
   for (let i = 1; i <= 8; i++) {
     for (const p of BOTH) execFileSync("bash", ["/tmp/deploy.sh", p, String(i)], { stdio: "pipe" });
     const t = newTrip();
