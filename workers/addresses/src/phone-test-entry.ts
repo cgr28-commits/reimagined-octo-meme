@@ -127,6 +127,7 @@ async function staging(action: string, b: Record<string, any>, env: StagingEnv):
     for (const job of b.jobs) await saveBookingJob(kv, job);
     for (const quote of b.quotes) await saveA2aQuoteRequest(kv, quote);
     for (const booking of b.shortNotice) await saveShortNoticeBooking(kv, booking);
+    for (const k of (await kv.list({ prefix: "drive-charge-miss:" })).keys) await kv.delete(k.name); // not twice after a republish
     // Invented counts, made by the counter itself: 3 this week and 4 more this month.
     const waits: Promise<unknown>[] = [];
     for (const days of [0, 1, 3, 9, 12, 20, 25]) {
