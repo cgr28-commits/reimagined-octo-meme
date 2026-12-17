@@ -2207,6 +2207,9 @@ const MORE_GROUPS: Array<{ title: string; items: Array<{ tool: OwnerDashboardToo
       { tool: "pricing", label: "Fares & pricing", hint: "The existing pricing screen, unchanged" },
       { tool: "marketing", label: "Promo Codes & Email Marketing", hint: "10% email codes, redemptions and the marketing list" },
       { tool: "google-ads", label: "Google Ads", hint: "Ad spend and booking upload file" },
+      ...(process.env.NEXT_PUBLIC_SOCIAL_CENTRE_DASHBOARD === "1"
+        ? [{ tool: "social-media" as const, label: "Social Media Centre", hint: "Prepare, approve and plan Facebook posts" }]
+        : []),
     ],
   },
   {

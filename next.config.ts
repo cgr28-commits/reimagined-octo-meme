@@ -21,6 +21,8 @@ const nextConfig: NextConfig = {
     // Smart Journey owner dashboard: always baked in ("" unless a build sets it to "1"), so
     // production builds drop the dashboard code completely instead of checking at run time.
     NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD: process.env.NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD === "1" ? "1" : "",
+    // Social Media Centre owner panel: same rule, so production builds leave it out completely.
+    NEXT_PUBLIC_SOCIAL_CENTRE_DASHBOARD: process.env.NEXT_PUBLIC_SOCIAL_CENTRE_DASHBOARD === "1" ? "1" : "",
   },
   images: {
     unoptimized: isGithubPages,
