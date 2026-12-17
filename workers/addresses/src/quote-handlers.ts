@@ -1023,11 +1023,13 @@ export async function handleQuoteCalculateRequest(
     quoteBody.depositCash = publicDepositCashOffer(result.amount, defaultDepositCashSettings());
   }
 
-  if (env?.TRACKING_STORE) {
+  // Only a customer's own request has a ctx here: owner prices and prices made inside the Worker are not monitored.
+  if (env?.TRACKING_STORE && ctx && !ownerMode) {
     const outboundDate = String(body.outboundDate ?? schedule.outboundDate ?? "");
     const outboundTime = String(body.outboundTime ?? schedule.outboundTime ?? "");
-    const recorded = recordQuoteShadowSafely({
+    recordQuoteShadowSafely({
       store: env.TRACKING_STORE,
+      ctx,
       requested: {
         pickupLabel: pickupAddress,
         dropoffLabel: dropoffAddress,
@@ -1038,11 +1040,8 @@ export async function handleQuoteCalculateRequest(
         isFromAirport: fromAirport,
         durationMinutes: routeMetrics.durationMinutes,
       },
-      liveQuoted: true,
       liveAmountGbp: result.amount,
     });
-    // Cloudflare drops unfinished work once the customer has their answer, unless it is told to wait.
-    ctx?.waitUntil(recorded);
   }
 
   return json(quoteBody, 200, origin);

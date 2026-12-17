@@ -11,8 +11,7 @@ import { manualCommitments } from "./reservations-activation-handlers";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { offersAllowedHere, offersSwitch, type SjOffersEnv } from "./smart-journey-offers";
 import { trySendOwnerOperationalEmail, type WorkerEmailEnv } from "./worker-email";
-import { QUOTE_LEADS_LAST_AT_KEY } from "./quote-stats";
-import { lastSmartShadowAt } from "./smart-ops-store";
+import { checkQuoteMonitoring } from "./quote-monitoring";
 import { BUSINESS_MAILBOX } from "../shared/business-email";
 import {
   bookingInactive,
@@ -21,7 +20,6 @@ import {
   selfCheckHeartbeat,
   SELF_CHECK_HEARTBEAT_PATHS,
   SELF_CHECK_OWNER_PATHS,
-  SELF_CHECK_QUOTES_SINCE_KEY,
   type SelfCheckBooking,
   type SelfCheckInputs,
 } from "./smart-journey-self-check";
@@ -31,7 +29,6 @@ export type SelfCheckEnv = DriverAuthEnv &
   SjOffersEnv &
   WorkerEmailEnv & {
     TRACKING_STORE?: KVNamespace;
-    BOOKING_COUNTER?: KVNamespace;
     SMART_JOURNEY_SELF_CHECK?: string;
     /** The mode the owner has approved; anything else is reported. Default "shadow" (watch-only). */
     SMART_JOURNEY_EXPECTED_MODE?: string;
@@ -44,24 +41,6 @@ export const SELF_CHECK_CRON = "30 * * * *";
 
 export function selfCheckEnabled(env: SelfCheckEnv): boolean {
   return String(env.SMART_JOURNEY_SELF_CHECK ?? "").trim() === "1" && Boolean(env.TRACKING_STORE);
-}
-
-/** Never stops the booking checks: if it can't be read this hour, it is left out and logged. */
-async function loadQuoteMonitoring(env: SelfCheckEnv, nowMs: number): Promise<SelfCheckInputs["quoteMonitoring"]> {
-  try {
-    const store = env.TRACKING_STORE!;
-    if (!env.BOOKING_COUNTER) return undefined;
-    let watchedSince = await store.get(SELF_CHECK_QUOTES_SINCE_KEY);
-    if (!watchedSince) {
-      watchedSince = new Date(nowMs).toISOString();
-      await store.put(SELF_CHECK_QUOTES_SINCE_KEY, watchedSince);
-    }
-    const [lastQuoteAt, lastRecordAt] = await Promise.all([env.BOOKING_COUNTER.get(QUOTE_LEADS_LAST_AT_KEY), lastSmartShadowAt(store)]);
-    return { lastQuoteAt, lastRecordAt, watchedSince };
-  } catch (error) {
-    console.warn(JSON.stringify({ event: "quote_monitoring_check_failed", error: error instanceof Error ? error.name : "unknown" }));
-    return undefined;
-  }
 }
 
 async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCheckInputs, "nowMs">> {
@@ -91,7 +70,7 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
   }
   return {
     manual,
-    quoteMonitoring: await loadQuoteMonitoring(env, nowMs),
+    quoteMonitoring: await checkQuoteMonitoring(store, nowMs),
     mode: reservationsMode(env),
     expectedMode: String(env.SMART_JOURNEY_EXPECTED_MODE ?? "").trim() || "shadow",
     offers: { enabled: Boolean(switchState.enabled), allowed: offersAllowedHere(env) },

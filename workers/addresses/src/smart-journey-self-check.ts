@@ -14,7 +14,8 @@
  *   - stale_hold    a hold / request still open well after it should have lapsed;
  *   - false_clash   an entry flagged as clashing although no live entry on that driver overlaps it;
  *   - real_clash    a flagged clash that is real (two live entries on one driver overlap);
- *   - quote_monitoring  customers have been shown prices, but no quote has been recorded for a day;
+ *   - quote_monitoring  prices customers were shown are not being recorded (quote-monitoring.ts). Kept apart from
+ *                   the bookings: "not known" is reported as that, and never as normal;
  *   - estimated_duration  a booking with no stored road time, protected by a cautious estimate instead
  *                   (16 Dec 2026). Reported until the booking's real road time is recorded.
  * New discrepancies are emailed to the owner on the first hourly run that sees them: within about an
@@ -28,19 +29,17 @@
  */
 import { occupancyClaimsForBooking, ledgerKey, OWNER_DRIVER, type OccupancyClaim } from "../shared/booking-occupancy";
 import type { Reservation } from "../shared/booking-reservations";
+import type { QuoteMonitoring } from "./quote-monitoring";
 
 export const SELF_CHECK_LAST_KEY = "smart-journey:self-check:last";
 export const SELF_CHECK_HEARTBEAT_KEY = "smart-journey:self-check:heartbeat";
 export const SELF_CHECK_ALERTED_KEY = "smart-journey:self-check:alerted";
-/** When the quote-monitoring check first ran, so it never reports a gap from before then. */
-export const SELF_CHECK_QUOTES_SINCE_KEY = "smart-journey:self-check:quotes-since";
 export const SELF_CHECK_SUMMARY_KEY = "smart-journey:self-check:summary-sent";
 export const SELF_CHECK_HEARTBEAT_PATHS = new Set(["/health/smart-journey-monitor", "/api/health/smart-journey-monitor"]);
 export const SELF_CHECK_OWNER_PATHS = new Set(["/owner/smart-journey/self-check", "/api/owner/smart-journey/self-check"]);
 /** London hour the daily summary is sent (19:30, on the hourly :30 trigger). */
 export const DAILY_SUMMARY_HOUR = 19;
 const STALE_HOLD_GRACE_MS = 60 * 60_000;
-const QUOTE_MONITORING_GAP_MS = 24 * 3_600_000;
 const MISSED_RUN_MS = 26 * 3_600_000;
 const HISTORY_DAYS = 30;
 
@@ -87,6 +86,8 @@ export type SelfCheckReport = {
     falseAlerts: number;
   };
   issues: SelfCheckIssue[];
+  /** Separate from `ok`, which is about bookings and reservations, except that a gap is also an issue. */
+  quoteMonitoring?: QuoteMonitoring;
 };
 
 /** The booking fields the check reads (a subset of PaidBookingRecord). */
@@ -107,8 +108,7 @@ export type SelfCheckInputs = {
   offers: { enabled: boolean; allowed: boolean };
   bookings: SelfCheckBooking[];
   ledger: SelfCheckLedgerEntry[];
-  /** Watch-only quote records against the last price a customer was shown. Absent = it couldn't be read this hour. */
-  quoteMonitoring?: { lastQuoteAt: string | null; lastRecordAt: string | null; watchedSince: string };
+  quoteMonitoring?: QuoteMonitoring;
   /** Accepted driver per booking leg, keyed `${paymentReference}:${leg}`; absent = the owner. */
   acceptedDrivers: Map<string, string>;
   /** Owner-entered journeys (own jobs, external bookings) and the window each should hold. */
@@ -152,18 +152,8 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
       detail: `Smart Journey customer offers are ${input.offers.enabled ? "ON" : "off"} and ${input.offers.allowed ? "ALLOWED" : "not allowed"} on this server; both should be off.`,
     });
 
-  // Every price shown should leave a record within seconds, so a whole day without one means recording has stopped.
-  const q = input.quoteMonitoring;
-  if (q?.lastQuoteAt) {
-    const recordedOrWatched = Math.max(Date.parse(q.lastRecordAt ?? "") || 0, Date.parse(q.watchedSince) || 0);
-    if (Date.parse(q.lastQuoteAt) - recordedOrWatched > QUOTE_MONITORING_GAP_MS)
-      add({
-        type: "quote_monitoring",
-        key: `quote_monitoring:${q.lastRecordAt ?? "none"}`,
-        ref: "-",
-        detail: `Customers have been shown prices (last ${fmt(Date.parse(q.lastQuoteAt))}), but ${q.lastRecordAt ? `no quote has been recorded since ${fmt(Date.parse(q.lastRecordAt))}` : "no quote has ever been recorded"}. Quotes and bookings are not affected.`,
-      });
-  }
+  if (input.quoteMonitoring?.status === "gap")
+    add({ type: "quote_monitoring", key: `quote_monitoring:${new Date(nowMs).toISOString().slice(0, 10)}`, ref: "-", detail: `${input.quoteMonitoring.detail} Prices and bookings are not affected.` });
 
   const open = input.ledger.filter(isOpen);
   const bookingEntries = open.filter((r) => r.kind === "booking");
@@ -319,6 +309,7 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
       falseAlerts,
     },
     issues,
+    ...(input.quoteMonitoring ? { quoteMonitoring: input.quoteMonitoring } : {}),
   };
 }
 
@@ -334,7 +325,7 @@ const LABEL: Record<IssueType, string> = {
   false_clash: "False clash alert",
   real_clash: "Real clash",
   estimated_duration: "Journey time estimated",
-  quote_monitoring: "Quote monitoring stopped",
+  quote_monitoring: "Prices not recorded",
   check_failed: "Self-check failed",
 };
 
@@ -344,14 +335,17 @@ export function issueLine(i: SelfCheckIssue): string {
 
 export function summaryEmail(report: SelfCheckReport, missedNote?: string): { subject: string; body: string } {
   const c = report.counts;
-  const subject = report.ok ? "Smart Journey daily check: all normal" : `Smart Journey daily check: ${report.issues.length} to look at`;
+  const q = report.quoteMonitoring;
+  const unproved = q?.status === "unknown" || q?.status === "unconfirmed";
+  const subject = report.ok ? `Smart Journey daily check: ${unproved ? "bookings normal, quote monitoring not confirmed" : "all normal"}` : `Smart Journey daily check: ${report.issues.length} to look at`;
   const lines = [
-    report.ok ? "All normal." : `${report.issues.length} thing${report.issues.length === 1 ? "" : "s"} to look at:`,
+    report.ok ? (unproved ? "Bookings and reservations are normal. Quote monitoring is not confirmed." : "All normal.") : `${report.issues.length} thing${report.issues.length === 1 ? "" : "s"} to look at:`,
     ...report.issues.map(issueLine),
     "",
     `Mode: ${report.mode} (watch-only). Customer offers: ${report.offers.enabled ? "ON" : "off"}${report.offers.allowed ? ", ALLOWED" : ", not allowed"}.`,
     `Active bookings: ${c.activeBookings}. Journeys checked: ${c.legsChecked}. Live reservations: ${c.liveEntries}.`,
     `Clash flags: ${c.flaggedClashes} (real ${c.realClashes}, false alerts ${c.falseAlerts}).`,
+    ...(q ? [`Quote monitoring: ${q.detail}${q.recorded === undefined ? "" : ` Recorded ${q.atLeast ? "at least " : ""}${q.recorded}, not recorded ${q.atLeast ? "at least " : ""}${q.lost} since ${fmt(Date.parse(q.watchedSince!))} (14 days at most).`}`] : []),
     ...(missedNote ? ["", missedNote] : []),
     "",
     `Checked at ${fmt(Date.parse(report.ranAt))} UK time, automatically on Cloudflare. Read-only: nothing was changed.`,

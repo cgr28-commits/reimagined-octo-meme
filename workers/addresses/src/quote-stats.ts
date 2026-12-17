@@ -7,7 +7,7 @@ import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 
 const QUOTE_LEADS_TOTAL_KEY = "quote_leads_total";
 const QUOTE_LEADS_DEDUPED_KEY = "quote_leads_deduped_total";
-export const QUOTE_LEADS_LAST_AT_KEY = "quote_leads_last_at";
+const QUOTE_LEADS_LAST_AT_KEY = "quote_leads_last_at";
 const NEXT_BOOKING_REF_KEY = "next_booking_ref";
 
 export type QuoteStatsEnv = DriverAuthEnv & DriveChargeMonitorEnv & {
