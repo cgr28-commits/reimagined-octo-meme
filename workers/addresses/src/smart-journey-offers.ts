@@ -32,7 +32,7 @@ import { bestSmartJourneyOffer, driveKeyOf, priceSmartJourneyLeg, vehicleClassOf
 import { bytesToBase64Url, base64UrlToBytes, hmacSha256, timingSafeEqual, verifyQuoteReceipt, type QuoteReceiptClaims } from "./quote-receipt";
 import { resolveProtectedQuoteRoute } from "./quote-handlers";
 import { corridorEligibility, corridorPilotLive } from "../shared/smart-journey-corridor";
-import { readCorridorPilot, recordPilotOffer } from "./smart-journey-pilot";
+import { readCorridorPilot, recordPilotOffer, type PilotOfferEvent } from "./smart-journey-pilot";
 import { buildOwnerDiary, readPricing, routesFor, smartJourneyActivated, type SmartJourneyDeps, type SmartJourneyEnv } from "./smart-journey-handlers";
 import { budgetedRoutes, within, type RouteBudgetStats } from "./smart-journey-route-budget";
 import type { SjRouteProvider } from "../shared/smart-journey-core";
@@ -177,6 +177,8 @@ export type OfferDeps = SmartJourneyDeps & {
   newOfferId?: () => string;
   /** Tests only: the corridor rule (production always uses corridorEligibility). */
   corridorEligibility?: typeof corridorEligibility;
+  /** Tests only: where pilot report records are stored (production: the main store). */
+  reportStore?: KVNamespace;
   /** Tests only: the road service behind the speed budget (production: the routing services). */
   innerRoutes?: SjRouteProvider;
   /** Tests only: the owner's pricing settings (production reads the live settings). */
@@ -222,7 +224,8 @@ export function shownTransferGbp(r: Pick<QuoteReceiptClaims, "transferAmountGbp"
  * Offer speed budget (17 Dec 2026). The normal quote is shown before this runs and never waits for it; these
  * limits keep the optional offer quick, and anything slower simply means "no offer".
  */
-export const SJ_OFFER_BUDGET = { locateMs: 2500, routesDeadlineMs: 3500, routeCallMs: 2500, totalMs: 6000 } as const;
+export const SJ_OFFER_BUDGET = { locateMs: 2500, routesDeadlineMs: 3500, routeCallMs: 2500, totalMs: 6000, recordMs: 1000 } as const;
+type InnerResult = { offer: SjCustomerOffer | null; reason: string; event?: PilotOfferEvent };
 export type SjOfferTiming = { totalMs: number; phase?: string; marks?: Record<string, number>; locateMs?: number; diaryMs?: number; matchMs?: number; routes?: RouteBudgetStats };
 
 export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps = {}): Promise<{ offer: SjCustomerOffer | null; reason: string; timing?: SjOfferTiming }> {
@@ -230,13 +233,22 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
   const timing: SjOfferTiming = { totalMs: 0 };
   // The whole lookup is time-boxed too: whatever step is slow, the answer is "no offer" within the budget, and
   // the timing says which step it was (owner key only).
-  const out = await within(findSmartJourneyOfferInner(env, quoteReceipt, deps, t0, timing), SJ_OFFER_BUDGET.totalMs, { offer: null, reason: "budget" });
+  const found = await within(findSmartJourneyOfferInner(env, quoteReceipt, deps, t0, timing), SJ_OFFER_BUDGET.totalMs, { offer: null, reason: "budget" } as InnerResult);
+  if (found.reason === "budget") console.warn(`[smart-journey] offer lookup over budget in phase ${timing.phase ?? "?"}: ${JSON.stringify(timing.marks ?? {})}`);
+  // The pilot report records an offer ONLY here, after the search finished in time and just before the offer is
+  // returned to the customer (17 Dec 2026): a search that ran out of time — even one that finishes later in the
+  // background — can never record an offer the customer didn't receive. If the record can't be stored quickly,
+  // the offer is not shown either, so the report and what customers saw always match.
+  let out: { offer: SjCustomerOffer | null; reason: string } = { offer: found.offer, reason: found.reason };
+  if (found.offer && found.event) {
+    const stored = await within(recordPilotOffer(deps.reportStore ?? env.TRACKING_STORE, found.event), SJ_OFFER_BUDGET.recordMs, false);
+    if (!stored) out = { offer: null, reason: "report_unavailable" };
+  }
   timing.totalMs = Date.now() - t0;
-  if (out.reason === "budget") console.warn(`[smart-journey] offer lookup over budget in phase ${timing.phase ?? "?"}: ${JSON.stringify(timing.marks ?? {})}`);
   return { ...out, timing };
 }
 
-async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps, t0: number, timing: SjOfferTiming): Promise<{ offer: SjCustomerOffer | null; reason: string }> {
+async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps, t0: number, timing: SjOfferTiming): Promise<InnerResult> {
   timing.marks = {};
   const mark = (phase: string) => {
     timing.phase = phase;
@@ -402,7 +414,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     const passengerMiles = m.routes?.passenger.miles ?? 0;
     const emptyMiles = m.routes?.withoutPassenger.miles ?? 0;
     mark("report");
-    await recordPilotOffer(env.TRACKING_STORE, {
+    const event: PilotOfferEvent = {
       offerId: claims.id,
       at: now.toISOString(),
       pickupDate: claims.pickupDate,
@@ -416,9 +428,10 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       extraMiles: m.extraMiles ?? 0,
       emptyMilesCovered: Math.round(Math.min(passengerMiles, emptyMiles) * 10) / 10,
       contributionGbp: priced.contributionGbp,
-    });
+    };
     return {
       reason: "offer",
+      event,
       offer: {
         token: await signOffer(claims, secret),
         priceGbp: claims.priceGbp,

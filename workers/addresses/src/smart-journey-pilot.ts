@@ -58,12 +58,17 @@ export type PilotOfferEvent = {
   contributionGbp: number;
 };
 
-export async function recordPilotOffer(store: KVNamespace | undefined, event: PilotOfferEvent): Promise<void> {
-  if (!store) return;
+/**
+ * Stores one pilot offer for the report. Returns true only if it was stored. (17 Dec 2026: the offer is shown to
+ * the customer only when this succeeds, so the report always matches the offers customers actually received.)
+ */
+export async function recordPilotOffer(store: KVNamespace | undefined, event: PilotOfferEvent): Promise<boolean> {
+  if (!store) return false;
   try {
     await store.put(`${EVENTS_PREFIX}${event.pickupDate}:${event.offerId}`, JSON.stringify(event), { expirationTtl: EVENT_TTL });
+    return true;
   } catch {
-    // Reporting never blocks an offer.
+    return false;
   }
 }
 
