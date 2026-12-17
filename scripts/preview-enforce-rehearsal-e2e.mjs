@@ -528,7 +528,7 @@ async function main() {
   const noPage = (p) => !p.ok && (p.refused || p.request);
   const amend = async (paymentReference, customerEmail, change) => {
     const r = await api("POST", "/paid-bookings/amend-schedule", { body: { paymentReference, customerEmail, ...change } });
-    return { status: r.status, accepted: r.status === 200 && r.json?.ok === true && r.json?.preview !== true, reason: String(r.json?.reason ?? r.json?.error ?? "").slice(0, 140) };
+    return { status: r.status, accepted: r.status === 200 && r.json?.ok === true && r.json?.preview !== true, refusedForTime: r.status === 409 && r.json?.reason === "reservation_unavailable", reason: String(r.json?.reason ?? r.json?.error ?? "").slice(0, 140), message: String(r.json?.message ?? "").slice(0, 160) };
   };
   const amendText = (a) => (a ? (a.accepted ? "accepted" : `not accepted (HTTP ${a.status} ${a.reason})`) : "not run");
 
@@ -617,6 +617,13 @@ async function main() {
     }
   };
 
+  /** Why the older availability check sends a time to the owner (diagnosis only; nothing changes). */
+  const whyOwner = async (day, time) => {
+    const r = await api("POST", "/owner/smart-ops/evaluate", { owner: true, body: { tripDate: day, tripTime: time, pickupLabel: CITY.label, dropoffLabel: NEWRY.label, pickupLat: CITY.lat, pickupLng: CITY.lng, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, vehicle: "Saloon" } });
+    const d = r.json ?? {};
+    const pick = (o) => (o && typeof o === "object" ? Object.fromEntries(Object.entries(o).filter(([k]) => /status|reason|available|blocked|request|conflict|clash|explan|decision/i.test(k)).map(([k, v]) => [k, typeof v === "object" ? JSON.stringify(v).slice(0, 160) : v])) : {});
+    return `evaluate HTTP ${r.status}: ${JSON.stringify(pick(d.decision ?? d.availability ?? d)).slice(0, 420)}`;
+  };
   const section = async (name, fn) => {
     try {
       await fn();
@@ -770,6 +777,24 @@ async function main() {
       record("Payment failure: the retry with a good test card is confirmed and the hold becomes the booking's reservation", retry.ok && fEntry ? "PASS" : "FAIL", retry.ok ? `ledger: ${span(fEntry)}` : retry.error);
     });
 
+    // 7b. Interrupted payment: the customer closes the browser in the middle of paying, then comes back.
+    await section("Interrupted payment", async () => {
+      const I = await openPage(D[2], "10:00", "I");
+      need(I.ok, `page: ${describe(I)}`);
+      const { context } = await newContext(browser, server, phoneModel);
+      const page = await context.newPage();
+      await page.goto(`${LIVE_SITE}/pay/card/?checkout=${encodeURIComponent(I.checkoutId)}`);
+      const card = await page.locator("[data-stripe-pay]").first().waitFor({ state: "attached", timeout: 45_000 }).then(() => findCardFrame(page)).catch(() => null);
+      if (card) await typeInto(card, NUMBER_FIELD, TEST_CARD.number).catch(() => undefined);
+      await context.close(); // gone mid-payment
+      await sleep(3000);
+      const during = (await claimsOn(D[2])).filter((r) => r.checkoutId === I.checkoutId);
+      const other = await openPage(D[2], "10:00", "I-other");
+      const resumed = await payPage(I.checkoutId, "i-resume");
+      const iEntry = resumed.ok ? await entryOf(D[2], resumed.paymentReference) : null;
+      record("Interrupted payment: closing the browser mid-payment keeps the time held (others refused); returning to the same page and paying confirms it", during.some((r) => r.stage === "held") && noPage(other) && resumed.ok && iEntry ? "PASS" : "FAIL", `hold during: ${during.map((r) => r.stage).join(", ") || "none"}; other customer: ${describe(other)}; resumed: ${resumed.ok ? `confirmed, ${span(iEntry)}` : resumed.error}`);
+    });
+
     // 8. Cancellation frees the time.
     await section("Cancellation", async () => {
       const K = await openPage(D[7], "10:00", "K");
@@ -780,6 +805,7 @@ async function main() {
       await sleep(4000);
       const kEntries = (await claimsOn(D[7])).filter((r) => r.paymentReference === payK.paymentReference);
       const after = await openPage(D[7], "10:00", "K-other-after");
+      if (!after.ok) record("Diagnosis: why the older check still sent the next customer to the owner after the cancellation", "INFO", await whyOwner(D[7], "10:00"));
       record("Cancellation: before it the time gives others no payment page; the owner's cancellation releases it; afterwards a new customer gets a page", noPage(blocked) && cancel.status === 200 && kEntries.every((r) => r.stage === "released") && after.ok ? "PASS" : "FAIL", `before: ${describe(blocked)}; cancel HTTP ${cancel.status}; booking's entries: ${kEntries.map((r) => r.stage).join(", ")}; after: ${describe(after)}`);
     });
 
@@ -804,11 +830,22 @@ async function main() {
       const mAfter = (await claimsOn(D[8])).filter((r) => r.paymentReference === payM2.paymentReference && r.stage === "confirmed");
       record(
         "Amendment into a time another paid booking has (07:00 → 16:00, first amendment): what enforcement does",
-        intoTaken.accepted ? "FAIL" : "PASS",
+        intoTaken.refusedForTime && mAfter.length === 1 && londonTime(mAfter[0].startMs + 30 * 60_000) === "07:00" && !mAfter[0].conflict ? "PASS" : "FAIL",
         intoTaken.accepted
-          ? `ACCEPTED: customer amendments are not checked against the ledger before saving, so enforcement does not stop a double booking made by an amendment (the ledger marks it as a conflict: ${mAfter.map((r) => (r.conflict ? "conflict" : "no conflict")).join(", ") || "no entry"})`
-          : `refused: ${amendText(intoTaken)}`,
+          ? `ACCEPTED (double booking): ${mAfter.map((r) => (r.conflict ? "conflict" : "no conflict")).join(", ") || "no entry"}`
+          : `refused with "${intoTaken.message}"; the booking still holds ${mAfter.map(span).join("; ") || "nothing"}`,
       );
+      // Simultaneous amendments: two bookings move into the same free slot in the same second.
+      const S1 = await openPage(D[3], "08:00", "SA1");
+      const S2 = await openPage(D[3], "18:00", "SA2");
+      const payS1 = S1.ok ? await payPage(S1.checkoutId, "sa1") : { ok: false };
+      const payS2 = S2.ok ? await payPage(S2.checkoutId, "sa2") : { ok: false };
+      if (payS1.ok && payS2.ok) {
+        const [r1, r2] = await Promise.all([amend(payS1.paymentReference, S1.email, { tripTime: "13:00" }), amend(payS2.paymentReference, S2.email, { tripTime: "13:00" })]);
+        await sleep(4000);
+        const at10 = (await claimsOn(D[3])).filter((r) => r.stage === "confirmed" && londonTime(r.startMs + 30 * 60_000) === "13:00");
+        record("Simultaneous amendments: two customers moving into the same free time in the same second → exactly one accepted, one refused, never both", [r1, r2].filter((x) => x.accepted).length === 1 && [r1, r2].filter((x) => x.refusedForTime).length === 1 && at10.length === 1 && !at10.some((r) => r.conflict) ? "PASS" : "FAIL", `first: ${amendText(r1)}; second: ${amendText(r2)}; confirmed entries at 13:00: ${at10.length}, conflicts: ${at10.filter((r) => r.conflict).length}`);
+      } else record("Simultaneous amendments could not be set up", "FAIL", `${describe(S1)} / ${describe(S2)}`);
     });
 
     // 10. The owner's own edit (Owner Dashboard → Edit booking), including an airport collection delayed by a late flight.
@@ -827,6 +864,7 @@ async function main() {
       const payOther = other.ok ? await payPage(other.checkoutId, "air-other") : { ok: false, error: describe(other) };
       // Flight delayed: the owner moves the collection later (never earlier, never touching the flight arrival record).
       const delay1 = await api("POST", "/paid-bookings/edit", { owner: true, body: { paymentReference: payE.paymentReference, tripTime: "15:00", keepAgreedFare: true } });
+      // (14:00 → 15:00 still overlaps 14:00, so 14:00 is correctly not free yet; 07:30 earlier in the day is.)
       await sleep(4000);
       const after1 = await entryOf(D[9], payE.paymentReference);
       const len1 = after1 ? Math.round((after1.endMs - after1.startMs) / 60_000) : null;
@@ -835,13 +873,18 @@ async function main() {
         delay1.status === 200 && after1 && londonTime(after1.startMs + 30 * 60_000) === "15:00" && len1 === len0 ? "PASS" : "FAIL",
         `edit HTTP ${delay1.status}; before: ${span(before)}; after: ${span(after1)}`,
       );
-      const freed = await openPage(D[9], "14:00", "AIR-freed");
-      record("After the delay the original time is free again for another customer", freed.ok || freed.status === 200 ? "PASS" : "FAIL", describe(freed));
+      const freed = await openPage(D[9], "07:30", "AIR-morning");
+      record("After the delay an unrelated earlier time that day is bookable (the delay did not block the whole day)", freed.ok ? "PASS" : "FAIL", freed.ok ? describe(freed) : `${describe(freed)}; ${await whyOwner(D[9], "07:30")}`);
       if (payOther.ok) {
         const delay2 = await api("POST", "/paid-bookings/edit", { owner: true, body: { paymentReference: payE.paymentReference, tripTime: "17:00", keepAgreedFare: true } });
         await sleep(4000);
         const after2 = (await claimsOn(D[9])).filter((r) => r.paymentReference === payE.paymentReference && r.stage === "confirmed");
         record("A further delay into another booking's time (15:00 → 17:00): the owner's edit is saved (owner decision) and the ledger flags the clash for the owner", delay2.status === 200 && after2.some((r) => r.conflict) ? "PASS" : "INFO", `edit HTTP ${delay2.status}; ledger: ${after2.map((r) => `${span(r)}${r.conflict ? " CONFLICT flagged" : " no conflict flag"}`).join("; ")}`);
+        // And when a delayed collection moves far enough, the old time is genuinely free again.
+        const delay3 = await api("POST", "/paid-bookings/edit", { owner: true, body: { paymentReference: payE.paymentReference, tripTime: "20:30", keepAgreedFare: true } });
+        await sleep(4000);
+        const freedAfter = await openPage(D[9], "14:00", "AIR-freed");
+        record("After a long delay (to 20:30) the original 14:00 is free again for another customer", delay3.status === 200 && freedAfter.ok ? "PASS" : "FAIL", freedAfter.ok ? describe(freedAfter) : `${describe(freedAfter)}; ${await whyOwner(D[9], "14:00")}`);
       }
     });
 
@@ -871,9 +914,10 @@ async function main() {
       const ownerFree = await openPage(D[10], "10:00", "G-owner-free");
       record(
         "Reassignment: until the other driver accepts, the owner's time stays reserved (a new customer is refused); once accepted, the job moves to that driver and the owner can take another booking at that time",
-        pending && noPage(ownerStillBlocked) && acc?.status === 200 && accepted && accepted.driver !== pending.driver ? (ownerFree.ok ? "PASS" : "INFO") : "FAIL",
+        pending && noPage(ownerStillBlocked) && acc?.status === 200 && accepted && accepted.driver !== pending.driver && ownerFree.ok ? "PASS" : "FAIL",
         `offered: HTTP ${as.status}; ledger before: ${span(pending)}; new customer while pending: ${describe(ownerStillBlocked)}; accepted: HTTP ${acc?.status}; ledger after: ${span(accepted)}; new customer after: ${describe(ownerFree)}`,
       );
+      if (!ownerFree.ok) record("Diagnosis: why the older check still sent a customer to the owner after the job went to another driver", "INFO", await whyOwner(D[10], "10:00"));
       // Taking it back after the owner's own 10:00 was booked by someone else: must not double-book silently.
       const payFree = ownerFree.ok ? await payPage(ownerFree.checkoutId, "g-owner-free") : { ok: false };
       const back = await api("POST", "/driver/deassign", { owner: true, body: { token: job.token } });
@@ -914,14 +958,16 @@ async function main() {
       await waitFor("the working ledger", async () => (await ledgerStatus(D[11])) === 200);
       const pass = await api("POST", "/owner/reservations/activation", { owner: true, body: { dryRun: false } });
       await sleep(3000);
-      const lEntry = await entryOf(D[11], payL.paymentReference);
-      record("After recovery, the protection pass records the amended booking at its new time", pass.status === 200 && lEntry && londonTime(lEntry.startMs + 30 * 60_000) === "13:00" ? "PASS" : "FAIL", `activation HTTP ${pass.status}; ledger: ${span(lEntry)}`);
+      const lLive = (await claimsOn(D[11])).filter((r) => r.paymentReference === payL.paymentReference && r.stage !== "released" && r.stage !== "invalidated");
+      record("After recovery, the protection pass records the amended booking at its new time and releases the stale old time", pass.status === 200 && lLive.length === 1 && londonTime(lLive[0].startMs + 30 * 60_000) === "13:00" ? "PASS" : "FAIL", `activation HTTP ${pass.status} (stale released: ${pass.json?.paidBookings?.staleReleased ?? 0}); live entries for the booking: ${lLive.map(span).join("; ") || "none"}`);
     });
 
     // 14. EMERGENCY ROLLBACK: enforce → watch-only, timed from the start of the deploy.
     await section("Emergency rollback", async () => {
       need((await modeNow()) === "enforce", "not enforced before the rollback");
       const refusedBefore = await openPage(D[0], "10:00", "R-before");
+      // A customer is part-way through paying when the rollback happens.
+      const inflight = await openPage(D[1], "16:00", "R-inflight");
       const t0 = Date.now();
       await deploy("shadow"); // includes a 30-second settle
       await waitFor("watch-only after rollback", async () => (await modeNow()) === "shadow", 240_000);
@@ -935,9 +981,12 @@ async function main() {
         `before: ${describe(refusedBefore)}; after: ${describe(afterRollback)}; existing booking still reserved: ${span(paid)}; prices enforced ${JSON.stringify(enforcedPrices)} vs watch-only ${JSON.stringify(shadowPrices)}`,
       );
       // After rollback an unpaid hold no longer blocks anyone (watch-only only records it).
-      const U = await openPage(D[3], "10:00", "U-hold");
-      const U2 = U.ok ? await openPage(D[3], "10:00", "U-second") : null;
+      const U = await openPage(D[5], "18:00", "U-hold");
+      const U2 = U.ok ? await openPage(D[5], "18:00", "U-second") : null;
       record("After rollback, an unpaid page no longer refuses a second customer (watch-only records, never blocks)", U.ok && U2?.ok ? "PASS" : "FAIL", `first: ${describe(U)}; second: ${U2 ? describe(U2) : "not run"}`);
+      const payInflight = inflight.ok ? await payPage(inflight.checkoutId, "r-inflight") : { ok: false, error: describe(inflight) };
+      const inflightEntry = payInflight.ok ? await entryOf(D[1], payInflight.paymentReference) : null;
+      record("A payment page opened just before the rollback is still paid and confirmed afterwards, with its time recorded", payInflight.ok && inflightEntry ? "PASS" : "FAIL", payInflight.ok ? span(inflightEntry) : payInflight.error);
       record("Rollback time", "INFO", `${seconds} s from starting the deploy to six consecutive watch-only answers (includes a fixed 30-second settle)`);
     });
   } catch (error) {

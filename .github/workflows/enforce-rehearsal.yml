@@ -43,6 +43,7 @@ jobs:
           npx tsx scripts/check-booking-reservations.ts
           npx tsx scripts/check-smart-journey-self-check.ts
           npx tsx scripts/check-smart-journey-stage2c.ts
+          npx tsx scripts/check-enforcement-fixes.ts
       - name: Staging configs (enforce, watch-only, enforce with a failing ledger)
         env:
           BESPOKE_PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
