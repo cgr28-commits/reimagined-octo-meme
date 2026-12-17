@@ -187,7 +187,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
     name: "George Best Belfast City Airport",
     shortName: "Belfast City Airport",
     title: "Belfast City Airport Taxi & Transfers",
-    seoTitle: "Belfast City Airport Taxi (George Best BHD) | Fixed Fares",
+    seoTitle: "Belfast City Airport Taxi | George Best Airport Transfers",
     metaDescription:
       "Fixed-fare taxi to or from George Best Belfast City Airport. Instant online quote, secure booking, 100% refund if you cancel 24+ hours before pickup.",
     intro:
