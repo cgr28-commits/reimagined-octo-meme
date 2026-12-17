@@ -25,6 +25,7 @@ export async function updatedConfirmationStillCurrent(store: KVNamespace, ref: s
   const amendmentId = ref.slice(at + 1);
   const record = await getPaidBookingForRecheck(store, paymentReference);
   if (!record) return { ok: false, reason: "booking not found" };
+  if (record.operationalStatus === "unsuccessful_pickup") return { ok: false, reason: "booking closed" };
   if (record.cancelledAt || record.status === "cancelled" || record.status === "refunded") return { ok: false, reason: "booking cancelled" };
   const latest = record.amendmentHistory?.at(-1)?.amendmentId;
   if (amendmentId && latest && latest !== amendmentId) return { ok: false, reason: "superseded by a newer amendment" };

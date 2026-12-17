@@ -1,4 +1,6 @@
+import { routeFieldsAfterAddressChange } from "./route-remeasure";
 import { removeFlightyFlightEvents, resyncFlightyFlightEvents } from "./flighty-calendar";
+import { claimConfirmationResendWindow, CONFIRMATION_RESENT_RECENTLY_MESSAGE, type ResendWindowEnv } from "./confirmation-resend-window";
 import { calendarEventIdsForEdit } from "../shared/refund-leg-cancel";
 /**
  * Owner-only paid booking edit + automatic updated confirmation email.
@@ -51,6 +53,7 @@ import {
   saveTrackingJob,
   trackingStoreConfigured,
 } from "./tracking-store";
+import { syncReturnLegTrackingJob } from "./return-leg-sync";
 import { type WorkerEmailEnv } from "./worker-email";
 import {
   sendUpdatedConfirmationForPaymentReference,
@@ -62,6 +65,8 @@ type Env = DriverAuthEnv &
     TRACKING_STORE?: KVNamespace;
     GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON?: string;
     GOOGLE_CALENDAR_ID?: string;
+    GOOGLE_PLACES_API_KEY?: string;
+    GETADDRESS_API_KEY?: string;
   };
 
 const FARE_SENSITIVE_FIELDS = new Set<string>(MATERIAL_REPRICE_FIELDS);
@@ -304,6 +309,9 @@ export async function handlePaidBookingEditRequest(
   if (existing.status === "refunded" || existing.status === "cancelled") {
     return jsonResponse({ error: "Refunded bookings cannot be edited." }, 409, origin);
   }
+  if (existing.operationalStatus === "unsuccessful_pickup") {
+    return jsonResponse({ error: "This booking was closed as an unsuccessful pickup. Its details are kept as evidence and cannot be edited." }, 409, origin);
+  }
 
   if (trackingStoreConfigured(env.TRACKING_STORE)) {
     const token = existing.trackingToken?.trim();
@@ -458,11 +466,16 @@ export async function handlePaidBookingEditRequest(
     };
   }
 
+  // A changed address gets its road time measured again (or cleared), so reservations never keep the
+  // old route's journey time.
+  const routePatch = await routeFieldsAfterAddressChange(env, existing, { pickupLabel: fields.pickupLabel, dropoffLabel: fields.dropoffLabel });
+
   const updated = await updatePaidBookingFields(
     env.TRACKING_STORE,
     paymentReference,
     {
       ...fields,
+      ...routePatch,
       ...moneyPatch,
       amendmentHistory: [...(existing.amendmentHistory ?? []), amendmentEvent],
     },
@@ -475,6 +488,13 @@ export async function handlePaidBookingEditRequest(
   if (!updated) {
     return jsonResponse({ error: "Could not update booking" }, 500, origin);
   }
+
+  // Shared reservations (Stage 2c): the owner's own change of date, time or route updates the
+  // ledger, as a customer's amendment does: the old time is released and the new time recorded.
+  // A new time that clashes with another booking is still saved; the owner is alerted. Never blocks.
+  await import("./booking-reservations-wiring")
+    .then(({ bookingChanged }) => bookingChanged(env as never, existing, updated))
+    .catch(() => undefined);
 
   const warnings: string[] = [];
   const fareMayNeedManualAdjustment = fareSensitive && keepAgreed;
@@ -516,6 +536,14 @@ export async function handlePaidBookingEditRequest(
       if (job.tripDate !== prevDate) {
         await reindexTrackingJobDate(env.TRACKING_STORE, job.token, prevDate, job.tripDate);
       }
+    }
+    // The return leg has its own tracking record: keep it on the booking's return date and in step
+    // with the changes made here (it used to stay on the old date).
+    const returnLeg = await syncReturnLegTrackingJob(env.TRACKING_STORE, existing, updated, job);
+    const returnChangedHere =
+      existing.returnDate !== updated.returnDate || existing.returnTime !== updated.returnTime;
+    if (returnLeg.status === "skipped" && returnChangedHere && updated.returnJourney && returnLeg.reason !== "one-way booking") {
+      warnings.push(`Return journey's driver record not moved: ${returnLeg.reason}.`);
     }
   }
 
@@ -713,6 +741,16 @@ export async function handlePaidBookingSendUpdatedConfirmationRequest(
     return jsonResponse(
       { error: "That booking was cancelled or refunded — confirmation not resent." },
       400,
+      origin,
+    );
+  }
+
+  // Owner manual resend: rolling 2-minute window per booking (PR #1207 review). Amendment
+  // confirmations are sent elsewhere and are never held back by this.
+  if ((await claimConfirmationResendWindow(env as ResendWindowEnv, record.paymentReference)) === "recent") {
+    return jsonResponse(
+      { error: CONFIRMATION_RESENT_RECENTLY_MESSAGE, code: "resent_recently", paymentReference: record.paymentReference, customerEmailSent: false },
+      409,
       origin,
     );
   }

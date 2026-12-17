@@ -19,6 +19,8 @@ export type ServedAirport = {
   postalCode: string | null;
   /** Query matchers — keep Dublin requiring explicit “airport” / DUB */
   patterns: RegExp[];
+  /** Other names customers may be part-way through typing (matched from the start). */
+  suggestionAliases?: readonly string[];
 };
 
 /**
@@ -36,6 +38,7 @@ export const SERVED_AIRPORTS: readonly ServedAirport[] = [
     lng: -6.2158,
     countryCode: "GB",
     postalCode: "BT29 4AB",
+    suggestionAliases: ["Belfast Airport", "Belfast Intl", "Belfast Aldergrove", "Airport Belfast International"],
     patterns: [
       /belfast international/i,
       /\baldergrove\b/i,
@@ -53,6 +56,7 @@ export const SERVED_AIRPORTS: readonly ServedAirport[] = [
     lng: -5.8724,
     countryCode: "GB",
     postalCode: "BT3 9JH",
+    suggestionAliases: ["Belfast George Best Airport", "City Airport Belfast"],
     patterns: [
       /belfast city airport/i,
       /george best belfast city/i,
@@ -158,7 +162,7 @@ export function matchServedAirportSuggestions(
       : CORE_MANAGE_BOOKING_AIRPORTS) as ServedAirportCode[],
   );
 
-  const q = trimmed.toLowerCase();
+  const q = trimmed.toLowerCase().replace(/\s+/g, " ");
   const out: ServedAirportSuggestion[] = [];
 
   for (const airport of SERVED_AIRPORTS) {
@@ -178,14 +182,16 @@ export function matchServedAirportSuggestions(
     } else {
       const softHit =
         haystack.includes(q) ||
-        airport.name.toLowerCase().startsWith(q) ||
-        airport.label.toLowerCase().startsWith(q) ||
-        (q.includes("belfast") &&
+        (airport.suggestionAliases ?? []).some((alias) => alias.toLowerCase().startsWith(q)) ||
+        // A query that names the airport outright, with extra words ("Belfast intl airport", "Belfast City
+        // Airport arrivals"). "Belfast City Hall", "Belfast City Hospital" or "Airport Road" never match (#1027).
+        (/\bbelfast\b/.test(q) &&
           airport.code === "BFS" &&
-          (q.includes("int") || q.includes("alder") || q.includes("air"))) ||
-        (q.includes("belfast") &&
+          (/\bintl\b/.test(q) || (/\bairport\b/.test(q) && /\b(int|international|aldergrove)/.test(q)))) ||
+        (/\bbelfast\b/.test(q) &&
           airport.code === "BHD" &&
-          (q.includes("city") || q.includes("george")));
+          /\bairport\b/.test(q) &&
+          /\b(city|george)\b/.test(q));
       if (!patternHit && !softHit) continue;
     }
 

@@ -81,7 +81,9 @@ import { isApiNotApprovedError, ownerGoogleAdsPaidConversionLabel } from "@/lib/
 import { fetchOwnerBookingJobs } from "@/lib/booking-jobs-api";
 import type { BookingJobRecord } from "../../shared/booking-job";
 import type { RefundIssueResponse } from "@/lib/refund-api";
-import { markBookingRefundedExternally } from "@/lib/refund-api";
+import RefundProgressNote, { REFUND_NOTE_COLOURS } from "@/components/RefundProgressNote";
+import { markBookingRefundedExternally, refundSentLabel } from "@/lib/refund-api";
+import { refundProgressLabel } from "../../shared/refund-status";
 import {
   ensurePaidBookingTracking,
   postJourneyAction,
@@ -193,6 +195,8 @@ function arrivalNotificationLabel(booking: OwnerPaidBookingSummary): string {
 }
 
 function paymentStatusLabel(booking: OwnerPaidBookingSummary): string {
+  const progress = refundProgressLabel(booking.refundProgress);
+  if (progress) return progress;
   switch (booking.status) {
     case "refunded":
       return "Refunded + cancelled";
@@ -1186,6 +1190,7 @@ export default function OwnerPaidBookingsPanel({
                 typeof result.cumulativeRefunded === "number"
                   ? result.cumulativeRefunded
                   : entry.amountRefunded,
+              refundProgress: result.refundProgress ?? entry.refundProgress,
               sharingActive: result.cancelBooking ? false : entry.sharingActive,
               journeyStatus: result.cancelBooking ? "completed" : entry.journeyStatus,
             }
@@ -1201,7 +1206,7 @@ export default function OwnerPaidBookingsPanel({
             ? "Marked refunded externally (no SumUp call)"
             : "Action completed",
       result.refundAmountValue && result.refundAmountValue > 0 && result.sumUpRefunded
-        ? `refund ${result.refundAmount}`
+        ? refundSentLabel(result)
         : result.sumUpRefunded === false
           ? "no SumUp / payment API"
           : "no SumUp refund",
@@ -1521,7 +1526,10 @@ export default function OwnerPaidBookingsPanel({
       (displayLeg === "outbound"
         ? Boolean(booking.outboundCancelledAt?.trim())
         : Boolean(booking.returnCancelledAt?.trim()));
-    const isClosed = isOperationallyCancelled(booking.status) || thisLegCancelled;
+    /** Closed as an unsuccessful pickup: its own outcome, never "Cancelled" or "Completed". */
+    const unsuccessfulPickup = (booking.unsuccessfulPickups ?? []).find((m) => m.leg === displayLeg);
+    const anyUnsuccessfulPickup = Boolean(booking.unsuccessfulPickups?.length);
+    const isClosed = isOperationallyCancelled(booking.status) || thisLegCancelled || Boolean(unsuccessfulPickup);
     const isCompleted = thisLegCompleted;
     const isActiveCard = !options?.compact && !isClosed && thisLegActive;
     const paymentStatusKey = String(booking.status || "");
@@ -1555,9 +1563,12 @@ export default function OwnerPaidBookingsPanel({
           ? paidNum
           : 0;
     const remainingNum = remainingRefundableBalance(paidNum, refundedNum);
+    // After an unsuccessful pickup, refunds are decided and sent from the incident.
     const canRefundOrCancel =
-      !isOperationallyCancelled(booking) || remainingNum > 0.001;
-    const showMarkExternalRefund = canMarkExternalRefund({
+      !unsuccessfulPickup &&
+      booking.operationalStatus !== "unsuccessful_pickup" &&
+      (!isOperationallyCancelled(booking) || remainingNum > 0.001);
+    const showMarkExternalRefund = !anyUnsuccessfulPickup && canMarkExternalRefund({
       status: booking.status,
       operationalStatus: booking.operationalStatus,
       paymentStatus: booking.paymentStatus,
@@ -1967,6 +1978,11 @@ export default function OwnerPaidBookingsPanel({
                 {isClosed ? "Issue refund on cancelled booking" : "Cancel / Refund"}
               </button>
             ) : null}
+            {unsuccessfulPickup ? (
+              <p className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-sm text-amber-100" data-owner-unsuccessful-pickup>
+                Unsuccessful pickup {unsuccessfulPickup.reference}. Refunds and the evidence report are in the mobile dashboard, under More, Unsuccessful pickups.
+              </p>
+            ) : null}
             {showMarkExternalRefund && !externalConfirmOpen ? (
               <button
                 type="button"
@@ -2191,9 +2207,10 @@ export default function OwnerPaidBookingsPanel({
             {(refundedNum > 0 ||
               booking.status === "partially_refunded" ||
               booking.status === "refunded_active") && (
-              <p className="mt-1 text-xs text-amber-100/90">
+              <p className="mt-1 rounded-lg px-2 py-1 text-xs font-semibold" style={REFUND_NOTE_COLOURS.amber}>
                 Paid {booking.amountPaid}
-                {` · refunded £${refundedNum.toFixed(2)}`}
+                {` · refunded £${Math.max(0, refundedNum - (booking.refundProgress?.pendingGbp ?? 0)).toFixed(2)}`}
+                {booking.refundProgress?.pendingGbp ? ` · pending £${booking.refundProgress.pendingGbp.toFixed(2)}` : ""}
                 {` · remaining £${remainingNum.toFixed(2)}`}
               </p>
             )}
@@ -2240,7 +2257,9 @@ export default function OwnerPaidBookingsPanel({
           </div>
           <span
             className={`shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider ${
-              isClosed
+              unsuccessfulPickup
+                ? "border-amber-400/30 bg-amber-500/10 text-amber-100"
+                : isClosed
                 ? "border-red-400/30 bg-red-500/10 text-red-100"
                 : awaitingPayment
                   ? "border-amber-400/30 bg-amber-500/10 text-amber-100"
@@ -2251,16 +2270,18 @@ export default function OwnerPaidBookingsPanel({
                       : "border-emerald/40 bg-emerald/15 text-emerald"
             }`}
           >
-            {isClosed
+            {unsuccessfulPickup
+              ? "Unsuccessful pickup"
+              : isClosed
               ? booking.status === "cancelled"
                 ? "Cancelled"
-                : "Refunded"
+                : refundProgressLabel(booking.refundProgress) || "Refunded"
               : awaitingPayment
                 ? "Awaiting payment"
                 : isCompleted
                   ? "Completed"
                   : booking.status === "refunded_active"
-                    ? "Fully refunded · Active"
+                    ? refundProgressLabel(booking.refundProgress) || "Fully refunded · Active"
                     : journeyStatusLabel(
                         displayLeg === "return"
                           ? booking.returnJourneyStatus || booking.journeyStatus
@@ -2268,6 +2289,26 @@ export default function OwnerPaidBookingsPanel({
                       )}
           </span>
         </div>
+        <RefundProgressNote
+          paymentReference={booking.paymentReference}
+          progress={booking.refundProgress}
+          ownerKey={ownerKey}
+          onUpdate={(r) =>
+            setBookings((current) =>
+              current.map((entry) =>
+                entry.paymentReference === booking.paymentReference
+                  ? {
+                      ...entry,
+                      refundProgress: r.progress ?? entry.refundProgress,
+                      amountRefunded: r.amountRefunded ?? entry.amountRefunded,
+                      status: (r.status as OwnerPaidBookingSummary["status"]) || entry.status,
+                      paymentStatus: (r.paymentStatus as OwnerPaidBookingSummary["paymentStatus"]) || entry.paymentStatus,
+                    }
+                  : entry,
+              ),
+            )
+          }
+        />
 
         <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm text-white/70">
           <div>
@@ -2378,9 +2419,9 @@ export default function OwnerPaidBookingsPanel({
           </div>
         ) : (
           <div className="mt-3 space-y-3">
-            {isClosed ? (
+            {isClosed && !unsuccessfulPickup ? (
               <p className="text-sm text-white/60">
-                This booking is {booking.status === "cancelled" ? "cancelled" : "fully refunded"}.
+                This booking is {booking.status === "cancelled" || refundProgressLabel(booking.refundProgress) ? "cancelled" : "fully refunded"}.
                 Journey evidence is retained.
               </p>
             ) : null}

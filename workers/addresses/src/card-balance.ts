@@ -127,6 +127,7 @@ function isOpenState(state: CardBalanceState | undefined): boolean {
 function isBookingCancelled(record: PaidBookingRecord): boolean {
   return (
     resolveOperationalStatus(record) === "cancelled" ||
+    resolveOperationalStatus(record) === "unsuccessful_pickup" ||
     record.status === "refunded" ||
     record.status === "cancelled"
   );
@@ -332,6 +333,7 @@ export async function cardBalanceStillDue(store: KVNamespace, paymentReference: 
   if (!record) return { ok: false, reason: "booking not found" };
   const status = record.cardBalance?.status;
   if (status === "paid" || status === "cancelled_unpaid" || status === "refunded") return { ok: false, reason: `balance ${status}` };
+  if (record.operationalStatus === "unsuccessful_pickup") return { ok: false, reason: "booking closed" };
   if (record.cancelledAt || record.status === "cancelled" || record.status === "refunded") return { ok: false, reason: "booking cancelled" };
   return { ok: true };
 }

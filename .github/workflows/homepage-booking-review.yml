@@ -31,6 +31,11 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # A newer push to the same pull request cancels this run; the newest commit always gets every check.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   compact-schedule-browser:
     runs-on: ubuntu-24.04
@@ -73,6 +78,11 @@ jobs:
           done
           curl --silent --fail http://127.0.0.1:3001/ > /dev/null
       - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
       - run: npx playwright install --with-deps chromium webkit
       - name: Schedule and checkout regression checks
         run: |
@@ -132,6 +142,11 @@ jobs:
           done
           exit 1
       - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
       - run: npx playwright install --with-deps chromium webkit
       - run: node --import tsx scripts/check-dublin-airport-label.ts
       - run: node --import tsx scripts/check-email-logo.ts

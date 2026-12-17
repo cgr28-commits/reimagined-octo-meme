@@ -9,13 +9,14 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BookingReservations } from "../workers/addresses/src/booking-reservations-do";
+import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
 import {
   attachCheckout,
   backfillReservations,
   bookingChanged,
   confirmPaid,
   driverAssigned,
+  jobReturnedToOwner,
   releaseCheckout,
   reservationsMode,
   reserveForCheckout,
@@ -121,10 +122,13 @@ const booking = (ref: string, time: string, extra: Record<string, unknown> = {})
 });
 
 async function main() {
-  // ── Production stays off ────────────────────────────────────────────────────────────────
+  // ── Production: reservations watch-only at most, never enforced, no customer offers ─────────
   {
     const live = readFileSync("workers/addresses/wrangler.toml", "utf8");
-    assert.ok(!/BOOKING_RESERVATIONS_MODE|SMART_JOURNEY_OFFERS/.test(live), "the live Worker sets neither switch");
+    // Every uncommented setting of the switch anywhere in the live config (any section).
+    const liveModes = [...live.matchAll(/^[ \t]*BOOKING_RESERVATIONS_MODE[ \t]*=[ \t]*(.*)$/gm)].map((m) => m[1].trim());
+    assert.deepEqual(liveModes, ['"shadow"'], "the live Worker sets reservations to watch-only, exactly once, and never to enforce");
+    assert.ok(!/SMART_JOURNEY_OFFERS/.test(live), "the live Worker never mentions the customer-offers switch");
     const staging = readFileSync("workers/addresses/wrangler.bespoke-preview.toml", "utf8");
     assert.match(staging, /^BOOKING_RESERVATIONS_MODE = "enforce"$/m);
     assert.match(staging, /^SMART_JOURNEY_OFFERS = "1"$/m);
@@ -134,7 +138,209 @@ async function main() {
     assert.equal(offersAllowedHere({ BOOKING_RESERVATIONS: ns, SMART_JOURNEY_OFFERS: "1" } as never), false, "offers need reservations enforced");
     const off = await reserveForCheckout({ BOOKING_RESERVATIONS: ns }, { booking: booking("A", "10:00"), reference: "A", channel: "website" }, quiet);
     assert.deepEqual(off, { ok: true, mode: "off", keys: [], payableMinutes: null }, "off: nothing happens at all");
-    ok("production: both switches unset (reservations off, no offers); staging: enforced with offers allowed");
+    ok("production: reservations watch-only, offers switch absent; staging: enforced with offers allowed");
+  }
+
+  // ── Watch-only (shadow), as set for production: record, never refuse ───────────────────────
+  {
+    const { ns } = fakeNamespace();
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "shadow" };
+    assert.equal(reservationsMode(env), "shadow");
+    const first = await reserveForCheckout(env, { booking: booking("W1", "10:00"), reference: "W1", channel: "website" }, quiet);
+    assert.ok(first.ok && first.mode === "shadow" && first.keys.length === 1, "watch-only: the first booking's time is recorded");
+    assert.ok(first.ok && first.payableMinutes === null, "watch-only: the payment page keeps its normal lifetime");
+    const notes: string[] = [];
+    const clash = await reserveForCheckout(env, { booking: booking("W2", "10:00"), reference: "W2", channel: "quick-quote" }, (m) => notes.push(m));
+    assert.deepEqual(clash, { ok: true, mode: "shadow", keys: [], payableMinutes: null }, "watch-only: a clashing booking still gets its payment page");
+    assert.ok(notes.some((n) => n.startsWith("shadow quick-quote W2:")), "watch-only: the clash is logged for review");
+    const crowd = await Promise.all(
+      Array.from({ length: 12 }, (_, i) => reserveForCheckout(env, { booking: booking(`W-${i}`, "14:00"), reference: `W-${i}`, channel: "website" }, quiet)),
+    );
+    assert.ok(crowd.every((r) => r.ok && r.payableMinutes === null), "watch-only: twelve simultaneous checkouts all proceed");
+    const paid = await confirmPaid(env, { booking: booking("W2", "10:00"), checkoutReference: "W2", paymentReference: "PAY-W2" }, quiet);
+    assert.equal(paid.confirmed, 1, "watch-only: the paid clashing booking is recorded");
+    assert.equal(paid.conflicts.length, 1, "watch-only: the owner is told about the clash");
+    assert.equal(offersAllowedHere({ ...env, SMART_JOURNEY_OFFERS: "1" } as never), false, "watch-only: no customer offers, whatever the offers switch says");
+    ok("watch-only: times recorded, clashes logged and reported to the owner, nothing refused, no offers");
+  }
+
+  // ── Watch-only timing: an unpaid page holds its time only for as long as enforcement would ─
+  {
+    const { ns } = fakeNamespace();
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "shadow" };
+    const ledger = reservationLedger(ns as never);
+    const dayOf = (d: string) => [Date.parse(`${d}T00:00:00Z`), Date.parse(`${d}T23:59:59Z`)] as const;
+    const realNow = Date.now;
+    const t0 = realNow();
+    try {
+      // The first customer opens a payment page and leaves. The real page stays payable for about 23 hours.
+      const a = await reserveForCheckout(env, { booking: booking("T1", "10:00"), reference: "T1", channel: "website" }, quiet);
+      await attachCheckout(env, a, "cs_test_T1", t0 + 23 * 3_600_000, quiet);
+      const held = (await ledger.list(...dayOf(DAY))).reservations.find((r) => r.checkoutId === "cs_test_T1")!;
+      assert.equal(held.expiresAtMs! - held.createdAtMs, 45 * 60_000, "watch-only: an unpaid page holds its time for 45 minutes, as an enforced 30-minute page would");
+      assert.equal(held.payableUntilMs, null, "watch-only: the real page's 23-hour lifetime does not stretch the hold");
+      // Twenty minutes later: enforcement would refuse a second customer, so it is noted. The booking still goes ahead.
+      Date.now = () => t0 + 20 * 60_000;
+      const notes: string[] = [];
+      const b = await reserveForCheckout(env, { booking: booking("T2", "10:00"), reference: "T2", channel: "website" }, (m) => notes.push(m));
+      assert.ok(b.ok && b.keys.length === 0 && notes.length === 1, "watch-only: inside 45 minutes the clash is noted and the booking still proceeds");
+      // Fifty minutes later: under enforcement that page would have closed, so the next customer is not a clash.
+      Date.now = () => t0 + 50 * 60_000;
+      const c = await reserveForCheckout(env, { booking: booking("T3", "10:00"), reference: "T3", channel: "website" }, (m) => notes.push(m));
+      assert.ok(c.ok && c.keys.length === 1 && notes.length === 1, "watch-only: an abandoned page is not reported as a clash after 45 minutes");
+      await attachCheckout(env, c, "cs_test_T3", t0 + 23 * 3_600_000, quiet);
+      const paidC = await confirmPaid(env, { booking: booking("T3", "10:00"), checkoutReference: "T3", paymentReference: "PAY-T3" }, quiet);
+      assert.deepEqual([paidC.confirmed, paidC.conflicts.length], [1, 0], "watch-only: no owner alert when the only other claim was an abandoned page");
+      // Hours later the first customer returns to the page that is still open and pays: now two paid bookings share the time.
+      Date.now = () => t0 + 3 * 3_600_000;
+      const paidA = await confirmPaid(env, { booking: booking("T1", "10:00"), checkoutReference: "T1", paymentReference: "PAY-T1" }, quiet);
+      assert.deepEqual([paidA.confirmed, paidA.conflicts.length], [1, 1], "watch-only: the late payment is honoured and the owner is alerted when the double booking becomes real");
+    } finally {
+      Date.now = realNow;
+    }
+
+    // Enforced mode is unchanged: the hold follows the real payment page.
+    const { ns: nsE } = fakeNamespace();
+    const envE = { BOOKING_RESERVATIONS: nsE, BOOKING_RESERVATIONS_MODE: "enforce" };
+    const e = await reserveForCheckout(envE, { booking: booking("E1", "10:00"), reference: "E1", channel: "website" }, quiet);
+    const until = Date.now() + 31 * 60_000;
+    await attachCheckout(envE, e, "cs_test_E1", until, quiet);
+    const heldE = (await reservationLedger(nsE as never).list(...dayOf(DAY))).reservations.find((r) => r.checkoutId === "cs_test_E1")!;
+    assert.deepEqual([heldE.payableUntilMs, heldE.expiresAtMs], [until, until + 15 * 60_000], "enforced: the hold lasts while the page is payable, plus 15 minutes");
+
+    // Activation in watch-only: a page opened two hours ago is not held; one opened ten minutes ago is, until 45 minutes after it opened.
+    const { ns: nsB } = fakeNamespace();
+    const envB = { BOOKING_RESERVATIONS: nsB, BOOKING_RESERVATIONS_MODE: "shadow" };
+    const now = Date.now();
+    const pending = [
+      { checkoutReference: "OLD", checkoutId: "cs_test_old", booking: { ...booking("OLD", "12:00"), tripDate: "2027-03-01" }, createdAt: new Date(now - 2 * 3_600_000).toISOString() },
+      { checkoutReference: "NEW", checkoutId: "cs_test_new", booking: { ...booking("NEW", "12:00"), tripDate: "2027-03-02" }, createdAt: new Date(now - 10 * 60_000).toISOString() },
+    ];
+    const report = await backfillReservations(envB as never, { dryRun: false, nowMs: now, paid: [], pending } as never);
+    assert.deepEqual([report.openPaymentPages.checked, report.openPaymentPages.held, report.openPaymentPages.clashes.length], [1, 1, 0], "watch-only activation: only the recently opened page is put on record");
+    const onLedger = (await reservationLedger(nsB as never).list(Date.parse("2027-03-01T00:00:00Z"), Date.parse("2027-03-03T00:00:00Z"))).reservations;
+    assert.equal(onLedger.length, 1);
+    const left = onLedger[0].expiresAtMs! - now;
+    assert.ok(left > 34 * 60_000 && left < 36 * 60_000, "watch-only activation: held until 45 minutes after the page was opened");
+    ok("watch-only timing: unpaid pages count for 45 minutes as under enforcement; alerts come when a double booking is real; enforced mode unchanged");
+  }
+
+  // ── Stored bookings: cancel, reschedule and reassign must find the ledger entry ───────────
+  // A booking read back from the booking store has its payment reference but NOT the checkout
+  // reference its ledger entry was made under at checkout (found on staging, 16 Dec 2026).
+  {
+    const { ns } = fakeNamespace();
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce" };
+    const paidAtCheckout = async (ref: string, time: string) => {
+      const stored = booking(ref, time); // as stored: no checkoutReference
+      assert.ok((await reserveForCheckout(env, { booking: stored, reference: `CHK-${ref}`, channel: "website" }, quiet)).ok);
+      await confirmPaid(env, { booking: stored, checkoutReference: `CHK-${ref}`, paymentReference: ref }, quiet);
+      return stored;
+    };
+    const free = async (ref: string, time: string) => {
+      const r = await reserveForCheckout(env, { booking: booking(ref, time), reference: ref, channel: "website" }, quiet);
+      if (r.ok) await releaseCheckout(env, ref, "test", quiet);
+      return r.ok;
+    };
+    const s1 = await paidAtCheckout("S1", "07:00");
+    assert.equal(await free("Y1", "07:00"), false, "a paid booking's time is protected");
+    const moved = await bookingChanged(env, s1, { ...s1, tripTime: "10:00" }, quiet);
+    assert.ok(moved.released >= 1 && moved.reclaimed === 1, "stored booking rescheduled: old entry released, new time claimed");
+    assert.equal(await free("Y2", "07:00"), true, "stored booking rescheduled: its old time is free again");
+    assert.equal(await free("Y3", "10:00"), false, "stored booking rescheduled: its new time is protected");
+    await bookingChanged(env, { ...s1, tripTime: "10:00" }, { ...s1, tripTime: "10:00", operationalStatus: "cancelled" }, quiet);
+    assert.equal(await free("Y4", "10:00"), true, "stored booking cancelled after a reschedule: its time is free again");
+    const s2 = await paidAtCheckout("S2", "13:00");
+    await bookingChanged(env, s2, { ...s2, operationalStatus: "cancelled" }, quiet);
+    assert.equal(await free("Y5", "13:00"), true, "stored booking cancelled: its time is free again");
+    const s3 = await paidAtCheckout("S3", "16:00");
+    await driverAssigned(env, s3, "outbound", "Driver B", quiet);
+    assert.equal(await free("Y6", "16:00"), true, "stored booking given to another driver: the owner's time is free again");
+    // The activation step run again (as after a ledger outage) must not record such a booking twice.
+    const s5 = { ...(await paidAtCheckout("S5", "19:00")), tripDate: DAY };
+    const again = await backfillReservations(env as never, { dryRun: false, nowMs: NOW.getTime(), paid: [s5], pending: [] } as never);
+    const s5Entries = (await reservationLedger(ns as never).list(Date.parse(`${DAY}T00:00:00Z`), Date.parse(`${DAY}T23:59:59Z`))).reservations.filter((r) => r.paymentReference === "S5");
+    assert.deepEqual([again.paidBookings.checked, again.paidBookings.claimed, again.paidBookings.clashes.length, s5Entries.length], [1, 1, 0, 1], "activation step run again: a booking already on record is counted once, not duplicated or reported as a clash");
+    ok("stored bookings (no checkout reference): cancelling, rescheduling, reassigning and re-running the activation step all find the ledger entry by payment reference");
+  }
+
+  // ── Watch-only accuracy: who is driving, replaced payment pages, reschedule alerts ─────────
+  // Found on staging on 16 Dec 2026 (the wider watch-only test). None of these reaches a customer
+  // in watch-only; each made the ledger, or the owner's alerts, wrong.
+  {
+    const { ns } = fakeNamespace();
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "shadow" };
+    const ledger = reservationLedger(ns as never);
+    const entry = async (ref: string) => (await ledger.list(Date.parse(`${DAY}T00:00:00Z`), Date.parse(`${DAY}T23:59:59Z`))).reservations.find((r) => r.paymentReference === ref && r.stage === "confirmed");
+    const paid = async (ref: string, time: string) => {
+      const stored = booking(ref, time);
+      const held = await reserveForCheckout(env, { booking: stored, reference: `CHK-${ref}`, channel: "website" }, quiet);
+      const done = await confirmPaid(env, { booking: stored, checkoutReference: `CHK-${ref}`, paymentReference: ref }, quiet);
+      return { stored, held, done };
+    };
+
+    // A job given to another driver, then taken back.
+    const j1 = (await paid("J1", "07:00")).stored;
+    assert.equal((await entry("J1"))?.driver, "owner");
+    await driverAssigned(env, j1, "outbound", "Driver B", quiet);
+    assert.deepEqual([(await entry("J1"))?.driver, (await entry("J1"))?.vehicle], ["driver-b", "driver-b-car"], "accepted by another driver: the claim is his and his car's");
+    const back = await jobReturnedToOwner(env, j1, "outbound", quiet);
+    assert.deepEqual([back.moved, back.clashes.length, (await entry("J1"))?.driver, (await entry("J1"))?.vehicle], [1, 0, "owner", "owner-car"], "taken back: the claim is the owner's and the owner's car's again");
+    const again = await jobReturnedToOwner(env, j1, "outbound", quiet);
+    assert.deepEqual([again.moved, again.clashes.length], [0, 0], "a job that is already the owner's is left exactly as it is (safe to call after any assignment change)");
+
+    // Taken back when the owner has since taken another booking for that time: he is told.
+    const j2 = (await paid("J2", "10:00")).stored;
+    await driverAssigned(env, j2, "outbound", "Driver B", quiet);
+    const other = await paid("J3", "10:00");
+    assert.ok(other.held.ok && other.held.keys.length === 1 && other.done.conflicts.length === 0, "while another driver has the job, the owner's time is free for a new booking: no clash");
+    const clashBack = await jobReturnedToOwner(env, j2, "outbound", quiet);
+    // Owner decision 17 Dec 2026 (staging rehearsal): a job taken back is the owner's again on the ledger at once,
+    // even into a time he has since booked, so his time is never left looking free. The other booking is not
+    // touched; the clash is flagged on the returned job and the owner is alerted.
+    const j3Before = await entry("J3");
+    assert.deepEqual([clashBack.moved, clashBack.clashes.length], [1, 1], "taken back into a time the owner has since booked: the job returns to the owner and the owner is alerted");
+    assert.match(clashBack.clashes[0], /^J2 \(outbound\): /);
+    const j2Back = await entry("J2");
+    assert.deepEqual([j2Back?.driver, j2Back?.vehicle], ["owner", "owner-car"]);
+    assert.ok(j2Back?.conflict?.withIds.includes(j3Before!.id), "the clash with the other booking is flagged on the returned job");
+    const j3After = await entry("J3");
+    assert.deepEqual([j3After?.stage, j3After?.driver, j3After?.startMs, j3After?.endMs], [j3Before?.stage, j3Before?.driver, j3Before?.startMs, j3Before?.endMs], "the other booking is not overwritten");
+
+    // A reschedule into a time another paid booking has: accepted as today, and the owner is alerted.
+    const r1 = (await paid("R1", "13:00")).stored;
+    await paid("R2", "16:00");
+    const quietMove = await bookingChanged(env, r1, { ...r1, tripTime: "19:00" }, quiet);
+    assert.deepEqual([quietMove.reclaimed, quietMove.clashes.length], [1, 0], "a reschedule to a free time raises no alert");
+    const clashMove = await bookingChanged(env, { ...r1, tripTime: "19:00" }, { ...r1, tripTime: "16:00" }, quiet);
+    assert.deepEqual([clashMove.reclaimed, clashMove.clashes.length, clashMove.smartJourneyBookingsAffected.length], [1, 1, 0], "a reschedule into a taken time is still recorded, and is reported as a clash");
+    assert.match(clashMove.clashes[0], /^R1 \(outbound\): new time clashes with another booking$/);
+
+    // The same customer changes their booking and starts payment again: the page they left is closed
+    // (today's rule) and must not count against the new one.
+    const notes: string[] = [];
+    const k1 = await reserveForCheckout(env, { booking: booking("K", "21:00"), reference: "CHK-K1", channel: "website" }, quiet);
+    assert.ok(k1.ok && k1.keys.length === 1);
+    const k2First = await reserveForCheckout(env, { booking: booking("K", "21:15"), reference: "CHK-K2", channel: "website" }, (m) => notes.push(m));
+    assert.ok(k2First.ok && k2First.keys.length === 0 && notes.length === 1, "before the old page is closed, the customer's new page is noted as clashing with it");
+    await releaseCheckout(env, "CHK-K1", "replaced by the customer's newer payment page", quiet);
+    const k2 = await reserveForCheckout(env, { booking: booking("K", "21:15"), reference: "CHK-K2", channel: "website" }, (m) => notes.push(m));
+    assert.ok(k2.ok && k2.keys.length === 1 && notes.length === 1, "once the replaced page's hold is released, the new page holds the time cleanly");
+    const kPaid = await confirmPaid(env, { booking: booking("K", "21:15"), checkoutReference: "CHK-K2", paymentReference: "PAY-K" }, quiet);
+    assert.deepEqual([kPaid.confirmed, kPaid.conflicts.length], [1, 0], "and paying it raises no clash with the customer's own replaced page");
+
+    // Every way a job changes hands reaches the ledger, and a replaced page's hold is released.
+    const src = (f: string) => readFileSync(`workers/addresses/src/${f}.ts`, "utf8");
+    assert.match(src("driver-assignment-handlers"), /driverAssigned\(env as never, paidRecord/, "accepted in the driver portal");
+    assert.equal((src("driver-assignment-handlers").match(/await returnJobToOwnerOnLedger\(env, record\);/g) ?? []).length, 2, "offered to a driver, and taken back");
+    assert.match(src("booking-job-handlers"), /await driverAssigned\(env as never, paidRecord, leg === "return" \? "return" : "outbound", acceptedBy\)/, "accepted from the emailed link");
+    assert.match(src("booking-job-handlers"), /await jobReturnedToOwner\(env as never, stored, leg\)/, "a whole booking offered to a driver");
+    assert.match(src("driver-jobs-wiring"), /wiring\.driverAssigned\(env as never, paid, leg, driver\.firstName\.trim\(\)\)/, "confirmed in the Driver Portal");
+    assert.match(src("driver-jobs-wiring"), /wiring\.jobReturnedToOwner\(env as never, paid, leg\)/, "released in the Driver Portal");
+    assert.match(src("supersede-checkout"), /supersededReferences\.push\(oldReference\)/);
+    // 17 Dec 2026: released once the old page is closed, and only while still unpaid (a page paid in a race keeps its time).
+    assert.match(src("index"), /for \(const oldReference of replaced\.supersededReferences\) \{[^}]*?await releaseCheckout\(env as never, oldReference, "replaced by the customer's newer payment page", undefined, \{ onlyIfHeld: true \}\);/, "a replaced page's hold is released");
+    ok("watch-only accuracy: a job taken back returns to the owner (and he is told if he is already booked); every acceptance path reaches the ledger; a reschedule into a taken time alerts; a customer's replaced page does not count against their new one");
   }
 
   // ── Occupancy ───────────────────────────────────────────────────────────────────────────
@@ -435,7 +641,7 @@ async function main() {
     assert.match(src("workers/addresses/src/bespoke-payment.ts"), /reserveForCheckout\(env as never, \{ booking: reservationBooking/);
     assert.match(src("workers/addresses/src/a2a-quote-handlers.ts"), /reservationsMode\(env as never\) !== "enforce"/);
     assert.match(src("workers/addresses/src/finalize-paid-checkout.ts"), /await confirmPaid\(env as never/);
-    for (const f of ["refund-handlers", "event-journey-cancel", "golf-cancel", "booking-amendment-handlers", "amendment-topup"]) {
+    for (const f of ["refund-handlers", "event-journey-cancel", "golf-cancel", "booking-amendment-handlers", "amendment-topup", "paid-booking-edit-handlers"]) {
       assert.match(src(`workers/addresses/src/${f}.ts`), /bookingChanged\(/, `${f} updates reservations`);
     }
     assert.match(src("workers/addresses/src/driver-assignment-handlers.ts"), /driverAssigned\(/);

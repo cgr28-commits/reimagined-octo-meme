@@ -3,6 +3,8 @@
  * Periods use Europe/London calendar days. One payment reference = one booking.
  */
 
+import { paidAnotherWayTotal } from "./paid-another-way";
+import { refundProgressLabel, refundProgressOf, refundUnconfirmed } from "./refund-status";
 import {
   amountActuallyRefundedOf,
   grossAmountCollectedOf,
@@ -68,6 +70,8 @@ export type OwnerFinancialBookingInput = Pick<
   | "amountRefunded"
   | "refundedAt"
   | "refundHistory"
+  | "refundsFailedAtProcessor"
+  | "refundsPaidAnotherWay"
   | "tripDate"
   | "isRefundTest"
   | "isAmendmentTestFixture"
@@ -151,7 +155,9 @@ function refundStatusLabel(input: {
   paymentStatus?: string;
   amountPaid: number;
   amountRefunded: number;
+  unconfirmed?: string;
 }): string {
+  if (input.unconfirmed) return input.unconfirmed;
   if (input.status === "refunded" || input.paymentStatus === "fully_refunded") {
     return "REFUNDED";
   }
@@ -177,6 +183,7 @@ export function successfulRefundOps(
   return history.filter(
     (entry) =>
       entry.success === true &&
+      !refundUnconfirmed(entry) &&
       (entry.operationState === "completed" ||
         entry.operationState === "processor_accepted") &&
       Number(entry.refundAmount) > 0.001,
@@ -194,9 +201,12 @@ export function refundAmountInPeriod(
   toDay: string,
 ): { amount: number; opCount: number } {
   const ops = successfulRefundOps(booking.refundHistory);
+  // Paid outside Stripe after a failed refund: counted on the day the owner paid it.
+  const other = (booking.refundsPaidAnotherWay ?? []).filter((p) => dayInInclusiveRange(p.paidOn, fromDay, toDay));
+  const otherAmount = roundGbp(other.reduce((n, p) => n + p.amount, 0));
   if (ops.length > 0) {
-    let amount = 0;
-    let opCount = 0;
+    let amount = otherAmount;
+    let opCount = other.length;
     for (const op of ops) {
       const day = londonPaymentDay(
         op.completedAt || op.processorAcceptedAt || op.requestedAt,
@@ -208,11 +218,12 @@ export function refundAmountInPeriod(
     return { amount, opCount };
   }
 
-  const refunded = amountActuallyRefundedOf(booking);
-  if (refunded <= 0.001) return { amount: 0, opCount: 0 };
+  // Refunds Stripe hasn't confirmed are not counted as completed.
+  const refunded = roundGbp(amountActuallyRefundedOf(booking) - refundProgressOf(booking).pendingGbp - paidAnotherWayTotal(booking));
+  if (refunded <= 0.001) return { amount: otherAmount, opCount: other.length };
   const day = londonPaymentDay(booking.refundedAt || booking.createdAt);
-  if (!dayInInclusiveRange(day, fromDay, toDay)) return { amount: 0, opCount: 0 };
-  return { amount: refunded, opCount: 1 };
+  if (!dayInInclusiveRange(day, fromDay, toDay)) return { amount: otherAmount, opCount: other.length };
+  return { amount: roundGbp(refunded + otherAmount), opCount: 1 + other.length };
 }
 
 export function isGenuinePaidFinancialBooking(
@@ -248,6 +259,7 @@ export function toFinancialLineItem(
       paymentStatus: booking.paymentStatus,
       amountPaid,
       amountRefunded,
+      unconfirmed: refundProgressLabel(refundProgressOf(booking)),
     }),
     tripDate: booking.tripDate,
   };

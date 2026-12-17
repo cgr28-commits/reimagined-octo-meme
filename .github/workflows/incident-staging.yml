@@ -1,0 +1,224 @@
+# Rehearsal of Record Unsuccessful Pickup (PR #1195) in the separate "My Airport Taxi NI Staging"
+# Cloudflare account, with real Stripe in TEST mode. It never touches the live Worker, live storage,
+# live Stripe or the website. Invented bookings only; email and WhatsApp cannot leave the Worker.
+#
+#   update   the version that is live (LIVE_REF) runs on staging, the database update is applied while it is
+#            running, every existing row is compared, and the old version is tested again after it
+#   stripe   adds the Stripe TEST key from the protected "staging" environment. The owner decides
+#            which branches may use it; without it, payments use a stand-in and the log says so
+#   rehearse the new version: server tests, then phone-sized browsers (Chromium and Safari's engine),
+#            then the old version once more on a database that now holds incidents (= a rollback)
+name: Incident staging rehearsal (isolated account)
+
+"on":
+  push:
+    branches: [claude/unsuccessful-pickup]
+    paths:
+      - ".github/workflows/incident-staging.yml"
+      - "scripts/incident-staging-test.ts"
+      - "scripts/unsuccessful-pickup-screens.py"
+      - "scripts/d1-snapshot.mjs"
+      - "workers/**"
+      - "shared/**"
+      - "src/**"
+
+concurrency:
+  group: incident-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
+  CONFIG: wrangler.incident-staging.toml
+  DB: dashboard-staging-drivers
+  # The Worker version customers are using: main's #1197, live since 21:00 on 15 Dec 2026 (version 29dad2da).
+  # It is not always the newest on main. Update this when a Worker deployment succeeds.
+  LIVE_REF: 0b800c80218b3242d5fee719a27d1437d5a77ca5
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.LIVE_REF }}
+          path: previous
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Isolation checks
+        working-directory: workers/addresses
+        run: |
+          grep -q '^account_id = "ecad568dc411e28a3e435ef40b36c2b5"' "$CONFIG"
+          for id in 53fa3cc2bd46436f90ae19200e599ea1 869e2c2e02004d4a88c9cfbf563f1d6a 36c5c88df4c1f0259413d555f2679f3c e3fa0869-2e0a-4b22-acd7-cfc541d386e2; do
+            if grep -q "$id" "$CONFIG"; then echo "::error::Live resource $id in the staging config."; exit 1; fi
+          done
+          grep -q '__MATNI_STAGING_SANDBOX__ = "true"' "$CONFIG"
+          grep -q '^crons = \[\]' "$CONFIG"
+          if grep -v '^[[:space:]]*#' "$CONFIG" | grep -q send_email; then exit 1; fi
+      - run: npm ci --prefix workers/addresses && npm ci --prefix previous/workers/addresses
+      - name: Run the version that is live now (staging account only)
+        working-directory: previous/workers/addresses
+        run: |
+          set -euo pipefail
+          sed -e 's/^name = "matni-incident-staging"$/name = "matni-incident-staging-prev"/' -e 's#^main = .*#main = "src/index.ts"#' ../../../workers/addresses/$CONFIG > $CONFIG
+          npx wrangler deploy -c $CONFIG | tee /tmp/prev.txt
+          echo "PREV_URL=$(grep -Eo 'https://matni-incident-staging-prev\.[a-z0-9-]+\.workers\.dev' /tmp/prev.txt | head -1)" >> "$GITHUB_ENV"
+          KEY="$(openssl rand -hex 32)"; echo "::add-mask::$KEY"; echo "PREV_KEY=$KEY" >> "$GITHUB_ENV"
+          printf '%s' "$KEY" | npx wrangler secret put OWNER_ACCESS_KEY -c $CONFIG
+          sed 's/matni-dashboard-staging\\\./matni-incident-staging-prev\\./' ../../../scripts/staging-cloud-test.ts > ../../scripts/staging-cloud-test.ts
+      - name: Old version, before the database update
+        run: |
+          # A new password takes a minute to reach every Cloudflare location.
+          OK=0; for i in $(seq 1 60); do if [ "$(curl -s -o /dev/null -w '%{http_code}' -H "X-Owner-Key: $PREV_KEY" "$PREV_URL/owner/driver-jobs")" = 200 ]; then OK=$((OK+1)); else OK=0; fi; [ $OK -ge 8 ] && break; sleep 3; done
+          STAGING_URL="$PREV_URL" STAGING_OWNER_KEY="$PREV_KEY" npx --yes tsx@4 previous/scripts/staging-cloud-test.ts | tee /tmp/old-before.txt || true
+      - name: Fingerprint, update the database, fingerprint again
+        working-directory: workers/addresses
+        run: |
+          set -euo pipefail
+          npx wrangler d1 migrations list $DB --remote -c $CONFIG
+          node ../../scripts/d1-snapshot.mjs take /tmp/before.json $DB $CONFIG
+          npx wrangler d1 migrations apply $DB --remote -c $CONFIG
+          node ../../scripts/d1-snapshot.mjs take /tmp/after.json $DB $CONFIG
+          node ../../scripts/d1-snapshot.mjs compare /tmp/before.json /tmp/after.json
+      - name: Old version again, after the database update (no gap between update and deploy)
+        run: STAGING_URL="$PREV_URL" STAGING_OWNER_KEY="$PREV_KEY" npx --yes tsx@4 previous/scripts/staging-cloud-test.ts
+      - name: Deploy the new version (staging account only)
+        working-directory: workers/addresses
+        run: npx wrangler deploy -c $CONFIG
+
+  # Only this small job runs in the protected environment that holds the Stripe TEST key.
+  stripe:
+    needs: update
+    runs-on: ubuntu-latest
+    environment: staging
+    outputs:
+      added: ${{ steps.key.outputs.added }}
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Add the Stripe TEST key to the rehearsal Worker
+        id: key
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+          KEY: ${{ secrets.STAGING_STRIPE_SECRET_KEY }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$KEY" | grep -Eq '^(sk|rk)_test_' || { echo "::error::Not a Stripe TEST key. Nothing was sent."; exit 1; }
+          cd "$RUNNER_TEMP"
+          printf '%s' "$KEY" | npx --yes wrangler@3.109.0 secret put STRIPE_SECRET_KEY --name matni-incident-staging >/dev/null
+          echo "added=true" >> "$GITHUB_OUTPUT"
+
+  rehearse:
+    needs: [update, stripe]
+    # If GitHub does not let this branch use the protected environment, payments use the stand-in instead.
+    if: always() && needs.update.result == 'success'
+    runs-on: ubuntu-24.04 # the newest image has no Safari engine build yet
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm ci --prefix workers/addresses
+      - name: Keys made for this run
+        working-directory: workers/addresses
+        run: |
+          set -euo pipefail
+          KEY="$(openssl rand -hex 32)"; echo "::add-mask::$KEY"; echo "OWNER_KEY=$KEY" >> "$GITHUB_ENV"
+          printf '%s' "$KEY" | npx wrangler secret put OWNER_ACCESS_KEY -c $CONFIG
+          if [ "${{ needs.stripe.outputs.added }}" != true ]; then
+            echo "::warning::The Stripe TEST key is not available to this branch: payments use a stand-in."
+            printf 'sk_test_standin' | npx wrangler secret put STRIPE_SECRET_KEY -c $CONFIG
+          fi
+          openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out /tmp/k.pem 2>/dev/null
+          node -e 'process.stdout.write(JSON.stringify({client_email:"rehearsal@example.invalid",private_key:require("fs").readFileSync("/tmp/k.pem","utf8"),token_uri:"https://oauth2.googleapis.com/token"}))' | npx wrangler secret put GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON -c $CONFIG
+          rm /tmp/k.pem
+          SUB="$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).result.subdomain')"
+          echo "API=https://matni-incident-staging.$SUB.workers.dev" >> "$GITHUB_ENV"
+      - name: Build the website against the rehearsal Worker
+        run: |
+          set -euo pipefail
+          NEXT_PUBLIC_BOOKINGS_API_URL="$API/bookings" NEXT_PUBLIC_ADDRESSES_API_URL="$API/addresses" NEXT_PUBLIC_GOOGLE_ADS_ID="" NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY="" NEXT_PUBLIC_GOOGLE_PLACES_API_KEY="" GITHUB_PAGES=true npm run build > /tmp/build.log 2>&1 || { tail -40 /tmp/build.log; exit 1; }
+          node scripts/fix-github-pages-paths.mjs
+          grep -rqs "$API" out/_next
+          printf '/*\n  X-Robots-Tag: noindex, nofollow\n' > out/_headers
+          printf 'User-agent: *\nDisallow: /\n' > out/robots.txt
+          rm -f out/CNAME
+          npx --yes wrangler@3.109.0 pages deploy out --project-name=matni-dashboard-staging --branch=incident --commit-dirty=true | tee /tmp/pages.txt
+          echo "SITE=$(grep -Eo 'https://incident\.matni-dashboard-staging[a-z0-9-]*\.pages\.dev' /tmp/pages.txt | head -1)" >> "$GITHUB_ENV"
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+      - name: Phone-sized browsers (Chromium, then Safari's engine)
+        id: browsers
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          pip install --quiet playwright==1.58.0 && python -m playwright install --with-deps chromium webkit > /dev/null
+          sleep 20
+          post() { curl -fsS -X POST "$API/staging/incident/$1" -H "X-Owner-Key: $OWNER_KEY" -H 'content-type: application/json' -d "$2"; }
+          FAIL=0
+          for ENGINE in chromium webkit; do
+            post clear '{}' ; echo; sleep 75
+            post seed '{"minutesAgo":25,"amount":68,"customerName":"Casey Example","card":"pm_card_pendingRefund"}' >/dev/null
+            ROBIN="$(post seed '{"minutesAgo":35,"amount":92,"customerName":"Robin Sample","pickup":"22 Sample Avenue, Lisburn","driver":true}')"
+            post seed '{"minutesAgo":-150,"amount":54,"customerName":"Alex Ordinary","arrived":false}' >/dev/null
+            SESSION="$(printf '%s' "$ROBIN" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).driverSession')"; echo "::add-mask::$SESSION"
+            FAIL_REF="$(post seed '{"minutesAgo":60,"amount":40,"customerName":"Morgan Invented","card":"pm_card_refundFail"}' | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).ref')"
+            echo "== $ENGINE"
+            UP_FAIL_REF="$FAIL_REF" UP_SITE="$SITE" UP_API_HOST="${API#https://}" UP_OWNER_KEY="$OWNER_KEY" UP_DRIVER_SESSION="$SESSION" UP_ENGINE=$ENGINE UP_OUT="shots/$ENGINE" python scripts/unsuccessful-pickup-screens.py || FAIL=1
+          done
+          # A small overview in the log, so the Safari-engine screens can be checked without the download.
+          pip install --quiet pillow && python - <<'PY'
+          import base64, io
+          from PIL import Image
+          names = ["05-owner-home", "20-correct", "12-refund", "12a-refund-pending", "14-after-refund", "12b-refund-failed", "12c-refund-another-way"]
+          ims = []
+          for n in names:
+              try: i = Image.open(f"shots/webkit/{n}.png").convert("RGB")
+              except OSError: continue
+              i = i.resize((300, int(i.height * 300 / i.width))); ims.append(i.crop((0, 0, 300, min(i.height, 1150))))
+          if ims:
+              sheet = Image.new("RGB", (310 * len(ims), max(i.height for i in ims)), "#DDE3EA")
+              for k, i in enumerate(ims): sheet.paste(i, (310 * k, 0))
+              b = io.BytesIO(); sheet.save(b, "JPEG", quality=60)
+              print("SHEET " + base64.b64encode(b.getvalue()).decode())
+          PY
+          exit $FAIL
+      - name: Server tests (real Workers, D1, KV, Durable Objects and Stripe test mode)
+        id: server
+        if: "!contains(github.event.head_commit.message, '[browsers only]')"
+        continue-on-error: true
+        run: INCIDENT_STAGING_URL="$API" INCIDENT_STAGING_OWNER_KEY="$OWNER_KEY" npx tsx scripts/incident-staging-test.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rehearsal-screens
+          path: shots
+          retention-days: 14
+      - name: Rollback rehearsal (the old version on a database that now holds incidents)
+        if: "always() && !contains(github.event.head_commit.message, '[browsers only]')"
+        run: |
+          set -uo pipefail
+          KEY="$(openssl rand -hex 32)"; echo "::add-mask::$KEY"
+          # From an empty folder: the repository's own config names the live account.
+          mkdir -p "$RUNNER_TEMP/empty"
+          for TRY in 1 2 3 4 5; do (cd "$RUNNER_TEMP/empty" && printf '%s' "$KEY" | npx --yes wrangler@3.109.0 secret put OWNER_ACCESS_KEY --name matni-incident-staging-prev) && break; [ $TRY = 5 ] && exit 1; sleep 20; done
+          sed 's/matni-dashboard-staging\\\./matni-incident-staging-prev\\./' scripts/staging-cloud-test.ts > /tmp/staging-cloud-test.ts
+          STAGING_URL="${API/matni-incident-staging/matni-incident-staging-prev}" STAGING_OWNER_KEY="$KEY" npx tsx /tmp/staging-cloud-test.ts
+      - name: Result
+        if: always()
+        run: |
+          echo "server tests: ${{ steps.server.outcome }}; browsers: ${{ steps.browsers.outcome }}"
+          [ "${{ steps.server.outcome }}" = success ] && [ "${{ steps.browsers.outcome }}" = success ]

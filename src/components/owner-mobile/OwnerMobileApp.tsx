@@ -8,6 +8,7 @@
  * fares, deposits, refunds, payments and booking changes still go through the existing
  * screens, which open from here ("full controls") with a back button to this view.
  */
+import { refundProgressLabel } from "../../../shared/refund-status";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import styles from "./OwnerMobile.module.css";
 import {
@@ -66,9 +67,11 @@ import { resolveWorkerBaseUrl } from "@/lib/worker-api";
 import { fetchOwnerAccountProfile } from "@/lib/tracking-api";
 import { isPreviewHost, sampleOwnerData } from "./owner-mobile-sample";
 import OwnerDriversScreen from "./OwnerDriversScreen";
+import OwnerIncidentsScreen, { IncidentsBanner } from "./OwnerIncidentsScreen";
 import OwnerNotificationsScreen from "./OwnerNotificationsScreen";
 import { ownerDrivers, type DriversSummary } from "@/lib/driver-accounts-api";
 import { ownerJobs, type DispatchSummary } from "@/lib/driver-jobs-api";
+import { ownerIncidents } from "@/lib/unsuccessful-pickups-api";
 import type { OwnerDashboardToolTab } from "@/components/OwnerDashboardToolSwitcher";
 import { buildOwnerOutgoingEmail, type InboxMessage } from "../../../shared/owner-inbox";
 import {
@@ -93,7 +96,8 @@ type View =
   | { kind: "whatsapp"; phone: string }
   | { kind: "customer"; id: string }
   | { kind: "drivers"; driverId?: string; jobs?: boolean }
-  | { kind: "notifications" };
+  | { kind: "notifications" }
+  | { kind: "incidents"; start: Parameters<typeof OwnerIncidentsScreen>[0]["start"]; back?: { ref: string; leg: OwnerOpsLeg["leg"] } };
 
 export type OwnerMobileAppProps = {
   ownerKey: string;
@@ -170,6 +174,8 @@ type PaymentChip = { label: string; tone: "green" | "amber" | "red" | "grey" };
 function paymentChip(booking: MobilePaidBooking | undefined): PaymentChip {
   if (!booking) return { label: "—", tone: "grey" };
   const status = String(booking.status || "").toLowerCase();
+  const refund = refundProgressLabel(booking.refundProgress);
+  if (refund) return { label: refund, tone: booking.refundProgress?.state === "failed" ? "red" : booking.refundProgress?.state === "paid_another_way" ? "green" : "amber" };
   if (paidBookingIsCancelled(booking)) return { label: "Cancelled", tone: "grey" };
   if (isOwnerOpsAwaitingPaymentStatus(status)) return { label: "Awaiting payment", tone: "red" };
   if (status === "refunded" || status === "refunded_active") return { label: "Refunded", tone: "grey" };
@@ -212,6 +218,7 @@ export default function OwnerMobileApp({
         setTab(target);
         setView({ kind: "tab" });
       }
+      if (target === "incidents") setView({ kind: "incidents", start: { kind: "list" } });
       // Driver job alerts (staging only) open Drivers → Jobs.
       if (target === "drivers") setView({ kind: "drivers", jobs: true });
     };
@@ -238,6 +245,8 @@ export default function OwnerMobileApp({
   const [driversSummary, setDriversSummary] = useState<DriversSummary | null>(null);
   /** Stage 2 driver jobs (staging only). Null when not switched on. */
   const [jobsSummary, setJobsSummary] = useState<DispatchSummary | null>(null);
+  /** Driver reports waiting for review. Null when unsuccessful pickups aren't set up on this site. */
+  const [incidentsWaiting, setIncidentsWaiting] = useState<number | null>(null);
   /** Staging preview only: show clearly-labelled sample data instead of the (empty) staging data. */
   const [sample, setSample] = useState(false);
   const [previewHost, setPreviewHost] = useState(false);
@@ -278,6 +287,10 @@ export default function OwnerMobileApp({
       .summary(ownerKey)
       .then(setJobsSummary)
       .catch(() => setJobsSummary(null));
+    void ownerIncidents
+      .list(ownerKey)
+      .then((r) => setIncidentsWaiting(r.awaitingReview))
+      .catch(() => setIncidentsWaiting(null));
     // Each part shows as soon as it arrives: bookings never wait for emails or WhatsApp.
     const errors: string[] = [];
     const part = <T,>(promise: Promise<T>, apply: (value: T) => void, label: string) =>
@@ -409,6 +422,18 @@ export default function OwnerMobileApp({
         onCopy={copy}
         onOpenMessage={openMessage}
         onFullControls={(date) => onOpenTool("jobs", { date, returnTab: tab })}
+        onIncident={
+          incidentsWaiting === null || sample
+            ? undefined
+            : (leg, incidentId) =>
+                setView({
+                  kind: "incidents",
+                  start: incidentId
+                    ? { kind: "detail", id: incidentId }
+                    : { kind: "record", paymentReference: leg.bookingId, leg: leg.leg, customerName: leg.customerName },
+                  back: { ref: leg.bookingId, leg: leg.leg },
+                })
+        }
       />
     );
   } else if (view.kind === "email") {
@@ -454,6 +479,19 @@ export default function OwnerMobileApp({
         onOpenBooking={(ref) => setView({ kind: "booking", ref, leg: "outbound" })}
       />
     );
+  } else if (view.kind === "incidents") {
+    const back = view.back;
+    screen = (
+      <OwnerIncidentsScreen
+        key={JSON.stringify(view.start)}
+        ownerKey={ownerKey}
+        ownerName={ownerFirstName || profileFirstName}
+        start={view.start}
+        onBack={() => setView(back ? { kind: "booking", ref: back.ref, leg: back.leg } : { kind: "tab" })}
+        onChanged={load}
+        onToast={setToast}
+      />
+    );
   } else if (view.kind === "notifications") {
     screen = <OwnerNotificationsScreen ownerKey={ownerKey} onBack={() => setView({ kind: "tab" })} onToast={setToast} />;
   } else if (view.kind === "drivers") {
@@ -486,6 +524,7 @@ export default function OwnerMobileApp({
         offerSample={previewHost && !sample && loaded && bookings.length === 0 && threads.length === 0 && chats.length === 0}
         driverAlert={
           <>
+            <IncidentsBanner count={incidentsWaiting ?? 0} onOpen={() => setView({ kind: "incidents", start: { kind: "list" } })} />
             <DriverJobsBanner summary={jobsSummary} onOpen={() => setView({ kind: "drivers", jobs: true })} />
             <DriverAlertBanner summary={driversSummary} onOpen={() => setView({ kind: "drivers" })} />
           </>
@@ -536,6 +575,8 @@ export default function OwnerMobileApp({
         onOpenDrivers={driversSummary ? () => setView({ kind: "drivers" }) : undefined}
         onOpenNotifications={sample ? undefined : () => setView({ kind: "notifications" })}
         driversSummary={driversSummary}
+        onOpenIncidents={incidentsWaiting === null || sample ? undefined : () => setView({ kind: "incidents", start: { kind: "list" } })}
+        incidentsWaiting={incidentsWaiting ?? 0}
         onOpenTool={(tool) => onOpenTool(tool, { returnTab: "more" })}
         onSwitchToClassic={onSwitchToClassic}
         onSignOut={onSignOut}
@@ -873,12 +914,12 @@ function BookingsScreen({
   const legs = useMemo(
     () =>
       paidLegs(bookings)
-        .filter((leg) => !leg.cancelled && leg.scheduledDate >= today)
+        .filter((leg) => (!leg.cancelled || leg.unsuccessful) && leg.scheduledDate >= today)
         .sort((a, b) => `${a.scheduledDate}T${a.scheduledTime}`.localeCompare(`${b.scheduledDate}T${b.scheduledTime}`)),
     [bookings, today],
   );
   const counts = {
-    today: legs.filter((leg) => leg.scheduledDate === today).length,
+    today: legs.filter((leg) => !leg.unsuccessful && leg.scheduledDate === today).length,
     tomorrow: legs.filter((leg) => leg.scheduledDate === tomorrow).length,
     upcoming: legs.filter((leg) => leg.scheduledDate > tomorrow).length,
   };
@@ -891,8 +932,9 @@ function BookingsScreen({
     return leg.scheduledDate > tomorrow;
   });
   const done = shown.filter((leg) => leg.completed);
-  const todo = shown.filter((leg) => !leg.completed);
-  const nextKey = legs.find((leg) => !leg.completed && (minutesUntilPickup(leg, now) ?? 1) > -60);
+  const unsuccessful = shown.filter((leg) => leg.unsuccessful);
+  const todo = shown.filter((leg) => !leg.completed && !leg.unsuccessful);
+  const nextKey = legs.find((leg) => !leg.completed && !leg.unsuccessful && (minutesUntilPickup(leg, now) ?? 1) > -60);
 
   const groups = useMemo(() => {
     if (!(searching || day === "upcoming")) return null;
@@ -912,7 +954,7 @@ function BookingsScreen({
       <button
         key={`${leg.bookingId}:${leg.leg}`}
         type="button"
-        className={`${styles.bookingCard} ${isNext ? styles.bookingCardNext : ""} ${leg.completed ? styles.bookingCardDone : ""}`}
+        className={`${styles.bookingCard} ${isNext ? styles.bookingCardNext : ""} ${leg.completed || leg.unsuccessful ? styles.bookingCardDone : ""}`}
         onClick={() => onOpenLeg(leg)}
         data-owner-booking-card={leg.bookingId}
       >
@@ -925,8 +967,8 @@ function BookingsScreen({
             ) : null}
             <span className={styles.bookingTime}>{leg.scheduledTime || "—"}</span>
           </span>
-          <span className={`${styles.chip} ${toneClass(chip.tone)}`}>
-            {leg.completed ? "Completed" : chip.label}
+          <span className={`${styles.chip} ${leg.unsuccessful ? styles.amber : toneClass(chip.tone)}`}>
+            {leg.unsuccessful ? "Unsuccessful pickup" : leg.completed ? "Completed" : chip.label}
           </span>
         </span>
         <span style={{ display: "flex", flexDirection: "column", gap: 3 }}>
@@ -935,7 +977,7 @@ function BookingsScreen({
             {leg.pickup} → {leg.dropoff}
           </span>
         </span>
-        {!leg.completed ? (
+        {!leg.completed && !leg.unsuccessful ? (
           <span className={styles.tags}>
             {flight ? <span className={`${styles.tag} ${styles.blue}`}>{flight}</span> : null}
             {legPassengers(booking) ? <span className={`${styles.tag} ${styles.grey}`}>{legPassengers(booking)}</span> : null}
@@ -1025,6 +1067,8 @@ function BookingsScreen({
               {done.map(card)}
             </>
           )}
+        {unsuccessful.length ? <p className={styles.groupLabel}>Unsuccessful pickups</p> : null}
+        {unsuccessful.map(card)}
       </main>
     </>
   );
@@ -1045,7 +1089,10 @@ function BookingDetail({
   onCopy,
   onOpenMessage,
   onFullControls,
+  onIncident,
 }: {
+  /** Opens the incident on this journey, or the form to record one. Absent when not set up. */
+  onIncident?: (leg: OwnerOpsLeg, incidentId?: string) => void;
   bookings: MobilePaidBooking[];
   refId: string;
   legKind: OwnerOpsLeg["leg"];
@@ -1085,6 +1132,9 @@ function BookingDetail({
   const flight = legFlight(booking, leg);
   const minutes = minutesUntilPickup(leg, now);
   const driver = booking.assignedDriverLabel || booking.assignedDriverName || (booking.primaryDriverDefault ? "You" : "");
+  const incident = booking.unsuccessfulPickups?.find((m) => m.leg === leg.leg);
+  // From two hours before the pickup, matching the rule on the server.
+  const canRecordIncident = !leg.completed && !leg.cancelled && minutes !== null && minutes <= 120;
   const navigateTo = leg.completed ? leg.dropoff : leg.pickup;
   const amount = booking.amountPaid || (booking.amount ? formatOwnerOpsMoney(Number(booking.amount)) : "—");
 
@@ -1100,12 +1150,14 @@ function BookingDetail({
         <div style={{ padding: "0 8px", display: "flex", flexDirection: "column", gap: 6 }}>
           <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <span style={{ fontSize: 13, fontWeight: 700, color: "#AFC0D6" }}>{bookingRefLabel(booking)}</span>
-            <span className={`${styles.chip} ${toneClass(chip.tone)}`}>{leg.completed ? "Completed" : chip.label}</span>
+            <span className={`${styles.chip} ${leg.unsuccessful ? styles.amber : toneClass(chip.tone)}`}>
+              {leg.unsuccessful ? "Unsuccessful pickup" : leg.completed ? "Completed" : chip.label}
+            </span>
           </span>
           <h1 style={{ margin: 0, fontSize: 26, fontWeight: 800, letterSpacing: -0.4 }}>{leg.customerName || "Customer"}</h1>
           <p style={{ margin: 0, fontSize: 15, fontWeight: 600, color: "#C9D5E4" }}>
             {formatOwnerOpsDateLabel(leg.scheduledDate, ownerOpsTodayDate(now))} · {leg.scheduledTime}
-            {!leg.completed && formatCountdown(minutes) ? ` · ${formatCountdown(minutes)}` : ""}
+            {!leg.completed && !leg.unsuccessful && (minutes ?? 0) > 0 && formatCountdown(minutes) ? ` · ${formatCountdown(minutes)}` : ""}
           </p>
         </div>
         <div className={styles.actionGrid}>
@@ -1150,7 +1202,7 @@ function BookingDetail({
         </div>
       </div>
 
-      <main className={styles.main} style={{ gap: 12, paddingBottom: 140 }}>
+      <main className={styles.main} style={{ gap: 12, paddingBottom: onIncident && (incident || canRecordIncident) ? 200 : 140 }}>
         <section aria-label="Journey" className={`${styles.card} ${styles.cardPad}`} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {[
             { label: `Pickup · ${leg.scheduledTime}`, place: leg.pickup, dot: "#2FBF4A" },
@@ -1257,8 +1309,17 @@ function BookingDetail({
       <div className={styles.stickyFooter}>
         <div className={styles.stickyFooterInner}>
           <button type="button" className={styles.primaryButton} onClick={() => onFullControls(leg.scheduledDate)}>
-            Status, edit, cancel or refund
+            {leg.unsuccessful ? "Open the full job record" : "Status, edit, cancel or refund"}
           </button>
+          {onIncident && incident ? (
+            <button type="button" className={styles.secondaryButton} style={{ minHeight: 48 }} onClick={() => onIncident(leg, incident.incidentId)} data-open-incident>
+              Open incident {incident.reference}
+            </button>
+          ) : onIncident && canRecordIncident ? (
+            <button type="button" className={styles.secondaryButton} style={{ minHeight: 48 }} onClick={() => onIncident(leg)} data-record-incident>
+              Record unsuccessful pickup
+            </button>
+          ) : null}
           <p style={{ margin: 0, fontSize: 12, color: "#5B6B80", textAlign: "center" }}>
             Opens the existing job controls, so every rule stays exactly as it is today.
           </p>
@@ -1575,6 +1636,11 @@ function EmailThread({
           <div key={m.id} className={m.direction === "in" ? styles.bubbleIn : styles.bubbleOut}>
             {m.direction === "out" ? <span className={styles.bubbleWho}>You</span> : null}
             <span>{m.text}</span>
+            {m.autoReplyHeld ? (
+              <span style={{ fontSize: 12, fontWeight: 700, color: "#8A5A00" }}>
+                No automatic reply sent — {m.autoReplyHeld}. Please check this one yourself.
+              </span>
+            ) : null}
             {m.attachments?.length ? (
               <span style={{ fontSize: 12, fontWeight: 700, color: "#445468" }}>
                 {m.attachments.length} attachment{m.attachments.length === 1 ? "" : "s"}: {m.attachments.map((a) => a.filename).join(", ")}
@@ -2169,10 +2235,14 @@ function MoreScreen({
   onOpenDrivers,
   onOpenNotifications,
   driversSummary,
+  onOpenIncidents,
+  incidentsWaiting = 0,
   onOpenTool,
   onSwitchToClassic,
   onSignOut,
 }: {
+  onOpenIncidents?: () => void;
+  incidentsWaiting?: number;
   awaitingRequests: number;
   newRequests?: number;
   onOpenDrivers?: () => void;
@@ -2222,6 +2292,22 @@ function MoreScreen({
               ) : driversSummary?.unreadMessages ? (
                 <span className={`${styles.chip} ${styles.blue}`}>{driversSummary.unreadMessages} new</span>
               ) : null}
+              <ChevronIcon size={18} />
+            </button>
+          </section>
+        ) : null}
+        {onOpenIncidents ? (
+          <section className={styles.card} style={{ overflow: "hidden" }}>
+            <button type="button" className={styles.row} onClick={onOpenIncidents} data-owner-more="incidents">
+              <span className={styles.rowBody}>
+                <span className={styles.rowTitle} style={{ fontWeight: 700 }}>
+                  Unsuccessful pickups
+                </span>
+                <span className={styles.rowDetail} style={{ whiteSpace: "normal" }}>
+                  What happened, evidence reports and refund decisions
+                </span>
+              </span>
+              {incidentsWaiting ? <span className={`${styles.chip} ${styles.red}`}>{incidentsWaiting} to review</span> : null}
               <ChevronIcon size={18} />
             </button>
           </section>
@@ -2316,7 +2402,8 @@ function MoreScreen({
 function DriverJobsBanner({ summary, onOpen }: { summary: DispatchSummary | null; onOpen: () => void }) {
   if (!summary) return null;
   // Urgent driver reports already have their own banner below.
-  const waiting = summary.escalations.filter((e) => !e.acknowledgedAt && e.sourceType !== "message");
+  // Unsuccessful pickup reports ("up_…") have their own banner above.
+  const waiting = summary.escalations.filter((e) => !e.acknowledgedAt && e.sourceType !== "message" && !e.sourceId.startsWith("up_"));
   if (!waiting.length && !summary.bids) return null;
   const critical = waiting.some((e) => e.priority === "high");
   const first = waiting[0];

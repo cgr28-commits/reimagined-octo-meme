@@ -7,8 +7,9 @@
  *
  * Sends at most ONE acknowledgement:
  *  - only for a NEW conversation (no In-Reply-To / References, nothing earlier in the thread);
- *  - never for automatic mail, lists, marketing, bounces, spam, service senders or our own mail
- *    (shared/inbound-email-guard.ts);
+ *  - never for automatic mail, lists, marketing, bounces, out-of-office replies, spam, service
+ *    senders, sales pitches or our own mail (shared/inbound-email-guard.ts); a pitch or an unclear
+ *    email is marked in the inbox for the owner to review (never deleted, never replied to);
  *  - never twice to the same sender within 24 hours (atomic Durable Object hold);
  *  - never more than an hour late (notAfter), and never once the owner has replied in that
  *    conversation (relevance "inbound_unanswered", re-checked before any held / retried send).
@@ -67,6 +68,15 @@ function spamVerdict(data: Record<string, unknown>): "spam" | "not_spam" | "unkn
   return v === "spam" || v === "fail" ? "spam" : v === "not_spam" || v === "pass" ? "not_spam" : "unknown";
 }
 
+/**
+ * Keeps an email the guard was unsure about (or that reads like a sales pitch) in the inbox, unread,
+ * with the reason no automatic reply was sent. Best effort; never deletes or replies.
+ */
+async function holdForOwnerReview(store: KVNamespace, message: InboxMessage, reason: string): Promise<void> {
+  if (message.autoReplyHeld) return;
+  await saveInboxMessage(store, { ...message, autoReplyHeld: reason.slice(0, 160) }).catch(() => undefined);
+}
+
 /** Earlier messages in the same conversation (anything before this one, either direction). */
 function earlierInThread(all: InboxMessage[], message: InboxMessage): boolean {
   const at = Date.parse(message.at);
@@ -108,7 +118,10 @@ export async function maybeAcknowledgeInboundEmail(
   };
   // Cheap rules first (no storage reads for automatic mail).
   const first = decideInboundAcknowledgement({ ...base, threadAcknowledged: false, senderAcknowledgedRecently: false });
-  if (!first.acknowledge) return { sent: false, reason: first.reason };
+  if (!first.acknowledge) {
+    if (first.review) await holdForOwnerReview(store, message, first.reason);
+    return { sent: false, reason: first.reason };
+  }
 
   // Only a NEW conversation gets an acknowledgement.
   if (message.inReplyTo || message.references) return { sent: false, reason: "reply in an existing conversation" };
@@ -230,7 +243,10 @@ export async function afterInboundWebhook(
       threadAcknowledged: false,
       senderAcknowledgedRecently: false,
     });
-    if (!pre.acknowledge) return;
+    if (!pre.acknowledge) {
+      if (pre.review && !message.inReplyTo && !message.references) await holdForOwnerReview(store, message, pre.reason);
+      return;
+    }
     if (message.inReplyTo || message.references) return;
     const details = await receivedEmailDetails(env, store, emailId, fetchImpl).catch(() => null);
     // Without the headers we cannot rule out an automatic reply or a mailing list: do not reply.

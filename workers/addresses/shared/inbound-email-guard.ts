@@ -28,7 +28,16 @@ export type InboundEmailFacts = {
   senderAcknowledgedRecently: boolean;
 };
 
-export type InboundDecision = { acknowledge: boolean; reason: string };
+export type InboundDecision = {
+  acknowledge: boolean;
+  reason: string;
+  /**
+   * No automatic reply, and the email is flagged for the owner to look at himself (16 Dec 2026):
+   * it reads like a sales pitch, or mixes pitch and booking language so it is not clear-cut.
+   * The email itself is always kept in the inbox; nothing is deleted.
+   */
+  review?: boolean;
+};
 
 export const OUR_DOMAINS = ["myairporttaxini.co.uk"];
 
@@ -44,11 +53,54 @@ export const SERVICE_SENDER_DOMAINS = [
   "cloudflare.com", "github.com", "google.com", "facebookmail.com", "meta.com",
   "whatsapp.com", "apple.com", "microsoft.com", "linkedin.com", "trustpilot.com",
   "amazonses.com", "sendgrid.net", "mailchimp.com", "mailgun.org", "sparkpostmail.com",
+  // Seen 8–15 Dec 2026: account e-mails from TAPiTAG, and the retired FormSubmit form service
+  // (a reply to it hard-bounced).
+  "tapitag.co", "formsubmit.co",
 ];
 
 const MARKETING_FOOTER = /\b(unsubscribe|manage (your )?(email )?preferences|opt[ -]?out of (these|future) emails)\b/i;
 
-const NO_REPLY_LOCAL = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?|notifications?|alerts?|daemon|root)([+._-].*)?$/i;
+const NO_REPLY_LOCAL =
+  /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?|notifications?|notify|alerts?|daemon|root|system|automated|auto-?(mail|mailer|confirm)?|robot|newsletters?|news|marketing|submissions?)([+._-].*)?$/i;
+
+/** Out-of-office text in the body, for auto-replies that carry no automatic-mail headers. */
+const OUT_OF_OFFICE_BODY =
+  /\b(i am|i'm|i will be) (currently )?(out of (the )?office|away from (the )?office|on (annual )?leave|on holiday)\b|\b(limited|no) access to (my )?e-?mail\b|\bwill (respond|reply|get back to you) (to your (e-?mail|message) )?(up)?on my return\b/i;
+
+/**
+ * Cold sales e-mail wording (seen 10–15 Dec 2026: app ideas, "partnership opportunities", call
+ * handling, SEO and website offers). Each match adds one point.
+ */
+const PITCH_SIGNALS: RegExp[] = [
+  /\bpartnership (opportunit|proposal)|\bpartner with (you|your)\b|\bcollaborat(e|ion) with (you|your)\b/i,
+  /\b(quick|an?) (idea|suggestion) for (you|your)\b|\bapp idea\b|\b(build|develop|create)(ing)? (a|an|your) (mobile )?app\b/i,
+  /\bwebsite (design|redesign|development|audit)\b|\bseo\b|\b(first page|top) of google\b|\brank(ing)? (higher|better)\b/i,
+  /\b(more|extra|new) (leads|clients|customers|bookings) (for|to) your\b|\blead generation\b|\bgrow your (business|bookings)\b/i,
+  /\b(call|phone) handling\b|\bvirtual (assistant|receptionist)\b|\boutsourc(e|ing)\b|\bwhite[- ]label\b|\boverflow calls?\b/i,
+  /\bi (came across|found|noticed) your (website|business|company|page|listing)\b|\bwhile (browsing|reviewing) your (website|site)\b/i,
+  /\bwe (help|work with|specialise in|specialize in) (taxi|transport|small|local)? ?(businesses|companies|firms|operators)\b/i,
+  /\bwould you be (interested|open)\b|\b(book|schedule|arrange) a (quick |short )?(call|chat|meeting|demo)\b|\b\d{1,2}[- ]min(ute)? (call|chat)\b/i,
+  /\bfree (audit|consultation|trial|demo|quote for your (website|business))\b|\baffordable (rates|packages|prices) for (your|small)\b/i,
+  /\bwe (offer|provide|deliver|build|design) (professional |affordable |expert |custom )?(website|web|seo|marketing|digital|apps?|software|call|virtual|lead|branding|social media)\b/i,
+  /\bhow much (would|could|are) you (invest|spend|budget)\b|\byour (marketing )?budget\b/i,
+];
+
+/** Wording that marks a real customer enquiry: a booking, a journey or a question about one. */
+const CUSTOMER_SIGNALS: RegExp[] = [
+  /\bMAT(NI)?-[A-Z0-9-]{3,}\b/i,
+  /\b(my|our) (booking|flight|pick ?up|pickup|journey|transfer|reservation)\b/i,
+  /\b(pick (me|us) up|collect (me|us)|take (me|us) to|drop (me|us) (off|at))\b/i,
+  /\b(need|want|looking for) a (taxi|cab|car|transfer|lift)\b|\b(i|we)('d| would) like to book\b|\bhow much (would|is|does) (it|a|the|that|this)\b|\bhow much for\b/i,
+  /\b\d{1,2}\s*(passengers|people|adults|persons|of us)\b/i,
+  /\b(arriv(e|ing)|land(s|ing)|depart(s|ing)|flying) (at|into|from|on)\b/i,
+];
+
+function countMatches(patterns: RegExp[], text: string): number {
+  return patterns.reduce((n, p) => n + (p.test(text) ? 1 : 0), 0);
+}
+
+/** The subject names our own address or domain: a mail-merge cold email, not a customer. */
+const SUBJECT_NAMES_US = /bookings@myairporttaxini|myairporttaxini\s*\.\s*co\s*\.\s*uk|\bfor my ?airport ?taxi ?ni\b/i;
 const AUTO_SUBJECT =
   /^(auto(matic)?[ -]?(reply|response)|out of (the )?office|ooo\b|away from|on (annual )?leave|vacation|abwesenheit|absence|r[ée]ponse automatique|risposta automatica|respuesta autom[aá]tica|delivery status notification|undeliver(able|ed)|mail delivery (failed|subsystem)|returned mail|delivery (has )?failed|failure notice)/i;
 
@@ -88,6 +140,28 @@ export function decideInboundAcknowledgement(f: InboundEmailFacts): InboundDecis
   }
   if (AUTO_SUBJECT.test(f.subject.trim())) return { acknowledge: false, reason: "automatic reply or failure subject" };
   if (f.bodyText && MARKETING_FOOTER.test(f.bodyText)) return { acknowledge: false, reason: "marketing email (unsubscribe footer)" };
+  const text = `${f.subject}\n${f.bodyText ?? ""}`;
+  const customer = countMatches(CUSTOMER_SIGNALS, text);
+  // Out-of-office wording found only in the body (no automatic-mail header or subject) is an
+  // inference, not proof (PR #1207 review: "I am on holiday and need a taxi…"). No automatic reply,
+  // and the owner reviews it; with booking wording it is flagged as possibly a real enquiry.
+  if (f.bodyText && OUT_OF_OFFICE_BODY.test(f.bodyText)) {
+    return customer > 0
+      ? { acknowledge: false, reason: "unclear — reads like an out-of-office reply but mentions a journey", review: true }
+      : { acknowledge: false, reason: "looks like an out-of-office reply", review: true };
+  }
+
+  // Sales pitches (owner decision 16 Dec 2026): no automatic reply. Clear pitches and anything
+  // mixing pitch and booking language are flagged for the owner to review; the email is kept.
+  // Only a single pitch-like phrase outweighed by at least two clear booking signals is treated as
+  // a customer (e.g. "I came across your website. I need a taxi… 3 passengers…").
+  const pitch = countMatches(PITCH_SIGNALS, text) + (SUBJECT_NAMES_US.test(f.subject) ? 2 : 0);
+  if (pitch >= 2 && customer === 0) return { acknowledge: false, reason: "looks like a sales pitch", review: true };
+  if (pitch >= 1 && !(pitch === 1 && customer >= 2)) {
+    return customer === 0
+      ? { acknowledge: false, reason: "looks like a sales pitch", review: true }
+      : { acknowledge: false, reason: "unclear — mixes sales and booking wording, kept for the owner to review", review: true };
+  }
   if (f.spamVerdict === "spam" || /^yes/i.test(header(f.headers, "X-Spam-Flag")) || /^yes/i.test(header(f.headers, "X-Spam-Status"))) {
     return { acknowledge: false, reason: "spam" };
   }

@@ -1,6 +1,8 @@
+import { routeFieldsAfterAddressChange } from "./route-remeasure";
 import { removeFlightyFlightEvents, resyncFlightyFlightEvents } from "./flighty-calendar";
 import { calendarEventIdsForEdit } from "../shared/refund-leg-cancel";
-import { cardPaymentsConfigured, createHostedCheckout, hostedCheckoutStillOpen } from "./payment-provider";
+import { cardPaymentsConfigured, createHostedCheckout, hostedCheckoutStillOpen, stripeActiveFor } from "./payment-provider";
+import { createStripeCheckoutSession, expireStripeCheckoutSession } from "../shared/stripe-payments";
 /**
  * SumUp top-up payments for higher-fare customer schedule amendments.
  * Creates a difference-only checkout and commits the amendment only after PAID.
@@ -53,6 +55,7 @@ import {
   saveTrackingJob,
   trackingStoreConfigured,
 } from "./tracking-store";
+import { syncReturnLegTrackingJob } from "./return-leg-sync";
 import type { WorkerEmailEnv } from "./worker-email";
 
 export {
@@ -62,6 +65,8 @@ export {
 
 export type AmendmentTopUpEnv = WorkerEmailEnv & {
   TRACKING_STORE: KVNamespace;
+  GOOGLE_PLACES_API_KEY?: string;
+  GETADDRESS_API_KEY?: string;
   SUMUP_API_KEY?: string;
   SUMUP_MERCHANT_CODE?: string;
   PAYMENT_PROVIDER?: string;
@@ -79,6 +84,12 @@ export async function createOrReuseAmendmentTopUpCheckout(input: {
   redirectUrl: string;
   /** Worker webhook URL. */
   returnUrl: string;
+  /**
+   * Reservations enforced (17 Dec 2026): the top-up page lives only as long as its reservation hold
+   * (a 30-minute page, held 45 minutes), and an older page is never reused past that age: it is closed and
+   * a new one made, so no amendment page can still be paid after its protection ends.
+   */
+  pageMinutes?: number;
 }): Promise<
   | {
       ok: true;
@@ -114,7 +125,12 @@ export async function createOrReuseAmendmentTopUpCheckout(input: {
     (await hostedCheckoutStillOpen(input.pending.checkoutId))
   ) {
     const existing = await getPendingCheckout(input.env.TRACKING_STORE, input.pending.checkoutId);
+    const tooOld = Boolean(input.pageMinutes) && Date.now() - Date.parse(existing?.createdAt ?? "") > (input.pageMinutes! - 1) * 60_000;
+    if (tooOld) {
+      await expireStripeCheckoutSession(input.pending.checkoutId).catch(() => undefined);
+    }
     if (
+      !tooOld &&
       existing &&
       existing.checkoutKind === "amendment-topup" &&
       !existing.finalizedAt &&
@@ -139,17 +155,29 @@ export async function createOrReuseAmendmentTopUpCheckout(input: {
   );
   const description = `Amendment top-up ${input.booking.paymentReference} (+£${amount.toFixed(2)})`;
 
-  const checkout = await createHostedCheckout(
-    input.env,
-    {
-      amount,
-      description,
-      checkoutReference,
-      redirectUrl: input.redirectUrl,
-      returnUrl: input.returnUrl,
-    },
-    { customerEmail: input.booking.customerEmail, siteOrigin: new URL(input.redirectUrl).origin },
-  );
+  // Reservations enforced: a Stripe page limited to the hold (the shared payment helper is left unchanged).
+  const checkout =
+    input.pageMinutes && stripeActiveFor(input.env, input.booking.customerEmail ?? null)
+      ? await createStripeCheckoutSession({
+          amount,
+          description,
+          checkoutReference,
+          returnUrl: input.redirectUrl,
+          customerEmail: input.booking.customerEmail ?? undefined,
+          siteOrigin: new URL(input.redirectUrl).origin,
+          expiresInSeconds: input.pageMinutes * 60,
+        })
+      : await createHostedCheckout(
+          input.env,
+          {
+            amount,
+            description,
+            checkoutReference,
+            redirectUrl: input.redirectUrl,
+            returnUrl: input.returnUrl,
+          },
+          { customerEmail: input.booking.customerEmail, siteOrigin: new URL(input.redirectUrl).origin },
+        );
 
   const bookingDetails: PaidBookingDetails = paidBookingRecordToDetails(input.booking);
   await savePendingCheckout(input.env.TRACKING_STORE, {
@@ -493,10 +521,13 @@ export async function finalizeAmendmentTopUpCheckout(input: {
     idempotencyKey: pending.idempotencyKey,
   };
 
+  // A changed address gets its road time measured again (or cleared): reservations never keep the old route's.
+  const routePatch = await routeFieldsAfterAddressChange(input.env, booking, { pickupLabel: newPickupLabel, dropoffLabel: newDropoffLabel });
   const updated = await updatePaidBookingFields(
     input.env.TRACKING_STORE,
     bookingRef,
     {
+      ...routePatch,
       tripDate: newTripDate,
       tripTime: newTripTime,
       pickupLabel: newPickupLabel,
@@ -569,6 +600,8 @@ export async function finalizeAmendmentTopUpCheckout(input: {
         await reindexTrackingJobDate(input.env.TRACKING_STORE, job.token, prevDate, job.tripDate);
       }
     }
+    // Addresses changed here also belong on the return leg's tracking record (it runs the other way).
+    await syncReturnLegTrackingJob(input.env.TRACKING_STORE, booking, updated, job);
   }
 
   if (

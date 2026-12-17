@@ -61,7 +61,7 @@ export type RefundActionKind =
   | "mark_external_refund";
 
 /** Journey / calendar / tracking operational state (independent of money). */
-export type OperationalBookingStatus = "confirmed" | "cancelled";
+export type OperationalBookingStatus = "confirmed" | "cancelled" | "unsuccessful_pickup";
 
 /** Card payment / SumUp refund money state (independent of journey). */
 export type PaymentRefundStatus = "paid" | "partially_refunded" | "fully_refunded";
@@ -117,11 +117,21 @@ export type RefundAuditEntry = {
   requestedAt: string;
   completedAt?: string;
   processorAcceptedAt?: string;
+  /** Accepted, but the processor later reported that the refund failed. The money did not reach the customer. */
+  processorFailedAt?: string;
+  /** Stripe's number and current status for this refund (shared/refund-status.ts). Absent on older refunds. */
+  processorRefundId?: string;
+  processorStatus?: "unknown" | "pending" | "succeeded" | "failed";
+  processorStatusAt?: string;
+  processorFailureReason?: string;
   sumUpStatus?: string;
   sumUpReference?: string;
   success: boolean;
   failureDetail?: string;
-  customerEmailStatus: "sent" | "failed" | "skipped" | "pending";
+  /** "waiting_for_stripe": held until Stripe confirms the refund succeeded (owner decision, 16 Dec 2026). */
+  customerEmailStatus: "sent" | "failed" | "skipped" | "pending" | "waiting_for_stripe";
+  /** When a held email was sent or dropped. */
+  customerEmailStatusAt?: string;
   ownerEmailStatus: "sent" | "failed" | "skipped" | "pending";
   idempotencyKey: string;
   actionKind: RefundActionKind;
@@ -347,7 +357,11 @@ export function resolveOperationalStatus(input: {
   operationalStatus?: OperationalBookingStatus | string;
   status?: string;
 }): OperationalBookingStatus {
-  if (input.operationalStatus === "cancelled" || input.operationalStatus === "confirmed") {
+  if (
+    input.operationalStatus === "cancelled" ||
+    input.operationalStatus === "confirmed" ||
+    input.operationalStatus === "unsuccessful_pickup"
+  ) {
     return input.operationalStatus;
   }
   // Legacy: "refunded" meant cancel+full refund. "refunded_active" keeps journey.
@@ -432,8 +446,9 @@ export function isFullyRefunded(
   return amountPaid > 0 && remainingRefundableBalance(amountPaid, amountRefunded) <= 0.001;
 }
 
-/** Journey still bookable / trackable (not operationally cancelled). */
+/** Journey still bookable / trackable (not operationally cancelled, not an unsuccessful pickup). */
 export function isJourneyStillActive(statusOrRecord?: string | { status?: string; operationalStatus?: string }): boolean {
+  if (typeof statusOrRecord === "object" && statusOrRecord?.operationalStatus === "unsuccessful_pickup") return false;
   return !isOperationallyCancelled(statusOrRecord);
 }
 

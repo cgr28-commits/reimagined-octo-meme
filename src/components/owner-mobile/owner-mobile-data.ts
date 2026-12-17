@@ -24,6 +24,7 @@ import {
 export const WHATSAPP_SERVICE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export type MobilePaidBooking = OwnerOpsPaidBooking & {
+  refundProgress?: import("../../../shared/refund-status").RefundProgress;
   customerName?: string;
   customerEmail?: string;
   mobileNumber?: string;
@@ -437,7 +438,7 @@ export function buildCustomerDirectory(bookings: MobilePaidBooking[], today: str
       mobile: sorted.find((b) => b.mobileNumber?.trim())?.mobileNumber?.trim(),
       bookings: sorted,
       upcomingCount: sorted.filter(
-        (b) => !paidBookingIsCancelled(b) && String(b.tripDate || "").slice(0, 10) >= today,
+        (b) => !paidBookingIsCancelled(b) && b.operationalStatus !== "unsuccessful_pickup" && String(b.tripDate || "").slice(0, 10) >= today,
       ).length,
       totalSpendGbp: total,
       lastTripDate: String(latest?.tripDate || ""),

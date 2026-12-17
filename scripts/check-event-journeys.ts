@@ -134,6 +134,7 @@ const sessions = new Map<string, Session>();
 const idempotency = new Map<string, string>();
 const stripeCalls: string[] = [];
 const unmocked: string[] = [];
+let routeLookups = 0;
 const refunds: Array<{ paymentIntent: string; amount: number }> = [];
 const refundedByIntent = new Map<string, number>();
 const calendarEvents = new Map<string, Record<string, unknown>>();
@@ -182,6 +183,12 @@ function sessionOfIntent(intent: string): Session | undefined {
     const to = Array.isArray(payload.to) ? payload.to[0] : String(payload.to ?? "");
     mails.push({ audience: "resend", to: to.replace(/^.*<|>$/g, ""), subject: payload.subject ?? "", body: payload.text ?? "" });
     return Response.json({ id: `re_real_${mails.length}` });
+  }
+  // Journey times (16 Dec 2026): a booking paid without a road time has its route looked up. Mocked as
+  // "not found", so the reservation uses a cautious estimate. Lookups only; counted, never real.
+  if (/^https:\/\/(places|routes|maps)\.googleapis\.com\//.test(url)) {
+    routeLookups += 1;
+    return Response.json({}, { status: 404 });
   }
   if (url.includes("api.sumup.com")) {
     // Legacy lookups in the shared refund code: SumUp knows nothing about a Stripe payment.
@@ -900,6 +907,7 @@ async function main() {
 
   assert.deepEqual(unmocked, [], `unexpected external calls: ${unmocked.join(", ")}`);
   void sumUpLookups; // read-only legacy lookups are allowed; any SumUp write would be in `unmocked`
+  void routeLookups; // read-only route lookups (mocked) for bookings paid without a road time
   console.log(`\nAll event journey checks passed. (${sessions.size} mock Stripe sessions, ${refunds.length} mock refund, ${calendarEvents.size} mock calendar entries, ${mails.length} captured emails — nothing real was sent or charged)`);
 }
 

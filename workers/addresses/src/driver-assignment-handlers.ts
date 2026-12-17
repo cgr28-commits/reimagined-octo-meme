@@ -172,6 +172,23 @@ async function clearLinkedBookingAssignment(
   }
 }
 
+/**
+ * Shared reservations (Stage 2c): a job that no other driver has accepted is the owner's own time.
+ * Called after the owner offers a job or takes one back. A claim that is already the owner's is left
+ * as it is. Never throws: the owner's change must not depend on the ledger.
+ */
+async function returnJobToOwnerOnLedger(env: Env, record: TrackingJobRecord): Promise<void> {
+  if (!record.paymentReference || !paidBookingStoreConfigured(env.TRACKING_STORE)) return;
+  try {
+    const paidRecord = await getPaidBookingRecord(env.TRACKING_STORE, record.paymentReference);
+    if (!paidRecord) return;
+    const { jobReturnedToOwner } = await import("./booking-reservations-wiring");
+    await jobReturnedToOwner(env as never, paidRecord, record.journeyLeg === "return" ? "return" : "outbound");
+  } catch {
+    // Fail-open: the owner's change stands.
+  }
+}
+
 function assignmentFields(record: TrackingJobRecord) {
   return {
     assignedDriverName: record.assignedDriverName,
@@ -303,7 +320,7 @@ export async function handleDriverAssignRequest(
   }
 
   if (isTrackingJobCancelled(record)) {
-    return jsonResponse({ error: "This booking has been cancelled" }, 409, origin);
+    return jsonResponse({ error: record.unsuccessfulPickup ? "This pickup was recorded as unsuccessful, so the job is closed" : "This booking has been cancelled" }, 409, origin);
   }
 
   const paidBlock = driverPayBlocksReassignment(record);
@@ -375,6 +392,9 @@ export async function handleDriverAssignRequest(
 
   await saveTrackingJob(env.TRACKING_STORE, record);
   await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record);
+  // Shared reservations (Stage 2c): until the new driver accepts, the job is the owner's time
+  // (also when it was another driver's before this change).
+  await returnJobToOwnerOnLedger(env, record);
 
   let emailed = false;
   let acceptUrl: string | undefined;
@@ -590,7 +610,7 @@ export async function handleDriverDeassignRequest(
   }
 
   if (isTrackingJobCancelled(record)) {
-    return jsonResponse({ error: "This booking has been cancelled" }, 409, origin);
+    return jsonResponse({ error: record.unsuccessfulPickup ? "This pickup was recorded as unsuccessful, so the job is closed" : "This booking has been cancelled" }, 409, origin);
   }
 
   const paidDeassignBlock = driverPayBlocksDeassignment(record);
@@ -606,6 +626,8 @@ export async function handleDriverDeassignRequest(
   clearJobAssignment(record);
   await saveTrackingJob(env.TRACKING_STORE, record);
   await syncDurableDriverPayFromTracking(env.TRACKING_STORE, record);
+  // Shared reservations (Stage 2c): the job is the owner's own again, so its time is his again.
+  await returnJobToOwnerOnLedger(env, record);
 
   const job = await enrichDriverJob(record, env, origin, "owner");
 
@@ -654,7 +676,7 @@ export async function handleDriverAssignmentResponseRequest(
   }
 
   if (isTrackingJobCancelled(record)) {
-    return jsonResponse({ error: "This booking has been cancelled" }, 409, origin);
+    return jsonResponse({ error: record.unsuccessfulPickup ? "This pickup was recorded as unsuccessful, so the job is closed" : "This booking has been cancelled" }, 409, origin);
   }
 
   if (jobAssignmentStatus(record) !== "pending") {

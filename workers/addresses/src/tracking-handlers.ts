@@ -181,7 +181,8 @@ async function cancelledJobResponse(
 
   return jsonResponse(
     {
-      error: "This booking has been cancelled",
+      // Neutral wording: an unsuccessful pickup was not cancelled, and the customer page never says why.
+      error: record.unsuccessfulPickup ? "This booking is now closed" : "This booking has been cancelled",
       cancelled: true,
     },
     410,

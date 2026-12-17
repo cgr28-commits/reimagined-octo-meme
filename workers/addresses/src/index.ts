@@ -1,5 +1,6 @@
 import { logFlightyFlightEvents } from "./flighty-calendar";
 // Must stay first: disables all outbound requests on the dashboard staging build only.
+import { runSiteWatch } from "./site-watch";
 import { processDueTapWifiInvites } from "./tap-wifi-invite";
 import { sendGuestWifiEmailViaCentre, sendGuestWifiTestEmail } from "./tap-wifi-email-send";
 import { GUEST_WIFI_EMAIL_TYPE } from "../shared/tap-wifi-email";
@@ -18,6 +19,9 @@ import { handleDriverAccountsRequest, type D1Like } from "./driver-accounts";
 // Aliased: this file already has its own (older) handleDriverJobsRequest for the assigned-driver "My Jobs" list.
 import { handleDriverJobsRequest as handleDriverPortalStage2Request, raiseUrgentReportEscalation, runDriverJobsMaintenance } from "./driver-jobs";
 import { buildDriverJobsDeps } from "./driver-jobs-wiring";
+import { refreshWatchedRefunds } from "./refund-status";
+import { handleUnsuccessfulPickupRequest, isUnsuccessfulPickupPath, purgeExpiredIncidents, refreshIncidentRefunds } from "./unsuccessful-pickups";
+import { buildUnsuccessfulPickupDeps } from "./unsuccessful-pickups-wiring";
 import { handleStagingTestBooking } from "./staging-test-booking";
 import { handleOwnerPushRequest } from "./owner-push";
 import { checkBookingAssignment, londonTodayYmd, upcomingBookingsForDriver } from "./driver-upcoming-bookings";
@@ -31,7 +35,7 @@ import { indexEmptyRunCheckout, indexEmptyRunRequest, retryEmptyRunSourceActions
 import { decideSmartJourneyCheckout, findSmartJourneyOffer, shownTransferGbp, SJ_OFFER_GONE_MESSAGE, type SjCheckoutDecision } from "./smart-journey-offers";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { attachCheckout, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
-import { supersedeEarlierCheckouts } from "./supersede-checkout";
+import { replaceableCheckoutReferences, supersedeEarlierCheckouts } from "./supersede-checkout";
 import { processFlightWatch } from "./flight-watch-handlers";
 import {
   configureStripe,
@@ -404,6 +408,10 @@ import {
 } from "./driver-vehicle-handlers";
 import {
   handleRefundDiagnosticsRequest,
+  PAID_ANOTHER_WAY_PATH,
+  handlePaidAnotherWayRequest,
+  REFUND_STATUS_PATH,
+  handleRefundStatusRequest,
   handleRefundRequest,
   isRefundDiagnosticsPath,
   processBookingRefundOrCancel,
@@ -689,6 +697,9 @@ import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
 import { handleOwnerSmartJourney, isOwnerSmartJourneyPath } from "./smart-journey-handlers";
 import { handleOwnerReservations, isOwnerReservationsPath } from "./booking-reservations-handlers";
 import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, handleOffersSwitch, handleReservationsActivation, scheduledManualJourneySync } from "./reservations-activation-handlers";
+import { handleSelfCheckRoutes, scheduledSmartJourneySelfCheck, SELF_CHECK_CRON } from "./smart-journey-self-check-wiring";
+import { DURATION_PREVIEW_PATHS, handleJourneyDurationPreview } from "./journey-duration-preview";
+import { DURATION_APPLY_PATHS, handleJourneyDurationApply } from "./journey-duration-apply";
 import {
   emptyRunPreviewForced,
   evaluateEmptyRunSafely,
@@ -1103,7 +1114,7 @@ function routePath(
     return "payments";
   }
 
-  if (pathname === "/bookings/refund" || pathname === "/api/bookings/refund") {
+  if (pathname === "/bookings/refund" || pathname === "/api/bookings/refund" || pathname === "/bookings/refund-status" || pathname === "/bookings/refund-paid-another-way") {
     return "bookings-refund";
   }
   if (isAdFraudIngestPath(pathname)) {
@@ -4519,13 +4530,25 @@ async function handlePaymentRequest(
     if (shortNoticeReference && booking) await releaseCheckout(env as never, `${shortNoticeReference}-HOLD`, "short-notice approved, paying by link");
     // Shared reservations (Stage 2c): claim the driver's and vehicle's time before any payment page
     // exists. Off in production until approved; when enforced, no page is created without a claim.
-    const reservation = booking
-      ? await reserveForCheckout(env as never, {
+    const reservationRequest = booking
+      ? {
           booking,
           reference: checkoutReference,
           channel: smartJourneyCheckout ? "smart-journey" : shortNoticeToken ? "short-notice" : personalQuoteCode ? "personal-quote" : quickQuoteId ? "quick-quote" : savedQuoteToken ? "saved-quote" : a2aQuoteToken ? "a2a" : "website",
           ...(smartJourneyCheckout ? { smartJourney: smartJourneyCheckout.claim, interval: smartJourneyCheckout.interval } : {}),
-        })
+          // The same customer's own earlier unpaid page(s) this payment replaces: their holds make way (17 Dec 2026).
+          ...(!smartJourneyCheckout && !shortNoticeToken && !personalQuoteCode && !quickQuoteId && !savedQuoteToken && !a2aQuoteToken
+            ? {
+                replacesReferences: await replaceableCheckoutReferences(env.TRACKING_STORE, {
+                  booking: booking as never,
+                  clientPreviousCheckoutId: String(body.supersedesCheckoutId ?? "").trim() || null,
+                }),
+              }
+            : {}),
+        }
+      : null;
+    const reservation = booking
+      ? await reserveForCheckout(env as never, reservationRequest!)
       : null;
     if (reservation && !reservation.ok) {
       if (personalQuoteCode && personalQuoteReservationAttemptId) {
@@ -4671,10 +4694,22 @@ async function handlePaymentRequest(
     // A newer payment for a changed booking closes the customer's earlier unpaid payment
     // page, so an old link can never be paid at the old price (plain website bookings only).
     if (stripePaymentsActive(env, booking ?? null)) {
-      await supersedeEarlierCheckouts(env.TRACKING_STORE, {
+      const replaced = await supersedeEarlierCheckouts(env.TRACKING_STORE, {
         newCheckoutId: checkout.checkoutId,
         clientPreviousCheckoutId: String(body.supersedesCheckoutId ?? "").trim() || null,
       });
+      // Shared reservations (Stage 2c): a page that was just closed unpaid no longer holds its time.
+      // Without this the customer's own replaced page counts against their new one for 45 minutes.
+      for (const oldReference of replaced.supersededReferences) {
+        // Only pages the supersede step actually closed, and only while unpaid: a page paid in a race keeps its time.
+        await releaseCheckout(env as never, oldReference, "replaced by the customer's newer payment page", undefined, { onlyIfHeld: true });
+      }
+      // Watch-only: if the new page could not be recorded because of the page it replaced, record it now.
+      if (replaced.supersededReferences.length && reservationRequest && reservation?.ok && reservation.mode === "shadow" && !reservation.keys.length) {
+        // Quiet: the first attempt already logged the would-be refusal, so the watch-only log counts it once.
+        const again = await reserveForCheckout(env as never, reservationRequest, () => undefined).catch(() => null);
+        if (again?.ok) await attachCheckout(env as never, again, checkout.checkoutId, checkoutPayableUntilMs);
+      }
     }
 
     if (quickQuoteId) {
@@ -5650,6 +5685,15 @@ export default {
     const driverJobsDeps = buildDriverJobsDeps(env, { ownerAuthorized: (req) => ownerAuthorized(req, env), corsHeaders });
     const driverJobsResponse = await handleDriverPortalStage2Request(request, env, driverJobsDeps);
     if (driverJobsResponse) return driverJobsResponse;
+    // Record Unsuccessful Pickup (owner dashboard + driver portal).
+    if (isUnsuccessfulPickupPath(url.pathname)) {
+      const incident = await handleUnsuccessfulPickupRequest(
+        request,
+        env,
+        buildUnsuccessfulPickupDeps(env, { ownerAuthorized: (req) => ownerAuthorized(req, env), corsHeaders }, driverJobsDeps),
+      );
+      if (incident) return incident;
+    }
     // Stage 1 driver accounts — answers 404 unless a DRIVER_DB binding exists (staging only).
     const driverAccountsResponse = await handleDriverAccountsRequest(request, env, {
       ownerAuthorized: (req) => ownerAuthorized(req, env),
@@ -6261,6 +6305,27 @@ export default {
       return json(result.body, result.status, origin);
     }
 
+    // Owner-approved journey-time corrections: stores the measured road time on named bookings only (dry run by default).
+    if (DURATION_APPLY_PATHS.has(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      const result = await handleJourneyDurationApply(request, env as never);
+      return json(result.body, result.status, origin);
+    }
+
+    // Journey-time preview (owner only, read-only): which reservations use an estimated journey time.
+    if (DURATION_PREVIEW_PATHS.has(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      const result = await handleJourneyDurationPreview(request, env as never);
+      return json(result.body, result.status, origin);
+    }
+
+    // Smart Journey daily self-check: public heartbeat (times and status only) and the owner's last report.
+    if (url.pathname.includes("smart-journey-monitor") || url.pathname.includes("smart-journey/self-check")) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      const result = await handleSelfCheckRoutes(request, env as never, url.pathname);
+      if (result) return json(result.body, result.status, origin);
+    }
+
     // Smart Journey Stage 2a: owner-only, read-only view of the booking reservations ledger.
     // Smart Journey Stage 2c: reservation activation (owner) and the Smart Journey offers switch.
     if (ACTIVATION_PATHS.has(url.pathname) || OFFERS_SWITCH_PATHS.has(url.pathname)) {
@@ -6546,7 +6611,7 @@ export default {
         { ...env, TRACKING_STORE: env.TRACKING_STORE },
         body,
       );
-      if ("error" in result) return json({ error: result.error }, result.status, origin);
+      if ("error" in result) return json({ error: result.error, ...("code" in result && result.code ? { code: result.code } : {}) }, result.status, origin);
       return json(result, 200, origin);
     }
 
@@ -7008,6 +7073,8 @@ export default {
         return json({ error: "Method not allowed" }, 405, origin);
       }
 
+      if (new URL(request.url).pathname === PAID_ANOTHER_WAY_PATH) return handlePaidAnotherWayRequest(request, env, origin);
+      if (new URL(request.url).pathname.endsWith(REFUND_STATUS_PATH)) return handleRefundStatusRequest(request, env, origin);
       return handleRefundRequest(request, env, origin);
     }
 
@@ -7677,6 +7744,8 @@ export default {
     // Shared reservations (Stage 2c): keep manual journeys protected 60 days ahead. Off in production.
     await scheduledManualJourneySync(env as never, new Date());
     const cron = event.cron;
+    // Smart Journey self-check (read-only; hourly, daily summary at 19:30 UK). Off unless SMART_JOURNEY_SELF_CHECK = "1".
+    if (cron === SELF_CHECK_CRON) ctx.waitUntil(scheduledSmartJourneySelfCheck(env as never, new Date(event.scheduledTime)));
     // Driver portal housekeeping (expired offers, repeat alerts). Inert without a DRIVER_DB binding.
     if (env.DRIVER_DB) {
       ctx.waitUntil(
@@ -7697,6 +7766,28 @@ export default {
           }),
         );
       }
+    }
+    // Unsuccessful pickups: ask Stripe how refunds are getting on. Reads only; never sends one. Inert until migration 0008 exists.
+    if (env.DRIVER_DB) {
+      ctx.waitUntil(
+        refreshIncidentRefunds(env, buildUnsuccessfulPickupDeps(env, { ownerAuthorized: () => false, corsHeaders }, buildDriverJobsDeps(env, { ownerAuthorized: () => false, corsHeaders }))).catch((error) => {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!/no such (table|column)/i.test(message)) console.error("incident refund check failed", message);
+        }),
+      );
+    }
+    // Ordinary refunds still being followed with Stripe. Reads only; never sends one. Every 15 minutes.
+    if (new Date(event.scheduledTime).getUTCMinutes() % 15 === 0) {
+      ctx.waitUntil(refreshWatchedRefunds(env).catch((error) => console.error("refund status check failed", error instanceof Error ? error.message : error)));
+    }
+    // Unsuccessful pickups: remove records past their 6-year retention. Inert until migration 0007 exists.
+    if (env.DRIVER_DB && cron !== SHORT_NOTICE_EXPIRY_CRON) {
+      ctx.waitUntil(
+        purgeExpiredIncidents(env.DRIVER_DB as never, new Date()).catch((error) => {
+          const message = error instanceof Error ? error.message : String(error);
+          if (!/no such table/i.test(message)) console.error("incident retention failed", message);
+        }),
+      );
     }
     // Bespoke quote expiry sweep — no-op unless BESPOKE_QUOTES_ENABLED = "1".
     // Isolated: its own promise and catch, so it cannot affect the jobs below.
@@ -7728,6 +7819,10 @@ export default {
     // Four-hour customer journey reminders use the existing five-minute trigger.
     // Other scheduled work keeps its existing hourly cadence.
     if (!cron || cron === "*/5 * * * *") {
+      // Live website check (every 15 minutes; a suspected problem every 5). Reads and alerts only.
+      ctx.waitUntil(runSiteWatch(env as never, new Date(event.scheduledTime)).then((result) => {
+        if (result.problem || result.outcome === "recovered") console.log("Site watch", JSON.stringify(result));
+      }).catch((error) => console.error("Site watch failed", error)));
       // Weekly events automation: applies the events list the owner's Claude scheduled task commits
       // to the events-feed branch (checked every 30 min; one small step per tick). No paid services.
       // Off unless EVENTS_AUTOMATION = "1". Never touches pricing, bookings or owner-entered events.

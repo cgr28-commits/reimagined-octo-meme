@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   A2A_QUOTE_VALIDITY_DEFAULT_MINUTES,
   A2A_QUOTE_VALIDITY_MAX_MINUTES,
@@ -112,6 +112,8 @@ export default function OwnerA2aQuotesPanel({ ownerKey }: OwnerA2aQuotesPanelPro
   const [priceByRef, setPriceByRef] = useState<Record<string, string>>({});
   const [validityByRef, setValidityByRef] = useState<Record<string, string>>({});
   const [approvingRef, setApprovingRef] = useState<string | null>(null);
+  // Set synchronously, so a fast second tap cannot send a second approval before React re-renders.
+  const approvingInFlight = useRef(false);
   const [resendingRef, setResendingRef] = useState<string | null>(null);
   const [emailFailedByRef, setEmailFailedByRef] = useState<Record<string, string>>({});
   const [editingRef, setEditingRef] = useState<string | null>(null);
@@ -259,7 +261,8 @@ export default function OwnerA2aQuotesPanel({ ownerKey }: OwnerA2aQuotesPanelPro
     }
   }
 
-  async function handleApprove(quote: A2aQuoteOwnerSummary) {
+  async function handleApprove(quote: A2aQuoteOwnerSummary, confirmIdenticalReissue = false) {
+    if (approvingInFlight.current) return;
     if (editingRef === quote.reference) {
       setError("Save or cancel journey edits before approving.");
       return;
@@ -279,14 +282,17 @@ export default function OwnerA2aQuotesPanel({ ownerKey }: OwnerA2aQuotesPanelPro
       return;
     }
 
+    approvingInFlight.current = true;
     setApprovingRef(quote.reference);
     setError("");
     setMessage("");
+    let sendAgain = false;
     try {
       const result = await approveOwnerA2aQuote(ownerKey, {
         reference: quote.reference,
         quotedPrice,
         validityMinutes,
+        ...(confirmIdenticalReissue ? { confirmIdenticalReissue: true } : {}),
       });
       if (result.paymentEmailSent) {
         setEmailFailedByRef((prev) => {
@@ -311,10 +317,18 @@ export default function OwnerA2aQuotesPanel({ ownerKey }: OwnerA2aQuotesPanelPro
         await load(filter);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not approve quote");
+      const text = err instanceof Error ? err.message : "Could not approve quote";
+      setError(text);
+      // The same quote is already open with the customer: nothing was sent. Only a deliberate
+      // second confirmation sends it again.
+      if (err instanceof Error && (err as Error & { code?: string }).code === "identical_quote_open" && !confirmIdenticalReissue) {
+        sendAgain = window.confirm(`${text}\n\nSend this identical quote to the customer again anyway?`);
+      }
     } finally {
+      approvingInFlight.current = false;
       setApprovingRef(null);
     }
+    if (sendAgain) await handleApprove(quote, true);
   }
 
   async function handleResend(quote: A2aQuoteOwnerSummary) {

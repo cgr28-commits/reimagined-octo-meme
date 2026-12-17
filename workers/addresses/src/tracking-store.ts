@@ -475,7 +475,7 @@ export async function listTrackingJobsForRecentDays(
 export async function findTrackingJobsByPaymentReference(
   store: KVNamespace,
   paymentReference: string,
-  tripDays?: string[],
+  tripDays?: string[] | (() => Promise<TrackingJobRecord[]>),
 ): Promise<TrackingJobRecord[]> {
   const trimmed = paymentReference.trim();
   if (!trimmed) {
@@ -496,7 +496,10 @@ export async function findTrackingJobsByPaymentReference(
   }
 
   let jobs: TrackingJobRecord[];
-  if (tripDays) {
+  if (typeof tripDays === "function") {
+    // Shared request-wide search (see sharedTrackingSearch): same window and matching as below.
+    jobs = await tripDays();
+  } else if (tripDays) {
     const dates = [...new Set(tripDays.filter(day => /^\d{4}-\d{2}-\d{2}$/.test(day)))];
     jobs = (await Promise.all(dates.map(day => listTrackingJobsForDate(store, day)))).flat();
   } else {
@@ -512,6 +515,26 @@ export async function findTrackingJobsByPaymentReference(
   }
 
   return matches;
+}
+
+/**
+ * The same 45-days-back / 60-days-ahead search that findTrackingJobsByPaymentReference runs when no
+ * trip days are given, but run at most once and shared by every booking in one request. Pass the
+ * returned function as `tripDays`. It runs only if some booking has no payment-reference index.
+ */
+export function sharedTrackingSearch(store: KVNamespace): () => Promise<TrackingJobRecord[]> {
+  let search: Promise<TrackingJobRecord[]> | undefined;
+  return () => {
+    if (!search) {
+      const today = londonDateString(new Date());
+      search = listTrackingJobsForDateRange(
+        store,
+        shiftDateString(today, -PAYMENT_REF_SEARCH_DAYS_BACK),
+        shiftDateString(today, PAYMENT_REF_SEARCH_DAYS_AHEAD),
+      );
+    }
+    return search;
+  };
 }
 
 export async function findTrackingJobByPaymentReference(
@@ -567,8 +590,12 @@ export async function cancelTrackingJob(store: KVNamespace, token: string): Prom
   return true;
 }
 
+/**
+ * The journey is not going ahead: refunded / cancelled, or closed as an unsuccessful pickup. Every
+ * follow-up that skips cancelled jobs (reviews, reminders, flight checks, driver pay) skips both.
+ */
 export function isTrackingJobCancelled(record: TrackingJobRecord): boolean {
-  return Boolean(record.refundedAt?.trim());
+  return Boolean(record.refundedAt?.trim()) || Boolean(record.unsuccessfulPickup);
 }
 
 export { selectTrackingJobsForRefundMark };

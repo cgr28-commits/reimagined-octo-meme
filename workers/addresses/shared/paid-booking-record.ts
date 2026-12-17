@@ -1,8 +1,10 @@
+import type { PaidAnotherWay } from "./paid-another-way";
 import type { CardBalanceState } from "./deposit-card-balance";
 import type { MeetGreetUpgrade } from "./meet-greet-upgrade";
 import type { RefundAuditEntry, PaidBookingMoneyStatus } from "./refund-ops";
 import type { DateTimeAmendmentAuditEntry } from "./booking-amendment";
 import type { AdsAttribution } from "./ads-attribution";
+import type { CorrectedPickupMarker, UnsuccessfulPickupMarker } from "./unsuccessful-pickup";
 import type { EmptyRunBookingChannel, EmptyRunLegDirection } from "./empty-run-record";
 
 export type PaidBookingStatus = PaidBookingMoneyStatus;
@@ -305,7 +307,14 @@ export type PaidBookingRecord = {
    */
   status: PaidBookingStatus;
   /** Journey/calendar/tracking state — independent of refund money. */
-  operationalStatus?: "confirmed" | "cancelled";
+  operationalStatus?: "confirmed" | "cancelled" | "unsuccessful_pickup";
+  /**
+   * Journeys closed as an unsuccessful pickup (one per leg). The payment, amendment
+   * and journey fields are left exactly as they were; the incident itself is in the database.
+   */
+  unsuccessfulPickups?: UnsuccessfulPickupMarker[];
+  /** Incidents closed by mistake and corrected. The journey is active again; the incident is kept. */
+  correctedPickups?: CorrectedPickupMarker[];
   /** SumUp money state — independent of journey cancel. */
   paymentStatus?: "paid" | "partially_refunded" | "fully_refunded";
   createdAt: string;
@@ -314,6 +323,10 @@ export type PaidBookingRecord = {
   refundAmountLabel?: string;
   /** Append-only refund / cancellation audit trail (no secrets). */
   refundHistory?: RefundAuditEntry[];
+  /** Refunds Stripe accepted and later failed. Already taken off amountRefunded; listed so it happens once. */
+  /** Paid to the customer outside Stripe after a refund failed (shared/paid-another-way.ts). Counted in amountRefunded. */
+  refundsPaidAnotherWay?: PaidAnotherWay[];
+  refundsFailedAtProcessor?: Array<{ id: string; amount: number; at: string }>;
   /** Owner/customer edit history (append-only). */
   editHistory?: PaidBookingEditAuditEntry[];
   /** Personal quote code when this booking used an individually agreed fare. */
@@ -377,6 +390,8 @@ export type PaidBookingRecord = {
   dropoffLng?: number | null;
   routeDistanceKm?: number | null;
   routeDurationMinutes?: number | null;
+  /** Road time of the return route, when measured separately (16 Dec 2026). */
+  returnRouteDurationMinutes?: number | null;
   /** Confirmed Smart Return parent — used if that parent is later cancelled. */
   smartReturnParentPaymentRef?: string;
   smartReturnLinkedFareGbp?: number;
