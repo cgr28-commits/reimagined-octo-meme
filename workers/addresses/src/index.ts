@@ -6285,6 +6285,18 @@ export default {
       return json({ error: "Method not allowed" }, 405, origin);
     }
 
+    // Belfast–Dublin Smart Journey pilot (owner only): settings, emergency stop, reporting.
+    {
+      const pilotPath = ({ "/owner/smart-journey/pilot": "settings", "/owner/smart-journey/pilot/stop": "stop", "/owner/smart-journey/pilot/report": "report" } as const)[url.pathname as "/owner/smart-journey/pilot"];
+      if (pilotPath) {
+        if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+        const { handleOwnerCorridorPilot } = await import("./smart-journey-pilot");
+        const { offersLive } = await import("./smart-journey-offers");
+        const result = await handleOwnerCorridorPilot(request, env as never, pilotPath, { offersLive: () => offersLive(env as never) });
+        return json(result.body, result.status, origin);
+      }
+    }
+
     // Smart Journey Stage 1b: owner-only planning records (separate "smart-journey:" storage).
     if (isOwnerSmartJourneyPath(url.pathname)) {
       if (!env.TRACKING_STORE) {

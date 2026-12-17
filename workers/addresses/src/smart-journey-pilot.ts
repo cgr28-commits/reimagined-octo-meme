@@ -1,0 +1,182 @@
+/**
+ * Belfast–Dublin Smart Journey pilot: owner settings, emergency stop and reporting (owner-only).
+ *
+ *   GET  /owner/smart-journey/pilot          settings, the areas, and whether offers could be live
+ *   POST /owner/smart-journey/pilot          { enabled?, towns?: [{ id, enabled, radiusKm? }], extraCostsGbp? }
+ *   POST /owner/smart-journey/pilot/stop     emergency stop (immediate; { resume: true } lifts it)
+ *   GET  /owner/smart-journey/pilot/report   ?from=YYYY-MM-DD&to=YYYY-MM-DD
+ *
+ * Nothing here makes an offer by itself: offers also need the existing Smart Journey switches (reservations
+ * enforced, SMART_JOURNEY_OFFERS on this server, the owner's offers switch). The stop works at once whatever
+ * those are, and unpaid pilot offers cannot be paid while it is on.
+ */
+
+import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
+import {
+  CORRIDOR_CORE,
+  corridorPilotLive,
+  normalizeCorridorPilot,
+  type CorridorPilotSettings,
+} from "../shared/smart-journey-corridor";
+import { listUpcomingPaidBookings } from "./paid-booking-store";
+
+export const PILOT_KEY = "smart-journey:pilot:belfast-dublin:v1";
+const EVENTS_PREFIX = "smart-journey:pilot:offer:";
+const EVENT_TTL = 400 * 86_400;
+
+type Env = DriverAuthEnv & { TRACKING_STORE?: KVNamespace };
+
+export async function readCorridorPilot(store: KVNamespace | undefined): Promise<CorridorPilotSettings> {
+  if (!store) return normalizeCorridorPilot(null);
+  return normalizeCorridorPilot(await store.get(PILOT_KEY, "json").catch(() => null));
+}
+
+export async function saveCorridorPilot(store: KVNamespace, next: CorridorPilotSettings, now: Date): Promise<CorridorPilotSettings> {
+  const saved = normalizeCorridorPilot({ ...next, updatedAt: now.toISOString() });
+  await store.put(PILOT_KEY, JSON.stringify(saved));
+  return saved;
+}
+
+/** One offer made by the pilot (no customer details: journey areas, prices and mileage only). */
+export type PilotOfferEvent = {
+  offerId: string;
+  at: string;
+  pickupDate: string;
+  direction: "southbound" | "northbound";
+  fromArea: string;
+  toArea: string;
+  movementKind: string;
+  priceGbp: number;
+  normalFareGbp: number;
+  savingGbp: number;
+  extraMiles: number;
+  /** Miles of the empty drive the passenger's ride uses (what would otherwise be driven empty). */
+  emptyMilesCovered: number;
+  contributionGbp: number;
+};
+
+export async function recordPilotOffer(store: KVNamespace | undefined, event: PilotOfferEvent): Promise<void> {
+  if (!store) return;
+  try {
+    await store.put(`${EVENTS_PREFIX}${event.pickupDate}:${event.offerId}`, JSON.stringify(event), { expirationTtl: EVENT_TTL });
+  } catch {
+    // Reporting never blocks an offer.
+  }
+}
+
+export type PilotReport = {
+  from: string;
+  to: string;
+  offersGenerated: number;
+  acceptedBookings: number;
+  acceptanceRatePercent: number | null;
+  /** Fares of accepted pilot bookings: revenue on drives that would otherwise have been empty. */
+  additionalRevenueGbp: number;
+  /** What those customers saved against the normal fare. */
+  customerSavingsGbp: number;
+  /** Extra miles the accepted bookings added to the empty drives. */
+  extraMiles: number;
+  /** Empty miles that carried a paying passenger instead. */
+  emptyMilesSaved: number;
+  /** After the extra running costs, airport charges and card fees (an estimate; never called guaranteed). */
+  estimatedContributionGbp: number;
+  byDirection: Record<"southbound" | "northbound", { offers: number; accepted: number }>;
+};
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+export async function pilotReport(store: KVNamespace, from: string, to: string): Promise<PilotReport> {
+  const events: PilotOfferEvent[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await store.list({ prefix: EVENTS_PREFIX, cursor, limit: 1000 });
+    for (const k of page.keys) {
+      const day = k.name.slice(EVENTS_PREFIX.length, EVENTS_PREFIX.length + 10);
+      if (day < from || day > to) continue;
+      const e = (await store.get(k.name, "json").catch(() => null)) as PilotOfferEvent | null;
+      if (e?.offerId) events.push(e);
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  const byOffer = new Map(events.map((e) => [e.offerId, e]));
+  const bookings = await listUpcomingPaidBookings(store, { pastDays: 120, futureDays: 180, limit: 250 }).catch(() => []);
+  const accepted = bookings.filter((b) => {
+    const sj = (b as { smartJourney?: { offerId?: string } }).smartJourney;
+    const cancelled = b.status === "cancelled" || b.operationalStatus === "cancelled" || b.status === "refunded";
+    return sj?.offerId && byOffer.has(sj.offerId) && !cancelled;
+  });
+  const acc = accepted.map((b) => byOffer.get((b as { smartJourney: { offerId: string } }).smartJourney.offerId)!);
+  const dir = (d: "southbound" | "northbound") => ({ offers: events.filter((e) => e.direction === d).length, accepted: acc.filter((e) => e.direction === d).length });
+  return {
+    from,
+    to,
+    offersGenerated: events.length,
+    acceptedBookings: acc.length,
+    acceptanceRatePercent: events.length ? Math.round((acc.length / events.length) * 100) : null,
+    additionalRevenueGbp: r2(acc.reduce((s, e) => s + e.priceGbp, 0)),
+    customerSavingsGbp: r2(acc.reduce((s, e) => s + e.savingGbp, 0)),
+    extraMiles: Math.round(acc.reduce((s, e) => s + e.extraMiles, 0) * 10) / 10,
+    emptyMilesSaved: Math.round(acc.reduce((s, e) => s + e.emptyMilesCovered, 0) * 10) / 10,
+    estimatedContributionGbp: r2(acc.reduce((s, e) => s + e.contributionGbp, 0)),
+    byDirection: { southbound: dir("southbound"), northbound: dir("northbound") },
+  };
+}
+
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+export async function handleOwnerCorridorPilot(
+  request: Request,
+  env: Env,
+  path: "settings" | "stop" | "report",
+  deps: { now?: () => Date; offersLive?: () => Promise<boolean> } = {},
+): Promise<{ status: number; body: unknown }> {
+  if (!ownerAuthorized(request, env)) return { status: 401, body: { error: "Unauthorized" } };
+  const store = env.TRACKING_STORE;
+  if (!store) return { status: 503, body: { error: "Storage unavailable" } };
+  const now = (deps.now ?? (() => new Date()))();
+  const current = await readCorridorPilot(store);
+
+  if (path === "report") {
+    const url = new URL(request.url);
+    const today = now.toISOString().slice(0, 10);
+    const from = DATE.test(url.searchParams.get("from") ?? "") ? url.searchParams.get("from")! : `${today.slice(0, 8)}01`;
+    const to = DATE.test(url.searchParams.get("to") ?? "") ? url.searchParams.get("to")! : today;
+    return { status: 200, body: { ok: true, report: await pilotReport(store, from, to) } };
+  }
+
+  if (path === "stop") {
+    if (request.method !== "POST") return { status: 405, body: { error: "Method not allowed" } };
+    const body = (await request.json().catch(() => ({}))) as { resume?: unknown };
+    const saved = await saveCorridorPilot(store, { ...current, emergencyStop: body.resume !== true }, now);
+    return { status: 200, body: { ok: true, settings: saved, live: false } };
+  }
+
+  if (request.method === "GET") {
+    const offersSwitchedOn = deps.offersLive ? await deps.offersLive() : false;
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        settings: current,
+        core: CORRIDOR_CORE,
+        pilotLive: corridorPilotLive(current),
+        // Customers see pilot offers only when this AND the existing Smart Journey offer switches are on.
+        offersLive: offersSwitchedOn && corridorPilotLive(current),
+      },
+    };
+  }
+  if (request.method !== "POST") return { status: 405, body: { error: "Method not allowed" } };
+  const body = (await request.json().catch(() => null)) as Partial<CorridorPilotSettings> | null;
+  if (!body || typeof body !== "object") return { status: 400, body: { error: "Invalid JSON" } };
+  // Turning the pilot on never lifts an emergency stop: that is a separate, deliberate step.
+  const merged: CorridorPilotSettings = {
+    ...current,
+    ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
+    ...(Array.isArray(body.towns)
+      ? { towns: current.towns.map((t) => { const b = (body.towns as Array<{ id?: string; enabled?: boolean; radiusKm?: number }>).find((x) => x?.id === t.id); return b ? { ...t, enabled: b.enabled === true, ...(typeof b.radiusKm === "number" ? { radiusKm: b.radiusKm } : {}) } : t; }) }
+      : {}),
+    ...(typeof body.extraCostsGbp === "number" ? { extraCostsGbp: body.extraCostsGbp } : {}),
+  };
+  const saved = await saveCorridorPilot(store, merged, now);
+  return { status: 200, body: { ok: true, settings: saved, pilotLive: corridorPilotLive(saved) } };
+}

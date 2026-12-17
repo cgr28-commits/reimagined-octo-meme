@@ -31,6 +31,8 @@ import { matchSmartJourneyEnquiry, type SjEnquiryType } from "../shared/smart-jo
 import { bestSmartJourneyOffer, driveKeyOf, priceSmartJourneyLeg, vehicleClassOf, type SjPricedOffer } from "../shared/smart-journey-pricing";
 import { bytesToBase64Url, base64UrlToBytes, hmacSha256, timingSafeEqual, verifyQuoteReceipt, type QuoteReceiptClaims } from "./quote-receipt";
 import { resolveProtectedQuoteRoute } from "./quote-handlers";
+import { corridorEligibility, corridorPilotLive } from "../shared/smart-journey-corridor";
+import { readCorridorPilot, recordPilotOffer } from "./smart-journey-pilot";
 import { buildOwnerDiary, readPricing, smartJourneyActivated, type SmartJourneyDeps, type SmartJourneyEnv } from "./smart-journey-handlers";
 import { reservationLedger } from "./booking-reservations-do";
 import { reservationsMode, type ReservationsEnv, type SmartJourneyClaim } from "./booking-reservations-wiring";
@@ -108,6 +110,8 @@ export type SjOfferClaims = {
   /** The whole driver commitment reserved for this fare: travel to the passenger, the ride, onward travel, margins. */
   commitStartMs?: number;
   commitEndMs?: number;
+  /** Made by the Belfast–Dublin pilot: payable only while the pilot is live (no emergency stop). */
+  corridor?: "belfast-dublin";
 };
 
 const journeyOf = (c: QuoteReceiptClaims): SjOfferJourney => ({
@@ -166,6 +170,8 @@ export type OfferDeps = SmartJourneyDeps & {
   /** Tests: server-side address location (defaults to the quote tool's own route resolver). */
   locate?: (j: SjOfferJourney) => Promise<{ pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number } } | null>;
   newOfferId?: () => string;
+  /** Tests only: the corridor rule (production always uses corridorEligibility). */
+  corridorEligibility?: typeof corridorEligibility;
 };
 
 const hhmm = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
@@ -211,6 +217,14 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
         return route?.pickup && route.dropoff ? { pickup: route.pickup, dropoff: route.dropoff } : null;
       }))(journey);
     if (!located) return { offer: null, reason: "not_located" };
+
+    // Belfast–Dublin pilot (17 Dec 2026): until the wider rollout, offers are made ONLY for one-way journeys with
+    // one end in the Belfast area and the other in the Dublin area, in either direction. Everyone else gets the
+    // normal instant quote as today (this returns "no offer", never an error).
+    const pilot = await readCorridorPilot(env.TRACKING_STORE);
+    if (!corridorPilotLive(pilot)) return { offer: null, reason: pilot.emergencyStop ? "pilot_stopped" : "pilot_off" };
+    const corridor = (deps.corridorEligibility ?? corridorEligibility)(located.pickup, located.dropoff, pilot);
+    if (!corridor.eligible) return { offer: null, reason: `outside_pilot:${corridor.reason}` };
 
     const fromAirport = matchServedAirportCode(r.pickupAddress);
     const toAirport = matchServedAirportCode(r.dropoffAddress);
@@ -272,7 +286,9 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
       .map(({ m, commitment }) => {
         const movement = byId.get(m.movementId);
         const driveKey = movement ? driveKeyOf(movement) : null;
-        const override = driveKey ? pricing.items.overrides[driveKey] ?? null : null;
+        const own = driveKey ? pricing.items.overrides[driveKey] ?? null : null;
+        // The pilot's own extra costs (e.g. a toll a detour adds) are added to the drive's, never replacing them.
+        const override = pilot.extraCostsGbp > 0 ? { ...(own ?? { setAt: "pilot" }), extraCostsGbp: (own?.extraCostsGbp ?? 0) + pilot.extraCostsGbp } : own;
         return { m, commitment, movement, driveKey, shiftMinutes: m.shiftMinutes, offer: priceSmartJourneyLeg({ settings: pricing.items.settings, match: m, fare, override }) };
       })
       .filter((c) => c.driveKey && c.movement);
@@ -307,7 +323,26 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
       rideEndMs,
       commitStartMs,
       commitEndMs,
+      corridor: "belfast-dublin",
     };
+    // Pilot reporting: journey areas, prices and mileage only (no customer details).
+    const passengerMiles = m.routes?.passenger.miles ?? 0;
+    const emptyMiles = m.routes?.withoutPassenger.miles ?? 0;
+    await recordPilotOffer(env.TRACKING_STORE, {
+      offerId: claims.id,
+      at: now.toISOString(),
+      pickupDate: claims.pickupDate,
+      direction: corridor.direction,
+      fromArea: corridor.from,
+      toArea: corridor.to,
+      movementKind: m.movementKind,
+      priceGbp: priced.priceGbp,
+      normalFareGbp: priced.normalFareGbp,
+      savingGbp: priced.savingGbp,
+      extraMiles: m.extraMiles ?? 0,
+      emptyMilesCovered: Math.round(Math.min(passengerMiles, emptyMiles) * 10) / 10,
+      contributionGbp: priced.contributionGbp,
+    });
     return {
       reason: "offer",
       offer: {
@@ -359,6 +394,10 @@ export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { toke
   const v = await verifyOffer(input.token, secret, input.nowMs);
   if (!v.ok) return gone(v.reason);
   const c = v.claims;
+  // Pilot emergency stop (or the pilot switched off): unpaid pilot offers cannot be paid, at once.
+  if (c.corridor === "belfast-dublin" && !corridorPilotLive(await readCorridorPilot(env.TRACKING_STORE))) return gone("pilot_stopped");
+  // Until the wider rollout, only pilot offers can be paid.
+  if (c.corridor !== "belfast-dublin") return gone("not_pilot");
   const expected = journeyOf(input.receipt);
   if (JSON.stringify(c.journey) !== JSON.stringify(expected)) return gone("journey_mismatch");
   if (c.rideStartMs - input.nowMs < SJ_SHORT_NOTICE_MS - SJ_OFFER_TTL_MS) return gone("short_notice");
