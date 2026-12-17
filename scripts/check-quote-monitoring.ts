@@ -103,7 +103,7 @@ const quietly = async <T>(run: () => Promise<T>) => {
 };
 
 const H = 3_600_000, T0 = Date.parse("2026-12-18T09:00:00Z");
-const trip = (n: number) => ({ pickupLabel: `${n} Sample Street, Lisburn BT28 1AA`, dropoffLabel: "Belfast International Airport (BFS)", tripDate: "2027-01-14", tripTime: "10:00" });
+const trip = (n: number) => ({ pickupLabel: `${n} Sample Street, Lisburn BT28 1AA`, dropoffLabel: "Belfast International Airport (BFS)", tripDate: `2027-01-${String(1 + (n % 28)).padStart(2, "0")}`, tripTime: `10:${String(Math.floor(n / 28) % 60).padStart(2, "0")}` });
 const decision = (at: number) => ({ at: new Date(at).toISOString(), fingerprint: "full text", liveQuoted: true, liveAmountGbp: 50, availability: { available: true, reason: "AVAILABLE", alternatives: [], durationMinutes: 30, bufferMinutes: 10 }, smartReturn: { eligible: false, reason: "X", parentBookingId: "MAT-SECRET" }, customerFacingWouldChange: false }) as never;
 /** A public price at a given time, with what became of its record. */
 async function priced(at: number, n: number, fate: "recorded" | "fails" | "cut off" = "recorded", store = always) {
@@ -139,12 +139,42 @@ void (async () => {
     assert.ok(used.get > before);
   });
 
+  await check("one trip priced by many copies of the Worker at once is still one record and one of the day's trips; neighbours are kept apart", async () => {
+    const copies = async (at: number, n: number, store = always) => {
+      const runs: Promise<void>[] = [];
+      for (let i = 0; i < 8; i++) { resetQuoteMonitoringMemory(); runs.push(priced(at, n, "recorded", store)); }
+      await Promise.all(runs);
+    };
+    await copies(T0, 1);
+    assert.deepEqual([records().length, stored(OPEN).length], [1, 0]);
+    const spent = used.get + used.put;
+    await copies(T0 + 60_000, 1);
+    assert.equal(records().length, 1, "asked again a minute later");
+    assert.equal(used.get + used.put - spent, 8, "a trip already recorded costs a marker, not another evaluation");
+
+    // Storage that takes one write a second to a key, as Cloudflare's does: the others are refused, and nothing is lost.
+    const last = new Map<string, number>();
+    const strict = { ...always, async put(k: string, v: string, o?: never) { if (k.startsWith("smart-ops:") && last.has(k)) throw new Error("429"); last.set(k, 1); return always.put(k, v, o); } } as unknown as KVNamespace;
+    const { said } = await quietly(() => copies(T0 + 2 * H, 1, strict));
+    assert.ok(said.length > 0);
+    assert.equal(records().length, 2);
+    const q = await checkQuoteMonitoring(always, T0 + 3 * H);
+    assert.deepEqual([q.lost, q.unchecked], [0, 0], "a refused copy is not a missing price");
+
+    reset();
+    const neighbours = Array.from({ length: 6 }, (_, i) => ({ ...trip(1), pickupLabel: `${i + 1} Sample Street, Lisburn BT28 1AA` }));
+    const waits: Promise<unknown>[] = [];
+    for (const t of neighbours) monitorPublicQuote(always, { waitUntil: (p) => void waits.push(p) }, t, async () => decision(T0), T0);
+    await Promise.all(waits);
+    assert.equal(records().length, 6);
+  });
+
   await check("no street, postcode, booking or customer is kept", async () => {
     await customer();
     await priced(T0, 7);
     const all = JSON.stringify(stored("smart-ops:").map(([k, v]) => [k, v.value, v.metadata]));
     assert.ok(!/sample|street|9AA|1AA|MAT-|armagh/i.test(all), all);
-    assert.deepEqual(records().map((r) => r.fingerprint).sort(), ["BT28|BFS|2027-01-14|10:00|one-way", "BT61|DUB|2027-01-14|10:00|one-way"]);
+    assert.deepEqual(records().map((r) => r.fingerprint).sort(), ["BT28|BFS|2027-01-08|10:00|one-way", "BT61|DUB|2027-01-14|10:00|one-way"]);
     assert.deepEqual(["12 Sample Street, Belfast BT4 1NT, UK", "Croke Park, Jones' Rd, Drumcondra, Dublin 3, Ireland", "Somewhere Cottage, Donegal", "Dublin Airport (DUB)"].map(quoteArea), ["BT4", "Dublin 3", "other", "DUB"]);
   });
 
