@@ -1,0 +1,107 @@
+name: iPhone test site for #1215 and #1217 (isolated staging, never merged)
+
+# The owner asked on 17 Dec 2026 to try both features on his iPhone. A temporary Worker and storage in the separate
+# staging Cloudflare account, plus a copy of the Owner Dashboard, with invented enquiries. No Stripe key, email,
+# WhatsApp or crons. A commit message with [remove] deletes it all. The live site and Worker are never touched.
+on:
+  push:
+    branches: [claude/quote-phone-test]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quote-phone-test
+  cancel-in-progress: false
+
+env:
+  CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+  CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
+  CONFIG: wrangler.phone-test.toml
+  NAME: matni-quote-phone-test
+  CF: https://api.cloudflare.com/client/v4/accounts/ecad568dc411e28a3e435ef40b36c2b5
+
+jobs:
+  remove:
+    if: contains(github.event.head_commit.message, '[remove]')
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          set -uo pipefail
+          api() { curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$@"; }
+          echo "Worker deleted: $(api -X DELETE "$CF/workers/scripts/$NAME?force=true" | jq .success)"
+          for id in $(api "$CF/storage/kv/namespaces?per_page=100" | jq -r ".result[]|select(.title==\"$NAME\").id"); do echo "Storage deleted: $(api -X DELETE "$CF/storage/kv/namespaces/$id" | jq .success)"; done
+          for id in $(api "$CF/pages/projects/matni-dashboard-staging/deployments?per_page=25" | jq -r '.result[]|select(.deployment_trigger.metadata.branch=="quotes-phone").id'); do echo "Site copy deleted: $(api -X DELETE "$CF/pages/projects/matni-dashboard-staging/deployments/$id?force=true" | jq .success)"; done
+
+  publish:
+    if: "!contains(github.event.head_commit.message, '[remove]')"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm --prefix workers/addresses ci
+      - name: Isolation checks
+        run: |
+          set -euo pipefail
+          C=workers/addresses/$CONFIG
+          grep -q "^account_id = \"$CLOUDFLARE_ACCOUNT_ID\"" "$C"
+          for id in 53fa3cc2bd46436f90ae19200e599ea1 869e2c2e02004d4a88c9cfbf563f1d6a 36c5c88df4c1f0259413d555f2679f3c e3fa0869-2e0a-4b22-acd7-cfc541d386e2; do
+            if grep -q "$id" "$C"; then echo "::error::Live resource in the staging config."; exit 1; fi
+          done
+          grep -q '__MATNI_STAGING_SANDBOX__ = "true"' "$C"
+          grep -q '^crons = \[\]' "$C"
+          grep -q '^OWNER_FARE_RECOMMENDATIONS = "0"' workers/addresses/wrangler.toml
+          grep -q '^DRIVE_CHARGE_MONITOR_ENABLED = "0"' workers/addresses/wrangler.toml
+          if grep -v '^#' "$C" | grep -qiE 'send_email|stripe|resend|whatsapp_.*token'; then exit 1; fi
+      - name: Worker, storage and a new private key
+        run: |
+          set -euo pipefail
+          api() { curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'content-type: application/json' "$@"; }
+          ID="$(api "$CF/storage/kv/namespaces?per_page=100" | jq -r ".result[]|select(.title==\"$NAME\").id" | head -1)"
+          [ -n "$ID" ] || ID="$(api -X POST "$CF/storage/kv/namespaces" -d "{\"title\":\"$NAME\"}" | jq -r .result.id)"
+          cd workers/addresses
+          sed -i "s/__KV_ID__/$ID/" $CONFIG
+          npx wrangler deploy -c $CONFIG > /tmp/deploy.txt 2>&1 || { cat /tmp/deploy.txt; exit 1; }
+          URL="$(grep -Eo "https://$NAME\.[a-z0-9-]+\.workers\.dev" /tmp/deploy.txt | head -1)"
+          test -n "$URL"; echo "PT_URL=$URL" >> "$GITHUB_ENV"
+          KEY="$(openssl rand -hex 24)"; echo "::add-mask::$KEY"; echo "PT_KEY=$KEY" >> "$GITHUB_ENV"
+          printf '%s' "$KEY" | npx wrangler secret put OWNER_ACCESS_KEY -c $CONFIG > /dev/null
+          openssl rand -hex 32 | npx wrangler secret put DRIVER_ACCESS_KEY -c $CONFIG > /dev/null
+          openssl rand -hex 32 | npx wrangler secret put QUOTE_RECEIPT_SECRET -c $CONFIG > /dev/null
+          echo "SEALED $(printf '%s' "$KEY" | openssl pkeyutl -encrypt -pubin -inkey ../../scripts/quote-phone-test/link.pub -pkeyopt rsa_padding_mode:oaep | base64 -w0)"
+      - name: Invented enquiries
+        run: npx tsx scripts/quote-phone-test/seed.ts
+      - name: Copy of the Owner Dashboard only
+        run: |
+          set -euo pipefail
+          NEXT_PUBLIC_BOOKINGS_API_URL="$PT_URL/bookings" NEXT_PUBLIC_ADDRESSES_API_URL="$PT_URL/addresses" NEXT_PUBLIC_GOOGLE_ADS_ID="" NEXT_PUBLIC_WEB3FORMS_ACCESS_KEY="" NEXT_PUBLIC_GOOGLE_PLACES_API_KEY="" GITHUB_PAGES=true npm run build > /tmp/build.log 2>&1 || { tail -40 /tmp/build.log; exit 1; }
+          node scripts/fix-github-pages-paths.mjs
+          grep -rqs "$PT_URL" out/_next
+          find out -mindepth 1 -maxdepth 1 -type d ! -name _next ! -name images ! -name owner -exec rm -rf {} +
+          find out/owner -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} +
+          rm -f out/*.html out/*.txt out/*.xml out/CNAME
+          mkdir out/phone-test && sed "s#__API__#$PT_URL#" scripts/quote-phone-test/index.html > out/phone-test/index.html
+          cat scripts/quote-phone-test/label.html >> out/owner/index.html
+          printf '/*\n  X-Robots-Tag: noindex, nofollow\n  Referrer-Policy: no-referrer\n' > out/_headers
+          printf 'User-agent: *\nDisallow: /\n' > out/robots.txt
+          npx --yes wrangler@3.109.0 pages deploy out --project-name=matni-dashboard-staging --branch=quotes-phone --commit-dirty=true | tee /tmp/pages.txt
+          SITE="$(grep -Eo 'https://quotes-phone\.matni-dashboard-staging[a-z0-9-]*\.pages\.dev' /tmp/pages.txt | head -1)"
+          test -n "$SITE"; echo "PT_SITE=$SITE" >> "$GITHUB_ENV"; echo "SITE $SITE/phone-test/"
+      - name: Walk the owner's checklist in Safari's engine, then Chromium
+        run: |
+          set -uo pipefail
+          npm install --no-save playwright@1.58.2 > /dev/null && npx playwright install --with-deps webkit chromium > /dev/null 2>&1
+          sleep 20
+          F=0; for B in webkit chromium; do BROWSER=$B node scripts/quote-phone-test/browser.mjs || F=1; done
+          echo "REFUSED $(curl -fsS -X POST "$PT_URL/staging/phone/refused" -H "X-Owner-Key: $PT_KEY" -H 'content-type: application/json' -d '{}')"
+          exit $F
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phone-test-screens
+          path: shots
+          retention-days: 7
