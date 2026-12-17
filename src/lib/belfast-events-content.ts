@@ -120,7 +120,7 @@ export const EVENT_INSTANT_FAQS = [
   {
     question: "How much does an event transfer cost?",
     answer:
-      "Enter your pickup, drop-off and passenger count for a fixed price for the car. For collections at the venue or its designated pickup point, your quote includes any event pickup surcharge. Groups of two or more can also see the cost per person.",
+      "Enter your pickup, drop-off, travel date, time, passengers and suitcases for a fixed price for the car. For collections at the venue or its designated pickup point, your quote includes any event pickup surcharge. Groups of two or more can also see the cost per person.",
   },
   {
     question: "Do you cover Dublin events from Northern Ireland?",
@@ -130,7 +130,7 @@ export const EVENT_INSTANT_FAQS = [
   {
     question: "My event isn't listed. Can I still book?",
     answer:
-      "Yes. Enter your pickup and drop-off in the quote tool, or message us on WhatsApp. You can book even if you're staying at a hotel and travelling the day before the event.",
+      "Yes. Enter your pickup and drop-off, travel date, time, passengers and suitcases in the quote tool, or message us on WhatsApp. You can book even if you're staying at a hotel and travelling the day before the event.",
   },
   {
     question: "Do you sell event tickets?",

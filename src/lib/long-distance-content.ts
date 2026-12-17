@@ -20,7 +20,7 @@ export const LONG_DISTANCE_HIGHLIGHTS = [
   {
     title: "Destinations across Ireland",
     description:
-      "Travel to destinations throughout Northern Ireland and the Republic of Ireland. Enter any supported address on the quote form.",
+      "Travel to destinations throughout Northern Ireland and the Republic of Ireland. Enter your pickup and destination, travel date, time, passengers and suitcases on the quote form.",
   },
   {
     title: "Airport pickups",

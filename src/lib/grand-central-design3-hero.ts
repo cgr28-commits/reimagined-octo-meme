@@ -1,7 +1,7 @@
 /**
  * Design 3 Belfast Grand Central Station hero — compact homepage-style photo.
- * The desktop figure below the quote reuses the dusk illustration. Smaller
- * screens keep the CC0 Grosvenor Road entrance photo and credit there.
+ * The figure below the quote reuses the dusk illustration on every screen size
+ * (owner, 17 Dec 2026); the older entrance photo is no longer used.
  */
 export const GRAND_CENTRAL_DESIGN3_HERO = {
   heroBase: "d3-concept-belfast-grand-central",

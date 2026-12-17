@@ -69,6 +69,7 @@ export default function SavedQuoteCustomerClient() {
     heading="Your saved quote"
     intro="Your journey details are filled in below."
     belowIntro={summary}
+    benefits={j.isAirportTrip ? (j.isFromAirport ? "airport-collection" : "airport-departure") : "city"}
     journey={{
       airportCode: j.airportCode || "",
       direction: j.isFromAirport ? "from-airport" : "to-airport",

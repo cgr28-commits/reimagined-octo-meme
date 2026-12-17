@@ -9,7 +9,7 @@ export const NI_TRANSFERS_DESCRIPTION =
   "Pre-booked airport transfers from anywhere in Northern Ireland to Belfast International, Belfast City, Dublin and City of Derry airports. Fixed price, flight monitoring, free cancellation up to 24 hours.";
 
 export const NI_TRANSFERS_INTRO =
-  "My Airport Taxi NI is a pre-booked, private airport transfer service covering all six counties — from Belfast and the Causeway Coast to Fermanagh, Tyrone, Armagh and Down. Choose your airport or your town below, or put your exact pickup into the quote box for a fixed price before you book. Every journey is a private car or 7-seater for your party only, with the price agreed up front, not a meter.";
+  "My Airport Taxi NI is a pre-booked, private airport transfer service covering all six counties — from Belfast and the Causeway Coast to Fermanagh, Tyrone, Armagh and Down. Choose your airport or your town below, or enter your pickup, destination, travel date, time, passengers and suitcases in the quote box for a fixed price before you book. Every journey is a private car or 7-seater for your party only, with the price agreed up front, not a meter.";
 
 export const NI_TRANSFERS_INCLUDED: Array<{ title: string; text: string }> = [
   { title: "Fixed price", text: "The price you book is the price you pay — it won't change with traffic or delays." },
@@ -29,12 +29,12 @@ export const NI_TRANSFERS_FAQS: Array<{ question: string; answer: string }> = [
   {
     question: "Do you cover the whole of Northern Ireland?",
     answer:
-      "Yes. We collect from towns and villages across all six counties — Antrim, Down, Armagh, Tyrone, Fermanagh and Londonderry — and take you to Belfast International, Belfast City, Dublin or City of Derry Airport. Use the quote box with your full address for a fixed price.",
+      "Yes. We collect from towns and villages across all six counties — Antrim, Down, Armagh, Tyrone, Fermanagh and Londonderry — and take you to Belfast International, Belfast City, Dublin or City of Derry Airport. Use the quote box with your full address, travel date, time, passengers and suitcases for a fixed price.",
   },
   {
     question: "How much is an airport transfer in Northern Ireland?",
     answer:
-      "It depends on your exact pickup address, the airport and the vehicle, so we don't publish one price for everywhere. Enter your street or postcode in the quote box and you'll see the fixed price before you book, with applicable airport charges and tolls included.",
+      "It depends on your exact pickup address, the airport and the vehicle, so we don't publish one price for everywhere. Enter your street or postcode in the quote box, plus your travel date, time, passenger numbers and suitcases, and you'll see the fixed price before you book, with applicable airport charges and tolls included.",
   },
   {
     question: "Which airport is best from my town?",

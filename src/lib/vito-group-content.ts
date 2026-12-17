@@ -55,7 +55,7 @@ export const VITO_GROUP_PAGES: readonly VitoPageContent[] = [
       {
         heading: "Airports this transfer covers",
         paragraphs: [
-          "Use it for Belfast International Airport, Belfast City Airport and Dublin Airport, in either direction. Enter the hotel, home or office on the quote and the fixed fare is shown before you book.",
+          "Use it for Belfast International Airport, Belfast City Airport and Dublin Airport, in either direction. Enter the hotel, home or office on the quote, along with your travel date, time, passengers and suitcases, and the fixed fare is shown before you book.",
           "Airport pickups use the agreed meeting point and your flight number, in the same way as other 7-seater bookings. Meet and greet inside arrivals is part of Business Class, not this vehicle.",
         ],
       },

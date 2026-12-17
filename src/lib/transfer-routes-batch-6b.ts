@@ -18,7 +18,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
     metaDescription:
       "Private taxi from Armagh, Richhill, Markethill or Loughgall to Belfast International Airport. Fixed price via the A3 and M1, booked from your door.",
     intro:
-      "Armagh to Belfast International Airport takes you out of the cathedral city on the A3 through Richhill towards Portadown, onto the M1 heading east, and then north across country to Aldergrove. My Airport Taxi NI collects from Armagh city, Markethill, Richhill, Keady, Tandragee and Loughgall, and this page already has Belfast International selected, so you only add your pickup address to see a fixed price. Plenty of Aldergrove flights leave early in the morning, and the booking form takes pickup times through the night so you are not relying on a lift or a week in the long-stay car park. Flying back into Belfast International? Book the collection here with your flight number; we monitor arrivals where possible and airport pickups include complimentary waiting. Orchard-country addresses around Loughgall and Richhill should include the house name or townland. Add a return to keep both legs on one booking, and message us on WhatsApp if the pickup needs directions.",
+      "Armagh to Belfast International Airport takes you out of the cathedral city on the A3 through Richhill towards Portadown, onto the M1 heading east, and then north across country to Aldergrove. My Airport Taxi NI collects from Armagh city, Markethill, Richhill, Keady, Tandragee and Loughgall, and this page already has Belfast International selected, so you only add your pickup address, travel date, time, passengers and suitcases to see a fixed price. Plenty of Aldergrove flights leave early in the morning, and the booking form takes pickup times through the night so you are not relying on a lift or a week in the long-stay car park. Flying back into Belfast International? Book the collection here with your flight number; we monitor arrivals where possible and airport pickups include complimentary waiting. Orchard-country addresses around Loughgall and Richhill should include the house name or townland. Add a return to keep both legs on one booking, and message us on WhatsApp if the pickup needs directions.",
     journeyInfo: `The A3 through Richhill towards Portadown, the M1 east, then north towards Aldergrove is the usual line. The Portadown end of the A3 and the cross-country stretch to the airport are the parts to allow for. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Armagh city or any of the surrounding villages and drive you to Belfast International. Book so the A3 and M1 sit comfortably ahead of check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -32,7 +32,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Armagh to Belfast International Airport?",
         answer:
-          "Put your Armagh, Richhill or Loughgall address into the quote box and the fixed price for that pickup appears before you book. Express Drop-Off and the airport access charge are already in it, so there is nothing extra to pay at the terminal.",
+          "Put your Armagh, Richhill or Loughgall address into the quote box, together with your travel date, pickup time, passengers and suitcases, and the fixed price for that pickup appears before you book. Express Drop-Off and the airport access charge are already in it, so there is nothing extra to pay at the terminal.",
       },
       {
         question: "How long does Armagh to Belfast International take?",
@@ -65,7 +65,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
     metaDescription:
       "Book a fixed-price taxi from Armagh, Tandragee or Keady to George Best Belfast City Airport. M1, Westlink and M3 transfer from your door.",
     intro:
-      "Armagh to Belfast City Airport is a reserved transfer to George Best Belfast City Airport: the A3 out of Armagh to join the M1, the motorway all the way into Belfast, then the Westlink and the M3 across the harbour to Sydenham. It is a popular choice for business trips and short flights to Great Britain. My Airport Taxi NI collects from Armagh city, Markethill, Richhill, Keady, Tandragee and Loughgall, and Belfast City Airport is already selected on this page so you just add your street for a fixed price. Early departures from the city airport mean early starts from County Armagh, and the booking form accepts pickup times before dawn. Returning to Belfast City Airport? Book the collection here with your flight number; we monitor inbound flights where possible and airport pickups include complimentary waiting. Enter the full address, including any house name. Add a return to keep both directions together, and message us on WhatsApp with any questions.",
+      "Armagh to Belfast City Airport is a reserved transfer to George Best Belfast City Airport: the A3 out of Armagh to join the M1, the motorway all the way into Belfast, then the Westlink and the M3 across the harbour to Sydenham. It is a popular choice for business trips and short flights to Great Britain. My Airport Taxi NI collects from Armagh city, Markethill, Richhill, Keady, Tandragee and Loughgall, and Belfast City Airport is already selected on this page so you just add your street, travel date, time, passengers and suitcases for a fixed price. Early departures from the city airport mean early starts from County Armagh, and the booking form accepts pickup times before dawn. Returning to Belfast City Airport? Book the collection here with your flight number; we monitor inbound flights where possible and airport pickups include complimentary waiting. Enter the full address, including any house name. Add a return to keep both directions together, and message us on WhatsApp with any questions.",
     journeyInfo: `The A3 to the M1, the M1 into Belfast, then the Westlink and M3 to Sydenham is the usual line. The Westlink and the city approach are the parts to allow for at rush hour. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Armagh or the surrounding villages and drive you to Belfast City Airport. Book so the M1 and the Westlink sit comfortably ahead of check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -79,7 +79,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Armagh to Belfast City Airport?",
         answer:
-          "Type your Armagh, Tandragee or Keady address into the quote box to see the fixed George Best fare for that street. The applicable airport access charge is included, and the price is confirmed before you pay.",
+          "Type your Armagh, Tandragee or Keady address into the quote box, along with your travel date, time, passengers and suitcases, to see the fixed George Best fare for that street. The applicable airport access charge is included, and the price is confirmed before you pay.",
       },
       {
         question: "How long does Armagh to Belfast City Airport take?",
@@ -111,7 +111,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
     metaDescription:
       "Pre-book a taxi from Armagh, Markethill or Keady to Dublin Airport. Fixed-price transfer via the A28 and Newry, applicable M1 tolls included.",
     intro:
-      "Armagh to Dublin Airport is one of the most natural cross-border runs we do: the A28 south through Markethill to Newry, then the A1 to the border and the M1 through Dundalk and Drogheda to the airport. Many people in County Armagh find Dublin offers more direct flights than either Belfast airport, and a pre-booked car means no long-stay parking bill at the other end. My Airport Taxi NI quotes this as a fixed Dublin Airport fare with applicable M1 tolls included, and Dublin Airport is already selected on this page — you add your pickup address. Early transatlantic and European departures are no problem, as the booking form accepts overnight pickup times. Tell us your terminal once you know it. Flying home into Dublin? Book the collection here with your flight number; we monitor it where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. Add a return to keep both legs together.",
+      "Armagh to Dublin Airport is one of the most natural cross-border runs we do: the A28 south through Markethill to Newry, then the A1 to the border and the M1 through Dundalk and Drogheda to the airport. Many people in County Armagh find Dublin offers more direct flights than either Belfast airport, and a pre-booked car means no long-stay parking bill at the other end. My Airport Taxi NI quotes this as a fixed Dublin Airport fare with applicable M1 tolls included, and Dublin Airport is already selected on this page — you add your pickup address, travel date, time, passengers and suitcases. Early transatlantic and European departures are no problem, as the booking form accepts overnight pickup times. Tell us your terminal once you know it. Flying home into Dublin? Book the collection here with your flight number; we monitor it where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. Add a return to keep both legs together.",
     journeyInfo: `The A28 through Markethill to Newry, then the A1 and the M1 in the Republic, is the usual line. Newry and the airport approach on the M1 are the parts to allow for. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Armagh city, Keady, Markethill or anywhere nearby and drive you to Dublin Airport Terminal 1 or Terminal 2. Applicable M1 tolls are included in your fixed fare.",
@@ -125,7 +125,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Armagh to Dublin Airport?",
         answer:
-          "Enter your Armagh, Markethill or Keady address in the quote box for a fixed Dublin fare with applicable M1 tolls included. If an instant price is not shown for a rural address, request a fixed quote and we confirm it before you pay.",
+          "Enter your Armagh, Markethill or Keady address in the quote box, with your travel date, pickup time, passengers and suitcases, for a fixed Dublin fare with applicable M1 tolls included. If an instant price is not shown for a rural address, request a fixed quote and we confirm it before you pay.",
       },
       {
         question: "How long does Armagh to Dublin Airport take?",
@@ -171,7 +171,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Dungannon to Belfast International Airport?",
         answer:
-          "Add your Dungannon, Coalisland or Moy address to the quote box and you see the fixed Aldergrove price for that pickup before booking. Ballygawley and Aughnacloy are priced from their own addresses, so enter yours in full.",
+          "Add your Dungannon, Coalisland or Moy address to the quote box, plus your travel date, time, passenger numbers and suitcases, and you see the fixed Aldergrove price for that pickup before booking. Ballygawley and Aughnacloy are priced from their own addresses, so enter yours in full.",
       },
       {
         question: "How long does Dungannon to Belfast International take?",
@@ -203,7 +203,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
     metaDescription:
       "Fixed-fare taxi from Dungannon, Donaghmore or Ballygawley to George Best Belfast City Airport. The full M1 into Belfast, booked ahead from your door.",
     intro:
-      "Dungannon to Belfast City Airport is about as simple as a cross-province run gets: join the M1 at its western end, follow it the whole way into Belfast, then take the Westlink and the M3 over to Sydenham and George Best Belfast City Airport. It suits business travellers and anyone on a short flight to London, Manchester or elsewhere in Great Britain. My Airport Taxi NI collects from Dungannon, Coalisland, Moy, Donaghmore, Ballygawley and Aughnacloy, and this page already has Belfast City Airport selected, so you add your address for a fixed price. The booking form accepts early-morning pickups for the first departures. Flying back into Belfast City Airport? Book the collection here with your flight number; we monitor inbound flights where possible and airport pickups include complimentary waiting. Enter the full address, including any house name or townland. Add a return to keep both directions on one booking, and message us on WhatsApp if you need help.",
+      "Dungannon to Belfast City Airport is about as simple as a cross-province run gets: join the M1 at its western end, follow it the whole way into Belfast, then take the Westlink and the M3 over to Sydenham and George Best Belfast City Airport. It suits business travellers and anyone on a short flight to London, Manchester or elsewhere in Great Britain. My Airport Taxi NI collects from Dungannon, Coalisland, Moy, Donaghmore, Ballygawley and Aughnacloy, and this page already has Belfast City Airport selected, so you add your address, travel date, time, passengers and suitcases for a fixed price. The booking form accepts early-morning pickups for the first departures. Flying back into Belfast City Airport? Book the collection here with your flight number; we monitor inbound flights where possible and airport pickups include complimentary waiting. Enter the full address, including any house name or townland. Add a return to keep both directions on one booking, and message us on WhatsApp if you need help.",
     journeyInfo: `The M1 from Dungannon into Belfast, then the Westlink and M3 to Sydenham, is the usual line. The Belfast end of the M1 and the Westlink are the parts to allow for at peak times. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Dungannon or the surrounding villages and drive you to Belfast City Airport. Book so the M1 and the city section sit comfortably ahead of check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -217,7 +217,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Dungannon to Belfast City Airport?",
         answer:
-          "Pop your Dungannon, Donaghmore or Ballygawley address into the quote box and the fixed George Best fare for that street is shown before you pay, with the applicable airport access charge already included.",
+          "Pop your Dungannon, Donaghmore or Ballygawley address, travel date, time, passengers and suitcases into the quote box and the fixed George Best fare for that street is shown before you pay, with the applicable airport access charge already included.",
       },
       {
         question: "How long does Dungannon to Belfast City Airport take?",
@@ -247,23 +247,23 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
     title: "Dungannon to Dublin Airport Taxi",
     h1: "Dungannon to Dublin Airport Taxi",
     metaDescription:
-      "Book a taxi from Dungannon, Moy, Coalisland or Aughnacloy to Dublin Airport. Fixed-price cross-border transfer, applicable M1 tolls included.",
+      "Fixed-price Dungannon to Dublin Airport taxi, door to door from Dungannon, Moy, Coalisland or Aughnacloy. M1 tolls included, early pickups and returns.",
     intro:
-      "Dungannon to Dublin Airport is a reserved cross-border transfer, and from here there is more than one sensible way south. Most runs head towards Newry and then follow the A1 and the M1 through Dundalk and Drogheda, while pickups on the Clogher Valley side around Aughnacloy can cross into County Monaghan and come down through Monaghan instead. Your driver picks the best line on the day. My Airport Taxi NI quotes a fixed Dublin Airport fare with applicable M1 tolls included, and this page already has Dublin Airport selected — you add your address in Dungannon, Coalisland, Moy, Donaghmore, Ballygawley or Aughnacloy. The booking form accepts overnight pickups for first-wave departures. Let us know your terminal once you have it. Coming home through Dublin? Book the collection here with your flight number; we monitor it where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. Add a return for both legs.",
+      "Pre-book a fixed-price taxi from Dungannon to Dublin Airport, door to door from your own address with applicable M1 tolls included. We collect from Dungannon, Coalisland, Moy, Donaghmore, Ballygawley and Aughnacloy, and early morning departures are no problem: the booking form accepts overnight pickups for first-wave flights. From here there is more than one sensible way south. Most runs head towards Newry and then follow the A1 and the M1 through Dundalk and Drogheda, while pickups on the Clogher Valley side around Aughnacloy can cross into County Monaghan and come down through Monaghan instead. Your driver picks the best line on the day, and your fare stays the same. Dublin Airport is already selected on this page, so enter your pickup address, travel date, time, passengers and suitcases to receive your fixed-price quote. Let us know your terminal once you have it. Coming home through Dublin? Choose Return to book both journeys together, or book the collection on its own with your flight number. We monitor the flight where possible, your driver meets you in Arrivals, and airport pickups include up to 60 minutes complimentary waiting.",
     journeyInfo: `Towards Newry and then the A1 and M1 south is the usual line, with the Monaghan road an option from the Aughnacloy side. The Newry area and the M1 approach to the airport are the parts to allow for. ${TRAFFIC}`,
     goingToAirport:
-      "We collect from Dungannon, the Clogher Valley or anywhere nearby and drive you to Dublin Airport Terminal 1 or Terminal 2. Applicable M1 tolls are included in your fixed fare.",
+      "We collect from your door in Dungannon, the Clogher Valley or anywhere nearby and drive you to Dublin Airport Terminal 1 or Terminal 2. For an early flight, work back from your airline’s check-in time and allow extra for the Newry area. Applicable M1 tolls are included in your fixed fare.",
     fromAirport:
       "Travelling from Dublin Airport to Dungannon is booked on this page. Add the flight number so we can monitor the landing time where possible; your driver meets you in Arrivals. Airport pickups include up to 60 minutes complimentary waiting.",
     whyBookIntro:
-      "Dungannon to Dublin Airport is a long cross-border run, booked ahead with the fare and tolls confirmed before you travel.",
+      "No long drive before an early flight, and no airport parking to pay for. The fare and applicable tolls are confirmed before you travel, and the return can go on the same booking.",
     localAreasText:
       "Dungannon, Moy and Aughnacloy are separate pickups. Coalisland, Donaghmore and Ballygawley are priced from the village address. Rural homes need a house name.",
     faqs: [
       {
         question: "How much is a taxi from Dungannon to Dublin Airport?",
         answer:
-          "Use the quote box with your Dungannon, Moy or Aughnacloy address to get a fixed Dublin fare that already includes applicable M1 tolls. If no instant price appears for your address, ask for a fixed quote and we confirm it before you pay.",
+          "Enter your Dungannon, Moy or Aughnacloy address, travel date, time, passengers and suitcases in the quote box for a fixed Dublin fare that already includes applicable M1 tolls. If no instant price appears for your address, ask for a fixed quote and we confirm it before you pay.",
       },
       {
         question: "How long does Dungannon to Dublin Airport take?",
@@ -296,7 +296,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
     metaDescription:
       "Fixed-price taxi from Cookstown, Magherafelt or Moneymore to Belfast International Airport, round the top of Lough Neagh via Toome. Book ahead.",
     intro:
-      "Cookstown to Belfast International Airport is the closest airport run from Mid Ulster: across to the A6 at Toome, round the top of Lough Neagh past Randalstown, then on towards Antrim and Aldergrove. My Airport Taxi NI collects from Cookstown, Magherafelt, Moneymore, Maghera, Stewartstown and Pomeroy, and this page already has Belfast International selected, so you add your address for a fixed price. Early departures are common from Aldergrove, and the booking form takes overnight pickup times so nobody has to drive you there in the dark. Landing back at Belfast International? Book the collection here and add your flight number; we monitor arrivals where possible and airport pickups include complimentary waiting. Magherafelt and Maghera are priced separately from Cookstown, so give the full address. Lough-shore and Sperrin-side homes should include the house name or townland. Add a return to keep both legs together, and message us on WhatsApp with any questions.",
+      "Cookstown to Belfast International Airport is the closest airport run from Mid Ulster: across to the A6 at Toome, round the top of Lough Neagh past Randalstown, then on towards Antrim and Aldergrove. My Airport Taxi NI collects from Cookstown, Magherafelt, Moneymore, Maghera, Stewartstown and Pomeroy, and this page already has Belfast International selected, so you add your address, travel date, time, passengers and suitcases for a fixed price. Early departures are common from Aldergrove, and the booking form takes overnight pickup times so nobody has to drive you there in the dark. Landing back at Belfast International? Book the collection here and add your flight number; we monitor arrivals where possible and airport pickups include complimentary waiting. Magherafelt and Maghera are priced separately from Cookstown, so give the full address. Lough-shore and Sperrin-side homes should include the house name or townland. Add a return to keep both legs together, and message us on WhatsApp with any questions.",
     journeyInfo: `Across to the A6 at Toome, past Randalstown, then on towards Antrim and Aldergrove is the usual line. The crossing at Toome and the final approach to the airport are the parts to allow for. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Cookstown, Magherafelt or anywhere in Mid Ulster and drive you to Belfast International. Book so the A6 sits comfortably ahead of check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -310,7 +310,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Cookstown to Belfast International Airport?",
         answer:
-          "Enter your Cookstown, Magherafelt or Moneymore address in the quote box and the fixed Aldergrove fare for that pickup shows up before you book. Express Drop-Off and the airport access charge are included.",
+          "Enter your Cookstown, Magherafelt or Moneymore address in the quote box, together with your travel date, pickup time, passengers and suitcases, and the fixed Aldergrove fare for that pickup shows up before you book. Express Drop-Off and the airport access charge are included.",
       },
       {
         question: "How long does Cookstown to Belfast International take?",
@@ -342,7 +342,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
     metaDescription:
       "Taxi from Cookstown, Maghera or Magherafelt to George Best Belfast City Airport. Fixed fare via the A6, M22 and M2, booked from your door.",
     intro:
-      "Cookstown to Belfast City Airport is a reserved transfer from Mid Ulster to George Best Belfast City Airport: across to the A6 at Toome, onto the M22 at Randalstown, down the M2 into Belfast, then across the city to Sydenham. It works well for business travellers and short flights to Great Britain. My Airport Taxi NI collects from Cookstown, Magherafelt, Moneymore, Maghera, Stewartstown and Pomeroy, and Belfast City Airport is already selected on this page, so you add your street to see a fixed price. First flights out of the city airport mean early starts west of Lough Neagh, and the booking form accepts pre-dawn pickup times. Flying home to Belfast City Airport? Book the collection here with your flight number; we monitor inbound flights where possible and airport pickups include complimentary waiting. Enter the full address, including any house name. Add a return to keep both directions on one booking, and message us on WhatsApp if anything needs explaining.",
+      "Cookstown to Belfast City Airport is a reserved transfer from Mid Ulster to George Best Belfast City Airport: across to the A6 at Toome, onto the M22 at Randalstown, down the M2 into Belfast, then across the city to Sydenham. It works well for business travellers and short flights to Great Britain. My Airport Taxi NI collects from Cookstown, Magherafelt, Moneymore, Maghera, Stewartstown and Pomeroy, and Belfast City Airport is already selected on this page, so you add your street, travel date, time, passengers and suitcases to see a fixed price. First flights out of the city airport mean early starts west of Lough Neagh, and the booking form accepts pre-dawn pickup times. Flying home to Belfast City Airport? Book the collection here with your flight number; we monitor inbound flights where possible and airport pickups include complimentary waiting. Enter the full address, including any house name. Add a return to keep both directions on one booking, and message us on WhatsApp if anything needs explaining.",
     journeyInfo: `The A6 via Toome, the M22 and M2 into Belfast, then across the city to Sydenham is the usual line. The M2 into the city and the cross-town section are the parts to allow for at peak times. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Cookstown, Magherafelt or anywhere nearby and drive you to Belfast City Airport. Book so the motorway and the city section sit comfortably ahead of check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -356,7 +356,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Cookstown to Belfast City Airport?",
         answer:
-          "Key your Cookstown, Maghera or Magherafelt address into the quote box for the fixed George Best fare from that street, with the applicable airport access charge already built in and confirmed before payment.",
+          "Key your Cookstown, Maghera or Magherafelt address, travel date, time, passengers and suitcases into the quote box for the fixed George Best fare from that street, with the applicable airport access charge already built in and confirmed before payment.",
       },
       {
         question: "How long does Cookstown to Belfast City Airport take?",
@@ -388,7 +388,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
     metaDescription:
       "Book a private taxi from Cookstown, Magherafelt or Pomeroy to Dublin Airport. Fixed-price transfer via Dungannon and the M1, applicable tolls included.",
     intro:
-      "Cookstown to Dublin Airport is a reserved long-distance transfer that heads south rather than round the lough: down the A29 to Dungannon, onto the M1, then across to the A1 and past Newry to the border, finishing on the M1 through Dundalk and Drogheda. For Mid Ulster travellers on long-haul or cheaper Dublin flights it avoids a tiring drive and a week of airport parking. My Airport Taxi NI quotes a fixed Dublin Airport fare with applicable M1 tolls included, and Dublin Airport is already selected on this page — add your address in Cookstown, Magherafelt, Moneymore, Maghera, Stewartstown or Pomeroy. The booking form takes overnight pickup times for early departures. Tell us your terminal when you know it. Flying back into Dublin? Book the collection here with your flight number; we monitor it where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. Add a return to keep both legs together.",
+      "Cookstown to Dublin Airport is a reserved long-distance transfer that heads south rather than round the lough: down the A29 to Dungannon, onto the M1, then across to the A1 and past Newry to the border, finishing on the M1 through Dundalk and Drogheda. For Mid Ulster travellers on long-haul or cheaper Dublin flights it avoids a tiring drive and a week of airport parking. My Airport Taxi NI quotes a fixed Dublin Airport fare with applicable M1 tolls included, and Dublin Airport is already selected on this page — add your address in Cookstown, Magherafelt, Moneymore, Maghera, Stewartstown or Pomeroy, then your travel date, time, passengers and suitcases. The booking form takes overnight pickup times for early departures. Tell us your terminal when you know it. Flying back into Dublin? Book the collection here with your flight number; we monitor it where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. Add a return to keep both legs together.",
     journeyInfo: `The A29 to Dungannon, the M1 east, then the A1 past Newry and the M1 in the Republic, is the usual line. Pickups north of Cookstown add the run down to Dungannon, and the Newry area is the part to allow for. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Cookstown, Magherafelt or anywhere in Mid Ulster and drive you to Dublin Airport Terminal 1 or Terminal 2. Applicable M1 tolls are included in your fixed fare.",
@@ -402,7 +402,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Cookstown to Dublin Airport?",
         answer:
-          "Fill in your Cookstown, Magherafelt or Pomeroy address in the quote box for a fixed Dublin Airport price, applicable M1 tolls included. Where an instant price is not available for a rural pickup, request a fixed quote and we confirm it before you pay.",
+          "Fill in your Cookstown, Magherafelt or Pomeroy address, travel date, time, passengers and suitcases in the quote box for a fixed Dublin Airport price, applicable M1 tolls included. Where an instant price is not available for a rural pickup, request a fixed quote and we confirm it before you pay.",
       },
       {
         question: "How long does Cookstown to Dublin Airport take?",

@@ -52,6 +52,7 @@ export default function VitoGroupLanding({ page }: { page: VitoPageContent }) {
           heading={page.h1}
           headingSubject={page.headingSubject}
           intro={firstSentence(page.intro)}
+          benefits={page.airportCode ? "airport-departure" : page.slug.includes("airport") ? "general" : "city"}
           journey={{ airportCode: page.airportCode, direction: page.direction, preferMinibus: true }}
         />
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">

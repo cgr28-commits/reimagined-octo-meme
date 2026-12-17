@@ -21,7 +21,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Book a private taxi from Newtownabbey to Belfast International Airport. Fixed-price airport transfers, flight monitoring and secure online booking.",
     intro:
-      "My Airport Taxi NI provides pre-booked private transfers between Newtownabbey and Belfast International Airport (Aldergrove). This is the holiday and long-haul terminal most Newtownabbey families fly from, and the M2 from Sandyknowes is the corridor we use day in, day out. You enter your Glengormley, Jordanstown, Mallusk or town address in the quote box — the airport is already selected — and the existing calculator returns the fixed price for that street. A driver is reserved for your pickup time, so you are not relying on a local taxi being free before a 06:00 check-in. Share your flight number if we are collecting you on the way back; we monitor arrivals where possible and airport pickups include complimentary waiting. WhatsApp is available if you need to confirm the meeting point or a suitcase count. Returns can be added on the same form when you want both legs booked together.",
+      "My Airport Taxi NI provides pre-booked private transfers between Newtownabbey and Belfast International Airport (Aldergrove). This is the holiday and long-haul terminal most Newtownabbey families fly from, and the M2 from Sandyknowes is the corridor we use day in, day out. You enter your Glengormley, Jordanstown, Mallusk or town address in the quote box, with your date and time of travel, passengers and suitcases — the airport is already selected — and the existing calculator returns the fixed price for that street. A driver is reserved for your pickup time, so you are not relying on a local taxi being free before a 06:00 check-in. Share your flight number if we are collecting you on the way back; we monitor arrivals where possible and airport pickups include complimentary waiting. WhatsApp is available if you need to confirm the meeting point or a suitcase count. Returns can be added on the same form when you want both legs booked together.",
     journeyInfo: `Most Newtownabbey departures join the M2 at Sandyknowes and continue onto the M22 towards Aldergrove. ${TRAFFIC}`,
     goingToAirport:
       "We collect door to door from your home, hotel or workplace in Newtownabbey and drive you to Belfast International. Book in advance so the pickup time can sit ahead of your check-in, especially on Friday holiday peaks when the M2 is busier. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -34,7 +34,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Newtownabbey to Belfast International Airport?",
-        answer: "The quote box on this page already has Belfast International selected. Enter your Glengormley, Jordanstown, Mallusk or town street — we do not publish one Newtownabbey–Aldergrove fare because the pin changes the mapped start onto the M2 at Sandyknowes.",
+        answer: "The quote box on this page already has Belfast International selected. Enter your Glengormley, Jordanstown, Mallusk or town street with your travel date, time, passengers and suitcases — we do not publish one Newtownabbey–Aldergrove fare because the pin changes the mapped start onto the M2 at Sandyknowes.",
       },
       {
         question: "How long does Newtownabbey to Belfast International take?",
@@ -58,7 +58,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       {
         question: "Can I book this Newtownabbey transfer online?",
         answer:
-          "Yes. Complete the quote on this page and pay securely online where an instant fare is shown. WhatsApp is available if you need help with the booking.",
+          "Yes. Complete the quote on this page with your pickup, travel date, time, passengers and suitcases, and pay securely online where an instant fare is shown. WhatsApp is available if you need help with the booking.",
       },
     ],
   },
@@ -72,7 +72,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Private taxi from Newtownabbey to George Best Belfast City Airport. Fixed-price transfers, online booking and flight monitoring on airport pickups.",
     intro:
-      "George Best Belfast City Airport is the shorter of the two Belfast terminals from much of Newtownabbey, especially Whiteabbey and Jordanstown on the Shore Road. My Airport Taxi NI runs pre-booked private transfers to City Airport so a business or short-haul flight is not left to a last-minute car. The quote box on this page already has Belfast City Airport selected; you add the pickup street and the rest of the booking details. We use the A2 / M3 / Sydenham Bypass corridor rather than sending you across the city without a plan. Business Class airport pickups include Meet & Greet with a name board. Saloon, Estate and 7 Seater pickups use the agreed airport pickup point. If you also fly from Aldergrove or Dublin, those journeys have their own Newtownabbey pages — this one is only for City Airport. Returns, flight monitoring on inbound collections and WhatsApp contact work the same way as our other routes. The mapped distance and time appear after you enter the address, because traffic on the Shore Road changes through the day.",
+      "George Best Belfast City Airport is the shorter of the two Belfast terminals from much of Newtownabbey, especially Whiteabbey and Jordanstown on the Shore Road. My Airport Taxi NI runs pre-booked private transfers to City Airport so a business or short-haul flight is not left to a last-minute car. The quote box on this page already has Belfast City Airport selected; you add the pickup street, travel date, time, passengers and suitcases. We use the A2 / M3 / Sydenham Bypass corridor rather than sending you across the city without a plan. Business Class airport pickups include Meet & Greet with a name board. Saloon, Estate and 7 Seater pickups use the agreed airport pickup point. If you also fly from Aldergrove or Dublin, those journeys have their own Newtownabbey pages — this one is only for City Airport. Returns, flight monitoring on inbound collections and WhatsApp contact work the same way as our other routes. The mapped distance and time appear after you enter the address, because traffic on the Shore Road changes through the day.",
     journeyInfo: `Newtownabbey to City Airport usually follows the Shore Road or the M3 towards the Sydenham Bypass, depending on the pickup street. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door collection from your Newtownabbey address, booked in advance so the drop-off sits before your check-in. City Airport security is often quicker than Aldergrove, but we still leave a buffer for the A2. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -85,7 +85,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Newtownabbey to Belfast City Airport?",
-        answer: "Use the quote tool on this page for the City Airport fare from your exact Newtownabbey street. Whiteabbey and Jordanstown sit on the Shore Road line; Glengormley and Mallusk start via Sandyknowes — that is why we do not print a single borough fare.",
+        answer: "Enter your Newtownabbey street, travel date, time, passengers and suitcases in the quote tool for the City Airport fare. Whiteabbey and Jordanstown sit on the Shore Road line; Glengormley and Mallusk start via Sandyknowes — that is why we do not print a single borough fare.",
       },
       {
         question: "How long is Newtownabbey to Belfast City Airport?",
@@ -123,7 +123,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Pre-book a Newtownabbey to Dublin Airport taxi. Fixed-price cross-border transfer with flight monitoring, included tolls and online booking.",
     intro:
-      "Dublin Airport is a full cross-border booking from Newtownabbey, not a local hop. My Airport Taxi NI runs private transfers from Glengormley, Mallusk and the rest of the borough down the M2/M1/A1 corridor, with applicable M1 tolls included on Dublin Airport fares as they are on our other Dublin pages. The quote on this page already selects Dublin Airport; you enter the Newtownabbey pickup and see the live fixed price for that address. Early Dublin departures are common from North Belfast suburbs — we accept overnight pickups on the same form. Tell us the terminal when you know it so the inbound meeting point can be confirmed. Flight monitoring applies to Dublin collections, with complimentary waiting on airport pickups. A return can be booked together if you want the same arrangement on the way back to Newtownabbey.",
+      "Dublin Airport is a full cross-border booking from Newtownabbey, not a local hop. My Airport Taxi NI runs private transfers from Glengormley, Mallusk and the rest of the borough down the M2/M1/A1 corridor, with applicable M1 tolls included on Dublin Airport fares as they are on our other Dublin pages. The quote on this page already selects Dublin Airport; you enter the Newtownabbey pickup, travel date, time, passengers and suitcases, and see the live fixed price. Early Dublin departures are common from North Belfast suburbs — we accept overnight pickups on the same form. Tell us the terminal when you know it so the inbound meeting point can be confirmed. Flight monitoring applies to Dublin collections, with complimentary waiting on airport pickups. A return can be booked together if you want the same arrangement on the way back to Newtownabbey.",
     journeyInfo: `Newtownabbey to Dublin Airport uses the M2 onto the M1/A1 south. It is a longer reserved diary slot than either Belfast airport. ${TRAFFIC}`,
     goingToAirport:
       "We collect at your Newtownabbey door and drive you to Dublin Airport. Book far enough ahead of check-in for a cross-border run; the quote tool shows the mapped time for your street. Drop-off follows the Dublin Airport arrangement already used on our Dublin transfer pages. Applicable tolls are included on Dublin Airport fares.",
@@ -136,7 +136,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Newtownabbey to Dublin Airport?",
-        answer: "Enter the Newtownabbey pickup in the quote tool — Dublin Airport is already selected. Applicable M1 tolls are included on Dublin Airport fares. Mallusk and Glengormley have a slightly quicker start onto the M2 than Whiteabbey or Jordanstown, so we do not publish one borough price.",
+        answer: "Enter the Newtownabbey pickup in the quote tool, with your travel date, pickup time, passengers and suitcases — Dublin Airport is already selected. Applicable M1 tolls are included on Dublin Airport fares. Mallusk and Glengormley have a slightly quicker start onto the M2 than Whiteabbey or Jordanstown, so we do not publish one borough price.",
       },
       {
         question: "How long does Newtownabbey to Dublin Airport take?",
@@ -173,7 +173,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Book a Carrickfergus to Belfast International Airport taxi. Fixed-price private transfer with online booking and flight monitoring.",
     intro:
-      "Carrickfergus to Belfast International is an inland run once you leave the harbour: most bookings join the A8 or cut to the M2 rather than staying on the coast all the way. My Airport Taxi NI pre-books that journey so an early Aldergrove flight is not left to a town-centre taxi that may already be on a school run. The quote on this page has Belfast International selected; you enter the Marine Highway, Greenisland or estate address and receive the fixed price for that street. We collect door to door from homes and harbour hotels. Share a flight number for the inbound collection and we monitor landing time where possible. Complimentary waiting applies to airport pickups. Add a return if you want Carrickfergus collection arranged for the way back as well.",
+      "Carrickfergus to Belfast International is an inland run once you leave the harbour: most bookings join the A8 or cut to the M2 rather than staying on the coast all the way. My Airport Taxi NI pre-books that journey so an early Aldergrove flight is not left to a town-centre taxi that may already be on a school run. The quote on this page has Belfast International selected; you enter the Marine Highway, Greenisland or estate address, your travel date, time, passengers and suitcases, and receive the fixed price. We collect door to door from homes and harbour hotels. Share a flight number for the inbound collection and we monitor landing time where possible. Complimentary waiting applies to airport pickups. Add a return if you want Carrickfergus collection arranged for the way back as well.",
     journeyInfo: `Typical Carrickfergus to Aldergrove paths use the A2 then the M2/M22, or the A8 inland depending on traffic. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door pickup from your Carrickfergus address, reserved in advance so you have time for check-in at Belfast International. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -186,7 +186,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Carrickfergus to Belfast International Airport?",
-        answer: "The quote tool prices your Marine Highway, Greenisland or estate address to Belfast International. We do not publish a single harbour-town fare because the A8 inland start is not the same pin as a Greenisland house.",
+        answer: "Enter your Marine Highway, Greenisland or estate address, travel date, time, passengers and suitcases in the quote tool for the fixed price to Belfast International. We do not publish a single harbour-town fare because the A8 inland start is not the same pin as a Greenisland house.",
       },
       {
         question: "How long does Carrickfergus to Aldergrove take?",
@@ -236,7 +236,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Carrickfergus to Belfast City Airport?",
-        answer: "Use the quote box on this page — City Airport is preselected. Greenisland is often closer to this A2 path than Woodburn or Eden, which is why we quote the street, not “Carrickfergus” as a town fare.",
+        answer: "Use the quote box on this page with your address, travel date, time, passengers and suitcases — City Airport is preselected. Greenisland is often closer to this A2 path than Woodburn or Eden, which is why we quote the street, not “Carrickfergus” as a town fare.",
       },
       {
         question: "How long is the journey to City Airport?",
@@ -260,7 +260,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       {
         question: "Can I book online?",
         answer:
-          "Yes. Belfast City Airport is already selected. Complete the quote and pay online where an instant fare appears.",
+          "Yes. Belfast City Airport is already selected. Complete the quote, including your travel date and time, and pay online where an instant fare appears.",
       },
     ],
   },
@@ -273,7 +273,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Carrickfergus to Dublin Airport private transfer. Fixed-price cross-border taxi with flight monitoring, included tolls and online booking.",
     intro:
-      "A Carrickfergus to Dublin Airport booking is a reserved long transfer: you leave the A2, cross Belfast’s motorway box, and continue on the M1/A1. My Airport Taxi NI prices that journey as a Dublin Airport fare, with applicable tolls included, rather than as a local Carrick taxi plus a hope that someone will take you south. This page preselects Dublin Airport. Enter the harbour, Greenisland or estate address and the calculator returns the fixed price for that pin. Early first-wave flights are the usual reason Carrickfergus customers book this route — the form accepts overnight pickups. Tell us the Dublin terminal when you know it. Flight monitoring and complimentary waiting apply when we collect you at Dublin for the journey home. The quote tool shows the mapped time for your street; we do not publish a single Carrickfergus–Dublin duration because the A2 and border approaches vary.",
+      "A Carrickfergus to Dublin Airport booking is a reserved long transfer: you leave the A2, cross Belfast’s motorway box, and continue on the M1/A1. My Airport Taxi NI prices that journey as a Dublin Airport fare, with applicable tolls included, rather than as a local Carrick taxi plus a hope that someone will take you south. This page preselects Dublin Airport. Enter the harbour, Greenisland or estate address, your travel date, time, passengers and suitcases, and the calculator returns the fixed price. Early first-wave flights are the usual reason Carrickfergus customers book this route — the form accepts overnight pickups. Tell us the Dublin terminal when you know it. Flight monitoring and complimentary waiting apply when we collect you at Dublin for the journey home. The quote tool shows the mapped time for your street; we do not publish a single Carrickfergus–Dublin duration because the A2 and border approaches vary.",
     journeyInfo: `Carrickfergus to Dublin Airport combines the A2/M2 start with the M1/A1 south. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door collection in Carrickfergus, booked with enough time for a cross-border check-in. Drop-off follows our standard Dublin Airport arrangement. Applicable M1 tolls are included on Dublin Airport fares.",
@@ -286,7 +286,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Carrickfergus to Dublin Airport?",
-        answer: "Dublin Airport fares include applicable M1 tolls. Enter the harbour, Greenisland or estate address in the quote tool — we do not publish one Carrickfergus–Dublin figure because harbour hotels and Greenisland add different opening minutes onto the A2.",
+        answer: "Dublin Airport fares include applicable M1 tolls. Enter the harbour, Greenisland or estate address in the quote tool, along with your travel date, time, passengers and suitcases — we do not publish one Carrickfergus–Dublin figure because harbour hotels and Greenisland add different opening minutes onto the A2.",
       },
       {
         question: "How long does Carrickfergus to Dublin Airport take?",
@@ -336,7 +336,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Ballyclare to Belfast International Airport?",
-        answer: "The quote tool on this page already has Belfast International selected. Enter Ballyclare, Doagh or Ballynure — we do not publish one town fare because Ballyeaston is not the same mapped start as the square.",
+        answer: "The quote tool on this page already has Belfast International selected. Enter your Ballyclare, Doagh or Ballynure address with your travel date, time, passengers and suitcases — we do not publish one town fare because Ballyeaston is not the same mapped start as the square.",
       },
       {
         question: "How long does Ballyclare to Aldergrove take?",
@@ -360,7 +360,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       {
         question: "Can I book online?",
         answer:
-          "Yes. Belfast International is already selected. Complete the quote on this page.",
+          "Yes. Belfast International is already selected. Complete the quote on this page with your address, travel date, time, passengers and suitcases.",
       },
     ],
   },
@@ -373,7 +373,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Ballyclare to Belfast City Airport private taxi. Fixed-price transfer via the M2 with online booking and flight monitoring.",
     intro:
-      "Belfast City Airport from Ballyclare is the longer of the two Belfast runs: you leave the A57 corridor and join the M2 towards the city and the Sydenham Bypass. My Airport Taxi NI books that as a reserved private transfer so a short-haul or business flight is not dependent on a town taxi being free. This page preselects City Airport. Enter the Ballyclare pickup — or Doagh or Ballynure if that is the real start — and the calculator uses the same pricing engine as the homepage. We do not treat this as a local Antrim hop. Inbound flight monitoring, complimentary airport waiting, optional returns and WhatsApp contact match our other City Airport pages. If your ticket is actually from Aldergrove, use the Belfast International Ballyclare page so the wrong terminal is not selected.",
+      "Belfast City Airport from Ballyclare is the longer of the two Belfast runs: you leave the A57 corridor and join the M2 towards the city and the Sydenham Bypass. My Airport Taxi NI books that as a reserved private transfer so a short-haul or business flight is not dependent on a town taxi being free. This page preselects City Airport. Enter the Ballyclare pickup — or Doagh or Ballynure if that is the real start — with your travel date, time, passengers and suitcases to get your fixed price. We do not treat this as a local Antrim hop. Inbound flight monitoring, complimentary airport waiting, optional returns and WhatsApp contact match our other City Airport pages. If your ticket is actually from Aldergrove, use the Belfast International Ballyclare page so the wrong terminal is not selected.",
     journeyInfo: `Ballyclare to City Airport typically uses the Ballyclare Road / M2 towards Sydenham rather than the A57 to Aldergrove. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door collection from Ballyclare, booked with enough time for City Airport check-in after the M2. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -386,7 +386,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Ballyclare to Belfast City Airport?",
-        answer: "Use the quote box for the City Airport fare from your Ballyclare-area street. This is not the A57 Aldergrove hop — the calculator starts on Belfast City Airport so the mapped M2 run is priced, not guessed from International.",
+        answer: "Enter your Ballyclare-area street, travel date, time, passengers and suitcases in the quote box for the City Airport fare. This is not the A57 Aldergrove hop — the calculator starts on Belfast City Airport so the mapped M2 run is priced, not guessed from International.",
       },
       {
         question: "How long does Ballyclare to City Airport take?",
@@ -436,7 +436,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Ballyclare to Dublin Airport?",
-        answer: "Applicable M1 tolls are included on Dublin Airport fares. Enter Doagh, Ballynure or the town street in the quote tool — this is a cross-border M2/M1/A1 booking, not an A57 local run, so we do not print one Ballyclare–Dublin fare.",
+        answer: "Applicable M1 tolls are included on Dublin Airport fares. Enter Doagh, Ballynure or the town street in the quote tool, along with your travel date, time, passengers and suitcases — this is a cross-border M2/M1/A1 booking, not an A57 local run, so we do not print one Ballyclare–Dublin fare.",
       },
       {
         question: "How long does Ballyclare to Dublin Airport take?",
@@ -473,7 +473,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Lisburn to Belfast International Airport taxi. Fixed-price M1/M2 private transfer with flight monitoring and secure online booking.",
     intro:
-      "Lisburn to Belfast International usually starts on the M1 and crosses to the M2/M22 for Aldergrove. My Airport Taxi NI pre-books that corridor from homes, hotels and businesses around Lisburn, Sprucefield, Hillsborough, Lambeg and Hilden. The quote on this page already has Belfast International selected; you enter the pickup street and the calculator returns the fixed price for that address. Friday holiday traffic on the M1 is the main reason we do not treat this as a casual local taxi job. Share a flight number for the inbound collection. Complimentary waiting applies to airport pickups. A return can be added if you want the Lisburn drop-off reserved on the way back. WhatsApp is available if a hotel needs a named entrance. Use the mapped distance in the quote rather than assuming every BT27 address is the same run from Sprucefield.",
+      "Lisburn to Belfast International usually starts on the M1 and crosses to the M2/M22 for Aldergrove. My Airport Taxi NI pre-books that corridor from homes, hotels and businesses around Lisburn, Sprucefield, Hillsborough, Lambeg and Hilden. The quote on this page already has Belfast International selected; you enter the pickup street, travel date, time, passengers and suitcases, and the calculator returns the fixed price. Friday holiday traffic on the M1 is the main reason we do not treat this as a casual local taxi job. Share a flight number for the inbound collection. Complimentary waiting applies to airport pickups. A return can be added if you want the Lisburn drop-off reserved on the way back. WhatsApp is available if a hotel needs a named entrance. Use the mapped distance in the quote rather than assuming every BT27 address is the same run from Sprucefield.",
     journeyInfo: `Lisburn to Aldergrove typically uses the M1 then the M2/M22. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door collection from your Lisburn-area address, booked ahead of check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -486,7 +486,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Lisburn to Belfast International Airport?",
-        answer: "Enter your Lisburn, Sprucefield, Hillsborough, Lambeg or Hilden address in the quote tool — Belfast International is already selected. We do not publish one BT27/BT28 fare because a Sprucefield start is not the same mapped run as Hillsborough.",
+        answer: "Enter your Lisburn, Sprucefield, Hillsborough, Lambeg or Hilden address in the quote tool, with your date and time of travel, passengers and suitcases — Belfast International is already selected. We do not publish one BT27/BT28 fare because a Sprucefield start is not the same mapped run as Hillsborough.",
       },
       {
         question: "How long does Lisburn to Aldergrove take?",
@@ -510,7 +510,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       {
         question: "Can I book online?",
         answer:
-          "Yes. Belfast International is preselected. Use the quote box on this page.",
+          "Yes. Belfast International is preselected. Use the quote box on this page with your address, travel date, time, passengers and suitcases.",
       },
     ],
   },
@@ -537,7 +537,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Lisburn to Belfast City Airport?",
-        answer: "The quote tool prices the City Airport job from your Lisburn-area pin. Dunmurry and Lambeg sit closer to the M1 than Hillsborough — that is why we do not print a city-centre fare for every BT27 address.",
+        answer: "Enter your Lisburn-area address, travel date, time, passengers and suitcases in the quote tool for the City Airport price. Dunmurry and Lambeg sit closer to the M1 than Hillsborough — that is why we do not print a city-centre fare for every BT27 address.",
       },
       {
         question: "How long does Lisburn to City Airport take?",
@@ -575,7 +575,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Lisburn to Dublin Airport taxi. Fixed-price A1 transfer with flight monitoring, included tolls and secure online booking.",
     intro:
-      "Lisburn is already on the A1 corridor, which is why Dublin Airport is often the more natural long run from here than it is from the north of the city. My Airport Taxi NI quotes Lisburn to Dublin Airport as a cross-border private transfer with applicable M1 tolls included. This page preselects Dublin Airport. Enter the Lisburn, Sprucefield or Hillsborough pickup and the calculator returns the live fixed price. Early Dublin departures from BT27/BT28 are a regular part of the diary — overnight times are accepted. Tell us the terminal when you know it. Flight monitoring and complimentary waiting apply on the Dublin collection for the journey home. Returns can be booked on the same form. Use the quote box for the mapped time from your street; we do not invent a single Lisburn–Dublin duration for every BT27 and BT28 address.",
+      "Lisburn is already on the A1 corridor, which is why Dublin Airport is often the more natural long run from here than it is from the north of the city. My Airport Taxi NI quotes Lisburn to Dublin Airport as a cross-border private transfer with applicable M1 tolls included. This page preselects Dublin Airport. Enter the Lisburn, Sprucefield or Hillsborough pickup, travel date, time, passengers and suitcases, and the calculator returns the live fixed price. Early Dublin departures from BT27/BT28 are a regular part of the diary — overnight times are accepted. Tell us the terminal when you know it. Flight monitoring and complimentary waiting apply on the Dublin collection for the journey home. Returns can be booked on the same form. Use the quote box for the mapped time from your street; we do not invent a single Lisburn–Dublin duration for every BT27 and BT28 address.",
     journeyInfo: `Lisburn to Dublin Airport usually joins the A1/M1 south from the M1 junctions around Sprucefield. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door collection in the Lisburn area, booked with a cross-border check-in buffer. Drop-off follows our standard Dublin Airport arrangement. Applicable tolls are included on Dublin Airport fares.",
@@ -588,7 +588,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Lisburn to Dublin Airport?",
-        answer: "Applicable M1 tolls are included on Dublin Airport fares. Enter the Lisburn, Sprucefield or Hillsborough pickup in the quote tool — Lisburn is already on the A1 corridor, but we still quote the street rather than one BT27–Dublin figure.",
+        answer: "Applicable M1 tolls are included on Dublin Airport fares. Enter the Lisburn, Sprucefield or Hillsborough pickup in the quote tool, along with your travel date, time, passengers and suitcases — Lisburn is already on the A1 corridor, but we still quote the street rather than one BT27–Dublin figure.",
       },
       {
         question: "How long does Lisburn to Dublin Airport take?",
@@ -638,7 +638,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Bangor to Belfast International Airport?",
-        answer: "Use the quote box on this page for the Aldergrove fare from Bangor, Ballyholme, Groomsport, Helen’s Bay or Crawfordsburn. We do not publish one North Down–International price because a marina hotel is not the same start as Groomsport.",
+        answer: "Use the quote box on this page for the Aldergrove fare from Bangor, Ballyholme, Groomsport, Helen’s Bay or Crawfordsburn, with your travel date, time, passengers and suitcases. We do not publish one North Down–International price because a marina hotel is not the same start as Groomsport.",
       },
       {
         question: "How long does Bangor to Belfast International take?",
@@ -676,7 +676,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Bangor to Belfast City Airport taxi. Fixed-price A2 private transfer with flight monitoring and online booking.",
     intro:
-      "Belfast City Airport is the shorter airport from Bangor: the A2 towards Holywood and the Sydenham Bypass is the usual path. My Airport Taxi NI still pre-books it. A slow A2 or a full local taxi list is a poor start to a business flight. This page selects City Airport in the quote box. Enter your Bangor, Ballyholme or Helen’s Bay address and the calculator returns the fixed price for that street. Business Class airport pickups include Meet & Greet with a name board. Saloon, Estate and 7 Seater pickups use the agreed airport pickup point. If you are flying from Aldergrove or Dublin, use those Bangor pages instead. Inbound collections use flight monitoring and complimentary airport waiting. Returns can be added on the form. Use the mapped time in the quote rather than assuming a clear dual carriageway from the marina to Sydenham.",
+      "Belfast City Airport is the shorter airport from Bangor: the A2 towards Holywood and the Sydenham Bypass is the usual path. My Airport Taxi NI still pre-books it. A slow A2 or a full local taxi list is a poor start to a business flight. This page selects City Airport in the quote box. Enter your Bangor, Ballyholme or Helen’s Bay address, travel date, time, passengers and suitcases, and the calculator returns your fixed price. Business Class airport pickups include Meet & Greet with a name board. Saloon, Estate and 7 Seater pickups use the agreed airport pickup point. If you are flying from Aldergrove or Dublin, use those Bangor pages instead. Inbound collections use flight monitoring and complimentary airport waiting. Returns can be added on the form. Use the mapped time in the quote rather than assuming a clear dual carriageway from the marina to Sydenham.",
     journeyInfo: `Bangor to City Airport is typically an A2 / Sydenham Bypass run. ${TRAFFIC}`,
     goingToAirport:
       "We collect at your Bangor-area door and take you to Belfast City Airport. Book ahead of check-in and allow for A2 traffic at Holywood. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -689,7 +689,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Bangor to Belfast City Airport?",
-        answer: "City Airport is preselected in the quote tool. Helen’s Bay and Crawfordsburn sit on the A2 towards the airport; Groomsport and Ballyholme add minutes through Bangor town — that is why we quote the street, not a marina fare.",
+        answer: "City Airport is preselected in the quote tool, so add your address, travel date, time, passengers and suitcases. Helen’s Bay and Crawfordsburn sit on the A2 towards the airport; Groomsport and Ballyholme add minutes through Bangor town — that is why we quote the street, not a marina fare.",
       },
       {
         question: "How long does Bangor to City Airport take?",
@@ -727,7 +727,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Bangor to Dublin Airport taxi. Fixed-price North Down to Dublin transfer with flight monitoring, included tolls and online booking.",
     intro:
-      "Bangor to Dublin Airport is a long reserved transfer: the A2 into Belfast, then the M1/A1 south. My Airport Taxi NI quotes it as a Dublin Airport fare with applicable tolls included. This is one of the earliest pickup types we run from North Down — first-wave Dublin flights need the car booked, not hoped for on the marina. This page preselects Dublin Airport. Enter your Bangor, Ballyholme or Crawfordsburn address and the calculator returns the live fixed price. Tell us the terminal when you know it. Flight monitoring and complimentary waiting apply when we collect you at Dublin for the journey back to Bangor. Returns can be booked together on the form. The quote tool is the source for distance and typical time; we do not print one Bangor–Dublin figure for every North Down street.",
+      "Bangor to Dublin Airport is a long reserved transfer: the A2 into Belfast, then the M1/A1 south. My Airport Taxi NI quotes it as a Dublin Airport fare with applicable tolls included. This is one of the earliest pickup types we run from North Down — first-wave Dublin flights need the car booked, not hoped for on the marina. This page preselects Dublin Airport. Enter your Bangor, Ballyholme or Crawfordsburn address with your travel date, time, passengers and suitcases, and the calculator returns the live fixed price. Tell us the terminal when you know it. Flight monitoring and complimentary waiting apply when we collect you at Dublin for the journey back to Bangor. Returns can be booked together on the form. The quote tool is the source for distance and typical time; we do not print one Bangor–Dublin figure for every North Down street.",
     journeyInfo: `Bangor to Dublin Airport combines the A2 into Belfast with the M1/A1 south. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door collection in the Bangor area, booked with a full cross-border check-in buffer. Drop-off follows our standard Dublin Airport arrangement. Applicable M1 tolls are included on Dublin Airport fares.",
@@ -740,7 +740,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Bangor to Dublin Airport?",
-        answer: "Applicable M1 tolls are included on Dublin Airport fares. Enter your Bangor, Ballyholme or Crawfordsburn address in the quote tool — Groomsport sits further out than Crawfordsburn, so we do not print one North Down–Dublin fare.",
+        answer: "Applicable M1 tolls are included on Dublin Airport fares. Enter your Bangor, Ballyholme or Crawfordsburn address in the quote tool, along with your travel date, time, passengers and suitcases — Groomsport sits further out than Crawfordsburn, so we do not print one North Down–Dublin fare.",
       },
       {
         question: "How long does Bangor to Dublin Airport take?",
@@ -790,7 +790,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Holywood to Belfast International Airport?",
-        answer: "The quote box already has Belfast International selected. Enter Holywood, Cultra, Seahill or Craigavad — we do not publish a High Street rank estimate because a Cultra lane is not the same mapped start as a town-centre flat.",
+        answer: "The quote box already has Belfast International selected. Enter Holywood, Cultra, Seahill or Craigavad with your travel date, time, passengers and suitcases — we do not publish a High Street rank estimate because a Cultra lane is not the same mapped start as a town-centre flat.",
       },
       {
         question: "How long does Holywood to Belfast International take?",
@@ -814,7 +814,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       {
         question: "Can I book and pay online?",
         answer:
-          "Yes. Belfast International is preselected. Complete the quote and pay securely where an instant fare is available.",
+          "Yes. Belfast International is preselected. Complete the quote, including your travel date and time, and pay securely where an instant fare is available.",
       },
     ],
   },
@@ -840,7 +840,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Holywood to Belfast City Airport?",
-        answer: "Use the quote tool for the City Airport fare from your Holywood-area street. Cultra and Marino sit on the same coastal corridor as the terminal — we still price the pin, not a generic Holywood fare.",
+        answer: "Enter your Holywood-area street, travel date, time, passengers and suitcases in the quote tool for the City Airport fare. Cultra and Marino sit on the same coastal corridor as the terminal — we still price the pin, not a generic Holywood fare.",
       },
       {
         question: "How long does the Holywood to City Airport journey take?",
@@ -859,7 +859,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       {
         question: "Do you collect from Cultra for City Airport?",
         answer:
-          "Yes. Enter the Cultra address in the quote box. The map prices that street, not a generic Holywood pin.",
+          "Yes. Enter the Cultra address in the quote box, together with your travel date, pickup time, passengers and suitcases. The map prices that street, not a generic Holywood pin.",
       },
       {
         question: "Can I pay online?",
@@ -890,7 +890,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Holywood to Dublin Airport?",
-        answer: "Applicable M1 tolls are included on Dublin Airport fares — you do not settle them in the car. Enter the BT18 street in the quote tool; Cultra and Marino lanes need the house name so the mapped start is not the A2.",
+        answer: "Applicable M1 tolls are included on Dublin Airport fares — you do not settle them in the car. Enter the BT18 street in the quote tool, with your travel date, pickup time, passengers and suitcases; Cultra and Marino lanes need the house name so the mapped start is not the A2.",
       },
       {
         question: "How long does Holywood to Dublin Airport take?",
@@ -927,7 +927,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Book a private taxi from Antrim to Belfast International Airport. Fixed-price transfer from Templepatrick, Muckamore or the town with online booking.",
     intro:
-      "Antrim to Belfast International Airport is the shortest International run we quote from a full town: the A26 and the airport access roads put Aldergrove next door to Templepatrick, Muckamore and Dunadry, and only a short hop from Antrim town and Crumlin. Closeness is not the same as leaving it late — security queues and a 05:50 departure still need a reserved car, not a hope that a local taxi is free. My Airport Taxi NI gives you a fixed price from the street you enter in the quote box; Belfast International is already selected. Travelling from Belfast International Airport to Antrim? Book the collection on this page with your flight number. We monitor inbound flights where possible and include complimentary waiting on airport pickups. Randalstown and Crumlin addresses are priced from those streets, not from Antrim bus station. WhatsApp is available if you need to reach us. Add a return when you want both legs on one booking.",
+      "Antrim to Belfast International Airport is the shortest International run we quote from a full town: the A26 and the airport access roads put Aldergrove next door to Templepatrick, Muckamore and Dunadry, and only a short hop from Antrim town and Crumlin. Closeness is not the same as leaving it late — security queues and a 05:50 departure still need a reserved car, not a hope that a local taxi is free. My Airport Taxi NI gives you a fixed price from the street you enter in the quote box, with your date and time of travel, passengers and suitcases; Belfast International is already selected. Travelling from Belfast International Airport to Antrim? Book the collection on this page with your flight number. We monitor inbound flights where possible and include complimentary waiting on airport pickups. Randalstown and Crumlin addresses are priced from those streets, not from Antrim bus station. WhatsApp is available if you need to reach us. Add a return when you want both legs on one booking.",
     journeyInfo: `From the town the usual line is the A26 toward the airport. Templepatrick and hotel collections near the A57 often use the local airport roads rather than going into Antrim first. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Antrim town, Templepatrick, Muckamore or Dunadry and drive you to Belfast International. Book so the pickup sits ahead of your check-in even on this short run. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -940,7 +940,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Antrim to Belfast International Airport?",
-        answer: "Belfast International is preselected. Enter Antrim town, Templepatrick, Muckamore or Dunadry in the quote tool — Templepatrick is often closer to the terminal than Antrim town, so we do not publish one town fare.",
+        answer: "Belfast International is preselected. Enter Antrim town, Templepatrick, Muckamore or Dunadry in the quote tool, together with your travel date, pickup time, passengers and suitcases — Templepatrick is often closer to the terminal than Antrim town, so we do not publish one town fare.",
       },
       {
         question: "How long does Antrim to Belfast International take?",
@@ -990,7 +990,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Antrim to Belfast City Airport?",
-        answer: "Use the quote box for the City Airport fare from Antrim, Muckamore, Randalstown or Crumlin. This is the M2 job east, not the International hop — the calculator starts on Belfast City Airport so the Harbour Estate end is priced.",
+        answer: "Use the quote box for the City Airport fare from Antrim, Muckamore, Randalstown or Crumlin: enter your address, travel date, time, passengers and suitcases. This is the M2 job east, not the International hop — the calculator starts on Belfast City Airport so the Harbour Estate end is priced.",
       },
       {
         question: "How long does Antrim to City Airport take?",
@@ -1014,7 +1014,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       {
         question: "Can I pay online?",
         answer:
-          "Yes. Complete the quote on this page and pay securely where an instant fare is available.",
+          "Yes. Complete the quote on this page, including your travel date, time, passengers and suitcases, and pay securely where an instant fare is available.",
       },
     ],
   },
@@ -1040,7 +1040,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Antrim to Dublin Airport?",
-        answer: "Applicable M1 tolls are included on Dublin Airport fares. Enter the Antrim, Templepatrick or Crumlin pickup in the quote tool — Randalstown and Crumlin are not interchangeable with Antrim town on the map.",
+        answer: "Applicable M1 tolls are included on Dublin Airport fares. Enter the Antrim, Templepatrick or Crumlin pickup in the quote tool, with your travel date, pickup time, passengers and suitcases — Randalstown and Crumlin are not interchangeable with Antrim town on the map.",
       },
       {
         question: "How long does Antrim to Dublin Airport take?",
@@ -1077,7 +1077,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Book a private taxi from Ballymena to Belfast International Airport. Fixed-price A26 transfer from Galgorm, Broughshane or the town.",
     intro:
-      "Ballymena to Belfast International Airport follows the A26 south through mid-Antrim — a dual-carriageway run rather than a city crawl, which is why Galgorm guests and Broughshane, Cullybackey, Ahoghill and Gracehill residents treat International as their local long-haul terminal. “Local” still means a reserved car: the first easyJet wave does not wait because someone in the town centre was running late. My Airport Taxi NI quotes a fixed price from the street or hotel you enter; Belfast International is already selected. Travelling from Belfast International Airport to Ballymena? Book the collection here with your flight number. We monitor inbound flights where possible and include complimentary waiting on airport pickups. Hotel names matter at Galgorm — several properties share similar countryside postcodes. WhatsApp is available if plans change. Add a return when you want the trip back from the airport booked with the outbound.",
+      "Ballymena to Belfast International Airport follows the A26 south through mid-Antrim — a dual-carriageway run rather than a city crawl, which is why Galgorm guests and Broughshane, Cullybackey, Ahoghill and Gracehill residents treat International as their local long-haul terminal. “Local” still means a reserved car: the first easyJet wave does not wait because someone in the town centre was running late. My Airport Taxi NI quotes a fixed price from your street or hotel, travel date, time, passengers and suitcases; Belfast International is already selected. Travelling from Belfast International Airport to Ballymena? Book the collection here with your flight number. We monitor inbound flights where possible and include complimentary waiting on airport pickups. Hotel names matter at Galgorm — several properties share similar countryside postcodes. WhatsApp is available if plans change. Add a return when you want the trip back from the airport booked with the outbound.",
     journeyInfo: `The A26 is the usual line from the town toward the airport. Broughshane collections join from the A42; Cullybackey comes in from the west before that dual carriageway. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Ballymena, Galgorm, Broughshane or the surrounding villages and drive you to Belfast International. Book so the pickup sits ahead of check-in on the first holiday wave. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -1090,7 +1090,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Ballymena to Belfast International Airport?",
-        answer: "The quote tool prices Galgorm, Broughshane, Cullybackey or the town to Belfast International. Several Galgorm properties share similar countryside postcodes — enter the hotel or house name rather than expecting one Ballymena fare.",
+        answer: "Enter your Galgorm, Broughshane, Cullybackey or town address, travel date, time, passengers and suitcases in the quote tool for the price to Belfast International. Several Galgorm properties share similar countryside postcodes — enter the hotel or house name rather than expecting one Ballymena fare.",
       },
       {
         question: "How long does Ballymena to Belfast International take?",
@@ -1140,7 +1140,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Ballymena to Belfast City Airport?",
-        answer: "City Airport is preselected in the quote box. Ahoghill and Gracehill sit west of the town — they are not a Galgorm hotel turning — so we quote the street rather than a mid-Antrim City Airport fare.",
+        answer: "City Airport is preselected in the quote box, so add your address, travel date, time, passengers and suitcases. Ahoghill and Gracehill sit west of the town — they are not a Galgorm hotel turning — so we quote the street rather than a mid-Antrim City Airport fare.",
       },
       {
         question: "How long does Ballymena to City Airport take?",
@@ -1164,7 +1164,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       {
         question: "Can I pay online?",
         answer:
-          "Yes. Complete the quote on this page and pay securely where an instant fare is available.",
+          "Yes. Complete the quote on this page, including your travel date, time, passengers and suitcases, and pay securely where an instant fare is available.",
       },
     ],
   },
@@ -1190,7 +1190,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Ballymena to Dublin Airport?",
-        answer: "Applicable M1 tolls are included on Dublin Airport fares. Enter the Ballymena-area street in the quote tool — Cullybackey and Broughshane add lanes before you even reach the A26, so we do not print one mid-Antrim–Dublin figure.",
+        answer: "Applicable M1 tolls are included on Dublin Airport fares. Enter the Ballymena-area street in the quote tool, together with your travel date, pickup time, passengers and suitcases — Cullybackey and Broughshane add lanes before you even reach the A26, so we do not print one mid-Antrim–Dublin figure.",
       },
       {
         question: "How long does Ballymena to Dublin Airport take?",
@@ -1227,7 +1227,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Book a private taxi from Larne to Belfast International Airport. Fixed-price A8/M2 transfer from Glynn, Islandmagee or the harbour town.",
     intro:
-      "Larne to Belfast International Airport leaves the ferry port and the lough, joins the A8, then turns west on the M2 toward Aldergrove. It is a cross-country shape — harbour town to inland airport — which is why Glynn, Magheramorne, Islandmagee and Ballygally collections need the extra coastal minutes before you even reach the dual carriageway. My Airport Taxi NI quotes a fixed price from the address you enter; Belfast International is already selected. Travelling from Belfast International Airport to Larne? Book the inbound on this page with your flight number. We monitor inbound flights where possible and include complimentary waiting on airport pickups. Harbour hotels and Islandmagee lanes should be named, not listed as “Larne”. WhatsApp is available if a sailing or flight time moves. Add a return when you want both legs reserved together.",
+      "Larne to Belfast International Airport leaves the ferry port and the lough, joins the A8, then turns west on the M2 toward Aldergrove. It is a cross-country shape — harbour town to inland airport — which is why Glynn, Magheramorne, Islandmagee and Ballygally collections need the extra coastal minutes before you even reach the dual carriageway. My Airport Taxi NI quotes a fixed price from your address, travel date, time, passengers and suitcases; Belfast International is already selected. Travelling from Belfast International Airport to Larne? Book the inbound on this page with your flight number. We monitor inbound flights where possible and include complimentary waiting on airport pickups. Harbour hotels and Islandmagee lanes should be named, not listed as “Larne”. WhatsApp is available if a sailing or flight time moves. Add a return when you want both legs reserved together.",
     journeyInfo: `A8 to the M2, then west to the airport, is the usual line. An incident at the A8/M2 join is the delay that does not show on a Larne harbour webcam. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Larne, Glynn, Islandmagee or Ballygally and drive you to Belfast International. Book so the coastal lanes are in the diary before the A8. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -1240,7 +1240,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Larne to Belfast International Airport?",
-        answer: "Belfast International is already selected. Enter Larne, Glynn, Islandmagee or Ballygally in the quote tool — harbour hotels and Islandmagee lanes are not the same pin as “Larne”, so we do not publish one harbour-town fare.",
+        answer: "Belfast International is already selected. Enter Larne, Glynn, Islandmagee or Ballygally in the quote tool, plus your travel date, time, passenger numbers and suitcases — harbour hotels and Islandmagee lanes are not the same pin as “Larne”, so we do not publish one harbour-town fare.",
       },
       {
         question: "How long does Larne to Belfast International take?",
@@ -1290,7 +1290,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Larne to Belfast City Airport?",
-        answer: "Use the quote box for the City Airport fare from the harbour town, Whitehead or Magheramorne. This stays on the eastern corridor — A8 then Sydenham — so the calculator starts on Belfast City Airport rather than the westbound International peel.",
+        answer: "Use the quote box for the City Airport fare from the harbour town, Whitehead or Magheramorne, with your travel date, time, passengers and suitcases. This stays on the eastern corridor — A8 then Sydenham — so the calculator starts on Belfast City Airport rather than the westbound International peel.",
       },
       {
         question: "How long does Larne to City Airport take?",
@@ -1314,7 +1314,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       {
         question: "Can I pay online?",
         answer:
-          "Yes. Complete the quote on this page and pay securely where an instant fare is available.",
+          "Yes. Complete the quote on this page, including your travel date, time, passengers and suitcases, and pay securely where an instant fare is available.",
       },
     ],
   },
@@ -1340,7 +1340,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Larne to Dublin Airport?",
-        answer: "Applicable M1 tolls are included on Dublin Airport fares. Enter your Larne, Glynn, Islandmagee or Whitehead address in the quote tool — Islandmagee and Ballygally are not the same start as Larne town centre.",
+        answer: "Applicable M1 tolls are included on Dublin Airport fares. Enter your Larne, Glynn, Islandmagee or Whitehead address in the quote tool, together with your travel date, pickup time, passengers and suitcases — Islandmagee and Ballygally are not the same start as Larne town centre.",
       },
       {
         question: "How long does Larne to Dublin Airport take?",
@@ -1390,7 +1390,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Newry to Belfast International Airport?",
-        answer: "The quote tool prices Newry, Warrenpoint, Bessbrook or Camlough to Belfast International. This is the northbound A1 then west on the M1/M2 — not a Dublin job pointed the wrong way — so we quote the street rather than one city fare.",
+        answer: "Enter your Newry, Warrenpoint, Bessbrook or Camlough address, travel date, time, passengers and suitcases in the quote tool for the price to Belfast International. This is the northbound A1 then west on the M1/M2 — not a Dublin job pointed the wrong way — so we quote the street rather than one city fare.",
       },
       {
         question: "How long does Newry to Belfast International take?",
@@ -1427,7 +1427,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Book a private taxi from Newry to George Best Belfast City Airport. Fixed-price A1 transfer with online booking.",
     intro:
-      "Newry to George Best Belfast City Airport stays on the A1 into Belfast and then takes the city / Harbour Estate roads to Sydenham instead of peeling west for International. It is the booking for City Airport’s short-haul banks when you live in Newry, Bessbrook or Hilltown and do not want a last-minute hunt at the bus station. My Airport Taxi NI fixes the price from the address you enter; City Airport is preselected. Travelling from Belfast City Airport to Newry? Use this page, add the flight number, and we collect from the official pickup area. We monitor inbound flights where possible and include complimentary waiting on airport pickups. Camlough and Warrenpoint are not interchangeable pins — put the village in the pickup field. WhatsApp is available after you book. Add a return when you want the homeward leg reserved with the outbound.",
+      "Newry to George Best Belfast City Airport stays on the A1 into Belfast and then takes the city / Harbour Estate roads to Sydenham instead of peeling west for International. It is the booking for City Airport’s short-haul banks when you live in Newry, Bessbrook or Hilltown and do not want a last-minute hunt at the bus station. My Airport Taxi NI fixes the price from your address, travel date, time, passengers and suitcases; City Airport is preselected. Travelling from Belfast City Airport to Newry? Use this page, add the flight number, and we collect from the official pickup area. We monitor inbound flights where possible and include complimentary waiting on airport pickups. Camlough and Warrenpoint are not interchangeable pins — put the village in the pickup field. WhatsApp is available after you book. Add a return when you want the homeward leg reserved with the outbound.",
     journeyInfo: `The A1 is the spine as far as Belfast, then the signed City Airport route. Westlink or Sydenham trouble is the last-mile delay after a clear Newry start. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door collection from your Newry-area address, booked so drop-off sits before City Airport check-in. The last miles are Sydenham, not Aldergrove. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -1440,7 +1440,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Newry to Belfast City Airport?",
-        answer: "City Airport is preselected. Camlough and Warrenpoint are not interchangeable pins — put the village in the quote tool so the A1 into Belfast and the Harbour Estate end are priced from the real start.",
+        answer: "City Airport is preselected. Camlough and Warrenpoint are not interchangeable pins — put the village in the quote tool, with your travel date, time, passengers and suitcases, so the A1 into Belfast and the Harbour Estate end are priced from the real start.",
       },
       {
         question: "How long does Newry to City Airport take?",
@@ -1464,7 +1464,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       {
         question: "Can I pay online?",
         answer:
-          "Yes. Complete the quote on this page and pay securely where an instant fare is available.",
+          "Yes. Complete the quote on this page, including your travel date, time, passengers and suitcases, and pay securely where an instant fare is available.",
       },
     ],
   },
@@ -1490,7 +1490,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Newry to Dublin Airport?",
-        answer: "Applicable M1 tolls are included on Dublin Airport fares. Enter Newry, Warrenpoint or Rostrevor in the quote tool — Bessbrook and Camlough are not the Buttercrane pin, so we do not publish one Newry–Dublin fare.",
+        answer: "Applicable M1 tolls are included on Dublin Airport fares. Enter Newry, Warrenpoint or Rostrevor in the quote tool, plus your travel date, time, passenger numbers and suitcases — Bessbrook and Camlough are not the Buttercrane pin, so we do not publish one Newry–Dublin fare.",
       },
       {
         question: "How long does Newry to Dublin Airport take?",
@@ -1528,7 +1528,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Yes, you can pre-book a taxi from Dublin Airport to Belfast. We meet you in Arrivals and track your flight. Fixed-price private transfer, tolls included.",
     intro:
-      "Landed at Dublin Airport and need to get to Belfast? Pre-book a private taxi with My Airport Taxi NI and your driver will meet you in Arrivals at Terminal 1 or Terminal 2 and drive you door to door to your Belfast home, hotel or office — no bus connections and no queue at the taxi rank. The journey takes around two hours in normal traffic. Add your flight number when you book and we'll track your flight, so if it lands early or late your driver knows. Airport pickups include up to 60 minutes' free waiting, and M1 tolls are included in the fare. Enter your Belfast address in the quote box above to see your fixed price, then book and pay securely online. Need to fly back out of Dublin? Add the return on the same form and book both journeys together. WhatsApp us @belfasttaxi if you need to check luggage or anything else before you fly.",
+      "Landed at Dublin Airport and need to get to Belfast? Pre-book a private taxi with My Airport Taxi NI and your driver will meet you in Arrivals at Terminal 1 or Terminal 2 and drive you door to door to your Belfast home, hotel or office — no bus connections and no queue at the taxi rank. The journey takes around two hours in normal traffic. Add your flight number when you book and we'll track your flight, so if it lands early or late your driver knows. Airport pickups include up to 60 minutes' free waiting, and M1 tolls are included in the fare. Enter your Belfast address, travel date, flight arrival time, passengers and suitcases in the quote box above to receive your fixed-price quote, then book and pay securely online. Need to fly back out of Dublin? Add the return on the same form and book both journeys together. WhatsApp us @belfasttaxi if you need to check luggage or anything else before you fly.",
     journeyInfo: `Dublin Airport to Belfast is a reserved cross-border transfer, typically around two hours in normal traffic. ${TRAFFIC}`,
     goingToAirport:
       "Flying back out of Dublin? Add the return on this form, or use our Belfast to Dublin Airport page. We collect you at your Belfast door and drive you to your terminal, with M1 tolls included. Allow plenty of time for check-in.",
@@ -1537,7 +1537,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     whyBookIntro:
       "A fixed price confirmed before you pay, a driver booked for your arrival and waiting in Arrivals, and flight tracking so a delay doesn't leave you stranded at Dublin Airport.",
     localAreasText:
-      "We drop across Belfast including the city centre, Titanic Quarter, south Belfast, the university area and city hotels. Enter the full street or hotel name for an exact price.",
+      "We drop across Belfast including the city centre, Titanic Quarter, south Belfast, the university area and city hotels. Enter the full street or hotel name so the price covers the right drop-off.",
     faqs: [
       {
         question: "Can I get a taxi from Dublin Airport to Belfast?",
@@ -1547,7 +1547,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Dublin Airport to Belfast?",
         answer:
-          "Your fixed price includes M1 tolls. Enter your Belfast address in the quote box at the top of this page and you'll see your exact fixed price straight away. The price depends on exactly where we drop you.",
+          "Your fixed price includes M1 tolls. Enter your Belfast address, travel date, flight arrival time, passengers and suitcases in the quote box at the top of this page and you'll see your exact fixed price straight away. The price depends on where we drop you and when you travel.",
       },
       {
         question: "How long does Dublin Airport to Belfast take?",
@@ -1572,7 +1572,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       {
         question: "How do I pay for a Dublin Airport to Belfast transfer?",
         answer:
-          "Complete the quote on this page and pay securely online where an instant fare is shown. WhatsApp is available if you need help with the booking.",
+          "Complete the quote on this page with your pickup, travel date, time, passengers and suitcases, and pay securely online where an instant fare is shown. WhatsApp is available if you need help with the booking.",
       },
       {
         question: "What about luggage on this transfer?",
@@ -1580,9 +1580,9 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
           "Enter your suitcase count on the quote form so the booking matches the vehicle offered. Saloon and Estate carry up to 4 passengers; Business Class carries up to 3 passengers; a 7 Seater Minibus is available when offered in the quote. Enter all passengers and luggage before choosing your vehicle.",
       },
       {
-        question: "Can I book this Dublin to Belfast airport transfer online?",
+        question: "Can I book this Dublin Airport transfer online?",
         answer:
-          "Yes. Use the quote box at the top of this page. Dublin Airport is already set as the pickup.",
+          "Yes. Use the quote box at the top of this page. Dublin Airport is already set as the pickup, so add your destination, travel date, flight arrival time, passengers and suitcases.",
       },
     ],
   },

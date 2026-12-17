@@ -31,7 +31,7 @@ export const CHRISTMAS_BELFAST_DUBLIN_PAGE = {
   timeText:
     "Booking for the office Christmas party? One booking covers the whole group, and a 7-Seater Minibus is offered when available for larger groups. For bigger parties we can arrange more than one vehicle, so just enter everyone travelling in the quote or send us a WhatsApp. The journey is usually around two hours each way, depending on the addresses and traffic, so we plan pickups around your dinner or event time. December dates go quickly, so book as early as you can.",
   quoteText:
-    "Enter your pickup and drop-off addresses, choose Return if you need the journey home, then add the number of passengers and suitcases. Where an instant fare is shown you can book and pay online in minutes. Otherwise send the request and we confirm a fixed price and availability before you pay.",
+    "Enter your pickup and drop-off addresses, choose Return if you need the journey home, then add your travel date and time and the number of passengers and suitcases. Where an instant fare is shown you can book and pay online in minutes. Otherwise send the request and we confirm a fixed price and availability before you pay.",
   hero: {
     base: "xmas-belfast-city-hall",
     alt: "Belfast City Hall lit up at night with a Christmas tree and a Merry Christmas Belfast sign",
@@ -132,7 +132,7 @@ export const CHRISTMAS_BELFAST_DUBLIN_PAGE = {
     },
     {
       title: "Travel in style with Business Class",
-      text: "Make the trip part of the occasion. Business Class is a premium executive car, such as a Mercedes, BMW or Lexus, for up to three passengers. It is a great choice for a client Christmas lunch, a special night out or a festive hotel stay in Dublin or Belfast. Choose Business Class in the quote to see your fixed price.",
+      text: "Make the trip part of the occasion. Business Class is a premium executive car, such as a Mercedes, BMW or Lexus, for up to three passengers. It is a great choice for a client Christmas lunch, a special night out or a festive hotel stay in Dublin or Belfast. Enter your journey, travel date and time, then choose Business Class in the quote to see your fixed price.",
     },
   ],
   quoteHeading: "Get your Christmas Belfast–Dublin fixed quote",
@@ -166,7 +166,7 @@ export const CHRISTMAS_BELFAST_DUBLIN_PAGE = {
     {
       question: "Can we travel in Business Class for a Christmas night out?",
       answer:
-        "Yes. Business Class is a premium executive car, such as a Mercedes, BMW or Lexus, for up to three passengers. Choose it in the quote to see the fixed price.",
+        "Yes. Business Class is a premium executive car, such as a Mercedes, BMW or Lexus, for up to three passengers. Enter your journey, travel date, time, passengers and suitcases, then choose it in the quote to see the fixed price.",
     },
     {
       question: "Can you collect us late after a Christmas party?",

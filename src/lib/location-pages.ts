@@ -83,7 +83,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
     metaDescription:
       "Pre-book a fixed-fare taxi to or from Belfast International Airport (Aldergrove). Instant online quote, flight tracking, 60 mins free waiting. Book online 24/7.",
     intro:
-      `Book a Belfast Airport taxi to or from Belfast International Airport (BFS), also known as Aldergrove. We collect from homes and hotels in Belfast, Newtownabbey, Antrim, Lisburn and the surrounding towns, and provide airport pickups for the journey home. Enter your addresses, passengers and suitcases for a fixed-price online quote, then add your travel date and time when booking. Applicable airport access charges are included in the quoted total. Choose a car or 7 Seater Minibus when available. ${FLIGHT_MONITORING_SHORT}`,
+      `Pre-book a Belfast International Airport taxi to or from Aldergrove (BFS), door to door at a fixed price. We collect from homes and hotels in Belfast, Newtownabbey, Antrim, Lisburn and the surrounding towns, and bring you home again when you land. Enter your pickup and destination, travel date, time, passengers and suitcases to receive your fixed-price quote, with applicable airport access charges included in the total. Choose a car, or a 7 Seater Minibus when available. ${FLIGHT_MONITORING_SHORT}`,
     highlights: [
       "Fixed online prices for cars and 7 Seater Minibus when available",
       "Up to 60 minutes complimentary waiting time on airport pickups",
@@ -95,7 +95,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       "For departures, allow extra time for the M2/M22 corridor in peak morning traffic — we’ll quote a pickup time that suits your flight.",
       "For an airport collection, follow the meeting point confirmed for your booking. Read your driver’s instructions before leaving the terminal; do not assume a different car park or the airport taxi rank is your collection point.",
       "Spacious private transfers are ideal for family holidays with multiple standard suitcases (23kg) from BFS.",
-      "For an airport collection, use “Swap pickup and drop-off” to put the airport in Pickup location, then enter your destination in Drop-off location and choose the matching address suggestion. Select your passengers and suitcases, then choose “Get My Fixed Price”. Add your flight number when completing the booking.",
+      "For an airport collection, use “Swap pickup and drop-off” to put the airport in Pickup location, then enter your destination in Drop-off location and choose the matching address suggestion. Add your travel date, flight arrival time, passengers and suitcases, then choose “Get My Fixed Price”. Add your flight number when completing the booking.",
     ],
     fromPriceLabel: "Get your fixed price based on your journey.",
     durationNote: "Around 30 minutes from Belfast city centre in normal traffic",
@@ -127,7 +127,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "How much is a taxi to Belfast International Airport?",
         answer:
-          "Every Belfast International Airport taxi is priced from the exact pickup address, so enter your street, passengers and suitcases in the quote box for your fixed fare. The price you are shown is the price you pay — it does not change with traffic, delays or the time of day.",
+          "Every Belfast International Airport taxi is priced from the exact pickup address, so enter your street, travel date, time, passengers and suitcases in the quote box for your fixed fare. The price you are shown is the price you pay for that journey — it does not change with traffic or delays. Any time-of-day or seasonal pricing is already in the total, which is why the quote asks for your date and time.",
       },
       {
         question: "Is the airport drop-off or pick-up charge included?",
@@ -152,12 +152,12 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "Can you take a family or group with lots of luggage?",
         answer:
-          "Yes. Choose an Estate for extra suitcases or a 7 Seater Minibus when available for larger groups. Enter your passengers and suitcases in the quote so we send the right vehicle.",
+          "Yes. Choose an Estate for extra suitcases or a 7 Seater Minibus when available for larger groups. Enter everyone travelling and every suitcase in the quote so we send the right vehicle.",
       },
       {
         question: "Do you cover early-morning flights from Belfast International?",
         answer:
-          "Yes. Booking is online 24/7 and we run early-morning and late-night airport transfers. We will suggest a pickup time that leaves enough margin for the M2/M22 corridor and your airline's check-in.",
+          "Yes. Booking is online 24/7 and we run early-morning and late-night airport transfers, booked in advance. Choose a pickup time that leaves enough margin for the M2/M22 corridor and your airline's check-in.",
       },
       {
         question: "How long is a taxi from Belfast International Airport to Belfast city centre?",
@@ -172,7 +172,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "Can I get a taxi from Belfast International to Dublin Airport or Derry?",
         answer:
-          "Yes. We run long-distance transfers across Northern Ireland and the whole of Ireland, including Belfast International to Dublin Airport, City of Derry Airport and the North Coast. Enter both places in the quote box for a fixed price.",
+          "Yes. We run long-distance transfers across Northern Ireland and the whole of Ireland, including Belfast International to Dublin Airport, City of Derry Airport and the North Coast. Enter both places in the quote box, together with your travel date, pickup time, passengers and suitcases, for a fixed price.",
       },
       {
         question: "Belfast International or Belfast City Airport — which is which?",
@@ -191,7 +191,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
     metaDescription:
       "Fixed-fare taxi to or from George Best Belfast City Airport. Instant online quote, secure booking, 100% refund if you cancel 24+ hours before pickup.",
     intro:
-      `Book a taxi to or from George Best Belfast City Airport (BHD), close to Belfast city centre and the Titanic Quarter. We collect from homes and hotels in Belfast, Holywood, Bangor, Lisburn and the surrounding towns, with airport pickups for returning travellers. Enter your journey details for a fixed-price online quote with applicable airport access charges included. The Sydenham Bypass is the usual airport approach, so allow extra time during peak traffic. ${FLIGHT_MONITORING_SHORT}`,
+      `Book a Belfast City Airport taxi to or from George Best Belfast City Airport (BHD), the airport beside the harbour, close to the city centre and Titanic Quarter. It suits short business trips, hotel stays and flights to Great Britain, and we also collect from homes in Holywood, Bangor, Lisburn and beyond. Enter your pickup and destination, travel date, time, passengers and suitcases for your fixed-price quote, with applicable airport access charges included. The Sydenham Bypass is the usual approach, so allow extra time at peak periods. ${FLIGHT_MONITORING_SHORT}`,
     highlights: [
       "Short transfer times from Belfast city centre, Holywood, and Bangor",
       "Up to 60 minutes complimentary waiting time on airport pickups",
@@ -204,7 +204,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       "The airport has an Express Pick-Up & Drop-Off area and separate car parks. Follow the collection instructions for your booked option rather than heading to a different car park.",
       "Hotel pickups in the Titanic Quarter and Cathedral Quarter are a frequent route for us.",
       "If you have a connecting flight from BHD, tell us your departure time and we’ll plan the drop-off window carefully.",
-      "For an airport collection, use “Swap pickup and drop-off” to put the airport in Pickup location, then enter your destination in Drop-off location and choose the matching address suggestion. Select your passengers and suitcases, then choose “Get My Fixed Price”. Add your flight number when completing the booking.",
+      "For an airport collection, use “Swap pickup and drop-off” to put the airport in Pickup location, then enter your destination in Drop-off location and choose the matching address suggestion. Add your travel date, flight arrival time, passengers and suitcases, then choose “Get My Fixed Price”. Add your flight number when completing the booking.",
     ],
     fromPriceLabel: "Get your fixed price based on your journey.",
     durationNote: "Around 15 minutes from Belfast city centre in normal traffic",
@@ -236,7 +236,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "How much is a taxi to Belfast City Airport?",
         answer:
-          "Each Belfast City Airport taxi is priced from your exact pickup address, so enter your street, passengers and suitcases in the quote box for your fixed fare. The price shown is the price you pay, with no meter running in traffic on the Sydenham Bypass.",
+          "Each Belfast City Airport taxi is priced from your exact pickup address, so enter your street, travel date, time, passengers and suitcases in the quote box for your fixed fare. The price shown is the price you pay, with no meter running in traffic on the Sydenham Bypass.",
       },
       {
         question: "Is the Express Drop-Off or Pick-Up charge included?",
@@ -271,7 +271,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "Do you do City Airport taxis from further away, like Coleraine or the North Coast?",
         answer:
-          "Yes. We cover the whole of Northern Ireland, including Coleraine, Portrush, Ballymena and Newry to and from Belfast City Airport. Longer journeys are priced the same way — enter your address for a fixed fare.",
+          "Yes. We cover the whole of Northern Ireland, including Coleraine, Portrush, Ballymena and Newry to and from Belfast City Airport. Longer journeys are priced the same way — enter your address, travel date, time, passengers and suitcases for a fixed fare.",
       },
       {
         question: "Belfast City or Belfast International Airport — which is which?",
@@ -290,7 +290,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
     metaDescription:
       "Private taxi between Dublin Airport and Belfast or anywhere in Northern Ireland. Door-to-door, fixed price, tolls included, flight tracking.",
     intro:
-      `Pre-book a private transfer to or from Dublin Airport (DUB), with Belfast, Bangor, Lisburn and surrounding towns in our Northern Ireland service area. Choose a departure transfer from your home or hotel to the airport, or an arrival collection from Dublin Airport to your Northern Ireland address. Tell us whether you need Terminal 1 or Terminal 2 when known. Enter your journey details for a fixed-price quote with applicable tolls included. ${FLIGHT_MONITORING_SHORT}`,
+      `Pre-book a private transfer to or from Dublin Airport (DUB), with Belfast, Bangor, Lisburn and surrounding towns in our Northern Ireland service area. Choose a departure transfer from your home or hotel to the airport, or an arrival collection from Dublin Airport to your Northern Ireland address. Tell us whether you need Terminal 1 or Terminal 2 when known. Enter your pickup and destination, travel date, time, passengers and suitcases for a fixed-price quote with applicable tolls included. ${FLIGHT_MONITORING_SHORT}`,
     highlights: [
       "Fixed prices for NI ↔ Dublin Airport journeys",
       "Applicable tolls included on Dublin Airport fares",
@@ -340,7 +340,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "How much is a taxi from Belfast to Dublin Airport?",
         answer:
-          "Every Dublin Airport transfer is priced from your exact address, so enter your pickup, passengers and suitcases in the quote box for a fixed fare. M1 tolls and the applicable Dublin Airport charges are already included, and the price does not change with traffic.",
+          "Every Dublin Airport transfer is priced from your exact address, so enter your pickup, travel date, time, passengers and suitcases in the quote box for a fixed fare. M1 tolls and the applicable Dublin Airport charges are already included, and the price does not change with traffic.",
       },
       {
         question: "How long does the journey take?",
@@ -355,7 +355,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "Do you go to Dublin Airport from towns outside Belfast?",
         answer:
-          "Yes — including Lisburn, Bangor, Newry, Newtownabbey, Antrim, Ballymena and the rest of Northern Ireland. Enter your town and street in the quote box for your fixed price.",
+          "Yes — including Lisburn, Bangor, Newry, Newtownabbey, Antrim, Ballymena and the rest of Northern Ireland. Enter your town and street in the quote box, with your date and time of travel, passengers and suitcases, for your fixed price.",
       },
       {
         question: "Is there a discount for a return trip?",
@@ -505,7 +505,7 @@ function cityOfDerryRouteFaqs(town: TownArea): Array<{ question: string; answer:
       {
         question: "How much is a taxi from Newtownabbey to City of Derry Airport?",
         answer:
-          "The quote box on this page already has City of Derry Airport selected. Enter the Newtownabbey street — Glengormley, Jordanstown, Mallusk or another local address. The quote is a fixed price for that start. It is an inter-city fare to Eglinton, not the shorter Newtownabbey to Aldergrove run and not a local Derry price, and we do not publish one figure for every Newtownabbey pickup.",
+          "The quote box on this page already has City of Derry Airport selected. Enter the Newtownabbey street — Glengormley, Jordanstown, Mallusk or another local address — with your travel date, time, passengers and suitcases. The quote is a fixed price for that journey. It is an inter-city fare to Eglinton, not the shorter Newtownabbey to Aldergrove run and not a local Derry price, and we do not publish one figure for every Newtownabbey pickup.",
       },
       {
         question: "How long does Newtownabbey to City of Derry Airport take?",
@@ -529,7 +529,7 @@ function cityOfDerryRouteFaqs(town: TownArea): Array<{ question: string; answer:
       {
         question: "How much is a taxi from Lisburn to City of Derry Airport?",
         answer:
-          "The quote box already has City of Derry Airport selected. Enter the Lisburn, Sprucefield, Lambeg or Hillsborough street. The quote is a fixed price for that start. This is an inter-city fare to Eglinton, not the Lisburn to Belfast International fare that leaves on the M1, and we do not publish one figure for every south-west Belfast pickup.",
+          "The quote box already has City of Derry Airport selected. Enter the Lisburn, Sprucefield, Lambeg or Hillsborough street, your travel date, time, passengers and suitcases. The quote is a fixed price for that journey. This is an inter-city fare to Eglinton, not the Lisburn to Belfast International fare that leaves on the M1, and we do not publish one figure for every south-west Belfast pickup.",
       },
       {
         question: "How long does Lisburn to City of Derry Airport take?",
@@ -553,7 +553,7 @@ function cityOfDerryRouteFaqs(town: TownArea): Array<{ question: string; answer:
       {
         question: "How much is a taxi from Bangor to City of Derry Airport?",
         answer:
-          "The quote box already has City of Derry Airport selected. Enter the Bangor, Ballyholme, Helen’s Bay or Crawfordsburn address. The quote is a fixed price for that North Down start. It is not the short Belfast City Airport hop along the A2, and it is not a local Derry price. We do not publish one figure for every coastal pickup.",
+          "The quote box already has City of Derry Airport selected. Enter the Bangor, Ballyholme, Helen’s Bay or Crawfordsburn address, your travel date, time, passengers and suitcases. The quote is a fixed price for that North Down journey. It is not the short Belfast City Airport hop along the A2, and it is not a local Derry price. We do not publish one figure for every coastal pickup.",
       },
       {
         question: "How long does Bangor to City of Derry Airport take?",

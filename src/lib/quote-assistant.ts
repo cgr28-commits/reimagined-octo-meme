@@ -242,7 +242,7 @@ function knowledgeChunks(): Array<{ title: string; body: string }> {
     {
       title: "Quote tool flow",
       body:
-        "The quote tool asks for pickup and drop-off addresses (selected from Google Places suggestions), passengers, and suitcases, then shows the fixed journey price and vehicle where available. Pickup date and time are required before you can Request to book — return trips must be after the outbound journey. You can finish booking in this chat with date/time, contact details, flight numbers and terms — flight numbers are checked before we send the request. Typed addresses that are not selected from suggestions are not accepted.",
+        "The quote tool asks for pickup and drop-off addresses (selected from Google Places suggestions), travel date, pickup or flight arrival time, passengers, and suitcases, then shows the fixed journey price and vehicle where available. Return trips must be after the outbound journey. You can finish booking in this chat with date/time, contact details, flight numbers and terms — flight numbers are checked before we send the request. Typed addresses that are not selected from suggestions are not accepted.",
     },
     {
       title: "Airports we cover",
