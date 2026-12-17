@@ -79,7 +79,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
     name: "Belfast International Airport",
     shortName: "Belfast International",
     title: "Belfast International Airport Taxi & Transfers",
-    seoTitle: "Belfast International Airport Taxi (BFS) | Fixed Fares",
+    seoTitle: "Belfast International Airport Taxi | Fixed Price Transfers",
     metaDescription:
       "Pre-book a fixed-fare taxi to or from Belfast International Airport (Aldergrove). Instant online quote, flight tracking, 60 mins free waiting. Book online 24/7.",
     intro:
