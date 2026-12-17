@@ -61,7 +61,10 @@ try {
   const shot = async (name) => {
     await card.scrollIntoViewIfNeeded();
     await page.waitForTimeout(700);
+    // The card is taller than a phone screen, so the fixed menu bar would sit across the middle of the picture.
+    const hideBar = await page.addStyleTag({ content: "nav{visibility:hidden!important}" });
     await card.screenshot({ path: `${OUT}/${name}.png` });
+    await hideBar.evaluate((e) => e.remove());
     const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     check(`${name}: no sideways scrolling`, over <= 1, `${over}px`);
   };
