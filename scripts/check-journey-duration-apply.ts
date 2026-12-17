@@ -9,7 +9,7 @@ import { BookingReservations, reservationLedger } from "../workers/addresses/src
 import { savePaidBookingRecord, getPaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { handleJourneyDurationApply, changedKeys, DURATION_APPLY_FIELDS } from "../workers/addresses/src/journey-duration-apply";
 import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
-import { bookingChanged } from "../workers/addresses/src/booking-reservations-wiring";
+import { bookingChanged, driverAssigned } from "../workers/addresses/src/booking-reservations-wiring";
 import type { Measure } from "../workers/addresses/src/route-remeasure";
 
 let n = 0;
@@ -312,6 +312,128 @@ async function main() {
       assert.equal(JSON.stringify(await getPaidBookingRecord(kv as never, B.paymentReference)), recBefore);
       assert.equal(JSON.stringify(await liveOf(B.paymentReference)), ledgerBefore, "reservation untouched");
       ok("11. booking save fails: refused, the booking and its reservation untouched");
+    }
+  }
+
+
+  // 12–16. Never overwrite a newer change; the reconciliation marker is proved (review, 17 Dec 10:01).
+  {
+    const flat = async (ref: string, days: number) => {
+      const b = rec(ref, { tripDate: ymd(days), tripTime: "10:00" });
+      await savePaidBookingRecord(kv as never, b as never);
+      const [c] = occupancyClaimsForBooking(b as never, { reference: b.paymentReference });
+      await ledger.confirm({ idempotencyKey: `paid:${b.paymentReference}:outbound:${c.startMs}`, paymentReference: b.paymentReference, fallback: { idempotencyKey: `paid:${b.paymentReference}:outbound:${c.startMs}`, kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.startMs + (30 + 60 + 30) * 60_000 } });
+      return b;
+    };
+    const go = (e: unknown, ref: string, m: Measure) =>
+      handleJourneyDurationApply(new Request("https://x/owner/smart-journey/durations/apply", { method: "POST", headers: { "X-Owner-Key": "owner-test-key", "Content-Type": "application/json" }, body: JSON.stringify({ corrections: [{ ref, expectMinutes: 23 }], apply: true }) }), e as never, { measureRoute: m });
+    const first = (r: { body: unknown }) => (r.body as { rows: Array<{ outcome: string; reason?: string; markerSaved?: boolean }> }).rows[0];
+    const m23 = (async () => ({ ok: true, metrics: { durationMinutes: 23, distanceKm: 20 } })) as unknown as Measure;
+    const confirmHook = (hook: () => Promise<void>, fail: boolean) => ({
+      idFromName: (n: string) => n,
+      get: () => ({
+        fetch: async (url: string, init: RequestInit) => {
+          const op = (JSON.parse(String(init.body ?? "{}")) as { op?: string }).op ?? "";
+          if (op === "confirm") {
+            await hook();
+            if (fail) throw new Error("ledger down (test)");
+          }
+          return (ns as unknown as { get: () => { fetch: (u: string, i: RequestInit) => Promise<Response> } }).get().fetch(url, init);
+        },
+      }),
+    });
+    const recOf = async (ref: string) => (await getPaidBookingRecord(kv as never, ref)) as unknown as Record<string, unknown>;
+
+    // 12. The customer amends the booking while the road is being measured: refused, the amendment kept.
+    {
+      const B = await flat("PAY-APPLY-AM12MEAS", 50);
+      const amendDuring = (async () => {
+        await savePaidBookingRecord(kv as never, { ...(await recOf(B.paymentReference)), tripTime: "10:30" } as never);
+        return { ok: true, metrics: { durationMinutes: 23, distanceKm: 20 } };
+      }) as unknown as Measure;
+      const row = first(await go(env, "AM12MEAS", amendDuring));
+      assert.deepEqual([row.outcome, row.reason], ["refused", "booking_changed_meanwhile"]);
+      const now = await recOf(B.paymentReference);
+      assert.deepEqual([now.tripTime, now.routeDurationMinutes, now.durationCorrection], ["10:30", undefined, undefined], "the amendment is kept and nothing of ours was written");
+      ok("12. an amendment during the measurement: refused, the amendment kept, nothing written");
+    }
+
+    // 13. An amendment lands after our save while the ledger step fails: rollback must NOT restore over it.
+    {
+      const B = await flat("PAY-APPLY-AM13LEDG", 51);
+      let amended = false;
+      const envH = { ...env, BOOKING_RESERVATIONS: confirmHook(async () => {
+        if (amended) return;
+        amended = true;
+        await savePaidBookingRecord(kv as never, { ...(await recOf(B.paymentReference)), tripTime: "11:15" } as never);
+      }, true) };
+      const row = first(await go(envH, "AM13LEDG", m23));
+      assert.equal(row.outcome, "superseded", JSON.stringify(row));
+      assert.equal(row.markerSaved, true);
+      const now = await recOf(B.paymentReference);
+      assert.equal(now.tripTime, "11:15", "the newer amendment is kept (not overwritten by the rollback)");
+      assert.ok(data.has(`reservations:reconcile:${B.paymentReference}`), "marked for reconciliation");
+      ok(`13. an amendment arriving during a failed ledger step: the rollback keeps it ("superseded", marker proved), never reported as applied`);
+    }
+
+    // 14. A cancellation arriving after our save (ledger fine): reported superseded, the cancellation kept.
+    {
+      const B = await flat("PAY-APPLY-CA14CANC", 52);
+      let done = false;
+      const envH = { ...env, BOOKING_RESERVATIONS: confirmHook(async () => {
+        if (done) return;
+        done = true;
+        await savePaidBookingRecord(kv as never, { ...(await recOf(B.paymentReference)), status: "cancelled" } as never);
+      }, false) };
+      const row = first(await go(envH, "CA14CANC", m23));
+      assert.equal(row.outcome, "superseded", JSON.stringify(row));
+      assert.equal((await recOf(B.paymentReference)).status, "cancelled", "the cancellation is kept");
+      ok(`14. a cancellation arriving during the correction: kept, reported "superseded" (not applied), marked for reconciliation`);
+    }
+
+    // 15. A driver reassignment before the correction: the reassigned driver is kept, only the time is corrected.
+    {
+      const B = await flat("PAY-APPLY-RE15ASSN", 53);
+      await driverAssigned(env as never, B as never, "outbound", "Other Driver", () => undefined);
+      const before = await liveOf(B.paymentReference);
+      assert.notEqual(before[0].driver, "owner", "reassigned away from the owner");
+      const row = first(await go(env, "RE15ASSN", m23));
+      assert.equal(row.outcome, "applied", JSON.stringify(row));
+      const after = await liveOf(B.paymentReference);
+      assert.deepEqual([after.length, after[0].driver, after[0].vehicle, minutesOf(after[0])], [1, before[0].driver, before[0].vehicle, 30 + 23 + 30], "driver and vehicle unchanged; time corrected");
+      ok("15. a booking reassigned to another driver: the correction keeps the driver and vehicle and only corrects the time");
+    }
+
+    // 16. The reconciliation marker cannot be stored: never reported as marked.
+    {
+      const B = await flat("PAY-APPLY-MK16FAIL", 54);
+      const realPut = (kv as unknown as { put: (k: string, v: string, o?: unknown) => Promise<void> }).put;
+      (kv as unknown as { put: typeof realPut }).put = async (k: string, v: string, o?: unknown) => {
+        if (k.startsWith("reservations:reconcile:")) throw new Error("store down (test)");
+        return realPut.call(kv, k, v, o);
+      };
+      try {
+        // (a) ledger failing throughout → restore can't be proved → needs_attention, marker NOT saved, said plainly.
+        const envDown = { ...env, BOOKING_RESERVATIONS: confirmHook(async () => undefined, true) };
+        const a = first(await go(envDown, "MK16FAIL", m23));
+        assert.deepEqual([a.outcome, a.markerSaved], ["needs_attention", false], JSON.stringify(a));
+        assert.match(String(a.reason), /could NOT be saved/);
+        assert.ok(!data.has(`reservations:reconcile:${B.paymentReference}`));
+        // (b) a superseding change with the marker failing → needs_attention (never "superseded" claiming a marker).
+        const C = await flat("PAY-APPLY-MK16SUPR", 55);
+        let done = false;
+        const envH = { ...env, BOOKING_RESERVATIONS: confirmHook(async () => {
+          if (done) return;
+          done = true;
+          await savePaidBookingRecord(kv as never, { ...(await recOf(C.paymentReference)), tripTime: "12:00" } as never);
+        }, false) };
+        const b = first(await go(envH, "MK16SUPR", m23));
+        assert.deepEqual([b.outcome, b.markerSaved], ["needs_attention", false], JSON.stringify(b));
+        assert.match(String(b.reason), /could NOT be saved/);
+      } finally {
+        (kv as unknown as { put: typeof realPut }).put = realPut;
+      }
+      ok("16. a reconciliation marker that can't be stored is never reported as saved: \"needs_attention\", markerSaved false, said plainly");
     }
   }
 

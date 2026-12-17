@@ -24,7 +24,7 @@
  */
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { getPaidBookingRecord, listUpcomingPaidBookings, savePaidBookingRecord } from "./paid-booking-store";
-import { bookingChanged, listReservationsForMonitoring, markForReconcile, reservationsMode, type ReservationsEnv } from "./booking-reservations-wiring";
+import { bookingChanged, listReservationsForMonitoring, markForReconcileChecked, reservationsMode, type ReservationsEnv } from "./booking-reservations-wiring";
 import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
 import { routeFieldsForUnmeasuredBooking, type Measure } from "./route-remeasure";
 import { resolveWorkerTripRouteMetricsForPayment } from "./resolve-route-metrics";
@@ -40,7 +40,9 @@ export const DURATION_APPLY_FIELDS = new Set(["routeDurationMinutes", "durationC
 type Rec = Record<string, unknown> & { paymentReference: string };
 type Row = {
   ref: string;
-  outcome: "would_apply" | "applied" | "already_stored" | "refused" | "rolled_back" | "needs_attention";
+  outcome: "would_apply" | "applied" | "already_stored" | "refused" | "rolled_back" | "superseded" | "needs_attention";
+  /** Only for superseded / needs_attention: whether the reconciliation marker was stored AND read back. */
+  markerSaved?: boolean;
   reason?: string;
   measuredMinutes?: number | null;
   expectMinutes?: number;
@@ -79,52 +81,94 @@ async function ledgerWindows(env: Env, b: Rec, now: Date): Promise<string[]> {
 }
 const sameRecord = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Writes one correction and proves it; puts everything back if it can't be proved. */
-async function applyOne(env: Env, store: KVNamespace, current: Rec, next: Rec, now: Date, before: string[]): Promise<{ outcome: Row["outcome"]; reason?: string; released?: number; clashes?: number; ledger?: string[] }> {
-  const verify = async (b: Rec) => {
-    const saved = await getPaidBookingRecord(store, b.paymentReference).catch(() => null);
-    const held = await ledgerWindows(env, b, now).catch(() => null);
-    return { recordOk: sameRecord(saved, b), ledgerOk: !!held && held.join("|") === expectedWindows(b).join("|"), held };
+type Step = { outcome: Row["outcome"]; reason?: string; released?: number; clashes?: number; ledger?: string[]; markerSaved?: boolean };
+
+/**
+ * A newer change (amendment, cancellation, owner edit) reached the booking while this correction was running.
+ * Nothing of ours is written over it: the newer change's own path re-syncs its reservation, and the booking is
+ * marked for the hourly reconciliation as a backstop. Reported as NOT applied.
+ */
+async function superseded(env: Env, ref: string, reason: string, now: Date, b: Rec): Promise<Step> {
+  const markerSaved = await markForReconcileChecked(env as never, ref);
+  const held = await ledgerWindows(env, b, now).catch(() => null);
+  return {
+    outcome: markerSaved ? "superseded" : "needs_attention",
+    reason: markerSaved ? `${reason}; a newer change was kept, booking marked for reconciliation` : `${reason}; a newer change was kept, but the reconciliation marker could NOT be saved — check this booking`,
+    ledger: held ?? [],
+    markerSaved,
   };
+}
+
+/** Writes one correction and proves it; puts everything back if it can't be proved; never overwrites a newer change. */
+async function applyOne(env: Env, store: KVNamespace, current: Rec, next: Rec, now: Date, before: string[]): Promise<Step> {
+  const read = () => getPaidBookingRecord(store, current.paymentReference).catch(() => null) as Promise<Rec | null>;
+  // 0. The booking must still be exactly what was checked (the road measurement takes a moment).
+  const fresh = await read();
+  if (!sameRecord(fresh, current)) return { outcome: "refused", reason: "booking_changed_meanwhile", ledger: before };
   // 1. The booking record.
   try {
     await savePaidBookingRecord(store, next as never);
   } catch {
-    const v = await verify(current);
-    const untouched = v.recordOk && !!v.held && v.held.join("|") === before.join("|");
-    return untouched ? { outcome: "refused", reason: "booking_save_failed", ledger: v.held ?? [] } : rollBack(env, store, current, next, now, before, "booking_save_failed");
+    const now1 = await read();
+    if (sameRecord(now1, current)) {
+      const held = await ledgerWindows(env, current, now).catch(() => null);
+      if (held && held.join("|") === before.join("|")) return { outcome: "refused", reason: "booking_save_failed", ledger: held };
+      return rollBack(env, store, current, next, now, before, "booking_save_failed");
+    }
+    if (!sameRecord(now1, next)) return superseded(env, current.paymentReference, "booking_save_failed", now, (now1 ?? current) as Rec);
+    // The save did land after all: carry on as if it had succeeded.
   }
   // 2. The reservation, through the normal booking-change path.
   const summary = await bookingChanged(env as unknown as ReservationsEnv, current as never, next as never, () => undefined).catch(() => null);
   // 3. Proof: both read back exactly as intended.
-  const v = await verify(next);
-  if (summary && v.recordOk && v.ledgerOk) return { outcome: "applied", released: summary.released, clashes: summary.clashes.length, ledger: v.held ?? [] };
-  return rollBack(env, store, current, next, now, before, !summary ? "ledger_update_failed" : !v.recordOk ? "booking_not_saved_as_written" : "ledger_not_updated");
+  const saved = await read();
+  if (!sameRecord(saved, next)) {
+    // A newer change replaced our record after we wrote it: never roll back over it.
+    return superseded(env, current.paymentReference, "booking_changed_during_correction", now, (saved ?? next) as Rec);
+  }
+  const held = await ledgerWindows(env, next, now).catch(() => null);
+  if (summary && held && held.join("|") === expectedWindows(next).join("|")) return { outcome: "applied", released: summary.released, clashes: summary.clashes.length, ledger: held };
+  return rollBack(env, store, current, next, now, before, !summary ? "ledger_update_failed" : "ledger_not_updated");
 }
 
 /**
  * Restores the booking exactly as it was and re-syncs its reservation from it, then proves both. The
  * reservation then holds the booking's own current rule (for these bookings the cautious estimate, which is
  * at least as long as the time it held before) or, if the re-sync didn't change it, the time it held before.
+ * Only ever restores over OUR OWN write: if the booking has changed since, the newer change is kept.
  */
-async function rollBack(env: Env, store: KVNamespace, current: Rec, next: Rec, now: Date, before: string[], reason: string): Promise<{ outcome: Row["outcome"]; reason: string; ledger?: string[] }> {
+async function rollBack(env: Env, store: KVNamespace, current: Rec, next: Rec, now: Date, before: string[], reason: string): Promise<Step> {
+  const read = () => getPaidBookingRecord(store, current.paymentReference).catch(() => null) as Promise<Rec | null>;
+  const mine = await read();
+  if (!sameRecord(mine, next) && !sameRecord(mine, current)) return superseded(env, current.paymentReference, reason, now, (mine ?? current) as Rec);
   try {
-    await savePaidBookingRecord(store, current as never);
-    await bookingChanged(env as unknown as ReservationsEnv, next as never, current as never, () => undefined);
+    if (sameRecord(mine, next)) await savePaidBookingRecord(store, current as never);
   } catch {
     /* proven or not below */
   }
-  const saved = await getPaidBookingRecord(store, current.paymentReference).catch(() => null);
+  // Re-sync the reservation only if the booking is now exactly the original (a newer change re-syncs itself).
+  const restoredRecord = await read();
+  if (!sameRecord(restoredRecord, current)) {
+    if (!sameRecord(restoredRecord, next)) return superseded(env, current.paymentReference, reason, now, (restoredRecord ?? current) as Rec);
+  } else {
+    await bookingChanged(env as unknown as ReservationsEnv, next as never, current as never, () => undefined).catch(() => null);
+  }
+  const saved = await read();
   const held = await ledgerWindows(env, current, now).catch(() => null);
   // Proved when the booking is exactly as it was and its reservation holds either its previous time or the
   // booking's own current rule (never less protection than before the attempt).
   const restored = held && (held.join("|") === before.join("|") || held.join("|") === expectedWindows(current).join("|"));
-  if (sameRecord(saved, current) && restored) {
-    return { outcome: "rolled_back", reason, ledger: held };
-  }
-  // Could not prove the original state either: the hourly reconciliation re-syncs this booking, and the owner is told.
-  await markForReconcile(env as never, current.paymentReference);
-  return { outcome: "needs_attention", reason: `${reason}; restore not verified, marked for reconciliation`, ledger: held ?? [] };
+  if (sameRecord(saved, current) && restored) return { outcome: "rolled_back", reason, ledger: held };
+  if (saved && !sameRecord(saved, current) && !sameRecord(saved, next)) return superseded(env, current.paymentReference, reason, now, saved);
+  // Could not prove the original state: the hourly reconciliation re-syncs this booking — but only if the marker
+  // is really stored; otherwise say so plainly.
+  const markerSaved = await markForReconcileChecked(env as never, current.paymentReference);
+  return {
+    outcome: "needs_attention",
+    reason: markerSaved ? `${reason}; restore not verified, marked for reconciliation` : `${reason}; restore not verified and the reconciliation marker could NOT be saved — check this booking`,
+    ledger: held ?? [],
+    markerSaved,
+  };
 }
 
 /** Keys whose values differ between two records (shallow, JSON-compared). */
@@ -232,6 +276,7 @@ export async function handleJourneyDurationApply(
     row.released = step.released;
     row.clashes = step.clashes;
     row.ledgerAfter = (step.ledger ?? []).map(label);
+    if (step.markerSaved !== undefined) row.markerSaved = step.markerSaved;
   }
   return {
     status: 200,
