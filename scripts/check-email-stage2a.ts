@@ -316,9 +316,12 @@ async function main() {
   assert.match(snHeld.error ?? "", /queued/);
   const nA = savedQuoteEmailNotAfter(sq2, now());
   assert.ok(Date.parse(nA) <= now().getTime() + 3_600_000, "Quote saved: at most one hour late");
-  const shortExpiry = savedRecord({ heldPrice: { ...savedRecord().heldPrice!, heldUntil: new Date(now().getTime() + 10 * 60_000).toISOString() } });
-  assert.equal(Date.parse(savedQuoteEmailNotAfter(shortExpiry, now())), Date.parse(shortExpiry.heldPrice!.heldUntil), "never after the held price expires");
-  assert.equal(Date.parse(shortNoticeAckNotAfter({ shortNoticeExpiresAt: new Date(now().getTime() + 30 * 60_000).toISOString() }, now())), now().getTime() + 30 * 60_000, "never after the response deadline");
+  const t1 = now();
+  const shortExpiry = savedRecord({ heldPrice: { ...savedRecord().heldPrice!, heldUntil: new Date(t1.getTime() + 10 * 60_000).toISOString() } });
+  assert.equal(Date.parse(savedQuoteEmailNotAfter(shortExpiry, t1)), Date.parse(shortExpiry.heldPrice!.heldUntil), "never after the held price expires");
+  // One clock reading for the whole comparison (reading the real clock twice made this flaky by 1 ms).
+  const t0 = now();
+  assert.equal(Date.parse(shortNoticeAckNotAfter({ shortNoticeExpiresAt: new Date(t0.getTime() + 30 * 60_000).toISOString() }, t0)), t0.getTime() + 30 * 60_000, "never after the response deadline");
   // G7 — rollback while held: the type is switched back to the old sender; nothing is sent twice.
   const rollbackEnv = offEnv;
   quota = false;
