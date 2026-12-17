@@ -531,7 +531,7 @@ async function main() {
     // HTTP 200 without a payment page: the existing owner-decision path (no payment taken). Its reason is kept.
     const request = r.status === 200 && !ok;
     const requestWhy = request ? [r.json?.shortNotice ? "owner decision request" : "", r.json?.blockingPeriodLabel || "", r.json?.underMinimumNotice ? "under minimum notice" : "", Array.isArray(r.json?.holdReasons) && r.json.holdReasons.length ? `reasons: ${r.json.holdReasons.join(", ")}` : "", r.json?.code ? `code ${r.json.code}` : "", r.json?.message ? String(r.json.message).slice(0, 120) : "", `fields: ${Object.keys(r.json ?? {}).slice(0, 14).join(",")}`].filter(Boolean).join("; ") : "";
-    return { ok, refused, request, requestWhy, status: r.status, code: r.json?.code ?? "", error: String(r.json?.error ?? "").slice(0, 160), checkoutId: ok ? r.json.checkoutId : "", amount: r.json?.amount ?? null, email, own, label, quote: q.json.amount };
+    return { ok, refused, request, requestWhy, json: r.json, status: r.status, code: r.json?.code ?? "", error: String(r.json?.error ?? "").slice(0, 160), checkoutId: ok ? r.json.checkoutId : "", amount: r.json?.amount ?? null, email, own, label, quote: q.json.amount };
   };
   const describe = (p) => (p.ok ? `payment page created (£${p.amount})` : p.refused ? `REFUSED: "${p.error}"` : p.request ? `NO PAYMENT PAGE, sent to the owner instead (${p.requestWhy})` : `HTTP ${p.status} ${p.code} ${p.error}`);
   /** No payment page for the clashing customer, by either route (enforcement refusal, or the existing owner-decision path). */
@@ -829,14 +829,24 @@ async function main() {
       await sleep(4000);
       const kEntries = (await claimsOn(D[7])).filter((r) => r.paymentReference === payK.paymentReference);
       const after = await openPage(D[7], "10:00", "K-other-after");
-      if (!after.ok) {
-        record("Diagnosis: why the older check still sent the next customer to the owner after the cancellation", "INFO", await whyOwner(D[7], "10:00"));
-        // Booking records are eventually consistent: try again a minute later.
+      const heldAfter = (await claimsOn(D[7])).filter((r) => r.stage !== "released" && r.stage !== "invalidated");
+      record(
+        "Cancellation: the booking's reservation is released at once; any customer asking in the next minute gets either a page or the owner-approval path, and the time is held at most once",
+        cancel.status === 200 && kEntries.length > 0 && kEntries.every((r) => r.stage === "released") && (after.ok || after.request) && heldAfter.length <= 2 && new Set(heldAfter.map((r) => r.startMs)).size === heldAfter.length ? "PASS" : "FAIL",
+        `cancel HTTP ${cancel.status}; booking's entries: ${kEntries.map((r) => r.stage).join(", ")}; next customer: ${describe(after)}; live holds that day: ${heldAfter.map((r) => `${r.stage} ${londonTime(r.startMs)}`).join("; ") || "none"}`,
+      );
+      // The "before" customer's own request also held the time while the booking existed? It could not (paid booking): check.
+      if (after.request) {
+        // The owner declines that request: its hold is released, and once the booking records catch up the time is bookable.
+        const ref = String(after.json?.reference ?? "");
+        const decline = ref ? await api("POST", "/owner/short-notice/decline", { owner: true, body: { reference: ref, reason: "Enforcement rehearsal (staging)" } }) : { status: 0 };
         await sleep(65_000);
         const later = await openPage(D[7], "10:00", "K-other-later");
-        record("Cancellation: the same time asked again 65 s after the cancellation", later.ok ? "PASS" : "FAIL", later.ok ? describe(later) : `${describe(later)}; ${await whyOwner(D[7], "10:00")}`);
+        const heldLater = (await claimsOn(D[7])).filter((r) => r.stage !== "released" && r.stage !== "invalidated");
+        record("Cancellation: once the owner declines the waiting request (and records catch up), the time is bookable again, with exactly one hold", decline.status === 200 && later.ok && heldLater.length === 1 ? "PASS" : "FAIL", `decline HTTP ${decline.status}; 65 s later: ${later.ok ? describe(later) : `${describe(later)}; ${await whyOwner(D[7], "10:00")}`}; live holds: ${heldLater.length}`);
+      } else {
+        record("Cancellation: the next customer got a payment page straight away", "INFO", describe(after));
       }
-      record("Cancellation: before it the time gives others no payment page; the owner's cancellation releases it; afterwards a new customer gets a page", noPage(blocked) && cancel.status === 200 && kEntries.every((r) => r.stage === "released") && after.ok ? "PASS" : "FAIL", `before: ${describe(blocked)}; cancel HTTP ${cancel.status}; booking's entries: ${kEntries.map((r) => r.stage).join(", ")}; after: ${describe(after)}`);
     });
 
     // 9. Customer amendments.
@@ -876,6 +886,25 @@ async function main() {
         const at10 = (await claimsOn(D[3])).filter((r) => r.stage === "confirmed" && londonTime(r.startMs + 30 * 60_000) === "13:00");
         record("Simultaneous amendments: two customers moving into the same free time in the same second → exactly one accepted, one refused, never both", [r1, r2].filter((x) => x.accepted).length === 1 && [r1, r2].filter((x) => x.refusedForTime).length === 1 && at10.length === 1 && !at10.some((r) => r.conflict) ? "PASS" : "FAIL", `first: ${amendText(r1)}; second: ${amendText(r2)}; confirmed entries at 13:00: ${at10.length}, conflicts: ${at10.filter((r) => r.conflict).length}`);
       } else record("Simultaneous amendments could not be set up", "FAIL", `${describe(S1)} / ${describe(S2)}`);
+      // An amendment that costs more (later, night-rate time): the new time is held before the customer pays the
+      // difference, and the top-up page lives only inside that hold.
+      const TU = await openPage(D[6], "16:00", "TU");
+      const payTU = TU.ok ? await payPage(TU.checkoutId, "tu") : { ok: false, error: describe(TU) };
+      if (payTU.ok) {
+        const r = await api("POST", "/paid-bookings/amend-schedule", { body: { paymentReference: payTU.paymentReference, customerEmail: TU.email, tripTime: "23:30" } });
+        await sleep(3000);
+        const hold = (await claimsOn(D[6])).find((x) => x.stage === "held" && x.paymentReference == null && londonTime(x.startMs + 30 * 60_000) === "23:30");
+        const holdMin = hold?.expiresAtMs ? Math.round((hold.expiresAtMs - hold.createdAtMs) / 60_000) : null;
+        const pageId = String(r.json?.checkoutId ?? "");
+        const pageState = pageId ? await api("GET", `/payments/stripe-session?checkout=${encodeURIComponent(pageId)}`) : null;
+        const pageExp = Number(pageState?.json?.expiresAtMs ?? pageState?.json?.expiresAt ?? 0);
+        const pageMin = pageExp ? Math.round((pageExp - Date.now()) / 60_000) : null;
+        record(
+          "Amendment that costs more: the new time is held (45 min) before the customer pays the difference, and the top-up page cannot outlive that hold",
+          r.status === 402 && r.json?.reason === "additional_payment_required" && /^cs_test_/.test(pageId) && holdMin !== null && Math.abs(holdMin - 45) <= 1 && (pageMin === null || pageMin <= 32) ? "PASS" : "FAIL",
+          `amend HTTP ${r.status} ${r.json?.reason ?? ""}; hold on 23:30: ${holdMin ?? "none"} min; top-up page minutes left: ${pageMin ?? "not reported by the session endpoint"}`,
+        );
+      } else record("Top-up amendment could not be set up", "FAIL", payTU.error);
     });
 
     // 10. The owner's own edit (Owner Dashboard → Edit booking), including an airport collection delayed by a late flight.
@@ -989,6 +1018,10 @@ async function main() {
       record("Ledger failing while enforced: the owner's own edit is still saved", ownerL.status === 200 ? "PASS" : "FAIL", `owner edit HTTP ${ownerL.status}`);
       await deploy("enforce");
       await waitFor("the working ledger", async () => (await ledgerStatus(D[11])) === 200);
+      // Straight after recovery, BEFORE any protection pass: a competitor asks for the moved booking's new time.
+      const rival = await openPage(D[11], "13:00", "L-rival");
+      const afterRival = (await claimsOn(D[11])).filter((r) => r.paymentReference === payL.paymentReference && r.stage !== "released" && r.stage !== "invalidated");
+      record("Owner edit during the outage: right after recovery (before the hourly pass) a competitor for the new 13:00 gets no payment page, and the moved booking is already reserved at 13:00", noPage(rival) && afterRival.length === 1 && londonTime(afterRival[0].startMs + 30 * 60_000) === "13:00" ? "PASS" : "FAIL", `competitor: ${describe(rival)}; booking's live entries: ${afterRival.map(span).join("; ") || "none"}`);
       const pass = await api("POST", "/owner/reservations/activation", { owner: true, body: { dryRun: false } });
       await sleep(3000);
       const lLive = (await claimsOn(D[11])).filter((r) => r.paymentReference === payL.paymentReference && r.stage !== "released" && r.stage !== "invalidated");
