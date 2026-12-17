@@ -42,6 +42,7 @@ import {
 } from "../../shared/uk-time";
 import { hoursUntilPickup } from "../../shared/refund-ops";
 import { SITE } from "@/lib/data";
+import OwnerFareRecommendation from "@/components/OwnerFareRecommendation";
 import { vehicleCustomerLabel } from "../../shared/vehicle-display";
 import {
   addUnavailablePeriod,
@@ -1556,6 +1557,10 @@ export default function OwnerShortNoticePanel({
                     </dd>
                   </div>
                 </dl>
+
+                {booking.status === "SHORT_NOTICE_AWAITING_APPROVAL" || booking.status === "SHORT_NOTICE_ALTERNATIVE_OFFERED" ? (
+                  <OwnerFareRecommendation ownerKey={ownerKey} source="short_notice" reference={booking.reference} revision={booking.status} onDemand />
+                ) : null}
 
                 {booking.customerResponseNote ? (
                   <div className="mt-4 rounded-xl border border-sky-400/30 bg-sky-400/10 p-3 text-sm">

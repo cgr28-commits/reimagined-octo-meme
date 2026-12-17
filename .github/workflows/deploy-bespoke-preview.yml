@@ -199,7 +199,7 @@ jobs:
           put_secret RESEND_API_KEY "${PREVIEW_RESEND_API_KEY:-}"
           # Nothing live may ever be set on this Worker.
           SECRETS="$(npx wrangler secret list -c "$WRANGLER_CONFIG")"
-          for forbidden in SUMUP_API_KEY SUMUP_MERCHANT_CODE DRIVER_ACCESS_KEY D360_API_KEY WHATSAPP_ACCESS_TOKEN GOOGLE_ADS_DEVELOPER_TOKEN; do
+          for forbidden in SUMUP_API_KEY SUMUP_MERCHANT_CODE DRIVER_ACCESS_KEY D360_API_KEY WHATSAPP_ACCESS_TOKEN GOOGLE_ADS_DEVELOPER_TOKEN SOCIAL_FACEBOOK_PAGE_TOKEN SOCIAL_FACEBOOK_APP_SECRET; do
             if printf '%s' "$SECRETS" | grep -q "\"$forbidden\""; then echo "::error::Forbidden secret on the preview Worker: $forbidden"; exit 1; fi
           done
 

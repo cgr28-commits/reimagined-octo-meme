@@ -56,7 +56,11 @@ const PROTECTED: Array<[string, string]> = [
   // Owner-approved 16 Dec 2026 (duplicate quotation fix): the action runner blocks a second tap while a
   // request is in flight, and an identical quotation that is still open is only sent again after a
   // second confirmation. No tracking, pricing, payment or Ads code; scripts/check-duplicate-quote-autoreply.ts.
-  ["src/components/OwnerBespokeRequestsPanel.tsx", "a8bf16f11f44b54799df6422c004599ced2f0dc5289c9dd1c65e3599895aecd1"],
+  // Smart Quote Stage 2 (owner approved building it as a draft, 16 Dec 2026, and agreed
+  // to this two-line change, 17 Dec 2026; merge still needs his approval):
+  // two added lines only, an import and one <OwnerFareRecommendation /> element, which shows nothing while the
+  // Worker switch is off. No tracking, pricing, payment or Ads code; scripts/check-fare-recommendation.ts.
+  ["src/components/OwnerBespokeRequestsPanel.tsx", "d388d8ad6836270722d8ef8d0631f2c5e53c3b8eec358119a4c1412cae618b88"],
   // tracking-store.ts carries two owner-approved changes, and the fingerprint covers both:
   // - Unsuccessful pickups (#1195, live): isTrackingJobCancelled() also skips a leg closed as an
   //   unsuccessful pickup, so it gets no reviews or reminders.

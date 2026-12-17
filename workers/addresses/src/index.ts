@@ -429,6 +429,10 @@ export { RefundCoordinator } from "./refund-coordinator";
 export { ShortNoticeDecisionCoordinator } from "./short-notice-decision-coordinator";
 // Smart Journey Stage 2a: booking reservations ledger (unused by bookings until Stage 2c).
 export { BookingReservations } from "./booking-reservations-do";
+// Social Media Centre Stage 2: owner-only drafts. Off unless SOCIAL_CENTRE_ENABLED = "1"; cannot publish.
+export { SocialCentre } from "./social-centre-do";
+import { handleSocialCentreRoute, isSocialCentrePath } from "./social-centre";
+import { runSocialConnectionWatch, SOCIAL_WATCH_CRON } from "./social-connection-watch";
 import { setShortNoticeDeadlineRunner } from "./short-notice-decision-coordinator";
 import {
   alertOwnerApprovalRequest,
@@ -692,10 +696,12 @@ import { applyProfitabilityProtection } from "./profitability";
 import { isPositioningChargeActive, resolvePositioningChargeGbp } from "./positioning-charge";
 import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
 import { handleOwnerSmartJourney, isOwnerSmartJourneyPath } from "./smart-journey-handlers";
+import { handleFareRecommendationRoute, isFareRecommendationPath } from "./owner-fare-recommendation";
 import { handleOwnerReservations, isOwnerReservationsPath } from "./booking-reservations-handlers";
 import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, handleOffersSwitch, handleReservationsActivation, scheduledManualJourneySync } from "./reservations-activation-handlers";
 import { handleSelfCheckRoutes, scheduledSmartJourneySelfCheck, SELF_CHECK_CRON } from "./smart-journey-self-check-wiring";
 import { DURATION_PREVIEW_PATHS, handleJourneyDurationPreview } from "./journey-duration-preview";
+import { DURATION_APPLY_PATHS, handleJourneyDurationApply } from "./journey-duration-apply";
 import {
   emptyRunPreviewForced,
   evaluateEmptyRunSafely,
@@ -813,10 +819,15 @@ type Env = {
   EMAIL_LEDGER?: DurableObjectNamespace;
   EMAIL_INDEX?: DurableObjectNamespace;
   EMAIL_CENTRE_ENABLED?: string;
+  /** Social Media Centre (owner only, off unless "1"). Holds drafts; has no publishing code. */
+  SOCIAL_CENTRE_ENABLED?: string;
+  SOCIAL_CENTRE?: DurableObjectNamespace;
   RESEND_EMAIL_EVENTS_SECRET?: string;
   EMAIL_CENTRE_ALLOWLIST?: string;
   /** "1" turns on PUBLIC bespoke quote routes. Unset/anything else = off (default). */
   BESPOKE_QUOTES_ENABLED?: string;
+  /** Private recommended fares in the Owner Dashboard. Off unless "1". */
+  OWNER_FARE_RECOMMENDATIONS?: string;
   EVENTS_HUB_PUBLIC?: string;
   GITHUB_REBUILD_TOKEN?: string;
   GITHUB_REPOSITORY?: string;
@@ -5846,6 +5857,10 @@ export default {
       });
     }
 
+    // Private recommended fares (Smart Quote Stage 2): 404 unless OWNER_FARE_RECOMMENDATIONS = "1".
+    if (isFareRecommendationPath(url.pathname)) {
+      return handleFareRecommendationRoute(request, env, corsHeaders(origin));
+    }
     if (isBespokeQuotePath(url.pathname)) {
       return handleBespokeQuoteRoute(request, env, origin, { logPaidBookingCalendar });
     }
@@ -5856,6 +5871,10 @@ export default {
     if (url.pathname.startsWith("/owner/email-centre")) {
       const handled = await handleEmailCentreOwnerRoute(request, env, origin, emailCentreDeps(env));
       if (handled) return handled;
+    }
+    // Social Media Centre: inert (404) unless SOCIAL_CENTRE_ENABLED = "1".
+    if (isSocialCentrePath(url.pathname)) {
+      return handleSocialCentreRoute(request, env, origin);
     }
     if (isBespokeDeliveryWebhookPath(url.pathname)) {
       return handleBespokeDeliveryWebhook(request, env);
@@ -5924,7 +5943,7 @@ export default {
       (url.pathname === "/quote/calculate" || url.pathname === "/api/quote/calculate") &&
       (request.method === "POST" || request.method === "OPTIONS")
     ) {
-      return handleQuoteCalculateRequest(request, origin, env);
+      return handleQuoteCalculateRequest(request, origin, env, ctx);
     }
 
     // Smart Journey (Stage 2c): an optional fare after the normal quote. Answers "no offer" whenever
@@ -6313,6 +6332,13 @@ export default {
         return json({ error: "Storage is not configured" }, 503, origin);
       }
       const result = await handleOwnerSmartJourney(request, { ...env, TRACKING_STORE: env.TRACKING_STORE });
+      return json(result.body, result.status, origin);
+    }
+
+    // Owner-approved journey-time corrections: stores the measured road time on named bookings only (dry run by default).
+    if (DURATION_APPLY_PATHS.has(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      const result = await handleJourneyDurationApply(request, env as never);
       return json(result.body, result.status, origin);
     }
 
@@ -7750,6 +7776,9 @@ export default {
     const cron = event.cron;
     // Smart Journey self-check (read-only; hourly, daily summary at 19:30 UK). Off unless SMART_JOURNEY_SELF_CHECK = "1".
     if (cron === SELF_CHECK_CRON) ctx.waitUntil(scheduledSmartJourneySelfCheck(env as never, new Date(event.scheduledTime)));
+    // Social Media Centre: hourly check that the read-only Facebook connection still works, with an owner alert if not.
+    // Reads only. Inert unless SOCIAL_CENTRE_ENABLED = "1" and SOCIAL_FACEBOOK_READ = "1". Never throws.
+    if (cron === SOCIAL_WATCH_CRON) ctx.waitUntil(runSocialConnectionWatch(env as never, new Date(event.scheduledTime)));
     // Driver portal housekeeping (expired offers, repeat alerts). Inert without a DRIVER_DB binding.
     if (env.DRIVER_DB) {
       ctx.waitUntil(

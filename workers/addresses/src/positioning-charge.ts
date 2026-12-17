@@ -80,7 +80,10 @@ export async function resolvePositioningChargeGbp(input: {
   fromAirport: boolean;
   pickup: RoutePoint | null | undefined;
   dropoff: RoutePoint | null | undefined;
+  /** How to measure a drive. Only the owner's fare comparison passes this, to avoid remembered drives. */
+  measureLeg?: typeof fetchCachedLeg;
 }): Promise<PositioningChargeResult> {
+  const measureLeg = input.measureLeg ?? fetchCachedLeg;
   if (!isPositioningChargeActive(input.settings)) return { chargeGbp: 0, reason: "off" };
 
   if (input.airportTransfer) {
@@ -90,7 +93,7 @@ export async function resolvePositioningChargeGbp(input: {
       console.warn("[positioning] no charge reason=missing_point");
       return { chargeGbp: 0, reason: "missing_point" };
     }
-    const leg = await fetchCachedLeg(OPERATING_BASE, addressEnd);
+    const leg = await measureLeg(OPERATING_BASE, addressEnd);
     if (!leg) {
       console.warn("[positioning] no charge reason=routing_failed");
       return { chargeGbp: 0, reason: "routing_failed" };
@@ -109,8 +112,8 @@ export async function resolvePositioningChargeGbp(input: {
     }
     // Same direction (base → point) for both ends so the price is symmetric.
     const [toPickup, toDropoff] = await Promise.all([
-      fetchCachedLeg(OPERATING_BASE, pickup),
-      fetchCachedLeg(OPERATING_BASE, dropoff),
+      measureLeg(OPERATING_BASE, pickup),
+      measureLeg(OPERATING_BASE, dropoff),
     ]);
     if (!toPickup || !toDropoff) {
       console.warn("[positioning] no charge reason=routing_failed");
