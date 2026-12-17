@@ -181,6 +181,12 @@ BESPOKE_QUOTES_ENABLED = "1"
 # activates Events by setting this to "1" together with NEXT_PUBLIC_EVENTS_REQUEST_PAGES=1 in the
 # website build (deploy-pages.yml). Neither is set to on without his explicit approval.
 EVENT_REQUESTS_ENABLED = "1"
+# Smart Quote & Approval Centre, Stage 2: private recommended fares on the owner's enquiry cards.
+# OFF until the owner approves switching it on. "0" = the routes answer 404 and the cards show nothing new.
+# It never contacts a customer and never changes a price, quotation, booking, payment or setting.
+# "check" = still off, but the owner can compare its fares with the website's for a set of public places. Also needs
+# his approval. "1" = on.
+OWNER_FARE_RECOMMENDATIONS = "0"
 # Golf Transfers enquiries (category "golf"): ON — owner launch, 6 Dec 2026 ("0" switches the
 # golf enquiry route off; stored enquiries stay readable in the dashboard).
 # Golf enquiries from these owner addresses are flagged as tests (never reported to Google Ads).
@@ -200,16 +206,14 @@ EMAIL_CENTRE_ENABLED = "1"
 # Social Media Centre (owner-only drafts and planning; owner go-live required). On: owner-key routes only.
 # It contains no publishing code, so it cannot post to Facebook or Instagram. Rollback: "0".
 SOCIAL_CENTRE_ENABLED = "1"
-# Stage 3 Step 1: READ-ONLY Facebook connection (owner approval 17 Dec 2026). Off until the read-only key is
-# stored: secrets SOCIAL_FACEBOOK_PAGE_TOKEN, SOCIAL_FACEBOOK_APP_ID, SOCIAL_FACEBOOK_APP_SECRET (never in GitHub).
-# A key that can publish, advertise or message is refused. Rollback: "0".
+# Stage 3 Step 1: READ-ONLY Facebook connection (owner approval 17 Dec 2026, "option B": the Page's own key, made
+# from the owner's Facebook login). Off until the key is stored: secrets SOCIAL_FACEBOOK_PAGE_TOKEN,
+# SOCIAL_FACEBOOK_APP_ID, SOCIAL_FACEBOOK_APP_SECRET (never in GitHub). A key is used only if it is this Page's own
+# key and carries nothing beyond the approved list in shared/social-channels.ts (pages_show_list,
+# pages_read_engagement). "1" also starts the hourly connection check and its owner alert. Rollback: "0".
 SOCIAL_FACEBOOK_READ = "0"
 # The My Airport Taxi NI Facebook Page id (public). Set when the key is stored.
 SOCIAL_FACEBOOK_PAGE_ID = ""
-# Meta's documentation says a business system-user key needs business_management to use the Pages API. That is
-# broader than read-only, so such a key is refused unless the owner approves it here ("1"). Publishing,
-# advertising and messaging permissions are refused regardless of this setting.
-SOCIAL_FACEBOOK_ALLOW_BUSINESS_SCOPE = "0"
 # The business's Instagram handle (public; named by the owner 17 Dec 2026). Recorded and shown only: nothing
 # connects to Instagram, and no Instagram permission is requested. Connecting it is a later, separate approval.
 SOCIAL_INSTAGRAM_USERNAME = "myairporttaxini"

@@ -102,6 +102,10 @@ You can check it yourself at any time. In your dashboard tap **More → Social M
 
 The pictures below are the real screens, running against a stand-in for Facebook with a sample Page and sample posts. No real key exists yet.
 
+| 1. More → Social Media Centre | 2. Settings → Connections |
+| --- | --- |
+| ![The More menu](./social-media-centre/connection-00-more-menu.webp) | ![The Settings screen](./social-media-centre/connection-01-settings-screen.webp) |
+
 | Before you tap | After **Check connection** |
 | --- | --- |
 | ![Connections card before checking](./social-media-centre/connection-02-not-checked.webp) | ![Connected, read-only](./social-media-centre/connection-04-connected.webp) |

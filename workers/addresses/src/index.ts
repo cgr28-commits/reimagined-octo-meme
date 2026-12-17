@@ -432,6 +432,7 @@ export { BookingReservations } from "./booking-reservations-do";
 // Social Media Centre Stage 2: owner-only drafts. Off unless SOCIAL_CENTRE_ENABLED = "1"; cannot publish.
 export { SocialCentre } from "./social-centre-do";
 import { handleSocialCentreRoute, isSocialCentrePath } from "./social-centre";
+import { runSocialConnectionWatch, SOCIAL_WATCH_CRON } from "./social-connection-watch";
 import { setShortNoticeDeadlineRunner } from "./short-notice-decision-coordinator";
 import {
   alertOwnerApprovalRequest,
@@ -695,6 +696,7 @@ import { applyProfitabilityProtection } from "./profitability";
 import { isPositioningChargeActive, resolvePositioningChargeGbp } from "./positioning-charge";
 import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
 import { handleOwnerSmartJourney, isOwnerSmartJourneyPath } from "./smart-journey-handlers";
+import { handleFareRecommendationRoute, isFareRecommendationPath } from "./owner-fare-recommendation";
 import { handleOwnerReservations, isOwnerReservationsPath } from "./booking-reservations-handlers";
 import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, handleOffersSwitch, handleReservationsActivation, scheduledManualJourneySync } from "./reservations-activation-handlers";
 import { handleSelfCheckRoutes, scheduledSmartJourneySelfCheck, SELF_CHECK_CRON } from "./smart-journey-self-check-wiring";
@@ -824,6 +826,8 @@ type Env = {
   EMAIL_CENTRE_ALLOWLIST?: string;
   /** "1" turns on PUBLIC bespoke quote routes. Unset/anything else = off (default). */
   BESPOKE_QUOTES_ENABLED?: string;
+  /** Private recommended fares in the Owner Dashboard. Off unless "1". */
+  OWNER_FARE_RECOMMENDATIONS?: string;
   EVENTS_HUB_PUBLIC?: string;
   GITHUB_REBUILD_TOKEN?: string;
   GITHUB_REPOSITORY?: string;
@@ -5853,6 +5857,10 @@ export default {
       });
     }
 
+    // Private recommended fares (Smart Quote Stage 2): 404 unless OWNER_FARE_RECOMMENDATIONS = "1".
+    if (isFareRecommendationPath(url.pathname)) {
+      return handleFareRecommendationRoute(request, env, corsHeaders(origin));
+    }
     if (isBespokeQuotePath(url.pathname)) {
       return handleBespokeQuoteRoute(request, env, origin, { logPaidBookingCalendar });
     }
@@ -7746,6 +7754,9 @@ export default {
     const cron = event.cron;
     // Smart Journey self-check (read-only; hourly, daily summary at 19:30 UK). Off unless SMART_JOURNEY_SELF_CHECK = "1".
     if (cron === SELF_CHECK_CRON) ctx.waitUntil(scheduledSmartJourneySelfCheck(env as never, new Date(event.scheduledTime)));
+    // Social Media Centre: hourly check that the read-only Facebook connection still works, with an owner alert if not.
+    // Reads only. Inert unless SOCIAL_CENTRE_ENABLED = "1" and SOCIAL_FACEBOOK_READ = "1". Never throws.
+    if (cron === SOCIAL_WATCH_CRON) ctx.waitUntil(runSocialConnectionWatch(env as never, new Date(event.scheduledTime)));
     // Driver portal housekeeping (expired offers, repeat alerts). Inert without a DRIVER_DB binding.
     if (env.DRIVER_DB) {
       ctx.waitUntil(

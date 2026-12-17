@@ -15,6 +15,7 @@ import { extname, join, normalize } from "node:path";
 import { addDays, londonLocal, type SocialContent } from "../../shared/social-centre";
 import { writeDraft, type DraftInput } from "../../shared/social-drafts";
 import { handleSocialCentreRoute, type SocialCentreDeps } from "../../workers/addresses/src/social-centre";
+import { runSocialConnectionWatch } from "../../workers/addresses/src/social-connection-watch";
 import { memoryNamespace } from "./memory-store";
 
 const KEY = "isolated-harness-owner-key";
@@ -27,9 +28,13 @@ let extra = 0;
 
 /**
  * Stage 3 Step 1 pictures: a STAND-IN for Meta, so the real read-only connection code can be shown without a
- * real key. /harness/meta?mode=off|connected|refused. Nothing here reaches Facebook; the ids and key are made up.
+ * real key. Nothing here reaches Facebook; the ids and key are made up.
+ *   /harness/meta?mode=off|connected|refused|login-extra|cancelled   what the stand-in answers
+ *   /harness/watch?hoursAgo=N                                        one run of the automatic check, as if N hours ago
+ *   /harness/alerts                                                  the alerts that run would have sent (nothing is sent)
  */
-type MetaMode = "off" | "connected" | "refused";
+type MetaMode = "off" | "connected" | "refused" | "login-extra" | "cancelled";
+const MODES: MetaMode[] = ["off", "connected", "refused", "login-extra", "cancelled"];
 const SAMPLE = { page: "100000000000001", app: "200000000000002", secret: "sample-app-secret", key: "sample-read-only-key" };
 function setMetaMode(mode: MetaMode) {
   Object.assign(env as Record<string, string>, {
@@ -38,6 +43,8 @@ function setMetaMode(mode: MetaMode) {
   metaMode = mode;
 }
 let metaMode: MetaMode = "off";
+/** What the automatic check would have sent. Recorded here only. */
+const alerts: { channel: "phone notification" | "email"; title: string; body: string }[] = [];
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: any, init?: any) => {
   const url = new URL(typeof input === "string" ? input : input.url);
@@ -47,8 +54,14 @@ globalThis.fetch = (async (input: any, init?: any) => {
   const path = url.pathname.replace(/^\/v[\d.]+/, "");
   const fields = url.searchParams.get("fields") ?? "";
   const read = ["pages_show_list", "pages_read_engagement"];
-  if (path === "/debug_token") return json(200, { data: { app_id: SAMPLE.app, type: "PAGE", profile_id: SAMPLE.page, is_valid: true, expires_at: 0, data_access_expires_at: 0, scopes: metaMode === "refused" ? [...read, "pages_manage_posts"] : read } });
-  if (path === `/${SAMPLE.page}` && fields === "access_token") return json(200, { id: SAMPLE.page, access_token: "sample-page-key" });
+  if (path === "/debug_token") {
+    // As Meta answers for a Page's own key: its permissions, and the one Page the login behind it was given.
+    const data = { app_id: SAMPLE.app, type: "PAGE", profile_id: SAMPLE.page, is_valid: true, expires_at: 0, data_access_expires_at: 0, scopes: read, granular_scopes: read.map((scope) => ({ scope, target_ids: [SAMPLE.page] })) };
+    if (metaMode === "refused") return json(200, { data: { ...data, scopes: [...read, "pages_manage_posts"] } });
+    if (metaMode === "login-extra") return json(200, { data: { ...data, scopes: [...read, "public_profile"] } });
+    if (metaMode === "cancelled") return json(200, { data: { ...data, is_valid: false, error: { code: 190, subcode: 460, message: "stand-in" } } });
+    return json(200, { data });
+  }
   if (path === `/${SAMPLE.page}` && fields.startsWith("instagram")) return json(400, { error: { code: 10, message: "Needs the Instagram permission." } });
   if (path === `/${SAMPLE.page}`) return json(200, { id: SAMPLE.page, name: "My Airport Taxi NI" });
   if (path === `/${SAMPLE.page}/published_posts`) {
@@ -110,10 +123,19 @@ void seed().then(() =>
     if (req.method === "OPTIONS") return void res.writeHead(204, CORS).end();
     if (url.pathname === "/harness/extra") return void ((extra = Number(url.searchParams.get("gbp") ?? 0)), send(200, { extra }));
     if (url.pathname === "/harness/meta") {
-      const mode = url.searchParams.get("mode");
-      setMetaMode(mode === "connected" || mode === "refused" ? mode : "off");
+      const mode = url.searchParams.get("mode") as MetaMode;
+      setMetaMode(MODES.includes(mode) ? mode : "off");
       return send(200, { mode: metaMode });
     }
+    if (url.pathname === "/harness/watch") {
+      const at = new Date(Date.now() - Number(url.searchParams.get("hoursAgo") ?? 0) * 3_600_000);
+      const result = await runSocialConnectionWatch(env, at, {
+        notify: async (title, body) => (alerts.push({ channel: "phone notification", title, body }), { sent: 1 }),
+        email: async (title, body) => (alerts.push({ channel: "email", title, body }), { sent: true }),
+      });
+      return send(200, { at: at.toISOString(), result });
+    }
+    if (url.pathname === "/harness/alerts") return send(200, { alerts });
     if (url.pathname.startsWith("/owner/social")) {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c as Buffer);
