@@ -295,8 +295,17 @@ async function main() {
     const other = await paid("J3", "10:00");
     assert.ok(other.held.ok && other.held.keys.length === 1 && other.done.conflicts.length === 0, "while another driver has the job, the owner's time is free for a new booking: no clash");
     const clashBack = await jobReturnedToOwner(env, j2, "outbound", quiet);
-    assert.deepEqual([clashBack.moved, clashBack.clashes.length], [0, 1], "taken back into a time the owner has since booked: nothing is overwritten and the owner is alerted");
+    // Owner decision 17 Dec 2026 (staging rehearsal): a job taken back is the owner's again on the ledger at once,
+    // even into a time he has since booked, so his time is never left looking free. The other booking is not
+    // touched; the clash is flagged on the returned job and the owner is alerted.
+    const j3Before = await entry("J3");
+    assert.deepEqual([clashBack.moved, clashBack.clashes.length], [1, 1], "taken back into a time the owner has since booked: the job returns to the owner and the owner is alerted");
     assert.match(clashBack.clashes[0], /^J2 \(outbound\): /);
+    const j2Back = await entry("J2");
+    assert.deepEqual([j2Back?.driver, j2Back?.vehicle], ["owner", "owner-car"]);
+    assert.ok(j2Back?.conflict?.withIds.includes(j3Before!.id), "the clash with the other booking is flagged on the returned job");
+    const j3After = await entry("J3");
+    assert.deepEqual([j3After?.stage, j3After?.driver, j3After?.startMs, j3After?.endMs], [j3Before?.stage, j3Before?.driver, j3Before?.startMs, j3Before?.endMs], "the other booking is not overwritten");
 
     // A reschedule into a time another paid booking has: accepted as today, and the owner is alerted.
     const r1 = (await paid("R1", "13:00")).stored;

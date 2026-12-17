@@ -551,6 +551,10 @@ export async function handleCustomerAmendAbandon(
   if (!updated) {
     return jsonResponse({ error: FRIENDLY_UPDATE_ERROR }, 500, origin);
   }
+  // The new time held for this abandoned change is let go at once (17 Dec 2026).
+  await import("./booking-reservations-wiring")
+    .then(({ releaseAbandonedAmendment }) => releaseAbandonedAmendment(env as never, record as never, { ...record, ...(pending.proposed ?? {}) } as never))
+    .catch(() => undefined);
 
   const prepared = await prepareManageRecord(env.TRACKING_STORE, updated);
   return jsonResponse(
@@ -899,6 +903,15 @@ export async function handleCustomerAmendSchedule(
       },
       createdBy: "Customer",
     });
+    // Shared reservations (17 Dec 2026): the new time is checked and held BEFORE the customer is asked to pay
+    // the difference, so paying can never create a double booking. Held while the top-up page can be paid.
+    const topUpRouteFields = await routeFieldsAfterAddressChange(env, record, { pickupLabel: merged.pickupLabel, dropoffLabel: merged.dropoffLabel });
+    const topUpHold = await import("./booking-reservations-wiring").then(({ reserveAmendment }) =>
+      reserveAmendment(env as never, record as never, { ...record, ...topUpRouteFields, ...pending.proposed, paymentReference: record.paymentReference } as never, { holdMinutes: 24 * 60 }),
+    );
+    if (!topUpHold.ok) {
+      return jsonResponse({ ok: false, reason: "reservation_unavailable", error: topUpHold.message, message: topUpHold.message }, 409, origin);
+    }
     await updatePaidBookingFields(
       env.TRACKING_STORE,
       record.paymentReference,
@@ -1026,6 +1039,23 @@ export async function handleCustomerAmendSchedule(
 
   // A changed address gets its road time measured again (or cleared): reservations never keep the old route's.
   const routePatch = await routeFieldsAfterAddressChange(env, record, { pickupLabel: merged.pickupLabel, dropoffLabel: merged.dropoffLabel });
+  // Shared reservations (17 Dec 2026): the new time is checked and held BEFORE the change is saved; the
+  // original time stays protected until the save, then bookingChanged releases it and adopts this hold.
+  const amendmentHold = await import("./booking-reservations-wiring").then(({ reserveAmendment }) =>
+    reserveAmendment(env as never, record as never, {
+      ...record,
+      ...routePatch,
+      tripDate: merged.tripDate,
+      tripTime: merged.tripTime,
+      pickupLabel: merged.pickupLabel,
+      dropoffLabel: merged.dropoffLabel,
+      airportCode: resolvedAirportCode || undefined,
+      isFromAirport: resolvedFromAirport,
+    } as never),
+  );
+  if (!amendmentHold.ok) {
+    return jsonResponse({ ok: false, reason: "reservation_unavailable", error: amendmentHold.message, message: amendmentHold.message }, 409, origin);
+  }
   const updated = await updatePaidBookingFields(
     env.TRACKING_STORE,
     record.paymentReference,
@@ -1064,6 +1094,7 @@ export async function handleCustomerAmendSchedule(
   }
 
   if (!updated) {
+    await import("./booking-reservations-wiring").then(({ releaseAmendment }) => releaseAmendment(env as never, amendmentHold)).catch(() => undefined);
     return jsonResponse({ error: FRIENDLY_UPDATE_ERROR }, 500, origin);
   }
 

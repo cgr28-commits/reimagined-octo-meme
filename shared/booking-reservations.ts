@@ -223,6 +223,17 @@ export type HoldInput = {
   sourceRefs?: string[];
   checkoutId?: string | null;
   requestReference?: string | null;
+  /**
+   * The same customer's own unpaid payment pages this hold replaces (their idempotency keys, worked out on
+   * the server). Only HELD (unpaid) entries under these keys are set aside, and they are released in the
+   * same step, so a customer going back to change their time is never refused by their own earlier page.
+   */
+  replacesKeys?: string[];
+  /**
+   * A paid booking moving to a new time (an amendment): its own current entries never count against the
+   * new time. They are released only once the amendment is saved (bookingChanged), never here.
+   */
+  ownPaymentReference?: string | null;
 };
 
 export type HoldResult =
@@ -294,7 +305,13 @@ export function decideHold(state: LedgerState, input: HoldInput, nowMs: number, 
     };
   }
 
-  const conflicts = findConflicts(state, { driver, vehicle, startMs: input.startMs, endMs: input.endMs, opportunityId }, nowMs);
+  const replaceKeys = new Set((Array.isArray(input.replacesKeys) ? input.replacesKeys : []).map((k) => str(k, 160)).filter(Boolean));
+  replaceKeys.delete(idempotencyKey);
+  const ownPayment = str(input.ownPaymentReference, 160);
+  const replaceable = (r: Reservation) => r.stage === "held" && replaceKeys.has(r.idempotencyKey);
+  const own = (r: Reservation) => Boolean(ownPayment) && r.paymentReference === ownPayment;
+  const found = findConflicts(state, { driver, vehicle, startMs: input.startMs, endMs: input.endMs, opportunityId }, nowMs);
+  const conflicts = { time: found.time.filter((r) => !replaceable(r) && !own(r)), opportunity: found.opportunity.filter((r) => !replaceable(r)) };
   if (conflicts.opportunity.length) {
     return {
       state,
@@ -329,9 +346,14 @@ export function decideHold(state: LedgerState, input: HoldInput, nowMs: number, 
     conflict: null,
     history: [{ atMs: nowMs, event: stage }],
   };
-  const driverVersions = bump(state.driverVersions, driver);
+  // The customer's own earlier unpaid pages are released in the same step as the new hold.
+  let base = state;
+  for (const old of state.reservations.filter((r) => replaceable(r) && isLive(r, nowMs))) {
+    base = replace(base, withEvent({ ...old, stage: "released", expiresAtMs: null }, nowMs, "released", "replaced by the customer's newer payment page"), [old.driver]);
+  }
+  const driverVersions = bump(base.driverVersions, driver);
   return {
-    state: { ...state, reservations: [...state.reservations, reservation], driverVersions },
+    state: { ...base, reservations: [...base.reservations, reservation], driverVersions },
     result: { ok: true, reservation, reused: false, driverVersion: driverVersions[driver] },
   };
 }
@@ -522,9 +544,9 @@ export function decideRelease(state: LedgerState, ref: Ref, reason: string, nowM
 export function decideReassign(
   state: LedgerState,
   ref: Ref,
-  to: { driver?: string | null; vehicle?: string | null },
+  to: { driver?: string | null; vehicle?: string | null; force?: boolean },
   nowMs: number,
-): { state: LedgerState; result: { ok: true; reservation: Reservation } | { ok: false; code: "not_found" | "invalid" | "time_taken"; message: string; conflictIds?: string[] } } {
+): { state: LedgerState; result: { ok: true; reservation: Reservation; conflictIds?: string[] } | { ok: false; code: "not_found" | "invalid" | "time_taken"; message: string; conflictIds?: string[] } } {
   const r = findClaim(state, ref);
   if (!r) return { state, result: { ok: false, code: "not_found", message: "Reservation not found." } };
   if (!isLive(r, nowMs)) return { state, result: { ok: false, code: "invalid", message: "Only live reservations can be reassigned." } };
@@ -533,11 +555,14 @@ export function decideReassign(
   if (!KEY.test(driver) || !KEY.test(vehicle)) return { state, result: { ok: false, code: "invalid", message: "Unknown driver or vehicle." } };
   if (driver === r.driver && vehicle === r.vehicle) return { state, result: { ok: true, reservation: r } };
   const clash = findConflicts(state, { ...r, driver, vehicle }, nowMs).time;
-  if (clash.length) {
+  if (clash.length && !to.force) {
     return { state, result: { ok: false, code: "time_taken", message: "That driver or vehicle is already committed at that time.", conflictIds: clash.map((c) => c.id) } };
   }
-  const next = withEvent({ ...r, driver, vehicle }, nowMs, "reassigned", `${r.driver}/${r.vehicle} → ${driver}/${vehicle}`);
-  return { state: replace(state, next, [r.driver, driver]), result: { ok: true, reservation: next } };
+  // Forced (a PAID job coming back to the owner): the ledger must show who really drives it, so the move
+  // always happens. A clash is recorded on the entry for the owner, never hidden by leaving the time free.
+  const moved = { ...r, driver, vehicle, ...(clash.length ? { conflict: { withIds: [...new Set([...(r.conflict?.withIds ?? []), ...clash.map((c) => c.id)])], reason: "job returned to the owner while that time was already committed" } } : {}) };
+  const next = withEvent(moved, nowMs, "reassigned", `${r.driver}/${r.vehicle} → ${driver}/${vehicle}${clash.length ? " (clash flagged)" : ""}`);
+  return { state: replace(state, next, [r.driver, driver]), result: { ok: true, reservation: next, ...(clash.length ? { conflictIds: clash.map((c) => c.id) } : {}) } };
 }
 
 /* ---------------------------------------------------------------- source changes */

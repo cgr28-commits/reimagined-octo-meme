@@ -35,7 +35,7 @@ import { indexEmptyRunCheckout, indexEmptyRunRequest, retryEmptyRunSourceActions
 import { decideSmartJourneyCheckout, findSmartJourneyOffer, shownTransferGbp, SJ_OFFER_GONE_MESSAGE, type SjCheckoutDecision } from "./smart-journey-offers";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { attachCheckout, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
-import { supersedeEarlierCheckouts } from "./supersede-checkout";
+import { replaceableCheckoutReferences, supersedeEarlierCheckouts } from "./supersede-checkout";
 import { processFlightWatch } from "./flight-watch-handlers";
 import {
   configureStripe,
@@ -4529,6 +4529,15 @@ async function handlePaymentRequest(
           reference: checkoutReference,
           channel: smartJourneyCheckout ? "smart-journey" : shortNoticeToken ? "short-notice" : personalQuoteCode ? "personal-quote" : quickQuoteId ? "quick-quote" : savedQuoteToken ? "saved-quote" : a2aQuoteToken ? "a2a" : "website",
           ...(smartJourneyCheckout ? { smartJourney: smartJourneyCheckout.claim, interval: smartJourneyCheckout.interval } : {}),
+          // The same customer's own earlier unpaid page(s) this payment replaces: their holds make way (17 Dec 2026).
+          ...(!smartJourneyCheckout && !shortNoticeToken && !personalQuoteCode && !quickQuoteId && !savedQuoteToken && !a2aQuoteToken
+            ? {
+                replacesReferences: await replaceableCheckoutReferences(env.TRACKING_STORE, {
+                  booking: booking as never,
+                  clientPreviousCheckoutId: String(body.supersedesCheckoutId ?? "").trim() || null,
+                }),
+              }
+            : {}),
         }
       : null;
     const reservation = booking
