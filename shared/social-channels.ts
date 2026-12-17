@@ -62,6 +62,8 @@ export type ChannelStatus = {
     /** Permissions beyond read that the owner has explicitly approved (see SYSTEM_USER_EXTRA_SCOPE). */
     approvedScopes: string[];
   };
+  /** Instagram only: the account the owner has named for the business (without the @). Recorded, not connected. */
+  account?: string;
   /** Instagram only: whether the Facebook Page reports a linked Instagram professional account. */
   linked?: { known: boolean; id?: string; username?: string };
   checkedAt: string;
@@ -80,6 +82,12 @@ export const CONNECTION_LABEL: Record<ConnectionState, string> = {
   error: "Couldn’t check",
   connected: "Connected, read-only",
 };
+
+/** An Instagram handle as typed ("@MyAirportTaxiNI") to its plain form, or "" if it isn't a valid handle. */
+export function cleanInstagramHandle(value: unknown): string {
+  const handle = String(value ?? "").trim().replace(/^@/, "").toLowerCase();
+  return /^[a-z0-9._]{1,30}$/.test(handle) ? handle : "";
+}
 
 const DAY = 86_400_000;
 /** Days left before a key or its data access runs out (null when there is no limit). */

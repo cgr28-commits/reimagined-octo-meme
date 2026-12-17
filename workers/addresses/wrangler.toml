@@ -210,6 +210,9 @@ SOCIAL_FACEBOOK_PAGE_ID = ""
 # broader than read-only, so such a key is refused unless the owner approves it here ("1"). Publishing,
 # advertising and messaging permissions are refused regardless of this setting.
 SOCIAL_FACEBOOK_ALLOW_BUSINESS_SCOPE = "0"
+# The business's Instagram handle (public; named by the owner 17 Dec 2026). Recorded and shown only: nothing
+# connects to Instagram, and no Instagram permission is requested. Connecting it is a later, separate approval.
+SOCIAL_INSTAGRAM_USERNAME = "myairporttaxini"
 # short_notice_received + quote_saved (Stage 2 group 1, owner order 7 Dec 2026): the short-notice
 # "Booking Request Received" acknowledgement and the "Quote saved" email. Remove either to move it back.
 # short_notice_payment + short_notice_alternative + personal_quote (Stage 2 group 2 part 1, owner

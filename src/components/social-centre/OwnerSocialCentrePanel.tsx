@@ -497,7 +497,7 @@ function Connections({ ownerKey }: { ownerKey: string }) {
           {fb.key.approvedScopes?.length ? <li>Approved by you beyond read-only: {fb.key.approvedScopes.join(", ")}</li> : null}
         </ul>
       ) : null}
-      <div className={styles.spread}><span className={styles.text}>Instagram</span><span className={`${styles.state} ${styles["s-draft"]}`} data-social-connection="instagram">Later</span></div>
+      <div className={styles.spread}><span className={styles.text}>Instagram{ig?.account ? ` · @${ig.account}` : ""}</span><span className={`${styles.state} ${styles["s-draft"]}`} data-social-connection="instagram">Later</span></div>
       {ig ? <p className={styles.muted}>{ig.message}</p> : null}
       {error ? <p className={styles.text} role="alert">{error}</p> : null}
       <div className={styles.row}>

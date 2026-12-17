@@ -86,7 +86,7 @@ try {
   await checkConnection("Connected, read-only");
   const text = (await card.textContent()).replace(/\s+/g, " ");
   check("connected: Page named, key lifetime and exact permissions shown", /My Airport Taxi NI\. Connected, read-only\./.test(text) && /doesn’t expire/.test(text) && /Permissions: pages_show_list, pages_read_engagement/.test(text), text.slice(0, 200));
-  check("connected: Instagram marked for later", (await page.locator('[data-social-connection="instagram"]').textContent()) === "Later");
+  check("connected: Instagram marked for later, with the account named", (await page.locator('[data-social-connection="instagram"]').textContent()) === "Later" && /Instagram · @myairporttaxini/.test(text) && /@myairporttaxini is noted as your Instagram account/.test(text));
   await shot("connection-04-connected");
 
   await page.click('[data-social="read-facebook"]');

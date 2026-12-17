@@ -139,11 +139,26 @@ Until Part 3 is done it simply says it is off:
 - **To cancel it at once:** Business settings → Users → System users → select it → **Revoke tokens**. Then ask me to switch the connection off, or delete the three secrets in Cloudflare.
 - **If the key is ever pasted somewhere it shouldn't be:** revoke it straight away and make a new one.
 
+## Your Instagram account (@myairporttaxini)
+
+You asked on 17 Dec for your new Instagram account to be added. It is now recorded as the business's Instagram account, and the Connections card names it:
+
+- It shows as **Instagram · @myairporttaxini — Later**.
+- Nothing connects to Instagram, and the key in this guide carries no Instagram permission.
+- Once Facebook is connected, the card also tells you whether your Facebook Page is linked to @myairporttaxini, to a different account, or to none, if Meta reveals it.
+
+Connecting Instagram is a later step with its own approval. Meta will need two things first, both in your own hands:
+
+1. @myairporttaxini set up as a **professional (Business)** account. Personal accounts can't be connected.
+2. That account **linked to the My Airport Taxi NI Facebook Page**.
+
+It has not been added to the website or to your Facebook Page. Those are public changes, and the website is under the SEO freeze until the January review.
+
 ## What stays exactly as it is
 
 - No publishing, scheduling, editing or deleting. Posts already scheduled on Facebook aren't touched.
 - No advertising and no spending.
-- Instagram is not connected. The screen has a place for it, marked "Later".
+- Instagram is not connected. @myairporttaxini is recorded and marked "Later".
 - WhatsApp's own Meta set-up is separate and untouched.
 - The Meta app stays in development mode. No Meta review is requested.
 
@@ -167,7 +182,7 @@ There are no pictures of Meta's or Cloudflare's own screens. Meta asks for your 
 | Page task for the system user | Reading a Page's posts needs one of CREATE_CONTENT, MANAGE or MODERATE. The guide uses MODERATE ("Community activity"), which can't create posts. |
 | App Review, business verification | Not expected: own Page, own app, Standard Access, development mode. To be confirmed when the real key is checked. |
 | System user limit | One system user and one admin system user at this access level. |
-| Instagram | Designed in as a second channel. Later it needs `instagram_basic`, read-only first. |
+| Instagram | Designed in as a second channel. `SOCIAL_INSTAGRAM_USERNAME = "myairporttaxini"` is recorded and compared with the Page's linked account when Meta reveals it; nothing connects. Later it needs a professional account linked to the Page and `instagram_basic`, read-only first. Meta's Instagram guide says a role granted through the business portfolio also needs `ads_read` or `ads_management`, so the key type for Instagram is a separate decision. |
 
 ### Where the key lives
 
@@ -185,6 +200,7 @@ Encrypted Cloudflare Worker secrets on the live Worker only: `SOCIAL_FACEBOOK_PA
 | `SOCIAL_FACEBOOK_READ` | `"0"`: Meta is never called | `"1"` |
 | `SOCIAL_FACEBOOK_PAGE_ID` | empty | the public Page id |
 | `SOCIAL_FACEBOOK_ALLOW_BUSINESS_SCOPE` | `"0"`: a key with `business_management` is refused | `"1"`: accepted on a system-user key only |
+| `SOCIAL_INSTAGRAM_USERNAME` | — | `"myairporttaxini"`: shown and compared only |
 
 ### Code and checks
 
@@ -194,7 +210,7 @@ Encrypted Cloudflare Worker secrets on the live Worker only: `SOCIAL_FACEBOOK_PA
 | Read-only Meta reader | `workers/addresses/src/social-facebook-read.ts` |
 | Owner routes `GET /owner/social/connections` and `/owner/social/facebook/posts` | `workers/addresses/src/social-centre.ts` |
 | Settings → Connections card | `src/components/social-centre/OwnerSocialCentrePanel.tsx` |
-| Checks, 11 tests, no network | `scripts/check-social-facebook-read.ts` (`npm run check:social-facebook-read`) |
+| Checks, 12 tests, no network | `scripts/check-social-facebook-read.ts` (`npm run check:social-facebook-read`) |
 | Pictures | `scripts/social-centre/harness.ts` (stand-in for Meta) and `scripts/social-centre/screens-connection.mjs` |
 
 ### Sources
@@ -204,3 +220,4 @@ Encrypted Cloudflare Worker secrets on the live Worker only: `SOCIAL_FACEBOOK_PA
 - Meta, tasks needed to read a Page's posts: <https://developers.facebook.com/docs/graph-api/reference/page/feed>
 - Meta, system user limits by access level: <https://developers.facebook.com/documentation/ads-commerce/marketing-api/get-started/authorization>
 - Cloudflare, adding a secret in the dashboard: <https://developers.cloudflare.com/workers/configuration/secrets/>
+- Meta, Instagram content publishing requirements: <https://developers.facebook.com/documentation/instagram-platform/content-publishing>
