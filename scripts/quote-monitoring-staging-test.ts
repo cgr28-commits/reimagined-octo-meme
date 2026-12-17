@@ -79,7 +79,7 @@ void (async () => {
     const n = (prefix: string) => Object.keys(keys).filter((k) => k.startsWith(prefix)).length;
     const old = (JSON.parse(keys["smart-ops:shadow-log"] ?? "[]") as unknown[]).length;
     console.log(`RECORDS ${p}: ${p === "fix" ? n("smart-ops:shadow:") : old} for ${distinct} different trips; unfinished markers ${n("smart-ops:quote-open:")}`);
-    if (p === "fix") { assert.ok(n("smart-ops:shadow:") >= distinct, "a trip has no record"); assert.equal(n("smart-ops:quote-open:"), 0); }
+    if (p === "fix") { assert.ok(n("smart-ops:shadow:") >= distinct, "a trip has no record"); console.log(`REPEATS ${n("smart-ops:shadow:") - distinct}: a trip can be priced either side of a ten-minute mark`); assert.ok(n("smart-ops:shadow:") <= distinct + 4, "repeats are being recorded"); assert.equal(n("smart-ops:quote-open:"), 0); }
   }
   for (let i = 0; i < 60; i++) { const t = newTrip(); await pair(i, async (p) => add("storage refusing every watch-only write", p, [await price(p, t, 2, SALOON_VEHICLE, { "X-Rehearsal-Fault": "records" })])); }
   for (let i = 1; i <= 8; i++) {
