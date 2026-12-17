@@ -874,11 +874,37 @@ async function main() {
         record(`Premium date (${day}): the surcharged normal quote stands, no pilot fare`, !f.offer && f.reason === "premium_date" ? "PASS" : "FAIL", `reason: ${f.reason}`);
       });
 
+      // P7b. Ordinary 14% surcharges stay eligible; the Christmas period does not (Colin, 17 Dec 08:51).
+      await section("Ordinary surcharges vs Christmas", async () => {
+        const sur = (f) => Number(f.q.json?.nightWeekendSurchargeGbp ?? 0);
+        record("Ordinary surcharge, weekday: the pilot quote above carried the 14% surcharge and still got a pilot fare", P2.offer && sur(P2) > 0 ? "PASS" : "FAIL", `normal £${P2.q.json.amount} incl. surcharge £${sur(P2)} (premiumApplied: ${P2.q.json?.premiumApplied}) → pilot £${P2.offer?.priceGbp ?? "none"}`);
+        const isSat = (d) => new Date(`${d}T12:00:00Z`).getUTCDay() === 6;
+        const notSeason = (d) => { const md = d.slice(5); return !(md >= "12-14" || md <= "01-03"); };
+        const satDays = Array.from({ length: 170 }, (_, i) => isoDate(14 + i)).filter((d) => isSat(d) && notSeason(d)).slice(0, 6);
+        let sat = null;
+        const tried = [];
+        for (const d of satDays) {
+          const id = await addJob(d, "07:00");
+          const f = await askOffer(pilotQuoteBody(d, "11:00"));
+          tried.push(`${d}: ${f.reason}`);
+          if (f.offer) { sat = { d, f }; break; }
+          await removeJob(id);
+        }
+        record("Ordinary surcharge, Saturday: a weekend quote with the 14% surcharge gets a pilot fare", sat && sur(sat.f) > 0 ? "PASS" : "FAIL", sat ? `${sat.d}: normal £${sat.f.q.json.amount} incl. surcharge £${sur(sat.f)} → pilot £${sat.f.offer.priceGbp}` : tried.join("; "));
+        const xmas = pricing.json?.settings?.christmas;
+        const inX = (d) => xmas?.enabled && Number(xmas.surchargeRate) > 0 && (() => { const md = d.slice(5); const a = xmas.startMonthDay, b = xmas.endMonthDay; return a <= b ? md >= a && md <= b : md >= a || md <= b; })();
+        const xDay = Array.from({ length: 30 }, (_, i) => isoDate(2 + i)).find((d) => inX(d) && !/-(12-3[01]|01-01)$/.test(d));
+        if (!xDay) return record("Christmas period", "INFO", `staging Christmas setting: ${JSON.stringify(xmas)} — no date in range`);
+        await addJob(xDay, "07:00");
+        const fx = await askOffer(pilotQuoteBody(xDay, "11:00"));
+        record(`Christmas surcharge period (${xDay}, staging setting ${Math.round(Number(xmas.surchargeRate) * 100)}% ${xmas.startMonthDay}–${xmas.endMonthDay}): the surcharged normal quote stands, no pilot fare`, !fx.offer && fx.reason === "premium_date" ? "PASS" : "FAIL", `normal £${fx.q.json.amount} incl. surcharge £${sur(fx)}; reason: ${fx.reason}`);
+      });
+
       // P8. Report.
       await section("Report", async () => {
         const r = await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(0)}&to=${isoDate(178)}`, { owner: true });
         const rep = r.json?.report;
-        record("Pilot report: offers made, bookings, extra revenue, extra miles and empty miles carrying a passenger", r.status === 200 && rep && rep.offersGenerated >= 4 && rep.acceptedBookings >= 2 && rep.additionalRevenueGbp > 0 ? "PASS" : "FAIL", rep ? `offers ${rep.offersGenerated}, booked ${rep.acceptedBookings}, revenue £${rep.additionalRevenueGbp}, extra miles ${rep.extraMiles}, empty miles used ${rep.emptyMilesSaved}, contribution £${rep.estimatedContributionGbp}` : `HTTP ${r.status}`);
+        record("Pilot report: offers made, bookings, extra revenue, extra miles and empty miles carrying a passenger", r.status === 200 && rep && rep.offersGenerated >= 5 && rep.acceptedBookings >= 2 && rep.additionalRevenueGbp > 0 ? "PASS" : "FAIL", rep ? `offers ${rep.offersGenerated}, booked ${rep.acceptedBookings}, revenue £${rep.additionalRevenueGbp}, extra miles ${rep.extraMiles}, empty miles used ${rep.emptyMilesSaved}, contribution £${rep.estimatedContributionGbp}` : `HTTP ${r.status}`);
       });
 
       // P9. Normal prices identical with the pilot on.
