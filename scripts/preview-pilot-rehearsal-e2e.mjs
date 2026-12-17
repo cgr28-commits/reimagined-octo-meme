@@ -790,8 +790,11 @@ async function main() {
     // 1. Normal booking on the website, enforced.
     // A different allowed test address each run, so an earlier run's unpaid page for the same customer never trips the
     // existing "payment already in progress" guard (it did in two runs on 17 Dec).
-    const firstEmail = `${tUser}+wo${31 + (Math.floor(Date.now() / 60_000) % 10)}@${tDomain}`;
-    const A = await websiteJourney({ day: D[0], time: "10:00", name: "Pilot Test A", email: firstEmail, tag: "a" });
+    // Email and time chosen at random (the existing payment guard is keyed on email + route + date + time, and
+    // the day and address used to follow the clock minute, so the same pair came back across runs).
+    const firstEmail = `${tUser}+wo${31 + Math.floor(Math.random() * 10)}@${tDomain}`;
+    const firstTime = ["09:00", "09:15", "09:45", "10:00", "10:15", "10:45", "11:15"][Math.floor(Math.random() * 7)];
+    const A = await websiteJourney({ day: D[0], time: firstTime, name: "Pilot Test A", email: firstEmail, tag: "a" });
     need(A.ok, `the first website booking did not complete under enforcement: ${A.error}`);
     const { checkoutReference: _ref, supersedesCheckoutId: _page, ...template } = A.sent;
     void _ref;
