@@ -318,7 +318,7 @@ async function main() {
     assert.equal(cleared.body.decision.current, null);
     const record = storedDecision("website_request", id)!;
     assert.deepEqual(record.history.map((h) => h.action), ["approve", "amend", "clear"]);
-    assert.equal(applyFareDecision(record, { action: "approve", expectedVersion: 3, recommendedFareGbp: 1, pricingVersion: 1, enquiryDigest: "x", resultDigest: "x", overrides: {}, journeys: [], incompleteFare: false }, new RealDate()).ok, true);
+    assert.equal(applyFareDecision(record, { action: "approve", expectedVersion: 3, recommendedFareGbp: 1, pricingVersion: 1, enquiryDigest: "x", resultDigest: "x", revision: "x", settingsDigest: "x", overrides: {}, journeys: [], incompleteFare: false }, new RealDate()).ok, true);
   });
 
   await check("customers never receive any of it", async () => {
@@ -859,6 +859,177 @@ async function main() {
       assert.equal(again.places, 0);
       assert.ok(first.places <= 12 && first.route <= 24);
     }
+  });
+
+  // ================================================================ ChatGPT's second review, 17 Dec 2026
+  await check("R2-1: a return is never recommended while it is unknown whether an offer is running", async () => {
+    const single = job("JOB-OFFER1", {}), back = job("JOB-OFFER2", { returnJourney: true, returnDate: "2027-01-18", returnTime: "18:00" });
+    const price = async (id: string) => (await recommend("website_request", id)).body.recommendation;
+    const site = () => websitePrice({ pickup: CH, dropoff: DUB, date: "2027-01-14", time: "10:00", returnDate: "2027-01-18", returnTime: "18:00", passengers: 2, suitcases: 2, vehicle: SALOON_VEHICLE });
+    const normal = await price(back);
+    const reply = (first: () => Promise<unknown>) => ({ prepare: () => ({ first, bind: () => ({ first }) }) });
+    env.DRIVER_DB = reply(async () => { throw new Error("database is down"); });
+    const unknown = await price(back);
+    assert.equal(unknown.recommendedFareGbp, null);
+    assert.equal(unknown.missing[0].code, "offer_unknown");
+    assert.equal((await price(single)).status, "ready", "no discount is involved in a single journey");
+    world.clock += 11 * 60_000;
+    assert.equal((await site()).payable, normal.recommendedFareGbp, "the website still keeps the discount, as before");
+    saveSettings(settings((s) => { s.returnDiscount = { rate: 0 }; }));
+    const noDiscount = await price(back);
+    // Rate 0 in storage is restored to the standard 5% by the settings reader, so the question still matters.
+    assert.equal(noDiscount.missing[0]?.code, "offer_unknown");
+    saveSettings(settings());
+    env.DRIVER_DB = reply(async () => ({ json: JSON.stringify({ enabled: false }), updated_at: "x" }));
+    assert.equal((await price(back)).recommendedFareGbp, normal.recommendedFareGbp, "an offer known to be off");
+    env.DRIVER_DB = reply(async () => ({ json: JSON.stringify({ enabled: true }), updated_at: "x" }));
+    const live = await price(back);
+    assert.equal(live.status, "ready", JSON.stringify(live.missing));
+    assert.ok(live.recommendedFareGbp > normal.recommendedFareGbp, "an offer known to be on takes the return discount off");
+    assert.ok(!live.journeys[0].lines.some((l: Json) => /^Return discount/.test(l.label)));
+    // The first read fails and the next works: still not guessed.
+    let n = 0;
+    env.DRIVER_DB = reply(async () => { if (n++ === 0) throw new Error("blip"); return { json: JSON.stringify({ enabled: true }), updated_at: "x" }; });
+    assert.equal((await price(back)).missing[0].code, "offer_unknown");
+    delete env.DRIVER_DB;
+    world.clock += 11 * 60_000;
+  });
+
+  await check("R2-2: the exact revision is kept, and edited settings with the same result are said out loud", async () => {
+    const id = job("JOB-SETTINGS", {});
+    const v = (await recommend("website_request", id)).body;
+    assert.equal((await call(D, { ...asShown("website_request", id, v), action: "approve" })).status, 200);
+    assert.equal(storedDecision("website_request", id)!.current!.revision, v.recommendation.revision);
+    const same = (await recommend("website_request", id)).body.decision;
+    assert.deepEqual([same.state, same.settingsMoved], ["current", false]);
+    saveSettings(settings((s) => { s.version = 40; s.estate.upliftGbp = 13; })); // nothing to do with this Saloon fare
+    const edited = (await recommend("website_request", id)).body;
+    assert.deepEqual([edited.decision.state, edited.decision.settingsMoved], ["current", true]);
+    assert.notEqual(edited.recommendation.revision, v.recommendation.revision);
+    const key = [...data.keys()].find((k) => k.startsWith("bevt:") && data.get(k)!.includes("Sample Concert"))!;
+    const listed = data.get(key)!;
+    saveSettings(settings());
+    data.delete(key);
+    const events = (await recommend("website_request", id)).body.decision;
+    assert.deepEqual([events.state, events.settingsMoved], ["current", false], "an unrelated event coming off the list is not his edit");
+    data.set(key, listed);
+    assert.match(readFileSync("src/components/OwnerFareRecommendation.tsx", "utf8"), /settingsMoved \? "\. Your pricing settings have been edited since/);
+  });
+
+  await check("R2-2: the enquiry is read again just before saving", async () => {
+    const id = job("JOB-LATE", {});
+    const v = (await recommend("website_request", id)).body;
+    const get = kv.get;
+    const key = bookingJobKey(id);
+    for (const [patch, why] of [[{ passengers: 4 }, "details changed"], [{ status: "paid" as const }, "paid meanwhile"]] as const) {
+      job(id, {});
+      let reads = 0;
+      kv.get = async (k: string | string[], t?: unknown) => {
+        if (k === key && ++reads === 2) job(id, patch); // changes after the fare is worked out
+        return get(k, t);
+      };
+      const r = await call(D, { ...asShown("website_request", id, v), action: "approve" });
+      assert.equal(r.status, 409, why);
+      assert.equal(reads, 2, why);
+    }
+    kv.get = get;
+    assert.equal(storedDecision("website_request", id), undefined, "nothing was saved");
+  });
+
+  await check("R2-3: a linked quote is used only for the same trip, falling back to what the customer first asked for", async () => {
+    const booking = { customerName: "S", customerEmail: "s@example.com", mobileNumber: "1", tripLabel: "T", pickupLabel: BFS, dropoffLabel: CH, returnJourney: true, tripDate: "2027-01-14", tripTime: "10:00", returnDate: "2027-01-18", returnTime: "18:00", flightNumber: "", passengers: 2, suitcases: 2, vehicle: "Standard Saloon (1–4 passengers)", isAirportTrip: true, outboundAirportAccessOption: "meet-greet", returnAirportAccessOption: "express", childSeats: 1 };
+    const id = job("JOB-LINK", { pickupLabel: BFS, dropoffLabel: CH, returnJourney: true, returnDate: "2027-01-18", returnTime: "18:00", sentQuoteReference: "MATNI-AQ-LINK" });
+    const open = async (current: Json, original?: Json) => {
+      data.set(a2aQuoteRefKey("MATNI-AQ-LINK"), JSON.stringify({ reference: "MATNI-AQ-LINK", paymentToken: "t-link", status: "AWAITING_QUOTE", createdAt: "x", updatedAt: "x", booking: { ...booking, ...current }, ...(original ? { originalBooking: { ...booking, ...original } } : {}) }));
+      return (await recommend("website_request", id)).body.recommendation;
+    };
+    const used = await open({});
+    assert.ok(!codes(used).includes("airport_access") && !codes(used).includes("linked_quote"));
+    assert.ok(codes(used).includes("requests"), "the child seat comes with it");
+    for (const change of [{ tripDate: "2027-01-15" }, { tripTime: "11:00" }, { returnDate: "2027-01-19" }, { returnTime: "19:00" }, { passengers: 3 }, { suitcases: 4 }, { vehicle: "Business Class" }, { pickupLabel: BHD }, { dropoffLabel: "The Mall, Armagh" }, { returnJourney: false }] as Json[]) {
+      const r = await open(change);
+      assert.ok(codes(r).includes("linked_quote") && codes(r).includes("airport_access"), JSON.stringify(change));
+      assert.ok(!codes(r).includes("requests"), "nothing is copied across");
+      assert.equal(r.recommendedFareGbp, used.recommendedFareGbp - settings().meetGreet.bfsGbp - settings().terminalAccess.bfsGbp, JSON.stringify(change));
+    }
+    // The owner offered another time with other access. The customer's own first version still matches, so that is used.
+    const counter = await open({ tripTime: "12:00", outboundAirportAccessOption: "free" }, {});
+    assert.equal(counter.recommendedFareGbp, used.recommendedFareGbp);
+    assert.ok(!codes(counter).includes("linked_quote"));
+    assert.ok(codes(await open({ tripTime: "12:00" }, { tripDate: "2027-02-01" })).includes("linked_quote"), "neither version matches");
+  });
+
+  await check("R2-3: one access option for every visit says which customer choices it replaces", async () => {
+    const booking = { customerName: "S", customerEmail: "s@example.com", mobileNumber: "1", tripLabel: "T", pickupLabel: BFS, dropoffLabel: CH, returnJourney: true, tripDate: "2027-01-14", tripTime: "10:00", returnDate: "2027-01-18", returnTime: "18:00", flightNumber: "", passengers: 2, suitcases: 2, vehicle: "Saloon", isAirportTrip: true, terminalAccessChoices: { "outbound:BFS:pick-up": "meet-greet", "return:BFS:drop-off": "express" } };
+    data.set(a2aQuoteRefKey("MATNI-AQ-ACC"), JSON.stringify({ reference: "MATNI-AQ-ACC", paymentToken: "t-acc", status: "AWAITING_QUOTE", createdAt: "x", updatedAt: "x", booking }));
+    const message = async (airportAccess: string) => (await recommend("personal_quote", "MATNI-AQ-ACC", { airportAccess })).body.recommendation.checks.find((c: Json) => c.code === "access_changed");
+    const free = await message("free");
+    assert.ok(free.confirm);
+    assert.match(free.message, /free area for every airport visit.*outbound collection at Belfast International, Meet & Greet; return drop-off at Belfast International, Express access/);
+    assert.doesNotMatch((await message("express")).message, /return drop-off/, "that one was already Express");
+    assert.match((await message("meet-greet")).message, /return drop-off at Belfast International, Express access/, "Meet & Greet isn't sold on a drop-off");
+    assert.ok(!codes((await recommend("personal_quote", "MATNI-AQ-ACC")).body.recommendation).includes("access_changed"));
+    assert.match(readFileSync("src/components/OwnerFareRecommendation.tsx", "utf8"), /Airport access, every visit/);
+  });
+
+  await check("R2-4: a venue rule typed by hand is questioned too, unless it is clearly the customer's own event", async () => {
+    const CP = "Croke Park, Jones' Road, Dublin 3";
+    const late = { name: "Late concert", enabled: true, start: "2027-08-21T00:00", end: "2027-08-22T03:00", annual: false, direction: "from" as const, venue: "Croke Park", rate: 0.25 };
+    saveSettings(settings((s) => { s.specialDateFares = [...s.specialDateFares!, late]; }));
+    const ordinary = (await recommend("website_request", job("JOB-RULE", { pickupLabel: CP, dropoffLabel: CH, isAirportTrip: false, tripDate: "2027-08-22", tripTime: "00:30" }))).body.recommendation;
+    assert.equal(ordinary.journeys[0].legs[0].premium.ruleName, "Late concert");
+    assert.match(ordinary.checks.find((c: Json) => c.code === "venue_rate").message, /25% rate was added by your "Late concert" venue rule/);
+    assert.equal(ordinary.premiumWording, null, "no major-events wording without evidence");
+    assert.ok(!codes(ordinary).includes("late_event"), "the rate now covers 00:30");
+    const ref = request("MATNI-BQ-270821-KKKKKK", "event", { returnJourney: true, returnDate: "2027-08-22", returnTime: "00:30" });
+    const guest = (await recommend("bespoke", ref, { vehicle: "saloon", suitcases: 0 })).body.recommendation;
+    assert.equal(guest.journeys[0].legs[1].premium.kind, "event");
+    assert.ok(!codes(guest).includes("venue_rate"), "their own concert, that night");
+    assert.match(guest.premiumWording, /major events/);
+    bespoke.get(ref)!.event = { title: "Another show", venue: "3Arena", date: "2027-08-21" };
+    const other = (await recommend("bespoke", ref, { vehicle: "saloon", suitcases: 0 })).body.recommendation;
+    assert.ok(codes(other).includes("venue_rate"), "an event customer, but not from this venue");
+    assert.equal(other.premiumWording, null);
+    bespoke.get(ref)!.event = { title: "Sample Concert", venue: "Croke Park", date: "2027-08-10" };
+    assert.equal((await recommend("bespoke", ref, { vehicle: "saloon", suitcases: 0 })).body.recommendation.premiumWording, null, "right venue, wrong date");
+    // The website charges the same with or without any of this.
+    const site = await websitePrice({ pickup: CP, dropoff: CH, date: "2027-08-22", time: "00:30", passengers: 2, suitcases: 2, vehicle: SALOON_VEHICLE });
+    assert.equal(ordinary.recommendedFareGbp, site.payable);
+    saveSettings(settings());
+  });
+
+  await check("owner's decision 1: 0% from City Hall on 22 December changes that place and day only", () => {
+    const rule = { name: "City Hall normal price", enabled: true, start: "2026-12-22T00:00", end: "2026-12-22T23:59", annual: false, direction: "from" as const, venue: "Belfast City Hall", rate: 0 };
+    const withRule = { ...priced, specialDateFares: [...priced.specialDateFares!, rule] };
+    const rate = (p: typeof priced, date: string, time: string, pickup: string, dropoff: string) => tripSurchargeRate(date, time, p, { pickup, dropoff });
+    for (const time of ["00:00", "09:00", "23:59"]) assert.deepEqual([rate(priced, "2026-12-22", time, CH, DUB), rate(withRule, "2026-12-22", time, CH, DUB)], [0.25, 0.14]);
+    for (const [date, pickup, dropoff] of [["2026-12-21", CH, DUB], ["2026-12-23", CH, DUB], ["2026-12-24", CH, DUB], ["2026-12-31", CH, DUB], ["2026-12-22", DUB, CH], ["2027-08-21", CP, CH]] as const) {
+      assert.equal(rate(withRule, date, "12:00", pickup, dropoff), rate(priced, date, "12:00", pickup, dropoff), `${date} ${pickup}`);
+    }
+  });
+
+  await check("owner's decision 2: how a late rule must be set up, and two ways it goes wrong", () => {
+    const nights = [...events, belfastEventFixture("Second Night", "dublin", ["Croke Park", "Croke Park Stadium"], "2027-08-22")];
+    const rule = (start: string, end: string) => ({ name: "Late", enabled: true, start, end, annual: false, direction: "from" as const, venue: "Croke Park", rate: 0.25 });
+    const rate = (rules: Array<ReturnType<typeof rule>>, at: string, pickup = CP) => tripSurchargeRate(at.slice(0, 10), at.slice(11), { ...priced, eventVenuePickups: nights, specialDateFares: [...priced.specialDateFares!, ...rules] }, { pickup, dropoff: CH });
+    // Right: from the event's own midnight, so the same strict venue match is used.
+    const good = [rule("2027-08-21T00:00", "2027-08-22T03:00"), rule("2027-08-22T00:00", "2027-08-23T03:00")];
+    for (const at of ["2027-08-21T23:30", "2027-08-22T02:59", "2027-08-22T23:30", "2027-08-23T02:59"]) assert.equal(rate(good, at), 0.25, at);
+    assert.equal(rate(good, "2027-08-23T03:01"), 0.14);
+    assert.equal(rate(good, "2027-08-22T01:00", "Croke Park Hotel, Jones' Road, Dublin 3"), 0.14, "the hotel next door isn't the venue");
+    // Wrong: only the first of two nights. It takes the second night over and drops its rate after 03:00.
+    assert.equal(rate([good[0]!], "2027-08-22T23:30"), 0.14);
+    // Wrong: only the hours after midnight. With no listed event to match, the hotel is charged too.
+    const single = { ...priced, specialDateFares: [...priced.specialDateFares!, rule("2027-08-22T00:00", "2027-08-22T03:00")] };
+    assert.equal(tripSurchargeRate("2027-08-22", "01:00", single, { pickup: "Croke Park Hotel, Jones' Road, Dublin 3", dropoff: CH }), 0.25);
+  });
+
+  await check("owner's decision 4: genuine golf returns keep the discount; packages are his own price", async () => {
+    const ret = (await recommend("bespoke", "MATNI-BQ-270510-EEEEEE", { vehicle: "estate" })).body.recommendation;
+    assert.ok(ret.journeys[0].lines.some((l: Json) => /^Return discount 5%/.test(l.label)));
+    const pack = (await recommend("bespoke", "MATNI-BQ-270510-DDDDDD", { vehicle: "estate" })).body.recommendation;
+    assert.ok(pack.journeys.length > 2 && !pack.journeys.some((j: Json) => j.lines.some((l: Json) => /^Return discount/.test(l.label))));
+    assert.ok(pack.notes.some((n: string) => /set your own price/.test(n)));
   });
 
   assert.deepEqual(externalWrites, [], "no email, payment, WhatsApp, calendar or other outside call was attempted");

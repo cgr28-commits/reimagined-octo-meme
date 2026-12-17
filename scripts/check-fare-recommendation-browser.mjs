@@ -118,6 +118,25 @@ try {
   const look = async (page, name, at) => {
     const f = await page.evaluate(inspect);
     assert.deepEqual(f, { wide: 0, outside: false, faint: [], small: [], zoom: [] }, `${name} at ${at}`);
+    // The colours above are what the page asks for. Safari can draw a control its own way, so compare real pixels too.
+    for (const control of await page.locator("[data-fare-recommendation] :is(select, input:not([type=checkbox]))").all()) {
+      if (!(await control.isVisible())) continue;
+      const asked = await control.evaluate((el) => getComputedStyle(el).backgroundColor);
+      const png = (await control.screenshot()).toString("base64");
+      const drawn = await page.evaluate(async ({ png: b, asked: want }) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${b}`;
+        await image.decode();
+        const x = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+        x.canvas.width = image.width; x.canvas.height = image.height;
+        x.drawImage(image, 0, 0);
+        const [r, g, bl] = x.getImageData(Math.round(image.width / 2), Math.round(image.height * 0.12), 1, 1).data;
+        const light = (r + g + bl) / 3 > 127;
+        const text = (getComputedStyle(document.querySelector("[data-fare-recommendation] h3")).color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+        return { light, textIsDark: (text[0] + text[1] + text[2]) / 3 < 127, want };
+      }, { png, asked });
+      assert.equal(drawn.light, drawn.textIsDark, `${name} at ${at}: ${await control.getAttribute("id")} is drawn unreadably (${JSON.stringify(drawn)})`);
+    }
   };
   const shot = (card, n, name) => card.nth(n).screenshot({ path: `${out}/${name}.png` });
   const phone = devices["iPhone 15"];

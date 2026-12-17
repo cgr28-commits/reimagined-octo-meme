@@ -1,7 +1,16 @@
 # Smart Quote: pricing decisions for the owner
 
-Investigated 17 Dec 2026, separately from the Stage 2 code. **No rule, setting or fare was changed.** Each needs the
-owner's own decision. This repository is public, so there are no live fares here; he has the figures privately.
+Investigated 17 Dec 2026, separately from the Stage 2 code. The owner decided all five the same day:
+
+| | Owner's decision | Done |
+|---|---|---|
+| 1. City Hall | Normal price for collections on 22 Dec 2026 only | **Live.** One 0% rule added in the dashboard. Checked before and after |
+| 2. After midnight | Until 03:00, for selected late concerts only | Not applied. He still has to choose the concerts |
+| 3. Drive charge | Keep the website as it is, and count how often it can't be measured | Separate draft pull request |
+| 4. Golf | Genuine returns keep the discount; packages are his own price | Already how it works. The card now says so |
+| 5. Protected file | Agreed | Recorded beside the fingerprint |
+
+Only decision 1 has changed a live setting. This repository is public, so there are no live fares here; he has the figures privately.
 
 Each option was priced on an offline copy of the real calculator. "Dashboard" options need no code or deployment.
 
@@ -31,6 +40,12 @@ earlier than its start. All 63 events listed on 16 Dec end at 23:59, so a 00:30 
 | C. Extend every listed event to 03:00 | All events at once | A pricing rule change. Also raises ordinary late pickups from venues in question 1 |
 
 **Suggested:** A for the big late concerts only. C only after question 1 is settled.
+
+**Setting one up safely** (tested). Start the rule at 00:00 on the concert's own date, end it at 03:00 the next day, and use
+the venue's exact name and the event's own percentage.
+- A rule that covers only the hours after midnight also charges places with the venue in their name, such as a hotel beside it.
+- With concerts on consecutive nights, add a rule for **every** night. A rule for the first night alone takes over the
+  second night as well, and the second night loses its rate after 03:00.
 
 ## 3. Drive-to-pickup charge when the drive can't be measured
 

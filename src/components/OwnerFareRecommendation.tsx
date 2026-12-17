@@ -38,7 +38,14 @@ type Props = {
 
 const box = "w-full min-w-0 max-w-full rounded-2xl border border-emerald/40 bg-emerald/[0.06] p-4 text-white";
 const field =
-  "box-border mt-1 block min-h-12 w-full min-w-0 rounded-xl border border-white/25 bg-navy/60 px-3 py-2.5 text-base text-white outline-none focus:border-emerald [color-scheme:dark]";
+  "box-border mt-1 block min-h-12 w-full min-w-0 rounded-xl border border-white/25 bg-navy/60 px-3 py-2.5 text-base text-white outline-none focus:border-emerald [color-scheme:dark] [html[data-mobile-light]_&]:[color-scheme:light]";
+// Safari draws its own dark box behind a plain drop-down, whatever colours it is given. This one is drawn by us.
+const dropdown = `${field} appearance-none pr-9`;
+const Arrow = () => (
+  <span aria-hidden="true" className="pointer-events-none absolute bottom-3.5 right-3 text-sm text-white/70">
+    ▾
+  </span>
+);
 const primary = "min-h-12 w-full rounded-xl bg-emerald px-4 py-2.5 text-base font-bold text-navy disabled:opacity-50";
 const secondary = "min-h-12 w-full rounded-xl border border-white/30 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50";
 
@@ -241,7 +248,7 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
               {r.customerPrice.differenceGbp !== null
                 ? r.customerPrice.differenceGbp === 0
                   ? ", the same as today’s fare."
-                  : `. Today’s fare is ${signed(r.customerPrice.differenceGbp)} against that.`
+                  : <>. Today’s fare is <span className="whitespace-nowrap">{signed(r.customerPrice.differenceGbp)}</span> against that.</>
                 : "."}{" "}
               For comparison only.
             </p>
@@ -273,11 +280,11 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
           <details className="mt-3 rounded-xl border border-white/15 p-3" open={recommended === null}>
             <summary className="min-h-8 cursor-pointer text-sm font-semibold">Vehicle, passengers and luggage</summary>
             <div className="mt-3 grid grid-cols-2 gap-3">
-              <label className="block text-sm text-white/85" htmlFor={`${id}-vehicle`}>
+              <label className="relative block text-sm text-white/85" htmlFor={`${id}-vehicle`}>
                 Vehicle
                 <select
                   id={`${id}-vehicle`}
-                  className={field}
+                  className={dropdown}
                   value={draft.vehicle ?? r.known.vehicle ?? ""}
                   onChange={(e) => setDraft((p) => ({ ...p, vehicle: (e.target.value || undefined) as RecommendationOverrides["vehicle"] }))}
                 >
@@ -288,17 +295,18 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
                     </option>
                   ))}
                 </select>
+                <Arrow />
               </label>
               {number("vehicleCount", "How many", 1)}
               {number("passengers", "Passengers", r.known.passengers)}
               {number("suitcases", "Suitcases", r.known.suitcases)}
             </div>
             {r.known.airportAccess ? (
-              <label className="mt-3 block text-sm text-white/85" htmlFor={`${id}-access`}>
-                Airport access
+              <label className="relative mt-3 block text-sm text-white/85" htmlFor={`${id}-access`}>
+                Airport access, every visit
                 <select
                   id={`${id}-access`}
-                  className={field}
+                  className={dropdown}
                   value={draft.airportAccess ?? ""}
                   onChange={(e) => setDraft((p) => ({ ...p, airportAccess: (e.target.value || undefined) as RecommendationOverrides["airportAccess"] }))}
                 >
@@ -307,6 +315,7 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
                   <option value="express">Express access</option>
                   <option value="meet-greet">Meet &amp; Greet</option>
                 </select>
+                <Arrow />
               </label>
             ) : null}
             {r.known.stops.length ? (
@@ -410,6 +419,7 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
                 <p className="mt-3 text-sm text-white/85">
                   Saved: <strong>{gbp(d.current.sellingFareGbp ?? 0)}</strong>
                   {d.current.action === "approve" ? ", the recommended fare" : ""}
+                  {d.settingsMoved ? ". Your pricing settings have been edited since. Worked out again today, the fare, charges and checks are the same." : ""}
                 </p>
               ) : null}
               <p className="mt-2 text-sm text-white/70">Saving keeps this price for you only. Nothing is sent to the customer.</p>

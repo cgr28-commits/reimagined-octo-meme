@@ -18,6 +18,7 @@ import {
   airportVisitKey, isAirportAccessChoice, parseTerminalAccessChoices, type AirportAccessChoice, type TerminalAccessChoices,
 } from "./meet-greet";
 import { BUSINESS_CLASS_MAX_PASSENGERS, GROUP_PASSENGER_MAX, MAX_PASSENGERS } from "./passenger-limits";
+import { normaliseJourneyAddressLabel } from "./journey-address-label";
 import { matchServedAirportCode } from "./served-airports";
 import type { ShortNoticeBookingRecord } from "./short-notice-booking";
 import { parseLondonLocalDateTime } from "./uk-time";
@@ -79,6 +80,8 @@ export type RecommendationEnquiry = {
   groupVehicleRequested?: boolean;
   /** Things the customer added in words that may need a vehicle or an extra charge. Owner only. */
   requests: string[];
+  /** The quote linked to this request is for a different trip, so nothing was taken from it. */
+  linkedQuoteDiffers?: boolean;
   /** A price the customer has already been given (short notice: the card is held for it). */
   customerPriceGbp?: number;
   /** Set when this enquiry must not be priced (paid, closed, cancelled). */
@@ -153,7 +156,7 @@ export function enquiryFromBespoke(r: BespokeQuoteRecord): RecommendationEnquiry
           date: leg.date, time: leg.time, returnJourney: false,
         });
       }
-      if (legs.length > 1) notes.push("Each journey is priced on its own, so no return discount is included.");
+      if (legs.length > 1) notes.push("Each journey is priced on its own, with no return discount. To give one, set your own price.");
     }
     return {
       source: "bespoke", reference: r.reference, category: "golf", journeys,
@@ -247,20 +250,32 @@ function enquiryFromBooking(
 
 /**
  * Website requests (request-only journeys, 7-seater, long distance, Business Class under the instant distance).
- * The request itself holds no airport access or child seat choice. Its linked quote does when one was saved,
- * and is used only while it describes the same journey.
+ * The request itself holds no airport access or child seat choice. Its linked quote does when one was saved.
+ * It is used only if it is the same trip in every detail that matters. If the owner has since offered something
+ * different, what the customer first asked for is used instead, on the same condition.
  */
 export function enquiryFromBookingJob(job: BookingJobRecord, linked: A2aQuoteRequestRecord | null = null): RecommendationEnquiry {
-  const same = (a: unknown, b: unknown) => text(a).toLowerCase() === text(b).toLowerCase();
-  const q = linked?.booking;
-  const usable = q && same(q.pickupLabel, job.pickupLabel) && same(q.dropoffLabel, job.dropoffLabel) && Boolean(q.returnJourney) === Boolean(job.returnJourney);
-  const { terminalAccessChoices, terminalAccessVisits, airportAccessOption, outboundAirportAccessOption, returnAirportAccessOption, outboundExpressDropOffSelected, returnExpressDropOffSelected, expressDropOffSelected, childSeats, childSeatNotes, suitcasesExact } = usable ? q : ({} as Partial<PaidBookingDetails>);
+  const key = (v: unknown) => text(v).toLowerCase();
+  const place = (v: unknown) => key(normaliseJourneyAddressLabel(text(v)));
+  const sameTrip = (q: PaidBookingDetails) =>
+    place(q.pickupLabel) === place(job.pickupLabel) && place(q.dropoffLabel) === place(job.dropoffLabel) &&
+    // Only compared when both sides saved one: the quote form doesn't keep them.
+    (!q.pickupPlaceId || !job.pickupPlaceId || q.pickupPlaceId === job.pickupPlaceId) &&
+    (!q.dropoffPlaceId || !job.dropoffPlaceId || q.dropoffPlaceId === job.dropoffPlaceId) &&
+    text(q.tripDate) === text(job.tripDate) && text(q.tripTime) === text(job.tripTime) &&
+    Boolean(q.returnJourney) === Boolean(job.returnJourney) &&
+    (!job.returnJourney || (text(q.returnDate) === text(job.returnDate) && text(q.returnTime) === text(job.returnTime))) &&
+    Number(q.passengers) === Number(job.passengers) && Number(q.suitcases) === Number(job.suitcases) &&
+    recommendationVehicleFromLabel(q.vehicle) === recommendationVehicleFromLabel(job.vehicle);
+  const q = [linked?.booking, linked?.originalBooking].find((b) => b && sameTrip(b));
+  const { terminalAccessChoices, terminalAccessVisits, airportAccessOption, outboundAirportAccessOption, returnAirportAccessOption, outboundExpressDropOffSelected, returnExpressDropOffSelected, expressDropOffSelected, childSeats, childSeatNotes, suitcasesExact } = q ?? ({} as Partial<PaidBookingDetails>);
   const e = enquiryFromBooking("website_request", job.id, {
     ...job, flightNumber: job.flightNumber ?? "", returnDate: job.returnDate ?? "", returnTime: job.returnTime ?? "",
     terminalAccessChoices, terminalAccessVisits, airportAccessOption, outboundAirportAccessOption, returnAirportAccessOption, outboundExpressDropOffSelected, returnExpressDropOffSelected, expressDropOffSelected, childSeats, childSeatNotes, suitcasesExact,
   });
   return {
     ...e,
+    ...(linked && !q ? { linkedQuoteDiffers: true } : {}),
     requests: [...e.requests, ...[text(job.message)].filter(Boolean)],
     ...(job.status === "awaiting_payment" ? {} : { closedReason: "This request is paid or cancelled. Its price is not recalculated." }),
   };
@@ -407,6 +422,9 @@ export type FareDecisionEntry = {
   /** Server-made digests (no customer details): the enquiry, and the priced result with its checks. */
   enquiryDigest: string;
   resultDigest: string;
+  /** Exactly what was approved (details, choices, settings, result, checks), and the owner's settings on their own. */
+  revision: string;
+  settingsDigest: string;
   overrides: RecommendationOverrides;
   /** Fare per journey when the decision was made (no customer details). */
   journeys: Array<{ key: string; label: string; fareGbp: number }>;
@@ -431,7 +449,7 @@ export function fareDifference(recommendedGbp: number, sellingGbp: number): { gb
 
 export type FareDecisionInput = {
   action: FareDecisionAction; expectedVersion: number; sellingFareGbp?: unknown; reason?: unknown;
-  recommendedFareGbp: number; pricingVersion: number; enquiryDigest: string; resultDigest: string; overrides: RecommendationOverrides;
+  recommendedFareGbp: number; pricingVersion: number; enquiryDigest: string; resultDigest: string; revision: string; settingsDigest: string; overrides: RecommendationOverrides;
   journeys: FareDecisionEntry["journeys"];
   /** True when something is left out of the recommendation (for example extra stops). */
   incompleteFare: boolean;
@@ -461,7 +479,7 @@ export function applyFareDecision(
     at: now.toISOString(), action: input.action, recommendedFareGbp: input.recommendedFareGbp, sellingFareGbp: selling,
     differenceGbp: diff?.gbp ?? null, differencePercent: diff?.percent ?? null, ...(reason ? { reason } : {}),
     pricingVersion: input.pricingVersion,
-    enquiryDigest: input.enquiryDigest, resultDigest: input.resultDigest, overrides: input.overrides, journeys: input.journeys,
+    enquiryDigest: input.enquiryDigest, resultDigest: input.resultDigest, revision: input.revision, settingsDigest: input.settingsDigest, overrides: input.overrides, journeys: input.journeys,
   };
   return {
     ok: true,
@@ -474,7 +492,11 @@ export function applyFareDecision(
 
 export type FareDecisionState = "none" | "current" | "details_changed" | "no_fare" | "fare_changed" | "basis_changed";
 
-/** The saved price is always kept. Anything but "current" means: look at it again before using it. */
+/**
+ * The saved price is always kept. Anything but "current" means: look at it again before using it.
+ * "current" means the same details, fare, charges, rates and checks when worked out again with today's settings.
+ * It does not mean the settings are untouched: fareDecisionSettingsMoved says that separately.
+ */
 export function fareDecisionState(
   record: FareDecisionRecord | null,
   now: { enquiryDigest: string; resultDigest: string | null; recommendedFareGbp: number | null },
@@ -486,4 +508,9 @@ export function fareDecisionState(
   if (Math.round(c.recommendedFareGbp * 100) !== Math.round(now.recommendedFareGbp * 100)) return "fare_changed";
   // Same total, but a charge, rate, route or warning behind it is different.
   return c.resultDigest === now.resultDigest ? "current" : "basis_changed";
+}
+
+/** The owner's settings have been edited since, even though this fare came out the same in every part. */
+export function fareDecisionSettingsMoved(record: FareDecisionRecord | null, settingsDigest: string | null): boolean {
+  return Boolean(record?.current && settingsDigest && record.current.settingsDigest !== settingsDigest);
 }

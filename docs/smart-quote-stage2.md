@@ -51,6 +51,12 @@ calculator (some airport-to-airport journeys), the card shows the calculator's o
   charge and every warning. Saving needs the digest he was shown, and it is worked out again then.
 - **Never overwritten, never shown as current when it isn't.** If the details, the fare, or anything behind an unchanged
   fare moves, or there is no fare now, his price stays and the card asks him to check it.
+- **What "current" means:** worked out again with today's settings, the details, fare, charges, rates and checks are all the
+  same. It does not mean the settings are untouched. The approved revision is kept with the price, and if he has edited
+  his settings since, the card says so beside it.
+- **Read again before saving.** The enquiry is loaded once more just before the save; a change or a payment stops it. A
+  change in the last instant can still slip past, because the enquiry and the private price are separate records. Nothing
+  uses this price yet, and the next opening would show it. **Stage 3 must check and save in the quotation's own record.**
 - **Old choices don't hide new details.** If the customer's details change, his earlier vehicle, passenger and luggage
   choices are cleared, not reused.
 - **Goes when switched off.** An open dashboard asks again on focus and every half minute, and takes the cards down.
@@ -60,10 +66,15 @@ calculator (some airport-to-airport journeys), the card shows the calculator's o
   can't be measured. One failed journey means no total.
 - **Drive from home:** the existing resolver's own answer is used (charged, really zero, exempt, switched off, failed).
   A failure means no fare. The base, miles and addresses never leave the server.
+- **Offers:** a live offer switches the return discount off. If that can't be confirmed, a return gets no fare. The website
+  keeps the discount in that case, unchanged.
+- **Linked quotes:** airport access, child seats and luggage notes are taken from a request's linked quote only if addresses,
+  dates, times, passengers, luggage and vehicle all match. Otherwise nothing is copied and the card asks him to check.
 - **Put to the owner, with a tick:** airport access the customer never chose, a group vehicle request, a different vehicle
   or party size from the one requested, golf bags, child seats and anything else the customer wrote.
 - **Reasons only for what was charged.** A higher rate is explained only on a leg where the calculator's own per-leg fares
-  prove it was added, and only when exactly one rule explains it. Changing the price hides the suggested wording.
+  prove it was added, and only when exactly one rule explains it. Any event or venue rate, listed or typed by hand, is
+  questioned and gets no wording unless it is clearly the customer's own event (same name, or their venue that day or night). Changing the price hides the suggested wording.
 
 ## Pricing questions for the owner
 
@@ -115,11 +126,18 @@ About the same as one website quote per journey. Event, Business Class and golf 
 tap. Address lookups use the existing Google key, so they count towards its usage. An open dashboard with a card on it
 also makes one small status request every half minute.
 
+## Before it is ever switched on
+
+1. Owner approval to merge and, separately, to switch on. Merging to `main` deploys the Worker and the website.
+2. A run on isolated staging with the real flag and real owner and driver keys, using made-up enquiries of every kind.
+3. A look at it on the owner's own iPhone.
+4. #1213 and #1216 checked again on whatever `main` is by then.
+
 ## Known limits
 
 - Settings are read from key-value storage, which can serve a copy up to about a minute old in another location. The
-  website has the same limit. The revision still protects a save made against an older copy once the new one is visible.
-- If the promotions database can't be read, the website keeps the return discount, and so does the card.
+  website has the same limit, so "today's settings" is not a promise of the very latest edit. The revision still protects a save made against an older copy once the new one is visible.
 - Request forms that don't save an airport access choice leave it unknown. The card asks; the forms are unchanged.
 - A long golf trip makes several lookups. If any fails, the card asks to try again.
-- Safari's engine is tested with iPhone profiles in GitHub, not on a real iPhone.
+- Safari's engine is tested with iPhone profiles in GitHub, not on a real iPhone. The cards were also
+  looked at in WebKit (`docs/smart-quote-stage2/webkit-cards.png`).

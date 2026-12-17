@@ -40,7 +40,7 @@ export type FareRecommendationView = {
   overrides: RecommendationOverrides;
   /** The customer's details changed, so the owner's earlier choices were not reused. */
   choicesDropped: boolean;
-  decision: { version: number; current: FareDecisionEntry | null; state: FareDecisionState };
+  decision: { version: number; current: FareDecisionEntry | null; state: FareDecisionState; settingsMoved: boolean };
 };
 
 export class FareRecommendationError extends Error {

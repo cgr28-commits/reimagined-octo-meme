@@ -26,6 +26,7 @@ import {
   enquiryFromShortNotice,
   enquiryIdentity,
   fareDecisionKey,
+  fareDecisionSettingsMoved,
   fareDecisionState,
   fareDifference,
   parseRecommendationOverrides,
@@ -43,7 +44,7 @@ import {
   type ResolvedRecommendationParty,
 } from "../shared/fare-recommendation";
 import { roundGbp } from "../shared/gbp";
-import { airportVisitKey, listTerminalAccessVisits, quoteAirportAccessCharges, quoteOptionalMeetGreet } from "../shared/meet-greet";
+import { airportVisitKey, listTerminalAccessVisits, quoteAirportAccessCharges, quoteOptionalMeetGreet, type AirportAccessChoice } from "../shared/meet-greet";
 import { resolvePaymentAirportContextFromAddresses } from "../shared/open-website-payment-fares";
 import { ownerPricingEngineOptions } from "../shared/owner-pricing-config";
 import { postcodeJourneyLegs } from "../shared/postcode-pricing";
@@ -61,6 +62,7 @@ import { driverAuthStatus, ownerAuthorized } from "./driver-auth";
 import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv } from "./main-quote-pricing";
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
 import type { StoredOwnerPricingSettings } from "./owner-pricing-store";
+import { getPromoSettings, promoDb } from "./promo-store";
 import { withQuoteInternals, type QuoteCalculateInternals } from "./quote-handlers";
 import { getShortNoticeByReference } from "./short-notice-store";
 
@@ -83,6 +85,8 @@ const VEHICLE_TYPE: Record<RecommendationVehicle, string> = {
   seven_seater: MINIBUS_VEHICLE,
   business: EXECUTIVE_VEHICLE,
 };
+
+const ACCESS_LABEL: Record<AirportAccessChoice, string> = { free: "free area", express: "Express access", "meet-greet": "Meet & Greet" };
 
 export type FareLine = { label: string; value: string };
 export type RecommendedJourney = {
@@ -108,6 +112,8 @@ export type RecommendedJourney = {
   legs: Array<PremiumLeg & { leg: "outbound" | "return" | "single"; surchargeGbp: number | null } & LegPremium>;
   /** Airport visits priced as the free area only because nobody has said otherwise. */
   accessUnknown: string[];
+  /** Choices the customer did make that the owner's single option replaced. */
+  accessReplaced: string[];
 };
 
 export type FareRecommendation = {
@@ -134,6 +140,8 @@ export type FareRecommendation = {
   enquiryDigest: string;
   /** The priced result and its checks. Null when there is no fare. */
   resultDigest: string | null;
+  /** The owner's own settings (not the events list, which changes most days). Null when they weren't read. */
+  settingsDigest: string | null;
   /** Enquiry, choices, settings, result and checks together. Needed to save, and checked again then. */
   revision: string | null;
 };
@@ -220,16 +228,25 @@ async function priceJourney(
     returnChoice: single ?? e.access.back ?? "free",
   });
   const accessUnknown: string[] = [];
-  if (!single) {
-    for (const v of listTerminalAccessVisits({ ...c, returnJourney: j.returnJourney })) {
-      const pickup = v.service === "pick-up";
-      if (pickup && executive) continue; // Meet & Greet is part of Business Class.
-      if (!e.access.visits[airportVisitKey(v)] && !(v.leg === "return" ? e.access.back : e.access.outbound)) {
-        accessUnknown.push(`${j.returnJourney ? `${v.leg} ` : ""}${pickup ? "collection" : "drop-off"} at ${v.airportCode === "BFS" ? "Belfast International" : "Belfast City"}`);
-      }
+  const accessReplaced: string[] = [];
+  const accessFor = (where: string, chosen: AirportAccessChoice | null | undefined, pickup: boolean) => {
+    if (!chosen) {
+      if (!single) accessUnknown.push(where);
+      return;
     }
-    if (!executive && matchServedAirportCode(j.pickup) === "DUB" && !e.access.outbound) accessUnknown.push("optional Meet & Greet at Dublin Airport");
+    // Meet & Greet isn't sold on a drop-off, so there it is priced as the free area.
+    const now = single === "meet-greet" && !pickup ? "free" : single;
+    if (now && now !== chosen) accessReplaced.push(`${where}, ${ACCESS_LABEL[chosen]}`);
+  };
+  for (const v of listTerminalAccessVisits({ ...c, returnJourney: j.returnJourney })) {
+    const pickup = v.service === "pick-up";
+    if (pickup && executive) continue; // Meet & Greet is part of Business Class.
+    accessFor(
+      `${j.returnJourney ? `${v.leg} ` : ""}${pickup ? "collection" : "drop-off"} at ${v.airportCode === "BFS" ? "Belfast International" : "Belfast City"}`,
+      e.access.visits[airportVisitKey(v)] ?? (v.leg === "return" ? e.access.back : e.access.outbound), pickup,
+    );
   }
+  if (!executive && matchServedAirportCode(j.pickup) === "DUB") accessFor("optional Meet & Greet at Dublin Airport", e.access.outbound, true);
   const dublinMeetGreet = quoteOptionalMeetGreet({
     selected: matchServedAirportCode(j.pickup) === "DUB" && (single ?? e.access.outbound) === "meet-greet",
     pickupAirportCode: matchServedAirportCode(j.pickup), fees: pricing.meetGreet, included: executive,
@@ -322,7 +339,7 @@ async function priceJourney(
       routeMiles: diagnostics.routeMiles ?? null,
       routeMinutes: diagnostics.routeDurationMinutes == null ? null : Math.round(diagnostics.routeDurationMinutes),
       calculatorFareGbp: quote.amount, airportAccessGbp: accessGbp, roundingGbp: adjustment,
-      farePerVehicleGbp: payable, fareGbp: roundGbp(payable * party.vehicleCount), lines, legs, accessUnknown,
+      farePerVehicleGbp: payable, fareGbp: roundGbp(payable * party.vehicleCount), lines, legs, accessUnknown, accessReplaced,
     },
   };
 }
@@ -357,7 +374,7 @@ export async function recommendFare(
     journeys: [], recommendedFareGbp: null, incompleteFare: false,
     customerPrice: e.customerPriceGbp === undefined ? null : { gbp: e.customerPriceGbp, differenceGbp: null, differencePercent: null },
     decisionAllowed: false, premiumWording: null, pricingVersion: null, pricingUpdatedAt: null,
-    enquiryDigest, resultDigest: null, revision: null,
+    enquiryDigest, resultDigest: null, settingsDigest: null, revision: null,
   };
   if (e.closedReason) return { ...base, status: "not_applicable", reason: e.closedReason };
 
@@ -373,6 +390,16 @@ export async function recommendFare(
   // The store answers with the built-in prices when it can't read the owner's. Never recommend from those.
   const unreadable: RecommendationIssue[] = [{ code: "settings_unreadable", message: "Your pricing settings or listed events couldn't be read. Try again in a moment." }];
   if (readFailed || pricing.updatedAt === new Date(0).toISOString()) return { ...withSettings, missing: unreadable };
+
+  // A live offer switches the return discount off. The website keeps the discount when it can't tell; a return
+  // recommended that way could be too low, so here "can't tell" is not "no offer".
+  if (pricing.returnDiscount.rate > 0 && e.journeys.some((j) => j.returnJourney)) {
+    const db = promoDb(env as Parameters<typeof promoDb>[0]);
+    const offer = db ? await getPromoSettings(db).then((p) => (p.enabled ? "on" : "off"), () => "unknown") : "off";
+    if (offer !== "off") {
+      return { ...withSettings, missing: [{ code: "offer_unknown", message: "Whether a promotional offer is running couldn't be confirmed, so the return discount may not apply. Try again in a moment." }] };
+    }
+  }
 
   const journeys: RecommendedJourney[] = [];
   const failed: RecommendationIssue[] = [];
@@ -406,6 +433,13 @@ export async function recommendFare(
   if (unknownAccess.length) {
     checks.push({ code: "airport_access", confirm: true, message: `The customer hasn't said which airport access they want: ${unknownAccess.join(", ")}. No charge is included for it. Choose an option below${e.source === "short_notice" ? "" : ", or tick to price it as free"}.` });
   }
+  const replaced = journeys.flatMap((j) => j.accessReplaced.map((v) => (journeys.length > 1 ? `${j.label} ${v}` : v)));
+  if (replaced.length) {
+    checks.push({ code: "access_changed", confirm: true, message: `You chose ${ACCESS_LABEL[o.airportAccess!]} for every airport visit. That replaces what the customer asked for: ${replaced.join("; ")}.` });
+  }
+  if (e.linkedQuoteDiffers) {
+    checks.push({ code: "linked_quote", confirm: true, message: "The quote linked to this request is for different details, so its airport access, child seats and luggage notes weren't used. Check it." });
+  }
   if (e.groupVehicleRequested && party.vehicle !== "seven_seater") {
     checks.push({ code: "group_vehicle", confirm: true, message: `${e.category === "golf" ? "This group may need" : "The customer asked for"} a group or 7-seater vehicle. This fare is for ${party.vehicleCount > 1 ? `${party.vehicleCount} × ` : party.vehicle === "estate" ? "an " : "a "}${RECOMMENDATION_VEHICLE_LABELS[party.vehicle]}.` });
   }
@@ -421,14 +455,24 @@ export async function recommendFare(
   const events = pricing.eventVenuePickups ?? [];
   let ordinaryVenueRate = false;
   let unexplainedPremium = false;
-  const sameEvent = (name: string) => e.event && name.trim().toLowerCase() === e.event.title.trim().toLowerCase();
+  // The customer's own event: the same name for a listed one, or their venue that day or night for a rule typed by hand.
+  const words = (v: string) => ` ${v.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+  const ownEvent = (leg: RecommendedJourney["legs"][number]) => {
+    if (!e.event) return false;
+    if (leg.eventName) return leg.eventName.trim().toLowerCase() === e.event.title.trim().toLowerCase();
+    const days = (Date.parse(`${leg.date}T00:00:00Z`) - Date.parse(`${e.event.date}T00:00:00Z`)) / 86_400_000;
+    const venue = words(e.event.venue);
+    return venue.trim() !== "" && (days === 0 || (days === 1 && leg.time < "06:00")) && [leg.pickup, leg.dropoff].some((a) => words(a).includes(venue));
+  };
   for (const j of journeys) {
     for (const leg of j.legs) {
-      if (leg.eventName && leg.premium && !sameEvent(leg.eventName)) {
+      if (leg.premium?.kind === "event" && !ownEvent(leg)) {
         ordinaryVenueRate = true;
         checks.push({
           code: "venue_rate", confirm: true, journeyKey: j.key,
-          message: `A ${Math.round(leg.rate * 100)}% event collection rate was added because ${leg.pickup.split(",")[0]} is listed for "${leg.eventName}" that day. Check the customer is coming from that event.`,
+          message: leg.eventName
+            ? `A ${Math.round(leg.rate * 100)}% event collection rate was added because ${leg.pickup.split(",")[0]} is listed for "${leg.eventName}" that day. Check the customer is coming from that event.`
+            : `A ${Math.round(leg.rate * 100)}% rate was added by your "${leg.premium.ruleName}" venue rule. Check this journey is for that event.`,
         });
       }
       if (leg.surchargeGbp === null && leg.rate > leg.normalRate) unexplainedPremium = true;
@@ -452,6 +496,7 @@ export async function recommendFare(
   const resultDigest = await sha256Hex(canonicalJson({ party, journeys, checks, total }));
   return {
     ...withSettings, status: "ready", journeys, checks, recommendedFareGbp: total, resultDigest,
+    settingsDigest: await sha256Hex(canonicalJson({ ...pricing, eventVenuePickups: undefined })),
     revision: await sha256Hex(canonicalJson({ enquiryDigest, choices: o, settings: await sha256Hex(settingsText), resultDigest })),
     incompleteFare: Boolean(o.priceWithoutStops && e.stops.length),
     notes: [...e.notes, ...(party.vehicleCount > 1 ? [`Each journey is priced for ${party.vehicleCount} vehicles.`] : [])],
@@ -541,7 +586,7 @@ export async function handleFareRecommendationRoute(
   const recommendation = await recommendFare(enquiry, inputs, env, request, now);
   const view = (record: FareDecisionRecord | null) => ({
     ok: true, recommendation, overrides: inputs, choicesDropped,
-    decision: { version: record?.version ?? 0, current: record?.current ?? null, state: fareDecisionState(record, recommendation) },
+    decision: { version: record?.version ?? 0, current: record?.current ?? null, state: fareDecisionState(record, recommendation), settingsMoved: fareDecisionSettingsMoved(record, recommendation.settingsDigest) },
   });
   if (sub !== "decision") return respond(view(saved));
 
@@ -562,10 +607,15 @@ export async function handleFareRecommendationRoute(
       return respond({ error: "Tick each check before saving your price.", code: "checks_open", ...view(saved), ok: false }, 409);
     }
   }
+  // Look at the enquiry once more, just before saving: it may have changed while the fare was being worked out.
+  const latest = action === "clear" ? enquiry : await loadEnquiry(env, source, reference);
+  if (!latest || latest.closedReason || (await sha256Hex(enquiryIdentity(latest))) !== digest) {
+    return respond({ error: "The customer's details changed while you were saving. Check them again.", code: "fare_changed", ...view(saved), ok: false }, 409);
+  }
   const result = await decisionStore<{ ok: boolean; code?: string; error?: string; decision: FareDecisionRecord | null }>(env, key, "apply", {
     action, expectedVersion: Number(body.expectedVersion ?? -1), sellingFareGbp: body.sellingFareGbp, reason: body.reason,
     recommendedFareGbp: recommendation.recommendedFareGbp ?? saved?.current?.recommendedFareGbp ?? 0, pricingVersion: recommendation.pricingVersion ?? 0,
-    enquiryDigest: digest, resultDigest: recommendation.resultDigest ?? "", overrides: inputs,
+    enquiryDigest: digest, resultDigest: recommendation.resultDigest ?? "", revision: recommendation.revision ?? "", settingsDigest: recommendation.settingsDigest ?? "", overrides: inputs,
     journeys: recommendation.journeys.map((j) => ({ key: j.key, label: j.label, fareGbp: j.fareGbp })),
     incompleteFare: recommendation.incompleteFare,
   });
