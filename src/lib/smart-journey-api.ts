@@ -168,6 +168,11 @@ export type SjCorridorPilot = {
   settings: { enabled: boolean; emergencyStop: boolean; towns: SjCorridorTown[]; extraCostsGbp: number; updatedAt: string | null };
   pilotLive: boolean;
   offersLive?: boolean;
+  /**
+   * The emergency stop as the reservation ledger holds it (one place, the same everywhere at once).
+   * verified false: it could not be read just now, and pilot fares are refused until it can be.
+   */
+  central?: { verified: boolean; stopped: boolean | null; atMs: number | null };
   coverage?: { belfastSide: string[]; dublinSide: string[]; notIncluded: string[]; townsPartlyCovered: string[]; rules: string[] };
 };
 export type SjCorridorReport = {
