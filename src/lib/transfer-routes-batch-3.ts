@@ -14,7 +14,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
     metaDescription:
       "Private taxi from Newtownards to Belfast International Airport. Fixed-price Aldergrove transfer with flight monitoring and online booking today.",
     intro:
-      "Belfast International is the inland airport booking from Newtownards, used when the ticket is Aldergrove rather than the nearer City Airport. My Airport Taxi NI reserves a driver for the pickup, so a 06:00 check-in does not depend on a car being free in The Square. The quote box already has Belfast International selected. Add the street in Scrabo, Movilla, Conlig or Donaghadee and the calculator returns the fixed price for that pin. Most town departures leave on the A20 through Dundonald, cross Belfast and join the M2 toward Aldergrove. Donaghadee starts on the A48 before that A20, so it is not the same mapped start as a house under Scrabo. Conlig sits on the A21 and should be entered as Conlig. Book ahead of check-in when the M2 is busy. If we collect you on the way home, share the flight number. We monitor arrivals where possible, and airport pickups include complimentary waiting. WhatsApp can confirm luggage. A return can be added on the same form.",
+      "Belfast International is the inland airport booking from Newtownards, used when the ticket is Aldergrove rather than the nearer City Airport. My Airport Taxi NI reserves a driver for the pickup, so a 06:00 check-in does not depend on a car being free in The Square. The quote box already has Belfast International selected. Add the street in Scrabo, Movilla, Conlig or Donaghadee, your travel date, time, passengers and suitcases, and the calculator returns the fixed price. Most town departures leave on the A20 through Dundonald, cross Belfast and join the M2 toward Aldergrove. Donaghadee starts on the A48 before that A20, so it is not the same mapped start as a house under Scrabo. Conlig sits on the A21 and should be entered as Conlig. Book ahead of check-in when the M2 is busy. If we collect you on the way home, share the flight number. We monitor arrivals where possible, and airport pickups include complimentary waiting. WhatsApp can confirm luggage. A return can be added on the same form.",
     journeyInfo: `Newtownards to Belfast International usually follows the A20 through Dundonald, then the M2 toward Aldergrove. Donaghadee joins from the A48 first. ${TRAFFIC}`,
     goingToAirport:
       "We collect door to door from your Newtownards address and drive you to Belfast International. Book in advance so the pickup sits ahead of check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -28,7 +28,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Newtownards to Belfast International Airport?",
         answer:
-          "The quote box on this page already has Belfast International selected. Enter Scrabo, Movilla, Conlig or Donaghadee — Donaghadee starts on the A48 before the A20, so we do not publish one Newtownards–Aldergrove fare.",
+          "The quote box on this page already has Belfast International selected. Enter Scrabo, Movilla, Conlig or Donaghadee with your travel date, time, passengers and suitcases — Donaghadee starts on the A48 before the A20, so we do not publish one Newtownards–Aldergrove fare.",
       },
       {
         question: "How long does Newtownards to Belfast International take?",
@@ -53,7 +53,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
       {
         question: "Can I book this Newtownards transfer online?",
         answer:
-          "Yes. Complete the quote on this page and pay securely online where an instant fare is shown.",
+          "Yes. Complete the quote on this page with your pickup, travel date, time, passengers and suitcases, and pay securely online where an instant fare is shown.",
       },
     ],
   },
@@ -66,7 +66,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
     metaDescription:
       "Taxi from Newtownards to George Best Belfast City Airport. Fixed-price A20 transfer, online booking and flight monitoring from your Ards street.",
     intro:
-      "George Best Belfast City Airport is usually the nearer Belfast terminal from Newtownards, because the A20 already points toward east Belfast and the Sydenham side of the city. This page is only that journey. Aldergrove and Dublin have their own Newtownards routes. The quote box has Belfast City Airport selected; you add the pickup and the rest of the booking. Movilla and Scrabo leave through the town onto the A20. Conlig comes in from the A21 first, so a Conlig address should not be written as Bangor. Donaghadee is the longer Ards start, on the A48 before you join the A20. We still reserve the car. City Airport can be a short-haul or business flight, and a last-minute rank car is a poor plan when the A20 through Dundonald is busy. We monitor the flight where possible when we collect you at the airport, with up to 60 minutes complimentary waiting on that pickup. Add a return if you want both legs. The mapped time appears after the address, because the A20 does not behave the same at 07:00 and at midday.",
+      "George Best Belfast City Airport is usually the nearer Belfast terminal from Newtownards, because the A20 already points toward east Belfast and the Sydenham side of the city. This page is only that journey. Aldergrove and Dublin have their own Newtownards routes. The quote box has Belfast City Airport selected; you add the pickup, travel date, time, passengers and suitcases. Movilla and Scrabo leave through the town onto the A20. Conlig comes in from the A21 first, so a Conlig address should not be written as Bangor. Donaghadee is the longer Ards start, on the A48 before you join the A20. We still reserve the car. City Airport can be a short-haul or business flight, and a last-minute rank car is a poor plan when the A20 through Dundonald is busy. We monitor the flight where possible when we collect you at the airport, with up to 60 minutes complimentary waiting on that pickup. Add a return if you want both legs. The mapped time appears after the address, because the A20 does not behave the same at 07:00 and at midday.",
     journeyInfo: `Newtownards to Belfast City Airport usually follows the A20 through Dundonald toward the Sydenham side of the city. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door collection from Newtownards, booked so the drop-off sits before check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -80,7 +80,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Newtownards to Belfast City Airport?",
         answer:
-          "Use the quote tool on this page. City Airport is already selected. Scrabo leaves on the A20; Donaghadee starts on the A48, so we do not print one Ards fare.",
+          "Use the quote tool on this page with your pickup address, travel date, time, passengers and suitcases. City Airport is already selected. Scrabo leaves on the A20; Donaghadee starts on the A48, so we do not print one Ards fare.",
       },
       {
         question: "How long is Newtownards to Belfast City Airport?",
@@ -118,7 +118,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
     metaDescription:
       "Pre-book a Newtownards to Dublin Airport taxi. Fixed-price cross-border transfer with flight monitoring and included tolls. Quote your street online.",
     intro:
-      "Dublin Airport from Newtownards is a full cross-border booking, not a local hop along the A20. The Ards start is still real: you leave Newtownards, come through Dundonald and Belfast, then take the A1/M1 south. Applicable M1 tolls are included on Dublin Airport fares, as they are on our other Dublin pages. The quote on this page already selects Dublin Airport. Enter the Newtownards, Conlig or Donaghadee street and you see the live fixed price for that address. Early Dublin departures are a common reason to book the night before. Tell us the terminal when you know it. We monitor Dublin flights where possible, with up to 60 minutes complimentary waiting on airport pickups. A return can be booked together if you want the same arrangement back to the Ards. Donaghadee and Conlig change the start of the mapped route, which is why this page does not offer a single town-centre fare. WhatsApp is available if luggage or the terminal changes after you have booked.",
+      "Dublin Airport from Newtownards is a full cross-border booking, not a local hop along the A20. The Ards start is still real: you leave Newtownards, come through Dundonald and Belfast, then take the A1/M1 south. Applicable M1 tolls are included on Dublin Airport fares, as they are on our other Dublin pages. The quote on this page already selects Dublin Airport. Enter the Newtownards, Conlig or Donaghadee street, your travel date, time, passengers and suitcases, and you see the live fixed price. Early Dublin departures are a common reason to book the night before. Tell us the terminal when you know it. We monitor Dublin flights where possible, with up to 60 minutes complimentary waiting on airport pickups. A return can be booked together if you want the same arrangement back to the Ards. Donaghadee and Conlig change the start of the mapped route, which is why this page does not offer a single town-centre fare. WhatsApp is available if luggage or the terminal changes after you have booked.",
     journeyInfo: `Newtownards to Dublin Airport uses the A20 into Belfast, then the A1/M1 south. It is a longer reserved diary slot than either Belfast airport. ${TRAFFIC}`,
     goingToAirport:
       "We collect at your Newtownards door and drive you to Dublin Airport. Book far enough ahead of check-in for a cross-border run. The quote tool shows the mapped time for your street. Applicable tolls are included on Dublin Airport fares.",
@@ -132,7 +132,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Newtownards to Dublin Airport?",
         answer:
-          "Enter the Newtownards pickup in the quote tool — Dublin Airport is already selected. Applicable M1 tolls are included. Donaghadee and Conlig change the start, so we do not publish one Ards price.",
+          "Enter the Newtownards pickup in the quote tool, plus your travel date, time, passenger numbers and suitcases — Dublin Airport is already selected. Applicable M1 tolls are included. Donaghadee and Conlig change the start, so we do not publish one Ards price.",
       },
       {
         question: "How long does Newtownards to Dublin Airport take?",
@@ -184,7 +184,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Dundonald to Belfast International Airport?",
         answer:
-          "Belfast International is already selected in the quote box. Enter Ballybeen, the Ulster Hospital or Comber Road — those pins are not the same start on the A20, so there is no single Dundonald fare.",
+          "Belfast International is already selected in the quote box. Enter Ballybeen, the Ulster Hospital or Comber Road with your travel date, time, passengers and suitcases — those pins are not the same start on the A20, so there is no single Dundonald fare.",
       },
       {
         question: "How long does Dundonald to Belfast International take?",
@@ -222,7 +222,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
     metaDescription:
       "Private taxi from Dundonald to Belfast City Airport. Fixed-price transfer along the A20, with online booking and flight monitoring included.",
     intro:
-      "From Dundonald, George Best Belfast City Airport is the airport the A20 is already facing. The Upper Newtownards Road runs toward east Belfast and the Sydenham side of the city, which is why this page exists separately from the Aldergrove route. You still book it. A short-haul flight and a busy morning on the dual carriageway are a bad mix if the car is not reserved. The quote box has City Airport selected. Add Ballybeen, Tullycarnet, the hospital or a Knock address and the fixed price is for that street. Comber Road pickups should name Comber Road so they are not treated as Comber town. Gilnahirk is on the Belfast side of Dundonald and is a valid pickup when you enter it. If you are being collected at City Airport, we monitor the flight where possible once the flight number is on the booking, with up to 60 minutes complimentary waiting. A return to Dundonald can be added before you pay. WhatsApp remains the place to confirm a terminal or an extra bag.",
+      "From Dundonald, George Best Belfast City Airport is the airport the A20 is already facing. The Upper Newtownards Road runs toward east Belfast and the Sydenham side of the city, which is why this page exists separately from the Aldergrove route. You still book it. A short-haul flight and a busy morning on the dual carriageway are a bad mix if the car is not reserved. The quote box has City Airport selected. Add your Ballybeen, Tullycarnet, hospital or Knock address, travel date, time, passengers and suitcases for a fixed price from that street. Comber Road pickups should name Comber Road so they are not treated as Comber town. Gilnahirk is on the Belfast side of Dundonald and is a valid pickup when you enter it. If you are being collected at City Airport, we monitor the flight where possible once the flight number is on the booking, with up to 60 minutes complimentary waiting. A return to Dundonald can be added before you pay. WhatsApp remains the place to confirm a terminal or an extra bag.",
     journeyInfo: `Dundonald to Belfast City Airport follows the A20 toward east Belfast and the Sydenham side of the city. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door from Dundonald to Belfast City Airport, booked before check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -236,7 +236,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Dundonald to Belfast City Airport?",
         answer:
-          "Use the quote tool on this page, where City Airport is already selected. A Ballybeen street and an Ulster Hospital entrance are different pins, so we do not print one suburb fare.",
+          "Use the quote tool on this page, where City Airport is already selected, with your address, travel date, time, passengers and suitcases. A Ballybeen street and an Ulster Hospital entrance are different pins, so we do not print one suburb fare.",
       },
       {
         question: "How long is Dundonald to Belfast City Airport?",
@@ -274,7 +274,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
     metaDescription:
       "Book a Dundonald to Dublin Airport taxi. Fixed-price cross-border transfer with included tolls, flight monitoring and online booking from Dundonald.",
     intro:
-      "Dundonald is already on the Belfast side of Newtownards, but Dublin Airport is still a full cross-border day from this suburb. You leave the A20, cross the city and take the A1/M1 south. Applicable M1 tolls are included on the Dublin fare. The quote box on this page has Dublin Airport selected, so you only add the Dundonald street. Ballybeen and the Ulster Hospital are common early pickups for first-wave Dublin flights, and the hospital entrance should be in the address. Tullycarnet and Comber Road are not the same pin as Knock. Book the night before if the flight is an early departure. Tell us the Dublin terminal when you know it. We monitor the Dublin flight where possible, with up to 60 minutes complimentary waiting on that airport pickup. A return to Dundonald can be added on the form if both legs should be reserved together. This is not the City Airport page and not the Aldergrove page — those stay on their own Dundonald routes. WhatsApp can confirm luggage before an overnight pickup.",
+      "Dundonald is already on the Belfast side of Newtownards, but Dublin Airport is still a full cross-border day from this suburb. You leave the A20, cross the city and take the A1/M1 south. Applicable M1 tolls are included on the Dublin fare. The quote box on this page has Dublin Airport selected, so you only add the Dundonald street, travel date, time, passengers and suitcases. Ballybeen and the Ulster Hospital are common early pickups for first-wave Dublin flights, and the hospital entrance should be in the address. Tullycarnet and Comber Road are not the same pin as Knock. Book the night before if the flight is an early departure. Tell us the Dublin terminal when you know it. We monitor the Dublin flight where possible, with up to 60 minutes complimentary waiting on that airport pickup. A return to Dundonald can be added on the form if both legs should be reserved together. This is not the City Airport page and not the Aldergrove page — those stay on their own Dundonald routes. WhatsApp can confirm luggage before an overnight pickup.",
     journeyInfo: `Dundonald to Dublin Airport leaves the A20, crosses Belfast and continues on the A1/M1. It is a longer reserved slot than either Belfast airport. ${TRAFFIC}`,
     goingToAirport:
       "We collect at your Dundonald door and drive you to Dublin Airport. Allow a cross-border booking ahead of check-in. Applicable tolls are included on Dublin Airport fares. The quote tool shows the mapped time for your street.",
@@ -288,7 +288,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Dundonald to Dublin Airport?",
         answer:
-          "Dublin Airport is already selected. Enter the Dundonald street in the quote tool. Applicable M1 tolls are included. A hospital entrance and a Ballybeen street are not one shared fare.",
+          "Dublin Airport is already selected. Enter the Dundonald street in the quote tool, with your date and time of travel, passengers and suitcases. Applicable M1 tolls are included. A hospital entrance and a Ballybeen street are not one shared fare.",
       },
       {
         question: "How long does Dundonald to Dublin Airport take?",
@@ -340,7 +340,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Comber to Belfast International Airport?",
         answer:
-          "The quote box already has Belfast International selected. Enter The Square, Killinchy or Moneyreagh — those starts are not one Comber pin, so we do not publish a single fare.",
+          "The quote box already has Belfast International selected. Enter The Square, Killinchy or Moneyreagh with your travel date, time, passengers and suitcases — those starts are not one Comber pin, so we do not publish a single fare.",
       },
       {
         question: "How long does Comber to Belfast International take?",
@@ -365,7 +365,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
       {
         question: "Can I book this Comber transfer online?",
         answer:
-          "Yes. Complete the quote on this page and pay securely online where an instant fare is shown.",
+          "Yes. Complete the quote on this page with your pickup, travel date, time, passengers and suitcases, and pay securely online where an instant fare is shown.",
       },
     ],
   },
@@ -378,7 +378,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
     metaDescription:
       "Taxi from Comber to George Best Belfast City Airport. Fixed-price A22 transfer with online booking and flight monitoring from your Comber street.",
     intro:
-      "Comber to Belfast City Airport uses the same A22 start as the Aldergrove run, then stays on the eastern side of Belfast toward Sydenham instead of turning west for the M2. That split is why the two Belfast airports are separate Comber pages. The quote box has City Airport selected. Add The Square, a Killinchy Road address, Moneyreagh or Ballygowan and the fixed price follows that pin. Moneyreagh sits toward Carryduff and should not be entered as a Carryduff roundabout pickup if the house is in Moneyreagh. We reserve the driver before travel day. Short-haul flights from City Airport still need that reservation when the A22 and Dundonald are busy. The inbound collection is monitored where possible, with up to 60 minutes complimentary waiting, once the flight number is included. Add a return if both legs should be on one form. WhatsApp can confirm the street if the lane name is easy to misread.",
+      "Comber to Belfast City Airport uses the same A22 start as the Aldergrove run, then stays on the eastern side of Belfast toward Sydenham instead of turning west for the M2. That split is why the two Belfast airports are separate Comber pages. The quote box has City Airport selected. Add The Square, a Killinchy Road address, Moneyreagh or Ballygowan, then your travel date, time, passengers and suitcases, for a fixed price from that address. Moneyreagh sits toward Carryduff and should not be entered as a Carryduff roundabout pickup if the house is in Moneyreagh. We reserve the driver before travel day. Short-haul flights from City Airport still need that reservation when the A22 and Dundonald are busy. The inbound collection is monitored where possible, with up to 60 minutes complimentary waiting, once the flight number is included. Add a return if both legs should be on one form. WhatsApp can confirm the street if the lane name is easy to misread.",
     journeyInfo: `Comber to Belfast City Airport follows the A22 toward Dundonald, then east Belfast and the Sydenham side rather than the M2. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door from Comber to Belfast City Airport, booked ahead of check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -392,7 +392,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Comber to Belfast City Airport?",
         answer:
-          "Use the quote tool on this page. City Airport is already selected. The Square and Moneyreagh are different starts on the way to Dundonald, so there is no single Comber fare.",
+          "Use the quote tool on this page with your pickup address, travel date, time, passengers and suitcases. City Airport is already selected. The Square and Moneyreagh are different starts on the way to Dundonald, so there is no single Comber fare.",
       },
       {
         question: "How long is Comber to Belfast City Airport?",
@@ -430,7 +430,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
     metaDescription:
       "Pre-book a Comber to Dublin Airport taxi. Fixed-price cross-border transfer from the A22, with included tolls and flight monitoring. Quote online.",
     intro:
-      "Dublin Airport from Comber is the long booking after you have left the lough. The A22 takes you toward Dundonald and Belfast, and the A1/M1 takes you south. Applicable M1 tolls are included on the Dublin fare. This is a reserved diary slot, not a local Comber hop, which is why early flights are booked the night before. The quote box already selects Dublin Airport. You enter The Square, Killinchy, Moneyreagh or Ballygowan and see the fixed price for that street. Killinchy adds the lanes south of town before the A22. Moneyreagh is the Carryduff side and should be spelled as Moneyreagh. Tell us the Dublin terminal when you know it. We monitor the Dublin flight where possible, with up to 60 minutes complimentary waiting on airport pickups. A return to Comber can be added on the same form. The Belfast airport pages stay separate if your ticket is City Airport or Aldergrove instead. WhatsApp can confirm a house name before an overnight start.",
+      "Dublin Airport from Comber is the long booking after you have left the lough. The A22 takes you toward Dundonald and Belfast, and the A1/M1 takes you south. Applicable M1 tolls are included on the Dublin fare. This is a reserved diary slot, not a local Comber hop, which is why early flights are booked the night before. The quote box already selects Dublin Airport. You enter The Square, Killinchy, Moneyreagh or Ballygowan, your travel date, time, passengers and suitcases, and see the fixed price. Killinchy adds the lanes south of town before the A22. Moneyreagh is the Carryduff side and should be spelled as Moneyreagh. Tell us the Dublin terminal when you know it. We monitor the Dublin flight where possible, with up to 60 minutes complimentary waiting on airport pickups. A return to Comber can be added on the same form. The Belfast airport pages stay separate if your ticket is City Airport or Aldergrove instead. WhatsApp can confirm a house name before an overnight start.",
     journeyInfo: `Comber to Dublin Airport uses the A22 toward Dundonald and Belfast, then the A1/M1 south. It is a longer reserved slot than either Belfast airport. ${TRAFFIC}`,
     goingToAirport:
       "We collect at your Comber door and drive you to Dublin Airport. Book far enough ahead of check-in for a cross-border run. Applicable tolls are included on Dublin Airport fares.",
@@ -444,7 +444,7 @@ const TRANSFER_ROUTE_BATCH_3A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Comber to Dublin Airport?",
         answer:
-          "Enter the Comber pickup in the quote tool — Dublin Airport is already selected. Applicable M1 tolls are included. Killinchy and Moneyreagh are not The Square, so we do not publish one town price.",
+          "Enter the Comber pickup in the quote tool, along with your travel date, time, passengers and suitcases — Dublin Airport is already selected. Applicable M1 tolls are included. Killinchy and Moneyreagh are not The Square, so we do not publish one town price.",
       },
       {
         question: "How long does Comber to Dublin Airport take?",

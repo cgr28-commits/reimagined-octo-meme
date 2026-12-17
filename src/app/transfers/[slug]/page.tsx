@@ -15,6 +15,7 @@ import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import { LANDING_WHY_BOOK } from "@/lib/landing-why-book";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { SITE } from "@/lib/data";
+import { DUBLIN_JOURNEY_LINKS } from "@/lib/dublin-journey-links";
 import {
   getTownHubByTownSlug,
   getTransferRoutePage,
@@ -147,16 +148,6 @@ export default async function TransferRoutePage({ params }: Props) {
         </p>
       ) : null}
       {page.slug === "belfast-to-dublin-airport" || page.slug === "dublin-airport-to-belfast" ? (
-        <p data-journey-switch className="mt-5">
-          <Link
-            href={isFromAirport ? "/transfers/dublin-to-belfast/" : "/transfers/belfast-to-dublin-city/"}
-            className="inline-flex min-h-11 items-center rounded-full border border-emerald/40 bg-emerald/10 px-4 text-sm font-semibold text-white"
-          >
-            {isFromAirport ? "Coming from Dublin city, not the airport?" : "Going to Dublin city, not the airport?"}
-          </Link>
-        </p>
-      ) : null}
-      {page.slug === "belfast-to-dublin-airport" || page.slug === "dublin-airport-to-belfast" ? (
         <div className="mt-5 rounded-2xl border border-emerald/30 bg-emerald/10 px-4 py-4">
           <p className="text-sm font-semibold text-white">Travelling for business?</p>
           <p className="mt-1 text-sm leading-relaxed text-white/75">
@@ -236,6 +227,7 @@ export default async function TransferRoutePage({ params }: Props) {
           {...(identity
             ? { heroBackground: identity.heroBackground, showRotatingCards: identity.showRotatingCards }
             : {})}
+          journeyLinks={DUBLIN_JOURNEY_LINKS[page.slug]}
           journey={{
             airportCode: page.airport.code,
             direction: page.direction,
@@ -316,7 +308,7 @@ export default async function TransferRoutePage({ params }: Props) {
                   <p className="text-navy">
                     <span className="block text-xs font-semibold uppercase tracking-wider text-navy/60">Fixed price</span>
                     <span className="text-3xl font-extrabold text-emerald">Instant quote</span>
-                    <span className="mt-1 block text-sm text-navy/70">Enter your address in the quote box for your exact price.</span>
+                    <span className="mt-1 block text-sm text-navy/70">Enter your address, travel date, time, passengers and suitcases in the quote box for your exact price.</span>
                   </p>
                 ) : null}
                 <GoogleReviewsBadge />
@@ -333,7 +325,7 @@ export default async function TransferRoutePage({ params }: Props) {
               <>
                 <p className="mt-4 text-lg leading-relaxed text-white/80">{quoteFirstLede}</p>
                 <p className="mt-3 text-base font-semibold text-emerald">
-                  Enter your address below for your exact fixed price.
+                  Enter your address, travel date, time, passengers and suitcases above for your exact fixed price.
                 </p>
               </>
             ) : (
@@ -362,7 +354,7 @@ export default async function TransferRoutePage({ params }: Props) {
             <h2 className="text-lg font-bold text-white">Vehicles, luggage and airport access</h2>
             <p className="mt-4 text-sm leading-relaxed text-white/65">
               Saloon and Estate carry up to 4 passengers; Business Class carries up to 3 passengers. For larger groups,
-              choose a 7 Seater Minibus when available. Enter all passengers and suitcases
+              choose a 7 Seater Minibus when available. Enter your travel date and time, all passengers and suitcases
               before choosing your vehicle; the quote shows the options and fixed fare.
             </p>
             <p className="mt-4 text-sm leading-relaxed text-white/65">
@@ -644,8 +636,8 @@ export default async function TransferRoutePage({ params }: Props) {
               </h2>
               <p className="mx-auto mt-3 max-w-lg text-sm leading-relaxed text-white/75">
                 {isFromAirport
-                  ? `${page.airport.shortName} is already selected as the pickup. Enter your ${page.town.name} address to see the current fixed price, or message us on WhatsApp.`
-                  : `${page.airport.shortName} is already selected in the quote box. Enter your ${page.town.name} address to see the current fixed price, or message us on WhatsApp.`}
+                  ? `${page.airport.shortName} is already selected as the pickup. Enter your ${page.town.name} address, travel date, flight arrival time, passengers and suitcases to see your fixed price, or message us on WhatsApp.`
+                  : `${page.airport.shortName} is already selected in the quote box. Enter your ${page.town.name} address, travel date, pickup time, passengers and suitcases to see your fixed price, or message us on WhatsApp.`}
               </p>
               <div className="flex justify-center">
                 <LandingCtaRow

@@ -71,10 +71,11 @@ export default function BelfastCruiseTerminalTransfersPage() {
         <HeroSlideshow
           heading={CRUISE_TERMINAL_H1}
           headingSubject="Belfast Cruise Terminal"
+          benefits="city"
           intro="Pre-booked, fixed-price transfers to and from Belfast Cruise Terminal — airports, hotels and onward journeys."
           journey={{
             bookingIntroduction:
-              "Enter Belfast Cruise Terminal as your pickup or destination to see your fixed price.",
+              "Enter Belfast Cruise Terminal as your pickup or destination, with your travel date, time, passengers and suitcases, to see your fixed price.",
           }}
         />
         <div className="mx-auto max-w-3xl px-4 pt-8 sm:px-6 lg:px-8">
@@ -90,7 +91,8 @@ export default function BelfastCruiseTerminalTransfersPage() {
             <LandingCtaRow whatsappMessage={CRUISE_TERMINAL_WHATSAPP_MESSAGE} />
             <p className="mt-4 text-sm text-white/55">
               Get your fixed price with the quote tool above — choose Belfast Cruise Terminal as
-              your pickup or destination. We confirm the exact meeting point at the terminal before
+              your pickup or destination, then add your travel date, time, passengers and
+              suitcases. We confirm the exact meeting point at the terminal before
               you travel. Prefer to talk it through?{" "}
               <Link href="/contact/" className="text-emerald hover:text-emerald-light">
                 Contact us

@@ -103,7 +103,7 @@ export const CRUISE_TERMINAL_FAQS = [
   {
     question: "Can I book a Belfast Cruise Terminal transfer to the airport?",
     answer:
-      "Yes. Enter Belfast Cruise Terminal and your airport in the quote tool for a fixed price to Belfast International, George Best Belfast City or Dublin Airport. Choose a pickup time that leaves a generous gap after disembarkation.",
+      "Yes. Enter Belfast Cruise Terminal and your airport, travel date, time, passengers and suitcases in the quote tool for a fixed price to Belfast International, George Best Belfast City or Dublin Airport. Choose a pickup time that leaves a generous gap after disembarkation.",
   },
   {
     question: "Do you offer private tours from the cruise port?",

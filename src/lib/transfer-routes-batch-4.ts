@@ -31,7 +31,7 @@ export const TRANSFER_ROUTE_BATCH_4: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Craigavon to Belfast International Airport?",
         answer:
-          "Enter your Portadown, Lurgan or Craigavon address in the quote box and you get the fixed price for that street before you book. Fares differ between the towns, so we price your exact pickup rather than one area fare.",
+          "Enter your Portadown, Lurgan or Craigavon address in the quote box, along with your travel date, time, passengers and suitcases, and you get the fixed price for that street before you book. Fares differ between the towns, so we price your exact pickup rather than one area fare.",
       },
       {
         question: "How long does Craigavon to Belfast International take?",
@@ -76,7 +76,7 @@ export const TRANSFER_ROUTE_BATCH_4: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Craigavon to Belfast City Airport?",
         answer:
-          "Put your Craigavon, Portadown or Lurgan address into the quote tool for the fixed price to Belfast City Airport. The fare is for your street, with the airport access charge included where it applies.",
+          "Put your Craigavon, Portadown or Lurgan address into the quote tool, with your travel date, pickup time, passengers and suitcases, for the fixed price to Belfast City Airport. The fare is for your street, with the airport access charge included where it applies.",
       },
       {
         question: "How long does Craigavon to Belfast City Airport take?",
@@ -107,7 +107,7 @@ export const TRANSFER_ROUTE_BATCH_4: TransferRouteContent[] = [
     metaDescription:
       "Book a private taxi from Craigavon, Portadown or Lurgan to Dublin Airport. Fixed-price A1/M1 transfer with applicable tolls included.",
     intro:
-      "Craigavon to Dublin Airport is a reserved long transfer south: from Portadown or Lurgan onto the A1 past Banbridge and Newry, across the border and down the M1 to the airport. My Airport Taxi NI quotes it as a Dublin Airport fare with applicable M1 tolls included, and this page already has Dublin Airport selected — you add your pickup street. First-wave Dublin flights mean very early starts from County Armagh, so the booking form accepts overnight pickup times. Tell us your terminal when you know it. Coming home from Dublin Airport to Craigavon? Book the collection here with your flight number; we monitor inbound flights where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. Enter the full address, because Portadown, Lurgan and the villages around them are priced from the exact street. Add a return to keep both directions on one booking, and message us on WhatsApp with any questions.",
+      "Craigavon to Dublin Airport is a reserved long transfer south: from Portadown or Lurgan onto the A1 past Banbridge and Newry, across the border and down the M1 to the airport. My Airport Taxi NI quotes it as a Dublin Airport fare with applicable M1 tolls included, and this page already has Dublin Airport selected — you add your pickup street, travel date, time, passengers and suitcases. First-wave Dublin flights mean very early starts from County Armagh, so the booking form accepts overnight pickup times. Tell us your terminal when you know it. Coming home from Dublin Airport to Craigavon? Book the collection here with your flight number; we monitor inbound flights where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. Enter the full address, because Portadown, Lurgan and the villages around them are priced from the exact street. Add a return to keep both directions on one booking, and message us on WhatsApp with any questions.",
     journeyInfo: `The A1 south past Banbridge and Newry, then the M1 in the Republic, is the usual line. Border-area and M50 traffic are the parts to allow for. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Portadown, Lurgan or anywhere around Craigavon and drive you to Dublin Airport. Book so the A1, the border crossing and the M1 sit well ahead of check-in. Applicable M1 tolls are included in your fixed fare.",
@@ -121,7 +121,7 @@ export const TRANSFER_ROUTE_BATCH_4: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Craigavon to Dublin Airport?",
         answer:
-          "Use the quote box with your Portadown, Lurgan or Craigavon address for the fixed Dublin Airport fare, including applicable M1 tolls. You see the price before you book.",
+          "Use the quote box with your Portadown, Lurgan or Craigavon address, travel date, time, passengers and suitcases for the fixed Dublin Airport fare, including applicable M1 tolls. You see the price before you book.",
       },
       {
         question: "How long does Craigavon to Dublin Airport take?",
