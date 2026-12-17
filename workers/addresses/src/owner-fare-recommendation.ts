@@ -103,6 +103,32 @@ function checkTrip(body: Record<string, unknown>): BookingJobRecord | null {
   } as BookingJobRecord;
 }
 
+/**
+ * The public calculator's answer to a customer, with no owner key, on this server. Marked as a comparison inside the
+ * Worker, which nothing in a public request can do. Only what the quote card needs to work out the price is passed on.
+ */
+async function websiteAnswer(trip: BookingJobRecord, env: FareRecommendationEnv): Promise<Record<string, unknown>> {
+  const own = withQuoteInternals({ ...env, ...(env.TRACKING_STORE ? { TRACKING_STORE: readOnlyStore(env.TRACKING_STORE) } : {}) }, { comparison: true });
+  const quote = await priceWithMainQuoteTool(
+    mainQuoteRequestBody({
+      pickupAddress: trip.pickupLabel, dropoffAddress: trip.dropoffLabel, pickupPlaceId: trip.pickupPlaceId, dropoffPlaceId: trip.dropoffPlaceId,
+      returnJourney: trip.returnJourney, outboundDate: trip.tripDate, outboundTime: trip.tripTime, returnDate: trip.returnDate, returnTime: trip.returnTime,
+      passengers: Number(trip.passengers), suitcases: Number(trip.suitcases),
+      ...(trip.vehicle === MINIBUS_VEHICLE ? { vehicleChoice: "Minibus" } : { vehicleType: String(trip.vehicle) }),
+    }),
+    own,
+  );
+  if (!quote.ok) return { ok: false, status: quote.status, reason: quote.reason, message: quote.message };
+  const p = quote.payload;
+  const d = (p.diagnostics ?? {}) as Record<string, unknown>;
+  return {
+    ok: true, amount: p.amount, vehicleType: p.vehicleType, returnJourney: p.returnJourney, journeyFareGbp: p.journeyFareGbp, airportFixedCostsGbp: p.airportFixedCostsGbp,
+    dublinTollsGbp: p.dublinTollsGbp, nightWeekendSurchargeGbp: p.nightWeekendSurchargeGbp, preserveBfsMinimumPence: p.preserveBfsMinimumPence,
+    outboundOneWayBeforeAccessGbp: p.outboundOneWayBeforeAccessGbp, returnOneWayBeforeAccessGbp: p.returnOneWayBeforeAccessGbp,
+    routeMiles: d.routeMiles, routeReused: d.routeReused,
+  };
+}
+
 const VEHICLE_TYPE: Record<RecommendationVehicle, string> = {
   saloon: SALOON_VEHICLE,
   estate: ESTATE_VEHICLE,
@@ -124,6 +150,10 @@ export type RecommendedJourney = {
   returnTime?: string;
   routeMiles: number | null;
   routeMinutes: number | null;
+  /** The route came from the calculator's 10-minute memory, not a look-up of its own. */
+  routeReused: boolean;
+  /** The fixed Derry corridor fare was used. */
+  corridorFare: boolean;
   /** Calculator figure before optional airport access and the website's final rounding. */
   calculatorFareGbp: number;
   airportAccessGbp: number;
@@ -205,6 +235,7 @@ async function priceJourney(
   pricing: LivePricing,
   env: MainQuoteEnv,
   request: Request,
+  comparison: boolean,
 ): Promise<PricedJourney> {
   const fail = (code: string, message: string): PricedJourney => ({
     ok: false,
@@ -224,7 +255,7 @@ async function priceJourney(
       }),
       includeOwnerFareBreakdown: true,
     },
-    withQuoteInternals(env ?? {}, { pricing, onDriveToPickup: (s) => { drive = s; } }),
+    withQuoteInternals(env ?? {}, { pricing, comparison, onDriveToPickup: (s) => { drive = s; } }),
     { forwardAuthFrom: request },
   );
   if (!quote.ok) return fail(quote.reason ?? "calculator_refused", quote.message);
@@ -296,7 +327,7 @@ async function priceJourney(
 
   const breakdown = quote.payload.ownerFareBreakdown as OwnerFareBreakdown | undefined;
   const engineSurcharge = quote.nightWeekendSurchargeGbp ?? 0;
-  const diagnostics = (quote.payload.diagnostics ?? {}) as { routeMiles?: number; routeDurationMinutes?: number };
+  const diagnostics = (quote.payload.diagnostics ?? {}) as { routeMiles?: number; routeDurationMinutes?: number; routeReused?: boolean };
   // Fixed postcode fares, resolved by the engine's own rule for the same address, vehicle and direction.
   const airportEnd = c.isAirportToAirport || !c.airportCode ? null : c.airportCode;
   const fixed = airportEnd
@@ -362,6 +393,7 @@ async function priceJourney(
       ...(j.returnJourney ? { returnDate: j.returnDate, returnTime: j.returnTime } : {}),
       routeMiles: diagnostics.routeMiles ?? null,
       routeMinutes: diagnostics.routeDurationMinutes == null ? null : Math.round(diagnostics.routeDurationMinutes),
+      routeReused: diagnostics.routeReused !== false, corridorFare: Boolean(measured?.corridorFareUsed),
       calculatorFareGbp: quote.amount, airportAccessGbp: accessGbp, roundingGbp: adjustment,
       farePerVehicleGbp: payable, fareGbp: roundGbp(payable * party.vehicleCount), lines, legs, accessUnknown, accessReplaced,
     },
@@ -389,6 +421,8 @@ export async function recommendFare(
   env: FareRecommendationEnv,
   request: Request,
   now = new Date(),
+  /** The comparison with the website: fresh look-ups, no quote log and no shadow record. */
+  comparison = false,
 ): Promise<FareRecommendation> {
   const enquiryDigest = await sha256Hex(enquiryIdentity(e));
   const hasAirportVisit = e.journeys.some((j) => [j.pickup, j.dropoff].some((a) => ["BFS", "BHD", "DUB"].includes(matchServedAirportCode(a) ?? "")));
@@ -428,7 +462,7 @@ export async function recommendFare(
   const journeys: RecommendedJourney[] = [];
   const failed: RecommendationIssue[] = [];
   for (const j of e.journeys) {
-    const r = await priceJourney(j, e, o, party, pricing, safeEnv, request);
+    const r = await priceJourney(j, e, o, party, pricing, safeEnv, request, comparison);
     if (r.ok) journeys.push(r.value);
     else failed.push(r.issue);
   }
@@ -517,7 +551,9 @@ export async function recommendFare(
   const total = roundGbp(journeys.reduce((s, j) => s + j.fareGbp, 0));
   const allLegs = journeys.flatMap((j) => j.legs.map((l) => ({ leg: l.leg, premium: l.premium })));
   const diff = e.customerPriceGbp === undefined ? null : fareDifference(e.customerPriceGbp, total);
-  const resultDigest = await sha256Hex(canonicalJson({ party, journeys, checks, total }));
+  // Whether a route was remembered says nothing about the fare, so it can't make a saved price look out of date.
+  const priced = journeys.map(({ routeReused: _routeReused, ...j }) => j);
+  const resultDigest = await sha256Hex(canonicalJson({ party, journeys: priced, checks, total }));
   return {
     ...withSettings, status: "ready", journeys, checks, recommendedFareGbp: total, resultDigest,
     settingsDigest: await sha256Hex(canonicalJson({ ...pricing, eventVenuePickups: undefined })),
@@ -589,10 +625,21 @@ export async function handleFareRecommendationRoute(
     const asked = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const trip = asked && typeof asked === "object" ? checkTrip(asked) : null;
     if (!trip) return respond({ error: "Enter a complete trip." }, 400);
-    const r = await recommendFare(enquiryFromBookingJob(trip), { airportAccess: "free" }, env, request, now);
+    // Both sides run here, one after the other, each with its own look-ups. Neither can write to storage.
+    const r = await recommendFare(enquiryFromBookingJob(trip), { airportAccess: "free" }, env, request, now, true);
+    const website = await websiteAnswer(trip, env);
+    const j = r.journeys[0];
     return respond({
-      ok: true, status: r.status, missing: r.missing, recommendedFareGbp: r.recommendedFareGbp, pricingVersion: r.pricingVersion,
-      journeys: r.journeys.map((j) => ({ calculatorFareGbp: j.calculatorFareGbp, routeMiles: j.routeMiles, lines: j.lines })),
+      ok: true, website,
+      recommended: !j || r.recommendedFareGbp === null
+        ? { ok: false, message: r.missing[0]?.message ?? r.reason ?? "No recommended fare." }
+        : {
+            ok: true, fareGbp: r.recommendedFareGbp, calculatorFareGbp: j.calculatorFareGbp, routeMiles: j.routeMiles, routeReused: j.routeReused, pricingVersion: r.pricingVersion,
+            used: {
+              event: j.legs.some((l) => l.premium?.kind === "event"), return: j.legs.length === 2, fixed: j.corridorFare,
+              minimum: j.lines.some((l) => l.label.startsWith("Airport minimum fare uplift")),
+            },
+          },
     });
   }
   if (!env.TRACKING_STORE || !env.BESPOKE_QUOTE_COORDINATOR) return respond({ error: "Storage is not configured" }, 503);

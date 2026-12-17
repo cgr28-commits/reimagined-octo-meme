@@ -130,10 +130,27 @@ also makes one small status request every half minute.
 
 `OWNER_FARE_RECOMMENDATIONS` has three positions: `"0"` off, `"check"`, `"1"` on. At `"check"` the feature is still off: no
 enquiry is read, no card is shown and nothing can be saved. One owner-only panel appears under Enquiries, "Check recommended
-fares against the website". It prices 12 trips between public places on the live server. The recommended fare goes first, so it
-does its own address and route look-ups. The website is then asked as a customer's browser asks it, with no owner key.
-A match needs the same price to the penny and the same mileage. A failed look-up counts as not matched. Vehicles the owner
-prices on request have no website price, and the panel says so.
+fares against the website". It prices 15 trips between public places on the live server, including a return, a fixed Derry
+fare, an airport minimum fare and the last concert night at 01:00 (that one drops off once the night has passed).
+
+The server works out both sides. The recommended fare goes through the feature's own code. The website's price goes through
+`handleQuoteCalculateRequest`, the public calculator, with no owner key. The panel then turns that answer into the amount
+payable with `buildOpenWebsiteFareBreakdown`, the quote card's own function, with free airport access.
+
+**Match** needs all of these: the same final price and the same price before rounding, to the penny; a real mileage on both
+sides, and the same one; the vehicle and journey type asked for; a route measured afresh on both sides; and, where a trip is there to
+test a rule, that rule used. Anything else is **Failed**: a refusal, no answer, a server error, another vehicle, a missing mileage.
+Only Business Class and the 7-seater can be **Not compared**, and only when the website says it needs a personal quote. Those
+fares are never called verified. The check passes only when nothing failed and every saloon and estate trip matched, so a
+trip can't drop out of the count.
+
+**Routes.** The website remembers a route for 10 minutes, and a drive from home for longer. The check reads neither and fills
+neither: each side looks up its own addresses, route and drive from home. Customers' quotes use both as before. Both sides still
+use the same map services and the same calculator code, so this proves the feature agrees with the website. It
+doesn't prove the maps or the owner's price settings are right.
+
+**Records.** The check makes no quote log, no Smart Journey shadow record and no drive-charge count, and its storage is read-only.
+That is switched by an in-process option (`withQuoteInternals`). Nothing in a public request can set it.
 
 Each position is a separate owner decision. Going from `"0"` to `"check"` and to `"1"` are one-line changes, each undone the same way.
 
@@ -146,7 +163,7 @@ price and mileage.
 1. Owner approval to merge and, separately, to switch on. Merging to `main` deploys the Worker and the website.
 2. A run on isolated staging with the real flag and real owner and driver keys, using made-up enquiries of every kind.
 3. A look at it on the owner's own iPhone.
-4. The comparison above on the live server, at `"check"`, with every priced trip matching.
+4. The comparison above on the live server, at `"check"`, showing "Check passed".
 5. #1213 and #1216 checked again on whatever `main` is by then.
 
 ## Known limits

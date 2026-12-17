@@ -13,7 +13,7 @@ import type { BespokeQuoteRecord } from "../shared/bespoke-quote";
 import { createBespokeQuoteRecord, toBespokeQuotePublicView, validateBespokeQuoteRequest } from "../shared/bespoke-quote";
 import { bookingJobKey, type BookingJobRecord } from "../shared/booking-job";
 import { applyFareDecision, enquiryFromBespoke, enquiryFromBookingJob, enquiryIdentity, fareDecisionKey, parseRecommendationOverrides, resolveRecommendationInputs } from "../shared/fare-recommendation";
-import { type OwnerPricingSettings } from "../shared/owner-pricing-config";
+import { toPublicOwnerPricingConfig, type OwnerPricingSettings } from "../shared/owner-pricing-config";
 import { calculateUniversalJourneyFareGbp } from "../shared/universal-distance-pricing";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import { explainLegPremium, lateEventCollection, RETURN_ONLY_FESTIVE_WORDING, suggestPremiumWording } from "../src/lib/premium-explanation";
@@ -21,6 +21,8 @@ import { tripSurchargeRate } from "../src/lib/point-to-point-premium";
 import { ESTATE_VEHICLE, EXECUTIVE_VEHICLE, MINIBUS_VEHICLE, SALOON_VEHICLE } from "../src/lib/vehicle-selection";
 import { belfastEventFixture } from "./fare-recommendation-fixtures";
 import { applyBelfastEventAction, createBelfastEvent } from "../shared/belfast-events";
+import { fareCheckTrips } from "../src/components/OwnerFareCheck";
+import { getSmartOpsState } from "../workers/addresses/src/smart-ops-store";
 import { handleCreateA2aQuoteRequest } from "../workers/addresses/src/a2a-quote-handlers";
 import { createBookingJobFromSubmission } from "../workers/addresses/src/booking-job-handlers";
 import {
@@ -1056,47 +1058,164 @@ async function main() {
     writes.length = 0;
     doActions.length = 0;
     const back = { returnDate: "2027-01-18", returnTime: "08:00" };
-    for (const [patch, vehicle] of [[{}, SALOON_VEHICLE], [{ pickup: DUB, dropoff: CH, vehicle: "estate" }, ESTATE_VEHICLE], [back, SALOON_VEHICLE], [{ dropoff: "The Mall, Armagh", date: "2026-12-26" }, SALOON_VEHICLE]] as const) {
+    for (const [patch, vehicle, returning] of [[{}, SALOON_VEHICLE, false], [{ pickup: DUB, dropoff: CH, vehicle: "estate" }, ESTATE_VEHICLE, false], [back, SALOON_VEHICLE, true], [{ dropoff: "The Mall, Armagh", date: "2026-12-26" }, SALOON_VEHICLE, false]] as const) {
       const t = { ...trip, ...patch };
       const r = (await call(C, t)).body;
       const site = await websitePrice({ ...t, vehicle } as never);
-      assert.equal(r.status, "ready", JSON.stringify(r.missing));
-      assert.deepEqual([r.journeys[0].calculatorFareGbp, r.recommendedFareGbp], [site.calculator, site.payable]);
+      assert.equal(r.recommended.ok, true, JSON.stringify(r));
+      assert.deepEqual([r.recommended.calculatorFareGbp, r.recommended.fareGbp, r.website.amount], [site.calculator, site.payable, site.calculator]);
+      assert.deepEqual([r.website.vehicleType, r.website.returnJourney, r.recommended.used.return], [vehicle, returning, returning]);
+      assert.deepEqual([r.recommended.routeReused, r.website.routeReused], [false, false]);
+      assert.ok(!("quoteReceipt" in r.website) && !/receipt|positioning|"base"/i.test(JSON.stringify(r)), "no payable receipt and no drive-from-home figures");
     }
     assert.deepEqual(doActions, [], "no enquiry or saved price is opened");
-    assert.deepEqual(writes.filter((k) => /fare|decision|job/i.test(k)), []);
+    for (const vehicle of ["business", "seven_seater"]) assert.equal((await call(C, { ...trip, vehicle })).body.website.reason, "personal_quote_required");
     world.routesDown = true;
     world.clock += 60 * 60_000;
-    assert.equal((await call(C, trip)).body.recommendedFareGbp, null, "no fare when the route can't be measured");
+    const down = (await call(C, trip)).body;
+    assert.deepEqual([down.recommended.ok, down.website.ok], [false, false], "no fare on either side when the route can't be measured");
     world.routesDown = false;
     world.clock += 60 * 60_000;
     env.OWNER_FARE_RECOMMENDATIONS = "1";
     assert.equal((await call(C)).status, 200);
   });
 
-  await check("the dashboard's comparison: its own look-ups first, no owner key to the website, and no false match", async () => {
+  await check("R3-3: both sides look up their own route and drive from home, and leave the website's memory alone", async () => {
+    saveSettings(settings());
+    const trip = { pickup: CH, dropoff: DUB, date: "2027-01-14", time: "10:00", passengers: 2, suitcases: 2, vehicle: "saloon" };
+    const asCustomer = async () => (await call("/quote/calculate", { pickupAddress: CH, dropoffAddress: DUB, returnJourney: false, journeyMode: "one-way", outboundDate: trip.date, outboundTime: trip.time, returnDate: "", returnTime: "", passengers: 2, suitcases: 2, vehicleType: SALOON_VEHICLE, quoteProtocol: "optional-terminal-access-v4" }, {})).body;
+    const first = await asCustomer(); // a customer fills the website's 10-minute route memory
+    world.roadFactor = 2;
+    const before = calls.route;
+    const r = (await call("/owner/fare-recommendation/check", trip)).body;
+    assert.equal(calls.route - before, 4, "two passenger routes and two drives from home, none remembered");
+    for (const side of [r.recommended, r.website]) assert.ok(Math.abs(side.routeMiles - first.diagnostics.routeMiles * 2) < 0.2 && side.routeReused === false);
+    assert.equal(r.recommended.calculatorFareGbp, r.website.amount, "the drive from home is new on both sides too");
+    const again = await asCustomer();
+    assert.deepEqual([again.amount, again.diagnostics.routeMiles, again.diagnostics.routeReused], [first.amount, first.diagnostics.routeMiles, true], "the customer's remembered route is untouched");
+    assert.equal(calls.route - before, 4, "and normal public caching still works");
+    world.roadFactor = 1;
+    // A trip nobody has priced yet isn't left in the memory by the comparison.
+    const fresh = { ...trip, pickup: "The Mall, Armagh" };
+    await call("/owner/fare-recommendation/check", fresh);
+    const n = calls.route;
+    await websitePrice({ pickup: fresh.pickup, dropoff: DUB, date: trip.date, time: trip.time, passengers: 2, suitcases: 2, vehicle: SALOON_VEHICLE });
+    assert.ok(calls.route > n, "the next customer still gets a look-up of their own");
+  });
+
+  await check("R3-4: with shadow mode on, a customer's quote is recorded and a comparison is not; no request can ask for that", async () => {
+    saveSettings(settings());
+    const settle = () => new Promise((r) => setTimeout(r, 60));
+    const LOG = "smart-ops:shadow-log";
+    const shadow = () => (JSON.parse(data.get(LOG) ?? "[]") as unknown[]).length;
+    await settle(); // let records from the quotes above finish
+    data.delete(LOG); // it keeps 40 at most, so count from empty
+    const trip = { pickup: CH, dropoff: DUB, date: "2027-01-14", time: "10:00", passengers: 2, suitcases: 2, vehicle: "saloon" };
+    const quote = { pickupAddress: CH, dropoffAddress: DUB, returnJourney: false, journeyMode: "one-way", outboundDate: trip.date, outboundTime: trip.time, returnDate: "", returnTime: "", passengers: 2, suitcases: 2, vehicleType: SALOON_VEHICLE, quoteProtocol: "optional-terminal-access-v4" };
+    assert.equal((await getSmartOpsState(kv as never)).config.flags.shadowMode, true, "shadow mode is on");
+    const logs: string[] = [];
+    const log = console.log;
+    console.log = (...a: unknown[]) => void logs.push(a.join(" "));
+    const quotes = () => logs.filter((l) => l.includes("quote_calculate")).length;
+    await call("/quote/calculate", quote, {});
+    await settle();
+    const [records, logged] = [shadow(), quotes()];
+    const everything = JSON.stringify([...data.entries()].sort());
+    writes.length = 0;
+    const answer = (await call("/owner/fare-recommendation/check", trip)).body;
+    await settle();
+    const [after, loggedAfter, wrote, same] = [shadow(), quotes(), [...writes], JSON.stringify([...data.entries()].sort()) === everything];
+    // A customer can't switch recording or caching off for themselves.
+    for (const extra of [{ comparison: true }, { internals: { comparison: true } }, { synthetic: true }]) await call("/quote/calculate", { ...quote, ...extra }, { "X-Comparison": "1", comparison: "true" });
+    await settle();
+    const [tried, triedLogs] = [shadow(), quotes()];
+    console.log = log;
+    assert.equal(answer.website.ok, true);
+    assert.deepEqual([records, logged], [1, 1], "the customer's quote is recorded and logged as before");
+    assert.deepEqual([after, loggedAfter, wrote, same], [records, logged, [], true], "the comparison adds nothing");
+    assert.deepEqual([tried, triedLogs], [records + 3, logged + 3]);
+  });
+
+  await check("R3-1, R3-2: a pass needs the final price, the raw price, the mileage, the vehicle and the route to agree", async () => {
+    const { judgeFareCheck, summariseFareCheck } = await import("../src/lib/fare-recommendation-api");
+    const pricing = toPublicOwnerPricingConfig(settings());
+    const trip = { from: CH, to: DUB, vehicle: "saloon" as const, date: "2027-01-14", time: "10:00" };
+    const good = () => ({
+      recommended: { ok: true, fareGbp: 268, calculatorFareGbp: 267.8, routeMiles: 98.6, routeReused: false, used: {} } as Json,
+      website: { ok: true, amount: 267.8, vehicleType: SALOON_VEHICLE, returnJourney: false, journeyFareGbp: 263.8, airportFixedCostsGbp: 4, routeMiles: 98.6, routeReused: false } as Json,
+    });
+    const judge = (change: (a: ReturnType<typeof good>) => void, t: Json = {}) => { const a = good(); change(a); return judgeFareCheck({ ...trip, ...t } as never, a as never, pricing); };
+    assert.deepEqual(judge(() => {}), { outcome: "pass", reasons: [], recommended: { gbp: 268, miles: 98.6 }, website: { gbp: 268, miles: 98.6 } });
+    const fails: Array<[string, (a: ReturnType<typeof good>) => void, RegExp]> = [
+      ["only the final recommended price is wrong", (a) => { a.recommended.fareGbp = 233; }, /final prices differ/],
+      ["only the fare before rounding is wrong", (a) => { a.recommended.calculatorFareGbp = 267.9; }, /before rounding/],
+      ["different mileage", (a) => { a.website.routeMiles = 98.7; }, /mileages differ/],
+      ["no mileage on both sides", (a) => { delete a.recommended.routeMiles; delete a.website.routeMiles; }, /no mileage.*no mileage/],
+      ["mileage null on both sides", (a) => { a.recommended.routeMiles = null; a.website.routeMiles = null; }, /no mileage/],
+      ["mileage not a number on both sides", (a) => { a.recommended.routeMiles = NaN; a.website.routeMiles = NaN; }, /no mileage/],
+      ["remembered route, recommended", (a) => { a.recommended.routeReused = true; }, /reused/],
+      ["route origin not stated", (a) => { delete a.recommended.routeReused; delete a.website.routeReused; }, /reused/],
+      ["another vehicle", (a) => { a.website.vehicleType = ESTATE_VEHICLE; }, /different vehicle/],
+      ["priced as a return", (a) => { a.website.returnJourney = true; }, /journey type/],
+      ["no recommended fare", (a) => { a.recommended = { ok: false, message: "No route" }; }, /No route/],
+      ["a saloon refused as a personal quote", (a) => { a.website = { ok: false, reason: "personal_quote_required", message: "Ask us" }; }, /gave no price: Ask us/],
+      ["no website answer", (a) => { delete (a as Json).website; }, /gave no price/],
+      ["website error", (a) => { a.website = { ok: false, status: 503, message: "Down" }; }, /Down/],
+    ];
+    for (const [name, change, why] of fails) { const r = judge(change); assert.equal(r.outcome, "fail", name); assert.match(r.reasons.join(" "), why, name); }
+    for (const tests of ["event", "return", "fixed", "minimum"]) {
+      assert.equal(judge(() => {}, { tests }).outcome, "fail", `${tests} was not used`);
+      assert.equal(judge((a) => { a.recommended.used[tests] = true; }, { tests }).outcome, "pass");
+    }
+    // Pence are kept only where the quote card keeps them.
+    assert.equal(judge((a) => { a.website.preserveBfsMinimumPence = true; a.recommended.fareGbp = 267.8; }).outcome, "pass");
+    assert.equal(judge((a) => { a.website.preserveBfsMinimumPence = true; }).outcome, "fail");
+    for (const vehicle of ["business", "seven_seater"]) {
+      const refuse = (a: ReturnType<typeof good>) => { a.website = { ok: false, reason: "personal_quote_required" }; };
+      assert.equal(judge(refuse, { vehicle }).outcome, "not_comparable");
+      assert.equal(judge((a) => { a.website = { ok: false, reason: "routing_unavailable" }; }, { vehicle }).outcome, "fail", "any other refusal is a failure");
+      assert.equal(judge((a) => { refuse(a); a.recommended = { ok: false }; }, { vehicle }).outcome, "fail");
+    }
+    // The gate.
+    const trips = fareCheckTrips(new Date("2026-12-17T09:00:00Z"));
+    assert.equal(trips.length, 15);
+    assert.deepEqual(trips.map((t) => t.tests).filter(Boolean).sort(), ["event", "fixed", "minimum", "return"]);
+    assert.equal(fareCheckTrips(new Date("2027-08-23T09:00:00Z")).length, 14, "the concert trip goes once it is over");
+    const all = trips.map((t) => ({ outcome: ["business", "seven_seater"].includes(t.vehicle) ? "not_comparable" : "pass", reasons: [], recommended: null, website: null })) as never[];
+    assert.deepEqual(summariseFareCheck(trips, all), { passed: 13, failed: 0, notComparable: 2, expected: 13, ok: true });
+    const one = (i: number, outcome: string) => summariseFareCheck(trips, all.map((r, n) => (n === i ? { ...(r as Json), outcome } : r)) as never);
+    assert.deepEqual(one(0, "fail"), { passed: 12, failed: 1, notComparable: 2, expected: 13, ok: false });
+    assert.equal(one(0, "not_comparable").ok, false, "an excluded saloon never shrinks the target");
+    assert.deepEqual(summariseFareCheck(trips, all.slice(0, 12)), { passed: 12, failed: 3, notComparable: 0, expected: 13, ok: false }, "unanswered trips are failures");
+    assert.equal(summariseFareCheck([], []).ok, false);
+  });
+
+  await check("the panel's own requests: real address search, owner key only to the private route, and every fault is a failure", async () => {
     const { checkFareAgainstWebsite } = await import("../src/lib/fare-recommendation-api");
     const inner = globalThis.fetch;
     const seen: Array<[string, boolean]> = [];
-    let site: Json = { ok: true, amount: 267.8, diagnostics: { routeMiles: 98.6 } };
+    const answers: Record<string, () => Response> = {
+      "/addresses": () => Response.json({ suggestions: [{ id: "p1", address: "x" }], address: "Belfast City Hall, Donegall Square N, Belfast" }),
+      "/pricing/public": () => Response.json({ config: toPublicOwnerPricingConfig(settings()) }),
+      "/owner/fare-recommendation/check": () => Response.json({ ok: true, recommended: { ok: true, fareGbp: 268, calculatorFareGbp: 267.8, routeMiles: 98.6, routeReused: false, used: {} }, website: { ok: true, amount: 267.8, vehicleType: SALOON_VEHICLE, returnJourney: false, journeyFareGbp: 263.8, airportFixedCostsGbp: 4, routeMiles: 98.6, routeReused: false } }),
+    };
     globalThis.fetch = (async (input: string, init?: RequestInit) => {
-      const u = new URL(String(input), "https://worker.test");
-      seen.push([u.pathname, new Headers(init?.headers).has("X-Owner-Key")]);
-      if (u.pathname === "/addresses") return Response.json(u.searchParams.has("id") ? { address: "Belfast City Hall, Donegall Square N, Belfast" } : { suggestions: [{ id: "p1", address: "x" }] });
-      if (u.pathname.endsWith("/check")) { assert.equal(JSON.parse(String(init!.body)).pickupPlaceId, "p1"); return Response.json({ ok: true, recommendedFareGbp: 268, journeys: [{ calculatorFareGbp: 267.8, routeMiles: 98.6 }] }); }
-      return Response.json(site);
+      const path = new URL(String(input), "https://worker.test").pathname;
+      seen.push([path, new Headers(init?.headers).has("X-Owner-Key")]);
+      return answers[path]!();
     }) as typeof fetch;
     const trip = { from: "Belfast City Hall", to: "Dublin Airport (DUB)", vehicle: "saloon" as const, date: "2027-01-14", time: "10:00" };
-    assert.deepEqual(await checkFareAgainstWebsite("k", trip), { recommendedGbp: 268, recommendedMiles: 98.6, websiteGbp: 268, websiteMiles: 98.6, agrees: true });
-    assert.deepEqual(seen.slice(-2).map(([p, key]) => [p.split("/").pop(), key]), [["check", true], ["calculate", false]]);
-    site = { ok: true, amount: 267.9, diagnostics: { routeMiles: 98.6 } };
-    assert.equal((await checkFareAgainstWebsite("k", trip)).agrees, false, "10p out is different");
-    site = { ok: true, amount: 267.8, diagnostics: { routeMiles: 98.7 } };
-    assert.equal((await checkFareAgainstWebsite("k", trip)).agrees, false, "same price on different mileage is different");
-    site = { ok: false, reason: "personal_quote_required" };
-    assert.equal((await checkFareAgainstWebsite("k", trip)).agrees, null);
-    site = { ok: false, reason: "routing_unavailable", message: "No route" };
-    await assert.rejects(checkFareAgainstWebsite("k", trip), /No route/);
+    assert.equal((await checkFareAgainstWebsite("k", trip)).outcome, "pass");
+    assert.deepEqual(seen.filter(([, key]) => key).map(([p]) => p), ["/owner/fare-recommendation/check"]);
+    assert.ok(!seen.some(([p]) => p === "/quote/calculate"), "no customer quote request is made");
+    for (const path of Object.keys(answers)) {
+      const kept = answers[path]!;
+      for (const broken of [() => new Response("no", { status: 503 }), () => Response.json({}), () => { throw new Error("offline"); }]) {
+        answers[path] = broken;
+        assert.equal((await checkFareAgainstWebsite("k", trip)).outcome, "fail", path);
+      }
+      answers[path] = kept;
+    }
     globalThis.fetch = inner;
   });
 
