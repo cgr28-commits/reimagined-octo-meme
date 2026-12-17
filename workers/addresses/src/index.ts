@@ -5940,7 +5940,7 @@ export default {
           ])
         : { offer: null, reason: "invalid" };
       // Customers never see why there was no offer; the owner key (testing) does.
-      const sjOut = ownerAuthorized(request, env) ? { offer: found.offer, reason: found.reason } : { offer: found.offer };
+      const sjOut = ownerAuthorized(request, env) ? { offer: found.offer, reason: found.reason, timing: (found as { timing?: unknown }).timing ?? null } : { offer: found.offer };
       return new Response(JSON.stringify(sjOut), {
         status: 200,
         headers: { ...corsHeaders(origin), "Content-Type": "application/json", "Cache-Control": "no-store" },

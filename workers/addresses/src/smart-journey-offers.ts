@@ -33,7 +33,9 @@ import { bytesToBase64Url, base64UrlToBytes, hmacSha256, timingSafeEqual, verify
 import { resolveProtectedQuoteRoute } from "./quote-handlers";
 import { corridorEligibility, corridorPilotLive } from "../shared/smart-journey-corridor";
 import { readCorridorPilot, recordPilotOffer } from "./smart-journey-pilot";
-import { buildOwnerDiary, readPricing, smartJourneyActivated, type SmartJourneyDeps, type SmartJourneyEnv } from "./smart-journey-handlers";
+import { buildOwnerDiary, readPricing, routesFor, smartJourneyActivated, type SmartJourneyDeps, type SmartJourneyEnv } from "./smart-journey-handlers";
+import { budgetedRoutes, within, type RouteBudgetStats } from "./smart-journey-route-budget";
+import type { SjRouteProvider } from "../shared/smart-journey-core";
 import { reservationLedger } from "./booking-reservations-do";
 import { reservationsMode, type ReservationsEnv, type SmartJourneyClaim } from "./booking-reservations-wiring";
 import { OWNER_DRIVER } from "../shared/booking-occupancy";
@@ -175,6 +177,8 @@ export type OfferDeps = SmartJourneyDeps & {
   newOfferId?: () => string;
   /** Tests only: the corridor rule (production always uses corridorEligibility). */
   corridorEligibility?: typeof corridorEligibility;
+  /** Tests only: the road service behind the speed budget (production: the routing services). */
+  innerRoutes?: SjRouteProvider;
   /** Tests only: the owner's pricing settings (production reads the live settings). */
   ownerPricing?: () => Promise<{ specialDateFares?: unknown; eventVenuePickups?: unknown; christmas?: { enabled?: boolean; surchargeRate?: number; startMonthDay?: string; endMonthDay?: string } | null }>;
 };
@@ -214,7 +218,22 @@ export function shownTransferGbp(r: Pick<QuoteReceiptClaims, "transferAmountGbp"
   return r.preserveBfsMinimumPence ? Math.round(r.transferAmountGbp * 100) / 100 : roundCustomerPayableGbp(r.transferAmountGbp);
 }
 
-export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps = {}): Promise<{ offer: SjCustomerOffer | null; reason: string }> {
+/**
+ * Offer speed budget (17 Dec 2026). The normal quote is shown before this runs and never waits for it; these
+ * limits keep the optional offer quick, and anything slower simply means "no offer".
+ */
+export const SJ_OFFER_BUDGET = { locateMs: 2500, routesDeadlineMs: 3500, routeCallMs: 2500 } as const;
+export type SjOfferTiming = { totalMs: number; locateMs?: number; diaryMs?: number; matchMs?: number; routes?: RouteBudgetStats };
+
+export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps = {}): Promise<{ offer: SjCustomerOffer | null; reason: string; timing?: SjOfferTiming }> {
+  const t0 = Date.now();
+  const timing: SjOfferTiming = { totalMs: 0 };
+  const out = await findSmartJourneyOfferInner(env, quoteReceipt, deps, t0, timing);
+  timing.totalMs = Date.now() - t0;
+  return { ...out, timing };
+}
+
+async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps, t0: number, timing: SjOfferTiming): Promise<{ offer: SjCustomerOffer | null; reason: string }> {
   try {
     if (!(await offersLive(env))) return { offer: null, reason: "off" };
     const secret = env.QUOTE_RECEIPT_SECRET?.trim() ?? "";
@@ -229,7 +248,8 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
     if (!requestedMs || requestedMs - now.getTime() < SJ_SHORT_NOTICE_MS) return { offer: null, reason: "short_notice" };
 
     const journey = journeyOf(r);
-    const located = await (deps.locate ??
+    const tLocate = Date.now();
+    const located = await within((deps.locate ??
       (async (j: SjOfferJourney) => {
         const route = await resolveProtectedQuoteRoute({
           pickupAddress: j.pickupAddress,
@@ -240,8 +260,9 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
           getAddressApiKey: env.GETADDRESS_API_KEY,
         });
         return route?.pickup && route.dropoff ? { pickup: route.pickup, dropoff: route.dropoff } : null;
-      }))(journey);
-    if (!located) return { offer: null, reason: "not_located" };
+      }))(journey), SJ_OFFER_BUDGET.locateMs, null);
+    timing.locateMs = Date.now() - tLocate;
+    if (!located) return { offer: null, reason: Date.now() - tLocate >= SJ_OFFER_BUDGET.locateMs ? "locate_timeout" : "not_located" };
 
     // Belfast–Dublin pilot (17 Dec 2026): until the wider rollout, offers are made ONLY for one-way journeys with
     // one end in the Belfast area and the other in the Dublin area, in either direction. Everyone else gets the
@@ -266,8 +287,15 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
       type,
     };
     // The diary for the requested day (a shifted pickup never leaves the day's drives).
-    const [built, pricing] = await Promise.all([buildOwnerDiary(env, r.outboundDate, r.outboundDate, deps), readPricing(env.TRACKING_STORE)]);
+    // Road routes for customer offers: remembered between requests and time-boxed (see smart-journey-route-budget).
+    const routes = deps.routes ?? budgetedRoutes(deps.innerRoutes ?? routesFor({}), { store: env.TRACKING_STORE, deadlineAtMs: t0 + SJ_OFFER_BUDGET.routesDeadlineMs, perCallMs: SJ_OFFER_BUDGET.routeCallMs });
+    const tDiary = Date.now();
+    const [built, pricing] = await Promise.all([buildOwnerDiary(env, r.outboundDate, r.outboundDate, { ...deps, routes }), readPricing(env.TRACKING_STORE)]);
+    timing.diaryMs = Date.now() - tDiary;
+    const tMatch = Date.now();
     const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry, settings: built.settings, routes: built.routes, blocked: built.blocked });
+    timing.matchMs = Date.now() - tMatch;
+    if ("stats" in routes) timing.routes = (routes as { stats: RouteBudgetStats }).stats;
     if (result.enquiryBlockedReason) return { offer: null, reason: "blocked" };
 
     // The normal fare as the customer sees and pays it (whole pounds unless the fare keeps its pence).

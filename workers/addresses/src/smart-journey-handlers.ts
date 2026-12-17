@@ -239,7 +239,7 @@ async function blockedPeriods(store: KVNamespace, fromYmd: string, toYmd: string
   }
 }
 
-function routesFor(deps: SmartJourneyDeps): SjRouteProvider {
+export function routesFor(deps: SmartJourneyDeps): SjRouteProvider {
   if (deps.routes) return deps.routes;
   const live = createOsrmRouteProvider({
     headers: { "User-Agent": "MyAirportTaxiNI/1.0 (+https://www.myairporttaxini.co.uk/contact/)", Referer: "https://www.myairporttaxini.co.uk/" },
