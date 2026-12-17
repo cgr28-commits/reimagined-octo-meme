@@ -252,6 +252,33 @@ export async function enforceCustomerSmartAvailabilityGate(input: {
  * True when the time clashes with bookings already taken and the owner's booking-clash
  * setting takes it as a request to confirm (instead of blocking it). Fails closed to false.
  */
+/**
+ * Jobs another driver has ACCEPTED do not take the owner's own time (17 Dec 2026): without this, a booking
+ * given to another driver still sent the next customer for that time to the owner for approval. Only the
+ * requested day and the days either side are looked up. A failed lookup keeps the job (cautious).
+ */
+export async function withoutJobsAcceptedByOtherDrivers(store: KVNamespace, occupied: SmartOccupiedJob[], tripDate: string): Promise<SmartOccupiedJob[]> {
+  const days = new Set([addDaysYmd(tripDate, -1), tripDate, addDaysYmd(tripDate, 1)]);
+  const near = occupied.filter((j) => days.has(String(j.tripDate || "")));
+  const refs = [...new Set(near.map((j) => String(j.id || "").replace(/:return$/, "")).filter(Boolean))];
+  const elsewhere = new Set<string>();
+  for (const ref of refs.slice(0, 40)) {
+    try {
+      const { findTrackingJobsByPaymentReference } = await import("./tracking-store");
+      for (const t of await findTrackingJobsByPaymentReference(store, ref, [...days])) {
+        if (t.assignmentStatus === "accepted" && t.assignedDriverName?.trim()) elsewhere.add(`${ref}:${t.journeyLeg === "return" ? "return" : "outbound"}`);
+      }
+    } catch {
+      // keep the job
+    }
+  }
+  if (!elsewhere.size) return occupied;
+  return occupied.filter((j) => {
+    const ref = String(j.id || "").replace(/:return$/, "");
+    return !elsewhere.has(`${ref}:${j.leg === "return" ? "return" : "outbound"}`);
+  });
+}
+
 export async function bookingClashNeedsRequest(
   store: KVNamespace,
   booking: CustomerBookingAvailabilityInput,
@@ -270,7 +297,7 @@ export async function bookingClashNeedsRequest(
     const gate = decideCustomerSmartAvailabilityGate({
       enforce: true,
       booking,
-      occupied,
+      occupied: await withoutJobsAcceptedByOtherDrivers(store, occupied, tripDate),
       rules: state.rules,
       exceptions: state.exceptions,
       legacyPeriods: settings.unavailablePeriods,
