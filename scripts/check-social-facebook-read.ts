@@ -142,6 +142,14 @@ await test("anything beyond the approved list is refused and the key is never us
   const many = await fbOf({ debug: { scopes: [...TWO, "pages_manage_posts", "ads_management"] } });
   assert.deepEqual(many.fb.key?.refusedScopes, ["pages_manage_posts", "ads_management"]);
   assert.match(many.fb.message, /pages_manage_posts, ads_management, which aren’t on your approved list/);
+  // Something that isn't a permission name at all is refused, and its text is not repeated anywhere.
+  for (const odd of ["Pages Show List", "<b>pages_show_list</b>", "x".repeat(200), 42, null, { scope: "pages_show_list" }]) {
+    const strange = await fbOf({ debug: { scopes: [...TWO, odd] } });
+    assert.equal(strange.fb.state, "too-broad", String(odd));
+    assert.deepEqual(strange.fb.key?.refusedScopes, ["(unrecognised)"]);
+    assert.ok(!JSON.stringify(strange.fb).includes("<b>") && !JSON.stringify(strange.fb).includes("xxxx"));
+    debugOnly(strange.calls);
+  }
   // A permission Meta lists only in its second list is caught too.
   const hidden = await fbOf({ debug: { granular_scopes: [...only(), { scope: "pages_manage_posts", target_ids: [PAGE] }] } });
   assert.equal(hidden.fb.state, "too-broad");
@@ -187,6 +195,9 @@ await test("restricted to the one Page: any other Page, 'all Pages', or no confi
     [{ granular_scopes: undefined }, "too-broad", /didn’t confirm which Pages/],
     [{ granular_scopes: [{ scope: "pages_show_list", target_ids: [PAGE] }] }, "too-broad", /didn’t confirm which Pages/],
     [{ granular_scopes: only([]) }, "too-broad", /not given this Page/],
+    // Meta listing a permission twice: every entry must name this Page only.
+    [{ granular_scopes: [...only(), { scope: "pages_read_engagement", target_ids: [OTHER_PAGE] }] }, "too-broad", /also given 1 other Page/],
+    [{ granular_scopes: [...only(), { scope: "pages_show_list" }] }, "too-broad", /given all your Pages/],
   ];
   for (const [debug, state, words] of cases) {
     const { fb, calls } = await fbOf({ debug });

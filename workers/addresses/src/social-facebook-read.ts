@@ -104,6 +104,9 @@ function invalidReason(error: any): string {
 
 const list = (items: readonly string[]) => items.join(", ");
 const pageScoped = (scope: string) => scope.startsWith("pages_");
+/** A permission name as Meta writes them. Anything else is shown as a placeholder (and is refused: it is not on the list). */
+const UNRECOGNISED = "(unrecognised)";
+const permissionName = (value: unknown) => (typeof value === "string" && /^[a-z0-9_]{1,64}$/.test(value) ? value : UNRECOGNISED);
 
 type Verified = { ok: true; token: string; secret: string; pageId: string; status: ChannelStatus } | { ok: false; status: ChannelStatus };
 
@@ -125,11 +128,11 @@ export async function verifyFacebookKey(env: FacebookReadEnv, now: Date, fetchIm
     return refuse("error", `Couldn’t check the key with Meta: ${(e as Error).message}.`);
   }
   const granular: { scope: string; targets: string[] | null }[] = (Array.isArray(d.granular_scopes) ? d.granular_scopes : []).map((g: any) => ({
-    scope: String(g?.scope ?? ""),
+    scope: permissionName(g?.scope),
     targets: Array.isArray(g?.target_ids) ? g.target_ids.map(String) : null,
   }));
   // Everything the key carries, from both of Meta's lists.
-  const scopes = [...new Set<string>([...(Array.isArray(d.scopes) ? d.scopes.map(String) : []), ...granular.map((g) => g.scope)])].filter(Boolean);
+  const scopes = [...new Set<string>([...(Array.isArray(d.scopes) ? d.scopes.map(permissionName) : []), ...granular.map((g) => g.scope)])];
   const required = SOCIAL_CHANNELS.facebook.readScopes;
   const type = String(d.type ?? "unknown");
   const key = {
@@ -165,12 +168,15 @@ export async function verifyFacebookKey(env: FacebookReadEnv, now: Date, fetchIm
   if (key.missingScopes.length) return refuse("missing-permission", `The key is missing: ${list(key.missingScopes)}.`, key);
   // 5. The login behind the key was given this one Page, and Meta says so.
   for (const scope of scopes.filter(pageScoped)) {
-    const entry = granular.find((g) => g.scope === scope);
-    if (!entry) return refuse("too-broad", "Meta didn’t confirm which Pages the login behind this key was given, so the limit to your one Page couldn’t be checked and the key is not used.", key);
-    if (!entry.targets) return refuse("too-broad", "The Facebook login behind this key was given all your Pages, including any added later. Make the key again and choose only My Airport Taxi NI.", key);
-    const others = entry.targets.filter((id) => id !== pageId).length;
-    if (others || !entry.targets.includes(pageId)) {
-      return refuse("too-broad", `The Facebook login behind this key was ${others ? `also given ${others} other Page${others === 1 ? "" : "s"}` : "not given this Page"}. Make the key again and choose only My Airport Taxi NI.`, key);
+    // Every entry Meta gives for the permission must name this Page and no other.
+    const entries = granular.filter((g) => g.scope === scope);
+    if (!entries.length) return refuse("too-broad", "Meta didn’t confirm which Pages the login behind this key was given, so the limit to your one Page couldn’t be checked and the key is not used.", key);
+    for (const entry of entries) {
+      if (!entry.targets) return refuse("too-broad", "The Facebook login behind this key was given all your Pages, including any added later. Make the key again and choose only My Airport Taxi NI.", key);
+      const others = new Set(entry.targets.filter((id) => id !== pageId)).size;
+      if (others || !entry.targets.includes(pageId)) {
+        return refuse("too-broad", `The Facebook login behind this key was ${others ? `also given ${others} other Page${others === 1 ? "" : "s"}` : "not given this Page"}. Make the key again and choose only My Airport Taxi NI.`, key);
+      }
     }
   }
   return { ok: true, token, secret, pageId, status: { ...base, state: "connected", message: "Connected, read-only. Meta confirms the key is limited to this one Page.", key } };
