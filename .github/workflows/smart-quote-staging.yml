@@ -1,0 +1,85 @@
+name: Smart Quote rehearsal (isolated staging, never merged)
+
+# PR #1215, approved by the owner on 17 Dec 2026 for isolated staging only. Makes its own Worker and storage in the
+# separate staging Cloudflare account, rehearses off / on / off / on with invented enquiries, then deletes both.
+# No Stripe key, no email or WhatsApp, no crons. The live Worker, site and bookings are never touched.
+on:
+  push:
+    branches: [claude/smart-quote-staging]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smart-quote-staging
+  cancel-in-progress: false
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
+      CONFIG: wrangler.smart-quote-staging.toml
+      NAME: matni-smart-quote-staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm --prefix workers/addresses ci
+      - name: Isolation checks
+        run: |
+          set -euo pipefail
+          C=workers/addresses/$CONFIG
+          grep -q "^account_id = \"$CLOUDFLARE_ACCOUNT_ID\"" "$C"
+          for id in 53fa3cc2bd46436f90ae19200e599ea1 869e2c2e02004d4a88c9cfbf563f1d6a 36c5c88df4c1f0259413d555f2679f3c e3fa0869-2e0a-4b22-acd7-cfc541d386e2; do
+            if grep -q "$id" "$C"; then echo "::error::Live resource in the staging config."; exit 1; fi
+          done
+          grep -q '__MATNI_STAGING_SANDBOX__ = "true"' "$C"
+          grep -q '^crons = \[\]' "$C"
+          grep -q '^OWNER_FARE_RECOMMENDATIONS = "0"' workers/addresses/wrangler.toml
+          if grep -v '^#' "$C" | grep -qiE 'send_email|stripe|resend|whatsapp_.*token'; then exit 1; fi
+      - name: Own storage and keys, made for this run
+        working-directory: workers/addresses
+        run: |
+          set -euo pipefail
+          ID="$(curl -fsS -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'content-type: application/json' -d "{\"title\":\"smart-quote-rehearsal-$GITHUB_RUN_ID\"}" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).result.id')"
+          echo "KV_ID=$ID" >> "$GITHUB_ENV"
+          sed -i "s/__KV_ID__/$ID/" $CONFIG
+          for K in SQ_OWNER_KEY SQ_DRIVER_KEY; do V="$(openssl rand -hex 32)"; echo "::add-mask::$V"; echo "$K=$V" >> "$GITHUB_ENV"; done
+      - name: "Off: baseline"
+        run: |
+          set -euo pipefail
+          cat > /tmp/deploy.sh <<'S'
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/workers/addresses"
+          npx wrangler deploy -c $CONFIG --var "OWNER_FARE_RECOMMENDATIONS:$1" > /tmp/deploy.txt 2>&1 || { cat /tmp/deploy.txt; exit 1; }
+          grep -Eo "https://$NAME\.[a-z0-9-]+\.workers\.dev" /tmp/deploy.txt | head -1
+          S
+          echo "SQ_URL=$(bash /tmp/deploy.sh 0)" >> "$GITHUB_ENV"
+          cd workers/addresses
+          printf '%s' "$SQ_OWNER_KEY" | npx wrangler secret put OWNER_ACCESS_KEY -c $CONFIG > /dev/null
+          printf '%s' "$SQ_DRIVER_KEY" | npx wrangler secret put DRIVER_ACCESS_KEY -c $CONFIG > /dev/null
+          openssl rand -hex 32 | npx wrangler secret put QUOTE_RECEIPT_SECRET -c $CONFIG > /dev/null
+      - run: npx tsx scripts/smart-quote-staging-test.ts off-before
+      - name: "On: invented enquiries"
+        if: "!cancelled()"
+        run: bash /tmp/deploy.sh 1 && npx tsx scripts/smart-quote-staging-test.ts on
+      - name: "Off again: rollback"
+        if: "!cancelled()"
+        run: |
+          START=$(date +%s); bash /tmp/deploy.sh 0; npx tsx scripts/smart-quote-staging-test.ts off-after; R=$?
+          echo "Rollback, deploy to fully checked: $(( $(date +%s) - START )) s"; exit $R
+      - name: "On again: saved price kept"
+        if: "!cancelled()"
+        run: bash /tmp/deploy.sh 1 && npx tsx scripts/smart-quote-staging-test.ts on-again
+      - name: Delete the rehearsal Worker and storage
+        if: always()
+        working-directory: workers/addresses
+        run: |
+          api() { curl -sS -X DELETE "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/$1" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).success'; }
+          echo "Worker deleted: $(api "workers/scripts/$NAME?force=true")"
+          [ -z "${KV_ID:-}" ] || echo "Storage deleted: $(api "storage/kv/namespaces/$KV_ID")"
