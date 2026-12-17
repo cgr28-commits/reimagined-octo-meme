@@ -4694,7 +4694,8 @@ async function handlePaymentRequest(
       // Shared reservations (Stage 2c): a page that was just closed unpaid no longer holds its time.
       // Without this the customer's own replaced page counts against their new one for 45 minutes.
       for (const oldReference of replaced.supersededReferences) {
-        await releaseCheckout(env as never, oldReference, "replaced by the customer's newer payment page");
+        // Only pages the supersede step actually closed, and only while unpaid: a page paid in a race keeps its time.
+        await releaseCheckout(env as never, oldReference, "replaced by the customer's newer payment page", undefined, { onlyIfHeld: true });
       }
       // Watch-only: if the new page could not be recorded because of the page it replaced, record it now.
       if (replaced.supersededReferences.length && reservationRequest && reservation?.ok && reservation.mode === "shadow" && !reservation.keys.length) {
