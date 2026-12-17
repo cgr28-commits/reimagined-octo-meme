@@ -5935,7 +5935,7 @@ export default {
       (url.pathname === "/quote/calculate" || url.pathname === "/api/quote/calculate") &&
       (request.method === "POST" || request.method === "OPTIONS")
     ) {
-      return handleQuoteCalculateRequest(request, origin, env);
+      return handleQuoteCalculateRequest(request, origin, env, ctx);
     }
 
     // Smart Journey (Stage 2c): an optional fare after the normal quote. Answers "no offer" whenever

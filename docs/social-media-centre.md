@@ -2,7 +2,9 @@
 
 Owner-only tool for preparing, checking, approving and planning Facebook posts. **It cannot publish.** There is no Facebook or Instagram code, no access token and no timer in it.
 
-Screenshots in [`social-media-centre/`](./social-media-centre/) use sample posts and stand-in fares from an isolated harness.
+Screenshots in [`social-media-centre/`](./social-media-centre/) come from the isolated staging test of 17 Dec 2026 (GitHub run 50090794655). They show sample posts on a temporary staging Worker, which was deleted afterwards. Three set-ups were used: iPhone 15 Pro in WebKit (Safari's engine), Pixel 7 in Chrome and a 1440px desktop in Chrome. The £275 fare is the staging quotation. Staging measures roads by straight-line estimate, so it is not the live price.
+
+Re-running it: `scripts/social-centre/staging-seed.ts` and `scripts/social-centre/screens-staging.mjs`, driven by the workflow on the never-merged branch `claude/social-centre-staging`. Stage 3 plan: [`social-media-centre-stage3-plan.md`](./social-media-centre-stage3-plan.md).
 
 ## What is where
 

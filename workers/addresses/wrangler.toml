@@ -197,9 +197,15 @@ GOLF_PAYMENTS_ENABLED = "0"
 # request. Same 2-hour delay, completed journeys only, one per journey, never more than 24 hours
 # after it fell due. Remove it from the list to move review emails back to the existing sender.
 EMAIL_CENTRE_ENABLED = "1"
-# Social Media Centre (owner-only drafts). Off: every /owner/social route answers 404. It contains no
-# publishing code, so switching it on still cannot post to Facebook. Rollback: "0".
-SOCIAL_CENTRE_ENABLED = "0"
+# Social Media Centre (owner-only drafts and planning; owner go-live required). On: owner-key routes only.
+# It contains no publishing code, so it cannot post to Facebook or Instagram. Rollback: "0".
+SOCIAL_CENTRE_ENABLED = "1"
+# Stage 3 Step 1: READ-ONLY Facebook connection (owner approval 17 Dec 2026). Off until the read-only key is
+# stored: secrets SOCIAL_FACEBOOK_PAGE_TOKEN, SOCIAL_FACEBOOK_APP_ID, SOCIAL_FACEBOOK_APP_SECRET (never in GitHub).
+# A key that can publish, advertise or message is refused. Rollback: "0".
+SOCIAL_FACEBOOK_READ = "0"
+# The My Airport Taxi NI Facebook Page id (public). Set when the key is stored.
+SOCIAL_FACEBOOK_PAGE_ID = ""
 # short_notice_received + quote_saved (Stage 2 group 1, owner order 7 Dec 2026): the short-notice
 # "Booking Request Received" acknowledgement and the "Quote saved" email. Remove either to move it back.
 # short_notice_payment + short_notice_alternative + personal_quote (Stage 2 group 2 part 1, owner
@@ -245,6 +251,9 @@ VOICE_ENABLE_BOOKING_TOOLS = "1"
 FLIGHTY_CALENDAR_EVENTS = "false"
 # AeroDataBox switched off (owner, 14 Dec 2026): flights are tracked in Flighty. No automatic flight checks.
 FLIGHT_WATCH_ENABLED = "false"
+# Private count of website prices shown without the drive-to-pickup charge because the drive could not be
+# measured. Never changes a fare. "1" turns it on; only with the owner's approval.
+DRIVE_CHARGE_MONITOR_ENABLED = "0"
 # Shared booking reservations, watch-only (Smart Journey Stage 2c, step 2; owner approval needed
 # before this is merged). "shadow" records each booking's time in the reservation ledger and logs
 # what enforcement would have refused. It never refuses a booking, never closes or shortens a

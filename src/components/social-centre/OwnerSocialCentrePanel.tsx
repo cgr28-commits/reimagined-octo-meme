@@ -6,7 +6,8 @@ import {
   type SocialDisplayState, type SocialPost, type SocialSettings,
 } from "../../../shared/social-centre";
 import { suggestIdeas } from "../../../shared/social-drafts";
-import { SocialApiError, socialApi, type OnFacebook, type SavedPost, type SocialApi, type SocialState } from "@/lib/social-centre-api";
+import { CONNECTION_LABEL, daysLeft, type ChannelStatus } from "../../../shared/social-channels";
+import { SocialApiError, socialApi, socialConnectionApi, type FacebookPosts, type OnFacebook, type SavedPost, type SocialApi, type SocialState } from "@/lib/social-centre-api";
 import Composer, { type ComposerSeed } from "./Composer";
 import { ConfirmButton, FacebookPreview, fullCaption, Issues, niceMoment, PostCard, StateBadge } from "./parts";
 import styles from "./SocialCentre.module.css";
@@ -144,7 +145,7 @@ export default function OwnerSocialCentrePanel({ ownerKey }: { ownerKey: string 
             <AddExisting open={Boolean(screen.add)} toggle={() => go({ section: "history", add: !screen.add })} busy={busy} act={act} api={api} />
           </>
         ) : (
-          <Settings key={state.settings.updatedAt ?? ""} state={state} api={api} busy={busy} act={act} />
+          <Settings key={state.settings.updatedAt ?? ""} state={state} api={api} busy={busy} act={act} ownerKey={ownerKey} />
         )}
       </div>
     </div>
@@ -418,7 +419,7 @@ function DayPost({ post, now, api, busy, act, go }: { post: SocialPost; now: Dat
 
 /* ------------------------------------------------------------------ settings */
 
-function Settings({ state, api, busy, act }: { state: SocialState; api: SocialApi; busy: boolean; act: Act }) {
+function Settings({ state, api, busy, act, ownerKey }: { state: SocialState; api: SocialApi; busy: boolean; act: Act; ownerKey: string }) {
   const [s, setS] = useState<SocialSettings>(state.settings);
   const [tags, setTags] = useState(state.settings.defaultHashtags.join(" "));
   const number = (key: "monthlyLinkLimit" | "duplicateWindowDays" | "fareRecheckMinutes", label: string, hint: string) => (
@@ -430,10 +431,9 @@ function Settings({ state, api, busy, act }: { state: SocialState; api: SocialAp
       <section className={`${styles.card} ${styles.stack}`}>
         <h3 className={styles.h3}>Publishing</h3>
         <div className={styles.spread}><span className={styles.text}>Automatic publishing</span><span className={`${styles.state} ${styles["s-archived"]}`}>Off</span></div>
-        <div className={styles.spread}><span className={styles.text}>Facebook</span><span className={`${styles.state} ${styles["s-draft"]}`}>Not connected</span></div>
-        <div className={styles.spread}><span className={styles.text}>Instagram</span><span className={`${styles.state} ${styles["s-draft"]}`}>Not connected</span></div>
         <p className={styles.muted}>There is no switch here on purpose. Publishing needs a later stage that you approve separately.</p>
       </section>
+      <Connections ownerKey={ownerKey} />
       <section className={`${styles.card} ${styles.stack}`}>
         {number("monthlyLinkLimit", "Web links allowed each month", "Facebook limits how many link posts a Page can make. Change this if your Page’s limit changes.")}
         {number("duplicateWindowDays", "Look back for repeated wording (days)", "New posts are compared with everything from this period.")}
@@ -456,5 +456,66 @@ function Settings({ state, api, busy, act }: { state: SocialState; api: SocialAp
         </section>
       ) : null}
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ connections (Stage 3 Step 1, read-only) */
+
+function Connections({ ownerKey }: { ownerKey: string }) {
+  const api = useMemo(() => socialConnectionApi(ownerKey), [ownerKey]);
+  const [channels, setChannels] = useState<ChannelStatus[] | null>(null);
+  const [posts, setPosts] = useState<FacebookPosts | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn’t check. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fb = channels?.find((c) => c.channel === "facebook");
+  const ig = channels?.find((c) => c.channel === "instagram");
+  const now = new Date();
+  const when = (isoDate: string | null | undefined) => (isoDate ? new Date(isoDate).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "");
+  const tone = (c?: ChannelStatus) => (c?.state === "connected" ? styles["s-approved"] : c && ["too-broad", "invalid", "wrong-page", "error"].includes(c.state) ? styles["s-awaiting"] : styles["s-draft"]);
+  return (
+    <section className={`${styles.card} ${styles.stack}`} data-social-connections>
+      <h3 className={styles.h3}>Connections</h3>
+      <p className={styles.muted}>Read-only. The dashboard can look at your Facebook Page but can’t post, edit or delete anything there.</p>
+      <div className={styles.spread}><span className={styles.text}>Facebook</span><span className={`${styles.state} ${tone(fb)}`} data-social-connection="facebook">{fb ? CONNECTION_LABEL[fb.state] : "Not checked"}</span></div>
+      {fb ? <p className={styles.text}>{fb.page ? `${fb.page.name}. ` : ""}{fb.message}</p> : null}
+      {fb?.key ? (
+        <ul className={styles.muted} style={{ margin: 0, paddingLeft: 20, display: "grid", gap: 4, listStyle: "disc" }}>
+          <li>Key: {fb.key.expiresAt ? `expires ${when(fb.key.expiresAt)} (${daysLeft(fb.key.expiresAt, now)} days)` : "doesn’t expire"}</li>
+          {fb.key.dataAccessExpiresAt ? <li>Meta’s data access renews by {when(fb.key.dataAccessExpiresAt)} ({daysLeft(fb.key.dataAccessExpiresAt, now)} days)</li> : null}
+          <li>Permissions: {fb.key.scopes.length ? fb.key.scopes.join(", ") : "none"}</li>
+        </ul>
+      ) : null}
+      <div className={styles.spread}><span className={styles.text}>Instagram</span><span className={`${styles.state} ${styles["s-draft"]}`} data-social-connection="instagram">Later</span></div>
+      {ig ? <p className={styles.muted}>{ig.message}</p> : null}
+      {error ? <p className={styles.text} role="alert">{error}</p> : null}
+      <div className={styles.row}>
+        <button type="button" className={styles.secondary} disabled={busy} onClick={() => void run(async () => { setPosts(null); setChannels((await api.status()).channels); })} data-social="check-connection">Check connection</button>
+        {fb?.state === "connected" ? <button type="button" className={styles.secondary} disabled={busy} onClick={() => void run(async () => setPosts(await api.facebookPosts()))} data-social="read-facebook">Show recent Facebook posts</button> : null}
+      </div>
+      {posts ? (
+        <div className={styles.stack} data-social-facebook-posts>
+          <h4 className={styles.label}>On your Page now</h4>
+          {posts.published.length ? posts.published.map((p) => (
+            <div key={p.id} className={styles.stack} style={{ gap: 2 }}>
+              <span className={styles.muted}>{when(p.at)}{p.url ? <> · <a href={p.url} target="_blank" rel="noreferrer">Open on Facebook</a></> : null}</span>
+              <span className={styles.text}>{p.message ? (p.message.length > 160 ? `${p.message.slice(0, 160)}…` : p.message) : "(picture or link only)"}</span>
+            </div>
+          )) : <p className={styles.muted}>No posts found.</p>}
+          <h4 className={styles.label}>Scheduled on Facebook</h4>
+          {posts.scheduled ? (posts.scheduled.length ? posts.scheduled.map((p) => <span key={p.id} className={styles.text}>{when(p.at)}: {p.message.slice(0, 120)}</span>) : <p className={styles.muted}>Nothing scheduled.</p>) : <p className={styles.muted}>{posts.scheduledNote}</p>}
+        </div>
+      ) : null}
+    </section>
   );
 }

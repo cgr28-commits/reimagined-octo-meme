@@ -1,5 +1,6 @@
 "use client";
 
+import DriveChargeMissBox from "@/components/DriveChargeMissBox";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { groupOwnerRequests } from "../../shared/owner-request-groups";
 import {
@@ -695,6 +696,7 @@ export default function OwnerBookingJobsPanel({ ownerKey }: OwnerBookingJobsPane
           </div>
         ) : null}
   
+        <DriveChargeMissBox misses={stats?.driveChargeMisses} />
         <div className="mt-6 rounded-xl border border-white/10 bg-navy p-4" data-booking-funnel>
           <h3 className="text-lg font-bold text-white">Customer booking journey</h3>
           <label className="mt-3 block text-sm text-white/80">Quote date (London)
