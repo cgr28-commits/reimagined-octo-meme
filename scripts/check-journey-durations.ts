@@ -323,7 +323,13 @@ async function main() {
     assert.ok(at > 0 && m > at && m < save.indexOf("const record: PaidBookingRecord", at), "measured at payment, before the booking record is built");
     assert.match(save.slice(m, m + 400), /Object\.assign\(input\.booking, measured\)/, "in place, so the reservation step sees it");
     assert.match(readFileSync("workers/addresses/src/booking-reservations-wiring.ts", "utf8"), /const saved = await getPaidBookingRecord\(/, "the reservation re-reads the saved road time when given none");
-    assert.equal(execSync("git diff --stat origin/main -- workers/addresses/src/finalize-paid-checkout.ts", { encoding: "utf8" }).trim(), "", "the protected checkout file is untouched");
+    // The protected checkout file must match main. CI checks out one commit only, so main is fetched when it
+    // is missing (never skipped): with no trusted base the check fails rather than passing unchecked.
+    const sh = (c: string) => execSync(c, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    const hasMain = () => { try { sh("git rev-parse --verify --quiet origin/main^{commit}"); return true; } catch { return false; } };
+    if (!hasMain()) sh("git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main");
+    assert.ok(hasMain(), "main must be available to compare the protected checkout file against");
+    assert.equal(sh("git diff --stat origin/main -- workers/addresses/src/finalize-paid-checkout.ts"), "", "the protected checkout file is untouched");
     for (const f of ["paid-booking-edit-handlers.ts", "booking-amendment-handlers.ts", "amendment-topup.ts"])
       assert.match(readFileSync(`workers/addresses/src/${f}`, "utf8"), /routeFieldsAfterAddressChange\(/, `${f} re-measures after an address change`);
     assert.ok(!/fallbackJourneyMinutes/.test(readFileSync("shared/booking-occupancy.ts", "utf8")), "the flat 60-minute default is gone");
