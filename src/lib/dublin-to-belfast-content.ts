@@ -32,8 +32,22 @@ export const DUBLIN_TO_BELFAST_PAGE: BelfastDublinLandingContent = {
   timeTitle: "How long does it take?",
   timeText:
     "Dublin city to Belfast is usually around two hours on the M1/A1, depending on the exact addresses, the time of day and traffic leaving Dublin. The quote shows a mapped estimate for your journey. If you have a meeting, appointment or onward connection in Belfast, tell us the time you need to be there and we will plan the pickup with a sensible buffer.",
+  extraSections: [
+    {
+      title: "Hotel and home pickups in Dublin",
+      text: "Your driver comes to the address you give us, whether that is a hotel, an apartment or a family home. Leaving after checkout? Set the collection for when your bags will be ready. City pickups include 10 minutes' complimentary waiting from the booked time.",
+    },
+    {
+      title: "Business travel to Belfast",
+      text: "Travel from a Dublin office or hotel straight to a Belfast meeting, conference venue or hotel in one private car. Tell us when you need to arrive and we will plan the pickup around traffic leaving the city. Business Class can be requested for a premium car.",
+    },
+    {
+      title: "Home to Belfast after a concert or match",
+      text: "Book the journey home before you go. We agree a meeting point close to the venue, and your car is for your party only. Give us your best estimate of the finish time and allow for the crowd leaving.",
+    },
+  ],
   quoteText:
-    "Enter your Dublin pickup address and your Belfast drop-off address, then the number of passengers and suitcases. Where an instant fare is shown you can book and pay online in minutes. Otherwise send the request and we confirm a fixed price and availability before you pay.",
+    "Enter your Dublin pickup address and your Belfast drop-off address, your travel date and time, and the number of passengers and suitcases. Where an instant fare is shown you can book and pay online in minutes. Otherwise send the request and we confirm a fixed price and availability before you pay.",
   hero: {
     base: "belfast-big-fish",
     alt: "The Big Fish landmark on Donegall Quay in Belfast",
@@ -52,7 +66,7 @@ export const DUBLIN_TO_BELFAST_PAGE: BelfastDublinLandingContent = {
     {
       question: "How much is a taxi from Dublin to Belfast?",
       answer:
-        "The price depends on the exact pickup and drop-off addresses, the vehicle and the journey time. Enter both addresses in the quote form to see your fixed price. The price is for the car, not per passenger, and it is agreed before you pay.",
+        "The price depends on the exact pickup and drop-off addresses, the vehicle and the journey time. Enter both addresses in the quote form, with your date and time of travel, passengers and suitcases, to see your fixed price. The price is for the car, not per passenger, and it is agreed before you pay.",
     },
     {
       question: "How long is the journey from Dublin to Belfast?",
