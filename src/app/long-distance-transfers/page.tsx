@@ -40,6 +40,7 @@ export default function LongDistanceTransfersPage() {
           headingSubject="Long-Distance Transfers"
           navId="long-distance"
           intro={firstSentence(LONG_DISTANCE_INTRO)}
+          benefits="city"
         />
         <div className="relative overflow-hidden">
           <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">

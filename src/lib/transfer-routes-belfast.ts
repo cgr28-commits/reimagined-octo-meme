@@ -15,28 +15,28 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
     title: "Belfast to Belfast International Airport Taxi",
     h1: "Belfast to Belfast International Airport Taxi",
     metaDescription:
-      "Private taxi from Belfast to Belfast International at Aldergrove. Pre-book the M2/M22 journey, including early flights and a return collection.",
+      "Private taxi from Belfast to Belfast International at Aldergrove. Pre-book the M2 and A57 journey, including early flights and a return collection.",
     intro:
-      "Belfast to Belfast International Airport is the Aldergrove journey from the city itself: hotels around the city centre, offices, south Belfast and the Titanic Quarter, rather than a suburban pickup further along the motorway. My Airport Taxi NI pre-books that door-to-door run so an early long-haul or holiday departure is not left to a car that still has to reach you through the morning peak. The quote box on this page already has Belfast International selected. Enter the Belfast street or hotel and the calculator returns the fixed price for that pin. Most city departures use the M2 and then the M22 towards Aldergrove. The airport guide already describes this as around 30 minutes from Belfast city centre in normal traffic; the quote tool maps the time from the address you enter, because a Titanic Quarter hotel is not the same start as a south Belfast street. Express Drop-Off and the applicable airport access charge are included in your fixed fare. If you are flying back into Aldergrove, add a return or book the inbound on its own and share the flight number so the collection can be adjusted where we can monitor the arrival.",
-    journeyInfo: `Belfast to Belfast International usually leaves the city on the M2 and continues on the M22 towards Aldergrove. The airport guide describes this as around 30 minutes from Belfast city centre in normal traffic. ${TRAFFIC}`,
+      "Belfast to Belfast International Airport is the Aldergrove journey from the city itself: hotels around the city centre, offices, south Belfast and the Titanic Quarter, rather than a suburban pickup further along the motorway. My Airport Taxi NI pre-books that door-to-door run so an early long-haul or holiday departure is not left to a car that still has to reach you through the morning peak. The quote box on this page already has Belfast International selected. Enter the Belfast street or hotel, your travel date, time, passengers and suitcases, and the calculator returns your fixed price. Most city departures use the M2 and then the A57 towards Aldergrove. The airport guide already describes this as around 30 minutes from Belfast city centre in normal traffic; the quote tool maps the time from the address you enter, because a Titanic Quarter hotel is not the same start as a south Belfast street. Express Drop-Off and the applicable airport access charge are included in your fixed fare. If you are flying back into Aldergrove, add a return or book the inbound on its own and share the flight number so the collection can be adjusted where we can monitor the arrival.",
+    journeyInfo: `Belfast to Belfast International usually leaves the city on the M2, then takes the A57 to Aldergrove. The airport guide describes this as around 30 minutes from Belfast city centre in normal traffic. ${TRAFFIC}`,
     goingToAirport:
       "We collect from your Belfast hotel, home or office and drive you to Belfast International. Book ahead of check-in, especially for an early long-haul departure when the M2 is already busy. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
     fromAirport:
       "Travelling from Belfast International to Belfast is booked as a return or a one-way inbound. Share the flight number so we can monitor the arrival where possible and adjust the planned collection. After you clear arrivals, use the private-hire pickup point confirmed in the booking. Airport pickups include up to 60 minutes complimentary waiting.",
     whyBookIntro:
-      "This page is the Belfast city departure to Aldergrove: a reserved car for the M2/M22 run, with the fare confirmed before you pay.",
+      "This page is the Belfast city departure to Aldergrove: a reserved car for the M2 and A57 run, with the fare confirmed before you pay.",
     localAreasText:
       "City-centre hotels, business districts, south Belfast and the Titanic Quarter are the usual starts. Enter the full street or hotel name. A Titanic Quarter collection joins the M2 later than a city-centre address, so the quote should use that pin.",
     faqs: [
       {
         question: "How much is a taxi from Belfast to Belfast International Airport?",
         answer:
-          "The quote box on this page already has Belfast International selected. Enter the Belfast hotel or street. A Titanic Quarter pin is not the same start as south Belfast, so we do not publish one city fare for Aldergrove.",
+          "The quote box on this page already has Belfast International selected. Enter the Belfast hotel or street with your travel date, time, passengers and suitcases. A Titanic Quarter pin is not the same start as south Belfast, so we do not publish one city fare for Aldergrove.",
       },
       {
         question: "How long does Belfast to Belfast International take?",
         answer:
-          "The airport guide describes Belfast International as around 30 minutes from Belfast city centre in normal traffic. Most city departures use the M2 and then the M22. The quote tool maps the time from the address you enter. Journey times are approximate and can vary depending on traffic and time of day.",
+          "The airport guide describes Belfast International as around 30 minutes from Belfast city centre in normal traffic. Most city departures use the M2 and then the A57. The quote tool maps the time from the address you enter. Journey times are approximate and can vary depending on traffic and time of day.",
       },
       {
         question: "Can I book an early-morning taxi from Belfast to Aldergrove?",
@@ -69,7 +69,7 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
     metaDescription:
       "Private taxi from Belfast to George Best Belfast City Airport. A short Sydenham journey for city and business flights, with a return collection.",
     intro:
-      "George Best Belfast City Airport sits on the Sydenham side of Belfast, close to the city centre and the Titanic Quarter, rather than out at Aldergrove. This page is only for that shorter City Airport journey. My Airport Taxi NI pre-books it from city-centre hotels, offices, south Belfast and the Titanic Quarter so a morning short-haul or business flight has a car reserved before the city is moving. Belfast City Airport is already selected in the quote box. Enter the hotel or street and you see the fixed price for that pickup. The usual line is the A2 and the Sydenham Bypass, not the M2 towards the International airport. The airport guide describes City Airport as around 15 minutes from Belfast city centre in normal traffic; the quote tool still maps your address, because a Titanic Quarter hotel is a different start from a south Belfast street. Express Drop-Off and the applicable airport access charge are included in your fixed fare. If you are landing back at City Airport, book the return or a one-way collection and give us the flight number so the planned pickup can move where we are able to monitor the arrival.",
+      "George Best Belfast City Airport sits on the Sydenham side of Belfast, close to the city centre and the Titanic Quarter, rather than out at Aldergrove. This page is only for that shorter City Airport journey. My Airport Taxi NI pre-books it from city-centre hotels, offices, south Belfast and the Titanic Quarter so a morning short-haul or business flight has a car reserved. Belfast City Airport is already selected in the quote box. Enter the hotel or street, your travel date, time, passengers and suitcases, and you see the fixed price for that pickup. The usual line is the A2 and the Sydenham Bypass, not the M2 towards the International airport. The airport guide describes City Airport as around 15 minutes from Belfast city centre in normal traffic; the quote tool still maps your address, because a Titanic Quarter hotel is a different start from a south Belfast street. Express Drop-Off and the applicable airport access charge are included in your fixed fare. If you are landing back at City Airport, book the return or a one-way collection and give us the flight number so the planned pickup can move where we are able to monitor the arrival.",
     journeyInfo: `Belfast to George Best Belfast City Airport is the short Sydenham run, usually via the A2 and the Sydenham Bypass, not the M2 out to Aldergrove. The airport guide describes it as around 15 minutes from Belfast city centre in normal traffic. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door from your Belfast address to City Airport, booked so the drop-off sits ahead of a short-haul or business check-in. Morning traffic on the Sydenham Bypass is the reason to leave a buffer even though the airport is close to the city. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -83,7 +83,7 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Belfast to Belfast City Airport?",
         answer:
-          "The quote box already has George Best Belfast City Airport selected. Enter the city hotel or street. We do not publish one Belfast fare, because a Titanic Quarter collection is a different pin from south Belfast or a city-centre office.",
+          "The quote box already has George Best Belfast City Airport selected. Enter the city hotel or street, your travel date, time, passengers and suitcases. We do not publish one Belfast fare, because a Titanic Quarter collection is a different pin from south Belfast or a city-centre office.",
       },
       {
         question: "How long does Belfast to Belfast City Airport take?",
@@ -103,7 +103,7 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
       {
         question: "Should I book ahead for a morning business flight?",
         answer:
-          "Yes. A short-haul departure still needs a car reserved before the Sydenham Bypass fills. Complete the quote on this page and pay online where an instant fare is shown.",
+          "Yes. A short-haul departure still needs a car reserved before the Sydenham Bypass fills. Complete the quote on this page with your address, travel date, time, passengers and suitcases, and pay online where an instant fare is shown.",
       },
     ],
   },
@@ -117,16 +117,16 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
     metaDescription:
       "Pre-booked taxi transfer from your Belfast door to Dublin Airport in around two hours. Fixed price, M1 tolls included. Business Class available.",
     intro:
-      "Flying from Dublin Airport? Pre-book a private taxi with My Airport Taxi NI and we collect you from your Belfast home, hotel or office and drive you straight to Dublin Airport, door to door. No coach to catch with your bags and no long-stay parking to pay for. The journey is usually around two hours on the A1 and M1, and the price is fixed and agreed before you pay, with M1 tolls included. Enter your Belfast address, passengers and suitcases in the quote box above to see your price, then book and pay securely online. For early flights we regularly collect overnight, and we plan your pickup with a sensible buffer before check-in. Travelling for business or want something more comfortable? Choose Business Class for a premium car. Coming back to Belfast? Add the return on the same form and book both journeys together. On the way home, your driver meets you in Arrivals at Dublin Airport and tracks your flight.",
+      "Flying from Dublin Airport? Pre-book a private taxi with My Airport Taxi NI and we collect you from your Belfast home, hotel or office and drive you straight to Dublin Airport, door to door. No coach to catch with your bags and no long-stay parking to pay for. The journey is usually around two hours on the A1 and M1, and the price is fixed and agreed before you pay, with M1 tolls included. Enter your Belfast address, travel date, time, passengers and suitcases in the quote box above to see your price, then book and pay securely online. For early flights we regularly collect overnight, and we plan your pickup with a sensible buffer before check-in. Travelling for business or want something more comfortable? Choose Business Class for a premium car. Coming back to Belfast? Add the return on the same form and book both journeys together. On the way home, your driver meets you in Arrivals at Dublin Airport and tracks your flight.",
     journeyInfo: `Belfast to Dublin Airport takes around two hours in normal traffic, via the A1 and M1. M1 tolls are included in your fare. ${TRAFFIC}`,
     goingToAirport:
-      "We collect you at your Belfast door and drive you straight to your terminal at Dublin Airport. For early flights we collect overnight and plan your pickup with time to spare before check-in. M1 tolls are included.",
+      "We collect you at your Belfast door and drive you straight to your terminal at Dublin Airport. Terminal 1 and Terminal 2 have separate drop-offs, so check which one your airline uses. For early flights we collect overnight and plan your pickup with time to spare before check-in. M1 tolls are included.",
     fromAirport:
       "Coming back? Add the return on the same quote, or use our Dublin Airport to Belfast page. Give us your flight number and your driver meets you in Arrivals, tracks your flight and waits up to 60 minutes free of charge.",
     whyBookIntro:
       "One fixed price for the whole cross-border trip, M1 tolls included, confirmed before you pay.",
     localAreasText:
-      "Anywhere in Belfast: city-centre hotels and offices, the Titanic Quarter, and homes in north, south, east and west Belfast. Enter your full address for an exact price.",
+      "Anywhere in Belfast: city-centre hotels and offices, the Titanic Quarter, and homes in north, south, east and west Belfast. Enter your full address so the price covers the right pickup.",
     faqs: [
       {
         question: "Can I get a taxi from Belfast to Dublin Airport?",
@@ -136,7 +136,7 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Belfast to Dublin Airport?",
         answer:
-          "Your fixed price includes M1 tolls. Enter your Belfast address in the quote box at the top of this page and you'll see your exact fixed price straight away. The price depends on exactly where we collect you.",
+          "Your fixed price includes M1 tolls. Enter your Belfast address in the quote box at the top of this page, plus your travel date, time, passenger numbers and suitcases, and you'll see your exact fixed price straight away. The price depends on where we collect you and when you travel.",
       },
       {
         question: "How long does Belfast to Dublin Airport take?",
@@ -174,7 +174,7 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
     metaDescription:
       "Private taxi from Belfast to City of Derry Airport at Eglinton. A longer inter-city transfer from Belfast, with a return collection.",
     intro:
-      "Belfast to City of Derry Airport is a longer inter-city transfer to Eglinton. It is not a short hop across Belfast, and it is not a local taxi from Derry city centre to the terminal. My Airport Taxi NI runs this route for passengers leaving the greater Belfast area — city-centre hotels, business districts, south Belfast and the Titanic Quarter — when the ticket is from City of Derry Airport rather than Aldergrove or City Airport. The quote box already has City of Derry Airport selected. Enter the Belfast address and the calculator returns the fixed price and the mapped time for that street. We do not publish a single Belfast to Eglinton duration, because the start pin and the time of day change the run. Book it ahead of check-in and treat it as a full journey, especially for an early departure to the north-west. If you are landing at Eglinton and coming back to Belfast, add a return or book the inbound collection and share the flight number so we can monitor the arrival where possible.",
+      "Belfast to City of Derry Airport is a longer inter-city transfer to Eglinton. It is not a short hop across Belfast, and it is not a local taxi from Derry city centre to the terminal. My Airport Taxi NI runs this route for passengers leaving the greater Belfast area — city-centre hotels, business districts, south Belfast and the Titanic Quarter — when the ticket is from City of Derry Airport rather than Aldergrove or City Airport. The quote box already has City of Derry Airport selected. Enter the Belfast address, your travel date, time, passengers and suitcases, and the calculator returns the fixed price and the mapped time. We do not publish a single Belfast to Eglinton duration, because the start pin and the time of day change the run. Book it ahead of check-in and treat it as a full journey, especially for an early departure to the north-west. If you are landing at Eglinton and coming back to Belfast, add a return or book the inbound collection and share the flight number so we can monitor the arrival where possible.",
     journeyInfo: `Belfast to City of Derry Airport is a longer inter-city transfer to Eglinton, for passengers leaving the greater Belfast area. We do not publish a single journey time. ${TRAFFIC}`,
     goingToAirport:
       "We collect from your Belfast address and drive you to City of Derry Airport. Book it ahead of check-in as a full journey, particularly for an early departure. The quote tool shows the mapped time once you enter the street.",
@@ -188,7 +188,7 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Belfast to City of Derry Airport?",
         answer:
-          "The quote box already has City of Derry Airport selected. Enter the Belfast hotel or street. This is an inter-city fare to Eglinton, not a local Derry price, and we do not publish one figure for every Belfast start.",
+          "The quote box already has City of Derry Airport selected. Enter the Belfast hotel or street, your travel date, time, passengers and suitcases. This is an inter-city fare to Eglinton, not a local Derry price, and we do not publish one figure for every Belfast start.",
       },
       {
         question: "How long does Belfast to City of Derry Airport take?",
@@ -208,7 +208,7 @@ export const TRANSFER_ROUTE_BELFAST: TransferRouteContent[] = [
       {
         question: "Should I book this Belfast to Eglinton journey in advance?",
         answer:
-          "Yes. Treat it as a full journey, especially for an early departure. Complete the quote on this page and pay online where an instant fare is shown.",
+          "Yes. Treat it as a full journey, especially for an early departure. Complete the quote on this page with your address, travel date, time, passengers and suitcases, and pay online where an instant fare is shown.",
       },
     ],
   },

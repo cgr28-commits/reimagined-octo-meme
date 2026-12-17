@@ -184,7 +184,8 @@ export default function EmergeBelfastPageClient() {
             </h2>
             <p className="mt-3 text-sm leading-relaxed text-white/60 sm:text-base">
               Destination is prefilled as {EMERGE_BELFAST_DESTINATION}. Enter your pickup, choose
-              the matching address suggestion, then continue to see your fixed quote.
+              the matching address suggestion, then add your travel date, time, passengers and
+              suitcases to see your fixed quote.
             </p>
           </div>
           <QuoteCard

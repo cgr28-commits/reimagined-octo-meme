@@ -209,7 +209,7 @@ export default function LocationsPage() {
             <div className="mt-14 rounded-2xl border border-emerald/30 bg-emerald/10 px-6 py-8 text-center sm:px-10">
               <p className="text-sm font-medium uppercase tracking-wider text-emerald">Your journey</p>
               <p className="mx-auto mt-3 max-w-lg text-sm leading-relaxed text-white/75">
-                Enter your pickup and destination in the quote form above for an instant NI price
+                Enter your pickup and destination, travel date, time, passengers and suitcases in the quote form above for an instant NI price
                 or to request a fixed cross-border quote.
               </p>
               <QuoteNavLink
