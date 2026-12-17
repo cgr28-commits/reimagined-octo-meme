@@ -219,7 +219,11 @@ export async function handleOwnerCorridorPilot(
   };
   /** Live only when the pilot is on, not stopped locally, and the ledger was read and holds no stop. */
   const liveWith = (s: CorridorPilotSettings, central: CentralStop) => corridorPilotLive(s) && central !== null && !central.stopped;
-  const centralOut = (central: CentralStop) => ({ verified: central !== null, stopped: central ? central.stopped : null, atMs: central?.atMs ?? null });
+  /**
+   * The stop as the ledger holds it, plus what THIS location's copy of the settings says (settingsCopyStopped).
+   * The two can differ for up to a minute after a stop or a lift; the ledger is the one that decides.
+   */
+  const centralOut = (central: CentralStop, copy: CorridorPilotSettings) => ({ verified: central !== null, stopped: central ? central.stopped : null, atMs: central?.atMs ?? null, settingsCopyStopped: copy.emergencyStop });
 
   if (path === "report") {
     const url = new URL(request.url);
@@ -247,7 +251,7 @@ export async function handleOwnerCorridorPilot(
             : "The stop could not be lifted just now. It is still on. Try again.",
           settings: current,
           live: false,
-          central: centralOut(null),
+          central: centralOut(null, current),
         },
       };
     }
@@ -259,7 +263,7 @@ export async function handleOwnerCorridorPilot(
     // it is switched on.
     const live = liveWith(saved, central);
     const offersSwitchedOn = live && deps.offersLive ? await deps.offersLive() : false;
-    return { status: 200, body: { ok: true, settings: saved, live, pilotLive: live, offersLive: offersSwitchedOn && live, central: centralOut(central) } };
+    return { status: 200, body: { ok: true, settings: saved, live, pilotLive: live, offersLive: offersSwitchedOn && live, central: centralOut(central, saved) } };
   }
 
   if (request.method === "GET") {
@@ -271,7 +275,7 @@ export async function handleOwnerCorridorPilot(
         ok: true,
         // The ledger's stop wins over the local copy, which can lag behind it at another location.
         settings: central?.stopped && !current.emergencyStop ? { ...current, emergencyStop: true } : current,
-        central: centralOut(central),
+        central: centralOut(central, current),
         core: CORRIDOR_CORE,
         // Plain words for the dashboard: exactly what each side covers with every switch off.
         coverage: {
@@ -301,5 +305,5 @@ export async function handleOwnerCorridorPilot(
   };
   const saved = await saveCorridorPilot(store, merged, now);
   const central = await stop.read();
-  return { status: 200, body: { ok: true, settings: central?.stopped && !saved.emergencyStop ? { ...saved, emergencyStop: true } : saved, central: centralOut(central), pilotLive: liveWith(saved, central) } };
+  return { status: 200, body: { ok: true, settings: central?.stopped && !saved.emergencyStop ? { ...saved, emergencyStop: true } : saved, central: centralOut(central, saved), pilotLive: liveWith(saved, central) } };
 }
