@@ -489,7 +489,9 @@ async function main() {
   let server = null;
   let browser = null;
   let phoneModel = null;
-  let customerNo = 0;
+  // A different starting test address each run (allowed: +wo1..+wo40), so an earlier run's unpaid page for the
+  // same address doesn't trip the existing payment-in-progress guard.
+  let customerNo = Math.floor(Math.random() * 12);
   const [tUser, tDomain] = TESTER.split("@");
   const nextEmail = () => `${tUser}+wo${++customerNo}@${tDomain}`;
   let EXTRAS = 0;
@@ -780,6 +782,7 @@ async function main() {
     const pilotSet = (body) => api("POST", "/owner/smart-journey/pilot", { owner: true, body });
     const pilotStop = (body = {}) => api("POST", "/owner/smart-journey/pilot/stop", { owner: true, body });
     const jobs = [];
+    let satFit = null;
     const addJob = async (day, time) => {
       const r = await api("POST", "/owner/smart-journey/journeys", { owner: true, body: { kind: "external_booking", label: "Pilot rehearsal OTS job", externalSource: "ots", date: day, time, from: at(GLEN), to: at(DUB), confirmed: true } });
       need(r.status === 201 && r.json?.journey?.id, `owner journey: HTTP ${r.status} ${JSON.stringify(r.json ?? {}).slice(0, 160)}`);
@@ -913,6 +916,7 @@ async function main() {
           if (f.offer) { sat = { d, f }; break; }
           await removeJob(id);
         }
+        if (sat) satFit = sat;
         record("Ordinary surcharge, Saturday: a weekend quote with the 14% surcharge gets a pilot fare", sat && sur(sat.f) > 0 ? "PASS" : "FAIL", sat ? `${sat.d}: normal £${sat.f.q.json.amount} incl. surcharge £${sur(sat.f)} → pilot £${sat.f.offer.priceGbp}` : tried.join("; "));
         const xmas = pricing.json?.settings?.christmas;
         const inX = (d) => xmas?.enabled && Number(xmas.surchargeRate) > 0 && (() => { const md = d.slice(5); const a = xmas.startMonthDay, b = xmas.endMonthDay; return a <= b ? md >= a && md <= b : md >= a || md <= b; })();
@@ -932,15 +936,15 @@ async function main() {
         await pilotSet({ enabled: true });
         const onQ = await quoteTimes(5);
         const notEl = await askOffer(quoteBody(D[6], "14:00"));
-        const dayE = isoDate(160);
-        const jobE = await addJob(dayE, "07:00");
-        void jobE;
+        // A day that has a fit (found above), so the eligible timings include a real offer.
+        const dayE = satFit?.d ?? isoDate(160);
+        if (!satFit) await addJob(dayE, "07:00");
         const e1 = await askOffer(pilotQuoteBody(dayE, "11:00"));
         const e2 = await askOffer(pilotQuoteBody(dayE, "11:00"));
         if (!e1.offer) record("Diagnosis: why no offer on the timing day", "INFO", `${e1.reason}; ${await why(dayE)}`);
         const fmtT = (x) => `${x.offerMs} ms (${x.offer ? `offer £${x.offer.priceGbp}` : `no offer: ${x.reason}`}; server ${x.timing?.totalMs ?? "?"} ms${x.timing?.routes ? `, routes ${JSON.stringify(x.timing.routes)}` : ""})`;
         record("Ordinary instant quotes take the same time with the pilot off and on (the quote never waits for Smart Journey)", Math.abs(median(onQ) - median(offQ)) < 400 ? "PASS" : "FAIL", `median off ${median(offQ)} ms ${JSON.stringify(offQ)}; on ${median(onQ)} ms ${JSON.stringify(onQ)}`);
-        record("Offer lookup times stay well under the 8-second limit", [offOffer, notEl, e1, e2].every((x) => x.offerMs < 5000) ? "PASS" : "FAIL", `pilot off: ${fmtT(offOffer)} | not eligible: ${fmtT(notEl)} | eligible, first: ${fmtT(e1)} | eligible, again: ${fmtT(e2)}`);
+        record("Offer lookup times stay well under the 8-second limit", [offOffer, notEl, e1, e2].every((x) => x.offerMs < 5000) ? "PASS" : "FAIL", `pilot off: ${fmtT(offOffer)} | not eligible: ${fmtT(notEl)} | eligible (${dayE}), first: ${fmtT(e1)} | eligible, again: ${fmtT(e2)} | first eligible of the run (cold): ${P2.offerMs} ms, server ${P2.timing?.totalMs ?? "?"} ms`);
       });
 
       // P8. Report.
