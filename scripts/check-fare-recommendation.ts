@@ -1008,7 +1008,7 @@ async function main() {
     }
   });
 
-  await check("owner's decision 2: how a late rule must be set up, and two ways it goes wrong", () => {
+  await check("owner's decision 2: how a late rule must be set up, and the ways it goes wrong", () => {
     const nights = [...events, belfastEventFixture("Second Night", "dublin", ["Croke Park", "Croke Park Stadium"], "2027-08-22")];
     const rule = (start: string, end: string) => ({ name: "Late", enabled: true, start, end, annual: false, direction: "from" as const, venue: "Croke Park", rate: 0.25 });
     const rate = (rules: Array<ReturnType<typeof rule>>, at: string, pickup = CP) => tripSurchargeRate(at.slice(0, 10), at.slice(11), { ...priced, eventVenuePickups: nights, specialDateFares: [...priced.specialDateFares!, ...rules] }, { pickup, dropoff: CH });
@@ -1019,6 +1019,12 @@ async function main() {
     assert.equal(rate(good, "2027-08-22T01:00", "Croke Park Hotel, Jones' Road, Dublin 3"), 0.14, "the hotel next door isn't the venue");
     // Wrong: only the first of two nights. It takes the second night over and drops its rate after 03:00.
     assert.equal(rate([good[0]!], "2027-08-22T23:30"), 0.14);
+    // Once the concert's day is over its listing expires. The venue's fuller name then misses a little; it never charges the hotel.
+    const expired = (venue: string, pickup: string) => tripSurchargeRate("2027-08-23", "01:00", { ...priced, eventVenuePickups: [], specialDateFares: [...priced.specialDateFares!, { ...rule("2027-08-21T00:00", "2027-08-23T03:00"), venue }] }, { pickup, dropoff: CH });
+    const hotel = "Croke Park Hotel, Jones' Road, Dublin 3";
+    assert.deepEqual([expired("Croke Park", hotel), expired("Croke Park Stadium", hotel), expired("Croke Park Stadium", CP)], [0.25, 0.14, 0.14]);
+    const one = { ...rule("2027-08-21T00:00", "2027-08-23T03:00"), venue: "Croke Park Stadium" };
+    assert.deepEqual([rate([one], "2027-08-21T23:30"), rate([one], "2027-08-22T23:30"), rate([one], "2027-08-23T03:00"), rate([one], "2027-08-23T03:01"), rate([one], "2027-08-23T01:00", hotel)], [0.25, 0.25, 0.25, 0.14, 0.14]);
     // Wrong: only the hours after midnight. With no listed event to match, the hotel is charged too.
     const single = { ...priced, specialDateFares: [...priced.specialDateFares!, rule("2027-08-22T00:00", "2027-08-22T03:00")] };
     assert.equal(tripSurchargeRate("2027-08-22", "01:00", single, { pickup: "Croke Park Hotel, Jones' Road, Dublin 3", dropoff: CH }), 0.25);

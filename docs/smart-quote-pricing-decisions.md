@@ -5,12 +5,12 @@ Investigated 17 Dec 2026, separately from the Stage 2 code. The owner decided al
 | | Owner's decision | Done |
 |---|---|---|
 | 1. City Hall | Normal price for collections on 22 Dec 2026 only | **Live.** One 0% rule added in the dashboard. Checked before and after |
-| 2. After midnight | Until 03:00, for selected late concerts only | Not applied. He still has to choose the concerts |
-| 3. Drive charge | Keep the website as it is, and count how often it can't be measured | Separate draft: #1217 |
+| 2. After midnight | Until 03:00, for selected late concerts only | **Live.** He chose seven nights: Garth Brooks 21, 22 and 23 May, Harry Styles 18, 20 and 21 August, Foo Fighters 18 September 2027. Four dashboard rules, checked before and after |
+| 3. Drive charge | Keep the website as it is, and count how often it can't be measured | Separate draft, off by default: #1217 |
 | 4. Golf | Genuine returns keep the discount; packages are his own price | Already how it works. The card now says so |
 | 5. Protected file | Agreed | Recorded beside the fingerprint |
 
-Only decision 1 has changed a live setting. This repository is public, so there are no live fares here; he has the figures privately.
+Decisions 1 and 2 changed live settings (the list of event rules only). This repository is public, so there are no live fares here; he has the figures privately.
 
 Each option was priced on an offline copy of the real calculator. "Dashboard" options need no code or deployment.
 
@@ -42,10 +42,20 @@ earlier than its start. All 63 events listed on 16 Dec end at 23:59, so a 00:30 
 **Suggested:** A for the big late concerts only. C only after question 1 is settled.
 
 **Setting one up safely** (tested). Start the rule at 00:00 on the concert's own date, end it at 03:00 the next day, and use
-the venue's exact name and the event's own percentage.
-- A rule that covers only the hours after midnight also charges places with the venue in their name, such as a hotel beside it.
-- With concerts on consecutive nights, add a rule for **every** night. A rule for the first night alone takes over the
-  second night as well, and the second night loses its rate after 03:00.
+the event's own percentage. Three traps:
+- **Hours after midnight only:** the rule also charges places with the venue in their name, such as a hotel beside it.
+- **Consecutive nights:** a rule for the first night alone takes over the second as well, which then loses its rate after
+  03:00. Cover every night, either with a rule each or one rule from the first midnight to 03:00 after the last.
+- **After the concert's day ends, its listing expires.** A price worked out after midnight that night then falls back to
+  matching words in the address. A rule named "Croke Park" would charge the Croke Park Hotel. The live rules say
+  **"Croke Park Stadium"** (an alternate name on the same listing) and "Boucher Road Playing Fields", which no hotel address
+  contains. The cost: some prices worked out that late show the normal rate. Nobody is overcharged.
+
+**What was checked for the seven nights.** Every minute of every affected day, for the venues, nearby hotels, shops and
+streets, airports and drop-offs, with the listing present and expired: 5.8 million comparisons, no unintended increase. Then on
+the live website before and after: only collections from the two venues between midnight and 03:00 changed. 03:01, the
+hotel, a shop on Boucher Road, Dublin Airport and trips to the venue did not. The rates on the nights themselves did not.
+Any collection from the venue itself in those hours pays the rate, whatever the trip is for.
 
 ## 3. Drive-to-pickup charge when the drive can't be measured
 
