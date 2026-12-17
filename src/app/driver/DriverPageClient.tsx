@@ -112,6 +112,12 @@ const OwnerSmartJourneyPanel =
     ? dynamic(() => import("@/components/OwnerSmartJourneyPanel"), { ssr: false })
     : () => null;
 
+/** Social Media Centre (owner-only drafts): same pattern, left out of production builds completely. */
+const OwnerSocialCentrePanel =
+  process.env.NEXT_PUBLIC_SOCIAL_CENTRE_DASHBOARD === "1"
+    ? dynamic(() => import("@/components/social-centre/OwnerSocialCentrePanel"), { ssr: false })
+    : () => null;
+
 /** Mirror of shared DRIVER_GPS_STALE_MS — warn when browser GPS stops updating. */
 const DRIVER_GPS_STALE_MS = 2 * 60 * 1000;
 
@@ -3690,6 +3696,13 @@ export default function DriverPageClient({
                 <div id="owner-tool-panel-smart-journey" role="tabpanel" aria-label="Smart Journey">
                   <OwnerToolBackBar title="Smart Journey" onBack={() => setOwnerToolTab("more")} />
                   <OwnerSmartJourneyPanel ownerKey={savedKey} />
+                </div>
+              ) : null}
+
+              {process.env.NEXT_PUBLIC_SOCIAL_CENTRE_DASHBOARD === "1" && isOwnerView && savedKey && ownerToolTab === "social-media" ? (
+                <div id="owner-tool-panel-social-media" role="tabpanel" aria-label="Social Media Centre">
+                  {mobileLayout ? null : <OwnerToolBackBar title="Social Media Centre" onBack={() => setOwnerToolTab("more")} />}
+                  <OwnerSocialCentrePanel ownerKey={savedKey} />
                 </div>
               ) : null}
 

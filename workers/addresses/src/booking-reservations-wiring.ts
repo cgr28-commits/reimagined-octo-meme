@@ -534,6 +534,21 @@ const RECONCILE_PREFIX = "reservations:reconcile:";
  * that every new checkout and customer amendment works through first (reconcilePending), so its new time is
  * protected before anyone else can take it, without waiting for the hourly pass. Never throws.
  */
+/**
+ * Like markForReconcile, but proves the marker was stored by reading it back. Returns false if it could not be
+ * stored (callers must then report that the booking was NOT marked). 17 Dec 2026.
+ */
+export async function markForReconcileChecked(env: StoreEnv, paymentReference: string): Promise<boolean> {
+  const key = `${RECONCILE_PREFIX}${paymentReference}`;
+  try {
+    const value = new Date().toISOString();
+    await env.TRACKING_STORE!.put(key, value, { expirationTtl: 14 * 86_400 });
+    return (await env.TRACKING_STORE!.get(key)) === value;
+  } catch {
+    return false;
+  }
+}
+
 export async function markForReconcile(env: StoreEnv, paymentReference: string): Promise<void> {
   try {
     await env.TRACKING_STORE?.put(`${RECONCILE_PREFIX}${paymentReference}`, new Date().toISOString(), { expirationTtl: 14 * 86_400 });
