@@ -252,7 +252,8 @@
     "check:journey-duration-apply": "tsx scripts/check-journey-duration-apply.ts",
     "check:smart-journey-pilot": "tsx scripts/check-smart-journey-pilot.ts",
     "check:smart-journey-offer-speed": "tsx scripts/check-smart-journey-offer-speed.ts",
-    "check:pilot-emergency-stop": "tsx scripts/check-pilot-emergency-stop.ts"
+    "check:pilot-emergency-stop": "tsx scripts/check-pilot-emergency-stop.ts",
+    "check:reservation-length": "tsx scripts/check-reservation-length.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.5.0",
