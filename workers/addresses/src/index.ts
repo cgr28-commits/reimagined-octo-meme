@@ -695,6 +695,7 @@ import { applyProfitabilityProtection } from "./profitability";
 import { isPositioningChargeActive, resolvePositioningChargeGbp } from "./positioning-charge";
 import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
 import { handleOwnerSmartJourney, isOwnerSmartJourneyPath } from "./smart-journey-handlers";
+import { handleFareRecommendationRoute, isFareRecommendationPath } from "./owner-fare-recommendation";
 import { handleOwnerReservations, isOwnerReservationsPath } from "./booking-reservations-handlers";
 import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, handleOffersSwitch, handleReservationsActivation, scheduledManualJourneySync } from "./reservations-activation-handlers";
 import { handleSelfCheckRoutes, scheduledSmartJourneySelfCheck, SELF_CHECK_CRON } from "./smart-journey-self-check-wiring";
@@ -824,6 +825,8 @@ type Env = {
   EMAIL_CENTRE_ALLOWLIST?: string;
   /** "1" turns on PUBLIC bespoke quote routes. Unset/anything else = off (default). */
   BESPOKE_QUOTES_ENABLED?: string;
+  /** Private recommended fares in the Owner Dashboard. Off unless "1". */
+  OWNER_FARE_RECOMMENDATIONS?: string;
   EVENTS_HUB_PUBLIC?: string;
   GITHUB_REBUILD_TOKEN?: string;
   GITHUB_REPOSITORY?: string;
@@ -5853,6 +5856,10 @@ export default {
       });
     }
 
+    // Private recommended fares (Smart Quote Stage 2): 404 unless OWNER_FARE_RECOMMENDATIONS = "1".
+    if (isFareRecommendationPath(url.pathname)) {
+      return handleFareRecommendationRoute(request, env, corsHeaders(origin));
+    }
     if (isBespokeQuotePath(url.pathname)) {
       return handleBespokeQuoteRoute(request, env, origin, { logPaidBookingCalendar });
     }

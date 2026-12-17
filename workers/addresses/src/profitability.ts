@@ -142,6 +142,13 @@ export function protectSaloonOneWayFare(input: {
   };
 }
 
+/** Asks the road router now. Doesn't read or fill the shared cache. */
+export async function measureLegAfresh(from: RoutePoint, to: RoutePoint): Promise<LegMetrics | null> {
+  const routed = await roadRouteMetrics(from.lat, from.lng, to.lat, to.lng);
+  if (!routed || routed.source !== "osrm") return null;
+  return { distanceKm: routed.distanceKm, durationMinutes: routed.durationMinutes };
+}
+
 export async function fetchCachedLeg(from: RoutePoint, to: RoutePoint): Promise<LegMetrics | null> {
   if (!Number.isFinite(from.lat) || !Number.isFinite(from.lng) || !Number.isFinite(to.lat) || !Number.isFinite(to.lng)) {
     return null;
@@ -158,9 +165,8 @@ export async function fetchCachedLeg(from: RoutePoint, to: RoutePoint): Promise<
   const pending = legInflight.get(key);
   if (pending) return pending;
   const request = (async () => {
-    const routed = await roadRouteMetrics(from.lat, from.lng, to.lat, to.lng);
-    if (!routed || routed.source !== "osrm") return null;
-    const metrics = { distanceKm: routed.distanceKm, durationMinutes: routed.durationMinutes };
+    const metrics = await measureLegAfresh(from, to);
+    if (!metrics) return null;
     legCache.set(key, { metrics, storedAt: Date.now() });
     if (legCache.size > LEG_CACHE_MAX) {
       const oldest = legCache.keys().next().value;
