@@ -8,7 +8,7 @@ import type { BelfastDublinLandingContent } from "@/components/DublinCityTransfe
 export const DUBLIN_TO_BELFAST_PATH = "/transfers/dublin-to-belfast/";
 
 export const DUBLIN_TO_BELFAST_PAGE: BelfastDublinLandingContent = {
-  title: "Dublin to Belfast Taxi & Private Transfer – Door to Door",
+  title: "Dublin City to Belfast Taxi | Door-to-Door Transfers",
   h1: "Dublin to Belfast Taxi",
   description:
     "Pre-booked taxi transfer from Dublin city to Belfast, collected from your hotel, home or office and driven door to door. Fixed price before you pay.",
