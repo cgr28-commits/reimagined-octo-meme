@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CONNECTION_LABEL, SOCIAL_CHANNELS, daysLeft, isWriteScope } from "../shared/social-channels";
+import { CONNECTION_LABEL, SOCIAL_CHANNELS, SYSTEM_USER_EXTRA_SCOPE, daysLeft, isWriteScope } from "../shared/social-channels";
 import { readFacebookPosts, socialConnectionStatus, verifyFacebookKey } from "../workers/addresses/src/social-facebook-read";
 import { handleSocialCentreRoute } from "../workers/addresses/src/social-centre";
 
@@ -135,6 +135,41 @@ await test("a business system-user key reads through the Page's own key, kept in
   assert.equal(none[0].state, "wrong-page");
 });
 
+await test("business_management: refused by default; accepted only on a system-user key with the owner's approval; never unlocks anything else", async () => {
+  const sys = { type: "SYSTEM_USER", profile_id: undefined, scopes: ["business_management", "pages_show_list", "pages_read_engagement"] };
+  const approved = env({ SOCIAL_FACEBOOK_ALLOW_BUSINESS_SCOPE: "1" });
+  // Default: refused with a plain reason, and nothing is read from the Page.
+  let m = meta({ debug: sys });
+  let [fb] = await socialConnectionStatus(env(), NOW, m.fetchImpl as never);
+  assert.equal(fb.state, "too-broad");
+  assert.match(fb.message, /business_management.*hasn’t been approved/);
+  assert.deepEqual([fb.key?.refusedScopes, fb.key?.approvedScopes], [["business_management"], []]);
+  assert.equal(m.calls.length, 1);
+  for (const v of ["0", "", "true", "yes"]) assert.equal((await socialConnectionStatus(env({ SOCIAL_FACEBOOK_ALLOW_BUSINESS_SCOPE: v }), NOW, meta({ debug: sys }).fetchImpl as never))[0].state, "too-broad", v);
+  // Approved: connected, the extra permission is disclosed, and every request is still a read.
+  m = meta({ debug: sys });
+  [fb] = await socialConnectionStatus(approved, NOW, m.fetchImpl as never);
+  assert.equal(fb.state, "connected");
+  assert.deepEqual([fb.key?.refusedScopes, fb.key?.approvedScopes], [[], ["business_management"]]);
+  assert.match(fb.message, /only reads.*business_management/);
+  assert.ok(m.calls.length >= 3 && m.calls.every((c) => c.method === "GET"));
+  // Approval never covers a publishing, advertising or messaging permission.
+  for (const extra of ["pages_manage_posts", "ads_management", "pages_messaging", "instagram_content_publish"]) {
+    m = meta({ debug: { ...sys, scopes: [...sys.scopes, extra] } });
+    [fb] = await socialConnectionStatus(approved, NOW, m.fetchImpl as never);
+    assert.equal(fb.state, "too-broad", extra);
+    assert.deepEqual(fb.key?.refusedScopes, [extra]);
+    assert.equal(m.calls.length, 1);
+  }
+  // Approval applies to system-user keys only: a personal Page key carrying it is still refused.
+  [fb] = await socialConnectionStatus(approved, NOW, meta({ debug: { scopes: sys.scopes } }).fetchImpl as never);
+  assert.equal(fb.state, "too-broad");
+  assert.deepEqual(fb.key?.refusedScopes, ["business_management"]);
+  // A system-user key Meta won't let near the Page says what to check.
+  const none = await socialConnectionStatus(env(), NOW, meta({ debug: { type: "SYSTEM_USER", profile_id: undefined }, noPageAccess: true }).fetchImpl as never);
+  assert.match(none[0].message, /assigned to the system user.*business_management/);
+});
+
 await test("posts: published listed; scheduled shown when Meta allows, otherwise a plain note (no failure)", async () => {
   const a = await readFacebookPosts(env(), NOW, meta().fetchImpl as never);
   assert.equal(a.status.state, "connected");
@@ -190,6 +225,8 @@ await test("code and configuration: read-only by construction, separate from Wha
   assert.ok(!/console\.(log|error|warn)/.test(code), "nothing is logged");
   const toml = readFileSync("workers/addresses/wrangler.toml", "utf8");
   assert.match(toml, /^SOCIAL_FACEBOOK_READ = "0"$/m);
+  assert.match(toml, /^SOCIAL_FACEBOOK_ALLOW_BUSINESS_SCOPE = "0"$/m);
+  assert.ok(isWriteScope(SYSTEM_USER_EXTRA_SCOPE), "business_management counts as more than read");
   assert.ok(!/^SOCIAL_FACEBOOK_(PAGE_TOKEN|APP_SECRET|APP_ID)\s*=/m.test(toml), "keys are Cloudflare secrets, not settings");
   for (const f of [".github/workflows/deploy-worker.yml", ".github/workflows/deploy-pages.yml"]) assert.ok(!/SOCIAL_FACEBOOK/.test(readFileSync(f, "utf8")), f);
   for (const s of ["pages_manage_posts", "publish_video", "instagram_content_publish", "ads_management", "pages_messaging"]) assert.ok(isWriteScope(s), s);

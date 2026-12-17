@@ -206,6 +206,10 @@ SOCIAL_CENTRE_ENABLED = "1"
 SOCIAL_FACEBOOK_READ = "0"
 # The My Airport Taxi NI Facebook Page id (public). Set when the key is stored.
 SOCIAL_FACEBOOK_PAGE_ID = ""
+# Meta's documentation says a business system-user key needs business_management to use the Pages API. That is
+# broader than read-only, so such a key is refused unless the owner approves it here ("1"). Publishing,
+# advertising and messaging permissions are refused regardless of this setting.
+SOCIAL_FACEBOOK_ALLOW_BUSINESS_SCOPE = "0"
 # short_notice_received + quote_saved (Stage 2 group 1, owner order 7 Dec 2026): the short-notice
 # "Booking Request Received" acknowledgement and the "Quote saved" email. Remove either to move it back.
 # short_notice_payment + short_notice_alternative + personal_quote (Stage 2 group 2 part 1, owner

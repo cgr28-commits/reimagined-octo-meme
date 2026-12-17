@@ -494,6 +494,7 @@ function Connections({ ownerKey }: { ownerKey: string }) {
           <li>Key: {fb.key.expiresAt ? `expires ${when(fb.key.expiresAt)} (${daysLeft(fb.key.expiresAt, now)} days)` : "doesn’t expire"}</li>
           {fb.key.dataAccessExpiresAt ? <li>Meta’s data access renews by {when(fb.key.dataAccessExpiresAt)} ({daysLeft(fb.key.dataAccessExpiresAt, now)} days)</li> : null}
           <li>Permissions: {fb.key.scopes.length ? fb.key.scopes.join(", ") : "none"}</li>
+          {fb.key.approvedScopes?.length ? <li>Approved by you beyond read-only: {fb.key.approvedScopes.join(", ")}</li> : null}
         </ul>
       ) : null}
       <div className={styles.spread}><span className={styles.text}>Instagram</span><span className={`${styles.state} ${styles["s-draft"]}`} data-social-connection="instagram">Later</span></div>

@@ -47,7 +47,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
   const path = url.pathname.replace(/^\/v[\d.]+/, "");
   const fields = url.searchParams.get("fields") ?? "";
   const read = ["pages_show_list", "pages_read_engagement"];
-  if (path === "/debug_token") return json(200, { data: { app_id: SAMPLE.app, type: "SYSTEM_USER", is_valid: true, expires_at: 0, data_access_expires_at: 0, scopes: metaMode === "refused" ? [...read, "pages_manage_posts"] : read } });
+  if (path === "/debug_token") return json(200, { data: { app_id: SAMPLE.app, type: "PAGE", profile_id: SAMPLE.page, is_valid: true, expires_at: 0, data_access_expires_at: 0, scopes: metaMode === "refused" ? [...read, "pages_manage_posts"] : read } });
   if (path === `/${SAMPLE.page}` && fields === "access_token") return json(200, { id: SAMPLE.page, access_token: "sample-page-key" });
   if (path === `/${SAMPLE.page}` && fields.startsWith("instagram")) return json(400, { error: { code: 10, message: "Needs the Instagram permission." } });
   if (path === `/${SAMPLE.page}`) return json(200, { id: SAMPLE.page, name: "My Airport Taxi NI" });

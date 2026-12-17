@@ -22,6 +22,14 @@ export const SOCIAL_CHANNELS: Record<SocialChannel, ChannelInfo> = {
   instagram: { label: "Instagram", readScopes: ["instagram_basic"], optionalReadScopes: ["instagram_manage_insights"], connectable: false },
 };
 
+/**
+ * Meta's Pages API documentation says: "If using a business system user in your API requests, the
+ * business_management permission is required." That permission is broader than read-only (it covers the
+ * business portfolio's own settings), so it is refused like any other unless the owner approves it, and then
+ * only on a system-user key. It never unlocks a publishing, advertising or messaging permission.
+ */
+export const SYSTEM_USER_EXTRA_SCOPE = "business_management";
+
 /** Any scope that could change something on Facebook or Instagram, spend money or send messages. */
 export function isWriteScope(scope: string): boolean {
   return /manage|publish|ads_|messaging|whatsapp|create_|delete|leads_retrieval|commerce|catalog/i.test(scope);
@@ -51,6 +59,8 @@ export type ChannelStatus = {
     scopes: string[];
     refusedScopes: string[];
     missingScopes: string[];
+    /** Permissions beyond read that the owner has explicitly approved (see SYSTEM_USER_EXTRA_SCOPE). */
+    approvedScopes: string[];
   };
   /** Instagram only: whether the Facebook Page reports a linked Instagram professional account. */
   linked?: { known: boolean; id?: string; username?: string };
