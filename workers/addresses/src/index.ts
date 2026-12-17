@@ -690,7 +690,6 @@ import {
 } from "./profitability-handlers";
 import { applyProfitabilityProtection } from "./profitability";
 import { isPositioningChargeActive, resolvePositioningChargeGbp } from "./positioning-charge";
-import { recordDriveChargeMiss } from "./drive-charge-monitor";
 import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
 import { handleOwnerSmartJourney, isOwnerSmartJourneyPath } from "./smart-journey-handlers";
 import { handleOwnerReservations, isOwnerReservationsPath } from "./booking-reservations-handlers";
@@ -3253,7 +3252,6 @@ async function handlePaymentRequest(
       pickup: routeOutcome.pickup ?? null,
       dropoff: routeOutcome.dropoff ?? null,
     });
-    await recordDriveChargeMiss(env.TRACKING_STORE, positioning.reason, { stage: "payment", trip: airportContext.isAirportTrip ? "airport" : "address" });
     // Dublin tolls on address-to-address jobs — same resolver as the quote.
     const dublinTolls = airportContext.isAirportTrip
       ? undefined
@@ -5916,7 +5914,7 @@ export default {
       (url.pathname === "/quote/calculate" || url.pathname === "/api/quote/calculate") &&
       (request.method === "POST" || request.method === "OPTIONS")
     ) {
-      return handleQuoteCalculateRequest(request, origin, env);
+      return handleQuoteCalculateRequest(request, origin, env, ctx);
     }
 
     // Smart Journey (Stage 2c): an optional fare after the normal quote. Answers "no offer" whenever
