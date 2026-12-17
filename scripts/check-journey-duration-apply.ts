@@ -146,7 +146,7 @@ async function main() {
     assert.deepEqual([row.outcome, row.reason, row.measuredMinutes], ["refused", "measurement_differs_from_approval", 40]);
     assert.equal((await getPaidBookingRecord(kv as never, SHORT.paymentReference))!.routeDurationMinutes, undefined, "not written");
     measured.delete("Somewhere Placeless A");
-    ok("3. refused when today's measurement differs from the approved minutes by more than 3");
+    ok("3. refused when today's measurement differs from the approved minutes");
   }
 
   // 4. Apply both: only the road time changes; reservations resized; other bookings untouched.
@@ -220,6 +220,99 @@ async function main() {
     const back = await liveOf(before.paymentReference);
     assert.deepEqual([back.length, back[0].startMs, minutesOf(back[0])], [1, c.startMs, 30 + 25 + 30]);
     ok("7. same pickup time, new journey time (e.g. an address change): the reservation is resized, not revived at its old length");
+  }
+
+
+  // 8–11. Exact match, and failure handling (review of 11beec7, 17 Dec).
+  {
+    const flatFixture = async (ref: string, days: number, time: string) => {
+      const b = rec(ref, { tripDate: ymd(days), tripTime: time });
+      await savePaidBookingRecord(kv as never, b as never);
+      const [c] = occupancyClaimsForBooking(b as never, { reference: b.paymentReference });
+      await ledger.confirm({ idempotencyKey: `paid:${b.paymentReference}:outbound:${c.startMs}`, paymentReference: b.paymentReference, fallback: { idempotencyKey: `paid:${b.paymentReference}:outbound:${c.startMs}`, kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.startMs + (30 + 60 + 30) * 60_000 } });
+      return b;
+    };
+    const m23 = (async () => ({ ok: true, metrics: { durationMinutes: 23, distanceKm: 20 } })) as unknown as Measure;
+    const run = (e: unknown, ref: string, expect: number) =>
+      handleJourneyDurationApply(new Request("https://x/owner/smart-journey/durations/apply", { method: "POST", headers: { "X-Owner-Key": "owner-test-key", "Content-Type": "application/json" }, body: JSON.stringify({ corrections: [{ ref, expectMinutes: expect }], apply: true }) }), e as never, { measureRoute: m23 });
+    const rowOf = (r: { body: unknown }) => (r.body as { rows: Array<{ outcome: string; reason?: string; ledgerAfter?: string[] }> }).rows[0];
+
+    // 8. Exact: 22 or 24 approved, 23 measured → refused, nothing written.
+    const X = await flatFixture("PAY-APPLY-XXXXEXCT", 40, "10:00");
+    const kv0 = JSON.stringify([...data]);
+    for (const expect of [22, 24]) assert.deepEqual([rowOf(await run(env, "XXXXEXCT", expect)).outcome, rowOf(await run(env, "XXXXEXCT", expect)).reason], ["refused", "measurement_differs_from_approval"]);
+    assert.equal(JSON.stringify([...data]), kv0, "nothing written");
+    void X;
+    ok("8. the measured minutes must equal the approved minutes exactly (22 or 24 approved, 23 measured: refused, nothing written)");
+
+    // A ledger that can be made to fail on chosen operations.
+    const faulty = (failOps: Set<string>, times: { n: number }) => ({
+      idFromName: (n: string) => n,
+      get: () => ({
+        fetch: async (url: string, init: RequestInit) => {
+          const op = (JSON.parse(String(init.body ?? "{}")) as { op?: string }).op ?? "";
+          if (failOps.has(op) && times.n > 0) {
+            times.n--;
+            throw new Error("ledger down (test)");
+          }
+          return (ns as unknown as { get: () => { fetch: (u: string, i: RequestInit) => Promise<Response> } }).get().fetch(url, init);
+        },
+      }),
+    });
+
+    // 9. The ledger update fails once (after the booking was saved): rolled back and proved.
+    {
+      const B = await flatFixture("PAY-APPLY-YYYYFAIL", 41, "10:00");
+      const recBefore = JSON.stringify(await getPaidBookingRecord(kv as never, B.paymentReference));
+      const envF = { ...env, BOOKING_RESERVATIONS: faulty(new Set(["confirm"]), { n: 1 }) };
+      const row = rowOf(await run(envF, "YYYYFAIL", 23));
+      assert.equal(row.outcome, "rolled_back", JSON.stringify(row));
+      assert.equal(JSON.stringify(await getPaidBookingRecord(kv as never, B.paymentReference)), recBefore, "the booking record is exactly as before");
+      const live = await liveOf(B.paymentReference);
+      assert.equal(live.length, 1, "the booking is still reserved once");
+      assert.ok(minutesOf(live[0]) >= 30 + 60 + 30, `never less protection than before (${minutesOf(live[0])} min)`);
+      ok(`9. ledger update fails: never reported as applied; booking restored exactly and still reserved (${minutesOf(live[0])} min, ≥ the 120 it held) — "rolled_back"`);
+    }
+
+    // 10. The ledger keeps failing (also during the restore): "needs_attention", marked for reconciliation, never "applied".
+    {
+      const B = await flatFixture("PAY-APPLY-ZZZZDOWN", 42, "10:00");
+      const envF = { ...env, BOOKING_RESERVATIONS: faulty(new Set(["confirm", "list"]), { n: 1_000 }) };
+      // Listing works for the pre-check here, so only confirm fails throughout; then listing fails too.
+      const envPre = { ...env, BOOKING_RESERVATIONS: faulty(new Set(["confirm"]), { n: 1_000 }) };
+      const row = rowOf(await run(envPre, "ZZZZDOWN", 23));
+      assert.ok(row.outcome === "rolled_back" || row.outcome === "needs_attention", JSON.stringify(row));
+      assert.notEqual(row.outcome, "applied");
+      if (row.outcome === "needs_attention") assert.ok(data.has(`reservations:reconcile:${B.paymentReference}`), "marked for the hourly reconciliation");
+      // Ledger completely unreachable: refused before anything is written.
+      const kvBefore = JSON.stringify([...data]);
+      const down = rowOf(await run(envF, "ZZZZDOWN", 23));
+      assert.deepEqual([down.outcome, down.reason], ["refused", "ledger_unavailable"]);
+      assert.equal(JSON.stringify([...data]), kvBefore, "nothing written while the ledger can't be read");
+      ok(`10. ledger failing throughout: never "applied" (got "${row.outcome}"); ledger unreadable at the start: refused, nothing written`);
+    }
+
+    // 11. The booking save fails: refused, nothing changed anywhere.
+    {
+      const B = await flatFixture("PAY-APPLY-WWWWSAVE", 43, "10:00");
+      const ledgerBefore = JSON.stringify(await liveOf(B.paymentReference));
+      const recBefore = JSON.stringify(await getPaidBookingRecord(kv as never, B.paymentReference));
+      const realPut = (kv as unknown as { put: (k: string, v: string) => Promise<void> }).put;
+      let failed = 0;
+      (kv as unknown as { put: (k: string, v: string) => Promise<void> }).put = async (k: string, v: string) => {
+        if (failed === 0 && v.includes("WWWWSAVE") && v.includes("durationCorrection")) {
+          failed++;
+          throw new Error("store down (test)");
+        }
+        return realPut.call(kv, k, v);
+      };
+      const row = rowOf(await run(env, "WWWWSAVE", 23));
+      (kv as unknown as { put: typeof realPut }).put = realPut;
+      assert.deepEqual([row.outcome, row.reason], ["refused", "booking_save_failed"], JSON.stringify(row));
+      assert.equal(JSON.stringify(await getPaidBookingRecord(kv as never, B.paymentReference)), recBefore);
+      assert.equal(JSON.stringify(await liveOf(B.paymentReference)), ledgerBefore, "reservation untouched");
+      ok("11. booking save fails: refused, the booking and its reservation untouched");
+    }
   }
 
   console.log(`\nAll ${n} journey-time correction checks passed. Fictional bookings only; no network.`);

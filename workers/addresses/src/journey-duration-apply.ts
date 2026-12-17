@@ -11,16 +11,20 @@
  * - Without "apply": true it is a dry run (nothing written).
  * - Only one-way, upcoming, active bookings with NO stored road time. A booking that already has one is
  *   left alone.
- * - The road is measured again now. If today's measurement differs from the approved figure by more
- *   than 3 minutes, the booking is refused (the owner approved a specific number).
+ * - The road is measured again now. If today's measurement is not EXACTLY the approved figure (whole
+ *   minutes), the booking is refused: the owner approved a specific number (review, 17 Dec).
  * - The only fields written are `routeDurationMinutes` and a `durationCorrection` audit note. Price,
  *   customer details, pickup date/time, addresses and payment fields are checked to be unchanged
  *   before saving. No email, WhatsApp, calendar or payment action runs.
  * - The reservation is then re-synced through the normal booking-change path (`bookingChanged`).
+ * - "applied" is reported ONLY after the reservation ledger has been read back and holds exactly the
+ *   corrected booking's windows, and the saved booking reads back as written. If either check fails, the
+ *   booking and its reservation are put back as they were ("rolled_back"). If even that cannot be
+ *   verified, the booking is marked for the hourly reconciliation and reported "needs_attention".
  */
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { getPaidBookingRecord, listUpcomingPaidBookings, savePaidBookingRecord } from "./paid-booking-store";
-import { bookingChanged, listReservationsForMonitoring, type ReservationsEnv } from "./booking-reservations-wiring";
+import { bookingChanged, listReservationsForMonitoring, markForReconcile, reservationsMode, type ReservationsEnv } from "./booking-reservations-wiring";
 import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
 import { routeFieldsForUnmeasuredBooking, type Measure } from "./route-remeasure";
 import { resolveWorkerTripRouteMetricsForPayment } from "./resolve-route-metrics";
@@ -32,17 +36,17 @@ export const DURATION_APPLY_PATHS = new Set(["/owner/smart-journey/durations/app
 
 /** The only fields this route may change on a booking record. */
 export const DURATION_APPLY_FIELDS = new Set(["routeDurationMinutes", "durationCorrection"]);
-const TOLERANCE_MINUTES = 3;
 
 type Rec = Record<string, unknown> & { paymentReference: string };
 type Row = {
   ref: string;
-  outcome: "would_apply" | "applied" | "already_stored" | "refused";
+  outcome: "would_apply" | "applied" | "already_stored" | "refused" | "rolled_back" | "needs_attention";
   reason?: string;
   measuredMinutes?: number | null;
   expectMinutes?: number;
   windowBefore?: string[];
   windowAfter?: string[];
+  ledgerBefore?: string[];
   ledgerAfter?: string[];
   released?: number;
   clashes?: number;
@@ -51,6 +55,77 @@ type Row = {
 const fmt = (ms: number) =>
   new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
 const windows = (b: Rec) => occupancyClaimsForBooking(b as never, { reference: b.paymentReference }).map((c) => `${fmt(c.startMs)}–${fmt(c.endMs)}`);
+
+
+type Win = { startMs: number; endMs: number };
+const label = (w: string) => {
+  const [a, b] = w.split("-").map(Number);
+  return `${fmt(a)}–${fmt(b)}`;
+};
+/** The windows a booking's reservation should hold, as "start-end" strings, sorted. */
+export function expectedWindows(b: Rec): string[] {
+  return occupancyClaimsForBooking(b as never, { reference: b.paymentReference }).map((c) => `${c.startMs}-${c.endMs}`).sort();
+}
+/** The live windows the ledger holds for this booking (throws if the ledger can't be read). */
+async function ledgerWindows(env: Env, b: Rec, now: Date): Promise<string[]> {
+  const claims = occupancyClaimsForBooking(b as never, { reference: b.paymentReference });
+  const from = Math.min(now.getTime(), ...claims.map((c) => c.startMs)) - 2 * 86_400_000;
+  const to = Math.max(now.getTime(), ...claims.map((c) => c.endMs)) + 2 * 86_400_000;
+  const listed = await listReservationsForMonitoring(env as unknown as ReservationsEnv, from, to);
+  return listed.reservations
+    .filter((r: { paymentReference?: string | null; stage: string }) => r.paymentReference === b.paymentReference && r.stage !== "released" && r.stage !== "invalidated")
+    .map((r: Win) => `${r.startMs}-${r.endMs}`)
+    .sort();
+}
+const sameRecord = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Writes one correction and proves it; puts everything back if it can't be proved. */
+async function applyOne(env: Env, store: KVNamespace, current: Rec, next: Rec, now: Date, before: string[]): Promise<{ outcome: Row["outcome"]; reason?: string; released?: number; clashes?: number; ledger?: string[] }> {
+  const verify = async (b: Rec) => {
+    const saved = await getPaidBookingRecord(store, b.paymentReference).catch(() => null);
+    const held = await ledgerWindows(env, b, now).catch(() => null);
+    return { recordOk: sameRecord(saved, b), ledgerOk: !!held && held.join("|") === expectedWindows(b).join("|"), held };
+  };
+  // 1. The booking record.
+  try {
+    await savePaidBookingRecord(store, next as never);
+  } catch {
+    const v = await verify(current);
+    const untouched = v.recordOk && !!v.held && v.held.join("|") === before.join("|");
+    return untouched ? { outcome: "refused", reason: "booking_save_failed", ledger: v.held ?? [] } : rollBack(env, store, current, next, now, before, "booking_save_failed");
+  }
+  // 2. The reservation, through the normal booking-change path.
+  const summary = await bookingChanged(env as unknown as ReservationsEnv, current as never, next as never, () => undefined).catch(() => null);
+  // 3. Proof: both read back exactly as intended.
+  const v = await verify(next);
+  if (summary && v.recordOk && v.ledgerOk) return { outcome: "applied", released: summary.released, clashes: summary.clashes.length, ledger: v.held ?? [] };
+  return rollBack(env, store, current, next, now, before, !summary ? "ledger_update_failed" : !v.recordOk ? "booking_not_saved_as_written" : "ledger_not_updated");
+}
+
+/**
+ * Restores the booking exactly as it was and re-syncs its reservation from it, then proves both. The
+ * reservation then holds the booking's own current rule (for these bookings the cautious estimate, which is
+ * at least as long as the time it held before) or, if the re-sync didn't change it, the time it held before.
+ */
+async function rollBack(env: Env, store: KVNamespace, current: Rec, next: Rec, now: Date, before: string[], reason: string): Promise<{ outcome: Row["outcome"]; reason: string; ledger?: string[] }> {
+  try {
+    await savePaidBookingRecord(store, current as never);
+    await bookingChanged(env as unknown as ReservationsEnv, next as never, current as never, () => undefined);
+  } catch {
+    /* proven or not below */
+  }
+  const saved = await getPaidBookingRecord(store, current.paymentReference).catch(() => null);
+  const held = await ledgerWindows(env, current, now).catch(() => null);
+  // Proved when the booking is exactly as it was and its reservation holds either its previous time or the
+  // booking's own current rule (never less protection than before the attempt).
+  const restored = held && (held.join("|") === before.join("|") || held.join("|") === expectedWindows(current).join("|"));
+  if (sameRecord(saved, current) && restored) {
+    return { outcome: "rolled_back", reason, ledger: held };
+  }
+  // Could not prove the original state either: the hourly reconciliation re-syncs this booking, and the owner is told.
+  await markForReconcile(env as never, current.paymentReference);
+  return { outcome: "needs_attention", reason: `${reason}; restore not verified, marked for reconciliation`, ledger: held ?? [] };
+}
 
 /** Keys whose values differ between two records (shallow, JSON-compared). */
 export function changedKeys(a: Record<string, unknown>, b: Record<string, unknown>): string[] {
@@ -118,7 +193,7 @@ export async function handleJourneyDurationApply(
       row.reason = "could_not_measure";
       continue;
     }
-    if (Math.abs(measured - c.expect) > TOLERANCE_MINUTES) {
+    if (measured !== c.expect) {
       row.reason = "measurement_differs_from_approval";
       continue;
     }
@@ -138,22 +213,34 @@ export async function handleJourneyDurationApply(
       row.outcome = "would_apply";
       continue;
     }
-    await savePaidBookingRecord(store, next as never);
-    const summary = await bookingChanged(env as unknown as ReservationsEnv, current as never, next as never).catch(() => null);
-    row.released = summary?.released ?? 0;
-    row.clashes = summary?.clashes.length ?? 0;
-    try {
-      const listed = await listReservationsForMonitoring(env as unknown as ReservationsEnv, now.getTime() - 86_400_000, now.getTime() + 200 * 86_400_000);
-      row.ledgerAfter = listed.reservations
-        .filter((r) => r.paymentReference === current.paymentReference && r.stage !== "released" && r.stage !== "invalidated")
-        .map((r) => `${fmt(r.startMs)}–${fmt(r.endMs)}`);
-    } catch {
-      row.ledgerAfter = [];
+    // The ledger must be reachable and hold this booking exactly as it is now before anything is written.
+    if (reservationsMode(env as unknown as ReservationsEnv) === "off") {
+      row.reason = "reservations_off";
+      continue;
     }
-    row.outcome = "applied";
+    // (Its current window is the stale one being corrected, so only its presence is required here.)
+    const before = await ledgerWindows(env, current, now).catch(() => null);
+    if (!before || before.length !== expectedWindows(current).length) {
+      row.reason = before ? "ledger_not_as_expected" : "ledger_unavailable";
+      row.ledgerBefore = before ? before.map(label) : [];
+      continue;
+    }
+    row.ledgerBefore = before.map(label);
+    const step = await applyOne(env, store, current, next, now, before);
+    row.outcome = step.outcome;
+    if (step.reason) row.reason = step.reason;
+    row.released = step.released;
+    row.clashes = step.clashes;
+    row.ledgerAfter = (step.ledger ?? []).map(label);
   }
   return {
     status: 200,
-    body: { dryRun: !apply, note: apply ? "Only the road time was stored on the bookings listed." : "Dry run: nothing was changed.", rows },
+    body: {
+      dryRun: !apply,
+      note: apply
+        ? "Applied rows were proved: the booking reads back as written and the reservation holds exactly its new time. Rolled-back rows were restored and proved; needs_attention rows are marked for reconciliation."
+        : "Dry run: nothing was changed.",
+      rows,
+    },
   };
 }
