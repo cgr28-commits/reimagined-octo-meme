@@ -186,7 +186,9 @@ Nothing below is built or switched on. It records how Step 1 was shaped so the l
       never-used Meta app is accepted; Instagram stays disconnected
 - [x] 17 Dec (19:18): the automatic check must prove a published post can be read and warn before Meta's
       data-access deadline, without scheduled posts, Instagram or any added permission
-- [ ] After the independent final review of #1222: approve merging (everything off), make the key with the
-      guide, then go-live for switching the connection on
+- [x] 17 Dec (19:52), after the independent review: merge and deploy #1222 with the Facebook connection switched
+      off; zero published posts is a warning, not healthy; the read-only Instagram-linked question stays
+- [ ] Make the key with the guide, one step at a time, and store it in Cloudflare
+- [ ] Separate approval before the real connection is switched on
 - [ ] Later, separately: the publishing permission and key; Live mode plus one public test post; attribution in
       the booking flow; Instagram

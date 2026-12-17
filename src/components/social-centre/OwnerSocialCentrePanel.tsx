@@ -173,7 +173,7 @@ function Overview({ state, now, counts, next, go }: { state: SocialState; now: D
       </section>
       {state.connection ? (
         <div className={`${styles.notice} ${styles.warn}`} role="status" data-social-connection-notice>
-          <strong>{state.connection.state === "posts-unreadable" ? "The Facebook connection can no longer read your posts." : "The Facebook connection has stopped working."}</strong> {CONNECTION_LABEL[state.connection.state]}{state.connection.since ? `, since ${niceWhen(state.connection.since)}` : ""}. Your drafts and calendar are unaffected.
+          <strong>{state.connection.state === "posts-unreadable" ? "The Facebook connection can no longer read your posts." : state.connection.state === "posts-empty" ? "Facebook returned no posts for your Page." : "The Facebook connection has stopped working."}</strong> {CONNECTION_LABEL[state.connection.state]}{state.connection.since ? `, since ${niceWhen(state.connection.since)}` : ""}. Your drafts and calendar are unaffected.
           <div className={styles.row} style={{ marginTop: 10 }}><button type="button" className={styles.secondary} onClick={() => go({ section: "settings" })}>Open Settings</button></div>
         </div>
       ) : null}
@@ -489,7 +489,7 @@ function Connections({ ownerKey }: { ownerKey: string }) {
   const ig = channels?.find((c) => c.channel === "instagram");
   const now = new Date();
   const when = (isoDate: string | null | undefined) => (isoDate ? new Date(isoDate).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "");
-  const tone = (c?: ChannelStatus) => (c?.state === "connected" ? styles["s-approved"] : c && ["too-broad", "invalid", "wrong-page", "missing-permission", "posts-unreadable", "error"].includes(c.state) ? styles["s-awaiting"] : styles["s-draft"]);
+  const tone = (c?: ChannelStatus) => (c?.state === "connected" ? styles["s-approved"] : c && ["too-broad", "invalid", "wrong-page", "missing-permission", "posts-unreadable", "posts-empty", "error"].includes(c.state) ? styles["s-awaiting"] : styles["s-draft"]);
   const ends = fb?.key?.expiresAt ? daysLeft(fb.key.expiresAt, now) : null;
   const dataEnds = fb?.key?.dataAccessExpiresAt ? daysLeft(fb.key.dataAccessExpiresAt, now) : null;
   const h = watch?.health ?? null;
@@ -546,15 +546,20 @@ function Connections({ ownerKey }: { ownerKey: string }) {
         <button type="button" className={styles.secondary} disabled={busy} onClick={() => void run(async () => { setPosts(null); const r = await api.status(); setChannels(r.channels); setWatch(r.watch ?? null); })} data-social="check-connection">Check connection</button>
         {fb?.state === "connected" ? <button type="button" className={styles.secondary} disabled={busy} onClick={() => void run(async () => setPosts(await api.facebookPosts()))} data-social="read-facebook">Show recent Facebook posts</button> : null}
       </div>
-      {posts ? (
+      {posts && posts.status.state !== "connected" ? (
+        // The read did not come back healthy: say what happened, never an empty list as if all were well.
+        <div className={`${styles.notice} ${styles.warn}`} role="status" data-social-facebook-posts-problem>
+          <strong>{CONNECTION_LABEL[posts.status.state]}.</strong> {posts.status.message}
+        </div>
+      ) : posts ? (
         <div className={styles.stack} data-social-facebook-posts>
           <h4 className={styles.label}>On your Page now</h4>
-          {posts.published.length ? posts.published.map((p) => (
+          {posts.published.map((p) => (
             <div key={p.id} className={styles.stack} style={{ gap: 2 }}>
               <span className={styles.muted}>{when(p.at)}{p.url ? <> · <a href={p.url} target="_blank" rel="noreferrer">Open on Facebook</a></> : null}</span>
               <span className={styles.text}>{p.message ? (p.message.length > 160 ? `${p.message.slice(0, 160)}…` : p.message) : "(picture or link only)"}</span>
             </div>
-          )) : <p className={styles.muted}>No posts found.</p>}
+          ))}
           <h4 className={styles.label}>Scheduled on Facebook</h4>
           {posts.scheduled ? (posts.scheduled.length ? posts.scheduled.map((p) => <span key={p.id} className={styles.text}>{when(p.at)}: {p.message.slice(0, 120)}</span>) : <p className={styles.muted}>Nothing scheduled.</p>) : <p className={styles.muted}>{posts.scheduledNote}</p>}
         </div>

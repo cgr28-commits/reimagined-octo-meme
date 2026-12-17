@@ -15,7 +15,8 @@
  *     4. it has every permission the reads need (public_profile is allowed but not needed);
  *     5. Meta confirms the login behind it was given this one Page only, not other Pages and not "all Pages".
  * - "Connected" also needs one published post to be readable, so the state can't say Connected while reading posts
- *   is broken. No permission is ever added to make that pass: if Meta refuses, the state says so.
+ *   is broken. No permission is ever added to make that pass: if Meta refuses, the state says so. If Meta answers
+ *   with no posts at all, the list is asked for once more and, if still empty, the state is a warning.
  * - What may be asked of Meta is an explicit list too (FACEBOOK_APPROVED_READS): the key check, and four reads of
  *   the Page with fixed fields. Nothing about a person can be requested, so the owner's name, picture or id is
  *   never retrieved, stored or displayed. The part of Meta's key check that names the login is not read.
@@ -205,6 +206,9 @@ export async function verifyFacebookKey(env: FacebookReadEnv, now: Date, fetchIm
 }
 
 const POST_FIELDS = "id,message,created_time,permalink_url";
+/** How many recent posts "Show recent Facebook posts" lists. */
+const POSTS_SHOWN = "15";
+const NO_POSTS = "The key and the Page are right and Meta answered, but it returned no published posts. Your Page has posts, so this is unexpected and needs looking into.";
 
 /**
  * What a failed read means. Meta no longer accepting the key is "invalid". Meta being briefly unavailable (no answer,
@@ -235,15 +239,26 @@ async function facebookStatus(env: FacebookReadEnv, now: Date, fetchImpl: FetchL
     return { v, status: { ...v.status, state: failedRead(e, "error"), message: `The key checked out, but the Page couldn’t be read: ${(e as Error).message}.` } };
   }
   // One published post, asked for exactly as "Show recent Facebook posts" asks, to prove that read still works.
-  // What comes back is not kept, returned or logged: only whether the read worked. A Page with no posts passes.
+  // What comes back is not kept, returned or logged: only whether a post came back.
+  let found = false;
   try {
-    const r = await graphGet("/{page}/published_posts", v.pageId, { fields: POST_FIELDS, limit: "1" }, v.token, v.secret, fetchImpl);
-    if (!Array.isArray(r?.data)) throw new GraphError(0, undefined, "Meta’s answer wasn’t a list of posts");
+    const one = await graphGet("/{page}/published_posts", v.pageId, { fields: POST_FIELDS, limit: "1" }, v.token, v.secret, fetchImpl);
+    if (!Array.isArray(one?.data)) throw new GraphError(0, undefined, "Meta’s answer wasn’t a list of posts");
+    found = one.data.length > 0;
+    if (!found) {
+      // No post is not taken at face value: Meta's lists can come back short. The list is asked for once more, as
+      // the button asks for it, before anything is concluded.
+      const list = await graphGet("/{page}/published_posts", v.pageId, { fields: POST_FIELDS, limit: POSTS_SHOWN }, v.token, v.secret, fetchImpl);
+      if (!Array.isArray(list?.data)) throw new GraphError(0, undefined, "Meta’s answer wasn’t a list of posts");
+      found = list.data.length > 0;
+    }
   } catch (e) {
     const state = failedRead(e, "posts-unreadable");
     const what = state === "invalid" ? "Meta stopped accepting the key when the Page’s posts were read" : state === "error" ? "The key and the Page are right, but the check that posts can be read got no proper answer" : "The key and the Page are right, but the Page’s published posts couldn’t be read";
     return { v, status: { ...v.status, page, state, message: `${what}: ${(e as Error).message}.` } };
   }
+  // This Page has posts. Meta answering with none is a warning to look into, never "Connected".
+  if (!found) return { v, status: { ...v.status, page, state: "posts-empty", message: NO_POSTS } };
   return { v, status: { ...v.status, page } };
 }
 export async function facebookConnectionStatus(env: FacebookReadEnv, now: Date, fetchImpl: FetchLike = fetch as unknown as FetchLike): Promise<ChannelStatus> {
@@ -290,11 +305,14 @@ export async function readFacebookPosts(env: FacebookReadEnv, now: Date, fetchIm
   });
   let published: FacebookPostSummary[] = [];
   try {
-    const r = await graphGet("/{page}/published_posts", v.pageId, { fields: POST_FIELDS, limit: "15" }, v.token, v.secret, fetchImpl);
-    published = (Array.isArray(r?.data) ? r.data : []).map(map("published"));
+    const r = await graphGet("/{page}/published_posts", v.pageId, { fields: POST_FIELDS, limit: POSTS_SHOWN }, v.token, v.secret, fetchImpl);
+    if (!Array.isArray(r?.data)) throw new GraphError(0, undefined, "Meta’s answer wasn’t a list of posts");
+    published = r.data.map(map("published"));
   } catch (e) {
     return { status: { ...v.status, state: failedRead(e, "posts-unreadable"), message: `Couldn’t read the Page’s posts: ${(e as Error).message}.` }, published: [], scheduled: null };
   }
+  // No posts from a Page that has posts: say so, instead of showing an empty list as if all were well.
+  if (!published.length) return { status: { ...v.status, state: "posts-empty", message: NO_POSTS }, published: [], scheduled: null };
   // Meta may want a publishing permission to list scheduled posts. Step 1 never asks for one, so a refusal
   // here is expected and shown as "not available yet" rather than as a failure.
   try {

@@ -56,13 +56,15 @@ export const SOCIAL_CHANNELS: Record<SocialChannel, ChannelInfo> = {
   instagram: { label: "Instagram", readScopes: ["instagram_basic"], connectable: false },
 };
 
-export const CONNECTION_STATES = ["switched-off", "not-set-up", "invalid", "too-broad", "missing-permission", "wrong-page", "posts-unreadable", "error", "connected"] as const;
+export const CONNECTION_STATES = ["switched-off", "not-set-up", "invalid", "too-broad", "missing-permission", "wrong-page", "posts-unreadable", "posts-empty", "error", "connected"] as const;
 /**
  * switched-off: SOCIAL_FACEBOOK_READ is not "1".            not-set-up: no Page id or key stored on Cloudflare.
  * invalid: Meta says the key is not valid, or it is not a Page key.   too-broad: the key or the login behind it
  * covers more than the approved list or more than the one Page: refused, never used.
  * missing-permission: an approved permission is missing.    wrong-page: the key belongs to another Page.
  * posts-unreadable: the key and the Page are right, but Meta would not let the Page's published posts be read.
+ * posts-empty: the key and the Page are right and Meta answered, but with no published posts at all. This Page has
+ * posts, so that is treated as a warning to look into, never as healthy (owner instruction 17 Dec 2026, 19:52).
  * error: Meta could not be reached or answered unexpectedly. connected: read-only, verified, and a published post
  * could be read.
  */
@@ -102,6 +104,7 @@ export const CONNECTION_LABEL: Record<ConnectionState, string> = {
   "missing-permission": "Permission missing",
   "wrong-page": "Wrong Page",
   "posts-unreadable": "Can’t read posts",
+  "posts-empty": "No posts returned",
   error: "Couldn’t check",
   connected: "Connected, read-only",
 };
@@ -225,6 +228,15 @@ function downAlert(state: ConnectionState, message: string, nowIso: string, fail
       short: "The key still works, but your Page’s posts can’t be read. Open the Social Media Centre to check it.",
       subject: "Facebook connection can no longer read your Page’s posts",
       body: `Your dashboard’s read-only Facebook connection can no longer read the posts on your Page. It was checked on ${ukMoment(nowIso)}.${since}\n\nWhat the check found: ${CONNECTION_LABEL[state]}. ${message}\n\nThe key itself is still valid and still belongs to your Page.\n\n${UNAFFECTED}\n\nWhat to do: ${WHERE}\nIf it still can’t read posts, tell Claude what the card says. No permission will be added to fix this without your approval.\n\nYou’ll get one more message when it is working again.`,
+    };
+  }
+  if (state === "posts-empty") {
+    return {
+      kind: "down",
+      title: "Facebook returned no posts",
+      short: "The key still works, but Facebook returned no posts for your Page. That is unexpected and needs a look.",
+      subject: "Facebook connection: no posts came back for your Page",
+      body: `Your dashboard’s read-only Facebook connection asked for your Page’s published posts and none came back. It was checked on ${ukMoment(nowIso)}.${since}\n\nWhat the check found: ${CONNECTION_LABEL[state]}. ${message}\n\nThe key itself is still valid and still belongs to your Page. Because your Page has posts, this is treated as a warning and not as a healthy connection.\n\n${UNAFFECTED}\n\nWhat to do: ${WHERE} Then tap Show recent Facebook posts.\nIf it still shows no posts, tell Claude what the card says so it can be looked into. No permission will be added to fix this without your approval.\n\nYou’ll get one more message when posts come back.`,
     };
   }
   return {
