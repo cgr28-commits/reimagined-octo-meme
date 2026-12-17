@@ -140,7 +140,9 @@ jobs:
           SOCIAL_OWNER_KEY: ${{ steps.worker.outputs.key }}
           SOCIAL_SITE: out
           SOCIAL_OUT: shots
-        run: node scripts/social-centre/screens-staging.mjs 2>&1 | tee browser-results.txt
+        run: |
+          set -o pipefail
+          node scripts/social-centre/screens-staging.mjs 2>&1 | tee browser-results.txt
 
       - name: Publish screenshots to claude/social-centre-staging-shots
         if: always() && steps.worker.outputs.url != ''

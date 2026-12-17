@@ -53,6 +53,9 @@ await api(`/posts/${golf.post.id}/submit`, { expectedVersion: 1 });
 const air = await api("/posts", { content: { ...draft({ topic: "airport" }), plannedFor: `${addDays(today, 12)}T18:00` } });
 await api(`/posts/${air.post.id}/submit`, { expectedVersion: 1 });
 await api(`/posts/${air.post.id}/approve`, { expectedVersion: 1 });
+// A third post awaiting approval: the browser test approves one per device (iPhone, Android, desktop).
+const bc = await api("/posts", { content: { ...draft({ topic: "business-class", variant: 1 }), plannedFor: `${addDays(today, 15)}T18:00` } });
+await api(`/posts/${bc.post.id}/submit`, { expectedVersion: 1 });
 await api("/posts", { content: { ...draft({ topic: "brand", variant: 1 }), plannedFor: `${addDays(today, 10)}T18:00` } });
 await api("/posts", { content: draft({ topic: "airport", variant: 1 }) });
 console.log(`seeded; live staging fare for the sample journey: ${JSON.stringify(f.fare?.amountGbp ?? f.fare?.gbp ?? f.fare ?? null).slice(0, 120)}`);
