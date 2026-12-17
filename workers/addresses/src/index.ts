@@ -429,6 +429,9 @@ export { RefundCoordinator } from "./refund-coordinator";
 export { ShortNoticeDecisionCoordinator } from "./short-notice-decision-coordinator";
 // Smart Journey Stage 2a: booking reservations ledger (unused by bookings until Stage 2c).
 export { BookingReservations } from "./booking-reservations-do";
+// Social Media Centre Stage 2: owner-only drafts. Off unless SOCIAL_CENTRE_ENABLED = "1"; cannot publish.
+export { SocialCentre } from "./social-centre-do";
+import { handleSocialCentreRoute, isSocialCentrePath } from "./social-centre";
 import { setShortNoticeDeadlineRunner } from "./short-notice-decision-coordinator";
 import {
   alertOwnerApprovalRequest,
@@ -814,6 +817,9 @@ type Env = {
   EMAIL_LEDGER?: DurableObjectNamespace;
   EMAIL_INDEX?: DurableObjectNamespace;
   EMAIL_CENTRE_ENABLED?: string;
+  /** Social Media Centre (owner only, off unless "1"). Holds drafts; has no publishing code. */
+  SOCIAL_CENTRE_ENABLED?: string;
+  SOCIAL_CENTRE?: DurableObjectNamespace;
   RESEND_EMAIL_EVENTS_SECRET?: string;
   EMAIL_CENTRE_ALLOWLIST?: string;
   /** "1" turns on PUBLIC bespoke quote routes. Unset/anything else = off (default). */
@@ -5857,6 +5863,10 @@ export default {
     if (url.pathname.startsWith("/owner/email-centre")) {
       const handled = await handleEmailCentreOwnerRoute(request, env, origin, emailCentreDeps(env));
       if (handled) return handled;
+    }
+    // Social Media Centre: inert (404) unless SOCIAL_CENTRE_ENABLED = "1".
+    if (isSocialCentrePath(url.pathname)) {
+      return handleSocialCentreRoute(request, env, origin);
     }
     if (isBespokeDeliveryWebhookPath(url.pathname)) {
       return handleBespokeDeliveryWebhook(request, env);

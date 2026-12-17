@@ -1117,6 +1117,8 @@ async function main() {
         "claude/smart-journey-stage2a",
         "claude/smart-journey-stage2b",
         "claude/smart-journey-stage2c",
+        // Social Media Centre Stage 2 (#1203): owner-only dashboard work, no Vercel preview needed.
+        "claude/social-media-centre-stage2",
         "codex/belfast-city-airport-seo",
         "codex/belfast-international-airport-seo",
         "codex/compact-cookie-banner",
