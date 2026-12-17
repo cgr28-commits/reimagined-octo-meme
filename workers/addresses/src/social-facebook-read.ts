@@ -7,9 +7,11 @@
  *   returned, logged or put in a URL that is shown anywhere. Every call carries appsecret_proof.
  * - Before anything is read, Meta is asked what the key can do (debug_token). A key that can publish,
  *   advertise or message is REFUSED and never used. A key that can't be verified is not used either.
+ * - business_management (which Meta's documentation requires on business system-user keys) is refused too,
+ *   unless SOCIAL_FACEBOOK_ALLOW_BUSINESS_SCOPE = "1" (owner approval) AND the key is a system-user key.
  * - Separate from the WhatsApp integration: different secrets, different code, nothing shared.
  */
-import { SOCIAL_CHANNELS, isWriteScope, type ChannelStatus, type FacebookPostSummary } from "../shared/social-channels";
+import { SOCIAL_CHANNELS, SYSTEM_USER_EXTRA_SCOPE, isWriteScope, type ChannelStatus, type FacebookPostSummary } from "../shared/social-channels";
 
 export const GRAPH_ORIGIN = "https://graph.facebook.com";
 export const GRAPH_VERSION = "v25.0";
@@ -21,6 +23,8 @@ export type FacebookReadEnv = {
   SOCIAL_FACEBOOK_PAGE_TOKEN?: string;
   SOCIAL_FACEBOOK_APP_ID?: string;
   SOCIAL_FACEBOOK_APP_SECRET?: string;
+  /** "1" only with the owner's approval: accept business_management on a system-user key (Meta requires it there). */
+  SOCIAL_FACEBOOK_ALLOW_BUSINESS_SCOPE?: string;
 };
 type FetchLike = (input: string, init: { method: "GET"; headers: Record<string, string>; signal?: AbortSignal }) => Promise<Response>;
 
@@ -83,17 +87,26 @@ export async function verifyFacebookKey(env: FacebookReadEnv, now: Date, fetchIm
   }
   const scopes: string[] = Array.isArray(d.scopes) ? d.scopes.map(String) : [];
   const required = SOCIAL_CHANNELS.facebook.readScopes;
+  const type = String(d.type ?? "unknown");
+  const approvedScopes: string[] = type === "SYSTEM_USER" && env.SOCIAL_FACEBOOK_ALLOW_BUSINESS_SCOPE?.trim() === "1" ? scopes.filter((s) => s === SYSTEM_USER_EXTRA_SCOPE) : [];
   const key = {
-    type: String(d.type ?? "unknown"),
+    type,
     expiresAt: iso(d.expires_at),
     dataAccessExpiresAt: iso(d.data_access_expires_at),
     scopes,
-    refusedScopes: scopes.filter(isWriteScope),
+    refusedScopes: scopes.filter((s) => isWriteScope(s) && !approvedScopes.includes(s)),
     missingScopes: required.filter((s) => !scopes.includes(s)),
+    approvedScopes,
   };
   if (!d.is_valid) return { ok: false, status: { ...base, state: "invalid", message: "Meta says this key is no longer valid. A new read-only key is needed.", key } };
   if (String(d.app_id ?? "") !== appId) return { ok: false, status: { ...base, state: "invalid", message: "This key was made for a different Meta app.", key } };
-  if (key.refusedScopes.length) return { ok: false, status: { ...base, state: "too-broad", message: `This key can do more than read (${key.refusedScopes.join(", ")}), so it is not used. Make a key with read-only permissions.`, key } };
+  if (key.refusedScopes.length) {
+    const onlyBusiness = type === "SYSTEM_USER" && key.refusedScopes.length === 1 && key.refusedScopes[0] === SYSTEM_USER_EXTRA_SCOPE;
+    const message = onlyBusiness
+      ? `This system-user key carries ${SYSTEM_USER_EXTRA_SCOPE}. Meta asks for that on system-user keys, but it is more than read-only and hasn’t been approved for this dashboard, so the key is not used.`
+      : `This key can do more than read (${key.refusedScopes.join(", ")}), so it is not used. Make a key with read-only permissions.`;
+    return { ok: false, status: { ...base, state: "too-broad", message, key } };
+  }
   if (key.type !== "PAGE" && key.type !== "SYSTEM_USER") return { ok: false, status: { ...base, state: "invalid", message: `This is a ${key.type.toLowerCase()} key; a Page key is needed.`, key } };
   if (key.type === "PAGE" && d.profile_id && String(d.profile_id) !== pageId) return { ok: false, status: { ...base, state: "wrong-page", message: "This key belongs to a different Facebook Page.", key } };
   if (key.missingScopes.length) return { ok: false, status: { ...base, state: "missing-permission", message: `The key is missing: ${key.missingScopes.join(", ")}.`, key } };
@@ -107,9 +120,13 @@ export async function verifyFacebookKey(env: FacebookReadEnv, now: Date, fetchIm
     } catch {
       pageToken = "";
     }
-    if (!pageToken) return { ok: false, status: { ...base, state: "wrong-page", message: "This key hasn’t been given access to the My Airport Taxi NI Page.", key } };
+    if (!pageToken) {
+      const hint = scopes.includes(SYSTEM_USER_EXTRA_SCOPE) ? "" : ` Meta’s documentation also says a system-user key needs ${SYSTEM_USER_EXTRA_SCOPE}.`;
+      return { ok: false, status: { ...base, state: "wrong-page", message: `Meta didn’t let this key open the My Airport Taxi NI Page. Check the Page is assigned to the system user.${hint}`, key } };
+    }
   }
-  return { ok: true, token: pageToken, secret, pageId, status: { ...base, state: "connected", message: "Connected, read-only.", key } };
+  const message = approvedScopes.length ? `Connected. The dashboard only reads. The key also carries ${approvedScopes.join(", ")}, which you approved because Meta requires it for system-user keys.` : "Connected, read-only.";
+  return { ok: true, token: pageToken, secret, pageId, status: { ...base, state: "connected", message, key } };
 }
 
 /** Status for both channels. Instagram is designed for; it is only reported, never connected, in Step 1. */
