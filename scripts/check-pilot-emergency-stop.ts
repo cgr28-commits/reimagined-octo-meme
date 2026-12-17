@@ -306,7 +306,7 @@ async function main() {
 
     const stopped = await pilotCall(env, "POST", "stop", {});
     assert.equal(stopped.status, 200);
-    assert.deepEqual((stopped.body as { central: unknown }).central, { verified: true, stopped: true, atMs: (stopped.body as { central: { atMs: number } }).central.atMs }, "the owner is told the stop is confirmed centrally");
+    assert.deepEqual((stopped.body as { central: unknown }).central, { verified: true, stopped: true, atMs: (stopped.body as { central: { atMs: number } }).central.atMs, settingsCopyStopped: true }, "the owner is told the stop is confirmed centrally");
     // The other locations' settings copies still say "live".
     for (const e of [stale1, stale2]) assert.equal((await readCorridorPilot(e.TRACKING_STORE)).emergencyStop, false, "this location's settings copy has not caught up");
 
@@ -321,8 +321,9 @@ async function main() {
     }
     assert.equal((await sjClaims(ledger.ns)).length, 0, "no discounted claim exists anywhere");
     // The owner's dashboard at a location with an old copy shows the truth, from the ledger.
-    const seen = (await pilotCall(stale1, "GET", "settings")).body as { settings: { emergencyStop: boolean }; pilotLive: boolean; offersLive: boolean; central: { verified: boolean; stopped: boolean } };
+    const seen = (await pilotCall(stale1, "GET", "settings")).body as { settings: { emergencyStop: boolean }; pilotLive: boolean; offersLive: boolean; central: { verified: boolean; stopped: boolean; settingsCopyStopped: boolean } };
     assert.deepEqual([seen.settings.emergencyStop, seen.pilotLive, seen.offersLive, seen.central.stopped], [true, false, false, true], "the dashboard shows the stop wherever it is opened");
+    assert.equal(seen.central.settingsCopyStopped, false, "and it says this location's own settings copy has not caught up (so the lag can be seen, not guessed)");
     // Switching the pilot on again never lifts the stop.
     const on = (await pilotCall(stale1, "POST", "settings", { enabled: true })).body as { pilotLive: boolean; settings: { emergencyStop: boolean } };
     assert.deepEqual([on.pilotLive, on.settings.emergencyStop], [false, true], "switching the pilot on does not lift the stop");
@@ -339,8 +340,8 @@ async function main() {
     assert.equal((await decideSmartJourneyCheckout(env as never, { token, receipt: claims, nowMs: NOW.getTime() })).ok, true, "where it was lifted, the offer can be paid again");
     const lateDecision = await decideSmartJourneyCheckout(late as never, { token, receipt: claims, nowMs: NOW.getTime() });
     assert.equal(lateDecision.ok, false, "a location whose copy has not caught up still refuses: a late lift only ever refuses a fare");
-    const lateDash = (await pilotCall(late, "GET", "settings")).body as { settings: { emergencyStop: boolean }; pilotLive: boolean; central: { verified: boolean; stopped: boolean } };
-    assert.deepEqual([lateDash.settings.emergencyStop, lateDash.pilotLive, lateDash.central.verified, lateDash.central.stopped], [true, false, true, false], "its dashboard shows the stop still on here, and that the ledger has lifted it");
+    const lateDash = (await pilotCall(late, "GET", "settings")).body as { settings: { emergencyStop: boolean }; pilotLive: boolean; central: { verified: boolean; stopped: boolean; settingsCopyStopped: boolean } };
+    assert.deepEqual([lateDash.settings.emergencyStop, lateDash.pilotLive, lateDash.central.verified, lateDash.central.stopped, lateDash.central.settingsCopyStopped], [true, false, true, false, true], "its dashboard shows the stop still on here, and that the ledger has lifted it");
     ok("3. different locations: the moment the stop is stored, a location still holding an out-of-date copy of the settings refuses the offer, shows no new offer and cannot make the claim; the dashboard shows the stop wherever it is opened; switching the pilot on does not lift it; a lift works at once where it is pressed and can only ever be late (still refusing) elsewhere");
   }
 
@@ -461,7 +462,7 @@ async function main() {
     const failed = await pilotCall(env, "POST", "stop", {});
     assert.equal(failed.status, 503);
     assert.match((failed.body as { error: string }).error, /could NOT be confirmed\. Press it again now\./);
-    assert.deepEqual((failed.body as { central: unknown }).central, { verified: false, stopped: null, atMs: null });
+    assert.deepEqual((failed.body as { central: unknown }).central, { verified: false, stopped: null, atMs: null, settingsCopyStopped: false });
     assert.equal(ledger.attempts() - triesBefore, 3, "the stop was tried three times before giving up");
     assert.equal((await readCorridorPilot(home.kv)).emergencyStop, false, "nothing else is changed by a stop that was not stored");
     const dash = (await pilotCall(env, "GET", "settings")).body as { pilotLive: boolean; offersLive: boolean; central: { verified: boolean } };

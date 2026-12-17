@@ -172,7 +172,7 @@ export type SjCorridorPilot = {
    * The emergency stop as the reservation ledger holds it (one place, the same everywhere at once).
    * verified false: it could not be read just now, and pilot fares are refused until it can be.
    */
-  central?: { verified: boolean; stopped: boolean | null; atMs: number | null };
+  central?: { verified: boolean; stopped: boolean | null; atMs: number | null; /** What this location's copy of the settings says. It can lag the ledger by up to a minute. */ settingsCopyStopped?: boolean };
   coverage?: { belfastSide: string[]; dublinSide: string[]; notIncluded: string[]; townsPartlyCovered: string[]; rules: string[] };
 };
 export type SjCorridorReport = {
