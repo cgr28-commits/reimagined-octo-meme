@@ -6,7 +6,7 @@ Investigated 17 Dec 2026, separately from the Stage 2 code. The owner decided al
 |---|---|---|
 | 1. City Hall | Normal price for collections on 22 Dec 2026 only | **Live.** One 0% rule added in the dashboard. Checked before and after |
 | 2. After midnight | Until 03:00, for selected late concerts only | Not applied. He still has to choose the concerts |
-| 3. Drive charge | Keep the website as it is, and count how often it can't be measured | Separate draft pull request |
+| 3. Drive charge | Keep the website as it is, and count how often it can't be measured | Separate draft: #1217 |
 | 4. Golf | Genuine returns keep the discount; packages are his own price | Already how it works. The card now says so |
 | 5. Protected file | Agreed | Recorded beside the fingerprint |
 
