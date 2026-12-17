@@ -1,0 +1,63 @@
+OK   overview: no connection notice while nothing is wrong
+OK   overview: says plainly that the Centre can’t post
+OK   before checking: Facebook shows Not checked
+OK   before checking: no Facebook posts button
+OK   the approved list is shown on the card
+OK   connection-02-not-checked: no sideways scrolling (0px)
+OK   check connection answered (Off) (HTTP 200)
+OK   switched off: says so plainly, and that the automatic check starts with the connection (ConnectionsRead-only. The dashboard can look at your Facebook Page but can’t post, edit or delete anything there.FacebookOffThe Facebook connection is switched off.Approved for this connection: pages_show_list, pages_read_engagement, public_profile. A key carrying anything else is refused.Automatic checkStarts when the)
+OK   switched off: the automatic check does nothing
+OK   connection-03-off: no sideways scrolling (0px)
+OK   check connection answered (Key refused) (HTTP 200)
+OK   all Pages: refused, and the card says how to put it right (ConnectionsRead-only. The dashboard can look at your Facebook Page but can’t post, edit or delete anything there.FacebookKey refusedThe Facebook login behind this key was given all your Pages, including any added later. Make the key again and choose only My Ai)
+OK   before the first automatic check: the card says what it checks and when it will run (rport Taxi NI.Key: no end dateOn this key: pages_show_list, pages_read_engagement, public_profileMeta’s data-access deadline: 7 March 2027 (79 days). You’re warned 14 days before it.Approved for this connection: pages_show_list, pages_read_engagement, public_profile. A key carrying anything else is refused.public_profile is on every key made by logging in to Facebook. The dashboard never asks for, keeps or shows your name or picture.Aut)
+OK   connection-07-all-pages-refused: no sideways scrolling (0px)
+OK   check connection answered (Key refused) (HTTP 200)
+OK   posting permission: refused with the reason, no read button (ConnectionsRead-only. The dashboard can look at your Facebook Page but can’t post, edit or delete anything there.FacebookKey refusedThis key carries pages_manage_posts, which isn’t on your approved list (pages_show_list, pages_read_engagement, public_profile),)
+OK   connection-06-key-refused: no sideways scrolling (0px)
+OK   automatic check: first run finds it working and alerts nobody
+OK   check connection answered (Connected, read-only) (HTTP 200)
+OK   connected: Page named, limited to this one Page (ConnectionsRead-only. The dashboard can look at your Facebook Page but can’t post, edit or delete anything there.FacebookConnected, read-onlyMy Airport Taxi NI. Connected, read-only. Meta confirms the)
+OK   connected: key lifetime and exactly what the key carries
+OK   connected: Meta's data-access deadline is shown, with the warning promised ( Connected, read-only. Meta confirms the key is limited to this one Page.Key: no end dateOn this key: pages_show_list, pages_read_engagement, public_profileMeta’s data-access deadline: 7 March 2027 (79 days). You’re warned 14 days before it.Approved for this c)
+OK   connected: says plainly that your name and picture are never read
+OK   connected: nothing about the person who made the key is on the screen
+OK   connected: automatic check shown, with where the alert goes (, public_profileMeta’s data-access deadline: 7 March 2027 (79 days). You’re warned 14 days before it.Approved for this connection: pages_show_list, pages_read_engagement, public_profile. A key carrying anything else is refused.public_profile is on every key made by logging in to Facebook. The dashboard never asks for, keeps or shows your name or picture.Automatic checkIt checks the key, the Page and that a published post can be read. The post isn’t kept.Last ran 16 December at 14:00: Connected, )
+OK   connected: Instagram marked for later, with the account named
+OK   connection-04-connected: no sideways scrolling (0px)
+OK   recent posts listed, scheduled posts explained (On your Page now15 December 2026Sample post. Airport transfers across Northern Ireland, booked in advance at a fixed price.11 December 2026Sample post. Travelli)
+OK   connection-05-recent-posts: no sideways scrolling (0px)
+OK   check connection answered (Key refused) (HTTP 200)
+OK   refused after being connected: earlier posts cleared, no read button
+OK   automatic check: finds the cancelled key and raises one alert on both channels ({"outcome":"checked","state":"invalid","alert":"down","delivered":{"push":true,"email":true}})
+OK   automatic check: still down an hour later, nobody is told again
+OK   alerts: one phone notification and one email, in plain words ([["phone notification","Facebook connection stopped working"],["email","Facebook connection has stopped working"]])
+OK   check connection answered (Key not valid) (HTTP 200)
+OK   stopped working: the card says why, since when, and that you were told (ConnectionsRead-only. The dashboard can look at your Facebook Page but can’t post, edit or delete anything there.FacebookKey not validYour Facebook password was changed after the key was made, which cancels it. A new read-only key is needed. (Meta code 190/460)Key: no end dateOn this key: pages_show_list, pages_read_engagement, public_profileMeta’s data-access deadline: 7 March 2027 (79 days). You’re warned 14 days before it.Approved for this connection: pages_show_list, pages_read_engagement, public_profile. A key carrying anything else is refused.public_profile is on every key made by logging in to Facebook. The dashboard never asks for, keeps or shows your name or picture.Automatic checkIt checks the key, the Page and that a published post can be read. The post isn’t kept.Last ran 16 December at 21:00: Key not valid. Not working since 16 December at 20:00. Checked every hour until it )
+OK   connection-08-stopped-working: no sideways scrolling (0px)
+OK   overview: notice that the connection has stopped, with a way to Settings (The Facebook connection has stopped working. Key not valid, since 16 December at 20:00. Your drafts and calendar are unaffected.Open Settings)
+OK   overview notice: its button is at least 44px tall
+OK   overview notice: the button opens Settings
+OK   automatic check: working again is reported once ({"outcome":"checked","state":"connected","alert":"restored","delivered":{"push":true,"email":true}})
+OK   automatic check: notices that posts can no longer be read and raises one alert ({"outcome":"checked","state":"posts-unreadable","alert":"down","delivered":{"push":true,"email":true}})
+OK   automatic check: posts still unreadable an hour later, nobody is told again
+OK   alerts: the posts alert says the key is still valid and that no permission will be added (["Facebook connection stopped working","Facebook connection has stopped working","Facebook connection working again","Facebook connection is working again","Facebook posts can’t be read","Facebook connection can no longer read your Page’s posts"])
+OK   check connection answered (Can’t read posts) (HTTP 200)
+OK   posts unreadable: the card names the Page, says what failed, and offers no posts button (ConnectionsRead-only. The dashboard can look at your Facebook Page but can’t post, edit or delete anything there.FacebookCan’t read postsMy Airport Taxi NI. The key and the Page are right, but the Page’s published posts couldn’t be read: Meta says this key isn’t allowed to read that (Meta code 10).Key: no end dateOn this key: pages_show_list, pages_read_engagement, public_profileMeta’s data-access deadline: 7 March 2027 (79 days). You’re warned 14 days before it.Approved for this connection: pag)
+OK   connection-10-cannot-read-posts: no sideways scrolling (0px)
+OK   automatic check: posts readable again is reported once
+OK   check connection answered (Connected, read-only) (HTTP 200)
+OK   no posts returned: the button shows a warning, not an empty list (No posts returned. The key and the Page are right and Meta answered, but it returned no published posts. Your Page has posts, so this is unexpected and needs looking into.)
+OK   automatic check: no posts returned raises one alert ({"outcome":"checked","state":"posts-empty","alert":"down","delivered":{"push":true,"email":true}})
+OK   automatic check: still no posts an hour later, nobody is told again
+OK   check connection answered (No posts returned) (HTTP 200)
+OK   no posts returned: the card names the Page, says it is unexpected, and offers no posts button (ConnectionsRead-only. The dashboard can look at your Facebook Page but can’t post, edit or delete anything there.FacebookNo posts returnedMy Airport Taxi NI. The key and the Page are right and Meta answered, but it returned no published posts. Your Page has posts, so this is unexpected and needs looking into.Key: no end dateOn this key: pages_show_list, pages_read_engagement, public_profileMeta’s )
+OK   connection-11-no-posts-returned: no sideways scrolling (0px)
+OK   automatic check: posts coming back is reported once
+OK   alerts: the no-posts alert calls it a warning, not a healthy connection (["Facebook connection stopped working","Facebook connection has stopped working","Facebook connection working again","Facebook connection is working again","Facebook posts can’t be read","Facebook connection can no longer read your Page’s posts","Facebook connection working again","Facebook connection is working again","Facebook returned no posts","Facebook connection: no posts came back for your Page","Facebook connection working again","Facebook connection is working again"])
+OK   alerts: twelve in total, none carrying a key, a secret, a post or the login's id (12)
+OK   touch targets in the card are at least 44px
+OK   no page errors
+OK   the browser asked nothing of Facebook or Instagram
+
+All connection screen checks passed
