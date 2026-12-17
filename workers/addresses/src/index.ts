@@ -697,6 +697,7 @@ import { handleOwnerReservations, isOwnerReservationsPath } from "./booking-rese
 import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, handleOffersSwitch, handleReservationsActivation, scheduledManualJourneySync } from "./reservations-activation-handlers";
 import { handleSelfCheckRoutes, scheduledSmartJourneySelfCheck, SELF_CHECK_CRON } from "./smart-journey-self-check-wiring";
 import { DURATION_PREVIEW_PATHS, handleJourneyDurationPreview } from "./journey-duration-preview";
+import { DURATION_APPLY_PATHS, handleJourneyDurationApply } from "./journey-duration-apply";
 import {
   emptyRunPreviewForced,
   evaluateEmptyRunSafely,
@@ -5931,7 +5932,7 @@ export default {
       (url.pathname === "/quote/calculate" || url.pathname === "/api/quote/calculate") &&
       (request.method === "POST" || request.method === "OPTIONS")
     ) {
-      return handleQuoteCalculateRequest(request, origin, env);
+      return handleQuoteCalculateRequest(request, origin, env, ctx);
     }
 
     // Smart Journey (Stage 2c): an optional fare after the normal quote. Answers "no offer" whenever
@@ -6298,6 +6299,13 @@ export default {
         return json({ error: "Storage is not configured" }, 503, origin);
       }
       const result = await handleOwnerSmartJourney(request, { ...env, TRACKING_STORE: env.TRACKING_STORE });
+      return json(result.body, result.status, origin);
+    }
+
+    // Owner-approved journey-time corrections: stores the measured road time on named bookings only (dry run by default).
+    if (DURATION_APPLY_PATHS.has(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      const result = await handleJourneyDurationApply(request, env as never);
       return json(result.body, result.status, origin);
     }
 
