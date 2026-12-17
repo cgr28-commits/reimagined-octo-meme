@@ -69,6 +69,7 @@ export default {
     fault = request.headers.get("X-Rehearsal-Fault") ?? "";
     const inner = await worker.fetch(request, { ...env, ...(fault === "offers" ? { DRIVER_DB: brokenOffers } : {}) } as never, ctx);
     const response = new Response(inner.body, inner);
+    response.headers.set("X-Rehearsal-Phase", (env as { PHASE?: string }).PHASE ?? "");
     response.headers.set("X-Rehearsal-Refused", refused.join(", "));
     return response;
   },

@@ -53,13 +53,13 @@ jobs:
           cat > /tmp/deploy.sh <<'S'
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/workers/addresses"
-          npx wrangler deploy -c $CONFIG > /tmp/deploy.txt 2>&1 || { cat /tmp/deploy.txt >&2; exit 1; }
+          npx wrangler deploy -c $CONFIG --var "PHASE:$1" > /tmp/deploy.txt 2>&1 || { cat /tmp/deploy.txt >&2; exit 1; }
           grep -Eo "https://$NAME\.[a-z0-9-]+\.workers\.dev" /tmp/deploy.txt | head -1
           S
           for f in quote-handlers smart-ops-store smart-ops-handlers; do cp workers/addresses/src/$f.ts /tmp/$f.fix; git show f8c2f1ab:workers/addresses/src/$f.ts > workers/addresses/src/$f.ts; done
           # The self-check isn't run here; it only needs this name to build.
           echo 'export async function lastSmartShadowAt(_: KVNamespace): Promise<string | null> { return null; }' >> workers/addresses/src/smart-ops-store.ts
-          echo "QM_URL=$(bash /tmp/deploy.sh)" >> "$GITHUB_ENV"
+          echo "QM_URL=$(bash /tmp/deploy.sh live-code)" >> "$GITHUB_ENV"
           cd workers/addresses
           printf '%s' "$QM_OWNER_KEY" | npx wrangler secret put OWNER_ACCESS_KEY -c $CONFIG > /dev/null
           printf '%s' "$QM_OWNER_KEY" | npx wrangler secret put DRIVER_ACCESS_KEY -c $CONFIG > /dev/null
@@ -68,7 +68,7 @@ jobs:
       - name: The fix
         run: |
           for f in quote-handlers smart-ops-store smart-ops-handlers; do cp /tmp/$f.fix workers/addresses/src/$f.ts; done
-          bash /tmp/deploy.sh && npx tsx scripts/quote-monitoring-staging-test.ts fix
+          bash /tmp/deploy.sh fix && npx tsx scripts/quote-monitoring-staging-test.ts fix
       - name: Delete the rehearsal Worker and storage
         if: always()
         working-directory: workers/addresses
