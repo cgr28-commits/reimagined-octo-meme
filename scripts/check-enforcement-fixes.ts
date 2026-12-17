@@ -376,6 +376,7 @@ async function main() {
     assert.equal((am.match(/pageMinutes: (?:wiring|payWiring)\.CHECKOUT_PAGE_MINUTES/g) ?? []).length, 2, "both top-up paths limit the page when enforced");
     assert.match(wiring, /holdMinutes \?\? CHECKOUT_PAGE_MINUTES \+ RESERVATION_GRACE_MINUTES/, "the amendment hold is the page plus grace");
     assert.match(topup, /expiresInSeconds: input\.pageMinutes \* 60/);
+    assert.match(topup, /input\.pageMinutes && stripeActiveFor\(input\.env/, "the limited page is used whenever Stripe takes the payment");
     assert.match(topup, /if \(tooOld\) \{\s*await expireStripeCheckoutSession/, "an older reusable page is closed, not reused past its protection");
     assert.match(stripe, /Math\.round\(request\.expiresInSeconds\) \+ 60/, "a 30-minute page is sent to Stripe as 31 minutes, inside the 45-minute hold");
     // Shape check on the numbers: page 31 minutes < hold 45 minutes.

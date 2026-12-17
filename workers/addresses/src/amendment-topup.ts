@@ -1,8 +1,8 @@
 import { routeFieldsAfterAddressChange } from "./route-remeasure";
 import { removeFlightyFlightEvents, resyncFlightyFlightEvents } from "./flighty-calendar";
 import { calendarEventIdsForEdit } from "../shared/refund-leg-cancel";
-import { cardPaymentsConfigured, createHostedCheckout, hostedCheckoutStillOpen } from "./payment-provider";
-import { expireStripeCheckoutSession } from "../shared/stripe-payments";
+import { cardPaymentsConfigured, createHostedCheckout, hostedCheckoutStillOpen, stripeActiveFor } from "./payment-provider";
+import { createStripeCheckoutSession, expireStripeCheckoutSession } from "../shared/stripe-payments";
 /**
  * SumUp top-up payments for higher-fare customer schedule amendments.
  * Creates a difference-only checkout and commits the amendment only after PAID.
@@ -155,17 +155,29 @@ export async function createOrReuseAmendmentTopUpCheckout(input: {
   );
   const description = `Amendment top-up ${input.booking.paymentReference} (+£${amount.toFixed(2)})`;
 
-  const checkout = await createHostedCheckout(
-    input.env,
-    {
-      amount,
-      description,
-      checkoutReference,
-      redirectUrl: input.redirectUrl,
-      returnUrl: input.returnUrl,
-    },
-    { customerEmail: input.booking.customerEmail, siteOrigin: new URL(input.redirectUrl).origin, ...(input.pageMinutes ? { expiresInSeconds: input.pageMinutes * 60 } : {}) },
-  );
+  // Reservations enforced: a Stripe page limited to the hold (the shared payment helper is left unchanged).
+  const checkout =
+    input.pageMinutes && stripeActiveFor(input.env, input.booking.customerEmail ?? null)
+      ? await createStripeCheckoutSession({
+          amount,
+          description,
+          checkoutReference,
+          returnUrl: input.redirectUrl,
+          customerEmail: input.booking.customerEmail ?? undefined,
+          siteOrigin: new URL(input.redirectUrl).origin,
+          expiresInSeconds: input.pageMinutes * 60,
+        })
+      : await createHostedCheckout(
+          input.env,
+          {
+            amount,
+            description,
+            checkoutReference,
+            redirectUrl: input.redirectUrl,
+            returnUrl: input.returnUrl,
+          },
+          { customerEmail: input.booking.customerEmail, siteOrigin: new URL(input.redirectUrl).origin },
+        );
 
   const bookingDetails: PaidBookingDetails = paidBookingRecordToDetails(input.booking);
   await savePendingCheckout(input.env.TRACKING_STORE, {
