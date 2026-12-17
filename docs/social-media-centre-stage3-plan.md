@@ -35,6 +35,10 @@ No Meta permission has been changed. Prepared 17 Dec 2026 for PR #1203; coordina
 - **Access key.** A Business Manager "system user" key limited to this one Page does not expire, and is
   harder to invalidate than a personal key. That is the recommended choice. A Page key made from a long-lived
   personal key also has no expiry date, but it stops if Colin's Facebook password or role changes.
+  **Correction, 17 Dec (evening):** Meta's Pages API guide says a system-user key must also carry
+  `business_management`. That is more than read-only, so the read-only connection (PR #1222) refuses it unless
+  Colin approves it. The two key types and the choice are set out in
+  [`social-media-centre-facebook-connection.md`](./social-media-centre-facebook-connection.md).
 - **Instagram (later).** Needs an Instagram professional account linked to the Facebook Page, plus
   `instagram_basic` and `instagram_content_publish`. The limit is 50 posts in 24 hours. Pictures must be at a
   public web address when sent; the Worker can serve each approved picture for that minute.
