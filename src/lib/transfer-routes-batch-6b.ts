@@ -244,7 +244,7 @@ export const TRANSFER_ROUTE_BATCH_6B: TransferRouteContent[] = [
     slug: "dungannon-to-dublin-airport",
     townSlug: "dungannon",
     airportCode: "DUB",
-    title: "Dungannon to Dublin Airport Taxi",
+    title: "Dungannon to Dublin Airport Taxi | Fixed Fare & Tolls Included",
     h1: "Dungannon to Dublin Airport Taxi",
     metaDescription:
       "Fixed-price Dungannon to Dublin Airport taxi, door to door from Dungannon, Moy, Coalisland or Aughnacloy. M1 tolls included, early pickups and returns.",

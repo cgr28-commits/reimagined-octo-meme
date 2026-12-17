@@ -37,6 +37,7 @@ const TRANSFER_TITLES_WITHOUT_BRAND_SUFFIX = new Set([
   "belfast-to-dublin-airport",
   "carrickfergus-to-belfast-international",
   "dublin-airport-to-belfast",
+  "dungannon-to-dublin-airport",
   "glengormley-to-belfast-international",
   "hillsborough-to-belfast-international",
   "newtownabbey-to-belfast-international",
