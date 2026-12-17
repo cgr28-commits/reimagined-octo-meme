@@ -579,12 +579,14 @@ async function main() {
   };
 
   /** The whole customer journey on the website, used once to capture the website's own payment request. */
-  const websiteJourney = async ({ day, time, name, email, tag, br = null, device = null, slowMs = 0, from = ["Market Square Lisburn", /Lisburn/i], to = ["Hill Street Newry", /Newry/i], pilot = false }) => {
+  const websiteJourney = async ({ day, time, name, email, tag, br = null, device = null, slowMs = 0, from = ["Market Square Lisburn", /Lisburn/i], to = ["Hill Street Newry", /Newry/i], pilot = false, stopAtCardPage = false }) => {
+    let step = "opening the website";
     const { context, seen } = await newContext(br ?? browser, server, device ?? phoneModel, slowMs);
     const page = await context.newPage();
     page.setDefaultTimeout(slowMs ? 60_000 : 30_000);
     try {
       await page.goto(`${LIVE_SITE}/`, { waitUntil: "load", timeout: 120_000 });
+      step = "entering the addresses";
       for (const [id, text, pick] of [["pickup", from[0], from[1]], ["dropoff", to[0], to[1]]]) {
         const input = page.locator("#" + id);
         await input.fill(text);
@@ -596,11 +598,13 @@ async function main() {
       await setQuoteCount(page, "suitcases", 1);
       await page.locator("#date").fill(day);
       await page.locator("#time").fill(time);
+      step = "getting the price";
       await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click();
       await page.getByRole("button", { name: /Continue (?:with|to booking)|BOOK THIS TRANSFER/i }).first().waitFor({ timeout: 60_000 });
       const next = page.getByRole("button", { name: /Continue to booking/i }).first();
       await next.evaluate((el) => el.scrollIntoView({ block: "center" }));
       await next.click();
+      step = "opening the booking step";
       await page.locator("#name").waitFor();
       // The no-automatic-keyboard rule (draft #1214): opening the booking step focuses no contact field.
       const focusedContact = await page.evaluate(() => ["name", "mobile", "email"].includes(document.activeElement?.id ?? ""));
@@ -608,6 +612,7 @@ async function main() {
       if (await full.count()) await full.first().click();
       const payBtn = page.getByRole("button", { name: /Pay £.*Confirm Booking/ }).first();
       await payBtn.waitFor({ timeout: 30_000 });
+      step = "answering the booking questions";
       // Dublin Airport pickups ask about Meet & Greet: the fictional customer answers "No" (normal fare only).
       const noMeetGreet = page.locator('[data-booking-meet-greet] input[name="booking-meet-greet"]').nth(1);
       if (await noMeetGreet.count()) await noMeetGreet.check();
@@ -618,6 +623,7 @@ async function main() {
       let chosenLabel = "";
       if (pilot) {
         // The pilot fare appears on the booking step, after the normal price is already shown.
+        step = "waiting for the pilot fare card";
         const t = Date.now();
         await page.locator("[data-smart-journey-offer]").first().waitFor({ timeout: 30_000 });
         offerShownMs = Date.now() - t;
@@ -647,6 +653,14 @@ async function main() {
       need(sent && typeof sent === "object", "the browser's payment request was not seen");
       const checkoutId = new URL(page.url()).searchParams.get("checkout") || "";
       need(/^cs_test_/.test(checkoutId), "the payment page is not a Stripe TEST session");
+      step = "the card payment page";
+      if (stopAtCardPage) {
+        await page.locator("[data-stripe-pay]").first().waitFor({ state: "attached", timeout: 60_000 });
+        const pay = page.getByRole("button", { name: /^Pay\b/ });
+        await pay.waitFor({ state: "visible", timeout: 90_000 });
+        const cardLabel = (await pay.innerText()).trim();
+        return { ok: true, cardPageOnly: true, offerCards, offerShownMs, chosenLabel, focusedContact, sent, checkoutId, label: cardLabel, paymentReference: "", email, amount: sent?.acceptedFinalAmountGbp ?? null };
+      }
       const label = await payOnCardPage(page);
       await page.waitForURL(/booking-confirmed/, { timeout: 90_000 });
       await page.getByRole("heading", { name: /Thank You for Your Booking/i }).waitFor({ timeout: 60_000 });
@@ -655,7 +669,9 @@ async function main() {
       return { ok: true, offerCards, offerShownMs, chosenLabel, focusedContact, sent, checkoutId, label, paymentReference: String(confirm?.paymentReference ?? ""), email, amount: sent?.acceptedFinalAmountGbp ?? null };
     } catch (error) {
       await page.screenshot({ path: `${SHOTS}/${tag}-failed.png`, fullPage: true }).catch(() => undefined);
-      return { ok: false, error: error instanceof Error ? error.message.slice(0, 500) : String(error) };
+      const alert = await page.locator('[role="alert"]').first().innerText().catch(() => "");
+      const text = (await page.locator("main").first().innerText().catch(() => "")).replace(/\s+/g, " ").replace(/\S+@\S+/g, "[email]").slice(0, 300);
+      return { ok: false, error: `stopped at: ${step}; ${error instanceof Error ? error.message.slice(0, 200) : String(error)}${alert ? `; message: ${alert.slice(0, 160)}` : ""}; page: ${text}` };
     } finally {
       await context.close().catch(() => undefined);
     }
@@ -1016,7 +1032,14 @@ async function main() {
             const fit = await fitDay();
             need(fit, `${label}: no test day with a fit`);
             used.push(fit.d);
-            const j = await websiteJourney({ day: fit.d, time: "11:00", name: `Pilot Test M${used.length}`, email: nextEmail(), tag: `m${used.length}`, br, device: dev, slowMs: 600, from: ["Dublin Airport", /Dublin Airport/i], to: ["Belfast City Hall", /City Hall/i], pilot: true });
+            const isWebKit = br !== browser;
+            let j = await websiteJourney({ day: fit.d, time: "11:00", name: `Pilot Test M${used.length}`, email: nextEmail(), tag: `m${used.length}`, br, device: dev, slowMs: 600, from: ["Dublin Airport", /Dublin Airport/i], to: ["Belfast City Hall", /City Hall/i], pilot: true, stopAtCardPage: isWebKit });
+            if (j.ok && j.cardPageOnly) {
+              // Stripe's card fields can't be reached by the test harness inside WebKit: the same payment page is
+              // completed with Stripe's test card from Chrome (the booking, price and page are the WebKit customer's).
+              const paid = await payPage(j.checkoutId, `m${used.length}-pay`);
+              j = { ...j, ok: paid.ok, paymentReference: paid.paymentReference, error: paid.error, label: `${j.label} (card typed from Chrome)` };
+            }
             const entry = j.ok ? (await claimsOn(fit.d)).find((x) => x.paymentReference === j.paymentReference && x.stage === "confirmed") : null;
             record(
               `Mobile, ${label}, slow connection (+600 ms per request): normal price shown first; the pilot fare appears on the booking step; chosen, paid with the test card, confirmed and reserved`,
@@ -1026,7 +1049,11 @@ async function main() {
           }
           const normalDay = D.slice(8).find((d) => !used.includes(d)) ?? D[6];
           const q = await api("POST", "/quote/calculate", { body: quoteBody(normalDay, "15:00") });
-          const n = await websiteJourney({ day: normalDay, time: "15:00", name: "Pilot Test N", email: nextEmail(), tag: "n", br: wk, device: pw.devices["iPhone 13"], slowMs: 600 });
+          let n = await websiteJourney({ day: normalDay, time: "15:00", name: "Pilot Test N", email: nextEmail(), tag: "n", br: wk, device: pw.devices["iPhone 13"], slowMs: 600, stopAtCardPage: true });
+          if (n.ok && n.cardPageOnly) {
+            const paid = await payPage(n.checkoutId, "n-pay");
+            n = { ...n, ok: paid.ok, paymentReference: paid.paymentReference, error: paid.error, label: `${n.label} (card typed from Chrome)` };
+          }
           const nEntry = n.ok ? (await claimsOn(normalDay)).find((x) => x.paymentReference === n.paymentReference && x.stage === "confirmed") : null;
           record(
             "Ordinary booking on Safari's engine with the pilot ON (Lisburn → Newry, slow connection): no pilot card, normal price, checkout and confirmation unchanged, time reserved",
