@@ -823,16 +823,23 @@ async function main() {
 
       // P4. The source job is removed while a pilot page is open.
       await section("Source job removed", async () => {
-        const job = await addJob(D[2], "07:00");
-        const f = await askOffer(pilotQuoteBody(D[2], "11:00"));
-        need(f.offer, `no offer: ${f.reason}`);
-        const page = await pilotPage(D[2], "PILOT-2", f);
+        let job = null, f = null, dayX = null;
+        const tried = [];
+        for (const d of [D[2], D[8], D[9], D[10], D[11]]) {
+          const id = await addJob(d, "07:00");
+          const g = await askOffer(pilotQuoteBody(d, "11:00"));
+          tried.push(`${d}: ${g.reason}`);
+          if (g.offer) { job = id; f = g; dayX = d; break; }
+          await removeJob(id);
+        }
+        need(f?.offer, `no day with a fit: ${tried.join("; ")}`);
+        const page = await pilotPage(dayX, "PILOT-2", f);
         need(page.ok, `page: ${describe(page)}`);
-        const before = (await claimsOn(D[2])).find((r) => r.checkoutId === page.checkoutId)?.stage;
+        const before = (await claimsOn(dayX)).find((r) => r.checkoutId === page.checkoutId)?.stage;
         const del = await removeJob(job);
         await sleep(3000);
-        const after = (await claimsOn(D[2])).find((r) => r.checkoutId === page.checkoutId)?.stage;
-        const again = await pilotPage(D[2], "PILOT-2b", f);
+        const after = (await claimsOn(dayX)).find((r) => r.checkoutId === page.checkoutId)?.stage;
+        const again = await pilotPage(dayX, "PILOT-2b", f);
         record("Source job removed: the open pilot page stops holding the time, and the old offer link cannot start a new payment", before === "held" && del.status === 200 && after === "invalidated" && noPage(again) ? "PASS" : "FAIL", `hold before: ${before}; owner delete HTTP ${del.status}; hold after: ${after}; reopening: ${describe(again)}`);
       });
 
@@ -880,7 +887,9 @@ async function main() {
       // P7b. Ordinary 14% surcharges stay eligible; the Christmas period does not (Colin, 17 Dec 08:51).
       await section("Ordinary surcharges vs Christmas", async () => {
         const sur = (f) => Number(f.q.json?.nightWeekendSurchargeGbp ?? 0);
-        record("Ordinary surcharge, weekday: the pilot quote above carried the 14% surcharge and still got a pilot fare", P2.offer && sur(P2) > 0 ? "PASS" : "FAIL", `normal £${P2.q.json.amount} incl. surcharge £${sur(P2)} (premiumApplied: ${P2.q.json?.premiumApplied}) → pilot £${P2.offer?.priceGbp ?? "none"}`);
+        const st = pricing.json?.settings ?? {};
+        record("Staging surcharge settings (for reading the next results; live differs: 14% night 22:00–18:00, so every weekday daytime fare carries it)", "INFO", JSON.stringify({ night: st.night, evening: st.evening, weekend: st.weekend, christmas: st.christmas }));
+        record("Ordinary surcharge, weekday: the pilot quote above got a pilot fare" + (sur(P2) > 0 ? " while carrying the ordinary surcharge" : " (staging applies no weekday daytime surcharge)"), P2.offer ? "PASS" : "FAIL", `normal £${P2.q.json.amount} incl. surcharge £${sur(P2)} (premiumApplied: ${P2.q.json?.premiumApplied}) → pilot £${P2.offer?.priceGbp ?? "none"}`);
         const isSat = (d) => new Date(`${d}T12:00:00Z`).getUTCDay() === 6;
         const notSeason = (d) => { const md = d.slice(5); return !(md >= "12-14" || md <= "01-03"); };
         const satDays = Array.from({ length: 170 }, (_, i) => isoDate(14 + i)).filter((d) => isSat(d) && notSeason(d)).slice(0, 6);
