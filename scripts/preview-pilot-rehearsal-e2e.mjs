@@ -835,18 +835,26 @@ async function main() {
 
       // P5/P6. Emergency stop: existing links refused, a payment already in progress honoured.
       await section("Emergency stop", async () => {
-        await addJob(D[3], "07:00");
-        await addJob(D[4], "07:00");
-        const link = await askOffer(pilotQuoteBody(D[3], "11:00"));
-        const inflight = await askOffer(pilotQuoteBody(D[4], "11:00"));
-        need(link.offer && inflight.offer, `offers: ${link.reason} / ${inflight.reason}`);
-        const paying = await pilotPage(D[4], "PILOT-4", inflight);
+        // Two test days with a fitting empty drive (a day can fail to fit, e.g. leftovers from earlier runs).
+        const fitDays = [];
+        const tried = [];
+        for (const d of [D[3], D[4], D[5], D[6], D[7], D[8], D[9], D[10]]) {
+          if (fitDays.length === 2) break;
+          const id = await addJob(d, "07:00");
+          const f = await askOffer(pilotQuoteBody(d, "11:00"));
+          tried.push(`${d}: ${f.reason}`);
+          if (f.offer) fitDays.push({ day: d, found: f });
+          else await removeJob(id);
+        }
+        need(fitDays.length === 2, `no two days with a fit: ${tried.join("; ")}`);
+        const [{ found: link, day: linkDay }, { found: inflight, day: inflightDay }] = fitDays;
+        const paying = await pilotPage(inflightDay, "PILOT-4", inflight);
         need(paying.ok, `page: ${describe(paying)}`);
         const t0 = Date.now();
         const stop = await pilotStop();
         const stopMs = Date.now() - t0;
-        const fresh = await askOffer(pilotQuoteBody(D[3], "11:00"));
-        const old = await pilotPage(D[3], "PILOT-3", link);
+        const fresh = await askOffer(pilotQuoteBody(linkDay, "11:00"));
+        const old = await pilotPage(linkDay, "PILOT-3", link);
         const paid = await payPage(paying.checkoutId, "pilot-4");
         record(`Emergency stop (${stopMs} ms): no new pilot fares; an existing offer link cannot start a payment; a customer already paying is honoured and confirmed`, stop.status === 200 && !fresh.offer && fresh.reason === "pilot_stopped" && noPage(old) && paid.ok ? "PASS" : "FAIL", `new quote: ${fresh.reason}; old link: ${describe(old)}; in-progress payment: ${paid.ok ? "confirmed" : paid.error}`);
         const relit = await pilotSet({ enabled: true });
