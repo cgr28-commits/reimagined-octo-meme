@@ -60,7 +60,7 @@ savePricing();
 const ORIGIN = "https://www.myairporttaxini.co.uk";
 const env: Record<string, unknown> = {
   TRACKING_STORE: kv, GOOGLE_PLACES_API_KEY: "t", QUOTE_RECEIPT_SECRET: "isolated-receipt-secret", OWNER_ACCESS_KEY: "owner-key-123456", DRIVER_ACCESS_KEY: "driver-key-123456",
-  SUMUP_API_KEY: "mock", SUMUP_MERCHANT_CODE: "mock", PUBLIC_SITE_ORIGIN: ORIGIN, DRIVE_CHARGE_MONITOR_ENABLED: "1",
+  SUMUP_API_KEY: "mock", SUMUP_MERCHANT_CODE: "mock", PUBLIC_SITE_ORIGIN: ORIGIN, DRIVE_CHARGE_MONITOR_ENABLED: "1", QUOTE_MONITORING_ENABLED: "1",
 };
 let background: Promise<unknown>[] = [];
 const ctx = { waitUntil: (p: Promise<unknown>) => { background.push(p); }, passThroughOnException() {} } as unknown as ExecutionContext;

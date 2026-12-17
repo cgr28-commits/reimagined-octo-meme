@@ -6,6 +6,8 @@
  *   "dedupe:<sha256>"     24-hour duplicate-request claim
  *   "rate:<sha256>"       fixed-window rate limit counter
  *   "registry:open-quotes" open quotations and their expiry (for the expiry sweep)
+ *   "fare-decision:<source>:<reference>" the owner's private price for one enquiry (Smart Quote Stage 2).
+ *                         Its own instance: it never touches a quotation record.
  *
  * A Durable Object handles one request at a time, and every read-modify-write
  * below runs inside blockConcurrencyWhile, so status changes are atomic: an
@@ -20,7 +22,10 @@ import {
   type BespokeQuoteAction,
   type BespokeQuoteRecord,
 } from "../shared/bespoke-quote";
+import { applyFareDecision, type FareDecisionInput, type FareDecisionRecord } from "../shared/fare-recommendation";
 
+const FARE_DECISION_KEY = "fare-decision";
+const FARE_DECISION_KEEP_MS = 400 * 24 * 60 * 60 * 1000;
 const RECORD_KEY = "record";
 const IDEMPOTENCY_KEY = "idempotency";
 const IDEMPOTENCY_LIMIT = 50;
@@ -86,7 +91,7 @@ export class BespokeQuoteCoordinator implements DurableObject {
   }
 
   async alarm(): Promise<void> {
-    // Only dedupe/rate instances set alarms. Quote records are never auto-deleted.
+    // Only dedupe, rate and fare-decision instances set alarms. Quote records are never auto-deleted.
     if (await this.ctx.storage.get(RECORD_KEY)) return;
     if (await this.ctx.storage.get(REGISTRY_KEY)) return;
     if (await this.ctx.storage.get("checkpoint")) return;
@@ -132,9 +137,29 @@ export class BespokeQuoteCoordinator implements DurableObject {
         return this.claim(body);
       case "rate":
         return this.rate(body);
+      case "fare-decision-get":
+        return json({ decision: (await this.ctx.storage.get<FareDecisionRecord>(FARE_DECISION_KEY)) ?? null });
+      case "fare-decision-apply":
+        return this.fareDecisionApply(body);
       default:
         return json({ error: "Unknown action" }, 404);
     }
+  }
+
+  /** Check the version and save in one step, so two devices can't both save over the same price. */
+  private async fareDecisionApply(body: Record<string, unknown>): Promise<Response> {
+    const input = body.input as FareDecisionInput | undefined;
+    if (!input || typeof input !== "object") return json({ error: "Invalid decision" }, 400);
+    const result = await this.ctx.blockConcurrencyWhile(async () => {
+      const existing = (await this.ctx.storage.get<FareDecisionRecord>(FARE_DECISION_KEY)) ?? null;
+      const outcome = applyFareDecision(existing, input, this.now());
+      if (!outcome.ok) return { ...outcome, decision: existing };
+      await this.ctx.storage.put(FARE_DECISION_KEY, outcome.record);
+      // Private notes are removed 400 days after the last change (see alarm()).
+      await this.ctx.storage.setAlarm(this.now().getTime() + FARE_DECISION_KEEP_MS);
+      return { ok: true as const, decision: outcome.record };
+    });
+    return json(result);
   }
 
   /** Idempotent create: a second create returns the existing record unchanged. */

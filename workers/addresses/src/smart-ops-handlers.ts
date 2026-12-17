@@ -768,6 +768,9 @@ export function recordQuoteShadowSafely(input: {
     dropoffLabel: string;
     tripDate: string;
     tripTime: string;
+    /** A return is sampled separately from a one-way. Only its outward leg is evaluated. */
+    returnDate?: string;
+    returnTime?: string;
     vehicle?: string | null;
     airportCode?: string | null;
     isFromAirport?: boolean | null;

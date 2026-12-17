@@ -26,13 +26,14 @@ import {
 import type { VehicleType } from "../../../src/lib/data";
 import { ownerAuthorized } from "./driver-auth";
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
-import { applyProfitabilityProtection } from "./profitability";
-import { isPositioningChargeActive, resolvePositioningChargeGbp } from "./positioning-charge";
+import { applyProfitabilityProtection, measureLegAfresh } from "./profitability";
+import { isPositioningChargeActive, resolvePositioningChargeGbp, type PositioningChargeResult } from "./positioning-charge";
 import { resolveDublinTollAllowance, type DublinTollAllowance } from "../shared/dublin-tolls";
 import { buildOwnerFareBreakdown } from "../../../src/lib/owner-fare-breakdown";
 import { emptyRunPreviewForced, evaluateEmptyRunSafely } from "./empty-run-handlers";
 import { buildEmptyRunPriceSnapshot, type EmptyRunPriceSnapshot } from "../shared/empty-run-record";
 import { noteDriveChargeMiss, type DriveChargeMonitorEnv } from "./drive-charge-monitor";
+import { quoteMonitoringOn, type QuoteMonitoringEnv } from "./quote-monitoring";
 import { resolveJourneyAirportFees } from "../shared/airport-fixed-costs";
 import { signQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
 import { isProfitabilityProtectionActive } from "../../../src/lib/owner-profitability-settings";
@@ -220,35 +221,43 @@ function quoteRouteReuseKey(input: {
   ].join("\n");
 }
 
-export async function resolveProtectedQuoteRoute(input: {
+type QuoteRouteInput = {
   pickupAddress: string;
   dropoffAddress: string;
   pickupPlaceId: string | null;
   dropoffPlaceId: string | null;
   googlePlacesApiKey?: string;
   getAddressApiKey?: string;
-}): Promise<CachedQuoteRoute | null> {
+};
+
+/** Looks up both addresses and the road route now. Doesn't read or fill the shared cache. */
+async function lookUpQuoteRoute(input: QuoteRouteInput): Promise<CachedQuoteRoute | null> {
+  const outcome = await resolveWorkerTripRouteMetricsForPayment({
+    pickupAddress: input.pickupAddress,
+    dropoffAddress: input.dropoffAddress,
+    pickupPlaceId: input.pickupPlaceId,
+    dropoffPlaceId: input.dropoffPlaceId,
+    googlePlacesApiKey: input.googlePlacesApiKey,
+    getAddressApiKey: input.getAddressApiKey,
+  });
+  if (!outcome.ok) return null;
+  return {
+    metrics: outcome.metrics,
+    pickup: outcome.pickup ?? null,
+    dropoff: outcome.dropoff ?? null,
+    storedAt: Date.now(),
+  };
+}
+
+export async function resolveProtectedQuoteRoute(input: QuoteRouteInput): Promise<CachedQuoteRoute | null> {
   const key = quoteRouteReuseKey(input);
   const cached = quoteRouteCache.get(key);
   if (cached && Date.now() - cached.storedAt < QUOTE_ROUTE_REUSE_MS) return cached;
   const existing = quoteRouteInflight.get(key);
   if (existing) return existing;
   const promise = (async () => {
-    const outcome = await resolveWorkerTripRouteMetricsForPayment({
-      pickupAddress: input.pickupAddress,
-      dropoffAddress: input.dropoffAddress,
-      pickupPlaceId: input.pickupPlaceId,
-      dropoffPlaceId: input.dropoffPlaceId,
-      googlePlacesApiKey: input.googlePlacesApiKey,
-      getAddressApiKey: input.getAddressApiKey,
-    });
-    if (!outcome.ok) return null;
-    const resolved: CachedQuoteRoute = {
-      metrics: outcome.metrics,
-      pickup: outcome.pickup ?? null,
-      dropoff: outcome.dropoff ?? null,
-      storedAt: Date.now(),
-    };
+    const resolved = await lookUpQuoteRoute(input);
+    if (!resolved) return null;
     quoteRouteCache.set(key, resolved);
     return resolved;
   })().finally(() => {
@@ -256,6 +265,28 @@ export async function resolveProtectedQuoteRoute(input: {
   });
   quoteRouteInflight.set(key, promise);
   return promise;
+}
+
+/**
+ * In-process callers only (private recommended fares). Attached to the caller's own env object, never read
+ * from a request. The public route attaches nothing, so its pricing cache and response are exactly as before.
+ */
+export type QuoteCalculateInternals = {
+  /** Price with exactly these settings instead of the calculator's short-lived cached copy. */
+  pricing?: Awaited<ReturnType<typeof loadOwnerPricingOrDefault>>;
+  /**
+   * The owner's fare comparison, not a customer. Addresses, route and drive from home are looked up afresh, without
+   * reading or filling the shared caches, and no quote log or shadow record is made. Pricing is the same.
+   */
+  comparison?: boolean;
+  /** Told whether the drive-to-pickup charge was measured. Never the base, the miles or an address. */
+  onDriveToPickup?: (status: { reason: PositioningChargeResult["reason"]; corridorFareUsed: boolean }) => void;
+};
+const quoteInternals = new WeakMap<object, QuoteCalculateInternals>();
+export function withQuoteInternals<T extends object>(env: T, internals: QuoteCalculateInternals): T {
+  const own = { ...env };
+  quoteInternals.set(own, internals);
+  return own;
 }
 
 export async function handleQuoteCalculateRequest(
@@ -269,9 +300,10 @@ export async function handleQuoteCalculateRequest(
     TRACKING_STORE?: KVNamespace;
     CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE?: string;
     QUOTE_RECEIPT_SECRET?: string;
-  } & DriveChargeMonitorEnv,
+  } & DriveChargeMonitorEnv & QuoteMonitoringEnv,
   ctx?: Pick<ExecutionContext, "waitUntil">,
 ): Promise<Response> {
+  const internals = env ? quoteInternals.get(env) : undefined;
   if (request.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: corsHeaders(origin) });
   }
@@ -337,7 +369,7 @@ export async function handleQuoteCalculateRequest(
   // IDs itself — the same inputs payment would use — and signs that fare.
   const clientMetrics = parseClientRouteMetrics(body.routeMetrics);
   const stageStartedAt = Date.now();
-  const pricingPromise = loadQuotePricingCached(env);
+  const pricingPromise = internals?.pricing ? Promise.resolve(internals.pricing) : loadQuotePricingCached(env);
   const settingsPromise = env?.TRACKING_STORE
     ? loadBookingSettingsCached(env.TRACKING_STORE)
     : Promise.resolve(null);
@@ -364,9 +396,10 @@ export async function handleQuoteCalculateRequest(
     });
     const cachedBefore = quoteRouteCache.get(routeKey);
     routeReused =
-      quoteRouteInflight.has(routeKey) ||
-      (cachedBefore != null && Date.now() - cachedBefore.storedAt < QUOTE_ROUTE_REUSE_MS);
-    const resolved = await resolveProtectedQuoteRoute({
+      !internals?.comparison &&
+      (quoteRouteInflight.has(routeKey) ||
+        (cachedBefore != null && Date.now() - cachedBefore.storedAt < QUOTE_ROUTE_REUSE_MS));
+    const resolved = await (internals?.comparison ? lookUpQuoteRoute : resolveProtectedQuoteRoute)({
       pickupAddress,
       dropoffAddress,
       pickupPlaceId,
@@ -666,6 +699,7 @@ export async function handleQuoteCalculateRequest(
       fromAirport: Boolean(fromAirport),
       pickup: serverPickup,
       dropoff: serverDropoff,
+      ...(internals?.comparison ? { measureLeg: measureLegAfresh } : {}),
     });
     appliedPositioningChargeGbp = positioning.chargeGbp;
     driveChargeReason = positioning.reason;
@@ -708,6 +742,10 @@ export async function handleQuoteCalculateRequest(
       destinationLng: Number.isFinite(dropoffLng) ? dropoffLng : null,
       pricing,
       ownerMode,
+    });
+    internals?.onDriveToPickup?.({
+      reason: positioning.reason,
+      corridorFareUsed: result.ok && typeof result.corridorSaloonFareGbp === "number",
     });
   }
 
@@ -866,7 +904,7 @@ export async function handleQuoteCalculateRequest(
     },
   };
 
-  console.log(
+  if (!internals?.comparison) console.log(
     JSON.stringify({
       event: "quote_calculate",
       ok: result.ok,
@@ -1024,7 +1062,7 @@ export async function handleQuoteCalculateRequest(
   }
 
   // Only a customer's own request has a ctx here: owner prices and prices made inside the Worker are not monitored.
-  if (env?.TRACKING_STORE && ctx && !ownerMode) {
+  if (env?.TRACKING_STORE && ctx && quoteMonitoringOn(env) && !ownerMode && !internals?.comparison) {
     const outboundDate = String(body.outboundDate ?? schedule.outboundDate ?? "");
     const outboundTime = String(body.outboundTime ?? schedule.outboundTime ?? "");
     recordQuoteShadowSafely({
@@ -1035,6 +1073,7 @@ export async function handleQuoteCalculateRequest(
         dropoffLabel: dropoffAddress,
         tripDate: outboundDate,
         tripTime: outboundTime,
+        ...(returnJourney ? { returnDate: String(body.returnDate ?? schedule.returnDate ?? ""), returnTime: String(body.returnTime ?? schedule.returnTime ?? "") } : {}),
         vehicle: resolved.vehicleType,
         airportCode,
         isFromAirport: fromAirport,

@@ -1170,7 +1170,8 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
           Shadow log
         </summary>
         <p className="mt-2 text-xs text-white/45">
-          One entry for each trip a customer priced on the website: districts, date and time only. Kept for 14 days.
+          A sample of website prices: the first vehicle and outward leg of each journey asked for. New entries keep
+          districts, date and time only, for 14 days. Entries from before 16 December hold full place names.
         </p>
         <ul className="mt-3 space-y-2 text-xs text-white/70">
           {shadow.slice(0, 12).map((item) => (

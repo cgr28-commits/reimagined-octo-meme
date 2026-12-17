@@ -29,7 +29,7 @@
  */
 import { occupancyClaimsForBooking, ledgerKey, OWNER_DRIVER, type OccupancyClaim } from "../shared/booking-occupancy";
 import type { Reservation } from "../shared/booking-reservations";
-import type { QuoteMonitoring } from "./quote-monitoring";
+import { quoteMonitoringLine, type QuoteMonitoring } from "./quote-monitoring";
 
 export const SELF_CHECK_LAST_KEY = "smart-journey:self-check:last";
 export const SELF_CHECK_HEARTBEAT_KEY = "smart-journey:self-check:heartbeat";
@@ -336,7 +336,8 @@ export function issueLine(i: SelfCheckIssue): string {
 export function summaryEmail(report: SelfCheckReport, missedNote?: string): { subject: string; body: string } {
   const c = report.counts;
   const q = report.quoteMonitoring;
-  const unproved = q?.status === "unknown" || q?.status === "unconfirmed";
+  // "All normal" is only said when recording was seen working and nothing is missing, unchecked or left out.
+  const unproved = Boolean(q) && q!.status !== "off" && !(q!.status === "ok" && q!.complete);
   const subject = report.ok ? `Smart Journey daily check: ${unproved ? "bookings normal, quote monitoring not confirmed" : "all normal"}` : `Smart Journey daily check: ${report.issues.length} to look at`;
   const lines = [
     report.ok ? (unproved ? "Bookings and reservations are normal. Quote monitoring is not confirmed." : "All normal.") : `${report.issues.length} thing${report.issues.length === 1 ? "" : "s"} to look at:`,
@@ -345,7 +346,7 @@ export function summaryEmail(report: SelfCheckReport, missedNote?: string): { su
     `Mode: ${report.mode} (watch-only). Customer offers: ${report.offers.enabled ? "ON" : "off"}${report.offers.allowed ? ", ALLOWED" : ", not allowed"}.`,
     `Active bookings: ${c.activeBookings}. Journeys checked: ${c.legsChecked}. Live reservations: ${c.liveEntries}.`,
     `Clash flags: ${c.flaggedClashes} (real ${c.realClashes}, false alerts ${c.falseAlerts}).`,
-    ...(q ? [`Quote monitoring: ${q.detail}${q.recorded === undefined ? "" : ` Recorded ${q.atLeast ? "at least " : ""}${q.recorded}, not recorded ${q.atLeast ? "at least " : ""}${q.lost} since ${fmt(Date.parse(q.watchedSince!))} (14 days at most).`}`] : []),
+    ...(q ? [`Quote monitoring: ${quoteMonitoringLine(q)}`] : []),
     ...(missedNote ? ["", missedNote] : []),
     "",
     `Checked at ${fmt(Date.parse(report.ranAt))} UK time, automatically on Cloudflare. Read-only: nothing was changed.`,
