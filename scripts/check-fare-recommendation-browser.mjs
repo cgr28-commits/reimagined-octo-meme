@@ -1,0 +1,263 @@
+/**
+ * Smart Quote Stage 2 in a real browser: the actual dashboard panels, the actual Worker, made-up data.
+ *   BROWSER=webkit|chromium node scripts/check-fare-recommendation-browser.mjs
+ * WebKit is Safari's engine, run here with Playwright's iPhone profiles. It is not a real iPhone.
+ * Screenshots: $SHOTS (default test-results/fare-recommendation/<browser>).
+ */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+
+const engine = process.env.BROWSER === "webkit" ? "webkit" : "chromium";
+let playwright;
+try {
+  playwright = await import(process.env.PLAYWRIGHT_PATH || "playwright");
+  playwright = playwright.default ?? playwright;
+} catch {
+  console.log("SKIP  fare recommendation browser checks: playwright is not installed.");
+  process.exit(0);
+}
+const { devices } = playwright;
+const out = process.env.SHOTS || `test-results/fare-recommendation/${engine}`;
+mkdirSync(out, { recursive: true });
+
+const PAGE_DIR = "src/app/zz-fare-review";
+const API = "http://127.0.0.1:8787";
+const APP = "http://127.0.0.1:3107/zz-fare-review/";
+const children = [];
+function start(command, args, env = {}) {
+  const child = spawn(command, args, { env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  child.log = "";
+  for (const s of [child.stdout, child.stderr]) s.on("data", (d) => { child.log = (child.log + d).slice(-4000); });
+  children.push(child);
+  return child;
+}
+function stop() {
+  for (const c of children) {
+    try { process.kill(-c.pid); } catch { /* already gone */ }
+  }
+  rmSync(PAGE_DIR, { recursive: true, force: true });
+}
+async function up(url, child) {
+  for (let i = 0; i < 180; i++) {
+    if (child.exitCode !== null) throw new Error(`stopped: ${child.log}`);
+    if (await fetch(url).then((r) => r.ok).catch(() => false)) return;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  throw new Error(`no answer from ${url}: ${child.log}`);
+}
+
+let passed = 0;
+let browser;
+const ok = (name) => { passed += 1; console.log(`ok - [${engine}] ${name}`); };
+
+/** Faults that can only be seen on a rendered page. Runs inside the browser. */
+function inspect() {
+  const card = document.querySelector("[data-fare-recommendation]");
+  const rgba = (c) => {
+    const m = /^rgba?\(([^)]+)\)/.exec(c);
+    if (m) { const [r, g, b, a = 1] = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return [r, g, b, a]; }
+    const x = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    x.fillStyle = c; x.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = x.getImageData(0, 0, 1, 1).data;
+    return [r, g, b, a / 255];
+  };
+  const over = (top, under) => top.slice(0, 3).map((v, i) => v * top[3] + under[i] * (1 - top[3]));
+  const backdrop = (el) => {
+    const chain = [];
+    for (let e = el; e; e = e.parentElement) chain.push(rgba(getComputedStyle(e).backgroundColor));
+    return chain.reverse().reduce((under, c) => over(c, under), [255, 255, 255]);
+  };
+  const lum = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  const faint = [], small = [], zoom = [];
+  for (const el of card.querySelectorAll("*")) {
+    if (!el.checkVisibility?.() && !el.offsetParent) continue;
+    const text = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+    if (text && !el.closest(":disabled") && el.tagName !== "OPTION") {
+      const bg = backdrop(el), st = getComputedStyle(el), fill = st.webkitTextFillColor || st.color;
+      const a = lum(over(rgba(fill), bg)), b = lum(bg), ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      if (ratio < 4.5) faint.push(`${ratio.toFixed(2)} "${el.textContent.trim().slice(0, 40)}"`);
+    }
+    if (/^(INPUT|SELECT)$/.test(el.tagName) && el.type !== "checkbox" && parseFloat(getComputedStyle(el).fontSize) < 16) zoom.push(el.id);
+    if (/^(BUTTON|SELECT)$/.test(el.tagName) || (el.tagName === "INPUT" && el.type !== "checkbox") || (el.tagName === "LABEL" && el.querySelector("input[type=checkbox]"))) {
+      if (el.getBoundingClientRect().height < 43.5) small.push(`${el.tagName} ${el.textContent.trim().slice(0, 30)}`);
+    }
+  }
+  const box = card.getBoundingClientRect();
+  return { wide: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth), outside: box.left < 0 || box.right > innerWidth + 1, faint, small, zoom };
+}
+
+try {
+  if (existsSync(PAGE_DIR)) throw new Error(`${PAGE_DIR} already exists`);
+  mkdirSync(PAGE_DIR, { recursive: true });
+  writeFileSync(`${PAGE_DIR}/page.tsx`, readFileSync("scripts/fare-recommendation-review/page.tsx.txt"));
+  const server = start("npx", ["tsx", "scripts/fare-recommendation-review/server.ts"]);
+  const app = start("npx", ["next", "dev", "-p", "3107", "-H", "127.0.0.1"], { NEXT_PUBLIC_ADDRESSES_API_URL: `${API}/addresses`, NEXT_PUBLIC_BOOKINGS_API_URL: `${API}/bookings`, NEXT_TELEMETRY_DISABLED: "1" });
+  await up(`${API}/review/log`, server);
+  await up(APP, app);
+  console.log("page and server ready");
+
+  browser = await playwright[engine].launch(process.env.CHROME_PATH && engine === "chromium" ? { executablePath: process.env.CHROME_PATH, args: ["--no-sandbox"] } : {});
+  const errors = [];
+  const open = async (device, tab) => {
+    const context = await browser.newContext({ ...device });
+    const page = await context.newPage();
+    // Nothing outside this machine is contacted, so the live site, analytics and Google never see the review.
+    await page.route((u) => !["127.0.0.1", "localhost"].includes(u.hostname) && u.protocol.startsWith("http"), (r) => r.abort());
+    page.on("pageerror", (e) => errors.push(String(e).slice(0, 300)));
+    await page.clock.install();
+    await page.addInitScript(() => addEventListener("DOMContentLoaded", () => {
+      const s = document.createElement("style");
+      s.textContent = ".cookie-wall,nextjs-portal{display:none!important}";
+      document.head.append(s);
+    }));
+    await page.goto(`${APP}#${tab}`);
+    page.setDefaultTimeout(45_000);
+    return { context, page, card: page.locator("[data-fare-recommendation]") };
+  };
+  const look = async (page, name, at) => {
+    const f = await page.evaluate(inspect);
+    assert.deepEqual(f, { wide: 0, outside: false, faint: [], small: [], zoom: [] }, `${name} at ${at}`);
+    // The colours above are what the page asks for. Safari can draw a control its own way, so compare real pixels too.
+    for (const control of await page.locator("[data-fare-recommendation] :is(select, input:not([type=checkbox]))").all()) {
+      if (!(await control.isVisible())) continue;
+      const asked = await control.evaluate((el) => getComputedStyle(el).backgroundColor);
+      const png = (await control.screenshot()).toString("base64");
+      const drawn = await page.evaluate(async ({ png: b, asked: want }) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${b}`;
+        await image.decode();
+        const x = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+        x.canvas.width = image.width; x.canvas.height = image.height;
+        x.drawImage(image, 0, 0);
+        const [r, g, bl] = x.getImageData(Math.round(image.width / 2), Math.round(image.height * 0.12), 1, 1).data;
+        const light = (r + g + bl) / 3 > 127;
+        const text = (getComputedStyle(document.querySelector("[data-fare-recommendation] h3")).color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
+        return { light, textIsDark: (text[0] + text[1] + text[2]) / 3 < 127, want };
+      }, { png, asked });
+      assert.equal(drawn.light, drawn.textIsDark, `${name} at ${at}: ${await control.getAttribute("id")} is drawn unreadably (${JSON.stringify(drawn)})`);
+    }
+  };
+  const shot = (card, n, name) => card.nth(n).screenshot({ path: `${out}/${name}.png` });
+  const phone = devices["iPhone 15"];
+
+  // 1. The whole owner flow on an iPhone profile.
+  {
+    const { context, page, card } = await open(phone, "events");
+    await page.getByText("Sample Concert").first().click();
+    await card.getByText("No fare yet").waitFor();
+    await look(page, "missing details", "iPhone 15");
+    await shot(card, 0, "1-missing-details");
+    await card.locator("select[id$=-vehicle]").selectOption("estate");
+    await card.locator("input[id$=-suitcases]").fill("0");
+    await card.getByRole("button", { name: "Work out the fare" }).tap();
+    const save = card.getByRole("button", { name: "Approve recommended fare" });
+    await save.waitFor();
+    assert.equal(await save.isDisabled(), true, "nothing can be approved before the checks are ticked");
+    for (const words of ["stopped at 23:59", "group or 7-seater", "folding wheelchair"]) assert.ok(await card.getByText(words).isVisible(), words);
+    await card.getByText("How it was worked out").tap();
+    await look(page, "fare with breakdown", "iPhone 15");
+    await shot(card, 0, "2-fare-and-breakdown");
+    await card.getByText("How it was worked out").tap();
+    for (const box of await card.locator("input[type=checkbox]").all()) if (await box.isVisible()) await box.check();
+    assert.equal(await save.isDisabled(), false);
+    await card.getByLabel("Your price (£)").fill("595");
+    await card.getByRole("button", { name: "Save my price of £595.00" }).tap();
+    await card.getByText("£595.00 saved privately. Nothing was sent.").waitFor();
+    await look(page, "saved", "iPhone 15");
+    await shot(card, 0, "3-saved");
+    ok("iPhone flow: missing details, choose, fare, ticks, own price, saved");
+
+    // The customer's details change: the saved price stays but asks for review, and old choices are dropped.
+    await fetch(`${API}/review/passengers?n=3`);
+    await page.reload();
+    const listed = page.getByText("Sample Concert").first();
+    if (!(await listed.waitFor({ timeout: 20_000 }).then(() => true, () => false))) {
+      console.log(`     [${engine}] after reload: ${page.url()} shows "${(await page.locator("main").innerText().catch((e) => String(e))).slice(0, 200)}"; errors ${JSON.stringify(errors)}`);
+      await page.goto("about:blank");
+      await page.goto(`${APP}#events`);
+    }
+    await listed.click();
+    await card.locator("[data-saved-price-review]").waitFor();
+    assert.ok(await card.getByText("Check your saved price of £595.00").isVisible());
+    assert.ok(await card.getByText("choices were cleared").isVisible());
+    await look(page, "needs review", "iPhone 15");
+    await shot(card, 0, "4-needs-review");
+    await fetch(`${API}/review/passengers?n=4`);
+    ok("changed details: saved price kept, marked for review, earlier choices cleared");
+
+    // Switched off while the dashboard is open.
+    await fetch(`${API}/review/switch?on=0`);
+    await page.clock.fastForward(32_000);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await card.waitFor({ state: "detached" });
+    await fetch(`${API}/review/switch?on=1`);
+    await page.clock.fastForward(32_000);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await card.waitFor();
+    await context.close();
+    ok("switched off with the dashboard open: the card goes without a reload, and comes back when switched on");
+  }
+
+  // 2. Every other queue.
+  for (const [tab, openIt, names] of [
+    ["golf", (p) => p.getByText("journeys").first().click(), ["5-golf"]],
+    ["jobs", null, ["6-website-request-a", "7-website-request-b"]],
+    ["quotes", null, ["8-personal-quote"]],
+    ["short", (p) => p.getByText("View / Manage").first().click(), ["9-short-notice"]],
+  ]) {
+    const { context, page, card } = await open(phone, tab);
+    if (openIt) { await page.waitForTimeout(1500); await openIt(page); }
+    if (tab === "golf") {
+      await card.getByText("No fare yet").waitFor();
+      await card.locator("select[id$=-vehicle]").selectOption("estate");
+      await card.getByRole("button", { name: "Work out the fare" }).tap();
+    } else {
+      for (let i = 0; i < names.length; i++) { await page.getByRole("button", { name: "Work out recommended fare" }).first().tap(); await card.nth(i).getByText("How it was worked out").waitFor(); }
+    }
+    await card.first().getByText("How it was worked out").waitFor();
+    const wording = card.getByText("Suggested wording for the higher fare");
+    if (await wording.count()) {
+      await wording.first().tap();
+      const ref = await card.filter({ hasText: "Suggested wording for the higher fare" }).first().getAttribute("data-fare-recommendation");
+      const own = page.locator(`[data-fare-recommendation="${ref}"]`);
+      await own.getByLabel("Your price (£)").fill("500");
+      assert.equal(await wording.count(), 0, "the wording goes when he sets his own price");
+      await own.getByRole("button", { name: /^Use £/ }).tap();
+    }
+    if (tab === "jobs") assert.ok(await card.getByText("is listed for").isVisible(), "the City Hall event rate is questioned");
+    if (tab === "quotes") assert.ok(await card.getByText("hasn't said which airport access").isVisible());
+    if (tab === "short") assert.equal(await card.getByLabel("Your price (£)").count(), 0, "short notice is comparison only");
+    await look(page, tab, "iPhone 15");
+    for (const [i, name] of names.entries()) await shot(card, i, name);
+    await context.close();
+    ok(`${tab} panel`);
+  }
+
+  // 3. Sizes.
+  for (const [name, device] of [
+    ["iPhone SE", devices["iPhone SE"]], ["iPhone 15 landscape", devices["iPhone 15 landscape"]], ["iPhone 15 Pro Max", devices["iPhone 15 Pro Max"]],
+    ["iPad Mini", devices["iPad Mini"]], ["laptop 1280", { viewport: { width: 1280, height: 800 } }],
+  ]) {
+    const { context, page, card } = await open(device, "events");
+    await page.getByText("Sample Concert").first().click();
+    await card.locator("[data-saved-price-review], h3").first().waitFor();
+    await card.getByText(/No fare yet|How it was worked out/).first().waitFor();
+    await look(page, "event card", name);
+    if (name === "iPhone SE" || name === "laptop 1280") await shot(card, 0, `size-${name.replace(/\W+/g, "-").toLowerCase()}`);
+    await context.close();
+    ok(`${name}: fits, readable, tappable, no zoom on typing`);
+  }
+
+  assert.deepEqual(errors, [], "no page errors");
+  const asked = [...new Set(await fetch(`${API}/review/log`).then((r) => r.json()))].filter((r) => !r.startsWith("GET ")).sort();
+  assert.deepEqual(asked.filter((r) => !/fare-recommendation/.test(r)), [], "nothing was sent, quoted, charged or changed");
+  ok("the only requests that could change anything were the private fare ones");
+  console.log(`\n${passed} browser checks passed on ${engine}`);
+} catch (error) {
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  await browser?.close().catch(() => {});
+  stop();
+}
