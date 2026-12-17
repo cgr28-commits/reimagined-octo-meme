@@ -12,7 +12,7 @@ export { BespokeQuoteCoordinator } from "./index";
 const POINTS: Array<[RegExp, number, number]> = [
   [/city hall/i, 54.5966, -5.9301], [/armagh/i, 54.3503, -6.6528], [/croke park hotel/i, 53.3612, -6.2498], [/croke park/i, 53.3607, -6.2512],
   [/slieve donard/i, 54.2136, -5.8886], [/portrush/i, 55.2003, -6.6335], [/ardglass/i, 54.2606, -5.6062], [/bangor/i, 54.6653, -5.6689],
-  [/lisburn/i, 54.5162, -6.058], [/newry/i, 54.1751, -6.3402], [/dublin airport/i, 53.4264, -6.2499], [/belfast international/i, 54.6575, -6.2158],
+  [/lisburn/i, 54.5162, -6.058], [/larne/i, 54.8533, -5.8196], [/antrim/i, 54.7168, -6.2218], [/derry/i, 54.9976, -7.3194], [/cookstown/i, 54.6426, -6.7444], [/newry/i, 54.1751, -6.3402], [/dublin airport/i, 53.4264, -6.2499], [/belfast international/i, 54.6575, -6.2158],
 ];
 let fault = "";
 const refused: string[] = [];
@@ -67,8 +67,15 @@ export default {
       }
     }
     fault = request.headers.get("X-Rehearsal-Fault") ?? "";
-    const inner = await worker.fetch(request, { ...env, ...(fault === "offers" ? { DRIVER_DB: brokenOffers } : {}) } as never, ctx);
+    // "records": every watch-only write fails for this request.
+    const failing = new Proxy(env.TRACKING_STORE, { get: (t, k) => {
+      const f = (t as never as Record<PropertyKey, unknown>)[k];
+      if (typeof f !== "function") return f;
+      return (...a: unknown[]) => (k === "put" && String(a[0]).startsWith("smart-ops:") ? Promise.reject(new Error("down")) : (f as (...x: unknown[]) => unknown).apply(t, a));
+    } });
+    const inner = await worker.fetch(request, { ...env, ...(fault === "records" ? { TRACKING_STORE: failing } : {}), ...(fault === "offers" ? { DRIVER_DB: brokenOffers } : {}) } as never, ctx);
     const response = new Response(inner.body, inner);
+    response.headers.set("X-Rehearsal-Round", (env as { ROUND?: string }).ROUND ?? "");
     response.headers.set("X-Rehearsal-Phase", (env as { PHASE?: string }).PHASE ?? "");
     response.headers.set("X-Rehearsal-Refused", refused.join(", "));
     return response;

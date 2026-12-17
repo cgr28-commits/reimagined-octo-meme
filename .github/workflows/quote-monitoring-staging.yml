@@ -12,12 +12,13 @@ concurrency:
 jobs:
   rehearse:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
       CONFIG: wrangler.quote-monitoring-staging.toml
       NAME: matni-quote-monitoring-staging
+      LIVE: d612deae
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,40 +40,35 @@ jobs:
           grep -q '__MATNI_STAGING_SANDBOX__ = "true"' "$C"
           grep -q '^crons = \[\]' "$C"
           if grep -v '^#' "$C" | grep -qiE 'send_email|stripe|resend|whatsapp_.*token'; then exit 1; fi
-      - name: Own storage and key, made for this run
-        working-directory: workers/addresses
+      - name: Two Workers with their own storage, the live code and the fix
         run: |
           set -euo pipefail
-          ID="$(curl -fsS -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'content-type: application/json' -d "{\"title\":\"quote-monitoring-rehearsal-$GITHUB_RUN_ID\"}" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).result.id')"
-          echo "KV_ID=$ID" >> "$GITHUB_ENV"
-          sed -i "s/__KV_ID__/$ID/" $CONFIG
           V="$(openssl rand -hex 32)"; echo "::add-mask::$V"; echo "QM_OWNER_KEY=$V" >> "$GITHUB_ENV"
-      - name: The code that is live now
-        run: |
-          set -euo pipefail
+          git worktree add -q --detach /tmp/live $GITHUB_SHA; git worktree add -q --detach /tmp/fix $GITHUB_SHA
+          cd /tmp/live
+          for f in quote-handlers smart-ops-store smart-ops-handlers smart-journey-self-check smart-journey-self-check-wiring index; do git show $LIVE:workers/addresses/src/$f.ts > workers/addresses/src/$f.ts; done
+          # The hourly limit is tested separately. Here it would stop the work being measured.
+          sed -i 's/^export const RECORDS_PER_HOUR = 60;/export const RECORDS_PER_HOUR = 100_000;/' /tmp/fix/workers/addresses/src/quote-monitoring.ts
+          grep -q 'RECORDS_PER_HOUR = 100_000' /tmp/fix/workers/addresses/src/quote-monitoring.ts
           cat > /tmp/deploy.sh <<'S'
           set -euo pipefail
-          cd "$GITHUB_WORKSPACE/workers/addresses"
-          for TRY in 1 2 3; do npx wrangler deploy -c $CONFIG --var "PHASE:$1" > /tmp/deploy.txt 2>&1 && break; cat /tmp/deploy.txt >&2; [ "$TRY" = 3 ] && exit 1; sleep 15; done
-          grep -Eo "https://$NAME\.[a-z0-9-]+\.workers\.dev" /tmp/deploy.txt | head -1
+          cd /tmp/$1/workers/addresses
+          for TRY in 1 2 3; do npx wrangler deploy -c $CONFIG --var "PHASE:$1" --var "ROUND:$2" > /tmp/deploy-$1.txt 2>&1 && break; cat /tmp/deploy-$1.txt >&2; [ "$TRY" = 3 ] && exit 1; sleep 15; done
+          grep -Eo "https://$NAME-$1\.[a-z0-9-]+\.workers\.dev" /tmp/deploy-$1.txt | head -1
           S
-          for f in quote-handlers smart-ops-store smart-ops-handlers; do cp workers/addresses/src/$f.ts /tmp/$f.fix; git show f8c2f1ab:workers/addresses/src/$f.ts > workers/addresses/src/$f.ts; done
-          # The self-check isn't run here; it only needs this name to build.
-          echo 'export async function lastSmartShadowAt(_: KVNamespace): Promise<string | null> { return null; }' >> workers/addresses/src/smart-ops-store.ts
-          URL="$(bash /tmp/deploy.sh live-code)"; echo "QM_URL=$URL" >> "$GITHUB_ENV"
-          cd workers/addresses
-          printf '%s' "$QM_OWNER_KEY" | npx wrangler secret put OWNER_ACCESS_KEY -c $CONFIG > /dev/null
-          printf '%s' "$QM_OWNER_KEY" | npx wrangler secret put DRIVER_ACCESS_KEY -c $CONFIG > /dev/null
-          openssl rand -hex 32 | npx wrangler secret put QUOTE_RECEIPT_SECRET -c $CONFIG > /dev/null
-      - run: npx tsx scripts/quote-monitoring-staging-test.ts live-code
-      - name: The fix
-        run: |
-          for f in quote-handlers smart-ops-store smart-ops-handlers; do cp /tmp/$f.fix workers/addresses/src/$f.ts; done
-          bash /tmp/deploy.sh fix && npx tsx scripts/quote-monitoring-staging-test.ts fix
-      - name: Delete the rehearsal Worker and storage
+          for P in live fix; do
+            ln -s $GITHUB_WORKSPACE/node_modules /tmp/$P/node_modules; ln -s $GITHUB_WORKSPACE/workers/addresses/node_modules /tmp/$P/workers/addresses/node_modules
+            cd /tmp/$P/workers/addresses
+            ID="$(curl -fsS -X POST "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/storage/kv/namespaces" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'content-type: application/json' -d "{\"title\":\"quote-monitoring-$P-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT\"}" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).result.id')"
+            echo "KV_$P=$ID" >> "$GITHUB_ENV"
+            sed -i "s/__KV_ID__/$ID/; s/^name = .*/name = \"$NAME-$P\"/" $CONFIG
+            URL="$(bash /tmp/deploy.sh $P 0)"; echo "QM_URL_$P=$URL" >> "$GITHUB_ENV"
+            for K in OWNER_ACCESS_KEY DRIVER_ACCESS_KEY; do printf '%s' "$V" | npx wrangler secret put $K -c $CONFIG > /dev/null; done
+            openssl rand -hex 32 | npx wrangler secret put QUOTE_RECEIPT_SECRET -c $CONFIG > /dev/null
+          done
+      - run: npx tsx scripts/quote-monitoring-staging-test.ts
+      - name: Delete the Workers and storage
         if: always()
-        working-directory: workers/addresses
         run: |
           api() { curl -sS -X DELETE "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/$1" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).success'; }
-          echo "Worker deleted: $(api "workers/scripts/$NAME?force=true")"
-          [ -z "${KV_ID:-}" ] || echo "Storage deleted: $(api "storage/kv/namespaces/$KV_ID")"
+          for P in live fix; do echo "Worker $P deleted: $(api "workers/scripts/$NAME-$P?force=true")"; V="KV_$P"; [ -z "${!V:-}" ] || echo "Storage $P deleted: $(api "storage/kv/namespaces/${!V}")"; done
