@@ -127,9 +127,9 @@ attribution follows the pilot launch.
 
 ## 8. Credentials
 
-- The Page key lives only as an encrypted Cloudflare Worker secret (`SOCIAL_FACEBOOK_PAGE_TOKEN`, with
-  `SOCIAL_FACEBOOK_APP_ID` and `SOCIAL_FACEBOOK_APP_SECRET`), entered by Colin in Cloudflare. It is never written
-  to the repository, a workflow, a log, a PR or the dashboard.
+- The Page key lives only as an encrypted Cloudflare Worker secret (`SOCIAL_FACEBOOK_PAGE_TOKEN`, with the app's
+  secret in `SOCIAL_FACEBOOK_APP_SECRET`), entered by Colin in Cloudflare. It is never written to the repository,
+  a workflow, a log, a PR or the dashboard. The app's id is public and fixed in the code.
 - The dashboard shows the connection's state, the Page name, the permissions on the key, its end date if it has
   one, and the automatic check's last result. It never shows a key.
 - The staging Worker never receives it. Its outbound guard already blocks Facebook.
@@ -143,10 +143,14 @@ Nothing below is built or switched on. It records how Step 1 was shaped so the l
 - **Permissions are an explicit list** (`FACEBOOK_ALLOWED_PERMISSIONS`). Publishing would add one line,
   `pages_manage_posts`, with Colin's approval and its date beside it. A test pins the list, so it can't grow
   unnoticed.
+- **So are the app and the requests.** `FACEBOOK_APP_ID` names the one app, and `FACEBOOK_APPROVED_READS` the
+  only things that may be asked of Meta. Publishing would need its own approved list of writes, in its own
+  module.
 - **The key check runs before every use**, so a publishing key that had gained or lost a permission would be
   refused before anything was sent.
 - **The automatic check and its alerts** (phone notification and email, once per event, retried until
-  delivered) will watch a publishing key in the same way. The same delivery code can carry "post published",
+  delivered) will watch a publishing key in the same way. It already proves a published post can be read and
+  warns 14 days before the earlier of the key's end date and Meta's data-access deadline. The same delivery code can carry "post published",
   "post failed" and "needs attention" notices.
 - **The reader stays read-only.** Publishing would be a separate module with its own switch
   (`SOCIAL_PUBLISHING_ENABLED`), so switching publishing off can never depend on code that also reads.
@@ -177,7 +181,12 @@ Nothing below is built or switched on. It records how Step 1 was shaped so the l
 - [x] Merge Stage 2 with both switches off (approved and done 17 Dec, #1203), then the owner-only dashboard (#1221)
 - [x] Step 1, read-only connection: approved 17 Dec with a personal Page key carrying only `pages_show_list` and
       `pages_read_engagement` (PR #1222, draft until its safeguards are independently reviewed)
-- [ ] Whether `public_profile`, which Meta adds to every key made by logging in, may join the approved list.
-      Without it a personal Page key cannot connect
+- [x] `public_profile`, which Meta adds to every key made by logging in: approved 17 Dec (19:15) as allowed but
+      not required. Colin's personal profile is never retrieved, stored or displayed; only the separate,
+      never-used Meta app is accepted; Instagram stays disconnected
+- [x] 17 Dec (19:18): the automatic check must prove a published post can be read and warn before Meta's
+      data-access deadline, without scheduled posts, Instagram or any added permission
+- [ ] After the independent final review of #1222: approve merging (everything off), make the key with the
+      guide, then go-live for switching the connection on
 - [ ] Later, separately: the publishing permission and key; Live mode plus one public test post; attribution in
       the booking flow; Instagram

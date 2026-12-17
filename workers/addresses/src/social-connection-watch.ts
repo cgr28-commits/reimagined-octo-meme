@@ -4,11 +4,14 @@
  *
  * Meta does not tell anyone when a key stops working, so the Worker's hourly trigger asks:
  *   - while the connection works, every 6 hours; while it doesn't, every hour;
- *   - each check is two GET requests to Meta (what the key is; the Page's name) through social-facebook-read.ts,
- *     so every rule there applies. Nothing is ever written to Facebook;
+ *   - each check is three GET requests to Meta through social-facebook-read.ts, so every rule there applies: what
+ *     the key is; the Page's name; and one published post, to prove posts can still be read (owner request,
+ *     17 Dec 2026, 19:18). The post's content is thrown away: only "it could be read" or "it couldn't" is kept.
+ *     Scheduled posts and Instagram are not part of the check. Nothing is ever written to Facebook;
  *   - the result, and whether the owner has been told, are kept in the Social Centre's own storage;
- *   - the owner gets a phone notification and an email when it stops working, when a key with an end date is
- *     14 days from it, and when it is working again. Once each: there are no hourly reminders;
+ *   - the owner gets a phone notification and an email when it stops working (including when posts can no longer
+ *     be read), 14 days before the earlier of the key's end date and Meta's data-access deadline when Meta gives
+ *     either, and when it is working again. Once each: there are no hourly reminders;
  *   - a channel counts as sent only when it reports delivery. One that failed is tried again at the next hourly run.
  *
  * Inert unless the Social Media Centre AND the Facebook connection are both switched on. It does not run on
@@ -92,7 +95,7 @@ export async function runSocialConnectionWatch(env: SocialWatchEnv, now: Date, d
     const due = healthCheckDue(health, now);
     if (due) {
       const status = await facebookConnectionStatus(env, now, d.fetchImpl);
-      const saved = await d.store({ op: "health-apply", status: { state: status.state, message: status.message, expiresAt: status.key?.expiresAt ?? null }, at });
+      const saved = await d.store({ op: "health-apply", status: { state: status.state, message: status.message, expiresAt: status.key?.expiresAt ?? null, dataAccessExpiresAt: status.key?.dataAccessExpiresAt ?? null }, at });
       if (saved.status !== 200 || !saved.body.health) throw new Error("the result could not be saved");
       health = saved.body.health;
       alert = saved.body.alert ?? null;
