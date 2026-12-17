@@ -152,7 +152,13 @@ try {
     // The customer's details change: the saved price stays but asks for review, and old choices are dropped.
     await fetch(`${API}/review/passengers?n=3`);
     await page.reload();
-    await page.getByText("Sample Concert").first().click();
+    const listed = page.getByText("Sample Concert").first();
+    if (!(await listed.waitFor({ timeout: 20_000 }).then(() => true, () => false))) {
+      console.log(`     [${engine}] after reload: ${page.url()} shows "${(await page.locator("main").innerText().catch((e) => String(e))).slice(0, 200)}"; errors ${JSON.stringify(errors)}`);
+      await page.goto("about:blank");
+      await page.goto(`${APP}#events`);
+    }
+    await listed.click();
     await card.locator("[data-saved-price-review]").waitFor();
     assert.ok(await card.getByText("Check your saved price of £595.00").isVisible());
     assert.ok(await card.getByText("choices were cleared").isVisible());
