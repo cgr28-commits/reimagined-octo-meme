@@ -10,6 +10,7 @@ import OptimizedHeroPicture from "@/components/OptimizedHeroPicture";
 import { SITE } from "@/lib/data";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { DUBLIN_CITY_TRANSFER_PAGE, DUBLIN_CITY_TRANSFER_PATH } from "@/lib/dublin-city-transfer-content";
+import { DUBLIN_JOURNEY_LINKS } from "@/lib/dublin-journey-links";
 import { getBreadcrumbJsonLd, getFaqPageJsonLd, getServiceAreaJsonLd } from "@/lib/structured-data";
 
 const CHRISTMAS_PATH = "/transfers/belfast-dublin-christmas-taxi/";
@@ -145,6 +146,8 @@ export default function DublinCityTransferLanding({
             headingSubject="Belfast"
             intro={firstSentence(page.intro)}
             quoteCardTitle="Get Your Fixed Price"
+            benefits="city"
+            journeyLinks={DUBLIN_JOURNEY_LINKS["dublin-to-belfast"]}
           />
         ) : (
           <HeroSlideshow
@@ -153,6 +156,8 @@ export default function DublinCityTransferLanding({
             introFromAirport="Fixed-price private taxi from Dublin city to anywhere in Belfast, door to door from your hotel, home or office."
             introFromValue="dublin"
             quoteCardTitle="Get Your Fixed Price"
+            benefits="city"
+            journeyLinks={path === DUBLIN_CITY_TRANSFER_PATH ? DUBLIN_JOURNEY_LINKS["belfast-to-dublin-city"] : undefined}
           />
         )}
         <LandingHeroMedia baseName={heroImage.base} alt={heroImage.alt} />
@@ -164,19 +169,6 @@ export default function DublinCityTransferLanding({
               { name: page.h1 },
             ]}
           />
-          {/* One-tap switch so a visitor on the wrong direction or the wrong Dublin page can fix it. */}
-          <nav aria-label="Other Belfast and Dublin journeys" data-journey-switch className="mt-5 flex flex-wrap gap-2 text-sm">
-            {fromDublin ? (
-              <Link href={DUBLIN_CITY_TRANSFER_PATH} className="inline-flex min-h-11 items-center rounded-full border border-emerald/40 bg-emerald/10 px-4 font-semibold text-white">Going Belfast to Dublin instead?</Link>
-            ) : path === DUBLIN_CITY_TRANSFER_PATH ? (
-              <Link href={DUBLIN_TO_BELFAST_PATH} className="inline-flex min-h-11 items-center rounded-full border border-emerald/40 bg-emerald/10 px-4 font-semibold text-white">Coming from Dublin to Belfast?</Link>
-            ) : null}
-            {fromDublin ? (
-              <Link href="/transfers/dublin-airport-to-belfast/" className="inline-flex min-h-11 items-center rounded-full border border-white/20 px-4 font-semibold text-white">Landing at Dublin Airport?</Link>
-            ) : path === DUBLIN_CITY_TRANSFER_PATH ? (
-              <Link href="/transfers/belfast-to-dublin-airport/" className="inline-flex min-h-11 items-center rounded-full border border-white/20 px-4 font-semibold text-white">Flying from Dublin Airport?</Link>
-            ) : null}
-          </nav>
           <header className="mt-6">
             <p className="text-sm font-semibold uppercase tracking-wider text-emerald">{page.eyebrow}</p>
             <p className="mt-5 max-w-3xl text-base leading-relaxed text-white/80 sm:text-lg">{page.intro}</p>

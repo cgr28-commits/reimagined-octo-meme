@@ -22,22 +22,36 @@ export const DUBLIN_CITY_TRANSFER_PAGE = {
     "We collect from your exact Belfast address: a city-centre hotel, an office, a home in south or north Belfast, or Belfast Grand Central Station. Enter the full Dublin drop-off address or Eircode so the quote covers the right journey. A hotel on St Stephen's Green, an office in the Docklands and the Aviva Stadium or 3Arena are all different drop-off points.",
   dublinToBelfastTitle: "Dublin city to Belfast",
   dublinToBelfastText:
-    "We collect from your Dublin hotel, home, office or venue at the time you choose and take you straight to your Belfast door. Give us the full pickup address and any access notes, such as a hotel's side entrance or a venue's pickup area. See our Dublin to Belfast taxi page for the journey home. Flying into Dublin instead? Use our Dublin Airport to Belfast page, where your driver meets you in arrivals.",
+    "We collect from your Dublin hotel, home, office or venue at the time you choose and take you straight to your Belfast door. Give us the full pickup address and any access notes, such as a hotel's side entrance or a venue's pickup area. See our Dublin to Belfast taxi page for the journey home.",
   timeTitle: "How long does it take?",
   timeText:
     "Belfast to Dublin city is usually around two hours on the A1/M1, depending on the exact addresses, the time of day and traffic in Dublin. The quote shows a mapped estimate for your journey. If you have a show, match, meeting or onward connection, tell us the time you need to be there and we will plan the pickup with a sensible buffer.",
+  extraSections: [
+    {
+      title: "Hotels and home addresses",
+      text: "Enter the hotel's full name, or the street address with an Eircode for a home. Dublin hotels can share similar names, so check the suggestion matches your booking. If the street is pedestrianised or has restricted access, tell us and we will agree the nearest lawful drop-off point.",
+    },
+    {
+      title: "Business meetings in Dublin",
+      text: "One car takes you from your Belfast office or home to the meeting, with the fare agreed before you travel. Give us the time you need to be there rather than only the time you want to leave, so the pickup allows for city traffic. Choose Return if you are coming back the same day.",
+    },
+    {
+      title: "Concerts, matches and events",
+      text: "For the 3Arena, Aviva Stadium or Croke Park, plan to arrive well before the start, because roads around the venues can be busy or closed. If you are coming home the same night, book the return in advance and we will agree a meeting point with you before the day.",
+    },
+  ],
   quoteText:
-    "Enter your pickup and drop-off addresses, then the number of passengers and suitcases. Where an instant fare is shown you can book and pay online in minutes. Otherwise send the request and we confirm a fixed price and availability before you pay.",
+    "Enter your pickup and drop-off addresses, travel date and time, and the number of passengers and suitcases. Where an instant fare is shown you can book and pay online in minutes. Otherwise send the request and we confirm a fixed price and availability before you pay.",
   faqs: [
     {
       question: "How much is a taxi from Belfast to Dublin city?",
       answer:
-        "The price depends on the exact pickup and drop-off addresses, the vehicle and the journey time. Enter both addresses in the quote form to see your fixed price. The price is for the car, not per passenger, and it is agreed before you pay.",
+        "The price depends on the exact pickup and drop-off addresses, the vehicle and the journey time. Enter both addresses in the quote form, with your date and time of travel, passengers and suitcases, to see your fixed price. The price is for the car, not per passenger, and it is agreed before you pay.",
     },
     {
       question: "Can you collect me in Dublin and take me to Belfast?",
       answer:
-        "Yes. Enter your Dublin hotel, home or office as the pickup and your Belfast address as the drop-off. We confirm the collection time and the fixed price before you book.",
+        "Yes. Enter your Dublin hotel, home or office as the pickup and your Belfast address as the drop-off, with your travel date, time, passengers and suitcases. The fixed price is agreed before you book.",
     },
     {
       question: "How long is the journey between Belfast and Dublin?",

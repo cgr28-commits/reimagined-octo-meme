@@ -33,6 +33,7 @@ export default function DerryTransferLanding() {
           introFromAirport="Pre-booked private taxi from Derry~Londonderry to Belfast, door to door from your home, hotel or office."
           introFromValue="derry"
           quoteCardTitle="Get Your Fixed Price"
+          benefits="city"
         />
         <div className="mx-auto max-w-4xl px-4 pb-12 sm:px-6 lg:px-8">
           <LandingBreadcrumbs items={[{ name: "Home", href: "/" }, { name: "Long-distance transfers", href: "/long-distance-transfers/" }, { name: page.title }]} />

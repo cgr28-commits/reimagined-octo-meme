@@ -119,6 +119,7 @@ export default async function BelfastEventsHubPage() {
             intro="Fixed-price taxis to concerts, sport and shows in Belfast and Dublin. Tap a popular event to fill the venue, or enter your hotel as the pickup or drop-off."
             navId="events"
             quoteCardTitle="Concerts & Events"
+            benefits="city"
             eventChoices={<PopularEventPicker initialEvents={initialEvents} />}
             journey={{ eventTransfer: true, bookingIntroduction: "Book your event transfer in just a few clicks." }}
             design3TownHero
