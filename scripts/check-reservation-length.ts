@@ -463,7 +463,9 @@ async function main() {
     const sj = record("FIX-SMJO-0005", "11:20", { tripDate: new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + 33 * 86_400_000)), routeDurationMinutes: 108 });
     await savePaidBookingRecord(kv, sj as never);
     const sjNeed = needs(sj as B)[0];
-    const sjHeld = await reserveForCheckout(e as never, { booking: sj as never, reference: "CK-FIX-SMJO-0005", channel: "website", smartJourney: { opportunityId: "opp-9", sourceRefs: ["SRC-9"] }, interval: { startMs: sjNeed.startMs, endMs: sjNeed.startMs + 377 * MIN } }, quiet);
+    // A Smart Journey fare is only ever sold under enforced reservations, so its claim is made that way here
+    // (the route under test then runs in watch-only like the rest of this check).
+    const sjHeld = await reserveForCheckout({ ...e, BOOKING_RESERVATIONS_MODE: "enforce" } as never, { booking: sj as never, reference: "CK-FIX-SMJO-0005", channel: "website", smartJourney: { opportunityId: "opp-9", sourceRefs: ["SRC-9"] }, interval: { startMs: sjNeed.startMs, endMs: sjNeed.startMs + 377 * MIN } }, quiet);
     assert.ok(sjHeld.ok);
     await confirmPaid(e as never, { booking: sj as never, checkoutReference: "CK-FIX-SMJO-0005", paymentReference: "FIX-SMJO-0005" }, quiet);
     const sjRow = rowsOf(await call({ resizes: [{ ref: "MJO-0005", expectMinutes: 108 }], apply: true }))[0];
