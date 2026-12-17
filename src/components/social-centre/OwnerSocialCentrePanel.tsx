@@ -518,7 +518,11 @@ function Connections({ ownerKey }: { ownerKey: string }) {
                 {h ? `Last ran ${niceWhen(h.checkedAt)}: ${CONNECTION_LABEL[h.state]}.` : "The first check runs within the hour."}{" "}
                 {h && h.state !== "connected" ? `${h.failingSince ? `Not working since ${niceWhen(h.failingSince)}. ` : ""}Checked every hour until it works.` : `Checked every ${watch.everyHours} hours.`}
               </p>
-              <p className={styles.muted}>If it stops working you get a phone notification and an email to {watch.alertsTo}.{h && !h.everConnected ? " Alerts start once the connection has worked for the first time." : ""}</p>
+              <p className={styles.muted}>
+                {h && h.state !== "connected" && h.everConnected
+                  ? `You’ll get a phone notification and an email to ${watch.alertsTo} when it is working again.`
+                  : `If it stops working you get a phone notification and an email to ${watch.alertsTo}.${h && !h.everConnected ? " Alerts start once the connection has worked for the first time." : ""}`}
+              </p>
               {h?.pending ? <p className={styles.muted} data-social-watch-pending>An alert is on its way to you{h.pending.tries ? ` (tried ${h.pending.tries} ${h.pending.tries === 1 ? "time" : "times"}; it is tried again every hour)` : ""}.</p> : null}
               {h?.lastAlert ? <p className={styles.muted} data-social-watch-last>Last alert: on {niceWhen(h.lastAlert.at)} you were told {told(h.lastAlert)} that {ALERT_WORDS[h.lastAlert.kind]}.</p> : null}
             </>

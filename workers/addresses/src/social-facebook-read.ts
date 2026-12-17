@@ -91,11 +91,11 @@ const iso = (unix: unknown) => (typeof unix === "number" && unix > 0 ? new Date(
 /** Why Meta says a key is no longer valid, from the numbers it gives. */
 function invalidReason(error: any): string {
   const code = num(error?.code);
-  const sub = num(error?.subcode);
+  const sub = num(error?.subcode) ?? num(error?.error_subcode);
   const why =
     sub === 460 ? "Your Facebook password was changed after the key was made, which cancels it."
     : sub === 458 ? "The app’s access was removed from your Facebook account."
-    : sub === 463 ? "The key has reached its end date."
+    : sub === 463 ? "The key has expired."
     : sub === 492 ? "The Facebook login that made the key no longer has a role on the Page."
     : sub === 459 || sub === 464 ? "Facebook wants you to log in and confirm your account before the key will work again."
     : "Meta says this key is no longer valid (cancelled, revoked or expired).";
