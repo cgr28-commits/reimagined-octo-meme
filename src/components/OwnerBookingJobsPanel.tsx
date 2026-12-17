@@ -2,6 +2,8 @@
 
 import DriveChargeMissBox from "@/components/DriveChargeMissBox";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import OwnerFareCheck from "@/components/OwnerFareCheck";
+import OwnerFareRecommendation from "@/components/OwnerFareRecommendation";
 import { groupOwnerRequests } from "../../shared/owner-request-groups";
 import {
   bookingJobAssignmentLabel,
@@ -429,6 +431,10 @@ export default function OwnerBookingJobsPanel({ ownerKey }: OwnerBookingJobsPane
                 </dl>
 
                 {job.status === "awaiting_payment" ? (
+                  <OwnerFareRecommendation ownerKey={ownerKey} source="website_request" reference={job.id} onDemand />
+                ) : null}
+
+                {job.status === "awaiting_payment" ? (
                   <div className="mt-4 rounded-xl border border-emerald/40 bg-emerald/[0.07] p-4">
                     <p className="text-sm font-bold text-white">
                       {job.sentQuoteAt ? "Price sent" : "Send price to customer"}
@@ -663,6 +669,7 @@ export default function OwnerBookingJobsPanel({ ownerKey }: OwnerBookingJobsPane
         ) : null}
         </>
       )}
+      <OwnerFareCheck ownerKey={ownerKey} />
       {(loadedAt || !loading) && (
         <details className="mt-8 rounded-xl border border-white/10 bg-navy/40 px-4 py-3">
           <summary className="min-h-11 cursor-pointer py-2 text-sm font-semibold text-white/80">
