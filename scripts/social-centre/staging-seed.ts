@@ -13,8 +13,14 @@ if (KEY.length < 24) throw new Error("owner key missing");
 
 async function api(path: string, body?: unknown) {
   const r = await fetch(`${WORKER}/owner/social${path}`, { method: body === undefined ? "GET" : "POST", headers: { "X-Owner-Key": KEY, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
-  const j = (await r.json().catch(() => ({}))) as Record<string, any>;
-  if (!r.ok) throw new Error(`${path}: HTTP ${r.status} ${j.error ?? ""}`);
+  const text = await r.text();
+  let j: Record<string, any> = {};
+  try {
+    j = JSON.parse(text);
+  } catch {
+    /* not JSON */
+  }
+  if (!r.ok) throw new Error(`${path}: HTTP ${r.status} ${text.slice(0, 300)}`);
   return j;
 }
 
