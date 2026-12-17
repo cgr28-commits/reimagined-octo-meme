@@ -98,9 +98,26 @@ try {
 
   await checkConnection("Off");
   let text = await cardText();
-  check("switched off: says so plainly, and that the automatic check starts with the connection", /switched off/.test(text) && /Automatic check Starts when the connection is switched on/.test(text), text.slice(0, 240));
+  check("switched off: says so plainly, and that the automatic check starts with the connection", /switched off/.test(text) && /Automatic check\s*Starts when the connection is switched on/.test(text), text.slice(0, 320));
   check("switched off: the automatic check does nothing", (await watch(0)).result.outcome === "off");
   await shot("connection-03-off");
+
+  // First-time set-up, before the connection has ever worked: what a key made by logging in to Facebook looks like
+  // until public_profile is approved.
+  await meta("login-extra");
+  await checkConnection("Key refused");
+  text = await cardText();
+  check("public_profile: refused, and the card explains what it is", /This key carries public_profile, which Meta adds to every key made by logging in to Facebook\. It isn’t on your approved list/.test(text) && (await page.locator('[data-social="read-facebook"]').count()) === 0, text.slice(0, 260));
+  check("before the first automatic check: the card says when it will run", /Automatic check\s*The first check runs within the hour\./.test(text), text.slice(260, 620));
+  await shot("connection-07-public-profile-refused");
+
+  // A key with a posting permission is refused in the same way.
+  await meta("refused");
+  await checkConnection("Key refused");
+  text = await cardText();
+  const refusedWords = /This key carries pages_manage_posts, which isn’t on your approved list \(pages_show_list, pages_read_engagement\), so the key is not used\./;
+  check("posting permission: refused with the reason, no read button", refusedWords.test(text) && (await page.locator('[data-social="read-facebook"]').count()) === 0, text.slice(0, 260));
+  await shot("connection-06-key-refused");
 
   // Connected. The automatic check ran 9 hours ago and found it working.
   await meta("connected");
@@ -109,7 +126,7 @@ try {
   text = await cardText();
   check("connected: Page named, limited to this one Page", /My Airport Taxi NI\. Connected, read-only\. Meta confirms the key is limited to this one Page\./.test(text), text.slice(0, 200));
   check("connected: key lifetime and exactly what the key carries", /Key: no end date/.test(text) && /On this key: pages_show_list, pages_read_engagement/.test(text) && APPROVED.test(text));
-  check("connected: automatic check shown, with where the alert goes", /Automatic check Last ran \d{1,2} \w+ at \d\d:\d\d: Connected, read-only\. Checked every 6 hours\./.test(text) && /you get a phone notification and an email to bookings@myairporttaxini\.co\.uk/.test(text), text.slice(200, 520));
+  check("connected: automatic check shown, with where the alert goes", /Automatic check\s*Last ran \d{1,2} \w+ at \d\d:\d\d: Connected, read-only\. Checked every 6 hours\./.test(text) && /If it stops working you get a phone notification and an email to bookings@myairporttaxini\.co\.uk\./.test(text), text.slice(200, 560));
   check("connected: Instagram marked for later, with the account named", (await page.locator('[data-social-connection="instagram"]').textContent()) === "Later" && /Instagram · @myairporttaxini/.test(text) && /@myairporttaxini is noted as your Instagram account/.test(text));
   await shot("connection-04-connected");
 
@@ -119,19 +136,10 @@ try {
   check("recent posts listed, scheduled posts explained", /Sample post\./.test(posts) && /read-only key/.test(posts), posts.slice(0, 160));
   await shot("connection-05-recent-posts");
 
-  // A key with a publishing permission is refused, and the button to read posts goes away.
+  // If a later check refuses the key, posts read earlier are cleared from the screen and the read button goes.
   await meta("refused");
   await checkConnection("Key refused");
-  text = await cardText();
-  check("publishing permission: refused with the reason, no read button, earlier posts cleared", /This key carries pages_manage_posts, which isn’t on your approved list \(pages_show_list, pages_read_engagement\), so the key is not used\./.test(text) && (await page.locator('[data-social="read-facebook"]').count()) === 0 && (await page.locator("[data-social-facebook-posts]").count()) === 0, text.slice(0, 260));
-  await shot("connection-06-key-refused");
-
-  // What a key made by logging in to Facebook looks like until public_profile is approved.
-  await meta("login-extra");
-  await checkConnection("Key refused");
-  text = await cardText();
-  check("public_profile: refused, and the card explains what it is", /This key carries public_profile, which Meta adds to every key made by logging in to Facebook\. It isn’t on your approved list/.test(text) && (await page.locator('[data-social="read-facebook"]').count()) === 0, text.slice(0, 260));
-  await shot("connection-07-public-profile-refused");
+  check("refused after being connected: earlier posts cleared, no read button", refusedWords.test(await cardText()) && (await page.locator('[data-social="read-facebook"]').count()) === 0 && (await page.locator("[data-social-facebook-posts]").count()) === 0);
 
   // The key is cancelled (here: a password change). The automatic check found it three hours ago and raised one alert.
   await meta("cancelled");
@@ -143,7 +151,7 @@ try {
   check("alerts: no key or secret in any message", !/sample-read-only-key|sample-app-secret/.test(JSON.stringify(sent)));
   await checkConnection("Key not valid");
   text = await cardText();
-  check("stopped working: the card says why, since when, and that you were told", /Your Facebook password was changed after the key was made/.test(text) && /Automatic check Last ran \d{1,2} \w+ at \d\d:\d\d: Key not valid\. Not working since \d{1,2} \w+ at \d\d:\d\d\. Checked every hour until it works\./.test(text) && /Last alert: on \d{1,2} \w+ at \d\d:\d\d you were told by phone notification and email that it had stopped working\./.test(text), text.slice(0, 700));
+  check("stopped working: the card says why, since when, and that you were told", /Your Facebook password was changed after the key was made/.test(text) && /Automatic check\s*Last ran \d{1,2} \w+ at \d\d:\d\d: Key not valid\. Not working since \d{1,2} \w+ at \d\d:\d\d\. Checked every hour until it works\./.test(text) && /when it is working again\.\s*Last alert: on \d{1,2} \w+ at \d\d:\d\d you were told by phone notification and email that it had stopped working\./.test(text), text.slice(0, 760));
   await shot("connection-08-stopped-working");
 
   // The Overview shows it too, the next time the Centre is opened.
@@ -152,9 +160,10 @@ try {
   await page.waitForSelector("[data-social-connection-notice]");
   const notice = (await page.locator("[data-social-connection-notice]").textContent()).replace(/\s+/g, " ");
   check("overview: notice that the connection has stopped, with a way to Settings", /The Facebook connection has stopped working\. Key not valid, since \d{1,2} \w+ at \d\d:\d\d\. Your drafts and calendar are unaffected\./.test(notice) && /Open Settings/.test(notice), notice);
-  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.locator("[data-social-connection-notice]").evaluate((e) => e.scrollIntoView({ block: "center" }));
   await page.waitForTimeout(500);
   await page.screenshot({ path: `${OUT}/connection-09-overview-notice.png` });
+  check("overview notice: its button is at least 44px tall", await page.locator("[data-social-connection-notice] button").evaluate((e) => e.getBoundingClientRect().height >= 44));
   await page.locator("[data-social-connection-notice] button").click();
   await page.waitForSelector("[data-social-connections]");
   check("overview notice: the button opens Settings", (await page.locator("[data-social-connections]").count()) === 1);

@@ -202,7 +202,7 @@ await test("restricted to the one Page: any other Page, 'all Pages', or no confi
 
 await test("a key Meta no longer accepts is reported with the reason, in this code's own words", async () => {
   const cases: [number | undefined, RegExp][] = [
-    [460, /password was changed/], [458, /access was removed from your Facebook account/], [463, /reached its end date/], [492, /no longer has a role on the Page/],
+    [460, /password was changed/], [458, /access was removed from your Facebook account/], [463, /The key has expired/], [492, /no longer has a role on the Page/],
     [459, /log in and confirm your account/], [467, /no longer valid \(cancelled, revoked or expired\)/], [undefined, /no longer valid/],
   ];
   for (const [subcode, words] of cases) {
@@ -213,6 +213,8 @@ await test("a key Meta no longer accepts is reported with the reason, in this co
     assert.ok(!fb.message.includes(TOKEN) && !fb.message.includes("10200000000000001") && !/Error validating/.test(fb.message), "Meta's own wording is not passed on");
     debugOnly(calls);
   }
+  // Meta names the detail "subcode" in a key check and "error_subcode" elsewhere; either is understood.
+  assert.match((await fbOf({ debug: { is_valid: false, error: { code: 190, error_subcode: 460 } } })).fb.message, /password was changed.*\(Meta code 190\/460\)/);
   assert.equal((await fbOf({ debug: { is_valid: "true" } })).fb.state, "invalid", "only a real true counts");
   assert.equal((await fbOf({ debug: { app_id: "111111111111" } })).fb.state, "invalid");
   const missing = await fbOf({ debug: { scopes: ["pages_show_list"], granular_scopes: only([PAGE], ["pages_show_list"]) } });
