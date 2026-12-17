@@ -117,6 +117,7 @@ import {
   type QuoteLeadKind,
   type QuoteLeadMarkerStore,
 } from "../shared/quote-lead";
+import { noteWebsitePriceShown } from "./quote-monitoring";
 import { isQuoteTransactionId, parseGbpAmount } from "../shared/quote-session";
 import {
   bookingRequestQuoteTxnKey,
@@ -1781,6 +1782,7 @@ async function handleQuoteLeadRequest(
   }
 
   const kind: QuoteLeadKind = body.kind === "contact" ? "contact" : "quote";
+  if (kind === "quote" && details.source !== "bot" && (details.totalGbp ?? parseGbpAmount(details.estimatedPrice))) await noteWebsitePriceShown(env.TRACKING_STORE);
 
   const txn =
     details.quoteTransactionId?.trim() ||

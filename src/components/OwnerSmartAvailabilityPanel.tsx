@@ -1170,8 +1170,7 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
           Shadow log
         </summary>
         <p className="mt-2 text-xs text-white/45">
-          Route fingerprints only — no customer names, phones or addresses beyond the quote labels
-          already used for the journey.
+          One entry for each trip a customer priced on the website: districts, date and time only. Kept for 14 days.
         </p>
         <ul className="mt-3 space-y-2 text-xs text-white/70">
           {shadow.slice(0, 12).map((item) => (

@@ -3,6 +3,7 @@
  * Normalize-on-read. No destructive migration of existing bookings.
  */
 
+import { readQuoteRecords } from "./quote-monitoring";
 import {
   applySignedOffCustomerSmartOpsFlags,
   customerSmartOpsFlagsMatchSignedOff,
@@ -36,10 +37,7 @@ export type SmartOpsState = {
 };
 
 const STATE_KEY = "smart-ops:state";
-/** The old shared list. Kept for reading until it expires. */
 const SHADOW_KEY = "smart-ops:shadow-log";
-const SHADOW_PREFIX = "smart-ops:shadow:";
-const SHADOW_TTL = 60 * 60 * 24 * 60;
 const TTL = 60 * 60 * 24 * 365 * 5;
 const MAX_RULES = 80;
 const MAX_EXCEPTIONS = 120;
@@ -100,34 +98,10 @@ export async function saveSmartOpsState(
   return normalized;
 }
 
-/** Newest first, because KV lists keys in order. The random end keeps prices from the same moment apart. */
-function shadowRecordKey(at: string): string {
-  return `${SHADOW_PREFIX}${String(9_999_999_999_999 - Date.parse(at)).padStart(13, "0")}:${crypto.randomUUID().slice(0, 8)}`;
-}
-
-/**
- * One key per record. The quote card prices several vehicles at the same moment, and with one shared
- * list those writes replaced each other. The old list is only read now, never rewritten.
- */
-export async function appendSmartShadowRecord(store: KVNamespace, record: SmartShadowRecord): Promise<void> {
-  await store.put(shadowRecordKey(record.at), JSON.stringify(record), { expirationTtl: SHADOW_TTL });
-}
-
-/** The newest records, including any still in the old shared list. */
+/** The newest records, then any in the old shared list, which is only read now and never rewritten. */
 export async function listSmartShadowRecords(store: KVNamespace): Promise<SmartShadowRecord[]> {
-  const [listed, old] = await Promise.all([store.list({ prefix: SHADOW_PREFIX, limit: MAX_SHADOW }), store.get(SHADOW_KEY, "json")]);
-  const records = await Promise.all(listed.keys.map((k) => store.get(k.name, "json") as Promise<SmartShadowRecord | null>));
-  return [...records.filter((r): r is SmartShadowRecord => Boolean(r?.at)), ...(Array.isArray(old) ? (old as SmartShadowRecord[]) : [])]
-    .sort((x, y) => String(y.at).localeCompare(String(x.at)))
-    .slice(0, MAX_SHADOW);
-}
-
-/** When a quote was last recorded. Null when there is none. */
-export async function lastSmartShadowAt(store: KVNamespace): Promise<string | null> {
-  const key = (await store.list({ prefix: SHADOW_PREFIX, limit: 1 })).keys[0]?.name;
-  if (key) return new Date(9_999_999_999_999 - Number(key.slice(SHADOW_PREFIX.length).split(":")[0])).toISOString();
-  const old = await store.get(SHADOW_KEY, "json");
-  return Array.isArray(old) ? ((old[0] as SmartShadowRecord | undefined)?.at ?? null) : null;
+  const [{ records }, old] = await Promise.all([readQuoteRecords(store), store.get(SHADOW_KEY, "json")]);
+  return [...records.map(({ id: _id, ...record }) => record), ...(Array.isArray(old) ? (old as SmartShadowRecord[]) : [])].slice(0, MAX_SHADOW);
 }
 
 /**

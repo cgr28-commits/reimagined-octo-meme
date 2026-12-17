@@ -62,12 +62,12 @@ import {
 } from "../shared/customer-smart-availability";
 import { getBookingSettings } from "./booking-settings-store";
 import {
-  appendSmartShadowRecord,
   getSmartOpsState,
   listSmartShadowRecords,
   reassessSmartReturnsForCancelledParent,
   saveSmartOpsState,
 } from "./smart-ops-store";
+import { monitorPublicQuote } from "./quote-monitoring";
 
 export type SmartOpsEnv = DriverAuthEnv & {
   TRACKING_STORE: KVNamespace;
@@ -756,8 +756,13 @@ export async function handleOwnerSmartOpsCalendar(request: Request, env: SmartOp
   };
 }
 
-export async function recordQuoteShadowSafely(input: {
-  store?: KVNamespace;
+/**
+ * Public website prices only: the caller passes the request's own ExecutionContext. Returns at once.
+ * Fail-open: shadow must never break the live quote.
+ */
+export function recordQuoteShadowSafely(input: {
+  store: KVNamespace;
+  ctx: Pick<ExecutionContext, "waitUntil">;
   requested: {
     pickupLabel: string;
     dropoffLabel: string;
@@ -768,35 +773,29 @@ export async function recordQuoteShadowSafely(input: {
     isFromAirport?: boolean | null;
     durationMinutes?: number;
   };
-  liveQuoted: boolean;
-  liveAmountGbp?: number;
-}): Promise<void> {
-  if (!input.store) return;
-  try {
-    const state = await getSmartOpsState(input.store);
-    if (!state.config.flags.shadowMode) return;
-    const settings = await getBookingSettings(input.store);
-    const requestedDate = input.requested.tripDate || londonYmd();
-    const { occupied, parents } = await loadOccupied(input.store, {
+  liveAmountGbp: number;
+}): void {
+  const { store, requested } = input;
+  monitorPublicQuote(store, input.ctx, requested, async () => {
+    const state = await getSmartOpsState(store);
+    const settings = await getBookingSettings(store);
+    const requestedDate = requested.tripDate || londonYmd();
+    const { occupied, parents } = await loadOccupied(store, {
       fromYmd: addDaysYmd(requestedDate, -3),
       toYmd: addDaysYmd(requestedDate, 3),
     });
-    const record = evaluateSmartOpsShadow({
-      requested: input.requested,
+    return evaluateSmartOpsShadow({
+      requested,
       occupied,
       parents,
       rules: state.rules,
       exceptions: state.exceptions,
       legacyPeriods: settings.unavailablePeriods,
       config: state.config,
-      liveQuoted: input.liveQuoted,
+      liveQuoted: true,
       liveAmountGbp: input.liveAmountGbp,
       normalJourneyFareGbp: input.liveAmountGbp,
-      estatePremiumGbp: await configuredEstatePremiumGbp(input.store),
+      estatePremiumGbp: await configuredEstatePremiumGbp(store),
     });
-    await appendSmartShadowRecord(input.store, record);
-  } catch (error) {
-    // Fail-open: shadow must never break the live quote. Logs the error's name only: its message could name a booking.
-    console.warn(JSON.stringify({ event: "quote_shadow_failed", error: error instanceof Error ? error.name : "unknown" }));
-  }
+  });
 }
