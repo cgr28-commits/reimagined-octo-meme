@@ -110,10 +110,14 @@ export async function listOpenShortNoticeBookings(
 ): Promise<ShortNoticeBookingRecord[]> {
   const refs = await readRefIndex(store, shortNoticeOpenIndexKey());
   const records: ShortNoticeBookingRecord[] = [];
-  for (const reference of refs) {
-    const record = await getShortNoticeByReference(store, reference);
-    if (record && isShortNoticeActiveOnDashboard(record)) {
-      records.push(record);
+  // Read in parallel batches (17 Dec 2026): one-by-one reads made Smart Journey offers slow once many
+  // requests were open. Same records, same filter, same order.
+  for (let i = 0; i < refs.length; i += 25) {
+    const batch = await Promise.all(refs.slice(i, i + 25).map((reference) => getShortNoticeByReference(store, reference)));
+    for (const record of batch) {
+      if (record && isShortNoticeActiveOnDashboard(record)) {
+        records.push(record);
+      }
     }
   }
   return records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
