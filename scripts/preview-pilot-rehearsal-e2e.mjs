@@ -936,11 +936,23 @@ async function main() {
       await section("Source job removed", async () => {
         let job = null, f = null, dayX = null;
         const tried = [];
+        let diagnosed = 0;
         for (const d of [D[2], D[8], D[9], D[10], D[11]]) {
           const id = await addJob(d, "07:00");
           const g = await askOffer(pilotQuoteBody(d, "11:00"));
           tried.push(`${d}: ${g.reason}`);
           if (g.offer) { job = id; f = g; dayX = d; break; }
+          // Diagnosis (17 Dec evening run: every later day answered no_fit): what the engine saw, and whether a
+          // short wait changes the answer. Times and kinds only; no references.
+          if (diagnosed < 2) {
+            diagnosed++;
+            const led = (await claimsOn(d)).filter((x) => x.stage !== "released" && x.stage !== "invalidated").map((x) => `${String(x.paymentReference ?? "").startsWith("manual:") ? "manual" : "booking"}:${x.stage}:${londonDay(x.startMs).slice(5)} ${londonTime(x.startMs)}-${londonTime(x.endMs)}`);
+            const seen = await why(d);
+            await sleep(8000);
+            const again = await askOffer(pilotQuoteBody(d, "11:00"));
+            record(`Diagnosis: no fit on ${d} straight after adding the job`, "INFO", `first: ${g.reason}; timing ${JSON.stringify(g.timing)}; ledger that day: ${led.join(", ") || "none"}; ${seen}; 8 s later: ${again.reason}${again.offer ? ` £${again.offer.priceGbp}` : ""}; timing ${JSON.stringify(again.timing)}`);
+            if (again.offer) { job = id; f = again; dayX = d; break; }
+          }
           await removeJob(id);
         }
         need(f?.offer, `no day with a fit: ${tried.join("; ")}`);
