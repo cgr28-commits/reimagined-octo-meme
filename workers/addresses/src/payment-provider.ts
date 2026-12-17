@@ -71,11 +71,10 @@ export function cardPaymentsConfigured(env: PaymentProviderEnv, customerEmail?: 
 export async function createHostedCheckout(
   env: PaymentProviderEnv,
   request: SumUpCheckoutRequest,
-  options: { customerEmail?: string | null; siteOrigin?: string; expiresInSeconds?: number } = {},
-): Promise<SumUpCheckoutResult & { expiresAtMs?: number }> {
+  options: { customerEmail?: string | null; siteOrigin?: string } = {},
+): Promise<SumUpCheckoutResult> {
   if (stripeActiveFor(env, options.customerEmail ?? null)) {
     const session = await createStripeCheckoutSession({
-      ...(options.expiresInSeconds ? { expiresInSeconds: options.expiresInSeconds } : {}),
       amount: request.amount,
       description: request.description,
       checkoutReference: request.checkoutReference,
@@ -89,7 +88,6 @@ export async function createHostedCheckout(
       paymentUrl: session.paymentUrl,
       checkoutReference: session.checkoutReference,
       createdAt: session.createdAt,
-      ...(typeof session.expiresAtMs === "number" ? { expiresAtMs: session.expiresAtMs } : {}),
     };
   }
   return createSumUpHostedCheckout(
