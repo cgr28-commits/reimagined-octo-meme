@@ -606,7 +606,7 @@ async function main() {
       await sleep(5000);
       const offerCards = await page.locator("[data-smart-journey-offer]").count();
       await page.locator("#name").fill(name);
-      await page.locator("#mobile").fill("07700900123");
+      await page.locator("#mobile").fill(`07700900${String(100 + Math.floor(Math.random() * 899))}`);
       await page.locator("#email").fill(email);
       await page.getByRole("checkbox", { name: /I agree to the Terms/ }).check();
       const ack = page.getByRole("checkbox", { name: "I confirm the updated price." });
@@ -745,7 +745,10 @@ async function main() {
     phoneModel = pw.devices["iPhone 13"];
 
     // 1. Normal booking on the website, enforced.
-    const A = await websiteJourney({ day: D[0], time: "10:00", name: "Pilot Test A", email: TESTER, tag: "a" });
+    // A different allowed test address each run, so an earlier run's unpaid page for the same customer never trips the
+    // existing "payment already in progress" guard (it did in two runs on 17 Dec).
+    const firstEmail = `${tUser}+wo${31 + (Math.floor(Date.now() / 60_000) % 10)}@${tDomain}`;
+    const A = await websiteJourney({ day: D[0], time: "10:00", name: "Pilot Test A", email: firstEmail, tag: "a" });
     need(A.ok, `the first website booking did not complete under enforcement: ${A.error}`);
     const { checkoutReference: _ref, supersedesCheckoutId: _page, ...template } = A.sent;
     void _ref;
