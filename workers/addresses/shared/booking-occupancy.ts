@@ -13,18 +13,33 @@
  * Driver: the owner, unless the booking is assigned to (and accepted by) another driver.
  * Vehicle: the resource the booking uses (owner car, 7-Seater or Business Class), so a driver is
  * never double-booked across vehicle categories and a vehicle is never double-booked across drivers.
+ *
+ * Journey time (owner decision, 16 Dec 2026: no booking may be under-protected for lack of one):
+ *   - "stored": the road time saved with the booking (measured at quote or payment, or after an edit);
+ *   - "estimated": no stored time, so a cautious road estimate from the two ends (40 mph + 5 minutes,
+ *     never under 30 minutes). It runs longer than the real drive for typical routes;
+ *   - "unknown": neither end could be placed, so a generous fixed allowance (2 hours, 4 for long-distance
+ *     routes such as Dublin or Derry) rather than a short default.
+ * Every claim says which it used, so estimated reservations can be listed and corrected. A flat
+ * 60-minute default is no longer used: it under-protected long journeys.
  */
 
-import { occupiedJobsFromPaidBooking, type PaidBookingLikeForJobs } from "./smart-conflict";
+import { estimateDurationMinutes, isLongDistanceJourney, occupiedJobsFromPaidBooking, type PaidBookingLikeForJobs } from "./smart-conflict";
 import { parseLondonLocalDateTime } from "./uk-time";
 
 export const OWNER_DRIVER = "owner";
 export const OCCUPANCY_DEFAULTS = {
   safetyMarginMinutes: 30,
   airportWaitMinutes: 60,
-  /** Used when a booking has no journey time (never shorter than an hour). */
-  fallbackJourneyMinutes: 60,
+  /** No stored time and neither end can be placed: a generous allowance, not a short default. */
+  unknownJourneyMinutes: 120,
+  /** As above, for a long-distance route (Dublin, Derry, ...). */
+  unknownLongJourneyMinutes: 240,
+  /** An estimate is never shorter than this. */
+  minimumEstimatedMinutes: 30,
 };
+
+export type JourneyDurationSource = "stored" | "estimated" | "unknown";
 
 export type OccupancyClaim = {
   /** "<paymentOrCheckoutReference>" or "<ref>:return". */
@@ -34,6 +49,9 @@ export type OccupancyClaim = {
   vehicle: string;
   startMs: number;
   endMs: number;
+  /** The journey time used, and where it came from (see above). */
+  journeyMinutes: number;
+  durationSource: JourneyDurationSource;
 };
 
 const VEHICLE_KEY: Record<string, string> = { owner: "owner-car", minibus: "seven-seater", executive: "business-class" };
@@ -54,7 +72,7 @@ export function occupancyClaimsForBooking(
   for (const job of jobs) {
     const pickupMs = parseLondonLocalDateTime(job.tripDate, job.tripTime)?.getTime() ?? NaN;
     if (!Number.isFinite(pickupMs)) continue;
-    const journey = job.durationMinutes > 0 ? job.durationMinutes : s.fallbackJourneyMinutes;
+    const { journey, source } = journeyTimeFor(job, s);
     const wait = job.isFromAirport ? s.airportWaitMinutes : 0;
     const leg = job.leg === "return" ? "return" : "outbound";
     const driverName = leg === "return" ? opts.returnDriver ?? opts.driver : opts.driver;
@@ -65,7 +83,29 @@ export function occupancyClaimsForBooking(
       vehicle: VEHICLE_KEY[job.resource ?? "owner"] ?? "owner-car",
       startMs: pickupMs - s.safetyMarginMinutes * 60_000,
       endMs: pickupMs + (wait + journey + s.safetyMarginMinutes) * 60_000,
+      journeyMinutes: journey,
+      durationSource: source,
     });
   }
   return out;
+}
+
+type OccupiedJob = ReturnType<typeof occupiedJobsFromPaidBooking>[number];
+
+/** The journey time a leg is protected for, and its source (stored, estimated or unknown). */
+export function journeyTimeFor(job: OccupiedJob, s: typeof OCCUPANCY_DEFAULTS = OCCUPANCY_DEFAULTS): { journey: number; source: JourneyDurationSource } {
+  const where = { pickupLabel: job.pickupLabel, dropoffLabel: job.dropoffLabel, airportCode: job.airportCode ?? null };
+  // A return reusing the outbound's road time was never measured itself: an estimate, never "stored".
+  // It keeps the outbound's time as a floor and takes the cautious road estimate when that is longer.
+  if (job.durationMinutes > 0 && job.durationEstimated) {
+    const estimate = job.pickup && job.dropoff ? Math.max(s.minimumEstimatedMinutes, estimateDurationMinutes({ ...where, pickup: job.pickup, dropoff: job.dropoff })) : 0;
+    return { journey: Math.max(Math.round(job.durationMinutes), estimate), source: "estimated" };
+  }
+  if (job.durationMinutes > 0) return { journey: Math.round(job.durationMinutes), source: "stored" };
+  if (job.pickup && job.dropoff) {
+    const estimate = estimateDurationMinutes({ ...where, pickup: job.pickup, dropoff: job.dropoff });
+    return { journey: Math.max(s.minimumEstimatedMinutes, estimate), source: "estimated" };
+  }
+  const long = isLongDistanceJourney({ ...where, pickup: job.pickup, dropoff: job.dropoff });
+  return { journey: long ? s.unknownLongJourneyMinutes : s.unknownJourneyMinutes, source: "unknown" };
 }

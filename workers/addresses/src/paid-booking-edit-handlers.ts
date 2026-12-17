@@ -1,3 +1,4 @@
+import { routeFieldsAfterAddressChange } from "./route-remeasure";
 import { removeFlightyFlightEvents, resyncFlightyFlightEvents } from "./flighty-calendar";
 import { claimConfirmationResendWindow, CONFIRMATION_RESENT_RECENTLY_MESSAGE, type ResendWindowEnv } from "./confirmation-resend-window";
 import { calendarEventIdsForEdit } from "../shared/refund-leg-cancel";
@@ -64,6 +65,8 @@ type Env = DriverAuthEnv &
     TRACKING_STORE?: KVNamespace;
     GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON?: string;
     GOOGLE_CALENDAR_ID?: string;
+    GOOGLE_PLACES_API_KEY?: string;
+    GETADDRESS_API_KEY?: string;
   };
 
 const FARE_SENSITIVE_FIELDS = new Set<string>(MATERIAL_REPRICE_FIELDS);
@@ -463,11 +466,16 @@ export async function handlePaidBookingEditRequest(
     };
   }
 
+  // A changed address gets its road time measured again (or cleared), so reservations never keep the
+  // old route's journey time.
+  const routePatch = await routeFieldsAfterAddressChange(env, existing, { pickupLabel: fields.pickupLabel, dropoffLabel: fields.dropoffLabel });
+
   const updated = await updatePaidBookingFields(
     env.TRACKING_STORE,
     paymentReference,
     {
       ...fields,
+      ...routePatch,
       ...moneyPatch,
       amendmentHistory: [...(existing.amendmentHistory ?? []), amendmentEvent],
     },

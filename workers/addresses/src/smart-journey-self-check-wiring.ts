@@ -6,7 +6,9 @@
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { listUpcomingPaidBookings } from "./paid-booking-store";
 import { findTrackingJobsByPaymentReference } from "./tracking-store";
-import { listReservationsForMonitoring, reservationsMode, type ReservationsEnv } from "./booking-reservations-wiring";
+import { listReservationsForMonitoring, manualClaimWindow, reservationsMode, type ReservationsEnv } from "./booking-reservations-wiring";
+import { manualCommitments } from "./reservations-activation-handlers";
+import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { offersAllowedHere, offersSwitch, type SjOffersEnv } from "./smart-journey-offers";
 import { trySendOwnerOperationalEmail, type WorkerEmailEnv } from "./worker-email";
 import { BUSINESS_MAILBOX } from "../shared/business-email";
@@ -58,7 +60,15 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
         acceptedDrivers.set(`${b.paymentReference}:${j.journeyLeg === "return" ? "return" : "outbound"}`, j.assignedDriverName.trim());
     }
   }
+  const manual: NonNullable<SelfCheckInputs["manual"]> = [];
+  for (const c of await manualCommitments(store, new Date(nowMs)).catch(() => [])) {
+    const startMs = parseLondonLocalDateTime(c.date, c.time)?.getTime();
+    if (!startMs) continue;
+    const w = manualClaimWindow(c, startMs);
+    manual.push({ id: c.id, kind: c.kind, startMs, fromMs: w.fromMs, endMs: w.endMs, journeyMinutes: w.journeyMinutes, durationSource: w.durationSource });
+  }
   return {
+    manual,
     mode: reservationsMode(env),
     expectedMode: String(env.SMART_JOURNEY_EXPECTED_MODE ?? "").trim() || "shadow",
     offers: { enabled: Boolean(switchState.enabled), allowed: offersAllowedHere(env) },
