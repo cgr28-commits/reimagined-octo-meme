@@ -61,16 +61,6 @@ const CREDITS: Credit[] = [
     licenceUrl: "https://creativecommons.org/licenses/by/2.0/",
     changes: "Cropped, resized, colour-graded and re-encoded.",
   },
-  {
-    subject: "Belfast Grand Central Station",
-    usedOn: "Belfast Grand Central Station taxi page",
-    title: "Grand Central Station, Belfast (Feb 25)",
-    author: "RooneyDonal21",
-    source: "https://commons.wikimedia.org/wiki/File:Grand_Central_Station,_Belfast_(Feb_25).jpg",
-    licence: "CC0 1.0 (public domain dedication, credit given as a courtesy)",
-    licenceUrl: "https://creativecommons.org/publicdomain/zero/1.0/",
-    changes: "Resized and re-encoded.",
-  },
 ];
 
 export default function PhotoCreditsPage() {

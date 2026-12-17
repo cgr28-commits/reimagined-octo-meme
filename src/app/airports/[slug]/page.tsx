@@ -225,7 +225,7 @@ export default async function AirportTransferPage({ params }: Props) {
                 <h2 className="text-lg font-bold text-white">Arriving at Dublin Airport</h2>
                 <p className="mt-3 text-sm leading-relaxed text-white/70">
                   For a collection, use “Swap pickup and drop-off” to put Dublin Airport in Pickup location,
-                  then enter your Northern Ireland destination. Add your flight number when completing the
+                  then enter your Northern Ireland destination and flight arrival time. Add your flight number when completing the
                   booking and share your arrival terminal when known. After collecting your luggage, follow
                   the meeting point confirmed by your driver for Terminal 1 or Terminal 2. A pre-booked
                   collection has its own instructions; do not assume the public taxi rank is your meeting point.
@@ -237,10 +237,10 @@ export default async function AirportTransferPage({ params }: Props) {
               <div>
                 <h2 className="text-lg font-bold text-white">Booking your vehicle and luggage</h2>
                 <p className="mt-3 text-sm leading-relaxed text-white/70">
-                  Select and confirm both address suggestions, then enter everyone travelling and all suitcases
+                  Select and confirm both address suggestions, then enter your travel date, time, everyone travelling and all suitcases
                   before choosing “Get My Fixed Price”. Review the vehicle options and luggage allowance shown
                   with your quote. If you have oversized bags or unusual luggage, ask us to confirm suitability
-                  before booking. Add your travel date, pickup time and contact details at the booking stage.
+                  before booking. Add your contact details at the booking stage.
                 </p>
               </div>
               <div>
@@ -258,75 +258,114 @@ export default async function AirportTransferPage({ params }: Props) {
 
           {page.code === "BFS" ? (
             <section className="mt-8 space-y-6 rounded-2xl border border-white/10 bg-white/[0.03] p-6 sm:p-8">
-              <div>
-                <h2 className="text-lg font-bold text-white">Taxi to Belfast International Airport</h2>
-                <p className="mt-3 text-sm leading-relaxed text-white/70">
-                  Check that your flight leaves from Belfast International at Aldergrove (BFS), rather than
-                  Belfast City Airport (BHD). Use your home, hotel or business address as the pickup and BFS
-                  as the destination. Allow around 30 minutes from Belfast city centre in normal traffic,
-                  plus extra road time at busy periods and the check-in time recommended by your airline.
-                  Your booking needs the time you want to be collected, not your flight departure time.
-                </p>
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-white">Pre-booked pickups at Aldergrove</h2>
-                <p className="mt-3 text-sm leading-relaxed text-white/70">
-                  For an arrival, put Belfast International Airport in Pickup location and enter your destination
-                  address. Add your flight number when completing the booking so we can monitor your flight.
-                  Free pickups are from the Long Stay car park, or choose Express Pick-Up beside the terminal and the
-                  airport&apos;s charge is included in your fixed price. Follow the collection instructions confirmed by
-                  your driver after you have collected your luggage.
-                  Business Class airport pickups include Meet &amp; Greet with a name board; check the details
-                  for the vehicle and collection service you book.
-                </p>
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-white">Fixed-price quotes and airport access charges</h2>
-                <p className="mt-3 text-sm leading-relaxed text-white/70">
-                  Enter both addresses, passengers and suitcases, then choose “Get My Fixed Price”. Review the
-                  available vehicles and quote before adding your date, pickup time and contact details to book.
-                  Vehicle supplements form part of the journey fare. Applicable airport terminal access charges
-                  are separate from that fare in the price breakdown and included in the total you see.
-                </p>
-              </div>
               <p className="text-sm leading-relaxed text-white/70">
-                Choose the route for your pickup area: <Link href="/transfers/belfast-to-belfast-international/" className="text-emerald underline underline-offset-4">Belfast</Link>,{" "}
+                Popular Belfast International routes: <Link href="/transfers/belfast-to-belfast-international/" className="text-emerald underline underline-offset-4">Belfast</Link>,{" "}
                 <Link href="/transfers/newtownabbey-to-belfast-international/" className="text-emerald underline underline-offset-4">Newtownabbey</Link>,{" "}
-                <Link href="/transfers/antrim-to-belfast-international/" className="text-emerald underline underline-offset-4">Antrim</Link> or{" "}
-                <Link href="/transfers/lisburn-to-belfast-international/" className="text-emerald underline underline-offset-4">Lisburn to Belfast International Airport</Link>.
+                <Link href="/transfers/antrim-to-belfast-international/" className="text-emerald underline underline-offset-4">Antrim</Link>,{" "}
+                <Link href="/transfers/lisburn-to-belfast-international/" className="text-emerald underline underline-offset-4">Lisburn</Link> and{" "}
+                <Link href="/transfers/ballymena-to-belfast-international/" className="text-emerald underline underline-offset-4">Ballymena to Belfast International Airport</Link>.
               </p>
+              <div>
+                <h2 className="text-lg font-bold text-white">Aldergrove Airport pickups and where to meet your driver</h2>
+                <p className="mt-3 text-sm leading-relaxed text-white/70">
+                  There is no airport pickup charge when your driver meets you at the Long Stay car park. If you would
+                  rather be collected beside the terminal, choose Express Pick-Up in the quote and the airport&apos;s charge is included in your fixed price.
+                  Collect your luggage first, then follow the collection instructions in your booking confirmation.
+                  Business Class airport pickups include Meet &amp; Greet with a name board in arrivals.
+                </p>
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white">Flight delays and waiting time</h2>
+                <p className="mt-3 text-sm leading-relaxed text-white/70">
+                  Add your flight number when completing the booking. We monitor inbound flights where possible and
+                  adjust the collection to the actual landing time, so a late arrival does not mean starting again.
+                  Airport pickups include up to 60 minutes complimentary waiting for passport control and baggage
+                  reclaim. Waiting beyond that may be charged.
+                </p>
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white">Early morning flights from Belfast International</h2>
+                <p className="mt-3 text-sm leading-relaxed text-white/70">
+                  Early departures are a regular part of this route. Book ahead and enter the time you want to be
+                  collected, not your flight departure time. Work back from your airline&apos;s check-in and bag-drop
+                  times, then allow around 30 minutes from Belfast city centre in normal traffic and longer from towns
+                  further out. The M2 and A57 are busiest at morning and evening peak times.
+                </p>
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white">Belfast city centre to Belfast International Airport</h2>
+                <p className="mt-3 text-sm leading-relaxed text-white/70">
+                  Aldergrove is north-west of the city, and the usual line is the M2, then the A57 from the Templepatrick junction. We run it in both
+                  directions for city-centre hotels, offices and homes. Arriving by train or coach first? We can collect
+                  you for the airport from <Link href="/belfast-grand-central-station-taxi/" className="text-emerald underline underline-offset-4">Belfast Grand Central Station</Link> too.
+                </p>
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white">Hotel and home transfers</h2>
+                <p className="mt-3 text-sm leading-relaxed text-white/70">
+                  Every transfer is door to door. For a hotel, enter its full name and choose the matching address
+                  suggestion. For a home, use the full street address, with the house name or townland for rural
+                  pickups. Choose Return to book the journey home on the same booking.
+                </p>
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white">How the fixed price and airport access charges work</h2>
+                <p className="mt-3 text-sm leading-relaxed text-white/70">
+                  Enter your pickup and destination, travel date, time, passengers and suitcases, then choose
+                  “Get My Fixed Price”. You see the total for each suitable vehicle before you book. The breakdown shows
+                  any airport access charge separately, and it is already included in the total. Where the quote
+                  offers an area with no airport charge, choosing it removes the Express charge. Read more about{" "}
+                  <Link href="/airport-transfer-prices/" className="text-emerald underline underline-offset-4">how airport transfer prices work</Link>.
+                </p>
+              </div>
             </section>
           ) : null}
 
           {page.code === "BHD" ? (
             <section className="mt-8 space-y-6 rounded-2xl border border-white/10 bg-white/[0.03] p-6 sm:p-8">
               <div>
-                <h2 className="text-lg font-bold text-white">Belfast City Airport pickups</h2>
+                <h2 className="text-lg font-bold text-white">George Best Belfast City Airport: a short city transfer</h2>
                 <p className="mt-3 text-sm leading-relaxed text-white/70">
-                  George Best Belfast City Airport (BHD) is separate from Belfast International Airport (BFS).
-                  Check your flight confirmation before choosing your airport. For a City Airport taxi after landing,
-                  enter BHD as your pickup and your home or hotel as the destination. Add your flight number when
-                  completing the booking and follow the collection instructions for your booked pickup option.
-                  The Express Pick-Up &amp; Drop-Off area and other car parks have different meeting points.
-                </p>
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-white">Belfast city-centre transfers</h2>
-                <p className="mt-3 text-sm leading-relaxed text-white/70">
-                  Travelling between the airport and a Belfast hotel or city-centre address? Allow around 15 minutes
-                  in normal traffic and extra time at busy periods. Enter the full address for your journey quote.
-                  See the <Link href="/transfers/belfast-to-belfast-city/" className="text-emerald underline underline-offset-4">Belfast to Belfast City Airport transfer</Link> page
+                  BHD sits beside the harbour in east Belfast, so most journeys are short hops rather than motorway runs.
+                  Allow around 15 minutes to a city-centre hotel in normal traffic, and more when the Sydenham Bypass is
+                  busy. See the <Link href="/transfers/belfast-to-belfast-city/" className="text-emerald underline underline-offset-4">Belfast to Belfast City Airport transfer</Link> page
                   for the city route, or choose a <Link href="/transfers/holywood-to-belfast-city-airport/" className="text-emerald underline underline-offset-4">Holywood airport transfer</Link> or a{" "}
                   <Link href="/transfers/bangor-to-belfast-city-airport/" className="text-emerald underline underline-offset-4">Bangor airport transfer</Link>.
                 </p>
               </div>
               <div>
-                <h2 className="text-lg font-bold text-white">Book your fixed-price airport taxi</h2>
+                <h2 className="text-lg font-bold text-white">City centre and Titanic Quarter connections</h2>
                 <p className="mt-3 text-sm leading-relaxed text-white/70">
-                  Enter your pickup and drop-off addresses, travel details, passengers and suitcases, then choose
-                  “Get My Fixed Price”. For an arrival, use “Swap pickup and drop-off” to put the airport first.
-                  Review the available vehicle and fare before proceeding to booking. Applicable airport access
-                  charges are included in the quote; check your selected collection option before confirming.
+                  Titanic Quarter is on the same side of the river as the airport, and the Cathedral Quarter and city
+                  centre are just beyond it. Enter the full name of your hotel, office or venue, because Titanic Quarter
+                  addresses are spread out. For a train or coach connection, choose Belfast Grand Central Station as your
+                  pickup or destination.
+                </p>
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white">Business trips and hotel stays</h2>
+                <p className="mt-3 text-sm leading-relaxed text-white/70">
+                  Flying in for a meeting and home again the same day? Choose Return and book both journeys together, each
+                  with its own pickup time. For visiting colleagues or clients, <Link href="/business-class/" className="text-emerald underline underline-offset-4">Business Class</Link>{" "}
+                  airport pickups include Meet &amp; Greet with a name board for up to three passengers.
+                </p>
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white">Collection at Belfast City Airport</h2>
+                <p className="mt-3 text-sm leading-relaxed text-white/70">
+                  Enter BHD as your pickup and your home, hotel or office as the destination, then add your flight number
+                  when completing the booking. The Express Pick-Up &amp; Drop-Off area and the car parks have different
+                  meeting points, so follow the instructions for the option you booked. Airport pickups include up to 60
+                  minutes complimentary waiting.
+                </p>
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-white">Fixed fares and airport access charges</h2>
+                <p className="mt-3 text-sm leading-relaxed text-white/70">
+                  Enter your pickup and destination, travel date, time, passengers and suitcases to receive your
+                  fixed-price quote. Applicable airport access charges are included in the total, so there is nothing to
+                  add at the airport. A short journey still has a fixed price: the meter never runs while you sit in
+                  traffic.
                 </p>
               </div>
             </section>

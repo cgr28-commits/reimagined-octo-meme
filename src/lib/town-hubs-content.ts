@@ -19,7 +19,7 @@ export const TOWN_HUB_CONTENT: TownHubContent[] = [
     metaDescription:
       "Pre-booked Newtownabbey airport taxi to Belfast International, Belfast City or Dublin Airport. Fixed price, flight tracking, 60 mins free waiting.",
     intro:
-      "Pre-book a fixed-price airport taxi from Newtownabbey to Belfast International, George Best Belfast City or Dublin Airport. We collect door to door from Glengormley, Mallusk, Carnmoney, Monkstown, Whiteabbey and Jordanstown. Belfast International is the usual choice for holidays and long-haul flights, and it is a quick run up the M2 from Sandyknowes. Belfast City Airport is usually the shorter trip from Whiteabbey and Jordanstown, along the Shore Road towards the Sydenham Bypass. Dublin Airport is around two hours away via the M2 and the A1/M1, with M1 tolls included in the fare. Enter your full address in the quote box above to see your fixed price, then book and pay securely online. If you are being collected from Ulster University Jordanstown, add the building or halls name. For Mallusk business parks, add the unit or reception entrance so your driver finds you first time.",
+      "Pre-book a fixed-price airport taxi from Newtownabbey to Belfast International, George Best Belfast City or Dublin Airport. We collect door to door from Glengormley, Mallusk, Carnmoney, Monkstown, Whiteabbey and Jordanstown. Belfast International is the usual choice for holidays and long-haul flights, and it is a quick run up the M2 from Sandyknowes. Belfast City Airport is usually the shorter trip from Whiteabbey and Jordanstown, along the Shore Road towards the Sydenham Bypass. Dublin Airport is around two hours away via the M2 and the A1/M1, with M1 tolls included in the fare. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. If you are being collected from Ulster University Jordanstown, add the building or halls name. For Mallusk business parks, add the unit or reception entrance so your driver finds you first time.",
     blurb:
       "Newtownabbey and the Shore Road corridor are well placed for Belfast International and Belfast City Airport runs, with straightforward access to the M2.",
     areas: [
@@ -66,7 +66,7 @@ export const TOWN_HUB_CONTENT: TownHubContent[] = [
     metaDescription:
       "Pre-booked Carrickfergus airport taxi to Belfast City, Belfast International or Dublin Airport. Fixed price, flight tracking, 60 mins free waiting.",
     intro:
-      "Pre-book a fixed-price airport taxi from Carrickfergus to Belfast International, George Best Belfast City or Dublin Airport. We collect door to door from the town, Greenisland, Woodburn, Eden, Sunnylands and the harbour hotels. Belfast City Airport is the closer of the two Belfast airports, along the A2 through Whiteabbey towards the Sydenham Bypass. Belfast International is an inland run via the M2 and M22, or the A8, depending on traffic. Dublin Airport is the longest trip, through Belfast and down the A1/M1, with M1 tolls included in the fare, and we regularly collect overnight for early Dublin flights. The A2 can be slow through Whiteabbey at busy times, so we plan your pickup time around it. Enter your full address in the quote box above to see your fixed price, then book and pay securely online. If you are staying at a harbour or castle-area hotel, include the hotel name.",
+      "Pre-book a fixed-price airport taxi from Carrickfergus to Belfast International, George Best Belfast City or Dublin Airport. We collect door to door from the town, Greenisland, Woodburn, Eden, Sunnylands and the harbour hotels. Belfast City Airport is the closer of the two Belfast airports, along the A2 through Whiteabbey towards the Sydenham Bypass. Belfast International is an inland run via the M2 and A57, or the A8, depending on traffic. Dublin Airport is the longest trip, through Belfast and down the A1/M1, with M1 tolls included in the fare, and we regularly collect overnight for early Dublin flights. The A2 can be slow through Whiteabbey at busy times, so we plan your pickup time around it. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. If you are staying at a harbour or castle-area hotel, include the hotel name.",
     blurb:
       "Carrickfergus and Greenisland sit on the A2 Shore Road — a regular pickup zone for both Belfast airports and for Dublin departures.",
     areas: ["Carrickfergus", "Greenisland", "Woodburn", "Eden", "Sunnylands"],
@@ -81,7 +81,7 @@ export const TOWN_HUB_CONTENT: TownHubContent[] = [
       {
         code: "BFS",
         label: "Belfast International",
-        text: "Inland once you leave the harbour. Typical paths use the A2 then the M2/M22, or the A8, depending on traffic.",
+        text: "Inland once you leave the harbour. Typical paths use the A2, then the M2 and A57, or the A8, depending on traffic.",
       },
       {
         code: "BHD",
@@ -106,7 +106,7 @@ export const TOWN_HUB_CONTENT: TownHubContent[] = [
     metaDescription:
       "Pre-booked Ballyclare airport taxi to Belfast International, Belfast City or Dublin Airport. Fixed price, flight tracking, 60 mins free waiting.",
     intro:
-      "Pre-book a fixed-price airport taxi from Ballyclare, Doagh, Ballynure or Ballyeaston to Belfast International, George Best Belfast City or Dublin Airport. Belfast International is usually the closest airport from here, and most journeys take the A57 through Templepatrick to Aldergrove. Belfast City Airport is a longer run, joining the M2 towards Belfast and the Sydenham Bypass. Dublin Airport is around two hours away via the M2 and the A1/M1, with M1 tolls included in the fare. Weekday school-run traffic in Ballyclare can add a few minutes in the morning, so we allow for it when we plan your pickup. Enter your full address in the quote box above to see your fixed price, then book and pay securely online. Doagh and Ballynure pickups are priced from your own street, so type the full address rather than just the town name.",
+      "Pre-book a fixed-price airport taxi from Ballyclare, Doagh, Ballynure or Ballyeaston to Belfast International, George Best Belfast City or Dublin Airport. Belfast International is usually the closest airport from here, and most journeys take the A57 through Templepatrick to Aldergrove. Belfast City Airport is a longer run, joining the M2 towards Belfast and the Sydenham Bypass. Dublin Airport is around two hours away via the M2 and the A1/M1, with M1 tolls included in the fare. Weekday school-run traffic in Ballyclare can add a few minutes in the morning, so we allow for it when we plan your pickup. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. Doagh and Ballynure pickups are priced from your own street, so type the full address rather than just the town name.",
     blurb:
       "Ballyclare sits on the A57 towards Aldergrove, so Belfast International is usually the shorter Belfast airport run from the town.",
     areas: ["Ballyclare", "Doagh", "Ballynure", "Ballyeaston"],
@@ -160,7 +160,7 @@ export const TOWN_HUB_CONTENT: TownHubContent[] = [
       {
         code: "BFS",
         label: "Belfast International",
-        text: "Usually the M1, then the M2 and M22. Friday holiday traffic on the M1 can be heavy, so it is worth booking ahead.",
+        text: "Usually the M1 to the Moira junction, then the A26 north. Friday holiday traffic on the M1 can be heavy, so it is worth booking ahead.",
       },
       {
         code: "BHD",
@@ -185,7 +185,7 @@ export const TOWN_HUB_CONTENT: TownHubContent[] = [
     metaDescription:
       "Pre-booked Bangor airport taxi to Belfast City, Belfast International or Dublin Airport. Fixed price, flight tracking, 60 mins free waiting.",
     intro:
-      "Pre-book a fixed-price airport taxi from Bangor to George Best Belfast City, Belfast International or Dublin Airport. We collect door to door from Bangor, Ballyholme, Groomsport, Helen’s Bay, Crawfordsburn and Clandeboye. Belfast City Airport is the shortest trip, along the A2 past Holywood to the Sydenham Bypass. Belfast International is a longer run through Belfast and up the M2, so many holiday families book an early pickup the night before. Dublin Airport is the longest trip, via the A2 and the A1/M1, with M1 tolls included in the fare, and we regularly collect overnight for early Dublin flights. Traffic on the A2 at Holywood can change quickly, so we build in time when we plan your pickup. Enter your full address in the quote box above to see your fixed price, then book and pay securely online. For marina and seafront hotels, include the hotel name, as several share similar BT20 postcodes.",
+      "Pre-book a fixed-price airport taxi from Bangor to George Best Belfast City, Belfast International or Dublin Airport. We collect door to door from Bangor, Ballyholme, Groomsport, Helen’s Bay, Crawfordsburn and Clandeboye. Belfast City Airport is the shortest trip, along the A2 past Holywood to the Sydenham Bypass. Belfast International is a longer run through Belfast and up the M2, so many holiday families book an early pickup the night before. Dublin Airport is the longest trip, via the A2 and the A1/M1, with M1 tolls included in the fare, and we regularly collect overnight for early Dublin flights. Traffic on the A2 at Holywood can change quickly, so we build in time when we plan your pickup. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. For marina and seafront hotels, include the hotel name, as several share similar BT20 postcodes.",
     blurb:
       "Bangor and North Down are among our most requested pickup areas — especially for early Belfast International flights and Dublin Airport runs.",
     areas: ["Bangor", "Ballyholme", "Groomsport", "Helen’s Bay", "Crawfordsburn", "Clandeboye"],
@@ -225,7 +225,7 @@ export const TOWN_HUB_CONTENT: TownHubContent[] = [
     metaDescription:
       "Pre-booked Holywood airport taxi to Belfast City, Belfast International or Dublin Airport. Fixed price, flight tracking, 60 mins free waiting.",
     intro:
-      "Pre-book a fixed-price airport taxi from Holywood to George Best Belfast City, Belfast International or Dublin Airport. We collect door to door from Holywood, Cultra, Craigavad, Seahill, Marino and Helen’s Bay. Belfast City Airport is only a short drive along the A2 and the Sydenham Bypass, and a booked taxi still saves you parking and the hassle of finding a cab with luggage. Belfast International is on the far side of Belfast, via the M3 and M2 towards Aldergrove. Dublin Airport is the longest trip, through Belfast and down the A1/M1, with M1 tolls included in the fare. Enter your full address in the quote box above to see your fixed price, then book and pay securely online. Around Cultra and the Ulster Folk Museum, please include your house name or number, as several lanes share similar BT18 postcodes. Seahill and Craigavad pickups are priced from your own street.",
+      "Pre-book a fixed-price airport taxi from Holywood to George Best Belfast City, Belfast International or Dublin Airport. We collect door to door from Holywood, Cultra, Craigavad, Seahill, Marino and Helen’s Bay. Belfast City Airport is only a short drive along the A2 and the Sydenham Bypass, and a booked taxi still saves you parking and the hassle of finding a cab with luggage. Belfast International is on the far side of Belfast, via the M3 and M2 towards Aldergrove. Dublin Airport is the longest trip, through Belfast and down the A1/M1, with M1 tolls included in the fare. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. Around Cultra and the Ulster Folk Museum, please include your house name or number, as several lanes share similar BT18 postcodes. Seahill and Craigavad pickups are priced from your own street.",
     blurb:
       "Holywood and the Cultra–Seahill stretch of the A2 are a regular North Down collection area for all three airports.",
     areas: ["Holywood", "Cultra", "Craigavad", "Seahill", "Helen’s Bay", "Marino"],
@@ -265,7 +265,7 @@ export const TOWN_HUB_CONTENT: TownHubContent[] = [
     metaDescription:
       "Pre-booked Antrim airport taxi to Belfast International, Belfast City or Dublin Airport. Fixed price, flight tracking, 60 mins free waiting.",
     intro:
-      "Pre-book a fixed-price airport taxi from Antrim to Belfast International, George Best Belfast City or Dublin Airport. We collect door to door from Antrim town, Templepatrick, Muckamore, Randalstown, Crumlin and Dunadry. Belfast International is right on your doorstep, a short run on the A26 and the airport roads, though it is still worth booking ahead for early flights. Belfast City Airport is a motorway trip down the M2 into Belfast and out to the Harbour Estate and Sydenham. Dublin Airport is the longest trip, through Belfast and down the A1/M1, with M1 tolls included in the fare. Enter your full address in the quote box above to see your fixed price, then book and pay securely online. If you are staying at a hotel in Templepatrick or near the A57, include the hotel name. Randalstown and Crumlin pickups are priced from your own address, so type the full street rather than just Antrim.",
+      "Pre-book a fixed-price airport taxi from Antrim to Belfast International, George Best Belfast City or Dublin Airport. We collect door to door from Antrim town, Templepatrick, Muckamore, Randalstown, Crumlin and Dunadry. Belfast International is right on your doorstep, a short run on the A26 and the airport roads, though it is still worth booking ahead for early flights. Belfast City Airport is a motorway trip down the M2 into Belfast and out to the Harbour Estate and Sydenham. Dublin Airport is the longest trip, through Belfast and down the A1/M1, with M1 tolls included in the fare. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. If you are staying at a hotel in Templepatrick or near the A57, include the hotel name. Randalstown and Crumlin pickups are priced from your own address, so type the full street rather than just Antrim.",
     blurb:
       "Antrim, Templepatrick and the A26 corridor are among the closest towns we collect for Belfast International Airport.",
     areas: ["Antrim", "Templepatrick", "Muckamore", "Randalstown", "Crumlin", "Dunadry"],
@@ -304,7 +304,7 @@ export const TOWN_HUB_CONTENT: TownHubContent[] = [
     metaDescription:
       "Pre-booked Ballymena airport taxi to Belfast International, Belfast City or Dublin Airport. Fixed price, flight tracking, 60 mins free waiting.",
     intro:
-      "Pre-book a fixed-price airport taxi from Ballymena to Belfast International, George Best Belfast City or Dublin Airport. We collect door to door from Ballymena, Broughshane, Cullybackey, Galgorm, Ahoghill and Gracehill. Belfast International is the nearest airport, straight down the A26 dual carriageway, which is why most customers here fly from Aldergrove. Belfast City Airport carries on down the M2 into Belfast and out to the Harbour Estate. Dublin Airport is the longest of the three, via the A26, the M2 and the A1/M1, with M1 tolls included in the fare. Enter your full address in the quote box above to see your fixed price, then book and pay securely online. If you are staying at Galgorm or another spa hotel, include the hotel name so your driver goes straight to the right entrance. Cullybackey, Gracehill and Broughshane pickups are priced from your own address.",
+      "Pre-book a fixed-price airport taxi from Ballymena to Belfast International, George Best Belfast City or Dublin Airport. We collect door to door from Ballymena, Broughshane, Cullybackey, Galgorm, Ahoghill and Gracehill. Belfast International is the nearest airport, straight down the A26 dual carriageway, which is why most customers here fly from Aldergrove. Belfast City Airport carries on down the M2 into Belfast and out to the Harbour Estate. Dublin Airport is the longest of the three, via the A26, the M2 and the A1/M1, with M1 tolls included in the fare. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. If you are staying at Galgorm or another spa hotel, include the hotel name so your driver goes straight to the right entrance. Cullybackey, Gracehill and Broughshane pickups are priced from your own address.",
     blurb:
       "Ballymena and the Galgorm–Broughshane hinterland are a core mid-Antrim collection area, especially for Belfast International.",
     areas: ["Ballymena", "Broughshane", "Cullybackey", "Galgorm", "Ahoghill", "Gracehill"],
@@ -344,7 +344,7 @@ export const TOWN_HUB_CONTENT: TownHubContent[] = [
     metaDescription:
       "Pre-booked Larne airport taxi to Belfast International, Belfast City or Dublin Airport. Fixed price, flight tracking, 60 mins free waiting.",
     intro:
-      "Pre-book a fixed-price airport taxi from Larne to Belfast International, George Best Belfast City or Dublin Airport. We collect door to door from Larne, Glynn, Magheramorne, Ballygally, Islandmagee and Whitehead, as well as the ferry terminal and harbour hotels. Belfast International is reached on the A8 and then west on the M2 towards Aldergrove. Belfast City Airport stays on the east side, down the A8 towards Belfast and out to Sydenham. Dublin Airport is the longest trip, via the M2 and the A1/M1, with M1 tolls included in the fare, and it is a popular booking the morning after a ferry crossing from Cairnryan. Enter your full address in the quote box above to see your fixed price, then book and pay securely online. In Islandmagee and Ballygally, include your lane or house name, as sat navs can stop a road short. At a harbour hotel, include the hotel name.",
+      "Pre-book a fixed-price airport taxi from Larne to Belfast International, George Best Belfast City or Dublin Airport. We collect door to door from Larne, Glynn, Magheramorne, Ballygally, Islandmagee and Whitehead, as well as the ferry terminal and harbour hotels. Belfast International is reached on the A8, then the M2 and A57 to Aldergrove. Belfast City Airport stays on the east side, down the A8 towards Belfast and out to Sydenham. Dublin Airport is the longest trip, via the M2 and the A1/M1, with M1 tolls included in the fare, and it is a popular booking the morning after a ferry crossing from Cairnryan. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. In Islandmagee and Ballygally, include your lane or house name, as sat navs can stop a road short. At a harbour hotel, include the hotel name.",
     blurb:
       "Larne, Islandmagee and the A8 corridor are a regular pickup area for all three airports.",
     areas: ["Larne", "Glynn", "Ballygally", "Islandmagee", "Whitehead", "Magheramorne"],
@@ -358,7 +358,7 @@ export const TOWN_HUB_CONTENT: TownHubContent[] = [
       {
         code: "BFS",
         label: "Belfast International",
-        text: "Harbour to inland: A8, then west on the M2. Glynn, Islandmagee and Ballygally add coastal minutes before the dual carriageway.",
+        text: "Harbour to inland: the A8, then the M2 and A57. Glynn, Islandmagee and Ballygally add coastal minutes before the dual carriageway.",
       },
       {
         code: "BHD",
@@ -383,7 +383,7 @@ export const TOWN_HUB_CONTENT: TownHubContent[] = [
     metaDescription:
       "Pre-booked Newry airport taxi to Dublin Airport, Belfast International or Belfast City. Fixed price, flight tracking, 60 mins free waiting.",
     intro:
-      "Pre-book a fixed-price airport taxi from Newry to Dublin Airport, Belfast International or George Best Belfast City. We collect door to door from Newry, Warrenpoint, Rostrevor, Bessbrook, Camlough and Hilltown. Dublin Airport is often the first choice from here, because you are already on the A1 and the M1 takes you straight south, with M1 tolls included in the fare. Belfast International is north up the A1, then the M1 and M2 to Aldergrove, and it is the usual choice when your flight leaves from Belfast. Belfast City Airport is up the A1 into Belfast and out to Sydenham. Enter your full address in the quote box above to see your fixed price, then book and pay securely online. Warrenpoint and Rostrevor pickups should include the townland or hotel name, not just Newry. Bessbrook, Camlough and Hilltown are priced from your own address, so type the full street.",
+      "Pre-book a fixed-price airport taxi from Newry to Dublin Airport, Belfast International or George Best Belfast City. We collect door to door from Newry, Warrenpoint, Rostrevor, Bessbrook, Camlough and Hilltown. Dublin Airport is often the first choice from here, because you are already on the A1 and the M1 takes you straight south, with M1 tolls included in the fare. Belfast International is north up the A1, the M1 to the Moira junction, then the A26 to Aldergrove, and it is the usual choice when your flight leaves from Belfast. Belfast City Airport is up the A1 into Belfast and out to Sydenham. Enter your full address in the quote box above, with your travel date, pickup time, passengers and suitcases, to see your fixed price, then book and pay securely online. Warrenpoint and Rostrevor pickups should include the townland or hotel name, not just Newry. Bessbrook, Camlough and Hilltown are priced from your own address, so type the full street.",
     blurb:
       "Newry and the Warrenpoint–Rostrevor coast are on the A1/M1 corridor — well placed for Dublin Airport and still a regular origin for both Belfast airports.",
     areas: ["Newry", "Warrenpoint", "Rostrevor", "Bessbrook", "Camlough", "Hilltown"],
@@ -398,7 +398,7 @@ export const TOWN_HUB_CONTENT: TownHubContent[] = [
       {
         code: "BFS",
         label: "Belfast International",
-        text: "North on the A1, then the M1 and M2 to Aldergrove. Traffic at Sprucefield can add time, so we allow for it.",
+        text: "North on the A1, the M1 to the Moira junction, then the A26 to Aldergrove. Traffic at Sprucefield can add time, so we allow for it.",
       },
       {
         code: "BHD",

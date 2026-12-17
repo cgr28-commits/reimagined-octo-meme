@@ -2218,7 +2218,11 @@ function PricingView({ ownerKey, home }: { ownerKey: string; home: SjPlace | nul
 
 /* ---------------------------------------------------------------- Belfast–Dublin pilot (17 Dec 2026) */
 
-function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
+/** The emergency stop and its lift are full-size buttons: easy to hit on a phone (44 px, Apple's minimum). */
+const STOP_BUTTON = { minHeight: 44 } as const;
+
+/** Exported so the isolated card harness (scripts/pilot-stop-card-harness.ts) can show this card on its own. */
+export function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
   const [data, setData] = useState<SjCorridorPilot | null>(null);
   const [report, setReport] = useState<SjCorridorReport | null>(null);
   const [busy, setBusy] = useState(false);
@@ -2300,7 +2304,7 @@ function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
       <div className={s.switchRow}>
         <span>
           <span className={s.fieldLabel}>Pilot</span>
-          <span className={s.fieldHint} style={{ marginTop: 0 }}>{st ? (data?.pilotLive ? "On" : st.emergencyStop ? "Stopped" : "Off") : "…"}</span>
+          <span className={s.fieldHint} style={{ marginTop: 0 }}>{st ? (data?.pilotLive ? "On" : st.emergencyStop ? "Stopped" : stopUnreadable && st.enabled ? "Paused" : "Off") : "…"}</span>
         </span>
         <button
           type="button"
@@ -2315,23 +2319,25 @@ function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
       </div>
       <div className={s.actions}>
         {st?.emergencyStop ? (
-          <button type="button" className={`${s.btn} ${s.btnSmall}`} disabled={busy} onClick={() => runStop(true)} data-sj="pilot-resume">
+          <button type="button" className={s.btn} style={STOP_BUTTON} disabled={busy} onClick={() => runStop(true)} data-sj="pilot-resume">
             Lift emergency stop
           </button>
         ) : confirmStop ? (
-          <button type="button" className={`${s.btn} ${s.btnSmall} ${s.btnDanger}`} disabled={busy} onClick={() => runStop(false)} data-sj="pilot-stop">
+          <button type="button" className={`${s.btn} ${s.btnDanger}`} style={STOP_BUTTON} disabled={busy} onClick={() => runStop(false)} data-sj="pilot-stop">
             Confirm emergency stop
           </button>
         ) : (
-          <button type="button" className={`${s.btn} ${s.btnSmall} ${s.btnDanger}`} disabled={busy} onClick={() => setConfirmStop(true)} data-sj="pilot-stop-ask">
+          <button type="button" className={`${s.btn} ${s.btnDanger}`} style={STOP_BUTTON} disabled={busy} onClick={() => setConfirmStop(true)} data-sj="pilot-stop-ask">
             Emergency stop
           </button>
         )}
       </div>
       {stopError ? (
-        <Notice kind="error">
-          <span data-sj="pilot-stop-error">{stopError}</span>
-        </Notice>
+        <div style={{ marginTop: 8 }}>
+          <Notice kind="error">
+            <span data-sj="pilot-stop-error">{stopError}</span>
+          </Notice>
+        </div>
       ) : null}
       <p className={s.fieldHint} data-sj="pilot-stop-hint">
         The emergency stop works everywhere at once. The pilot switch and the town switches are ordinary settings and can take up to a minute to reach everywhere.

@@ -32,7 +32,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Banbridge to Belfast International Airport?",
         answer:
-          "Type your Banbridge, Dromore or Gilford address into the quote box and the fixed Aldergrove fare for that pickup appears before you book. Express Drop-Off and the airport access charge are already inside that price.",
+          "Type your Banbridge, Dromore or Gilford address into the quote box, with your date and time of travel, passengers and suitcases, and the fixed Aldergrove fare for that pickup appears before you book. Express Drop-Off and the airport access charge are already inside that price.",
       },
       {
         question: "How long does Banbridge to Belfast International take?",
@@ -79,7 +79,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
       {
         question: "How much does a Banbridge to Belfast City Airport taxi cost?",
         answer:
-          "Use the quote box with your Banbridge or Dromore street and you see the fixed George Best fare before paying, with Express Drop-Off and the airport access charge built in. Gilford and Scarva pickups are priced from their own addresses.",
+          "Enter your Banbridge or Dromore street, travel date, time, passengers and suitcases in the quote box and you see the fixed George Best fare before paying, with Express Drop-Off and the airport access charge built in. Gilford and Scarva pickups are priced from their own addresses.",
       },
       {
         question: "How long is the drive from Banbridge to Belfast City Airport?",
@@ -126,7 +126,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Banbridge to Dublin Airport?",
         answer:
-          "Put your Banbridge, Gilford or Rathfriland address into the quote box for a fixed Dublin fare that already covers the applicable M1 tolls. If no instant price shows for your address, request a quote and we confirm it before you pay.",
+          "Put your Banbridge, Gilford or Rathfriland address into the quote box, with your travel date, pickup time, passengers and suitcases, for a fixed Dublin fare that already covers the applicable M1 tolls. If no instant price shows for your address, request a quote and we confirm it before you pay.",
       },
       {
         question: "How long does it take from Banbridge to Dublin Airport?",
@@ -173,7 +173,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Downpatrick to Belfast International Airport?",
         answer:
-          "Enter your Downpatrick, Ballynahinch or Crossgar address in the quote tool and the fixed Aldergrove price for that exact pickup is shown before you commit, including Express Drop-Off and the airport access charge.",
+          "Enter your Downpatrick, Ballynahinch or Crossgar address in the quote tool, along with your travel date, time, passengers and suitcases, and the fixed Aldergrove price for that exact pickup is shown before you commit, including Express Drop-Off and the airport access charge.",
       },
       {
         question: "How long does Downpatrick to Belfast International take?",
@@ -220,7 +220,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
       {
         question: "How much does a taxi from Downpatrick to Belfast City Airport cost?",
         answer:
-          "Our instant quote prices George Best from your own Downpatrick, Saintfield or Killyleagh street, so you see one fixed figure with Express Drop-Off and the airport access charge already counted.",
+          "Enter your Downpatrick, Saintfield or Killyleagh street, travel date, time, passengers and suitcases in the quote box, and you see one fixed figure with Express Drop-Off and the airport access charge already counted.",
       },
       {
         question: "How long is the journey from Downpatrick to Belfast City Airport?",
@@ -267,7 +267,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Downpatrick to Dublin Airport?",
         answer:
-          "Enter your Downpatrick, Ardglass or Ballynahinch address in the quote box to see a fixed cross-border fare with applicable M1 tolls included. Where an instant price is not available, request a fixed quote and we confirm it before payment.",
+          "Enter your Downpatrick, Ardglass or Ballynahinch address in the quote box, plus your travel date, time, passenger numbers and suitcases, to see a fixed cross-border fare with applicable M1 tolls included. Where an instant price is not available, request a fixed quote and we confirm it before payment.",
       },
       {
         question: "How long does Downpatrick to Dublin Airport take?",
@@ -315,7 +315,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Newcastle, Co Down to Belfast International Airport?",
         answer:
-          "Add your Newcastle hotel, cottage or home address to the quote box and the fixed Aldergrove fare appears straight away, with Express Drop-Off and the airport access charge folded in. Dundrum and Castlewellan are priced from their own streets.",
+          "Add your Newcastle hotel, cottage or home address to the quote box, with your date and time of travel, passengers and suitcases, and the fixed Aldergrove fare appears straight away, with Express Drop-Off and the airport access charge folded in. Dundrum and Castlewellan are priced from their own streets.",
       },
       {
         question: "How long does Newcastle to Belfast International take?",
@@ -362,7 +362,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
       {
         question: "How much does a Newcastle to Belfast City Airport taxi cost?",
         answer:
-          "Our instant quote works from your exact Newcastle, Clough or Dundrum address and shows the fixed George Best fare, airport access charge and Express Drop-Off included, before you pay anything.",
+          "Our instant quote works from your exact Newcastle, Clough or Dundrum address, travel date, time, passengers and suitcases, and shows the fixed George Best fare, airport access charge and Express Drop-Off included, before you pay anything.",
       },
       {
         question: "How long does the A24 run from Newcastle to Belfast City Airport take?",
@@ -409,7 +409,7 @@ export const TRANSFER_ROUTE_BATCH_6A: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Newcastle, Co Down to Dublin Airport?",
         answer:
-          "Enter your Newcastle or Castlewellan address, or the name of your golf hotel, in the quote box for a fixed Dublin fare with applicable M1 tolls included. If an instant figure is not shown, request a fixed quote and we confirm it before you pay.",
+          "Enter your Newcastle or Castlewellan address, or the name of your golf hotel, in the quote box, with your travel date, pickup time, passengers and suitcases, for a fixed Dublin fare with applicable M1 tolls included. If an instant figure is not shown, request a fixed quote and we confirm it before you pay.",
       },
       {
         question: "How long does Newcastle to Dublin Airport take?",

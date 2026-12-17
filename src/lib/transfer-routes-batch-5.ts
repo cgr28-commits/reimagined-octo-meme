@@ -31,7 +31,7 @@ export const TRANSFER_ROUTE_BATCH_5: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Coleraine to Belfast International Airport?",
         answer:
-          "Enter your Coleraine, Portrush or Portstewart address in the quote box and you get the fixed price for that street before you book. Fares differ between the towns, so we price your exact pickup rather than one area fare.",
+          "Enter your Coleraine, Portrush or Portstewart address in the quote box, with your date and time of travel, passengers and suitcases, and you get the fixed price for that street before you book. Fares differ between the towns, so we price your exact pickup rather than one area fare.",
       },
       {
         question: "How long does Coleraine to Belfast International take?",
@@ -76,7 +76,7 @@ export const TRANSFER_ROUTE_BATCH_5: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Coleraine to Belfast City Airport?",
         answer:
-          "Enter your Coleraine, Portrush or Portstewart address in the quote box and you get the fixed price for that street before you book, with applicable airport access charges included.",
+          "Enter your Coleraine, Portrush or Portstewart address in the quote box, together with your travel date, pickup time, passengers and suitcases, and you get the fixed price for that street before you book, with applicable airport access charges included.",
       },
       {
         question: "How long does Coleraine to Belfast City Airport take?",
@@ -108,7 +108,7 @@ export const TRANSFER_ROUTE_BATCH_5: TransferRouteContent[] = [
     metaDescription:
       "Book a private taxi from Coleraine, Portrush or Portstewart to Dublin Airport. Fixed-price long-distance transfer with applicable M1 tolls included.",
     intro:
-      "Coleraine to Dublin Airport is a reserved long transfer south from the Causeway Coast: the A26 to the M2, through Belfast onto the M1 and A1, across the border and down the M1 to the airport. My Airport Taxi NI quotes it as a Dublin Airport fare with applicable M1 tolls included, and this page already has Dublin Airport selected — you add your pickup street. First-wave Dublin flights mean very early starts from the north coast, so the booking form accepts overnight pickup times. Tell us your terminal when you know it. Coming home from Dublin Airport to Coleraine or Portrush? Book the collection here with your flight number; we monitor inbound flights where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. Enter the full address, including any holiday-let name. Add a return to keep both directions on one booking, and message us on WhatsApp with any questions.",
+      "Coleraine to Dublin Airport is a reserved long transfer south from the Causeway Coast: the A26 to the M2, through Belfast onto the M1 and A1, across the border and down the M1 to the airport. My Airport Taxi NI quotes it as a Dublin Airport fare with applicable M1 tolls included, and this page already has Dublin Airport selected — you add your pickup street, travel date, time, passengers and suitcases. First-wave Dublin flights mean very early starts from the north coast, so the booking form accepts overnight pickup times. Tell us your terminal when you know it. Coming home from Dublin Airport to Coleraine or Portrush? Book the collection here with your flight number; we monitor inbound flights where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. Enter the full address, including any holiday-let name. Add a return to keep both directions on one booking, and message us on WhatsApp with any questions.",
     journeyInfo: `The A26 and M2 to Belfast, then the M1 and A1 south and the M1 in the Republic, is the usual line. The Belfast section and the run past Newry are the parts to allow for. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Coleraine, Portrush, Portstewart or anywhere on the Causeway Coast and drive you to Dublin Airport Terminal 1 or Terminal 2. Applicable M1 tolls are included in your fixed fare.",
@@ -122,7 +122,7 @@ export const TRANSFER_ROUTE_BATCH_5: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Coleraine to Dublin Airport?",
         answer:
-          "Enter your Coleraine, Portrush or Portstewart address in the quote box for the fixed price from your street. Applicable M1 tolls are included. If an instant price is not shown for your address, request a fixed quote and we confirm it before you pay.",
+          "Enter your Coleraine, Portrush or Portstewart address in the quote box, with your travel date, pickup time, passengers and suitcases, for the fixed price from your street. Applicable M1 tolls are included. If an instant price is not shown for your address, request a fixed quote and we confirm it before you pay.",
       },
       {
         question: "How long does Coleraine to Dublin Airport take?",

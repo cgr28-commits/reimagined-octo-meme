@@ -43,6 +43,7 @@ export default function CorkTransferLanding({ direction }: { direction: CorkTran
           heading={page.title}
           headingSubject={direction === "belfast-to-cork" ? "Cork" : "Belfast"}
           intro={firstSentence(page.intro)}
+          benefits="city"
         />
         <LandingHeroMedia baseName={hero.base} alt={hero.alt} />
         <div className="mx-auto max-w-4xl px-4 pb-12 sm:px-6 lg:px-8">
