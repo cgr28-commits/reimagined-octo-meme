@@ -37,6 +37,8 @@ import { buildOwnerDiary, readPricing, smartJourneyActivated, type SmartJourneyD
 import { reservationLedger } from "./booking-reservations-do";
 import { reservationsMode, type ReservationsEnv, type SmartJourneyClaim } from "./booking-reservations-wiring";
 import { OWNER_DRIVER } from "../shared/booking-occupancy";
+import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
+import { matchingSpecialDateFare } from "../shared/special-date-fares";
 
 export const SJ_OFFERS_KEY = "smart-journey:offers:v1";
 export const SJ_OFFER_TTL_MS = 20 * 60_000;
@@ -172,7 +174,21 @@ export type OfferDeps = SmartJourneyDeps & {
   newOfferId?: () => string;
   /** Tests only: the corridor rule (production always uses corridorEligibility). */
   corridorEligibility?: typeof corridorEligibility;
+  /** Tests only: the owner's pricing settings (production reads the live settings). */
+  ownerPricing?: () => Promise<{ specialDateFares?: unknown; eventVenuePickups?: unknown }>;
 };
+
+/**
+ * Premium dates (pilot rule, 17 Dec 2026): no Smart Journey fare when one of the owner's event or special-date
+ * surcharges above 0% applies to the journey (e.g. New Year, concerts). The normal surcharged quote stands. A 0%
+ * "normal price" rule does not block. Exported for tests.
+ */
+export function premiumDateRule(settings: { specialDateFares?: unknown; eventVenuePickups?: unknown }, date: string, time: string, pickup: string, dropoff: string): { name: string; rate: number } | null {
+  const rules = Array.isArray(settings.specialDateFares) ? settings.specialDateFares : [];
+  const events = Array.isArray(settings.eventVenuePickups) ? settings.eventVenuePickups : [];
+  const hit = matchingSpecialDateFare(rules as never, date, time, { pickup, dropoff }, events as never);
+  return hit && Number(hit.rate) > 0 ? { name: String((hit as { name?: unknown }).name ?? "special date"), rate: Number(hit.rate) } : null;
+}
 
 const hhmm = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
 const ymd = (ms: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(ms));
@@ -225,6 +241,10 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
     if (!corridorPilotLive(pilot)) return { offer: null, reason: pilot.emergencyStop ? "pilot_stopped" : "pilot_off" };
     const corridor = (deps.corridorEligibility ?? corridorEligibility)(located.pickup, located.dropoff, pilot);
     if (!corridor.eligible) return { offer: null, reason: `outside_pilot:${corridor.reason}` };
+    // Premium dates: never discount a surcharged date (an unreadable setting means no offer, never a guess).
+    const ownerPricing = await (deps.ownerPricing ?? (() => loadOwnerPricingOrDefault(env as never)))().catch(() => null);
+    if (!ownerPricing) return { offer: null, reason: "premium_check_failed" };
+    if (premiumDateRule(ownerPricing, r.outboundDate, r.outboundTime, r.pickupAddress, r.dropoffAddress)) return { offer: null, reason: "premium_date" };
 
     const fromAirport = matchServedAirportCode(r.pickupAddress);
     const toAirport = matchServedAirportCode(r.dropoffAddress);

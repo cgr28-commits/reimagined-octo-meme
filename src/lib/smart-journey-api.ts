@@ -168,6 +168,7 @@ export type SjCorridorPilot = {
   settings: { enabled: boolean; emergencyStop: boolean; towns: SjCorridorTown[]; extraCostsGbp: number; updatedAt: string | null };
   pilotLive: boolean;
   offersLive?: boolean;
+  coverage?: { belfastSide: string[]; dublinSide: string[]; notIncluded: string[]; townsPartlyCovered: string[]; rules: string[] };
 };
 export type SjCorridorReport = {
   from: string;

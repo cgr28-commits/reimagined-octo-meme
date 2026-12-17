@@ -13,8 +13,11 @@
 
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import {
+  BELFAST_SIDE_EXCLUDES,
   CORRIDOR_CORE,
+  GREATER_BELFAST_COVERS,
   corridorPilotLive,
+  townCoverage,
   normalizeCorridorPilot,
   type CorridorPilotSettings,
 } from "../shared/smart-journey-corridor";
@@ -159,6 +162,14 @@ export async function handleOwnerCorridorPilot(
         ok: true,
         settings: current,
         core: CORRIDOR_CORE,
+        // Plain words for the dashboard: exactly what each side covers with every switch off.
+        coverage: {
+          belfastSide: ["Belfast International Airport", "George Best Belfast City Airport", ...GREATER_BELFAST_COVERS],
+          dublinSide: ["Dublin Airport", "Dublin city (inside the M50, about 10 km from the centre)"],
+          notIncluded: [...BELFAST_SIDE_EXCLUDES],
+          townsPartlyCovered: current.towns.filter((t) => townCoverage(t).partlyCovered).map((t) => t.id),
+          rules: ["One-way journeys only", "Standard saloon and estate only", "No pilot fares on dates with an event or special-date surcharge"],
+        },
         pilotLive: corridorPilotLive(current),
         // Customers see pilot offers only when this AND the existing Smart Journey offer switches are on.
         offersLive: offersSwitchedOn && corridorPilotLive(current),

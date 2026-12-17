@@ -2290,13 +2290,30 @@ function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
           </button>
         )}
       </div>
+      {data?.coverage ? (
+        <div data-sj="pilot-coverage" style={{ marginTop: 12 }}>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>
+            <strong>Belfast side (always included):</strong> {data.coverage.belfastSide.join(", ")}.
+          </p>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>
+            <strong>Dublin side (always included):</strong> {data.coverage.dublinSide.join(", ")}.
+          </p>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>
+            <strong>Not included:</strong> {data.coverage.notIncluded.join(", ")} and anywhere else, unless a town below is switched on.
+          </p>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>{data.coverage.rules.join(" · ")}.</p>
+        </div>
+      ) : null}
       <h4 className={s.fieldLabel} style={{ marginTop: 14 }}>Extra towns along the corridor</h4>
-      <p className={s.fieldHint} style={{ marginTop: 0 }}>Off until you turn them on. A pilot journey always runs between the Belfast side and the Dublin side, never within one side.</p>
+      <p className={s.fieldHint} style={{ marginTop: 0 }}>Off until you turn them on. Each switch only adds places; it never removes the areas above. A pilot journey always runs between the Belfast side and the Dublin side, never within one side.</p>
       {st?.towns.map((t) => (
         <div key={t.id} className={s.switchRow}>
           <span>
             <span className={s.fieldLabel}>{t.name}</span>
-            <span className={s.fieldHint} style={{ marginTop: 0 }}>{t.side === "north" ? "Belfast side" : "Dublin side"} · {t.radiusKm} km</span>
+            <span className={s.fieldHint} style={{ marginTop: 0 }}>
+              {t.side === "north" ? "Belfast side" : "Dublin side"} · {t.radiusKm} km
+              {data?.coverage?.townsPartlyCovered.includes(t.id) ? " · the part nearest Dublin Airport is already included" : ""}
+            </span>
           </span>
           <button
             type="button"

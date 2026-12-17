@@ -47,9 +47,12 @@ export type CorridorPilotSettings = {
 
 /** Fixed core areas. Circles in km around verified centres. */
 export const CORRIDOR_CORE = {
+  // Belfast side (owner decision, 17 Dec 2026): Belfast, Greater Belfast, Lisburn and both Belfast airports.
+  // "Greater Belfast" is the website's existing Greater Belfast service area (see GREATER_BELFAST_COVERS).
   north: [
     { id: "belfast-international", name: "Belfast International Airport", lat: 54.6575, lng: -6.2158, radiusKm: 3 },
     { id: "belfast-city-airport", name: "George Best Belfast City Airport", lat: 54.6181, lng: -5.8725, radiusKm: 2 },
+    { id: "lisburn", name: "Lisburn", lat: 54.5162, lng: -6.058, radiusKm: 5 },
   ],
   south: [
     { id: "dublin-airport", name: "Dublin Airport", lat: 53.4264, lng: -6.2499, radiusKm: 4 },
@@ -58,9 +61,23 @@ export const CORRIDOR_CORE = {
   ],
 } as const;
 
-/** Suggested towns, all OFF: the owner chooses which to enable later. */
+/**
+ * Places the Greater Belfast service area already includes (so the dashboard can say exactly what the
+ * core Belfast side covers). Checked against the area in the tests.
+ */
+export const GREATER_BELFAST_COVERS = [
+  "Belfast", "Newtownabbey", "Glengormley", "Templepatrick", "Ballyclare", "Carrickfergus", "Whitehead", "Holywood", "Bangor",
+  "Newtownards", "Dundonald", "Comber", "Saintfield", "Lisburn", "Hillsborough", "Moira", "Lurgan", "Crumlin", "Antrim", "Randalstown",
+] as const;
+/** Nearby places that are NOT on the Belfast side (so not in the pilot unless a switch adds them). */
+export const BELFAST_SIDE_EXCLUDES = ["Larne", "Donaghadee", "Dromore", "Ballynahinch", "Downpatrick", "Banbridge", "Portadown"] as const;
+
+/**
+ * Optional towns, all OFF: the owner chooses which to enable later. None of them has its centre inside a
+ * core area, so each switch genuinely adds a place (checked in the tests). Where a town's circle touches
+ * a core area, the overlap was already covered; the switch adds the rest.
+ */
 export const DEFAULT_CORRIDOR_TOWNS: CorridorTown[] = [
-  { id: "lisburn", name: "Lisburn", side: "north", lat: 54.5162, lng: -6.058, radiusKm: 5, enabled: false },
   { id: "banbridge", name: "Banbridge", side: "north", lat: 54.3487, lng: -6.2702, radiusKm: 4, enabled: false },
   { id: "newry", name: "Newry", side: "north", lat: 54.1751, lng: -6.3402, radiusKm: 5, enabled: false },
   { id: "dundalk", name: "Dundalk", side: "south", lat: 54.009, lng: -6.4049, radiusKm: 5, enabled: false },
@@ -129,6 +146,21 @@ export function normalizeCorridorPilot(raw: unknown): CorridorPilotSettings {
     extraCostsGbp: Math.round(num(r.extraCostsGbp, 0, 50, 0) * 100) / 100,
     updatedAt: typeof r.updatedAt === "string" ? r.updatedAt : null,
   };
+}
+
+/** True when a point is inside a fixed core area (Belfast side or Dublin side), whatever the switches say. */
+export function inCorridorCore(point: CorridorPoint): boolean {
+  for (const a of [...CORRIDOR_CORE.north, ...CORRIDOR_CORE.south]) if (distanceKm(point, a) <= a.radiusKm) return true;
+  return isWithinGreaterBelfastGeofence(point.lat, point.lng);
+}
+
+/** What each optional town switch adds: whether its circle touches a core area (part already covered). */
+export function townCoverage(t: Pick<CorridorTown, "lat" | "lng" | "radiusKm">): { centreAlreadyCovered: boolean; partlyCovered: boolean } {
+  const ring = Array.from({ length: 16 }, (_, i) => {
+    const a = (i / 16) * 2 * Math.PI;
+    return { lat: t.lat + (t.radiusKm / 111) * Math.sin(a), lng: t.lng + (t.radiusKm / (111 * Math.cos((t.lat * Math.PI) / 180))) * Math.cos(a) };
+  });
+  return { centreAlreadyCovered: inCorridorCore(t), partlyCovered: ring.some(inCorridorCore) };
 }
 
 /** The pilot can make offers right now. */
