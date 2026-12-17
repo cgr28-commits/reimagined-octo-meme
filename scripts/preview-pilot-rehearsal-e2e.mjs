@@ -795,7 +795,19 @@ async function main() {
       for (const d of [r?.booking?.tripDate, r?.booking?.returnDate]) if (typeof d === "string") busy.add(d);
     }
     const seasonal = (d) => { const md = d.slice(5); return md >= "12-14" || md <= "01-03"; };
-    const free = Array.from({ length: 160 }, (_, i) => isoDate(14 + i)).filter((d) => !busy.has(d) && !seasonal(d));
+    const free0 = Array.from({ length: 160 }, (_, i) => isoDate(14 + i)).filter((d) => !busy.has(d) && !seasonal(d));
+    // Only days whose owner diary is completely empty (no bookings, requests or journeys of any kind, the day
+    // either side included), so nothing left by earlier runs can change a fit.
+    const diaryEmpty = async (d) => {
+      const r = await api("GET", `/owner/smart-journey/diary?from=${d}&to=${d}`, { owner: true });
+      return r.status === 200 && !(r.json?.segments ?? []).some((x) => x.type === "commitment");
+    };
+    const free = [];
+    for (const d of free0) {
+      if (free.length >= 40) break;
+      if (await diaryEmpty(d)) free.push(d);
+    }
+    record("Test days: only days whose owner diary is empty", "INFO", `${free.length} clean days found of ${free0.length} candidates`);
     const turn = free.length ? Math.floor(Date.now() / 60_000) % free.length : 0;
     const D = [];
     for (const d of [...free.slice(turn), ...free.slice(0, turn)]) {
@@ -897,7 +909,9 @@ async function main() {
       const why = async (day) => {
         const c = await api("POST", "/owner/smart-journey/check", { owner: true, body: { enquiry: { from: { ...at(DUB), airportCode: "DUB" }, to: at(CH), date: day, time: "11:00", type: "airport_collection" } } });
         const m = (c.json?.result?.matches ?? []).map((x) => `${x.movementKind}:${x.rating}:${(x.reasons ?? []).join("/").slice(0, 160)}:routes=${Object.values(x.routes ?? {}).map((r) => r?.source).join(",")}`);
-        return `check HTTP ${c.status}: ${m.join(" | ").slice(0, 900)} | screened ${JSON.stringify(c.json?.result?.screenedOut ?? []).slice(0, 200)}`;
+        const dia = await api("GET", `/owner/smart-journey/diary?from=${day}&to=${day}`, { owner: true });
+        const commits = (dia.json?.segments ?? []).filter((x) => x.type === "commitment").map((x) => `${x.commitment?.kind}@${x.commitment?.date} ${x.commitment?.time} ${String(x.commitment?.label ?? "").replace(/\S+@\S+/g, "[email]").slice(0, 40)}`);
+        return `check HTTP ${c.status}: ${m.join(" | ").slice(0, 700)} | diary: ${commits.join("; ").slice(0, 400)}`;
       };
       if (!P2.offer) record("Diagnosis: why no offer on the first test day", "INFO", `${P2.reason}; timing ${JSON.stringify(P2.timing)}; ${await why(D[1])}`);
       record("Pilot on: a Dublin Airport → Belfast City Hall passenger on the empty drive home gets a pilot fare below the normal price", P2.offer && P2.offer.priceGbp < P2.q.json.amount ? "PASS" : "FAIL", P2.offer ? `normal £${P2.q.json.amount} → pilot £${P2.offer.priceGbp}; pickup ${P2.offer.pickupTime}` : `reason: ${P2.reason}`);
