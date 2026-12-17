@@ -11,7 +11,7 @@
  *   unless SOCIAL_FACEBOOK_ALLOW_BUSINESS_SCOPE = "1" (owner approval) AND the key is a system-user key.
  * - Separate from the WhatsApp integration: different secrets, different code, nothing shared.
  */
-import { SOCIAL_CHANNELS, SYSTEM_USER_EXTRA_SCOPE, isWriteScope, type ChannelStatus, type FacebookPostSummary } from "../shared/social-channels";
+import { SOCIAL_CHANNELS, SYSTEM_USER_EXTRA_SCOPE, cleanInstagramHandle, isWriteScope, type ChannelStatus, type FacebookPostSummary } from "../shared/social-channels";
 
 export const GRAPH_ORIGIN = "https://graph.facebook.com";
 export const GRAPH_VERSION = "v25.0";
@@ -25,6 +25,8 @@ export type FacebookReadEnv = {
   SOCIAL_FACEBOOK_APP_SECRET?: string;
   /** "1" only with the owner's approval: accept business_management on a system-user key (Meta requires it there). */
   SOCIAL_FACEBOOK_ALLOW_BUSINESS_SCOPE?: string;
+  /** The business's Instagram handle (public). Recorded and compared only; nothing here connects to Instagram. */
+  SOCIAL_INSTAGRAM_USERNAME?: string;
 };
 type FetchLike = (input: string, init: { method: "GET"; headers: Record<string, string>; signal?: AbortSignal }) => Promise<Response>;
 
@@ -132,7 +134,13 @@ export async function verifyFacebookKey(env: FacebookReadEnv, now: Date, fetchIm
 /** Status for both channels. Instagram is designed for; it is only reported, never connected, in Step 1. */
 export async function socialConnectionStatus(env: FacebookReadEnv, now: Date, fetchImpl: FetchLike = fetch as unknown as FetchLike): Promise<ChannelStatus[]> {
   const v = await verifyFacebookKey(env, now, fetchImpl);
-  const instagram: ChannelStatus = { channel: "instagram", state: "not-set-up", message: "Planned for later. Nothing is connected.", linked: { known: false }, checkedAt: now.toISOString() };
+  const handle = cleanInstagramHandle(env.SOCIAL_INSTAGRAM_USERNAME);
+  const named = handle ? `@${handle}` : "";
+  const instagram: ChannelStatus = {
+    channel: "instagram", state: "not-set-up",
+    message: named ? `${named} is noted as your Instagram account. It isn’t connected yet. That is a later, separate step.` : "Planned for later. Nothing is connected.",
+    ...(handle ? { account: handle } : {}), linked: { known: false }, checkedAt: now.toISOString(),
+  };
   if (!v.ok) return [v.status, instagram];
   const fb = v.status;
   try {
@@ -148,9 +156,12 @@ export async function socialConnectionStatus(env: FacebookReadEnv, now: Date, fe
     const ig = await graphGet(`/${v.pageId}`, { fields: "instagram_business_account{id,username}" }, v.token, v.secret, fetchImpl);
     const acct = ig?.instagram_business_account;
     instagram.linked = acct?.id ? { known: true, id: String(acct.id), ...(acct.username ? { username: String(acct.username) } : {}) } : { known: true };
-    instagram.message = acct?.id ? "An Instagram account is linked to the Page. Connecting it is a later, separate step." : "No Instagram account is linked to the Page yet.";
+    const found = acct?.username ? String(acct.username).toLowerCase() : "";
+    if (!acct?.id) instagram.message = named ? `${named} isn’t linked to your Facebook Page yet. It needs to be before it can be connected.` : "No Instagram account is linked to the Page yet.";
+    else if (named && found && found !== handle) instagram.message = `Your Facebook Page is linked to a different Instagram account (@${found}), not ${named}.`;
+    else instagram.message = `${named && found ? named : "An Instagram account"} is linked to your Facebook Page. Connecting it here is a later, separate step.`;
   } catch {
-    instagram.message = "Planned for later. Whether an account is linked will show once Instagram is connected.";
+    instagram.message = named ? `${named} is noted as your Instagram account. Whether it is linked to your Page will show once Instagram is connected.` : "Planned for later. Whether an account is linked will show once Instagram is connected.";
   }
   return [fb, instagram];
 }

@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { CONNECTION_LABEL, SOCIAL_CHANNELS, SYSTEM_USER_EXTRA_SCOPE, daysLeft, isWriteScope } from "../shared/social-channels";
+import { CONNECTION_LABEL, SOCIAL_CHANNELS, SYSTEM_USER_EXTRA_SCOPE, cleanInstagramHandle, daysLeft, isWriteScope } from "../shared/social-channels";
 import { readFacebookPosts, socialConnectionStatus, verifyFacebookKey } from "../workers/addresses/src/social-facebook-read";
 import { handleSocialCentreRoute } from "../workers/addresses/src/social-centre";
 
@@ -28,7 +28,7 @@ const DERIVED = "EAAB-derived-page-key-never-shown-9876543210";
 const env = (o: Record<string, string> = {}) => ({ SOCIAL_FACEBOOK_READ: "1", SOCIAL_FACEBOOK_PAGE_ID: PAGE, SOCIAL_FACEBOOK_PAGE_TOKEN: TOKEN, SOCIAL_FACEBOOK_APP_ID: APP, SOCIAL_FACEBOOK_APP_SECRET: SECRET, ...o });
 
 type Call = { url: URL; method: string; auth: string };
-function meta(o: { debug?: Record<string, unknown>; scheduled?: "refuse" | "ok"; igLinked?: boolean; pageId?: string; pageError?: boolean; noPageAccess?: boolean } = {}) {
+function meta(o: { debug?: Record<string, unknown>; scheduled?: "refuse" | "ok"; igLinked?: boolean; igUsername?: string; igNone?: boolean; pageId?: string; pageError?: boolean; noPageAccess?: boolean } = {}) {
   const calls: Call[] = [];
   const fetchImpl = async (input: string, init: { method: string; headers: Record<string, string> }) => {
     const url = new URL(input);
@@ -37,7 +37,7 @@ function meta(o: { debug?: Record<string, unknown>; scheduled?: "refuse" | "ok";
     const path = url.pathname.replace(/^\/v25\.0/, "");
     if (path === "/debug_token") return json(200, { data: { app_id: APP, type: "PAGE", profile_id: PAGE, is_valid: true, expires_at: 0, data_access_expires_at: 1781000000, scopes: ["pages_show_list", "pages_read_engagement"], ...o.debug } });
     if (path === `/${PAGE}` && url.searchParams.get("fields") === "access_token") return init.headers.Authorization === `Bearer ${TOKEN}` && !o.noPageAccess ? json(200, { id: PAGE, access_token: DERIVED }) : json(403, { error: { code: 10, message: "no access" } });
-    if (path === `/${PAGE}` && url.searchParams.get("fields")?.startsWith("instagram")) return o.igLinked ? json(200, { id: PAGE, instagram_business_account: { id: "1784", username: "myairporttaxini" } }) : json(400, { error: { code: 10, message: "needs instagram_basic" } });
+    if (path === `/${PAGE}` && url.searchParams.get("fields")?.startsWith("instagram")) return o.igNone ? json(200, { id: PAGE }) : o.igLinked ? json(200, { id: PAGE, instagram_business_account: { id: "1784", username: o.igUsername ?? "myairporttaxini" } }) : json(400, { error: { code: 10, message: "needs instagram_basic" } });
     if (path === `/${PAGE}`) return o.pageError ? json(500, { error: { code: 2, message: "temporary" } }) : json(200, { id: o.pageId ?? PAGE, name: "My Airport Taxi NI", link: "https://facebook.com/x", followers_count: 321 });
     if (path === `/${PAGE}/published_posts`) return json(200, { data: [{ id: `${PAGE}_1`, message: "Fixed-price airport transfers.", created_time: "2026-12-15T18:00:00+0000", permalink_url: "https://facebook.com/p/1" }] });
     if (path === `/${PAGE}/scheduled_posts`) return o.scheduled === "ok" ? json(200, { data: [{ id: `${PAGE}_2`, message: "Coming up", scheduled_publish_time: 1766253600 }] }) : json(403, { error: { code: 200, message: "Requires pages_manage_posts" } });
@@ -133,6 +133,37 @@ await test("a business system-user key reads through the Page's own key, kept in
   assert.ok(!JSON.stringify(posts).includes(DERIVED) && !JSON.stringify(posts).includes(TOKEN));
   const none = await socialConnectionStatus(env(), NOW, meta({ debug: { type: "SYSTEM_USER", profile_id: undefined }, noPageAccess: true }).fetchImpl as never);
   assert.equal(none[0].state, "wrong-page");
+});
+
+await test("Instagram: the named account is recorded and compared, never connected", async () => {
+  assert.equal(cleanInstagramHandle(" @MyAirportTaxiNI "), "myairporttaxini");
+  for (const bad of ["", "two words", "https://instagram.com/x", "a".repeat(31), "semi;colon"]) assert.equal(cleanInstagramHandle(bad), "", bad);
+  const named = { SOCIAL_INSTAGRAM_USERNAME: "@MyAirportTaxiNI" };
+  // Facebook switched off: the handle is still shown as noted, and Meta is never called.
+  let m = meta();
+  let [, ig] = await socialConnectionStatus(env({ ...named, SOCIAL_FACEBOOK_READ: "0" }), NOW, m.fetchImpl as never);
+  assert.deepEqual([ig.state, ig.account, ig.linked], ["not-set-up", "myairporttaxini", { known: false }]);
+  assert.match(ig.message, /@myairporttaxini is noted.*isn’t connected yet/);
+  assert.equal(m.calls.length, 0);
+  // Connected: what Meta says about the Page's linked account is compared with the named one.
+  [, ig] = await socialConnectionStatus(env(named), NOW, meta({ igLinked: true }).fetchImpl as never);
+  assert.match(ig.message, /@myairporttaxini is linked to your Facebook Page/);
+  [, ig] = await socialConnectionStatus(env(named), NOW, meta({ igLinked: true, igUsername: "Some_Other.Account" }).fetchImpl as never);
+  assert.match(ig.message, /different Instagram account \(@some_other\.account\), not @myairporttaxini/);
+  [, ig] = await socialConnectionStatus(env(named), NOW, meta({ igNone: true }).fetchImpl as never);
+  assert.match(ig.message, /@myairporttaxini isn’t linked to your Facebook Page yet/);
+  assert.deepEqual(ig.linked, { known: true });
+  m = meta();
+  [, ig] = await socialConnectionStatus(env(named), NOW, m.fetchImpl as never);
+  assert.match(ig.message, /will show once Instagram is connected/);
+  // Whatever Meta says, Instagram stays unconnected, and nothing is asked of Instagram's own address.
+  assert.equal(ig.state, "not-set-up");
+  assert.ok(m.calls.every((c) => c.url.origin === "https://graph.facebook.com" && c.method === "GET"));
+  // No handle, or a malformed one, falls back to the plain wording.
+  [, ig] = await socialConnectionStatus(env({ SOCIAL_INSTAGRAM_USERNAME: "not a handle!" }), NOW, meta().fetchImpl as never);
+  assert.equal(ig.account, undefined);
+  assert.match(readFileSync("workers/addresses/wrangler.toml", "utf8"), /^SOCIAL_INSTAGRAM_USERNAME = "myairporttaxini"$/m);
+  for (const s of SOCIAL_CHANNELS.instagram.readScopes) assert.ok(!SOCIAL_CHANNELS.facebook.readScopes.includes(s), "no Instagram permission is part of the Facebook key");
 });
 
 await test("business_management: refused by default; accepted only on a system-user key with the owner's approval; never unlocks anything else", async () => {

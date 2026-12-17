@@ -21,7 +21,7 @@ const KEY = "isolated-harness-owner-key";
 const PORT = 8798;
 const root = process.argv[2] || "out";
 const mem = memoryNamespace();
-const env = { SOCIAL_CENTRE_ENABLED: process.env.SOCIAL_OFF === "1" ? "0" : "1", SOCIAL_CENTRE: mem.namespace, OWNER_ACCESS_KEY: KEY } as never;
+const env = { SOCIAL_CENTRE_ENABLED: process.env.SOCIAL_OFF === "1" ? "0" : "1", SOCIAL_CENTRE: mem.namespace, OWNER_ACCESS_KEY: KEY, SOCIAL_INSTAGRAM_USERNAME: "myairporttaxini" } as never;
 /** Set by the screenshot script to show what happens when the website's price moves. */
 let extra = 0;
 
