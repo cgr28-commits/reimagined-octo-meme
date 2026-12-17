@@ -291,7 +291,8 @@ async function deploy(which) {
 
 /** Live Worker log (staging). Only "[reservations] …" lines are ever read out of it. */
 function startTail(which) {
-  const child = spawn("npx", ["wrangler", "tail", "-c", CONFIGS[which], "--format", "json"], { cwd: WRANGLER_DIR, stdio: ["ignore", "pipe", "ignore"] });
+  // Its own process group, so stopping it also stops the wrangler process npx starts (run 3 hung on it).
+  const child = spawn("npx", ["wrangler", "tail", "-c", CONFIGS[which], "--format", "json"], { cwd: WRANGLER_DIR, stdio: ["ignore", "pipe", "ignore"], detached: true });
   const tail = { child, text: "" };
   child.stdout.on("data", (d) => {
     tail.text += d.toString();
@@ -303,7 +304,16 @@ const finishedLogs = [];
 const stopTail = (tail) => {
   if (tail) finishedLogs.push(tail.text);
   try {
-    tail?.child.kill("SIGTERM");
+    if (tail?.child.pid) process.kill(-tail.child.pid, "SIGTERM");
+  } catch {
+    try {
+      tail?.child.kill("SIGTERM");
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    tail?.child.stdout?.destroy();
   } catch {
     /* ignore */
   }
@@ -673,18 +683,31 @@ async function main() {
     NEWRY = await findPlace("Hill Street Newry", /Newry/i);
     AIRPORT = await findPlace("Belfast International Airport", /International/i).catch(() => null);
 
+    // Housekeeping (staging only): fictional bookings left by earlier rehearsal runs are cancelled, so their
+    // days are free again. Only bookings whose customer name starts with a test prefix are touched.
+    {
+      const listed = await api("GET", "/paid-bookings?mode=upcoming&pastDays=0&futureDays=180&limit=250", { owner: true });
+      const old = (listed.json?.bookings ?? []).filter((b) => /^(Enforce Test|Watch-only Test|Watch-only Baseline)\b/.test(String(b.customerName ?? "")) && b.status !== "refunded" && b.operationalStatus !== "cancelled" && b.status !== "cancelled");
+      let cancelled = 0;
+      for (const b of old.slice(0, 120)) {
+        const r = await cancelBooking(b.paymentReference);
+        if (r.status === 200) cancelled++;
+      }
+      record("Housekeeping: earlier runs' fictional staging bookings cancelled", "INFO", `${cancelled} of ${old.length} (listing HTTP ${listed.status})`);
+    }
+
     // Free test days (earlier runs' bookings stay in staging and are rightly protected).
     const londonDay = (ms) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(ms));
     const busy = new Set(((await api("GET", "/owner/smart-journey/journeys", { owner: true })).json?.journeys ?? []).map((j) => j.date));
-    for (let from = 13; from <= 150; from += 46) {
-      const held = await api("GET", `/owner/reservations?from=${isoDate(from)}&to=${isoDate(Math.min(from + 46, 151))}`, { owner: true });
+    for (let from = 13; from <= 175; from += 46) {
+      const held = await api("GET", `/owner/reservations?from=${isoDate(from)}&to=${isoDate(Math.min(from + 46, 176))}`, { owner: true });
       need(held.status === 200, `the owner's ledger view: HTTP ${held.status}`);
       for (const r of held.json?.reservations ?? []) {
         if (r.stage === "released" || r.stage === "invalidated") continue;
         for (let t = r.startMs - 3 * HOUR; t <= r.endMs + 3 * HOUR; t += HOUR) busy.add(londonDay(t));
       }
     }
-    const free = Array.from({ length: 136 }, (_, i) => isoDate(14 + i)).filter((d) => !busy.has(d));
+    const free = Array.from({ length: 160 }, (_, i) => isoDate(14 + i)).filter((d) => !busy.has(d));
     const turn = free.length ? Math.floor(Date.now() / 60_000) % free.length : 0;
     const D = [];
     for (const d of [...free.slice(turn), ...free.slice(0, turn)]) {
@@ -1004,7 +1027,15 @@ async function main() {
       appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## Enforcement rehearsal (isolated staging, Stripe test mode)\n\n${summary}\n\n| Result | Check | Detail |\n|---|---|---|\n${results.map((r) => `| ${r.outcome} | ${r.name.replace(/\|/g, "/")} | ${r.detail.replace(/\|/g, "/").slice(0, 600)} |`).join("\n")}\n`);
     }
     process.exitCode = results.some((r) => r.outcome === "FAIL") ? 1 : 0;
+    // Never wait on a leftover child process or socket after the report is written (run 3 hung 85 minutes).
+    setTimeout(() => process.exit(process.exitCode), 2000).unref?.();
+    setTimeout(() => process.exit(process.exitCode), 2000);
   }
 }
 
+// Whole-run limit: report and stop well before the workflow's 90-minute limit, so results are never lost.
+setTimeout(() => {
+  console.log("FAIL       Whole-run time limit (75 minutes) reached — the rehearsal stopped; staging is redeployed on watch-only by the workflow");
+  process.exit(1);
+}, 75 * 60_000).unref();
 main();
