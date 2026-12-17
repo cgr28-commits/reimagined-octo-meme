@@ -8,8 +8,8 @@
  *
  * It is a sample, not proof about every booking: one record per journey asked for, for the first vehicle priced and
  * the outward leg only. A return is kept apart from a one-way. The quote form asks again for every vehicle and
- * passenger count, and those repeats within REPEAT_MS are skipped. Each record is one storage key, so records made
- * at the same moment can't replace each other.
+ * passenger count, often from several running copies of the Worker at once. They all use the same key (tripTail), so a
+ * trip has one record in each ten minutes, and different trips made at the same moment can't replace each other.
  *
  * How a lost record shows up:
  *   1. An "open" marker is written before the work and removed after it. One left behind is looked up by its own
@@ -65,7 +65,7 @@ export function minimalRecord(record: SmartShadowRecord, trip: QuoteTrip): Smart
   const { parentBookingId: _booking, ...smartReturn } = record.smartReturn;
   return {
     ...record,
-    fingerprint: [quoteArea(trip.pickupLabel), quoteArea(trip.dropoffLabel), trip.tripDate, trip.tripTime, isReturn(trip) ? "return, outward leg" : "one-way"].join("|").slice(0, 100),
+    fingerprint: fingerprintOf(trip),
     availability: { ...record.availability, alternatives: record.availability.alternatives?.slice(0, 3) },
     smartReturn,
   };
@@ -73,6 +73,8 @@ export function minimalRecord(record: SmartShadowRecord, trip: QuoteTrip): Smart
 
 export type QuoteTrip = { pickupLabel: string; dropoffLabel: string; tripDate: string; tripTime: string; returnDate?: string; returnTime?: string };
 const isReturn = (trip: QuoteTrip) => trip.returnDate !== undefined;
+const fingerprintOf = (trip: QuoteTrip) =>
+  [quoteArea(trip.pickupLabel), quoteArea(trip.dropoffLabel), trip.tripDate, trip.tripTime, isReturn(trip) ? "return, outward leg" : "one-way"].join("|").slice(0, 100);
 
 // Per running copy of the Worker.
 let seen = new Map<string, number>();
@@ -107,7 +109,7 @@ export function monitorPublicQuote(store: KVNamespace, ctx: Ctx, trip: QuoteTrip
       return;
     }
     seen.set(key, now);
-    ctx.waitUntil(record(store, trip, evaluate, now).catch((error) => {
+    ctx.waitUntil(record(store, trip, key, evaluate, now).catch((error) => {
       seen.delete(key); // the next price for this trip tries again
       logFailure("quote_shadow_failed", error);
     }));
@@ -120,29 +122,44 @@ const utcDay = (ms: number) => Math.floor(ms / 86_400_000);
 const noteLimit = (store: KVNamespace, now: number) =>
   store.put(`${LIMITED}${stamp(Math.floor(now / (60 * MIN)) * 60 * MIN)}`, "", { expirationTtl: KEEP_SECONDS }).catch((e) => logFailure("quote_shadow_failed", e));
 
-/** Today's records and unfinished markers, across every copy of the Worker. */
-async function dayIsFull(store: KVNamespace, now: number): Promise<boolean> {
-  const today = (names: Array<{ name: string }>, prefix: string) => names.filter((k) => utcDay(stampedAt(k.name, prefix)) === utcDay(now)).length;
-  const [records, open] = await Promise.all([store.list({ prefix: RECORD, limit: TRIPS_PER_DAY + 1 }), store.list({ prefix: OPEN, limit: TRIPS_PER_DAY + 1 })]);
-  return today(records.keys, RECORD) + today(open.keys, OPEN) > TRIPS_PER_DAY; // its own marker is one of them
+const hex = async (text: string) =>
+  [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+/**
+ * The same for every copy of the Worker asked about this trip in the same ten minutes. Made from what the record
+ * already keeps, plus two characters of the full addresses' hash: enough to keep neighbours apart, and far too
+ * little to work an address back from.
+ */
+async function tripTail(trip: QuoteTrip, key: string, now: number): Promise<string> {
+  const kept = [fingerprintOf(trip), trip.returnDate ?? "", trip.returnTime ?? ""].join("|");
+  return `${stamp(Math.floor(now / REPEAT_MS) * REPEAT_MS)}:${(await hex(kept)).slice(0, 16)}${(await hex(key)).slice(0, 2)}`;
 }
 
-async function record(store: KVNamespace, trip: QuoteTrip, evaluate: () => Promise<SmartShadowRecord>, now: number): Promise<void> {
-  const tail = `${stamp(now)}:${crypto.randomUUID()}`;
+/** Today's trips, recorded or unfinished, across every copy of the Worker, and whether this one is already recorded. */
+async function dayState(store: KVNamespace, tail: string, now: number): Promise<"full" | "recorded" | "go"> {
+  const [records, open] = await Promise.all([store.list({ prefix: RECORD, limit: TRIPS_PER_DAY + 1 }), store.list({ prefix: OPEN, limit: TRIPS_PER_DAY + 1 })]);
+  if (records.keys.some((k) => k.name === `${RECORD}${tail}`)) return "recorded";
+  const trips = new Set([...records.keys.map((k) => k.name.slice(RECORD.length)), ...open.keys.map((k) => k.name.slice(OPEN.length)), tail]);
+  return [...trips].filter((t) => utcDay(stampedAt(t, "")) === utcDay(now)).length > TRIPS_PER_DAY ? "full" : "go";
+}
+
+async function record(store: KVNamespace, trip: QuoteTrip, key: string, evaluate: () => Promise<SmartShadowRecord>, now: number): Promise<void> {
+  const tail = await tripTail(trip, key, now);
   const close = () => store.delete(`${OPEN}${tail}`).catch((e) => logFailure("quote_marker_failed", e));
   // The marker goes first, so whatever fails after this can be seen. Without it the record is still worth making.
-  const opened = await store.put(`${OPEN}${tail}`, "", { expirationTtl: KEEP_SECONDS }).then(() => true, (e) => (logFailure("quote_marker_failed", e), false));
+  await store.put(`${OPEN}${tail}`, "", { expirationTtl: KEEP_SECONDS }).catch((e) => logFailure("quote_marker_failed", e));
   await new Promise((r) => setTimeout(r, START_AFTER_MS));
   // If the day can't be counted, carry on: the hourly limit still holds.
-  if (await dayIsFull(store, now).catch((e) => (logFailure("quote_limit_failed", e), false))) {
+  const day = await dayState(store, tail, now).catch((e) => (logFailure("quote_limit_failed", e), "go" as const));
+  if (day === "recorded") return close();
+  if (day === "full") {
     fullDay = utcDay(now);
     await noteLimit(store, now);
-    if (opened) await close();
-    return;
+    return close();
   }
   const metadata = minimalRecord(await evaluate(), trip);
   await store.put(`${RECORD}${tail}`, "", { expirationTtl: KEEP_SECONDS, metadata });
-  if (opened) await close();
+  await close(); // another copy's marker for this trip is the same key
 }
 
 /**
@@ -167,6 +184,7 @@ export function noteWebsitePriceShown(env: QuoteMonitoringEnv, ctx: Ctx | undefi
 export async function readQuoteRecords(store: KVNamespace): Promise<{ records: Array<SmartShadowRecord & { id: string }>; complete: boolean }> {
   const page = await store.list<SmartShadowRecord>({ prefix: RECORD });
   const records = page.keys.flatMap((k) => (k.metadata ? [{ ...k.metadata, id: k.name.slice(RECORD.length) }] : []));
+  records.sort((a, b) => b.at.localeCompare(a.at)); // a key only says which ten minutes
   return { records, complete: page.list_complete && records.length === page.keys.length };
 }
 
@@ -195,7 +213,7 @@ export type QuoteMonitoring = {
   complete?: boolean;
 };
 
-const SETTLE_MS = 10 * MIN; // work still running, and storage catching up
+const SETTLE_MS = 20 * MIN; // a key carries the start of its ten minutes; then work still running, and storage catching up
 /** A repeat isn't recorded again, so a record this much earlier answers a "price shown" message. */
 export const ANSWERED_MS = REPEAT_MS + 2 * MIN;
 const UNCONFIRMED_MS = 30 * MIN;
