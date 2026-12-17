@@ -56,10 +56,11 @@ jobs:
           cat > /tmp/deploy.sh <<'S'
           set -euo pipefail
           cd "$GITHUB_WORKSPACE/workers/addresses"
-          npx wrangler deploy -c $CONFIG --var "OWNER_FARE_RECOMMENDATIONS:$1" > /tmp/deploy.txt 2>&1 || { cat /tmp/deploy.txt; exit 1; }
+          npx wrangler deploy -c $CONFIG --var "OWNER_FARE_RECOMMENDATIONS:$1" > /tmp/deploy.txt 2>&1 || { cat /tmp/deploy.txt >&2; exit 1; }
           grep -Eo "https://$NAME\.[a-z0-9-]+\.workers\.dev" /tmp/deploy.txt | head -1
           S
-          echo "SQ_URL=$(bash /tmp/deploy.sh 0)" >> "$GITHUB_ENV"
+          URL="$(bash /tmp/deploy.sh 0)"
+          echo "SQ_URL=$URL" >> "$GITHUB_ENV"
           cd workers/addresses
           printf '%s' "$SQ_OWNER_KEY" | npx wrangler secret put OWNER_ACCESS_KEY -c $CONFIG > /dev/null
           printf '%s' "$SQ_DRIVER_KEY" | npx wrangler secret put DRIVER_ACCESS_KEY -c $CONFIG > /dev/null
