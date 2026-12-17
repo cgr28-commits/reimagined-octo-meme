@@ -45,8 +45,8 @@ export type ReservationOp =
   | { op: "attach"; id?: string; idempotencyKey?: string; checkoutId: string; payableUntilMs?: number | null }
   | { op: "check"; id?: string; idempotencyKey?: string; checkoutId?: string }
   | ({ op: "processing" | "confirm" } & PaymentOp)
-  | { op: "reassign"; id?: string; idempotencyKey?: string; checkoutId?: string; driver?: string; vehicle?: string }
-  | { op: "release"; id?: string; idempotencyKey?: string; checkoutId?: string; reason?: string }
+  | { op: "reassign"; id?: string; idempotencyKey?: string; checkoutId?: string; driver?: string; vehicle?: string; force?: boolean }
+  | { op: "release"; id?: string; idempotencyKey?: string; checkoutId?: string; reason?: string; onlyIfHeld?: boolean }
   | { op: "source_changed"; sourceRef: string; change: SourceChange }
   | { op: "source_restored"; sourceRef: string }
   | { op: "list"; fromMs: number; toMs: number; driver?: string }
@@ -149,13 +149,13 @@ export class BookingReservations {
           break;
         }
         case "reassign": {
-          const d = decideReassign(before, body, { driver: body.driver, vehicle: body.vehicle }, nowMs);
+          const d = decideReassign(before, body, { driver: body.driver, vehicle: body.vehicle, force: body.force === true }, nowMs);
           after = d.state;
           result = d.result;
           break;
         }
         case "release": {
-          const d = decideRelease(before, body, body.reason ?? "", nowMs);
+          const d = decideRelease(before, body, body.reason ?? "", nowMs, { onlyIfHeld: body.onlyIfHeld === true });
           after = d.state;
           result = d.result;
           break;
@@ -228,8 +228,8 @@ export function reservationLedger(namespace: ReservationsNamespace) {
     check: (ref: Ref) => call<ReturnType<typeof checkReservation>>({ op: "check", ...ref }),
     processing: (input: PaymentOp) => call<ReturnType<typeof decideProcessing>["result"]>({ op: "processing", ...input }),
     confirm: (input: PaymentOp) => call<ReturnType<typeof decideConfirm>["result"]>({ op: "confirm", ...input }),
-    release: (ref: Ref, reason: string) => call({ op: "release", ...ref, reason }),
-    reassign: (ref: Ref, to: { driver?: string; vehicle?: string }) => call<ReturnType<typeof decideReassign>["result"]>({ op: "reassign", ...ref, ...to }),
+    release: (ref: Ref, reason: string, opts: { onlyIfHeld?: boolean } = {}) => call({ op: "release", ...ref, reason, ...(opts.onlyIfHeld ? { onlyIfHeld: true } : {}) }),
+    reassign: (ref: Ref, to: { driver?: string; vehicle?: string; force?: boolean }) => call<ReturnType<typeof decideReassign>["result"]>({ op: "reassign", ...ref, ...to }),
     sourceChanged: (sourceRef: string, change: SourceChange) =>
       call<ReturnType<typeof decideSourceChanged>["result"]>({ op: "source_changed", sourceRef, change }),
     sourceRestored: (sourceRef: string) => call({ op: "source_restored", sourceRef }),
