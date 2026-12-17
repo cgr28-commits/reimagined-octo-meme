@@ -19,7 +19,10 @@ import {
   confirmPaid,
   driverAssigned,
   jobReturnedToOwner,
+  markForReconcile,
+  reconcilePending,
   releaseAbandonedAmendment,
+  releaseCheckout,
   reserveAmendment,
   reserveForCheckout,
   AMENDMENT_TAKEN_MESSAGE,
@@ -138,10 +141,16 @@ async function main() {
     // Without the replacement list (as before the fix): refused by their own page.
     const before = await reserveForCheckout(env as never, { booking: booking("NEW", "10:30") as never, reference: "CK-2", channel: "website" }, quiet);
     assert.equal(before.ok, false);
-    // With it (worked out on the server from the same customer's earlier page): allowed, old hold released in the same step.
+    // With it (worked out on the server from the same customer's earlier page): allowed. The earlier page KEEPS
+    // its protection until the new page exists and the earlier one is closed (17 Dec review).
     const again = await reserveForCheckout(env as never, { booking: booking("NEW", "10:30") as never, reference: "CK-3", channel: "website", replacesReferences: ["CK-1"] }, quiet);
     assert.ok(again.ok, "the same customer changing their time is not refused by their own earlier page");
-    const entries = await all(ledger);
+    let entries = await all(ledger);
+    assert.deepEqual(entries.filter((r) => r.idempotencyKey === "chk:CK-1:outbound").map((r) => r.stage), ["held"], "the earlier page is still protected");
+    assert.equal(live(entries).length, 2);
+    // The new page exists and the earlier one was closed: only then is the earlier hold let go (if unpaid).
+    await releaseCheckout(env as never, "CK-1", "replaced", quiet, { onlyIfHeld: true });
+    entries = await all(ledger);
     assert.deepEqual(entries.filter((r) => r.idempotencyKey === "chk:CK-1:outbound").map((r) => r.stage), ["released"]);
     assert.equal(live(entries).length, 1);
     // Another customer is still refused by the new page.
@@ -153,7 +162,32 @@ async function main() {
     await paid(e2 as never, "PAID", "10:00");
     const steal = await reserveForCheckout(e2 as never, { booking: booking("THIEF", "10:00") as never, reference: "CK-T", channel: "website", replacesReferences: ["CK-PAID"] }, quiet);
     assert.equal(steal.ok, false, "a confirmed booking is never replaced");
-    ok("1. a customer changing their own time replaces their own unpaid page (atomically); others are still refused; a paid booking can never be replaced");
+    ok("1. a customer changing their own time is not refused by their own unpaid page; others are still refused; a paid booking can never be replaced");
+
+    // Injected failure: the replacement hold is made, then the payment page cannot be created.
+    const { env: f, ledger: fl } = enforced();
+    const p1 = await reserveForCheckout(f as never, { booking: booking("F", "10:00") as never, reference: "F-1", channel: "website" }, quiet);
+    await attachCheckout(f as never, p1, "cs_test_f1", Date.now() + 30 * 60_000, quiet);
+    const p2 = await reserveForCheckout(f as never, { booking: booking("F", "10:30") as never, reference: "F-2", channel: "website", replacesReferences: ["F-1"] }, quiet);
+    assert.ok(p2.ok);
+    await releaseCheckout(f as never, "F-2", "payment page not created", quiet); // what /payments does on a Stripe failure
+    let fe = await all(fl);
+    assert.deepEqual(fe.filter((r) => r.idempotencyKey === "chk:F-1:outbound").map((r) => r.stage), ["held"], "the still-payable earlier page keeps its protection");
+    const intruder = await reserveForCheckout(f as never, { booking: booking("INTRUDER", "10:00") as never, reference: "X-1", channel: "website" }, quiet);
+    assert.equal(intruder.ok, false, "another customer is still refused by the earlier page");
+    // Race: the customer pays the EARLIER page while the replacement is being made.
+    const p3 = await reserveForCheckout(f as never, { booking: booking("F", "10:30") as never, reference: "F-3", channel: "website", replacesReferences: ["F-1"] }, quiet);
+    assert.ok(p3.ok);
+    await confirmPaid(f as never, { booking: booking("F", "10:00") as never, checkoutReference: "F-1", paymentReference: "F-PAID" }, quiet);
+    await releaseCheckout(f as never, "F-1", "replaced", quiet, { onlyIfHeld: true });
+    fe = await all(fl);
+    assert.deepEqual(fe.filter((r) => r.idempotencyKey === "chk:F-1:outbound").map((r) => r.stage), ["confirmed"], "a page paid in the race keeps its time");
+    // The replacement page, if also paid, is flagged as a clash for the owner (never silently a second booking).
+    const dbl = await confirmPaid(f as never, { booking: booking("F", "10:30") as never, checkoutReference: "F-3", paymentReference: "F-PAID-2" }, quiet);
+    assert.equal(dbl.conflicts.length, 1, "if the replacement page is ALSO paid, the owner is alerted (never a silent second booking)");
+    fe = await all(fl);
+    assert.ok(fe.find((r) => r.idempotencyKey === "chk:F-3:outbound")?.conflict, "the clash is flagged on the second payment");
+    ok("1b. injected Stripe failure after the replacement hold: the earlier payable page stays protected; a page paid in a race keeps its time, and a second payment is flagged");
   }
 
   // ── 2. Customer amendments ───────────────────────────────────────────────────────────────────
@@ -271,6 +305,83 @@ async function main() {
     assert.equal(kk.length, 1);
     assert.equal((kk[0].endMs - kk[0].startMs) / 60_000, 30 + 30 + 30, "the existing entry's length is unchanged");
     ok("4. the protection pass releases an entry left at a time the booking moved away from and records the new time once; a length-only difference is left for owner-approved corrections");
+  }
+
+  // ── 4b. Owner edit during an outage: protected before the next booking, not an hour later ────────
+  {
+    const { ns, storage } = fakeNamespace();
+    void storage;
+    const { kv } = fakeKv();
+    const working = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv };
+    const down = { BOOKING_RESERVATIONS: { idFromName: () => "x", get: () => ({ fetch: async () => { throw new Error("down"); } }) }, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv };
+    const ledger = reservationLedger(ns);
+    const e = await paid(working as never, "OE-1", "10:00");
+    await kv.put("booking:ref:OE-1", JSON.stringify({ ...e, tripTime: "13:00", amount: 50, currency: "GBP" }));
+    // The owner moves it to 13:00 while the ledger is down: the change cannot reach the ledger, so it is marked.
+    await bookingChanged(down as never, e as never, { ...e, tripTime: "13:00" } as never, quiet);
+    assert.ok((await kv.list({ prefix: "reservations:reconcile:" })).keys.length === 1, "the missed change is marked");
+    // Still down: a competing checkout for 13:00 is refused (enforced), never allowed through.
+    assert.equal(await reconcilePending(down as never, Date.now(), quiet), false);
+    const whileDown = await reserveForCheckout(down as never, { booking: booking("RIVAL", "13:00") as never, reference: "R-0", channel: "website" }, quiet);
+    assert.equal(whileDown.ok, false);
+    // The ledger is back: the very next competing checkout first reconciles, then is refused for 13:00.
+    const rival = await reserveForCheckout(working as never, { booking: booking("RIVAL", "13:00") as never, reference: "R-1", channel: "website" }, quiet);
+    assert.equal(rival.ok, false, "the moved booking's new time is protected before the competitor's hold");
+    const mine = live(await all(ledger)).filter((r) => r.paymentReference === "OE-1");
+    const t = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
+    assert.deepEqual(mine.map((r) => t(r.startMs + 30 * 60_000)), ["13:00"], "the stale 10:00 is released, 13:00 recorded once");
+    assert.equal((await kv.list({ prefix: "reservations:reconcile:" })).keys.length, 0, "the mark is cleared");
+    // And 10:00 is free again for someone else.
+    const freed = await reserveForCheckout(working as never, { booking: booking("OTHER", "10:00") as never, reference: "R-2", channel: "website" }, quiet);
+    assert.ok(freed.ok);
+    // A customer amendment while a change is still unreconciled (ledger down) is refused too.
+    await markForReconcile(down as never, "OE-1");
+    const am = await reserveAmendment(down as never, e as never, { ...e, tripTime: "16:00" } as never, {}, quiet);
+    assert.equal(am.ok, false);
+    ok("4b. an owner edit during an outage is reconciled by the very next checkout or amendment (a competitor for the new time is refused); while still down, enforced checkouts and amendments are refused");
+  }
+
+  // ── 7. Cancellation: the owner-approval request path, no duplicate hold, then available again ───
+  {
+    const { env, ledger } = enforced();
+    const k = await paid(env as never, "CX-K", "10:00");
+    await bookingChanged(env as never, k as never, { ...k, status: "cancelled", operationalStatus: "cancelled" } as never, quiet);
+    // In the first minute the older check may send the next customer to the owner: that request holds the time.
+    const req = await reserveForCheckout(env as never, { booking: booking("CX-A", "10:00") as never, reference: "SN-A-HOLD", channel: "short-notice-request", stage: "requested", holdMinutes: 600 }, quiet);
+    assert.ok(req.ok);
+    let atTen = live(await all(ledger));
+    assert.equal(atTen.length, 1, "exactly one live hold: the waiting request (the cancelled booking holds nothing)");
+    // Asked again: the same request reference reuses its hold (no duplicate); another customer is refused.
+    const again = await reserveForCheckout(env as never, { booking: booking("CX-A", "10:00") as never, reference: "SN-A-HOLD", channel: "short-notice-request", stage: "requested", holdMinutes: 600 }, quiet);
+    assert.ok(again.ok);
+    assert.equal(live(await all(ledger)).length, 1, "no duplicate hold for the same request");
+    const b2 = await reserveForCheckout(env as never, { booking: booking("CX-B", "10:00") as never, reference: "CK-B", channel: "website" }, quiet);
+    assert.equal(b2.ok, false, "while the request waits for the owner, another customer is refused (never two for one time)");
+    // The owner declines the request (its hold is released): the time is available again at once.
+    await releaseCheckout(env as never, "SN-A-HOLD", "short-notice declined", quiet);
+    const b3 = await reserveForCheckout(env as never, { booking: booking("CX-B", "10:00") as never, reference: "CK-B2", channel: "website" }, quiet);
+    assert.ok(b3.ok, "available again once the legitimate hold clears");
+    atTen = live(await all(ledger));
+    assert.equal(atTen.length, 1);
+    ok("7. after a cancellation: a waiting owner-approval request holds the time once (no duplicate), others are refused meanwhile, and the time is available as soon as the request is declined");
+  }
+
+  // ── 6. Amendment top-up pages never outlive their protection ─────────────────────────────────
+  {
+    const am = readFileSync("workers/addresses/src/booking-amendment-handlers.ts", "utf8");
+    const wiring = readFileSync("workers/addresses/src/booking-reservations-wiring.ts", "utf8");
+    const topup = readFileSync("workers/addresses/src/amendment-topup.ts", "utf8");
+    const stripe = readFileSync("shared/stripe-payments.ts", "utf8");
+    assert.doesNotMatch(am, /holdMinutes: 24 \* 60/, "no 24-hour amendment holds any more");
+    assert.equal((am.match(/pageMinutes: (?:wiring|payWiring)\.CHECKOUT_PAGE_MINUTES/g) ?? []).length, 2, "both top-up paths limit the page when enforced");
+    assert.match(wiring, /holdMinutes \?\? CHECKOUT_PAGE_MINUTES \+ RESERVATION_GRACE_MINUTES/, "the amendment hold is the page plus grace");
+    assert.match(topup, /expiresInSeconds: input\.pageMinutes \* 60/);
+    assert.match(topup, /if \(tooOld\) \{\s*await expireStripeCheckoutSession/, "an older reusable page is closed, not reused past its protection");
+    assert.match(stripe, /Math\.round\(request\.expiresInSeconds\) \+ 60/, "a 30-minute page is sent to Stripe as 31 minutes, inside the 45-minute hold");
+    // Shape check on the numbers: page 31 minutes < hold 45 minutes.
+    const { CHECKOUT_PAGE_MINUTES, RESERVATION_GRACE_MINUTES } = await import("../workers/addresses/src/booking-reservations-wiring");
+    assert.ok(CHECKOUT_PAGE_MINUTES + 1 < CHECKOUT_PAGE_MINUTES + RESERVATION_GRACE_MINUTES);
+    ok("6. enforced: an amendment top-up page lives 30 minutes (31 at Stripe) inside a 45-minute hold, and an older page is closed rather than reused");
   }
 
   // ── 5 and wiring ─────────────────────────────────────────────────────────────────────────────

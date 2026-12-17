@@ -338,7 +338,8 @@ async function main() {
     assert.match(src("driver-jobs-wiring"), /wiring\.driverAssigned\(env as never, paid, leg, driver\.firstName\.trim\(\)\)/, "confirmed in the Driver Portal");
     assert.match(src("driver-jobs-wiring"), /wiring\.jobReturnedToOwner\(env as never, paid, leg\)/, "released in the Driver Portal");
     assert.match(src("supersede-checkout"), /supersededReferences\.push\(oldReference\)/);
-    assert.match(src("index"), /for \(const oldReference of replaced\.supersededReferences\) \{\s*await releaseCheckout\(env as never, oldReference, "replaced by the customer's newer payment page"\);/, "a replaced page's hold is released");
+    // 17 Dec 2026: released once the old page is closed, and only while still unpaid (a page paid in a race keeps its time).
+    assert.match(src("index"), /for \(const oldReference of replaced\.supersededReferences\) \{[^}]*?await releaseCheckout\(env as never, oldReference, "replaced by the customer's newer payment page", undefined, \{ onlyIfHeld: true \}\);/, "a replaced page's hold is released");
     ok("watch-only accuracy: a job taken back returns to the owner (and he is told if he is already booked); every acceptance path reaches the ledger; a reschedule into a taken time alerts; a customer's replaced page does not count against their new one");
   }
 

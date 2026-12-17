@@ -906,9 +906,11 @@ export async function handleCustomerAmendSchedule(
     // Shared reservations (17 Dec 2026): the new time is checked and held BEFORE the customer is asked to pay
     // the difference, so paying can never create a double booking. Held while the top-up page can be paid.
     const topUpRouteFields = await routeFieldsAfterAddressChange(env, record, { pickupLabel: merged.pickupLabel, dropoffLabel: merged.dropoffLabel });
-    const topUpHold = await import("./booking-reservations-wiring").then(({ reserveAmendment }) =>
-      reserveAmendment(env as never, record as never, { ...record, ...topUpRouteFields, ...pending.proposed, paymentReference: record.paymentReference } as never, { holdMinutes: 24 * 60 }),
-    );
+    // Enforced: the top-up page lives 30 minutes and the new time is held 45 (page + grace), so the page can
+    // never be paid after its protection ends. Watch-only keeps today's page lifetime (nothing is blocked).
+    const wiring = await import("./booking-reservations-wiring");
+    const enforced = wiring.reservationsMode(env as never) === "enforce";
+    const topUpHold = await wiring.reserveAmendment(env as never, record as never, { ...record, ...topUpRouteFields, ...pending.proposed, paymentReference: record.paymentReference } as never);
     if (!topUpHold.ok) {
       return jsonResponse({ ok: false, reason: "reservation_unavailable", error: topUpHold.message, message: topUpHold.message }, 409, origin);
     }
@@ -930,9 +932,11 @@ export async function handleCustomerAmendSchedule(
       pending: fresh.pendingAmendment || pending,
       redirectUrl,
       returnUrl,
+      ...(enforced ? { pageMinutes: wiring.CHECKOUT_PAGE_MINUTES } : {}),
     });
 
     if (!topUp.ok) {
+      await wiring.releaseAmendment(env as never, topUpHold).catch(() => undefined);
       return jsonResponse(
         {
           ok: false,
@@ -1270,15 +1274,26 @@ export async function handleCustomerAmendPay(
   const redirectUrl = `${siteOrigin}/manage-booking/?amendment=return&ref=${encodeURIComponent(record.paymentReference)}`;
   const returnUrl = `${originUrl.origin}/payments/webhook`;
 
+  // Paying later for a waiting change: the new time is checked and held again first (17 Dec 2026), and when
+  // enforced the page lives only as long as that hold.
+  const payWiring = await import("./booking-reservations-wiring");
+  const payEnforced = payWiring.reservationsMode(env as never) === "enforce";
+  const payRoute = await routeFieldsAfterAddressChange(env, validation.booking, { pickupLabel: typeof validation.pending.proposed?.pickupLabel === "string" ? validation.pending.proposed.pickupLabel : undefined, dropoffLabel: typeof validation.pending.proposed?.dropoffLabel === "string" ? validation.pending.proposed.dropoffLabel : undefined });
+  const payHold = await payWiring.reserveAmendment(env as never, validation.booking as never, { ...validation.booking, ...payRoute, ...(validation.pending.proposed ?? {}), paymentReference: validation.booking.paymentReference } as never);
+  if (!payHold.ok) {
+    return jsonResponse({ ok: false, reason: "reservation_unavailable", error: payHold.message, message: payHold.message, booking: publicAmendmentSummary(record, siteOrigin) }, 409, origin);
+  }
   const topUp = await createOrReuseAmendmentTopUpCheckout({
     env: { ...env, TRACKING_STORE: env.TRACKING_STORE },
     booking: validation.booking,
     pending: validation.pending,
     redirectUrl,
     returnUrl,
+    ...(payEnforced ? { pageMinutes: payWiring.CHECKOUT_PAGE_MINUTES } : {}),
   });
 
   if (!topUp.ok) {
+    await payWiring.releaseAmendment(env as never, payHold).catch(() => undefined);
     return jsonResponse(
       {
         error: topUp.message,

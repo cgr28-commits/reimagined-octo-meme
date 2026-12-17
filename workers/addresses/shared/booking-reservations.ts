@@ -225,8 +225,10 @@ export type HoldInput = {
   requestReference?: string | null;
   /**
    * The same customer's own unpaid payment pages this hold replaces (their idempotency keys, worked out on
-   * the server). Only HELD (unpaid) entries under these keys are set aside, and they are released in the
-   * same step, so a customer going back to change their time is never refused by their own earlier page.
+   * the server). Only HELD (unpaid) entries under these keys are set aside for the conflict check, so a
+   * customer going back to change their time is never refused by their own earlier page. They are NOT
+   * released here: they keep protecting the earlier page until the new page actually exists (the caller
+   * releases them then, only if still unpaid), so a failed replacement never leaves the old page unprotected.
    */
   replacesKeys?: string[];
   /**
@@ -346,11 +348,7 @@ export function decideHold(state: LedgerState, input: HoldInput, nowMs: number, 
     conflict: null,
     history: [{ atMs: nowMs, event: stage }],
   };
-  // The customer's own earlier unpaid pages are released in the same step as the new hold.
-  let base = state;
-  for (const old of state.reservations.filter((r) => replaceable(r) && isLive(r, nowMs))) {
-    base = replace(base, withEvent({ ...old, stage: "released", expiresAtMs: null }, nowMs, "released", "replaced by the customer's newer payment page"), [old.driver]);
-  }
+  const base = state;
   const driverVersions = bump(base.driverVersions, driver);
   return {
     state: { ...base, reservations: [...base.reservations, reservation], driverVersions },
@@ -472,8 +470,13 @@ function decidePayment(state: LedgerState, input: PaymentInput, target: "process
   const stillHeld = isLive(r, nowMs) && (r.stage === "held" || r.stage === "requested");
   const bad = invalidSourceOf(state, r.sourceRefs);
   if (stillHeld && !bad) {
-    const next = withEvent({ ...r, stage: target, paymentReference, expiresAtMs: null }, nowMs, target);
-    return { state: replace(state, next), result: { ok: true, reservation: next, outcome: target, ownerAlert: false } };
+    // Holds are normally exclusive. The one exception is a customer's replacement page, held alongside their
+    // earlier page (17 Dec 2026): if BOTH get paid (a race), the second payment is flagged for the owner,
+    // never recorded silently as a second booking for that time.
+    const overlapping = findConflicts(state, r, nowMs).time.filter((o) => o.stage === "confirmed" || o.stage === "processing");
+    const flagged = overlapping.length ? { conflict: { withIds: [...new Set([...(r.conflict?.withIds ?? []), ...overlapping.map((o) => o.id)])], reason: "paid while the same time was already paid (a replaced payment page)" } } : {};
+    const next = withEvent({ ...r, ...flagged, stage: target, paymentReference, expiresAtMs: null }, nowMs, target);
+    return { state: replace(state, next), result: { ok: true, reservation: next, outcome: overlapping.length && target === "confirmed" ? "confirmed_with_conflict" : target, ownerAlert: overlapping.length > 0 } };
   }
 
   // Late payment (hold lapsed, released, invalidated, or the source changed): honour it.
@@ -527,9 +530,11 @@ export function decideConfirm(state: LedgerState, input: PaymentInput, nowMs: nu
  * Gives up a claim: an abandoned or closed checkout, a failed payment, a declined or expired
  * request, or a cancelled booking. Releasing twice is harmless.
  */
-export function decideRelease(state: LedgerState, ref: Ref, reason: string, nowMs: number): { state: LedgerState; result: { ok: boolean; reservation?: Reservation; message?: string } } {
+export function decideRelease(state: LedgerState, ref: Ref, reason: string, nowMs: number, opts: { onlyIfHeld?: boolean } = {}): { state: LedgerState; result: { ok: boolean; reservation?: Reservation; message?: string } } {
   const r = findClaim(state, ref);
   if (!r) return { state, result: { ok: false, message: "Reservation not found." } };
+  // A replaced page is let go only while still unpaid: if it was paid (or is being paid) meanwhile, it stays.
+  if (opts.onlyIfHeld && r.stage !== "held") return { state, result: { ok: false, reservation: r, message: `Not released: ${r.stage}.` } };
   if (r.stage === "released" || r.stage === "invalidated") return { state, result: { ok: true, reservation: r } };
   const next = withEvent({ ...r, stage: "released", expiresAtMs: null }, nowMs, "released", str(reason, 120) || undefined);
   return { state: replace(state, next, [r.driver]), result: { ok: true, reservation: next } };
