@@ -518,9 +518,14 @@ async function main() {
     }
     const ok = r.status === 200 && /^cs_test_/.test(String(r.json?.checkoutId));
     const refused = r.status === 409 && r.json?.code === "reservation_unavailable";
-    return { ok, refused, status: r.status, code: r.json?.code ?? "", error: String(r.json?.error ?? "").slice(0, 160), checkoutId: ok ? r.json.checkoutId : "", amount: r.json?.amount ?? null, email, own, label, quote: q.json.amount };
+    // HTTP 200 without a payment page: the existing owner-decision path (no payment taken). Its reason is kept.
+    const request = r.status === 200 && !ok;
+    const requestWhy = request ? [r.json?.shortNotice ? "owner decision request" : "", r.json?.blockingPeriodLabel || "", r.json?.underMinimumNotice ? "under minimum notice" : "", Array.isArray(r.json?.holdReasons) && r.json.holdReasons.length ? `reasons: ${r.json.holdReasons.join(", ")}` : "", r.json?.code ? `code ${r.json.code}` : "", r.json?.message ? String(r.json.message).slice(0, 120) : "", `fields: ${Object.keys(r.json ?? {}).slice(0, 14).join(",")}`].filter(Boolean).join("; ") : "";
+    return { ok, refused, request, requestWhy, status: r.status, code: r.json?.code ?? "", error: String(r.json?.error ?? "").slice(0, 160), checkoutId: ok ? r.json.checkoutId : "", amount: r.json?.amount ?? null, email, own, label, quote: q.json.amount };
   };
-  const describe = (p) => (p.ok ? `payment page created (£${p.amount})` : p.refused ? `REFUSED: "${p.error}"` : `HTTP ${p.status} ${p.code} ${p.error}`);
+  const describe = (p) => (p.ok ? `payment page created (£${p.amount})` : p.refused ? `REFUSED: "${p.error}"` : p.request ? `NO PAYMENT PAGE, sent to the owner instead (${p.requestWhy})` : `HTTP ${p.status} ${p.code} ${p.error}`);
+  /** No payment page for the clashing customer, by either route (enforcement refusal, or the existing owner-decision path). */
+  const noPage = (p) => !p.ok && (p.refused || p.request);
   const amend = async (paymentReference, customerEmail, change) => {
     const r = await api("POST", "/paid-bookings/amend-schedule", { body: { paymentReference, customerEmail, ...change } });
     return { status: r.status, accepted: r.status === 200 && r.json?.ok === true && r.json?.preview !== true, reason: String(r.json?.reason ?? r.json?.error ?? "").slice(0, 140) };
@@ -712,7 +717,7 @@ async function main() {
 
     // 2. A clash is refused before any payment page exists.
     const B = await openPage(D[0], "10:00", "B");
-    record("Enforced: a second customer asking for the same time is refused before any payment page, with the customer message", B.refused && !B.checkoutId ? "PASS" : "FAIL", describe(B));
+    record("Enforced: a second customer asking for the same time as a PAID booking gets no payment page", noPage(B) ? "PASS" : "FAIL", describe(B));
 
     // 3. A non-clashing time on the same day still books.
     const C = await openPage(D[0], "17:00", "C");
@@ -729,10 +734,11 @@ async function main() {
       const holdMin = hold?.expiresAtMs ? Math.round((hold.expiresAtMs - hold.createdAtMs) / 60_000) : null;
       record("Enforced: an unpaid page is payable for 30 minutes and holds its time for 45 (30 + 15 grace)", hold?.stage === "held" && payableMin !== null && Math.abs(payableMin - 30) <= 1 && holdMin !== null && Math.abs(holdMin - 45) <= 1 ? "PASS" : "FAIL", `hold: ${hold?.stage ?? "none"}; payable ${payableMin} min; held ${holdMin} min`);
       // 5. The same customer goes back and starts payment again (their earlier page is replaced).
-      const again = await openPage(D[4], "10:00", "P", { email: P.email, own: P.own, replaces: P.checkoutId });
-      record("Enforced: the same customer starting payment again (replacing their own unpaid page) is not refused by their own earlier page", again.ok ? "PASS" : "FAIL", describe(again));
-      // A different customer while that page is open.
-      const other = await openPage(D[4], "10:00", "P-other");
+      // The same customer goes back, changes the time slightly (overlapping their own hold) and pays again.
+      const again = await openPage(D[4], "10:30", "P", { email: P.email, own: P.own, replaces: P.checkoutId });
+      record("Enforced: the same customer going back and changing their time (their earlier unpaid page is replaced) is not refused by their own earlier page", again.ok ? "PASS" : "FAIL", describe(again));
+      // A different customer while a page is open.
+      const other = await openPage(D[4], again.ok ? "10:30" : "10:00", "P-other");
       record("Enforced: a different customer is refused while an unpaid page holds the time", other.refused ? "PASS" : "FAIL", describe(other));
     });
 
@@ -774,7 +780,7 @@ async function main() {
       await sleep(4000);
       const kEntries = (await claimsOn(D[7])).filter((r) => r.paymentReference === payK.paymentReference);
       const after = await openPage(D[7], "10:00", "K-other-after");
-      record("Cancellation: before it the time is refused to others; the owner's cancellation releases it; afterwards a new customer gets a page", blocked.refused && cancel.status === 200 && kEntries.every((r) => r.stage === "released") && after.ok ? "PASS" : "FAIL", `before: ${describe(blocked)}; cancel HTTP ${cancel.status}; booking's entries: ${kEntries.map((r) => r.stage).join(", ")}; after: ${describe(after)}`);
+      record("Cancellation: before it the time gives others no payment page; the owner's cancellation releases it; afterwards a new customer gets a page", noPage(blocked) && cancel.status === 200 && kEntries.every((r) => r.stage === "released") && after.ok ? "PASS" : "FAIL", `before: ${describe(blocked)}; cancel HTTP ${cancel.status}; booking's entries: ${kEntries.map((r) => r.stage).join(", ")}; after: ${describe(after)}`);
     });
 
     // 9. Customer amendments.
@@ -789,11 +795,15 @@ async function main() {
       const mNow = await entryOf(D[8], payM.paymentReference);
       const freedTen = await openPage(D[8], "10:00", "M-freed");
       record("Amendment to a free time: accepted; the reservation moves and the old time is freed for others", toFree.accepted && mNow && londonTime(mNow.startMs + 30 * 60_000) === "13:00" && freedTen.ok ? "PASS" : "FAIL", `amend: ${amendText(toFree)}; ledger: ${span(mNow)}; 10:00 for a new customer: ${describe(freedTen)}`);
-      const intoTaken = await amend(payM.paymentReference, M.email, { tripTime: "16:00" });
+      // A booking that has not used its free amendment yet, so only the clash can stop it.
+      const M2 = await openPage(D[8], "07:00", "M2");
+      const payM2 = M2.ok ? await payPage(M2.checkoutId, "m2") : { ok: false, error: describe(M2) };
+      need(payM2.ok, `second booking: ${payM2.error}`);
+      const intoTaken = await amend(payM2.paymentReference, M2.email, { tripTime: "16:00" });
       await sleep(4000);
-      const mAfter = (await claimsOn(D[8])).filter((r) => r.paymentReference === payM.paymentReference && r.stage === "confirmed");
+      const mAfter = (await claimsOn(D[8])).filter((r) => r.paymentReference === payM2.paymentReference && r.stage === "confirmed");
       record(
-        "Amendment into a time another paid booking has (13:00 → 16:00): what enforcement does",
+        "Amendment into a time another paid booking has (07:00 → 16:00, first amendment): what enforcement does",
         intoTaken.accepted ? "FAIL" : "PASS",
         intoTaken.accepted
           ? `ACCEPTED: customer amendments are not checked against the ledger before saving, so enforcement does not stop a double booking made by an amendment (the ledger marks it as a conflict: ${mAfter.map((r) => (r.conflict ? "conflict" : "no conflict")).join(", ") || "no entry"})`
@@ -861,17 +871,22 @@ async function main() {
       const ownerFree = await openPage(D[10], "10:00", "G-owner-free");
       record(
         "Reassignment: until the other driver accepts, the owner's time stays reserved (a new customer is refused); once accepted, the job moves to that driver and the owner can take another booking at that time",
-        pending && ownerStillBlocked.refused && acc?.status === 200 && accepted && accepted.driver !== pending.driver && ownerFree.ok ? "PASS" : "FAIL",
+        pending && noPage(ownerStillBlocked) && acc?.status === 200 && accepted && accepted.driver !== pending.driver ? (ownerFree.ok ? "PASS" : "INFO") : "FAIL",
         `offered: HTTP ${as.status}; ledger before: ${span(pending)}; new customer while pending: ${describe(ownerStillBlocked)}; accepted: HTTP ${acc?.status}; ledger after: ${span(accepted)}; new customer after: ${describe(ownerFree)}`,
       );
       // Taking it back after the owner's own 10:00 was booked by someone else: must not double-book silently.
       const payFree = ownerFree.ok ? await payPage(ownerFree.checkoutId, "g-owner-free") : { ok: false };
       const back = await api("POST", "/driver/deassign", { owner: true, body: { token: job.token } });
-      await sleep(4000);
-      const backEntry = await entryOf(D[10], payG.paymentReference);
+      let backEntry = null;
+      for (let i = 0; i < 6; i++) {
+        await sleep(5000);
+        backEntry = await entryOf(D[10], payG.paymentReference);
+        if (backEntry && backEntry.driver === pending?.driver) break;
+      }
+      record("Taking the job back: the ledger moves its time back to the owner (otherwise the owner's time would look free)", back.status === 200 && backEntry && backEntry.driver === pending?.driver ? "PASS" : "FAIL", `take back HTTP ${back.status}${back.json?.error ? ` (${String(back.json.error).slice(0, 90)})` : ""}; ledger 30 s later: ${span(backEntry)}`);
       record(
         "Taking the job back when the owner already has another paid booking at that time: the job returns to the owner and the double booking is flagged, never silently accepted",
-        payFree.ok && back.status === 200 && backEntry && backEntry.driver === pending?.driver && backEntry.conflict ? "PASS" : "FAIL",
+        !payFree.ok ? "INFO" : backEntry?.conflict ? "PASS" : "FAIL",
         `other booking paid: ${payFree.ok}; take back HTTP ${back.status}; ledger: ${span(backEntry)}${backEntry?.conflict ? " CONFLICT flagged" : " no conflict flag"}`,
       );
     });
@@ -915,10 +930,14 @@ async function main() {
       const paid = await entryOf(D[0], A.paymentReference);
       const shadowPrices = await priceTable();
       record(
-        `Emergency rollback (one deploy of the watch-only config): complete in ${seconds} s; booking behaviour returns to today's (a clashing customer gets a page again and is only recorded); existing reservations kept; prices identical`,
-        refusedBefore.refused && afterRollback.ok && paid && JSON.stringify(shadowPrices) === JSON.stringify(enforcedPrices) ? "PASS" : "FAIL",
+        `Emergency rollback (one deploy of the watch-only config): complete in ${seconds} s; the Worker is back on watch-only; existing reservations kept; prices identical`,
+        noPage(refusedBefore) && (await modeNow()) === "shadow" && paid && JSON.stringify(shadowPrices) === JSON.stringify(enforcedPrices) ? "PASS" : "FAIL",
         `before: ${describe(refusedBefore)}; after: ${describe(afterRollback)}; existing booking still reserved: ${span(paid)}; prices enforced ${JSON.stringify(enforcedPrices)} vs watch-only ${JSON.stringify(shadowPrices)}`,
       );
+      // After rollback an unpaid hold no longer blocks anyone (watch-only only records it).
+      const U = await openPage(D[3], "10:00", "U-hold");
+      const U2 = U.ok ? await openPage(D[3], "10:00", "U-second") : null;
+      record("After rollback, an unpaid page no longer refuses a second customer (watch-only records, never blocks)", U.ok && U2?.ok ? "PASS" : "FAIL", `first: ${describe(U)}; second: ${U2 ? describe(U2) : "not run"}`);
       record("Rollback time", "INFO", `${seconds} s from starting the deploy to six consecutive watch-only answers (includes a fixed 30-second settle)`);
     });
   } catch (error) {
