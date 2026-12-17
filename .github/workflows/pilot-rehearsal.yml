@@ -1,8 +1,9 @@
 name: Belfast–Dublin pilot rehearsal (isolated staging, never merged)
 
 # Smart Journey Belfast–Dublin PILOT rehearsal. Colin asked on 17 Dec 2026 (06:03 UK) for the remaining staging
-# tests of PR #1218. ISOLATED staging Worker only, fictional bookings and Stripe TEST payments. Code under test:
-# PR #1218's head. Configs: enforce WITH customer offers allowed (staging only) and plain watch-only without offers.
+# tests of PR #1218, and on 17 Dec (22:38 UK) for the complete rehearsal to be repeated with both fixes together.
+# ISOLATED staging Worker only, fictional bookings and Stripe TEST payments. Code under test: PR #1218's head with
+# #1226 (reservation length) and #1227 (emergency stop kept in the reservation ledger) merged in. Configs: enforce WITH customer offers allowed (staging only) and plain watch-only without offers.
 # Staging is always left on plain watch-only, offers unset, at the end. The live Worker, the live site and live
 # bookings are never touched. This branch is never merged.
 on:
@@ -44,6 +45,9 @@ jobs:
           npx tsx scripts/check-smart-journey-stage2c.ts
           npx tsx scripts/check-enforcement-fixes.ts
           npx tsx scripts/check-smart-journey-pilot.ts
+          npx tsx scripts/check-booking-reservations-do.ts
+          npx tsx scripts/check-reservation-length.ts
+          npx tsx scripts/check-pilot-emergency-stop.ts
       - name: Staging configs (enforce with offers allowed, watch-only without offers)
         env:
           BESPOKE_PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
@@ -51,7 +55,7 @@ jobs:
           set -euo pipefail
           for address in $(printf '%s' "${BESPOKE_PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do
             echo "::add-mask::$address"
-            for i in $(seq 1 40); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
+            for i in $(seq 1 80); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
           done
           node scripts/bespoke-preview-prepare.mjs > /dev/null
           node -e '
@@ -61,7 +65,7 @@ jobs:
             let t = fs.readFileSync(dir + process.env.WRANGLER_CONFIG, "utf8");
             t = t.replace(/^(STRIPE_TEST_EMAILS|PREVIEW_EMAIL_ALLOWLIST) = "([^"]*)"$/gm, (m, k, v) => {
               const base = v.split(",").map((e) => e.trim()).filter(Boolean);
-              const extra = base.flatMap((e) => { const [u, d] = e.split("@"); return d ? Array.from({ length: 40 }, (_, i) => `${u}+wo${i + 1}@${d}`) : []; });
+              const extra = base.flatMap((e) => { const [u, d] = e.split("@"); return d ? Array.from({ length: 80 }, (_, i) => `${u}+wo${i + 1}@${d}`) : []; });
               return `${k} = "${[...base, ...extra].join(",")}"`;
             });
             if (!/^BOOKING_RESERVATIONS_MODE = "enforce"$/m.test(t)) fail("the staging config is not the one this rehearsal was written for");
@@ -111,11 +115,13 @@ jobs:
           PREVIEW_WORKER_URL: ${{ steps.deploy.outputs.url }}
           PREVIEW_OWNER_KEY: ${{ secrets.BESPOKE_PREVIEW_OWNER_KEY }}
           PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
+          # The emergency-stop burst needs more fictional customers than the 40 allowed before (+wo1..+wo80).
+          PREVIEW_TEST_ADDRESSES: "80"
           SJ_SHOTS: shots/pilot
         run: |
           for address in $(printf '%s' "${PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do
             echo "::add-mask::$address"
-            for i in $(seq 1 40); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
+            for i in $(seq 1 80); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
           done
           node scripts/preview-pilot-rehearsal-e2e.mjs
       - name: Screenshots (fictional customers only)
