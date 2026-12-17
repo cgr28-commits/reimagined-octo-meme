@@ -11,7 +11,7 @@ const BENEFITS: ReadonlyArray<{ title: string; text: string; icon: LucideIcon }>
   { title: "60 mins free airport waiting", text: "Up to 60 minutes' free waiting on airport pickups.", icon: Clock },
   { title: "Free cancellation up to 24 hrs", text: "Full refund if you cancel at least 24 hours before pickup.", icon: CalendarCheck },
   { title: "Driver assigned in advance", text: "We email your driver and vehicle details before pickup.", icon: UserRoundCheck },
-  { title: "Optional live location sharing", text: "Your driver can share their live location with you on WhatsApp.", icon: MapPin },
+  { title: "Optional driver tracking", text: "See your driver’s live location if they choose to share it.", icon: MapPin },
 ];
 
 export default function DesktopQuoteBenefits() {
