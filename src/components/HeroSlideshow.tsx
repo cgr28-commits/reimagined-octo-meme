@@ -84,10 +84,11 @@ type Props = {
   homepageQuickPicks?: boolean;
   /** Page-specific quote card title (e.g. "Events & Concerts"). */
   quoteCardTitle?: string;
-  /** Which quote benefits to show. Omit for the general airport set (homepage, guides, towns). */
+  /**
+   * Which quote benefits to show before the customer chooses a journey. Omit to follow the prefilled
+   * airport, or the general set when nothing is prefilled (homepage, town pages).
+   */
   benefits?: JourneyBenefitType;
-  /** Benefits to show instead when the page is opened with ?from=airport. */
-  benefitsFromAirport?: JourneyBenefitType;
   /** Subtle links to the matching journey pages, directly under the quote introduction. */
   journeyLinks?: readonly JourneyLink[];
 };
@@ -122,8 +123,10 @@ const HOMEPAGE_INTRO =
  * Tablet keeps the Belfast International photograph. Desktop uses a static navy
  * gradient; phones retain their existing navy background.
  */
-export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, heroBackground, heroImageSrc, design3TownHero = false, design3HeroImageUrl, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits = "general", benefitsFromAirport, journeyLinks }: Props = {}) {
+export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, heroBackground, heroImageSrc, design3TownHero = false, design3HeroImageUrl, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
   const introText = intro ?? HOMEPAGE_INTRO;
+  const benefitType: JourneyBenefitType =
+    benefits ?? (!journey?.airportCode ? "general" : journey.direction === "from-airport" ? "airport-collection" : "airport-departure");
   // Homepage only: split after the first sentence so phones can show the short version.
   const introSplit = intro ? null : /^([\s\S]+?[.!?])\s+([\s\S]+)$/.exec(introText);
   const introLead = introSplit ? introSplit[1] : introText;
@@ -140,7 +143,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
         } as CSSProperties)
       : undefined;
   return (
-    <JourneyBenefitsProvider type={benefits} fromAirportType={benefitsFromAirport}>
+    <JourneyBenefitsProvider type={benefitType}>
     <section
       data-desktop-roomy={desktopRoomy ? "" : undefined}
       // Every page with this hero: two-column quote layout on desktops 1200px+ (desktop-home-twocolumn.css).

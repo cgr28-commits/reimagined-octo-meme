@@ -22,7 +22,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       "Book a private taxi from Newtownabbey to Belfast International Airport. Fixed-price airport transfers, flight monitoring and secure online booking.",
     intro:
       "My Airport Taxi NI provides pre-booked private transfers between Newtownabbey and Belfast International Airport (Aldergrove). This is the holiday and long-haul terminal most Newtownabbey families fly from, and the M2 from Sandyknowes is the corridor we use day in, day out. You enter your Glengormley, Jordanstown, Mallusk or town address in the quote box, with your date and time of travel, passengers and suitcases — the airport is already selected — and the existing calculator returns the fixed price for that street. A driver is reserved for your pickup time, so you are not relying on a local taxi being free before a 06:00 check-in. Share your flight number if we are collecting you on the way back; we monitor arrivals where possible and airport pickups include complimentary waiting. WhatsApp is available if you need to confirm the meeting point or a suitcase count. Returns can be added on the same form when you want both legs booked together.",
-    journeyInfo: `Most Newtownabbey departures join the M2 at Sandyknowes and continue onto the M22 towards Aldergrove. ${TRAFFIC}`,
+    journeyInfo: `Most Newtownabbey departures join the M2 at Sandyknowes, then take the A57 to Aldergrove. ${TRAFFIC}`,
     goingToAirport:
       "We collect door to door from your home, hotel or workplace in Newtownabbey and drive you to Belfast International. Book in advance so the pickup time can sit ahead of your check-in, especially on Friday holiday peaks when the M2 is busier. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
     fromAirport:
@@ -38,7 +38,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       },
       {
         question: "How long does Newtownabbey to Belfast International take?",
-        answer: "Most departures join the M2 at Sandyknowes and continue onto the M22. Enter the pickup in the quote box for the mapped time from that street. Weekday mornings can stack back from Fortwilliam. Journey times are approximate and can vary depending on traffic and time of day.",
+        answer: "Most departures join the M2 at Sandyknowes, then take the A57. Enter the pickup in the quote box for the mapped time from that street. Weekday mornings can stack back from Fortwilliam. Journey times are approximate and can vary depending on traffic and time of day.",
       },
       {
         question: "Can I book a return airport transfer?",
@@ -174,7 +174,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       "Book a Carrickfergus to Belfast International Airport taxi. Fixed-price private transfer with online booking and flight monitoring.",
     intro:
       "Carrickfergus to Belfast International is an inland run once you leave the harbour: most bookings join the A8 or cut to the M2 rather than staying on the coast all the way. My Airport Taxi NI pre-books that journey so an early Aldergrove flight is not left to a town-centre taxi that may already be on a school run. The quote on this page has Belfast International selected; you enter the Marine Highway, Greenisland or estate address, your travel date, time, passengers and suitcases, and receive the fixed price. We collect door to door from homes and harbour hotels. Share a flight number for the inbound collection and we monitor landing time where possible. Complimentary waiting applies to airport pickups. Add a return if you want Carrickfergus collection arranged for the way back as well.",
-    journeyInfo: `Typical Carrickfergus to Aldergrove paths use the A2 then the M2/M22, or the A8 inland depending on traffic. ${TRAFFIC}`,
+    journeyInfo: `Typical Carrickfergus to Aldergrove paths use the A2, then the M2 and A57, or the A8 inland depending on traffic. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door pickup from your Carrickfergus address, reserved in advance so you have time for check-in at Belfast International. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
     fromAirport:
@@ -190,7 +190,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       },
       {
         question: "How long does Carrickfergus to Aldergrove take?",
-        answer: "Typical paths use the A2 then the M2/M22, or the A8 inland depending on traffic. Enter the pickup in the quote box for the mapped time. Journey times are approximate and can vary depending on traffic and time of day.",
+        answer: "Typical paths use the A2, then the M2 and A57, or the A8 inland depending on traffic. Enter the pickup in the quote box for the mapped time. Journey times are approximate and can vary depending on traffic and time of day.",
       },
       {
         question: "Can I book a return to Carrickfergus?",
@@ -471,10 +471,10 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     title: "Lisburn to Belfast International Airport Taxi",
     h1: "Lisburn to Belfast International Airport Taxi",
     metaDescription:
-      "Lisburn to Belfast International Airport taxi. Fixed-price M1/M2 private transfer with flight monitoring and secure online booking.",
+      "Lisburn to Belfast International Airport taxi. Fixed-price M1 and A26 private transfer with flight monitoring and secure online booking.",
     intro:
-      "Lisburn to Belfast International usually starts on the M1 and crosses to the M2/M22 for Aldergrove. My Airport Taxi NI pre-books that corridor from homes, hotels and businesses around Lisburn, Sprucefield, Hillsborough, Lambeg and Hilden. The quote on this page already has Belfast International selected; you enter the pickup street, travel date, time, passengers and suitcases, and the calculator returns the fixed price. Friday holiday traffic on the M1 is the main reason we do not treat this as a casual local taxi job. Share a flight number for the inbound collection. Complimentary waiting applies to airport pickups. A return can be added if you want the Lisburn drop-off reserved on the way back. WhatsApp is available if a hotel needs a named entrance. Use the mapped distance in the quote rather than assuming every BT27 address is the same run from Sprucefield.",
-    journeyInfo: `Lisburn to Aldergrove typically uses the M1 then the M2/M22. ${TRAFFIC}`,
+      "Lisburn to Belfast International usually follows the M1 to the Moira junction, then the A26 north to Aldergrove. My Airport Taxi NI pre-books that corridor from homes, hotels and businesses around Lisburn, Sprucefield, Hillsborough, Lambeg and Hilden. The quote on this page already has Belfast International selected; you enter the pickup street, travel date, time, passengers and suitcases, and the calculator returns the fixed price. Friday holiday traffic on the M1 is the main reason we do not treat this as a casual local taxi job. Share a flight number for the inbound collection. Complimentary waiting applies to airport pickups. A return can be added if you want the Lisburn drop-off reserved on the way back. WhatsApp is available if a hotel needs a named entrance. Use the mapped distance in the quote rather than assuming every BT27 address is the same run from Sprucefield.",
+    journeyInfo: `Lisburn to Aldergrove typically uses the M1 to the Moira junction, then the A26 north. ${TRAFFIC}`,
     goingToAirport:
       "Door-to-door collection from your Lisburn-area address, booked ahead of check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
     fromAirport:
@@ -490,7 +490,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       },
       {
         question: "How long does Lisburn to Aldergrove take?",
-        answer: "Typical routing is the M1 then the M2/M22. Friday holiday traffic on the M1 is why the quote box maps the time from your street rather than a single Lisburn figure. Journey times are approximate and can vary depending on traffic and time of day.",
+        answer: "Typical routing is the M1 to the Moira junction, then the A26 north. Friday holiday traffic on the M1 is why the quote box maps the time from your street rather than a single Lisburn figure. Journey times are approximate and can vary depending on traffic and time of day.",
       },
       {
         question: "Can I book a return to Lisburn?",
@@ -524,7 +524,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Lisburn to Belfast City Airport taxi. Fixed-price private transfer via the M1 and Westlink, with flight monitoring on airport pickups.",
     intro:
-      "Belfast City Airport from Lisburn is a city-corridor job: M1, Westlink, M3 and the Sydenham Bypass, not the Aldergrove M22. My Airport Taxi NI books it as a reserved private transfer because that box of roads is exactly where peak traffic sits. This page preselects City Airport. Enter your Lisburn, Lambeg, Dunmurry or Hillsborough street and the existing calculator prices the pin. Business and short-haul flights are the usual reason for this route. Inbound collections use flight monitoring and complimentary waiting. If you are flying from Belfast International or Dublin, open those Lisburn pages instead so the quote starts on the correct airport. WhatsApp is available if a hotel or office pickup needs a named entrance rather than a postcode drop on the Lisburn Road.",
+      "Belfast City Airport from Lisburn is a city-corridor job: M1, Westlink, M3 and the Sydenham Bypass, not the A26 to Aldergrove. My Airport Taxi NI books it as a reserved private transfer because that box of roads is exactly where peak traffic sits. This page preselects City Airport. Enter your Lisburn, Lambeg, Dunmurry or Hillsborough street and the existing calculator prices the pin. Business and short-haul flights are the usual reason for this route. Inbound collections use flight monitoring and complimentary waiting. If you are flying from Belfast International or Dublin, open those Lisburn pages instead so the quote starts on the correct airport. WhatsApp is available if a hotel or office pickup needs a named entrance rather than a postcode drop on the Lisburn Road.",
     journeyInfo: `Lisburn to City Airport typically uses the M1 / Westlink / M3 rather than the M22. ${TRAFFIC}`,
     goingToAirport:
       "We collect door to door and take you to Belfast City Airport. Book with a check-in buffer that allows for Westlink traffic. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
@@ -541,7 +541,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       },
       {
         question: "How long does Lisburn to City Airport take?",
-        answer: "This uses the M1 / Westlink / M3 rather than the M22. The quote box shows the typical time for your street. The Westlink is the usual peak pinch point. Journey times are approximate and can vary depending on traffic and time of day.",
+        answer: "This uses the M1 / Westlink / M3 rather than the A26. The quote box shows the typical time for your street. The Westlink is the usual peak pinch point. Journey times are approximate and can vary depending on traffic and time of day.",
       },
       {
         question: "Can I book a return?",
@@ -777,8 +777,8 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Book a private taxi from Holywood to Belfast International Airport. Fixed-price transfer from Cultra, Seahill or the town with online booking.",
     intro:
-      "A Holywood to Belfast International Airport taxi is the westbound motorway job from the North Down A2: you leave Cultra, Craigavad, Seahill or the town, pass the Harbour Estate, and join the M3/M2 toward Aldergrove. It is not the short City Airport hop Holywood residents know well — International sits on the far side of the city, so the reserved pickup time matters more than a quiet Sunday guess. My Airport Taxi NI quotes a fixed price from your exact street, not a rank estimate from High Street. Enter the address in the box on this page; Belfast International is already selected. Travelling from Belfast International Airport to Holywood? Book the collection here with your flight number. We monitor inbound flights where possible and include complimentary waiting on airport pickups. Add a return when you want both legs on one booking. WhatsApp is available if the plan changes after you pay.",
-    journeyInfo: `Typical routing uses the A2 into Belfast, then the M3 and M2 west toward the airport. An incident at Sydenham or Sandyknowes can add time that is not obvious when you set an alarm in Holywood. ${TRAFFIC}`,
+      "A Holywood to Belfast International Airport taxi is the cross-Belfast motorway job from the North Down A2: you leave Cultra, Craigavad, Seahill or the town, pass the Harbour Estate, and join the M3/M2 toward Aldergrove. It is not the short City Airport hop Holywood residents know well — International sits on the far side of the city, so the reserved pickup time matters more than a quiet Sunday guess. My Airport Taxi NI quotes a fixed price from your exact street, not a rank estimate from High Street. Enter the address in the box on this page; Belfast International is already selected. Travelling from Belfast International Airport to Holywood? Book the collection here with your flight number. We monitor inbound flights where possible and include complimentary waiting on airport pickups. Add a return when you want both legs on one booking. WhatsApp is available if the plan changes after you pay.",
+    journeyInfo: `Typical routing uses the A2 into Belfast, then the M3, the M2 north and the A57 to the airport. An incident at Sydenham or Sandyknowes can add time that is not obvious when you set an alarm in Holywood. ${TRAFFIC}`,
     goingToAirport:
       "We collect door to door from Holywood, Cultra, Seahill or Craigavad and drive you to Belfast International. Book ahead of check-in — this is the long Belfast-side of the city, not the City Airport hop. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
     fromAirport:
@@ -794,7 +794,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       },
       {
         question: "How long does Holywood to Belfast International take?",
-        answer: "Typical routing uses the A2 into Belfast, then the M3 and M2 west. An incident at Sydenham or Sandyknowes can add time that is not obvious when you set an alarm in Holywood. Enter the street in the quote box. Journey times are approximate and can vary depending on traffic and time of day.",
+        answer: "Typical routing uses the A2 into Belfast, then the M3, the M2 north and the A57. An incident at Sydenham or Sandyknowes can add time that is not obvious when you set an alarm in Holywood. Enter the street in the quote box. Journey times are approximate and can vary depending on traffic and time of day.",
       },
       {
         question: "Can I book Belfast International Airport back to Holywood?",
@@ -1227,8 +1227,8 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Book a private taxi from Larne to Belfast International Airport. Fixed-price A8/M2 transfer from Glynn, Islandmagee or the harbour town.",
     intro:
-      "Larne to Belfast International Airport leaves the ferry port and the lough, joins the A8, then turns west on the M2 toward Aldergrove. It is a cross-country shape — harbour town to inland airport — which is why Glynn, Magheramorne, Islandmagee and Ballygally collections need the extra coastal minutes before you even reach the dual carriageway. My Airport Taxi NI quotes a fixed price from your address, travel date, time, passengers and suitcases; Belfast International is already selected. Travelling from Belfast International Airport to Larne? Book the inbound on this page with your flight number. We monitor inbound flights where possible and include complimentary waiting on airport pickups. Harbour hotels and Islandmagee lanes should be named, not listed as “Larne”. WhatsApp is available if a sailing or flight time moves. Add a return when you want both legs reserved together.",
-    journeyInfo: `A8 to the M2, then west to the airport, is the usual line. An incident at the A8/M2 join is the delay that does not show on a Larne harbour webcam. ${TRAFFIC}`,
+      "Larne to Belfast International Airport leaves the ferry port and the lough, joins the A8, then the M2 and A57 toward Aldergrove. It is a cross-country shape — harbour town to inland airport — which is why Glynn, Magheramorne, Islandmagee and Ballygally collections need the extra coastal minutes before you even reach the dual carriageway. My Airport Taxi NI quotes a fixed price from your address, travel date, time, passengers and suitcases; Belfast International is already selected. Travelling from Belfast International Airport to Larne? Book the inbound on this page with your flight number. We monitor inbound flights where possible and include complimentary waiting on airport pickups. Harbour hotels and Islandmagee lanes should be named, not listed as “Larne”. WhatsApp is available if a sailing or flight time moves. Add a return when you want both legs reserved together.",
+    journeyInfo: `A8 to the M2, then the A57 to the airport, is the usual line. An incident at the A8/M2 join is the delay that does not show on a Larne harbour webcam. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Larne, Glynn, Islandmagee or Ballygally and drive you to Belfast International. Book so the coastal lanes are in the diary before the A8. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
     fromAirport:
@@ -1244,7 +1244,7 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
       },
       {
         question: "How long does Larne to Belfast International take?",
-        answer: "A8 to the M2, then west to the airport, is the usual line. An incident at the A8/M2 join is the delay that does not show on a Larne harbour webcam. The quote box maps the time from your street. Journey times are approximate and can vary depending on traffic and time of day.",
+        answer: "A8 to the M2, then the A57 to the airport, is the usual line. An incident at the A8/M2 join is the delay that does not show on a Larne harbour webcam. The quote box maps the time from your street. Journey times are approximate and can vary depending on traffic and time of day.",
       },
       {
         question: "Can I book Belfast International Airport back to Larne?",
@@ -1377,10 +1377,10 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     metaDescription:
       "Book a private taxi from Newry to Belfast International Airport. Fixed-price A1/M1 transfer from Warrenpoint, Bessbrook or the city.",
     intro:
-      "Newry to Belfast International Airport is the northbound A1 job that then swings west: you leave the city, Warrenpoint, Rostrevor, Bessbrook or Camlough, run toward Lisburn, and join the M1/M2 for Aldergrove. Newry customers often think Dublin first; International is the Belfast long-haul alternative when the ticket is out of Aldergrove rather than Terminal 1. My Airport Taxi NI quotes a fixed price from your exact street; Belfast International is already selected. Travelling from Belfast International Airport to Newry? Book the collection on this page with your flight number. We monitor inbound flights where possible and include complimentary waiting on airport pickups. Hilltown and Rostrevor add Mournes lanes before the A1 — include those names. WhatsApp is available if you need to reach us. Add a return when you want both legs on one booking.",
-    journeyInfo: `A1 north, then the M1/M2 west to the airport, is the usual line. A queue at Sprucefield can add time after a clear run out of Newry. ${TRAFFIC}`,
+      "Newry to Belfast International Airport is the northbound A1 job that then swings west: you leave the city, Warrenpoint, Rostrevor, Bessbrook or Camlough, run toward Lisburn, then use the M1 to the Moira junction and the A26 north to Aldergrove. Newry customers often think Dublin first; International is the Belfast long-haul alternative when the ticket is out of Aldergrove rather than Terminal 1. My Airport Taxi NI quotes a fixed price from your exact street; Belfast International is already selected. Travelling from Belfast International Airport to Newry? Book the collection on this page with your flight number. We monitor inbound flights where possible and include complimentary waiting on airport pickups. Hilltown and Rostrevor add Mournes lanes before the A1 — include those names. WhatsApp is available if you need to reach us. Add a return when you want both legs on one booking.",
+    journeyInfo: `A1 north, the M1 to the Moira junction, then the A26 north to the airport, is the usual line. A queue at Sprucefield can add time after a clear run out of Newry. ${TRAFFIC}`,
     goingToAirport:
-      "We collect from Newry, Warrenpoint, Bessbrook or Camlough and drive you to Belfast International. Book so the northbound A1 and the westbound M1/M2 sit ahead of check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
+      "We collect from Newry, Warrenpoint, Bessbrook or Camlough and drive you to Belfast International. Book so the A1, M1 and A26 sit ahead of check-in. Express Drop-Off and the applicable airport access charge are included in your fixed fare.",
     fromAirport:
       "Travelling from Belfast International Airport to Newry is booked on this page. Add the flight number so we can monitor landing time. After arrivals, use the private-hire pickup point in the booking. Airport pickups include up to 60 minutes complimentary waiting.",
     whyBookIntro:
@@ -1390,11 +1390,11 @@ export const TRANSFER_ROUTE_CONTENT: TransferRouteContent[] = [
     faqs: [
       {
         question: "How much is a taxi from Newry to Belfast International Airport?",
-        answer: "Enter your Newry, Warrenpoint, Bessbrook or Camlough address, travel date, time, passengers and suitcases in the quote tool for the price to Belfast International. This is the northbound A1 then west on the M1/M2 — not a Dublin job pointed the wrong way — so we quote the street rather than one city fare.",
+        answer: "Enter your Newry, Warrenpoint, Bessbrook or Camlough address, travel date, time, passengers and suitcases in the quote tool for the price to Belfast International. This is the northbound A1, then the M1 and A26 — not a Dublin job pointed the wrong way — so we quote the street rather than one city fare.",
       },
       {
         question: "How long does Newry to Belfast International take?",
-        answer: "A1 north, then the M1/M2 west, is the usual line. A queue at Sprucefield can add time after a clear run out of Newry. Enter the address in the quote box. Journey times are approximate and can vary depending on traffic and time of day.",
+        answer: "A1 north, the M1 to the Moira junction, then the A26 north, is the usual line. A queue at Sprucefield can add time after a clear run out of Newry. Enter the address in the quote box. Journey times are approximate and can vary depending on traffic and time of day.",
       },
       {
         question: "Can I book Belfast International Airport back to Newry?",

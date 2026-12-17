@@ -15,13 +15,14 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { openedFromAirport } from "@/components/FromAirportText";
 import {
   JOURNEY_BENEFIT_TEXT,
   JOURNEY_BENEFITS,
+  journeyBenefitTypeFor,
   type JourneyBenefitId,
   type JourneyBenefitType,
 } from "@/lib/journey-benefits";
+import { detectAirportCodeFromPlace, type SelectedPlace } from "@/lib/selected-place";
 
 const ICONS: Record<JourneyBenefitId, LucideIcon> = {
   fixed: Tag,
@@ -38,37 +39,44 @@ const ICONS: Record<JourneyBenefitId, LucideIcon> = {
 };
 
 const JourneyBenefitsContext = createContext<JourneyBenefitType>("general");
+const ReportJourneyContext = createContext<(type: JourneyBenefitType | null) => void>(() => {});
 
 /**
- * Tells the benefit lists around the calculator which journey the page is about. A context, so
- * the compact list inside the quote form gets it without any change to the calculator itself.
+ * Tells the benefit lists around the calculator which journey they are about: the page's own type
+ * first, then whatever the customer has chosen. A context, so the lists outside and inside the quote
+ * form stay in step without any change to the calculator itself.
  */
-export function JourneyBenefitsProvider({
-  type,
-  fromAirportType,
-  children,
-}: {
-  type: JourneyBenefitType;
-  /** Town-to-airport pages opened with ?from=airport (the heading swaps the same way). */
-  fromAirportType?: JourneyBenefitType;
-  children: ReactNode;
-}) {
-  const [swap, setSwap] = useState(false);
-  useEffect(() => {
-    if (fromAirportType && openedFromAirport()) setSwap(true);
-  }, [fromAirportType]);
+export function JourneyBenefitsProvider({ type, children }: { type: JourneyBenefitType; children: ReactNode }) {
+  const [chosen, setChosen] = useState<JourneyBenefitType | null>(null);
   return (
-    <JourneyBenefitsContext.Provider value={swap && fromAirportType ? fromAirportType : type}>
-      {children}
-    </JourneyBenefitsContext.Provider>
+    <ReportJourneyContext.Provider value={setChosen}>
+      <JourneyBenefitsContext.Provider value={chosen ?? type}>{children}</JourneyBenefitsContext.Provider>
+    </ReportJourneyContext.Provider>
   );
+}
+
+const isGrandCentral = (place: SelectedPlace | null) =>
+  Boolean(place && /grand central station/i.test([place.placeName, place.displayAddress, place.formattedAddress].join(" ")));
+
+/** Quote form: keeps the benefits in step with the chosen pickup and drop-off. */
+export function useReportJourney(pickup: SelectedPlace | null, dropoff: SelectedPlace | null, returnJourney: boolean) {
+  const report = useContext(ReportJourneyContext);
+  const type = journeyBenefitTypeFor({
+    hasPickup: Boolean(pickup),
+    hasDropoff: Boolean(dropoff),
+    pickupIsAirport: Boolean(pickup && detectAirportCodeFromPlace(pickup)),
+    dropoffIsAirport: Boolean(dropoff && detectAirportCodeFromPlace(dropoff)),
+    includesStation: isGrandCentral(pickup) || isGrandCentral(dropoff),
+    returnJourney,
+  });
+  useEffect(() => report(type), [report, type]);
 }
 
 /** The benefits for this page: six on desktop, four in the compact row. */
 export function useJourneyBenefits(size: "desktop" | "compact") {
   const type = useContext(JourneyBenefitsContext);
   return JOURNEY_BENEFITS[type][size].map((id) => {
-    const copy = JOURNEY_BENEFIT_TEXT[id];
-    return { id, icon: ICONS[id], label: (size === "compact" && copy.compactTitle) || copy.title, text: copy.text };
+    const { title: label, text } = JOURNEY_BENEFIT_TEXT[id];
+    return { id, icon: ICONS[id], label, text };
   });
 }

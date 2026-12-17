@@ -268,8 +268,8 @@ export default async function AirportTransferPage({ params }: Props) {
               <div>
                 <h2 className="text-lg font-bold text-white">Aldergrove Airport pickups and where to meet your driver</h2>
                 <p className="mt-3 text-sm leading-relaxed text-white/70">
-                  Free pickups are from the Long Stay car park. If you would rather be collected beside the terminal,
-                  choose Express Pick-Up in the quote and the airport&apos;s charge is included in your fixed price.
+                  There is no airport pickup charge when your driver meets you at the Long Stay car park. If you would
+                  rather be collected beside the terminal, choose Express Pick-Up in the quote and the airport&apos;s charge is included in your fixed price.
                   Collect your luggage first, then follow the collection instructions in your booking confirmation.
                   Business Class airport pickups include Meet &amp; Greet with a name board in arrivals.
                 </p>
@@ -289,13 +289,13 @@ export default async function AirportTransferPage({ params }: Props) {
                   Early departures are a regular part of this route. Book ahead and enter the time you want to be
                   collected, not your flight departure time. Work back from your airline&apos;s check-in and bag-drop
                   times, then allow around 30 minutes from Belfast city centre in normal traffic and longer from towns
-                  further out. The M2 and M22 are busiest at morning and evening peak times.
+                  further out. The M2 and A57 are busiest at morning and evening peak times.
                 </p>
               </div>
               <div>
                 <h2 className="text-lg font-bold text-white">Belfast city centre to Belfast International Airport</h2>
                 <p className="mt-3 text-sm leading-relaxed text-white/70">
-                  Aldergrove is north-west of the city, and the usual line is the M2 and the A57. We run it in both
+                  Aldergrove is north-west of the city, and the usual line is the M2, then the A57 from the Templepatrick junction. We run it in both
                   directions for city-centre hotels, offices and homes. Arriving by train or coach first? We can collect
                   you for the airport from <Link href="/belfast-grand-central-station-taxi/" className="text-emerald underline underline-offset-4">Belfast Grand Central Station</Link> too.
                 </p>
@@ -313,8 +313,8 @@ export default async function AirportTransferPage({ params }: Props) {
                 <p className="mt-3 text-sm leading-relaxed text-white/70">
                   Enter your pickup and destination, travel date, time, passengers and suitcases, then choose
                   “Get My Fixed Price”. You see the total for each suitable vehicle before you book. The breakdown shows
-                  any airport access charge separately, and it is already included in the total. Where a free pickup or
-                  drop-off area is offered, choosing it removes the Express charge. Read more about{" "}
+                  any airport access charge separately, and it is already included in the total. Where the quote
+                  offers an area with no airport charge, choosing it removes the Express charge. Read more about{" "}
                   <Link href="/airport-transfer-prices/" className="text-emerald underline underline-offset-4">how airport transfer prices work</Link>.
                 </p>
               </div>

@@ -4,7 +4,7 @@ import ReturnDiscountBadge from "@/components/ReturnDiscountBadge";
 import { useState, type ReactNode } from "react";
 import { UserRound, BriefcaseBusiness, ArrowDownUp, Minus, Plus, Check } from "lucide-react";
 import AddressInput from "@/components/AddressInput";
-import { useJourneyBenefits } from "@/components/JourneyBenefits";
+import { useJourneyBenefits, useReportJourney } from "@/components/JourneyBenefits";
 import QuoteHelpContact from "@/components/QuoteHelpContact";
 import { fetchWorkerReverseGeocode } from "@/lib/addresses-api";
 import {
@@ -366,6 +366,7 @@ export default function HomepageQuoteFields({
   formResetKey,
   quoteFormActive = true,
 }: HomepageQuoteFieldsProps) {
+  useReportJourney(pickupConfirmedPlace, dropoffConfirmedPlace, journeyMode === "return");
   const compactBenefits = useJourneyBenefits("compact");
   const [gpsBusy, setGpsBusy] = useState(false);
   const [gpsMessage, setGpsMessage] = useState("");

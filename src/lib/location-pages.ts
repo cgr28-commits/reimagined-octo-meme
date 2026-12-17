@@ -92,7 +92,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       "Book online 24/7, including early-morning and late-night transfers",
     ],
     localTips: [
-      "For departures, allow extra time for the M2/M22 corridor in peak morning traffic — we’ll quote a pickup time that suits your flight.",
+      "For departures, allow extra time for the M2 and A57 in peak morning traffic when you choose your pickup time.",
       "For an airport collection, follow the meeting point confirmed for your booking. Read your driver’s instructions before leaving the terminal; do not assume a different car park or the airport taxi rank is your collection point.",
       "Spacious private transfers are ideal for family holidays with multiple standard suitcases (23kg) from BFS.",
       "For an airport collection, use “Swap pickup and drop-off” to put the airport in Pickup location, then enter your destination in Drop-off location and choose the matching address suggestion. Add your travel date, flight arrival time, passengers and suitcases, then choose “Get My Fixed Price”. Add your flight number when completing the booking.",
@@ -132,12 +132,12 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "Is the airport drop-off or pick-up charge included?",
         answer:
-          "Yes. Your fixed quote includes the applicable Express Drop-Off or Express Pick-Up charge at Belfast International. Where the airport offers a designated free drop-off or pick-up area, the quote lets you choose that instead and the Express charge is removed from your total.",
+          "Yes. Your fixed quote includes the applicable Express Drop-Off or Express Pick-Up charge at Belfast International. Where there is an area with no airport charge, the quote lets you choose that instead and the Express charge is removed from your total.",
       },
       {
         question: "Where will my driver meet me at Belfast International Airport?",
         answer:
-          "Free pickups are from the Long Stay car park. If you would rather be collected right beside the terminal, choose the Express Pick-Up option in the quote and the airport's charge is included in your fixed price. Your booking confirmation gives the exact collection point and your driver contacts you on the day. Business Class pickups include Meet & Greet with a name board in arrivals. Please follow the instructions for your booking rather than heading to the public taxi rank.",
+          "There is no airport pickup charge when your driver meets you at the Long Stay car park. If you would rather be collected right beside the terminal, choose the Express Pick-Up option in the quote and the airport's charge is included in your fixed price. Your booking confirmation gives the exact collection point and your driver contacts you on the day. Business Class pickups include Meet & Greet with a name board in arrivals. Please follow the instructions for your booking rather than heading to the public taxi rank.",
       },
       {
         question: "Is Belfast International the same as Belfast Airport?",
@@ -157,12 +157,12 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
       {
         question: "Do you cover early-morning flights from Belfast International?",
         answer:
-          "Yes. Booking is online 24/7 and we run early-morning and late-night airport transfers, booked in advance. Choose a pickup time that leaves enough margin for the M2/M22 corridor and your airline's check-in.",
+          "Yes. Booking is online 24/7 and we run early-morning and late-night airport transfers, booked in advance. Choose a pickup time that leaves enough margin for the M2, the A57 and your airline's check-in.",
       },
       {
         question: "How long is a taxi from Belfast International Airport to Belfast city centre?",
         answer:
-          "Around 30 minutes in normal traffic, via the A57 and M2. Allow longer at morning and evening peak times. Your fixed price does not change if the journey takes longer.",
+          "Around 30 minutes in normal traffic, via the A57 and then the M2. Allow longer at morning and evening peak times. Your fixed price does not change if the journey takes longer.",
       },
       {
         question: "Do I need to queue at the taxi rank?",
@@ -423,7 +423,7 @@ export const AIRPORT_PAGES = airportPagesPublic();
 function buildRouteNotes(town: TownArea, airport: AirportPage): string[] {
   if (airport.code === "BFS") {
     return [
-      `${town.name} to Belfast International typically uses the M2/M22 corridor — we time pickups around your check-in window.`,
+      `${town.name} to Belfast International: choose a pickup time that allows for the airport approach roads and your check-in window.`,
       `Private transfers from ${town.name} suit family holidays with multiple suitcases.`,
       "Share your flight number for arrivals so waiting time starts from the actual landing.",
     ];
