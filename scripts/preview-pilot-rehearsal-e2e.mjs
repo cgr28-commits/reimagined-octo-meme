@@ -608,6 +608,11 @@ async function main() {
       if (await full.count()) await full.first().click();
       const payBtn = page.getByRole("button", { name: /Pay £.*Confirm Booking/ }).first();
       await payBtn.waitFor({ timeout: 30_000 });
+      // Dublin Airport pickups ask about Meet & Greet: the fictional customer answers "No" (normal fare only).
+      const noMeetGreet = page.locator('[data-booking-meet-greet] input[name="booking-meet-greet"]').nth(1);
+      if (await noMeetGreet.count()) await noMeetGreet.check();
+      const noAccess = page.locator('[data-access-option="no-meet-greet"] input');
+      for (let i = 0; i < (await noAccess.count()); i++) await noAccess.nth(i).check();
       let offerCards = 0;
       let offerShownMs = null;
       let chosenLabel = "";
@@ -995,7 +1000,7 @@ async function main() {
       await section("Mobile customer journeys", async () => {
         const used = [];
         const fitDay = async () => {
-          for (const d of D.slice(8)) {
+          for (const d of [...D.slice(8), ...free.filter((x) => !D.includes(x)).slice(0, 15)]) {
             if (used.includes(d)) continue;
             const id = await addJob(d, "07:00");
             const f = await askOffer(pilotQuoteBody(d, "11:00"));
