@@ -25,6 +25,10 @@ import { listPaidBookingsForTripRange } from "./paid-booking-store";
 
 export const PILOT_KEY = "smart-journey:pilot:belfast-dublin:v1";
 const EVENTS_PREFIX = "smart-journey:pilot:offer:";
+/** An offer the server generated but did NOT return (its record was too slow): never counted, even if it lands late. */
+const WITHDRAWN_PREFIX = "smart-journey:pilot:withdrawn:";
+/** An offer the customer's screen actually showed (reported by the website with the signed offer token). */
+const SHOWN_PREFIX = "smart-journey:pilot:shown:";
 const EVENT_TTL = 400 * 86_400;
 
 type Env = DriverAuthEnv & { TRACKING_STORE?: KVNamespace };
@@ -72,10 +76,49 @@ export async function recordPilotOffer(store: KVNamespace | undefined, event: Pi
   }
 }
 
+/** Marks a generated offer as not returned to the customer, so a record that lands late is never counted. */
+export async function recordPilotOfferWithdrawn(store: KVNamespace | undefined, pickupDate: string, offerId: string): Promise<boolean> {
+  if (!store) return false;
+  try {
+    await store.put(`${WITHDRAWN_PREFIX}${pickupDate}:${offerId}`, "1", { expirationTtl: EVENT_TTL });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The customer's screen showed this offer (once per offer; repeats are harmless). */
+export async function recordPilotOfferShown(store: KVNamespace | undefined, pickupDate: string, offerId: string): Promise<boolean> {
+  if (!store) return false;
+  try {
+    await store.put(`${SHOWN_PREFIX}${pickupDate}:${offerId}`, "1", { expirationTtl: EVENT_TTL });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function keysFor(store: KVNamespace, prefix: string, from: string, to: string): Promise<string[]> {
+  const out: string[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await store.list({ prefix, cursor, limit: 1000 });
+    for (const k of page.keys) {
+      const day = k.name.slice(prefix.length, prefix.length + 10);
+      if (day >= from && day <= to) out.push(k.name.slice(prefix.length + 11));
+    }
+    cursor = page.list_complete ? undefined : page.cursor;
+  } while (cursor);
+  return out;
+}
+
 export type PilotReport = {
   from: string;
   to: string;
+  /** Offers the server generated and returned to a customer's browser. */
   offersGenerated: number;
+  /** Offers the customer's screen actually displayed (confirmed by the website). The acceptance rate uses this. */
+  offersDisplayed: number;
   acceptedBookings: number;
   acceptanceRatePercent: number | null;
   /** Fares of accepted pilot bookings: revenue on drives that would otherwise have been empty. */
@@ -88,7 +131,7 @@ export type PilotReport = {
   emptyMilesSaved: number;
   /** After the extra running costs, airport charges and card fees (an estimate; never called guaranteed). */
   estimatedContributionGbp: number;
-  byDirection: Record<"southbound" | "northbound", { offers: number; accepted: number }>;
+  byDirection: Record<"southbound" | "northbound", { offers: number; displayed: number; accepted: number }>;
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -106,6 +149,13 @@ export async function pilotReport(store: KVNamespace, from: string, to: string):
     }
     cursor = page.list_complete ? undefined : page.cursor;
   } while (cursor);
+  // Offers generated but not returned (their record was too slow and may have landed later) are never counted.
+  const withdrawn = new Set(await keysFor(store, WITHDRAWN_PREFIX, from, to));
+  const counted = events.filter((e) => !withdrawn.has(e.offerId));
+  events.length = 0;
+  events.push(...counted);
+  const shown = new Set(await keysFor(store, SHOWN_PREFIX, from, to));
+  const displayed = events.filter((e) => shown.has(e.offerId));
   const byOffer = new Map(events.map((e) => [e.offerId, e]));
   // Bookings on the offers' own trip dates (not a capped "upcoming" list, which a busy store can cut short).
   const bookings = [];
@@ -118,13 +168,14 @@ export async function pilotReport(store: KVNamespace, from: string, to: string):
     return sj?.offerId && byOffer.has(sj.offerId) && !cancelled;
   });
   const acc = accepted.map((b) => byOffer.get((b as { smartJourney: { offerId: string } }).smartJourney.offerId)!);
-  const dir = (d: "southbound" | "northbound") => ({ offers: events.filter((e) => e.direction === d).length, accepted: acc.filter((e) => e.direction === d).length });
+  const dir = (d: "southbound" | "northbound") => ({ offers: events.filter((e) => e.direction === d).length, displayed: displayed.filter((e) => e.direction === d).length, accepted: acc.filter((e) => e.direction === d).length });
   return {
     from,
     to,
     offersGenerated: events.length,
+    offersDisplayed: displayed.length,
     acceptedBookings: acc.length,
-    acceptanceRatePercent: events.length ? Math.round((acc.length / events.length) * 100) : null,
+    acceptanceRatePercent: displayed.length ? Math.round((acc.length / displayed.length) * 100) : null,
     additionalRevenueGbp: r2(acc.reduce((s, e) => s + e.priceGbp, 0)),
     customerSavingsGbp: r2(acc.reduce((s, e) => s + e.savingGbp, 0)),
     extraMiles: Math.round(acc.reduce((s, e) => s + e.extraMiles, 0) * 10) / 10,

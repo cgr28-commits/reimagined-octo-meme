@@ -2331,11 +2331,11 @@ function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
         <div data-sj="pilot-report" style={{ marginTop: 14 }}>
           <h4 className={s.fieldLabel}>This month (pickups from {report.from})</h4>
           <p className={s.fieldHint} style={{ marginTop: 0 }}>
-            Offers made: {report.offersGenerated} · Booked: {report.acceptedBookings}
-            {report.acceptanceRatePercent !== null ? ` (${report.acceptanceRatePercent}%)` : ""} · Revenue on otherwise-empty drives: {money(report.additionalRevenueGbp)} · Estimated contribution after extra costs: {money(report.estimatedContributionGbp)} · Extra miles: {report.extraMiles} · Empty miles now carrying a passenger: {report.emptyMilesSaved} · Customer savings: {money(report.customerSavingsGbp)}
+            Offers shown to customers: {report.offersDisplayed} (generated: {report.offersGenerated}) · Booked: {report.acceptedBookings}
+            {report.acceptanceRatePercent !== null ? ` (${report.acceptanceRatePercent}% of those shown)` : ""} · Revenue on otherwise-empty drives: {money(report.additionalRevenueGbp)} · Estimated contribution after extra costs: {money(report.estimatedContributionGbp)} · Extra miles: {report.extraMiles} · Empty miles now carrying a passenger: {report.emptyMilesSaved} · Customer savings: {money(report.customerSavingsGbp)}
           </p>
           <p className={s.fieldHint} style={{ marginTop: 0 }}>
-            Belfast → Dublin: {report.byDirection.southbound.offers} offers, {report.byDirection.southbound.accepted} booked · Dublin → Belfast: {report.byDirection.northbound.offers} offers, {report.byDirection.northbound.accepted} booked
+            Belfast → Dublin: {report.byDirection.southbound.displayed} shown, {report.byDirection.southbound.accepted} booked · Dublin → Belfast: {report.byDirection.northbound.displayed} shown, {report.byDirection.northbound.accepted} booked
           </p>
         </div>
       ) : null}

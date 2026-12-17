@@ -32,7 +32,7 @@ import { bestSmartJourneyOffer, driveKeyOf, priceSmartJourneyLeg, vehicleClassOf
 import { bytesToBase64Url, base64UrlToBytes, hmacSha256, timingSafeEqual, verifyQuoteReceipt, type QuoteReceiptClaims } from "./quote-receipt";
 import { resolveProtectedQuoteRoute } from "./quote-handlers";
 import { corridorEligibility, corridorPilotLive } from "../shared/smart-journey-corridor";
-import { readCorridorPilot, recordPilotOffer, type PilotOfferEvent } from "./smart-journey-pilot";
+import { readCorridorPilot, recordPilotOffer, recordPilotOfferShown, recordPilotOfferWithdrawn, type PilotOfferEvent } from "./smart-journey-pilot";
 import { buildOwnerDiary, readPricing, routesFor, smartJourneyActivated, type SmartJourneyDeps, type SmartJourneyEnv } from "./smart-journey-handlers";
 import { budgetedRoutes, within, type RouteBudgetStats } from "./smart-journey-route-budget";
 import type { SjRouteProvider } from "../shared/smart-journey-core";
@@ -241,8 +241,13 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
   // the offer is not shown either, so the report and what customers saw always match.
   let out: { offer: SjCustomerOffer | null; reason: string } = { offer: found.offer, reason: found.reason };
   if (found.offer && found.event) {
-    const stored = await within(recordPilotOffer(deps.reportStore ?? env.TRACKING_STORE, found.event), SJ_OFFER_BUDGET.recordMs, false);
-    if (!stored) out = { offer: null, reason: "report_unavailable" };
+    const store = deps.reportStore ?? env.TRACKING_STORE;
+    const stored = await within(recordPilotOffer(store, found.event), SJ_OFFER_BUDGET.recordMs, false);
+    if (!stored) {
+      out = { offer: null, reason: "report_unavailable" };
+      // The slow record may still land later: mark this offer withdrawn so the report never counts it.
+      await within(recordPilotOfferWithdrawn(store, found.event.pickupDate, found.event.offerId), SJ_OFFER_BUDGET.recordMs, false);
+    }
   }
   timing.totalMs = Date.now() - t0;
   return { ...out, timing };
@@ -449,6 +454,19 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     console.warn(`[smart-journey-offer] no offer: ${error instanceof Error ? error.message : "error"}`);
     return { offer: null, reason: "error" };
   }
+}
+
+/**
+ * The website reports that a pilot offer was actually displayed (17 Dec 2026). Only a valid, unexpired signed offer
+ * token is accepted, so nothing can be counted for an offer the server never made. Answers the same either way.
+ */
+export async function markSmartJourneyOfferShown(env: SjOffersEnv, token: unknown, deps: { now?: () => Date; reportStore?: KVNamespace } = {}): Promise<{ counted: boolean }> {
+  const secret = env.QUOTE_RECEIPT_SECRET?.trim() ?? "";
+  if (!secret) return { counted: false };
+  const v = await verifyOffer(token, secret, (deps.now ?? (() => new Date()))().getTime()).catch(() => null);
+  if (!v || !v.ok || v.claims.corridor !== "belfast-dublin") return { counted: false };
+  const counted = await within(recordPilotOfferShown(deps.reportStore ?? env.TRACKING_STORE, v.claims.pickupDate, v.claims.id), SJ_OFFER_BUDGET.recordMs, false);
+  return { counted };
 }
 
 // ── Paying for an offer ─────────────────────────────────────────────────────────────────────

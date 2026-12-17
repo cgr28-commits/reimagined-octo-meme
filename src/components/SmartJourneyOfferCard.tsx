@@ -6,7 +6,8 @@
  * before paying.
  */
 import { formatCustomerClock } from "../../shared/customer-smart-availability";
-import type { SmartJourneyCustomerOffer } from "@/lib/smart-journey-offer-api";
+import { useEffect } from "react";
+import { reportSmartJourneyOfferShown, type SmartJourneyCustomerOffer } from "@/lib/smart-journey-offer-api";
 
 const gbp = (n: number) => `£${n.toFixed(2).replace(/\.00$/, "")}`;
 
@@ -34,6 +35,10 @@ export function SmartJourneyOfferCard({
   onChoose: () => void;
   onUseNormal: () => void;
 }) {
+  // The card is on screen: count this offer as displayed for the pilot report (once per offer).
+  useEffect(() => {
+    reportSmartJourneyOfferShown(offer.token);
+  }, [offer.token]);
   return (
     <section
       className="mt-3 rounded-xl border-2 p-4 text-left"

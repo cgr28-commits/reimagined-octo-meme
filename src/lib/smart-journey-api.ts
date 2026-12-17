@@ -174,6 +174,7 @@ export type SjCorridorReport = {
   from: string;
   to: string;
   offersGenerated: number;
+  offersDisplayed: number;
   acceptedBookings: number;
   acceptanceRatePercent: number | null;
   additionalRevenueGbp: number;
@@ -181,7 +182,7 @@ export type SjCorridorReport = {
   extraMiles: number;
   emptyMilesSaved: number;
   estimatedContributionGbp: number;
-  byDirection: Record<"southbound" | "northbound", { offers: number; accepted: number }>;
+  byDirection: Record<"southbound" | "northbound", { offers: number; displayed: number; accepted: number }>;
 };
 
 export const smartJourneyApi = {
