@@ -138,7 +138,8 @@ async function main() {
       assert.deepEqual(await readDriveChargeMisses(env as never), { status: "off" });
     }
     env.DRIVE_CHARGE_MONITOR_ENABLED = "1";
-    assert.equal(background.length, 0);
+    assert.equal(background.length, 4, "each price's own watch-only record, and nothing from the counter");
+    await settle();
     assert.equal(misses().length + reads, 0);
   });
 
@@ -146,11 +147,12 @@ async function main() {
   await check("a failed measurement is counted once, in the background, and the answer is the same as with it off", async () => {
     env.DRIVE_CHARGE_MONITOR_ENABLED = "0";
     without = (await quote("armagh", "dub")).q.amount;
+    await settle();
     env.DRIVE_CHARGE_MONITOR_ENABLED = "1";
     const { q } = await quote("armagh", "dub");
     assert.equal(q.amount, without);
     assert.ok(!/drive-charge|routing_failed|missing_point/.test(JSON.stringify(q)), "nothing about it in the answer");
-    assert.equal(background.length, 1);
+    assert.equal(background.length, 2, "the price's watch-only record and the count");
     await settle();
     await quote("belfast", "armagh", {}, true);
     await settle();

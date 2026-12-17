@@ -795,7 +795,8 @@ export async function recordQuoteShadowSafely(input: {
       estatePremiumGbp: await configuredEstatePremiumGbp(input.store),
     });
     await appendSmartShadowRecord(input.store, record);
-  } catch {
-    // Fail-open: shadow must never break the live quote.
+  } catch (error) {
+    // Never breaks the live quote, but says so in the log. The error's name only: its message could name a booking.
+    console.warn(JSON.stringify({ event: "quote_shadow_failed", error: error instanceof Error ? error.name : "unknown" }));
   }
 }

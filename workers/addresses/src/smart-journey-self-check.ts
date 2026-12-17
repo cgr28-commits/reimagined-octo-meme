@@ -14,6 +14,7 @@
  *   - stale_hold    a hold / request still open well after it should have lapsed;
  *   - false_clash   an entry flagged as clashing although no live entry on that driver overlaps it;
  *   - real_clash    a flagged clash that is real (two live entries on one driver overlap);
+ *   - quote_monitoring  customers have been shown prices, but no quote has been recorded for a day;
  *   - estimated_duration  a booking with no stored road time, protected by a cautious estimate instead
  *                   (16 Dec 2026). Reported until the booking's real road time is recorded.
  * New discrepancies are emailed to the owner on the first hourly run that sees them: within about an
@@ -31,12 +32,15 @@ import type { Reservation } from "../shared/booking-reservations";
 export const SELF_CHECK_LAST_KEY = "smart-journey:self-check:last";
 export const SELF_CHECK_HEARTBEAT_KEY = "smart-journey:self-check:heartbeat";
 export const SELF_CHECK_ALERTED_KEY = "smart-journey:self-check:alerted";
+/** When the quote-monitoring check first ran, so it never reports a gap from before then. */
+export const SELF_CHECK_QUOTES_SINCE_KEY = "smart-journey:self-check:quotes-since";
 export const SELF_CHECK_SUMMARY_KEY = "smart-journey:self-check:summary-sent";
 export const SELF_CHECK_HEARTBEAT_PATHS = new Set(["/health/smart-journey-monitor", "/api/health/smart-journey-monitor"]);
 export const SELF_CHECK_OWNER_PATHS = new Set(["/owner/smart-journey/self-check", "/api/owner/smart-journey/self-check"]);
 /** London hour the daily summary is sent (19:30, on the hourly :30 trigger). */
 export const DAILY_SUMMARY_HOUR = 19;
 const STALE_HOLD_GRACE_MS = 60 * 60_000;
+const QUOTE_MONITORING_GAP_MS = 24 * 3_600_000;
 const MISSED_RUN_MS = 26 * 3_600_000;
 const HISTORY_DAYS = 30;
 
@@ -52,6 +56,7 @@ export type IssueType =
   | "false_clash"
   | "real_clash"
   | "estimated_duration"
+  | "quote_monitoring"
   | "check_failed";
 
 export type SelfCheckIssue = {
@@ -102,6 +107,8 @@ export type SelfCheckInputs = {
   offers: { enabled: boolean; allowed: boolean };
   bookings: SelfCheckBooking[];
   ledger: SelfCheckLedgerEntry[];
+  /** Watch-only quote records against the last price a customer was shown. Absent = it couldn't be read this hour. */
+  quoteMonitoring?: { lastQuoteAt: string | null; lastRecordAt: string | null; watchedSince: string };
   /** Accepted driver per booking leg, keyed `${paymentReference}:${leg}`; absent = the owner. */
   acceptedDrivers: Map<string, string>;
   /** Owner-entered journeys (own jobs, external bookings) and the window each should hold. */
@@ -144,6 +151,19 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
       ref: "-",
       detail: `Smart Journey customer offers are ${input.offers.enabled ? "ON" : "off"} and ${input.offers.allowed ? "ALLOWED" : "not allowed"} on this server; both should be off.`,
     });
+
+  // Every price shown should leave a record within seconds, so a whole day without one means recording has stopped.
+  const q = input.quoteMonitoring;
+  if (q?.lastQuoteAt) {
+    const recordedOrWatched = Math.max(Date.parse(q.lastRecordAt ?? "") || 0, Date.parse(q.watchedSince) || 0);
+    if (Date.parse(q.lastQuoteAt) - recordedOrWatched > QUOTE_MONITORING_GAP_MS)
+      add({
+        type: "quote_monitoring",
+        key: `quote_monitoring:${q.lastRecordAt ?? "none"}`,
+        ref: "-",
+        detail: `Customers have been shown prices (last ${fmt(Date.parse(q.lastQuoteAt))}), but ${q.lastRecordAt ? `no quote has been recorded since ${fmt(Date.parse(q.lastRecordAt))}` : "no quote has ever been recorded"}. Quotes and bookings are not affected.`,
+      });
+  }
 
   const open = input.ledger.filter(isOpen);
   const bookingEntries = open.filter((r) => r.kind === "booking");
@@ -314,6 +334,7 @@ const LABEL: Record<IssueType, string> = {
   false_clash: "False clash alert",
   real_clash: "Real clash",
   estimated_duration: "Journey time estimated",
+  quote_monitoring: "Quote monitoring stopped",
   check_failed: "Self-check failed",
 };
 

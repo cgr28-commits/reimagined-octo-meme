@@ -1026,7 +1026,7 @@ export async function handleQuoteCalculateRequest(
   if (env?.TRACKING_STORE) {
     const outboundDate = String(body.outboundDate ?? schedule.outboundDate ?? "");
     const outboundTime = String(body.outboundTime ?? schedule.outboundTime ?? "");
-    void recordQuoteShadowSafely({
+    const recorded = recordQuoteShadowSafely({
       store: env.TRACKING_STORE,
       requested: {
         pickupLabel: pickupAddress,
@@ -1041,6 +1041,8 @@ export async function handleQuoteCalculateRequest(
       liveQuoted: true,
       liveAmountGbp: result.amount,
     });
+    // Cloudflare drops unfinished work once the customer has their answer, unless it is told to wait.
+    ctx?.waitUntil(recorded);
   }
 
   return json(quoteBody, 200, origin);
