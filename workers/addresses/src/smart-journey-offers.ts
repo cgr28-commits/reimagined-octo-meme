@@ -222,20 +222,30 @@ export function shownTransferGbp(r: Pick<QuoteReceiptClaims, "transferAmountGbp"
  * Offer speed budget (17 Dec 2026). The normal quote is shown before this runs and never waits for it; these
  * limits keep the optional offer quick, and anything slower simply means "no offer".
  */
-export const SJ_OFFER_BUDGET = { locateMs: 2500, routesDeadlineMs: 3500, routeCallMs: 2500 } as const;
-export type SjOfferTiming = { totalMs: number; locateMs?: number; diaryMs?: number; matchMs?: number; routes?: RouteBudgetStats };
+export const SJ_OFFER_BUDGET = { locateMs: 2500, routesDeadlineMs: 3500, routeCallMs: 2500, totalMs: 6000 } as const;
+export type SjOfferTiming = { totalMs: number; phase?: string; marks?: Record<string, number>; locateMs?: number; diaryMs?: number; matchMs?: number; routes?: RouteBudgetStats };
 
 export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps = {}): Promise<{ offer: SjCustomerOffer | null; reason: string; timing?: SjOfferTiming }> {
   const t0 = Date.now();
   const timing: SjOfferTiming = { totalMs: 0 };
-  const out = await findSmartJourneyOfferInner(env, quoteReceipt, deps, t0, timing);
+  // The whole lookup is time-boxed too: whatever step is slow, the answer is "no offer" within the budget, and
+  // the timing says which step it was (owner key only).
+  const out = await within(findSmartJourneyOfferInner(env, quoteReceipt, deps, t0, timing), SJ_OFFER_BUDGET.totalMs, { offer: null, reason: "budget" });
   timing.totalMs = Date.now() - t0;
+  if (out.reason === "budget") console.warn(`[smart-journey] offer lookup over budget in phase ${timing.phase ?? "?"}: ${JSON.stringify(timing.marks ?? {})}`);
   return { ...out, timing };
 }
 
 async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps, t0: number, timing: SjOfferTiming): Promise<{ offer: SjCustomerOffer | null; reason: string }> {
+  timing.marks = {};
+  const mark = (phase: string) => {
+    timing.phase = phase;
+    timing.marks![phase] = Date.now() - t0;
+  };
   try {
+    mark("switches");
     if (!(await offersLive(env))) return { offer: null, reason: "off" };
+    mark("receipt");
     const secret = env.QUOTE_RECEIPT_SECRET?.trim() ?? "";
     const now = (deps.now ?? (() => new Date()))();
     const verified = secret ? await verifyQuoteReceipt(quoteReceipt, secret, now.getTime()) : null;
@@ -248,6 +258,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     if (!requestedMs || requestedMs - now.getTime() < SJ_SHORT_NOTICE_MS) return { offer: null, reason: "short_notice" };
 
     const journey = journeyOf(r);
+    mark("locate");
     const tLocate = Date.now();
     const located = await within((deps.locate ??
       (async (j: SjOfferJourney) => {
@@ -267,11 +278,13 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     // Belfast–Dublin pilot (17 Dec 2026): until the wider rollout, offers are made ONLY for one-way journeys with
     // one end in the Belfast area and the other in the Dublin area, in either direction. Everyone else gets the
     // normal instant quote as today (this returns "no offer", never an error).
+    mark("pilot");
     const pilot = await readCorridorPilot(env.TRACKING_STORE);
     if (!corridorPilotLive(pilot)) return { offer: null, reason: pilot.emergencyStop ? "pilot_stopped" : "pilot_off" };
     const corridor = (deps.corridorEligibility ?? corridorEligibility)(located.pickup, located.dropoff, pilot);
     if (!corridor.eligible) return { offer: null, reason: `outside_pilot:${corridor.reason}` };
     // Premium dates: never discount a surcharged date (an unreadable setting means no offer, never a guess).
+    mark("premium_dates");
     const ownerPricing = await (deps.ownerPricing ?? (() => loadOwnerPricingOrDefault(env as never)))().catch(() => null);
     if (!ownerPricing) return { offer: null, reason: "premium_check_failed" };
     if (premiumDateRule(ownerPricing, r.outboundDate, r.outboundTime, r.pickupAddress, r.dropoffAddress)) return { offer: null, reason: "premium_date" };
@@ -289,9 +302,11 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     // The diary for the requested day (a shifted pickup never leaves the day's drives).
     // Road routes for customer offers: remembered between requests and time-boxed (see smart-journey-route-budget).
     const routes = deps.routes ?? budgetedRoutes(deps.innerRoutes ?? routesFor({}), { store: env.TRACKING_STORE, deadlineAtMs: t0 + SJ_OFFER_BUDGET.routesDeadlineMs, perCallMs: SJ_OFFER_BUDGET.routeCallMs });
+    mark("diary");
     const tDiary = Date.now();
     const [built, pricing] = await Promise.all([buildOwnerDiary(env, r.outboundDate, r.outboundDate, { ...deps, routes }), readPricing(env.TRACKING_STORE)]);
     timing.diaryMs = Date.now() - tDiary;
+    mark("match");
     const tMatch = Date.now();
     const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry, settings: built.settings, routes: built.routes, blocked: built.blocked });
     timing.matchMs = Date.now() - tMatch;
@@ -304,6 +319,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
 
     // The owner's existing reservations around the requested day (bookings, open payment pages, protected
     // commitments, other Smart Journey bookings).
+    mark("ledger");
     const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
     const listed = await ledger.list(requestedMs - 2 * 86_400_000, requestedMs + 2 * 86_400_000, OWNER_DRIVER);
     const driverVersion = listed.driverVersions[OWNER_DRIVER] ?? 0;
@@ -385,6 +401,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     // Pilot reporting: journey areas, prices and mileage only (no customer details).
     const passengerMiles = m.routes?.passenger.miles ?? 0;
     const emptyMiles = m.routes?.withoutPassenger.miles ?? 0;
+    mark("report");
     await recordPilotOffer(env.TRACKING_STORE, {
       offerId: claims.id,
       at: now.toISOString(),

@@ -227,6 +227,19 @@ async function main() {
     ok(`6. after an outage, offers resume at once (${t.ms} ms): estimates are never remembered as roads`);
   }
 
+  // 8. Any other slow step (here the reservation ledger never answers): the whole lookup is time-boxed too.
+  {
+    const s = await setup();
+    const rec = await s.receipt(P.dub, P.cityHall);
+    const hung = { ...s.env, BOOKING_RESERVATIONS: { idFromName: (n: string) => n, get: () => ({ fetch: () => new Promise(() => undefined) }) } };
+    const t = await timed(() => findSmartJourneyOffer(hung as never, rec, { now: () => NOW, locate: s.at(P.dub, P.cityHall), innerRoutes: roadsWithDelay(0, { n: 0 }) }));
+    assert.deepEqual([t.v.offer, t.v.reason], [null, "budget"]);
+    assert.equal(t.v.timing?.phase, "ledger", "the timing names the slow step");
+    assert.ok(t.ms < SJ_OFFER_BUDGET.totalMs + 400, `${t.ms} ms`);
+    rows.push(`Reservation ledger never answers: ${t.ms} ms, no offer (budget; slow step: ${t.v.timing?.phase})`);
+    ok(`8. any other slow step (ledger never answering): answered in ${t.ms} ms (overall budget ${SJ_OFFER_BUDGET.totalMs} ms), no offer, slow step named`);
+  }
+
   // 7. The ordinary instant quote never waits for Smart Journey.
   {
     assert.ok(!/smart-journey-offers|findSmartJourneyOffer/.test(readFileSync("workers/addresses/src/quote-handlers.ts", "utf8")), "the quote handler never calls Smart Journey");
