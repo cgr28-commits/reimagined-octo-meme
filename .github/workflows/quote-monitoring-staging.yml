@@ -18,7 +18,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
       CONFIG: wrangler.quote-monitoring-staging.toml
       NAME: matni-quote-monitoring-staging
-      LIVE: d612deae
+      LIVE: c013ab44
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,6 +48,8 @@ jobs:
           for D in live again; do cd /tmp/$D; for f in quote-handlers smart-ops-store smart-ops-handlers smart-journey-self-check smart-journey-self-check-wiring index; do git show $LIVE:workers/addresses/src/$f.ts > workers/addresses/src/$f.ts; done; done
           # The hourly limit is tested separately. Here it would stop the work being measured.
           sed -i 's/^export const RECORDS_PER_HOUR = 60;/export const RECORDS_PER_HOUR = 100_000;/' /tmp/fix/workers/addresses/src/quote-monitoring.ts
+          sed -i 's/^export const TRIPS_PER_DAY = 300;/export const TRIPS_PER_DAY = 900;/' /tmp/fix/workers/addresses/src/quote-monitoring.ts
+          grep -q 'TRIPS_PER_DAY = 900' /tmp/fix/workers/addresses/src/quote-monitoring.ts
           grep -q 'RECORDS_PER_HOUR = 100_000' /tmp/fix/workers/addresses/src/quote-monitoring.ts
           cat > /tmp/deploy.sh <<'S'
           set -euo pipefail

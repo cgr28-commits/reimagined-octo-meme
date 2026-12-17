@@ -29,6 +29,7 @@ new_sqlite_classes = ["BespokeQuoteCoordinator"]
 
 [vars]
 QUOTE_MONITORING_STAGING = "1"
+QUOTE_MONITORING_ENABLED = "1"
 GOOGLE_PLACES_API_KEY = "stand-in"
 EVENTS_HUB_PUBLIC = "1"
 WHATSAPP_BOT_ENABLED = "false"
