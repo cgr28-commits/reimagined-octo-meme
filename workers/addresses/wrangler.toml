@@ -200,6 +200,12 @@ EMAIL_CENTRE_ENABLED = "1"
 # Social Media Centre (owner-only drafts). Off: every /owner/social route answers 404. It contains no
 # publishing code, so switching it on still cannot post to Facebook. Rollback: "0".
 SOCIAL_CENTRE_ENABLED = "0"
+# Stage 3 Step 1: READ-ONLY Facebook connection (owner approval 17 Dec 2026). Off until the read-only key is
+# stored: secrets SOCIAL_FACEBOOK_PAGE_TOKEN, SOCIAL_FACEBOOK_APP_ID, SOCIAL_FACEBOOK_APP_SECRET (never in GitHub).
+# A key that can publish, advertise or message is refused. Rollback: "0".
+SOCIAL_FACEBOOK_READ = "0"
+# The My Airport Taxi NI Facebook Page id (public). Set when the key is stored.
+SOCIAL_FACEBOOK_PAGE_ID = ""
 # short_notice_received + quote_saved (Stage 2 group 1, owner order 7 Dec 2026): the short-notice
 # "Booking Request Received" acknowledgement and the "Quote saved" email. Remove either to move it back.
 # short_notice_payment + short_notice_alternative + personal_quote (Stage 2 group 2 part 1, owner

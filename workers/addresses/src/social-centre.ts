@@ -14,8 +14,9 @@ import { ownerAuthorized } from "./driver-auth";
 import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv, type MainQuoteResult } from "./main-quote-pricing";
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
 import { MAX_PHOTO_BYTES, SOCIAL_STORE, type SocialOp } from "./social-centre-do";
+import { readFacebookPosts, socialConnectionStatus, type FacebookReadEnv } from "./social-facebook-read";
 
-export type SocialCentreEnv = {
+export type SocialCentreEnv = FacebookReadEnv & {
   SOCIAL_CENTRE_ENABLED?: string;
   SOCIAL_CENTRE?: DurableObjectNamespace;
   TRACKING_STORE?: KVNamespace;
@@ -121,6 +122,9 @@ export async function handleSocialCentreRoute(request: Request, env: SocialCentr
 
   const path = new URL(request.url).pathname.replace(/\/+$/, "").slice("/owner/social".length) || "/";
   if (request.method === "GET") {
+    // Stage 3 Step 1: read-only Facebook connection (its own module, its own switch; never writes to Meta).
+    if (path === "/connections") return send({ channels: await socialConnectionStatus(env, deps.now()) });
+    if (path === "/facebook/posts") return send(await readFacebookPosts(env, deps.now()));
     if (path !== "/") return send({ error: "Not found" }, 404);
     const [r, listed] = await Promise.all([store({ op: "list" }), deps.listed()]);
     return send({ ...r.body, listed, publishing: { available: SOCIAL_PUBLISHING_AVAILABLE, facebookConnected: false, instagramConnected: false } }, r.status);

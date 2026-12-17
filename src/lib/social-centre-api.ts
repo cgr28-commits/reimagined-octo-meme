@@ -1,4 +1,5 @@
 import type { ListedPrices, SocialContent, SocialFare, SocialFareRequest, SocialIssue, SocialPost, SocialSettings, SocialStep } from "../../shared/social-centre";
+import type { ChannelStatus, FacebookPostSummary } from "../../shared/social-channels";
 import { resolveWorkerBaseUrl } from "./worker-api";
 
 const BASE = `${resolveWorkerBaseUrl()}/owner/social`;
@@ -55,3 +56,10 @@ export const socialApi = (key: string) => ({
   removePhoto: (id: string) => call<{ ok: true }>(key, `/photos/${id}/remove`, {}),
 });
 export type SocialApi = ReturnType<typeof socialApi>;
+
+/** Stage 3 Step 1: read-only connection (separate calls, only when the owner asks). */
+export type FacebookPosts = { status: ChannelStatus; published: FacebookPostSummary[]; scheduled: FacebookPostSummary[] | null; scheduledNote?: string };
+export const socialConnectionApi = (key: string) => ({
+  status: () => call<{ channels: ChannelStatus[] }>(key, "/connections"),
+  facebookPosts: () => call<FacebookPosts>(key, "/facebook/posts"),
+});
