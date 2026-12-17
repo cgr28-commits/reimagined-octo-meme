@@ -1,0 +1,48 @@
+name: Pilot card in a real browser (isolated harness, never merged)
+
+# The Belfast–Dublin pilot card's emergency stop (#1227), shown by the REAL card over an in-memory harness, in
+# Safari's engine (WebKit) and Chrome at iPhone size. Nothing here reaches Cloudflare, the staging Worker, the
+# live Worker or the live site: the card's API address is fixed to the harness on this runner, and the script
+# blocks and counts every request that is not for it. This branch is never merged.
+on:
+  push:
+    branches: [claude/pilot-card-browser]
+
+permissions:
+  contents: read
+
+jobs:
+  card:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci && npm --prefix workers/addresses ci
+      - run: node scripts/sync-worker-shared.mjs
+      - run: npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium webkit
+      - name: The real card over the isolated harness (Safari's engine, then Chrome; iPhone 15 Pro size)
+        run: |
+          set -uo pipefail
+          npx tsx scripts/pilot-stop-card-harness.ts > harness.log 2>&1 &
+          for i in $(seq 1 90); do grep -q "harness on" harness.log && break; sleep 2; done
+          grep -q "harness on" harness.log || { cat harness.log; exit 1; }
+          status=0
+          for engine in webkit chromium; do
+            echo "### ${engine}" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            PILOT_CARD_BROWSER="$engine" PILOT_CARD_OUT=shots/card node scripts/pilot-stop-card-screens.mjs 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || status=1
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit $status
+      - name: Pictures of the card (no customer data; the harness has none)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pilot-card-shots
+          path: shots/card
+          if-no-files-found: ignore
+          retention-days: 7
