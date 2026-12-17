@@ -11,9 +11,15 @@ const KEY = process.env.SOCIAL_OWNER_KEY || "";
 if (!/^https:\/\/reimagined-octo-meme-social-preview\.[a-z0-9-]+\.workers\.dev$/.test(WORKER)) throw new Error("not the isolated social preview Worker");
 if (KEY.length < 24) throw new Error("owner key missing");
 
-async function api(path: string, body?: unknown) {
+async function api(path: string, body?: unknown, attempt = 1): Promise<Record<string, any>> {
   const r = await fetch(`${WORKER}/owner/social${path}`, { method: body === undefined ? "GET" : "POST", headers: { "X-Owner-Key": KEY, "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   const text = await r.text();
+  // A brand-new workers.dev address can briefly answer with Cloudflare's own HTML 404 page from some edges.
+  // That reply means the Worker never ran, so asking again cannot create anything twice.
+  if (r.status === 404 && text.trimStart().startsWith("<") && attempt < 12) {
+    await new Promise((ok) => setTimeout(ok, 10_000));
+    return api(path, body, attempt + 1);
+  }
   let j: Record<string, any> = {};
   try {
     j = JSON.parse(text);

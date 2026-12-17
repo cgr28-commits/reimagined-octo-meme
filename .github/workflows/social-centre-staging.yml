@@ -88,10 +88,13 @@ jobs:
           printf '%s' "$KEY" | npx wrangler secret put OWNER_ACCESS_KEY -c "$SOCIAL_CONFIG" >/dev/null
           printf '%s' "1x0000000000000000000000000000000AA" | npx wrangler secret put TURNSTILE_SECRET_KEY -c "$SOCIAL_CONFIG" >/dev/null
           if [ -n "${GOOGLE_PLACES_API_KEY:-}" ]; then printf '%s' "$GOOGLE_PLACES_API_KEY" | npx wrangler secret put GOOGLE_PLACES_API_KEY -c "$SOCIAL_CONFIG" >/dev/null; fi
-          for attempt in $(seq 1 18); do
+          # A new workers.dev address answers from some edges before others: wait for 5 answers in a row.
+          OKS=0
+          for attempt in $(seq 1 36); do
             CODE="$(curl -s -o /dev/null -w '%{http_code}' -H "X-Owner-Key: $KEY" "$URL/owner/social" || true)"
-            [ "$CODE" = "200" ] && break
-            sleep 10
+            if [ "$CODE" = "200" ]; then OKS=$((OKS+1)); else OKS=0; fi
+            [ "$OKS" -ge 5 ] && break
+            sleep 5
           done
           echo "Social Media Centre state: HTTP $CODE"
           [ "$CODE" = "200" ] || { curl -s -H "X-Owner-Key: $KEY" "$URL/owner/social" | head -c 400; echo; exit 1; }
