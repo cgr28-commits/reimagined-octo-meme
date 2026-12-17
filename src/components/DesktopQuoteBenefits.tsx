@@ -1,17 +1,17 @@
-import { Tag, Plane, Clock, CalendarCheck, type LucideIcon } from "lucide-react";
+import { Tag, Plane, Clock, CalendarCheck, UserRoundCheck, MapPin, type LucideIcon } from "lucide-react";
 import GoogleReviewsBadge from "./GoogleReviewsBadge";
 
 /**
- * Desktop (1200px+) only: the navy panel beside the homepage quote form.
- * Hidden on phones, tablets and smaller laptops (they keep HeroBenefitsRow).
- * Wording follows the existing published selling points; no new claims.
+ * Shared desktop quote panel (1200px+). Phones and tablets keep their compact benefits.
+ * Only titles are visible in the split layout, so keep optional services labelled here.
  */
-/** Same four points and symbols as the phone homepage (owner, 13 Nov 2026). */
 const BENEFITS: ReadonlyArray<{ title: string; text: string; icon: LucideIcon }> = [
   { title: "Fixed price, no meter", text: "The price you see is the price you pay.", icon: Tag },
   { title: "Flight monitoring", text: "We track your flight and adjust to the actual landing time.", icon: Plane },
   { title: "60 mins free airport waiting", text: "Up to 60 minutes' free waiting on airport pickups.", icon: Clock },
   { title: "Free cancellation up to 24 hrs", text: "Full refund if you cancel at least 24 hours before pickup.", icon: CalendarCheck },
+  { title: "Driver assigned in advance", text: "We email your driver and vehicle details before pickup.", icon: UserRoundCheck },
+  { title: "Optional live location sharing", text: "Your driver can share their live location with you on WhatsApp.", icon: MapPin },
 ];
 
 export default function DesktopQuoteBenefits() {
