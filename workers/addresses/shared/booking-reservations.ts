@@ -455,6 +455,14 @@ function decidePayment(state: LedgerState, input: PaymentInput, target: "process
   }
   if (!r) return { state, result: { ok: false, code: "invalid", message: "Reservation not found." } };
 
+  // A released claim brought back for the same booking (17 Dec 2026): the booking's CURRENT window wins.
+  // Re-syncing a booking whose journey time changed but whose pickup time did not (same key) must not
+  // revive the old length — e.g. an owner-approved road-time correction or an address change.
+  const fw = input.fallback;
+  if (r.stage === "released" && fw && Number.isFinite(fw.startMs) && Number.isFinite(fw.endMs) && fw.endMs > fw.startMs && (fw.startMs !== r.startMs || fw.endMs !== r.endMs)) {
+    r = withEvent({ ...r, startMs: fw.startMs, endMs: fw.endMs }, nowMs, "window_updated", `${Math.round((r.endMs - r.startMs) / 60_000)}→${Math.round((fw.endMs - fw.startMs) / 60_000)} min`);
+  }
+
   if (r.stage === "confirmed" || r.stage === "processing") {
     if (r.paymentReference && r.paymentReference !== paymentReference) {
       // A second, different payment for the same claim: never a second booking. The owner decides.

@@ -245,7 +245,8 @@
     "check:smart-journey-self-check": "tsx scripts/check-smart-journey-self-check.ts",
     "check:site-watch": "npx tsx scripts/check-site-watch.ts",
     "check:journey-durations": "npx tsx scripts/check-journey-durations.ts",
-    "check:enforcement-fixes": "tsx scripts/check-enforcement-fixes.ts"
+    "check:enforcement-fixes": "tsx scripts/check-enforcement-fixes.ts",
+    "check:journey-duration-apply": "tsx scripts/check-journey-duration-apply.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.5.0",
