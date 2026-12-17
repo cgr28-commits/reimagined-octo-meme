@@ -1,4 +1,5 @@
 import { readBookingFunnel } from "./booking-funnel";
+import { readDriveChargeMisses, type DriveChargeMonitorEnv } from "./drive-charge-monitor";
 import { todayLondonDate } from "../shared/uk-time";
 import { STARTING_BOOKING_REF } from "../shared/booking-reference";
 import { corsHeaders } from "../shared/google-places";
@@ -9,7 +10,7 @@ const QUOTE_LEADS_DEDUPED_KEY = "quote_leads_deduped_total";
 const QUOTE_LEADS_LAST_AT_KEY = "quote_leads_last_at";
 const NEXT_BOOKING_REF_KEY = "next_booking_ref";
 
-export type QuoteStatsEnv = DriverAuthEnv & {
+export type QuoteStatsEnv = DriverAuthEnv & DriveChargeMonitorEnv & {
   BOOKING_COUNTER?: KVNamespace;
   TRACKING_STORE?: KVNamespace;
 };
@@ -127,5 +128,6 @@ export async function handleQuoteStatsRequest(
   const day = new URL(request.url).searchParams.get("day") || todayLondonDate(new Date());
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !Number.isFinite(Date.parse(day))) return jsonResponse({ error: "Invalid day" }, 400, origin);
   const funnel = env.TRACKING_STORE ? await readBookingFunnel(env.TRACKING_STORE, day) : null;
-  return jsonResponse({ ok: true, ...stats, funnel }, 200, origin);
+  const driveChargeMisses = await readDriveChargeMisses(env);
+  return jsonResponse({ ok: true, ...stats, funnel, driveChargeMisses }, 200, origin);
 }

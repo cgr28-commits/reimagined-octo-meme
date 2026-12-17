@@ -49,6 +49,11 @@ export async function fetchOwnerBookingJobs(ownerKey: string): Promise<BookingJo
   return Array.isArray(payload.jobs) ? (payload.jobs as BookingJobRecord[]) : [];
 }
 
+type DriveChargeMissCount = { priceChecks: number; atLeast: boolean };
+export type DriveChargeMisses =
+  | { status: "off" | "unavailable" }
+  | { status: "on"; last7Days: DriveChargeMissCount; last30Days: DriveChargeMissCount };
+
 export type OwnerQuoteStats = {
   funnel: import("../../shared/booking-funnel").BookingFunnelSnapshot | null;
   quoteLeadsTotal: number;
@@ -57,6 +62,8 @@ export type OwnerQuoteStats = {
   bookingsIssuedTotal: number;
   nextBookingRef: number | null;
   counterConfigured: boolean;
+  /** Website prices worked out without the drive-to-pickup charge because the drive couldn't be measured. */
+  driveChargeMisses: DriveChargeMisses;
 };
 
 export async function fetchOwnerQuoteStats(ownerKey: string, day?: string): Promise<OwnerQuoteStats> {
@@ -78,6 +85,7 @@ export async function fetchOwnerQuoteStats(ownerKey: string, day?: string): Prom
 
   return {
     funnel: payload.funnel as OwnerQuoteStats["funnel"] ?? null,
+    driveChargeMisses: (payload.driveChargeMisses as DriveChargeMisses | undefined) ?? { status: "unavailable" },
     quoteLeadsTotal: Number(payload.quoteLeadsTotal) || 0,
     quoteLeadsDedupedTotal: Number(payload.quoteLeadsDedupedTotal) || 0,
     quoteLeadsLastAt:

@@ -245,6 +245,9 @@ VOICE_ENABLE_BOOKING_TOOLS = "1"
 FLIGHTY_CALENDAR_EVENTS = "false"
 # AeroDataBox switched off (owner, 14 Dec 2026): flights are tracked in Flighty. No automatic flight checks.
 FLIGHT_WATCH_ENABLED = "false"
+# Private count of website prices shown without the drive-to-pickup charge because the drive could not be
+# measured. Never changes a fare. "1" turns it on; only with the owner's approval.
+DRIVE_CHARGE_MONITOR_ENABLED = "0"
 # Shared booking reservations, watch-only (Smart Journey Stage 2c, step 2; owner approval needed
 # before this is merged). "shadow" records each booking's time in the reservation ledger and logs
 # what enforcement would have refused. It never refuses a booking, never closes or shortens a
