@@ -22,9 +22,12 @@ import {
   paidBookingStoreConfigured,
   updatePaidBookingFields,
 } from "./paid-booking-store";
-import { getBookingJob } from "./booking-job-store";
+import { getBookingJob, saveBookingJob } from "./booking-job-store";
 import { calendarEventIdsForEdit } from "../shared/refund-leg-cancel";
+import type { BookingJobRecord } from "../shared/booking-job";
 import { routeFieldsAfterAddressChange } from "./route-remeasure";
+import { bookingJobForReference, bookingJobHoldsTime, protectBookingJob } from "./booking-protection-paths";
+import { reservationsMode } from "./booking-reservations-wiring";
 import {
   getTrackingJob,
   reindexTrackingJobDate,
@@ -415,6 +418,45 @@ export async function handleDriverUpdateBookingRequest(
     record.paymentReference && paidBookingStoreConfigured(env.TRACKING_STORE)
       ? await getPaidBookingRecord(env.TRACKING_STORE, record.paymentReference)
       : null;
+  // A job the owner marked paid in Booking jobs has no paid booking record: its reserved time follows the job,
+  // so the job moves with its driver job. Its new time is recorded BEFORE anything is saved, and under
+  // enforcement the edit is refused if the ledger can't take it (it is not on the recovery list).
+  const journeyChanged =
+    record.tripDate !== previousDate ||
+    record.tripTime !== previousTime ||
+    (!isReturnLeg && (record.pickupLabel !== previousPickup || record.dropoffLabel !== previousDropoff));
+  let jobAfter: BookingJobRecord | null = null;
+  if (!paidBefore && record.paymentReference && journeyChanged) {
+    const job = await bookingJobForReference(env.TRACKING_STORE, record.paymentReference).catch(() => null);
+    if (bookingJobHoldsTime(job)) {
+      if (isReturnLeg) {
+        jobAfter = { ...job, returnDate: record.tripDate, returnTime: record.tripTime };
+      } else {
+        const route = await routeFieldsAfterAddressChange(env, job, { pickupLabel: record.pickupLabel, dropoffLabel: record.dropoffLabel });
+        jobAfter = {
+          ...job,
+          tripDate: record.tripDate,
+          tripTime: record.tripTime,
+          pickupLabel: record.pickupLabel,
+          dropoffLabel: record.dropoffLabel,
+          ...("routeDurationMinutes" in route
+            ? { routeDurationMinutes: route.routeDurationMinutes ?? null, returnRouteDurationMinutes: route.returnRouteDurationMinutes ?? null, routeDistanceKm: route.routeDistanceKm ?? null }
+            : {}),
+        };
+      }
+      const protection = await protectBookingJob(env as never, jobAfter);
+      if (!protection.ok && reservationsMode(env as never) === "enforce") {
+        return jsonResponse(
+          {
+            error: "We couldn't update your diary just now, so this booking has not been changed. Please try again in a minute.",
+            code: "reservation_unavailable",
+          },
+          503,
+          origin,
+        );
+      }
+    }
+  }
 
   record.pickupAt = pickupAt;
   await saveTrackingJob(env.TRACKING_STORE, record);
@@ -425,7 +467,12 @@ export async function handleDriverUpdateBookingRequest(
 
   const warnings: string[] = [];
 
-  if (record.paymentReference && paidBookingStoreConfigured(env.TRACKING_STORE)) {
+  if (jobAfter) {
+    // The Booking jobs list shows the job at the time its driver job and its reservation now have.
+    await saveBookingJob(env.TRACKING_STORE, jobAfter).catch(() => warnings.push("Booking job could not be updated"));
+  }
+
+  if (record.paymentReference && paidBookingStoreConfigured(env.TRACKING_STORE) && !jobAfter) {
     // A return-leg card belongs to the booking's return journey. Its date and time go to the
     // booking's return fields; they must never be copied over the outbound journey (which used to
     // happen). The leg keeps its own addresses, so the booking's outbound addresses are left alone.

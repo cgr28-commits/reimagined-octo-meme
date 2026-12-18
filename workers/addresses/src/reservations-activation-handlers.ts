@@ -19,6 +19,7 @@ import { backfillReservations, reservationsMode, syncManualJourneys, MANUAL_SYNC
 import { offersAllowedHere, offersSwitch, setOffersSwitch, type SjOffersEnv } from "./smart-journey-offers";
 import { expandManualJourneys, addDays, type SjManualJourney } from "../shared/smart-journey-records";
 import { SJ_JOURNEYS_KEY } from "./smart-journey-handlers";
+import { paidBookingJobsForLedger } from "./booking-protection-paths";
 
 export const ACTIVATION_PATHS = new Set(["/owner/reservations/activation", "/api/owner/reservations/activation"]);
 export const OFFERS_SWITCH_PATHS = new Set(["/owner/smart-journey/offers", "/api/owner/smart-journey/offers"]);
@@ -48,11 +49,15 @@ export async function handleReservationsActivation(request: Request, env: Env, d
   const body = (await request.json().catch(() => ({}))) as { dryRun?: unknown };
   const dryRun = body.dryRun !== false;
   if (!dryRun && mode === "off") return { status: 409, body: { error: "Reservations are switched off on this server.", mode } };
-  const [paid, pending] = await Promise.all([
+  const [paidRecords, pending] = await Promise.all([
     // Only bookings that still hold time count towards the 250 (cancelled ones once pushed later bookings out).
     listUpcomingPaidBookings(env.TRACKING_STORE, { pastDays: 1, futureDays: 180, limit: 250, keep: (b) => !(b as unknown as { isRefundTest?: boolean }).isRefundTest && !bookingInactive(b as never) }),
     listRecentPendingCheckouts(env.TRACKING_STORE, { limit: 200 }),
   ]);
+  // Jobs the owner marked paid in Booking jobs (no paid booking record) are put in the ledger too, under the
+  // job's own reference, like any upcoming booking (booking protection, 19 Dec 2026).
+  const day = (offset: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(now.getTime() + offset * 86_400_000));
+  const paid = [...paidRecords, ...(await paidBookingJobsForLedger(env.TRACKING_STORE, { fromYmd: day(-1), toYmd: day(400) }).catch(() => []))];
   const report = await backfillReservations(env, { dryRun, nowMs: now.getTime(), paid: paid as never, pending: pending as never });
   const manual = dryRun ? null : await syncManualJourneys(env, await manualCommitments(env.TRACKING_STORE, now), now.getTime());
   return { status: 200, body: { ...report, manualJourneys: manual } };

@@ -53,6 +53,8 @@ import {
 import { syncDurableDriverPayFromTracking } from "./driver-pay-sync";
 import { trySendEmail, type WorkerEmailEnv } from "./worker-email";
 import { driverDetailsJobKey, sendCustomerDriverDetailsOnAccept } from "./customer-driver-details";
+import { bookingJobWithRoadTime, protectBookingJob } from "./booking-protection-paths";
+import { releaseEntriesOfPayment, reservationsMode } from "./booking-reservations-wiring";
 
 async function trackingJobsForBooking(
   store: KVNamespace,
@@ -359,9 +361,30 @@ export async function handleBookingJobMarkPaidRequest(
     return jsonResponse({ error: "Missing booking id" }, 400, origin);
   }
 
-  const job = await getBookingJob(env.TRACKING_STORE, id);
-  if (!job) {
+  const stored = await getBookingJob(env.TRACKING_STORE, id);
+  if (!stored) {
     return jsonResponse({ error: "Booking not found" }, 404, origin);
+  }
+
+  // Booking protection (19 Dec 2026): a job paid this way has no paid booking record, so its journeys are put in
+  // the reservation ledger from the job itself, under the reference its driver jobs carry, BEFORE it is marked
+  // paid. A clash is recorded and the owner alerted (a paid booking is never refused); if the ledger can't be
+  // reached while reservations are enforced, nothing is marked and the owner is asked to try again, so his time
+  // is never left looking free. The road time is measured first, so the reservation holds the real drive.
+  const nextReference = paymentReference || stored.paymentReference || stored.id;
+  const job = stored.status === "paid" && Number(stored.routeDurationMinutes) > 0 ? stored : await bookingJobWithRoadTime(env as never, { ...stored, paymentReference: nextReference });
+  const protection = await protectBookingJob(env as never, { ...job, status: "paid", paymentReference: nextReference });
+  if (!protection.ok && reservationsMode(env as never) === "enforce") {
+    return jsonResponse(
+      { error: "We couldn't reserve this time in your diary just now, so the job has not been marked paid. Please try again in a minute.", code: "reservation_unavailable" },
+      503,
+      origin,
+    );
+  }
+  // Marked paid again under a different reference: the time held under the old one is let go.
+  const oldReference = String(stored.paymentReference ?? "").trim();
+  if (stored.status === "paid" && oldReference && oldReference !== nextReference) {
+    await releaseEntriesOfPayment(env as never, oldReference, "job marked paid under a new reference");
   }
 
   let calendarEventIds = job.calendarEventIds ?? [];

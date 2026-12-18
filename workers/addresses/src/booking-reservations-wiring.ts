@@ -1264,3 +1264,40 @@ export async function manualJourneyChanged(env: ReservationsEnv, commitmentIds: 
   }
   return withdrawn;
 }
+
+/* ---------------------------------------------------------------- paths found outside the ledger (19 Dec 2026) */
+// Ledger steps for the paths the independent audit of 18 Dec 2026 found outside the ledger (booking-protection-paths.ts
+// and the quotation payment page). Here so that only this module talks to the ledger; added at the end so nothing
+// above changes.
+
+/**
+ * One booking brought into line with the ledger now, exactly as the recovery pass does (missing journeys recorded,
+ * a moved journey's old entry released only once its new time is recorded and verified; a clash is recorded and
+ * returned, never refused). For a booking the recovery pass cannot load (a job marked paid in Booking jobs has no
+ * paid booking record), so a ledger failure is thrown to the caller instead of being queued.
+ */
+export async function reconcileBookingNow(env: ReservationsEnv, booking: BookingSnapshot, nowMs = Date.now()) {
+  return reconcileBooking(env as StoreEnv, reservationLedger(env.BOOKING_RESERVATIONS!), booking, nowMs, true);
+}
+
+/**
+ * Every live entry of one payment released: a cancelled booking holds no time at all, including time its record
+ * doesn't show (a job marked paid in Booking jobs, read back from one of its driver jobs). Never throws: if the
+ * ledger can't be reached the time stays held (it can only turn a customer away) and the self-check reports it.
+ */
+export async function releaseEntriesOfPayment(env: ReservationsEnv, paymentReference: string, why: string, log: Log = defaultLog): Promise<number> {
+  const ref = String(paymentReference ?? "").trim();
+  if (!ref || reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS) return 0;
+  let released = 0;
+  try {
+    const ledger = reservationLedger(env.BOOKING_RESERVATIONS);
+    const nowMs = Date.now();
+    for (const e of await entriesOfPayment(ledger, ref, [{ startMs: nowMs - 2 * 86_400_000, endMs: nowMs + 400 * 86_400_000 } as OccupancyClaim])) {
+      const r = (await ledger.release({ id: e.id }, why).catch(() => null)) as { ok?: boolean } | null;
+      if (r?.ok) released++;
+    }
+  } catch (error) {
+    log(`release ${ref}: ${error instanceof Error ? error.message : error}`);
+  }
+  return released;
+}
