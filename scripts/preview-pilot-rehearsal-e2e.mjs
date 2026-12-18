@@ -777,6 +777,8 @@ async function main() {
   let tail = null;
   /** The pilot booking paid in P3: it must stand through the emergency stop. */
   let pilotPaid = null;
+  /** The paid owner quotation's journeys: re-checked at the end of the run, after its hold would have lapsed. */
+  let ownerQuotePaid = null;
 
   try {
     mkdirSync(SHOTS, { recursive: true });
@@ -1134,6 +1136,17 @@ async function main() {
         if (status === "CONFIRMED" && confirmed.length >= held.length) break;
         await sleep(3000);
       }
+      // Repeated payment notifications (the page check, as the webhook and recovery sweep do) must not create a
+      // second reservation for either journey.
+      await Promise.all([1, 2, 3].map(() => api("POST", "/bespoke-quotes/payment-status", { body: { token, checkoutId } })));
+      await sleep(3000);
+      const afterRepeats = (await claimsOn(day)).filter((r) => r.stage === "confirmed" && held.some((h) => h.startMs === r.startMs));
+      record(
+        "Owner-issued quotation: repeated payment notifications create no duplicate reservation; both journeys stay confirmed with no expiry",
+        confirmed.length === 2 && afterRepeats.length === 2 && afterRepeats.every((r) => r.expiresAtMs == null) ? "PASS" : "FAIL",
+        `confirmed entries after three more notifications: ${afterRepeats.length} (expected 2); expiry on them: ${afterRepeats.map((r) => r.expiresAtMs ?? "none").join(", ")}`,
+      );
+      if (confirmed.length === 2) ownerQuotePaid = { day, held, paidAtMs: Date.now(), holdEndedBy: Math.max(...held.map((h) => Number(h.expiresAtMs) || 0)) };
       const same = held.length === 2 && confirmed.length === 2 && held.every((h, i) => h.startMs === confirmed[i].startMs && h.endMs === confirmed[i].endMs);
       record(
         "Owner-issued quotation (through the real staging checkout, Stripe test card): each journey's hold at checkout is already its measured drive plus waiting and margins, the same as once paid (before: the fixed 2-hour allowance)",
@@ -1723,6 +1736,21 @@ async function main() {
       });
 
       // P8. Report.
+      // The paid owner quotation, checked again near the end of the run (after its original temporary hold would
+      // have lapsed, where the run is long enough): both journeys still confirmed.
+      await section("Owner-issued quotation later", async () => {
+        if (!ownerQuotePaid) return;
+        const waitMs = ownerQuotePaid.holdEndedBy - Date.now() + 60_000;
+        if (waitMs > 0 && waitMs < 30 * 60_000) await sleep(waitMs);
+        const still = (await claimsOn(ownerQuotePaid.day)).filter((r) => r.stage === "confirmed" && ownerQuotePaid.held.some((h) => h.startMs === r.startMs && h.endMs === r.endMs));
+        const past = Date.now() > ownerQuotePaid.holdEndedBy;
+        record(
+          "Owner-issued quotation: both journeys are still confirmed after the original temporary hold's end",
+          still.length === 2 && past ? "PASS" : "FAIL",
+          `${Math.round((Date.now() - ownerQuotePaid.paidAtMs) / 60_000)} min after payment; the checkout hold would have ended ${past ? "before now" : "AFTER now (not yet shown)"}; confirmed: ${still.length} of 2`,
+        );
+      });
+
       await section("Report", async () => {
         const before = displayedBefore;
         const r = await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(0)}&to=${isoDate(178)}`, { owner: true });
