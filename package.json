@@ -250,7 +250,8 @@
     "check:site-watch": "npx tsx scripts/check-site-watch.ts",
     "check:journey-durations": "npx tsx scripts/check-journey-durations.ts",
     "check:enforcement-fixes": "tsx scripts/check-enforcement-fixes.ts",
-    "check:journey-duration-apply": "tsx scripts/check-journey-duration-apply.ts"
+    "check:journey-duration-apply": "tsx scripts/check-journey-duration-apply.ts",
+    "check:reservation-length": "tsx scripts/check-reservation-length.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.5.0",

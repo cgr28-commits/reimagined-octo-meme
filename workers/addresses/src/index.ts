@@ -702,6 +702,7 @@ import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, handleOffersSwitch, handleReserv
 import { handleSelfCheckRoutes, scheduledSmartJourneySelfCheck, SELF_CHECK_CRON } from "./smart-journey-self-check-wiring";
 import { DURATION_PREVIEW_PATHS, handleJourneyDurationPreview } from "./journey-duration-preview";
 import { DURATION_APPLY_PATHS, handleJourneyDurationApply } from "./journey-duration-apply";
+import { DURATION_RESIZE_PATHS, handleJourneyDurationResize } from "./journey-duration-resize";
 import {
   emptyRunPreviewForced,
   evaluateEmptyRunSafely,
@@ -6317,6 +6318,14 @@ export default {
     if (DURATION_APPLY_PATHS.has(url.pathname)) {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
       const result = await handleJourneyDurationApply(request, env as never);
+      return json(result.body, result.status, origin);
+    }
+
+    // Owner-approved resize of an existing reservation to the time its booking needs (dry run by default; the booking
+    // record is never written).
+    if (DURATION_RESIZE_PATHS.has(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      const result = await handleJourneyDurationResize(request, env as never);
       return json(result.body, result.status, origin);
     }
 
