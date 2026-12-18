@@ -1071,11 +1071,15 @@ async function main() {
         const current = await ownerDetail(reference);
         return api("POST", "/owner/bespoke-quotes/action", { owner: true, body: { reference, expectedVersion: current?.request?.version, idempotencyKey: `pilot-rehearsal-${Date.now()}-${++n}`, action } });
       };
-      const created = await api("POST", "/bespoke-quotes/request", {
+      // The preview allows a few test requests a day per tester inbox; every listed tester inbox is tried in turn
+      // (as the sandbox journey does), so one busy inbox does not stop this step.
+      const testers = (process.env.PREVIEW_TESTER_EMAIL || "").split(",").map((a) => a.trim().toLowerCase()).filter(Boolean);
+      let customerEmail = testers[0] || TESTER;
+      const requestFor = (email) => api("POST", "/bespoke-quotes/request", {
         body: {
           category: "event",
           customerName: "Pilot Test Owner Quote",
-          customerEmail: TESTER,
+          customerEmail: email,
           customerPhone: "07700 900457",
           pickupAddress: "Belfast City Hall, Donegall Square, Belfast BT1 5GS",
           destinationAddress: "The SSE Arena, 2 Queens Quay, Belfast BT3 9QQ",
@@ -1097,8 +1101,14 @@ async function main() {
           turnstileToken: "XXXX.DUMMY.TOKEN.XXXX",
         },
       });
+      let created = await requestFor(customerEmail);
+      for (const next of testers.slice(1)) {
+        if (created.status !== 429) break;
+        customerEmail = next;
+        created = await requestFor(customerEmail);
+      }
       if (created.status === 429) {
-        record("Owner-issued quotation measured before its hold", "INFO", "NOT RUN: the preview's daily limit of test requests for the tester inbox is used up");
+        record("Owner-issued quotation measured before its hold", "INFO", `NOT RUN: the preview's daily limit of test requests is used up on all ${testers.length || 1} tester inbox(es)`);
         return;
       }
       need([200, 201].includes(created.status) && created.json?.reference, `request HTTP ${created.status}`);
