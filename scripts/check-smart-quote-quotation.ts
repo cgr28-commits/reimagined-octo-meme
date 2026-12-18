@@ -167,9 +167,13 @@ async function main() {
     await holiday("BOXING", "2026-12-26", "11:00", "boxing_day");
     assert.match(PREMIUM_WORDING.boxing_day!, /Boxing Day/);
   });
-  await check("6. a New Year's Eve collection after midnight says so", async () => {
+  await check("6. a New Year's Eve collection after midnight, and a 4am airport run, both get wording that fits", async () => {
     await holiday("NYENIG", "2027-01-01", "00:30", "new_years_night");
     assert.match(PREMIUM_WORDING.new_years_night!, /early hours of New Year’s Day/);
+    // Review of 18 Dec: not every early journey is a collection after a party.
+    const early = await event("NYEAIR", { pickupAddress: CH, destinationAddress: "Belfast International Airport (BFS)", date: "2027-01-01", time: "04:00" });
+    assert.equal(early.rec.premiumWording, PREMIUM_WORDING.new_years_night);
+    assert.doesNotMatch(early.rec.premiumWording, /collection/i, "it doesn't call a 4am airport run a collection");
   });
   await check("6b. New Year's Eve itself", () => holiday("NYEDAY", "2026-12-31", "20:00", "new_years_eve").then(() => undefined));
   await check("7. New Year's Day", () => holiday("NYDDAY", "2027-01-01", "13:00", "new_years_day").then(() => undefined));

@@ -613,7 +613,7 @@ function AvailabilityForm({
 /** The occasion behind a higher rate, for the owner. Rules he named himself keep their own names. */
 const PREMIUM_LABELS: Record<string, string> = {
   christmas_eve: "Christmas Eve", christmas_day: "Christmas Day", boxing_day: "Boxing Day", christmas_period: "Christmas period",
-  new_years_eve: "New Year’s Eve", new_years_night: "New Year’s Eve night", new_years_day: "New Year’s Day", st_patricks_day: "St Patrick’s Day",
+  new_years_eve: "New Year’s Eve", new_years_night: "Early hours of New Year’s Day", new_years_day: "New Year’s Day", st_patricks_day: "St Patrick’s Day",
 };
 
 function CostsAndQuoteForm({

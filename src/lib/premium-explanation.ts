@@ -25,7 +25,8 @@ function holidayKind(date: string, time: string): PremiumKind | null {
     case "12-25": return "christmas_day";
     case "12-26": return "boxing_day";
     case "12-31": return "new_years_eve";
-    // A collection in the small hours of 1 January is the end of New Year's Eve night.
+    // The small hours of 1 January are the end of New Year's Eve night, whatever the journey (a collection or an
+    // early airport run), so the wording speaks of the journey, never of a "collection".
     case "01-01": return time < "06:00" ? "new_years_night" : "new_years_day";
     case "03-17": return "st_patricks_day";
     default: return null;
@@ -94,7 +95,7 @@ export const PREMIUM_WORDING: Partial<Record<PremiumKind, string>> = {
     "As your journey falls on New Year’s Day, festive pricing applies to reflect the seasonal demand for private transport and reduced driver availability during this period.",
   // Both approved by the owner, 18 Dec 2026 (St Patrick's Day in his own revised words).
   new_years_night:
-    "As your collection falls in the early hours of New Year’s Day, at the end of one of the busiest nights of the year for private transport, enhanced fares apply. Your quotation reflects the increased demand and limited availability associated with this occasion.",
+    "As your journey falls in the early hours of New Year’s Day, at the end of one of the busiest nights of the year for private transport, enhanced fares apply. Your quotation reflects the increased demand and limited availability associated with this occasion.",
   st_patricks_day:
     "As your journey falls on St Patrick’s Day, a special rate applies to reflect increased demand and limited driver availability. This is already included in your fixed quotation.",
   event:
