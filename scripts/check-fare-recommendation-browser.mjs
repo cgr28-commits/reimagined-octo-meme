@@ -289,6 +289,60 @@ try {
     ok(`${name}: recommended fare and explanation into the quotation, preview, own price; nothing sent`);
   }
 
+  // 3b. After sending (owner's live test, 18 Dec 2026): the card keeps the vehicle and luggage the quotation was sent
+  // with, and nothing calls the fare changed. A real change in his prices afterwards is shown, plainly. Sent once,
+  // to the review's own made-up record; nothing leaves this machine.
+  {
+    const name = "iPhone 15";
+    const { context, page, card } = await open(phone, "events");
+    await page.getByText("Quotation sent test").first().click();
+    await card.getByText("No fare yet").waitFor();
+    await card.locator("select[id$=-vehicle]").selectOption("saloon");
+    await card.locator("input[id$=-suitcases]").fill("2");
+    await card.getByRole("button", { name: "Work out the fare" }).click();
+    await card.getByText("How it was worked out").waitFor();
+    const form = page.locator("[data-quotation-form]");
+    const from = form.locator("[data-from-recommendation]");
+    await from.getByText(/^Recommended fare/).first().waitFor();
+    const fare = (await from.locator("strong").first().innerText()).trim();
+    await from.getByRole("button", { name: "Use recommended fare" }).click();
+    await from.getByRole("button", { name: "Use suggested explanation" }).click();
+    await form.getByRole("button", { name: "Preview email" }).click();
+    const preview = form.locator("[data-quotation-preview]");
+    await preview.getByRole("button", { name: `Send quotation of ${fare}` }).click();
+    await page.getByText(/Quoted/).first().waitFor();
+    await page.getByText(`Current quotation v1: ${fare}`).waitFor();
+    await card.getByText("How it was worked out").waitFor(); // the card came back with a fare, not "No fare yet"
+    assert.equal(await card.locator("select[id$=-vehicle]").inputValue(), "saloon", "the vehicle the quotation was sent with");
+    assert.equal(await card.locator("input[id$=-suitcases]").inputValue(), "2", "the suitcases it was sent with");
+    assert.equal(await page.getByText("has changed since you used it").count(), 0, "no 'fare has changed' notice after sending");
+    assert.equal(await page.locator("[data-sent-fare-moved]").count(), 0, "the fare hasn't moved");
+    await look(page, "after sending", name);
+    await form.screenshot({ path: `${out}/q4-after-send-iphone-15.png` });
+    // He changes his prices (holiday rates off). Re-opened, the card says the fare moved since the quotation was sent.
+    await context.close();
+    await fetch(`${API}/review/prices-moved?on=1`);
+    const again = await open(phone, "events");
+    try {
+      const { page, card } = again;
+      const form = page.locator("[data-quotation-form]");
+      await page.getByText("Quotation sent test").first().click();
+      await card.getByText("How it was worked out").waitFor();
+      const moved = page.locator("[data-sent-fare-moved]");
+      await moved.waitFor();
+      const note = await moved.innerText();
+      assert.ok(note.includes(fare) && /It is now £/.test(note) && /unchanged/.test(note), note);
+      assert.equal(await card.locator("select[id$=-vehicle]").inputValue(), "saloon", "still the choices it was sent with");
+      assert.equal(await page.getByText("has changed since you used it").count(), 0, "no blocking notice: nothing is being sent");
+      await look(page, "fare moved after sending", name);
+      await form.screenshot({ path: `${out}/q5-fare-moved-iphone-15.png` });
+    } finally {
+      await fetch(`${API}/review/prices-moved?on=0`);
+      await again.context.close();
+    }
+    ok(`${name}: after sending, the card keeps the sent choices; a later price change is shown, not blocked`);
+  }
+
   // 4. Sizes.
   for (const [name, device] of [
     ["iPhone SE", devices["iPhone SE"]], ["iPhone 15 landscape", devices["iPhone 15 landscape"]], ["iPhone 15 Pro Max", devices["iPhone 15 Pro Max"]],
@@ -305,10 +359,14 @@ try {
   }
 
   assert.deepEqual(errors, [], "no page errors");
-  const asked = [...new Set(await fetch(`${API}/review/log`).then((r) => r.json()))].filter((r) => !r.startsWith("GET ")).sort();
-  // The email preview is read-only too: it runs the send's checks on a copy and saves nothing.
-  assert.deepEqual(asked.filter((r) => !/fare-recommendation|^POST \/owner\/bespoke-quotes\/quote-preview$/.test(r)), [], "nothing was sent, quoted, charged or changed");
-  ok("the only requests that could change anything were the private fare ones");
+  const log = (await fetch(`${API}/review/log`).then((r) => r.json())).filter((r) => !r.startsWith("GET "));
+  const asked = [...new Set(log)].sort();
+  // The email preview is read-only too: it runs the send's checks on a copy and saves nothing. The one send is 3b's,
+  // to the review's own stored test record (MATNI-BQ-261216-DDDDDD), exactly once.
+  const sends = log.filter((r) => r.startsWith("POST /owner/bespoke-quotes/action"));
+  assert.deepEqual(sends, ["POST /owner/bespoke-quotes/action MATNI-BQ-261216-DDDDDD"], "one quotation, to the test record only");
+  assert.deepEqual(asked.filter((r) => !/fare-recommendation|^POST \/owner\/bespoke-quotes\/quote-preview$|^POST \/owner\/bespoke-quotes\/action MATNI-BQ-261216-DDDDDD$/.test(r)), [], "nothing else was sent, quoted, charged or changed");
+  ok("the only requests that could change anything were the private fare ones and the one test send");
   console.log(`\n${passed} browser checks passed on ${engine}`);
 } catch (error) {
   console.error(error);

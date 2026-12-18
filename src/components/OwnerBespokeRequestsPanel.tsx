@@ -266,17 +266,19 @@ function RequestDetail({ ownerKey, reference, onBack }: { ownerKey: string; refe
 
   // Set synchronously, so a fast second tap cannot start a second request before React re-renders.
   const inFlight = useRef(false);
-  const runRef = useRef<((label: string, action: BespokeOwnerActionInput) => Promise<void>) | null>(null);
+  const runRef = useRef<((label: string, action: BespokeOwnerActionInput) => Promise<boolean>) | null>(null);
 
   /** One idempotency key per click; the button is disabled while it runs. */
   const run = useCallback(
-    async (label: string, action: BespokeOwnerActionInput, confirmText?: string) => {
-      if (!request || busy || inFlight.current) return;
-      if (confirmText && !window.confirm(confirmText)) return;
+    // True when the server accepted the action.
+    async (label: string, action: BespokeOwnerActionInput, confirmText?: string): Promise<boolean> => {
+      if (!request || busy || inFlight.current) return false;
+      if (confirmText && !window.confirm(confirmText)) return false;
       inFlight.current = true;
       setBusy(label);
       setMessage(null);
       let sendAgain: BespokeOwnerActionInput | null = null;
+      let done = false;
       try {
         const result = await postOwnerBespokeAction(ownerKey, {
           reference,
@@ -301,6 +303,7 @@ function RequestDetail({ ownerKey, reference, onBack }: { ownerKey: string; refe
                   : "";
         const emailProblem = Boolean(result.email) && !["accepted", "sent", "skipped", "already_claimed"].includes(status ?? "");
         setMessage({ tone: emailProblem ? "error" : "ok", text: `${label}: ${result.replayed ? "already done" : "saved"}.${emailNote}` });
+        done = true;
       } catch (e) {
         if (e instanceof BespokeApiError && e.code === "version_conflict") {
           setMessage({ tone: "error", text: "This request was changed elsewhere. It has been refreshed — please check and try again." });
@@ -322,7 +325,8 @@ function RequestDetail({ ownerKey, reference, onBack }: { ownerKey: string; refe
         inFlight.current = false;
         setBusy(null);
       }
-      if (sendAgain) await runRef.current?.(label, sendAgain);
+      if (sendAgain) return (await runRef.current?.(label, sendAgain)) ?? false;
+      return done;
     },
     [busy, ownerKey, reference, reload, request],
   );
@@ -632,7 +636,8 @@ function CostsAndQuoteForm({
   /** The recommended fare card's current view (Smart Quote), or null. Used only when the owner presses its buttons. */
   recommendation: FareRecommendationView | null;
   onSaveCosts: (action: Extract<BespokeOwnerActionInput, { type: "owner_set_costs" }>) => void;
-  onIssue: (action: Extract<BespokeOwnerActionInput, { type: "owner_issue_quote" }>) => Promise<void>;
+  /** Resolves true once the quotation was accepted by the server. */
+  onIssue: (action: Extract<BespokeOwnerActionInput, { type: "owner_issue_quote" }>) => Promise<boolean>;
 }) {
   const [driverCost, setDriverCost] = useState(request.owner.estimatedDriverCostGbp?.toString() ?? "");
   const [otherCosts, setOtherCosts] = useState(request.owner.estimatedOtherCostsGbp?.toString() ?? "");
@@ -677,6 +682,9 @@ function CostsAndQuoteForm({
       : null;
   const amountForCheck = amountN !== null && !Number.isNaN(amountN) ? amountN : null;
   const check = checkQuotationForm({ use, current, amountGbp: amountForCheck, message: customerMessage, confirmedAtOwnPrice: atOwnPrice });
+  // The recommended fare the latest quotation was sent from, and whether the fare on screen now differs from it.
+  const sentBasis = request.quote?.smartQuote ?? null;
+  const sentFareMoved = Boolean(sentBasis) && !use && current !== null && Math.round(current.fareGbp * 100) !== Math.round(sentBasis!.recommendedFareGbp * 100);
   const wordingOffered = current?.wording && !customerMessage.includes(current.wording) ? current.wording : null;
   // Which journeys the higher rate is on, in the owner's words. Only rates the calculator proved were charged.
   const premiumLegs = (rec?.journeys ?? []).flatMap((j) =>
@@ -744,8 +752,14 @@ function CostsAndQuoteForm({
       setPreview(null);
       return;
     }
-    await onIssue(action());
+    const sent = await onIssue(action());
     setPreview(null);
+    // Sent: the fare he used is now the quotation's own (kept with it on the server), so the form starts afresh and
+    // nothing here can call it out of date. A genuine change after sending is shown below, beside the quotation.
+    if (sent) {
+      setUse(null);
+      setAtOwnPrice(false);
+    }
   };
 
   return (
@@ -793,6 +807,12 @@ function CostsAndQuoteForm({
               ) : (
                 <p>There is no recommended fare at the moment.</p>
               )}
+              {sentFareMoved ? (
+                <p role="status" className="mt-2 rounded-lg border border-white/25 bg-white/[0.04] p-2 text-white/85" data-sent-fare-moved>
+                  Quotation v{request.quote!.version} was based on a recommended fare of {gbp(sentBasis!.recommendedFareGbp)}. It is now{" "}
+                  {gbp(current!.fareGbp)}. The quotation the customer has is unchanged; send a new one only if you want to.
+                </p>
+              ) : null}
               {check.stale ? (
                 <div role="alert" className="mt-2 rounded-lg border border-amber-300/50 bg-amber-500/15 p-2 text-amber-50">
                   <p>
