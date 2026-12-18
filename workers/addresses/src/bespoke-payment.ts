@@ -14,7 +14,7 @@
  *  I6  Nothing here issues a refund.
  */
 
-import { attachCheckout, confirmQuotationPayment, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
+import { attachCheckoutChecked, confirmQuotationPayment, releaseCheckout, reservationsMode, reserveForCheckout, RESERVATION_TAKEN_MESSAGE } from "./booking-reservations-wiring";
 import { protectEventJourneys } from "./booking-protection-paths";
 import { notifyOwnerPush } from "./owner-push";
 import { stripeActiveFor, type PaymentProviderEnv } from "./payment-provider";
@@ -292,7 +292,18 @@ export async function startBespokeCheckout(
     return fail(503, "checkout_failed", "We couldn't start the payment just now. Please try again in a moment.");
   }
 
-  await attachCheckout(env as never, reservation, created.checkoutId, reservedPayableUntilMs);
+  // The hold is tied to the page. If it was released while the page was being made (for example the owner added
+  // his own journey over that time, or a paid booking moved onto it: either closes the unpaid holds there), the
+  // page is closed at once and never handed out, as for a Smart Journey page (19 Dec 2026): otherwise it could be
+  // paid with nothing holding the time. The attempt is let go, so a later "Accept and pay" starts afresh (and is
+  // refused while the time is taken). Watch-only never refuses.
+  const held = await attachCheckoutChecked(env as never, reservation, created.checkoutId, reservedPayableUntilMs);
+  if (!held && reservationsMode(env as never) === "enforce") {
+    await expireStripeCheckoutSession(created.checkoutId).catch(() => undefined);
+    await releaseCheckout(env as never, attempt.checkoutReference, "payment page closed: its hold was released while it was made");
+    await applyAction(env, deps, reference, { type: "system_release_payment_attempt", attemptId: attempt.attemptId, reason: "time no longer held for this payment page" }).catch(() => undefined);
+    return fail(409, "reservation_unavailable", RESERVATION_TAKEN_MESSAGE);
+  }
   const booking = reservationBooking;
   await savePendingCheckout(env.TRACKING_STORE!, {
     checkoutId: created.checkoutId,

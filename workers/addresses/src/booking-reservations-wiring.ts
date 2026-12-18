@@ -1318,3 +1318,24 @@ export async function confirmHoldForPayment(
   await closeOverlappingPages(env, r, why, log);
   return r;
 }
+
+/**
+ * Ties the hold to its payment page, as attachCheckout does, and says whether every hold took the page. False only
+ * when the ledger refused (the hold was released while the page was being made): the page must then be closed and
+ * never handed out. An unreachable ledger is not a refusal: the hold made moments before outlasts the page.
+ */
+export async function attachCheckoutChecked(env: ReservationsEnv, outcome: ReserveOutcome, checkoutId: string, payableUntilMs: number | null, log: Log = defaultLog): Promise<boolean> {
+  if (!outcome.ok || !outcome.keys.length || !env.BOOKING_RESERVATIONS) return true;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS);
+  // Shadow: the hold keeps the length it was made with, as in attachCheckout.
+  const until = outcome.mode === "shadow" ? null : payableUntilMs;
+  let all = true;
+  for (const key of outcome.keys) {
+    const r = (await ledger.attach({ idempotencyKey: key }, checkoutId, until).catch((e) => {
+      log(`attach ${key}: ${e instanceof Error ? e.message : e}`);
+      return null;
+    })) as { ok?: boolean } | null;
+    if (r && r.ok === false) all = false;
+  }
+  return all;
+}
