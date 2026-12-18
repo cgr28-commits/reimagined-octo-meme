@@ -18,7 +18,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ecad568dc411e28a3e435ef40b36c2b5
       CONFIG: wrangler.quote-monitoring-staging.toml
       NAME: matni-quote-monitoring-staging
-      LIVE: c013ab44
+      LIVE: 6ba32d5b
     steps:
       - uses: actions/checkout@v4
         with:
