@@ -70,20 +70,34 @@ const need = (c, m) => {
 // the owner's journeys live in KV, where a change shows at once only at the location that made it.
 const COLOS = new Map();
 /**
- * One request on its own new connection (no keep-alive). Requests made this way at the same moment are routed
- * independently, so they can be answered by different Cloudflare locations (used for the emergency-stop burst).
+ * How this script talks to the staging Worker.
+ *
+ * Staging's settings and the owner's journeys are kept in KV, where a change shows at once only at the Cloudflare
+ * location that made it (others can serve the earlier value for up to a minute). Node's own fetch drops idle
+ * connections after a few seconds, so consecutive requests were answered by up to four locations, and the script
+ * sometimes read a setting it had just changed as unchanged (runs of 17 and 18 Dec).
+ *
+ * So: ONE kept-alive connection carries every ordinary request, including the test browser's (it behaves like one
+ * customer's or the owner's own connection, and always reads what it just wrote). Steps that are ABOUT different
+ * locations ask for `fresh`: each such request opens its own new connection and is routed independently.
  */
-function freshRequest(method, url, headers, bodyText) {
+const KEEP = new https.Agent({ keepAlive: true, maxSockets: 1, keepAliveMsecs: 15_000 });
+function workerRequest(method, url, headers, body, { fresh = false, attempt = 0 } = {}) {
   return new Promise((resolve, reject) => {
-    const req = https.request(url, { method, agent: false, headers: { ...headers, Connection: "close", ...(bodyText === undefined ? {} : { "Content-Length": Buffer.byteLength(bodyText) }) } }, (res) => {
+    const hasBody = body !== undefined && body !== null && body.length !== 0;
+    const req = https.request(url, { method, agent: fresh ? false : KEEP, headers: { ...headers, ...(fresh ? { Connection: "close" } : {}), ...(hasBody ? { "Content-Length": Buffer.byteLength(body) } : {}) } }, (res) => {
       const chunks = [];
       res.on("data", (c) => chunks.push(c));
-      res.on("end", () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8"), ray: String(res.headers["cf-ray"] ?? "") }));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, buffer: Buffer.concat(chunks), contentType: String(res.headers["content-type"] ?? ""), ray: String(res.headers["cf-ray"] ?? "") }));
       res.on("error", reject);
     });
-    req.on("error", reject);
-    req.setTimeout(90_000, () => req.destroy(new Error("request timed out")));
-    if (bodyText !== undefined) req.write(bodyText);
+    req.on("error", (error) => {
+      // A kept-alive connection the other end closed while it was idle: the request never arrived. Send it once more.
+      if (!fresh && attempt === 0 && req.reusedSocket && (error.code === "ECONNRESET" || error.code === "EPIPE")) return resolve(workerRequest(method, url, headers, body, { fresh, attempt: 1 }));
+      return reject(error);
+    });
+    req.setTimeout(120_000, () => req.destroy(new Error("request timed out")));
+    if (hasBody) req.write(body);
     req.end();
   });
 }
@@ -92,27 +106,17 @@ async function api(method, route, { body, owner, noOrigin, headers: extra, fresh
   if (body !== undefined) headers["Content-Type"] = "application/json";
   if (owner) headers["X-Owner-Key"] = OWNER_KEY;
   if (extra) Object.assign(headers, extra);
-  const bodyText = body === undefined ? undefined : JSON.stringify(body);
-  let status = 0;
-  let text = "";
-  let ray = "";
-  if (fresh) {
-    ({ status, text, ray } = await freshRequest(method, `${WORKER}${route}`, headers, bodyText));
-  } else {
-    const r = await fetch(`${WORKER}${route}`, { method, headers, body: bodyText });
-    status = r.status;
-    ray = String(r.headers.get("cf-ray") ?? "");
-    text = await r.text();
-  }
-  const colo = ray.split("-").pop() || "?";
+  const r = await workerRequest(method, `${WORKER}${route}`, headers, body === undefined ? undefined : JSON.stringify(body), { fresh: fresh === true });
+  const colo = r.ray.split("-").pop() || "?";
   COLOS.set(colo, (COLOS.get(colo) ?? 0) + 1);
+  const text = r.buffer.toString("utf8");
   let json = null;
   try {
     json = text ? JSON.parse(text) : null;
   } catch {
     json = null;
   }
-  return { status, json, colo };
+  return { status: r.status, json, colo };
 }
 
 function startStaticServer(root) {
@@ -248,8 +252,9 @@ async function newContext(browser, server, device, slowMs = 0) {
       }
     }
     try {
-      const upstream = await fetch(request.url(), { method: request.method(), headers, body: body && body.length ? body : undefined });
-      const upstreamText = await upstream.text();
+      const reply = await workerRequest(request.method(), request.url(), headers, body && body.length ? body : undefined);
+      const upstream = { status: reply.status, headers: { get: (name) => (name.toLowerCase() === "content-type" ? reply.contentType || null : null) } };
+      const upstreamText = reply.buffer.toString("utf8");
       if (request.method() === "POST" && /\/payments$/.test(new URL(request.url()).pathname)) {
         let j = null;
         try { j = JSON.parse(upstreamText); } catch { j = null; }
@@ -365,6 +370,18 @@ const stopTail = (tail) => {
   }
 };
 const reservationLogs = (tail, from = 0) => (tail ? [...tail.text.slice(from).matchAll(/\[reservations\] [^"\\]{0,300}/g)].map((m) => m[0]) : []);
+/**
+ * Why the Worker refused Smart Journey payments since a point in its log: its own words, without references.
+ * "decision: pilot_stopped" comes from the first check; "claim: ..." from the reservation ledger's refusal.
+ */
+const refusalReasons = (tail, from = 0) => {
+  if (!tail) return [];
+  const text = tail.text.slice(from);
+  const out = [];
+  for (const m of text.matchAll(/\[smart-journey\] checkout refused: ([a-z_:]+)/g)) out.push(`decision: ${m[1]}`);
+  for (const m of text.matchAll(/\[reservations\] enforce smart-journey [^:"\\]{0,80}: ([^"\\]{0,140})/g)) out.push(`claim: ${m[1].trim()}`);
+  return out;
+};
 /** Everything the Worker logged while this run was listening (every deploy's log together). */
 const allLogs = (tail) => finishedLogs.join("\n") + (tail ? `\n${tail.text}` : "");
 /** Notifications the Worker tried to send and could not (the Worker logs each one). */
@@ -1067,6 +1084,44 @@ async function main() {
       return r;
     };
     const pilotPage = (day, label, found, extra = {}) => openPage(day, "11:00", label, { quote: found.q, offerToken: found.offer?.token, offerPrice: found.offer?.priceGbp, ...pilotPlaces, ...extra });
+    /**
+     * Wait until the pilot's state is the same at every Cloudflare location that answers here: eight reads on
+     * separate connections, twice running. (Ordinary settings can take up to a minute to reach every location.)
+     */
+    const settleAll = async (what, check, ms = 100_000) => {
+      const t0 = Date.now();
+      let streak = 0;
+      let last = [];
+      while (Date.now() - t0 < ms) {
+        last = await Promise.all(Array.from({ length: 8 }, () => api("GET", "/owner/smart-journey/pilot", { owner: true, fresh: true })));
+        streak = last.every((r) => r.status === 200 && check(r.json)) ? streak + 1 : 0;
+        if (streak >= 2) return Date.now() - t0;
+        await sleep(3000);
+      }
+      throw new Stop(`${what}: not the same at every location after ${Math.round(ms / 1000)} s (answered by ${tally(last.map((r) => r.colo))})`);
+    };
+    const liveEverywhere = (j) => j?.offersLive === true && j?.central?.verified === true && j?.central?.stopped === false;
+    /**
+     * A customer opens a pilot payment page. A fare is only payable while the owner's diary is as it was when the
+     * fare was offered; if the Worker's log says the diary changed in between (for example an earlier unpaid page
+     * just lapsed), the customer asks for the fare again, as the website does. Anything else is returned as it is.
+     */
+    const payablePage = async (day, label, first = null) => {
+      let found = first ?? (await askOffer(pilotQuoteBody(day, "11:00")));
+      let page = null;
+      let why = [];
+      for (let i = 0; i < 3; i++) {
+        need(found.offer, `${label}: no fare on ${day} (${found.reason})`);
+        const from = tail ? tail.text.length : 0;
+        page = await pilotPage(day, `${label}${i ? `-${i + 1}` : ""}`, found);
+        if (page.ok || !(page.status === 409 && page.code === "smart_journey_unavailable")) break;
+        await sleep(6000);
+        why = refusalReasons(tail, from);
+        if (!why.some((w) => /diary changed/i.test(w))) break;
+        found = await askOffer(pilotQuoteBody(day, "11:00"));
+      }
+      return { page, found, why };
+    };
     const enforcedNormal = await priceTable();
     const displayedBefore = (await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(0)}&to=${isoDate(178)}`, { owner: true })).json?.report?.offersDisplayed ?? 0;
 
@@ -1086,6 +1141,8 @@ async function main() {
       // P2. Pilot on: offered on the corridor; Lisburn → Newry is not.
       const on = await pilotSet({ enabled: true });
       need(on.status === 200 && on.json?.pilotLive === true, `pilot on: HTTP ${on.status}`);
+      const onEverywhereMs = await settleAll("pilot on", liveEverywhere);
+      record("Test setup: the pilot switch (an ordinary setting) reached every Cloudflare location that answers here", "INFO", `${onEverywhereMs} ms after it was switched on`);
       const cov = (await api("GET", "/owner/smart-journey/pilot", { owner: true })).json?.coverage;
       record("Dashboard data: Belfast side, Dublin side and exclusions are listed in plain words", cov && cov.belfastSide.includes("Lisburn") && cov.dublinSide.length === 2 && cov.notIncluded.includes("Newry") === false && cov.notIncluded.includes("Banbridge") ? "PASS" : "FAIL", cov ? `Belfast side: ${cov.belfastSide.length} places; not included: ${cov.notIncluded.join(", ")}` : "no coverage");
       const P2 = await askOffer(pilotQuoteBody(D[1], "11:00"));
@@ -1104,8 +1161,8 @@ async function main() {
       // P3. Paying a pilot fare with Stripe's test card.
       await section("Paying a pilot fare", async () => {
         need(P2.offer, "no pilot offer to pay");
-        const page = await pilotPage(D[1], "PILOT-1", P2);
-        need(page.ok, `page: ${describe(page)}`);
+        const { page, why: whyNot } = await payablePage(D[1], "PILOT-1", P2);
+        need(page.ok, `page: ${describe(page)}${whyNot.length ? `; the Worker's reason: ${tally(whyNot)}` : ""}`);
         const paid = await payPage(page.checkoutId, "pilot-1");
         const entry = paid.ok ? (await claimsOn(D[1])).find((r) => r.paymentReference === paid.paymentReference && r.stage === "confirmed") : null;
         record("A pilot fare is paid with Stripe's test card at the pilot price and confirmed; its whole driver commitment is reserved", paid.ok && entry && Number(page.amount) < Number(P2.q.json.amount) + EXTRAS && Number(page.amount) >= P2.offer.priceGbp ? "PASS" : "FAIL", paid.ok ? `charged £${page.amount} (pilot £${P2.offer.priceGbp} + extras £${EXTRAS}); ledger: ${span(entry)}` : paid.error);
@@ -1197,21 +1254,34 @@ async function main() {
             await sleep(4000);
           }
           const backMs = Date.now() - tl;
-          await sleep(Math.max(0, 65_000 - (Date.now() - tl)));
-          return { f, backMs };
+          await settleAll("the lift", liveEverywhere);
+          const everywhereMs = Date.now() - tl;
+          return { f: await askOffer(pilotQuoteBody(x.day, "11:00")), backMs, everywhereMs };
         };
 
-        // The customer already at the payment step when the stop is pressed.
-        const paying = await pilotPage(inflight.day, "PILOT-4", await freshOffer(inflight, "customer already paying"));
-        need(paying.ok, `page: ${describe(paying)}`);
+        // The pilot is live at every location before anything is tried from several of them.
+        await settleAll("pilot live before the stop tests", liveEverywhere);
 
-        // Control, pilot live and no stop: six customers press Pay on one fare at the same instant. One gets it.
-        const controlOffer = await freshOffer(control, "control");
-        const controlBurst = await Promise.all(Array.from({ length: 6 }, (_, i) => pilotPage(control.day, `PILOT-CTRL-${i + 1}`, controlOffer, { fresh: true })));
+        // The customer already at the payment step when the stop is pressed.
+        const { page: paying, why: payingWhy } = await payablePage(inflight.day, "PILOT-4");
+        need(paying.ok, `page: ${describe(paying)}${payingWhy.length ? `; the Worker's reason: ${tally(payingWhy)}` : ""}`);
+
+        // Control, pilot live and no stop: six customers press Pay on one fare at the same instant, each on their
+        // own connection. One gets it. (If the diary changed under the fare, it is asked for again, once.)
+        let controlBurst = [];
+        let controlWhy = [];
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const controlOffer = await freshOffer(control, "control");
+          const from = tail ? tail.text.length : 0;
+          controlBurst = await Promise.all(Array.from({ length: 6 }, (_, i) => pilotPage(control.day, `PILOT-CTRL-${attempt ? "B" : ""}${i + 1}`, controlOffer, { fresh: true })));
+          await sleep(6000);
+          controlWhy = refusalReasons(tail, from);
+          if (controlBurst.some((p) => p.ok) || !controlWhy.some((w) => /diary changed/i.test(w)) || controlWhy.some((w) => /already booking/i.test(w))) break;
+        }
         record(
           "Control, no stop: 6 customers press Pay on one fare at the same instant and exactly one gets the payment page",
           controlBurst.filter((p) => p.ok).length === 1 && controlBurst.filter(gone).length === 5 ? "PASS" : "FAIL",
-          `payment pages: ${controlBurst.filter((p) => p.ok).length}; refused: ${controlBurst.filter(gone).length}${others(controlBurst).length ? `; other answers: ${tally(others(controlBurst))}` : ""}; answered by ${places(controlBurst)}`,
+          `payment pages: ${controlBurst.filter((p) => p.ok).length}; refused: ${controlBurst.filter(gone).length}${others(controlBurst).length ? `; other answers: ${tally(others(controlBurst))}` : ""}; the Worker's reasons for the refusals: ${tally(controlWhy) || "none logged"}; answered by ${places(controlBurst)}`,
         );
 
         // The fare the next burst will try, asked for now, and the diary's version at this moment.
@@ -1223,6 +1293,7 @@ async function main() {
         need(warm.every((r) => r.status === 200 && r.json?.pilotLive === true && r.json?.central?.verified === true && r.json?.central?.stopped === false), "the pilot was not live at every location before the stop");
 
         const t0 = Date.now();
+        const logFrom = tail ? tail.text.length : 0;
         const stop = await stopNow();
         const stopMs = Date.now() - t0;
         // The instant it is confirmed: sixteen customers on that fare and twenty-four dashboard reads, all at once.
@@ -1233,11 +1304,15 @@ async function main() {
         const versionAfter = await ownerVersion(after.day);
         const confirmed = isConfirmed(stop);
         const burstPages = burst.filter((p) => p.ok).length;
+        // The Worker's own reason for each refusal: every one must be the stop.
+        await sleep(6000);
+        const burstWhy = refusalReasons(tail, logFrom);
+        const byTheStop = (w) => w === "decision: pilot_stopped" || /stopped by the owner/i.test(w);
         const claimedAfter = (await claimsOn(after.day)).filter((r) => r.createdAtMs >= t0 && r.stage !== "released" && r.stage !== "invalidated" && !String(r.paymentReference ?? "").startsWith("manual:") && !String(r.idempotencyKey ?? "").startsWith("manual:"));
         record(
           `Emergency stop, confirmed in ${stopMs} ms: in the instant after it, 0 of 16 simultaneous customers get a discounted payment page and nothing is claimed, on a fare that was payable until the stop`,
-          confirmed && burstPages === 0 && others(burst).length === 0 && claimedAfter.length === 0 && versionBefore === versionAfter ? "PASS" : "FAIL",
-          `stop HTTP ${stop.status}, confirmed by the ledger: ${stop.json?.central?.stopped === true}; payment pages: ${burstPages}; refused with the usual "fare no longer available": ${burst.filter(gone).length}${others(burst).length ? `; other answers: ${tally(others(burst))}` : ""}; new claims on that day: ${claimedAfter.length}; the diary did not change between the offer and the burst (version ${versionBefore} → ${versionAfter}), so only the stop could refuse it; answered by ${places(burst)}`,
+          confirmed && burstPages === 0 && others(burst).length === 0 && claimedAfter.length === 0 && versionBefore === versionAfter && burstWhy.length > 0 && burstWhy.every(byTheStop) ? "PASS" : "FAIL",
+          `stop HTTP ${stop.status}, confirmed by the ledger: ${stop.json?.central?.stopped === true}; payment pages: ${burstPages}; refused with the usual "fare no longer available": ${burst.filter(gone).length}${others(burst).length ? `; other answers: ${tally(others(burst))}` : ""}; new claims on that day: ${claimedAfter.length}; the Worker's own reasons for the refusals: ${tally(burstWhy) || "none logged"}; the diary did not change between the offer and the burst (version ${versionBefore} → ${versionAfter}); answered by ${places(burst)}`,
         );
 
         // Every location's dashboard shows the stop at once, from the ledger, even where the settings copy lags.
@@ -1250,8 +1325,8 @@ async function main() {
         );
         const locations = new Set([...burst, ...seen].map((r) => r.colo).filter((c) => c && c !== "?"));
         record(
-          "Different Cloudflare locations took part in the simultaneous test",
-          locations.size >= 2 ? "PASS" : "FAIL",
+          locations.size >= 2 ? "Different Cloudflare locations took part in the simultaneous test" : "Different Cloudflare locations: NOT SHOWN in this run (every request was answered by one location; where a request lands is not in the script's hands)",
+          locations.size >= 2 ? "PASS" : "INFO",
           `${locations.size} location${locations.size === 1 ? "" : "s"}: ${[...locations].join(", ")} (warm-up reads before the stop: ${places(warm)}). ${lagging.length ? `${new Set(lagging.map((r) => r.colo)).size} of them still held an out-of-date settings copy when the stop was already in force there.` : "None of them showed an out-of-date settings copy in this run."}`,
         );
 
@@ -1283,7 +1358,7 @@ async function main() {
         record("Lifting the stop is a separate, deliberate step", resumed.status === 200 && resumed.json?.settings?.emergencyStop === false && resumed.json?.central?.verified === true && resumed.json?.central?.stopped === false ? "PASS" : "FAIL", `HTTP ${resumed.status}; ledger stop after the lift: ${resumed.json?.central?.stopped}`);
         // A lift can take up to a minute to reach every location. Then the same day's fare is offered again and
         // its payment page opens: the fare itself still works.
-        let { f: again, backMs } = await liftedEverywhere(after);
+        let { f: again, backMs, everywhereMs } = await liftedEverywhere(after);
         let back = null;
         let tries = 0;
         for (; tries < 3 && again?.offer; tries++) {
@@ -1298,17 +1373,20 @@ async function main() {
         record(
           "After the lift the fare is offered again and its payment page opens",
           back?.ok ? "PASS" : "FAIL",
-          again?.offer ? `offered again ${backMs} ms after the lift where this was asked (£${again.offer.priceGbp}); payment page: ${back ? describe(back) : "not tried"}${tries > 0 && back?.ok ? ` (attempt ${tries + 1}: an earlier one met a location still catching up with the lift)` : ""}` : `no offer ${backMs} ms after the lift: ${again?.reason}`,
+          again?.offer ? `offered again ${backMs} ms after the lift where this was asked, and at every location that answers here within ${everywhereMs} ms (£${again.offer.priceGbp}); payment page: ${back ? describe(back) : "not tried"}${tries > 0 && back?.ok ? ` (attempt ${tries + 1}: an earlier one met a location still catching up with the lift)` : ""}` : `no offer ${backMs} ms after the lift: ${again?.reason}`,
         );
 
         // A second stop, raced. Four customers press Pay on one fare; a quarter of a second later the stop and
         // four more customers arrive together. Whoever claimed before the stop keeps the page; nobody claims after it.
         const racedOffer = await freshOffer(raced, "fare for the race");
+        const raceLogFrom = tail ? tail.text.length : 0;
         const firstWave = Array.from({ length: 4 }, (_, i) => pilotPage(raced.day, `PILOT-RACE-${i + 1}`, racedOffer, { fresh: true }));
         await sleep(250);
         const stop2Call = stopNow();
         const secondWave = Array.from({ length: 4 }, (_, i) => pilotPage(raced.day, `PILOT-RACE-${i + 5}`, racedOffer, { fresh: true }));
         const [stop2, race] = await Promise.all([stop2Call, Promise.all([...firstWave, ...secondWave])]);
+        await sleep(6000);
+        const raceWhy = refusalReasons(tail, raceLogFrom);
         const stopAt2 = Number(stop2.json?.central?.atMs);
         const racePages = race.filter((p) => p.ok);
         const raceClaims = (await claimsOn(raced.day)).filter((r) => racePages.some((p) => p.checkoutId === r.checkoutId));
@@ -1316,12 +1394,12 @@ async function main() {
         record(
           "Racing the stop (4 customers press Pay on one fare, then the stop and 4 more arrive together): at most one gets the page, and only on a claim made before the stop",
           isConfirmed(stop2) && racePages.length <= 1 && raceClaims.length === racePages.length && lateClaims.length === 0 && others(race).length === 0 ? "PASS" : "FAIL",
-          `${racePages.length ? `1 customer got the page; their claim was made ${stopAt2 - raceClaims[0]?.createdAtMs} ms before the stop by the ledger's own clock (already under way, so honoured)` : "none got a page (the stop was stored first)"}; refused: ${race.filter(gone).length}${others(race).length ? `; other answers: ${tally(others(race))}` : ""}; answered by ${places(race)}`,
+          `${racePages.length ? `1 customer got the page; their claim was made ${stopAt2 - raceClaims[0]?.createdAtMs} ms before the stop by the ledger's own clock (already under way, so honoured)` : "none got a page (the stop was stored first)"}; refused: ${race.filter(gone).length}${others(race).length ? `; other answers: ${tally(others(race))}` : ""}; the Worker's reasons for the refusals: ${tally(raceWhy) || "none logged"}; answered by ${places(race)}`,
         );
         const resumed2 = await pilotStop({ resume: true });
         need(resumed2.status === 200 && resumed2.json?.central?.stopped === false, `the second lift: HTTP ${resumed2.status}`);
-        // The later parts need the pilot live at every location again: wait out the minute a settings copy can lag.
-        await sleep(65_000);
+        // The later parts need the pilot live at every location again.
+        await settleAll("the second lift", liveEverywhere);
       });
 
       // P7. Premium dates: no pilot fare when a surcharge above 0% applies.
