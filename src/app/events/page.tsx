@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import BelfastEventsList from "@/components/BelfastEventsList";
 import PopularEventPicker from "@/components/PopularEventPicker";
@@ -119,6 +120,7 @@ export default async function BelfastEventsHubPage() {
             intro="Fixed-price taxis to concerts, sport and shows in Belfast and Dublin. Tap a popular event to fill the venue, or enter your hotel as the pickup or drop-off."
             navId="events"
             quoteCardTitle="Concerts & Events"
+            benefits="city"
             eventChoices={<PopularEventPicker initialEvents={initialEvents} />}
             journey={{ eventTransfer: true, bookingIntroduction: "Book your event transfer in just a few clicks." }}
             design3TownHero
@@ -126,6 +128,8 @@ export default async function BelfastEventsHubPage() {
             design3HeroImageUrl={getEventsDesign3HeroImageUrl()}
           />
         )}
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, below the quote area (owner, 18 Dec 2026). */}
+        <DriverUpdatesShowcase />
         <div className={`mx-auto max-w-6xl px-4 ${FORMS ? "pt-4" : "pt-8"} sm:px-6 lg:px-8`}>
           <LandingBreadcrumbs items={[{ name: "Home", href: "/" }, { name: "Concerts & Events" }]} />
 

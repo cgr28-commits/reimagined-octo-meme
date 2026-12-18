@@ -6,7 +6,8 @@ import {
   type SocialDisplayState, type SocialPost, type SocialSettings,
 } from "../../../shared/social-centre";
 import { suggestIdeas } from "../../../shared/social-drafts";
-import { SocialApiError, socialApi, type OnFacebook, type SavedPost, type SocialApi, type SocialState } from "@/lib/social-centre-api";
+import { CONNECTION_LABEL, FACEBOOK_ALLOWED_PERMISSIONS, FACEBOOK_LOGIN_BASE_PERMISSION, HEALTH_ENDING_DAYS, daysLeft, ukMoment as niceWhen, type ChannelStatus, type ConnectionWatchSummary } from "../../../shared/social-channels";
+import { SocialApiError, socialApi, socialConnectionApi, type FacebookPosts, type OnFacebook, type SavedPost, type SocialApi, type SocialState } from "@/lib/social-centre-api";
 import Composer, { type ComposerSeed } from "./Composer";
 import { ConfirmButton, FacebookPreview, fullCaption, Issues, niceMoment, PostCard, StateBadge } from "./parts";
 import styles from "./SocialCentre.module.css";
@@ -144,7 +145,7 @@ export default function OwnerSocialCentrePanel({ ownerKey }: { ownerKey: string 
             <AddExisting open={Boolean(screen.add)} toggle={() => go({ section: "history", add: !screen.add })} busy={busy} act={act} api={api} />
           </>
         ) : (
-          <Settings key={state.settings.updatedAt ?? ""} state={state} api={api} busy={busy} act={act} />
+          <Settings key={state.settings.updatedAt ?? ""} state={state} api={api} busy={busy} act={act} ownerKey={ownerKey} />
         )}
       </div>
     </div>
@@ -170,7 +171,13 @@ function Overview({ state, now, counts, next, go }: { state: SocialState; now: D
           {counts.awaiting ? <button type="button" className={styles.secondary} onClick={() => go({ section: "create" })}>Create a post</button> : null}
         </div>
       </section>
-      <p className={`${styles.notice} ${styles.info}`}><strong>Automatic publishing is off.</strong> This Centre isn’t connected to Facebook, so nothing here can go out by itself.</p>
+      {state.connection ? (
+        <div className={`${styles.notice} ${styles.warn}`} role="status" data-social-connection-notice>
+          <strong>{state.connection.state === "posts-unreadable" ? "The Facebook connection can no longer read your posts." : state.connection.state === "posts-empty" ? "Facebook returned no posts for your Page." : "The Facebook connection has stopped working."}</strong> {CONNECTION_LABEL[state.connection.state]}{state.connection.since ? `, since ${niceWhen(state.connection.since)}` : ""}. Your drafts and calendar are unaffected.
+          <div className={styles.row} style={{ marginTop: 10 }}><button type="button" className={styles.secondary} onClick={() => go({ section: "settings" })}>Open Settings</button></div>
+        </div>
+      ) : null}
+      <p className={`${styles.notice} ${styles.info}`}><strong>Automatic publishing is off.</strong> This Centre can’t post to Facebook, so nothing here can go out by itself.</p>
       <div className={styles.tiles}>
         {tiles.map(([s, n, label]) => <button key={label} type="button" className={styles.tile} onClick={() => go({ section: s })}><span className={styles.tileNumber}>{n}</span><span className={styles.tileLabel}>{label}</span></button>)}
       </div>
@@ -418,7 +425,7 @@ function DayPost({ post, now, api, busy, act, go }: { post: SocialPost; now: Dat
 
 /* ------------------------------------------------------------------ settings */
 
-function Settings({ state, api, busy, act }: { state: SocialState; api: SocialApi; busy: boolean; act: Act }) {
+function Settings({ state, api, busy, act, ownerKey }: { state: SocialState; api: SocialApi; busy: boolean; act: Act; ownerKey: string }) {
   const [s, setS] = useState<SocialSettings>(state.settings);
   const [tags, setTags] = useState(state.settings.defaultHashtags.join(" "));
   const number = (key: "monthlyLinkLimit" | "duplicateWindowDays" | "fareRecheckMinutes", label: string, hint: string) => (
@@ -430,10 +437,9 @@ function Settings({ state, api, busy, act }: { state: SocialState; api: SocialAp
       <section className={`${styles.card} ${styles.stack}`}>
         <h3 className={styles.h3}>Publishing</h3>
         <div className={styles.spread}><span className={styles.text}>Automatic publishing</span><span className={`${styles.state} ${styles["s-archived"]}`}>Off</span></div>
-        <div className={styles.spread}><span className={styles.text}>Facebook</span><span className={`${styles.state} ${styles["s-draft"]}`}>Not connected</span></div>
-        <div className={styles.spread}><span className={styles.text}>Instagram</span><span className={`${styles.state} ${styles["s-draft"]}`}>Not connected</span></div>
         <p className={styles.muted}>There is no switch here on purpose. Publishing needs a later stage that you approve separately.</p>
       </section>
+      <Connections ownerKey={ownerKey} />
       <section className={`${styles.card} ${styles.stack}`}>
         {number("monthlyLinkLimit", "Web links allowed each month", "Facebook limits how many link posts a Page can make. Change this if your Page’s limit changes.")}
         {number("duplicateWindowDays", "Look back for repeated wording (days)", "New posts are compared with everything from this period.")}
@@ -456,5 +462,108 @@ function Settings({ state, api, busy, act }: { state: SocialState; api: SocialAp
         </section>
       ) : null}
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ connections (Stage 3 Step 1, read-only) */
+
+function Connections({ ownerKey }: { ownerKey: string }) {
+  const api = useMemo(() => socialConnectionApi(ownerKey), [ownerKey]);
+  const [channels, setChannels] = useState<ChannelStatus[] | null>(null);
+  const [watch, setWatch] = useState<ConnectionWatchSummary | null>(null);
+  const [posts, setPosts] = useState<FacebookPosts | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn’t check. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const fb = channels?.find((c) => c.channel === "facebook");
+  const ig = channels?.find((c) => c.channel === "instagram");
+  const now = new Date();
+  const when = (isoDate: string | null | undefined) => (isoDate ? new Date(isoDate).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : "");
+  const tone = (c?: ChannelStatus) => (c?.state === "connected" ? styles["s-approved"] : c && ["too-broad", "invalid", "wrong-page", "missing-permission", "posts-unreadable", "posts-empty", "error"].includes(c.state) ? styles["s-awaiting"] : styles["s-draft"]);
+  const ends = fb?.key?.expiresAt ? daysLeft(fb.key.expiresAt, now) : null;
+  const dataEnds = fb?.key?.dataAccessExpiresAt ? daysLeft(fb.key.dataAccessExpiresAt, now) : null;
+  const h = watch?.health ?? null;
+  const told = (a: { push: boolean; email: boolean }) => (a.push && a.email ? "by phone notification and email" : a.email ? "by email" : "by phone notification");
+  const ALERT_WORDS = { down: "it had stopped working", ending: "the key’s end date was coming up", restored: "it was working again" } as const;
+  return (
+    <section className={`${styles.card} ${styles.stack}`} data-social-connections>
+      <h3 className={styles.h3}>Connections</h3>
+      <p className={styles.muted}>Read-only. The dashboard can look at your Facebook Page but can’t post, edit or delete anything there.</p>
+      <div className={styles.spread}><span className={styles.text}>Facebook</span><span className={`${styles.state} ${tone(fb)}`} data-social-connection="facebook">{fb ? CONNECTION_LABEL[fb.state] : "Not checked"}</span></div>
+      {fb ? <p className={styles.text}>{fb.page ? `${fb.page.name}. ` : ""}{fb.message}</p> : null}
+      {fb?.key ? (
+        <ul className={styles.muted} style={{ margin: 0, paddingLeft: 20, display: "grid", gap: 4, listStyle: "disc" }}>
+          <li>Key: {fb.key.expiresAt ? `ends ${when(fb.key.expiresAt)} (${ends !== null && ends <= 0 ? "today" : `${ends} days`})` : "no end date"}</li>
+          <li>On this key: {fb.key.scopes.length ? fb.key.scopes.join(", ") : "nothing"}</li>
+          {fb.key.dataAccessExpiresAt && dataEnds !== null ? (
+            <li data-social-data-access>
+              {dataEnds < 0
+                ? `Meta’s data-access deadline passed on ${when(fb.key.dataAccessExpiresAt)}.${fb.state === "connected" ? " The connection is still working." : ""}`
+                : `Meta’s data-access deadline: ${when(fb.key.dataAccessExpiresAt)} (${dataEnds === 0 ? "today" : `${dataEnds} days`}). You’re warned ${HEALTH_ENDING_DAYS} days before it.`}
+            </li>
+          ) : null}
+        </ul>
+      ) : null}
+      {fb?.state === "connected" && fb.key?.expiresAt ? <p className={`${styles.notice} ${styles.warn}`} data-social-key-ending>This key has an end date. A key made by following the whole guide has none, so the “extend” step was probably missed. Make a new key before {when(fb.key.expiresAt)}.</p> : null}
+      {fb?.state === "connected" && fb.key?.dataAccessExpiresAt && dataEnds !== null && dataEnds >= 0 && dataEnds <= HEALTH_ENDING_DAYS ? <p className={`${styles.notice} ${styles.warn}`} data-social-data-access-ending>Meta’s data-access deadline is close. After {when(fb.key.dataAccessExpiresAt)} Meta may stop this key reading your Page until you log in again. To be certain, make a new key before then.</p> : null}
+      <p className={styles.muted} data-social-approved-list>Approved for this connection: {FACEBOOK_ALLOWED_PERMISSIONS.join(", ")}. A key carrying anything else is refused.</p>
+      {fb?.key?.scopes.includes(FACEBOOK_LOGIN_BASE_PERMISSION) ? <p className={styles.muted} data-social-profile-note>{FACEBOOK_LOGIN_BASE_PERMISSION} is on every key made by logging in to Facebook. The dashboard never asks for, keeps or shows your name or picture.</p> : null}
+      {watch ? (
+        <div className={styles.stack} style={{ gap: 4 }} data-social-watch>
+          <h4 className={styles.label}>Automatic check</h4>
+          {watch.on ? (
+            <>
+              <p className={styles.muted}>It checks the key, the Page and that a published post can be read. The post isn’t kept.</p>
+              <p className={styles.muted}>
+                {h ? `Last ran ${niceWhen(h.checkedAt)}: ${CONNECTION_LABEL[h.state]}.` : "The first check runs within the hour."}{" "}
+                {h && h.state !== "connected" ? `${h.failingSince ? `Not working since ${niceWhen(h.failingSince)}. ` : ""}Checked every hour until it works.` : `Checked every ${watch.everyHours} hours.`}
+              </p>
+              <p className={styles.muted}>
+                {h && h.state !== "connected" && h.everConnected
+                  ? `You’ll get a phone notification and an email to ${watch.alertsTo} when it is working again.`
+                  : `If it stops working you get a phone notification and an email to ${watch.alertsTo}.${h && !h.everConnected ? " Alerts start once the connection has worked for the first time." : ""}`}
+              </p>
+              {h?.pending ? <p className={styles.muted} data-social-watch-pending>An alert is on its way to you{h.pending.tries ? ` (tried ${h.pending.tries} ${h.pending.tries === 1 ? "time" : "times"}; it is tried again every hour)` : ""}.</p> : null}
+              {h?.lastAlert ? <p className={styles.muted} data-social-watch-last>Last alert: on {niceWhen(h.lastAlert.at)} you were told {told(h.lastAlert)} that {ALERT_WORDS[h.lastAlert.kind]}.</p> : null}
+            </>
+          ) : <p className={styles.muted}>Starts when the connection is switched on. You’ll then be told by phone notification and email if it ever stops working.</p>}
+        </div>
+      ) : null}
+      <div className={styles.spread}><span className={styles.text}>Instagram{ig?.account ? ` · @${ig.account}` : ""}</span><span className={`${styles.state} ${styles["s-draft"]}`} data-social-connection="instagram">Later</span></div>
+      {ig ? <p className={styles.muted}>{ig.message}</p> : null}
+      {error ? <p className={styles.text} role="alert">{error}</p> : null}
+      <div className={styles.row}>
+        <button type="button" className={styles.secondary} disabled={busy} onClick={() => void run(async () => { setPosts(null); const r = await api.status(); setChannels(r.channels); setWatch(r.watch ?? null); })} data-social="check-connection">Check connection</button>
+        {fb?.state === "connected" ? <button type="button" className={styles.secondary} disabled={busy} onClick={() => void run(async () => setPosts(await api.facebookPosts()))} data-social="read-facebook">Show recent Facebook posts</button> : null}
+      </div>
+      {posts && posts.status.state !== "connected" ? (
+        // The read did not come back healthy: say what happened, never an empty list as if all were well.
+        <div className={`${styles.notice} ${styles.warn}`} role="status" data-social-facebook-posts-problem>
+          <strong>{CONNECTION_LABEL[posts.status.state]}.</strong> {posts.status.message}
+        </div>
+      ) : posts ? (
+        <div className={styles.stack} data-social-facebook-posts>
+          <h4 className={styles.label}>On your Page now</h4>
+          {posts.published.map((p) => (
+            <div key={p.id} className={styles.stack} style={{ gap: 2 }}>
+              <span className={styles.muted}>{when(p.at)}{p.url ? <> · <a href={p.url} target="_blank" rel="noreferrer">Open on Facebook</a></> : null}</span>
+              <span className={styles.text}>{p.message ? (p.message.length > 160 ? `${p.message.slice(0, 160)}…` : p.message) : "(picture or link only)"}</span>
+            </div>
+          ))}
+          <h4 className={styles.label}>Scheduled on Facebook</h4>
+          {posts.scheduled ? (posts.scheduled.length ? posts.scheduled.map((p) => <span key={p.id} className={styles.text}>{when(p.at)}: {p.message.slice(0, 120)}</span>) : <p className={styles.muted}>Nothing scheduled.</p>) : <p className={styles.muted}>{posts.scheduledNote}</p>}
+        </div>
+      ) : null}
+    </section>
   );
 }

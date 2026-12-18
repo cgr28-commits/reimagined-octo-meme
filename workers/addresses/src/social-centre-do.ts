@@ -4,8 +4,13 @@
  * Holds the owner's drafts, approvals, settings and uploaded photos in its own storage, apart from
  * bookings, customers and pricing. It loads state, applies one rule from shared/social-centre.ts and
  * saves. It makes no network requests of any kind, sets no alarm, and so cannot publish anything.
- * Only social-centre.ts (owner-authorised) calls it.
+ * Only social-centre.ts (owner-authorised) and social-connection-watch.ts (the automatic connection check) call it.
+ *
+ * Stage 3 Step 1 adds one record: the result of the automatic check of the read-only Facebook connection, and
+ * whether the owner has been told. The decision is made here, one request at a time, so two checks that overlap
+ * cannot both raise the same alert. Sending the alert is the Worker's job, not this store's.
  */
+import { afterAlertDelivery, claimPendingAlert, CONNECTION_STATES, nextConnectionHealth, type ConnectionHealth, type ConnectionState } from "../shared/social-channels";
 import {
   applyEdit, applyFareCheck, applyStep, approvalSource, cleanContent, cleanSettings, DEFAULT_SOCIAL_SETTINGS, duplicateContent, newPost, publishBlockers,
   recordOnPlatform, reviewPost,
@@ -17,6 +22,7 @@ const FARE = "fare:";
 const PHOTO = "photo:";
 const PHOTO_INFO = "photo-info:";
 const SETTINGS = "settings";
+const HEALTH = "connection-health:facebook";
 export const SOCIAL_STORE = "main";
 export const MAX_POSTS = 1500;
 export const MAX_PHOTOS = 60;
@@ -39,7 +45,14 @@ export type SocialOp =
   | { op: "photo-add"; label: string; type: string; base64: string }
   | { op: "photo-get"; id: string }
   | { op: "photo-remove"; id: string }
-  | { op: "blockers"; id: string; listed: ListedPrices };
+  | { op: "blockers"; id: string; listed: ListedPrices }
+  | HealthOp;
+/** The automatic connection check's record. "at" is the time of the scheduled run that made the request. */
+export type HealthOp =
+  | { op: "health-get" }
+  | { op: "health-apply"; status: { state: ConnectionState; message: string; expiresAt: string | null; dataAccessExpiresAt?: string | null }; at: string }
+  | { op: "health-claim"; at: string }
+  | { op: "health-delivered"; raisedAt: string; push: boolean; email: boolean; at: string };
 
 type Reply = { status: number; body: Record<string, unknown> };
 const fail = (status: number, error: string): Reply => ({ status, body: { error } });
@@ -80,7 +93,33 @@ export class SocialCentre {
     return saved && now.getTime() - Date.parse(saved.checkedAt) < FARE_KEEP_MS ? { ok: true, fare: saved } : { ok: false };
   }
 
+  /** The connection-check record. Storage only, like everything else here. */
+  private async health(body: HealthOp, now: Date): Promise<Reply> {
+    const s = this.state.storage;
+    const prev = (await s.get<ConnectionHealth>(HEALTH)) ?? null;
+    if (body.op === "health-get") return { status: 200, body: { ok: true, health: prev } };
+    const at = Number.isFinite(Date.parse(String(body.at))) ? new Date(body.at) : now;
+    if (body.op === "health-apply") {
+      const state = body.status?.state;
+      // "switched-off" is never recorded: the check does not run while the connection is off.
+      if (!CONNECTION_STATES.includes(state) || state === "switched-off") return fail(422, "Unknown connection state.");
+      const date = (v: unknown) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : null);
+      const r = nextConnectionHealth(prev, { state, message: String(body.status.message ?? "").slice(0, 500), expiresAt: date(body.status.expiresAt), dataAccessExpiresAt: date(body.status.dataAccessExpiresAt) }, at);
+      await s.put(HEALTH, r.health);
+      return { status: 200, body: { ok: true, health: r.health, alert: r.alert?.kind ?? null } };
+    }
+    if (body.op === "health-claim") {
+      const c = claimPendingAlert(prev, at);
+      if (c.pending && c.health) await s.put(HEALTH, c.health);
+      return { status: 200, body: { ok: true, pending: c.pending } };
+    }
+    const next = afterAlertDelivery(prev, { raisedAt: String(body.raisedAt), push: body.push === true, email: body.email === true }, at);
+    if (next && next !== prev) await s.put(HEALTH, next);
+    return { status: 200, body: { ok: true, health: next } };
+  }
+
   async run(body: SocialOp, now: Date): Promise<Reply> {
+    if (body.op === "health-get" || body.op === "health-apply" || body.op === "health-claim" || body.op === "health-delivered") return this.health(body, now);
     const s = this.state.storage;
     const nowIso = now.toISOString();
     const posts = await this.posts();
@@ -101,7 +140,10 @@ export class SocialCentre {
         const stale = [...fares].filter(([, f]) => now.getTime() - Date.parse(f.checkedAt) >= FARE_KEEP_MS).map(([k]) => k);
         if (stale.length) await s.delete(stale.slice(0, 100));
         const photos = [...(await s.list<SocialPhotoInfo>({ prefix: PHOTO_INFO })).values()];
-        return { status: 200, body: { ok: true, posts: posts.filter((p) => !old.includes(p)), settings, photos, now: nowIso } };
+        // For the Overview's notice: only when the connection has worked before and the automatic check now finds it not working.
+        const h = await s.get<ConnectionHealth>(HEALTH);
+        const connection = h && h.everConnected && h.state !== "connected" ? { state: h.state, since: h.failingSince } : null;
+        return { status: 200, body: { ok: true, posts: posts.filter((p) => !old.includes(p)), settings, photos, connection, now: nowIso } };
       }
       case "create": {
         if (posts.length >= MAX_POSTS) return fail(409, "The Social Media Centre is full. Remove some old drafts first.");

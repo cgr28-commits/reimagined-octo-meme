@@ -70,7 +70,7 @@ export const BUSINESS_CLASS_DUBLIN_FAQS = [
   {
     question: "Which executive journeys can I arrange between Dublin Airport and Northern Ireland?",
     answer:
-      "Business Class can be selected on Belfast to Dublin Airport and Dublin Airport to Belfast journeys. Enter your journey in the quote above to see the vehicles offered for it.",
+      "Business Class can be selected on Belfast to Dublin Airport and Dublin Airport to Belfast journeys. Enter your journey in the quote above, with your travel date, pickup time, passengers and suitcases, to see the vehicles offered for it.",
   },
   {
     question: "Are Dublin tolls included?",

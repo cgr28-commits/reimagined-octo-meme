@@ -5,10 +5,14 @@ import HubHeadingText from "./HubHeadingText";
 import FromAirportText from "./FromAirportText";
 import DesktopQuoteBenefits from "./DesktopQuoteBenefits";
 import HeroBenefitsRow from "./HeroBenefitsRow";
+import { JourneyBenefitsProvider } from "./JourneyBenefits";
+import type { JourneyLink } from "@/lib/dublin-journey-links";
+import type { JourneyBenefitType } from "@/lib/journey-benefits";
 import HomepageHeroSideRails from "./HomepageHeroSideRails";
 import OptimizedHeroPicture from "./OptimizedHeroPicture";
 import QuoteCard from "./QuoteCard";
 import QuoteHelpContact from "./QuoteHelpContact";
+import styles from "./HeroSlideshow.module.css";
 import type { CSSProperties, ReactNode } from "react";
 import type { SelectedPlace, TownGuidePickup } from "@/lib/selected-place";
 import type { SavedQuotePublicSummary } from "@/lib/saved-quote-api";
@@ -80,6 +84,13 @@ type Props = {
   homepageQuickPicks?: boolean;
   /** Page-specific quote card title (e.g. "Events & Concerts"). */
   quoteCardTitle?: string;
+  /**
+   * Which quote benefits to show before the customer chooses a journey. Omit to follow the prefilled
+   * airport, or the general set when nothing is prefilled (homepage, town pages).
+   */
+  benefits?: JourneyBenefitType;
+  /** Subtle links to the matching journey pages, directly under the quote introduction. */
+  journeyLinks?: readonly JourneyLink[];
 };
 
 /** Homepage only: other journey types, linking to their own pages (owner, 14 Nov 2026). */
@@ -112,8 +123,10 @@ const HOMEPAGE_INTRO =
  * Tablet keeps the Belfast International photograph. Desktop uses a static navy
  * gradient; phones retain their existing navy background.
  */
-export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, heroBackground, heroImageSrc, design3TownHero = false, design3HeroImageUrl, showRotatingCards = false, desktopRoomy = false, quoteCardTitle }: Props = {}) {
+export default function HeroSlideshow({ heading, headingSubject, intro, introFromAirport, introFromValue, journey, eventChoices, navId, restore, belowIntro, homepageQuickPicks = false, heroBackground, heroImageSrc, design3TownHero = false, design3HeroImageUrl, showRotatingCards = false, desktopRoomy = false, quoteCardTitle, benefits, journeyLinks }: Props = {}) {
   const introText = intro ?? HOMEPAGE_INTRO;
+  const benefitType: JourneyBenefitType =
+    benefits ?? (!journey?.airportCode ? "general" : journey.direction === "from-airport" ? "airport-collection" : "airport-departure");
   // Homepage only: split after the first sentence so phones can show the short version.
   const introSplit = intro ? null : /^([\s\S]+?[.!?])\s+([\s\S]+)$/.exec(introText);
   const introLead = introSplit ? introSplit[1] : introText;
@@ -130,6 +143,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
         } as CSSProperties)
       : undefined;
   return (
+    <JourneyBenefitsProvider type={benefitType}>
     <section
       data-desktop-roomy={desktopRoomy ? "" : undefined}
       // Every page with this hero: two-column quote layout on desktops 1200px+ (desktop-home-twocolumn.css).
@@ -222,6 +236,16 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
           <div className="hidden" data-d2-rating>
             <GoogleReviewsBadge variant="compact" />
           </div>
+          {journeyLinks?.length ? (
+            <nav aria-label="Other Belfast and Dublin journeys" data-journey-switch className={styles.journeyLinks}>
+              {journeyLinks.map((link) => (
+                <Link key={link.href} href={link.href} aria-label={link.label}>
+                  <span className={link.shortLabel ? "hidden md:inline" : undefined}>{link.label}</span>
+                  {link.shortLabel ? <span className="md:hidden">{link.shortLabel}</span> : null}
+                </Link>
+              ))}
+            </nav>
+          ) : null}
         </div>
 
         <div
@@ -261,5 +285,6 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
         </div>
       </div>
     </section>
+    </JourneyBenefitsProvider>
   );
 }

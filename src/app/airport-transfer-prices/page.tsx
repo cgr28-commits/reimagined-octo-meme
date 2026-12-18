@@ -34,7 +34,7 @@ const SECTIONS: Array<{ title: string; paragraphs: string[] }> = [
   {
     title: "Fixed-price quotes",
     paragraphs: [
-      "Enter your street, passengers and suitcases in the quote box for your fixed fare. The price you are shown is the price for that journey.",
+      "Enter your pickup and destination, travel date, time, passengers and suitcases in the quote box for your fixed fare. The price you are shown is the price for that journey.",
       "Any applicable time-of-day or seasonal pricing is already included in the quoted total. Vehicle supplements form part of the journey fare.",
       airportFaq("DUB", "How much is a taxi from Belfast to Dublin Airport?"),
     ],
