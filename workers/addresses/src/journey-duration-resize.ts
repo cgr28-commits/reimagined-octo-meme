@@ -69,15 +69,23 @@ export async function handleJourneyDurationResize(request: Request, env: Env, de
   const apply = body?.apply === true;
   const now = (deps.now ?? (() => new Date()))();
 
-  const upcoming = (await listUpcomingPaidBookings(store, { pastDays: 0, futureDays: 200, limit: 250 })) as unknown as Rec[];
+  const upcoming = (await listUpcomingPaidBookings(store, { pastDays: 0, futureDays: 200, limit: 250, keep: (b) => !(b as unknown as { isRefundTest?: boolean }).isRefundTest && !bookingInactive(b as never) })) as unknown as Rec[];
   const rows: Row[] = [];
+  let allUpcoming: Rec[] | undefined;
   for (const c of parsed) {
     const leg = c.leg as "outbound" | "return";
     const row: Row = { ref: c.ref, leg, expectMinutes: c.expect, outcome: "refused" };
     rows.push(row);
     const matches = upcoming.filter((b) => typeof b?.paymentReference === "string" && b.paymentReference.endsWith(c.ref));
     if (matches.length !== 1) {
-      row.reason = matches.length ? "ambiguous_reference" : "not_found";
+      if (!matches.length) {
+        // Not among bookings that hold time: say why if it is a cancelled or refund-test booking.
+        allUpcoming ??= (await listUpcomingPaidBookings(store, { pastDays: 0, futureDays: 200, limit: 250, })) as unknown as Rec[];
+        const inactive = allUpcoming.filter((b) => typeof b?.paymentReference === "string" && b.paymentReference.endsWith(c.ref));
+        row.reason = inactive.length ? "inactive_booking" : "not_found";
+        continue;
+      }
+      row.reason = "ambiguous_reference";
       continue;
     }
     const booking = (await getPaidBookingRecord(store, matches[0].paymentReference)) as unknown as Rec | null;
