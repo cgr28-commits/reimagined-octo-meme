@@ -56,7 +56,7 @@ import { matchServedAirportCode } from "../shared/served-airports";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import type { EventVenuePickup } from "../shared/event-venue-pickups";
 import { ownerFareBreakdownLines, type OwnerFareBreakdown } from "../../../src/lib/owner-fare-breakdown";
-import { explainLegPremium, lateEventCollection, suggestPremiumWording, type LegPremium, type PremiumLeg } from "../../../src/lib/premium-explanation";
+import { explainLegPremium, lateEventCollection, suggestQuotationExplanation, type LegPremium, type PremiumLeg } from "../../../src/lib/premium-explanation";
 import { ESTATE_VEHICLE, EXECUTIVE_VEHICLE, MINIBUS_VEHICLE, SALOON_VEHICLE, vehicleFitsParty } from "../../../src/lib/vehicle-selection";
 import { getA2aQuoteByReference } from "./a2a-quote-store";
 import { sha256Hex } from "../shared/bespoke-quote";
@@ -549,7 +549,6 @@ export async function recommendFare(
   }
 
   const total = roundGbp(journeys.reduce((s, j) => s + j.fareGbp, 0));
-  const allLegs = journeys.flatMap((j) => j.legs.map((l) => ({ leg: l.leg, premium: l.premium })));
   const diff = e.customerPriceGbp === undefined ? null : fareDifference(e.customerPriceGbp, total);
   // Whether a route was remembered says nothing about the fare, so it can't make a saved price look out of date.
   const priced = journeys.map(({ routeReused: _routeReused, ...j }) => j);
@@ -563,8 +562,60 @@ export async function recommendFare(
     customerPrice: e.customerPriceGbp === undefined ? null : { gbp: e.customerPriceGbp, differenceGbp: diff!.gbp, differencePercent: diff!.percent },
     // Short notice: the card is held for the price the customer saw, so there is nothing to amend.
     decisionAllowed: e.source !== "short_notice",
-    premiumWording: ordinaryVenueRate ? null : suggestPremiumWording(allLegs),
+    // Only premiums the calculator's own per-leg fares proved (others were cleared above), and never a venue rate that
+    // may not be the customer's own event.
+    premiumWording: ordinaryVenueRate ? null : suggestQuotationExplanation(journeys.map((j) => j.legs.map((l) => ({ leg: l.leg, date: l.date, time: l.time, premium: l.premium })))),
   };
+}
+
+export type QuotationBasis = {
+  /** The recommendation's revision when the owner used it in the quotation form. */
+  revision: string;
+  /** His choices on the card (vehicle, passengers, luggage, airport access) when it was worked out. */
+  overrides: unknown;
+  /** The suggested explanation he put in the message, exactly as suggested, if he did. */
+  explanation?: string;
+  /** He confirmed the explanation still applies at a price other than the recommended fare. */
+  explanationAtOwnPrice?: boolean;
+};
+
+/**
+ * Checked on the server just before a Concerts & Events or Business Class quotation is sent, when the owner filled it
+ * in from the recommended fare: the fare is worked out again now, and it must be the one he used. Nothing is saved.
+ */
+export async function revalidateQuotationBasis(
+  env: FareRecommendationEnv,
+  request: Request,
+  reference: string,
+  basis: QuotationBasis,
+  quotation: { amountGbp: number; customerMessage: string },
+  now = new Date(),
+): Promise<{ ok: true } | { ok: false; code: string; error: string }> {
+  if (!fareRecommendationsEnabled(env)) {
+    return { ok: false, code: "recommendation_off", error: "Recommended fares are switched off, so the fare you used can't be checked. Nothing was sent. Type the price yourself to send it." };
+  }
+  const overrides = parseRecommendationOverrides(basis.overrides);
+  const enquiry = await loadEnquiry(env, "bespoke", reference);
+  if (!overrides.ok || !enquiry) return { ok: false, code: "recommendation_changed", error: "The recommended fare couldn't be checked again. Nothing was sent." };
+  const r = await recommendFare(enquiry, overrides.value, env, request, now);
+  if (r.status !== "ready" || r.recommendedFareGbp === null || !r.revision || r.revision !== basis.revision) {
+    return {
+      ok: false, code: "recommendation_changed",
+      error: "The recommended fare, or the customer's details behind it, changed since you used it. Nothing was sent. Check the new fare and send again.",
+    };
+  }
+  const message = quotation.customerMessage;
+  const offPrice = Math.round(quotation.amountGbp * 100) !== Math.round(r.recommendedFareGbp * 100);
+  if (basis.explanation) {
+    if (!message.includes(basis.explanation)) return { ok: true }; // he removed or rewrote it: it's his own wording
+    if (basis.explanation !== r.premiumWording) {
+      return { ok: false, code: "explanation_changed", error: "The suggested explanation in your message no longer matches this fare. Nothing was sent. Remove or edit it, then send again." };
+    }
+    if (offPrice && basis.explanationAtOwnPrice !== true) {
+      return { ok: false, code: "explanation_price", error: `The suggested explanation was for the recommended fare of £${r.recommendedFareGbp.toFixed(2)}. Nothing was sent. Confirm it still applies to your price, or remove it.` };
+    }
+  }
+  return { ok: true };
 }
 
 async function loadEnquiry(env: FareRecommendationEnv, source: RecommendationSource, reference: string): Promise<RecommendationEnquiry | null> {

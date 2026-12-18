@@ -25,6 +25,7 @@ import {
   fetchOwnerBespokeRequests,
   newIdempotencyKey,
   postOwnerBespokeAction,
+  previewOwnerQuotation,
   type BespokeNotification,
   type BespokeOwnerActionInput,
   type BespokeOwnerView,
@@ -32,6 +33,8 @@ import {
 } from "@/lib/bespoke-quote-api";
 import OwnerEventJourneys from "@/components/OwnerEventJourneys";
 import OwnerFareRecommendation from "@/components/OwnerFareRecommendation";
+import type { FareRecommendationView } from "@/lib/fare-recommendation-api";
+import { checkQuotationForm, quotationBasis, withExplanation, withoutExplanation, type FormRecommendation, type FormUse } from "@/lib/quotation-from-recommendation";
 
 type Props = { ownerKey: string };
 
@@ -242,6 +245,9 @@ function RequestDetail({ ownerKey, reference, onBack }: { ownerKey: string; refe
   const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const [customerLink, setCustomerLink] = useState<string | null>(null);
   const [calendar, setCalendar] = useState<BespokeCalendarStatus | null>(null);
+  const [fareView, setFareView] = useState<FareRecommendationView | null>(null);
+  // Worked out again when the server finds the fare used in the quotation has moved.
+  const [fareRefresh, setFareRefresh] = useState(0);
 
   const reload = useCallback(async () => {
     try {
@@ -307,6 +313,9 @@ function RequestDetail({ ownerKey, reference, onBack }: { ownerKey: string; refe
             sendAgain = { ...action, confirmIdenticalReissue: true };
           }
         } else {
+          if (e instanceof BespokeApiError && ["recommendation_changed", "explanation_changed", "recommendation_off"].includes(e.code ?? "")) {
+            setFareRefresh((n) => n + 1);
+          }
           setMessage({ tone: "error", text: e instanceof Error ? e.message : "Action failed." });
         }
       } finally {
@@ -465,7 +474,7 @@ function RequestDetail({ ownerKey, reference, onBack }: { ownerKey: string; refe
         </dl>
       </section>
       <OwnerEventJourneys ownerKey={ownerKey} request={r} />
-      <OwnerFareRecommendation ownerKey={ownerKey} source="bespoke" reference={r.reference} revision={r.version} />
+      <OwnerFareRecommendation ownerKey={ownerKey} source="bespoke" reference={r.reference} revision={`${r.version}:${fareRefresh}`} onView={setFareView} />
 
       {r.status === "NEW" ? (
         <button type="button" className={primaryButton} disabled={Boolean(busy)} onClick={() => void run("Start review", { type: "owner_start_review" })}>
@@ -475,17 +484,14 @@ function RequestDetail({ ownerKey, reference, onBack }: { ownerKey: string; refe
 
       <AvailabilityForm request={r} busy={busy} onSave={(action) => void run("Availability", action)} />
       <CostsAndQuoteForm
+        ownerKey={ownerKey}
         request={r}
         busy={busy}
         canQuote={canQuote}
+        recommendation={fareView}
         onSaveCosts={(action) => void run("Costs", action)}
-        onIssue={(action) =>
-          void run(
-            "Quotation",
-            action,
-            `Send a quotation of £${action.amountGbp.toFixed(2)} to ${r.customer.email}? Any earlier quotation link stops working.`,
-          )
-        }
+        // The email preview, with its price, message and recipient, is the confirmation.
+        onIssue={(action) => run("Quotation", action)}
       />
 
       <NotificationsList
@@ -604,18 +610,29 @@ function AvailabilityForm({
   );
 }
 
+/** The occasion behind a higher rate, for the owner. Rules he named himself keep their own names. */
+const PREMIUM_LABELS: Record<string, string> = {
+  christmas_eve: "Christmas Eve", christmas_day: "Christmas Day", boxing_day: "Boxing Day", christmas_period: "Christmas period",
+  new_years_eve: "New Year’s Eve", new_years_night: "New Year’s Eve night", new_years_day: "New Year’s Day", st_patricks_day: "St Patrick’s Day",
+};
+
 function CostsAndQuoteForm({
+  ownerKey,
   request,
   busy,
   canQuote,
+  recommendation,
   onSaveCosts,
   onIssue,
 }: {
+  ownerKey: string;
   request: BespokeOwnerView;
   busy: string | null;
   canQuote: boolean;
+  /** The recommended fare card's current view (Smart Quote), or null. Used only when the owner presses its buttons. */
+  recommendation: FareRecommendationView | null;
   onSaveCosts: (action: Extract<BespokeOwnerActionInput, { type: "owner_set_costs" }>) => void;
-  onIssue: (action: Extract<BespokeOwnerActionInput, { type: "owner_issue_quote" }>) => void;
+  onIssue: (action: Extract<BespokeOwnerActionInput, { type: "owner_issue_quote" }>) => Promise<void>;
 }) {
   const [driverCost, setDriverCost] = useState(request.owner.estimatedDriverCostGbp?.toString() ?? "");
   const [otherCosts, setOtherCosts] = useState(request.owner.estimatedOtherCostsGbp?.toString() ?? "");
@@ -623,11 +640,22 @@ function CostsAndQuoteForm({
   const [amount, setAmount] = useState(request.quote?.amountGbp.toString() ?? "");
   const [validity, setValidity] = useState("48");
   const [customerMessage, setCustomerMessage] = useState("");
+  // Smart Quote: what was taken from the recommended fare, and the owner's confirmation for his own price.
+  const [use, setUse] = useState<FormUse | null>(null);
+  const [atOwnPrice, setAtOwnPrice] = useState(false);
+  const [preview, setPreview] = useState<{ subject: string; html: string; amountGbp: number; expiresAt: string; customerMessage: string } | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   useEffect(() => {
     setDriverCost(request.owner.estimatedDriverCostGbp?.toString() ?? "");
     setOtherCosts(request.owner.estimatedOtherCostsGbp?.toString() ?? "");
     setNotes(request.owner.internalNotes ?? "");
   }, [request.version, request.owner]);
+  // Anything that changes the email closes its preview: what is sent is always what was last previewed.
+  useEffect(() => {
+    setPreview(null);
+    setPreviewError(null);
+  }, [amount, validity, customerMessage, request.version]);
 
   const driverN = parseMoney(driverCost);
   const otherN = parseMoney(otherCosts);
@@ -641,6 +669,74 @@ function CostsAndQuoteForm({
   const quoteValid =
     amountN !== null && !Number.isNaN(amountN) && amountN >= 1 && Number.isInteger(validityN) && validityN >= 1 && validityN <= BESPOKE_QUOTE_MAX_VALIDITY_HOURS;
   const unavailable = request.owner.availability === "unavailable";
+
+  const rec = recommendation?.recommendation;
+  const current: FormRecommendation | null =
+    rec && rec.status === "ready" && rec.recommendedFareGbp !== null && rec.revision && rec.decisionAllowed
+      ? { revision: rec.revision, fareGbp: rec.recommendedFareGbp, wording: rec.premiumWording, overrides: recommendation!.overrides }
+      : null;
+  const amountForCheck = amountN !== null && !Number.isNaN(amountN) ? amountN : null;
+  const check = checkQuotationForm({ use, current, amountGbp: amountForCheck, message: customerMessage, confirmedAtOwnPrice: atOwnPrice });
+  const wordingOffered = current?.wording && !customerMessage.includes(current.wording) ? current.wording : null;
+  // Which journeys the higher rate is on, in the owner's words. Only rates the calculator proved were charged.
+  const premiumLegs = (rec?.journeys ?? []).flatMap((j) =>
+    j.legs
+      .filter((l) => l.premium)
+      .map((l) => `${PREMIUM_LABELS[l.premium!.kind] ?? l.premium!.ruleName}${l.leg === "outbound" ? " (outward journey)" : l.leg === "return" ? " (return journey)" : rec!.journeys.length > 1 ? ` (${j.label})` : ""}`),
+  );
+
+  const takeFare = () => {
+    if (!current) return;
+    setAmount(current.fareGbp.toFixed(2));
+    setUse((u) => ({ revision: current.revision, fareGbp: current.fareGbp, overrides: current.overrides, inserted: u?.inserted ?? null }));
+    setAtOwnPrice(false);
+  };
+  const takeWording = () => {
+    if (!current?.wording) return;
+    const wording = current.wording;
+    // Earlier suggested wording is taken out first, so two versions never sit side by side.
+    setCustomerMessage((m) => withExplanation(use?.inserted ? withoutExplanation(m, use.inserted) : m, wording));
+    setUse({ revision: current.revision, fareGbp: current.fareGbp, overrides: current.overrides, inserted: wording });
+  };
+  const dropWording = () => {
+    if (!use?.inserted) return;
+    setCustomerMessage((m) => withoutExplanation(m, use.inserted!));
+    setUse((u) => (u ? { ...u, inserted: null } : u));
+    setAtOwnPrice(false);
+  };
+  // The fare moved: look at the new one and carry on with the price already typed.
+  const acceptNewFare = () => {
+    if (!current) {
+      // No fare now: nothing can vouch for the wording, so it goes and the price stays his own.
+      if (use?.inserted) setCustomerMessage((m) => withoutExplanation(m, use.inserted!));
+      setUse(null);
+      return;
+    }
+    setUse((u) => (u ? { ...u, revision: current.revision, fareGbp: current.fareGbp, overrides: current.overrides } : u));
+  };
+
+  const action = (): Extract<BespokeOwnerActionInput, { type: "owner_issue_quote" }> => {
+    const basedOn = quotationBasis(use, customerMessage, atOwnPrice);
+    return { type: "owner_issue_quote", amountGbp: amountN as number, validityHours: validityN, customerMessage, ...(basedOn ? { basedOn } : {}) };
+  };
+
+  const showPreview = async () => {
+    if (!quoteValid || check.blocked || previewBusy) return;
+    setPreviewBusy(true);
+    setPreviewError(null);
+    try {
+      setPreview(await previewOwnerQuotation(ownerKey, { reference: request.reference, amountGbp: amountN as number, validityHours: validityN, customerMessage }));
+    } catch (e) {
+      setPreviewError(e instanceof Error ? e.message : "Could not show the email.");
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+  const send = async () => {
+    if (!preview || busy || check.blocked) return;
+    await onIssue(action());
+    setPreview(null);
+  };
 
   return (
     <section className={card}>
@@ -676,7 +772,59 @@ function CostsAndQuoteForm({
       </button>
 
       {canQuote ? (
-        <div className="mt-5 border-t border-white/10 pt-4">
+        <div className="mt-5 border-t border-white/10 pt-4" data-quotation-form>
+          {current || use ? (
+            <div className="mb-4 rounded-xl border border-emerald/40 bg-emerald/[0.06] p-3 text-sm text-white/85" data-from-recommendation>
+              {current ? (
+                <p>
+                  Recommended fare <strong className="text-white">{gbp(current.fareGbp)}</strong>
+                  {premiumLegs.length ? <span className="block text-white/70">Higher rate charged: {premiumLegs.join("; ")}</span> : null}
+                </p>
+              ) : (
+                <p>There is no recommended fare at the moment.</p>
+              )}
+              {check.stale ? (
+                <div role="alert" className="mt-2 rounded-lg border border-amber-300/50 bg-amber-500/15 p-2 text-amber-50">
+                  <p>
+                    The recommended fare has changed since you used it
+                    {use ? ` (it was ${gbp(use.fareGbp)}${current ? `, now ${gbp(current.fareGbp)}` : ""})` : ""}. Your price and message haven’t been changed.
+                  </p>
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {current ? (
+                      <button type="button" className={secondaryButton} onClick={takeFare}>
+                        Use the new fare of {gbp(current.fareGbp)}
+                      </button>
+                    ) : null}
+                    <button type="button" className={secondaryButton} onClick={acceptNewFare}>
+                      Keep my price{use?.inserted && !current ? " and remove the explanation" : ""}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+              {current ? (
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button type="button" className={secondaryButton} disabled={Boolean(busy)} onClick={takeFare}>
+                    Use recommended fare
+                  </button>
+                  {wordingOffered ? (
+                    <button type="button" className={secondaryButton} disabled={Boolean(busy)} onClick={takeWording}>
+                      {customerMessage.trim() ? "Add suggested explanation to my message" : "Use suggested explanation"}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+              {wordingOffered ? (
+                <details className="mt-2">
+                  <summary className="min-h-8 cursor-pointer text-white/80">Read the suggested explanation</summary>
+                  <p className="mt-1 whitespace-pre-line text-white/75">{wordingOffered}</p>
+                </details>
+              ) : null}
+              <p className="mt-2 text-xs text-white/55">
+                Nothing is filled in or sent unless you press these. A price saved privately above is not a quotation.
+              </p>
+            </div>
+          ) : null}
+
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block text-sm text-white/80">
               Quotation price (£)
@@ -696,21 +844,82 @@ function CostsAndQuoteForm({
           </div>
           <label className="mt-3 block text-sm text-white/80">
             Message to customer (optional, they will see this)
-            <textarea className={fieldClass} rows={3} maxLength={1000} value={customerMessage} onChange={(e) => setCustomerMessage(e.target.value)} />
+            <textarea className={fieldClass} rows={customerMessage.length > 200 ? 7 : 3} maxLength={1000} value={customerMessage} onChange={(e) => setCustomerMessage(e.target.value)} />
           </label>
+          {check.explanationInMessage ? (
+            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button type="button" className={secondaryButton} onClick={dropWording}>
+                Remove the explanation
+              </button>
+            </div>
+          ) : null}
+          {check.explanationOutdated ? (
+            <p role="alert" className="mt-2 rounded-lg border border-amber-300/50 bg-amber-500/15 p-2 text-sm text-amber-50">
+              The suggested explanation in your message no longer fits the recommended fare
+              {current?.wording ? ". A new one is offered above" : ", and there is nothing to explain now"}. Remove it, or edit it into your own words.
+            </p>
+          ) : null}
+          {check.explanationNeedsConfirm ? (
+            <label className="mt-2 flex min-h-11 items-start gap-3 rounded-lg border border-amber-300/50 bg-amber-500/15 p-2 text-sm text-amber-50">
+              <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-emerald" checked={atOwnPrice} onChange={(e) => setAtOwnPrice(e.target.checked)} />
+              <span>
+                The explanation was suggested for the recommended fare of {gbp(current!.fareGbp)}. Your price is {gbp(amountForCheck)}. Tick if it still
+                applies at your price.
+              </span>
+            </label>
+          ) : null}
           <p className="mt-2 text-sm text-white/70">
             Estimated profit at this price: <strong className="text-white">{gbp(previewProfit)}</strong>
           </p>
           <p className="mt-1 text-xs text-white/50">The quotation never stays valid beyond the pickup time.</p>
           {unavailable ? <p className="mt-2 text-sm text-amber-100">Availability is marked unavailable — update it before quoting.</p> : null}
-          <button
-            type="button"
-            className={`${primaryButton} mt-3`}
-            disabled={Boolean(busy) || !quoteValid || unavailable}
-            onClick={() => onIssue({ type: "owner_issue_quote", amountGbp: amountN as number, validityHours: validityN, customerMessage })}
-          >
-            {busy === "Quotation" ? "Sending…" : request.quote ? "Send updated quotation" : "Send quotation"}
-          </button>
+          {check.blocked ? <p className="mt-2 text-sm text-amber-100">{check.blocked}</p> : null}
+          {previewError ? (
+            <p role="alert" className="mt-2 rounded-lg border border-red-300/30 bg-red-500/10 p-2 text-sm text-red-100">
+              {previewError}
+            </p>
+          ) : null}
+
+          {!preview ? (
+            <button
+              type="button"
+              className={`${primaryButton} mt-3`}
+              disabled={Boolean(busy) || previewBusy || !quoteValid || unavailable || Boolean(check.blocked)}
+              onClick={() => void showPreview()}
+            >
+              {previewBusy ? "Preparing the email…" : "Preview email"}
+            </button>
+          ) : (
+            <div className="mt-4 rounded-xl border border-white/15 p-3" data-quotation-preview>
+              <p className={sectionTitle}>Check before sending</p>
+              <dl className="mt-2 space-y-1 text-sm text-white/85">
+                <Row label="To" value={`${request.customer.name} <${request.customer.email}>`} />
+                <Row label="Subject" value={preview.subject} />
+                <Row label="Price" value={gbp(preview.amountGbp)} />
+                <Row label="Valid until" value={formatUkInstant(preview.expiresAt, { withZoneLabel: false })} />
+              </dl>
+              <p className="mt-2 text-sm text-white/70">Message:</p>
+              <p className="mt-1 whitespace-pre-line rounded-lg bg-white/5 p-2 text-sm text-white/85">{preview.customerMessage || "No message"}</p>
+              <iframe
+                title="Quotation email preview"
+                sandbox=""
+                srcDoc={preview.html}
+                className="mt-3 h-[34rem] w-full rounded-lg border border-white/10 bg-white"
+              />
+              <p className="mt-2 text-xs text-white/55">
+                The button in this preview goes nowhere. The customer’s email has their own private link.
+                {request.quote ? " Sending replaces the current quotation, and its earlier link stops working." : ""}
+              </p>
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button type="button" className={secondaryButton} disabled={Boolean(busy)} onClick={() => setPreview(null)}>
+                  Back to edit
+                </button>
+                <button type="button" className={primaryButton} disabled={Boolean(busy) || Boolean(check.blocked)} onClick={() => void send()}>
+                  {busy === "Quotation" ? "Sending…" : `${request.quote ? "Send updated quotation" : "Send quotation"} of ${gbp(preview.amountGbp)}`}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       ) : null}
 

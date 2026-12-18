@@ -31,6 +31,7 @@ import {
   generateBespokeCustomerToken,
   generateBespokeQuoteReference,
   activeManualPayments,
+  applyBespokeQuoteAction,
   golfPaidPayment,
   isBespokeQuoteExpired,
   isBespokeQuoteReference,
@@ -48,6 +49,7 @@ import {
   type BespokeQuoteStatus,
 } from "../shared/bespoke-quote";
 import {
+  BESPOKE_QUOTATION_PATH,
   bespokeQuotationUrl,
   buildBespokeOwnerNewRequestEmail,
   buildBespokeQuotationEmail,
@@ -936,6 +938,7 @@ export async function handleBespokeQuoteRoute(
     if (sub === "" && request.method === "GET") return ownerList(url, ownerEnv, origin);
     if (sub === "detail" && request.method === "GET") return ownerDetail(url, ownerEnv, origin, deps);
     if (sub === "action" && request.method === "POST") return ownerAction(request, ownerEnv, origin, deps);
+    if (sub === "quote-preview" && request.method === "POST") return ownerQuotePreview(request, ownerEnv, origin);
     return respond({ error: "Not found" }, 404, origin);
   }
 
@@ -1440,6 +1443,42 @@ function buildOwnerAction(raw: Record<string, unknown>): BespokeQuoteAction | Ow
   }
 }
 
+/**
+ * The quotation email exactly as "Send quotation" would build it now, for the owner to read first. The real
+ * transition runs on a copy, so its checks, wording and expiry are the same; nothing is saved, minted or sent, and the
+ * button in the preview goes nowhere.
+ */
+async function ownerQuotePreview(request: Request, env: ReadyEnv, origin: string | null): Promise<Response> {
+  const body = await readJsonBody(request);
+  const reference = str(body?.reference) ?? "";
+  if (!body || !isBespokeQuoteReference(reference)) return respond({ error: "Invalid reference" }, 400, origin);
+  const state = await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference);
+  if (!state.record) return respond({ error: "Request not found" }, 404, origin);
+  const outcome = applyBespokeQuoteAction(
+    state.record,
+    {
+      type: "owner_issue_quote",
+      amountGbp: num(body.amountGbp) ?? Number.NaN,
+      validityHours: num(body.validityHours) ?? Number.NaN,
+      customerMessage: str(body.customerMessage),
+      tokenHash: "0".repeat(64),
+      confirmIdenticalReissue: true,
+    },
+    new Date(),
+  );
+  if (!outcome.ok) return respond({ error: outcome.error, code: outcome.code }, outcome.status, origin);
+  const link = `${siteOrigin(env)}${BESPOKE_QUOTATION_PATH}#preview`;
+  const email =
+    eventQuotationHandover(env, outcome.record, link)?.build() ??
+    quotationHandover(env, outcome.record, link)?.build() ??
+    buildBespokeQuotationEmail(outcome.record, link);
+  return respond(
+    { ok: true, version: state.record.version, subject: email.subject, html: email.html, text: email.text, amountGbp: outcome.record.quote!.amountGbp, expiresAt: outcome.record.quote!.expiresAt, customerMessage: outcome.record.quote!.customerMessage ?? "" },
+    200,
+    origin,
+  );
+}
+
 async function ownerAction(request: Request, env: ReadyEnv, origin: string | null, deps: BespokeQuoteDeps): Promise<Response> {
   const body = await readJsonBody(request);
   if (!body) return respond({ error: "Invalid request." }, 400, origin);
@@ -1544,6 +1583,25 @@ async function ownerAction(request: Request, env: ReadyEnv, origin: string | nul
         );
       }
     }
+  }
+
+  // Filled in from the recommended fare (Smart Quote): the fare is worked out again now and must be the one the owner
+  // used, and any suggested explanation must still fit it. Checked before anything is saved, minted or sent.
+  const basedOn = built.type === "owner_issue_quote" ? (raw as Record<string, unknown>).basedOn : undefined;
+  if (built.type === "owner_issue_quote" && basedOn !== undefined) {
+    const b = basedOn && typeof basedOn === "object" ? (basedOn as Record<string, unknown>) : null;
+    if (!b || typeof b.revision !== "string" || (b.explanation !== undefined && typeof b.explanation !== "string")) {
+      return respond({ error: "Invalid request." }, 400, origin);
+    }
+    const { revalidateQuotationBasis } = await import("./owner-fare-recommendation");
+    const checked = await revalidateQuotationBasis(
+      env as Parameters<typeof revalidateQuotationBasis>[0],
+      request,
+      reference,
+      { revision: b.revision, overrides: b.overrides ?? {}, ...(b.explanation ? { explanation: b.explanation } : {}), explanationAtOwnPrice: b.explanationAtOwnPrice === true },
+      { amountGbp: built.amountGbp, customerMessage: built.customerMessage ?? "" },
+    ).catch(() => ({ ok: false as const, code: "recommendation_changed", error: "The recommended fare couldn't be checked again. Nothing was sent." }));
+    if (!checked.ok) return respond({ error: checked.error, code: checked.code }, 409, origin);
   }
 
   // A new link is minted for a new quote, or to resend (the old secret is never stored).

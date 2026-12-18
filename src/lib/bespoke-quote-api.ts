@@ -64,7 +64,15 @@ export type BespokeOwnerActionInput =
       vehicleNote?: string;
     }
   | { type: "owner_set_costs"; estimatedDriverCostGbp: number | null; estimatedOtherCostsGbp: number | null; internalNotes?: string }
-  | { type: "owner_issue_quote"; amountGbp: number; validityHours: number; customerMessage?: string; confirmIdenticalReissue?: boolean }
+  | {
+      type: "owner_issue_quote";
+      amountGbp: number;
+      validityHours: number;
+      customerMessage?: string;
+      confirmIdenticalReissue?: boolean;
+      /** Filled in from the recommended fare: the server works it out again and refuses if it changed. */
+      basedOn?: QuotationBasis;
+    }
   | { type: "resend_quote_email" }
   | { type: "resend_notification"; kind: "acknowledgement" | "expiry" }
   | { type: "retry_calendar" }
@@ -176,6 +184,29 @@ export async function postOwnerBespokeAction(
 }> {
   return parse(
     await fetch(`${WORKER_BASE}/owner/bespoke-quotes/action`, {
+      method: "POST",
+      headers: ownerHeaders(ownerKey),
+      body: JSON.stringify(input),
+    }),
+  );
+}
+
+/** What the quotation form used from the recommended fare (Smart Quote). Checked again by the server before sending. */
+export type QuotationBasis = {
+  revision: string;
+  overrides: unknown;
+  /** The suggested explanation exactly as suggested, while it is still in the message. */
+  explanation?: string;
+  explanationAtOwnPrice?: boolean;
+};
+
+/** The quotation email as it would be sent now. Read-only: nothing is saved or sent, and its button goes nowhere. */
+export async function previewOwnerQuotation(
+  ownerKey: string,
+  input: { reference: string; amountGbp: number; validityHours: number; customerMessage: string },
+): Promise<{ subject: string; html: string; text: string; amountGbp: number; expiresAt: string; customerMessage: string; version: number }> {
+  return parse(
+    await fetch(`${WORKER_BASE}/owner/bespoke-quotes/quote-preview`, {
       method: "POST",
       headers: ownerHeaders(ownerKey),
       body: JSON.stringify(input),
