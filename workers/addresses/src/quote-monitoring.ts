@@ -95,7 +95,8 @@ export type SmartReturnBasis = { journeyFareGbp: number; airportFixedCostsGbp: n
  * The fare Smart Return can fairly be compared with, or null. Its engine takes a one-way Saloon journey fare before
  * airport fixed costs, and adds an Estate supplement itself. So a return's price (the whole trip), an Estate's price
  * (the supplement would count twice), a price holding a Dublin toll allowance (never discounted) or a special price
- * would each give savings that don't exist. The calculator's own breakdown also has to add up to the price shown.
+ * would each give savings that don't exist. So would a festive, special-date or event rate (`premiumRate`): Smart
+ * Journey discounts never apply to those. The calculator's own breakdown also has to add up to the price shown.
  */
 export function smartReturnBasis(price: {
   returnJourney: boolean;
@@ -105,8 +106,9 @@ export function smartReturnBasis(price: {
   airportFixedCostsGbp?: number;
   tollsGbp?: number;
   specialPrice?: boolean;
+  premiumRate?: boolean;
 }): SmartReturnBasis | null {
-  if (price.returnJourney || price.vehicle !== SALOON_VEHICLE || price.specialPrice || (price.tollsGbp ?? 0) > 0) return null;
+  if (price.returnJourney || price.vehicle !== SALOON_VEHICLE || price.specialPrice || price.premiumRate || (price.tollsGbp ?? 0) > 0) return null;
   const fixed = price.airportFixedCostsGbp ?? 0;
   const journey = price.journeyFareGbp ?? price.amountGbp - fixed;
   if (!(fixed >= 0) || !(journey > 0) || Math.abs(journey + fixed - price.amountGbp) > 0.005) return null;

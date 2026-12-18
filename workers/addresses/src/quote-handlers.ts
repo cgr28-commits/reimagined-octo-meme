@@ -1,4 +1,4 @@
-import { specialFareLabel } from "../../../src/lib/point-to-point-premium";
+import { specialFareLabel, tripSurchargeRate } from "../../../src/lib/point-to-point-premium";
 import { isPublishedPickupPlace } from "../shared/event-venue-pickups";
 import { validFareMinute } from "../shared/special-date-fares";
 /**
@@ -1091,6 +1091,11 @@ export async function handleQuoteCalculateRequest(
         airportFixedCostsGbp: result.airportFixedCostsGbp,
         tollsGbp: result.dublinTollsGbp,
         specialPrice: Boolean(emptyRun?.applied),
+        // A festive, special-date or event rate on the outward leg: Smart Journey discounts never apply to those
+        // (owner, 17 Dec 2026), so the sample says "not evaluated" rather than showing a saving on a premium fare.
+        premiumRate:
+          tripSurchargeRate(schedule.outboundDate, schedule.outboundTime, pricing, schedule.endpoints) >
+          tripSurchargeRate(schedule.outboundDate, schedule.outboundTime, ({ ...pricing, christmas: { ...pricing.christmas, enabled: false }, specialDateFares: [], eventVenuePickups: [] } as typeof pricing), schedule.endpoints),
       }),
     });
   }

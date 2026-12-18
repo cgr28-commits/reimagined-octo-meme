@@ -21,7 +21,8 @@ and WhatsApp, the Smart Quote comparison, the Social Media Centre). The server d
 recording off for a visitor. A test made with the public form is recorded like a customer, so note its time privately.
 
 **Smart Return** is compared only on a like-for-like fare: a one-way Saloon price whose own breakdown (journey fare plus airport
-costs) adds up, with no toll allowance or special price in it. Its figures are then whole prices, comparable with the price shown.
+costs) adds up, with no toll allowance, special price, or festive, special-date or event rate in it (Smart Journey
+discounts never apply to those). Ordinary evening, night and weekend rates are compared. Its figures are then whole prices, comparable with the price shown.
 A return (whose price covers the whole trip), an Estate (whose supplement Smart Return adds itself) and anything else say
 "Smart Return not evaluated", with no money. **None of this is evidence for approving a discount.**
 

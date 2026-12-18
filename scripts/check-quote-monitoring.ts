@@ -336,6 +336,25 @@ void (async () => {
     assert.ok(saloon.body.amount > 0);
   });
 
+  await check("review of 18 Dec: festive, special-date and event rates are not compared either; ordinary rates are", async () => {
+    const settings = defaultOwnerPricingSettings();
+    settings.evening = { ...settings.evening, enabled: true, surchargeRate: 0.14 };
+    settings.christmas = { enabled: true, surchargeRate: 0.17, startMonthDay: "12-14", endMonthDay: "12-31" }; // any rate he chooses
+    settings.specialDateFares = [
+      { name: "Trial day", enabled: true, start: "2027-02-01T00:00", end: "2027-02-01T23:59", annual: false, direction: "all", venue: "", rate: 0.5 },
+      { name: "Late show", enabled: true, start: "2027-02-02T00:00", end: "2027-02-02T23:59", annual: false, direction: "from", venue: "Armagh", rate: 0.3 },
+    ];
+    data.set("owner:pricing-settings", { value: JSON.stringify(settings) });
+    await new Promise((r) => setTimeout(r, 10_500)); // the calculator keeps its settings for 10 seconds
+    for (const [date, time] of [["2026-12-24", "10:00"], ["2027-02-01", "10:00"], ["2027-02-02", "23:00"], ["2027-01-20", "19:00"]]) await customer({ outboundDate: date, outboundTime: time });
+    const all = records() as unknown as Array<Record<string, any>>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const by = (date: string) => all.find((r) => r.fingerprint.includes(`|${date}|`))!.smartReturn.reason;
+    assert.equal(by("2026-12-24"), "SMART_RETURN_NOT_EVALUATED", "Christmas rate");
+    assert.equal(by("2027-02-01"), "SMART_RETURN_NOT_EVALUATED", "special date");
+    assert.equal(by("2027-02-02"), "SMART_RETURN_NOT_EVALUATED", "event collection rate");
+    assert.notEqual(by("2027-01-20"), "SMART_RETURN_NOT_EVALUATED", "the ordinary evening rate is compared");
+  });
+
   await check("finding 1: only a fare whose own breakdown adds up is compared, and the airport costs go back on", () => {
     const one = { returnJourney: false, vehicle: SALOON_VEHICLE, amountGbp: 60, journeyFareGbp: 53, airportFixedCostsGbp: 7 };
     assert.deepEqual(smartReturnBasis(one), { journeyFareGbp: 53, airportFixedCostsGbp: 7 });
