@@ -514,6 +514,16 @@ async function main() {
     assert.equal(audit.rows.filter((r) => r.ref === liveRef.slice(-8)).length, 1, "the live booking is audited, however many cancelled bookings come before it");
     assert.equal(audit.summary.bookingsRead, 1, "cancelled bookings do not use up the audit's list");
     assert.equal(audit.summary.listLimitReached, 0);
+    // The same for the recovery pass (activation) and the owner's correction route: the live booking is found.
+    const { handleReservationsActivation } = await import("../workers/addresses/src/reservations-activation-handlers");
+    const { handleJourneyDurationResize } = await import("../workers/addresses/src/journey-duration-resize");
+    const ownerEnv = { ...(env as object), OWNER_ACCESS_KEY: "owner-test-key", BOOKING_RESERVATIONS_MODE: "enforce" } as never;
+    await ledger.release({ idempotencyKey: `chk:CK-${liveRef}:outbound` }, "test: protection lost in an outage");
+    const act = await handleReservationsActivation(new Request("https://x/owner/reservations/activation", { method: "POST", headers: { "X-Owner-Key": "owner-test-key", "Content-Type": "application/json" }, body: JSON.stringify({ dryRun: false }) }), ownerEnv);
+    assert.equal((act.body as { paidBookings: { checked: number } }).paidBookings.checked, 1, "recovery finds the live booking behind 260 cancelled ones");
+    assert.equal((await liveOf(ledger, liveRef)).length, 1, "and restores its protection");
+    const rz = await handleJourneyDurationResize(new Request("https://x/owner/smart-journey/durations/resize", { method: "POST", headers: { "X-Owner-Key": "owner-test-key", "Content-Type": "application/json" }, body: JSON.stringify({ resizes: [{ ref: liveRef.slice(-8), leg: "outbound", expectMinutes: 42 }] }) }), ownerEnv);
+    assert.notEqual((rz.body as { rows: Array<{ reason?: string }> }).rows[0].reason, "not_found", "the correction route finds it too");
     // A full list is reported, never silent.
     for (let i = 0; i < AUDIT_LIST_LIMIT; i++) {
       const ref = `FIX-MANY-${String(i).padStart(4, "0")}`;
@@ -522,7 +532,7 @@ async function main() {
     const full = await buildDurationPreview(env, { nowMs: Date.now(), measure: false });
     assert.equal(full.summary.bookingsRead, AUDIT_LIST_LIMIT);
     assert.equal(full.summary.listLimitReached, 1, "a full list says so");
-    ok(`read-only audit: ${AUDIT_LIST_LIMIT + 10} cancelled bookings before a live one do not push it out of the audit; a full list (${AUDIT_LIST_LIMIT} bookings that hold time) is reported as listLimitReached`);
+    ok(`read-only audit: ${AUDIT_LIST_LIMIT + 10} cancelled bookings before a live one do not push it out of the audit; a full list (${AUDIT_LIST_LIMIT} bookings that hold time) is reported as listLimitReached; the recovery pass and the correction route find the live booking too`);
   }
 
   // ── 13. Owner-issued quotes: the road is measured BEFORE the hold ────────────────────────────
