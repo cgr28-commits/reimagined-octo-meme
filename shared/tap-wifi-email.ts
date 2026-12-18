@@ -2,7 +2,8 @@
  * Guest Wi-Fi invitation by email (owner, 13 Dec 2026: "Can we send it via email instead?").
  *
  * A service message about the customer's current journey, sent through the Email Centre in the
- * approved central branded template. Purely informational: no offers, reviews, tips or charging.
+ * approved central branded template. Purely informational: no offers, reviews or tips. Since 18 Dec 2026 it also
+ * says phone charging cables are available on request (owner request), directly below the button.
  * Wording is the owner's WhatsApp text; the greeting and the journey footnote are email-only.
  */
 import { renderBrandedEmail, type RenderedBrandedEmail } from "./branded-email-template";
@@ -20,6 +21,11 @@ export const GUEST_WIFI_EMAIL_PARAGRAPHS = [
   "Simply select the button below or tap the NFC tag or scan the QR code on the back of your seat for Wi-Fi connection details.",
 ];
 export const GUEST_WIFI_EMAIL_CLOSING = "Enjoy your journey!";
+/** Owner's wording, 18 Dec 2026. No cable brand. */
+export const GUEST_WIFI_EMAIL_CHARGING = {
+  title: "Phone Charging Available",
+  paragraphs: ["Need to charge your phone during your journey? Just ask your driver for a charging cable to suit your phone."],
+};
 export const GUEST_WIFI_EMAIL_BUTTON_URL = `${TAP_WIFI_PAGE_URL}#wifi`;
 
 function firstName(name: string | null | undefined): string {
@@ -50,6 +56,7 @@ export function buildGuestWifiInviteEmail(input: {
     paragraphs: [...(first ? [`Hi ${first},`] : []), ...GUEST_WIFI_EMAIL_PARAGRAPHS],
     // Opens the TAP page with the Wi-Fi details already showing (owner, 13 Dec 2026).
     button: { label: TAP_WIFI_INVITE_BUTTON, url: GUEST_WIFI_EMAIL_BUTTON_URL },
+    afterButton: [GUEST_WIFI_EMAIL_CHARGING],
     closingParagraphs: [GUEST_WIFI_EMAIL_CLOSING],
     ...(from && to ? { footnote: `This email is about your journey today from ${from} to ${to}.` } : {}),
   });
