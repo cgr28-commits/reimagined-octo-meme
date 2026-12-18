@@ -37,7 +37,7 @@ import { buildOwnerDiary, readPricing, routesFor, smartJourneyActivated, type Sm
 import { budgetedRoutes, within, type RouteBudgetStats } from "./smart-journey-route-budget";
 import type { SjRouteProvider } from "../shared/smart-journey-core";
 import { reservationLedger } from "./booking-reservations-do";
-import { reservationsMode, type ReservationsEnv, type SmartJourneyClaim } from "./booking-reservations-wiring";
+import { readDiscountStop, reservationsMode, type ReservationsEnv, type SmartJourneyClaim } from "./booking-reservations-wiring";
 import { OWNER_DRIVER } from "../shared/booking-occupancy";
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
 import { matchingSpecialDateFare } from "../shared/special-date-fares";
@@ -339,6 +339,8 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     mark("ledger");
     const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
     const listed = await ledger.list(requestedMs - 2 * 86_400_000, requestedMs + 2 * 86_400_000, OWNER_DRIVER);
+    // The owner's emergency stop as the ledger holds it (the same everywhere at once): no fare is shown.
+    if (listed.discountStop) return { offer: null, reason: "pilot_stopped" };
     const driverVersion = listed.driverVersions[OWNER_DRIVER] ?? 0;
     const live = listed.reservations.filter((x) => x.live);
     // The time physically taken by an existing reservation: bookings and Smart Journey claims carry a 30-minute
@@ -499,8 +501,14 @@ export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { toke
   const v = await verifyOffer(input.token, secret, input.nowMs);
   if (!v.ok) return gone(v.reason);
   const c = v.claims;
-  // Pilot emergency stop (or the pilot switched off): unpaid pilot offers cannot be paid, at once.
+  // Pilot emergency stop (or the pilot switched off): unpaid pilot offers cannot be paid.
   if (c.corridor === "belfast-dublin" && !corridorPilotLive(await readCorridorPilot(env.TRACKING_STORE))) return gone("pilot_stopped");
+  // The stop as the reservation ledger holds it: one place, the same everywhere at once (the setting above is a KV
+  // value and can lag at other locations). If it cannot be read, the fare is refused: a discounted checkout never
+  // starts on a stop that could not be verified. The claim itself checks again, in the same step that takes the time.
+  const central = await readDiscountStop(env);
+  if (!central) return gone("stop_unverified");
+  if (central.stopped) return gone("pilot_stopped");
   // Until the wider rollout, only pilot offers can be paid.
   if (c.corridor !== "belfast-dublin") return gone("not_pilot");
   const expected = journeyOf(input.receipt);
