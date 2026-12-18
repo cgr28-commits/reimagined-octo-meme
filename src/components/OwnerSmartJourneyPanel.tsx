@@ -2286,7 +2286,14 @@ export function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
       </p>
       {stopEverywhere ? (
         <Notice kind="error">
-          <span data-sj="pilot-stop-on">Emergency stop is ON everywhere: no pilot fares are offered and no new discounted payment can be started. Bookings already confirmed and payments already under way are not affected.</span>
+          <span data-sj="pilot-stop-on">Emergency stop is ON everywhere: no pilot fares are offered, no new discounted payment can be started and unpaid discounted payment pages are closed. Bookings already confirmed and payments already being made are honoured. Ordinary bookings are not affected.</span>
+          {data?.unpaidDiscountedPages ? (
+            <span data-sj="pilot-stop-pages" style={{ display: "block", marginTop: 6 }}>
+              {!data.unpaidDiscountedPages.checked
+                ? "Open discounted payment pages could not be checked just now. They cannot be paid at a discount after 30 minutes at most. Press the stop again to retry."
+                : `Unpaid discounted payment pages closed: ${data.unpaidDiscountedPages.closed ?? 0}.${data.unpaidDiscountedPages.beingPaid ? ` Being paid at that moment (honoured): ${data.unpaidDiscountedPages.beingPaid}.` : ""}${data.unpaidDiscountedPages.notClosed ? ` Could not be closed (they lapse within 30 minutes): ${data.unpaidDiscountedPages.notClosed}.` : ""}`}
+            </span>
+          ) : null}
         </Notice>
       ) : null}
       {stopLocalOnly ? (

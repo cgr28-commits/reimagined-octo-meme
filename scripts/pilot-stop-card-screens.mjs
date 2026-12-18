@@ -88,7 +88,7 @@ try {
   await part("pilot-stop-on").waitFor();
   const stopped = await harness("state");
   check("Stopped: the card says the stop is ON everywhere, and the ledger holds it", /ON everywhere/.test(await part("pilot-stop-on").innerText()) && stopped.ledgerStopped === true && stopped.settingsCopyStopped === true);
-  check("Stopped: the card says confirmed bookings and payments under way are not affected", /already confirmed and payments already under way are not affected/.test(await part("pilot-stop-on").innerText()));
+  check("Stopped: the card says unpaid discounted pages are closed and confirmed bookings and payments being made are honoured", /unpaid discounted payment pages are closed. Bookings already confirmed and payments already being made are honoured/.test(await part("pilot-stop-on").innerText()));
   check("Stopped: the pilot reads Stopped and the button becomes Lift emergency stop", /Stopped$/.test(await status()) && (await part("pilot-resume").innerText()).trim() === "Lift emergency stop", await status());
   await tall("pilot-resume", "Lift emergency stop");
   await noSideways("Stopped");

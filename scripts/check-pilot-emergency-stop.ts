@@ -13,7 +13,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
-import { attachCheckout, confirmPaid, readDiscountStop, reserveForCheckout, setDiscountStop } from "../workers/addresses/src/booking-reservations-wiring";
+import { attachCheckout, confirmPaid, readDiscountStop, reserveForCheckout, setDiscountPageOpsForTests, setDiscountStop } from "../workers/addresses/src/booking-reservations-wiring";
 import { decideConfirm, decideDiscountStop, decideHold, decideProcessing, decideRelease, decideSourceChanged, decideSourceRestored, emptyLedger, sweepLedger, type HoldInput, type LedgerState } from "../shared/booking-reservations";
 import { straightLineMiles, type SjRouteProvider } from "../shared/smart-journey-core";
 import { signQuoteReceipt, verifyQuoteReceipt, type QuoteReceiptClaims } from "../workers/addresses/src/quote-receipt";
@@ -429,20 +429,20 @@ async function main() {
 
     assert.equal((await pilotCall(env, "POST", "stop", {})).status, 200);
     const after = await sjClaims(ledger.ns);
-    assert.deepEqual(after.map((r) => [r.idempotencyKey, r.stage, r.startMs, r.endMs, r.paymentReference ?? null]), before.map((r) => [r.idempotencyKey, r.stage, r.startMs, r.endMs, r.paymentReference ?? null]), "the stop changed nothing that already existed");
+    const view = (list: typeof before) => list.filter((r) => r.idempotencyKey !== "chk:SJ-OPEN:outbound").map((r) => [r.idempotencyKey, r.stage, r.startMs, r.endMs, r.paymentReference ?? null]);
+    assert.deepEqual(view(after), view(before), "the stop changed nothing about a payment under way or a confirmed booking");
+    // The page only opened, never paid: closed by the stop (owner decision, 18 Dec 2026; see check 8).
+    assert.equal(after.find((r) => r.idempotencyKey === "chk:SJ-OPEN:outbound")?.stage, "released", "the unpaid discounted page is closed");
     // The customer whose payment was processing: it completes.
     const proc = await confirmPaid(env as never, { booking: booking("SJ-PROC", "08:00"), checkoutReference: "SJ-PROC", paymentReference: "PAY-SJ-PROC" } as never, quiet);
     assert.deepEqual([proc.confirmed, proc.conflicts.length], [1, 0], "a payment that was processing is honoured, with no alert");
-    // The customer on a payment page opened before the stop: if they pay, it is honoured.
-    const open = await confirmPaid(env as never, { booking: booking("SJ-OPEN", "06:00"), checkoutReference: "SJ-OPEN", paymentReference: "PAY-SJ-OPEN" } as never, quiet);
-    assert.deepEqual([open.confirmed, open.conflicts.length], [1, 0], "a payment page opened before the stop can still be paid");
-    const final = await sjClaims(ledger.ns);
-    assert.deepEqual(final.map((r) => r.stage), ["confirmed", "confirmed", "confirmed"], "all three stand as confirmed Smart Journey bookings");
+    const final = (await sjClaims(ledger.ns)).filter((r) => r.stage !== "released");
+    assert.deepEqual(final.map((r) => r.stage), ["confirmed", "confirmed"], "both stand as confirmed Smart Journey bookings");
     assert.ok(final.every((r) => r.live && !r.conflict));
     // And they still stand after the stop is lifted.
     assert.equal((await pilotCall(env, "POST", "stop", { resume: true })).status, 200);
-    assert.deepEqual((await sjClaims(ledger.ns)).map((r) => r.stage), ["confirmed", "confirmed", "confirmed"]);
-    ok("5. existing customers: the stop releases, moves and flags nothing; a confirmed booking stands; a payment that was processing completes; a payment page opened before the stop can still be paid; all of it unchanged when the stop is lifted");
+    assert.deepEqual((await sjClaims(ledger.ns)).filter((r) => r.stage !== "released").map((r) => r.stage), ["confirmed", "confirmed"]);
+    ok("5. existing customers: a confirmed booking stands and a payment that was processing completes, untouched and unflagged; an unpaid discounted page opened before the stop is closed (check 8); all of it unchanged when the stop is lifted");
   }
 
   // ── 6. If the stop cannot be verified, no discounted checkout starts ────────────────────────
@@ -548,6 +548,75 @@ async function main() {
     assert.match(rules, /if \(kind === "smart_journey" && state\.discountStop\)/, "only discounted claims are refused by the stop");
     assert.equal(readFileSync("workers/addresses/shared/booking-reservations.ts", "utf8"), rules, "the Worker runs the same rules");
     ok("7. ordinary quotes and payments: an ordinary checkout and its payment are identical with the stop on and off; the offer lookup answers 'no offer' so the normal quote is shown; the claim (where the stop is decided) always comes before any payment page; only discounted claims can be refused by the stop");
+  }
+
+  // ── 8. The stop closes unpaid discounted pages; payments being made are honoured ─────────────
+  {
+    const ledger = fakeLedger();
+    const home = fakeKv();
+    const env = envWith(ledger.ns, home.kv);
+    const statuses: Record<string, "open" | "complete" | "expired"> = {};
+    const expired: string[] = [];
+    setDiscountPageOpsForTests({
+      status: async (id) => statuses[id] ?? null,
+      expire: async (id) => {
+        if (statuses[id] !== "open") throw new Error("not open");
+        statuses[id] = "expired";
+        expired.push(id);
+      },
+    });
+    const page = async (ref: string, time: string, kind: "sj" | "ord", status: "open" | "complete") => {
+      const r = kind === "sj" ? await discounted(env, ref, time) : await ordinary(env, ref, time);
+      assert.ok(r.ok, ref);
+      statuses[`cs_test_${ref}`] = status;
+      assert.equal(await attachCheckout(env as never, r, `cs_test_${ref}`, NOW.getTime() + 30 * 60_000, quiet), true);
+      return r;
+    };
+    await page("SJ-OPEN-1", "06:00", "sj", "open");
+    await page("SJ-OPEN-2", "07:00", "sj", "open");
+    await page("SJ-PAYING", "08:00", "sj", "complete"); // the customer pressed Pay a moment before the stop
+    const noPage = await discounted(env, "SJ-NOPAGE", "09:00"); // its page not made yet
+    assert.ok(noPage.ok);
+    await page("SJ-CONF", "10:00", "sj", "complete");
+    await confirmPaid(env as never, { booking: booking("SJ-CONF", "10:00"), checkoutReference: "SJ-CONF", paymentReference: "PAY-SJ-CONF" } as never, quiet);
+    await page("ORD-OPEN", "12:00", "ord", "open");
+    await confirmPaid(env as never, { booking: booking("ORD-PAID", "14:00"), checkoutReference: "ORD-PAID", paymentReference: "PAY-ORD-PAID" } as never, quiet);
+
+    const res = await pilotCall(env, "POST", "stop", {});
+    assert.equal(res.status, 200);
+    const body = res.body as { unpaidDiscountedPages?: { checked: boolean; closed: number; beingPaid: number; notClosed: number } };
+    assert.deepEqual(body.unpaidDiscountedPages, { checked: true, closed: 3, beingPaid: 1, notClosed: 0 }, "two open pages and one page-less hold closed; the one being paid honoured");
+    assert.deepEqual(expired.sort(), ["cs_test_SJ-OPEN-1", "cs_test_SJ-OPEN-2"], "only unpaid discounted pages are closed at Stripe");
+    const all = (await reservationLedger(ledger.ns).list(0, at("23:59") + 86_400_000)).reservations;
+    const stageOf = (key: string) => all.find((r) => r.idempotencyKey === `chk:${key}:outbound`)?.stage;
+    assert.equal(stageOf("SJ-OPEN-1"), "released");
+    assert.equal(stageOf("SJ-OPEN-2"), "released");
+    assert.equal(stageOf("SJ-NOPAGE"), "released");
+    assert.equal(stageOf("SJ-PAYING"), "held", "a payment under way keeps its time");
+    assert.equal(stageOf("SJ-CONF"), "confirmed", "a confirmed discounted booking is untouched");
+    assert.equal(stageOf("ORD-OPEN"), "held", "an ordinary unpaid page is untouched");
+    assert.equal(statuses["cs_test_ORD-OPEN"], "open");
+    assert.equal(all.filter((r) => r.paymentReference === "PAY-ORD-PAID" && r.stage === "confirmed").length, 1, "an ordinary booking is untouched");
+    // The payment that was under way completes: honoured and confirmed.
+    const late = await confirmPaid(env as never, { booking: booking("SJ-PAYING", "08:00"), checkoutReference: "SJ-PAYING", paymentReference: "PAY-SJ-PAYING" } as never, quiet);
+    assert.equal(late.confirmed, 1, "a payment completed during the stop is honoured");
+    // A discounted page made in the instant the stop closed its hold can no longer be attached: the checkout
+    // route then closes that page at once (index.ts), so it can never be paid.
+    const racing = await discounted(env, "SJ-RACE", "16:00");
+    assert.equal(racing.ok, false, "a new discounted hold after the stop is refused");
+    const { env: env2, ledger: l2 } = (() => { const lg = fakeLedger(); return { env: envWith(lg.ns, fakeKv().kv), ledger: lg }; })();
+    const before = await discounted(env2, "SJ-MID", "06:00");
+    assert.ok(before.ok);
+    assert.equal((await pilotCall(env2, "POST", "stop", {})).status, 200);
+    assert.equal(await attachCheckout(env2 as never, before, "cs_test_SJ-MID", NOW.getTime() + 30 * 60_000, quiet), false, "the page made after its hold was released is reported, so it is closed");
+    void l2;
+    const index = readFileSync("workers/addresses/src/index.ts", "utf8");
+    assert.match(index, /if \(smartJourneyCheckout && !attached\) \{[\s\S]{0,400}expireStripeCheckoutSession\(checkout\.checkoutId\)/, "the checkout route closes such a page at once");
+    // Lifting closes nothing.
+    const lift = await pilotCall(env, "POST", "stop", { resume: true });
+    assert.equal((lift.body as { unpaidDiscountedPages?: unknown }).unpaidDiscountedPages, undefined);
+    setDiscountPageOpsForTests(undefined);
+    ok("8. the stop closes every unpaid discounted payment page (2 open pages closed at Stripe, 1 hold without a page released) and reports it; a payment being made at that moment is honoured and confirmed; confirmed discounted bookings, ordinary pages and ordinary bookings are untouched; a page made in the instant its hold was released is closed by the checkout route; lifting closes nothing");
   }
 
   console.log(`\n${passed} emergency stop checks passed.`);

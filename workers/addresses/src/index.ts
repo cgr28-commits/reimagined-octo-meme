@@ -46,6 +46,7 @@ import {
   cleanSecretValue,
   verifyStripeWebhook,
   isStripeCheckoutId,
+  expireStripeCheckoutSession,
 } from "../shared/stripe-payments";
 import {
   noteShortNoticeHoldAuthorised,
@@ -4611,7 +4612,14 @@ async function handlePaymentRequest(
       if (reservation?.ok) await releaseCheckout(env as never, checkoutReference, "payment page not created");
       throw error;
     }
-    if (reservation?.ok) await attachCheckout(env as never, reservation, checkout.checkoutId, checkoutPayableUntilMs);
+    const attached = reservation?.ok ? await attachCheckout(env as never, reservation, checkout.checkoutId, checkoutPayableUntilMs) : true;
+    if (smartJourneyCheckout && !attached) {
+      // The discounted hold was released while the page was being made (the emergency stop closes unpaid
+      // discounted pages): this page is closed at once and the customer keeps their normal quote (18 Dec 2026).
+      if (isStripeCheckoutId(checkout.checkoutId)) await expireStripeCheckoutSession(checkout.checkoutId).catch(() => undefined);
+      await releaseCheckout(env as never, checkoutReference, "discounted page closed: hold released while it was made");
+      return json({ error: "Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.", code: "smart_journey_unavailable" }, 409, origin);
+    }
 
     timing.sumup = performance.now() - sumupStarted;
     const persistenceStarted = performance.now();
