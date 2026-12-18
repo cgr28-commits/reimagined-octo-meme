@@ -3,6 +3,7 @@ import Link from "next/link";
 import Header from "@/components/Header";
 import Footer from "@/components/Footer";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import { SITE } from "@/lib/data";
@@ -97,6 +98,8 @@ export default function GrandCentralStationPage() {
         desktopRoomy
         design3HeroImageUrl={getGrandCentralDesign3HeroImageUrl()}
       />
+      {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, below the quote area (owner, 18 Dec 2026). */}
+      <DriverUpdatesShowcase />
       <section className={styles.hero} style={{ paddingTop: 32 }}>
         <div className={styles.shell}>
           <LandingBreadcrumbs items={[{ name: "Home", href: "/" }, { name: "Grand Central Station taxis" }]} />

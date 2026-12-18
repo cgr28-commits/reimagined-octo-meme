@@ -6,6 +6,7 @@ import Header from "@/components/Header";
 import DriverUpdatesBenefits from "@/components/DriverUpdatesBenefits";
 import EmergeDiscoveryPromo from "@/components/EmergeDiscoveryPromo";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import LandingHeroMedia from "@/components/LandingHeroMedia";
 import { LandingPageQuoteCta } from "@/components/LandingPageQuoteCta";
 import { SITE } from "@/lib/data";
@@ -141,11 +142,13 @@ export default async function AirportTransferPage({ params }: Props) {
             <LandingHeroMedia baseName={page.heroBase} alt={page.heroAlt} variant="airport" />
           </div>
         ) : null}
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, below the quote area (owner, 18 Dec 2026). */}
+        <DriverUpdatesShowcase />
 
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
           <Link
             href="/airports/"
-            className="relative z-10 -mt-10 inline-flex min-h-11 items-center gap-2 text-sm text-white/70 transition-colors hover:text-emerald"
+            className="relative z-10 mt-6 inline-flex min-h-11 items-center gap-2 text-sm text-white/70 transition-colors hover:text-emerald"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden>
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
