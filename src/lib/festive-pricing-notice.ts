@@ -12,46 +12,67 @@
  */
 export type HolidayNoticeKind = "festive" | "st-patricks";
 
-export const HOLIDAY_NOTICE_MONTH_DAYS: Readonly<Record<string, HolidayNoticeKind>> = {
-  "03-17": "st-patricks",
-  "12-24": "festive",
-  "12-25": "festive",
-  "12-26": "festive",
-  "12-31": "festive",
-  "01-01": "festive",
+/** The six annual holidays, by month-day, with the name the customer sees. */
+export const HOLIDAY_NOTICE_DATES: Readonly<Record<string, { kind: HolidayNoticeKind; name: string }>> = {
+  "03-17": { kind: "st-patricks", name: "St\u00a0Patrick’s Day" },
+  "12-24": { kind: "festive", name: "Christmas Eve" },
+  "12-25": { kind: "festive", name: "Christmas Day" },
+  "12-26": { kind: "festive", name: "Boxing Day" },
+  "12-31": { kind: "festive", name: "New Year’s Eve" },
+  "01-01": { kind: "festive", name: "New Year’s Day" },
 };
 
-export const HOLIDAY_NOTICES: Readonly<Record<HolidayNoticeKind, { title: string; text: string }>> = {
-  festive: {
-    title: "Festive Holiday Pricing",
-    text:
-      "A special festive rate applies to journeys on Christmas Eve, Christmas Day, Boxing Day, " +
-      "New Year’s Eve and New Year’s Day due to limited driver availability. " +
-      "This rate is already included in your quoted fare.",
-  },
-  "st-patricks": {
-    title: "St Patrick’s Day Pricing",
-    text:
-      "A special holiday rate applies to journeys on St Patrick’s Day due to limited driver availability. " +
-      "This rate is already included in your quoted fare.",
-  },
+export const HOLIDAY_NOTICE_TITLES: Readonly<Record<HolidayNoticeKind, string>> = {
+  festive: "Festive Holiday Pricing",
+  "st-patricks": "St\u00a0Patrick’s Day Pricing",
 };
 
-/** The notice for a YYYY-MM-DD date (any year), or undefined for an ordinary date. */
-export function holidayNoticeKind(date: string | null | undefined): HolidayNoticeKind | undefined {
+export type HolidayNotice = {
+  kind: HolidayNoticeKind;
+  title: string;
+  /** Full explanation, shown under the quoted fare. */
+  text: string;
+  /** One-line reminder, shown in the booking summary. */
+  reminder: string;
+};
+
+function holidayFor(date: string | null | undefined) {
   const match = /^\d{4}-(\d\d-\d\d)$/.exec((date ?? "").trim());
-  return match ? HOLIDAY_NOTICE_MONTH_DAYS[match[1]] : undefined;
+  return match ? HOLIDAY_NOTICE_DATES[match[1]] : undefined;
+}
+
+/** The notice kind for a YYYY-MM-DD date (any year), or undefined for an ordinary date. */
+export function holidayNoticeKind(date: string | null | undefined): HolidayNoticeKind | undefined {
+  return holidayFor(date)?.kind;
+}
+
+function joinNames(names: string[]): string {
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
 }
 
 /**
- * The notices to show, outward leg first, each at most once. A return date counts only for a
- * return booking. Empty for ordinary dates.
+ * The notices for this booking, one per kind, naming the customer's own holiday date(s).
+ * A return date counts only for a return booking. Empty for ordinary dates.
  */
 export function holidayPricingNotices(input: {
   outboundDate?: string | null;
   returnJourney?: boolean;
   returnDate?: string | null;
-}): HolidayNoticeKind[] {
-  const kinds = [holidayNoticeKind(input.outboundDate), input.returnJourney ? holidayNoticeKind(input.returnDate) : undefined];
-  return [...new Set(kinds.filter((k): k is HolidayNoticeKind => Boolean(k)))];
+}): HolidayNotice[] {
+  const legs = [holidayFor(input.outboundDate), input.returnJourney ? holidayFor(input.returnDate) : undefined]
+    .filter((h): h is { kind: HolidayNoticeKind; name: string } => Boolean(h));
+  const kinds = [...new Set(legs.map(h => h.kind))];
+  return kinds.map(kind => {
+    const legsOfKind = legs.filter(h => h.kind === kind);
+    const names = [...new Set(legsOfKind.map(h => h.name))];
+    const journey = legsOfKind.length > 1 ? "your journeys" : "your journey";
+    const kindOfRate = kind === "festive" ? "festive" : "holiday";
+    return {
+      kind,
+      title: HOLIDAY_NOTICE_TITLES[kind],
+      text: `A special ${kindOfRate} rate applies to ${journey} on ${joinNames(names)} due to limited driver availability. ` +
+        "This rate is already included in your quoted fare.",
+      reminder: `${kind === "festive" ? "Festive" : "St\u00a0Patrick’s Day"} rate included in your fare.`,
+    };
+  });
 }

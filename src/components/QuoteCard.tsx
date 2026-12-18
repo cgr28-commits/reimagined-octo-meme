@@ -8202,7 +8202,7 @@ function QuoteCard({
             }
           >
             {testChargeAmount === null && !appliedPersonalQuote ? (
-              <FestivePricingNotice className="mt-2" outboundDate={tripDate} returnJourney={returnJourney} returnDate={returnDate} />
+              <FestivePricingNotice variant="reminder" className="mt-2" outboundDate={tripDate} returnJourney={returnJourney} returnDate={returnDate} />
             ) : null}
             {bookingMeetGreetActive ? <p className="mt-1 text-sm font-semibold" data-meet-greet-summary>Meet &amp; Greet: {formatMeetGreetGbp(bookingMeetGreetCharge)}</p> : null}
             {smartJourneyActive ? null : renderPromoCodeField()}

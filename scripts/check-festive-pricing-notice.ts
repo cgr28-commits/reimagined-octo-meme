@@ -18,7 +18,7 @@ import { readFileSync } from "node:fs";
 import { defaultOwnerPricingSettings, normalizeOwnerPricingSettings } from "../shared/owner-pricing-config";
 import type { SpecialDateFare } from "../shared/special-date-fares";
 import { applyTripPremium, tripSurchargeRate } from "../src/lib/point-to-point-premium";
-import { HOLIDAY_NOTICES, holidayNoticeKind, holidayPricingNotices } from "../src/lib/festive-pricing-notice";
+import { holidayNoticeKind, holidayPricingNotices } from "../src/lib/festive-pricing-notice";
 
 let passed = 0;
 const check = (name: string, fn: () => void) => { fn(); passed++; console.log(`ok - ${name}`); };
@@ -56,7 +56,8 @@ const oneWay = (p: P, date: string) => applyTripPremium(FARE, { outboundDate: da
 const ret = (p: P, out: string, back: string) => applyTripPremium(FARE,
   { outboundDate: out, outboundTime: "12:00", returnDate: back, returnTime: "12:00", returnJourney: true },
   undefined, { pricing: p, returnDiscountRate: 0.05 });
-const notices = (out: string, back?: string) => holidayPricingNotices({ outboundDate: out, returnJourney: Boolean(back), returnDate: back });
+const notices = (out: string, back?: string) => holidayPricingNotices({ outboundDate: out, returnJourney: Boolean(back), returnDate: back }).map(n => n.kind);
+const texts = (out: string, back?: string) => holidayPricingNotices({ outboundDate: out, returnJourney: Boolean(back), returnDate: back });
 const money = (n: number) => Math.round(n * 100) / 100;
 
 // ---------- A. Notices ----------
@@ -80,12 +81,27 @@ check("A3. return bookings: either leg; one-way ignores a leftover return date",
   assert.deepEqual(notices("2026-12-20", "2026-12-23"), []);
   assert.deepEqual(holidayPricingNotices({ outboundDate: "2026-12-20", returnJourney: false, returnDate: "2026-12-25" }), []);
 });
-check("A4. approved wording; never says doubled or names a surcharge", () => {
-  assert.equal(HOLIDAY_NOTICES.festive.title, "Festive Holiday Pricing");
-  assert.equal(HOLIDAY_NOTICES["st-patricks"].title, "St Patrick’s Day Pricing");
-  assert.equal(HOLIDAY_NOTICES.festive.text, "A special festive rate applies to journeys on Christmas Eve, Christmas Day, Boxing Day, New Year’s Eve and New Year’s Day due to limited driver availability. This rate is already included in your quoted fare.");
-  assert.equal(HOLIDAY_NOTICES["st-patricks"].text, "A special holiday rate applies to journeys on St Patrick’s Day due to limited driver availability. This rate is already included in your quoted fare.");
-  for (const n of Object.values(HOLIDAY_NOTICES)) assert.ok(!/doubl|100%|twice|surcharge/i.test(n.title + n.text));
+check("A4. date-specific wording names the customer's holiday; never says doubled or names a surcharge", () => {
+  const tail = " due to limited driver availability. This rate is already included in your quoted fare.";
+  const one = (d: string) => { const n = texts(d)[0]; const plain = (x: string) => x.replace(/\u00a0/g, " "); return { ...n, title: plain(n.title), text: plain(n.text), reminder: plain(n.reminder) }; };
+  assert.equal(one("2026-12-25").title, "Festive Holiday Pricing");
+  assert.equal(one("2026-12-25").text, "A special festive rate applies to your journey on Christmas Day" + tail);
+  assert.equal(one("2026-12-24").text, "A special festive rate applies to your journey on Christmas Eve" + tail);
+  assert.equal(one("2026-12-26").text, "A special festive rate applies to your journey on Boxing Day" + tail);
+  assert.equal(one("2026-12-31").text, "A special festive rate applies to your journey on New Year’s Eve" + tail);
+  assert.equal(one("2027-01-01").text, "A special festive rate applies to your journey on New Year’s Day" + tail);
+  assert.equal(one("2027-03-17").title, "St Patrick’s Day Pricing");
+  assert.equal(one("2027-03-17").text, "A special holiday rate applies to your journey on St Patrick’s Day" + tail);
+  assert.equal(texts("2026-12-24", "2026-12-26")[0].text, "A special festive rate applies to your journeys on Christmas Eve and Boxing Day" + tail);
+  assert.equal(texts("2026-12-25", "2026-12-25")[0].text, "A special festive rate applies to your journeys on Christmas Day" + tail);
+  assert.equal(texts("2026-12-23", "2026-12-25")[0].text, "A special festive rate applies to your journey on Christmas Day" + tail, "only the festive leg");
+  assert.equal(one("2026-12-25").reminder, "Festive rate included in your fare.");
+  assert.equal(one("2027-03-17").reminder, "St Patrick’s Day rate included in your fare.");
+  assert.ok(texts("2027-03-17")[0].text.includes("St\u00a0Patrick’s"), "St and Patrick’s never split across lines");
+  for (const d of ["2026-12-24", "2026-12-25", "2026-12-26", "2026-12-31", "2027-01-01", "2027-03-17"]) {
+    const n = one(d);
+    assert.ok(!/doubl|100%|twice|surcharge/i.test(n.title + n.text + n.reminder), d);
+  }
 });
 
 // ---------- B. Live pricing today (recorded, not changed) ----------
@@ -237,13 +253,14 @@ check("E7. the dashboard check is read only and sits in the pricing panel", () =
 check("D. QuoteCard: two display-only notices, under the fare and in the booking summary", () => {
   const src = readFileSync("src/components/QuoteCard.tsx", "utf8");
   assert.equal((src.match(/<FestivePricingNotice /g) ?? []).length, 2);
+  assert.equal((src.match(/<FestivePricingNotice variant="reminder"/g) ?? []).length, 1, "summary uses the short reminder");
   const fare = src.indexOf("<FixedPriceAssurance");
   const first = src.indexOf("<FestivePricingNotice ");
   assert.ok(fare > 0 && first > fare && first - fare < 400, "directly after the fixed-price line under the fare");
   const second = src.lastIndexOf("<FestivePricingNotice ");
   assert.ok(second > src.indexOf("<QuoteCheckoutSummary") && second < src.indexOf("</QuoteCheckoutSummary>"), "inside the booking summary");
   const component = readFileSync("src/components/FestivePricingNotice.tsx", "utf8");
-  assert.deepEqual(component.match(/^import .*$/gm), ['import { HOLIDAY_NOTICES, holidayPricingNotices } from "@/lib/festive-pricing-notice";'], "wording only");
+  assert.deepEqual(component.match(/^import .*$/gm), ['import { holidayPricingNotices } from "@/lib/festive-pricing-notice";'], "wording only");
 });
 
 console.log(`All ${passed} holiday pricing notice checks passed.`);
