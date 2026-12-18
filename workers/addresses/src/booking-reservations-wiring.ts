@@ -22,6 +22,7 @@
  */
 
 import { reservationLedger, type ReservationsNamespace } from "./booking-reservations-do";
+import type { DriverIdentity } from "./owner-driver-identity";
 import { occupancyClaimsForBooking, OWNER_DRIVER, OCCUPANCY_DEFAULTS, ledgerKey, type JourneyDurationSource, type OccupancyClaim } from "../shared/booking-occupancy";
 import { estimateDurationMinutes, parseJourneyDurationMinutes } from "../shared/smart-conflict";
 import { getPaidBookingRecord } from "./paid-booking-store";
@@ -32,7 +33,6 @@ import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { returnLegFieldsIfMissing, routeFieldsForUnmeasuredBooking, type Measure } from "./route-remeasure";
 import { closeUnpaidPages, type CloseOutcome, type PageOps } from "./close-unpaid-pages";
 import { JOURNEYS_COPY_KEY, type JourneysChange, type JourneysChangeResult, type JourneysDoc } from "../shared/manual-journeys-store";
-import type { DriverIdentity } from "./owner-driver-identity";
 
 export type ReservationsMode = "off" | "shadow" | "enforce";
 
