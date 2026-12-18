@@ -483,6 +483,48 @@ async function main() {
     ok("existing records: dry run by default; only the approved figure; proved by reading back; the booking record is never written; too short is set and flagged; refused with a reason otherwise (no stored time, no such leg, unknown, Smart Journey); a return leg on its own");
   }
 
+  // ── 12. The read-only audit cannot lose a live booking behind cancelled ones ─────────────────
+  {
+    const data = new Map<string, string>();
+    const kv = {
+      async get(k: string, t?: string) { const v = data.get(k); return v === undefined ? null : t === "json" ? JSON.parse(v) : v; },
+      async put(k: string, v: string) { data.set(k, v); },
+      async delete(k: string) { data.delete(k); },
+      async list(o: { prefix?: string }) { return { keys: [...data.keys()].filter((k) => k.startsWith(o.prefix ?? "")).map((name) => ({ name })), list_complete: true }; },
+    } as unknown as KVNamespace;
+    const { savePaidBookingRecord } = await import("../workers/addresses/src/paid-booking-store");
+    const { buildDurationPreview, AUDIT_LIST_LIMIT } = await import("../workers/addresses/src/journey-duration-preview");
+    const ns = fakeNamespace();
+    const ledger = reservationLedger(ns);
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "shadow", TRACKING_STORE: kv } as never;
+    const ymd = (n: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + n * 86_400_000));
+    // 260 cancelled bookings, all EARLIER than the one live booking, which is 40 days away.
+    for (let i = 0; i < AUDIT_LIST_LIMIT + 10; i++) {
+      const ref = `FIX-CANC-${String(i).padStart(4, "0")}`;
+      await savePaidBookingRecord(kv, { ...unmeasured(ref, "08:00", { tripDate: ymd(2 + (i % 30)), routeDurationMinutes: 42 }), checkoutId: `cs_${ref}`, amount: 100, currency: "GBP", status: "cancelled", operationalStatus: "cancelled" } as never);
+    }
+    const liveRef = "FIX-LIVE-0001";
+    const live = { ...unmeasured(liveRef, "10:00", { tripDate: ymd(40), routeDurationMinutes: 42 }), checkoutId: `cs_${liveRef}`, amount: 100, currency: "GBP" } as B;
+    await savePaidBookingRecord(kv, live as never);
+    const c = needs(live)[0];
+    const h = await ledger.hold({ idempotencyKey: `chk:CK-${liveRef}:outbound`, kind: "booking", driver: "owner", vehicle: "owner-car", startMs: c.startMs, endMs: c.endMs, stage: "held", holdMs: 30 * MIN });
+    assert.ok(h.ok);
+    assert.ok((await ledger.confirm({ idempotencyKey: `chk:CK-${liveRef}:outbound`, paymentReference: liveRef })).ok);
+    const audit = await buildDurationPreview(env, { nowMs: Date.now(), measure: false });
+    assert.equal(audit.rows.filter((r) => r.ref === liveRef.slice(-8)).length, 1, "the live booking is audited, however many cancelled bookings come before it");
+    assert.equal(audit.summary.bookingsRead, 1, "cancelled bookings do not use up the audit's list");
+    assert.equal(audit.summary.listLimitReached, 0);
+    // A full list is reported, never silent.
+    for (let i = 0; i < AUDIT_LIST_LIMIT; i++) {
+      const ref = `FIX-MANY-${String(i).padStart(4, "0")}`;
+      await savePaidBookingRecord(kv, { ...unmeasured(ref, "06:00", { tripDate: ymd(3 + (i % 30)), routeDurationMinutes: 42 }), checkoutId: `cs_${ref}`, amount: 100, currency: "GBP" } as never);
+    }
+    const full = await buildDurationPreview(env, { nowMs: Date.now(), measure: false });
+    assert.equal(full.summary.bookingsRead, AUDIT_LIST_LIMIT);
+    assert.equal(full.summary.listLimitReached, 1, "a full list says so");
+    ok(`read-only audit: ${AUDIT_LIST_LIMIT + 10} cancelled bookings before a live one do not push it out of the audit; a full list (${AUDIT_LIST_LIMIT} bookings that hold time) is reported as listLimitReached`);
+  }
+
   console.log(`\nAll ${passed} reservation-length checks passed. Fictional bookings only; no network.`);
 }
 
