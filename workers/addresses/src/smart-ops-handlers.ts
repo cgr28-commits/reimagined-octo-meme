@@ -67,7 +67,7 @@ import {
   reassessSmartReturnsForCancelledParent,
   saveSmartOpsState,
 } from "./smart-ops-store";
-import { monitorPublicQuote } from "./quote-monitoring";
+import { monitorPublicQuote, sampleSmartReturn, type SmartReturnBasis } from "./quote-monitoring";
 
 export type SmartOpsEnv = DriverAuthEnv & {
   TRACKING_STORE: KVNamespace;
@@ -763,6 +763,8 @@ export async function handleOwnerSmartOpsCalendar(request: Request, env: SmartOp
 export function recordQuoteShadowSafely(input: {
   store: KVNamespace;
   ctx: Pick<ExecutionContext, "waitUntil">;
+  /** The Worker's signing secret. Only used to give a journey the same code on every copy of the Worker; never stored. */
+  secret?: string;
   requested: {
     pickupLabel: string;
     dropoffLabel: string;
@@ -776,7 +778,10 @@ export function recordQuoteShadowSafely(input: {
     isFromAirport?: boolean | null;
     durationMinutes?: number;
   };
+  /** The price the customer was shown: for a return, the whole trip. */
   liveAmountGbp: number;
+  /** The like-for-like fare for Smart Return (smartReturnBasis in quote-monitoring.ts), or null: not evaluated. */
+  smartReturnBasis: SmartReturnBasis | null;
 }): void {
   const { store, requested } = input;
   monitorPublicQuote(store, input.ctx, requested, async () => {
@@ -787,18 +792,23 @@ export function recordQuoteShadowSafely(input: {
       fromYmd: addDaysYmd(requestedDate, -3),
       toYmd: addDaysYmd(requestedDate, 3),
     });
-    return evaluateSmartOpsShadow({
-      requested,
-      occupied,
-      parents,
-      rules: state.rules,
-      exceptions: state.exceptions,
-      legacyPeriods: settings.unavailablePeriods,
-      config: state.config,
-      liveQuoted: true,
-      liveAmountGbp: input.liveAmountGbp,
-      normalJourneyFareGbp: input.liveAmountGbp,
-      estatePremiumGbp: await configuredEstatePremiumGbp(store),
-    });
-  });
+    // Smart Return never sees the price shown: only a like-for-like Saloon journey fare, or nothing.
+    return sampleSmartReturn(
+      evaluateSmartOpsShadow({
+        requested,
+        occupied,
+        parents,
+        rules: state.rules,
+        exceptions: state.exceptions,
+        legacyPeriods: settings.unavailablePeriods,
+        config: state.config,
+        liveQuoted: true,
+        liveAmountGbp: input.liveAmountGbp,
+        normalJourneyFareGbp: input.smartReturnBasis?.journeyFareGbp ?? 0,
+        // Only Saloon fares are compared now, but the dashboard's Estate supplement is never replaced by a default (owner rule, 3 Dec 2026).
+        estatePremiumGbp: await configuredEstatePremiumGbp(store),
+      }),
+      input.smartReturnBasis,
+    );
+  }, Date.now(), input.secret);
 }

@@ -33,7 +33,7 @@ import { buildOwnerFareBreakdown } from "../../../src/lib/owner-fare-breakdown";
 import { emptyRunPreviewForced, evaluateEmptyRunSafely } from "./empty-run-handlers";
 import { buildEmptyRunPriceSnapshot, type EmptyRunPriceSnapshot } from "../shared/empty-run-record";
 import { noteDriveChargeMiss, type DriveChargeMonitorEnv } from "./drive-charge-monitor";
-import { quoteMonitoringOn, type QuoteMonitoringEnv } from "./quote-monitoring";
+import { quoteMonitoringOn, smartReturnBasis, type QuoteMonitoringEnv } from "./quote-monitoring";
 import { resolveJourneyAirportFees } from "../shared/airport-fixed-costs";
 import { signQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
 import { isProfitabilityProtectionActive } from "../../../src/lib/owner-profitability-settings";
@@ -1068,6 +1068,7 @@ export async function handleQuoteCalculateRequest(
     recordQuoteShadowSafely({
       store: env.TRACKING_STORE,
       ctx,
+      secret: env.QUOTE_RECEIPT_SECRET,
       requested: {
         pickupLabel: pickupAddress,
         dropoffLabel: dropoffAddress,
@@ -1080,6 +1081,17 @@ export async function handleQuoteCalculateRequest(
         durationMinutes: routeMetrics.durationMinutes,
       },
       liveAmountGbp: result.amount,
+      // A return's price is for the whole trip and an Estate's holds its supplement: neither is a fare Smart Return
+      // can be compared with, so those samples say "not evaluated".
+      smartReturnBasis: smartReturnBasis({
+        returnJourney,
+        vehicle: result.vehicleType,
+        amountGbp: result.amount,
+        journeyFareGbp: result.journeyFareGbp,
+        airportFixedCostsGbp: result.airportFixedCostsGbp,
+        tollsGbp: result.dublinTollsGbp,
+        specialPrice: Boolean(emptyRun?.applied),
+      }),
     });
   }
 
