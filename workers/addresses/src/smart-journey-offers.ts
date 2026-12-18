@@ -39,7 +39,6 @@ import type { SjRouteProvider } from "../shared/smart-journey-core";
 import { reservationLedger } from "./booking-reservations-do";
 import { readDiscountStop, reservationsMode, type ReservationsEnv, type SmartJourneyClaim } from "./booking-reservations-wiring";
 import { OWNER_DRIVER } from "../shared/booking-occupancy";
-import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
 import { matchingSpecialDateFare } from "../shared/special-date-fares";
 import { isMonthDayInRange } from "../shared/owner-pricing-config";
 
@@ -181,15 +180,15 @@ export type OfferDeps = SmartJourneyDeps & {
   reportStore?: KVNamespace;
   /** Tests only: the road service behind the speed budget (production: the routing services). */
   innerRoutes?: SjRouteProvider;
-  /** Tests only: the owner's pricing settings (production reads the live settings). */
-  ownerPricing?: () => Promise<{ specialDateFares?: unknown; eventVenuePickups?: unknown; christmas?: { enabled?: boolean; surchargeRate?: number; startMonthDay?: string; endMonthDay?: string } | null }>;
 };
 
 /**
- * Premium dates (pilot rule, 17 Dec 2026): no Smart Journey fare when a SPECIAL-DATE surcharge applies to the
- * journey: the owner's Christmas period surcharge, or any event / special-date surcharge above 0% (New Year,
- * concerts). The normal surcharged quote stands. A 0% "normal price" rule does not block. The ORDINARY night,
- * evening and weekend surcharges (14%) are not premium dates: those fares stay eligible. Exported for tests.
+ * Which special-date surcharge applies to a journey: the owner's Christmas period surcharge, or an event /
+ * special-date surcharge above 0% (New Year, concerts). A 0% "normal price" rule is not one, nor are the ordinary
+ * night, evening and weekend surcharges.
+ *
+ * For reporting and tests only (owner decision, 18 Dec 2026, 20:47): it no longer decides whether a Smart Journey
+ * fare is offered. Fares apply in every surcharge period, worked out from the surcharged normal fare.
  */
 export function premiumDateRule(
   settings: { specialDateFares?: unknown; eventVenuePickups?: unknown; christmas?: { enabled?: boolean; surchargeRate?: number; startMonthDay?: string; endMonthDay?: string } | null },
@@ -300,11 +299,10 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     if (!corridorPilotLive(pilot)) return { offer: null, reason: pilot.emergencyStop ? "pilot_stopped" : "pilot_off" };
     const corridor = (deps.corridorEligibility ?? corridorEligibility)(located.pickup, located.dropoff, pilot);
     if (!corridor.eligible) return { offer: null, reason: `outside_pilot:${corridor.reason}` };
-    // Premium dates: never discount a surcharged date (an unreadable setting means no offer, never a guess).
-    mark("premium_dates");
-    const ownerPricing = await (deps.ownerPricing ?? (() => loadOwnerPricingOrDefault(env as never)))().catch(() => null);
-    if (!ownerPricing) return { offer: null, reason: "premium_check_failed" };
-    if (premiumDateRule(ownerPricing, r.outboundDate, r.outboundTime, r.pickupAddress, r.dropoffAddress)) return { offer: null, reason: "premium_date" };
+    // Surcharge periods (owner decision, 18 Dec 2026, 20:47): Smart Journey fares apply all year, Christmas, New Year,
+    // St Patrick's Day, bank holidays and event dates included. The fare is worked out from the normal fare the
+    // customer is shown, surcharge included (shownTransferGbp below), and every safeguard still applies to it:
+    // vehicle minimum, minimum contribution, maximum discount, minimum saving, availability and timing.
 
     const fromAirport = matchServedAirportCode(r.pickupAddress);
     const toAirport = matchServedAirportCode(r.dropoffAddress);

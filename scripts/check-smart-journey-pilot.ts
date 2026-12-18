@@ -221,8 +221,12 @@ async function main() {
     assert.equal(premiumDateRule({ ...live, christmas: { ...live.christmas, enabled: false } }, "2026-12-25", "10:00", P.cityHall.label, P.dub.label), null, "Christmas surcharge switched off: not a premium date");
     const offers = readFileSync("workers/addresses/src/smart-journey-offers.ts", "utf8");
     assert.match(offers, /if \(vehicle !== "standard" && vehicle !== "estate"\) return \{ offer: null, reason: "vehicle" \}/, "Business Class and 7-seater never get pilot fares");
-    assert.match(offers, /if \(!ownerPricing\) return \{ offer: null, reason: "premium_check_failed" \}/, "if the dates can't be read: no offer");
-    ok("1d. premium dates: no pilot fare in the Christmas surcharge period (24–27 Dec) or when an event / special-date surcharge above 0% applies (New Year, concerts from their venue); ordinary 14% night, evening and weekend surcharges stay eligible; 0% rules don't block. Vehicles: saloon and estate only");
+    // 18 Dec 2026 (owner, 20:47): surcharged dates are no longer excluded. premiumDateRule still names the surcharge
+    // (reporting); the offer path never consults it, so no surcharge setting can stop or change an offer by itself.
+    assert.doesNotMatch(offers, /reason: "premium_date"/, "a surcharged date is not a reason for no offer");
+    assert.doesNotMatch(offers, /premium_check_failed|premiumDateRule\(ownerPricing/, "the offer path does not read the surcharge dates");
+    assert.match(offers, /const fare = \{ normalFareGbp: shownTransferGbp\(r\), airportChargesGbp: r\.airportFixedCostsGbp, vehicle \}/, "priced from the fare the customer is shown, surcharge included");
+    ok("1d. surcharge periods: premiumDateRule still names Christmas, New Year and event surcharges (reporting only); the offer path no longer excludes them and prices from the shown, surcharged fare. Vehicles: saloon and estate only");
   }
 
   // ── 2. Owner controls and the emergency stop ─────────────────────────────────────────────────
@@ -490,14 +494,98 @@ async function main() {
       ok("3f. emergency stop: existing offer links can't start a payment; a payment already in progress is honoured and keeps its time");
     }
 
-    // 3g. The engine applies the premium-date and vehicle rules.
+    // 3g. Surcharge periods (owner decision, 18 Dec 2026, 20:47): the engine makes Smart Journey fares on every
+    // surcharged date, worked out from the normal fare the customer is shown, surcharge included, with every
+    // safeguard still applied. The surcharge itself comes from the normal quote (the signed receipt); nothing here
+    // reads or changes a surcharge setting.
     {
-      const s = await scenario("premium");
-      const surcharged = await findSmartJourneyOffer(s.env as never, s.receipt, { ...s.deps, ownerPricing: async () => ({ specialDateFares: [{ name: "Test surcharge", enabled: true, rate: 0.25, direction: "all", venue: "", start: `${DAY}T00:00`, end: `${DAY}T23:59`, annual: false }] }) });
-      assert.deepEqual([surcharged.offer, surcharged.reason], [null, "premium_date"]);
-      const broken = await findSmartJourneyOffer(s.env as never, s.receipt, { ...s.deps, ownerPricing: async () => { throw new Error("down"); } });
-      assert.deepEqual([broken.offer, broken.reason], [null, "premium_check_failed"]);
-      ok("3g. engine: a surcharged date gives the normal quote only; unreadable date settings give no offer");
+      const offerOn = async (tag: string, day: string, journeyFareGbp: number) => {
+        const { ns } = fakeNamespace();
+        const { kv } = fakeKv();
+        const SECRET = `pilot-secret-${tag}`;
+        const OWNER_KEY = `pilot-owner-${tag}`;
+        const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv, SMART_JOURNEY_OFFERS: "1", QUOTE_RECEIPT_SECRET: SECRET, OWNER_ACCESS_KEY: OWNER_KEY };
+        const roads: SjRouteProvider = async (a, b) => {
+          const miles = Math.round(straightLineMiles(a, b) * 1.3 * 10) / 10;
+          return { miles, minutes: miles < 0.05 ? 0 : Math.round((miles / 50) * 60) + 3, source: "road" };
+        };
+        const owner = (method: string, path: string, body?: unknown) =>
+          handleOwnerSmartJourney(new Request(`https://w.invalid${path}`, { method, headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: body === undefined ? undefined : JSON.stringify(body) }), env as never, { routes: roads, now: () => NOW });
+        await owner("POST", "/owner/smart-journey/settings", { activated: true });
+        const paidOn = (ref: string, time: string, from: typeof P.cityHall, to: typeof P.cityHall, minutes: number) => ({
+          paymentReference: ref, checkoutId: `cs_${ref}`, amount: 100, currency: "GBP", status: "confirmed", tripDate: day, tripTime: time,
+          pickupLabel: from.label, dropoffLabel: to.label, pickupLat: from.lat, pickupLng: from.lng, dropoffLat: to.lat, dropoffLng: to.lng,
+          routeDurationMinutes: minutes, vehicle: "Standard Saloon (1–4 passengers)", vehicleType: "Standard Saloon (1–4 passengers)", passengers: 2,
+        });
+        const A = paidOn(`${tag}-A`, "07:00", P.glengormley, P.dub, 115);
+        const B = paidOn(`${tag}-B`, "15:00", P.cityHall, P.glengormley, 20);
+        for (const b of [A, B]) {
+          await savePaidBookingRecord(kv as never, b as never);
+          await confirmPaid(env as never, { booking: b as never, checkoutReference: b.checkoutId, paymentReference: b.paymentReference }, () => undefined);
+        }
+        await owner("POST", "/owner/smart-journey/choices", { afterId: A.paymentReference, beforeId: B.paymentReference, choice: "stay" });
+        await setOffersSwitch(kv, true, NOW);
+        await kv.put(PILOT_KEY, JSON.stringify({ enabled: true }));
+        const transferAmountGbp = Math.round((journeyFareGbp + 9) * 100) / 100;
+        const receipt = await signQuoteReceipt({ pricingVersion: 1, pickupPlaceId: "p1", dropoffPlaceId: "p2", pickupAddress: P.dub.label, dropoffAddress: P.cityHall.label,
+          vehicleType: "Standard Saloon (1–4 passengers)", passengers: 2, suitcases: 2, outboundDate: day, outboundTime: "11:00",
+          returnJourney: false, returnDate: "", returnTime: "", journeyFareGbp, airportFixedCostsGbp: 9, nightWeekendSurchargeGbp: 0,
+          transferAmountGbp, preserveBfsMinimumPence: false, distanceKm: 159, durationMinutes: 111 }, SECRET, NOW.getTime());
+        const deps = { routes: roads, now: () => NOW, locate: async () => ({ pickup: { lat: P.dub.lat, lng: P.dub.lng }, dropoff: { lat: P.cityHall.lat, lng: P.cityHall.lng } }) };
+        return { found: await findSmartJourneyOffer(env as never, receipt, deps), transferAmountGbp };
+      };
+      const BASE = 263.8; // the corridor fare with no surcharge (as in the scenarios above)
+      const nextDate = (md: string) => {
+        const year = Number(new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(NOW).slice(0, 4));
+        for (const y of [year, year + 1]) {
+          const d = `${y}-${md}`;
+          if (Date.parse(`${d}T12:00:00Z`) - NOW.getTime() > 2 * 86_400_000) return d;
+        }
+        throw new Error(md);
+      };
+      // Representative surcharges: the Christmas period (17%, 14–31 Dec), the festive days and St Patrick's Day (50%),
+      // a 100% day, an event night (25%) and the ordinary 14%. The engine starts from whatever the quote charged.
+      const cases: Array<[string, string, number]> = [
+        ["Christmas Eve", nextDate("12-24"), 0.5],
+        ["Christmas Day", nextDate("12-25"), 1],
+        ["Boxing Day", nextDate("12-26"), 0.5],
+        ["Christmas period, 29 Dec", nextDate("12-29"), 0.17],
+        ["Christmas period, 30 Dec", nextDate("12-30"), 0.17],
+        ["New Year's Eve", nextDate("12-31"), 0.5],
+        ["New Year's Day", nextDate("01-01"), 0.5],
+        ["St Patrick's Day", nextDate("03-17"), 0.5],
+        ["Early May bank holiday", nextDate("05-03"), 0.14],
+        ["an event night", DAY, 0.25],
+        ["no surcharge", DAY, 0],
+      ];
+      const prices: Array<{ name: string; rate: number; normal: number; price: number; saving: number }> = [];
+      for (const [name, day, rate] of cases) {
+        const { found, transferAmountGbp } = await offerOn(`sur-${prices.length}`, day, Math.round(BASE * (1 + rate) * 100) / 100);
+        assert.ok(found.offer, `${name} (${day}, +${Math.round(rate * 100)}%): a Smart Journey fare is offered (got ${found.reason})`);
+        const v = (await verifyOffer(found.offer!.token, `pilot-secret-sur-${prices.length}`, NOW.getTime())) as { ok: boolean; claims: { priceGbp: number; normalFareGbp: number; savingGbp: number; pickupDate: string } };
+        assert.ok(v.ok);
+        const c = v.claims;
+        assert.equal(c.pickupDate, day);
+        assert.equal(c.normalFareGbp, Math.round(transferAmountGbp), `${name}: the starting fare is the shown fare, surcharge included`);
+        const S = DEFAULT_SJ_PRICING_SETTINGS;
+        assert.ok(c.priceGbp < c.normalFareGbp && c.savingGbp >= S.minimumSavingGbp, `${name}: a real saving, at least the minimum`);
+        assert.ok(c.priceGbp >= S.minimumFareGbp.standard, `${name}: never under the vehicle minimum`);
+        assert.ok(c.priceGbp >= Math.floor(9 + (c.normalFareGbp - 9) * (1 - S.maxDiscountPercent / 100)), `${name}: never past the maximum discount; airport charges are never discounted`);
+        prices.push({ name, rate, normal: c.normalFareGbp, price: c.priceGbp, saving: c.savingGbp });
+      }
+      // The fare moves with the surcharge: a higher surcharge never gives a lower Smart Journey fare.
+      const sorted = [...prices].sort((a, b) => a.rate - b.rate);
+      for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i].price >= sorted[i - 1].price, `${sorted[i].name} (+${sorted[i].rate * 100}%) is not cheaper than ${sorted[i - 1].name} (+${sorted[i - 1].rate * 100}%)`);
+      // Short journeys keep every floor with a surcharge too (the floors bind there, as on any day).
+      const match = { rating: "good", matchType: "full_route", extraMiles: 2, discountEligible: true, provisional: false, routesVerified: true } as never;
+      const short = (normalFareGbp: number) => priceSmartJourneyLeg({ settings: DEFAULT_SJ_PRICING_SETTINGS, match, fare: { normalFareGbp, airportChargesGbp: 0, vehicle: "standard" } });
+      for (const fare of [30, 44, 50, 60, 70]) {
+        const o = short(fare) as { offer: boolean; priceGbp?: number; savingGbp?: number };
+        if (o.offer) {
+          assert.ok(o.priceGbp! >= DEFAULT_SJ_PRICING_SETTINGS.minimumFareGbp.standard && o.savingGbp! >= DEFAULT_SJ_PRICING_SETTINGS.minimumSavingGbp, `£${fare}: floors kept`);
+        }
+      }
+      ok("3g. surcharge periods: a Smart Journey fare on Christmas Eve, Christmas Day, Boxing Day, 29–30 Dec, New Year's Eve and Day, St Patrick's Day, a bank holiday and an event night, priced from the surcharged fare; it rises with the surcharge and keeps every minimum, the maximum discount and the minimum saving");
     }
   }
 
