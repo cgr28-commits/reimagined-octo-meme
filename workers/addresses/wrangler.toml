@@ -268,6 +268,9 @@ FLIGHT_WATCH_ENABLED = "false"
 # Private count of website prices shown without the drive-to-pickup charge because the drive could not be
 # measured. Never changes a fare. "1" turns it on; only with the owner's approval.
 DRIVE_CHARGE_MONITOR_ENABLED = "0"
+# Watch-only record of website prices (docs/quote-monitoring.md). "0" stops the recording, its storage use and its
+# alerts. Prices, bookings, reservations and the hourly booking checks carry on exactly the same.
+QUOTE_MONITORING_ENABLED = "1"
 # Shared booking reservations, watch-only (Smart Journey Stage 2c, step 2; owner approval needed
 # before this is merged). "shadow" records each booking's time in the reservation ledger and logs
 # what enforcement would have refused. It never refuses a booking, never closes or shortens a
