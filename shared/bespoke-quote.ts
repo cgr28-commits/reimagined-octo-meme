@@ -326,7 +326,42 @@ export type BespokeQuoteOffer = {
    * Absent on quotations issued before 16 Dec 2026.
    */
   termsFingerprint?: string;
+  /**
+   * Owner only (Smart Quote, 19 Dec 2026): the recommended fare this version was filled in from, with the vehicle and
+   * luggage choices behind it, so the dashboard reopens it as it was sent. Saved by the server only after it checked
+   * the fare again; never from a browser, never in a customer page, email or payment. Absent for a price he typed.
+   */
+  smartQuote?: BespokeQuoteSmartBasis;
 };
+
+/** The recommended fare a quotation was based on. No customer details: a revision, a fare, digests and choices. */
+export type BespokeQuoteSmartBasis = {
+  revision: string;
+  recommendedFareGbp: number;
+  /** Digest of the customer's request when it was sent: the choices only apply while it is unchanged. */
+  enquiryDigest: string;
+  /** Vehicle, how many, passengers, suitcases and the like, exactly as priced. */
+  overrides: Record<string, string | number | boolean>;
+};
+
+/** A Smart Quote basis fit to keep, or null. Anything unexpected is dropped rather than stopping the quotation. */
+export function cleanSmartQuoteBasis(raw: unknown): BespokeQuoteSmartBasis | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const b = raw as Record<string, unknown>;
+  if (typeof b.revision !== "string" || !b.revision || b.revision.length > 200) return null;
+  if (typeof b.recommendedFareGbp !== "number" || !Number.isFinite(b.recommendedFareGbp) || b.recommendedFareGbp <= 0 || b.recommendedFareGbp > 100_000) return null;
+  if (typeof b.enquiryDigest !== "string" || !/^[0-9a-f]{64}$/.test(b.enquiryDigest)) return null;
+  if (!b.overrides || typeof b.overrides !== "object" || Array.isArray(b.overrides)) return null;
+  const entries = Object.entries(b.overrides as Record<string, unknown>).filter(([, v]) => v !== undefined && v !== null);
+  if (entries.length > 12) return null;
+  const overrides: Record<string, string | number | boolean> = {};
+  for (const [k, v] of entries) {
+    if (!/^[A-Za-z]{1,40}$/.test(k)) return null;
+    if (typeof v === "string" ? v.length > 40 : typeof v === "number" ? !Number.isFinite(v) : typeof v !== "boolean") return null;
+    overrides[k] = v as string | number | boolean;
+  }
+  return { revision: b.revision, recommendedFareGbp: Math.round(b.recommendedFareGbp * 100) / 100, enquiryDigest: b.enquiryDigest, overrides };
+}
 
 export type BespokePaymentAttempt = {
   attemptId: string;
@@ -899,6 +934,8 @@ export type BespokeQuoteAction =
        * is still open. Without it, an identical re-issue is refused as a duplicate.
        */
       confirmIdenticalReissue?: boolean;
+      /** Set by the server only, after it checked the recommended fare again (Smart Quote). Kept with the quotation. */
+      smartQuote?: BespokeQuoteSmartBasis;
       /**
        * The expiry the owner saw in the email preview (Smart Quote, 18 Dec 2026). When given, the quotation is valid
        * until exactly then (never past the pickup, never longer than the validity chosen), so the email he previewed
@@ -1273,6 +1310,8 @@ export function applyBespokeQuoteAction(
         tokenHash: action.tokenHash,
         termsFingerprint,
       };
+      const smartQuote = cleanSmartQuoteBasis(action.smartQuote);
+      if (smartQuote) offer.smartQuote = smartQuote;
       record.quote = offer;
       record.quoteHistory = [
         ...record.quoteHistory,
