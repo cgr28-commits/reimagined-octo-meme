@@ -1109,20 +1109,22 @@ async function main() {
       const held = (await claimsOn(day)).filter((r) => r.checkoutId === checkoutId && r.stage === "held").sort((a, b) => a.startMs - b.startMs);
       const paid = await payPage(checkoutId, "owner-quote", undefined, { bespoke: true });
       need(paid.ok, `payment: ${paid.error}`);
+      // Wait until the quotation is confirmed (as its own page and the webhook do), then read what the day holds.
+      // The day was clean, so the confirmed entries at the held times are this booking's.
+      let status = "";
       let confirmed = [];
-      for (let i = 0; i < 12 && confirmed.length < held.length; i++) {
-        await sleep(5000);
-        // As the quotation page does after payment: ask the Worker to check the payment with Stripe.
+      for (let i = 0; i < 20; i++) {
         await api("POST", "/bespoke-quotes/payment-status", { body: { token, checkoutId } });
-        const detail = await ownerDetail(reference);
-        const ref = detail?.request?.paymentReference ?? detail?.payment?.paymentReference ?? paid.paymentReference;
-        confirmed = (await claimsOn(day)).filter((r) => r.stage === "confirmed" && (r.paymentReference === ref || r.checkoutId === checkoutId)).sort((a, b) => a.startMs - b.startMs);
+        status = String((await ownerDetail(reference))?.request?.status ?? "");
+        confirmed = (await claimsOn(day)).filter((r) => r.stage === "confirmed" && held.some((h) => h.startMs === r.startMs)).sort((a, b) => a.startMs - b.startMs);
+        if (status === "CONFIRMED" && confirmed.length >= held.length) break;
+        await sleep(3000);
       }
       const same = held.length === 2 && confirmed.length === 2 && held.every((h, i) => h.startMs === confirmed[i].startMs && h.endMs === confirmed[i].endMs);
       record(
         "Owner-issued quotation (through the real staging checkout, Stripe test card): each journey's hold at checkout is already its measured drive plus waiting and margins, the same as once paid (before: the fixed 2-hour allowance)",
         same && held.every((h) => mins(h) !== 180) ? "PASS" : "FAIL",
-        `held at checkout: ${held.map((h) => `${mins(h)} min`).join(", ") || "none"}; confirmed after payment: ${confirmed.map((c) => `${mins(c)} min`).join(", ") || "none"} (the old allowance would have held 180 min each)`,
+        `held at checkout: ${held.map((h) => `${mins(h)} min`).join(", ") || "none"}; quotation ${status || "?"}; confirmed after payment: ${confirmed.map((c) => `${mins(c)} min`).join(", ") || "none"} (the old allowance would have held 180 min each)`,
       );
     });
 
