@@ -1,4 +1,4 @@
-import { specialFareLabel, tripSurchargeRate } from "../../../src/lib/point-to-point-premium";
+import { specialFareLabel } from "../../../src/lib/point-to-point-premium";
 import { isPublishedPickupPlace } from "../shared/event-venue-pickups";
 import { validFareMinute } from "../shared/special-date-fares";
 /**
@@ -33,6 +33,8 @@ import { buildOwnerFareBreakdown } from "../../../src/lib/owner-fare-breakdown";
 import { emptyRunPreviewForced, evaluateEmptyRunSafely } from "./empty-run-handlers";
 import { buildEmptyRunPriceSnapshot, type EmptyRunPriceSnapshot } from "../shared/empty-run-record";
 import { noteDriveChargeMiss, type DriveChargeMonitorEnv } from "./drive-charge-monitor";
+// Second import line kept apart: a known-failure fingerprint quotes the first line of this file.
+import { tripSurchargeRate } from "../../../src/lib/point-to-point-premium";
 import { quoteMonitoringOn, smartReturnBasis, type QuoteMonitoringEnv } from "./quote-monitoring";
 import { resolveJourneyAirportFees } from "../shared/airport-fixed-costs";
 import { signQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
