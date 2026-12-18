@@ -888,9 +888,13 @@ async function main() {
     const ownerQuoteDay = early.length === 7 ? early[6] : null;
     const journeyDays = early.slice(0, 6);
     const rest = free.filter((d) => !early.includes(d));
-    const turn = rest.length ? Math.floor(Date.now() / 60_000) % rest.length : 0;
+    // Pilot days inside the 60-day window first: a pilot fare rests on an owner journey, and owner journeys are only
+    // protected in the ledger for 60 days ahead, so a fare on a later day has no protected source.
+    const restIn = rest.filter(withinWindow);
+    const restOut = rest.filter((d) => !withinWindow(d));
+    const turn = restIn.length ? Math.floor(Date.now() / 60_000) % restIn.length : 0;
     const D = [];
-    for (const d of [...rest.slice(turn), ...rest.slice(0, turn)]) {
+    for (const d of [...restIn.slice(turn), ...restIn.slice(0, turn), ...restOut]) {
       if (D.length === 12) break;
       const q = await api("POST", "/quote/calculate", { body: quoteBody(d, "10:00") });
       if (q.status === 200 && q.json?.ok && typeof q.json.quoteReceipt === "string") D.push(d);
