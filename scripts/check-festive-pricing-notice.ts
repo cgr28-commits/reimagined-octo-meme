@@ -267,14 +267,27 @@ check("E7. the dashboard check is read only and sits in the pricing panel", () =
 });
 
 // ---------- D. QuoteCard wiring ----------
-check("D. QuoteCard: two display-only notices, under the fare and in the booking summary", () => {
+check("D. QuoteCard: display-only notices under every fare layout and a reminder in the booking summary", () => {
   const src = readFileSync("src/components/QuoteCard.tsx", "utf8");
-  assert.equal((src.match(/<FestivePricingNotice /g) ?? []).length, 2);
-  assert.equal((src.match(/<FestivePricingNotice variant="reminder"/g) ?? []).length, 1, "summary uses the short reminder");
+  assert.equal((src.match(/<FestivePricingNotice /g) ?? []).length, 4);
+  // 1. Price summary panel (request and other non-instant flows): directly after the fixed-price line.
   const fare = src.indexOf("<FixedPriceAssurance");
   const first = src.indexOf("<FestivePricingNotice ");
-  assert.ok(fare > 0 && first > fare && first - fare < 400, "directly after the fixed-price line under the fare");
-  const second = src.lastIndexOf("<FestivePricingNotice ");
+  assert.ok(fare > 0 && first > fare && first - fare < 400, "price summary panel");
+  // 2. Instant quote result card (tablet and desktop): the showcase's holidayNote slot, under the price.
+  assert.match(src, /holidayNote=\{testChargeAmount === null && !appliedPersonalQuote && !authoritativeQuoteFailed \? \(\s*<FestivePricingNotice tone="light"/);
+  const showcase = readFileSync("src/components/QuoteResultShowcase.tsx", "utf8");
+  assert.ok(showcase.indexOf("{holidayNote}") > showcase.indexOf("data-quote-result-price"), "rendered after the price");
+  assert.ok(showcase.indexOf("{holidayNote}") < showcase.indexOf("data-quote-result-main-action"), "before the book button");
+  // 3. Design 3 phones and tablets: block straight after the vehicle prices, ordered before "what's included".
+  assert.match(src, /<div className="hidden" data-d3-holiday-notice>\s*<FestivePricingNotice tone="light"/);
+  assert.ok(src.indexOf("data-d3-holiday-notice") < src.indexOf("<ul className=\"hidden\" data-d3-included>"));
+  const css = readFileSync("src/app/globals.css", "utf8") + readFileSync("src/app/mobile-quote-results-compact.css", "utf8");
+  assert.match(css, /\[data-d3-holiday-notice\]:has\(\[data-festive-pricing-notice\]\) \{ display: block !important;/);
+  assert.match(css, /#quote-results-summary > \[data-d3-holiday-notice\] \{ order: 3; \}/);
+  // 4. Booking summary: the one-line reminder.
+  assert.equal((src.match(/<FestivePricingNotice variant="reminder"/g) ?? []).length, 1, "summary uses the short reminder");
+  const second = src.lastIndexOf("<FestivePricingNotice variant=\"reminder\"");
   assert.ok(second > src.indexOf("<QuoteCheckoutSummary") && second < src.indexOf("</QuoteCheckoutSummary>"), "inside the booking summary");
   const component = readFileSync("src/components/FestivePricingNotice.tsx", "utf8");
   assert.deepEqual(component.match(/^import .*$/gm), ['import { holidayPricingNotices } from "@/lib/festive-pricing-notice";'], "wording only");

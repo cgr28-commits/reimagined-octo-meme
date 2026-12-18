@@ -37,9 +37,10 @@ const PROTECTED: Array<[string, string]> = [
   // confirms the shared reservation once per payment; Stripe sessions can be given a 30-minute life when
   // reservations are enforced. No Ads, golf or tracking code changed; check-smart-journey-stage2c asserts it.
   // Owner request 18 Dec 2026 (Festive and St Patrick's Day pricing notices; merge still needs his approval): one
-  // import and two <FestivePricingNotice /> elements (full notice under the fare, short reminder on the booking summary). Display only: no tracking,
+  // import and <FestivePricingNotice /> elements (full notice under each fare layout: price panel, result card
+  // holidayNote slot, Design 3 vehicle list; short reminder on the booking summary). Owner-approved follow-up, 18 Dec. Display only: no tracking,
   // attribution, conversion, pricing, payment or golf changes; scripts/check-festive-pricing-notice.ts asserts it.
-  ["src/components/QuoteCard.tsx", "f9c241ca4747b63b1377e78d37a9d9025b1736d120427c056e672b5d9973c339"],
+  ["src/components/QuoteCard.tsx", "6acd9cae5655f8f52107a3d2cd0a70bc320ec2dbe06265e7bac44a95561a90be"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

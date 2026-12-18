@@ -6357,6 +6357,8 @@ mark[data-suggestion-match] { background: none; color: inherit; }
 
   /* Vehicle screen: included list after Meet & Greet. */
   html[data-mobile-d3] .quote-flow[data-quote-results="ready"] ul[data-d3-included] { display: grid !important; margin: .6rem 0 .25rem; padding: .8rem .9rem; background: #fff; border: 1px solid #e3e8ef; border-radius: .9rem; }
+  /* Holiday pricing notice (owner, 18 Dec 2026): directly under the vehicle prices, only on holiday dates. */
+  html[data-mobile-d3] .quote-flow[data-quote-results="ready"] [data-d3-holiday-notice]:has([data-festive-pricing-notice]) { display: block !important; margin: .6rem 0 .25rem; padding: .7rem .9rem; background: #fff; border: 1px solid #e3e8ef; border-radius: .9rem; }
 
   /* Booking steps (Vehicle, Details & Payment): the mockup shows only the booking, so the page
      intro above and the homepage sections below step aside until the customer goes back. */

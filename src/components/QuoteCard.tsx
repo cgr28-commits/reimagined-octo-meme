@@ -9702,6 +9702,9 @@ function QuoteCard({
         fareShare={eventFareShare}
         surchargeNote={null}
         depositNote={quoteDepositNote}
+        holidayNote={testChargeAmount === null && !appliedPersonalQuote && !authoritativeQuoteFailed ? (
+          <FestivePricingNotice tone="light" className="mx-auto mt-2 max-w-[22rem]" outboundDate={tripDate} returnJourney={returnJourney} returnDate={returnDate} />
+        ) : null}
         trustBadge={<GoogleReviewsBadge className="!px-2.5 !py-1 !text-xs" />}
         onDepositSelect={() => {
           setPaymentMethod(PAYMENT_METHOD_DEPOSIT_CARD_BALANCE);
@@ -10820,6 +10823,13 @@ function QuoteCard({
                       <PromoQuoteBanner config={promoConfig} className="mt-3" />
                     ) : null}
                     {renderDesktopMeetGreetUpgrades()}
+                    {design2Home && showInstantQuoteResultCard && liveQuote && !isVehiclePersonalQuote && !appliedPersonalQuote && testChargeAmount === null && !authoritativeQuoteFailed ? (
+                      /* Design 3 phones and tablets: the fare is on the vehicle cards (the result card is
+                         hidden), so the holiday notice sits directly under them. Shown by its stylesheet. */
+                      <div className="hidden" data-d3-holiday-notice>
+                        <FestivePricingNotice tone="light" outboundDate={tripDate} returnJourney={returnJourney} returnDate={returnDate} />
+                      </div>
+                    ) : null}
                     {design2Home ? (
                       /* Design 3 (?mobile=d3) only, shown by its stylesheet: what the fare includes,
                          with the waiting time that applies to this pickup. */

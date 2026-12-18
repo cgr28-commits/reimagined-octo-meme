@@ -21,6 +21,7 @@
     html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > [data-quote-results-start] { order: 0; }
     html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary [data-quote-vehicle-options-heading] { order: 1; margin: 0 0 -0.4rem !important; }
     html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary [data-quote-vehicle-categories] > div:not([data-vehicle-confidence]) { order: 2; margin: 0 !important; }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > [data-d3-holiday-notice] { order: 3; }
     html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > [data-d3-included] { order: 3; }
     html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > [data-business-class-upgrade] { order: 4; }
     html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary [data-vehicle-confidence] { order: 5; margin: 0 !important; }
