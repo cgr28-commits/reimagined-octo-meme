@@ -15,8 +15,6 @@ const post = async (p: P, path: string, body: unknown, headers: Record<string, s
   return { r, body: (await r.json()) as Record<string, any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
 };
 const FROM = ["Lisburn", "Bangor", "Newry", "Armagh", "Ardglass", "Portrush", "Larne", "Antrim", "Derry", "Cookstown"];
-/** So every invented trip is its own trip: without postcodes, ten towns at one time look like neighbours. */
-const POSTCODES = ["BT28 1AA", "BT20 3AA", "BT34 1AA", "BT61 9AA", "BT30 7AA", "BT56 8AA", "BT40 1AA", "BT41 1AA", "BT48 6AA", "BT80 8AA"];
 const TIMES = Array.from({ length: 28 }, (_, i) => `${String(8 + Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
 let trips = 0;
 /** A trip nobody has asked for yet, so nothing is a repeat. */
@@ -26,7 +24,7 @@ type Sample = { ms: number; amount: number | null };
 async function price(p: P, t: Trip, passengers = 2, vehicleType: string = SALOON_VEHICLE, headers: Record<string, string> = {}): Promise<Sample> {
   const started = performance.now();
   try {
-    const { r, body } = await post(p, "/quote/calculate", { pickupAddress: `${t.from}, sample ${POSTCODES[FROM.indexOf(t.from)]}`, dropoffAddress: "Belfast City Hall, Belfast", returnJourney: false, journeyMode: "one-way", outboundDate: t.date, outboundTime: t.time, returnDate: "", returnTime: "", passengers, suitcases: 1, vehicleType, quoteProtocol: "optional-terminal-access-v4" }, headers);
+    const { r, body } = await post(p, "/quote/calculate", { pickupAddress: `${t.from}, sample` /* no postcode: every one is in the same "other" district (review, finding 2) */, dropoffAddress: "Belfast City Hall, Belfast", returnJourney: false, journeyMode: "one-way", outboundDate: t.date, outboundTime: t.time, returnDate: "", returnTime: "", passengers, suitcases: 1, vehicleType, quoteProtocol: "optional-terminal-access-v4" }, headers);
     assert.equal(r.headers.get("X-Rehearsal-Phase"), p);
     assert.equal(r.headers.get("X-Rehearsal-Refused"), "");
     assert.equal(body.ok, true, JSON.stringify(body).slice(0, 200));
