@@ -242,12 +242,24 @@ async function main() {
     const before = kv.backing.get(SJ_JOURNEYS_KEY);
     const refused = await call(env, "POST", "/owner/smart-journey/journeys", job("While down", 11, "07:00"));
     assert.equal(refused.status, 503, "not saved, and the owner is told");
+    assert.match((refused.body as { error: string }).error, /could not be confirmed/);
     assert.equal(kv.backing.get(SJ_JOURNEYS_KEY), before, "the copy is not changed on its own");
     assert.equal(((await call(env, "GET", "/owner/smart-journey/journeys")).body as { journeys: unknown[] }).journeys.length, 2, "reading still works from the copy");
     assert.equal(await manualJourneysNow(env as never, new Date()), null, "no sync is made from the copy");
     down = false;
     assert.equal(((await call(env, "GET", "/owner/smart-journey/journeys")).body as { journeys: unknown[] }).journeys.length, 2, "nothing was lost or half-saved");
-    ok("first use takes over the existing journeys and version from KV; the KV copy follows each change; with the ledger unreachable a change is refused (503) and nothing is written, reading falls back to the copy, and no sync is made from it");
+    // A ledger that never answers holds no reader up: the copy is read after a short wait.
+    const hung = { ...env, BOOKING_RESERVATIONS: { idFromName: (n: string) => n, get: () => ({ fetch: () => new Promise(() => undefined) }) } };
+    const t0 = Date.now();
+    const read = (await call(hung, "GET", "/owner/smart-journey/journeys")).body as { journeys: unknown[] };
+    assert.equal(read.journeys.length, 2);
+    assert.ok(Date.now() - t0 < 4000, "answered from the copy within the time limit");
+    const t1 = Date.now();
+    const notConfirmed = await call(hung, "POST", "/owner/smart-journey/journeys", job("While hung", 12, "07:00"));
+    assert.equal(notConfirmed.status, 503, "a change the ledger does not confirm is reported as not confirmed");
+    assert.match((notConfirmed.body as { error: string }).error, /could not be confirmed/);
+    assert.ok(Date.now() - t1 < 12_000, "within the time limits (read 2.5 s + change 8 s)");
+    ok("first use takes over the existing journeys and version from KV; the KV copy follows each change; with the ledger unreachable a change is refused (503) and nothing is written, reading falls back to the copy, and no sync is made from it; a ledger that never answers holds no reader up (copy after 2.5 s) and a change it does not confirm within 8 s is reported as not confirmed");
   }
 
   console.log(`\nAll ${passed} owner-journey checks passed. Fictional journeys only; no network.`);
