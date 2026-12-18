@@ -770,6 +770,8 @@ async function main() {
   const span = (e) => (e ? `${londonTime(e.startMs)}–${londonTime(e.endMs)} (${Math.round((e.endMs - e.startMs) / 60_000)} min, driver "${e.driver}")` : "no entry");
   const cancelBooking = (ref) => api("POST", "/bookings/refund", { owner: true, body: { paymentReference: ref, confirmOwnerKey: OWNER_KEY, actionKind: "cancel_no_refund", idempotencyKey: crypto.randomUUID(), reasonCategory: "other", ownerNotes: "Enforcement rehearsal (staging)" } });
   let tail = null;
+  /** The pilot booking paid in P3: it must stand through the emergency stop. */
+  let pilotPaid = null;
 
   try {
     mkdirSync(SHOTS, { recursive: true });
@@ -917,6 +919,8 @@ async function main() {
     // Fictional bookings on clean days; the read-only audit is the one used on production.
     const nonD = free.filter((x) => !D.includes(x));
     const spare = nonD.slice(15, -2).length >= 6 ? nonD.slice(15, -2) : nonD.slice(0, -2).reverse();
+    // One spare day about six weeks ahead for the owner-issued quotation (bespoke requests are made well ahead).
+    const ownerQuoteDay = [...spare].reverse().find((d) => { const n = (Date.parse(`${d}T12:00:00Z`) - Date.now()) / 86_400_000; return n > 30 && n < 58; }) ?? null;
     await section("Reservation length", async () => {
       need(spare.length >= 3, `only ${spare.length} spare clean days for the reservation-length bookings`);
       const mins = (e) => (e ? Math.round((e.endMs - e.startMs) / 60_000) : null);
@@ -1028,6 +1032,76 @@ async function main() {
           `dry run HTTP ${dry.status}: ${dry.json?.rows?.[0]?.outcome ?? "?"} (dryRun ${dry.json?.dryRun}); other figure: ${wrong.json?.rows?.[0]?.outcome ?? "?"} ${wrong.json?.rows?.[0]?.reason ?? ""}; without the owner key: HTTP ${noKey.status}`,
         );
       }
+    });
+
+    // ══ OWNER-ISSUED QUOTATION: measured before its payment hold (#1226, 18 Dec 2026) ══
+    // Before: an owner-quoted payment gave the ledger no road time, so its hold was the fixed 2-hour allowance
+    // (too long for a short drive, too short for a long one) until payment measured the road. Now the road is
+    // measured BEFORE the hold. Proof: the hold at checkout already equals what the booking holds once paid.
+    await section("Owner-issued quotation", async () => {
+      const day = ownerQuoteDay;
+      need(day && TESTER, "a spare day about six weeks ahead and the preview tester inbox");
+      const ownerDetail = async (reference) => (await api("GET", `/owner/bespoke-quotes/detail?reference=${encodeURIComponent(reference)}`, { owner: true })).json;
+      let n = 0;
+      const ownerAction = async (reference, action) => {
+        const current = await ownerDetail(reference);
+        return api("POST", "/owner/bespoke-quotes/action", { owner: true, body: { reference, expectedVersion: current?.request?.version, idempotencyKey: `pilot-rehearsal-${Date.now()}-${++n}`, action } });
+      };
+      const created = await api("POST", "/bespoke-quotes/request", {
+        body: {
+          category: "event",
+          customerName: "Pilot Test Owner Quote",
+          customerEmail: TESTER,
+          customerPhone: "07700 900457",
+          pickupAddress: "Belfast City Hall, Donegall Square, Belfast BT1 5GS",
+          destinationAddress: "The SSE Arena, 2 Queens Quay, Belfast BT3 9QQ",
+          date: day,
+          time: "18:30",
+          passengers: 2,
+          eventTitle: `Pilot rehearsal owner quote ${Date.now()}`,
+          eventDate: day,
+          eventVenue: "The SSE Arena, Belfast",
+          serviceLegs: ["to_event", "from_event"],
+          returnJourney: true,
+          returnDate: day,
+          returnTime: "22:45",
+          returnPickupAddress: "The SSE Arena, 2 Queens Quay, Belfast BT3 9QQ",
+          returnDestinationAddress: "Belfast City Hall, Donegall Square, Belfast BT1 5GS",
+          termsAccepted: true,
+          privacyAcknowledged: true,
+          termsVersion: "2026-10",
+          turnstileToken: "XXXX.DUMMY.TOKEN.XXXX",
+        },
+      });
+      if (created.status === 429) {
+        record("Owner-issued quotation measured before its hold", "INFO", "NOT RUN: the preview's daily limit of test requests for the tester inbox is used up");
+        return;
+      }
+      need([200, 201].includes(created.status) && created.json?.reference, `request HTTP ${created.status}`);
+      const reference = created.json.reference;
+      const quoted = await ownerAction(reference, { type: "owner_issue_quote", amountGbp: 95, validityHours: 48, customerMessage: "Automated rehearsal. No real journey." });
+      const token = decodeURIComponent(String(quoted.json?.customerLink || "").split("#t=")[1] || "");
+      need(quoted.status === 200 && token, `quotation HTTP ${quoted.status}`);
+      const checkout = await api("POST", "/bespoke-quotes/checkout", { body: { token } });
+      const checkoutId = String(checkout.json?.checkoutId || "");
+      need(checkout.status === 200 && /^cs_test_/.test(checkoutId), `checkout HTTP ${checkout.status} ${String(checkout.json?.error ?? "").slice(0, 120)}`);
+      const mins = (e) => Math.round((e.endMs - e.startMs) / 60_000);
+      const held = (await claimsOn(day)).filter((r) => r.checkoutId === checkoutId && r.stage === "held").sort((a, b) => a.startMs - b.startMs);
+      const paid = await payPage(checkoutId, "owner-quote");
+      need(paid.ok, `payment: ${paid.error}`);
+      let confirmed = [];
+      for (let i = 0; i < 12 && confirmed.length < held.length; i++) {
+        await sleep(5000);
+        const detail = await ownerDetail(reference);
+        const ref = detail?.request?.paymentReference ?? detail?.payment?.paymentReference ?? paid.paymentReference;
+        confirmed = (await claimsOn(day)).filter((r) => r.stage === "confirmed" && (r.paymentReference === ref || r.checkoutId === checkoutId)).sort((a, b) => a.startMs - b.startMs);
+      }
+      const same = held.length === 2 && confirmed.length === 2 && held.every((h, i) => h.startMs === confirmed[i].startMs && h.endMs === confirmed[i].endMs);
+      record(
+        "Owner-issued quotation (through the real staging checkout, Stripe test card): each journey's hold at checkout is already its measured drive plus waiting and margins, the same as once paid (before: the fixed 2-hour allowance)",
+        same && held.every((h) => mins(h) !== 180) ? "PASS" : "FAIL",
+        `held at checkout: ${held.map((h) => `${mins(h)} min`).join(", ") || "none"}; confirmed after payment: ${confirmed.map((c) => `${mins(c)} min`).join(", ") || "none"} (the old allowance would have held 180 min each)`,
+      );
     });
 
     // ══ BELFAST–DUBLIN PILOT ══════════════════════════════════════════════════════════════════
@@ -1159,12 +1233,58 @@ async function main() {
       record("Pilot on: a Lisburn → Newry quote (outside the corridor) gets the normal quote only", !newry.offer && /^outside_pilot/.test(newry.reason) ? "PASS" : "FAIL", `reason: ${newry.reason}`);
 
       // P3. Paying a pilot fare with Stripe's test card.
+      // The owner's journeys can never lose a change (#1231, 18 Dec 2026): six added at the same instant, each
+      // on its own connection (so from whichever locations answer), then two edits and a delete at once.
+      await section("Owner's journeys: simultaneous changes", async () => {
+        // Inside the 60 days over which the owner's journeys are protected.
+        const days = spare.filter((d) => d !== ownerQuoteDay && Date.parse(`${d}T12:00:00Z`) < Date.now() + 55 * 86_400_000).slice(-6);
+        need(days.length === 6, `six spare days within 55 days (found ${days.length})`);
+        const body = (day, time, label) => ({ kind: "external_booking", label, externalSource: "ots", date: day, time, from: at(GLEN), to: at(DUB), confirmed: true });
+        const t0 = Date.now();
+        const added = await Promise.all(days.map((d, i) => api("POST", "/owner/smart-journey/journeys", { owner: true, fresh: true, body: body(d, "06:30", `Rehearsal simultaneous job ${i + 1}`) })));
+        const ids = added.map((r) => r.json?.journey?.id).filter(Boolean);
+        jobs.push(...ids);
+        const listed = (await api("GET", "/owner/smart-journey/journeys", { owner: true, fresh: true })).json?.journeys ?? [];
+        const kept = ids.filter((id) => listed.some((j) => j.id === id));
+        const protectedNow = [];
+        for (const d of days) protectedNow.push(...(await claimsOn(d)).filter((r) => r.stage === "confirmed" && String(r.idempotencyKey ?? "").startsWith("manual:") && ids.some((id) => String(r.idempotencyKey).includes(id))));
+        record(
+          "Owner's journeys: six added at the same instant on separate connections are all saved, all listed straight away and all protected",
+          added.every((r) => r.status === 201) && kept.length === 6 && protectedNow.length === 6 ? "PASS" : "FAIL",
+          `saved ${added.filter((r) => r.status === 201).length} of 6 (versions ${added.map((r) => r.json?.version).join(", ")}); listed at once ${kept.length}; protected in the ledger ${protectedNow.length}; answered by ${tally(added.map((r) => r.colo))}; ${Date.now() - t0} ms`,
+        );
+        // Two edits (different journeys) and a delete, at the same instant.
+        const byId = (id) => listed.find((j) => j.id === id);
+        const [e1, e2, del] = await Promise.all([
+          api("PUT", "/owner/smart-journey/journeys", { owner: true, fresh: true, body: { id: ids[0], journey: { ...body(days[0], "07:15", "Rehearsal simultaneous job 1 moved"), updatedAt: byId(ids[0])?.updatedAt } } }),
+          api("PUT", "/owner/smart-journey/journeys", { owner: true, fresh: true, body: { id: ids[1], journey: { ...body(days[1], "07:45", "Rehearsal simultaneous job 2 moved"), updatedAt: byId(ids[1])?.updatedAt } } }),
+          api("DELETE", `/owner/smart-journey/journeys?id=${encodeURIComponent(ids[2])}`, { owner: true, fresh: true }),
+        ]);
+        // The same journey changed again from an out-of-date view (the first edit's base): refused, nothing saved.
+        const staleEdit = await api("PUT", "/owner/smart-journey/journeys", { owner: true, fresh: true, body: { id: ids[0], journey: { ...body(days[0], "09:00", "Rehearsal stale edit"), updatedAt: byId(ids[0])?.updatedAt } } });
+        const after = (await api("GET", "/owner/smart-journey/journeys", { owner: true, fresh: true })).json?.journeys ?? [];
+        const j1 = after.find((j) => j.id === ids[0]);
+        const j2 = after.find((j) => j.id === ids[1]);
+        const manualOn = async (d) => (await claimsOn(d)).filter((r) => r.stage === "confirmed" && String(r.idempotencyKey ?? "").startsWith("manual:") && ids.some((id) => String(r.idempotencyKey).includes(id)));
+        const p0 = await manualOn(days[0]);
+        const p2 = await manualOn(days[2]);
+        const hm = (ms) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
+        const firstBefore = protectedNow.find((r) => String(r.idempotencyKey).includes(ids[0]));
+        record(
+          "Owner's journeys: two edits and a delete at the same instant all apply; a later edit from an out-of-date view of the same journey is refused and nothing is overwritten; protection follows exactly",
+          [e1.status, e2.status, del.status].every((x) => x === 200) && staleEdit.status === 409 && j1?.time === "07:15" && j2?.time === "07:45" && !after.some((j) => j.id === ids[2]) && p0.length === 1 && firstBefore && p0[0].startMs - firstBefore.startMs === 45 * 60_000 && p2.length === 0 ? "PASS" : "FAIL",
+          `edits HTTP ${e1.status}, ${e2.status}; delete HTTP ${del.status}; stale edit HTTP ${staleEdit.status} (${String(staleEdit.json?.error ?? "").slice(0, 80)}); job 1 at ${j1?.time}, job 2 at ${j2?.time}; deleted job listed: ${after.some((j) => j.id === ids[2])}; protection: moved job from ${firstBefore ? hm(firstBefore.startMs) : "?"} to ${p0.map((r) => hm(r.startMs)).join(",") || "none"} (45 min later expected), deleted job ${p2.length}`,
+        );
+        for (const id of ids) if (id !== ids[2]) await removeJob(id);
+      });
+
       await section("Paying a pilot fare", async () => {
         need(P2.offer, "no pilot offer to pay");
         const { page, why: whyNot } = await payablePage(D[1], "PILOT-1", P2);
         need(page.ok, `page: ${describe(page)}${whyNot.length ? `; the Worker's reason: ${tally(whyNot)}` : ""}`);
         const paid = await payPage(page.checkoutId, "pilot-1");
         const entry = paid.ok ? (await claimsOn(D[1])).find((r) => r.paymentReference === paid.paymentReference && r.stage === "confirmed") : null;
+        if (entry) pilotPaid = { day: D[1], ref: paid.paymentReference, startMs: entry.startMs, endMs: entry.endMs };
         record("A pilot fare is paid with Stripe's test card at the pilot price and confirmed; its whole driver commitment is reserved", paid.ok && entry && Number(page.amount) < Number(P2.q.json.amount) + EXTRAS && Number(page.amount) >= P2.offer.priceGbp ? "PASS" : "FAIL", paid.ok ? `charged £${page.amount} (pilot £${P2.offer.priceGbp} + extras £${EXTRAS}); ledger: ${span(entry)}` : paid.error);
         // An ordinary (non-pilot) booking cannot take that time.
         const rival = await openPage(D[1], "12:00", "PILOT-rival");
@@ -1335,10 +1455,19 @@ async function main() {
         const old = await pilotPage(after.day, "PILOT-3", afterOffer);
         record("While stopped: no new pilot fare is offered and an existing offer link cannot start a payment", !fresh.offer && fresh.reason === "pilot_stopped" && noPage(old) ? "PASS" : "FAIL", `new offer: ${fresh.offer ? "yes" : "no"} (${fresh.reason}); old link: ${describe(old)}`);
 
-        // The customer who was already paying is honoured.
-        const paid = await payPage(paying.checkoutId, "pilot-4");
-        const paidEntry = paid.ok ? (await claimsOn(inflight.day)).find((r) => r.paymentReference === paid.paymentReference && r.stage === "confirmed") : null;
-        record("While stopped: a customer already at the payment step pays with the test card and is confirmed; their time stays reserved", paid.ok && paidEntry ? "PASS" : "FAIL", paid.ok ? `confirmed; ledger ${span(paidEntry)}` : paid.error);
+        // The customer who had only opened a discounted payment page when the stop was pressed: the stop closes
+        // that page (owner decision, 18 Dec 2026), so it cannot be paid at the discount. A booking already paid
+        // stands. (A payment being made at that very instant is honoured: Stripe decides close-or-pay atomically;
+        // that case is proved by the automated checks.)
+        const pagesReport = stop.json?.unpaidDiscountedPages;
+        const closedEntry = (await claimsOn(inflight.day)).find((r) => r.checkoutId === paying.checkoutId);
+        const tryPay = await payPage(paying.checkoutId, "pilot-4");
+        const stillPaid = pilotPaid ? (await claimsOn(pilotPaid.day)).find((r) => r.paymentReference === pilotPaid.ref && r.stage === "confirmed") : null;
+        record(
+          "The stop closes unpaid discounted payment pages: the customer who had only opened theirs cannot pay it at the discount; the pilot booking already paid stands untouched",
+          pagesReport?.checked === true && Number(pagesReport.closed) >= 1 && closedEntry?.stage === "released" && !tryPay.ok && stillPaid && stillPaid.startMs === pilotPaid.startMs && stillPaid.endMs === pilotPaid.endMs ? "PASS" : "FAIL",
+          `stop report: ${JSON.stringify(pagesReport ?? null)}; that page's hold: ${closedEntry?.stage ?? "not found"}; paying it: ${tryPay.ok ? "PAID (should not be possible)" : `refused (${String(tryPay.error ?? "").slice(0, 120)})`}; paid pilot booking: ${stillPaid ? `confirmed, ${span(stillPaid)} unchanged` : "NOT FOUND"}`,
+        );
 
         // Ordinary quotes and payments are untouched by the stop.
         const duringStop = await priceTable();

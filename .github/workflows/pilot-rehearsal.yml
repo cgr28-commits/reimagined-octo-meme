@@ -48,6 +48,7 @@ jobs:
           npx tsx scripts/check-booking-reservations-do.ts
           npx tsx scripts/check-reservation-length.ts
           npx tsx scripts/check-pilot-emergency-stop.ts
+          npx tsx scripts/check-manual-journeys-ledger.ts
       - name: Staging configs (enforce with offers allowed, watch-only without offers)
         env:
           BESPOKE_PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
