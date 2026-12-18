@@ -3,6 +3,9 @@
  *
  *   - Jobs the owner marks paid in Booking jobs (cash, card machine, bank transfer). They have no paid booking
  *     record, so they are put in the ledger from the job itself, under the job's payment reference.
+ *   - Concerts & Events bookings with more than one journey. The checkout holds every journey; each journey's
+ *     hold is confirmed under that journey's own booking reference (the master for journey 1, "-J02" for the
+ *     collection), so a cancellation, an edit, a driver change and recovery all find it.
  *
  * The ledger itself is only reached through booking-reservations-wiring.ts; the ledger rules are unchanged.
  *
@@ -13,6 +16,9 @@
  * moved and duplicate time) instead of being reported as reservations for an unknown payment.
  */
 import {
+  confirmHoldForPayment,
+  markForReconcile,
+  protectPaidJourneys,
   reconcileBookingNow,
   reservationsMode,
   withMeasuredRoadTime,
@@ -21,6 +27,7 @@ import {
 import { getBookingJob, listAllBookingJobs } from "./booking-job-store";
 import { getPaidBookingRecord } from "./paid-booking-store";
 import { notifyOwnerPush } from "./owner-push";
+import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
 import type { BookingJobRecord } from "../shared/booking-job";
 import type { PaidBookingLikeForJobs } from "../shared/smart-conflict";
 
@@ -146,4 +153,70 @@ export async function paidBookingJobsForLedger(store: KVNamespace, range: { from
     out.push(booking);
   }
   return out;
+}
+
+// ── Concerts & Events with more than one journey ──────────────────────────────────────────────────
+
+export type EventLedgerJourney = {
+  /** The journey's booking reference: the master payment for journey 1, "<master>-J02" for the collection. */
+  paymentReference: string;
+  /** The checkout hold this journey was held under: journey 1 = the outbound hold, the collection = the return hold. */
+  leg: "outbound" | "return";
+  /** The journey as its own booking (one leg). */
+  booking: PaidBookingLikeForJobs;
+};
+
+/**
+ * Every journey of a multi-journey event booking holds the owner's time under its own booking reference.
+ * The checkout held them as one booking (outbound + return); each hold is confirmed for its journey (one step
+ * in the ledger, so the time is never released in between), then every journey is checked and anything still
+ * missing is recorded (protectPaidJourneys: a journey that cannot be recorded goes on the recovery list).
+ * Never refused: a clash is flagged and the owner is alerted. Harmless when repeated. Never throws.
+ */
+export async function protectEventJourneys(
+  env: StoreEnv,
+  input: { checkoutReference?: string | null; journeys: EventLedgerJourney[] },
+  log: Log = defaultLog,
+): Promise<{ adopted: number; recorded: number; retrying: string[]; clashes: string[] } | null> {
+  if (reservationsMode(env) === "off" || !input.journeys.length || !env.BOOKING_RESERVATIONS) return null;
+  const clashes: string[] = [];
+  let adopted = 0;
+  const checkoutReference = String(input.checkoutReference ?? "").trim();
+  if (checkoutReference) {
+    for (const j of input.journeys) {
+      const claim = occupancyClaimsForBooking(j.booking, { reference: j.paymentReference }).find((c) => c.leg === "outbound");
+      if (!claim) continue;
+      try {
+        const r = await confirmHoldForPayment(
+          env,
+          {
+            idempotencyKey: `chk:${checkoutReference}:${j.leg}`,
+            paymentReference: j.paymentReference,
+            fallback: { idempotencyKey: `paid:${j.paymentReference}:outbound:${claim.startMs}`, kind: "booking", driver: claim.driver, vehicle: claim.vehicle, startMs: claim.startMs, endMs: claim.endMs },
+          },
+          "time paid for by an event booking",
+          log,
+        );
+        if (r?.ok) adopted++;
+        else log(`event ${j.paymentReference}: hold ${j.leg} not adopted (${r?.code ?? "refused"}); recorded on its own below`);
+        if (r?.ownerAlert) clashes.push(`${j.paymentReference}: paid, but the time clashes with another booking`);
+      } catch (error) {
+        // Recorded (or put on the recovery list) by protectPaidJourneys below.
+        log(`event ${j.paymentReference}: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+  }
+  await alertOwner(env, clashes);
+  const checked = await protectPaidJourneys(
+    env,
+    input.journeys.map((j) => ({ ...j.booking, paymentReference: j.paymentReference })),
+    Date.now(),
+    log,
+  ).catch(() => null);
+  // Journey 1 retried by the recovery pass adopts the checkout's outward hold (not a second entry beside it).
+  const first = input.journeys.find((j) => j.leg === "outbound");
+  if (checkoutReference && first && checked?.retrying.includes(first.paymentReference)) {
+    await markForReconcile(env, first.paymentReference, { checkoutReference });
+  }
+  return { adopted, recorded: checked?.recorded ?? 0, retrying: checked?.retrying ?? [], clashes: [...clashes, ...(checked?.clashes ?? [])] };
 }

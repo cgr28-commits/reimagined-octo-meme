@@ -1301,3 +1301,20 @@ export async function releaseEntriesOfPayment(env: ReservationsEnv, paymentRefer
   }
   return released;
 }
+
+/**
+ * A checkout hold confirmed for one payment in a single ledger step (the time is never released in between): the
+ * hold is adopted, or, if it has gone, the payment's own entry is recorded from the fallback. Unpaid pages that
+ * overlap it are closed (enforcement only). A clash is recorded and flagged (ownerAlert), never refused. Throws if
+ * the ledger can't be reached.
+ */
+export async function confirmHoldForPayment(
+  env: ReservationsEnv,
+  input: Parameters<ReturnType<typeof reservationLedger>["confirm"]>[0],
+  why: string,
+  log: Log = defaultLog,
+): Promise<{ ok?: boolean; outcome?: string; ownerAlert?: boolean; code?: string }> {
+  const r = (await reservationLedger(env.BOOKING_RESERVATIONS!).confirm(input)) as { ok?: boolean; outcome?: string; ownerAlert?: boolean; code?: string };
+  await closeOverlappingPages(env, r, why, log);
+  return r;
+}

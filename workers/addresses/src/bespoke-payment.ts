@@ -15,6 +15,7 @@
  */
 
 import { attachCheckout, confirmQuotationPayment, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
+import { protectEventJourneys } from "./booking-protection-paths";
 import { notifyOwnerPush } from "./owner-push";
 import { stripeActiveFor, type PaymentProviderEnv } from "./payment-provider";
 import {
@@ -57,7 +58,7 @@ import { createTrackingJobForPaidBooking } from "./tracking-handlers";
 import { attachCalendarEventIdToTrackingJob, findTrackingJobsByPaymentReference } from "./tracking-store";
 import { calendarConfiguredFor, logBespokeBookingCalendar } from "./bespoke-calendar";
 import { createGolfBookingRecords, golfJourneyReference, retryGolfCalendar } from "./golf-booking";
-import { createEventBookingRecords, eventCalendarEventIds, retryEventCalendar } from "./event-journeys";
+import { createEventBookingRecords, eventCalendarEventIds, eventLedgerJourneys, retryEventCalendar } from "./event-journeys";
 import { trySendOwnerOperationalEmail } from "./worker-email";
 import { runPaymentOperation, PaymentOperationBusy, paymentOperationHash } from "./payment-operation";
 import {
@@ -364,14 +365,36 @@ export async function finalizeBespokeCheckout(input: {
     const done = await finalizeBespokeCheckoutUnsafe(input);
     // The payment confirms the quotation's reservation like any other payment (18 Dec 2026). Before, the hold
     // made at checkout lapsed after the payment page's time and the paid journeys were left unprotected.
-    await confirmQuotationPayment(input.env as never, input.pending, done, (body) =>
-      notifyOwnerPush(input.env as never, { category: "bookings", title: "Check this booking's time", body, url: "/owner/?ui=mobile#bookings" }),
-    );
+    if (!(await confirmEventJourneysInLedger(input.env, input.pending, done))) {
+      await confirmQuotationPayment(input.env as never, input.pending, done, (body) =>
+        notifyOwnerPush(input.env as never, { category: "bookings", title: "Check this booking's time", body, url: "/owner/?ui=mobile#bookings" }),
+      );
+    }
     return done;
   } catch (error) {
     console.error("bespoke finalize failed; will retry", input.pending.bespokeQuoteReference, error instanceof Error ? error.message : "unknown");
     return result({ ok: false, paid: false, error: "Bespoke payment not yet recorded (temporary error); will retry" });
   }
+}
+
+/**
+ * A Concerts & Events booking with more than one journey (19 Dec 2026): its payment holds every journey under that
+ * journey's own booking reference (journey 1 = the master payment, the collection = "-J02"), adopting the hold its
+ * checkout made, as soon as the payment is recorded, also while the booking is under review or still being created
+ * (the time is protected now; the booking follows). True when this was such a payment (then the quotation's hold
+ * is not confirmed as one booking); false for every other quotation. Never throws.
+ */
+async function confirmEventJourneysInLedger(rawEnv: BespokePaymentEnv, pending: PendingCheckoutRecord, done: FinalizePaidCheckoutResult): Promise<boolean> {
+  const env = ready(rawEnv);
+  const reference = pending.bespokeQuoteReference ?? "";
+  const record = env && reference ? ((await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference).catch(() => null))?.record ?? null) : null;
+  if (!record || !isMultiJourneyEvent(record)) return false;
+  if (!done.paymentReference || pending.isRefundTest) return true;
+  await protectEventJourneys(rawEnv as never, {
+    checkoutReference: pending.checkoutReference ?? null,
+    journeys: await eventLedgerJourneys(rawEnv.TRACKING_STORE, record, done.paymentReference).catch(() => []),
+  }).catch(() => null);
+  return true;
 }
 
 async function finalizeBespokeCheckoutUnsafe(input: {
