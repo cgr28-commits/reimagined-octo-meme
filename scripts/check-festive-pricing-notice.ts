@@ -36,10 +36,14 @@ const LIVE = normalizeOwnerPricingSettings({
   christmas: { enabled: true, surchargeRate: 1, startMonthDay: "12-24", endMonthDay: "12-27" },
   specialDateFares: [rule("New Year", "2026-12-30T00:00", "2027-01-01T23:59", 1)],
 });
+// Proposed dashboard settings (option A, matching the owner's written intent): the 20% Christmas period
+// 14–31 Dec stays, and three annual "All journeys" special dates at 100% take precedence on the six
+// holidays. Highest rate wins, so nothing stacks. No code change is needed to set these.
 const PROPOSED = normalizeOwnerPricingSettings({
   ...base, ...timeSettings,
-  christmas: { enabled: true, surchargeRate: 1, startMonthDay: "12-24", endMonthDay: "12-26" },
+  christmas: { enabled: true, surchargeRate: 0.2, startMonthDay: "12-14", endMonthDay: "12-31" },
   specialDateFares: [
+    rule("Christmas Eve to Boxing Day", "2026-12-24T00:00", "2026-12-26T23:59", 1),
     rule("New Year", "2026-12-31T00:00", "2027-01-01T23:59", 1),
     rule("St Patrick's Day", "2027-03-17T00:00", "2027-03-17T23:59", 1),
   ],
@@ -109,11 +113,12 @@ check("C1. proposed: all six dates at the holiday rate, 2027–2031 (one-way)", 
     }
   }
 });
-check("C2. proposed: surrounding dates standard, 2027–2031", () => {
+check("C2. proposed: surrounding dates keep their ordinary rate (20% Christmas period in Dec, else 14%), 2027–2031", () => {
   for (let y = 2027; y <= 2031; y++) for (const md of ORDINARY) {
     const d = `${md < "06" ? y : y - 1}-${md}`;
-    assert.equal(rate(PROPOSED, d), STANDARD, d);
-    assert.equal(money(oneWay(PROPOSED, d)), 114, d);
+    const expected = md.startsWith("12-") ? 0.2 : STANDARD;
+    assert.equal(rate(PROPOSED, d), expected, d);
+    assert.equal(money(oneWay(PROPOSED, d)), money(FARE * (1 + expected)), d);
   }
 });
 check("C3. proposed: never stacked (holiday + night + weekend = holiday only)", () => {
@@ -122,15 +127,17 @@ check("C3. proposed: never stacked (holiday + night + weekend = holiday only)", 
   assert.equal(rate(PROPOSED, "2027-01-01", "00:00"), 1);
   assert.equal(rate(PROPOSED, "2027-01-01", "23:59"), 1);
   assert.equal(rate(PROPOSED, "2027-01-02", "00:00"), STANDARD, "ends at midnight London time");
+  assert.equal(rate(PROPOSED, "2027-12-27", "00:00"), 0.2, "after Boxing Day: back to the 20% Christmas period, not 120%");
   assert.equal(rate(PROPOSED, "2027-03-16", "23:59"), STANDARD);
 });
 check("C4. proposed: return legs priced separately, 5% return discount kept", () => {
   const cases: Array<[string, string, number]> = [
-    ["2026-12-23", "2026-12-25", 14 + 100],
+    ["2026-12-23", "2026-12-25", 20 + 100],
     ["2026-12-31", "2027-01-02", 100 + 14],
+    ["2027-12-20", "2027-12-24", 20 + 100],
     ["2028-03-16", "2028-03-17", 14 + 100],
     ["2029-12-24", "2030-01-01", 100 + 100],
-    ["2029-12-27", "2029-12-30", 14 + 14],
+    ["2029-12-27", "2029-12-30", 20 + 20],
   ];
   for (const [out, back, premium] of cases) {
     const r = ret(PROPOSED, out, back);
@@ -143,6 +150,87 @@ check("C5. proposed: notice and holiday fare agree on every day of 2027–2030",
     const d = new Date(t).toISOString().slice(0, 10);
     assert.equal(rate(PROPOSED, d) === 1, Boolean(holidayNoticeKind(d)), d);
   }
+});
+
+// ---------- E. Audit: boundaries, years, time zones, dashboard edits, supplements ----------
+import { auditHolidayPricing, holidayRateActiveAt } from "../src/lib/holiday-pricing-audit";
+import { validateOwnerPricingInput } from "../shared/owner-pricing-config";
+
+check("E1. boundaries for every holiday, 2026–2032: 23:59 before, 00:00 start, 23:59 last minute, 00:00 after", () => {
+  for (let y = 2026; y <= 2032; y++) for (const [md] of HOLIDAYS) {
+    const d = `${y}-${md}`;
+    const prev = new Date(Date.parse(d + "T12:00:00Z") - 86400000).toISOString().slice(0, 10);
+    const next = new Date(Date.parse(d + "T12:00:00Z") + 86400000).toISOString().slice(0, 10);
+    const prevHoliday = HOLIDAYS.some(([m]) => m === prev.slice(5));
+    const nextHoliday = HOLIDAYS.some(([m]) => m === next.slice(5));
+    assert.equal(rate(PROPOSED, d, "00:00"), 1, d + " 00:00");
+    assert.equal(rate(PROPOSED, d, "23:59"), 1, d + " 23:59");
+    if (!prevHoliday) assert.ok(rate(PROPOSED, prev, "23:59") < 1, prev + " 23:59 not holiday");
+    if (!nextHoliday) assert.ok(rate(PROPOSED, next, "00:00") < 1, next + " 00:00 not holiday");
+  }
+});
+check("E2. crossing midnight: priced on the scheduled pickup time only", () => {
+  // Pickup 23:30 on 23 Dec arriving after midnight on Christmas Eve: not the holiday rate.
+  assert.equal(rate(PROPOSED, "2027-12-23", "23:30"), 0.2);
+  // Pickup 23:30 on Boxing Day finishing on 27 Dec: the holiday rate still applies.
+  assert.equal(rate(PROPOSED, "2027-12-26", "23:30"), 1);
+  // 16 → 17 March and 17 → 18 March.
+  assert.equal(rate(PROPOSED, "2028-03-16", "23:45"), STANDARD);
+  assert.equal(rate(PROPOSED, "2028-03-17", "23:45"), 1);
+});
+check("E3. GMT/BST and server time zone do not move the boundaries (wall-clock Europe/London)", () => {
+  const saved = process.env.TZ;
+  try {
+    for (const tz of ["UTC", "Europe/London", "America/New_York", "Asia/Tokyo"]) {
+      process.env.TZ = tz;
+      assert.equal(rate(PROPOSED, "2029-03-17", "00:00"), 1, tz);
+      assert.equal(rate(PROPOSED, "2029-03-16", "23:59"), STANDARD, tz);
+      assert.equal(rate(PROPOSED, "2029-12-31", "00:00"), 1, tz);
+      assert.equal(rate(PROPOSED, "2030-01-02", "00:00"), STANDARD, tz);
+      // A BST date (no holiday) stays ordinary.
+      assert.equal(rate(PROPOSED, "2029-07-17", "00:00"), STANDARD, tz);
+    }
+  } finally { process.env.TZ = saved; }
+});
+check("E4. supplement and return discount: Estate supplement added once, never multiplied", () => {
+  const r = applyTripPremium(FARE, { outboundDate: "2027-12-25", outboundTime: "12:00", returnDate: "2027-12-28", returnTime: "12:00", returnJourney: true },
+    undefined, { pricing: PROPOSED, returnDiscountRate: 0.05, flatSupplementPerLegGbp: 10 });
+  assert.equal(money(r.premiumAmount), 100 + 20);
+  assert.equal(money(r.total), money((200 + 120 + 20) * 0.95), "(fares + holiday/Christmas + £10 × 2) − 5%");
+  // Airport access charges are added outside applyTripPremium (see its contract) so they are never doubled.
+  assert.match(readFileSync("src/lib/point-to-point-premium.ts", "utf8"), /Airport\/barrier\/Express charges are added later and never enter this function/);
+});
+check("E5. dashboard edits reach the engine: disable a rule, change its rate, saved via the same validator", () => {
+  const edited = validateOwnerPricingInput({ ...PROPOSED,
+    specialDateFares: PROPOSED.specialDateFares!.map(r => r.name === "St Patrick's Day" ? { ...r, rate: 0.5 } : r.name === "New Year" ? { ...r, enabled: false } : r) });
+  assert.ok(edited.ok, JSON.stringify(!edited.ok && edited.errors));
+  const s2 = edited.ok ? edited.settings : PROPOSED;
+  assert.equal(rate(s2, "2028-03-17"), 0.5, "St Patrick's Day at 1.5×");
+  assert.equal(rate(s2, "2027-12-31"), 0.2, "New Year off: 31 Dec back to the 20% Christmas period");
+  assert.equal(rate(s2, "2028-01-01"), STANDARD, "1 Jan back to ordinary");
+});
+check("E6. audit: live settings flagged, proposed settings correct for 2026–2030", () => {
+  const live = auditHolidayPricing(LIVE, 2027);
+  const byDay = Object.fromEntries(live.map(r => [r.date.slice(5), r]));
+  assert.match(byDay["03-17"].issues.join(" "), /No holiday rate/);
+  assert.match(byDay["12-26"].issues.join(" "), /continues past midnight/, "27 Dec also charged");
+  assert.match(byDay["12-31"].issues.join(" "), /starts before 00:00/, "30 Dec also charged");
+  assert.deepEqual(byDay["12-25"].issues, []);
+  for (let y = 2026; y <= 2030; y++) {
+    for (const r of auditHolidayPricing(PROPOSED, y)) {
+      assert.deepEqual(r.issues, [], `${r.date}: ${r.issues.join(" ")}`);
+      assert.equal(r.multiplier, 2);
+      assert.ok(r.enabled && r.everyYear);
+    }
+  }
+  assert.deepEqual(holidayRateActiveAt(PROPOSED, "2027-12-25", "12:00"), { active: true, multiplier: 2 });
+  assert.deepEqual(holidayRateActiveAt(PROPOSED, "2027-12-27", "00:00"), { active: false, multiplier: 1.2 });
+});
+check("E7. the dashboard check is read only and sits in the pricing panel", () => {
+  const panel = readFileSync("src/components/OwnerPricingPanel.tsx", "utf8");
+  assert.equal((panel.match(/<OwnerHolidayPricingSummary pricing=\{draft\} \/>/g) ?? []).length, 1);
+  const summary = readFileSync("src/components/OwnerHolidayPricingSummary.tsx", "utf8");
+  assert.ok(!/update\(|setDraft|fetch\(|ownerFetch|save/i.test(summary.replace(/before you save|edit and save/g, "")), "no writes");
 });
 
 // ---------- D. QuoteCard wiring ----------
