@@ -643,7 +643,7 @@ function CostsAndQuoteForm({
   // Smart Quote: what was taken from the recommended fare, and the owner's confirmation for his own price.
   const [use, setUse] = useState<FormUse | null>(null);
   const [atOwnPrice, setAtOwnPrice] = useState(false);
-  const [preview, setPreview] = useState<{ subject: string; html: string; amountGbp: number; expiresAt: string; customerMessage: string } | null>(null);
+  const [preview, setPreview] = useState<{ subject: string; html: string; amountGbp: number; expiresAt: string; customerMessage: string; asked: string } | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   useEffect(() => {
@@ -725,7 +725,8 @@ function CostsAndQuoteForm({
     setPreviewBusy(true);
     setPreviewError(null);
     try {
-      setPreview(await previewOwnerQuotation(ownerKey, { reference: request.reference, amountGbp: amountN as number, validityHours: validityN, customerMessage }));
+      const asked = JSON.stringify([amount, validity, customerMessage, request.version]);
+      setPreview({ ...(await previewOwnerQuotation(ownerKey, { reference: request.reference, amountGbp: amountN as number, validityHours: validityN, customerMessage })), asked });
     } catch (e) {
       setPreviewError(e instanceof Error ? e.message : "Could not show the email.");
     } finally {
@@ -734,6 +735,11 @@ function CostsAndQuoteForm({
   };
   const send = async () => {
     if (!preview || busy || check.blocked) return;
+    // Exactly what was previewed, or nothing: a change made a moment ago may not have closed the preview yet.
+    if (preview.asked !== JSON.stringify([amount, validity, customerMessage, request.version])) {
+      setPreview(null);
+      return;
+    }
     await onIssue(action());
     setPreview(null);
   };

@@ -68,7 +68,7 @@ const PROTECTED: Array<[string, string]> = [
   // recommended fare and explanation on his press, and shows the email before sending. The same send action,
   // duplicate protection and email; nothing new while the switch is off except the preview step.
   // No tracking, pricing, payment or Ads code; scripts/check-smart-quote-quotation.ts and the browser review.
-  ["src/components/OwnerBespokeRequestsPanel.tsx", "ec524510256f60366e0f668384c6d35687a0dae42560881db3ee5b3ff2c023d5"],
+  ["src/components/OwnerBespokeRequestsPanel.tsx", "e0e63742feabf18a35703be0d9a71b6d014ed7f62c08105175f6fc820fd3e4f5"],
   // tracking-store.ts carries two owner-approved changes, and the fingerprint covers both:
   // - Unsuccessful pickups (#1195, live): isTrackingJobCancelled() also skips a leg closed as an
   //   unsuccessful pickup, so it gets no reviews or reminders.

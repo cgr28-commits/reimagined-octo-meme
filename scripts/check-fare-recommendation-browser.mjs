@@ -267,7 +267,7 @@ try {
     await preview.screenshot({ path: `${out}/q2-preview-${name.replace(/\W+/g, "-").toLowerCase()}.png` });
     // His own price: the preview goes, and the explanation must be confirmed before it can come back.
     await form.getByLabel("Quotation price (£)").fill(String(Number(fare.slice(1)) + 20));
-    assert.equal(await preview.count(), 0, "changing the price closes the preview");
+    await preview.waitFor({ state: "detached", timeout: 5_000 }); // changing the price closes the preview
     assert.equal(await form.getByRole("button", { name: "Preview email" }).isDisabled(), true);
     await form.getByText("Tick if it still applies at your price").click();
     assert.equal(await form.getByRole("button", { name: "Preview email" }).isDisabled(), false);
