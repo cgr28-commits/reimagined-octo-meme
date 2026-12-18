@@ -44,6 +44,8 @@ import {
 } from "./driver-assignment-utils";
 import { jobAssignmentStatus } from "../shared/tracking";
 import { buildSanitizedDriverJobView } from "../shared/driver-portal-access";
+import { tapWifiCustomerCollectedFlag } from "../shared/tap-wifi";
+import { readTapWifiOwnerSettings } from "./tap-wifi-invite";
 import {
   driverAuthStatus,
   isDriverAuthConfigured,
@@ -577,6 +579,10 @@ export async function handleDriverJobsRequest(
   // Golf test bookings stay out of the operational Jobs list.
   jobs = jobs.filter((job) => !job.paymentReference?.startsWith("GOLF-TEST-"));
 
+  // Guest Wi-Fi (issue #1233): read the owner's settings once per request so each job can say
+  // whether its driver gets Customer collected. Unreadable settings count as off.
+  const tapWifi = await readTapWifiOwnerSettings(env.TRACKING_STORE).catch(() => null);
+
   const enrichedJobs = await Promise.all(
     jobs.map(async (job) => {
       const flight = await resolveDriverFlight(job, env);
@@ -638,6 +644,7 @@ export async function handleDriverJobsRequest(
         journeyStatus: journeyStatusOf(job),
         journeyStatusLabel: customerJourneyLabel(job),
         allowedJourneyActions: allowedJourneyActions(journeyStatusOf(job)),
+        customerCollectedStep: tapWifiCustomerCollectedFlag(tapWifi, job),
         trackingStartedAt: job.trackingStartedAt,
         arrivedPickupAt: job.arrivedPickupAt,
         journeyStartedAt: job.journeyStartedAt,

@@ -61,6 +61,7 @@ import {
   type ProfitabilitySettings,
 } from "@/lib/owner-profitability-settings";
 import OwnerProfitabilityTester from "@/components/OwnerProfitabilityTester";
+import OwnerHolidayPricingSummary from "@/components/OwnerHolidayPricingSummary";
 import { normalizeDerryCorridor } from "../../shared/corridor-fares";
 
 type PricingDraft = OwnerPricingSettings & { profitability: ProfitabilitySettings };
@@ -1317,6 +1318,8 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
           including qualifying premiums. Airport access charges and tolls are added separately.
         </p>
       </section>
+
+      <OwnerHolidayPricingSummary pricing={draft} />
 
       <section className="rounded-2xl border border-white/10 bg-navy/50 p-4">
         <h3 className="text-sm font-semibold uppercase tracking-wider text-emerald">Events &amp; special dates</h3>
