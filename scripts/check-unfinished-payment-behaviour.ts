@@ -9,6 +9,7 @@
 import assert from "node:assert/strict";
 import { processUnfinishedPayments, type UnfinishedPaymentDeps } from "../workers/addresses/src/unfinished-payment";
 import { getPendingCheckout, savePendingCheckout } from "../workers/addresses/src/pending-checkout-store";
+import { EmailLedger } from "../workers/addresses/src/email-ledger-do";
 
 class FakeKV {
   data = new Map<string, string>();
@@ -27,6 +28,23 @@ class FakeKV {
     const keys = [...this.data.keys()].filter((k) => k.startsWith(opts.prefix ?? "")).map((name) => ({ name }));
     return { keys, list_complete: true, cursor: "" };
   }
+}
+
+/** Models the EmailLedger Durable Object lease: one holder per key, atomic (no await between check and set). */
+function atomicLease() {
+  const held = new Map<string, string>();
+  return {
+    held,
+    acquire: async (key: string, token: string) => {
+      const cur = held.get(key);
+      if (cur && cur !== token) return false;
+      held.set(key, token);
+      return true;
+    },
+    release: async (key: string, token: string) => {
+      if (held.get(key) === token) held.delete(key);
+    },
+  };
 }
 
 const T0 = new Date("2026-12-20T12:00:00Z");
@@ -57,7 +75,7 @@ async function setup() {
 }
 
 function fakes(opts: { customerOk: boolean; ownerOk: boolean; expiresAt?: string | null }) {
-  const calls = { priced: 0, customer: 0, owner: 0 };
+  const calls = { priced: 0, customer: 0, owner: 0, ownerKeys: [] as string[] };
   let n = 0;
   const deps: UnfinishedPaymentDeps = {
     resumeLink: async () => {
@@ -68,12 +86,14 @@ function fakes(opts: { customerOk: boolean; ownerOk: boolean; expiresAt?: string
       calls.customer++;
       return { sent: opts.customerOk };
     }) as never,
-    sendOwner: (async () => {
+    sendOwner: (async (_env: unknown, payload: { idempotencyKey?: string }) => {
       calls.owner++;
+      calls.ownerKeys.push(String(payload.idempotencyKey ?? ""));
       return { sent: opts.ownerOk };
     }) as never,
     getCheckout: (async () => null) as never,
     claimToken: () => `run-${++n}`,
+    lease: atomicLease(),
   };
   return { calls, deps };
 }
@@ -107,14 +127,14 @@ async function main() {
     console.log("OK  partial success (owner only): alerted once, never repeated");
   }
 
-  // 3. Overlapping cron runs: the second run sees a live claim and sends nothing.
+  // 3. Overlapping cron runs (two Worker instances): the atomic lease lets exactly one send.
   {
     const { store } = await setup();
     const { calls, deps } = fakes({ customerOk: true, ownerOk: true });
     const slowOwner = deps.sendOwner!;
     let second: Promise<unknown> | null = null;
     deps.sendOwner = (async (...args: Parameters<typeof slowOwner>) => {
-      // While run 1 is mid-send, run 2 starts.
+      // While run 1 holds the lease and is mid-send, run 2 starts on "another instance".
       second ??= processUnfinishedPayments(env(store), at(1), deps);
       return slowOwner(...args);
     }) as never;
@@ -122,7 +142,42 @@ async function main() {
     await second;
     assert.equal(calls.owner, 1, "Only one run sends the owner alert");
     assert.equal(calls.customer, 1, "Only one run sends the customer email");
-    console.log("OK  overlapping cron runs: one claims the alert, the other skips");
+    // After run 1 finished, a later run sees "sent" and does nothing.
+    await processUnfinishedPayments(env(store), at(10), deps);
+    assert.equal(calls.owner + calls.customer, 2, "Never sent again after success");
+    console.log("OK  overlapping runs: the atomic lease lets one send; nothing is resent afterwards");
+  }
+
+  // 3b. Lease held elsewhere (e.g. a slow run on another instance): this run sends nothing.
+  {
+    const { store } = await setup();
+    const { calls, deps } = fakes({ customerOk: true, ownerOk: true });
+    await deps.lease!.acquire("chk-1", "someone-else");
+    await processUnfinishedPayments(env(store), at(0), deps);
+    assert.equal(calls.owner + calls.customer + calls.priced, 0, "No lease, no send, no pricing");
+    console.log("OK  lease held by another run: nothing sent or priced");
+  }
+
+  // 3c. No atomic lease available (EMAIL_LEDGER not bound): the job refuses to run rather than risk duplicates.
+  {
+    const { store } = await setup();
+    const { calls, deps } = fakes({ customerOk: true, ownerOk: true });
+    delete deps.lease;
+    const r = await processUnfinishedPayments(env(store), at(0), deps);
+    assert.deepEqual(r, { alerted: 0, customersEmailed: 0, errors: 0 });
+    assert.equal(calls.owner + calls.customer, 0);
+    console.log("OK  without the atomic lease the job does not run (fails safe)");
+  }
+
+  // 3d. Customer email sent, owner email failed: counts as alerted; the customer is never emailed again.
+  {
+    const { store } = await setup();
+    const { calls, deps } = fakes({ customerOk: true, ownerOk: false });
+    for (let m = 0; m <= 180; m += 5) await processUnfinishedPayments(env(store), at(m), deps);
+    assert.equal(calls.customer, 1, "Successful customer email is never resent because the owner email failed");
+    assert.equal(calls.owner, 1);
+    assert.deepEqual(calls.ownerKeys, ["unfinished-payment-owner:chk-1"], "Owner email carries a stable provider idempotency key");
+    console.log("OK  a successful email is never resent when the other one fails; owner email has an idempotency key");
   }
 
   // 4. Short-notice link (2-hour hold): reused while 30+ minutes remain, re-priced once it would be stale.
@@ -144,6 +199,37 @@ async function main() {
     assert.equal(calls.priced + calls.owner + calls.customer, 0);
     assert.equal((await getPendingCheckout(store, "chk-1"))?.unfinishedAlertFailures, undefined, "No marks written to the live store");
     console.log("OK  UNFINISHED_PAYMENT_ALERTS=off (preview sharing live storage): no pricing, no email, no writes");
+  }
+  // 6. The REAL EmailLedger Durable Object lease (as used in production): a second holder is refused,
+  //    release by the wrong token does nothing, and it expires so a crashed run cannot block for ever.
+  {
+    const mem = new Map<string, unknown>();
+    let queue = Promise.resolve();
+    const ctx = {
+      storage: {
+        get: async (k: string) => mem.get(k),
+        put: async (k: string, v: unknown) => void mem.set(k, v),
+        delete: async (k: string) => mem.delete(k),
+      },
+      // Durable Objects run blockConcurrencyWhile callbacks one at a time.
+      blockConcurrencyWhile: <T>(fn: () => Promise<T>) => {
+        const run = queue.then(fn);
+        queue = run.then(() => undefined, () => undefined);
+        return run;
+      },
+    } as unknown as DurableObjectState;
+    const ledger = new EmailLedger(ctx);
+    let clock = T0.getTime();
+    (ledger as unknown as { now: () => Date }).now = () => new Date(clock);
+    const call = async (action: string, body: object) =>
+      (await (await ledger.fetch(new Request(`https://email-ledger/${action}`, { method: "POST", body: JSON.stringify(body) }))).json()) as { acquired?: boolean };
+    const [a, b] = await Promise.all([call("lease", { token: "run-aaaaaaaa", ttlMs: 120000 }), call("lease", { token: "run-bbbbbbbb", ttlMs: 120000 })]);
+    assert.equal([a.acquired, b.acquired].filter(Boolean).length, 1, "Two simultaneous lease requests: exactly one wins");
+    await call("lease-release", { token: "run-cccccccc" });
+    assert.equal((await call("lease", { token: "run-dddddddd", ttlMs: 120000 })).acquired, false, "Wrong-token release does not free it");
+    clock += 121_000;
+    assert.equal((await call("lease", { token: "run-dddddddd", ttlMs: 120000 })).acquired, true, "Expires after its time limit");
+    console.log("OK  real EmailLedger lease: one winner of two simultaneous requests; expires; wrong token cannot release");
   }
 }
 

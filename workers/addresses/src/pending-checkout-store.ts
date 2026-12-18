@@ -34,8 +34,6 @@ export type PendingCheckoutRecord = {
   unfinishedResumePriceLabel?: string;
   /** When a freshly priced resume link stops holding its price (null/absent: no expiry of its own). */
   unfinishedResumeExpiresAt?: string;
-  /** "<token>|<ISO time>": the cron run currently sending this alert (overlapping runs skip it). */
-  unfinishedAlertClaim?: string;
   /** Short-notice payment token — same booking after Owner approval. */
   shortNoticeToken?: string;
   shortNoticeReference?: string;
@@ -156,7 +154,6 @@ export async function patchPendingCheckout(
       | "unfinishedResumeUrl"
       | "unfinishedResumePriceLabel"
       | "unfinishedResumeExpiresAt"
-      | "unfinishedAlertClaim"
       | "finalizedAt"
       | "paymentReference"
     >

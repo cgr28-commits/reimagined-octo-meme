@@ -25,6 +25,8 @@ type Env = WorkerEmailEnv & {
   GOOGLE_PLACES_API_KEY?: string;
   /** "off" on preview Workers that share the live booking store (env.preview). */
   UNFINISHED_PAYMENT_ALERTS?: string;
+  /** Email Centre ledger Durable Object: its lease is atomic across every Worker instance. */
+  EMAIL_LEDGER?: DurableObjectNamespace;
 } & NonNullable<MainQuoteEnv>;
 
 const OWNER_INBOX = "bookings@myairporttaxini.co.uk";
@@ -98,8 +100,33 @@ async function resumeLink(env: Env, pending: PendingCheckoutRecord): Promise<Res
   return { url: `${origin}/#quote` };
 }
 
-/** Overlapping cron runs: a run claims a customer's alert for this long before sending. */
-export const UNFINISHED_ALERT_CLAIM_MS = 10 * 60 * 1000;
+/** Overlapping cron runs: a run holds a customer's alert lease for this long while sending. */
+export const UNFINISHED_ALERT_LEASE_MS = 120 * 1000;
+
+type Lease = { acquire: (key: string, token: string) => Promise<boolean>; release: (key: string, token: string) => Promise<void> };
+
+/**
+ * Atomic lease from the EmailLedger Durable Object (one instance per checkout, so every Worker
+ * instance anywhere talks to the same single-threaded object; blockConcurrencyWhile inside).
+ * KV is NOT used for this: it is eventually consistent, so two runs could both see "unclaimed".
+ */
+function durableLease(ns: DurableObjectNamespace): Lease {
+  const call = async (key: string, action: string, body: Record<string, unknown>) =>
+    ns.get(ns.idFromName(`lease:unfinished-payment:${key}`)).fetch(`https://email-ledger/${action}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  return {
+    acquire: async (key, token) => {
+      const res = await call(key, "lease", { token, ttlMs: UNFINISHED_ALERT_LEASE_MS });
+      const data = (await res.json().catch(() => ({}))) as { acquired?: boolean };
+      return res.ok && data.acquired === true;
+    },
+    release: async (key, token) => {
+      await call(key, "lease-release", { token }).catch(() => null);
+    },
+  };
+}
 
 /** Swappable for tests; production uses the real senders, SumUp and pricing. */
 export type UnfinishedPaymentDeps = {
@@ -108,12 +135,8 @@ export type UnfinishedPaymentDeps = {
   sendOwner?: typeof trySendOwnerOperationalEmail;
   getCheckout?: typeof getSumUpCheckout;
   claimToken?: () => string;
+  lease?: Lease;
 };
-
-function claimIsLive(claim: string | undefined, now: Date): boolean {
-  const at = Date.parse(String(claim ?? "").split("|")[1] ?? "");
-  return Number.isFinite(at) && now.getTime() - at < UNFINISHED_ALERT_CLAIM_MS;
-}
 
 export async function processUnfinishedPayments(
   env: Env,
@@ -133,14 +156,23 @@ export async function processUnfinishedPayments(
   const sendCustomer = deps.sendCustomer ?? trySendResendOnlyCustomerEmail;
   const sendOwner = deps.sendOwner ?? trySendOwnerOperationalEmail;
   const getCheckout = deps.getCheckout ?? getSumUpCheckout;
+  const lease = deps.lease ?? (env.EMAIL_LEDGER ? durableLease(env.EMAIL_LEDGER) : null);
+  if (!lease) {
+    // Without the atomic lease two runs could both send, so this job does not run at all.
+    console.error("Unfinished payment alerts skipped: EMAIL_LEDGER (atomic lease) is not bound");
+    return result;
+  }
 
   for (const { latest, attempts } of groups.slice(0, 5)) {
-    // Another run (overlapping cron) is already handling this customer: leave it to that run.
-    if (claimIsLive(latest.unfinishedAlertClaim, now)) continue;
-    const token = `${(deps.claimToken ?? (() => crypto.randomUUID()))()}|${now.toISOString()}`;
-    await patchPendingCheckout(store, latest.checkoutId, { unfinishedAlertClaim: token });
-    const reread = await getPendingCheckout(store, latest.checkoutId);
-    if (reread?.unfinishedAlertClaim !== token || reread?.unfinishedAlertSentAt) continue;
+    // One run at a time per customer, across every Worker instance (atomic Durable Object lease).
+    const token = (deps.claimToken ?? (() => crypto.randomUUID()))();
+    if (!(await lease.acquire(latest.checkoutId, token).catch(() => false))) continue;
+    // Inside the lease: re-read the newest record; another run may have just finished it.
+    const fresh = await getPendingCheckout(store, latest.checkoutId);
+    if (fresh?.unfinishedAlertSentAt || (fresh?.unfinishedAlertFailures ?? 0) > (latest.unfinishedAlertFailures ?? 0)) {
+      await lease.release(latest.checkoutId, token);
+      continue;
+    }
     try {
       // The payment may have gone through without our finalize yet (recovery cron handles that).
       let status: string | undefined;
@@ -188,7 +220,13 @@ export async function processUnfinishedPayments(
         customerEmailed,
         resumeUrl: link.url,
       });
-      const ownerSent = await sendOwner(env, { to: OWNER_INBOX, subject: owner.subject, body: owner.body });
+      // Same provider idempotency key on every retry: Resend returns the first message instead of a second.
+      const ownerSent = await sendOwner(env, {
+        to: OWNER_INBOX,
+        subject: owner.subject,
+        body: owner.body,
+        idempotencyKey: `unfinished-payment-owner:${latest.checkoutId}`,
+      });
 
       // Mark every attempt so this customer is alerted once, even if one email failed.
       if (ownerSent.sent || customerEmailed) {
@@ -218,6 +256,8 @@ export async function processUnfinishedPayments(
           unfinishedAlertFailures: (a.unfinishedAlertFailures ?? 0) + 1,
         }).catch(() => null);
       }
+    } finally {
+      await lease.release(latest.checkoutId, token);
     }
   }
   return result;
