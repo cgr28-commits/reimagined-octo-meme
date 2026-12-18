@@ -269,6 +269,7 @@ import QuoteVehicleCategories from "@/components/QuoteVehicleCategories";
 import { useMobileDesign2 } from "@/lib/use-mobile-design2";
 import { useMobileDesign3 } from "@/lib/use-mobile-design3";
 import QuoteCheckoutSummary from "@/components/QuoteCheckoutSummary";
+import FestivePricingNotice from "@/components/FestivePricingNotice";
 import {
   BookWithConfidence,
   FixedPriceAssurance,
@@ -7546,6 +7547,9 @@ function QuoteCard({
                 includesSelectedAirportAccess={expressSelection.eligible}
               />
             ) : null}
+            {testChargeAmount === null && !appliedPersonalQuote && !authoritativeQuoteFailed ? (
+              <FestivePricingNotice className="mt-2" outboundDate={tripDate} returnJourney={returnJourney} returnDate={returnDate} />
+            ) : null}
             {testChargeAmount === null && !appliedPersonalQuote && openWebsiteFareBreakdown ? (
               <PromotionalPriceBreakdown
                 breakdown={openWebsiteFareBreakdown}
@@ -8197,6 +8201,9 @@ function QuoteCard({
                 : null
             }
           >
+            {testChargeAmount === null && !appliedPersonalQuote ? (
+              <FestivePricingNotice variant="reminder" className="mt-2" outboundDate={tripDate} returnJourney={returnJourney} returnDate={returnDate} />
+            ) : null}
             {bookingMeetGreetActive ? <p className="mt-1 text-sm font-semibold" data-meet-greet-summary>Meet &amp; Greet: {formatMeetGreetGbp(bookingMeetGreetCharge)}</p> : null}
             {smartJourneyActive ? null : renderPromoCodeField()}
             {/* Desktop (1200px+) only: the fare breakdown beside the summary (vehicle fare,
