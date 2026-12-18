@@ -1483,22 +1483,35 @@ async function main() {
         try {
           const runs = [["Chrome on Android (Pixel 7)", browser, pw.devices["Pixel 7"]], ["Safari's engine (WebKit, iPhone 13)", wk, pw.devices["iPhone 13"]]];
           for (const [label, br, dev] of runs) {
-            const fit = await fitDay();
+           let fit;
+           let j;
+           let why = [];
+           const retryNotes = [];
+           for (let attempt = 0; attempt < 2; attempt++) {
+            fit = await fitDay();
             need(fit, `${label}: no test day with a fit`);
             used.push(fit.d);
             const isWebKit = br !== browser;
-            let j = await websiteJourney({ day: fit.d, time: "11:00", name: `Pilot Test M${used.length}`, email: nextEmail(), tag: `m${used.length}`, br, device: dev, slowMs: 600, from: ["Dublin Airport", /Dublin Airport/i], to: ["Belfast City Hall", /City Hall/i], pilot: true, stopAtCardPage: isWebKit });
+            const from = tail ? tail.text.length : 0;
+            j = await websiteJourney({ day: fit.d, time: "11:00", name: `Pilot Test M${used.length}`, email: nextEmail(), tag: `m${used.length}`, br, device: dev, slowMs: 600, from: ["Dublin Airport", /Dublin Airport/i], to: ["Belfast City Hall", /City Hall/i], pilot: true, stopAtCardPage: isWebKit });
             if (j.ok && j.cardPageOnly) {
               // Stripe's card fields can't be reached by the test harness inside WebKit: the same payment page is
               // completed with Stripe's test card from Chrome (the booking, price and page are the WebKit customer's).
               const paid = await payPage(j.checkoutId, `m${used.length}-pay`);
               j = { ...j, ok: paid.ok, paymentReference: paid.paymentReference, error: paid.error, label: `${j.label} (card typed from Chrome)` };
             }
+            await sleep(3000);
+            why = refusalReasons(tail, from);
+            // As on the website: when the driver's diary changed between the fare and Pay, the customer is sent
+            // back to the normal quote; the next search offers a fresh fare. Asked again once, and said so.
+            if (j.ok || !why.length || !why.every((w) => /diary changed/i.test(w))) break;
+            retryNotes.push(`first try refused because the diary changed under the fare (the Worker's reason: ${tally(why)}); asked again on a new day`);
+           }
             const entry = j.ok ? (await claimsOn(fit.d)).find((x) => x.paymentReference === j.paymentReference && x.stage === "confirmed") : null;
             record(
               `Mobile, ${label}, slow connection (+600 ms per request): normal price shown first; the pilot fare appears on the booking step; chosen, paid with the test card, confirmed and reserved`,
               j.ok && j.offerCards === 1 && entry && new RegExp(`£${Math.round(fit.f.offer.priceGbp)}`).test(j.chosenLabel) ? "PASS" : "FAIL",
-              j.ok ? `pilot card on screen ${j.offerShownMs} ms after the booking step opened; pay button "${j.chosenLabel}" (pilot £${fit.f.offer.priceGbp}, normal £${fit.f.q.json.amount}); ledger ${span(entry)}` : j.error,
+              (retryNotes.length ? `${retryNotes.join("; ")}. ` : "") + (j.ok ? "" : why.length ? `the Worker's reasons: ${tally(why)}; ` : "") + (j.ok ? `pilot card on screen ${j.offerShownMs} ms after the booking step opened; pay button "${j.chosenLabel}" (pilot £${fit.f.offer.priceGbp}, normal £${fit.f.q.json.amount}); ledger ${span(entry)}` : j.error),
             );
           }
           // The first test day: an ordinary booking there was already accepted straight to payment in this run.
