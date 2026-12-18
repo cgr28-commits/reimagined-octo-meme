@@ -685,6 +685,38 @@ async function main() {
     ok("recovery: missing protection restored from the confirmed booking; another customer's unpaid page inside the restored time is closed at Stripe and its hold released; a page being paid at that instant is left to be honoured and flagged; watch-only closes nothing; the same at payment when a journey turns out longer");
   }
 
+  // ── 15. An owner-issued quotation's payment confirms its reservation ───────────────────────────
+  {
+    const { readFileSync } = await import("node:fs");
+    const { execFileSync } = await import("node:child_process");
+    const src = readFileSync("workers/addresses/src/bespoke-payment.ts", "utf8");
+    const wrapper = src.slice(src.indexOf("export async function finalizeBespokeCheckout("), src.indexOf("async function finalizeBespokeCheckoutUnsafe("));
+    assert.ok(wrapper.length > 0 && /const done = await finalizeBespokeCheckoutUnsafe\(input\);[\s\S]{0,400}await confirmQuotationPayment\(input\.env as never, input\.pending, done/.test(wrapper), "every owner-quote finalisation confirms the reservation before returning");
+    assert.equal(execFileSync("git", ["diff", "--stat", "origin/main", "--", "workers/addresses/src/finalize-paid-checkout.ts"], { encoding: "utf8" }).trim(), "", "the protected checkout file is not touched");
+    const W = await import("../workers/addresses/src/booking-reservations-wiring");
+    // Through the helper the branch calls, with what the pending checkout holds.
+    {
+      const { env: e0, ledger: l0 } = env();
+      const q = measured(unmeasured("OWNQ-HELP", "06:00"), 30);
+      assert.ok((await reserveForCheckout(e0, { booking: q as never, reference: "CK-OWNQ-HELP", channel: "bespoke" }, quiet)).ok);
+      assert.equal(await W.confirmQuotationPayment(e0, { checkoutReference: "CK-OWNQ-HELP", booking: q }, { paid: false, paymentReference: "OWNQ-HELP" }, async () => undefined), null, "nothing when not paid");
+      const s0 = await W.confirmQuotationPayment(e0, { checkoutReference: "CK-OWNQ-HELP", booking: q }, { paid: true, paymentReference: "OWNQ-HELP" }, async () => undefined);
+      assert.equal(s0?.confirmed, 1);
+      await holdsExactly(l0, q, "confirmed through the helper");
+    }
+    // And what that call does with the owner-quote hold: the held entry becomes the paid booking's, at its time.
+    const { env: e, ledger } = env();
+    const b = measured(unmeasured("OWNQ-PAID", "08:00"), 40);
+    assert.ok((await reserveForCheckout(e, { booking: b as never, reference: "CK-OWNQ-PAID", channel: "bespoke" }, quiet)).ok);
+    const s1 = await confirmPaid(e, { booking: b as never, checkoutReference: "CK-OWNQ-PAID", paymentReference: "OWNQ-PAID" }, quiet);
+    assert.equal(s1.confirmed, 1);
+    await holdsExactly(ledger, b, "the paid owner quotation stays protected");
+    const again = await confirmPaid(e, { booking: b as never, checkoutReference: "CK-OWNQ-PAID", paymentReference: "OWNQ-PAID" }, quiet);
+    assert.equal((await liveOf(ledger, "OWNQ-PAID")).length, 1, "a repeat changes nothing");
+    void again;
+    ok("an owner-issued quotation's payment confirms its reservation (before, its hold lapsed after the payment page's time and the paid journeys were left unprotected); repeats change nothing");
+  }
+
   console.log(`\nAll ${passed} reservation-length checks passed. Fictional bookings only; no network.`);
 }
 

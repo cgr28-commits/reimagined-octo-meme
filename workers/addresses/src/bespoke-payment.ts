@@ -14,7 +14,8 @@
  *  I6  Nothing here issues a refund.
  */
 
-import { attachCheckout, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
+import { attachCheckout, confirmQuotationPayment, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
+import { notifyOwnerPush } from "./owner-push";
 import { stripeActiveFor, type PaymentProviderEnv } from "./payment-provider";
 import {
   createStripeCheckoutSession,
@@ -360,7 +361,13 @@ export async function finalizeBespokeCheckout(input: {
   // later retry — including the recovery sweep — for this checkout. A failure
   // instead returns paid:false, which releases the claim so the next call retries.
   try {
-    return await finalizeBespokeCheckoutUnsafe(input);
+    const done = await finalizeBespokeCheckoutUnsafe(input);
+    // The payment confirms the quotation's reservation like any other payment (18 Dec 2026). Before, the hold
+    // made at checkout lapsed after the payment page's time and the paid journeys were left unprotected.
+    await confirmQuotationPayment(input.env as never, input.pending, done, (body) =>
+      notifyOwnerPush(input.env as never, { category: "bookings", title: "Check this booking's time", body, url: "/owner/?ui=mobile#bookings" }),
+    );
+    return done;
   } catch (error) {
     console.error("bespoke finalize failed; will retry", input.pending.bespokeQuoteReference, error instanceof Error ? error.message : "unknown");
     return result({ ok: false, paid: false, error: "Bespoke payment not yet recorded (temporary error); will retry" });
