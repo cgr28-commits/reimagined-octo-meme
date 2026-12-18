@@ -152,14 +152,31 @@ export function tapWifiDriverEligible(
 }
 
 /**
- * The Customer collected step is offered to a driver only when the invitation is switched on
- * and the job's driver is eligible. Other drivers keep On the way → Arrived → Complete job.
+ * Is the Customer collected step offered to this job's driver?
+ *
+ * Owner (18 Dec 2026, issue #1233): Customer collected is a journey step in its own right, so it
+ * no longer depends on the Guest Wi-Fi or invitation switches. It is offered on accepted jobs of
+ * the eligible driver profile only; other drivers keep On the way → Arrived → Complete job.
+ * Whether an invitation is scheduled is decided separately, at collection time, by
+ * `tapWifiInviteActive` (Guest Wi-Fi AND automatic invitations both on).
  */
 export function tapWifiCollectedStepEnabled(
-  settings: Pick<TapWifiOwnerSettings, "enabled" | "invite">,
+  settings: Pick<TapWifiOwnerSettings, "invite">,
   job: { assignedDriverProfileKey?: string | null; assignmentStatus?: string | null },
 ): boolean {
-  return tapWifiInviteActive(settings) && tapWifiDriverEligible(settings, job);
+  return tapWifiDriverEligible(settings, job);
+}
+
+/**
+ * The `customerCollectedStep` flag for a driver job response (issue #1233). Settings that could
+ * not be read count as off. Uses the tracking job's own assignment, the same record the Worker
+ * checks before it accepts Customer collected, so the button and the server always agree.
+ */
+export function tapWifiCustomerCollectedFlag(
+  settings: Pick<TapWifiOwnerSettings, "invite"> | null | undefined,
+  job: { assignedDriverProfileKey?: string | null; assignmentStatus?: string | null },
+): boolean {
+  return settings ? tapWifiCollectedStepEnabled(settings, job) : false;
 }
 
 /**

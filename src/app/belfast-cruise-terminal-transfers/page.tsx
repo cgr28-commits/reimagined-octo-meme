@@ -3,6 +3,7 @@ import Link from "next/link";
 import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import LandingBreadcrumbs from "@/components/LandingBreadcrumbs";
 import LandingCtaRow from "@/components/LandingCtaRow";
 import { LandingPageStickyQuoteCta } from "@/components/LandingPageQuoteCta";
@@ -78,6 +79,8 @@ export default function BelfastCruiseTerminalTransfersPage() {
               "Enter Belfast Cruise Terminal as your pickup or destination, with your travel date, time, passengers and suitcases, to see your fixed price.",
           }}
         />
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, below the quote area (owner, 18 Dec 2026). */}
+        <DriverUpdatesShowcase />
         <div className="mx-auto max-w-3xl px-4 pt-8 sm:px-6 lg:px-8">
           <LandingBreadcrumbs
             items={[{ name: "Home", href: "/" }, { name: CRUISE_TERMINAL_H1 }]}

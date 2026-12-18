@@ -724,56 +724,95 @@ export async function reconcileBooking(
   // Every entry of this payment in the next half year (one left at the OLD time need not overlap the new one).
   const listed = strict ? await entriesOfPayment(ledger, b.paymentReference, span) : await entriesOfPayment(ledger, b.paymentReference, span).catch(() => []);
   const covers = (e: { startMs: number; endMs: number }) => claims.some((c) => e.startMs < c.endMs && c.startMs < e.endMs);
-  // A length-only difference at the right time is left for the owner-approved corrections.
-  for (const e of listed.filter((x) => !covers(x))) {
-    const r = (await (strict ? ledger.release({ id: e.id }, "booking moved while the ledger was unavailable") : ledger.release({ id: e.id }, "booking moved while the ledger was unavailable").catch(() => null))) as { ok?: boolean } | null;
-    if (r?.ok) out.staleReleased++;
-  }
-  if (!claims.length) return out;
-  // Start time AND length are checked (owner decision, 18 Dec 2026). An entry at the right time that does not
-  // cover the whole journey (it starts late or ends early) is grown at once: missing protection is restored
-  // from the confirmed booking. Time an entry holds beyond what the booking needs is never cut here: it is
-  // reported for the owner's approval (the corrections route), because a reduction frees time for others.
-  const fmtShort = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
-  let allCovered = true;
-  for (const c of claims) {
-    const mine = listed.filter((e) => e.startMs < c.endMs && c.startMs < e.endMs);
-    if (!mine.length) {
-      allCovered = false;
-      continue;
+  // Entries left at a time the booking moved away from (owner decision, 18 Dec 2026: released automatically, but
+  // ONLY once the booking's new time is recorded and verified in the ledger; until then the old protection stays).
+  const stale = listed.filter((x) => !covers(x));
+  const releaseStale = async () => {
+    for (const e of stale) {
+      const r = (await (strict ? ledger.release({ id: e.id }, "booking moved while the ledger was unavailable") : ledger.release({ id: e.id }, "booking moved while the ledger was unavailable").catch(() => null))) as { ok?: boolean } | null;
+      if (r?.ok) out.staleReleased++;
     }
-    const e = mine.sort((x, y) => Math.min(y.endMs, c.endMs) - Math.max(y.startMs, c.startMs) - (Math.min(x.endMs, c.endMs) - Math.max(x.startMs, c.startMs)))[0];
-    const want = { startMs: Math.min(e.startMs, c.startMs), endMs: Math.max(e.endMs, c.endMs) };
-    if (want.startMs !== e.startMs || want.endMs !== e.endMs) {
-      const r = strict
-        ? await alignBookingEntry(env, { entryId: e.id, paymentReference: b.paymentReference, driver: c.driver, vehicle: c.vehicle, ...want })
-        : await alignBookingEntry(env, { entryId: e.id, paymentReference: b.paymentReference, driver: c.driver, vehicle: c.vehicle, ...want }).catch(() => null);
-      if (!r?.ok) {
-        if (strict) throw new Error("missing protection could not be restored");
+  };
+  if (!claims.length) {
+    // A cancelled booking: nothing replaces its time.
+    await releaseStale();
+    return out;
+  }
+  const replaced = async (): Promise<boolean> => {
+    const work = async () => {
+      await restoreOrRecord();
+      return verifyCovered();
+    };
+    try {
+      if (await work()) return true;
+    } catch (error) {
+      if (!stale.length) throw error;
+    }
+    // Not recorded and verified: the old time stays protected, the owner is told, and the booking stays on the
+    // list the next checkout or pass works through first (an automatic retry).
+    if (stale.length) {
+      // One alert per booking while it waits (the retry runs at every checkout until it succeeds).
+      const waiting = await env.TRACKING_STORE?.get(`${RECONCILE_PREFIX}${b.paymentReference}`).catch(() => null);
+      if (!waiting) await alertOwnerOfClash(env, [`${b.paymentReference}: the booking's new time could not be confirmed after an outage; its old time is still held. Retrying automatically.`], defaultLog);
+      await markForReconcile(env, b.paymentReference);
+    }
+    return false;
+  };
+  const fmtShort = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
+  async function restoreOrRecord(): Promise<void> {
+    // Start time AND length are checked (owner decision, 18 Dec 2026). An entry at the right time that does not
+    // cover the whole journey (it starts late or ends early) is grown at once: missing protection is restored
+    // from the confirmed booking. Time an entry holds beyond what the booking needs is never cut here: it is
+    // reported for the owner's approval (the corrections route), because a reduction frees time for others.
+    let allCovered = true;
+    for (const c of claims) {
+      const mine = listed.filter((e) => e.startMs < c.endMs && c.startMs < e.endMs);
+      if (!mine.length) {
         allCovered = false;
         continue;
       }
-      out.restored++;
-      if (r.ownerAlert) out.clashes.push(`${b.paymentReference} (${c.leg}): protection restored, but the time clashes with another booking`);
+      const e = mine.sort((x, y) => Math.min(y.endMs, c.endMs) - Math.max(y.startMs, c.startMs) - (Math.min(x.endMs, c.endMs) - Math.max(x.startMs, c.startMs)))[0];
+      const want = { startMs: Math.min(e.startMs, c.startMs), endMs: Math.max(e.endMs, c.endMs) };
+      if (want.startMs !== e.startMs || want.endMs !== e.endMs) {
+        const r = strict
+          ? await alignBookingEntry(env, { entryId: e.id, paymentReference: b.paymentReference, driver: c.driver, vehicle: c.vehicle, ...want })
+          : await alignBookingEntry(env, { entryId: e.id, paymentReference: b.paymentReference, driver: c.driver, vehicle: c.vehicle, ...want }).catch(() => null);
+        if (!r?.ok) {
+          if (strict) throw new Error("missing protection could not be restored");
+          allCovered = false;
+          continue;
+        }
+        out.restored++;
+        if (r.ownerAlert) out.clashes.push(`${b.paymentReference} (${c.leg}): protection restored, but the time clashes with another booking`);
+      }
+      if (want.startMs !== c.startMs || want.endMs !== c.endMs) {
+        out.reductions.push(
+          `${b.paymentReference} (${c.leg}): reserved ${fmtShort(want.startMs)}–${fmtShort(want.endMs)}, the booking needs ${fmtShort(c.startMs)}–${fmtShort(c.endMs)}. Reducing it needs the owner's approval.`,
+        );
+      }
     }
-    if (want.startMs !== c.startMs || want.endMs !== c.endMs) {
-      out.reductions.push(
-        `${b.paymentReference} (${c.leg}): reserved ${fmtShort(want.startMs)}–${fmtShort(want.endMs)}, the booking needs ${fmtShort(c.startMs)}–${fmtShort(c.endMs)}. Reducing it needs the owner's approval.`,
-      );
+    if (allCovered) {
+      out.claimed += claims.length;
+      return;
     }
+    if (strict) {
+      // Probe first, so an unreachable ledger is reported rather than swallowed by confirmPaid.
+      await ledger.list(nowMs, nowMs + 60_000);
+    }
+    const s = await confirmPaid(env, { booking: b, checkoutReference: b.checkoutReference ?? "", paymentReference: b.paymentReference });
+    out.claimed += s.confirmed;
+    out.clashes.push(...s.conflicts);
+    if (strict && s.confirmed < claims.length) throw new Error("not all journeys could be recorded");
   }
-  if (allCovered) {
-    out.claimed += claims.length;
-    return out;
+  /** Read back: every journey of the booking is covered by a confirmed entry of this payment. */
+  async function verifyCovered(): Promise<boolean> {
+    const now = (await ledger.list(Math.min(...claims.map((c) => c.startMs)), Math.max(...claims.map((c) => c.endMs)))).reservations.filter(
+      (r) => r.paymentReference === b.paymentReference && (r.stage === "confirmed" || r.stage === "processing"),
+    );
+    return claims.every((c) => now.some((r) => r.startMs <= c.startMs && r.endMs >= c.endMs));
   }
-  if (strict) {
-    // Probe first, so an unreachable ledger is reported rather than swallowed by confirmPaid.
-    await ledger.list(nowMs, nowMs + 60_000);
-  }
-  const s = await confirmPaid(env, { booking: b, checkoutReference: b.checkoutReference ?? "", paymentReference: b.paymentReference });
-  out.claimed += s.confirmed;
-  out.clashes.push(...s.conflicts);
-  if (strict && s.confirmed < claims.length) throw new Error("not all journeys could be recorded");
+  if (await replaced()) await releaseStale();
+  else if (strict) throw new Error("the booking's new time could not be confirmed; its old time is still held");
   return out;
 }
 

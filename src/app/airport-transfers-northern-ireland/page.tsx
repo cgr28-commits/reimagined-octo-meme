@@ -4,6 +4,7 @@ import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import { LandingPageStickyQuoteCta } from "@/components/LandingPageQuoteCta";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import { SITE } from "@/lib/data";
 import { firstSentence, LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import { AIRPORT_PAGES, TOWN_HUB_PAGES } from "@/lib/location-pages";
@@ -65,6 +66,8 @@ export default function NorthernIrelandAirportTransfersPage() {
           navId="ni-airport-transfers"
           intro={firstSentence(NI_TRANSFERS_INTRO)}
         />
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, below the quote area (owner, 18 Dec 2026). */}
+        <DriverUpdatesShowcase />
         <div className="relative overflow-hidden">
           <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
             <Link
