@@ -881,9 +881,16 @@ async function main() {
       if (await diaryEmpty(d)) free.push(d);
     }
     record("Test days: only days whose owner diary is empty", "INFO", `${free.length} clean days found of ${free0.length} candidates`);
-    const turn = free.length ? Math.floor(Date.now() / 60_000) % free.length : 0;
+    // Seven clean days inside the owner journeys' 60-day protection window are set aside FIRST (six for the owner's
+    // journeys, the farthest for the owner-issued quotation); the pilot days come from the rest.
+    const withinWindow = (d) => Date.parse(`${d}T12:00:00Z`) < Date.now() + 55 * 86_400_000;
+    const early = free.filter(withinWindow).slice(0, 7);
+    const ownerQuoteDay = early.length === 7 ? early[6] : null;
+    const journeyDays = early.slice(0, 6);
+    const rest = free.filter((d) => !early.includes(d));
+    const turn = rest.length ? Math.floor(Date.now() / 60_000) % rest.length : 0;
     const D = [];
-    for (const d of [...free.slice(turn), ...free.slice(0, turn)]) {
+    for (const d of [...rest.slice(turn), ...rest.slice(0, turn)]) {
       if (D.length === 12) break;
       const q = await api("POST", "/quote/calculate", { body: quoteBody(d, "10:00") });
       if (q.status === 200 && q.json?.ok && typeof q.json.quoteReceipt === "string") D.push(d);
@@ -927,24 +934,11 @@ async function main() {
     // ══ RESERVATION LENGTH (#1226) ═════════════════════════════════════════════════════════════
     // A booking's reservation must be the booking's own time: at payment, and whenever the journey changes.
     // Fictional bookings on clean days; the read-only audit is the one used on production.
-    const nonD = free.filter((x) => !D.includes(x));
+    const nonD = rest.filter((x) => !D.includes(x));
     // Every clean day not used by the pilot steps is handed out once, so no two parts of the run share a day.
     // The owner's journeys need days inside their 60-day protection window; the owner-issued quotation takes the
     // farthest of those; everything else (reservation length, emergency stop) takes what is left.
     const pool = [...nonD];
-    const withinWindow = (d) => Date.parse(`${d}T12:00:00Z`) < Date.now() + 55 * 86_400_000;
-    const take = (n, ok = () => true, fromEnd = false) => {
-      const out = [];
-      const order = fromEnd ? [...pool].reverse() : [...pool];
-      for (const d of order) {
-        if (out.length === n) break;
-        if (ok(d)) out.push(d);
-      }
-      for (const d of out) pool.splice(pool.indexOf(d), 1);
-      return out;
-    };
-    const ownerQuoteDay = take(1, withinWindow, true)[0] ?? null;
-    const journeyDays = take(6, withinWindow);
     const spare = pool.length >= 6 ? pool : [...pool].reverse();
     record("Test days handed out", "INFO", `pilot ${D.length}; owner journeys ${journeyDays.length}; owner quotation ${ownerQuoteDay ? 1 : 0}; spare ${spare.length}`);
     await section("Reservation length", async () => {
