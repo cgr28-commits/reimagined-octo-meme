@@ -866,9 +866,14 @@ async function main() {
     const free0 = Array.from({ length: 160 }, (_, i) => isoDate(14 + i)).filter((d) => !busy.has(d) && !seasonal(d));
     // Only days whose owner diary is completely empty (no bookings, requests or journeys of any kind, the day
     // either side included), so nothing left by earlier runs can change a fit.
+    // ...and no reservation of any kind in the ledger that day either: an earlier run's unpaid page still holds
+    // time for up to 45 minutes and is not in the diary. Requiring both makes back-to-back runs independent:
+    // no waiting between runs, and no day an earlier run left anything on (18 Dec 2026).
     const diaryEmpty = async (d) => {
       const r = await api("GET", `/owner/smart-journey/diary?from=${d}&to=${d}`, { owner: true });
-      return r.status === 200 && !(r.json?.segments ?? []).some((x) => x.type === "commitment");
+      if (!(r.status === 200 && !(r.json?.segments ?? []).some((x) => x.type === "commitment"))) return false;
+      const l = await api("GET", `/owner/reservations?from=${d}&to=${d}`, { owner: true });
+      return l.status === 200 && !(l.json?.reservations ?? []).some((x) => x.stage !== "released" && x.stage !== "invalidated" && x.endMs > Date.now());
     };
     const free = [];
     for (const d of free0) {
