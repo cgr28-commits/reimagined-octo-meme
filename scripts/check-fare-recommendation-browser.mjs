@@ -263,6 +263,8 @@ try {
     const email = await preview.locator("iframe").contentFrame().locator("body").innerText();
     assert.ok(email.includes(fare) && /Boxing Day/.test(email) && email.includes("Thank you for choosing us."), "the email has his price and message");
     assert.ok(await preview.getByRole("button", { name: `Send quotation of ${fare}` }).isVisible());
+    // Email images come from the live site, which this review never contacts, so they show as missing here.
+    // check-smart-quote-quotation.ts checks every image address is one of the site's own published files.
     await look(page, "email preview", name);
     await preview.screenshot({ path: `${out}/q2-preview-${name.replace(/\W+/g, "-").toLowerCase()}.png` });
     // His own price: the preview goes, and the explanation must be confirmed before it can come back.
@@ -273,6 +275,15 @@ try {
     assert.equal(await form.getByRole("button", { name: "Preview email" }).isDisabled(), false);
     await form.getByRole("button", { name: "Remove the explanation" }).click();
     assert.equal(await message.inputValue(), "Thank you for choosing us.", "removing it leaves his own words");
+    // The preview always shows the latest price and message.
+    const own = `£${(Number(fare.slice(1)) + 20).toFixed(2)}`;
+    await form.getByRole("button", { name: "Preview email" }).click();
+    await preview.locator("iframe").waitFor();
+    const latest = await preview.locator("iframe").contentFrame().locator("body").innerText();
+    assert.ok(latest.includes(own) && !latest.includes(fare) && !/festive pricing/.test(latest), `the latest price and message, not the earlier ones: ${latest.slice(0, 400)}`);
+    assert.ok(await preview.getByRole("button", { name: `Send quotation of ${own}` }).isVisible());
+    await message.fill("Thank you for choosing us. See you soon.");
+    await preview.waitFor({ state: "detached", timeout: 5_000 }); // any edit closes it again
     if (name === "iPhone 15") await form.screenshot({ path: `${out}/q3-own-price-iphone-15.png` });
     await context.close();
     ok(`${name}: recommended fare and explanation into the quotation, preview, own price; nothing sent`);

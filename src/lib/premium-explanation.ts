@@ -92,11 +92,11 @@ export const PREMIUM_WORDING: Partial<Record<PremiumKind, string>> = {
     "As your journey falls on New Year’s Eve, one of the busiest nights of the year for private transport, enhanced fares apply. Your quotation reflects the increased demand and limited availability associated with this occasion.",
   new_years_day:
     "As your journey falls on New Year’s Day, festive pricing applies to reflect the seasonal demand for private transport and reduced driver availability during this period.",
-  // Drafted 18 Dec 2026 for the owner's approval, in the style of his New Year's Eve wording.
+  // Both approved by the owner, 18 Dec 2026 (St Patrick's Day in his own revised words).
   new_years_night:
     "As your collection falls in the early hours of New Year’s Day, at the end of one of the busiest nights of the year for private transport, enhanced fares apply. Your quotation reflects the increased demand and limited availability associated with this occasion.",
   st_patricks_day:
-    "As your journey falls on St Patrick’s Day, one of the busiest days of the year for private transport, enhanced fares apply. Your quotation reflects the increased demand and limited driver availability on the day.",
+    "As your journey falls on St Patrick’s Day, a special rate applies to reflect increased demand and limited driver availability. This is already included in your fixed quotation.",
   event:
     "Your quotation reflects the additional time and operational requirements associated with major events, including increased traffic, congestion and collection arrangements around the venue.",
 };

@@ -899,6 +899,12 @@ export type BespokeQuoteAction =
        * is still open. Without it, an identical re-issue is refused as a duplicate.
        */
       confirmIdenticalReissue?: boolean;
+      /**
+       * The expiry the owner saw in the email preview (Smart Quote, 18 Dec 2026). When given, the quotation is valid
+       * until exactly then (never past the pickup, never longer than the validity chosen), so the email he previewed
+       * is the email sent. A preview too old to honour is refused rather than quietly changed.
+       */
+      expiresAt?: string;
     }
   | {
       /** Replace the customer link (e.g. resend after a failed email). Same price, same version. */
@@ -1249,7 +1255,14 @@ export function applyBespokeQuoteAction(
         );
       }
       // A quote must never be payable after the pickup time.
-      const expiresMs = Math.min(now.getTime() + hours * 3_600_000, pickup.getTime());
+      let expiresMs = Math.min(now.getTime() + hours * 3_600_000, pickup.getTime());
+      if (action.expiresAt !== undefined) {
+        const previewed = Date.parse(action.expiresAt);
+        if (!Number.isFinite(previewed) || previewed - now.getTime() < 5 * 60_000 || previewed > expiresMs) {
+          return fail("preview_out_of_date", "The validity in your email preview is out of date. Nothing was sent. Preview the email again.", 409);
+        }
+        expiresMs = previewed;
+      }
       const version = (record.quote?.version ?? 0) + 1;
       const offer: BespokeQuoteOffer = {
         version,

@@ -717,7 +717,11 @@ function CostsAndQuoteForm({
 
   const action = (): Extract<BespokeOwnerActionInput, { type: "owner_issue_quote" }> => {
     const basedOn = quotationBasis(use, customerMessage, atOwnPrice);
-    return { type: "owner_issue_quote", amountGbp: amountN as number, validityHours: validityN, customerMessage, ...(basedOn ? { basedOn } : {}) };
+    return {
+      type: "owner_issue_quote", amountGbp: amountN as number, validityHours: validityN, customerMessage, ...(basedOn ? { basedOn } : {}),
+      // Valid until exactly the time shown in the preview.
+      ...(preview ? { expiresAt: preview.expiresAt } : {}),
+    };
   };
 
   const showPreview = async () => {

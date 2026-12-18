@@ -1373,6 +1373,7 @@ function buildOwnerAction(raw: Record<string, unknown>): BespokeQuoteAction | Ow
         customerMessage: str(raw.customerMessage),
         tokenHash: "", // replaced server-side below
         ...(raw.confirmIdenticalReissue === true ? { confirmIdenticalReissue: true } : {}),
+        ...(typeof raw.expiresAt === "string" ? { expiresAt: raw.expiresAt.slice(0, 40) } : {}),
       };
     case "resend_quote_email":
       return { type: "resend_quote_email" };

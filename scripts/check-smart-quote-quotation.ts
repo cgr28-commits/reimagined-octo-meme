@@ -9,7 +9,7 @@
  * Usage: npx tsx scripts/check-smart-quote-quotation.ts
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { BespokeQuoteRecord } from "../shared/bespoke-quote";
 import { applyBelfastEventAction, createBelfastEvent } from "../shared/belfast-events";
 import { BespokeQuoteCoordinator } from "../workers/addresses/src/bespoke-quote-coordinator";
@@ -235,6 +235,14 @@ async function main() {
     assert.ok(p.body.html.includes("Sample Customer".split(" ")[0]!), "the customer's name");
     assert.ok(p.body.html.includes("#preview") && !/token=|#[A-Za-z0-9_-]{30,}/.test(p.body.html), "the button goes nowhere");
     assert.doesNotMatch(p.body.html, /profit|driver cost|internal/i);
+    // The logo and other images: the site's own published files, by absolute address, so they show in any mail app and
+    // in the dashboard preview (checked in the owner's browser on 18 Dec 2026).
+    const images = [...p.body.html.matchAll(/<img[^>]+src="([^"]+)"/g)].map((m: RegExpMatchArray) => m[1]!);
+    assert.ok(images.length > 0, "the email has its logo");
+    for (const src of images) {
+      assert.match(src, /^https:\/\/www\.myairporttaxini\.co\.uk\//, src);
+      assert.ok(existsSync(`public${new URL(src).pathname}`), `${src} is a published file`);
+    }
     assert.equal(JSON.stringify(stored(r)), before, "nothing saved");
     assert.equal(quotationEmails(r).length, 0, "nothing sent");
     assert.equal((await preview(r, { amountGbp: 0.5, validityHours: 48, customerMessage: "" })).status, 400, "the send's own checks apply");
@@ -257,6 +265,28 @@ async function main() {
     const twice = await action(r, stored(r).version, act);
     assert.equal(twice.body.code, "identical_quote_open");
     assert.equal(quotationEmails(r).length, 1);
+  });
+
+  await check("validity: the email says exactly what the preview said; an old preview is refused", async () => {
+    const { ref: r, rec } = await event("VALIDT", { pickupAddress: CH, destinationAddress: ARMAGH, date: "2027-02-10", time: "11:00" });
+    const body = { amountGbp: rec.recommendedFareGbp, validityHours: 48, customerMessage: "Hello" };
+    const p = (await preview(r, body)).body;
+    assert.equal(p.expiresAt, new Date(world.clock + 48 * 3_600_000).toISOString(), "48 hours from now");
+    world.clock += 7 * 60_000; // he reads the preview for a few minutes
+    const sent = await action(r, stored(r).version, { type: "owner_issue_quote", ...body, expiresAt: p.expiresAt });
+    assert.equal(sent.status, 200, sent.text);
+    assert.equal(stored(r).quote!.expiresAt, p.expiresAt, "not 7 minutes later than he was shown");
+    // Too old to honour, or longer than the validity chosen: refused, nothing sent.
+    const { ref: r2 } = await event("VALIDU", { pickupAddress: CH, destinationAddress: ARMAGH, date: "2027-02-10", time: "12:00" });
+    const old = await action(r2, stored(r2).version, { type: "owner_issue_quote", ...body, validityHours: 1, expiresAt: new Date(world.clock + 2 * 60_000).toISOString() });
+    assert.equal(old.body.code, "preview_out_of_date", old.text);
+    const longer = await action(r2, stored(r2).version, { type: "owner_issue_quote", ...body, validityHours: 1, expiresAt: new Date(world.clock + 3 * 3_600_000).toISOString() });
+    assert.equal(longer.body.code, "preview_out_of_date");
+    assert.equal(quotationEmails(r2).length, 0);
+    // Never past the pickup: a near pickup caps the preview and the email alike.
+    const { ref: r3, rec: soon } = await event("VALIDP", { pickupAddress: CH, destinationAddress: ARMAGH, date: new Date(world.clock + 86_400_000).toISOString().slice(0, 10), time: "10:00" });
+    const capped = (await preview(r3, { amountGbp: soon.recommendedFareGbp ?? 100, validityHours: 168, customerMessage: "" })).body;
+    assert.ok(Date.parse(capped.expiresAt) <= Date.parse(`${new Date(world.clock + 86_400_000).toISOString().slice(0, 10)}T10:00:00Z`) + 3_600_000, capped.expiresAt);
   });
 
   await check("send: a changed request, or changed settings, stop a quotation built on the old fare", async () => {

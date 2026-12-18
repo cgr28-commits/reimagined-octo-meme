@@ -72,6 +72,8 @@ export type BespokeOwnerActionInput =
       confirmIdenticalReissue?: boolean;
       /** Filled in from the recommended fare: the server works it out again and refuses if it changed. */
       basedOn?: QuotationBasis;
+      /** The expiry shown in the email preview: the quotation is valid until exactly then. */
+      expiresAt?: string;
     }
   | { type: "resend_quote_email" }
   | { type: "resend_notification"; kind: "acknowledgement" | "expiry" }
