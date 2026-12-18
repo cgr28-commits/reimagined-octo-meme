@@ -15,7 +15,7 @@ import path from "node:path";
 import { chromium } from "playwright";
 import { PNG } from "pngjs";
 
-const [beforeDir, afterDir, liveOrigin] = process.argv.slice(2);
+const [beforeDir, afterDir, liveOrigin, workerOrigin] = process.argv.slice(2);
 const sha = (buffer) => crypto.createHash("sha256").update(buffer).digest("hex");
 const note = (text) => console.log(text);
 const cut = (text, n = 200) => (text.length > n ? `${text.slice(0, n)}…` : text);
@@ -71,6 +71,61 @@ for (const name of ["styles (css)", "images", "fonts", "other files"]) {
   }
 }
 for (const name of ["scripts (js)"]) (groups[name]?.list ?? []).forEach(([what, file]) => note(`      ${name} ${what}: ${file}`));
+// What changed inside the script files that were replaced.
+const pieces = (text) => text.split('"');
+const showPairs = (gone, added, indent, limit = 8) => {
+  for (let i = 0; i < Math.min(limit, Math.max(gone.length, added.length)); i += 1) {
+    const from = gone[i] ?? "", to = added[i] ?? "";
+    let at = 0;
+    while (at < Math.min(from.length, to.length) && from[at] === to[at]) at += 1;
+    const start = Math.max(0, at - 60);
+    if (from) note(`${indent}before: ${start ? "…" : ""}${cut(from.slice(start), 230)}`);
+    if (to) note(`${indent}after:  ${start ? "…" : ""}${cut(to.slice(start), 270)}`);
+  }
+};
+const jsList = groups["scripts (js)"]?.list ?? [];
+const renamed = [];
+for (const [, oldFile] of jsList.filter(([what]) => what === "removed")) {
+  const stem = path.basename(oldFile).split("-")[0];
+  const newFile = (jsList.find(([what, file]) => what === "added" && path.basename(file).split("-")[0] === stem) ?? [])[1];
+  if (!newFile) { note(`   LOOK script ${oldFile} was removed with no replacement`); continue; }
+  renamed.push([path.basename(oldFile, ".js"), path.basename(newFile, ".js"), stem]);
+  const a = fs.readFileSync(path.join(beforeDir, oldFile), "utf8"), b = fs.readFileSync(path.join(afterDir, newFile), "utf8");
+  const setA = new Set(pieces(a)), setB = new Set(pieces(b));
+  const gone = [...new Set(pieces(a).filter((t) => !setB.has(t)))], added = [...new Set(pieces(b).filter((t) => !setA.has(t)))];
+  note(`   script file ${stem}: ${a.length} -> ${b.length} characters; ${gone.length} piece(s) of text only in the old one, ${added.length} only in the new one`);
+  showPairs(gone, added, "      ");
+}
+// Page data files (what the site loads when you move between pages): ignore file names that changed, then compare.
+const tidy = (text, id) => { let out = text.replaceAll(id, "BUILD"); for (const [oldName, newName, stem] of renamed) out = out.replaceAll(oldName, `${stem}-X`).replaceAll(newName, `${stem}-X`); return out; };
+const dataChanges = new Map();
+let dataSame = 0, dataDiffer = 0;
+for (const [what, file] of groups["page data (txt)"]?.list ?? []) {
+  if (what !== "changed") continue;
+  const a = tidy(fs.readFileSync(path.join(beforeDir, file), "utf8"), ids[0]), b = tidy(fs.readFileSync(path.join(afterDir, file), "utf8"), ids[1]);
+  if (a === b) { dataSame += 1; continue; }
+  dataDiffer += 1;
+  const setA = new Set(pieces(a)), setB = new Set(pieces(b));
+  const gone = [...new Set(pieces(a).filter((t) => !setB.has(t)))], added = [...new Set(pieces(b).filter((t) => !setA.has(t)))];
+  for (let i = 0; i < Math.max(gone.length, added.length); i += 1) {
+    const from = gone[i] ?? "", to = added[i] ?? "";
+    let at = 0;
+    while (at < Math.min(from.length, to.length) && from[at] === to[at]) at += 1;
+    const start = Math.max(0, at - 50);
+    const key = `${cut(from.slice(start), 150)} ==> ${cut(to.slice(start), 190)}`;
+    (dataChanges.get(key) ?? dataChanges.set(key, []).get(key)).push(file);
+  }
+}
+note(`   page data: of the changed files, ${dataSame} are identical once the renamed script files and build id are ignored; ${dataDiffer} differ further, in ${dataChanges.size} way(s):`);
+for (const [key, files] of [...dataChanges].slice(0, 14)) note(`      in ${files.length} file(s) [${cut(files.join(" "), 120)}]: ${key}`);
+// Sitemap: which pages have a new "last changed" date.
+if (fs.existsSync(path.join(beforeDir, "sitemap.xml")) && fs.existsSync(path.join(afterDir, "sitemap.xml"))) {
+  const dates = (root) => new Map([...fs.readFileSync(path.join(root, "sitemap.xml"), "utf8").matchAll(/<loc>([^<]+)<\/loc>\s*(?:<lastmod>([^<]+)<\/lastmod>)?/g)].map((m) => [m[1], m[2] ?? "(none)"]));
+  const da = dates(beforeDir), db = dates(afterDir);
+  const moved = [...db].filter(([loc, date]) => da.get(loc) !== date);
+  note(`   sitemap: ${da.size} -> ${db.size} addresses; ${[...db.keys()].filter((loc) => !da.has(loc)).length} added, ${[...da.keys()].filter((loc) => !db.has(loc)).length} removed; ${moved.length} with a new "last changed" date:`);
+  moved.slice(0, 20).forEach(([loc, date]) => note(`      ${loc.replace(/^https?:\/\/[^/]+/, "")}  ${da.get(loc) ?? "(new)"} -> ${date}`));
+}
 
 // Pages: ignore the build id and the script tags (they carry file hashes), then compare what is left.
 const stripScripts = (html, id) => html
@@ -237,6 +292,20 @@ for (const [route, label] of PAGES.filter(([route]) => !process.env.ONLY || proc
       for (const band of result.bands.slice(0, 4)) {
         const x = Math.round((band.minX + band.maxX) / 2), y = Math.round((band.from + band.to) / 2);
         note(`        ${which}: rows ${band.from}-${band.to}, columns ${band.minX}-${band.maxX}`);
+        if (process.env.SAVE_DIR) {
+          // Local dry runs only: keep a small cut-out of each version to look at.
+          const crop = (buffer, file) => {
+            const png = PNG.sync.read(buffer);
+            const x0 = Math.max(0, band.minX - 60), y0 = Math.max(0, band.from - 40);
+            const w = Math.min(png.width - x0, band.maxX - band.minX + 120), h = Math.min(png.height - y0, band.to - band.from + 80);
+            const out = new PNG({ width: w, height: h });
+            PNG.bitblt(png, out, x0, y0, w, h, 0, 0);
+            fs.writeFileSync(path.join(process.env.SAVE_DIR, file), PNG.sync.write(out));
+          };
+          const stem = `${label.split(" ")[0]}-${name}-${which.replace(" ", "-")}-${band.from}`;
+          crop(which === "first screen" ? a.top : a.whole, `${stem}-before.png`);
+          crop(which === "first screen" ? b.top : b.whole, `${stem}-after.png`);
+        }
         note(`           before: ${await whatIsAt(a.page, x, y)}`);
         note(`           after:  ${await whatIsAt(b.page, x, y)}`);
       }
@@ -253,7 +322,7 @@ if (liveOrigin) {
   note(`== 3. Live website ${liveOrigin} against the deployed package`);
   const css = [...after.keys()].filter((file) => file.endsWith(".css")).map((file) => `/${file}`);
   let same = 0;
-  const routes = ["/", "/long-distance-transfers/", "/belfast-cruise-terminal-transfers/", "/airports/dublin/", "/airports/belfast-international/", "/sitemap.xml", ...css];
+  const routes = ["/", "/long-distance-transfers/", "/belfast-cruise-terminal-transfers/", "/airports/dublin/", "/airports/belfast-international/", "/pay/card/", "/sitemap.xml", ...css];
   for (const route of routes) {
     const file = path.join(afterDir, route.endsWith("/") ? `${route}index.html` : route);
     try {
@@ -271,5 +340,15 @@ if (liveOrigin) {
     } catch (error) { note(`   LOOK live ${route}: could not be downloaded (${error.message})`); }
   }
   note(`   ${same} of ${routes.length} live files checked are byte-for-byte the deployed package (${css.length} of them style files)`);
+}
+// ---------- 4. Card payment switch on the live booking service (read only, public, no secrets) ----------
+if (workerOrigin) {
+  note(`== 4. Card payment settings on the live booking service after the deployment (read only)`);
+  try {
+    const response = await fetch(`${workerOrigin}/payments/provider-status`, { cache: "no-store", headers: { accept: "application/json" } });
+    const status = await response.json();
+    const mode = (value) => (/\(live\)/.test(String(value)) ? "live" : /\(test\)/.test(String(value)) ? "test" : String(value));
+    note(`   status ${response.status}: provider setting "${status.paymentProvider}"; secret key ${mode(status.secretKey)}; publishable key ${mode(status.publishableKey)}; webhook secret ${status.webhookSecret}; every customer pays by Stripe: ${status.everyoneUsesStripe}`);
+  } catch (error) { note(`   LOOK could not read the payment settings (${error.message})`); }
 }
 note("DONE");

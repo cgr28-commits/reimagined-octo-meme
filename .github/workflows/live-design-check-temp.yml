@@ -1,7 +1,7 @@
 # Throwaway: a read-only comparison of the website exactly as deployed before and after #1228
 # (owner asked to verify Design 3 is unchanged, 18 Dec 2026). Never merged.
-# No quotes, forms or bookings. It opens the two deployed packages on the test machine and downloads
-# a handful of live pages to confirm they are the deployed files.
+# No quotes, forms, bookings or payments. It opens the two deployed packages on the test machine, downloads
+# a handful of live pages to confirm they are the deployed files, and reads the public card-payment status.
 name: Live design check (temporary)
 on:
   push:
@@ -31,4 +31,4 @@ jobs:
           npm init -y >/dev/null
           npm install --no-audit --no-fund playwright@1.58.2 pngjs@7.0.0
           npx playwright install --with-deps chromium
-      - run: cd tools && node compare-deployed-design-temp.mjs ../before ../after https://www.myairporttaxini.co.uk
+      - run: cd tools && node compare-deployed-design-temp.mjs ../before ../after https://www.myairporttaxini.co.uk https://reimagined-octo-meme.cgr28.workers.dev
