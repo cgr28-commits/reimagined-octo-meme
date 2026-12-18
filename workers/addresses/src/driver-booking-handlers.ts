@@ -1,5 +1,5 @@
 import { removeFlightyFlightEvents, resyncFlightyFlightEvents } from "./flighty-calendar";
-import { tapWifiCollectedStepEnabled, tapWifiShortcutActive, tapWifiShortcutUrl } from "../shared/tap-wifi";
+import { tapWifiCustomerCollectedFlag, tapWifiShortcutActive, tapWifiShortcutUrl } from "../shared/tap-wifi";
 import { readTapWifiOwnerSettings } from "./tap-wifi-invite";
 import { buildPickupDateTimeLocal } from "../shared/tracking";
 import type { TrackingJobRecord } from "../shared/tracking";
@@ -191,7 +191,7 @@ export async function enrichDriverJob(
   // Guest Wi-Fi: offer Customer collected to an eligible assigned driver; the owner's iPhone may
   // also open its hotspot Shortcut after saving it (owner switch, off by default).
   const tapWifi = await readTapWifiOwnerSettings(env.TRACKING_STORE).catch(() => null);
-  const customerCollectedStep = tapWifi ? tapWifiCollectedStepEnabled(tapWifi, job) : false;
+  const customerCollectedStep = tapWifiCustomerCollectedFlag(tapWifi, job);
   const hotspotShortcutUrl =
     tapWifi && tapWifiShortcutActive(tapWifi, job) ? tapWifiShortcutUrl(tapWifi.shortcut.name) : undefined;
 

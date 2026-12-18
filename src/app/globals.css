@@ -3600,6 +3600,11 @@ body:has(.cookie-consent-banner--modal) {
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-quote-result-price] [data-quote-fare-status="pending"] span,
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-quote-result-price] [data-quote-fare-status="unavailable"] p { font-size: 1rem !important; }
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] :is(.text-navy, [class*="text-navy"]) { color: #fff !important; }
+  /* Holiday pricing notice (owner, 18 Dec 2026) under the price on the navy desktop panel. */
+  :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-festive-pricing-notice] { max-width: none !important; margin-left: 0 !important; margin-right: 0 !important; }
+  :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-festive-pricing-notice] p { color: rgba(255, 255, 255, 0.78) !important; }
+  :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-festive-pricing-notice] p > span { color: #fff !important; }
+  :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-festive-pricing-notice] svg { color: #2FBF4A !important; }
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-quote-assurance] { color: var(--u-mint) !important; text-align: left; }
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-quote-trust] { justify-content: flex-start !important; }
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-quote-result-main-action] button { width: 100%; }
@@ -6357,6 +6362,8 @@ mark[data-suggestion-match] { background: none; color: inherit; }
 
   /* Vehicle screen: included list after Meet & Greet. */
   html[data-mobile-d3] .quote-flow[data-quote-results="ready"] ul[data-d3-included] { display: grid !important; margin: .6rem 0 .25rem; padding: .8rem .9rem; background: #fff; border: 1px solid #e3e8ef; border-radius: .9rem; }
+  /* Holiday pricing notice (owner, 18 Dec 2026): directly under the selected vehicle card, only on holiday dates. */
+  html[data-mobile-d3] [data-vehicle-selected-footer]:has([data-festive-pricing-notice]) { margin-top: .4rem; padding: .7rem .9rem; background: #fff; border: 1px solid #e3e8ef; border-radius: .9rem; }
 
   /* Booking steps (Vehicle, Details & Payment): the mockup shows only the booking, so the page
      intro above and the homepage sections below step aside until the customer goes back. */
