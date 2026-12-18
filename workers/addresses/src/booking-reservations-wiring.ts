@@ -293,6 +293,28 @@ export async function confirmPaid(
 }
 
 /**
+ * An owner-issued quotation has been paid (18 Dec 2026). Its own module records the payment and the booking but
+ * never told the ledger, so the hold made at checkout lapsed after the payment page's time and the paid journeys
+ * were left unprotected. Its claim is now confirmed like any other payment: never refused, a clash goes to the
+ * owner. Harmless if repeated. Never throws.
+ */
+export async function confirmQuotationPayment(
+  env: ReservationsEnv,
+  pending: { checkoutReference?: string; booking?: unknown; isRefundTest?: boolean },
+  done: { paid: boolean; paymentReference: string },
+  alert: (body: string) => Promise<unknown>,
+): Promise<ConfirmSummary | null> {
+  if (!done.paid || !done.paymentReference || !pending.checkoutReference || !pending.booking || pending.isRefundTest) return null;
+  try {
+    const s = await confirmPaid(env, { booking: pending.booking as PaidBookingLikeForJobs, checkoutReference: pending.checkoutReference, paymentReference: done.paymentReference });
+    if (s.conflicts.length) await alert(s.conflicts.join("; ").slice(0, 140)).catch(() => undefined);
+    return s;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * One existing entry brought to the time its booking needs, by the same ledger rule a payment uses (owner-approved
  * corrections of records made before that rule: journey-duration-resize.ts). The entry is named by its id, so a
  * second entry is never created. Null if the ledger could not be reached.
