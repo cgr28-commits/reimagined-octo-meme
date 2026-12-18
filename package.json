@@ -252,7 +252,9 @@
     "check:enforcement-fixes": "tsx scripts/check-enforcement-fixes.ts",
     "check:journey-duration-apply": "tsx scripts/check-journey-duration-apply.ts",
     "check:manual-journeys-ledger": "tsx scripts/check-manual-journeys-ledger.ts",
-    "check:reservation-length": "tsx scripts/check-reservation-length.ts"
+    "check:reservation-length": "tsx scripts/check-reservation-length.ts",
+    "check:smart-journey-pilot": "tsx scripts/check-smart-journey-pilot.ts",
+    "check:smart-journey-offer-speed": "tsx scripts/check-smart-journey-offer-speed.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.5.0",
