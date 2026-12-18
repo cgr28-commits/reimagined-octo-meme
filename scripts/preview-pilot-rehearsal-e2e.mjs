@@ -923,13 +923,25 @@ async function main() {
     // A booking's reservation must be the booking's own time: at payment, and whenever the journey changes.
     // Fictional bookings on clean days; the read-only audit is the one used on production.
     const nonD = free.filter((x) => !D.includes(x));
-    const spare = nonD.slice(15, -2).length >= 6 ? nonD.slice(15, -2) : nonD.slice(0, -2).reverse();
-    // One spare day about six weeks ahead for the owner-issued quotation (bespoke requests are made well ahead).
-    // The first clean days not otherwise used (spare is taken from later ones): the owner journeys need days inside
-    // their 60-day protection window, the owner-issued quotation one as far ahead as possible among them.
-    const early = nonD.slice(0, 15).filter((d) => !spare.includes(d) && Date.parse(`${d}T12:00:00Z`) < Date.now() + 55 * 86_400_000);
-    const ownerQuoteDay = early.length ? early[early.length - 1] : null;
-    const journeyDays = early.filter((d) => d !== ownerQuoteDay).slice(0, 6);
+    // Every clean day not used by the pilot steps is handed out once, so no two parts of the run share a day.
+    // The owner's journeys need days inside their 60-day protection window; the owner-issued quotation takes the
+    // farthest of those; everything else (reservation length, emergency stop) takes what is left.
+    const pool = [...nonD];
+    const withinWindow = (d) => Date.parse(`${d}T12:00:00Z`) < Date.now() + 55 * 86_400_000;
+    const take = (n, ok = () => true, fromEnd = false) => {
+      const out = [];
+      const order = fromEnd ? [...pool].reverse() : [...pool];
+      for (const d of order) {
+        if (out.length === n) break;
+        if (ok(d)) out.push(d);
+      }
+      for (const d of out) pool.splice(pool.indexOf(d), 1);
+      return out;
+    };
+    const ownerQuoteDay = take(1, withinWindow, true)[0] ?? null;
+    const journeyDays = take(6, withinWindow);
+    const spare = pool.length >= 6 ? pool : [...pool].reverse();
+    record("Test days handed out", "INFO", `pilot ${D.length}; owner journeys ${journeyDays.length}; owner quotation ${ownerQuoteDay ? 1 : 0}; spare ${spare.length}`);
     await section("Reservation length", async () => {
       need(spare.length >= 3, `only ${spare.length} spare clean days for the reservation-length bookings`);
       const mins = (e) => (e ? Math.round((e.endMs - e.startMs) / 60_000) : null);
