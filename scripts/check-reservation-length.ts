@@ -688,11 +688,10 @@ async function main() {
   // ── 15. An owner-issued quotation's payment confirms its reservation ───────────────────────────
   {
     const { readFileSync } = await import("node:fs");
-    const { execFileSync } = await import("node:child_process");
     const src = readFileSync("workers/addresses/src/bespoke-payment.ts", "utf8");
     const wrapper = src.slice(src.indexOf("export async function finalizeBespokeCheckout("), src.indexOf("async function finalizeBespokeCheckoutUnsafe("));
     assert.ok(wrapper.length > 0 && /const done = await finalizeBespokeCheckoutUnsafe\(input\);[\s\S]{0,400}await confirmQuotationPayment\(input\.env as never, input\.pending, done/.test(wrapper), "every owner-quote finalisation confirms the reservation before returning");
-    assert.equal(execFileSync("git", ["diff", "--stat", "origin/main", "--", "workers/addresses/src/finalize-paid-checkout.ts"], { encoding: "utf8" }).trim(), "", "the protected checkout file is not touched");
+    // (That the protected checkout file is untouched is asserted by check-journey-durations.)
     const W = await import("../workers/addresses/src/booking-reservations-wiring");
     // Through the helper the branch calls, with what the pending checkout holds.
     {
