@@ -21,6 +21,7 @@ import {
   checkReservation,
   decideAttachCheckout,
   decideConfirm,
+  decideDiscountStop,
   decideHold,
   decideManualSync,
   decideProcessing,
@@ -30,6 +31,8 @@ import {
   decideSourceRestored,
   listReservations,
   sweepLedger,
+  type DiscountStop,
+  type DiscountStopResult,
   type HoldInput,
   type LedgerState,
   type ManualSyncInput,
@@ -46,6 +49,8 @@ const MANUAL_SYNC_VERSION_KEY = "manual-sync-version";
 /** The owner's journeys: one key per journey (a value is limited in size) plus their version. */
 const JOURNEY_PREFIX = "mj:";
 const JOURNEYS_META_KEY = "mj-meta";
+/** The emergency stop for discounted checkouts. Written only by its own operation, never by the general save. */
+const STOP_KEY = "discount-stop";
 export const FLEET_LEDGER = "fleet";
 
 export type ReservationOp =
@@ -61,7 +66,9 @@ export type ReservationOp =
   | { op: "sweep" }
   | { op: "journeys_get"; seed?: JourneysDoc | null }
   | { op: "journeys_change"; change: JourneysChange; ifVersion?: number | null; seed?: JourneysDoc | null }
-  | ({ op: "manual_sync" } & ManualSyncInput);
+  | ({ op: "manual_sync" } & ManualSyncInput)
+  | { op: "discount_stop"; stopped: boolean; note?: string }
+  | { op: "discount_stop_get" };
 
 type PaymentOp = {
   id?: string;
@@ -84,7 +91,8 @@ export class BookingReservations {
     const invalidSources = (await this.state.storage.get<LedgerState["invalidSources"]>(SOURCES_KEY)) ?? [];
     const driverVersions = (await this.state.storage.get<LedgerState["driverVersions"]>(VERSIONS_KEY)) ?? {};
     const manualSyncVersion = await this.state.storage.get<number>(MANUAL_SYNC_VERSION_KEY);
-    return { reservations: [...map.values()], invalidSources, driverVersions, ...(typeof manualSyncVersion === "number" ? { manualSyncVersion } : {}) };
+    const discountStop = (await this.state.storage.get<DiscountStop>(STOP_KEY)) ?? null;
+    return { reservations: [...map.values()], invalidSources, driverVersions, discountStop, ...(typeof manualSyncVersion === "number" ? { manualSyncVersion } : {}) };
   }
 
   /** The owner's journeys, or null if they were never stored here (the KV copy is then the seed). */
@@ -213,7 +221,21 @@ export class BookingReservations {
             reservations: listReservations(before, body.fromMs, body.toMs, nowMs, body.driver),
             invalidSources: before.invalidSources,
             driverVersions: before.driverVersions,
+            discountStop: before.discountStop ?? null,
           };
+          break;
+        case "discount_stop": {
+          // Stored at once under its own key. No claim changes, so the general save below has nothing to write.
+          const d = decideDiscountStop(before, body.stopped === true, nowMs, body.note);
+          if (d.result.changed) {
+            if (d.state.discountStop) await this.state.storage.put({ [STOP_KEY]: d.state.discountStop });
+            else await this.state.storage.delete([STOP_KEY]);
+          }
+          result = d.result;
+          break;
+        }
+        case "discount_stop_get":
+          result = { ok: true, stopped: !!before.discountStop, atMs: before.discountStop?.atMs ?? null, changed: false } satisfies DiscountStopResult;
           break;
         case "sweep": {
           const d = sweepLedger(before, nowMs);
@@ -303,8 +325,11 @@ export function reservationLedger(namespace: ReservationsNamespace) {
     journeysChange: (change: JourneysChange, ifVersion?: number | null, seed?: JourneysDoc | null) =>
       call<JourneysChangeResult | { ok: false; code: "needs_seed" }>({ op: "journeys_change", change, ...(ifVersion !== undefined && ifVersion !== null ? { ifVersion } : {}), ...(seed ? { seed } : {}) }),
     manualSync: (input: ManualSyncInput) => call<ReturnType<typeof decideManualSync>["result"]>({ op: "manual_sync", ...input }),
+    /** The emergency stop for discounted checkouts: set (true) or lift (false). Strongly consistent. */
+    discountStop: (stopped: boolean, note?: string) => call<DiscountStopResult>({ op: "discount_stop", stopped, ...(note ? { note } : {}) }),
+    discountStopState: () => call<DiscountStopResult>({ op: "discount_stop_get" }),
     list: (fromMs: number, toMs: number, driver?: string) =>
-      call<{ reservations: ReturnType<typeof listReservations>; invalidSources: LedgerState["invalidSources"]; driverVersions: LedgerState["driverVersions"] }>({
+      call<{ reservations: ReturnType<typeof listReservations>; invalidSources: LedgerState["invalidSources"]; driverVersions: LedgerState["driverVersions"]; discountStop?: DiscountStop | null }>({
         op: "list",
         fromMs,
         toMs,
