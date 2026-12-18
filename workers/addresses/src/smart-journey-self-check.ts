@@ -336,8 +336,9 @@ export function issueLine(i: SelfCheckIssue): string {
 export function summaryEmail(report: SelfCheckReport, missedNote?: string): { subject: string; body: string } {
   const c = report.counts;
   const q = report.quoteMonitoring;
-  // "All normal" is only said when recording was seen working and nothing is missing, unchecked or left out.
-  const unproved = Boolean(q) && q!.status !== "off" && !(q!.status === "ok" && q!.complete);
+  // "All normal" is only said when recording was seen working and no sample is missing, unchecked or left out.
+  // Even then the quote records are a sample: the line below says so.
+  const unproved = Boolean(q) && q!.status !== "off" && !(q!.status === "ok" && q!.nothingMissing);
   const subject = report.ok ? `Smart Journey daily check: ${unproved ? "bookings normal, quote monitoring not confirmed" : "all normal"}` : `Smart Journey daily check: ${report.issues.length} to look at`;
   const lines = [
     report.ok ? (unproved ? "Bookings and reservations are normal. Quote monitoring is not confirmed." : "All normal.") : `${report.issues.length} thing${report.issues.length === 1 ? "" : "s"} to look at:`,

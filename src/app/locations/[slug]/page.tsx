@@ -8,6 +8,7 @@ import LandingCtaRow from "@/components/LandingCtaRow";
 import LandingHeroMedia from "@/components/LandingHeroMedia";
 import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";
 import HeroSlideshow from "@/components/HeroSlideshow";
+import DriverUpdatesShowcase from "@/components/DriverUpdatesShowcase";
 import { SITE } from "@/lib/data";
 import { LANDING_PAGE_MAIN_WITH_QUOTE_HERO_CLASS } from "@/lib/landing-page-layout";
 import {
@@ -123,6 +124,8 @@ export default async function TownHubPage({ params }: Props) {
             <LandingHeroMedia baseName={page.heroBase} alt={page.heroAlt} />
           </div>
         ) : null}
+        {/* Homepage "Book. Stay informed. Relax." showcase, once per hub, below the quote area (owner, 18 Dec 2026). */}
+        <DriverUpdatesShowcase />
 
         <div className="mx-auto max-w-3xl px-4 sm:px-6 lg:px-8">
           <LandingBreadcrumbs
@@ -291,7 +294,8 @@ export default async function TownHubPage({ params }: Props) {
             <h2 className="text-lg font-bold text-white">Which airport from {page.town.name}?</h2>
             <p className="mt-3 text-sm leading-relaxed text-white/65">
               Compare the three airports from {page.town.name}. The quote box at the top of this
-              page gives you a fixed price for any of them, or open an airport above for more
+              page gives you a fixed price for any of them once you add your travel date, time, passengers and
+              suitcases, or open an airport above for more
               journey details.
             </p>
             <ul className="mt-5 space-y-4">
@@ -307,7 +311,7 @@ export default async function TownHubPage({ params }: Props) {
           <section className="mt-8 rounded-2xl border border-emerald/30 bg-emerald/10 px-6 py-8 text-center sm:px-10">
             <h2 className="text-lg font-bold text-white">Book your {page.town.name} airport taxi</h2>
             <p className="mx-auto mt-3 max-w-lg text-sm leading-relaxed text-white/75">
-              Use the quote box on this page for a live fixed price, or message us on WhatsApp.
+              Enter your pickup and destination, travel date, time, passengers and suitcases in the quote box on this page for your fixed price, or message us on WhatsApp.
             </p>
             <div className="flex justify-center">
               <LandingCtaRow

@@ -35,6 +35,16 @@ No Meta permission has been changed. Prepared 17 Dec 2026 for PR #1203; coordina
 - **Access key.** A Business Manager "system user" key limited to this one Page does not expire, and is
   harder to invalidate than a personal key. That is the recommended choice. A Page key made from a long-lived
   personal key also has no expiry date, but it stops if Colin's Facebook password or role changes.
+  **Correction, 17 Dec (evening):** Meta's Pages API guide says a system-user key must also carry
+  `business_management`. That is more than read-only.
+  **Decision, 17 Dec (18:06):** Colin chose the personal Page key for the read-only connection, with exactly
+  `pages_show_list` and `pages_read_engagement`. PR #1222 now accepts only that kind of key and refuses a
+  system-user key outright. Its limits, and the automatic check that tells Colin when it stops working, are in
+  [`social-media-centre-facebook-connection.md`](./social-media-centre-facebook-connection.md).
+  **For publishing (not approved, not built):** the key is a separate decision at that stage. A personal Page
+  key would need `pages_manage_posts` added by Colin's own login and would stop posting whenever his password
+  changes. A system-user key avoids that but needs `business_management`. Either way the approved list in
+  `shared/social-channels.ts` only changes with Colin's approval, one permission at a time.
 - **Instagram (later).** Needs an Instagram professional account linked to the Facebook Page, plus
   `instagram_basic` and `instagram_content_publish`. The limit is 50 posts in 24 hours. Pictures must be at a
   public web address when sent; the Worker can serve each approved picture for that minute.
@@ -102,7 +112,7 @@ Each idea is a draft for approval, never posted directly. Rules that cannot be s
 | Step | What | Colin's part | Build time |
 | --- | --- | --- | --- |
 | 0 | Merge Stage 2 with both switches off | Approve merge | — |
-| 1 | Read-only connection: confirm the Page, read published and scheduled posts | Approve; ~20 min in Meta Business Suite to create the system user and its key; key entered as a Cloudflare secret (never in GitHub) | 1–2 days |
+| 1 | Read-only connection: confirm the Page, read published posts, automatic check with an alert if it stops working (PR #1222) | Approve; about 30 minutes in Meta's developer tools to make the Page key, following the set-up guide; key entered as a Cloudflare secret (never in GitHub) | Built, in review |
 | 2 | Publishing engine (§3) with both stop switches, duplicate guard and read-back. Tested on staging against a stand-in for Facebook | — | 3–4 days |
 | 3 | One approved public test post; app switched to Live mode | Approve the post text and the Live-mode change | Same day |
 | 4 | Success and failure notices | — | 1 day |
@@ -117,13 +127,46 @@ attribution follows the pilot launch.
 
 ## 8. Credentials
 
-- The Page key lives only as an encrypted Cloudflare Worker secret (`FACEBOOK_PAGE_TOKEN`), set by Colin or by
-  a deploy using a GitHub Actions secret. It is never written to the repository, a log, a PR or the dashboard.
-- The dashboard shows only "Connected / Not connected" and the Page name.
+- The Page key lives only as an encrypted Cloudflare Worker secret (`SOCIAL_FACEBOOK_PAGE_TOKEN`, with the app's
+  secret in `SOCIAL_FACEBOOK_APP_SECRET`), entered by Colin in Cloudflare. It is never written to the repository,
+  a workflow, a log, a PR or the dashboard. The app's id is public and fixed in the code.
+- The dashboard shows the connection's state, the Page name, the permissions on the key, its end date if it has
+  one, and the automatic check's last result. It never shows a key.
 - The staging Worker never receives it. Its outbound guard already blocks Facebook.
 - WhatsApp's separate Meta integration is not touched.
 
-## 9. Limitations
+## 9. What the read-only step leaves ready for later
+
+Nothing below is built or switched on. It records how Step 1 was shaped so the later steps don't need it rebuilt.
+
+**Facebook publishing (needs its own approval):**
+- **Permissions are an explicit list** (`FACEBOOK_ALLOWED_PERMISSIONS`). Publishing would add one line,
+  `pages_manage_posts`, with Colin's approval and its date beside it. A test pins the list, so it can't grow
+  unnoticed.
+- **So are the app and the requests.** `FACEBOOK_APP_ID` names the one app, and `FACEBOOK_APPROVED_READS` the
+  only things that may be asked of Meta. Publishing would need its own approved list of writes, in its own
+  module.
+- **The key check runs before every use**, so a publishing key that had gained or lost a permission would be
+  refused before anything was sent.
+- **The automatic check and its alerts** (phone notification and email, once per event, retried until
+  delivered) will watch a publishing key in the same way. It already proves a published post can be read and
+  warns 14 days before the earlier of the key's end date and Meta's data-access deadline. The same delivery code can carry "post published",
+  "post failed" and "needs attention" notices.
+- **The reader stays read-only.** Publishing would be a separate module with its own switch
+  (`SOCIAL_PUBLISHING_ENABLED`), so switching publishing off can never depend on code that also reads.
+- **Which key publishes** is undecided. See "Access key" in section 2.
+
+**Instagram (needs its own approval):**
+- The channel is already described next to Facebook (`SOCIAL_CHANNELS.instagram`, not connectable), and the
+  Connections card already has its row. `@myairporttaxini` is recorded.
+- Once Facebook is connected, the card reports whether the Page is linked to `@myairporttaxini`, when Meta
+  reveals it. That is the first thing Instagram needs.
+- Colin's part, when he wants it: make `@myairporttaxini` a professional (Business) account and link it to the
+  Facebook Page.
+- Then, read-only first: `instagram_basic` added to the approved list. Publishing later:
+  `instagram_content_publish`. Each is its own approval.
+
+## 10. Limitations
 
 - Meta can change permissions, review rules or metrics with little notice. Reports degrade to
   "not available" rather than failing.
@@ -133,8 +176,19 @@ attribution follows the pilot launch.
 - Attribution covers linked posts only.
 - Instagram cannot post a picture that is not at a public address, and Reels and Stories are out of scope.
 
-## 10. Decisions for Colin
+## 11. Decisions for Colin
 
-- [ ] Approve merging Stage 2 with both switches off
-- [ ] Approve step 1 (read-only connection, system-user key as a Cloudflare secret)
-- [ ] Later, separately: Live mode plus one public test post; attribution in the booking flow; Instagram
+- [x] Merge Stage 2 with both switches off (approved and done 17 Dec, #1203), then the owner-only dashboard (#1221)
+- [x] Step 1, read-only connection: approved 17 Dec with a personal Page key carrying only `pages_show_list` and
+      `pages_read_engagement` (PR #1222, draft until its safeguards are independently reviewed)
+- [x] `public_profile`, which Meta adds to every key made by logging in: approved 17 Dec (19:15) as allowed but
+      not required. Colin's personal profile is never retrieved, stored or displayed; only the separate,
+      never-used Meta app is accepted; Instagram stays disconnected
+- [x] 17 Dec (19:18): the automatic check must prove a published post can be read and warn before Meta's
+      data-access deadline, without scheduled posts, Instagram or any added permission
+- [x] 17 Dec (19:52), after the independent review: merge and deploy #1222 with the Facebook connection switched
+      off; zero published posts is a warning, not healthy; the read-only Instagram-linked question stays
+- [ ] Make the key with the guide, one step at a time, and store it in Cloudflare
+- [ ] Separate approval before the real connection is switched on
+- [ ] Later, separately: the publishing permission and key; Live mode plus one public test post; attribution in
+      the booking flow; Instagram

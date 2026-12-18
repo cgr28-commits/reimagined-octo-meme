@@ -32,7 +32,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Omagh to Belfast International Airport?",
         answer:
-          "Type your Omagh or west Tyrone address into the quote box and the fixed fare to Aldergrove appears before you book. A Gortin farm and an Omagh town street are priced separately, so use your real pickup rather than just the town name.",
+          "Type your Omagh or west Tyrone address into the quote box, with your date and time of travel, passengers and suitcases, and the fixed fare to Aldergrove appears before you book. A Gortin farm and an Omagh town street are priced separately, so use your real pickup rather than just the town name.",
       },
       {
         question: "How long does Omagh to Belfast International take?",
@@ -79,7 +79,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Omagh to Belfast City Airport?",
         answer:
-          "Put your Omagh, Fintona or Dromore address in the quote box for the fixed fare to Sydenham, with the applicable airport access charge already built in. You see the price before you pay anything.",
+          "Put your Omagh, Fintona or Dromore address in the quote box, together with your travel date, pickup time, passengers and suitcases, for the fixed fare to Sydenham, with the applicable airport access charge already built in. You see the price before you pay anything.",
       },
       {
         question: "How long does Omagh to Belfast City Airport take?",
@@ -112,7 +112,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
     metaDescription:
       "Pre-booked taxi from Omagh to Dublin Airport via the A5, Aughnacloy and the N2. Fixed long-distance fare with applicable tolls included.",
     intro:
-      "Omagh to Dublin Airport is a reserved cross-border transfer that usually heads straight south on the A5 through Ballygawley and Aughnacloy, crosses into County Monaghan and follows the N2 towards Dublin and the airport. For many people in west Tyrone it is the most practical way to reach long-haul and transatlantic flights. My Airport Taxi NI quotes it as one fixed Dublin Airport fare with any applicable tolls included, and this page already has Dublin Airport selected — you just add your pickup. Early Dublin departures mean setting off from Tyrone in the middle of the night, so the booking form accepts overnight times. Tell us your terminal once you know it. Coming home from Dublin? Book the collection to Omagh here with your flight number; we follow inbound flights where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. Enter your full address, including the postcode for rural homes, and message us on WhatsApp with anything else.",
+      "Omagh to Dublin Airport is a reserved cross-border transfer that usually heads straight south on the A5 through Ballygawley and Aughnacloy, crosses into County Monaghan and follows the N2 towards Dublin and the airport. For many people in west Tyrone it is the most practical way to reach long-haul and transatlantic flights. My Airport Taxi NI quotes it as one fixed Dublin Airport fare with any applicable tolls included, and this page already has Dublin Airport selected — you just add your pickup, travel date, time, passengers and suitcases. Early Dublin departures mean setting off from Tyrone in the middle of the night, so the booking form accepts overnight times. Tell us your terminal once you know it. Coming home from Dublin? Book the collection to Omagh here with your flight number; we follow inbound flights where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. Enter your full address, including the postcode for rural homes, and message us on WhatsApp with anything else.",
     journeyInfo: `The A5 south through Ballygawley and Aughnacloy, then the N2 through Monaghan towards Dublin and the airport, is the usual line. Town sections on the N2 and the approach around Dublin are the parts to allow for. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Omagh or anywhere in west Tyrone and drive you to Dublin Airport Terminal 1 or Terminal 2. Any applicable tolls are included in your fixed fare.",
@@ -126,7 +126,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Omagh to Dublin Airport?",
         answer:
-          "Enter your Tyrone pickup in the quote box to see the fixed Dublin Airport fare with any applicable tolls included. If no instant price shows for a remote address, request a fixed quote and we confirm it before you pay.",
+          "Enter your Tyrone pickup in the quote box, with your travel date, pickup time, passengers and suitcases, to see the fixed Dublin Airport fare with any applicable tolls included. If no instant price shows for a remote address, request a fixed quote and we confirm it before you pay.",
       },
       {
         question: "How long does Omagh to Dublin Airport take?",
@@ -175,7 +175,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Enniskillen to Belfast International Airport?",
         answer:
-          "Use the quote box with your Fermanagh address — Enniskillen, Lisnaskea, Kesh or wherever you are staying — and the fixed fare to Aldergrove is shown before you book. Belleek and Enniskillen are priced differently, so enter the actual pickup.",
+          "Use the quote box with your Fermanagh address — Enniskillen, Lisnaskea, Kesh or wherever you are staying — plus your travel date, time, passengers and suitcases, and the fixed fare to Aldergrove is shown before you book. Belleek and Enniskillen are priced differently, so enter the actual pickup.",
       },
       {
         question: "How long does Enniskillen to Belfast International take?",
@@ -222,7 +222,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Enniskillen to Belfast City Airport?",
         answer:
-          "Enter your Enniskillen, Irvinestown or lough-shore address in the quote box for the fixed fare to Sydenham, with the applicable airport access charge already included. There are no surprises on the day.",
+          "Enter your Enniskillen, Irvinestown or lough-shore address in the quote box, with your date and time of travel, passengers and suitcases, for the fixed fare to Sydenham, with the applicable airport access charge already included. There are no surprises on the day.",
       },
       {
         question: "How long does Enniskillen to Belfast City Airport take?",
@@ -255,7 +255,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
     metaDescription:
       "Fixed-price taxi from Enniskillen and Fermanagh to Dublin Airport, usually via Cavan and the N3/M3. Applicable tolls included, Arrivals meet on return.",
     intro:
-      "Enniskillen to Dublin Airport is a reserved cross-border transfer from the Fermanagh lakelands, usually heading south-east towards Cavan before joining the N3 and M3 into Dublin and round to the airport. For Fermanagh travellers it is often the most direct route to long-haul flights and the widest choice of destinations. My Airport Taxi NI quotes one fixed Dublin Airport fare with any applicable tolls included, and Dublin Airport is already selected on this page — just add your pickup. Early Dublin departures mean setting off from Fermanagh overnight, so the booking form accepts small-hours times. Let us know your terminal when you have it. Coming home from Dublin? Book the collection back to Enniskillen here with your flight number; we monitor inbound flights where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. We collect from Enniskillen, Irvinestown, Lisnaskea, Belleek, Kesh and Ballinamallard. Include any holiday-let name, and message us on WhatsApp with questions.",
+      "Enniskillen to Dublin Airport is a reserved cross-border transfer from the Fermanagh lakelands, usually heading south-east towards Cavan before joining the N3 and M3 into Dublin and round to the airport. For Fermanagh travellers it is often the most direct route to long-haul flights and the widest choice of destinations. My Airport Taxi NI quotes one fixed Dublin Airport fare with any applicable tolls included, and Dublin Airport is already selected on this page — add your pickup, travel date, time, passengers and suitcases. Early Dublin departures mean setting off from Fermanagh overnight, so the booking form accepts small-hours times. Let us know your terminal when you have it. Coming home from Dublin? Book the collection back to Enniskillen here with your flight number; we monitor inbound flights where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. We collect from Enniskillen, Irvinestown, Lisnaskea, Belleek, Kesh and Ballinamallard. Include any holiday-let name, and message us on WhatsApp with questions.",
     journeyInfo: `South-east through Fermanagh towards Cavan, then the N3 and M3 into Dublin and round to the airport, is the usual line. Town sections before the motorway and the approach around Dublin are the parts to allow for. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Enniskillen or anywhere in Fermanagh and drive you to Dublin Airport Terminal 1 or Terminal 2. Any applicable tolls are included in your fixed fare.",
@@ -269,7 +269,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Enniskillen to Dublin Airport?",
         answer:
-          "Put your Fermanagh address into the quote box for a fixed Dublin Airport fare that already covers any applicable tolls. For an outlying lough-shore address without an instant price, request a quote and we confirm it before payment.",
+          "Put your Fermanagh address into the quote box, with your travel date, pickup time, passengers and suitcases, for a fixed Dublin Airport fare that already covers any applicable tolls. For an outlying lough-shore address without an instant price, request a quote and we confirm it before payment.",
       },
       {
         question: "How long does Enniskillen to Dublin Airport take?",
@@ -318,7 +318,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Derry to Belfast International Airport?",
         answer:
-          "Enter your Derry~Londonderry, Limavady or Eglinton address in the quote box and the fixed fare to Aldergrove appears before you commit. Cityside, Waterside and Limavady pickups are priced individually from your street.",
+          "Enter your Derry~Londonderry, Limavady or Eglinton address in the quote box, together with your travel date, pickup time, passengers and suitcases, and the fixed fare to Aldergrove appears before you commit. Cityside, Waterside and Limavady pickups are priced individually from your street.",
       },
       {
         question: "How long does Derry to Belfast International take?",
@@ -365,7 +365,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Derry to Belfast City Airport?",
         answer:
-          "Type your Derry or Limavady address into the quote box for the fixed fare to Sydenham, which already includes the applicable airport access charge. You confirm the price before booking.",
+          "Type your Derry or Limavady address into the quote box, plus your travel date, time, passenger numbers and suitcases, for the fixed fare to Sydenham, which already includes the applicable airport access charge. You confirm the price before booking.",
       },
       {
         question: "How long does Derry to Belfast City Airport take?",
@@ -398,7 +398,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
     metaDescription:
       "Fixed-fare taxi from Derry~Londonderry, Limavady or Culmore to Dublin Airport. Long-distance private transfer with applicable tolls included.",
     intro:
-      "Derry to Dublin Airport is the longest regular booking from the north-west, a reserved cross-border transfer that often runs south on the A5 through Strabane, Omagh and Aughnacloy, then the N2 through Monaghan towards Dublin. Depending on the time of day and your pickup, the quote may instead map the A6 over the Glenshane Pass to Belfast and the M1 south. My Airport Taxi NI quotes one fixed Dublin Airport fare with any applicable tolls included, and this page already has Dublin Airport selected — you add your Derry~Londonderry address. Early Dublin departures mean leaving the Foyle in the middle of the night, so the booking form accepts overnight times. Tell us your terminal when you know it. Flying home into Dublin? Book the collection to Derry here with your flight number; we track inbound flights where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. We collect from Cityside, Waterside, Culmore, Strathfoyle, Eglinton and Limavady.",
+      "Derry to Dublin Airport is the longest regular booking from the north-west, a reserved cross-border transfer that often runs south on the A5 through Strabane, Omagh and Aughnacloy, then the N2 through Monaghan towards Dublin. Depending on the time of day and your pickup, the quote may instead map the A6 over the Glenshane Pass to Belfast and the M1 south. My Airport Taxi NI quotes one fixed Dublin Airport fare with any applicable tolls included, and this page already has Dublin Airport selected — you add your Derry~Londonderry address, travel date, time, passengers and suitcases. Early Dublin departures mean leaving the Foyle in the middle of the night, so the booking form accepts overnight times. Tell us your terminal when you know it. Flying home into Dublin? Book the collection to Derry here with your flight number; we track inbound flights where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. We collect from Cityside, Waterside, Culmore, Strathfoyle, Eglinton and Limavady.",
     journeyInfo: `Often the A5 through Strabane, Omagh and Aughnacloy, then the N2 towards Dublin; sometimes the A6 to Belfast and the M1 south — the quote maps the line from your pickup. Town sections on the A5 and the Dublin approach are the parts to allow for. ${TRAFFIC}`,
     goingToAirport:
       "We collect from anywhere in Derry~Londonderry, Limavady or Eglinton and drive you to Dublin Airport Terminal 1 or Terminal 2. Any applicable tolls are included in your fixed fare.",
@@ -412,7 +412,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Derry to Dublin Airport?",
         answer:
-          "Enter your Derry~Londonderry pickup in the quote box for a fixed Dublin Airport price with any applicable tolls included. If an instant fare is not shown for your street, request a quote and we confirm it before you pay.",
+          "Enter your Derry~Londonderry pickup in the quote box, with your date and time of travel, passengers and suitcases, for a fixed Dublin Airport price with any applicable tolls included. If an instant fare is not shown for your street, request a quote and we confirm it before you pay.",
       },
       {
         question: "How long does Derry to Dublin Airport take?",
@@ -461,7 +461,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Ballycastle to Belfast International Airport?",
         answer:
-          "Enter your Ballycastle, Bushmills or Glens address in the quote box to see the fixed fare to Aldergrove before you book. A Cushendun cottage and a Ballycastle seafront pickup are priced separately, so give the real address.",
+          "Enter your Ballycastle, Bushmills or Glens address in the quote box, together with your travel date, pickup time, passengers and suitcases, to see the fixed fare to Aldergrove before you book. A Cushendun cottage and a Ballycastle seafront pickup are priced separately, so give the real address.",
       },
       {
         question: "How long does Ballycastle to Belfast International take?",
@@ -508,7 +508,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Ballycastle to Belfast City Airport?",
         answer:
-          "Put your Ballycastle, Ballymoney or Glens address in the quote box for the fixed fare to Sydenham, with the applicable airport access charge already included. The price is shown before you book.",
+          "Put your Ballycastle, Ballymoney or Glens address in the quote box, plus your travel date, time, passenger numbers and suitcases, for the fixed fare to Sydenham, with the applicable airport access charge already included. The price is shown before you book.",
       },
       {
         question: "How long does Ballycastle to Belfast City Airport take?",
@@ -541,7 +541,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
     metaDescription:
       "Long-distance taxi from Ballycastle, Bushmills or Cushendall to Dublin Airport. Fixed fare via Belfast and the M1 with applicable tolls included.",
     intro:
-      "Ballycastle to Dublin Airport is a reserved long transfer from the north Antrim coast right across the border: the A44 and A26 south through Ballymena, the M2 into Belfast, then the M1 and A1 past Newry and on down the M1 in the Republic to the airport. It suits holiday flights and long-haul connections from the Glens and the Causeway coast. My Airport Taxi NI quotes one fixed Dublin Airport fare with applicable M1 tolls included, and this page already has Dublin Airport selected — you add your pickup. Early Dublin departures mean leaving the coast in the middle of the night, so the booking form accepts overnight times. Tell us your terminal once you know it. Coming home from Dublin to Ballycastle? Book the collection here with your flight number; we track inbound flights where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. We collect from Ballycastle, Ballymoney, Bushmills, Armoy, Cushendall and Cushendun.",
+      "Ballycastle to Dublin Airport is a reserved long transfer from the north Antrim coast right across the border: the A44 and A26 south through Ballymena, the M2 into Belfast, then the M1 and A1 past Newry and on down the M1 in the Republic to the airport. It suits holiday flights and long-haul connections from the Glens and the Causeway coast. My Airport Taxi NI quotes one fixed Dublin Airport fare with applicable M1 tolls included, and this page already has Dublin Airport selected — you add your pickup, travel date, time, passengers and suitcases. Early Dublin departures mean leaving the coast in the middle of the night, so the booking form accepts overnight times. Tell us your terminal once you know it. Coming home from Dublin to Ballycastle? Book the collection here with your flight number; we track inbound flights where possible, your driver meets you in Arrivals, and airport pickups include complimentary waiting. We collect from Ballycastle, Ballymoney, Bushmills, Armoy, Cushendall and Cushendun.",
     journeyInfo: `The A44 and A26 to the M2, through Belfast onto the M1 and A1, then the M1 in the Republic to the airport is the usual line. The Belfast section and the run past Newry are the parts to allow for. ${TRAFFIC}`,
     goingToAirport:
       "We collect from Ballycastle, the Glens or the Causeway coast and drive you to Dublin Airport Terminal 1 or Terminal 2. Applicable M1 tolls are included in your fixed fare.",
@@ -555,7 +555,7 @@ export const TRANSFER_ROUTE_BATCH_6C: TransferRouteContent[] = [
       {
         question: "How much is a taxi from Ballycastle to Dublin Airport?",
         answer:
-          "Enter your north Antrim pickup in the quote box for a fixed Dublin Airport fare that covers the applicable M1 tolls. If a Glens address does not show an instant price, request a quote and we confirm it before you pay.",
+          "Enter your north Antrim pickup in the quote box, with your date and time of travel, passengers and suitcases, for a fixed Dublin Airport fare that covers the applicable M1 tolls. If a Glens address does not show an instant price, request a quote and we confirm it before you pay.",
       },
       {
         question: "How long does Ballycastle to Dublin Airport take?",

@@ -39,6 +39,8 @@ type QuoteResultShowcaseProps = {
   surchargeNote?: string | null;
   /** Pickup 30+ days away: "Secure it today for £56 (20% deposit)". */
   depositNote?: string | null;
+  /** Holiday pricing notice (St Patrick's Day, Christmas, New Year), directly under the price. Display only. */
+  holidayNote?: ReactNode;
   /** Tapping the deposit pill: preselect "Pay a deposit" and continue like Book. */
   onDepositSelect?: () => void;
   /** Google stars under the price promise (instant prices only). */
@@ -101,6 +103,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
       priceUpdating = false,
       surchargeNote = null,
       depositNote = null,
+      holidayNote = null,
       onDepositSelect,
       trustBadge = null,
       priceUnavailable = false,
@@ -306,6 +309,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
             {surchargeNote}
           </p>
         ) : null}
+        {holidayNote}
 
           </div>
         </div>

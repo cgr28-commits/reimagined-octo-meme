@@ -2,8 +2,9 @@
 
 import ReturnDiscountBadge from "@/components/ReturnDiscountBadge";
 import { useState, type ReactNode } from "react";
-import { UserRound, BriefcaseBusiness, ArrowDownUp, Minus, Plus, Check, Tag, Plane, Clock, CalendarCheck,  type LucideIcon } from "lucide-react";
+import { UserRound, BriefcaseBusiness, ArrowDownUp, Minus, Plus, Check } from "lucide-react";
 import AddressInput from "@/components/AddressInput";
+import { useJourneyBenefits, useReportJourney } from "@/components/JourneyBenefits";
 import QuoteHelpContact from "@/components/QuoteHelpContact";
 import { fetchWorkerReverseGeocode } from "@/lib/addresses-api";
 import {
@@ -320,13 +321,6 @@ function Design2Stepper({
   );
 }
 
-const DESIGN2_BENEFITS: ReadonlyArray<{ label: string; icon: LucideIcon }> = [
-  { label: "Fixed price, no meter", icon: Tag },
-  { label: "Flight monitoring", icon: Plane },
-  { label: "60 mins free airport waiting", icon: Clock },
-  { label: "Free cancellation up to 24 hrs", icon: CalendarCheck },
-];
-
 export default function HomepageQuoteFields({
   design2 = false,
   homepagePolish = false,
@@ -372,6 +366,8 @@ export default function HomepageQuoteFields({
   formResetKey,
   quoteFormActive = true,
 }: HomepageQuoteFieldsProps) {
+  useReportJourney(pickupConfirmedPlace, dropoffConfirmedPlace, journeyMode === "return");
+  const compactBenefits = useJourneyBenefits("compact");
   const [gpsBusy, setGpsBusy] = useState(false);
   const [gpsMessage, setGpsMessage] = useState("");
   const [gpsSuggestToken, setGpsSuggestToken] = useState(0);
@@ -704,7 +700,7 @@ export default function HomepageQuoteFields({
             <>
               <p data-d2-caption>No payment needed for a quote · Instant price</p>
               <ul data-d2-benefits>
-                {DESIGN2_BENEFITS.map(({ label, icon: Icon }) => (
+                {compactBenefits.map(({ label, icon: Icon }) => (
                   <li key={label}>
                     <Check size={16} strokeWidth={2.6} aria-hidden="true" data-d2-benefit-check />
                     <Icon size={22} strokeWidth={2.2} aria-hidden="true" data-d2-benefit-icon />

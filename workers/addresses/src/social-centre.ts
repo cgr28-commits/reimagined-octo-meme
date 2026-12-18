@@ -1,8 +1,9 @@
 /**
  * Social Media Centre routes (Stage 2, owner only): /owner/social/*
  *
- * Inert (404) unless SOCIAL_CENTRE_ENABLED = "1". There is no Facebook or Instagram code here: no
- * access token is read, and the publish route always refuses.
+ * Inert (404) unless SOCIAL_CENTRE_ENABLED = "1". Nothing here can post to Facebook or Instagram: the publish
+ * route always refuses. The read-only Facebook connection (Stage 3 Step 1) lives in social-facebook-read.ts, with
+ * its own switch, and is reached from here by two GET routes only.
  *
  * Fares come from the same in-process quotation handler the website uses. It is given a read-only
  * view of storage, so checking a fare cannot record a quote, a booking or anything else.
@@ -14,13 +15,18 @@ import { ownerAuthorized } from "./driver-auth";
 import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv, type MainQuoteResult } from "./main-quote-pricing";
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
 import { MAX_PHOTO_BYTES, SOCIAL_STORE, type SocialOp } from "./social-centre-do";
+import { connectionWatchSummary, type ConnectionHealth } from "../shared/social-channels";
+import { socialAlertAddress } from "./social-connection-watch";
+import { facebookReadEnabled, readFacebookPosts, socialConnectionStatus, type FacebookReadEnv } from "./social-facebook-read";
 
-export type SocialCentreEnv = {
+export type SocialCentreEnv = FacebookReadEnv & {
   SOCIAL_CENTRE_ENABLED?: string;
   SOCIAL_CENTRE?: DurableObjectNamespace;
   TRACKING_STORE?: KVNamespace;
   OWNER_ACCESS_KEY?: string;
   DRIVER_ACCESS_KEY?: string;
+  BOOKING_NOTIFICATION_EMAIL?: string;
+  BOOKING_TO_EMAIL?: string;
 };
 
 export type SocialCentreDeps = {
@@ -121,9 +127,18 @@ export async function handleSocialCentreRoute(request: Request, env: SocialCentr
 
   const path = new URL(request.url).pathname.replace(/\/+$/, "").slice("/owner/social".length) || "/";
   if (request.method === "GET") {
+    // Stage 3 Step 1: read-only Facebook connection (its own module, its own switch; never writes to Meta).
+    // "watch" is the record left by the automatic check (social-connection-watch.ts). This route only reads it.
+    if (path === "/connections") {
+      const [channels, saved] = await Promise.all([socialConnectionStatus(env, deps.now()), store({ op: "health-get" })]);
+      return send({ channels, watch: connectionWatchSummary(facebookReadEnabled(env), socialAlertAddress(env), (saved.body.health ?? null) as ConnectionHealth | null) });
+    }
+    if (path === "/facebook/posts") return send(await readFacebookPosts(env, deps.now()));
     if (path !== "/") return send({ error: "Not found" }, 404);
     const [r, listed] = await Promise.all([store({ op: "list" }), deps.listed()]);
-    return send({ ...r.body, listed, publishing: { available: SOCIAL_PUBLISHING_AVAILABLE, facebookConnected: false, instagramConnected: false } }, r.status);
+    // "connection" is the automatic check's last finding, shown only while the read-only connection is switched on.
+    // "publishing" stays as it was: there is no publishing connection and no publishing code.
+    return send({ ...r.body, connection: facebookReadEnabled(env) ? (r.body.connection ?? null) : null, listed, publishing: { available: SOCIAL_PUBLISHING_AVAILABLE, facebookConnected: false, instagramConnected: false } }, r.status);
   }
   if (request.method !== "POST") return send({ error: "Method not allowed" }, 405);
 

@@ -38,7 +38,7 @@ export const DERRY_TRANSFER_PAGE = {
     { href: "/transfers/derry-to-dublin-airport/", label: "Derry to Dublin Airport" },
   ],
   quoteText:
-    "Enter your exact pickup and drop-off, the date and time, then your passengers and suitcases. Where an instant price is available it is shown straight away and you can book and pay securely online. Otherwise we confirm a fixed price with you before any payment.",
+    "Enter your exact pickup and drop-off, the date and time, and your passengers and suitcases. Where an instant price is available it is shown straight away and you can book and pay securely online. Otherwise we confirm a fixed price with you before any payment.",
   faqs: [
     {
       question: "Can I book a taxi from Belfast to Derry?",
@@ -48,7 +48,7 @@ export const DERRY_TRANSFER_PAGE = {
     {
       question: "Can you collect in Derry and drive to Belfast?",
       answer:
-        "Yes. The journey can be booked in either direction. Enter your Derry pickup address and your Belfast destination in the quote form.",
+        "Yes. The journey can be booked in either direction. Enter your Derry pickup address and your Belfast destination in the quote form, with your date, time, passengers and suitcases.",
     },
     {
       question: "Is the price per person or per car?",

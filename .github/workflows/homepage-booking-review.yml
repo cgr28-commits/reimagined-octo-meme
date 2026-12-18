@@ -27,6 +27,9 @@ on:
       - 'scripts/check-homepage-quote-height-compare.mjs'
       - 'scripts/check-return-vehicle-stability.mjs'
       - 'scripts/check-hub-quote-browser.mjs'
+      - 'scripts/check-journey-benefits-browser.mjs'
+      - 'src/components/JourneyBenefits.tsx'
+      - 'src/lib/journey-benefits.ts'
       - '.github/workflows/homepage-booking-review.yml'
 permissions:
   contents: read
@@ -110,6 +113,7 @@ jobs:
           name: compact-schedule-browser-review
           path: |
             test-results/homepage-booking/
+            test-results/journey-benefits/
             test-results/homepage-layout-compare/
             test-results/homepage-fields/
           if-no-files-found: warn
@@ -168,6 +172,7 @@ jobs:
             node --import tsx scripts/check-homepage-booking-browser.mjs || status=1
             node --import tsx scripts/check-return-vehicle-stability.mjs || status=1
             node --import tsx scripts/check-hub-quote-browser.mjs || status=1
+            node --import tsx scripts/check-journey-benefits-browser.mjs || status=1
             node --import tsx scripts/check-email-logo-browser.mjs || status=1
             node --import tsx scripts/check-payment-confirmation-browser.mjs || status=1
           done
