@@ -65,11 +65,14 @@ function assertLinesAddUp(j: Json) {
 async function main() {
   saveSettings(settings());
 
-  await check("off by default: every route answers 404 and wrangler.toml keeps it off", async () => {
+  await check("off by default: every route answers 404, and wrangler.toml never has it on", async () => {
     env.OWNER_FARE_RECOMMENDATIONS = "0";
     for (const [p, b] of [["/owner/fare-recommendation/status", undefined], ["/owner/fare-recommendation", {}], ["/api/owner/fare-recommendation/decision", {}]] as const) assert.equal((await call(p, b)).status, 404);
+    // "check" (owner-approved 18 Dec 2026) still keeps every enquiry route closed.
+    env.OWNER_FARE_RECOMMENDATIONS = "check";
+    for (const [p, b] of [["/owner/fare-recommendation/status", undefined], ["/owner/fare-recommendation", {}], ["/api/owner/fare-recommendation/decision", {}]] as const) assert.equal((await call(p, b)).status, 404);
     env.OWNER_FARE_RECOMMENDATIONS = "1";
-    assert.match(readFileSync("workers/addresses/wrangler.toml", "utf8"), /^OWNER_FARE_RECOMMENDATIONS = "0"$/m);
+    assert.match(readFileSync("workers/addresses/wrangler.toml", "utf8"), /^OWNER_FARE_RECOMMENDATIONS = "(0|check)"$/m);
   });
 
   await check("owner key in the header only", async () => {
