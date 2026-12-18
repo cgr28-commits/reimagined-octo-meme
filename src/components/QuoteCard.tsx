@@ -270,6 +270,7 @@ import { useMobileDesign2 } from "@/lib/use-mobile-design2";
 import { useMobileDesign3 } from "@/lib/use-mobile-design3";
 import QuoteCheckoutSummary from "@/components/QuoteCheckoutSummary";
 import FestivePricingNotice from "@/components/FestivePricingNotice";
+import { holidayPricingNotices } from "@/lib/festive-pricing-notice";
 import {
   BookWithConfidence,
   FixedPriceAssurance,
@@ -9588,6 +9589,15 @@ function QuoteCard({
         // Owner decision (14 Nov 2026): the request-only 7 Seater shows no "From £…" price.
         desktopRequestPrices={{}}
         desktopTopNotice={<EventDemandNotice addresses={[pickupAddress, dropoffAddress]} dropoff={dropoffAddress} dates={[tripDate, returnJourney ? returnDate : undefined]} tripDate={tripDate} tripTime={tripTime} fareGbp={pricedFare?.totalGbp ?? null} />}
+        // Phones and tablets (below 1200px, homepage): the holiday notice directly under the selected
+        // vehicle card and its price. Only the selected card renders it, so it shows once. Desktop keeps
+        // it in the result panel under the total (holidayNote), so there is no second copy.
+        selectedFooter={
+          design2Home && liveQuote && !isVehiclePersonalQuote && !appliedPersonalQuote && testChargeAmount === null &&
+          !authoritativeQuoteFailed && holidayPricingNotices({ outboundDate: tripDate, returnJourney, returnDate }).length ? (
+            <FestivePricingNotice tone="light" outboundDate={tripDate} returnJourney={returnJourney} returnDate={returnDate} />
+          ) : null
+        }
       />
       </>
     );
@@ -9702,6 +9712,9 @@ function QuoteCard({
         fareShare={eventFareShare}
         surchargeNote={null}
         depositNote={quoteDepositNote}
+        holidayNote={testChargeAmount === null && !appliedPersonalQuote && !authoritativeQuoteFailed ? (
+          <FestivePricingNotice tone="light" className="mx-auto mt-2 max-w-[22rem]" outboundDate={tripDate} returnJourney={returnJourney} returnDate={returnDate} />
+        ) : null}
         trustBadge={<GoogleReviewsBadge className="!px-2.5 !py-1 !text-xs" />}
         onDepositSelect={() => {
           setPaymentMethod(PAYMENT_METHOD_DEPOSIT_CARD_BALANCE);
