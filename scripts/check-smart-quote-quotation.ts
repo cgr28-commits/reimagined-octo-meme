@@ -10,7 +10,7 @@
  */
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import type { BespokeQuoteRecord } from "../shared/bespoke-quote";
+import { toBespokeQuotePublicView, type BespokeQuoteRecord } from "../shared/bespoke-quote";
 import { applyBelfastEventAction, createBelfastEvent } from "../shared/belfast-events";
 import { BespokeQuoteCoordinator } from "../workers/addresses/src/bespoke-quote-coordinator";
 import { tripSurchargeRate } from "../src/lib/point-to-point-premium";
@@ -331,6 +331,81 @@ async function main() {
     const { ref: r3 } = await event("MANUAL", { pickupAddress: CH, destinationAddress: ARMAGH, date: "2027-02-10", time: "11:00" });
     const manual = await action(r3, stored(r3).version, { type: "owner_issue_quote", amountGbp: 99, validityHours: 48, customerMessage: "Hello" });
     assert.equal(manual.status, 200, manual.text);
+  });
+
+  // ---------------------------------------------------------------- after sending (19 Dec 2026)
+  // The owner's live test on 18 Dec: once sent, the card lost the vehicle and luggage he had chosen and the form called
+  // the fare changed. The choices now stay with the quotation, and only a real change in the fare is reported.
+  await check("sent: the vehicle and luggage stay with the quotation, and the card reopens with them", async () => {
+    const { ref: r, view, rec } = await event("KEEPAS", { pickupAddress: CH, destinationAddress: ARMAGH, date: "2026-12-26", time: "11:00" });
+    // The customer wrote "2 suitcases": with no choices, there is no fare (as on the live dashboard).
+    assert.equal((await recommend("bespoke", r)).body.recommendation.recommendedFareGbp, null);
+    const sent = await action(r, stored(r).version, { type: "owner_issue_quote", amountGbp: rec.recommendedFareGbp, validityHours: 48, customerMessage: rec.premiumWording, basedOn: basis(view, { explanation: rec.premiumWording }) });
+    assert.equal(sent.status, 200, sent.text);
+    const kept = stored(r).quote!.smartQuote!;
+    assert.deepEqual({ ...kept, enquiryDigest: "x" }, { revision: rec.revision, recommendedFareGbp: rec.recommendedFareGbp, enquiryDigest: "x", overrides: view.overrides });
+    assert.match(kept.enquiryDigest, /^[0-9a-f]{64}$/);
+    assert.deepEqual(sent.body.request.quote.smartQuote, kept, "the dashboard is told what the quotation was based on");
+    const reopened = (await recommend("bespoke", r)).body;
+    assert.deepEqual(reopened.overrides, view.overrides, "vehicle, passengers and suitcases as sent");
+    assert.equal(reopened.choicesDropped, false);
+    assert.equal(reopened.recommendation.revision, rec.revision, "the same fare, so nothing is reported as changed");
+    assert.equal(reopened.recommendation.recommendedFareGbp, rec.recommendedFareGbp);
+    // Owner only: none of it reaches the customer's page (or anything built from it).
+    const customer = JSON.stringify(toBespokeQuotePublicView(stored(r), new Date(world.clock)));
+    assert.doesNotMatch(customer, /smartQuote|revision|enquiryDigest|overrides|suitcases/);
+  });
+
+  await check("sent: a genuine change in the fare afterwards is still seen, and still stops a send on the old fare", async () => {
+    const { ref: r, view, rec } = await event("KEEPCH", { pickupAddress: CH, destinationAddress: ARMAGH, date: "2026-12-26", time: "11:00" });
+    assert.equal((await action(r, stored(r).version, { type: "owner_issue_quote", amountGbp: rec.recommendedFareGbp, validityHours: 48, customerMessage: "", basedOn: basis(view) })).status, 200);
+    saveSettings({ ...pricing, version: (pricing.version ?? 0) + 1, specialDateFares: (pricing.specialDateFares ?? []).filter((x: Json) => !String(x.start).includes("12-26")) });
+    try {
+      const after = (await recommend("bespoke", r)).body;
+      assert.deepEqual(after.overrides, view.overrides, "same choices as sent");
+      assert.notEqual(after.recommendation.revision, rec.revision);
+      assert.notEqual(after.recommendation.recommendedFareGbp, rec.recommendedFareGbp, "the new fare differs from the one the quotation was based on");
+      assert.equal(stored(r).quote!.smartQuote!.recommendedFareGbp, rec.recommendedFareGbp, "what was sent is unchanged");
+      const old = await action(r, stored(r).version, { type: "owner_issue_quote", amountGbp: rec.recommendedFareGbp + 1, validityHours: 48, customerMessage: "", basedOn: basis(view) });
+      assert.equal(old.body.code, "recommendation_changed", old.text);
+      assert.equal(quotationEmails(r).length, 1);
+    } finally {
+      saveSettings(pricing);
+    }
+  });
+
+  await check("sent: a typed price keeps no recommendation, and a browser can't supply one", async () => {
+    const { ref: r, view, rec } = await event("KEEPMN", { pickupAddress: CH, destinationAddress: ARMAGH, date: "2027-02-10", time: "11:00" });
+    const forged = { revision: "forged", recommendedFareGbp: 1, enquiryDigest: "a".repeat(64), overrides: { vehicle: "minibus" } };
+    const manual = await action(r, stored(r).version, { type: "owner_issue_quote", amountGbp: 99, validityHours: 48, customerMessage: "Hello", smartQuote: forged });
+    assert.equal(manual.status, 200, manual.text);
+    assert.equal(stored(r).quote!.smartQuote, undefined);
+    // Based on the fare, a forged basis alongside is ignored: the server keeps only what it checked itself.
+    const based = await action(r, stored(r).version, { type: "owner_issue_quote", amountGbp: rec.recommendedFareGbp, validityHours: 48, customerMessage: "", basedOn: basis(view), smartQuote: forged });
+    assert.equal(based.status, 200, based.text);
+    assert.equal(stored(r).quote!.smartQuote!.revision, rec.revision);
+    // A new quotation typed by hand replaces it: the card no longer claims the quotation was based on a fare.
+    const again = await action(r, stored(r).version, { type: "owner_issue_quote", amountGbp: 120, validityHours: 48, customerMessage: "Revised" });
+    assert.equal(again.status, 200, again.text);
+    assert.equal(stored(r).quote!.smartQuote, undefined);
+  });
+
+  await check("sent: his later private price wins; changed customer details start again", async () => {
+    const { ref: r, view, rec } = await event("KEEPDC", { pickupAddress: CH, destinationAddress: ARMAGH, date: "2027-02-10", time: "11:00" });
+    assert.equal((await action(r, stored(r).version, { type: "owner_issue_quote", amountGbp: rec.recommendedFareGbp, validityHours: 48, customerMessage: "", basedOn: basis(view) })).status, 200);
+    world.clock += 60_000;
+    const estate = { vehicle: "estate", passengers: 2, suitcases: 2 };
+    const e = (await recommend("bespoke", r, estate)).body;
+    const saved = await call("/owner/fare-recommendation/decision", {
+      source: "bespoke", reference: r, overrides: estate, enquiryDigest: e.recommendation.enquiryDigest, expectedRevision: e.recommendation.revision,
+      confirmedChecks: e.recommendation.checks.map((c: Json) => c.code), expectedVersion: 0, action: "approve",
+    });
+    assert.equal(saved.status, 200, saved.text);
+    assert.equal((await recommend("bespoke", r)).body.overrides.vehicle, "estate", "the newer private price's choices");
+    edit(r, (x) => { x.journey.time = "12:30"; });
+    const changed = (await recommend("bespoke", r)).body;
+    assert.equal(changed.choicesDropped, true, "the customer's details changed: choices start again");
+    assert.deepEqual(changed.overrides, {});
   });
 
   await check("13. missing journey details or a switched-off feature never send a guessed fare", async () => {

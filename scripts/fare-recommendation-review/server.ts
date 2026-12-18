@@ -8,12 +8,43 @@ import { saveA2aQuoteRequest } from "../../workers/addresses/src/a2a-quote-store
 import { writeBespokeIndexEntry } from "../../workers/addresses/src/bespoke-quote-store";
 import { saveBookingJob } from "../../workers/addresses/src/booking-job-store";
 import { saveShortNoticeBooking } from "../../workers/addresses/src/short-notice-store";
-import { BFS, bespoke, CH, ctx, data, DUB, env, job, kv, request, saveSettings, settings, world } from "../fare-recommendation-world";
+import { BespokeQuoteCoordinator } from "../../workers/addresses/src/bespoke-quote-coordinator";
+import { BFS, bespoke, CH, ctx, data, DUB, env, job, kv, ns, request, saveSettings, settings, world } from "../fare-recommendation-world";
+
+// "Quotation sent test" (19 Dec 2026) is stored for real, so the review can send its quotation end to end, as the
+// owner did on the live dashboard. Every other request is read-only, as before. Nothing leaves this machine.
+const SENT = "MATNI-BQ-261216-DDDDDD";
+let sentObject: BespokeQuoteCoordinator | null = null;
+function sentRecordObject() {
+  if (sentObject) return sentObject;
+  const storage = new Map<string, unknown>([["record", structuredClone(bespoke.get(SENT)!)]]);
+  let chain: Promise<unknown> = Promise.resolve();
+  sentObject = new BespokeQuoteCoordinator({
+    storage: {
+      async get(k: string) { return structuredClone(storage.get(k)); },
+      async put(k: string, v: unknown) { storage.set(k, structuredClone(v)); },
+      async delete(k: string) { storage.delete(k); },
+      async setAlarm() {},
+      async deleteAll() { storage.clear(); },
+    },
+    blockConcurrencyWhile<T>(fn: () => Promise<T>) {
+      const next = chain.then(fn);
+      chain = next.catch(() => undefined);
+      return next;
+    },
+  } as unknown as DurableObjectState);
+  return sentObject;
+}
+env.BESPOKE_QUOTE_COORDINATOR = {
+  idFromName: (name: string) => name,
+  get: (name: string) => (name === `quote:${SENT}` || name === SENT ? { fetch: (url: string, init?: RequestInit) => sentRecordObject().fetch(new Request(url, init)) } : ns.get(name)),
+};
+const reviewSettings = () => settings((s) => { s.version = 1; });
 
 const seen: string[] = [];
 
 async function seed() {
-  saveSettings(settings((s) => { s.version = 1; }));
+  saveSettings(reviewSettings());
   for (const [title, venueId, date] of [["Sample Concert", "croke-park", "2027-08-21"], ["Christmas Market", "belfast-city-hall", "2026-12-22"]] as const) {
     const made = createBelfastEvent({ title, category: "concert", venueId, date, summary: "Sample listing.", ownWordsConfirmed: true });
     if (!made.ok) throw new Error("event");
@@ -30,6 +61,7 @@ async function seed() {
   } as never);
   // Smart Quote → quotation (18 Dec 2026): a Boxing Day trip, so the form has a fare and an explanation to use.
   request("MATNI-BQ-261216-CCCCCC", "event", { pickupAddress: CH, destinationAddress: "The Mall, Armagh", date: "2026-12-26", time: "11:00", passengers: 2, luggage: "2 suitcases" }, { event: { title: "Boxing Day Races", date: "2026-12-26", venue: "Down Royal" } });
+  request(SENT, "event", { pickupAddress: CH, destinationAddress: "The Mall, Armagh", date: "2026-12-26", time: "11:00", passengers: 2, luggage: "2 suitcases" }, { event: { title: "Quotation sent test", date: "2026-12-26", venue: "Down Royal" } });
   for (const record of bespoke.values()) await writeBespokeIndexEntry(kv as never, record);
   for (const [id, patch] of [["MATNI-9001", { customerName: "Sample Boxing Day", dropoffLabel: BFS, tripDate: "2026-12-26" }], ["MATNI-9002", { customerName: "Sample City Hall", tripDate: "2026-12-22" }]] as const) {
     job(id, { pickupPlaceId: "a", dropoffPlaceId: "b", ...patch });
@@ -52,10 +84,16 @@ void seed().then(() =>
     // Review controls: switch the feature off and on, change an enquiry, list what the page asked for.
     if (url.pathname === "/review/switch") env.OWNER_FARE_RECOMMENDATIONS = url.searchParams.get("on") === "1" ? "1" : "0";
     if (url.pathname === "/review/passengers") bespoke.get("MATNI-BQ-261216-AAAAAA")!.journey.passengers = Number(url.searchParams.get("n"));
+    // The owner changes his prices after sending (holiday rates off), and back.
+    if (url.pathname === "/review/prices-moved") {
+      saveSettings(url.searchParams.get("on") === "1" ? settings((x) => { x.version = 2; x.christmas = { ...x.christmas, enabled: false }; x.specialDateFares = []; }) : reviewSettings());
+    }
     if (url.pathname.startsWith("/review/")) return void s.writeHead(200, { ...cors, "Content-Type": "application/json" }).end(JSON.stringify(seen));
-    seen.push(`${q.method} ${url.pathname}`);
     const chunks: Buffer[] = [];
     for await (const c of q) chunks.push(c as Buffer);
+    // Owner actions are logged with their reference, so the review can prove only the sent test record changed.
+    const ref = url.pathname.endsWith("/bespoke-quotes/action") ? (JSON.parse(Buffer.concat(chunks).toString() || "{}") as { reference?: string }).reference : undefined;
+    seen.push(`${q.method} ${url.pathname}${ref ? ` ${ref}` : ""}`);
     const headers = Object.fromEntries(Object.entries(q.headers).filter(([k]) => k.startsWith("x-"))) as Record<string, string>;
     world.clock += 1;
     const r = await worker.fetch(

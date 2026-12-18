@@ -45,6 +45,7 @@ import {
   BESPOKE_QUOTE_CATEGORIES,
   BESPOKE_QUOTE_STATUSES,
   type BespokeQuoteAction,
+  type BespokeQuoteSmartBasis,
   type BespokeQuoteRecord,
   type BespokeQuoteStatus,
 } from "../shared/bespoke-quote";
@@ -1589,6 +1590,8 @@ async function ownerAction(request: Request, env: ReadyEnv, origin: string | nul
   // Filled in from the recommended fare (Smart Quote): the fare is worked out again now and must be the one the owner
   // used, and any suggested explanation must still fit it. Checked before anything is saved, minted or sent.
   const basedOn = built.type === "owner_issue_quote" ? (raw as Record<string, unknown>).basedOn : undefined;
+  // What the server itself checked, kept with the quotation so the dashboard reopens the fare as it was sent.
+  let smartQuote: BespokeQuoteSmartBasis | undefined;
   if (built.type === "owner_issue_quote" && basedOn !== undefined) {
     const b = basedOn && typeof basedOn === "object" ? (basedOn as Record<string, unknown>) : null;
     if (!b || typeof b.revision !== "string" || (b.explanation !== undefined && typeof b.explanation !== "string")) {
@@ -1603,6 +1606,7 @@ async function ownerAction(request: Request, env: ReadyEnv, origin: string | nul
       { amountGbp: built.amountGbp, customerMessage: built.customerMessage ?? "" },
     ).catch(() => ({ ok: false as const, code: "recommendation_changed", error: "The recommended fare couldn't be checked again. Nothing was sent." }));
     if (!checked.ok) return respond({ error: checked.error, code: checked.code }, 409, origin);
+    smartQuote = checked.basis;
   }
 
   // A new link is minted for a new quote, or to resend (the old secret is never stored).
@@ -1613,7 +1617,7 @@ async function ownerAction(request: Request, env: ReadyEnv, origin: string | nul
     token = minted.token;
     action =
       built.type === "owner_issue_quote"
-        ? { ...built, tokenHash: minted.tokenHash }
+        ? { ...built, tokenHash: minted.tokenHash, ...(smartQuote ? { smartQuote } : {}) }
         : { type: "owner_rotate_link", tokenHash: minted.tokenHash };
   } else {
     action = built;

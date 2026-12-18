@@ -68,7 +68,9 @@ const PROTECTED: Array<[string, string]> = [
   // recommended fare and explanation on his press, and shows the email before sending. The same send action,
   // duplicate protection and email; nothing new while the switch is off except the preview step.
   // No tracking, pricing, payment or Ads code; scripts/check-smart-quote-quotation.ts and the browser review.
-  ["src/components/OwnerBespokeRequestsPanel.tsx", "d04ede8acc6853d2013dd7ae242145194d9314a205d20799b4848c5e90a5c5dc"],
+  // After sending (owner's request, 18 Dec 2026): the form forgets the fare it used once the quotation is accepted,
+  // and notes beside the quotation when the recommended fare has since moved. Display only.
+  ["src/components/OwnerBespokeRequestsPanel.tsx", "9bc08c16bd80ffc9277190bc730f9a7e53f34aa515969d686b354c74786356a9"],
   // tracking-store.ts carries two owner-approved changes, and the fingerprint covers both:
   // - Unsuccessful pickups (#1195, live): isTrackingJobCancelled() also skips a leg closed as an
   //   unsuccessful pickup, so it gets no reviews or reminders.
