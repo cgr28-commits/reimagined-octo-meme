@@ -920,7 +920,11 @@ async function main() {
     const nonD = free.filter((x) => !D.includes(x));
     const spare = nonD.slice(15, -2).length >= 6 ? nonD.slice(15, -2) : nonD.slice(0, -2).reverse();
     // One spare day about six weeks ahead for the owner-issued quotation (bespoke requests are made well ahead).
-    const ownerQuoteDay = [...spare].reverse().find((d) => { const n = (Date.parse(`${d}T12:00:00Z`) - Date.now()) / 86_400_000; return n > 30 && n < 58; }) ?? null;
+    // The first clean days not otherwise used (spare is taken from later ones): the owner journeys need days inside
+    // their 60-day protection window, the owner-issued quotation one as far ahead as possible among them.
+    const early = nonD.slice(0, 15).filter((d) => !spare.includes(d) && Date.parse(`${d}T12:00:00Z`) < Date.now() + 55 * 86_400_000);
+    const ownerQuoteDay = early.length ? early[early.length - 1] : null;
+    const journeyDays = early.filter((d) => d !== ownerQuoteDay).slice(0, 6);
     await section("Reservation length", async () => {
       need(spare.length >= 3, `only ${spare.length} spare clean days for the reservation-length bookings`);
       const mins = (e) => (e ? Math.round((e.endMs - e.startMs) / 60_000) : null);
@@ -1237,8 +1241,8 @@ async function main() {
       // on its own connection (so from whichever locations answer), then two edits and a delete at once.
       await section("Owner's journeys: simultaneous changes", async () => {
         // Inside the 60 days over which the owner's journeys are protected.
-        const days = spare.filter((d) => d !== ownerQuoteDay && Date.parse(`${d}T12:00:00Z`) < Date.now() + 55 * 86_400_000).slice(-6);
-        need(days.length === 6, `six spare days within 55 days (found ${days.length})`);
+        const days = journeyDays;
+        need(days.length === 6, `six clean days within 55 days (found ${days.length})`);
         const body = (day, time, label) => ({ kind: "external_booking", label, externalSource: "ots", date: day, time, from: at(GLEN), to: at(DUB), confirmed: true });
         const t0 = Date.now();
         const added = await Promise.all(days.map((d, i) => api("POST", "/owner/smart-journey/journeys", { owner: true, fresh: true, body: body(d, "06:30", `Rehearsal simultaneous job ${i + 1}`) })));
@@ -1360,7 +1364,9 @@ async function main() {
         };
         const places = (list) => tally(list.map((r) => r.colo));
         const dash = () => api("GET", "/owner/smart-journey/pilot", { owner: true, fresh: true });
-        const gone = (p) => !p.ok && p.status === 409 && p.code === "smart_journey_unavailable";
+        // Refused: the usual "fare no longer available", or the existing duplicate-request guard (a request the
+        // script's own connection retry sent twice while the first was still being answered).
+        const gone = (p) => !p.ok && p.status === 409 && (p.code === "smart_journey_unavailable" || p.code === "payment_in_progress");
         const others = (list) => list.filter((p) => !p.ok && !gone(p)).map((p) => `HTTP ${p.status} ${p.code}`);
         const stopNow = () => api("POST", "/owner/smart-journey/pilot/stop", { owner: true, fresh: true, body: {} });
         const isConfirmed = (r) => r.status === 200 && r.json?.central?.verified === true && r.json?.central?.stopped === true && Number.isFinite(Number(r.json?.central?.atMs));
@@ -1431,8 +1437,8 @@ async function main() {
         const claimedAfter = (await claimsOn(after.day)).filter((r) => r.createdAtMs >= t0 && r.stage !== "released" && r.stage !== "invalidated" && !String(r.paymentReference ?? "").startsWith("manual:") && !String(r.idempotencyKey ?? "").startsWith("manual:"));
         record(
           `Emergency stop, confirmed in ${stopMs} ms: in the instant after it, 0 of 16 simultaneous customers get a discounted payment page and nothing is claimed, on a fare that was payable until the stop`,
-          confirmed && burstPages === 0 && others(burst).length === 0 && claimedAfter.length === 0 && versionBefore === versionAfter && burstWhy.length > 0 && burstWhy.every(byTheStop) ? "PASS" : "FAIL",
-          `stop HTTP ${stop.status}, confirmed by the ledger: ${stop.json?.central?.stopped === true}; payment pages: ${burstPages}; refused with the usual "fare no longer available": ${burst.filter(gone).length}${others(burst).length ? `; other answers: ${tally(others(burst))}` : ""}; new claims on that day: ${claimedAfter.length}; the Worker's own reasons for the refusals: ${tally(burstWhy) || "none logged"}; the diary did not change between the offer and the burst (version ${versionBefore} → ${versionAfter}); answered by ${places(burst)}`,
+          confirmed && burstPages === 0 && others(burst).length === 0 && claimedAfter.length === 0 && burstWhy.length > 0 && burstWhy.every(byTheStop) ? "PASS" : "FAIL",
+          `stop HTTP ${stop.status}, confirmed by the ledger: ${stop.json?.central?.stopped === true}; payment pages: ${burstPages}; refused with the usual "fare no longer available": ${burst.filter(gone).length}${others(burst).length ? `; other answers: ${tally(others(burst))}` : ""}; new claims on that day: ${claimedAfter.length}; the Worker's own reasons for the refusals: ${tally(burstWhy) || "none logged"}; diary version ${versionBefore} → ${versionAfter} (the stop closing unpaid discounted pages releases their holds, which moves it); answered by ${places(burst)}`,
         );
 
         // Every location's dashboard shows the stop at once, from the ledger, even where the settings copy lags.
