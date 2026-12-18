@@ -58,6 +58,16 @@ assert.equal(selectUnfinishedCheckouts([base({ createdAt: ago(60 * 30) })], now)
 assert.equal(selectUnfinishedCheckouts([base({ amount: 1 })], now).length, 0, "£1 owner tests skipped");
 assert.equal(selectUnfinishedCheckouts([base({ booking: { tripDate: "2026-10-30" } })], now).length, 0, "Past journeys skipped");
 assert.equal(selectUnfinishedCheckouts([base({ unfinishedAlertSentAt: ago(1) })], now).length, 0, "Alerted once only");
+// Emails failing (staging loop, 15–18 Dec 2026): wait an hour between tries, give up after three.
+const failed = (minAgo: number, failures: number) => ({ ...base({}), unfinishedAlertFailedAt: ago(minAgo), unfinishedAlertFailures: failures });
+assert.equal(selectUnfinishedCheckouts([failed(5, 1)], now).length, 0, "Failed 5 minutes ago: not retried every run");
+assert.equal(selectUnfinishedCheckouts([failed(59, 2)], now).length, 0, "Waits a full hour after a failure");
+assert.equal(selectUnfinishedCheckouts([failed(61, 2)], now).length, 1, "Retried after an hour");
+assert.equal(selectUnfinishedCheckouts([failed(600, 3)], now).length, 0, "Gives up after three failed tries");
+const handlerSrc = readFileSync("workers/addresses/src/unfinished-payment.ts", "utf8");
+assert.match(handlerSrc, /unfinishedAlertFailures: \(a\.unfinishedAlertFailures \?\? 0\) \+ 1/, "Failures are recorded");
+assert.match(handlerSrc, /latest\.unfinishedResumeUrl/, "Retries reuse the first priced link instead of re-pricing");
+console.log("OK  failed alerts back off hourly, stop after three tries, and never re-price on retry");
 assert.equal(
   selectUnfinishedCheckouts([base({ createdAt: ago(20) }), base({ createdAt: ago(12), finalizedAt: ago(8), paymentReference: "TX1" })], now).length,
   0,

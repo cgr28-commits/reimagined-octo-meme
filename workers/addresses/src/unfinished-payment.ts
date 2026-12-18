@@ -105,7 +105,17 @@ export async function processUnfinishedPayments(env: Env, now = new Date()): Pro
       }
       if (paidAlready) continue;
 
-      const link = await resumeLink(env, latest);
+      // A retry reuses the link priced the first time: re-pricing costs paid Google address lookups.
+      let link: { url: string; priceLabel?: string };
+      if (latest.unfinishedResumeUrl) {
+        link = { url: latest.unfinishedResumeUrl, priceLabel: latest.unfinishedResumePriceLabel };
+      } else {
+        link = await resumeLink(env, latest);
+        await patchPendingCheckout(store, latest.checkoutId, {
+          unfinishedResumeUrl: link.url,
+          ...(link.priceLabel ? { unfinishedResumePriceLabel: link.priceLabel } : {}),
+        });
+      }
       const email = String(latest.booking.customerEmail ?? "").trim();
       let customerEmailed = false;
       if (isUsableEmailAddress(email)) {
@@ -136,12 +146,28 @@ export async function processUnfinishedPayments(env: Env, now = new Date()): Pro
         for (const a of attempts) await patchPendingCheckout(store, a.checkoutId, { unfinishedAlertSentAt: stamp });
         result.alerted++;
       } else {
+        // Neither email went: record it so the next try waits an hour, and give up after a few.
+        const stamp = now.toISOString();
+        for (const a of attempts) {
+          await patchPendingCheckout(store, a.checkoutId, {
+            unfinishedAlertFailedAt: stamp,
+            unfinishedAlertFailures: (a.unfinishedAlertFailures ?? 0) + 1,
+          });
+        }
         result.errors++;
       }
       console.log(JSON.stringify({ event: "unfinished_payment_alert", attempts: attempts.length, ownerSent: ownerSent.sent, customerEmailed }));
     } catch (error) {
       result.errors++;
       console.error("Unfinished payment alert failed", error instanceof Error ? error.message : error);
+      // Count a crash as a failed try too, so it backs off instead of repeating every run.
+      const stamp = now.toISOString();
+      for (const a of attempts) {
+        await patchPendingCheckout(store, a.checkoutId, {
+          unfinishedAlertFailedAt: stamp,
+          unfinishedAlertFailures: (a.unfinishedAlertFailures ?? 0) + 1,
+        }).catch(() => null);
+      }
     }
   }
   return result;
