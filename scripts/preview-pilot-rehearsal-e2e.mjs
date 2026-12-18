@@ -625,7 +625,7 @@ async function main() {
   };
   const amendText = (a) => (a ? (a.accepted ? "accepted" : `not accepted (HTTP ${a.status} ${a.reason})`) : "not run");
 
-  const payPage = async (checkoutId, tag, cardNumber) => {
+  const payPage = async (checkoutId, tag, cardNumber, opts = {}) => {
     const { context, seen } = await newContext(browser, server, phoneModel);
     const page = await context.newPage();
     page.setDefaultTimeout(30_000);
@@ -638,6 +638,11 @@ async function main() {
         const text = (await page.locator("main").first().innerText().catch(() => "")).replace(/\s+/g, " ");
         const alert = await page.locator('[role="alert"]').first().innerText().catch(() => "");
         return { ok: false, declined: true, stillOnCardPage: /\/pay\/card\//.test(page.url()), message: (alert || text).slice(0, 160), paymentReference: "" };
+      }
+      if (opts.bespoke) {
+        // An owner-issued quotation returns to its own quotation page, not the website's booking confirmation.
+        await page.waitForURL((u) => !/\/pay\/card\//.test(String(u)), { timeout: 90_000 });
+        return { ok: true, label, paymentReference: "" };
       }
       await page.waitForURL(/booking-confirmed/, { timeout: 90_000 });
       await page.getByRole("heading", { name: /Thank You for Your Booking/i }).waitFor({ timeout: 60_000 });
@@ -1091,11 +1096,13 @@ async function main() {
       need(checkout.status === 200 && /^cs_test_/.test(checkoutId), `checkout HTTP ${checkout.status} ${String(checkout.json?.error ?? "").slice(0, 120)}`);
       const mins = (e) => Math.round((e.endMs - e.startMs) / 60_000);
       const held = (await claimsOn(day)).filter((r) => r.checkoutId === checkoutId && r.stage === "held").sort((a, b) => a.startMs - b.startMs);
-      const paid = await payPage(checkoutId, "owner-quote");
+      const paid = await payPage(checkoutId, "owner-quote", undefined, { bespoke: true });
       need(paid.ok, `payment: ${paid.error}`);
       let confirmed = [];
       for (let i = 0; i < 12 && confirmed.length < held.length; i++) {
         await sleep(5000);
+        // As the quotation page does after payment: ask the Worker to check the payment with Stripe.
+        await api("POST", "/bespoke-quotes/payment-status", { body: { token, checkoutId } });
         const detail = await ownerDetail(reference);
         const ref = detail?.request?.paymentReference ?? detail?.payment?.paymentReference ?? paid.paymentReference;
         confirmed = (await claimsOn(day)).filter((r) => r.stage === "confirmed" && (r.paymentReference === ref || r.checkoutId === checkoutId)).sort((a, b) => a.startMs - b.startMs);
