@@ -69,6 +69,33 @@ try {
     });
     const page = await context.newPage();
     page.on("pageerror", (error) => errors.push(error.message));
+    // Diagnostics only (temporary branch): what the live service answered, and how quickly.
+    // Nothing here changes what counts as a pass. Only this check's own test journey is logged.
+    const liveReplies = [];
+    const stamp = () => new Date().toISOString().slice(11, 23);
+    page.on("response", async (response) => {
+      try {
+        const url = new URL(response.url());
+        const quoteCall = /\/quote\/(calculate|availability)$/.test(url.pathname) && response.request().method() === "POST";
+        const routeCall = /router\.project-osrm\.org$/.test(url.hostname);
+        if (!quoteCall && !routeCall) return;
+        const entry = { at: stamp(), call: quoteCall ? url.pathname : "osrm route", status: response.status(), firstByteMs: Math.round(response.request().timing().responseStart) };
+        liveReplies.push(entry);
+        if (quoteCall) {
+          const body = await response.json().catch(() => null);
+          if (body) Object.assign(entry, { ok: body.ok, reason: body.reason, message: body.message, amount: body.amount, blocked: body.blocked });
+        }
+      } catch { /* diagnostics must never fail the check */ }
+    });
+    page.on("requestfailed", (request) => {
+      try {
+        const url = new URL(request.url());
+        const blockedByThisCheck = !["GET", "OPTIONS", "HEAD"].includes(request.method()) && !READ_ONLY_POSTS.test(url.pathname);
+        if (/workers\.dev$|router\.project-osrm\.org$/.test(url.hostname) && !blockedByThisCheck) {
+          liveReplies.push({ at: stamp(), call: `${url.hostname}${url.pathname.slice(0, 40)}`, failed: request.failure()?.errorText ?? "failed" });
+        }
+      } catch { /* diagnostics must never fail the check */ }
+    });
 
     const size = name === "desktop" ? "desktop" : "compact";
     const selector = size === "desktop" ? "[data-desktop-benefits-list] strong" : "[data-d2-benefits] li > span";
@@ -144,7 +171,19 @@ try {
       await setQuoteCount(page, "suitcases", 2);
       await page.getByRole("button", { name: /Get My Fixed Price/ }).last().click();
       const fare = page.locator('[data-quote-fare-status="ready"]');
-      await fare.waitFor({ state: "attached", timeout: 45000 });
+      const repliesBefore = liveReplies.length;
+      const clickedAt = Date.now();
+      await fare.waitFor({ state: "attached", timeout: 45000 }).catch(async (error) => {
+        const shown = await page.locator("[data-quote-fare-status]").evaluateAll((all) => all.map((e) => `${e.getAttribute("data-quote-fare-status")}: ${e.textContent.trim().slice(0, 140)}`)).catch(() => []);
+        const alerts = await page.locator('[role="alert"], [aria-live="assertive"], [aria-invalid="true"]').evaluateAll((all) => all.filter((e) => e.getClientRects().length).map((e) => `${e.id || e.tagName}: ${e.textContent.trim().slice(0, 140)}`)).catch(() => []);
+        console.log(`DIAGNOSTIC ${name} quote ${direction}: no price after 45s. Price area shows: ${JSON.stringify(shown)}`);
+        console.log(`DIAGNOSTIC ${name} quote ${direction}: messages on the page: ${JSON.stringify(alerts)}`);
+        console.log(`DIAGNOSTIC ${name} quote ${direction}: live replies since the click: ${JSON.stringify(liveReplies.slice(repliesBefore))}`);
+        console.log(`DIAGNOSTIC ${name} quote ${direction}: price requests sent: ${quotes.length - before}`);
+        await page.screenshot({ path: `${output}/${name}-quote-${direction.split(" ")[0]}-timeout.png`, fullPage: true }).catch(() => {});
+        throw error;
+      });
+      if (live) console.log(`INFO ${name} quote ${direction}: price shown ${Date.now() - clickedAt} ms after the click; live replies: ${JSON.stringify(liveReplies.slice(repliesBefore))}`);
       const price = (await fare.textContent()).trim();
       assert.match(price, /^£\d+(\.\d{2})?$/);
       const sent = quotes.slice(before);
