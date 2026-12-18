@@ -234,7 +234,62 @@ try {
     ok(`${tab} panel`);
   }
 
-  // 3. Sizes.
+  // 3. The recommended fare and its explanation carried into the quotation, then the email preview. Never sent.
+  for (const [name, device] of [["iPhone 15", phone], ["laptop 1280", { viewport: { width: 1280, height: 800 } }]]) {
+    const { context, page, card } = await open(device, "events");
+    await page.getByText("Boxing Day Races").first().click();
+    await card.getByText("No fare yet").waitFor();
+    await card.locator("select[id$=-vehicle]").selectOption("saloon");
+    await card.locator("input[id$=-suitcases]").fill("2");
+    await card.getByRole("button", { name: "Work out the fare" }).click();
+    await card.getByText("How it was worked out").waitFor();
+    const form = page.locator("[data-quotation-form]");
+    const from = form.locator("[data-from-recommendation]");
+    await from.getByText(/^Recommended fare/).first().waitFor();
+    const fare = (await from.locator("strong").first().innerText()).trim();
+    const message = form.getByLabel("Message to customer (optional, they will see this)");
+    await message.fill("Thank you for choosing us.");
+    await from.getByRole("button", { name: "Use recommended fare" }).click();
+    assert.equal(`£${Number(await form.getByLabel("Quotation price (£)").inputValue()).toFixed(2)}`, fare, "the recommended fare, as shown");
+    await from.getByRole("button", { name: "Add suggested explanation to my message" }).click();
+    const text = await message.inputValue();
+    assert.ok(text.startsWith("Thank you for choosing us.\n\n") && /Boxing Day/.test(text), "his own words first, then the explanation");
+    assert.ok(!/%|£/.test(text.slice(27)), "no figures in the explanation");
+    await look(page, "quotation form", name);
+    await form.screenshot({ path: `${out}/q1-form-${name.replace(/\W+/g, "-").toLowerCase()}.png` });
+    await form.getByRole("button", { name: "Preview email" }).click();
+    const preview = form.locator("[data-quotation-preview]");
+    await preview.locator("iframe").waitFor();
+    const email = await preview.locator("iframe").contentFrame().locator("body").innerText();
+    assert.ok(email.includes(fare) && /Boxing Day/.test(email) && email.includes("Thank you for choosing us."), "the email has his price and message");
+    assert.ok(await preview.getByRole("button", { name: `Send quotation of ${fare}` }).isVisible());
+    // Email images come from the live site, which this review never contacts, so they show as missing here.
+    // check-smart-quote-quotation.ts checks every image address is one of the site's own published files.
+    await look(page, "email preview", name);
+    await preview.screenshot({ path: `${out}/q2-preview-${name.replace(/\W+/g, "-").toLowerCase()}.png` });
+    // His own price: the preview goes, and the explanation must be confirmed before it can come back.
+    await form.getByLabel("Quotation price (£)").fill(String(Number(fare.slice(1)) + 20));
+    await preview.waitFor({ state: "detached", timeout: 5_000 }); // changing the price closes the preview
+    assert.equal(await form.getByRole("button", { name: "Preview email" }).isDisabled(), true);
+    await form.getByText("Tick if it still applies at your price").click();
+    assert.equal(await form.getByRole("button", { name: "Preview email" }).isDisabled(), false);
+    await form.getByRole("button", { name: "Remove the explanation" }).click();
+    assert.equal(await message.inputValue(), "Thank you for choosing us.", "removing it leaves his own words");
+    // The preview always shows the latest price and message.
+    const own = `£${(Number(fare.slice(1)) + 20).toFixed(2)}`;
+    await form.getByRole("button", { name: "Preview email" }).click();
+    await preview.locator("iframe").waitFor();
+    const latest = await preview.locator("iframe").contentFrame().locator("body").innerText();
+    assert.ok(latest.includes(own) && !latest.includes(fare) && !/festive pricing/.test(latest), `the latest price and message, not the earlier ones: ${latest.slice(0, 400)}`);
+    assert.ok(await preview.getByRole("button", { name: `Send quotation of ${own}` }).isVisible());
+    await message.fill("Thank you for choosing us. See you soon.");
+    await preview.waitFor({ state: "detached", timeout: 5_000 }); // any edit closes it again
+    if (name === "iPhone 15") await form.screenshot({ path: `${out}/q3-own-price-iphone-15.png` });
+    await context.close();
+    ok(`${name}: recommended fare and explanation into the quotation, preview, own price; nothing sent`);
+  }
+
+  // 4. Sizes.
   for (const [name, device] of [
     ["iPhone SE", devices["iPhone SE"]], ["iPhone 15 landscape", devices["iPhone 15 landscape"]], ["iPhone 15 Pro Max", devices["iPhone 15 Pro Max"]],
     ["iPad Mini", devices["iPad Mini"]], ["laptop 1280", { viewport: { width: 1280, height: 800 } }],
@@ -251,7 +306,8 @@ try {
 
   assert.deepEqual(errors, [], "no page errors");
   const asked = [...new Set(await fetch(`${API}/review/log`).then((r) => r.json()))].filter((r) => !r.startsWith("GET ")).sort();
-  assert.deepEqual(asked.filter((r) => !/fare-recommendation/.test(r)), [], "nothing was sent, quoted, charged or changed");
+  // The email preview is read-only too: it runs the send's checks on a copy and saves nothing.
+  assert.deepEqual(asked.filter((r) => !/fare-recommendation|^POST \/owner\/bespoke-quotes\/quote-preview$/.test(r)), [], "nothing was sent, quoted, charged or changed");
   ok("the only requests that could change anything were the private fare ones");
   console.log(`\n${passed} browser checks passed on ${engine}`);
 } catch (error) {

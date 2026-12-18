@@ -20,7 +20,12 @@ import {
   type TapWifiOwnerSettings,
 } from "../shared/tap-wifi";
 import { sequentialDriverJourneyActions } from "../shared/driver-portal-access";
-import { buildGuestWifiInviteEmail, GUEST_WIFI_EMAIL_PARAGRAPHS } from "../shared/tap-wifi-email";
+import {
+  buildGuestWifiInviteEmail,
+  GUEST_WIFI_EMAIL_CHARGING_TEXT,
+  GUEST_WIFI_EMAIL_CHARGING_TITLE,
+  GUEST_WIFI_EMAIL_PARAGRAPHS,
+} from "../shared/tap-wifi-email";
 import type { TrackingJobRecord } from "../shared/tracking";
 import {
   TAP_WIFI_SETTINGS_KEY,
@@ -423,7 +428,23 @@ console.log("\n=== 6c. Email channel: service email through the Email Centre ===
   assert.match(email.html, /href="https:\/\/www\.myairporttaxini\.co\.uk\/tap\/#wifi"/, "button opens the Wi-Fi details");
   assert.match(email.html, /Connect to Guest Wi-Fi/);
   assert.match(email.html, /journey today from Belfast International Airport \(BFS\) to Europa Hotel/);
-  assert.doesNotMatch(email.html + email.text, /review|tip|offer|discount|charg|USB|028 9602|07549/i, "service message only; no business phone numbers");
+  // Owner, 18 Dec 2026: phone charging is now available — one short section directly below the button.
+  // Everything else stays a service message: no reviews, tips, offers or business phone numbers.
+  assert.doesNotMatch(email.html + email.text, /review|tip|offer|discount|USB|028 9602|07549/i, "service message only; no business phone numbers");
+  assert.equal(GUEST_WIFI_EMAIL_CHARGING_TITLE, "Phone Charging Available");
+  assert.equal(GUEST_WIFI_EMAIL_CHARGING_TEXT, "Need to charge your phone during your journey? Just ask your driver for a charging cable to suit your phone.");
+  assert.match(email.text, /Phone Charging Available\nNeed to charge your phone during your journey\? Just ask your driver for a charging cable to suit your phone\./);
+  assert.match(email.html, /Phone Charging Available/);
+  assert.match(email.html, /Need to charge your phone during your journey\? Just ask your driver for a charging cable to suit your phone\./);
+  const order = (s: string, parts: string[]) => parts.map((p) => s.indexOf(p));
+  for (const body of [email.html, email.text]) {
+    const [para, button, charging, closing] = order(body, [GUEST_WIFI_EMAIL_PARAGRAPHS[2], "Connect to Guest Wi-Fi", "Phone Charging Available", "Enjoy your journey!"]);
+    assert.ok(para >= 0 && para < button && button < charging && charging < closing, "Wi-Fi text → button → charging → closing");
+  }
+  assert.equal((email.html.match(/Phone Charging Available/g) ?? []).length, 1, "charging section once");
+  assert.equal((email.html.match(/Connect to Guest Wi-Fi/g) ?? []).length, 1, "one button");
+  assert.doesNotMatch(email.html + email.text, /anker|belkin|ugreen|baseus|amazonbasics|amazon basics|apple|samsung|lightning|usb-?c/i, "no cable brand or connector names");
+  assert.doesNotMatch(email.subject, /charg/i, "subject unchanged");
   assert.doesNotMatch(buildGuestWifiInviteEmail({ customerName: "x@y.com" }).text, /Hi x@y/, "never greets with an email address");
 
   const store = new MemoryKv();
@@ -887,9 +908,15 @@ console.log("\n=== 10. Wiring and exclusions ===");
   assert.match(readFileText("workers/addresses/src/journey-handlers.ts"), /scheduleTapWifiInvite\(env, next\)/);
   assert.match(readFileText("workers/addresses/src/whatsapp-handlers.ts"), /await recordWhatsAppOptOutMessage\(store, phone, message\.text\)/);
   assert.match(readFileText("src/lib/tracking-api.ts"), /start_journey: "Customer collected"/);
-  for (const file of ["src/app/tap/TapWifiCard.tsx", "src/components/OwnerTapWifiSettings.tsx", "shared/tap-wifi.ts", "workers/addresses/src/tap-wifi-invite.ts"]) {
-    assert.doesNotMatch(readFileText(file), /charging|USB-C|charger/i, `${file}: no phone charging references yet`);
+  // Phone charging (owner, 18 Dec 2026) belongs only in the guest Wi-Fi email and its owner preview.
+  // The TAP page, the WhatsApp template (already submitted to Meta) and the scheduler stay unchanged.
+  for (const file of ["src/app/tap/TapWifiCard.tsx", "shared/tap-wifi.ts", "workers/addresses/src/tap-wifi-invite.ts"]) {
+    assert.doesNotMatch(readFileText(file), /charging|USB-C|charger/i, `${file}: no phone charging references`);
   }
+  const preview = readFileText("src/components/OwnerTapWifiSettings.tsx");
+  assert.doesNotMatch(preview.replace(/GUEST_WIFI_EMAIL_CHARGING_(TITLE|TEXT)/g, ""), /charging|USB-C|charger/i, "owner preview uses the email's own wording, nothing else");
+  assert.match(preview, /settings\.invite\.channel === "email" && \(/, "charging shown in the email preview only, not WhatsApp");
+  assert.match(readFileText("shared/tap-wifi-email.ts"), /sectionsAfterButton: \[\{ title: GUEST_WIFI_EMAIL_CHARGING_TITLE/);
   assert.doesNotMatch(readFileText("workers/addresses/src/tap-wifi-invite.ts"), /console\.(log|error)\([^)]*password/i, "never logs the password");
   console.log("OK  cron + journey hook wired; Customer collected label; no charging references; no password logging");
 }

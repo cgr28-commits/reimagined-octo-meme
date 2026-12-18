@@ -5,7 +5,8 @@
  *
  * Owner only, and shown only while the Worker's switch is on. The fare comes from the live website
  * calculator. Saving a price here is a private note: it sends nothing to the customer and does not
- * fill in or change the quotation form below it.
+ * fill in or change the quotation form below it. The form can take the fare and the suggested wording
+ * from here (onView), but only when the owner presses its own buttons.
  */
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import {
@@ -34,6 +35,8 @@ type Props = {
   revision?: string | number;
   /** Lists wait for a tap, so opening a long list doesn't price every request. */
   onDemand?: boolean;
+  /** The fare on screen, or null when there is none (switched off, failed or being worked out again). */
+  onView?: (view: FareRecommendationView | null) => void;
 };
 
 const box = "w-full min-w-0 max-w-full rounded-2xl border border-emerald/40 bg-emerald/[0.06] p-4 text-white";
@@ -64,7 +67,7 @@ const REVIEW: Record<Exclude<FareDecisionState, "none" | "current">, string> = {
   basis_changed: "The recommended total is the same, but a charge or check behind it has changed.",
 };
 
-export default function OwnerFareRecommendation({ ownerKey, source, reference, revision, onDemand = false }: Props) {
+export default function OwnerFareRecommendation({ ownerKey, source, reference, revision, onDemand = false, onView }: Props) {
   const id = useId();
   const [available, setAvailable] = useState(false);
   const [wanted, setWanted] = useState(!onDemand);
@@ -77,9 +80,12 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
   const [ticked, setTicked] = useState<string[]>([]);
   const [saved, setSaved] = useState<string | null>(null);
   const latest = useRef(0);
+  const report = useRef(onView);
+  report.current = onView;
 
   const show = useCallback((next: FareRecommendationView, keepPrice = false) => {
     setView(next);
+    report.current?.(next);
     setDraft(next.overrides);
     setTicked([]);
     if (!keepPrice) {
@@ -99,7 +105,12 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
         const next = await fetchFareRecommendation(ownerKey, { source, reference }, overrides, enquiryDigest);
         if (run === latest.current) show(next);
       } catch (e) {
-        if (run === latest.current) setError(e instanceof Error ? e.message : "Could not work out the fare.");
+        if (run === latest.current) {
+          setError(e instanceof Error ? e.message : "Could not work out the fare.");
+          // Nothing below may go on using a fare that couldn't be worked out again.
+          setView(null);
+          report.current?.(null);
+        }
       } finally {
         if (run === latest.current) setBusy(false);
       }
@@ -116,6 +127,7 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
         // Switched off or no longer allowed: forget the fare, and ignore any answer still on its way.
         latest.current += 1;
         setView(null);
+        report.current?.(null);
         setBusy(false);
         setSaved(null);
       }
@@ -375,7 +387,7 @@ export default function OwnerFareRecommendation({ ownerKey, source, reference, r
             <details className="mt-3 rounded-xl border border-white/15 p-3">
               <summary className="min-h-8 cursor-pointer text-sm font-semibold">Suggested wording for the higher fare</summary>
               <p className="mt-2 whitespace-pre-line text-sm text-white/85">{r.premiumWording}</p>
-              <p className="mt-2 text-xs text-white/60">A suggestion for later. It isn’t sent or added to any quotation.</p>
+              <p className="mt-2 text-xs text-white/60">Nothing is added for you. Use it, or not, in Costs and quotation below.</p>
             </details>
           ) : null}
 

@@ -28,6 +28,8 @@ async function seed() {
     category: "golf", event: undefined, serviceType: undefined,
     golf: { requestType: "several_days", accommodations: [], rounds: [], party: { golfers: 3, otherPassengers: 0, golfBags: 3, suitcases: 3 }, vehiclePreference: "none", phoneRegion: "GB", referral: {}, isTest: true, journeys: [leg(1, "2027-05-10", "11:00", DUB, SD), leg(2, "2027-05-11", "08:00", SD, RP), leg(3, "2027-05-11", "16:00", RP, SD), leg(4, "2027-05-13", "10:00", SD, BFS)] },
   } as never);
+  // Smart Quote → quotation (18 Dec 2026): a Boxing Day trip, so the form has a fare and an explanation to use.
+  request("MATNI-BQ-261216-CCCCCC", "event", { pickupAddress: CH, destinationAddress: "The Mall, Armagh", date: "2026-12-26", time: "11:00", passengers: 2, luggage: "2 suitcases" }, { event: { title: "Boxing Day Races", date: "2026-12-26", venue: "Down Royal" } });
   for (const record of bespoke.values()) await writeBespokeIndexEntry(kv as never, record);
   for (const [id, patch] of [["MATNI-9001", { customerName: "Sample Boxing Day", dropoffLabel: BFS, tripDate: "2026-12-26" }], ["MATNI-9002", { customerName: "Sample City Hall", tripDate: "2026-12-22" }]] as const) {
     job(id, { pickupPlaceId: "a", dropoffPlaceId: "b", ...patch });

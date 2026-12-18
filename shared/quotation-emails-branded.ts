@@ -95,7 +95,8 @@ export function buildQuotationBrandedEmail(record: BespokeQuoteRecord, quoteUrl:
     status: { text: "Quotation · awaiting acceptance", tone: "warn" },
     paragraphs: [
       `Thank you for your request. We can offer this journey for ${amount}.`,
-      ...(message ? [message] : []),
+      // The owner's blank lines start a new paragraph, as he typed them (18 Dec 2026).
+      ...(message ? message.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean) : []),
       `This quotation is valid until ${expires}.`,
     ],
     journeys: { title: journeys.length > 1 ? "Your journeys" : "Your journey", items: journeys },
