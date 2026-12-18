@@ -75,6 +75,10 @@ export const DRIVER_JOB_WHITELIST = [
   "updatedAt",
   "onTheWayNotificationStatus",
   "arrivalNotificationStatus",
+  // Guest Wi-Fi (issue #1233): true/false only — whether this driver gets Customer collected
+  // after Arrived. Worked out on the server from the owner's eligible driver profile; no customer
+  // or business data. Without it the driver dashboard never shows the button.
+  "customerCollectedStep",
 ] as const;
 
 export type DriverJobWhitelistKey = (typeof DRIVER_JOB_WHITELIST)[number];
