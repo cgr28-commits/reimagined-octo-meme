@@ -163,6 +163,18 @@ export function tapWifiCollectedStepEnabled(
 }
 
 /**
+ * The `customerCollectedStep` flag for a driver job response (issue #1233). Settings that could
+ * not be read count as off. Uses the tracking job's own assignment, the same record the Worker
+ * checks before it accepts Customer collected, so the button and the server always agree.
+ */
+export function tapWifiCustomerCollectedFlag(
+  settings: Pick<TapWifiOwnerSettings, "enabled" | "invite"> | null | undefined,
+  job: { assignedDriverProfileKey?: string | null; assignmentStatus?: string | null },
+): boolean {
+  return settings ? tapWifiCollectedStepEnabled(settings, job) : false;
+}
+
+/**
  * Owner (13 Dec 2026): the Guest Wi-Fi master switch overrides the invitation switch.
  * With Guest Wi-Fi off, nothing is scheduled or sent, whatever the invitation switch says.
  */
