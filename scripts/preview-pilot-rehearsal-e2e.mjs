@@ -937,9 +937,9 @@ async function main() {
         const out = rows.find((x) => x.leg === "outbound");
         const back = rows.find((x) => x.leg === "return");
         const moved = held.length === 2 && now.length === 2 ? mins(now[1]) - mins(held[1]) : null;
-        const direction = moved === null ? "could not compare" : moved > 0 ? `the checkout estimate was ${moved} min too SHORT and was lengthened` : moved < 0 ? `the checkout estimate was ${-moved} min too LONG and was shortened` : "the checkout estimate equalled the measured time";
+        const direction = moved === null ? "could not compare" : moved > 0 ? `the return's checkout estimate was ${moved} min too SHORT and was lengthened at payment` : moved < 0 ? `the return's checkout estimate was ${-moved} min too LONG and was shortened at payment` : "on staging the return's measured time equalled its checkout estimate, so there was nothing to correct on this booking";
         record(
-          "Return booking (Lisburn ⇄ Newry): once paid, each leg's reservation is exactly the booking's own road time; the return leg's checkout estimate is replaced by its measured time",
+          "Return booking (Lisburn ⇄ Newry): once paid, each leg's reservation is exactly the booking's own stored road time (the return leg has its own measured time)",
           held.length === 2 && now.length === 2 && rows.length === 2 && rows.every((x) => x.verdict === "ok") && back?.source === "stored" ? "PASS" : "FAIL",
           `outbound: held ${mins(held[0])} min → confirmed ${mins(now[0])} min; ${row(out)} | return: held ${mins(held[1])} min → confirmed ${mins(now[1])} min; ${row(back)} | ${direction}`,
         );
@@ -957,21 +957,24 @@ async function main() {
         await sleep(3000);
         const e0 = (await confirmedOf(day, paidB.paymentReference))[0];
         const r0 = (await auditRows(paidB.paymentReference))[0];
-        const FAR = await findPlace("O'Connell Street Dublin", /Dublin/i);
+        // The same lookup the pilot steps use, so it is known to work on staging.
+        const FAR = await findPlace("Dublin Airport", /Dublin Airport/i);
         const edit = (dropoffLabel) => api("POST", "/paid-bookings/edit", { owner: true, body: { paymentReference: paidB.paymentReference, dropoffLabel, keepAgreedFare: true } });
         const longer = await edit(FAR.label);
         await sleep(3500);
         const e1 = (await confirmedOf(day, paidB.paymentReference))[0];
         const r1 = (await auditRows(paidB.paymentReference))[0];
         record(
-          "A journey that becomes LONGER after payment (owner changes the drop-off from Newry to Dublin, same pickup time): the reservation grows to the new road time, so the drive is not under-protected",
+          "A journey that becomes LONGER after payment (owner changes the drop-off from Newry to Dublin Airport, same pickup time): the reservation grows to the booking's new journey time, so the drive is not under-protected",
           longer.status === 200 && e0 && e1 && mins(e1) > mins(e0) && r1?.verdict === "ok" ? "PASS" : "FAIL",
           `edit HTTP ${longer.status}${longer.status === 200 ? "" : ` ${String(longer.json?.error ?? "").slice(0, 120)}`}; reservation ${mins(e0)} min → ${mins(e1)} min; before: ${row(r0)}; after: ${row(r1)}`,
         );
         // The added time is protected in practice: a booking that would have fitted beside the short drive is refused.
         const d0 = Number(r0?.protectedJourneyMinutes);
         const d1 = Number(r1?.protectedJourneyMinutes);
-        const rivalTime = Number.isFinite(d0) && Number.isFinite(d1) && d1 - d0 >= 20 ? hhmmOf(10 * 60 + Math.round(d0) + 60 + Math.min(40, Math.floor((d1 - d0) / 2))) : null;
+        // A time inside the longer drive's reservation and well clear of the shorter one (when the two differ
+        // enough, late enough for the car to be back in Lisburn after the shorter drive).
+        const rivalTime = Number.isFinite(d0) && Number.isFinite(d1) && d1 - d0 >= 20 ? hhmmOf(10 * 60 + (d1 >= 2 * d0 + 5 ? Math.round(2 * d0) + 50 : Math.round(d0) + 60 + Math.min(40, Math.floor((d1 - d0) / 2)))) : null;
         if (rivalTime) {
           const rival = await openPage(day, rivalTime, "LEN-rival-1");
           record(`The added time is protected: another Lisburn → Newry booking at ${rivalTime} (inside the longer drive, clear of the shorter one) gets no payment page`, noPage(rival) ? "PASS" : "FAIL", describe(rival));
@@ -981,7 +984,7 @@ async function main() {
         const e2 = (await confirmedOf(day, paidB.paymentReference))[0];
         const r2 = (await auditRows(paidB.paymentReference))[0];
         record(
-          "A journey that becomes SHORTER (drop-off changed back to Newry): the reservation shrinks to the new road time, so no time is blocked for nothing",
+          "A journey that becomes SHORTER (drop-off changed back to Newry): the reservation shrinks to the booking's new journey time, so no time is blocked for nothing",
           shorter.status === 200 && e1 && e2 && mins(e2) < mins(e1) && r2?.verdict === "ok" ? "PASS" : "FAIL",
           `edit HTTP ${shorter.status}${shorter.status === 200 ? "" : ` ${String(shorter.json?.error ?? "").slice(0, 120)}`}; reservation ${mins(e1)} min → ${mins(e2)} min; after: ${row(r2)}`,
         );
