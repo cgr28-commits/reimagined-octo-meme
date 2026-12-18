@@ -873,16 +873,27 @@ async function journeysCopy(store: KVNamespace | undefined): Promise<JourneysDoc
  * copy only when there is no ledger binding, or, for reading, when the ledger cannot be reached
  * (`fromLedger: false`): a reader then sees what it saw before this change.
  */
+/** A read of the journeys from the ledger that takes longer than this falls back to the copy. */
+export const JOURNEYS_READ_TIMEOUT_MS = 2500;
+/** A change not confirmed by the ledger within this is reported as not confirmed (it may still land). */
+export const JOURNEYS_WRITE_TIMEOUT_MS = 8000;
+
 export async function readManualJourneys(env: StoreEnv): Promise<JourneysDoc & { fromLedger: boolean }> {
   if (!env.BOOKING_RESERVATIONS) return { ...(await journeysCopy(env.TRACKING_STORE)), fromLedger: false };
-  try {
-    const ledger = reservationLedger(env.BOOKING_RESERVATIONS);
+  const fromLedger = async (): Promise<JourneysDoc | null> => {
+    const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
     let r = await ledger.journeysGet();
     if (!r.ok) r = await ledger.journeysGet(await journeysCopy(env.TRACKING_STORE));
-    if (r.ok) return { version: r.version, items: r.items, fromLedger: true };
-  } catch {
-    // fall through to the copy
-  }
+    return r.ok ? { version: r.version, items: r.items } : null;
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), JOURNEYS_READ_TIMEOUT_MS);
+  });
+  const doc = await Promise.race([fromLedger().catch(() => null), late]);
+  if (timer) clearTimeout(timer);
+  if (doc) return { ...doc, fromLedger: true };
+  // A reader (the diary, an offer) is never held up by the ledger: it sees the copy instead.
   return { ...(await journeysCopy(env.TRACKING_STORE)), fromLedger: false };
 }
 
@@ -902,10 +913,18 @@ export async function changeManualJourneys(env: StoreEnv, change: JourneysChange
   }
   try {
     const ledger = reservationLedger(env.BOOKING_RESERVATIONS);
-    let r = await ledger.journeysChange(change, ifVersion);
-    if (!r.ok && r.code === "needs_seed") r = await ledger.journeysChange(change, ifVersion, await journeysCopy(store));
-    if (!r.ok && r.code === "needs_seed") return null;
-    const res = r as JourneysChangeResult;
+    const apply = async () => {
+      let r = await ledger.journeysChange(change, ifVersion);
+      if (!r.ok && r.code === "needs_seed") r = await ledger.journeysChange(change, ifVersion, await journeysCopy(store));
+      return !r.ok && r.code === "needs_seed" ? null : (r as JourneysChangeResult);
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), JOURNEYS_WRITE_TIMEOUT_MS);
+    });
+    const res = await Promise.race([apply(), late]);
+    if (timer) clearTimeout(timer);
+    if (!res) return null;
     // The copy for read-only reports. It can trail the ledger briefly; nothing decides on it.
     if (res.ok) await store?.put(JOURNEYS_COPY_KEY, JSON.stringify({ version: res.version, items: res.items })).catch(() => undefined);
     return res;

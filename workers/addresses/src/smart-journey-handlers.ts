@@ -372,7 +372,8 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
     const { changeManualJourneys } = await import("./booking-reservations-wiring");
     const doc = await readJourneys(env);
     if (request.method === "GET") return { status: 200, body: { version: doc.version, journeys: doc.items } };
-    const unsaved = { status: 503, body: { error: "The diary could not be saved just now. Nothing was changed. Try again in a moment." } };
+    // Not confirmed: the ledger did not answer (or not in time). Said honestly: a slow change may still land.
+    const unsaved = { status: 503, body: { error: "The change could not be confirmed just now. Reload the diary to see whether it was saved before trying again." } };
     const ifVersion = body.ifVersion === undefined || body.ifVersion === null || body.ifVersion === "" ? null : Number(body.ifVersion);
     if (request.method === "POST" || request.method === "PUT") {
       const existing = request.method === "PUT" ? doc.items.find((j) => j.id === String(body.id ?? "")) ?? null : null;
