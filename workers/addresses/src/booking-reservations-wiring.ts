@@ -94,6 +94,36 @@ export async function setDiscountStop(env: ReservationsEnv, stopped: boolean, no
 }
 
 /** Reads the stop from the ledger. Null means it could not be verified: discounted checkouts are then refused. */
+/** Tests only: stands in for Stripe when discounted pages are closed. */
+let discountPageOpsForTests: PageOps | undefined;
+export function setDiscountPageOpsForTests(ops: PageOps | undefined): void {
+  discountPageOpsForTests = ops;
+}
+
+/**
+ * The emergency stop also closes every UNPAID discounted (Smart Journey) payment page (owner decision,
+ * 18 Dec 2026). A page being paid at that instant, or already paid, is honoured; ordinary pages and confirmed
+ * bookings are never touched. Null if the ledger could not be read (the stop itself still stands).
+ */
+export async function closeDiscountedPages(env: ReservationsEnv, nowMs = Date.now(), log: Log = defaultLog): Promise<CloseOutcome | null> {
+  if (!env.BOOKING_RESERVATIONS) return null;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS);
+  try {
+    const listed = await ledger.list(nowMs - 2 * 86_400_000, nowMs + 400 * 86_400_000);
+    const pages = listed.reservations
+      .filter((r) => r.kind === "smart_journey" && r.stage === "held")
+      .map((r) => ({ id: r.id, checkoutId: r.checkoutId ?? null }));
+    const release = async (id: string) =>
+      ((await ledger.release({ id }, "Smart Journey emergency stop: unpaid page closed", { onlyIfHeld: true }).catch(() => null)) as { ok?: boolean } | null)?.ok === true;
+    const out = await closeUnpaidPages(pages, release, { ops: discountPageOpsForTests, log });
+    if (pages.length) log(`emergency stop: discounted pages closed ${out.closed}, already paid ${out.alreadyPaid} (honoured), not closed ${out.failed}, holds without a page released ${out.noPage}`);
+    return out;
+  } catch (error) {
+    log(`emergency stop: discounted pages could not be listed: ${error instanceof Error ? error.message : error}`);
+    return null;
+  }
+}
+
 export async function readDiscountStop(env: ReservationsEnv): Promise<{ stopped: boolean; atMs: number | null } | null> {
   if (!env.BOOKING_RESERVATIONS) return null;
   try {
@@ -235,15 +265,22 @@ export async function withMeasuredRoadTime(
 }
 
 /** The payment page exists: tie the hold to it (it lasts while payable + 15 minutes). */
-export async function attachCheckout(env: ReservationsEnv, outcome: ReserveOutcome, checkoutId: string, payableUntilMs: number | null, log: Log = defaultLog): Promise<void> {
-  if (!outcome.ok || !outcome.keys.length) return;
+/** False if a hold could not take the page (it was released meanwhile, e.g. by the emergency stop). */
+export async function attachCheckout(env: ReservationsEnv, outcome: ReserveOutcome, checkoutId: string, payableUntilMs: number | null, log: Log = defaultLog): Promise<boolean> {
+  if (!outcome.ok || !outcome.keys.length) return true;
+  let allAttached = true;
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
   // Shadow: the hold keeps the length it was made with (the 30-minute page plus grace that
   // enforcement would give it), whatever the real page's lifetime. See "Shadow timing" above.
   const until = outcome.mode === "shadow" ? null : payableUntilMs;
   for (const key of outcome.keys) {
-    await ledger.attach({ idempotencyKey: key }, checkoutId, until).catch((e) => log(`attach ${key}: ${e instanceof Error ? e.message : e}`));
+    const r = (await ledger.attach({ idempotencyKey: key }, checkoutId, until).catch((e) => {
+      log(`attach ${key}: ${e instanceof Error ? e.message : e}`);
+      return null;
+    })) as { ok?: boolean } | null;
+    if (r && r.ok === false) allAttached = false;
   }
+  return allAttached;
 }
 
 /** No payment page after all (creation failed, replaced or closed): free the time. */

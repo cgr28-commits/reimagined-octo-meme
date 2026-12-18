@@ -32,7 +32,8 @@ import {
   type CorridorPilotSettings,
 } from "../shared/smart-journey-corridor";
 import { listPaidBookingsForTripRange } from "./paid-booking-store";
-import { readDiscountStop, setDiscountStop, type ReservationsEnv } from "./booking-reservations-wiring";
+import { closeDiscountedPages, readDiscountStop, setDiscountStop, type ReservationsEnv } from "./booking-reservations-wiring";
+import type { CloseOutcome } from "./close-unpaid-pages";
 
 export const PILOT_KEY = "smart-journey:pilot:belfast-dublin:v1";
 const EVENTS_PREFIX = "smart-journey:pilot:offer:";
@@ -206,7 +207,7 @@ export async function handleOwnerCorridorPilot(
   request: Request,
   env: Env,
   path: "settings" | "stop" | "report",
-  deps: { now?: () => Date; offersLive?: () => Promise<boolean>; stop?: PilotStopStore } = {},
+  deps: { now?: () => Date; offersLive?: () => Promise<boolean>; stop?: PilotStopStore; closePages?: () => Promise<CloseOutcome | null> } = {},
 ): Promise<{ status: number; body: unknown }> {
   if (!ownerAuthorized(request, env)) return { status: 401, body: { error: "Unauthorized" } };
   const store = env.TRACKING_STORE;
@@ -255,6 +256,14 @@ export async function handleOwnerCorridorPilot(
         },
       };
     }
+    // Every unpaid discounted page is closed too (owner decision, 18 Dec 2026). Pages being paid or paid are
+    // honoured. Ordinary pages and confirmed bookings are never touched. A lift closes nothing.
+    const pagesClosed = stopping ? await (deps.closePages ?? (() => closeDiscountedPages(env as ReservationsEnv)))().catch(() => null) : null;
+    const pagesOut = stopping
+      ? pagesClosed
+        ? { checked: true, closed: pagesClosed.closed + pagesClosed.noPage, beingPaid: pagesClosed.alreadyPaid, notClosed: pagesClosed.failed }
+        : { checked: false }
+      : undefined;
     // The ledger has it: that is what counts. The settings copy follows. If that copy cannot be saved, a confirmed
     // stop is still reported as confirmed; a lift is reported as failed so the owner presses it again.
     const next = { ...current, emergencyStop: stopping };
@@ -263,7 +272,7 @@ export async function handleOwnerCorridorPilot(
     // it is switched on.
     const live = liveWith(saved, central);
     const offersSwitchedOn = live && deps.offersLive ? await deps.offersLive() : false;
-    return { status: 200, body: { ok: true, settings: saved, live, pilotLive: live, offersLive: offersSwitchedOn && live, central: centralOut(central, saved) } };
+    return { status: 200, body: { ok: true, settings: saved, live, pilotLive: live, offersLive: offersSwitchedOn && live, central: centralOut(central, saved), ...(pagesOut ? { unpaidDiscountedPages: pagesOut } : {}) } };
   }
 
   if (request.method === "GET") {
