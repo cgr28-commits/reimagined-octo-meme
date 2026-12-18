@@ -66,7 +66,7 @@ assert.equal(selectUnfinishedCheckouts([failed(61, 2)], now).length, 1, "Retried
 assert.equal(selectUnfinishedCheckouts([failed(600, 3)], now).length, 0, "Gives up after three failed tries");
 const handlerSrc = readFileSync("workers/addresses/src/unfinished-payment.ts", "utf8");
 assert.match(handlerSrc, /unfinishedAlertFailures: \(a\.unfinishedAlertFailures \?\? 0\) \+ 1/, "Failures are recorded");
-assert.match(handlerSrc, /latest\.unfinishedResumeUrl/, "Retries reuse the first priced link instead of re-pricing");
+assert.match(handlerSrc, /reusableResumeLink\(latest, now\)/, "Retries reuse the first priced link instead of re-pricing");
 console.log("OK  failed alerts back off hourly, stop after three tries, and never re-price on retry");
 assert.equal(
   selectUnfinishedCheckouts([base({ createdAt: ago(20) }), base({ createdAt: ago(12), finalizedAt: ago(8), paymentReference: "TX1" })], now).length,

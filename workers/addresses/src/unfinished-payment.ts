@@ -14,7 +14,7 @@ import {
   selectUnfinishedCheckouts,
 } from "../shared/unfinished-payment";
 import type { MainQuoteEnv } from "./main-quote-pricing";
-import { listRecentPendingCheckouts, patchPendingCheckout, type PendingCheckoutRecord } from "./pending-checkout-store";
+import { getPendingCheckout, listRecentPendingCheckouts, patchPendingCheckout, type PendingCheckoutRecord } from "./pending-checkout-store";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
 import { trySendOwnerOperationalEmail, trySendResendOnlyCustomerEmail, type WorkerEmailEnv } from "./worker-email";
 
@@ -23,6 +23,8 @@ type Env = WorkerEmailEnv & {
   SUMUP_API_KEY?: string;
   SITE_ORIGIN?: string;
   GOOGLE_PLACES_API_KEY?: string;
+  /** "off" on preview Workers that share the live booking store (env.preview). */
+  UNFINISHED_PAYMENT_ALERTS?: string;
 } & NonNullable<MainQuoteEnv>;
 
 const OWNER_INBOX = "bookings@myairporttaxini.co.uk";
@@ -37,7 +39,22 @@ function hoursUntil(date?: string, time?: string, now = new Date()): number {
 }
 
 /** A link that opens a fixed price for this journey: their own quote link, or a fresh one. */
-async function resumeLink(env: Env, pending: PendingCheckoutRecord): Promise<{ url: string; priceLabel?: string }> {
+type ResumeLink = { url: string; priceLabel?: string; /** Fresh quote links only: when the held price ends. */ expiresAt?: string | null };
+
+/** Reuse a stored link only while it has this long left, so a retry never emails an expired price. */
+export const RESUME_LINK_MIN_REMAINING_MS = 30 * 60 * 1000;
+
+export function reusableResumeLink(
+  pending: Pick<PendingCheckoutRecord, "unfinishedResumeUrl" | "unfinishedResumePriceLabel" | "unfinishedResumeExpiresAt">,
+  now: Date,
+): ResumeLink | null {
+  if (!pending.unfinishedResumeUrl) return null;
+  const expires = pending.unfinishedResumeExpiresAt ? Date.parse(pending.unfinishedResumeExpiresAt) : NaN;
+  if (Number.isFinite(expires) && expires - now.getTime() < RESUME_LINK_MIN_REMAINING_MS) return null;
+  return { url: pending.unfinishedResumeUrl, priceLabel: pending.unfinishedResumePriceLabel };
+}
+
+async function resumeLink(env: Env, pending: PendingCheckoutRecord): Promise<ResumeLink> {
   const origin = site(env);
   if (pending.quickQuoteId) return { url: buildQuickQuoteCustomerUrl(pending.quickQuoteId, origin), priceLabel: `£${pending.amount}` };
   if (pending.savedQuoteToken) return { url: buildSavedQuoteCustomerUrl(pending.savedQuoteToken, origin), priceLabel: `£${pending.amount}` };
@@ -73,7 +90,7 @@ async function resumeLink(env: Env, pending: PendingCheckoutRecord): Promise<{ u
         { ...env, TRACKING_STORE: env.TRACKING_STORE },
         { createdByOwner: false },
       );
-      if (priced.ok) return { url: priced.bookingUrl, priceLabel: priced.record.quotedAmountLabel };
+      if (priced.ok) return { url: priced.bookingUrl, priceLabel: priced.record.quotedAmountLabel, expiresAt: priced.record.expiresAt };
     } catch (error) {
       console.error("Unfinished payment: quick quote failed", error instanceof Error ? error.message : error);
     }
@@ -81,24 +98,56 @@ async function resumeLink(env: Env, pending: PendingCheckoutRecord): Promise<{ u
   return { url: `${origin}/#quote` };
 }
 
-export async function processUnfinishedPayments(env: Env, now = new Date()): Promise<{ alerted: number; customersEmailed: number; errors: number }> {
+/** Overlapping cron runs: a run claims a customer's alert for this long before sending. */
+export const UNFINISHED_ALERT_CLAIM_MS = 10 * 60 * 1000;
+
+/** Swappable for tests; production uses the real senders, SumUp and pricing. */
+export type UnfinishedPaymentDeps = {
+  resumeLink?: (env: Env, pending: PendingCheckoutRecord) => Promise<ResumeLink>;
+  sendCustomer?: typeof trySendResendOnlyCustomerEmail;
+  sendOwner?: typeof trySendOwnerOperationalEmail;
+  getCheckout?: typeof getSumUpCheckout;
+  claimToken?: () => string;
+};
+
+function claimIsLive(claim: string | undefined, now: Date): boolean {
+  const at = Date.parse(String(claim ?? "").split("|")[1] ?? "");
+  return Number.isFinite(at) && now.getTime() - at < UNFINISHED_ALERT_CLAIM_MS;
+}
+
+export async function processUnfinishedPayments(
+  env: Env,
+  now = new Date(),
+  deps: UnfinishedPaymentDeps = {},
+): Promise<{ alerted: number; customersEmailed: number; errors: number }> {
   const result = { alerted: 0, customersEmailed: 0, errors: 0 };
   const store = env.TRACKING_STORE;
   if (!store) return result;
+  if (String(env.UNFINISHED_PAYMENT_ALERTS ?? "").trim().toLowerCase() === "off") return result;
   const records = (await listRecentPendingCheckouts(store, { limit: 80 })).filter(
     (r) => !r.isRefundTest && (r.checkoutKind ?? "booking") === "booking",
   );
   const groups = selectUnfinishedCheckouts(records, now);
   const apiKey = env.SUMUP_API_KEY?.trim() ?? "";
 
+  const sendCustomer = deps.sendCustomer ?? trySendResendOnlyCustomerEmail;
+  const sendOwner = deps.sendOwner ?? trySendOwnerOperationalEmail;
+  const getCheckout = deps.getCheckout ?? getSumUpCheckout;
+
   for (const { latest, attempts } of groups.slice(0, 5)) {
+    // Another run (overlapping cron) is already handling this customer: leave it to that run.
+    if (claimIsLive(latest.unfinishedAlertClaim, now)) continue;
+    const token = `${(deps.claimToken ?? (() => crypto.randomUUID()))()}|${now.toISOString()}`;
+    await patchPendingCheckout(store, latest.checkoutId, { unfinishedAlertClaim: token });
+    const reread = await getPendingCheckout(store, latest.checkoutId);
+    if (reread?.unfinishedAlertClaim !== token || reread?.unfinishedAlertSentAt) continue;
     try {
       // The payment may have gone through without our finalize yet (recovery cron handles that).
       let status: string | undefined;
       let paidAlready = false;
       if (apiKey) {
         for (const attempt of attempts.slice(0, 6)) {
-          const checkout = await getSumUpCheckout(apiKey, attempt.checkoutId).catch(() => null);
+          const checkout = await getCheckout(apiKey, attempt.checkoutId).catch(() => null);
           if (checkout && isSumUpCheckoutPaid(checkout)) paidAlready = true;
           if (attempt === latest) status = checkout ? String(checkout.status ?? "").toUpperCase() : undefined;
         }
@@ -106,21 +155,22 @@ export async function processUnfinishedPayments(env: Env, now = new Date()): Pro
       if (paidAlready) continue;
 
       // A retry reuses the link priced the first time: re-pricing costs paid Google address lookups.
-      let link: { url: string; priceLabel?: string };
-      if (latest.unfinishedResumeUrl) {
-        link = { url: latest.unfinishedResumeUrl, priceLabel: latest.unfinishedResumePriceLabel };
-      } else {
-        link = await resumeLink(env, latest);
+      // Only while the held price still has 30+ minutes left; otherwise price it again (at most 3 tries in all).
+      // Paying through the link re-checks expiry and availability on the server either way.
+      let link: ResumeLink | null = reusableResumeLink(latest, now);
+      if (!link) {
+        link = await (deps.resumeLink ?? resumeLink)(env, latest);
         await patchPendingCheckout(store, latest.checkoutId, {
           unfinishedResumeUrl: link.url,
-          ...(link.priceLabel ? { unfinishedResumePriceLabel: link.priceLabel } : {}),
+          unfinishedResumePriceLabel: link.priceLabel,
+          unfinishedResumeExpiresAt: link.expiresAt ?? undefined,
         });
       }
       const email = String(latest.booking.customerEmail ?? "").trim();
       let customerEmailed = false;
       if (isUsableEmailAddress(email)) {
         const customer = buildCustomerFinishBookingEmail({ checkout: latest, resumeUrl: link.url, priceLabel: link.priceLabel });
-        const sent = await trySendResendOnlyCustomerEmail(env, {
+        const sent = await sendCustomer(env, {
           to: email,
           subject: customer.subject,
           body: customer.text,
@@ -138,7 +188,7 @@ export async function processUnfinishedPayments(env: Env, now = new Date()): Pro
         customerEmailed,
         resumeUrl: link.url,
       });
-      const ownerSent = await trySendOwnerOperationalEmail(env, { to: OWNER_INBOX, subject: owner.subject, body: owner.body });
+      const ownerSent = await sendOwner(env, { to: OWNER_INBOX, subject: owner.subject, body: owner.body });
 
       // Mark every attempt so this customer is alerted once, even if one email failed.
       if (ownerSent.sent || customerEmailed) {

@@ -8,7 +8,10 @@
  * leftover key when that secret is not set.
  */
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const LIVE_KEY = /secrets\.GOOGLE_(PLACES_API|API|MAPS_API)_KEY\b/;
 // Only these deploy the live website and live Worker.
@@ -29,6 +32,32 @@ console.log("OK  no staging or preview workflow uses the live Google key");
 for (const name of ["deploy-bespoke-preview.yml", "deploy-pages-preview.yml", "whatsapp-meta-staging.yml"]) {
   const text = readFileSync(`${dir}/${name}`, "utf8");
   assert.match(text, /secrets\.GOOGLE_PLACES_API_KEY_STAGING/, `${name} uses only the staging key`);
-  assert.match(text, /secret delete GOOGLE_PLACES_API_KEY/, `${name} removes a leftover key when no staging key is set`);
+  assert.match(text, /scripts\/ensure-no-preview-google-key\.sh/, `${name} removes and verifies removal of a leftover key`);
 }
 console.log("OK  previews use only the staging key and remove any leftover Google key");
+
+// The removal script must FAIL SAFE: run it against a fake wrangler in each situation.
+const tmp = mkdtempSync(join(tmpdir(), "gkey-"));
+function run(listOutput: string | null): number {
+  writeFileSync(
+    join(tmp, "npx"),
+    [
+      "#!/usr/bin/env bash",
+      // npx wrangler secret <delete|list> …
+      'if [ "$3" = "delete" ]; then exit 1; fi',
+      listOutput === null ? "exit 1" : `cat <<'JSON'\n${listOutput}\nJSON`,
+    ].join("\n"),
+  );
+  chmodSync(join(tmp, "npx"), 0o755);
+  const r = spawnSync("bash", ["scripts/ensure-no-preview-google-key.sh", "-c", "x.toml"], {
+    env: { ...process.env, PATH: `${tmp}:${process.env.PATH}` },
+    encoding: "utf8",
+  });
+  return r.status ?? -1;
+}
+assert.equal(run('[{"name":"OWNER_ACCESS_KEY","type":"secret_text"}]'), 0, "Key gone: passes");
+assert.equal(run('[{"name":"GOOGLE_PLACES_API_KEY","type":"secret_text"}]'), 1, "Key still there after delete: fails");
+assert.equal(run(null), 1, "Secret list cannot be read: fails");
+assert.equal(run("Not logged in"), 1, "Unreadable secret list: fails");
+assert.equal(run("Fetching secrets...\n[]"), 0, "wrangler banner before the list is tolerated");
+console.log("OK  leftover-key removal is verified by read-back and fails safe (never a silent pass)");

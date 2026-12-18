@@ -197,7 +197,7 @@ jobs:
           put_secret TURNSTILE_SECRET_KEY "1x0000000000000000000000000000000AA"
           put_secret GOOGLE_PLACES_API_KEY "${GOOGLE_PLACES_API_KEY:-}"
           # No staging key: remove any Google key left from older deploys (it was the live one until 18 Dec 2026).
-          if [ -z "${GOOGLE_PLACES_API_KEY:-}" ]; then echo y | npx wrangler secret delete GOOGLE_PLACES_API_KEY -c "$WRANGLER_CONFIG" >/dev/null 2>&1 && echo "secret removed: GOOGLE_PLACES_API_KEY" || true; fi
+          if [ -z "${GOOGLE_PLACES_API_KEY:-}" ]; then bash "$GITHUB_WORKSPACE/scripts/ensure-no-preview-google-key.sh" -c "$WRANGLER_CONFIG"; fi
           put_secret STRIPE_SECRET_KEY "${STRIPE_TEST_SECRET_KEY:-}"
           put_secret STRIPE_PUBLISHABLE_KEY "${STRIPE_TEST_PUBLISHABLE_KEY:-}"
           put_secret STRIPE_WEBHOOK_SECRET "${STRIPE_TEST_WEBHOOK_SECRET:-}"

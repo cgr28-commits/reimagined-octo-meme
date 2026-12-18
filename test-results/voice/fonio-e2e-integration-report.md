@@ -1,6 +1,6 @@
 # Fonio end-to-end integration — PASS / FAIL report
 
-_Generated 2026-12-18T21:45:44.013Z by scripts/check-voice-e2e-integration.ts_
+_Generated 2026-12-18T22:07:07.161Z by scripts/check-voice-e2e-integration.ts_
 
 **Scope:** branch Worker handlers + shared quote/pricing rules + read-only production probes.
 **Not in scope this run:** live Fonio phone call, real SMS carrier delivery, real Stripe charges, production deploy.
