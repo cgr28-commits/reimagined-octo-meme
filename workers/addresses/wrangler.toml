@@ -313,6 +313,9 @@ crons = ["*/5 * * * *", "30 * * * *"]
 name = "reimagined-octo-meme-sa-preview"
 workers_dev = true
 preview_urls = true
+# No schedules, ever: without this line the preview inherits the live [triggers] and runs the live
+# jobs against the shared booking store (found and removed by hand 18 Dec 2026).
+triggers = { crons = [] }
 
 [[env.preview.kv_namespaces]]
 binding = "TRACKING_STORE"

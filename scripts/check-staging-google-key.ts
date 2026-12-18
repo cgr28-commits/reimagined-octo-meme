@@ -13,19 +13,24 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const LIVE_KEY = /secrets\.GOOGLE_(PLACES_API|API|MAPS_API)_KEY\b/;
+// Old secret names: deleted from the repo once the live deploy uses _LIVE, so stale branches find nothing.
+const OLD_KEY = /secrets\.GOOGLE_(PLACES_API|API|MAPS_API)_KEY\b/;
+const LIVE_KEY = /secrets\.GOOGLE_PLACES_API_KEY_LIVE\b/;
 // Only these deploy the live website and live Worker.
 const PRODUCTION = new Set(["deploy-pages.yml", "deploy-worker.yml", "sync-worker-address-secrets.yml"]);
 
 const dir = ".github/workflows";
 const offenders: string[] = [];
 for (const name of readdirSync(dir).filter((f) => /\.ya?ml$/.test(f))) {
-  if (PRODUCTION.has(name)) continue;
   const text = readFileSync(`${dir}/${name}`, "utf8");
   text.split("\n").forEach((line, i) => {
-    if (LIVE_KEY.test(line)) offenders.push(`${name}:${i + 1}`);
+    if (OLD_KEY.test(line)) offenders.push(`${name}:${i + 1} (old secret name)`);
+    if (!PRODUCTION.has(name) && LIVE_KEY.test(line)) offenders.push(`${name}:${i + 1}`);
   });
+  if (PRODUCTION.has(name)) assert.match(text, LIVE_KEY, `${name} reads the live key from GOOGLE_PLACES_API_KEY_LIVE`);
 }
+// The live site must refuse to publish without its key rather than ship with address search broken.
+assert.match(readFileSync(`${dir}/deploy-pages.yml`, "utf8"), /GOOGLE_PLACES_API_KEY_LIVE is not set\. Not publishing[^\n]*\n\s*exit 1/);
 assert.deepEqual(offenders, [], `Live Google key used by a staging/preview workflow: ${offenders.join(", ")}`);
 console.log("OK  no staging or preview workflow uses the live Google key");
 
