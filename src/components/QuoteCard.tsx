@@ -270,6 +270,7 @@ import { useMobileDesign2 } from "@/lib/use-mobile-design2";
 import { useMobileDesign3 } from "@/lib/use-mobile-design3";
 import QuoteCheckoutSummary from "@/components/QuoteCheckoutSummary";
 import FestivePricingNotice from "@/components/FestivePricingNotice";
+import { holidayPricingNotices } from "@/lib/festive-pricing-notice";
 import {
   BookWithConfidence,
   FixedPriceAssurance,
@@ -9588,6 +9589,15 @@ function QuoteCard({
         // Owner decision (14 Nov 2026): the request-only 7 Seater shows no "From £…" price.
         desktopRequestPrices={{}}
         desktopTopNotice={<EventDemandNotice addresses={[pickupAddress, dropoffAddress]} dropoff={dropoffAddress} dates={[tripDate, returnJourney ? returnDate : undefined]} tripDate={tripDate} tripTime={tripTime} fareGbp={pricedFare?.totalGbp ?? null} />}
+        // Phones and tablets (below 1200px, homepage): the holiday notice directly under the selected
+        // vehicle card and its price. Only the selected card renders it, so it shows once. Desktop keeps
+        // it in the result panel under the total (holidayNote), so there is no second copy.
+        selectedFooter={
+          design2Home && liveQuote && !isVehiclePersonalQuote && !appliedPersonalQuote && testChargeAmount === null &&
+          !authoritativeQuoteFailed && holidayPricingNotices({ outboundDate: tripDate, returnJourney, returnDate }).length ? (
+            <FestivePricingNotice tone="light" outboundDate={tripDate} returnJourney={returnJourney} returnDate={returnDate} />
+          ) : null
+        }
       />
       </>
     );
@@ -10823,13 +10833,6 @@ function QuoteCard({
                       <PromoQuoteBanner config={promoConfig} className="mt-3" />
                     ) : null}
                     {renderDesktopMeetGreetUpgrades()}
-                    {design2Home && showInstantQuoteResultCard && liveQuote && !isVehiclePersonalQuote && !appliedPersonalQuote && testChargeAmount === null && !authoritativeQuoteFailed ? (
-                      /* Design 3 phones and tablets: the fare is on the vehicle cards (the result card is
-                         hidden), so the holiday notice sits directly under them. Shown by its stylesheet. */
-                      <div className="hidden" data-d3-holiday-notice>
-                        <FestivePricingNotice tone="light" outboundDate={tripDate} returnJourney={returnJourney} returnDate={returnDate} />
-                      </div>
-                    ) : null}
                     {design2Home ? (
                       /* Design 3 (?mobile=d3) only, shown by its stylesheet: what the fare includes,
                          with the waiting time that applies to this pickup. */

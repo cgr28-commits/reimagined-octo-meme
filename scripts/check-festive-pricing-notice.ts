@@ -279,12 +279,16 @@ check("D. QuoteCard: display-only notices under every fare layout and a reminder
   const showcase = readFileSync("src/components/QuoteResultShowcase.tsx", "utf8");
   assert.ok(showcase.indexOf("{holidayNote}") > showcase.indexOf("data-quote-result-price"), "rendered after the price");
   assert.ok(showcase.indexOf("{holidayNote}") < showcase.indexOf("data-quote-result-main-action"), "before the book button");
-  // 3. Design 3 phones and tablets: block straight after the vehicle prices, ordered before "what's included".
-  assert.match(src, /<div className="hidden" data-d3-holiday-notice>\s*<FestivePricingNotice tone="light"/);
-  assert.ok(src.indexOf("data-d3-holiday-notice") < src.indexOf("<ul className=\"hidden\" data-d3-included>"));
+  // 3. Phones and tablets (below 1200px): straight under the selected vehicle card, via its selectedFooter slot,
+  // which only the selected card renders (shown once, follows a change of vehicle). Nothing is passed on
+  // ordinary dates, so no empty box appears.
+  assert.match(src, /selectedFooter=\{\s*design2Home && liveQuote && !isVehiclePersonalQuote && !appliedPersonalQuote && testChargeAmount === null &&\s*!authoritativeQuoteFailed && holidayPricingNotices\(\{ outboundDate: tripDate, returnJourney, returnDate \}\)\.length \? \(\s*<FestivePricingNotice tone="light"/);
+  assert.ok(!src.includes("data-d3-holiday-notice"), "no second copy below the vehicle list");
+  const cats = readFileSync("src/components/QuoteVehicleCategories.tsx", "utf8");
+  assert.match(cats, /\{isSelected && selectedFooter \? \(\s*<div data-vehicle-selected-footer>\{selectedFooter\}<\/div>/);
   const css = readFileSync("src/app/globals.css", "utf8") + readFileSync("src/app/mobile-quote-results-compact.css", "utf8");
-  assert.match(css, /\[data-d3-holiday-notice\]:has\(\[data-festive-pricing-notice\]\) \{ display: block !important;/);
-  assert.match(css, /#quote-results-summary > \[data-d3-holiday-notice\] \{ order: 3; \}/);
+  assert.match(css, /html\[data-mobile-d3\] \[data-vehicle-selected-footer\]:has\(\[data-festive-pricing-notice\]\) \{/);
+  assert.ok(!css.includes("data-d3-holiday-notice"));
   // Desktop 1200px+: the result panel is navy there, so the notice switches to white text.
   assert.match(css, /\[data-quote-result-card\] \[data-festive-pricing-notice\] p \{ color: rgba\(255, 255, 255, 0\.78\) !important; \}/);
   // 4. Booking summary: the one-line reminder.
