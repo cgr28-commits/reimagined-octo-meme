@@ -36,6 +36,11 @@ import { allWhatsAppTemplateDefinitions } from "../workers/addresses/src/whatsap
 import { handleTapPublicRequest } from "../workers/addresses/src/tap-handlers";
 import { handleJourneyTransitionRequest } from "../workers/addresses/src/journey-handlers";
 import { createDriverPortalLink, exchangeDriverPortalLink } from "../workers/addresses/src/driver-portal-session";
+import { handleDriverJobsRequest } from "../workers/addresses/src/tracking-handlers";
+import { enrichDriverJob } from "../workers/addresses/src/driver-booking-handlers";
+import { reindexTrackingJobDate, saveTrackingJob } from "../workers/addresses/src/tracking-store";
+import { assertNoDriverForbiddenFields, sanitizeDriverJobForRole } from "../shared/driver-job-sanitize";
+import { JOURNEY_ACTION_LABELS } from "../src/lib/tracking-api";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -214,9 +219,12 @@ console.log("\n=== 2. Eligibility by permanent profile key, not name ===");
   assert.equal(tapWifiCollectedStepEnabled(s, { assignedDriverProfileKey: "colin-2", assignmentStatus: "accepted" }), false, "same name, different ID");
   assert.equal(tapWifiCollectedStepEnabled(s, { assignedDriverProfileKey: COLIN, assignmentStatus: "pending" }), false, "not accepted");
   assert.equal(tapWifiCollectedStepEnabled(s, { assignedDriverProfileKey: undefined, assignmentStatus: "unassigned" }), false, "unassigned");
-  assert.equal(tapWifiCollectedStepEnabled({ ...s, invite: { ...s.invite, enabled: false } }, { assignedDriverProfileKey: COLIN, assignmentStatus: "accepted" }), false);
-  // Master switch overrides the invitation switch: Guest Wi-Fi off → no Customer collected step either.
-  assert.equal(tapWifiCollectedStepEnabled({ ...s, enabled: false }, { assignedDriverProfileKey: COLIN, assignmentStatus: "accepted" }), false);
+  // Owner, 18 Dec 2026 (#1233): Customer collected no longer depends on the switches.
+  assert.equal(tapWifiCollectedStepEnabled({ ...s, invite: { ...s.invite, enabled: false } }, { assignedDriverProfileKey: COLIN, assignmentStatus: "accepted" }), true, "invitations off: step still offered");
+  assert.equal(tapWifiCollectedStepEnabled({ ...s, enabled: false }, { assignedDriverProfileKey: COLIN, assignmentStatus: "accepted" }), true, "Guest Wi-Fi off: step still offered");
+  assert.equal(tapWifiCollectedStepEnabled({ ...s, enabled: false, invite: { ...s.invite, enabled: false } }, { assignedDriverProfileKey: "sam", assignmentStatus: "accepted" }), false, "other drivers never");
+  // …but invitations still need both switches on.
+  assert.equal(tapWifiInviteActive({ ...s, invite: { ...s.invite, enabled: false } }), false);
   assert.equal(tapWifiInviteActive({ ...s, enabled: false }), false);
   assert.equal(tapWifiInviteActive(s), true);
   // Shortcut: off by default; needs Guest Wi-Fi on, its own switch on, and an eligible job.
@@ -628,6 +636,249 @@ console.log("\n=== 9. Journey update path: Customer collected saves, schedules, 
     assert.equal(brokenRes.status, 200, "status update succeeds even when the invitation cannot be scheduled");
     console.log("OK  owner + Colin-as-driver Customer collected schedule; other drivers refused (Complete job kept); invite errors never block the update");
   }
+}
+
+console.log("\n=== 11. Issue #1233: My Jobs API → driver filter → buttons → server → invitation → Email Centre ===");
+{
+  const store = new MemoryKv();
+  // Live intent: email, 1-minute delay, Colin Rice's permanent profile only.
+  await saveSettings(store, { invite: { enabled: true, channel: "email", delayMinutes: 1, eligibleDrivers: [{ profileKey: COLIN, label: "Colin Rice" }] } });
+  const env = makeEnv(store);
+  const DAY = "2026-12-13";
+  const listJobs = async (headers: Record<string, string>) => {
+    const res = await handleDriverJobsRequest(new Request(`https://w.example/driver/jobs?date=${DAY}`, { headers }), env as never, null);
+    assert.equal(res.status, 200, "My Jobs loads");
+    return ((await res.json()) as { jobs: Array<Record<string, unknown>> }).jobs;
+  };
+  const byToken = (jobs: Array<Record<string, unknown>>, token: string) => jobs.find((j) => j.token === token);
+  const post = (headers: Record<string, string>, token: string, action: string) =>
+    handleJourneyTransitionRequest(
+      new Request("https://w.example/driver/journey", { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ token, action }) }),
+      env as never,
+      null,
+    );
+
+  // Saved the way bookings are: job record plus the day index My Jobs reads.
+  const saveListed = async (record: TrackingJobRecord) => {
+    await saveTrackingJob(store as never, record);
+    await reindexTrackingJobDate(store as never, record.token, "1970-01-01", record.tripDate);
+  };
+  // Jobs: Colin outbound + return (accepted), Colin pending, Sam accepted.
+  const fresh = { journeyStatus: "idle" as const, journeyStartedAt: undefined, customerEmail: "sarah@example.com", tripDate: DAY };
+  await saveListed(job("c-out", { ...fresh, journeyLeg: "outbound" }));
+  await saveListed(job("c-ret", { ...fresh, journeyLeg: "return", tripTime: "18:00", pickupAt: `${DAY}T18:00` }));
+  await saveListed(job("c-pend", { ...fresh, assignmentStatus: "pending" }));
+  await saveListed(job("s-job", { ...fresh, assignedDriverProfileKey: "sam", assignedDriverName: "Sam" }));
+
+  const colinSession = (await exchangeDriverPortalLink(store as never, await createDriverPortalLink(store as never, { profileKey: COLIN, driverName: "Colin" } as never)))!.sessionToken;
+  const samSession = (await exchangeDriverPortalLink(store as never, await createDriverPortalLink(store as never, { profileKey: "sam", driverName: "Sam" } as never)))!.sessionToken;
+  const COLIN_H = { "X-Driver-Session": colinSession };
+  const SAM_H = { "X-Driver-Session": samSession };
+  const OWNER_H = { "X-Owner-Key": OWNER_KEY };
+
+  // Colin's My Jobs: the flag survives the driver security filter on his accepted jobs only.
+  let colinJobs = await listJobs(COLIN_H);
+  assert.equal(byToken(colinJobs, "c-out")?.customerCollectedStep, true, "Colin's accepted outbound job carries the flag");
+  assert.equal(byToken(colinJobs, "c-ret")?.customerCollectedStep, true, "Colin's accepted return job carries the flag");
+  assert.equal(byToken(colinJobs, "c-pend")?.customerCollectedStep, false, "pending job: no Customer collected until accepted");
+  assert.equal(byToken(colinJobs, "s-job"), undefined, "Colin never sees Sam's job");
+  for (const j of colinJobs) {
+    assert.deepEqual(assertNoDriverForbiddenFields(j), [], "no financial/admin fields reach the driver");
+    assert.equal("customerEmail" in j, false, "customer email never reaches the driver");
+    assert.equal("assignedDriverProfileKey" in j, false, "profile IDs stay on the server");
+    assert.equal("hotspotShortcutUrl" in j, false);
+  }
+
+  // Sam's My Jobs: his own job, no flag → the three-step flow is unchanged.
+  const samJobs = await listJobs(SAM_H);
+  assert.equal(samJobs.length, 1);
+  assert.equal(byToken(samJobs, "s-job")?.customerCollectedStep, false, "other drivers never get the flag");
+  assert.deepEqual(sequentialDriverJourneyActions("arrived_pickup", { customerCollectedStep: Boolean(byToken(samJobs, "s-job")?.customerCollectedStep) }), ["complete_journey"]);
+
+  // Owner Driver Dashboard: sees every job, flag only on Colin's eligible ones (owner keeps its wider action list).
+  const ownerJobs = await listJobs(OWNER_H);
+  assert.equal(byToken(ownerJobs, "c-out")?.customerCollectedStep, true);
+  assert.equal(byToken(ownerJobs, "s-job")?.customerCollectedStep, false);
+  assert.ok((byToken(ownerJobs, "c-out")?.allowedJourneyActions as string[]).includes("arrived_pickup"));
+
+  // Colin's sequence exactly as the dashboard builds it from the API response:
+  // Driver on the way → Arrived at Pickup → Customer collected → Complete job.
+  const actionsFor = (j: Record<string, unknown> | undefined) =>
+    sequentialDriverJourneyActions(j?.journeyStatus as string, { customerCollectedStep: Boolean(j?.customerCollectedStep) });
+  assert.deepEqual(actionsFor(byToken(colinJobs, "c-out")), ["start_tracking", "arrived_pickup"]);
+  assert.equal((await post(COLIN_H, "c-out", "start_tracking")).status, 200, "Driver on the way saved");
+  colinJobs = await listJobs(COLIN_H);
+  assert.deepEqual(actionsFor(byToken(colinJobs, "c-out")), ["arrived_pickup"]);
+  assert.equal((await post(COLIN_H, "c-out", "arrived_pickup")).status, 200, "Arrived at Pickup saved");
+  colinJobs = await listJobs(COLIN_H);
+  assert.deepEqual(actionsFor(byToken(colinJobs, "c-out")), ["start_journey", "complete_journey"], "Customer collected shows after Arrived at Pickup");
+  assert.equal(JOURNEY_ACTION_LABELS.start_journey, "Customer collected");
+  assert.equal(await stateOf(store, "c-out"), null, "nothing scheduled before Customer collected");
+
+  // Customer collected: saved and scheduled once, due after the 1-minute delay.
+  const collectedRes = await post(COLIN_H, "c-out", "start_journey");
+  assert.equal(collectedRes.status, 200, JSON.stringify(await collectedRes.clone().json()));
+  assert.equal((await collectedRes.json()).journeyStatus, "en_route", "journey status saved");
+  const scheduled = (await store.get("tapwifi:invite:state:c-out", "json")) as { status: string; dueAt: string; collectedAt: string; channel: string };
+  assert.equal(scheduled.status, "scheduled");
+  assert.equal(scheduled.channel, "email");
+  assert.equal(Date.parse(scheduled.dueAt) - Date.parse(scheduled.collectedAt) <= 61_000, true, "due about 1 minute after Customer collected");
+  colinJobs = await listJobs(COLIN_H);
+  assert.deepEqual(actionsFor(byToken(colinJobs, "c-out")), ["complete_journey"], "then only Complete job");
+  assert.equal((await post(COLIN_H, "c-out", "start_journey")).status, 409, "second press refused");
+
+  // Sam cannot use Customer collected on his own job; nothing scheduled.
+  await post(SAM_H, "s-job", "start_tracking");
+  await post(SAM_H, "s-job", "arrived_pickup");
+  assert.equal((await post(SAM_H, "s-job", "start_journey")).status, 409);
+  assert.equal(await stateOf(store, "s-job"), null);
+
+  // Return leg: its own Customer collected, its own single invitation.
+  await post(COLIN_H, "c-ret", "arrived_pickup");
+  assert.equal((await post(COLIN_H, "c-ret", "start_journey")).status, 200);
+  assert.equal((await stateOf(store, "c-ret"))?.status, "scheduled", "return leg scheduled separately");
+
+  // Email Centre (mocked): sent once per leg after the delay, never again.
+  const emails: Array<{ sendKey: string; to: string }> = [];
+  const cron = async (when: Date) =>
+    processDueTapWifiInvites(env as never, when, {
+      getJob: async (t) => (await store.get("track:job:" + t, "json")) as TrackingJobRecord | null,
+      emailCentreOn: () => true,
+      sendEmail: async (input) => { emails.push(input); return { status: "accepted" }; },
+    });
+  await cron(new Date(Date.parse(scheduled.dueAt) - 30_000));
+  assert.equal(emails.length, 0, "not before the delay");
+  await cron(new Date(Date.now() + 2 * 60_000));
+  assert.deepEqual(emails.map((e) => e.sendKey).sort(), [tapWifiEmailSendKey("c-out"), tapWifiEmailSendKey("c-ret")].sort(), "one email per leg");
+  assert.ok(emails.every((e) => e.to === "sarah@example.com"));
+  await cron(new Date(Date.now() + 10 * 60_000));
+  assert.equal(emails.length, 2, "later cron runs never resend");
+
+  // Completed before the cron: suppressed, not sent.
+  await saveListed(job("c-fast", { ...fresh, journeyStatus: "arrived_pickup" }));
+  assert.equal((await post(COLIN_H, "c-fast", "start_journey")).status, 200);
+  assert.equal((await post(COLIN_H, "c-fast", "complete_journey")).status, 200);
+  await cron(new Date(Date.now() + 20 * 60_000));
+  assert.equal(emails.length, 2, "completed journeys never get the invitation");
+  assert.equal((await stateOf(store, "c-fast"))?.status, "skipped");
+
+  // Switches off: the flag follows eligibility only (owner, 18 Dec 2026). Pending stays false.
+  await saveSettings(store, { enabled: false, invite: { enabled: true, channel: "email", delayMinutes: 1, eligibleDrivers: [{ profileKey: COLIN, label: "Colin Rice" }] } });
+  assert.equal(byToken(await listJobs(COLIN_H), "c-pend")?.customerCollectedStep, false, "pending, master switch off");
+  await saveSettings(store, { invite: { enabled: false, channel: "email", delayMinutes: 1, eligibleDrivers: [{ profileKey: COLIN, label: "Colin Rice" }] } });
+  assert.equal(byToken(await listJobs(COLIN_H), "c-ret")?.customerCollectedStep, true, "invitation switch off: accepted job keeps the flag");
+  assert.equal(byToken(await listJobs(COLIN_H), "c-pend")?.customerCollectedStep, false, "invitation switch off: pending stays false");
+
+  // Single-job responses (enrichDriverJob, e.g. after accepting) keep the flag through the same filter.
+  await saveSettings(store, { invite: { enabled: true, channel: "email", delayMinutes: 1, eligibleDrivers: [{ profileKey: COLIN, label: "Colin Rice" }] } });
+  const enriched = (await enrichDriverJob(job("c-one", { journeyStatus: "arrived_pickup" }), env as never, null, "driver")) as Record<string, unknown>;
+  assert.equal(enriched.customerCollectedStep, true);
+  assert.equal("paymentReference" in enriched, false);
+  const enrichedSam = (await enrichDriverJob(job("s-one", { assignedDriverProfileKey: "sam" }), env as never, null, "driver")) as Record<string, unknown>;
+  assert.equal(enrichedSam.customerCollectedStep, false);
+
+  // The filter is a whitelist: the only new key is the true/false flag.
+  const filtered = sanitizeDriverJobForRole({ token: "t", customerCollectedStep: true, customerEmail: "x@y.z", paymentReference: "P", assignedDriverProfileKey: "colin" }, "driver");
+  assert.deepEqual(Object.keys(filtered).sort(), ["customerCollectedStep", "token"]);
+  console.log("OK  flag reaches Colin's My Jobs (outbound + return), not pending/other drivers; full button sequence; saved, scheduled at 1 min, one email per leg, no duplicates; completed suppressed; switches respected");
+}
+
+console.log("\n=== 12. Customer collected is independent of the invitation switch (owner, 18 Dec 2026) ===");
+{
+  const store = new MemoryKv();
+  const settingsWith = (enabled: boolean, inviteOn: boolean) =>
+    saveSettings(store, { enabled, invite: { enabled: inviteOn, channel: "email", delayMinutes: 1, eligibleDrivers: [{ profileKey: COLIN, label: "Colin Rice" }] } });
+  // Live state today: Guest Wi-Fi on, automatic invitations OFF.
+  await settingsWith(true, false);
+  const env = makeEnv(store);
+  const DAY = "2026-12-14";
+  const saveListed = async (record: TrackingJobRecord) => {
+    await saveTrackingJob(store as never, record);
+    await reindexTrackingJobDate(store as never, record.token, "1970-01-01", record.tripDate);
+  };
+  const listJobs = async (headers: Record<string, string>) => {
+    const res = await handleDriverJobsRequest(new Request(`https://w.example/driver/jobs?date=${DAY}`, { headers }), env as never, null);
+    assert.equal(res.status, 200);
+    return ((await res.json()) as { jobs: Array<Record<string, unknown>> }).jobs;
+  };
+  const flagOf = async (headers: Record<string, string>, token: string) =>
+    (await listJobs(headers)).find((j) => j.token === token)?.customerCollectedStep;
+  const post = (headers: Record<string, string>, token: string, action: string) =>
+    handleJourneyTransitionRequest(
+      new Request("https://w.example/driver/journey", { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ token, action }) }),
+      env as never,
+      null,
+    );
+  const queued = async () => (await store.list({ prefix: "tapwifi:invite:queue:" })).keys.length;
+  const emails: string[] = [];
+  const cron = (when: Date) =>
+    processDueTapWifiInvites(env as never, when, {
+      getJob: async (t) => (await store.get("track:job:" + t, "json")) as TrackingJobRecord | null,
+      emailCentreOn: () => true,
+      sendEmail: async (input) => { emails.push(input.sendKey); return { status: "accepted" }; },
+    });
+
+  const fresh = { journeyStatus: "arrived_pickup" as const, journeyStartedAt: undefined, customerEmail: "sarah@example.com", tripDate: DAY };
+  await saveListed(job("k-out", { ...fresh, journeyLeg: "outbound" }));
+  await saveListed(job("k-ret", { ...fresh, journeyLeg: "return", tripTime: "18:00", pickupAt: `${DAY}T18:00` }));
+  await saveListed(job("k-later", { ...fresh }));
+  await saveListed(job("k-sam", { ...fresh, assignedDriverProfileKey: "sam", assignedDriverName: "Sam" }));
+  await saveListed(job("k-off", { ...fresh }));
+  const COLIN_H = { "X-Driver-Session": (await exchangeDriverPortalLink(store as never, await createDriverPortalLink(store as never, { profileKey: COLIN, driverName: "Colin" } as never)))!.sessionToken };
+  const SAM_H = { "X-Driver-Session": (await exchangeDriverPortalLink(store as never, await createDriverPortalLink(store as never, { profileKey: "sam", driverName: "Sam" } as never)))!.sessionToken };
+
+  // 1. Invitations off: the button is offered to Colin, not to Sam.
+  assert.equal(await flagOf(COLIN_H, "k-out"), true, "Colin's accepted job shows Customer collected with invitations off");
+  assert.deepEqual(sequentialDriverJourneyActions("arrived_pickup", { customerCollectedStep: Boolean(await flagOf(COLIN_H, "k-out")) }), ["start_journey", "complete_journey"]);
+  assert.equal(await flagOf(SAM_H, "k-sam"), false, "other drivers unchanged");
+
+  // 2–3. The server accepts it and the journey status updates; 4. nothing is scheduled.
+  const res = await post(COLIN_H, "k-out", "start_journey");
+  assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
+  assert.equal((await res.json()).journeyStatus, "en_route", "journey status saved");
+  assert.equal(((await store.get("track:job:k-out", "json")) as TrackingJobRecord).journeyStatus, "en_route");
+  assert.equal(await stateOf(store, "k-out"), null, "no invitation scheduled while invitations are off");
+  assert.equal(await queued(), 0);
+  assert.equal((await post(COLIN_H, "k-out", "start_journey")).status, 409, "second press refused");
+  assert.equal((await post(SAM_H, "k-sam", "start_journey")).status, 409, "Sam still refused");
+
+  // Guest Wi-Fi master off but invitations on: still collected, still nothing scheduled.
+  await settingsWith(false, true);
+  assert.equal(await flagOf(COLIN_H, "k-off"), true, "button still offered with Guest Wi-Fi off");
+  assert.equal((await post(COLIN_H, "k-off", "start_journey")).status, 200);
+  assert.equal(await stateOf(store, "k-off"), null, "both switches needed to schedule");
+
+  // 5. Switching invitations on later never sends for earlier collections.
+  await settingsWith(true, true);
+  await cron(new Date(Date.now() + 10 * 60_000));
+  assert.deepEqual(emails, [], "no retrospective emails for k-out / k-off");
+  assert.equal(await stateOf(store, "k-out"), null);
+
+  // A collection made after switching on is scheduled and sent once; return leg independent.
+  assert.equal((await post(COLIN_H, "k-later", "start_journey")).status, 200);
+  assert.equal((await stateOf(store, "k-later"))?.status, "scheduled");
+  assert.equal((await post(COLIN_H, "k-ret", "start_journey")).status, 200);
+  assert.equal((await stateOf(store, "k-ret"))?.status, "scheduled", "return leg scheduled on its own");
+  await cron(new Date(Date.now() + 10 * 60_000));
+  assert.deepEqual(emails.sort(), [tapWifiEmailSendKey("k-later"), tapWifiEmailSendKey("k-ret")].sort());
+  await cron(new Date(Date.now() + 20 * 60_000));
+  assert.equal(emails.length, 2, "no duplicates on later runs");
+  assert.equal(await stateOf(store, "k-out"), null, "earlier collection still never scheduled");
+
+  // Owner pressing Customer collected on another driver's job never schedules for that driver.
+  await saveListed(job("k-sam2", { ...fresh, assignedDriverProfileKey: "sam", assignedDriverName: "Sam" }));
+  assert.equal((await post({ "X-Owner-Key": OWNER_KEY }, "k-sam2", "start_journey")).status, 200);
+  assert.equal(await stateOf(store, "k-sam2"), null);
+
+  // 8. Hotspot Shortcut: only on owner-role responses for an eligible job with Guest Wi-Fi + Shortcut on,
+  // independent of invitations; never reaches the driver's My Jobs.
+  await saveSettings(store, { enabled: true, invite: { enabled: false, channel: "email", delayMinutes: 1, eligibleDrivers: [{ profileKey: COLIN, label: "Colin Rice" }] }, shortcut: { enabled: true, name: "Taxi WiFi" } });
+  const ownerView = (await enrichDriverJob(job("k-sc"), env as never, null, "owner")) as Record<string, unknown>;
+  assert.equal(ownerView.hotspotShortcutUrl, "shortcuts://run-shortcut?name=Taxi%20WiFi");
+  const driverView = (await enrichDriverJob(job("k-sc"), env as never, null, "driver")) as Record<string, unknown>;
+  assert.equal("hotspotShortcutUrl" in driverView, false, "driver role never gets the Shortcut link");
+  assert.ok((await listJobs(COLIN_H)).every((j) => !("hotspotShortcutUrl" in j)), "My Jobs list never carries it");
+  console.log("OK  invitations off: button shown + saved, nothing scheduled; master off same; no retrospective emails after switching on; later collections send once per leg; Sam unchanged; Shortcut owner-only");
 }
 
 console.log("\n=== 10. Wiring and exclusions ===");
