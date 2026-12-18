@@ -26,7 +26,7 @@ pricing.evening = { ...pricing.evening, enabled: true, surchargeRate: 0.1 };
 const PLACES = {
   hall: { id: "test-city-hall", q: "Belfast City Hall", label: "Belfast City Hall, Donegall Square, Belfast BT1 5GS, UK", lat: 54.5964, lng: -5.9302, postcode: "BT1 5GS", pick: /Belfast City Hall/ },
   station: { id: "test-station", q: "Belfast Grand Central Station", label: "Belfast Grand Central Station, Weavers Cross, Belfast BT12 5AX, UK", lat: 54.5949, lng: -5.9395, postcode: "BT12 5AX", pick: /Grand Central Station/ },
-  home: { id: "test-home", q: "Holywood Library", label: "Holywood Library, Sullivan Building, 86-88 High Street, Holywood BT18 9AE, UK", lat: 54.6409, lng: -5.8339, postcode: "BT18 9AE", pick: /Holywood Library|High Street/ },
+  home: { id: "test-home", q: "Titanic Belfast", label: "Titanic Belfast, 1 Olympic Way, Belfast BT3 9EP, UK", lat: 54.6081, lng: -5.9100, postcode: "BT3 9EP", pick: /Titanic Belfast/ },
 };
 const details = (p) => ({ placeId: p.id, address: p.label, formattedAddress: p.label, label: p.label, placeName: p.q, name: p.q, lat: p.lat, lng: p.lng, postalCode: p.postcode, postcode: p.postcode, countryCode: "GB", locality: "Belfast", streetNumber: "1" });
 const READ_ONLY_POSTS = /^\/(api\/)?quote\/(calculate|availability)$/;

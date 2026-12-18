@@ -1,0 +1,27 @@
+# Throwaway: one read-only run after #1228 went live (owner asked to verify the quote form and pricing, 18 Dec 2026).
+# Never merged. Real address search and real prices. Every booking, payment, lead, email and
+# tracking request is blocked in the browser.
+name: Live quote check (temporary)
+on:
+  push:
+    branches: [claude/live-quote-check-temp]
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: for i in 1 2 3; do GITHUB_PAGES=true npm run build && exit 0; sleep 8; done; exit 1
+      - run: npm install --no-save --package-lock=false playwright@1.58.2 && npx playwright install --with-deps chromium
+      - run: |
+          python3 -m http.server 3000 --directory out >/dev/null 2>&1 &
+          sleep 3
+          LIVE_QUOTES=1 node --import tsx scripts/check-journey-benefits-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: live-quote-check, path: test-results/journey-benefits/ }
