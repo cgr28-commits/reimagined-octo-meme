@@ -103,6 +103,8 @@ export type LedgerState = {
   driverVersions: Record<string, number>;
   /** Set while discounted checkouts are stopped. Absent or null: not stopped. */
   discountStop?: DiscountStop | null;
+  /** The owner's-journeys version last synced into the ledger: an older sync is ignored (18 Dec 2026). */
+  manualSyncVersion?: number;
 };
 
 export type SourceChange = "cancelled" | "rescheduled" | "reassigned";
@@ -599,7 +601,80 @@ export function decideProcessing(state: LedgerState, input: PaymentInput, nowMs:
  * changes a price or charges anyone.
  */
 export function decideConfirm(state: LedgerState, input: PaymentInput, nowMs: number, newId: () => string) {
-  return decidePayment(state, input, "confirmed", nowMs, newId);
+  return withOpenPages(decidePayment(state, input, "confirmed", nowMs, newId), nowMs);
+}
+
+/** An unpaid payment page whose hold overlaps time that is now paid for: it must be closed (18 Dec 2026). */
+export type OpenPageToClose = { id: string; idempotencyKey: string; checkoutId: string | null; kind: Reservation["kind"] };
+
+/**
+ * Unpaid pages (live holds of OTHER payments) that overlap the entry as it now stands. Holds are normally
+ * exclusive, so this is empty except where protection just grew or was restored: a journey found longer at
+ * payment, a re-sync with a corrected time, recovery after an outage, or a same-customer replacement page.
+ * Left open, such a page could be paid and the driver booked twice. The caller closes them.
+ */
+export function openPagesOverlapping(state: LedgerState, entry: Reservation, nowMs: number): OpenPageToClose[] {
+  if (entry.stage !== "confirmed" && entry.stage !== "processing") return [];
+  return findConflicts(state, entry, nowMs)
+    .time.filter((o) => o.stage === "held" && (!entry.paymentReference || o.paymentReference !== entry.paymentReference))
+    .map((o) => ({ id: o.id, idempotencyKey: o.idempotencyKey, checkoutId: o.checkoutId ?? null, kind: o.kind }));
+}
+
+function withOpenPages<T extends { state: LedgerState; result: unknown }>(d: T, nowMs: number): T {
+  const res = d.result as { ok?: boolean; reservation?: Reservation };
+  if (!res?.ok || !res.reservation) return d;
+  const pages = openPagesOverlapping(d.state, res.reservation, nowMs);
+  return pages.length ? ({ ...d, result: { ...(d.result as object), openPagesToClose: pages } } as T) : d;
+}
+
+/* ---------------------------------------------------------------- owner's journeys */
+
+export type ManualSyncInput = {
+  /** The owner's-journeys version these claims were worked out from. */
+  version: number;
+  wanted: Array<{ key: string; startMs: number; endMs: number }>;
+  /** Entries starting after this are outside the sync window and are left alone. */
+  horizonEndMs: number;
+  driver: string;
+  vehicle: string;
+};
+
+/**
+ * The owner's journeys brought into the ledger in ONE step, from one version of the journeys (18 Dec 2026).
+ * Each wanted journey is claimed; a manual entry no longer wanted is released. A sync worked out from an
+ * OLDER version than one already applied is ignored, so a slow request can never release the protection of
+ * a journey added after it.
+ */
+export function decideManualSync(state: LedgerState, input: ManualSyncInput, nowMs: number, newId: () => string) {
+  const last = state.manualSyncVersion ?? -1;
+  if (!(Number.isFinite(input.version) && input.version >= last)) {
+    return { state, result: { ok: true as const, skipped: true, appliedVersion: last, claimed: 0, released: 0, clashes: [] as string[], openPagesToClose: [] as OpenPageToClose[] } };
+  }
+  const wanted = new Map(input.wanted.map((w) => [w.key, w]));
+  let next = state;
+  let released = 0;
+  let claimed = 0;
+  const clashes: string[] = [];
+  const pages: OpenPageToClose[] = [];
+  for (const r of state.reservations) {
+    if (!r.idempotencyKey?.startsWith("manual:") || wanted.has(r.idempotencyKey)) continue;
+    if (r.stage === "released" || r.stage === "invalidated" || r.endMs <= nowMs || r.startMs > input.horizonEndMs) continue;
+    const d = decideRelease(next, { id: r.id }, "manual journey changed", nowMs);
+    if (d.result.ok) {
+      next = d.state;
+      released++;
+    }
+  }
+  for (const [key, w] of wanted) {
+    const d = decideConfirm(next, { idempotencyKey: key, paymentReference: key, fallback: { idempotencyKey: key, kind: "booking", driver: input.driver, vehicle: input.vehicle, startMs: w.startMs, endMs: w.endMs } }, nowMs, newId);
+    next = d.state;
+    const res = d.result as { ok?: boolean; outcome?: string; ownerAlert?: boolean; openPagesToClose?: OpenPageToClose[] };
+    if (res.ok && res.outcome !== "already_confirmed") claimed++;
+    if (res.ownerAlert) clashes.push(key);
+    if (res.openPagesToClose?.length) pages.push(...res.openPagesToClose);
+  }
+  next = { ...next, manualSyncVersion: input.version };
+  return { state: next, result: { ok: true as const, skipped: false, appliedVersion: input.version, claimed, released, clashes, openPagesToClose: pages } };
 }
 
 /* ---------------------------------------------------------------- emergency stop for discounted checkouts */
