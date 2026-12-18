@@ -31,6 +31,7 @@ import { expireStripeCheckoutSession, isStripeCheckoutId } from "../shared/strip
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { returnLegFieldsIfMissing, routeFieldsForUnmeasuredBooking, type Measure } from "./route-remeasure";
 import { closeUnpaidPages, type CloseOutcome, type PageOps } from "./close-unpaid-pages";
+import { JOURNEYS_COPY_KEY, type JourneysChange, type JourneysChangeResult, type JourneysDoc } from "../shared/manual-journeys-store";
 
 export type ReservationsMode = "off" | "shadow" | "enforce";
 
@@ -774,10 +775,79 @@ export function manualClaimWindow(c: SjCommitment, startMs: number): { fromMs: n
   };
 }
 
-export async function syncManualJourneys(env: StoreEnv, commitments: SjCommitment[], nowMs: number, log: Log = defaultLog): Promise<{ claimed: number; released: number; clashes: string[] }> {
+// ── The owner's journeys, kept in the ledger (18 Dec 2026) ─────────────────────────────────────
+
+async function journeysCopy(store: KVNamespace | undefined): Promise<JourneysDoc> {
+  const raw = (await store?.get(JOURNEYS_COPY_KEY, "json").catch(() => null)) as JourneysDoc | null;
+  return raw && Array.isArray(raw.items) ? { version: Number(raw.version) || 0, items: raw.items } : { version: 0, items: [] };
+}
+
+/**
+ * The owner's journeys as they stand. From the ledger (strongly consistent) whenever it has a binding; the KV
+ * copy only when there is no ledger binding, or, for reading, when the ledger cannot be reached
+ * (`fromLedger: false`): a reader then sees what it saw before this change.
+ */
+export async function readManualJourneys(env: StoreEnv): Promise<JourneysDoc & { fromLedger: boolean }> {
+  if (!env.BOOKING_RESERVATIONS) return { ...(await journeysCopy(env.TRACKING_STORE)), fromLedger: false };
+  try {
+    const ledger = reservationLedger(env.BOOKING_RESERVATIONS);
+    let r = await ledger.journeysGet();
+    if (!r.ok) r = await ledger.journeysGet(await journeysCopy(env.TRACKING_STORE));
+    if (r.ok) return { version: r.version, items: r.items, fromLedger: true };
+  } catch {
+    // fall through to the copy
+  }
+  return { ...(await journeysCopy(env.TRACKING_STORE)), fromLedger: false };
+}
+
+/**
+ * One change applied to the newest journeys in the ledger, then copied to KV. Null if the ledger cannot be
+ * reached: the change is NOT saved and the owner is told (never written to the copy alone, which could lose it).
+ * Without a ledger binding (tests, old set-ups) the change is applied to the KV document as before.
+ */
+export async function changeManualJourneys(env: StoreEnv, change: JourneysChange, ifVersion?: number | null): Promise<JourneysChangeResult | null> {
+  const store = env.TRACKING_STORE;
+  if (!env.BOOKING_RESERVATIONS) {
+    const { applyJourneysChange } = await import("../shared/manual-journeys-store");
+    const { SJ_MAX_MANUAL_JOURNEYS } = await import("../shared/smart-journey-records");
+    const r = applyJourneysChange(await journeysCopy(store), change, ifVersion, SJ_MAX_MANUAL_JOURNEYS);
+    if (r.ok) await store?.put(JOURNEYS_COPY_KEY, JSON.stringify({ version: r.version, items: r.items }));
+    return r;
+  }
+  try {
+    const ledger = reservationLedger(env.BOOKING_RESERVATIONS);
+    let r = await ledger.journeysChange(change, ifVersion);
+    if (!r.ok && r.code === "needs_seed") r = await ledger.journeysChange(change, ifVersion, await journeysCopy(store));
+    if (!r.ok && r.code === "needs_seed") return null;
+    const res = r as JourneysChangeResult;
+    // The copy for read-only reports. It can trail the ledger briefly; nothing decides on it.
+    if (res.ok) await store?.put(JOURNEYS_COPY_KEY, JSON.stringify({ version: res.version, items: res.items })).catch(() => undefined);
+    return res;
+  } catch {
+    return null;
+  }
+}
+
+export async function syncManualJourneys(env: StoreEnv, commitments: SjCommitment[], nowMs: number, log: Log = defaultLog, version?: number): Promise<{ claimed: number; released: number; clashes: string[]; skipped?: boolean }> {
   const out = { claimed: 0, released: 0, clashes: [] as string[] };
   if (reservationsMode(env) === "off" || !env.TRACKING_STORE) return out;
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  if (typeof version === "number") {
+    // One step in the ledger, from one version of the journeys: an older sync can never undo a newer one.
+    const wanted: Array<{ key: string; startMs: number; endMs: number }> = [];
+    for (const c of commitments) {
+      if (!PROTECTING_KINDS.has(c.kind)) continue;
+      const startMs = parseLondonLocalDateTime(c.date, c.time)?.getTime();
+      if (!startMs || startMs < nowMs - 86_400_000 || startMs > nowMs + MANUAL_SYNC_DAYS * 86_400_000) continue;
+      const { fromMs, endMs } = manualClaimWindow(c, startMs);
+      if (endMs <= nowMs) continue;
+      wanted.push({ key: `manual:${c.id}:${fromMs}:${endMs}`.slice(0, 160), startMs: fromMs, endMs });
+    }
+    const r = await ledger.manualSync({ version, wanted, horizonEndMs: nowMs + MANUAL_SYNC_DAYS * 86_400_000, driver: OWNER_DRIVER, vehicle: "owner-car" });
+    await closeOverlappingPages(env, r, "owner journey added over this time", log);
+    if (!r.skipped) await env.TRACKING_STORE.put(MANUAL_SYNC_KEY, JSON.stringify({ keys: wanted.map((w) => w.key), syncedAt: new Date(nowMs).toISOString(), version })).catch(() => undefined);
+    return { claimed: r.claimed, released: r.released, clashes: r.clashes, ...(r.skipped ? { skipped: true } : {}) };
+  }
   const previous = ((await env.TRACKING_STORE.get(MANUAL_SYNC_KEY, "json").catch(() => null)) as { keys?: string[] } | null)?.keys ?? [];
   const wanted = new Map<string, { startMs: number; endMs: number }>();
   for (const c of commitments) {

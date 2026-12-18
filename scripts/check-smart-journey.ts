@@ -515,6 +515,9 @@ async function main() {
         "workers/addresses/src/smart-journey-offers.ts",
         "workers/addresses/src/booking-reservations-wiring.ts",
         "workers/addresses/src/reservations-activation-handlers.ts",
+        // 18 Dec 2026: the owner's journeys are kept in the reservation ledger (one writer), with their rules.
+        "workers/addresses/src/booking-reservations-do.ts",
+        "shared/manual-journeys-store.ts",
       ].sort(),
       "only the owner routes, the Stage 2c offer and reservation modules (and the dashboard's types) use Smart Journey; no website page, quote or payment code does",
     );
