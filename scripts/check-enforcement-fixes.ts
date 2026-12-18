@@ -295,16 +295,27 @@ async function main() {
     const again = await backfillReservations(env as never, { dryRun: false, nowMs: Date.now(), paid: [moved], pending: [] } as never);
     assert.equal(again.paidBookings.staleReleased ?? 0, 0);
     assert.equal(live(await all(ledger)).filter((r) => r.paymentReference === "OUT-L").length, 1);
-    // A length-only difference at the right time is NOT touched (that is for the owner-approved corrections).
+    // Length is checked too (owner decision, 18 Dec 2026). The booking now needs MORE time than reserved:
+    // the missing protection is restored at once, on the same entry.
     const { env: e2, ledger: l2 } = enforced();
     const k = await paid(e2 as never, "LEN-K", "10:00");
     const longer = { ...k, routeDurationMinutes: 90 };
     const r2 = await backfillReservations(e2 as never, { dryRun: false, nowMs: Date.now(), paid: [longer], pending: [] } as never);
     const kk = live(await all(l2));
     assert.equal(r2.paidBookings.staleReleased ?? 0, 0);
-    assert.equal(kk.length, 1);
-    assert.equal((kk[0].endMs - kk[0].startMs) / 60_000, 30 + 30 + 30, "the existing entry's length is unchanged");
-    ok("4. the protection pass releases an entry left at a time the booking moved away from and records the new time once; a length-only difference is left for owner-approved corrections");
+    assert.equal(r2.paidBookings.restored, 1, "missing protection restored");
+    assert.equal(kk.length, 1, "the same entry, never a second one");
+    assert.equal((kk[0].endMs - kk[0].startMs) / 60_000, 30 + 90 + 30, "the entry now covers the whole journey");
+    // The booking needs LESS time than reserved: nothing is cut; it is reported for the owner's approval.
+    const { env: e3, ledger: l3 } = enforced();
+    const m = await paid(e3 as never, "LEN-M", "10:00", { routeDurationMinutes: 90 });
+    const shorter = { ...m, routeDurationMinutes: 30 };
+    const r3 = await backfillReservations(e3 as never, { dryRun: false, nowMs: Date.now(), paid: [shorter], pending: [] } as never);
+    const mm = live(await all(l3));
+    assert.equal(mm.length, 1);
+    assert.equal((mm[0].endMs - mm[0].startMs) / 60_000, 30 + 90 + 30, "never reduced without approval");
+    assert.equal(r3.paidBookings.reductionsNeedingApproval?.length, 1, "reported for approval");
+    ok("4. the protection pass releases an entry left at a time the booking moved away from and records the new time once; missing length is restored at once on the same entry; extra length is never cut, only reported for the owner's approval");
   }
 
   // ── 4b. Owner edit during an outage: protected before the next booking, not an hour later ────────

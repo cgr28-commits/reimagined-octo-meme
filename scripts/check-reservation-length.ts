@@ -525,6 +525,156 @@ async function main() {
     ok(`read-only audit: ${AUDIT_LIST_LIMIT + 10} cancelled bookings before a live one do not push it out of the audit; a full list (${AUDIT_LIST_LIMIT} bookings that hold time) is reported as listLimitReached`);
   }
 
+  // ── 13. Owner-issued quotes: the road is measured BEFORE the hold ────────────────────────────
+  {
+    const { HOLD_MEASURE_TIMEOUT_MS } = await import("../workers/addresses/src/booking-reservations-wiring");
+    const fakeRoad = (minutes: number, calls: string[]) =>
+      (async (o: { pickupAddress: string; dropoffAddress: string }) => {
+        calls.push(`${o.pickupAddress} → ${o.dropoffAddress}`);
+        return { ok: true, metrics: { durationMinutes: minutes, distanceKm: minutes * 1.2 } };
+      }) as never;
+    const heldOf = async (ledger: Ledger, ref: string) =>
+      (await ledger.list(Date.now(), Date.now() + 90 * 86_400_000)).reservations.filter((r) => r.idempotencyKey?.startsWith(`chk:${ref}:`) && r.stage === "held").sort((a, b) => a.startMs - b.startMs);
+
+    // Underestimated before: an owner-quoted 3h20 drive was held at the 2-hour allowance. Now held at 200 min.
+    {
+      const { env: e, ledger } = env();
+      const calls: string[] = [];
+      const b = unmeasured("OWNQ-LONG", "08:00");
+      const r = await reserveForCheckout(e, { booking: b as never, reference: "CK-OWNQ-LONG", channel: "bespoke", measureRoute: fakeRoad(200, calls) }, quiet);
+      assert.ok(r.ok);
+      const [h] = await heldOf(ledger, "CK-OWNQ-LONG");
+      assert.equal(calls.length, 1, "measured once, before the hold");
+      assert.deepEqual([h.startMs, h.endMs], [needs(measured(b, 200))[0].startMs, needs(measured(b, 200))[0].endMs], "the hold is the real drive plus the usual margins");
+      assert.equal(minutes(h), 200 + 60);
+      // A booking that would clash only with the real (longer) drive is now refused at checkout.
+      const later = await reserveForCheckout(e, { booking: measured(unmeasured("OWNQ-NEXT", "11:00"), 20) as never, reference: "CK-OWNQ-NEXT", channel: "website" }, quiet);
+      assert.equal(later.ok, false, "the time inside the real drive is protected before payment");
+    }
+    // Overestimated before: a 25-minute owner-quoted drive no longer blocks two hours.
+    {
+      const { env: e, ledger } = env();
+      const b = unmeasured("OWNQ-SHORT", "08:00");
+      assert.ok((await reserveForCheckout(e, { booking: b as never, reference: "CK-OWNQ-SHORT", channel: "bespoke", measureRoute: fakeRoad(25, []) }, quiet)).ok);
+      assert.equal(minutes((await heldOf(ledger, "CK-OWNQ-SHORT"))[0]), 25 + 60);
+    }
+    // Airport collection: the usual airport waiting is added to the measured drive.
+    {
+      const { env: e, ledger } = env();
+      const b = unmeasured("OWNQ-AIR", "08:00", { pickupLabel: "Belfast International Airport (BFS)" });
+      assert.ok((await reserveForCheckout(e, { booking: b as never, reference: "CK-OWNQ-AIR", channel: "bespoke", measureRoute: fakeRoad(40, []) }, quiet)).ok);
+      const [h] = await heldOf(ledger, "CK-OWNQ-AIR");
+      assert.deepEqual([h.startMs, h.endMs], [needs(measured(b, 40))[0].startMs, needs(measured(b, 40))[0].endMs]);
+      assert.ok(minutes(h) >= 40 + 60 + 60, "airport waiting and margins included");
+    }
+    // A return: each leg measured on its own route.
+    {
+      const { env: e, ledger } = env();
+      const calls: string[] = [];
+      const b = unmeasured("OWNQ-RET", "08:00", { returnJourney: true, returnDate: DAY, returnTime: "18:00" });
+      assert.ok((await reserveForCheckout(e, { booking: b as never, reference: "CK-OWNQ-RET", channel: "bespoke", measureRoute: fakeRoad(70, calls) }, quiet)).ok);
+      assert.equal(calls.length, 2, "outbound and return each measured");
+      assert.deepEqual((await heldOf(ledger, "CK-OWNQ-RET")).map(minutes), [130, 130]);
+    }
+    // Already measured: no lookup. Cannot be measured: the cautious allowance, as before, and logged.
+    {
+      const { env: e, ledger } = env();
+      const calls: string[] = [];
+      assert.ok((await reserveForCheckout(e, { booking: measured(unmeasured("OWNQ-KNOWN", "08:00"), 30) as never, reference: "CK-OWNQ-KNOWN", channel: "website", measureRoute: fakeRoad(99, calls) }, quiet)).ok);
+      assert.equal(calls.length, 0);
+      const logs: string[] = [];
+      const failing = (async () => ({ ok: false })) as never;
+      const b = unmeasured("OWNQ-FAIL", "15:00");
+      assert.ok((await reserveForCheckout(e, { booking: b as never, reference: "CK-OWNQ-FAIL", channel: "bespoke", measureRoute: failing }, (m) => logs.push(m))).ok);
+      assert.equal(minutes((await heldOf(ledger, "CK-OWNQ-FAIL"))[0]), minutes(needs(b)[0]), "the cautious allowance");
+      assert.ok(logs.some((m) => /could not be measured/.test(m)), "logged");
+    }
+    // A slow lookup is not waited on for ever.
+    {
+      const { env: e, ledger } = env();
+      const logs: string[] = [];
+      const slow = (() => new Promise(() => undefined)) as never;
+      const t0 = Date.now();
+      assert.ok((await reserveForCheckout(e, { booking: unmeasured("OWNQ-SLOW", "08:00") as never, reference: "CK-OWNQ-SLOW", channel: "bespoke", measureRoute: slow }, (m) => logs.push(m))).ok);
+      assert.ok(Date.now() - t0 < HOLD_MEASURE_TIMEOUT_MS + 1500);
+      assert.equal((await heldOf(ledger, "CK-OWNQ-SLOW")).length, 1);
+      assert.ok(logs.some((m) => /in time/.test(m)));
+    }
+    ok("owner-issued quotes: the road is measured before the hold (a 200-min drive held at 200 + margins, a 25-min one no longer blocks 2 hours, airport waiting added, each return leg measured); no lookup when already measured; cautious allowance and a log line when it cannot be measured or is too slow");
+  }
+
+  // ── 14. Recovery restores missing protection; overlapping unpaid pages are closed ─────────────
+  {
+    const W = await import("../workers/addresses/src/booking-reservations-wiring");
+    const fakeStripe = (statuses: Record<string, "open" | "complete" | "expired">) => {
+      const expired: string[] = [];
+      W.setPageOpsForTests({
+        status: async (id) => statuses[id] ?? null,
+        expire: async (id) => {
+          if (statuses[id] !== "open") throw new Error("not open");
+          statuses[id] = "expired";
+          expired.push(id);
+        },
+      });
+      return expired;
+    };
+    const page = async (e: never, ref: string, time: string, checkoutId: string) => {
+      const r = await reserveForCheckout(e, { booking: measured(unmeasured(ref, time), 20) as never, reference: `CK-${ref}`, channel: "website" }, quiet);
+      assert.ok(r.ok, `page for ${ref}`);
+      await W.attachCheckout(e, r, checkoutId, Date.now() + 30 * MIN, quiet);
+    };
+    const holdOf = async (ledger: Ledger, ref: string) =>
+      (await ledger.list(Date.now(), Date.now() + 90 * 86_400_000)).reservations.find((r) => r.idempotencyKey === `chk:CK-${ref}:outbound`);
+
+    // A booking at 09:00 recorded as a 30-min drive; its record now says 150 min (changed during an outage).
+    // Another customer has an unpaid page at 11:30, clear of the old time, inside the real one.
+    for (const [label, status] of [["open", "open"], ["paid in that instant", "complete"]] as const) {
+      const { env: e, ledger } = env();
+      const a = measured(unmeasured(`REC-A-${status}`, "09:00"), 30);
+      await pay(e, a, a);
+      await page(e, `REC-B-${status}`, "11:30", `cs_test_B_${status}`);
+      const expired = fakeStripe({ [`cs_test_B_${status}`]: status });
+      const corrected = measured(a, 150);
+      const report = await W.backfillReservations(e, { dryRun: false, nowMs: Date.now(), paid: [corrected as never], pending: [] });
+      assert.equal(report.paidBookings.restored, 1, `${label}: missing protection restored`);
+      await holdsExactly(ledger, corrected, `${label}: the booking is protected for its whole journey`);
+      const b = await holdOf(ledger, `REC-B-${status}`);
+      if (status === "open") {
+        assert.deepEqual(expired, ["cs_test_B_open"], "the overlapping unpaid page is closed at Stripe");
+        assert.equal(b?.stage, "released", "and its hold released");
+      } else {
+        assert.deepEqual(expired, [], "a page being paid is never closed");
+        assert.equal(b?.stage, "held", "its payment will be honoured and flagged by the normal payment path");
+      }
+    }
+    // Watch-only never closes a customer's page.
+    {
+      const { env: e, ledger } = env("shadow");
+      const a = measured(unmeasured("REC-A-SH", "09:00"), 30);
+      await pay(e, a, a);
+      await page(e, "REC-B-SH", "11:30", "cs_test_B_sh");
+      const expired = fakeStripe({ cs_test_B_sh: "open" });
+      await W.backfillReservations(e, { dryRun: false, nowMs: Date.now(), paid: [measured(a, 150) as never], pending: [] });
+      assert.deepEqual(expired, []);
+      assert.notEqual((await holdOf(ledger, "REC-B-SH"))?.stage, "released");
+    }
+    // At payment too: held at 30 min, paid as 150 min, another customer's page inside the extra time is closed.
+    {
+      const { env: e, ledger } = env();
+      const a = unmeasured("PAY-A", "09:00");
+      const held = await reserveForCheckout(e, { booking: measured(a, 30) as never, reference: "CK-PAY-A", channel: "bespoke" }, quiet);
+      assert.ok(held.ok);
+      await page(e, "PAY-B", "11:30", "cs_test_PAY_B");
+      const expired = fakeStripe({ cs_test_PAY_B: "open" });
+      const s2 = await confirmPaid(e, { booking: measured(a, 150) as never, checkoutReference: "CK-PAY-A", paymentReference: "PAY-A" }, quiet);
+      assert.equal(s2.pagesClosed, 1);
+      assert.deepEqual(expired, ["cs_test_PAY_B"]);
+      assert.equal((await holdOf(ledger, "PAY-B"))?.stage, "released");
+    }
+    W.setPageOpsForTests(undefined);
+    ok("recovery: missing protection restored from the confirmed booking; another customer's unpaid page inside the restored time is closed at Stripe and its hold released; a page being paid at that instant is left to be honoured and flagged; watch-only closes nothing; the same at payment when a journey turns out longer");
+  }
+
   console.log(`\nAll ${passed} reservation-length checks passed. Fictional bookings only; no network.`);
 }
 

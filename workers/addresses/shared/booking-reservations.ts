@@ -583,7 +583,30 @@ export function decideProcessing(state: LedgerState, input: PaymentInput, nowMs:
  * changes a price or charges anyone.
  */
 export function decideConfirm(state: LedgerState, input: PaymentInput, nowMs: number, newId: () => string) {
-  return decidePayment(state, input, "confirmed", nowMs, newId);
+  return withOpenPages(decidePayment(state, input, "confirmed", nowMs, newId), nowMs);
+}
+
+/** An unpaid payment page whose hold overlaps time that is now paid for: it must be closed (18 Dec 2026). */
+export type OpenPageToClose = { id: string; idempotencyKey: string; checkoutId: string | null; kind: Reservation["kind"] };
+
+/**
+ * Unpaid pages (live holds of OTHER payments) that overlap the entry as it now stands. Holds are normally
+ * exclusive, so this is empty except where protection just grew or was restored: a journey found longer at
+ * payment, a re-sync with a corrected time, recovery after an outage, or a same-customer replacement page.
+ * Left open, such a page could be paid and the driver booked twice. The caller closes them.
+ */
+export function openPagesOverlapping(state: LedgerState, entry: Reservation, nowMs: number): OpenPageToClose[] {
+  if (entry.stage !== "confirmed" && entry.stage !== "processing") return [];
+  return findConflicts(state, entry, nowMs)
+    .time.filter((o) => o.stage === "held" && (!entry.paymentReference || o.paymentReference !== entry.paymentReference))
+    .map((o) => ({ id: o.id, idempotencyKey: o.idempotencyKey, checkoutId: o.checkoutId ?? null, kind: o.kind }));
+}
+
+function withOpenPages<T extends { state: LedgerState; result: unknown }>(d: T, nowMs: number): T {
+  const res = d.result as { ok?: boolean; reservation?: Reservation };
+  if (!res?.ok || !res.reservation) return d;
+  const pages = openPagesOverlapping(d.state, res.reservation, nowMs);
+  return pages.length ? ({ ...d, result: { ...(d.result as object), openPagesToClose: pages } } as T) : d;
 }
 
 /* ---------------------------------------------------------------- release */
