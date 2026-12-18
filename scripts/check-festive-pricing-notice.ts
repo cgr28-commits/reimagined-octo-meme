@@ -7,7 +7,7 @@
  *    100% 30 Dec–1 Jan, 14% every hour and weekend). Records today's behaviour, including the
  *    conflicts reported to the owner (27 Dec, 30 Dec, 17 March). Nothing here changes it.
  * C. Pricing with the PROPOSED dashboard settings (no code change): Christmas 24–26 Dec, New Year
- *    31 Dec–1 Jan, an annual "St Patrick's Day" special date on 17 March. Shows the existing
+ *    31 Dec–1 Jan at 100%, St Patrick's Day 17 March at 50%, 20% on the other days 14–31 Dec. Shows the existing
  *    engine then gives exactly the six dates, every year, once per leg, never stacked, before the
  *    5% return discount, with airport charges outside this calculation.
  * D. QuoteCard only renders the notice.
@@ -38,17 +38,20 @@ const LIVE = normalizeOwnerPricingSettings({
 });
 // Proposed dashboard settings (option A, matching the owner's written intent): the 20% Christmas period
 // 14–31 Dec stays, and three annual "All journeys" special dates at 100% take precedence on the six
-// holidays. Highest rate wins, so nothing stacks. No code change is needed to set these.
+// Christmas and New Year days and 50% on St Patrick's Day (owner decision, 18 Dec 2026 08:18) take precedence.
+// Highest rate wins, so nothing stacks. No code change is needed to set these.
 const PROPOSED = normalizeOwnerPricingSettings({
   ...base, ...timeSettings,
   christmas: { enabled: true, surchargeRate: 0.2, startMonthDay: "12-14", endMonthDay: "12-31" },
   specialDateFares: [
     rule("Christmas Eve to Boxing Day", "2026-12-24T00:00", "2026-12-26T23:59", 1),
     rule("New Year", "2026-12-31T00:00", "2027-01-01T23:59", 1),
-    rule("St Patrick's Day", "2027-03-17T00:00", "2027-03-17T23:59", 1),
+    rule("St Patrick's Day", "2027-03-17T00:00", "2027-03-17T23:59", 0.5),
   ],
 });
 const STANDARD = 0.14;
+const HOLIDAY_RATE: Record<string, number> = { "03-17": 0.5, "12-24": 1, "12-25": 1, "12-26": 1, "12-31": 1, "01-01": 1 };
+const holidayRate = (d: string) => HOLIDAY_RATE[d.slice(5)];
 const FARE = 100;
 type P = typeof LIVE;
 const rate = (p: P, date: string, time = "12:00") => tripSurchargeRate(date, time, p);
@@ -120,14 +123,20 @@ check("B3. CONFLICTS recorded: live charges 100% on 27 and 30 Dec, and nothing e
 });
 
 // ---------- C. Proposed dashboard settings ----------
-check("C1. proposed: all six dates at the holiday rate, 2027–2031 (one-way)", () => {
+check("C1. proposed: 1.5× on St Patrick's Day and 2× on the five festive days, 2027–2031 (one-way)", () => {
   for (let y = 2027; y <= 2031; y++) {
     for (const [md] of HOLIDAYS) {
       const d = `${md < "06" ? y : y - 1}-${md}`;
-      assert.equal(rate(PROPOSED, d), 1, d);
-      assert.equal(oneWay(PROPOSED, d), 200, d);
+      assert.equal(rate(PROPOSED, d), holidayRate(d), d);
+      assert.equal(money(oneWay(PROPOSED, d)), money(FARE * (1 + holidayRate(d))), d);
     }
   }
+  // Owner's worked example: £58 base.
+  const fare58 = (d: string) => money(applyTripPremium(58, { outboundDate: d, outboundTime: "12:00" }, undefined, { pricing: PROPOSED }).total);
+  assert.equal(fare58("2027-03-17"), 87, "St Patrick's Day £87");
+  for (const d of ["2026-12-24", "2026-12-25", "2026-12-26", "2026-12-31", "2027-01-01"]) assert.equal(fare58(d), 116, d);
+  for (const d of ["2026-12-14", "2026-12-20", "2026-12-23", "2026-12-27", "2026-12-30"]) assert.equal(fare58(d), 69.6, d);
+  assert.equal(fare58("2027-01-02"), 66.12, "ordinary day £66.12 (14%)");
 });
 check("C2. proposed: surrounding dates keep their ordinary rate (20% Christmas period in Dec, else 14%), 2027–2031", () => {
   for (let y = 2027; y <= 2031; y++) for (const md of ORDINARY) {
@@ -139,7 +148,7 @@ check("C2. proposed: surrounding dates keep their ordinary rate (20% Christmas p
 });
 check("C3. proposed: never stacked (holiday + night + weekend = holiday only)", () => {
   assert.equal(rate(PROPOSED, "2027-12-25", "23:00"), 1, "Sat 25 Dec 2027 at 23:00");
-  assert.equal(rate(PROPOSED, "2030-03-17", "02:00"), 1, "Sun 17 Mar 2030 at 02:00");
+  assert.equal(rate(PROPOSED, "2030-03-17", "02:00"), 0.5, "Sun 17 Mar 2030 at 02:00: 50%, not 64%");
   assert.equal(rate(PROPOSED, "2027-01-01", "00:00"), 1);
   assert.equal(rate(PROPOSED, "2027-01-01", "23:59"), 1);
   assert.equal(rate(PROPOSED, "2027-01-02", "00:00"), STANDARD, "ends at midnight London time");
@@ -151,7 +160,7 @@ check("C4. proposed: return legs priced separately, 5% return discount kept", ()
     ["2026-12-23", "2026-12-25", 20 + 100],
     ["2026-12-31", "2027-01-02", 100 + 14],
     ["2027-12-20", "2027-12-24", 20 + 100],
-    ["2028-03-16", "2028-03-17", 14 + 100],
+    ["2028-03-16", "2028-03-17", 14 + 50],
     ["2029-12-24", "2030-01-01", 100 + 100],
     ["2029-12-27", "2029-12-30", 20 + 20],
   ];
@@ -164,12 +173,13 @@ check("C4. proposed: return legs priced separately, 5% return discount kept", ()
 check("C5. proposed: notice and holiday fare agree on every day of 2027–2030", () => {
   for (let t = Date.UTC(2027, 0, 1); t < Date.UTC(2031, 0, 1); t += 86400000) {
     const d = new Date(t).toISOString().slice(0, 10);
-    assert.equal(rate(PROPOSED, d) === 1, Boolean(holidayNoticeKind(d)), d);
+    assert.equal(rate(PROPOSED, d) >= 0.5, Boolean(holidayNoticeKind(d)), d);
+    if (holidayNoticeKind(d)) assert.equal(rate(PROPOSED, d), holidayRate(d), d);
   }
 });
 
 // ---------- E. Audit: boundaries, years, time zones, dashboard edits, supplements ----------
-import { auditHolidayPricing, holidayRateActiveAt } from "../src/lib/holiday-pricing-audit";
+import { auditChristmasPeriod, auditHolidayPricing, holidayRateActiveAt } from "../src/lib/holiday-pricing-audit";
 import { validateOwnerPricingInput } from "../shared/owner-pricing-config";
 
 check("E1. boundaries for every holiday, 2026–2032: 23:59 before, 00:00 start, 23:59 last minute, 00:00 after", () => {
@@ -179,10 +189,10 @@ check("E1. boundaries for every holiday, 2026–2032: 23:59 before, 00:00 start,
     const next = new Date(Date.parse(d + "T12:00:00Z") + 86400000).toISOString().slice(0, 10);
     const prevHoliday = HOLIDAYS.some(([m]) => m === prev.slice(5));
     const nextHoliday = HOLIDAYS.some(([m]) => m === next.slice(5));
-    assert.equal(rate(PROPOSED, d, "00:00"), 1, d + " 00:00");
-    assert.equal(rate(PROPOSED, d, "23:59"), 1, d + " 23:59");
-    if (!prevHoliday) assert.ok(rate(PROPOSED, prev, "23:59") < 1, prev + " 23:59 not holiday");
-    if (!nextHoliday) assert.ok(rate(PROPOSED, next, "00:00") < 1, next + " 00:00 not holiday");
+    assert.equal(rate(PROPOSED, d, "00:00"), holidayRate(d), d + " 00:00");
+    assert.equal(rate(PROPOSED, d, "23:59"), holidayRate(d), d + " 23:59");
+    if (!prevHoliday) assert.ok(rate(PROPOSED, prev, "23:59") < holidayRate(d), prev + " 23:59 not holiday");
+    if (!nextHoliday) assert.ok(rate(PROPOSED, next, "00:00") < holidayRate(d), next + " 00:00 not holiday");
   }
 });
 check("E2. crossing midnight: priced on the scheduled pickup time only", () => {
@@ -192,14 +202,14 @@ check("E2. crossing midnight: priced on the scheduled pickup time only", () => {
   assert.equal(rate(PROPOSED, "2027-12-26", "23:30"), 1);
   // 16 → 17 March and 17 → 18 March.
   assert.equal(rate(PROPOSED, "2028-03-16", "23:45"), STANDARD);
-  assert.equal(rate(PROPOSED, "2028-03-17", "23:45"), 1);
+  assert.equal(rate(PROPOSED, "2028-03-17", "23:45"), 0.5);
 });
 check("E3. GMT/BST and server time zone do not move the boundaries (wall-clock Europe/London)", () => {
   const saved = process.env.TZ;
   try {
     for (const tz of ["UTC", "Europe/London", "America/New_York", "Asia/Tokyo"]) {
       process.env.TZ = tz;
-      assert.equal(rate(PROPOSED, "2029-03-17", "00:00"), 1, tz);
+      assert.equal(rate(PROPOSED, "2029-03-17", "00:00"), 0.5, tz);
       assert.equal(rate(PROPOSED, "2029-03-16", "23:59"), STANDARD, tz);
       assert.equal(rate(PROPOSED, "2029-12-31", "00:00"), 1, tz);
       assert.equal(rate(PROPOSED, "2030-01-02", "00:00"), STANDARD, tz);
@@ -222,6 +232,10 @@ check("E5. dashboard edits reach the engine: disable a rule, change its rate, sa
   assert.ok(edited.ok, JSON.stringify(!edited.ok && edited.errors));
   const s2 = edited.ok ? edited.settings : PROPOSED;
   assert.equal(rate(s2, "2028-03-17"), 0.5, "St Patrick's Day at 1.5×");
+  const s3ok = validateOwnerPricingInput({ ...PROPOSED,
+    specialDateFares: PROPOSED.specialDateFares!.map(r => r.name === "St Patrick's Day" ? { ...r, rate: 0.75 } : r) });
+  assert.ok(s3ok.ok);
+  assert.equal(rate(s3ok.ok ? s3ok.settings : PROPOSED, "2028-03-17"), 0.75, "rate change in the dashboard reaches the engine");
   assert.equal(rate(s2, "2027-12-31"), 0.2, "New Year off: 31 Dec back to the 20% Christmas period");
   assert.equal(rate(s2, "2028-01-01"), STANDARD, "1 Jan back to ordinary");
 });
@@ -229,13 +243,16 @@ check("E6. audit: live settings flagged, proposed settings correct for 2026–20
   const live = auditHolidayPricing(LIVE, 2027);
   const byDay = Object.fromEntries(live.map(r => [r.date.slice(5), r]));
   assert.match(byDay["03-17"].issues.join(" "), /No holiday rate/);
+  assert.ok(auditChristmasPeriod(LIVE, 2027).length > 0, "live has no 20% period");
+  assert.deepEqual(auditChristmasPeriod(PROPOSED, 2027), []);
+  assert.deepEqual(auditChristmasPeriod(PROPOSED, 2030), []);
   assert.match(byDay["12-26"].issues.join(" "), /continues past midnight/, "27 Dec also charged");
   assert.match(byDay["12-31"].issues.join(" "), /starts before 00:00/, "30 Dec also charged");
   assert.deepEqual(byDay["12-25"].issues, []);
   for (let y = 2026; y <= 2030; y++) {
     for (const r of auditHolidayPricing(PROPOSED, y)) {
       assert.deepEqual(r.issues, [], `${r.date}: ${r.issues.join(" ")}`);
-      assert.equal(r.multiplier, 2);
+      assert.equal(r.multiplier, r.date.endsWith("03-17") ? 1.5 : 2);
       assert.ok(r.enabled && r.everyYear);
     }
   }

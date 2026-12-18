@@ -12,19 +12,20 @@ import { tripSurchargeRate, type OwnerPricingEngineInput } from "@/lib/point-to-
 import { isMonthDayInRange } from "../../shared/owner-pricing-config";
 import type { SpecialDateFare } from "../../shared/special-date-fares";
 
-export type AnnualHoliday = { name: string; monthDay: string };
+export type AnnualHoliday = { name: string; monthDay: string; intendedMultiplier: number };
 
+/** Owner decision, 18 Dec 2026: 1.5× the base vehicle fare on St Patrick's Day, 2× on the five festive days. */
 export const ANNUAL_HOLIDAYS: readonly AnnualHoliday[] = [
-  { name: "St Patrick’s Day", monthDay: "03-17" },
-  { name: "Christmas Eve", monthDay: "12-24" },
-  { name: "Christmas Day", monthDay: "12-25" },
-  { name: "Boxing Day", monthDay: "12-26" },
-  { name: "New Year’s Eve", monthDay: "12-31" },
-  { name: "New Year’s Day", monthDay: "01-01" },
+  { name: "St Patrick’s Day", monthDay: "03-17", intendedMultiplier: 1.5 },
+  { name: "Christmas Eve", monthDay: "12-24", intendedMultiplier: 2 },
+  { name: "Christmas Day", monthDay: "12-25", intendedMultiplier: 2 },
+  { name: "Boxing Day", monthDay: "12-26", intendedMultiplier: 2 },
+  { name: "New Year’s Eve", monthDay: "12-31", intendedMultiplier: 2 },
+  { name: "New Year’s Day", monthDay: "01-01", intendedMultiplier: 2 },
 ];
 
-/** Intended holiday multiplier of the base vehicle fare (owner: 2×). */
-export const INTENDED_HOLIDAY_MULTIPLIER = 2;
+/** Owner decision, 18 Dec 2026: the other days from 14 to 31 December carry a 20% Christmas period rate. */
+export const INTENDED_CHRISTMAS_PERIOD = { startMonthDay: "12-14", endMonthDay: "12-31", rate: 0.2 } as const;
 
 function shiftDate(date: string, days: number): string {
   const t = Date.parse(date + "T12:00:00Z") + days * 86400000;
@@ -38,6 +39,7 @@ export type HolidayAuditRow = {
   coveredBy: string[];
   enabled: boolean;
   everyYear: boolean;
+  intendedMultiplier: number;
   /** Highest rate over the day, as a multiplier of the base vehicle fare (1 = no holiday increase). */
   multiplier: number;
   /** Ordinary rate on a nearby plain day, for comparison (e.g. 1.14 when 14% applies every hour). */
@@ -73,7 +75,7 @@ function rulesCovering(pricing: OwnerPricingEngineInput, date: string) {
 }
 
 export function auditHolidayPricing(pricing: OwnerPricingEngineInput, year: number): HolidayAuditRow[] {
-  return ANNUAL_HOLIDAYS.map(({ name, monthDay }) => {
+  return ANNUAL_HOLIDAYS.map(({ name, monthDay, intendedMultiplier }) => {
     const date = `${year}-${monthDay}`;
     const before = shiftDate(date, -1);
     const after = shiftDate(date, 1);
@@ -91,13 +93,13 @@ export function auditHolidayPricing(pricing: OwnerPricingEngineInput, year: numb
     const issues: string[] = [];
     if (!names.length || holiday <= ordinary) issues.push("No holiday rate is set for this day.");
     else {
-      if (Math.abs(multiplier - INTENDED_HOLIDAY_MULTIPLIER) > 0.001) issues.push(`Charged at ${multiplier.toFixed(2)}× the base fare, not ${INTENDED_HOLIDAY_MULTIPLIER.toFixed(2)}×.`);
+      if (Math.abs(multiplier - intendedMultiplier) > 0.001) issues.push(`Charged at ${multiplier.toFixed(2)}× the base fare, not ${intendedMultiplier.toFixed(2)}×.`);
       if (!everyYear) issues.push("Set for one year only.");
       if (dayRates.some(r => r !== holiday)) issues.push("The rate is not the same all day.");
       if (!startsAtMidnight) issues.push("The holiday rate starts before 00:00 (the previous day is charged the same).");
       if (!endsAtMidnight) issues.push("The holiday rate continues past midnight into the next day.");
     }
-    return { name, date, coveredBy: names, enabled, everyYear, multiplier, ordinaryMultiplier: Math.round((1 + ordinary) * 100) / 100,
+    return { name, date, intendedMultiplier, coveredBy: names, enabled, everyYear, multiplier, ordinaryMultiplier: Math.round((1 + ordinary) * 100) / 100,
       startsAtMidnight, endsAtMidnight, issues };
   });
 }
@@ -108,4 +110,21 @@ export function holidayRateActiveAt(pricing: OwnerPricingEngineInput, date: stri
   const ordinary = tripSurchargeRate(shiftDate(date, -7), time, pricing);
   const isHoliday = ANNUAL_HOLIDAYS.some(h => h.monthDay === date.slice(5));
   return { active: isHoliday && r > ordinary, multiplier: Math.round((1 + r) * 100) / 100 };
+}
+
+/**
+ * The other days of the Christmas period (14–31 December, holidays excluded): each must be charged
+ * the intended 20% at every hour, and nothing more. Returns the dates that differ.
+ */
+export function auditChristmasPeriod(pricing: OwnerPricingEngineInput, year: number): Array<{ date: string; rate: number }> {
+  const wrong: Array<{ date: string; rate: number }> = [];
+  for (let day = 14; day <= 31; day++) {
+    const date = `${year}-12-${String(day).padStart(2, "0")}`;
+    if (ANNUAL_HOLIDAYS.some(h => h.monthDay === date.slice(5))) continue;
+    for (const time of ["00:00", "12:00", "23:59"]) {
+      const rate = tripSurchargeRate(date, time, pricing);
+      if (Math.abs(rate - INTENDED_CHRISTMAS_PERIOD.rate) > 0.0001) { wrong.push({ date, rate }); break; }
+    }
+  }
+  return wrong;
 }

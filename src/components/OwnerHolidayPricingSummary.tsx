@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import type { OwnerPricingEngineInput } from "@/lib/point-to-point-premium";
-import { auditHolidayPricing, holidayRateActiveAt, INTENDED_HOLIDAY_MULTIPLIER } from "@/lib/holiday-pricing-audit";
+import { auditChristmasPeriod, auditHolidayPricing, holidayRateActiveAt, INTENDED_CHRISTMAS_PERIOD } from "@/lib/holiday-pricing-audit";
 
 /**
  * Owner Dashboard: read-only check of the six annual holidays against the pricing settings being
@@ -14,18 +14,20 @@ export default function OwnerHolidayPricingSummary({ pricing }: { pricing: Owner
   const [year, setYear] = useState(thisYear);
   const [when, setWhen] = useState(`${thisYear}-12-25T12:00`);
   const rows = useMemo(() => auditHolidayPricing(pricing, year), [pricing, year]);
+  const periodWrong = useMemo(() => auditChristmasPeriod(pricing, year), [pricing, year]);
   const [date, time] = when.split("T");
   const active = date && time ? holidayRateActiveAt(pricing, date, time) : null;
-  const ok = rows.every(r => r.issues.length === 0);
+  const ok = rows.every(r => r.issues.length === 0) && periodWrong.length === 0;
 
   return (
     <section className="rounded-2xl border border-white/10 bg-navy/50 p-4" data-holiday-pricing-summary>
       <h3 className="text-sm font-semibold uppercase tracking-wider text-emerald">Annual holiday pricing check</h3>
       <p className="mt-2 text-sm text-white/75">
         Reads the Christmas pricing and special date rules below, exactly as the quote tools price them
-        (Europe/London pickup time, highest rate only, each return leg on its own date). Intended:{" "}
-        {INTENDED_HOLIDAY_MULTIPLIER.toFixed(2)}× the base vehicle fare from 00:00 to midnight. Change a rule below
-        and this check updates before you save.
+        (Europe/London pickup time, highest rate only, each return leg on its own date). Intended: 1.50× the base
+        vehicle fare on St Patrick’s Day, 2.00× on the five Christmas and New Year days, each from 00:00 to midnight,
+        and {Math.round(INTENDED_CHRISTMAS_PERIOD.rate * 100)}% on the other days from 14 to 31 December. Change a rule
+        below and this check updates before you save.
       </p>
       <label className="mt-3 block text-sm text-white/80">
         Year{" "}
@@ -51,13 +53,18 @@ export default function OwnerHolidayPricingSummary({ pricing }: { pricing: Owner
                 <td className="pr-2">{r.coveredBy.length ? (r.everyYear ? "Every year" : "This year only") : "—"}</td>
                 <td className="pr-2">{r.date} 00:00{r.startsAtMidnight ? "" : " ✕"}</td>
                 <td className="pr-2">next day 00:00{r.endsAtMidnight ? "" : " ✕"}</td>
-                <td className="pr-2">{r.multiplier.toFixed(2)}×<span className="block text-white/55">ordinary {r.ordinaryMultiplier.toFixed(2)}×</span></td>
+                <td className="pr-2">{r.multiplier.toFixed(2)}×<span className="block text-white/55">intended {r.intendedMultiplier.toFixed(2)}×</span></td>
                 <td className={r.issues.length ? "text-amber-200" : "text-emerald"}>{r.issues.length ? r.issues.join(" ") : "Correct"}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      <p className={`mt-2 text-sm ${periodWrong.length ? "text-amber-200" : "text-emerald"}`} data-christmas-period-check>
+        {periodWrong.length
+          ? `Other days 14–31 December: ${periodWrong.map(w => `${Number(w.date.slice(8))} Dec ${Math.round(w.rate * 1000) / 10}%`).join(", ")} (intended ${Math.round(INTENDED_CHRISTMAS_PERIOD.rate * 100)}%).`
+          : `Other days 14–31 December: ${Math.round(INTENDED_CHRISTMAS_PERIOD.rate * 100)}% as intended.`}
+      </p>
       <p className={`mt-2 text-sm ${ok ? "text-emerald" : "text-amber-200"}`}>
         {ok ? "All six holidays are set as intended." : "Some holidays differ from the intended setting. Nothing is changed until you edit and save the rules below."}
       </p>
