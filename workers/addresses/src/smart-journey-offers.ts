@@ -21,6 +21,10 @@
  * airport collections only at the landing time or later, and the flight's landing time is never
  * changed (the later collection time is stored separately); non-airport pickups may move earlier or
  * later within the owner's limits; drop-offs for a flight never later.
+ *
+ * Fare rules (independent review of #1244): the receipt must come from the owner's pricing as it is now; a moved
+ * pickup must have the same surcharge and tolls as the time asked for; never with a return-offer link or an Empty
+ * Run special price (no discount stacking).
  */
 
 import { matchServedAirportCode } from "../shared/served-airports";
@@ -41,6 +45,9 @@ import { reservationsMode, type ReservationsEnv, type SmartJourneyClaim } from "
 import { OWNER_DRIVER } from "../shared/booking-occupancy";
 import { matchingSpecialDateFare } from "../shared/special-date-fares";
 import { isMonthDayInRange } from "../shared/owner-pricing-config";
+import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
+import { tripSurchargeRate, type OwnerPricingEngineInput } from "../../../src/lib/point-to-point-premium";
+import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
 
 export const SJ_OFFERS_KEY = "smart-journey:offers:v1";
 export const SJ_OFFER_TTL_MS = 20 * 60_000;
@@ -187,8 +194,9 @@ export type OfferDeps = SmartJourneyDeps & {
  * special-date surcharge above 0% (New Year, concerts). A 0% "normal price" rule is not one, nor are the ordinary
  * night, evening and weekend surcharges.
  *
- * For reporting and tests only (owner decision, 18 Dec 2026, 20:47): it no longer decides whether a Smart Journey
- * fare is offered. Fares apply in every surcharge period, worked out from the surcharged normal fare.
+ * Used by the pilot checks only (owner decision, 18 Dec 2026, 20:47): it no longer decides whether a Smart Journey
+ * fare is offered, and nothing reports with it. Fares apply in every surcharge period, worked out from the surcharged
+ * normal fare; a moved pickup must keep that fare period (movedPickupKeepsFare).
  */
 export function premiumDateRule(
   settings: { specialDateFares?: unknown; eventVenuePickups?: unknown; christmas?: { enabled?: boolean; surchargeRate?: number; startMonthDay?: string; endMonthDay?: string } | null },
@@ -220,6 +228,64 @@ export function shownTransferGbp(r: Pick<QuoteReceiptClaims, "transferAmountGbp"
 }
 
 /**
+ * A return-offer link (5% off booking the journey back) or its discount never combines with a Smart Journey fare: no
+ * discount stacking (owner decision, 18 Dec 2026). The offer lookup and the checkout both refuse it; the checkout's
+ * refusal is the one that counts.
+ */
+export function hasReturnOffer(token: unknown): boolean {
+  return typeof token === "string" ? token.trim() !== "" : token === true;
+}
+
+/**
+ * A moved pickup keeps the normal fare the offer is worked out from. The offer starts from the receipt's fare, which
+ * the quote engine worked out for the time the customer asked for. When the matched pickup moves, every part of the
+ * normal fare that depends on the time must be the same at the new time, or the candidate is dropped (never
+ * re-priced):
+ *   - the surcharge rate, from the quote engine's own `tripSurchargeRate` (Christmas period, special dates and event
+ *     venues, evening, night and weekend), and the special-date-only rate that fixed postcode fares use;
+ *   - the Dublin tolls of an address-to-address journey (Port Tunnel peak times, the M50 rate for the year).
+ * Without this, a 23:50 New Year's Day request moved to 00:10 on 2 January was priced from the New Year fare (more than
+ * the normal fare for 00:10), and a 23:50 request on 30 December moved into New Year's Eve from the cheaper Christmas
+ * fare (past the maximum discount). Airport collections never come here: their booking keeps the landing time the
+ * fare was quoted for, and only the meeting time moves.
+ */
+export function movedPickupKeepsFare(input: {
+  pricing: OwnerPricingEngineInput;
+  receipt: Pick<QuoteReceiptClaims, "pickupAddress" | "dropoffAddress" | "outboundDate" | "outboundTime" | "durationMinutes">;
+  points: { pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number } };
+  /** The quote adds Dublin tolls to address-to-address journeys only. */
+  addressToAddress: boolean;
+  pickupDate: string;
+  pickupTime: string;
+}): boolean {
+  const r = input.receipt;
+  if (input.pickupDate === r.outboundDate && input.pickupTime === r.outboundTime) return true;
+  const endpoints = { pickup: r.pickupAddress, dropoff: r.dropoffAddress };
+  const fareParts = (date: string, time: string): number[] => [
+    tripSurchargeRate(date, time, input.pricing, endpoints, false),
+    tripSurchargeRate(date, time, input.pricing, endpoints, true),
+    input.addressToAddress
+      ? resolveDublinTollAllowance({
+          pickup: input.points.pickup,
+          dropoff: input.points.dropoff,
+          pickupLabel: r.pickupAddress,
+          dropoffLabel: r.dropoffAddress,
+          durationMinutes: r.durationMinutes,
+          outboundDate: date,
+          outboundTime: time,
+          returnJourney: false,
+        }).outboundGbp
+      : 0,
+  ];
+  const asked = fareParts(r.outboundDate, r.outboundTime);
+  const moved = fareParts(input.pickupDate, input.pickupTime);
+  return asked.every((part, i) => Number.isFinite(part) && part === moved[i]);
+}
+
+/** What the website sends with the quote receipt when it asks for a Smart Journey fare. */
+export type SjOfferRequest = { returnOfferToken?: unknown };
+
+/**
  * Offer speed budget (17 Dec 2026). The normal quote is shown before this runs and never waits for it; these
  * limits keep the optional offer quick, and anything slower simply means "no offer".
  */
@@ -227,12 +293,12 @@ export const SJ_OFFER_BUDGET = { locateMs: 2500, routesDeadlineMs: 3500, routeCa
 type InnerResult = { offer: SjCustomerOffer | null; reason: string; event?: PilotOfferEvent };
 export type SjOfferTiming = { totalMs: number; phase?: string; marks?: Record<string, number>; locateMs?: number; diaryMs?: number; matchMs?: number; routes?: RouteBudgetStats };
 
-export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps = {}): Promise<{ offer: SjCustomerOffer | null; reason: string; timing?: SjOfferTiming }> {
+export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps = {}, request: SjOfferRequest = {}): Promise<{ offer: SjCustomerOffer | null; reason: string; timing?: SjOfferTiming }> {
   const t0 = Date.now();
   const timing: SjOfferTiming = { totalMs: 0 };
   // The whole lookup is time-boxed too: whatever step is slow, the answer is "no offer" within the budget, and
   // the timing says which step it was (owner key only).
-  const found = await within(findSmartJourneyOfferInner(env, quoteReceipt, deps, t0, timing), SJ_OFFER_BUDGET.totalMs, { offer: null, reason: "budget" } as InnerResult);
+  const found = await within(findSmartJourneyOfferInner(env, quoteReceipt, deps, t0, timing, request), SJ_OFFER_BUDGET.totalMs, { offer: null, reason: "budget" } as InnerResult);
   if (found.reason === "budget") console.warn(`[smart-journey] offer lookup over budget in phase ${timing.phase ?? "?"}: ${JSON.stringify(timing.marks ?? {})}`);
   // The pilot report records an offer ONLY here, after the search finished in time and just before the offer is
   // returned to the customer (17 Dec 2026): a search that ran out of time — even one that finishes later in the
@@ -252,7 +318,7 @@ export async function findSmartJourneyOffer(env: SjOffersEnv, quoteReceipt: unkn
   return { ...out, timing };
 }
 
-async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps, t0: number, timing: SjOfferTiming): Promise<InnerResult> {
+async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknown, deps: OfferDeps, t0: number, timing: SjOfferTiming, request: SjOfferRequest): Promise<InnerResult> {
   timing.marks = {};
   const mark = (phase: string) => {
     timing.phase = phase;
@@ -261,6 +327,8 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
   try {
     mark("switches");
     if (!(await offersLive(env))) return { offer: null, reason: "off" };
+    // No discount stacking: a journey booked through a return-offer link gets the normal quote only.
+    if (hasReturnOffer(request.returnOfferToken)) return { offer: null, reason: "return_offer" };
     mark("receipt");
     const secret = env.QUOTE_RECEIPT_SECRET?.trim() ?? "";
     const now = (deps.now ?? (() => new Date()))();
@@ -268,6 +336,8 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     if (!verified?.ok) return { offer: null, reason: "no_receipt" };
     const r = verified.claims;
     if (r.returnJourney) return { offer: null, reason: "return_journey" };
+    // An Empty Run special price is already a discount: never a Smart Journey fare on top (the checkout refuses it too).
+    if (r.emptyRun) return { offer: null, reason: "special_price" };
     const vehicle = vehicleClassOf(r.vehicleType);
     if (vehicle !== "standard" && vehicle !== "estate") return { offer: null, reason: "vehicle" };
     const requestedMs = parseLondonLocalDateTime(r.outboundDate, r.outboundTime)?.getTime();
@@ -302,7 +372,8 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     // Surcharge periods (owner decision, 18 Dec 2026, 20:47): Smart Journey fares apply all year, Christmas, New Year,
     // St Patrick's Day, bank holidays and event dates included. The fare is worked out from the normal fare the
     // customer is shown, surcharge included (shownTransferGbp below), and every safeguard still applies to it:
-    // vehicle minimum, minimum contribution, maximum discount, minimum saving, availability and timing.
+    // vehicle minimum, minimum contribution, maximum discount, minimum saving, availability and timing. A pickup the
+    // match moves must stay in the same fare period as the time asked for (movedPickupKeepsFare below).
 
     const fromAirport = matchServedAirportCode(r.pickupAddress);
     const toAirport = matchServedAirportCode(r.dropoffAddress);
@@ -319,8 +390,20 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     const routes = deps.routes ?? budgetedRoutes(deps.innerRoutes ?? routesFor({}), { store: env.TRACKING_STORE, deadlineAtMs: t0 + SJ_OFFER_BUDGET.routesDeadlineMs, perCallMs: SJ_OFFER_BUDGET.routeCallMs });
     mark("diary");
     const tDiary = Date.now();
-    const [built, pricing] = await Promise.all([buildOwnerDiary(env, r.outboundDate, r.outboundDate, { ...deps, routes, onTiming: (step, ms) => { timing.marks![`diary.${step}_ms`] = ms; } }), readPricing(env.TRACKING_STORE)]);
+    const [built, pricing, fares] = await Promise.all([
+      buildOwnerDiary(env, r.outboundDate, r.outboundDate, { ...deps, routes, onTiming: (step, ms) => { timing.marks![`diary.${step}_ms`] = ms; } }),
+      readPricing(env.TRACKING_STORE),
+      // The owner's fares, read the way the quote tool reads them, and only for a journey that could get an offer.
+      loadOwnerPricingOrDefault(env as Parameters<typeof loadOwnerPricingOrDefault>[0]).catch(() => null),
+    ]);
     timing.diaryMs = Date.now() - tDiary;
+    // The receipt must come from the owner's pricing as it is now. A receipt made before a price or surcharge change
+    // (receipts last up to 3 hours) gets no offer: its fare is out of date, and the checkout would refuse it anyway.
+    // Pricing that can't be read means no offer: the loader then falls back to the default settings (version 1), which
+    // never match a receipt made from the owner's saved settings (every save raises the version), and any other
+    // failure is caught here.
+    if (!fares) return { offer: null, reason: "pricing_unreadable" };
+    if (fares.version !== r.pricingVersion) return { offer: null, reason: "pricing_version" };
     mark("match");
     const tMatch = Date.now();
     const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry, settings: built.settings, routes: built.routes, blocked: built.blocked });
@@ -368,9 +451,23 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       if (startMs > rideStartMs || endMs < rideEndMs) return null;
       return { rideStartMs, rideEndMs, commitStartMs: startMs, commitEndMs: endMs };
     };
-    const candidates = result.matches
+    const timed = result.matches
       .map((m) => ({ m, commitment: commitmentFor(m) }))
-      .filter((x): x is { m: (typeof result.matches)[number]; commitment: NonNullable<ReturnType<typeof commitmentFor>> } => x.commitment !== null)
+      .filter((x): x is { m: (typeof result.matches)[number]; commitment: NonNullable<ReturnType<typeof commitmentFor>> } => x.commitment !== null);
+    // A moved pickup is never priced from another fare period: dropped unless the surcharge and tolls are the same at
+    // the moved time (see movedPickupKeepsFare). Airport collections keep the landing time the fare was quoted for.
+    const sameFare = timed.filter(({ m }) =>
+      type === "airport_collection" ||
+      movedPickupKeepsFare({
+        pricing: fares,
+        receipt: r,
+        points: located,
+        addressToAddress: !fromAirport && !toAirport,
+        pickupDate: ymd(m.pickupMs!),
+        pickupTime: hhmm(m.pickupMs!),
+      }),
+    );
+    const candidates = sameFare
       .map(({ m, commitment }) => {
         const movement = byId.get(m.movementId);
         const driveKey = movement ? driveKeyOf(movement) : null;
@@ -381,7 +478,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       })
       .filter((c) => c.driveKey && c.movement);
     const best = bestSmartJourneyOffer(candidates);
-    if (!best) return { offer: null, reason: "no_fit" };
+    if (!best) return { offer: null, reason: timed.length > 0 && sameFare.length === 0 ? "moved_pickup_fare" : "no_fit" };
     const priced = best.offer as SjPricedOffer;
     const m = best.m;
     const movement = best.movement!;
@@ -488,8 +585,11 @@ export type SjCheckoutDecision =
 export const SJ_OFFER_GONE_MESSAGE = "Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.";
 
 /** Checked again immediately before a Smart Journey payment page is created. */
-export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { token: unknown; receipt: QuoteReceiptClaims; nowMs: number }): Promise<SjCheckoutDecision> {
+export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { token: unknown; receipt: QuoteReceiptClaims; nowMs: number; returnOfferToken?: unknown }): Promise<SjCheckoutDecision> {
   const gone = (reason: string): SjCheckoutDecision => ({ ok: false, reason, message: SJ_OFFER_GONE_MESSAGE });
+  // No discount stacking: a checkout carrying a return-offer link (5% off the journey back) never takes a Smart
+  // Journey fare, whatever the browser showed. This refusal is the authoritative one.
+  if (hasReturnOffer(input.returnOfferToken)) return gone("return_offer");
   // The emergency switch stops new Smart Journey payments (a page already created can still be paid).
   if (!(await offersLive(env))) return gone("off");
   const secret = env.QUOTE_RECEIPT_SECRET?.trim() ?? "";

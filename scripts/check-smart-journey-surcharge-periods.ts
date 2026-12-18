@@ -1,0 +1,518 @@
+/**
+ * Smart Journey fares in surcharge periods, end to end (independent review of #1244, 18–19 Dec 2026).
+ *
+ * Every offer here starts from a receipt the REAL quote engine priced (calculateAuthoritativeWebsiteQuote, with the
+ * Dublin tolls the Worker adds to address-to-address journeys) and signed exactly as the quote tool signs it
+ * (signQuoteReceipt), then goes through the real offer engine (findSmartJourneyOffer), the real owner-pricing loader
+ * and the real reservation ledger. Owner-pricing defaults plus fictional test rules only (never live settings);
+ * fictional journeys; no network; no fare amounts are printed.
+ *
+ *   1. Surcharge periods: Christmas period (29 and 30 Dec), New Year, St Patrick's Day, an event-venue pickup, night,
+ *      weekend, and an airport collection on New Year's Day: the offer starts from the engine's surcharged fare and
+ *      keeps every floor (vehicle minimum, minimum contribution, maximum discount, minimum saving; airport charges
+ *      never discounted), and it rises with the surcharge.
+ *   2. Moved pickups: a pickup the match moves into another surcharge or toll period is never offered (review cases
+ *      A and B); a move inside the same period still is; airport collections keep the landing time they were priced at.
+ *   3. Out-of-date receipts: no offer unless the receipt comes from the owner's pricing as it is now.
+ *   4. No stacking: never with a return-offer link (offer and checkout) or an Empty Run special price.
+ *
+ * Run: npx tsx scripts/check-smart-journey-surcharge-periods.ts
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { BookingReservations } from "../workers/addresses/src/booking-reservations-do";
+import { straightLineMiles, type SjRouteProvider } from "../shared/smart-journey-core";
+import { signQuoteReceipt, verifyQuoteReceipt, type QuoteReceiptClaims } from "../workers/addresses/src/quote-receipt";
+import { decideSmartJourneyCheckout, findSmartJourneyOffer, movedPickupKeepsFare, setOffersSwitch, shownTransferGbp, verifyOffer, type SjOfferClaims, type SjOfferRequest } from "../workers/addresses/src/smart-journey-offers";
+import { handleOwnerSmartJourney } from "../workers/addresses/src/smart-journey-handlers";
+import { PILOT_KEY } from "../workers/addresses/src/smart-journey-pilot";
+import { loadOwnerPricingOrDefault } from "../workers/addresses/src/owner-pricing-handlers";
+import { ownerPricingDefaults } from "../workers/addresses/src/owner-pricing-store";
+import { calculateAuthoritativeWebsiteQuote } from "../src/lib/quote-service";
+import { isPositioningChargeActive, isProfitabilityProtectionActive } from "../src/lib/owner-profitability-settings";
+import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
+import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
+import type { SpecialDateFare } from "../shared/special-date-fares";
+import { DEFAULT_SJ_PRICING_SETTINGS } from "../shared/smart-journey-pricing";
+import { normalizeCorridorPilot } from "../shared/smart-journey-corridor";
+import { matchServedAirportCode } from "../shared/served-airports";
+import { buildEmptyRunPriceSnapshot } from "../shared/empty-run-record";
+
+let passed = 0;
+const ok = (name: string) => {
+  passed++;
+  console.log(`OK  ${name}`);
+};
+globalThis.fetch = (async (input: RequestInfo | URL) => {
+  throw new Error(`Unexpected network call ${String(input)}`);
+}) as typeof fetch;
+
+// ── Stand-ins (as in check-smart-journey-pilot.ts) ─────────────────────────────────────────────
+function fakeNamespace() {
+  const storage = new Map<string, unknown>();
+  let chain: Promise<unknown> = Promise.resolve();
+  let alarm: number | null = null;
+  const state = {
+    storage: {
+      async list<T>({ prefix }: { prefix: string }) {
+        return new Map([...storage].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, structuredClone(v) as T]));
+      },
+      async get<T>(key: string) {
+        return storage.has(key) ? (structuredClone(storage.get(key)) as T) : undefined;
+      },
+      async put(entries: Record<string, unknown>) {
+        for (const [k, v] of Object.entries(entries)) storage.set(k, structuredClone(v));
+      },
+      async delete(keys: string[]) {
+        for (const k of keys) storage.delete(k);
+      },
+      async getAlarm() {
+        return alarm;
+      },
+      async setAlarm(at: number) {
+        alarm = at;
+      },
+    },
+    blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T> {
+      const next = chain.then(fn, fn);
+      chain = next.catch(() => undefined);
+      return next;
+    },
+  };
+  const instance = new BookingReservations(state as never, {});
+  return {
+    ns: {
+      idFromName: (n: string) => n,
+      get: () => ({ fetch: (url: string, init: RequestInit) => instance.fetch(new Request(url, init)) }),
+    } as unknown as DurableObjectNamespace,
+  };
+}
+
+/** A KV stand-in. `failing` makes reads of those keys throw (a store that can't be read). */
+function fakeKv() {
+  const data = new Map<string, string>();
+  const failing = new Set<string>();
+  return {
+    data,
+    failing,
+    kv: {
+      async get(key: string, type?: string) {
+        if (failing.has(key)) throw new Error("store unavailable");
+        const v = data.get(key);
+        return v == null ? null : type === "json" ? JSON.parse(v) : v;
+      },
+      async put(key: string, value: string) {
+        data.set(key, value);
+      },
+      async delete(key: string) {
+        data.delete(key);
+      },
+      async list(opts?: { prefix?: string }) {
+        return { keys: [...data.keys()].filter((k) => !opts?.prefix || k.startsWith(opts.prefix)).map((name) => ({ name })), list_complete: true, cursor: "" };
+      },
+    } as unknown as KVNamespace,
+  };
+}
+
+type Place = { label: string; lat: number; lng: number };
+const P = {
+  cityHall: { label: "Belfast City Hall, Belfast BT1 5GS", lat: 54.5964, lng: -5.9301 },
+  glengormley: { label: "Glengormley, Newtownabbey BT36", lat: 54.6825, lng: -5.9522 },
+  collegeGreen: { label: "College Green, Dublin 2, D02 PN40, Ireland", lat: 53.3438, lng: -6.2546 },
+  crokePark: { label: "Croke Park Stadium, Jones' Road, Dublin 3, D03 P6K7, Ireland", lat: 53.3607, lng: -6.2511 },
+  dub: { label: "Dublin Airport", lat: 53.4264, lng: -6.2499 },
+} satisfies Record<string, Place>;
+
+const NOW = new Date("2026-12-18T22:00:00Z");
+const SECRET = "fare-periods-receipt-secret";
+const OWNER_KEY = "fare-periods-owner-key";
+const VEH = "Standard Saloon (1–4 passengers)" as const;
+const ROUTE = { distanceKm: 170, durationMinutes: 125 };
+/** owner-pricing-store.ts SETTINGS_KEY (the round trip through the real loader is asserted in section 1). */
+const OWNER_PRICING_KEY = "owner:pricing-settings";
+
+// Test rules only (fictional): St Patrick's Day, and a concert with a surcharge on pickups FROM its venue that night.
+const ST_PATRICK: SpecialDateFare = { name: "St Patrick's Day", enabled: true, start: "2027-03-17T00:00", end: "2027-03-17T23:59", annual: true, direction: "all", venue: "", rate: 0.3 };
+const CONCERT: SpecialDateFare = { name: "Concert", enabled: true, start: "2027-01-13T18:00", end: "2027-01-14T03:00", annual: false, direction: "from", venue: "Croke Park", rate: 0.25 };
+const TEST_PRICING = (() => {
+  const d = defaultOwnerPricingSettings();
+  return { ...d, version: 7, specialDateFares: [...(d.specialDateFares ?? []), ST_PATRICK, CONCERT] };
+})();
+
+const roads: SjRouteProvider = async (a, b) => {
+  const miles = Math.round(straightLineMiles(a, b) * 1.3 * 10) / 10;
+  return { miles, minutes: miles < 0.05 ? 0 : Math.round((miles / 50) * 60) + 3, source: "road" };
+};
+
+/** A fresh Worker: Smart Journey, offers and the pilot switched on; the test pricing stored as the owner's. */
+async function world() {
+  const { ns } = fakeNamespace();
+  const store = fakeKv();
+  const report = fakeKv();
+  const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: store.kv, SMART_JOURNEY_OFFERS: "1", QUOTE_RECEIPT_SECRET: SECRET, OWNER_ACCESS_KEY: OWNER_KEY };
+  const owner = (method: string, path: string, body?: unknown) =>
+    handleOwnerSmartJourney(new Request(`https://w.invalid${path}`, { method, headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: body === undefined ? undefined : JSON.stringify(body) }), env as never, { routes: roads, now: () => NOW });
+  await owner("POST", "/owner/smart-journey/settings", { activated: true });
+  await setOffersSwitch(store.kv, true, NOW);
+  await store.kv.put(PILOT_KEY, JSON.stringify({ enabled: true }));
+  await store.kv.put(OWNER_PRICING_KEY, JSON.stringify(TEST_PRICING));
+  const emptyDrive = async (from: Place, to: Place, date: string, time: string) => {
+    const res = await owner("POST", "/owner/smart-journey/journeys", { kind: "planned_empty", label: "Empty drive", date, time, from, to });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+  };
+  const job = async (from: Place, to: Place, date: string, time: string) => {
+    const res = await owner("POST", "/owner/smart-journey/journeys", { kind: "external_booking", label: "OTS job", externalSource: "ots", date, time, from, to, confirmed: true });
+    assert.equal(res.status, 201, JSON.stringify(res.body));
+  };
+  return { env, store, report, emptyDrive, job };
+}
+type World = Awaited<ReturnType<typeof world>>;
+
+/**
+ * The normal quote exactly as the Worker's quote tool makes it for these settings (positioning charge, profitability
+ * protection and the Derry corridor are off in the defaults, asserted below): the owner's pricing through the real
+ * loader, Dublin tolls on address-to-address journeys, the real engine, and the receipt signed with the same fields.
+ */
+async function quoteLikeTheWorker(w: World, from: Place, to: Place, date: string, time: string, over: Partial<QuoteReceiptClaims> = {}) {
+  const fares = await loadOwnerPricingOrDefault(w.env);
+  const pickupAirport = matchServedAirportCode(from.label);
+  const dropoffAirport = matchServedAirportCode(to.label);
+  const airportCode = (pickupAirport ?? dropoffAirport ?? null) as "DUB" | null;
+  const tollAllowance = airportCode
+    ? undefined
+    : resolveDublinTollAllowance({ pickup: from, dropoff: to, pickupLabel: from.label, dropoffLabel: to.label, durationMinutes: ROUTE.durationMinutes, outboundDate: date, outboundTime: time, returnJourney: false });
+  const q = calculateAuthoritativeWebsiteQuote({
+    airportCode,
+    fromAirport: Boolean(pickupAirport),
+    pickupAddress: from.label,
+    dropoffAddress: to.label,
+    returnJourney: false,
+    outboundDate: date,
+    outboundTime: time,
+    passengers: 2,
+    suitcases: 2,
+    routeMetrics: ROUTE,
+    vehicleType: VEH,
+    pricing: fares,
+    tollAllowance,
+    corridorEndpoints: { pickup: from, dropoff: to },
+    destinationLat: to.lat,
+    destinationLng: to.lng,
+  });
+  if (!q.ok) throw new Error(`the quote engine gave no fare (${q.reason})`);
+  const receipt = await signQuoteReceipt({
+    pricingVersion: fares.version,
+    pickupPlaceId: "p1",
+    dropoffPlaceId: "p2",
+    pickupAddress: from.label,
+    dropoffAddress: to.label,
+    vehicleType: q.vehicleType,
+    passengers: 2,
+    suitcases: 2,
+    outboundDate: date,
+    outboundTime: time,
+    returnJourney: false,
+    returnDate: "",
+    returnTime: "",
+    journeyFareGbp: q.journeyFareGbp ?? q.amount,
+    airportFixedCostsGbp: q.airportFixedCostsGbp ?? 0,
+    nightWeekendSurchargeGbp: q.nightWeekendSurchargeGbp ?? 0,
+    transferAmountGbp: q.amount,
+    preserveBfsMinimumPence: Boolean(q.preserveBfsMinimumPence),
+    distanceKm: ROUTE.distanceKm,
+    durationMinutes: ROUTE.durationMinutes,
+    ...over,
+  }, SECRET, NOW.getTime());
+  const verified = await verifyQuoteReceipt(receipt, SECRET, NOW.getTime());
+  assert.ok(verified.ok, "the signed receipt verifies");
+  const claims = (verified as { ok: true; claims: QuoteReceiptClaims }).claims;
+  return { q, receipt, claims, rc: claims, fares };
+}
+
+const offerFor = (w: World, receipt: string, from: Place, to: Place, request: SjOfferRequest = {}) =>
+  findSmartJourneyOffer(w.env as never, receipt, { routes: roads, now: () => NOW, reportStore: w.report.kv, locate: async () => ({ pickup: { lat: from.lat, lng: from.lng }, dropoff: { lat: to.lat, lng: to.lng } }) }, request);
+
+async function claimsOf(token: string): Promise<SjOfferClaims> {
+  const v = await verifyOffer(token, SECRET, NOW.getTime());
+  assert.ok(v.ok, "the offer token verifies");
+  return (v as { claims: SjOfferClaims }).claims;
+}
+
+/** The pilot report record of an offer (prices, mileage and contribution; no customer details). */
+function recordOf(w: World, offerId: string): { extraMiles: number; contributionGbp: number; normalFareGbp: number; priceGbp: number } {
+  for (const value of w.report.data.values()) {
+    const parsed = JSON.parse(value) as { offerId?: string };
+    if (parsed.offerId === offerId) return parsed as never;
+  }
+  throw new Error("no pilot report record for the offer");
+}
+
+/** Every floor, recomputed here from first principles (not the pricing module's own numbers). */
+function assertFloors(name: string, c: SjOfferClaims, record: ReturnType<typeof recordOf>, airportChargesGbp: number) {
+  const S = DEFAULT_SJ_PRICING_SETTINGS; // the Smart Journey prices the owner set (none stored here: the defaults)
+  const pilotExtraGbp = normalizeCorridorPilot({ enabled: true }).extraCostsGbp;
+  assert.ok(c.priceGbp < c.normalFareGbp, `${name}: cheaper than the normal fare`);
+  assert.ok(c.savingGbp >= S.minimumSavingGbp && Math.abs(c.normalFareGbp - c.priceGbp - c.savingGbp) < 0.005, `${name}: a real saving of at least the minimum`);
+  assert.ok(c.priceGbp >= S.minimumFareGbp.standard, `${name}: never under the vehicle minimum`);
+  const maxDiscountFloor = Math.ceil(airportChargesGbp + (c.normalFareGbp - airportChargesGbp) * (1 - S.maxDiscountPercent / 100) - 1e-9);
+  assert.ok(c.priceGbp >= maxDiscountFloor, `${name}: never past the maximum discount, and airport charges are never discounted`);
+  const cardFee = Math.round((c.priceGbp * (S.cardFeePercent / 100) + S.cardFeeFixedGbp) * 100) / 100;
+  const extraCost = record.extraMiles * S.runningCostPerMileGbp.standard + airportChargesGbp + pilotExtraGbp + cardFee;
+  const contribution = Math.round((c.priceGbp - extraCost) * 100) / 100;
+  assert.ok(Math.abs(contribution - record.contributionGbp) <= 0.02, `${name}: the recorded contribution is the price less the extra costs`);
+  assert.ok(contribution >= S.minimumContributionGbp, `${name}: at least the minimum contribution`);
+  assert.equal(record.normalFareGbp, c.normalFareGbp, `${name}: the report records the same normal fare`);
+}
+
+const pct = (rate: number) => `${Math.round(rate * 100)}%`;
+const close = (a: number, b: number) => Math.abs(a - b) <= 0.011;
+/** The vehicle fare before any surcharge: the engine's journey fare without its surcharge and Dublin tolls. */
+const vehicleFareOf = (q: { journeyFareGbp?: number; amount: number; nightWeekendSurchargeGbp?: number; dublinTollsGbp?: number }) =>
+  Math.round(((q.journeyFareGbp ?? q.amount) - (q.nightWeekendSurchargeGbp ?? 0) - (q.dublinTollsGbp ?? 0)) * 100) / 100;
+
+async function main() {
+  // ── 0. The settings these checks use ─────────────────────────────────────────────────────────
+  {
+    const d = ownerPricingDefaults();
+    assert.equal(isProfitabilityProtectionActive(d.profitability), false, "default settings: no profitability protection");
+    assert.equal(isPositioningChargeActive(d.profitability), false, "default settings: no drive-to-pickup charge");
+    const w = await world();
+    const loaded = await loadOwnerPricingOrDefault(w.env);
+    assert.equal(loaded.version, 7, "the test pricing is what the real loader reads (not the defaults)");
+    assert.deepEqual(loaded.specialDateFares?.map((r) => r.name), ["Garth Brooks", "New Year", "St Patrick's Day", "Concert"]);
+    assert.ok(loaded.christmas?.enabled && loaded.night.surchargeRate > 0 && loaded.weekend.surchargeRate > 0);
+    ok(`0. settings: owner-pricing defaults (Christmas ${pct(loaded.christmas!.surchargeRate)} 14–31 Dec, New Year ${pct(0.5)}, night ${pct(loaded.night.surchargeRate)}, weekend ${pct(loaded.weekend.surchargeRate)}) plus test rules St Patrick's Day ${pct(ST_PATRICK.rate)} and a concert ${pct(CONCERT.rate)} from its venue; read through the real loader`);
+  }
+
+  // ── 1. Surcharge periods, end to end ─────────────────────────────────────────────────────────
+  {
+    const xmas = TEST_PRICING.christmas!.surchargeRate;
+    const night = TEST_PRICING.night.surchargeRate;
+    const weekend = TEST_PRICING.weekend.surchargeRate;
+    // [name, from, to, date, time, expected surcharge rate, diary]
+    type Case = { name: string; from: Place; to: Place; date: string; time: string; rate: number; diary: (w: World) => Promise<void> };
+    const southbound = (date: string, time: string, minus = 15) => async (w: World) => {
+      const [h, m] = time.split(":").map(Number);
+      const t = h * 60 + m - minus;
+      await w.emptyDrive(P.glengormley, P.collegeGreen, date, `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`);
+    };
+    const reference: Case = { name: "an ordinary Wednesday (no surcharge)", from: P.cityHall, to: P.collegeGreen, date: "2027-01-13", time: "11:00", rate: 0, diary: southbound("2027-01-13", "11:00") };
+    const cases: Case[] = [
+      { name: "Christmas period, Tue 29 Dec", from: P.cityHall, to: P.collegeGreen, date: "2026-12-29", time: "11:00", rate: xmas, diary: southbound("2026-12-29", "11:00") },
+      { name: "Christmas period, Wed 30 Dec", from: P.cityHall, to: P.collegeGreen, date: "2026-12-30", time: "11:00", rate: xmas, diary: southbound("2026-12-30", "11:00") },
+      { name: "New Year's Day", from: P.cityHall, to: P.collegeGreen, date: "2027-01-01", time: "11:00", rate: 0.5, diary: southbound("2027-01-01", "11:00") },
+      { name: "St Patrick's Day", from: P.cityHall, to: P.collegeGreen, date: "2027-03-17", time: "11:00", rate: ST_PATRICK.rate, diary: southbound("2027-03-17", "11:00") },
+      {
+        name: "an event-venue pickup (concert night, from the venue)", from: P.crokePark, to: P.cityHall, date: "2027-01-13", time: "23:00", rate: CONCERT.rate,
+        diary: async (w) => w.emptyDrive(P.collegeGreen, P.glengormley, "2027-01-13", "22:50"),
+      },
+      { name: "a weekday night", from: P.cityHall, to: P.collegeGreen, date: "2027-01-12", time: "23:00", rate: night, diary: southbound("2027-01-12", "23:00") },
+      { name: "a Saturday (weekend)", from: P.cityHall, to: P.collegeGreen, date: "2027-01-16", time: "11:00", rate: weekend, diary: southbound("2027-01-16", "11:00") },
+    ];
+
+    const run = async (c: Case) => {
+      const w = await world();
+      await c.diary(w);
+      const { q, receipt, claims: rc } = await quoteLikeTheWorker(w, c.from, c.to, c.date, c.time);
+      const found = await offerFor(w, receipt, c.from, c.to);
+      assert.ok(found.offer, `${c.name}: a Smart Journey fare is offered (got ${found.reason})`);
+      const oc = await claimsOf(found.offer!.token);
+      return { w, q, rc, oc, found };
+    };
+
+    const ref = await run(reference);
+    assert.equal(ref.q.nightWeekendSurchargeGbp ?? 0, 0, "reference: no surcharge");
+    assertFloors(reference.name, ref.oc, recordOf(ref.w, ref.oc.id), 0);
+    const baseVehicle = vehicleFareOf(ref.q);
+    const lines: string[] = [];
+    for (const c of cases) {
+      const { w, q, rc, oc, found } = await run(c);
+      // The engine applied exactly the expected rate to the vehicle fare (worked out here from the reference quote).
+      const sameJourneyAsReference = c.from === reference.from && c.to === reference.to;
+      if (sameJourneyAsReference) assert.ok(close(vehicleFareOf(q), baseVehicle), `${c.name}: the vehicle fare itself does not depend on the date`);
+      assert.ok(close(q.nightWeekendSurchargeGbp ?? 0, Math.round(vehicleFareOf(q) * c.rate * 100) / 100), `${c.name}: the engine charged the ${pct(c.rate)} surcharge`);
+      // The offer starts from the engine's surcharged fare, exactly as the customer is shown it.
+      assert.equal(oc.normalFareGbp, shownTransferGbp(rc), `${c.name}: the offer starts from the quote's surcharged fare`);
+      assert.equal(found.offer!.normalFareGbp, shownTransferGbp(rc));
+      assert.equal(oc.pickupDate, c.date);
+      assert.equal(oc.pickupTime, c.time, `${c.name}: offered at the time asked for`);
+      assertFloors(c.name, oc, recordOf(w, oc.id), q.airportFixedCostsGbp ?? 0);
+      if (sameJourneyAsReference) assert.ok(oc.priceGbp >= ref.oc.priceGbp, `${c.name}: never cheaper than the same journey on an ordinary day`);
+      lines.push(`${c.name} +${pct(c.rate)}`);
+    }
+
+    // An airport collection on New Year's Day: airport charges come on top of the surcharged journey fare and are
+    // never discounted.
+    {
+      const w = await world();
+      await w.job(P.glengormley, P.dub, "2027-01-01", "07:00");
+      const { q, rc, receipt } = await quoteLikeTheWorker(w, P.dub, P.cityHall, "2027-01-01", "11:00");
+      assert.ok((q.airportFixedCostsGbp ?? 0) > 0, "the quote carries airport charges");
+      assert.ok(close(q.nightWeekendSurchargeGbp ?? 0, Math.round(vehicleFareOf(q) * 0.5 * 100) / 100), "New Year surcharge on the journey fare only");
+      const found = await offerFor(w, receipt, P.dub, P.cityHall);
+      assert.ok(found.offer, `airport collection on New Year's Day is offered (got ${found.reason})`);
+      const oc = await claimsOf(found.offer!.token);
+      assert.equal(oc.type, "airport_collection");
+      assert.equal(oc.normalFareGbp, shownTransferGbp(rc));
+      assertFloors("airport collection on New Year's Day", oc, recordOf(w, oc.id), q.airportFixedCostsGbp ?? 0);
+      lines.push("an airport collection on New Year's Day");
+    }
+    ok(`1. surcharge periods end to end (real quote engine → signed receipt → offer): ${lines.join("; ")}. Each offer starts from the engine's surcharged fare as shown, keeps the vehicle minimum, minimum contribution, maximum discount and minimum saving, never discounts airport charges, and is never cheaper than an ordinary day`);
+  }
+
+  // ── 2. Moved pickups never change fare period (review cases A and B) ───────────────────────────
+  {
+    // Case A: asked for 23:50 on New Year's Day; the empty drive passes the pickup just after midnight (2 Jan).
+    {
+      const w = await world();
+      await w.emptyDrive(P.glengormley, P.collegeGreen, "2027-01-01", "23:55");
+      const asked = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-01", "23:50");
+      const after = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-02", "00:10");
+      assert.ok(shownTransferGbp(after.rc) < shownTransferGbp(asked.rc), "the normal fare just after midnight is lower (New Year surcharge over)");
+      assert.equal(movedPickupKeepsFare({ pricing: asked.fares, receipt: asked.rc, points: { pickup: P.cityHall, dropoff: P.collegeGreen }, addressToAddress: true, pickupDate: "2027-01-02", pickupTime: "00:10" }), false);
+      const found = await offerFor(w, asked.receipt, P.cityHall, P.collegeGreen);
+      assert.deepEqual([found.offer, found.reason], [null, "moved_pickup_fare"], "case A: no offer priced from the New Year fare for a 2 January pickup");
+    }
+    // Case B: asked for 23:50 on 30 Dec (Christmas period); the drive passes just after midnight (New Year's Eve).
+    {
+      const w = await world();
+      await w.emptyDrive(P.glengormley, P.collegeGreen, "2026-12-30", "23:55");
+      const asked = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2026-12-30", "23:50");
+      const after = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2026-12-31", "00:10");
+      assert.ok(shownTransferGbp(after.rc) > shownTransferGbp(asked.rc), "the normal fare on New Year's Eve is higher");
+      const found = await offerFor(w, asked.receipt, P.cityHall, P.collegeGreen);
+      assert.deepEqual([found.offer, found.reason], [null, "moved_pickup_fare"], "case B: no offer priced from the cheaper Christmas fare for a New Year's Eve pickup");
+    }
+    // A move inside the same period is still offered: New Year's Day 20:00, the drive passes about 20 minutes later.
+    {
+      const w = await world();
+      await w.emptyDrive(P.glengormley, P.collegeGreen, "2027-01-01", "20:05");
+      const asked = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-01", "20:00");
+      const found = await offerFor(w, asked.receipt, P.cityHall, P.collegeGreen);
+      assert.ok(found.offer, `a move within New Year's Day is still offered (got ${found.reason})`);
+      const oc = await claimsOf(found.offer!.token);
+      assert.equal(found.offer!.timeChanged, true);
+      assert.equal(oc.pickupDate, "2027-01-01");
+      assert.notEqual(oc.pickupTime, "20:00");
+      const moved = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, oc.pickupDate, oc.pickupTime);
+      assert.equal(shownTransferGbp(moved.rc), oc.normalFareGbp, "the normal fare at the moved time is the one the offer starts from");
+      assertFloors("moved within New Year's Day", oc, recordOf(w, oc.id), 0);
+    }
+    // Tolls: on a Monday, a 07:45 pickup reaches the Port Tunnel in its peak; moved to about 08:05 it does not. The
+    // surcharge is the same (none), but the toll inside the normal fare is not: no offer.
+    {
+      const w = await world();
+      await w.emptyDrive(P.glengormley, P.collegeGreen, "2027-01-11", "07:50");
+      const asked = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-11", "07:45");
+      const keeps = (time: string, from = asked.rc) => movedPickupKeepsFare({ pricing: asked.fares, receipt: from, points: { pickup: P.cityHall, dropoff: P.collegeGreen }, addressToAddress: true, pickupDate: "2027-01-11", pickupTime: time });
+      assert.equal(keeps("08:05"), false, "07:45 → 08:05 changes the Port Tunnel toll");
+      assert.equal(keeps("07:40"), true, "07:45 → 07:40: same surcharge and toll");
+      const later = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-11", "08:05");
+      assert.equal(keeps("08:10", later.rc), true, "08:05 → 08:10: same surcharge and toll");
+      const found = await offerFor(w, asked.receipt, P.cityHall, P.collegeGreen);
+      assert.deepEqual([found.offer, found.reason], [null, "moved_pickup_fare"], "a move across the Port Tunnel peak is not offered");
+    }
+    // Airport collections: the booking keeps the landing time the fare was quoted for (as any normal booking for that
+    // flight would); only the collection moves later. A 23:40 New Year's Day landing collected after midnight (the
+    // owner's empty drive leaves Dublin Airport at 23:58) is still offered at the New Year fare, which is the fare
+    // a normal booking for that flight pays.
+    {
+      const w = await world();
+      await w.emptyDrive(P.dub, P.glengormley, "2027-01-01", "23:58");
+      const asked = await quoteLikeTheWorker(w, P.dub, P.cityHall, "2027-01-01", "23:40");
+      const found = await offerFor(w, asked.receipt, P.dub, P.cityHall);
+      assert.ok(found.offer, `a late New Year's Day landing is still offered (got ${found.reason})`);
+      const oc = await claimsOf(found.offer!.token);
+      assert.equal(oc.type, "airport_collection");
+      assert.deepEqual([oc.pickupDate, found.offer!.timeChanged], ["2027-01-02", true], "the collection itself moved past midnight");
+      assert.equal(
+        movedPickupKeepsFare({ pricing: asked.fares, receipt: asked.rc, points: { pickup: P.dub, dropoff: P.cityHall }, addressToAddress: false, pickupDate: oc.pickupDate, pickupTime: oc.pickupTime }),
+        false,
+        "for any other journey this move would change fare period: collections are exempt because the landing time sets the fare",
+      );
+      assert.equal(oc.normalFareGbp, shownTransferGbp(asked.rc));
+      const decided = await decideSmartJourneyCheckout(w.env as never, { token: found.offer!.token, receipt: asked.rc, nowMs: NOW.getTime() });
+      assert.ok(decided.ok, `checkout accepted (${(decided as { reason?: string }).reason})`);
+      assert.deepEqual([(decided as { tripDate: string }).tripDate, (decided as { tripTime: string }).tripTime], ["2027-01-01", "23:40"], "the booking keeps the landing date and time the fare was quoted for");
+      assertFloors("late New Year's Day collection", oc, recordOf(w, oc.id), asked.q.airportFixedCostsGbp ?? 0);
+    }
+    ok("2. moved pickups: case A (23:50 New Year's Day → 00:10 on 2 Jan) and case B (23:50 on 30 Dec → 00:10 New Year's Eve) are not offered; a move across the Port Tunnel peak is not offered; a move within the same period is, from the same normal fare; airport collections keep the landing time they were priced at");
+  }
+
+  // ── 3. The receipt must come from the owner's pricing as it is now ─────────────────────────────
+  {
+    const setup = async () => {
+      const w = await world();
+      await w.emptyDrive(P.glengormley, P.collegeGreen, "2027-01-13", "10:45");
+      return w;
+    };
+    // Made before a price change (version 6, the owner's pricing is now version 7): no offer.
+    {
+      const w = await setup();
+      const { receipt } = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00", { pricingVersion: 6 });
+      const found = await offerFor(w, receipt, P.cityHall, P.collegeGreen);
+      assert.deepEqual([found.offer, found.reason], [null, "pricing_version"], "a receipt from older pricing gets no offer");
+    }
+    // The owner's pricing can't be read when the offer is looked for: the loader falls back to the defaults
+    // (version 1), which never match a receipt made from saved settings. No offer.
+    {
+      const w = await setup();
+      const { receipt } = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00");
+      w.store.failing.add(OWNER_PRICING_KEY);
+      const found = await offerFor(w, receipt, P.cityHall, P.collegeGreen);
+      assert.deepEqual([found.offer, found.reason], [null, "pricing_version"], "unreadable pricing: no offer");
+      w.store.failing.delete(OWNER_PRICING_KEY);
+      const again = await offerFor(w, receipt, P.cityHall, P.collegeGreen);
+      assert.ok(again.offer, `readable again: offered (got ${again.reason})`);
+    }
+    ok("3. out-of-date receipts: a receipt made from older pricing gets no offer; pricing that can't be read gives no offer; the current receipt does");
+  }
+
+  // ── 4. No stacking: return offers and Empty Run special prices ─────────────────────────────────
+  {
+    const w = await world();
+    await w.emptyDrive(P.glengormley, P.collegeGreen, "2027-01-13", "10:45");
+    const { q, receipt, claims: rc } = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00");
+    const RETURN_OFFER = "ro_".padEnd(40, "x");
+    // The offer lookup: a return-offer link means no offer at all.
+    const refused = await offerFor(w, receipt, P.cityHall, P.collegeGreen, { returnOfferToken: RETURN_OFFER });
+    assert.deepEqual([refused.offer, refused.reason], [null, "return_offer"]);
+    // The checkout (authoritative): a valid offer, paid with a return-offer link, is refused; without it, accepted.
+    const found = await offerFor(w, receipt, P.cityHall, P.collegeGreen);
+    assert.ok(found.offer, `offer expected (got ${found.reason})`);
+    const withReturn = await decideSmartJourneyCheckout(w.env as never, { token: found.offer!.token, receipt: rc, nowMs: NOW.getTime(), returnOfferToken: RETURN_OFFER });
+    assert.deepEqual([withReturn.ok, (withReturn as { reason?: string }).reason], [false, "return_offer"], "checkout refuses a Smart Journey fare with a return-offer link");
+    assert.equal((await decideSmartJourneyCheckout(w.env as never, { token: found.offer!.token, receipt: rc, nowMs: NOW.getTime(), returnOfferToken: "  " })).ok, true, "a blank link is no link");
+    assert.equal((await decideSmartJourneyCheckout(w.env as never, { token: found.offer!.token, receipt: rc, nowMs: NOW.getTime() })).ok, true);
+    // Wiring: the Worker passes the link to both, and refuses if a return-offer discount is ever resolved alongside.
+    const index = readFileSync("workers/addresses/src/index.ts", "utf8");
+    assert.match(index, /decideSmartJourneyCheckout\(env as never, \{ token: body\.smartJourneyOffer, receipt: receiptClaims, nowMs: Date\.now\(\), returnOfferToken \}\)/, "the checkout passes the return-offer link");
+    assert.match(index, /findSmartJourneyOffer\(env as never, sjBody\.quoteReceipt, \{\}, \{ returnOfferToken: sjBody\.returnOfferToken \}\)/, "the offer endpoint passes the return-offer link");
+    assert.match(index, /if \(smartJourneyCheckout && returnOfferDiscountRate > 0\) \{/, "a resolved return-offer discount refuses the Smart Journey fare");
+    // An Empty Run special price in the receipt: no offer on top of it.
+    const snapshot = buildEmptyRunPriceSnapshot({
+      normalFare: { amountGbp: q.amount, journeyFareGbp: q.journeyFareGbp ?? q.amount, airportFixedCostsGbp: q.airportFixedCostsGbp ?? 0, nightWeekendSurchargeGbp: q.nightWeekendSurchargeGbp ?? 0 },
+      discountedAmountGbp: Math.round(q.amount * 0.9),
+      pickupLabel: P.cityHall.label,
+      dropoffLabel: P.collegeGreen.label,
+      pickup: P.cityHall,
+      dropoff: P.collegeGreen,
+      airportCode: null,
+      fromAirport: false,
+      durationMinutes: ROUTE.durationMinutes,
+      vehicle: VEH,
+    });
+    assert.ok(snapshot, "a valid special-price snapshot");
+    const special = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00", { transferAmountGbp: Math.round(q.amount * 0.9), emptyRun: snapshot! });
+    const onSpecial = await offerFor(w, special.receipt, P.cityHall, P.collegeGreen);
+    assert.deepEqual([onSpecial.offer, onSpecial.reason], [null, "special_price"], "no Smart Journey fare on an Empty Run special price");
+    ok("4. no stacking: a return-offer link refuses the offer and (authoritatively) the checkout, and the Worker is wired to it; an Empty Run special price gets no Smart Journey fare");
+  }
+
+  console.log(`\nAll surcharge-period checks passed (${passed}). Owner-pricing defaults and fictional test rules; no network; no fares printed.`);
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

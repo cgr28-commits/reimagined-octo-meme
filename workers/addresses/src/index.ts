@@ -3114,9 +3114,10 @@ async function handlePaymentRequest(
     // Smart Journey (Stage 2c): an optional fare the customer chose instead of the normal quote.
     // Checked again here; the price comes from the signed offer, never from the browser.
     if (body.smartJourneyOffer != null) {
+      // No discount stacking: a return-offer link refuses the Smart Journey fare (decideSmartJourneyCheckout).
       const sjDecision =
         receiptClaims && !receiptClaims.emptyRun && !booking.returnJourney
-          ? await decideSmartJourneyCheckout(env as never, { token: body.smartJourneyOffer, receipt: receiptClaims, nowMs: Date.now() })
+          ? await decideSmartJourneyCheckout(env as never, { token: body.smartJourneyOffer, receipt: receiptClaims, nowMs: Date.now(), returnOfferToken })
           : ({ ok: false, reason: "no_receipt", message: SJ_OFFER_GONE_MESSAGE } as const);
       if (!sjDecision.ok) {
         console.warn(`[smart-journey] checkout refused: ${sjDecision.reason}`);
@@ -3615,6 +3616,11 @@ async function handlePaymentRequest(
         returnOfferDiscountRate = resolvedOffer.discountRate;
         returnOfferOriginalPaymentReference = resolvedOffer.record.originalPaymentReference;
       }
+    }
+    // Belt and braces for the rule above: a return-offer discount and a Smart Journey fare never combine.
+    if (smartJourneyCheckout && returnOfferDiscountRate > 0) {
+      console.warn("[smart-journey] checkout refused: return_offer_discount");
+      return json({ error: SJ_OFFER_GONE_MESSAGE, code: "smart_journey_unavailable" }, 409, origin);
     }
 
     if (
@@ -5961,10 +5967,11 @@ export default {
     if (url.pathname === "/quote/smart-journey" || url.pathname === "/api/quote/smart-journey") {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
       if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, origin);
-      const sjBody = (await request.json().catch(() => null)) as { quoteReceipt?: unknown } | null;
+      const sjBody = (await request.json().catch(() => null)) as { quoteReceipt?: unknown; returnOfferToken?: unknown } | null;
       const found = sjBody && (await allowBookingFunnelRequest(request, env).catch(() => true))
         ? await Promise.race([
-            findSmartJourneyOffer(env as never, sjBody.quoteReceipt),
+            // A return-offer link means no Smart Journey fare (no discount stacking).
+            findSmartJourneyOffer(env as never, sjBody.quoteReceipt, {}, { returnOfferToken: sjBody.returnOfferToken }),
             new Promise<{ offer: null; reason: string }>((resolve) => setTimeout(() => resolve({ offer: null, reason: "timeout" }), 8000)),
           ])
         : { offer: null, reason: "invalid" };
