@@ -24,6 +24,7 @@ import {
 } from "./paid-booking-store";
 import { getBookingJob } from "./booking-job-store";
 import { calendarEventIdsForEdit } from "../shared/refund-leg-cancel";
+import { routeFieldsAfterAddressChange } from "./route-remeasure";
 import {
   getTrackingJob,
   reindexTrackingJobDate,
@@ -47,6 +48,11 @@ type Env = {
   GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON?: string;
   GOOGLE_CALENDAR_ID?: string;
   AERODATABOX_RAPIDAPI_KEY?: string;
+  /** Shared booking reservations (the ledger); route lookups for a changed address. */
+  BOOKING_RESERVATIONS?: DurableObjectNamespace;
+  BOOKING_RESERVATIONS_MODE?: string;
+  GOOGLE_PLACES_API_KEY?: string;
+  GETADDRESS_API_KEY?: string;
 };
 
 const AIRPORT_NAMES: Record<string, string> = {
@@ -401,6 +407,15 @@ export async function handleDriverUpdateBookingRequest(
     return jsonResponse({ ok: true, job: await enrichDriverJob(record, env, origin, role) }, 200, origin);
   }
 
+  const isReturnLeg = record.journeyLeg === "return";
+  // Booking protection (19 Dec 2026): an edit here moves the booking's reserved time, exactly as the dashboard's
+  // owner edit does (paid-booking-edit-handlers.ts). Before, the booking moved and the ledger kept the old time,
+  // so the new time could be sold to someone else.
+  const paidBefore =
+    record.paymentReference && paidBookingStoreConfigured(env.TRACKING_STORE)
+      ? await getPaidBookingRecord(env.TRACKING_STORE, record.paymentReference)
+      : null;
+
   record.pickupAt = pickupAt;
   await saveTrackingJob(env.TRACKING_STORE, record);
 
@@ -414,7 +429,11 @@ export async function handleDriverUpdateBookingRequest(
     // A return-leg card belongs to the booking's return journey. Its date and time go to the
     // booking's return fields; they must never be copied over the outbound journey (which used to
     // happen). The leg keeps its own addresses, so the booking's outbound addresses are left alone.
-    const isReturnLeg = record.journeyLeg === "return";
+    // A changed address gets its road time measured again (or cleared), as the dashboard's owner edit does.
+    const routePatch =
+      !isReturnLeg && paidBefore
+        ? await routeFieldsAfterAddressChange(env, paidBefore, { pickupLabel: record.pickupLabel, dropoffLabel: record.dropoffLabel })
+        : {};
     const updated = await updatePaidBookingFields(
       env.TRACKING_STORE,
       record.paymentReference,
@@ -430,9 +449,18 @@ export async function handleDriverUpdateBookingRequest(
             pickupLabel: record.pickupLabel,
             dropoffLabel: record.dropoffLabel,
             mobileNumber: record.customerMobile,
+            ...routePatch,
           },
       { appendAudit: false },
     );
+    // Shared reservations: the old time is released and the new time recorded, as for the dashboard's owner edit.
+    // A new time that clashes with another booking is still saved; the owner is alerted. Never blocks the edit;
+    // if the ledger can't be told, the booking goes on the recovery list (bookingChanged).
+    if (updated && paidBefore) {
+      await import("./booking-reservations-wiring")
+        .then(({ bookingChanged }) => bookingChanged(env as never, paidBefore as never, updated as never))
+        .catch(() => undefined);
+    }
     const returnEventId = isReturnLeg && updated ? calendarEventIdsForEdit(updated).return : null;
 
     if (!updated) {
