@@ -3600,6 +3600,11 @@ body:has(.cookie-consent-banner--modal) {
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-quote-result-price] [data-quote-fare-status="pending"] span,
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-quote-result-price] [data-quote-fare-status="unavailable"] p { font-size: 1rem !important; }
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] :is(.text-navy, [class*="text-navy"]) { color: #fff !important; }
+  /* Holiday pricing notice (owner, 18 Dec 2026) under the price on the navy desktop panel. */
+  :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-festive-pricing-notice] { max-width: none !important; margin-left: 0 !important; margin-right: 0 !important; }
+  :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-festive-pricing-notice] p { color: rgba(255, 255, 255, 0.78) !important; }
+  :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-festive-pricing-notice] p > span { color: #fff !important; }
+  :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-festive-pricing-notice] svg { color: #2FBF4A !important; }
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-quote-assurance] { color: var(--u-mint) !important; text-align: left; }
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-quote-trust] { justify-content: flex-start !important; }
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-result-card] [data-quote-result-main-action] button { width: 100%; }

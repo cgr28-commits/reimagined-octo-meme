@@ -285,6 +285,8 @@ check("D. QuoteCard: display-only notices under every fare layout and a reminder
   const css = readFileSync("src/app/globals.css", "utf8") + readFileSync("src/app/mobile-quote-results-compact.css", "utf8");
   assert.match(css, /\[data-d3-holiday-notice\]:has\(\[data-festive-pricing-notice\]\) \{ display: block !important;/);
   assert.match(css, /#quote-results-summary > \[data-d3-holiday-notice\] \{ order: 3; \}/);
+  // Desktop 1200px+: the result panel is navy there, so the notice switches to white text.
+  assert.match(css, /\[data-quote-result-card\] \[data-festive-pricing-notice\] p \{ color: rgba\(255, 255, 255, 0\.78\) !important; \}/);
   // 4. Booking summary: the one-line reminder.
   assert.equal((src.match(/<FestivePricingNotice variant="reminder"/g) ?? []).length, 1, "summary uses the short reminder");
   const second = src.lastIndexOf("<FestivePricingNotice variant=\"reminder\"");
