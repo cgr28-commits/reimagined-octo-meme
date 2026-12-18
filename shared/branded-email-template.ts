@@ -90,6 +90,11 @@ export type BrandedEmailSpec = {
    */
   sections?: Array<{ title: string; paragraphs: string[]; images?: Array<{ src: string; alt: string; title?: string; caption?: string }> }>;
   button?: { label: string; url: string };
+  /**
+   * Titled sections shown immediately below the button, in the same panel style as `sections`
+   * (e.g. "Phone Charging Available" under the guest Wi-Fi button). Optional; unused by other emails.
+   */
+  sectionsAfterButton?: Array<{ title: string; paragraphs: string[] }>;
   secondaryLink?: { label: string; url: string };
   showPaymentBadges?: boolean;
   closingParagraphs?: string[];
@@ -275,6 +280,11 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
       ),
     )
     .join("");
+  const afterButton = (s.sectionsAfterButton ?? [])
+    .map((sec) =>
+      panel(sec.title, sec.paragraphs.map((p) => `<p style="margin:6px 0 8px;font:14px/1.6 ${SANS};color:${INK};${WRAP}">${escapeEmailHtml(p)}</p>`).join("")),
+    )
+    .join("");
   const note = s.note
     ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:4px 0 18px;"><tr><td style="border-left:4px solid ${BRAND_EMERALD};background:#F7FBF8;padding:12px 14px;font:14px/1.55 ${SANS};color:${INK};${WRAP}">${escapeEmailHtml(s.note)}</td></tr></table>`
     : "";
@@ -304,7 +314,7 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
 <a href="${BRAND_WEBSITE_URL}/" style="text-decoration:none;display:block;"><img src="${BRAND_HEADER_IMAGE_URL}" alt="My Airport Taxi NI" width="600" style="display:block;width:100%;max-width:600px;height:auto;margin:0 auto;border:0;color:${BRAND_WHITE};font:700 16px ${SANS};"></a></td></tr>
 <tr><td class="pad" style="padding:${s.compactSans ? "22px 28px 6px" : "30px 36px 8px"};">
 ${s.compactSans ? compactHeadHtml(s) : defaultHeadHtml(s)}
-${status}${s.paragraphs.map(s.compactSans ? paraCompact : para).join("")}${journeys}${summary}${payment}${sections}${note}${button}${secondary}${badges}${s.compactSans ? compactClosingHtml(s.closingParagraphs ?? []) : (s.closingParagraphs ?? []).map(para).join("")}
+${status}${s.paragraphs.map(s.compactSans ? paraCompact : para).join("")}${journeys}${summary}${payment}${sections}${note}${button}${afterButton}${secondary}${badges}${s.compactSans ? compactClosingHtml(s.closingParagraphs ?? []) : (s.closingParagraphs ?? []).map(para).join("")}
 ${s.compactSans ? compactPanelFooterHtml(s) : ""}${s.compactSans ? "" : s.omitSignoff ? `<div style="height:${s.compactSans ? 6 : 18}px;line-height:${s.compactSans ? 6 : 18}px;font-size:0;">&nbsp;</div>` : `<p style="margin:8px 0 26px;font:15px/1.6 ${SANS};color:${INK};">Kind regards,<br><strong>My Airport Taxi NI</strong></p>`}
 </td></tr>
 ${s.compactSans ? "" : `<tr><td align="center" style="background:${BRAND_NAVY};padding:24px 24px 26px;" bgcolor="${BRAND_NAVY}">
@@ -334,6 +344,7 @@ WhatsApp <a href="${WHATSAPP_HREF}" style="color:${BRAND_EMERALD};text-decoratio
   }
   if (s.note) lines.push(s.note, "");
   if (s.button) lines.push(textLink(s.button.label, s.button.url), "");
+  for (const sec of s.sectionsAfterButton ?? []) lines.push(sec.title, ...sec.paragraphs, "");
   if (s.secondaryLink) lines.push(textLink(s.secondaryLink.label, s.secondaryLink.url), "");
   for (const p of s.closingParagraphs ?? []) lines.push(p, "");
   if (!s.omitSignoff) lines.push("Kind regards,");
