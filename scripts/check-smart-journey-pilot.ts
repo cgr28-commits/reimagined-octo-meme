@@ -493,7 +493,10 @@ async function main() {
     // 3g. Surcharge periods (owner decision, 18 Dec 2026, 20:47): the engine makes Smart Journey fares on every
     // surcharged date, worked out from the normal fare the customer is shown, surcharge included, with every
     // safeguard still applied. The surcharge itself comes from the normal quote (the signed receipt); nothing here
-    // reads or changes a surcharge setting.
+    // reads or changes a surcharge setting. The receipts here are made by hand with ILLUSTRATIVE rates: this shows the
+    // engine prices from whatever surcharged fare the receipt carries. That the real quote engine's receipt carries
+    // each surcharge, and that moved pickups keep their fare period, is checked end to end in
+    // check-smart-journey-surcharge-periods.ts.
     {
       const offerOn = async (tag: string, day: string, journeyFareGbp: number) => {
         const { ns } = fakeNamespace();
