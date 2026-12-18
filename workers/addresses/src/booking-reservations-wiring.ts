@@ -31,6 +31,7 @@ import { expireStripeCheckoutSession, isStripeCheckoutId } from "../shared/strip
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { returnLegFieldsIfMissing, routeFieldsForUnmeasuredBooking, type Measure } from "./route-remeasure";
 import { closeUnpaidPages, type CloseOutcome, type PageOps } from "./close-unpaid-pages";
+import type { DriverIdentity } from "./owner-driver-identity";
 
 export type ReservationsMode = "off" | "shadow" | "enforce";
 
@@ -216,7 +217,7 @@ async function closePaymentPages(withdrawn: Array<{ checkoutId?: string | null }
   }
 }
 
-export type ConfirmSummary = { confirmed: number; late: number; conflicts: string[]; pagesClosed?: number };
+export type ConfirmSummary = { confirmed: number; late: number; conflicts: string[]; pagesClosed?: number; retrying?: boolean };
 
 /** Tests only: stands in for Stripe when pages are closed. */
 let pageOpsForTests: PageOps | undefined;
@@ -272,21 +273,34 @@ export async function confirmPaid(
   // Each journey's claim is confirmed at the time the booking needs NOW (the ledger sets an ordinary booking's
   // entry to it, whatever length its hold was made with: see decidePayment).
   const claims = occupancyClaimsForBooking(booking, { reference: input.paymentReference, driver: input.driver });
+  let unreachable = false;
   for (const c of claims) {
     try {
       const r = (await ledger.confirm({
-        idempotencyKey: checkoutKey(input.checkoutReference, c.leg),
+        // Without a checkout reference (a booking recorded or recovered after payment), the booking's own key is the
+        // one looked up, so two recoveries running at once find the same entry instead of making two (18 Dec 2026).
+        idempotencyKey: input.checkoutReference ? checkoutKey(input.checkoutReference, c.leg) : paidKey(input.paymentReference, c.leg, c.startMs),
         paymentReference: input.paymentReference,
         fallback: { idempotencyKey: paidKey(input.paymentReference, c.leg, c.startMs), kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs },
-      })) as { ok: boolean; outcome?: string; ownerAlert?: boolean };
+      })) as { ok: boolean; outcome?: string; ownerAlert?: boolean; code?: string };
       const closed = await closeOverlappingPages(env, r, "time paid for by another booking", log);
       if (closed) summary.pagesClosed = (summary.pagesClosed ?? 0) + closed.closed;
       if (r.ok) summary.confirmed++;
       if (r.outcome === "confirmed_late") summary.late++;
       if (r.ownerAlert) summary.conflicts.push(`${input.paymentReference} (${c.leg}): ${r.outcome === "confirmed_with_conflict" ? "paid, but the time clashes with another booking" : "paid after its hold lapsed"}`);
+      // Refused by the ledger itself (not an outage): retrying would not change it, so the owner is told instead.
+      if (!r.ok) summary.conflicts.push(`${input.paymentReference} (${c.leg}): paid, but its time could not be recorded (${r.code ?? "refused"}); please check it`);
     } catch (error) {
+      unreachable = true;
       log(`confirm ${input.paymentReference}:${c.leg}: ${error instanceof Error ? error.message : error}`);
     }
+  }
+  // The ledger could not be reached (owner decision, 18 Dec 2026): the payment stands, and the booking goes on the
+  // recovery list. Every checkout, amendment and the 5-minute pass works through that list first, and while it
+  // can't be done new payments are refused, so the paid time can't be sold twice while its hold lapses.
+  if (unreachable) {
+    if (await markForReconcile(env as StoreEnv, input.paymentReference, { checkoutReference: input.checkoutReference || undefined })) summary.retrying = true;
+    else summary.conflicts.push(`${input.paymentReference}: paid, but its time could not be recorded or queued for a retry; please check it`);
   }
   return summary;
 }
@@ -541,9 +555,23 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
   return summary;
 }
 
-/** Another driver accepted a job: the claim (and any offer resting on the owner's drive) moves. */
-export async function driverAssigned(env: ReservationsEnv, booking: BookingSnapshot, leg: "outbound" | "return", driverName: string, log: Log = defaultLog): Promise<void> {
+/**
+ * Another driver accepted a job: the claim (and any offer resting on the owner's drive) moves.
+ *
+ * Unless that driver is the owner himself (owner decision, 18 Dec 2026): a job he accepts through his own driver
+ * profile stays on his time and his car, exactly like a job he never handed out. When that can't be worked out,
+ * the job stays his too, which can only turn a customer away, never double-book him.
+ */
+export async function driverAssigned(env: ReservationsEnv, booking: BookingSnapshot, leg: "outbound" | "return", accepted: string | DriverIdentity, log: Log = defaultLog): Promise<void> {
   if (reservationsMode(env) === "off") return;
+  const identity: DriverIdentity = typeof accepted === "string" ? { name: accepted } : accepted;
+  const driverName = String(identity.name ?? "").trim();
+  const { isOwnersOwnDriver } = await import("./owner-driver-identity");
+  if (!driverName || (await isOwnersOwnDriver((env as StoreEnv).TRACKING_STORE, identity, log))) {
+    await jobReturnedToOwner(env, booking, leg, log, "you accepted it through your own driver profile, but you already have something at that time");
+    return;
+  }
+  await clearOwnerRecovery(env as StoreEnv, booking.paymentReference, leg);
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
   const claims = occupancyClaimsForBooking(booking, { reference: booking.paymentReference }).filter((c) => c.leg === leg);
   const driver = ledgerKey(driverName, OWNER_DRIVER);
@@ -575,35 +603,59 @@ export async function driverAssigned(env: ReservationsEnv, booking: BookingSnaps
  * stays where it is and the owner is alerted. Never throws: taking a job back must not depend on
  * the ledger.
  */
-export async function jobReturnedToOwner(env: ReservationsEnv, booking: BookingSnapshot, leg: "outbound" | "return", log: Log = defaultLog): Promise<{ moved: number; clashes: string[] }> {
-  const out = { moved: 0, clashes: [] as string[] };
-  if (reservationsMode(env) === "off") return out;
+export async function jobReturnedToOwner(
+  env: ReservationsEnv,
+  booking: BookingSnapshot,
+  leg: "outbound" | "return",
+  log: Log = defaultLog,
+  clashText = "this job is yours again, but you already have something at that time",
+): Promise<{ moved: number; clashes: string[] }> {
+  if (reservationsMode(env) === "off") return { moved: 0, clashes: [] };
   try {
-    const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
-    // The owner's own claim for this leg: the driver and vehicle the booking would have taken.
-    const claims = occupancyClaimsForBooking(booking, { reference: booking.paymentReference }).filter((c) => c.leg === leg);
-    if (!claims.length) return out;
-    const from = Math.min(...claims.map((c) => c.startMs));
-    const to = Math.max(...claims.map((c) => c.endMs));
-    const listed = await ledger.list(from, to);
-    const mine = listed.reservations.filter((r) => r.paymentReference === booking.paymentReference && r.stage !== "released" && r.stage !== "invalidated");
-    const exact = mine.filter((e) => claims.some((c) => c.startMs === e.startMs && c.endMs === e.endMs));
-    for (const entry of exact.length ? exact : mine) {
-      const claim = claims.find((c) => c.startMs === entry.startMs && c.endMs === entry.endMs) ?? claims[0];
-      if (entry.driver === claim.driver && entry.vehicle === claim.vehicle) continue;
-      // A paid job coming back is a fact: it always moves to the owner (forced), so the owner's time is never
-      // left looking free. A clash with something else at that time is flagged and the owner is alerted.
-      const r = (await ledger.reassign({ id: entry.id }, { driver: claim.driver, vehicle: claim.vehicle, force: true })) as { ok?: boolean; code?: string; conflictIds?: string[] };
-      if (r?.ok) out.moved++;
-      if (r?.ok && r.conflictIds?.length) out.clashes.push(`${booking.paymentReference} (${leg}): this job is yours again, but you already have something at that time`);
-      if (!r?.ok) log(`job back to owner ${booking.paymentReference}:${leg}: ${r?.code ?? "not moved"}`);
-    }
-    // The owner's drive exists again, so later offers may rest on it. Only a "reassigned" mark is lifted.
-    for (const c of claims) {
-      if (out.moved && listed.invalidSources.some((s) => s.sourceRef === c.legId && s.reason === "reassigned")) await ledger.sourceRestored(c.legId).catch(() => undefined);
-    }
+    return await moveJobToOwner(env, booking, leg, log, { strict: true, clashText });
   } catch (error) {
     log(`job back to owner ${booking.paymentReference}:${leg}: ${error instanceof Error ? error.message : error}`);
+    // The ledger could not be told (18 Dec 2026): left as it is, the owner's time would look free. The move goes on
+    // the recovery list, which every checkout and the 5-minute pass work through first, refusing new payments
+    // until it is done.
+    if (!(await markOwnerRecovery(env as StoreEnv, booking.paymentReference, leg)))
+      await alertOwnerOfClash(env, [`${booking.paymentReference} (${leg}): this job is yours again, but your diary could not be updated; please check it`], log);
+    return { moved: 0, clashes: [] };
+  }
+}
+
+/** The move itself. strict: a ledger error is thrown (so recovery can tell it did not happen). */
+async function moveJobToOwner(
+  env: ReservationsEnv,
+  booking: BookingSnapshot,
+  leg: "outbound" | "return",
+  log: Log,
+  opts: { strict: boolean; clashText?: string },
+): Promise<{ moved: number; clashes: string[] }> {
+  const out = { moved: 0, clashes: [] as string[] };
+  if (reservationsMode(env) === "off" || isCancelled(booking)) return out;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  // The owner's own claim for this leg: the driver and vehicle the booking would have taken.
+  const claims = occupancyClaimsForBooking(booking, { reference: booking.paymentReference }).filter((c) => c.leg === leg);
+  if (!claims.length) return out;
+  const from = Math.min(...claims.map((c) => c.startMs));
+  const to = Math.max(...claims.map((c) => c.endMs));
+  const listed = await ledger.list(from, to);
+  const mine = listed.reservations.filter((r) => r.paymentReference === booking.paymentReference && r.stage !== "released" && r.stage !== "invalidated");
+  const exact = mine.filter((e) => claims.some((c) => c.startMs === e.startMs && c.endMs === e.endMs));
+  for (const entry of exact.length ? exact : mine) {
+    const claim = claims.find((c) => c.startMs === entry.startMs && c.endMs === entry.endMs) ?? claims[0];
+    if (entry.driver === claim.driver && entry.vehicle === claim.vehicle) continue;
+    // A paid job coming back is a fact: it always moves to the owner (forced), so the owner's time is never
+    // left looking free. A clash with something else at that time is flagged and the owner is alerted.
+    const r = (await ledger.reassign({ id: entry.id }, { driver: claim.driver, vehicle: claim.vehicle, force: true })) as { ok?: boolean; code?: string; conflictIds?: string[] };
+    if (r?.ok) out.moved++;
+    if (r?.ok && r.conflictIds?.length) out.clashes.push(`${booking.paymentReference} (${leg}): ${opts.clashText ?? "this job is yours again, but you already have something at that time"}`);
+    if (!r?.ok) log(`job back to owner ${booking.paymentReference}:${leg}: ${r?.code ?? "not moved"}`);
+  }
+  // The owner's drive exists again, so later offers may rest on it. Only a "reassigned" mark is lifted.
+  for (const c of claims) {
+    if (listed.invalidSources.some((s) => s.sourceRef === c.legId && s.reason === "reassigned")) await ledger.sourceRestored(c.legId).catch(() => undefined);
   }
   await alertOwnerOfClash(env, out.clashes, log);
   return out;
@@ -751,37 +803,96 @@ export async function markForReconcileChecked(env: StoreEnv, paymentReference: s
   }
 }
 
-export async function markForReconcile(env: StoreEnv, paymentReference: string): Promise<void> {
+/** What a recovery marker remembers besides the booking: the checkout its hold was made under, and whether the owner was told. */
+type ReconcileNote = { at?: string; checkoutReference?: string; alertedAt?: string };
+
+export async function markForReconcile(env: StoreEnv, paymentReference: string, note: { checkoutReference?: string } = {}): Promise<boolean> {
+  return putMarker(env, `${RECONCILE_PREFIX}${paymentReference}`, note);
+}
+
+/** A marker is (re)written keeping what an earlier one remembered (its checkout, and whether the owner was told). */
+async function putMarker(env: StoreEnv, key: string, note: { checkoutReference?: string }): Promise<boolean> {
   try {
-    await env.TRACKING_STORE?.put(`${RECONCILE_PREFIX}${paymentReference}`, new Date().toISOString(), { expirationTtl: 14 * 86_400 });
+    const store = env.TRACKING_STORE;
+    if (!store) return false;
+    const before = readNote(await store.get(key).catch(() => null));
+    const value: ReconcileNote = { ...before, at: new Date().toISOString(), ...(note.checkoutReference ? { checkoutReference: note.checkoutReference } : {}) };
+    await store.put(key, JSON.stringify(value), { expirationTtl: 14 * 86_400 });
+    return true;
   } catch {
-    // The hourly pass still reconciles it.
+    // Not queued: the caller tells the owner, and the hourly self-check reports the booking as unprotected.
+    return false;
   }
 }
+
+/** Owner recovery markers: `reservations:reconcile:owner:<paymentReference>:<leg>`. */
+const OWNER_RECOVERY_TAG = "owner:";
+
+/** A job that should be the owner's again could not be moved back (ledger unreachable): retried like any recovery. */
+export async function markOwnerRecovery(env: StoreEnv, paymentReference: string, leg: "outbound" | "return"): Promise<boolean> {
+  return putMarker(env, `${RECONCILE_PREFIX}${OWNER_RECOVERY_TAG}${paymentReference}:${leg}`, {});
+}
+
+/** Another driver now has the job for real: a pending move back to the owner is no longer wanted. */
+async function clearOwnerRecovery(env: StoreEnv, paymentReference: string, leg: "outbound" | "return"): Promise<void> {
+  await env.TRACKING_STORE?.delete(`${RECONCILE_PREFIX}${OWNER_RECOVERY_TAG}${paymentReference}:${leg}`).catch(() => undefined);
+}
+
+/** Older markers hold just a time; newer ones a small JSON note. */
+function readNote(raw: string | null): ReconcileNote {
+  if (!raw) return {};
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return v && typeof v === "object" ? (v as ReconcileNote) : { at: raw };
+  } catch {
+    return { at: raw };
+  }
+}
+
+/** Markers worked through per call; any left over make the call report "not done", so enforcement refuses. */
+const RECONCILE_BATCH = 20;
 
 /**
  * Works through bookings waiting to be reconciled. Returns false if any could not be (the ledger is still
  * unreachable): when enforced, the caller then refuses, so a new booking can never take a time an owner edit
  * moved a booking into during an outage.
+ *
+ * Owner rule (18 Dec 2026): if recovery fails, the system must refuse bookings rather than risk double-booking him.
+ * So "not done" also covers a list that can't be read, and markers left over beyond this call's batch. The owner
+ * is told once per booking when its recovery fails, because new payments are refused until it succeeds.
  */
 export async function reconcilePending(env: StoreEnv, nowMs = Date.now(), log: Log = defaultLog): Promise<boolean> {
   const store = env.TRACKING_STORE;
   if (!store || reservationsMode(env) === "off") return true;
   let keys: string[] = [];
+  let complete = true;
   try {
-    keys = (await store.list({ prefix: RECONCILE_PREFIX, limit: 20 })).keys.map((k) => k.name);
-  } catch {
-    return true; // the list itself is unreadable: the hourly pass remains the backstop
+    const listed = (await store.list({ prefix: RECONCILE_PREFIX, limit: RECONCILE_BATCH })) as { keys: Array<{ name: string }>; list_complete?: boolean };
+    keys = listed.keys.map((k) => k.name);
+    complete = listed.list_complete !== false;
+  } catch (error) {
+    // Whether anything is waiting can't be known: treat it as waiting (refuse rather than risk a double booking).
+    log(`recovery list unreadable: ${error instanceof Error ? error.message : error}`);
+    return false;
   }
-  if (!keys.length) return true;
+  if (!keys.length) return complete;
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
-  let allDone = true;
+  let allDone = complete;
   for (const key of keys) {
-    const ref = key.slice(RECONCILE_PREFIX.length);
+    const rest = key.slice(RECONCILE_PREFIX.length);
+    const ownerLeg = rest.startsWith(OWNER_RECOVERY_TAG) ? rest.slice(OWNER_RECOVERY_TAG.length).split(":") : null;
+    const ref = ownerLeg ? ownerLeg[0] : rest;
+    let note: ReconcileNote = {};
     try {
+      note = readNote(await store.get(key));
       const b = await getPaidBookingRecord(store, ref);
-      if (b) {
-        const r = await reconcileBooking(env, ledger, b as never, nowMs, true);
+      if (b && ownerLeg) {
+        // A job that became the owner's again while the ledger was unreachable: put it back on him now.
+        const leg = ownerLeg[1] === "return" ? "return" : "outbound";
+        await moveJobToOwner(env, b as never, leg, log, { strict: true });
+      } else if (b) {
+        const withCheckout = note.checkoutReference && !(b as { checkoutReference?: string }).checkoutReference ? { ...b, checkoutReference: note.checkoutReference } : b;
+        const r = await reconcileBooking(env, ledger, withCheckout as never, nowMs, true);
         if (r.restored) log(`reconcile ${ref}: missing protection restored on ${r.restored} journey(s)`);
         // Reported, never applied: the daily check lists it too, and the owner approves any reduction.
         for (const line of r.reductions) log(`reconcile: ${line}`);
@@ -790,9 +901,27 @@ export async function reconcilePending(env: StoreEnv, nowMs = Date.now(), log: L
     } catch (error) {
       allDone = false;
       log(`reconcile ${ref}: ${error instanceof Error ? error.message : error}`);
+      if (!note.alertedAt) {
+        const effect = reservationsMode(env) === "enforce" ? "so new online payments are paused until it is" : "(watch-only: nothing is refused)";
+        await alertOwnerOfClash(env, [`${ref}: its reservation could not be recovered yet, ${effect}. Retrying automatically.`], log);
+        await store.put(key, JSON.stringify({ ...note, alertedAt: new Date(nowMs).toISOString() }), { expirationTtl: 14 * 86_400 }).catch(() => undefined);
+      }
     }
   }
   return allDone;
+}
+
+/**
+ * The 5-minute pass (18 Dec 2026): recovery runs even when nobody is checking out, so a missed confirmation or a
+ * change made during an outage is put right within minutes of the ledger coming back. Inert while reservations
+ * are off. Never throws.
+ */
+export async function scheduledReconcile(env: StoreEnv, nowMs = Date.now(), log: Log = defaultLog): Promise<void> {
+  try {
+    await reconcilePending(env, nowMs, log);
+  } catch (error) {
+    log(`scheduled recovery: ${error instanceof Error ? error.message : error}`);
+  }
 }
 
 /**

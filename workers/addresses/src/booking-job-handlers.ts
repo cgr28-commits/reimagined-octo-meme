@@ -764,7 +764,14 @@ export async function handleDriverAcceptConfirmRequest(
         if (paidRecord) {
           const { driverAssigned } = await import("./booking-reservations-wiring");
           for (const leg of accepted.assignedLeg ? [accepted.assignedLeg] : (["outbound", "return"] as const)) {
-            await driverAssigned(env as never, paidRecord, leg === "return" ? "return" : "outbound", acceptedBy);
+            // The owner accepting through his own driver profile keeps the job on his time (18 Dec 2026).
+            await driverAssigned(env as never, paidRecord, leg === "return" ? "return" : "outbound", {
+              name: acceptedBy,
+              profileKey: accepted.driverProfileKey,
+              email: accepted.driverEmail,
+              mobile: accepted.driverMobile,
+              registration: accepted.driverReg,
+            });
           }
         }
       } catch {
