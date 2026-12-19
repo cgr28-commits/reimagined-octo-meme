@@ -23,7 +23,7 @@ function sampleJob(): BookingJobRecord {
     createdAt: new Date().toISOString(),
     status: "paid",
     kind: "booking-request",
-    customerName: "Jamie Murphy",
+    customerName: "Robin Sample",
     customerEmail: "jamie.murphy@example.com",
     customerMobile: "07700 900123",
     tripLabel: "Belfast City → Belfast International (BFS)",

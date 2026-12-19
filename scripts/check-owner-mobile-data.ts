@@ -21,7 +21,7 @@ const booking = (overrides: Partial<MobilePaidBooking>): MobilePaidBooking => ({
   paymentReference: "MAT-1",
   createdAt: "2026-11-01T10:00:00Z",
   status: "paid",
-  customerName: "Sarah McAllister",
+  customerName: "Taylor Example",
   customerEmail: "sarah@example.com",
   mobileNumber: "07700 900123",
   pickupLabel: "Belfast International Airport",
@@ -96,7 +96,7 @@ assert.equal(items[0].replyWindowClosesAt, "2026-11-11T15:45:00.000Z");
 assert.equal(items[1].replyWindowClosesAt, null, "older than 24h: window closed");
 
 const customers = buildCustomerDirectory(bookings, "2026-11-10");
-const sarah = customers.find((c) => c.name === "Sarah McAllister");
+const sarah = customers.find((c) => c.name === "Taylor Example");
 assert.ok(sarah);
 assert.equal(sarah.bookings.length, 2, "merged by mobile number");
 assert.equal(sarah.totalSpendGbp, 68 + 135 - 10);

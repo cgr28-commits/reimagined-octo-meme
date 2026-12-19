@@ -215,25 +215,25 @@ check("Machine button replies stay with the fixed flow", () => {
   assert.equal(isWhatsAppMachineReply("I need a taxi to the airport"), false);
 });
 
-// ---- Aaron's chat, Fri 11 Dec 2026 01:08: Omagh → Dungannon, "now" ----
-const aaronNow = new Date("2026-12-11T01:08:00Z"); // 01:08 UK time (GMT in December)
+// ---- A late-night chat (fictional), Fri 4 Dec 2026 01:08: Omagh → Dungannon, "now" ----
+const lateNow = new Date("2026-12-04T01:08:00Z"); // 01:08 UK time (GMT in December)
 
-check("Aaron: at 01:08 the earliest pickup is worked out once (1-hour lead + overnight rule), not guessed", () => {
-  const earliest = earliestWhatsAppPickup(aaronNow, 1, 12);
-  assert.equal(isWhatsAppPickupTooSoon(earliest.tripDate, earliest.tripTime, aaronNow, 1, 12), false);
+check("Late-night chat: at 01:08 the earliest pickup is worked out once (1-hour lead + overnight rule), not guessed", () => {
+  const earliest = earliestWhatsAppPickup(lateNow, 1, 12);
+  assert.equal(isWhatsAppPickupTooSoon(earliest.tripDate, earliest.tripTime, lateNow, 1, 12), false);
   // Everything he tried was too soon…
   for (const t of ["01:10", "02:10", "02:12", "02:14"]) {
-    assert.equal(isWhatsAppPickupTooSoon("2026-12-11", t, aaronNow, 1, 12), true, t);
+    assert.equal(isWhatsAppPickupTooSoon("2026-12-04", t, lateNow, 1, 12), true, t);
   }
   // …and the answer is the morning, not "an hour from now".
-  assert.equal(earliest.tripDate, "2026-12-11");
+  assert.equal(earliest.tripDate, "2026-12-04");
   assert.ok(earliest.tripTime >= "07:00" && earliest.tripTime <= "09:00", earliest.tripTime);
   // The quarter-hour before it is still too soon (it really is the earliest).
   const [h, m] = earliest.tripTime.split(":").map(Number);
   const before = new Date(Date.UTC(2026, 11, 11, h!, m! - 15));
   const t = `${String(before.getUTCHours()).padStart(2, "0")}:${String(before.getUTCMinutes()).padStart(2, "0")}`;
-  assert.equal(isWhatsAppPickupTooSoon("2026-12-11", t, aaronNow, 1, 12), true, t);
-  assert.equal(describeEarliestPickup(earliest, aaronNow), `${earliest.tripTime} today`);
+  assert.equal(isWhatsAppPickupTooSoon("2026-12-04", t, lateNow, 1, 12), true, t);
+  assert.equal(describeEarliestPickup(earliest, lateNow), `${earliest.tripTime} today`);
 });
 
 check("Daytime: the earliest pickup is just the lead time ahead, on the quarter hour", () => {
@@ -257,7 +257,7 @@ check("Too-soon reply says the real earliest time at once (no 'send me a later t
     reason: "notice",
     noticeHours: 1,
     hasAlternatives: false,
-    now: aaronNow,
+    now: lateNow,
     earliestLabel: "07:30 today",
   });
   assert.match(text, /earliest pickup we can take is \*07:30 today\*/);
@@ -265,20 +265,20 @@ check("Too-soon reply says the real earliest time at once (no 'send me a later t
 });
 
 check("Claude is told the earliest pickup, so 'now' gets the real answer straight away", () => {
-  const ctx = buildClaudeLedContext({ conversation: null, message: "Now", now: aaronNow, earliestPickupLabel: "07:30 today" });
+  const ctx = buildClaudeLedContext({ conversation: null, message: "Now", now: lateNow, earliestPickupLabel: "07:30 today" });
   assert.match(ctx, /Earliest pickup we can take right now: 07:30 today/);
   assert.match(ctx, /Never record a sooner time/);
 });
 
-check("Aaron: tapping 'New quote' by mistake and restoring the journey doesn't re-confirm both addresses", () => {
+check("Late-night chat: tapping 'New quote' by mistake and restoring the journey doesn't re-confirm both addresses", () => {
   const confirmed: WhatsAppConversation = {
-    ...newWhatsAppConversation(aaronNow),
+    ...newWhatsAppConversation(lateNow),
     stage: "confirming",
     draft: {
-      pickupAddress: "Sallys of Omagh, 33-35 John St, Omagh BT78 1DW",
-      pickupPlaceId: "place-sallys",
-      dropoffAddress: "Tullyleek Precast Concrete, 41 Pomeroy Rd, Dungannon BT70 3AZ",
-      dropoffPlaceId: "place-tullyleek",
+      pickupAddress: "Example Bar Omagh, 10-12 Sample St, Omagh BT78 9ZZ",
+      pickupPlaceId: "place-example-bar",
+      dropoffAddress: "Sample Works, 20 Example Rd, Dungannon BT70 9ZZ",
+      dropoffPlaceId: "place-sample-works",
       passengers: 3,
       suitcases: 0,
       returnJourney: false,
@@ -287,7 +287,7 @@ check("Aaron: tapping 'New quote' by mistake and restoring the journey doesn't r
   const reset = applyClaudeLedTurn(
     confirmed,
     turn({ action: "new_quote", reply: "No problem, let's start a new quote. Where would you like to be picked up from?" }),
-    { now: aaronNow },
+    { now: lateNow },
   );
   assert.deepEqual(reset.conversation.draft, {});
   const restored = applyClaudeLedTurn(
@@ -296,36 +296,36 @@ check("Aaron: tapping 'New quote' by mistake and restoring the journey doesn't r
       reply: "Grand, same journey then.",
       updates: {
         // Claude's spelling differs slightly from the confirmed label — still recognised.
-        pickup: "Sallys of Omagh, 33-35 John St, Omagh, BT78 1DW",
-        dropoff: "Tullyleek Precast Concrete, 41 Pomeroy Rd, Dungannon BT70 3AZ",
+        pickup: "Example Bar Omagh, 10-12 Sample St, Omagh, BT78 9ZZ",
+        dropoff: "Sample Works, 20 Example Rd, Dungannon BT70 9ZZ",
         passengers: 3,
         suitcases: 0,
         returnJourney: false,
       },
     }),
-    { now: aaronNow, scheduleUpFront: false },
+    { now: lateNow, scheduleUpFront: false },
   );
-  assert.equal(restored.conversation.draft.pickupPlaceId, "place-sallys");
-  assert.equal(restored.conversation.draft.dropoffPlaceId, "place-tullyleek");
+  assert.equal(restored.conversation.draft.pickupPlaceId, "place-example-bar");
+  assert.equal(restored.conversation.draft.dropoffPlaceId, "place-sample-works");
   assert.equal(whatsAppAddressFieldToCheck(restored.conversation, { includePostcoded: true }), null);
 });
 
 check("A different address after a restart is still confirmed with Google", () => {
   const c: WhatsAppConversation = {
-    ...newWhatsAppConversation(aaronNow),
-    draft: { pickupAddress: "Sallys of Omagh, 33-35 John St, Omagh BT78 1DW", pickupPlaceId: "place-sallys" },
+    ...newWhatsAppConversation(lateNow),
+    draft: { pickupAddress: "Example Bar Omagh, 10-12 Sample St, Omagh BT78 9ZZ", pickupPlaceId: "place-example-bar" },
   };
-  const d = applyClaudeLedTurn(c, turn({ action: "new_quote", updates: { pickup: "Main Street, Strabane BT82 8AR" } }), { now: aaronNow });
+  const d = applyClaudeLedTurn(c, turn({ action: "new_quote", updates: { pickup: "Main Street, Strabane BT82 8AR" } }), { now: lateNow });
   assert.equal(d.conversation.draft.pickupPlaceId, undefined);
   assert.equal(whatsAppAddressFieldToCheck(d.conversation, { includePostcoded: true }), "pickupAddress");
 });
 
-check("Aaron: only a town for the drop-off ('Dungannon') sends the quote form to search and pick it", () => {
+check("Late-night chat: only a town for the drop-off ('Dungannon') sends the quote form to search and pick it", () => {
   const c: WhatsAppConversation = {
-    ...newWhatsAppConversation(aaronNow),
-    draft: { pickupAddress: "Sallys of Omagh, 33-35 John St, Omagh BT78 1DW", pickupPlaceId: "place-sallys" },
+    ...newWhatsAppConversation(lateNow),
+    draft: { pickupAddress: "Example Bar Omagh, 10-12 Sample St, Omagh BT78 9ZZ", pickupPlaceId: "place-example-bar" },
   };
-  const d = applyClaudeLedTurn(c, turn({ reply: "Lovely, Dungannon.", updates: { dropoff: "Dungannon" } }), { now: aaronNow });
+  const d = applyClaudeLedTurn(c, turn({ reply: "Lovely, Dungannon.", updates: { dropoff: "Dungannon" } }), { now: lateNow });
   assert.equal(d.sendQuoteForm, true);
   assert.match(d.quoteFormIntro ?? "", /exact drop-off address in Dungannon/);
   // If the form can't go, the plain question is the reply.
@@ -336,7 +336,7 @@ check("Service area: Omagh → Dungannon (neither end in Greater Belfast or an a
   const out = (pickupAddress: string, dropoffAddress: string, extra: Record<string, unknown> = {}) =>
     isWhatsAppOutOfAreaJourney({ pickupAddress, dropoffAddress, ...extra });
   assert.equal(
-    out("Sallys of Omagh, 33-35 John St, Omagh BT78 1DW", "Tullyleek Precast Concrete, 41 Pomeroy Rd, Dungannon BT70 3AZ"),
+    out("Example Bar Omagh, 10-12 Sample St, Omagh BT78 9ZZ", "Sample Works, 20 Example Rd, Dungannon BT70 9ZZ"),
     true,
   );
   assert.equal(out("Main Street, Strabane BT82 8AR", "Hill Street, Newry BT34 1AR"), true);
@@ -355,17 +355,17 @@ check("Service area: Omagh → Dungannon (neither end in Greater Belfast or an a
 check("Claude is told an out-of-area journey has no instant price (so it never promises one)", () => {
   const ctx = buildClaudeLedContext({
     conversation: {
-      ...newWhatsAppConversation(aaronNow),
-      draft: { pickupAddress: "John St, Omagh BT78 1DW", dropoffAddress: "Pomeroy Rd, Dungannon BT70 3AZ" },
+      ...newWhatsAppConversation(lateNow),
+      draft: { pickupAddress: "Sample St, Omagh BT78 9ZZ", dropoffAddress: "Example Rd, Dungannon BT70 9ZZ" },
     },
     message: "how much",
-    now: aaronNow,
+    now: lateNow,
   });
   assert.match(ctx, /no instant price/);
   const inArea = buildClaudeLedContext({
-    conversation: { ...newWhatsAppConversation(aaronNow), draft: { pickupAddress: "Royal Avenue, Belfast BT1 1DA", dropoffAddress: "John St, Omagh BT78 1DW" } },
+    conversation: { ...newWhatsAppConversation(lateNow), draft: { pickupAddress: "Royal Avenue, Belfast BT1 1DA", dropoffAddress: "Sample St, Omagh BT78 9ZZ" } },
     message: "how much",
-    now: aaronNow,
+    now: lateNow,
   });
   assert.doesNotMatch(inArea, /no instant price/);
 });
