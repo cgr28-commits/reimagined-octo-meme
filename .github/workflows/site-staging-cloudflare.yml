@@ -1,0 +1,90 @@
+# Cloudflare STAGING copy of the website (migration stage 1, Colin's approval 19 Dec 2026).
+# Builds the same static site as deploy-pages.yml and serves it from a Worker in the separate
+# "My Airport Taxi NI Staging" Cloudflare account: owner-only (Basic auth: user "owner", password =
+# the staging owner key) and noindex. Then compares every public URL with the live site.
+# Never touches production DNS, the live site, GitHub Pages or the production Cloudflare account.
+# No Google Ads conversion labels, and only the capped staging Google key.
+name: Website staging on Cloudflare (isolated account)
+
+"on":
+  workflow_dispatch:
+  push:
+    branches: [claude/cloudflare-site-staging]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-staging-cloudflare
+  cancel-in-progress: true
+
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Staging secrets present
+        id: secrets
+        env:
+          STAGING_CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+          STAGING_OWNER_ACCESS_KEY: ${{ secrets.STAGING_OWNER_ACCESS_KEY }}
+        run: |
+          if [ -z "$STAGING_CLOUDFLARE_API_TOKEN" ] || [ -z "$STAGING_OWNER_ACCESS_KEY" ]; then
+            echo "::warning::Not deployed: STAGING_CLOUDFLARE_API_TOKEN and STAGING_OWNER_ACCESS_KEY are needed."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+          grep -q '^account_id = "ecad568dc411e28a3e435ef40b36c2b5"' wrangler.site-staging.toml || { echo "::error::Config is not pinned to the staging account."; exit 1; }
+      - run: npm ci
+        if: steps.secrets.outputs.ready == 'true'
+      - name: Site host checks
+        if: steps.secrets.outputs.ready == 'true'
+        run: npx tsx scripts/check-site-host.ts
+      - name: Build the site (as production, minus Ads labels; staging Google key)
+        if: steps.secrets.outputs.ready == 'true'
+        env:
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY_STAGING }}
+          BOOKINGS_API_URL: ${{ secrets.BOOKINGS_API_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BOOKINGS_API_URL" ] || [[ "$BOOKINGS_API_URL" == *"myairporttaxini.co.uk"* ]]; then
+            BOOKINGS_API_URL="https://reimagined-octo-meme.cgr28.workers.dev/bookings"
+          fi
+          export NEXT_PUBLIC_GOOGLE_PLACES_API_KEY="${GOOGLE_PLACES_API_KEY:-}"
+          export NEXT_PUBLIC_BOOKINGS_API_URL="$BOOKINGS_API_URL"
+          export NEXT_PUBLIC_ADDRESSES_API_URL="${BOOKINGS_API_URL%/bookings}/addresses"
+          export NEXT_PUBLIC_TURNSTILE_SITE_KEY="0x4AAAAAAGBKrbtGGZCpRapy"
+          export NEXT_PUBLIC_GOLF_ENQUIRY_FORM="1"
+          export NEXT_PUBLIC_EVENTS_REQUEST_PAGES="1"
+          export NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD="1"
+          export NEXT_PUBLIC_SOCIAL_CENTRE_DASHBOARD="1"
+          export GITHUB_PAGES=true
+          npm run build
+          node scripts/fix-github-pages-paths.mjs
+      - name: Deploy to the staging account (owner-only, noindex)
+        if: steps.secrets.outputs.ready == 'true'
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+          STAGING_OWNER_ACCESS_KEY: ${{ secrets.STAGING_OWNER_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$STAGING_OWNER_ACCESS_KEY"
+          npx --yes wrangler@4 deploy -c wrangler.site-staging.toml | tee deploy.log
+          printf '%s' "$STAGING_OWNER_ACCESS_KEY" | npx --yes wrangler@4 secret put SITE_STAGING_PASSWORD -c wrangler.site-staging.toml
+          url="$(grep -oE 'https://matni-site-staging\.[a-z0-9-]+\.workers\.dev' deploy.log | head -1)"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "Staging website: $url (sign in as owner with the staging owner key)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Parity with the live site (every sitemap URL, redirects, robots, sitemap, 404)
+        if: steps.secrets.outputs.ready == 'true' && steps.deploy.outputs.url != ''
+        env:
+          PARITY_AUTH: owner:${{ secrets.STAGING_OWNER_ACCESS_KEY }}
+        run: |
+          node scripts/check-hosting-parity.mjs --live https://www.myairporttaxini.co.uk --candidate "${{ steps.deploy.outputs.url }}" | tee parity.txt
+          { echo '```'; cat parity.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
