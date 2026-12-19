@@ -9552,7 +9552,6 @@ function QuoteCard({
     return typeof total === "number" && Number.isFinite(total) ? total : null;
   }
 
-  /** Date-specific booking message — only with a real instant price for the chosen vehicle. */
   /** Design 3 (?mobile=d3) only, shown by its stylesheet: what the fare includes, with the
    *  waiting time that applies to this pickup. */
   function renderD3IncludedList() {
@@ -9569,6 +9568,7 @@ function QuoteCard({
     );
   }
 
+  /** Date-specific booking message — only with a real instant price for the chosen vehicle. */
   function renderSeasonalBookingMessage(options: { hideFreeCancellation?: boolean } = {}) {
     // Demand level depends only on the journey date, so this must not depend on the selected vehicle's
     // price state (pending/updating/personal quote): the card sits above the vehicle heading, and
@@ -9620,7 +9620,9 @@ function QuoteCard({
             returnJourney, isAirportToAirport: isAirportToAirportJourney, pickupAirportCode, dropoffAirportCode }),
           belfastTerminalAlwaysIncluded: publicPricing.terminalAccess.alwaysIncluded === true,
           executive: isExecutiveVehicle(quoteVehicle),
-          requestOnly: isVehiclePersonalQuote || Boolean(appliedPersonalQuote),
+          // No price shown yet (personal quote, hand-priced or enquiry-only journey): claim nothing.
+          requestOnly: isVehiclePersonalQuote || Boolean(appliedPersonalQuote) || isManualQuoteJourney ||
+            pricingConfirmationRequired || isEnquiryOnly,
           tollsGbp: Number(currentServerFareParts?.dublinTollsGbp ?? liveQuote?.dublinTollsGbp ?? 0) || 0,
         }) : []}
         benefitsUnderSelected={benefitsUnderSelected}

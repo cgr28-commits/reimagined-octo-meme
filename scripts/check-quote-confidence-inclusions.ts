@@ -62,28 +62,28 @@ check("Business Class pickup says Meet & Greet, not the terminal pickup point", 
 check("Dublin Airport pick-up: tolls and parking", () => {
   const visits = listQuoteAirportVisits({ airportCode: "DUB", fromAirport: true });
   assert.deepEqual(texts({ ...base, tollsGbp: 6, visits }), [
-    "M1 tolls and Dublin Airport pick-up parking, all included in your price",
+    "Road tolls and Dublin Airport pick-up parking, all included in your price",
   ]);
 });
 
 check("Dublin Airport drop-off: tolls, no drop-off charge", () => {
   const visits = listQuoteAirportVisits({ airportCode: "DUB", fromAirport: false });
   assert.deepEqual(texts({ ...base, tollsGbp: 3, visits }), [
-    "M1 tolls and Dublin Airport drop-off included in your price",
+    "Road tolls and Dublin Airport drop-off included in your price",
   ]);
 });
 
 check("Dublin return: one line with tolls and parking", () => {
   const visits = listQuoteAirportVisits({ airportCode: "DUB", fromAirport: false, returnJourney: true });
   assert.deepEqual(texts({ ...base, tollsGbp: 6, visits }), [
-    "M1 tolls and Dublin Airport pick-up parking, all included in your price",
+    "Road tolls and Dublin Airport pick-up parking, all included in your price",
   ]);
 });
 
 check("Dublin Airport pick-up: tolls line even when the quote has no separate tolls figure", () => {
   const visits = listQuoteAirportVisits({ airportCode: "DUB", fromAirport: true });
   assert.deepEqual(texts({ ...base, tollsGbp: 0, visits }), [
-    "M1 tolls and Dublin Airport pick-up parking, all included in your price",
+    "Road tolls and Dublin Airport pick-up parking, all included in your price",
   ]);
 });
 
@@ -104,7 +104,7 @@ check("airport to airport: Belfast pick-up and Dublin drop-off", () => {
   const visits = listQuoteAirportVisits({ isAirportToAirport: true, pickupAirportCode: "BFS", dropoffAirportCode: "DUB" });
   assert.deepEqual(texts({ ...base, tollsGbp: 3, visits }), [
     "Picked up at the closest point to the Belfast International terminal, included in your price",
-    "M1 tolls and Dublin Airport drop-off included in your price",
+    "Road tolls and Dublin Airport drop-off included in your price",
   ]);
 });
 
@@ -172,6 +172,11 @@ check("desktop unchanged: inclusion and waiting lines only when the benefits sit
   const card = readFileSync("src/components/QuoteCard.tsx", "utf8");
   assert.match(card, /confidenceInclusions=\{benefitsUnderSelected \? quoteConfidenceInclusionLines/);
   assert.match(card, /confidenceWaiting=\{benefitsUnderSelected \? quoteWaitingLines/);
+});
+
+check("hand-priced and enquiry-only journeys claim nothing in the green box", () => {
+  const card = readFileSync("src/components/QuoteCard.tsx", "utf8");
+  assert.match(card, /requestOnly: isVehiclePersonalQuote \|\| Boolean\(appliedPersonalQuote\) \|\| isManualQuoteJourney \|\|\s+pricingConfirmationRequired \|\| isEnquiryOnly,/);
 });
 
 console.log(`\n${checks} checks passed`);

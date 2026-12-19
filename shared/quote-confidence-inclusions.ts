@@ -100,9 +100,9 @@ export function quoteConfidenceInclusionLines(input: {
   // Dublin Airport fares always include the M1 toll allowance (both directions) and, on pick-ups,
   // the Dublin Airport pick-up parking charge, so these lines don't depend on a separate tolls figure.
   if (dublinPickup) {
-    lines.push({ icon: "tolls", text: "M1 tolls and Dublin Airport pick-up parking, all included in your price" });
+    lines.push({ icon: "tolls", text: "Road tolls and Dublin Airport pick-up parking, all included in your price" });
   } else if (dublin.length) {
-    lines.push({ icon: "tolls", text: "M1 tolls and Dublin Airport drop-off included in your price" });
+    lines.push({ icon: "tolls", text: "Road tolls and Dublin Airport drop-off included in your price" });
   } else if (tolls) {
     lines.push({ icon: "tolls", text: "Cross-border road tolls included in your price" });
   }
