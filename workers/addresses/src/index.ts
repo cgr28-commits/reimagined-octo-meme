@@ -34,7 +34,7 @@ import {
 import { indexEmptyRunCheckout, indexEmptyRunRequest, retryEmptyRunSourceActions } from "./empty-run-dependents";
 import { decideSmartJourneyCheckout, findSmartJourneyOffer, markSmartJourneyOfferShown, shownTransferGbp, SJ_OFFER_GONE_MESSAGE, type SjCheckoutDecision } from "./smart-journey-offers";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
-import { attachCheckout, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
+import { attachCheckout, attachCheckoutChecked, releaseCheckout, reserveForCheckout, RESERVATION_TAKEN_MESSAGE } from "./booking-reservations-wiring";
 import { replaceableCheckoutReferences, supersedeEarlierCheckouts } from "./supersede-checkout";
 import { processFlightWatch } from "./flight-watch-handlers";
 import {
@@ -4622,13 +4622,25 @@ async function handlePaymentRequest(
       if (reservation?.ok) await releaseCheckout(env as never, checkoutReference, "payment page not created");
       throw error;
     }
-    const attached = reservation?.ok ? await attachCheckout(env as never, reservation, checkout.checkoutId, checkoutPayableUntilMs) : true;
+    const attached = reservation?.ok ? await attachCheckoutChecked(env as never, reservation, checkout.checkoutId, checkoutPayableUntilMs) : true;
     if (smartJourneyCheckout && !attached) {
       // The discounted hold was released while the page was being made (the emergency stop closes unpaid
       // discounted pages): this page is closed at once and the customer keeps their normal quote (18 Dec 2026).
       if (isStripeCheckoutId(checkout.checkoutId)) await expireStripeCheckoutSession(checkout.checkoutId).catch(() => undefined);
       await releaseCheckout(env as never, checkoutReference, "discounted page closed: hold released while it was made");
       return json({ error: "Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.", code: "smart_journey_unavailable" }, 409, origin);
+    }
+    // The hold is tied to the page. If it was released while the page was being made (time paid for by another booking,
+    // or an owner's journey added over it, closes the unpaid holds there), the page is closed at once and never handed
+    // out, as for a quotation's page (review of #1246): otherwise it could be paid with nothing holding the time. The
+    // customer is told the time is no longer available. Enforced only: watch-only never refuses or closes a page.
+    if (!attached && reservation?.ok && reservation.mode === "enforce") {
+      if (isStripeCheckoutId(checkout.checkoutId)) await expireStripeCheckoutSession(checkout.checkoutId).catch(() => undefined);
+      await releaseCheckout(env as never, checkoutReference, "payment page closed: its hold was released while it was made");
+      if (personalQuoteCode && personalQuoteReservationAttemptId) {
+        await clearPersonalQuoteReservation(env.TRACKING_STORE, personalQuoteCode, { attemptId: personalQuoteReservationAttemptId });
+      }
+      return json({ error: RESERVATION_TAKEN_MESSAGE, code: "reservation_unavailable" }, 409, origin);
     }
 
     timing.sumup = performance.now() - sumupStarted;

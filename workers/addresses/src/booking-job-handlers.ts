@@ -53,8 +53,15 @@ import {
 import { syncDurableDriverPayFromTracking } from "./driver-pay-sync";
 import { trySendEmail, type WorkerEmailEnv } from "./worker-email";
 import { driverDetailsJobKey, sendCustomerDriverDetailsOnAccept } from "./customer-driver-details";
-import { bookingJobWithRoadTime, protectBookingJob } from "./booking-protection-paths";
-import { releaseEntriesOfPayment, reservationsMode } from "./booking-reservations-wiring";
+import {
+  bookingJobHoldsTime,
+  bookingJobWithRoadTime,
+  checkPaymentReference,
+  holdBookingJobChange,
+  protectBookingJob,
+  settleBookingJobChange,
+} from "./booking-protection-paths";
+import { reservationsMode } from "./booking-reservations-wiring";
 
 async function trackingJobsForBooking(
   store: KVNamespace,
@@ -366,25 +373,34 @@ export async function handleBookingJobMarkPaidRequest(
     return jsonResponse({ error: "Booking not found" }, 404, origin);
   }
 
+  // One reference, one booking (review of #1246): a reference another booking already uses is refused, in every mode,
+  // before anything changes. Driver jobs, refunds, cancellations and reserved time are all found by it.
+  const nextReference = paymentReference || stored.paymentReference || stored.id;
+  const reference = await checkPaymentReference(env.TRACKING_STORE, stored, nextReference);
+  if (reference.refusal) {
+    return jsonResponse({ error: reference.refusal, code: "payment_reference_in_use" }, 409, origin);
+  }
+
   // Booking protection (19 Dec 2026): a job paid this way has no paid booking record, so its journeys are put in
   // the reservation ledger from the job itself, under the reference its driver jobs carry, BEFORE it is marked
   // paid. A clash is recorded and the owner alerted (a paid booking is never refused); if the ledger can't be
   // reached while reservations are enforced, nothing is marked and the owner is asked to try again, so his time
-  // is never left looking free. The road time is measured first, so the reservation holds the real drive.
-  const nextReference = paymentReference || stored.paymentReference || stored.id;
+  // is never left looking free. The road time is measured first (not while reservations are off), so the
+  // reservation holds the real drive. Marked paid again under a new reference, its time moves to that reference:
+  // held first, then (once saved) the old reference's time is released and the new one confirmed.
+  const oldReference = String(stored.paymentReference ?? "").trim();
+  const newReference = stored.status === "paid" && bookingJobHoldsTime(stored) && oldReference !== "" && oldReference !== nextReference;
   const job = stored.status === "paid" && Number(stored.routeDurationMinutes) > 0 ? stored : await bookingJobWithRoadTime(env as never, { ...stored, paymentReference: nextReference });
-  const protection = await protectBookingJob(env as never, { ...job, status: "paid", paymentReference: nextReference });
+  const markedPaid: BookingJobRecord = { ...job, status: "paid", paymentReference: nextReference };
+  const protection = newReference
+    ? await holdBookingJobChange(env as never, stored, markedPaid, { sharedReference: reference.sharedReference })
+    : await protectBookingJob(env as never, markedPaid, { sharedReference: reference.sharedReference });
   if (!protection.ok && reservationsMode(env as never) === "enforce") {
     return jsonResponse(
       { error: "We couldn't reserve this time in your diary just now, so the job has not been marked paid. Please try again in a minute.", code: "reservation_unavailable" },
       503,
       origin,
     );
-  }
-  // Marked paid again under a different reference: the time held under the old one is let go.
-  const oldReference = String(stored.paymentReference ?? "").trim();
-  if (stored.status === "paid" && oldReference && oldReference !== nextReference) {
-    await releaseEntriesOfPayment(env as never, oldReference, "job marked paid under a new reference");
   }
 
   let calendarEventIds = job.calendarEventIds ?? [];
@@ -440,6 +456,9 @@ export async function handleBookingJobMarkPaidRequest(
     calendarLogged,
   };
   await saveBookingJob(env.TRACKING_STORE, updated);
+  if (newReference && protection.ok) {
+    await settleBookingJobChange(env as never, stored, updated, { sharedReference: reference.sharedReference });
+  }
 
   // Create outbound (+ return) tracking jobs so Paid jobs / Pick date show both legs.
   // Idempotent — also backfills a missing return leg if mark-paid is run again.

@@ -353,6 +353,11 @@ export async function confirmPaid(
     driver?: string | null;
     /** Recovery: only these journeys (the ones not covered yet). Default: every journey of the booking. */
     legs?: Array<"outbound" | "return">;
+    /**
+     * The checkout hold this booking's journey was made under, when it is not the journey's own leg: a Concerts & Events
+     * collection is its own one-journey booking ("-J02"), held at checkout as that checkout's return (review of #1246).
+     */
+    checkoutLeg?: "outbound" | "return";
   },
   log: Log = defaultLog,
 ): Promise<ConfirmSummary> {
@@ -381,7 +386,7 @@ export async function confirmPaid(
       const r = (await ledger.confirm({
         // Without a checkout reference (a booking recorded or recovered after payment), the booking's own key is the
         // one looked up, so two recoveries running at once find the same entry instead of making two (18 Dec 2026).
-        idempotencyKey: input.checkoutReference ? checkoutKey(input.checkoutReference, c.leg) : paidKey(input.paymentReference, c.leg, c.startMs),
+        idempotencyKey: input.checkoutReference ? checkoutKey(input.checkoutReference, c.leg === "outbound" && input.checkoutLeg ? input.checkoutLeg : c.leg) : paidKey(input.paymentReference, c.leg, c.startMs),
         paymentReference: input.paymentReference,
         fallback: { idempotencyKey: paidKey(input.paymentReference, c.leg, c.startMs), kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs },
       })) as { ok: boolean; outcome?: string; ownerAlert?: boolean; code?: string };
@@ -401,7 +406,8 @@ export async function confirmPaid(
   // recovery list. Every checkout, amendment and the 5-minute pass works through that list first, and while it
   // can't be done new payments are refused, so the paid time can't be sold twice while its hold lapses.
   if (unreachable) {
-    if (await markForReconcile(env as StoreEnv, input.paymentReference, { checkoutReference: input.checkoutReference || undefined, windows: every })) summary.retrying = true;
+    const held = input.checkoutReference && input.checkoutLeg ? { checkoutLeg: input.checkoutLeg } : {};
+    if (await markForReconcile(env as StoreEnv, input.paymentReference, { checkoutReference: input.checkoutReference || undefined, windows: every, ...held })) summary.retrying = true;
     else summary.conflicts.push(`${input.paymentReference}: paid, but its time could not be recorded or queued for a retry; please check it`);
   }
   return summary;
@@ -412,14 +418,19 @@ export async function confirmPaid(
  * never told the ledger, so the hold made at checkout lapsed after the payment page's time and the paid journeys
  * were left unprotected. Its claim is now confirmed like any other payment: never refused, a clash goes to the
  * owner. Harmless if repeated. Never throws.
+ *
+ * `paymentRecorded`: the payment is verified and recorded although its booking could not be created yet (the booking
+ * step is retried). Its time is confirmed now, so it can't lapse with the payment page's hold meanwhile (review of
+ * #1246). Without it, a result that is not paid confirms nothing.
  */
 export async function confirmQuotationPayment(
   env: ReservationsEnv,
   pending: { checkoutReference?: string; booking?: unknown; isRefundTest?: boolean },
   done: { paid: boolean; paymentReference: string },
   alert: (body: string) => Promise<unknown>,
+  opts: { paymentRecorded?: boolean } = {},
 ): Promise<ConfirmSummary | null> {
-  if (!done.paid || !done.paymentReference || !pending.checkoutReference || !pending.booking || pending.isRefundTest) return null;
+  if (!(done.paid || opts.paymentRecorded === true) || !done.paymentReference || !pending.checkoutReference || !pending.booking || pending.isRefundTest) return null;
   try {
     const s = await confirmPaid(env, { booking: pending.booking as PaidBookingLikeForJobs, checkoutReference: pending.checkoutReference, paymentReference: done.paymentReference });
     if (s.conflicts.length) await alert(s.conflicts.join("; ").slice(0, 140)).catch(() => undefined);
@@ -802,6 +813,10 @@ const claimsKey = (claims: OccupancyClaim[]) =>
  * may no longer be where the booking is. `changedMeanwhile` in the result: the stored booking changed while this ran
  * (an owner edit), so nothing was released and the caller tries again from the new record (independent review of
  * #1243, round 2).
+ *
+ * `stored`: reads the booking as it is stored now, for a booking that has no paid booking record (a job marked paid in
+ * Booking jobs). Without it the paid booking record is read; a booking with neither is never taken as unchanged, so
+ * nothing of it is released (review of #1246). `checkoutLeg`: the checkout hold its journey was made under (confirmPaid).
  */
 export async function reconcileBooking(
   env: StoreEnv,
@@ -809,7 +824,7 @@ export async function reconcileBooking(
   b: BookingSnapshot & { checkoutReference?: string },
   nowMs: number,
   strict: boolean,
-  opts: { changed?: boolean } = {},
+  opts: { changed?: boolean; stored?: () => Promise<BookingSnapshot | null>; checkoutLeg?: "outbound" | "return" } = {},
 ): Promise<{ claimed: number; staleReleased: number; clashes: string[]; restored: number; reductions: string[]; changedMeanwhile: boolean }> {
   const out = { claimed: 0, staleReleased: 0, clashes: [] as string[], restored: 0, reductions: [] as string[], changedMeanwhile: false };
   const claims = isCancelled(b) ? [] : occupancyClaimsForBooking(b, { reference: b.paymentReference }).filter((c) => c.endMs > nowMs);
@@ -845,8 +860,10 @@ export async function reconcileBooking(
   const staleIds = new Set(stale.map((x) => x.id));
   /** The stored booking still needs exactly the journeys this pass worked from (an owner edit can land meanwhile). */
   const stillAsRead = async (): Promise<boolean> => {
-    if (!env.TRACKING_STORE) return true; // nothing stored to compare with (the activation pass on bookings it was given)
-    const stored = (await getPaidBookingRecord(env.TRACKING_STORE, b.paymentReference).catch(() => null)) as BookingSnapshot | null;
+    if (!opts.stored && !env.TRACKING_STORE) return true; // nothing stored to compare with (the activation pass on bookings it was given)
+    const stored = opts.stored
+      ? await opts.stored().catch(() => null)
+      : ((await getPaidBookingRecord(env.TRACKING_STORE!, b.paymentReference).catch(() => null)) as BookingSnapshot | null);
     if (!stored) return false;
     const now = isCancelled(stored) ? [] : occupancyClaimsForBooking(stored, { reference: b.paymentReference }).filter((c) => c.endMs > nowMs);
     return claimsKey(now) === claimsKey(claims);
@@ -944,7 +961,7 @@ export async function reconcileBooking(
     if (!record.length) return;
     // Only the journeys not covered yet (round 2): a covered journey confirmed again under another key would be a second
     // entry for it, flagged as a clash with itself.
-    const s = await confirmPaid(env, { booking: b, checkoutReference: b.checkoutReference ?? "", paymentReference: b.paymentReference, legs: record.map((c) => c.leg) });
+    const s = await confirmPaid(env, { booking: b, checkoutReference: b.checkoutReference ?? "", paymentReference: b.paymentReference, legs: record.map((c) => c.leg), ...(opts.checkoutLeg ? { checkoutLeg: opts.checkoutLeg } : {}) });
     out.claimed += s.confirmed;
     out.clashes.push(...s.conflicts);
     if (strict && s.confirmed < record.length) throw new Error("not all journeys could be recorded");
@@ -1065,6 +1082,8 @@ type HeldWindow = { startMs: number; endMs: number };
 type ReconcileNote = {
   at?: string;
   checkoutReference?: string;
+  /** The checkout's hold this booking's journey was made under, when not its own leg (confirmPaid's checkoutLeg). */
+  checkoutLeg?: "outbound" | "return";
   windows?: HeldWindow[];
   changed?: boolean;
   failures?: number;
@@ -1076,7 +1095,11 @@ type ReconcileNote = {
   clashAlertedAt?: string;
 };
 
-export async function markForReconcile(env: StoreEnv, paymentReference: string, note: { checkoutReference?: string; windows?: HeldWindow[]; changed?: boolean } = {}): Promise<boolean> {
+export async function markForReconcile(
+  env: StoreEnv,
+  paymentReference: string,
+  note: { checkoutReference?: string; checkoutLeg?: "outbound" | "return"; windows?: HeldWindow[]; changed?: boolean } = {},
+): Promise<boolean> {
   return (await putMarker(env, `${RECONCILE_PREFIX}${paymentReference}`, note)) !== null;
 }
 
@@ -1094,7 +1117,7 @@ function markerTtl(note: ReconcileNote, nowMs = Date.now()): number {
  * as those are what recovery needs; a note without times is not, as it could replace times the marker holds with none
  * (independent review of #1243, round 2). Returns what was written, or null.
  */
-async function putMarker(env: StoreEnv, key: string, note: { checkoutReference?: string; windows?: HeldWindow[]; changed?: boolean }): Promise<ReconcileNote | null> {
+async function putMarker(env: StoreEnv, key: string, note: { checkoutReference?: string; checkoutLeg?: "outbound" | "return"; windows?: HeldWindow[]; changed?: boolean }): Promise<ReconcileNote | null> {
   try {
     const store = env.TRACKING_STORE;
     if (!store) return null;
@@ -1106,6 +1129,7 @@ async function putMarker(env: StoreEnv, key: string, note: { checkoutReference?:
       ...before,
       at: new Date().toISOString(),
       ...(note.checkoutReference ? { checkoutReference: note.checkoutReference } : {}),
+      ...(note.checkoutLeg ? { checkoutLeg: note.checkoutLeg } : {}),
       ...(windows.length ? { windows } : {}),
       ...(note.changed ? { changed: true } : {}),
     };
@@ -1286,7 +1310,10 @@ export async function recoverPending(env: StoreEnv, nowMs = Date.now(), log: Log
         await moveJobToOwner(env, booking, leg, log, {});
       } else {
         const withCheckout = note.checkoutReference && !booking.checkoutReference ? { ...booking, checkoutReference: note.checkoutReference } : booking;
-        const r = await reconcileBooking(env, ledger, withCheckout, nowMs, true, { changed: note.changed === true });
+        // A Concerts & Events collection adopts the checkout's return hold it was paid through (review of #1246), rather
+        // than a second entry beside that hold being flagged as a clash with the booking's own hold.
+        const heldAs = note.checkoutLeg && withCheckout.checkoutReference === note.checkoutReference ? { checkoutLeg: note.checkoutLeg } : {};
+        const r = await reconcileBooking(env, ledger, withCheckout, nowMs, true, { changed: note.changed === true, ...heldAs });
         if (r.restored) log(`reconcile ${ref}: missing protection restored on ${r.restored} journey(s)`);
         // Reported, never applied: the daily check lists it too, and the owner approves any reduction.
         for (const line of r.reductions) log(`reconcile: ${line}`);
@@ -1565,6 +1592,8 @@ export async function backfillReservations(
     nowMs: number;
     paid: Array<BookingSnapshot & { checkoutReference?: string }>;
     pending: Array<{ checkoutReference: string; checkoutId: string; booking: PaidBookingLikeForJobs; createdAt: string; finalizedAt?: string; supersededAt?: string; checkoutKind?: string; isRefundTest?: boolean }>;
+    /** How to read back a booking that has no paid booking record (a job marked paid in Booking jobs): see reconcileBooking. */
+    stored?: (b: BookingSnapshot) => (() => Promise<BookingSnapshot | null>) | undefined;
   },
 ): Promise<ActivationReport> {
   const mode = reservationsMode(env);
@@ -1576,7 +1605,8 @@ export async function backfillReservations(
     if (!claims.length) continue;
     report.paidBookings.checked++;
     if (input.dryRun || !ledger) continue;
-    const r = await reconcileBooking(env, ledger, b, input.nowMs, false);
+    const stored = input.stored?.(b);
+    const r = await reconcileBooking(env, ledger, b, input.nowMs, false, stored ? { stored } : {});
     report.paidBookings.claimed += r.claimed;
     if (r.restored) report.paidBookings.restored = (report.paidBookings.restored ?? 0) + r.restored;
     if (r.reductions.length) (report.paidBookings.reductionsNeedingApproval ??= []).push(...r.reductions);
@@ -1645,10 +1675,47 @@ export async function manualJourneyChanged(env: ReservationsEnv, commitmentIds: 
  * One booking brought into line with the ledger now, exactly as the recovery pass does (missing journeys recorded,
  * a moved journey's old entry released only once its new time is recorded and verified; a clash is recorded and
  * returned, never refused). For a booking the recovery pass cannot load (a job marked paid in Booking jobs has no
- * paid booking record), so a ledger failure is thrown to the caller instead of being queued.
+ * paid booking record), so a ledger failure is thrown to the caller instead of being queued. `stored` reads that
+ * booking back as it is stored now: an old entry is released only while the stored booking still needs exactly what
+ * this pass recorded (review of #1246: without it nothing was ever released for such a booking).
  */
-export async function reconcileBookingNow(env: ReservationsEnv, booking: BookingSnapshot, nowMs = Date.now()) {
-  return reconcileBooking(env as StoreEnv, reservationLedger(env.BOOKING_RESERVATIONS!), booking, nowMs, true);
+export async function reconcileBookingNow(env: ReservationsEnv, booking: BookingSnapshot, nowMs = Date.now(), opts: { stored?: () => Promise<BookingSnapshot | null> } = {}) {
+  return reconcileBooking(env as StoreEnv, reservationLedger(env.BOOKING_RESERVATIONS!), booking, nowMs, true, opts.stored ? { stored: opts.stored } : {});
+}
+
+/**
+ * The first step of an owner's change to a booking the recovery pass can't load (a job marked paid in Booking jobs, moved on
+ * the Driver page or marked paid again under a new reference; review of #1246). The journeys the change needs are held
+ * BEFORE it is saved, as a customer amendment's are: the booking's own current entries never count against them, so a
+ * move onto time it partly holds already is never flagged as a clash with itself. Once saved, the change is confirmed
+ * (bookingChanged, or confirmPaid for a new reference), which releases the old time and adopts these holds, so the new
+ * time is never free while the change is made. A clash never refuses the change (a paid booking is never refused): that
+ * journey is not held, and confirming the change flags the clash for the owner. Throws if the ledger can't be reached, so
+ * the caller can refuse the change before anything is saved.
+ */
+export async function holdBookingChange(env: ReservationsEnv, previous: BookingSnapshot, next: BookingSnapshot, nowMs = Date.now()): Promise<{ held: number; taken: number }> {
+  const out = { held: 0, taken: 0 };
+  if (reservationsMode(env) === "off" || isCancelled(next)) return out;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  const before = isCancelled(previous) ? [] : occupancyClaimsForBooking(previous, { reference: previous.paymentReference });
+  const sameReference = previous.paymentReference === next.paymentReference;
+  const unchanged = (c: OccupancyClaim) => sameReference && before.some((b) => b.leg === c.leg && b.startMs === c.startMs && b.endMs === c.endMs && b.vehicle === c.vehicle);
+  for (const c of occupancyClaimsForBooking(next, { reference: next.paymentReference }).filter((x) => x.endMs > nowMs && !unchanged(x))) {
+    const r = await ledger.hold({
+      idempotencyKey: paidKey(next.paymentReference, c.leg, c.startMs),
+      kind: "booking",
+      driver: c.driver,
+      vehicle: c.vehicle,
+      startMs: c.startMs,
+      endMs: c.endMs,
+      stage: "held",
+      holdMs: (CHECKOUT_PAGE_MINUTES + RESERVATION_GRACE_MINUTES) * 60_000,
+      ownPaymentReference: previous.paymentReference,
+    });
+    if (r.ok) out.held++;
+    else if (r.code === "time_taken") out.taken++;
+  }
+  return out;
 }
 
 /**

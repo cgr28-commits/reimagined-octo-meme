@@ -6,8 +6,12 @@
  * recorded (a changed address is measured again), a clash is saved and the owner alerted, and an edit made while
  * the ledger is unreachable is recovered before anyone else can book.
  *
+ * Review of #1246 (19 Dec 2026): a changed address measured successfully holds the measured drive (the route lookup is
+ * stubbed here), and while reservations are off no route lookup is made at all.
+ *
  * Real ledger class, in-memory KV, the owner's phone decrypting the pushes it receives. Fictional bookings; no
- * network (route lookups fail, so a changed address falls back to the cautious estimate).
+ * network (route lookups fail, so a changed address falls back to the cautious estimate, except where a section stubs
+ * the lookup).
  *
  * Run: npx tsx scripts/check-driver-page-edit-ledger.ts
  */
@@ -64,11 +68,22 @@ async function ownerPhone() {
 }
 
 const pushes: Uint8Array[] = [];
+/** Route lookups attempted (Google place search, road router). */
+let routeLookups = 0;
+/** When set, the route lookup answers with this many minutes of driving (a stand-in for Google and the road router). */
+let stubbedDriveMinutes: number | null = null;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
   if (url.startsWith("https://web.push.apple.com/")) {
     pushes.push(new Uint8Array(await new Response(init?.body ?? null).arrayBuffer()));
     return new Response(null, { status: 201 });
+  }
+  if (/googleapis\.com|\/route\/v1\//.test(url)) routeLookups++;
+  if (stubbedDriveMinutes !== null && url === "https://places.googleapis.com/v1/places:searchText") {
+    return Response.json({ places: [{ location: { latitude: 54.5162, longitude: -6.058 } }] });
+  }
+  if (stubbedDriveMinutes !== null && url.includes("/route/v1/driving/")) {
+    return Response.json({ code: "Ok", routes: [{ distance: 141_000, duration: stubbedDriveMinutes * 60 }] });
   }
   // Route lookups (a changed address is measured again): unavailable here, so the cautious estimate is used.
   return new Response(JSON.stringify({ error: "no network in this check" }), { status: 503 });
@@ -184,12 +199,12 @@ function paidBooking(ref: string, time: string, extra: Record<string, unknown> =
   };
 }
 
-async function setup() {
+async function setup(mode = "enforce") {
   const { ns, ctl, ledger } = ledgerNamespace();
   const { kv, data } = memoryKv();
   const phone = await ownerPhone();
   data.set("owner-push:subscriptions", JSON.stringify([{ endpoint: "https://web.push.apple.com/owner-phone-test", keys: phone.keys, label: "Owner iPhone", createdAt: "2026-12-01T00:00:00Z" }]));
-  const env = { TRACKING_STORE: kv, BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce", OWNER_ACCESS_KEY: OWNER_KEY, GOOGLE_PLACES_API_KEY: "test-key" };
+  const env = { TRACKING_STORE: kv, BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: mode, OWNER_ACCESS_KEY: OWNER_KEY, GOOGLE_PLACES_API_KEY: "test-key" };
   /** A booking paid at checkout (held, then confirmed), saved as the payment saves it, with its driver jobs. */
   const pay = async (b: ReturnType<typeof paidBooking>) => {
     const r = await reserveForCheckout(env as never, { booking: b as never, reference: `CK-${b.paymentReference}`, channel: "website" }, quiet);
@@ -297,6 +312,37 @@ async function main() {
     assert.deepEqual((await t.live(b.paymentReference)).map((r) => hhmm(r.startMs + 30 * 60_000)), ["14:00"]);
     assert.equal(await t.rival("14:00"), false, "once recovered, the new time is protected");
     ok("5. an edit made while the ledger is unreachable is saved, queued, and recovered before a rival can take the new time");
+  }
+
+  // ── 6. A changed address measured successfully: the booking and its reservation hold the measured drive ──
+  {
+    const t = await setup();
+    const b = await t.pay(paidBooking("PAY-EDIT-MEAS", "10:00", { routeDurationMinutes: 30 }));
+    stubbedDriveMinutes = 75;
+    const res = await t.edit(await t.legToken(b.paymentReference, "outbound"), { dropoffLabel: "Dublin Airport, Dublin, Ireland" });
+    stubbedDriveMinutes = null;
+    assert.equal(res.status, 200, `${res.status} ${res.json.code ?? ""} ${res.json.error ?? ""}`);
+    const saved = (await getPaidBookingRecord(t.kv, b.paymentReference))!;
+    assert.equal(saved.routeDurationMinutes, 75, "the new route's measured road time is saved");
+    const claim = occupancyClaimsForBooking(saved as never, { reference: saved.paymentReference })[0];
+    assert.deepEqual([claim.durationSource, claim.journeyMinutes], ["stored", 75]);
+    const mine = await t.live(b.paymentReference);
+    assert.deepEqual(mine.map((r) => [r.stage, r.startMs, r.endMs]), [["confirmed", claim.startMs, claim.endMs]], "the reservation holds the measured 75-minute drive");
+    ok("6. a changed address measured successfully: the measured road time is saved and the reservation holds exactly that drive");
+  }
+
+  // ── 7. Reservations off: no route lookup on the Driver page ──────────────────────────────────────
+  {
+    const t = await setup("off");
+    const b = await t.pay(paidBooking("PAY-EDIT-OFF", "10:00", { routeDurationMinutes: 30 }));
+    routeLookups = 0;
+    const res = await t.edit(await t.legToken(b.paymentReference, "outbound"), { dropoffLabel: "Dublin Airport, Dublin, Ireland" });
+    assert.equal(res.status, 200);
+    assert.equal(routeLookups, 0, "no route lookup while reservations are off");
+    const saved = (await getPaidBookingRecord(t.kv, b.paymentReference))!;
+    assert.equal(saved.dropoffLabel, "Dublin Airport, Dublin, Ireland");
+    assert.equal(saved.routeDurationMinutes ?? null, null, "the old route's road time is still not kept for the new address");
+    ok("7. with reservations off, an address change on the Driver page makes no route lookup (the old road time is cleared)");
   }
 
   console.log(`\nAll Driver-page edit protection checks passed (${passed}). Fictional bookings; no network.`);

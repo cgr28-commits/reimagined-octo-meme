@@ -374,11 +374,14 @@ export async function finalizeBespokeCheckout(input: {
   // instead returns paid:false, which releases the claim so the next call retries.
   try {
     const done = await finalizeBespokeCheckoutUnsafe(input);
-    // The payment confirms the quotation's reservation like any other payment (18 Dec 2026). Before, the hold
-    // made at checkout lapsed after the payment page's time and the paid journeys were left unprotected.
+    // The payment confirms the quotation's reservation like any other payment (18 Dec 2026), as soon as it is
+    // recorded, also while its booking is still to be created (paymentRecorded, below).
     if (!(await confirmEventJourneysInLedger(input.env, input.pending, done))) {
       await confirmQuotationPayment(input.env as never, input.pending, done, (body) =>
         notifyOwnerPush(input.env as never, { category: "bookings", title: "Check this booking's time", body, url: "/owner/?ui=mobile#bookings" }),
+        // Its payment reference is set once the payment is verified and recorded; not paid then means only the booking
+        // step failed and is retried. Its time is confirmed now, so it can't lapse with the page's hold meanwhile (#1246).
+        { paymentRecorded: Boolean(done.paymentReference) },
       );
     }
     return done;

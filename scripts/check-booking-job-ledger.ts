@@ -9,6 +9,13 @@
  * released when the job is cancelled; checked by the hourly self-check (never reported as an unknown payment) and
  * included in the activation backfill.
  *
+ * Review of #1246 (19 Dec 2026): a reference another booking already uses is refused at mark-paid (two jobs marked paid
+ * as "CASH" released each other's time); a Driver-page move that overlaps the old time moves the reservation instead of
+ * growing it; an old entry is released once the job, read back from Booking jobs, still needs what was recorded (it
+ * never was); marked paid again under a new reference, the time moves to it with no clash flagged against itself; jobs
+ * sharing a reference from before are all protected by the backfill; and no route lookup is made while reservations
+ * are off.
+ *
  * Real ledger class, in-memory KV, fictional jobs, no network.
  *
  * Run: npx tsx scripts/check-booking-job-ledger.ts
@@ -24,6 +31,10 @@ import { processBookingRefundOrCancel } from "../workers/addresses/src/refund-ha
 import { scheduledSmartJourneySelfCheck } from "../workers/addresses/src/smart-journey-self-check-wiring";
 import { lastSelfCheckReport } from "../workers/addresses/src/smart-journey-self-check";
 import { handleReservationsActivation } from "../workers/addresses/src/reservations-activation-handlers";
+import { saveBookingJob } from "../workers/addresses/src/booking-job-store";
+import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
+import { bookingJobLedgerBooking } from "../workers/addresses/src/booking-protection-paths";
+import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
 
 let passed = 0;
 const ok = (name: string) => {
@@ -31,8 +42,11 @@ const ok = (name: string) => {
   console.log(`OK  ${name}`);
 };
 const ownerEmails: string[] = [];
+/** Route lookups attempted (Google place search, road router): none may be made while reservations are off. */
+let routeLookups = 0;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input);
+  if (/googleapis\.com|\/route\/v1\//.test(url)) routeLookups++;
   // The self-check's owner email (captured, never sent).
   if (url === "https://api.resend.com/emails") {
     ownerEmails.push(String((JSON.parse(String(init?.body ?? "{}")) as { subject?: string }).subject ?? ""));
@@ -298,6 +312,143 @@ async function main() {
     assert.equal(res.status, 200, JSON.stringify(res.body));
     assert.deepEqual((await off.live(job.id)).map((r) => [r.stage, hhmm(r.startMs + 30 * 60_000)]), [["confirmed", "16:30"]], "the backfill recorded the job");
     ok("6. the activation backfill records paid booking jobs that are not yet in the ledger");
+  }
+
+  // ── 7. One reference, one booking: a reference another booking uses is refused, in every mode ──────
+  {
+    for (const mode of ["enforce", "off"]) {
+      const t = setup(mode);
+      const a = await t.newJob("10:00");
+      assert.equal((await t.markPaid(a.id, { paymentReference: "CASH" })).status, 200);
+      const b = await t.newJob("15:00");
+      const refused = await t.markPaid(b.id, { paymentReference: "CASH" });
+      assert.equal(refused.status, 409, `${mode}: a second job marked paid as "CASH" is refused: ${`${refused.status} ${refused.json.code ?? ""} ${refused.json.error ?? ""}`}`);
+      assert.equal(refused.json.code, "payment_reference_in_use");
+      assert.match(String(refused.json.error), /already used by another booking \(MATNI-\d+\).*has not been marked paid.*different reference/);
+      const stillB = (await getBookingJob(t.kv, b.id))!;
+      assert.deepEqual([stillB.status, stillB.paymentReference ?? null], ["awaiting_payment", null], "the second job is unchanged");
+      assert.equal((await findTrackingJobsByPaymentReference(t.kv, "CASH")).length, 1, "no driver job is shared with it");
+      if (mode === "enforce") {
+        assert.deepEqual((await t.live("CASH")).map((r) => [r.stage, hhmm(r.startMs + 30 * 60_000)]), [["confirmed", "10:00"]], "the first job keeps its time");
+        assert.equal(await t.rival("10:00"), false, "a website customer is still refused for the first job's time");
+      }
+      // Another job's own reference (its id), or a booking paid online, is refused the same way.
+      const c = await t.newJob("17:00");
+      assert.equal((await t.markPaid(c.id, { paymentReference: b.id })).status, 409, "another job's id is that job's reference");
+      await savePaidBookingRecord(t.kv, { paymentReference: "pi_online_test_1", tripDate: D, tripTime: "07:00", status: "confirmed" } as never);
+      const online = await t.markPaid(c.id, { paymentReference: "pi_online_test_1" });
+      assert.equal(online.status, 409);
+      assert.match(String(online.json.error), /belongs to a booking paid online/);
+      // The job's own reference is fine: marked paid again, and a blank reference (its own id) for the others.
+      assert.equal((await t.markPaid(a.id, { paymentReference: "CASH" })).status, 200, "marked paid again under its own reference");
+      assert.equal((await t.markPaid(b.id)).status, 200, "left blank: the job's own reference");
+      assert.equal((await getBookingJob(t.kv, b.id))?.paymentReference, b.id);
+    }
+    ok("7. a payment reference another booking already uses (another job's reference or id, or an online payment) is refused in every mode; nothing changes and the first job keeps its time");
+  }
+
+  // ── 8. A Driver-page move overlapping the old time moves the reservation (it never grows) ─────────
+  {
+    const t = setup();
+    const job = await t.newJob("09:00");
+    assert.equal((await t.markPaid(job.id)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, job.id);
+    for (const time of ["10:00", "11:00"]) {
+      const res = await t.edit(leg.token, { tripTime: time });
+      assert.equal(res.status, 200, `${res.status} ${res.json.code ?? ""} ${res.json.error ?? ""}`);
+      const saved = (await getBookingJob(t.kv, job.id))!;
+      assert.equal(saved.tripTime, time);
+      const [claim] = occupancyClaimsForBooking(bookingJobLedgerBooking(saved), { reference: job.id });
+      const mine = await t.live(job.id);
+      assert.deepEqual(
+        mine.map((r) => [r.stage, r.startMs, r.endMs, r.conflict]),
+        [["confirmed", claim.startMs, claim.endMs, null]],
+        `moved to ${time}: one entry, exactly the job's new time, no clash flagged against itself (held ${mine.map((r) => `${hhmm(r.startMs)}-${hhmm(r.endMs)}`).join(", ")})`,
+      );
+    }
+    assert.equal(await t.rival("08:00"), true, "the time it moved away from is free again (it was kept when the reservation grew)");
+    assert.equal(await t.rival("11:00"), false, "the new time is protected");
+    ok("8. Driver-page moves that overlap the old time (09:00 → 10:00 → 11:00) move the reservation each time instead of growing it");
+  }
+
+  // ── 9. An entry left at an old time is released once the job, read back, still needs what was recorded ──
+  {
+    const t = setup("shadow");
+    const job = await t.newJob("10:00");
+    assert.equal((await t.markPaid(job.id)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, job.id);
+    t.ctl.down = true;
+    assert.equal((await t.edit(leg.token, { tripTime: "14:00" })).status, 200, "watch-only: the edit is saved with the ledger down");
+    t.ctl.down = false;
+    assert.deepEqual((await t.live(job.id)).map((r) => hhmm(r.startMs + 30 * 60_000)), ["10:00"], "the ledger still holds the old time");
+    assert.equal((await t.markPaid(job.id)).status, 200, "marked paid again");
+    assert.deepEqual((await t.live(job.id)).map((r) => hhmm(r.startMs + 30 * 60_000)), ["14:00"], "the new time is recorded and the old entry released");
+    // The activation backfill does the same.
+    const job2 = await t.newJob("16:00");
+    assert.equal((await t.markPaid(job2.id)).status, 200);
+    const [leg2] = await findTrackingJobsByPaymentReference(t.kv, job2.id);
+    t.ctl.down = true;
+    assert.equal((await t.edit(leg2.token, { tripTime: "18:30" })).status, 200);
+    t.ctl.down = false;
+    const res = await handleReservationsActivation(
+      new Request("https://worker.example/owner/reservations/activation", { method: "POST", headers: { "X-Owner-Key": OWNER_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ dryRun: false }) }),
+      t.env as never,
+    );
+    assert.equal(res.status, 200, `${res.status} ${(res.body as { error?: string }).error ?? ""}`);
+    assert.deepEqual((await t.live(job2.id)).map((r) => hhmm(r.startMs + 30 * 60_000)), ["18:30"], "the backfill released the old entry too");
+    ok("9. a booking job's entry left at an old time is released (by marking it paid again, or by the activation backfill) once the job read back from Booking jobs needs the new time");
+  }
+
+  // ── 10. Marked paid again under a new reference: the time moves to it, nothing flagged ───────────
+  {
+    const t = setup();
+    const job = await t.newJob("13:00", { returnJourney: true, returnDate: DAY(34), returnTime: "09:15" });
+    assert.equal((await t.markPaid(job.id)).status, 200);
+    assert.equal((await t.live(job.id)).length, 2);
+    const res = await t.markPaid(job.id, { paymentReference: "CARD-7781" });
+    assert.equal(res.status, 200, `${res.status} ${res.json.code ?? ""} ${res.json.error ?? ""}`);
+    assert.equal((await t.live(job.id)).length, 0, "the old reference holds nothing");
+    const moved = await t.live("CARD-7781");
+    assert.deepEqual(moved.map((r) => [r.stage, hhmm(r.startMs + 30 * 60_000)]).sort(), [["confirmed", "09:15"], ["confirmed", "13:00"]], "both journeys now held under the new reference");
+    assert.ok(moved.every((r) => r.conflict === null), `no clash flagged against its own earlier entries: ${JSON.stringify(moved.map((r) => r.conflict))}`);
+    assert.equal(await t.rival("13:00"), false);
+    assert.equal(await t.rival("09:15", DAY(34)), false);
+    ok("10. a job marked paid again under a new reference has its time moved to it: the old reference releases everything, nothing is flagged as a clash");
+  }
+
+  // ── 11. Jobs that already share a reference (from before it was checked) are all protected ────────
+  {
+    const t = setup();
+    const a = await t.newJob("08:00");
+    const b = await t.newJob("19:00");
+    for (const j of [a, b]) await saveBookingJob(t.kv, { ...j, status: "paid", paymentReference: "CASH-OLD", paidAt: new Date().toISOString() });
+    const res = await handleReservationsActivation(
+      new Request("https://worker.example/owner/reservations/activation", { method: "POST", headers: { "X-Owner-Key": OWNER_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ dryRun: false }) }),
+      t.env as never,
+    );
+    assert.equal(res.status, 200, `${res.status} ${(res.body as { error?: string }).error ?? ""}`);
+    assert.deepEqual((await t.live("CASH-OLD")).map((r) => hhmm(r.startMs + 30 * 60_000)).sort(), ["08:00", "19:00"], "both jobs' times are held; neither releases the other's");
+    assert.equal(await t.rival("08:00"), false);
+    assert.equal(await t.rival("19:00"), false);
+    await scheduledSmartJourneySelfCheck(t.env as never, new Date());
+    const report = (await lastSelfCheckReport(t.kv))!;
+    const protectionIssues = new Set(["unknown", "missing", "stale_time", "duplicate", "wrong_driver", "cancelled", "false_clash"]);
+    assert.deepEqual(report.issues.filter((i) => protectionIssues.has(i.type)), [], `both jobs are checked, nothing reported: ${JSON.stringify(report.issues)}`);
+    ok("11. two jobs already sharing a reference are both protected by the activation backfill (neither releases the other's time) and both checked by the self-check");
+  }
+
+  // ── 12. Reservations off: no route lookup when a job is marked paid or moved ─────────────────────
+  {
+    const t = setup("off");
+    t.env.GOOGLE_PLACES_API_KEY = "test-key";
+    routeLookups = 0;
+    const job = await t.newJob("12:00");
+    assert.equal((await t.markPaid(job.id)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, job.id);
+    assert.equal((await t.edit(leg.token, { dropoffLabel: "Bangor Marina, Bangor BT20 5ED" })).status, 200);
+    assert.equal(routeLookups, 0, "no route lookup is made while reservations are off");
+    assert.equal((await getBookingJob(t.kv, job.id))?.dropoffLabel, "Bangor Marina, Bangor BT20 5ED", "the job still follows its driver job");
+    ok("12. with reservations off, marking a job paid and changing its address make no route lookup");
   }
 
   console.log(`\nAll booking-job protection checks passed (${passed}). Fictional jobs; no network.`);
