@@ -94,7 +94,7 @@ async function main() {
   try {
     // 1) The 07:35 call on 14 Dec: address not found, caller hung up. fonio's After Call body.
     let out = await afterCall(store, {
-      fromNumber: "+447843169093",
+      fromNumber: "+447700900093",
       conversationId: "c3c5079b-test",
       summary: "Caller requested a taxi quote, but repeated address-matching problems prevented a quote before they hung up.",
       followUpConsent: "no",
@@ -110,8 +110,8 @@ async function main() {
     assert.equal(out.ownerAlerted, true);
     assert.equal(sent.length, 1);
     const notice = await phone.decrypt(sent[0]!.body);
-    assert.equal(notice.title, "No price given — ring back 07843 169093");
-    assert.match(notice.body, /07843 169093/);
+    assert.equal(notice.title, "No price given — ring back 07700 900093");
+    assert.match(notice.body, /07700 900093/);
     assert.match(notice.body, /26 Lockdown Manor → Dublin Airport/);
     assert.match(notice.body, /Why: Caller requested a taxi quote, but repeated address-matching problems/);
     assert.ok(notice.body.length <= 220);

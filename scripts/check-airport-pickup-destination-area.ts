@@ -114,7 +114,7 @@ const bangor = place({
 
 const dungannon = place({
   placeId: "dungannon-bt71",
-  formattedAddress: "18 Line of Road, Coalisland, Dungannon BT71 4FJ, UK",
+  formattedAddress: "180 Line of Road, Coalisland, Dungannon BT71 4FJ, UK",
   postalCode: "BT71 4FJ",
   streetNumber: "18",
   lat: 54.541,

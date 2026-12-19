@@ -78,8 +78,8 @@ const config = normalizeSmartOpsConfig({
 });
 
 const larneAt0700: SmartOccupiedJob = {
-  id: "TAAA4672EAN",
-  pickupLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+  id: "TAAATEST002",
+  pickupLabel: "12 Example Gardens, Larne BT40 2AA",
   dropoffLabel: "George Best Belfast City Airport",
   pickup: LARNE,
   dropoff: BHD,
@@ -685,7 +685,7 @@ console.log("\n=== 05:18 BFS alternative fits before 07:00 Larne ===");
   assert.equal(owner.diagnostics.positioningGapMinutes! - owner.diagnostics.positioningNeededMinutes!, 14);
   const cityToLarne = repositionMinutes(BELFAST, LARNE, {
     fromLabel: "Belfast City Centre",
-    toLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+    toLabel: "12 Example Gardens, Larne BT40 2AA",
   });
   assert.equal(cityToLarne, 48);
   assert.equal(positioningTimeNeededMinutes(48, 10), 58);

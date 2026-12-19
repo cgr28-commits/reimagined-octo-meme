@@ -332,7 +332,7 @@ jobs:
             if [ "$code" = "200" ]; then
               break
             fi
-            echo "paid-bookings returned $code — waiting… body=$(head -c 200 /tmp/pb.json)"
+            echo "paid-bookings returned $code — waiting…"
             sleep 15
           done
           node scripts/resend-latest-paid-confirmation.mjs

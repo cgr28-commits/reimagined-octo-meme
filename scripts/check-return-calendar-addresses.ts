@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { buildTransferCalendarEvents } from "../workers/addresses/src/google-calendar";
 
 const events = buildTransferCalendarEvents({
-  customerName: "Neill Thompson",
+  customerName: "Morgan Example",
   tripLabel: "Airport transfer",
-  pickupLabel: "51 Ravara Rd, Ballygowan",
+  pickupLabel: "51 Example Rd, Ballygowan",
   dropoffLabel: "Dublin Airport",
   tripDate: "2026-11-11",
   tripTime: "05:00",
@@ -16,9 +16,9 @@ const events = buildTransferCalendarEvents({
 
 assert.equal(events.length, 2);
 const [out, ret] = events;
-assert.match(out!.description, /Pickup: 51 Ravara Rd, Ballygowan\nDrop-off: Dublin Airport/);
-assert.equal(out!.location, "51 Ravara Rd, Ballygowan");
-assert.match(ret!.description, /Pickup: Dublin Airport\nDrop-off: 51 Ravara Rd, Ballygowan/);
+assert.match(out!.description, /Pickup: 51 Example Rd, Ballygowan\nDrop-off: Dublin Airport/);
+assert.equal(out!.location, "51 Example Rd, Ballygowan");
+assert.match(ret!.description, /Pickup: Dublin Airport\nDrop-off: 51 Example Rd, Ballygowan/);
 assert.match(ret!.description, /RETURN/);
 assert.equal(ret!.location, "Dublin Airport");
 assert.equal(ret!.startDateTime, "2026-11-15T17:50");

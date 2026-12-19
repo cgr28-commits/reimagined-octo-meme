@@ -24,7 +24,7 @@ const STATUTORY = "Your statutory rights are not affected.";
 function details(overrides: Partial<CancellationEmailDetails>): CancellationEmailDetails {
   return {
     customerName: "Jordan Ellis",
-    paymentReference: "TAAA6RTCVM2",
+    paymentReference: "TAAATEST006",
     refundAmount: "£0.00",
     refundAmountValue: 0,
     originalAmount: "£35.00",
@@ -70,9 +70,9 @@ const earlyHtml = early.customer.html;
 assert.ok(lateText.includes(OPENING));
 assert.match(lateHtml, /Cancellation confirmed/);
 assert.match(lateHtml, />Booking cancelled</);
-assert.match(lateHtml, /font-size:13px[^>]*>Booking reference: TAAA6RTCVM2/);
+assert.match(lateHtml, /font-size:13px[^>]*>Booking reference: TAAATEST006/);
 assert.match(lateHtml, /font-size:18px[^>]*>Booking cancelled</);
-assert.doesNotMatch(lateHtml, /Booking cancelled — TAAA6RTCVM2/);
+assert.doesNotMatch(lateHtml, /Booking cancelled — TAAATEST006/);
 assert.match(lateText, /Airport pickup\n6 October 2026 · 12:55pm/);
 assert.match(lateHtml, /6 October 2026 · 12:55pm/);
 assert.doesNotMatch(lateText, /06-10-2026/);
@@ -133,7 +133,7 @@ assert.match(
   source,
   /details\.cancelBooking &&\s*details\.refundAmountValue > 0 &&\s*!details\.within24h/,
 );
-assert.doesNotMatch(source, /TAAA6RTCVM2/);
+assert.doesNotMatch(source, /TAAATEST006/);
 assert.doesNotMatch(source, /exceptional circumstances/i);
 assert.doesNotMatch(source, /review your request/i);
 
