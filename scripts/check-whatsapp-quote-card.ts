@@ -189,6 +189,19 @@ async function main() {
     assert.doesNotMatch(drop, /Flight monitoring|60 minutes/);
   });
 
+  await check("the vehicle shown is the one the fare was priced for; none is named when it is unknown", () => {
+    const vehicle = (journey: QuoteCardJourney) => buildQuoteCardFacts(journey, "£54", NOW).vehicleLabel;
+    assert.equal(vehicle({ ...collection, vehicleChoice: "Saloon", vehicleType: "Minibus" }), "7 Seater");
+    assert.equal(vehicle({ ...collection, vehicleChoice: "Saloon", vehicleType: "Estate" }), "Estate");
+    assert.equal(vehicle({ ...collection, vehicleChoice: "Saloon", vehicleType: "Business Class" }), "Business Class");
+    assert.equal(vehicle({ ...collection, vehicleChoice: "Minibus", vehicleType: undefined }), "7 Seater");
+    assert.equal(vehicle({ ...collection, vehicleChoice: null, vehicleType: undefined }), "");
+    const unknown: QuoteCardJourney = { ...collection, vehicleChoice: null, vehicleType: undefined };
+    assert.ok(!layoutQuoteCard(buildQuoteCardFacts(unknown, "£54", NOW)).texts.some((item) => item.role === "vehicle"));
+    assert.match(buildQuoteCardMessageText({ amountLabel: "£54", journey: unknown, now: NOW, linkHours: 24 }).body, /\n2 passengers · 2 suitcases\n/);
+    for (const text of [JSON.stringify(SCENARIOS.map(([, journey, amount]) => buildQuoteCardFacts(journey, amount, NOW)))]) assert.doesNotMatch(text, /mercedes/i);
+  });
+
   await check("free cancellation is not advertised once the deadline has passed", () => {
     const soon = new Date("2027-01-11T20:00:00Z"); // under 24 hours before the 12 Jan 14:35 collection
     assert.doesNotMatch(buildQuoteCardMessageText({ amountLabel: "£54", journey: collection, now: soon, linkHours: 2 }).body, /cancellation/i);

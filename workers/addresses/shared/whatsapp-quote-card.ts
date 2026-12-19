@@ -95,12 +95,17 @@ export function quoteCardPlaceLabel(address: string | null | undefined, airportC
   return parts.find((part) => !streetLevel(part)) ?? "Your address";
 }
 
+/**
+ * The vehicle the fare was priced for (the customer's choice only when that is not on record).
+ * Nothing is shown when it is unknown: a quotation must never name a vehicle it was not priced for.
+ */
 function vehicleLabel(journey: QuoteCardJourney): string {
-  const raw = `${journey.vehicleChoice ?? ""} ${journey.vehicleType ?? ""}`.toLowerCase();
+  const raw = (journey.vehicleType?.trim() || journey.vehicleChoice?.trim() || "").toLowerCase();
   if (/business|executive/.test(raw)) return "Business Class";
   if (/minibus|7|seven/.test(raw)) return "7 Seater";
   if (/estate/.test(raw)) return "Estate";
-  return "Saloon";
+  if (/saloon/.test(raw)) return "Saloon";
+  return "";
 }
 
 function count(value: number | null | undefined, one: string, many: string): string | null {
@@ -195,7 +200,7 @@ export function layoutQuoteCard(facts: QuoteCardFacts): QuoteCardLayout {
   const fareBaseline = 128 + Math.round(fare.size * 0.72);
   push("fare", fare, right, fareBaseline, 800, WHITE, "right", fareMax);
   const vehicle = fit(facts.vehicleLabel, 600, 42, QUOTE_CARD_MIN_TEXT, fareMax);
-  push("vehicle", vehicle, right, Math.min(fareBaseline + 64, BAND_TOP - 28), 600, MUTED, "right", fareMax);
+  if (facts.vehicleLabel) push("vehicle", vehicle, right, Math.min(fareBaseline + 64, BAND_TOP - 28), 600, MUTED, "right", fareMax);
 
   // Left: the date and time of each leg, then the party.
   const leftMax = right - Math.max(fare.width, vehicle.width) - 44 - PAD;
