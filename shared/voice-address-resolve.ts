@@ -9,7 +9,7 @@
  * 2. A postcode or Eircode the caller gave must match. A result with a different code is never
  *    offered. A town the caller named must match too (spelling slips allowed).
  * 3. Misheard street names are matched by sound only inside the caller's own postcode or town
- *    ("Lockdown Manor, Aghalee" → Lockvale Manor, Aghalee). Never across towns.
+ *    ("Brookdown Manor, Aghalee" → Brookvale Manor, Aghalee). Never across towns.
  * 4. Nothing is accepted automatically: every result is a question ("Is that …?") that the
  *    caller must answer yes to, and Address Search with that placeId only follows a yes.
  * 5. When nothing passes these rules, the answer is not_found + offerForm (WhatsApp form /
@@ -37,7 +37,7 @@ export type SpokenAddress = {
   /** "Flat 2" / "Apartment 4B" when the caller gave one; kept in front of the address. */
   flat: string | null;
   code: SpokenCode | null;
-  /** The caller's street words ("Lockdown Manor"), when they said a street. */
+  /** The caller's street words ("Brookdown Manor"), when they said a street. */
   street: string | null;
   /** The caller's town / area words ("Aghalee"), when they said one. */
   area: string | null;
@@ -59,7 +59,7 @@ const UK_CODE_G = /\b([A-Z]{1,2}\d[A-Z\d]?)\s*(\d[A-Z]{2})\b/gi;
 const EIRCODE = /\b([AC-FHKNPRTV-Y]\d{2}|D6W)\s*([0-9AC-FHKNPRTV-Y]{4})\b/i;
 const EIRCODE_G = /\b([AC-FHKNPRTV-Y]\d{2}|D6W)\s*([0-9AC-FHKNPRTV-Y]{4})\b/gi;
 
-/** "B T 6 7, 0 L U" / "bt67 0 l u" → "BT67 0LU" (spoken NI postcodes arrive spelled out). */
+/** "B T 6 7, 9 Z Z" / "bt67 9 z z" → "BT67 9ZZ" (spoken NI postcodes arrive spelled out). */
 export function collapseSpokenPostcode(text: string): string {
   return text.replace(/\bB[\s.,-]*T(?:[\s.,-]*[0-9A-Z]){4,5}\b/gi, (match) => {
     const compact = match.replace(/[^0-9A-Z]/gi, "").toUpperCase();
@@ -243,7 +243,7 @@ function ownStreetOf(s: AddressSuggestion): string | null {
 }
 
 /** The street that carries the house number: the main line, or (postcode-premise shape
- * "26 BT67 0LU" + "Lockvale Manor, …") the first street in the secondary line. */
+ * "26 BT67 9ZZ" + "Brookvale Manor, …") the first street in the secondary line. */
 function numberedStreetOf(s: AddressSuggestion): string | null {
   const main = withoutFlat(String(s.mainText || s.label.split(",")[0] || "").trim());
   if (!/^\d{1,4}[a-z]?\s+/i.test(main)) return null;
@@ -257,7 +257,7 @@ export type ResolvedCandidate = {
   label: string;
   mainText: string;
   secondaryText: string;
-  /** What we ask the caller: "26 Lockvale Manor, Aghalee". */
+  /** What we ask the caller: "26 Brookvale Manor, Aghalee". */
   spoken: string;
 };
 
@@ -298,7 +298,7 @@ function judge(spoken: SpokenAddress, pool: AddressSuggestion[]): { exact: Score
     const area = areaCheck(s, spoken.area);
     if (code === "mismatch" || area === "mismatch") continue;
     // Only the street the result itself IS: a house on it, the street itself, or the postcode-
-    // premise shape ("26 BT67 0LU" + "Lockvale Manor, …"). A business or a side street that merely
+    // premise shape ("26 BT67 9ZZ" + "Brookvale Manor, …"). A business or a side street that merely
     // lists the street in its address ("Greenisland House, Shore Road", "2 Lonsdale Ct, Shore
     // Road") is never used to place the caller's house.
     const street = ownStreetOf(s);

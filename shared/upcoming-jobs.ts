@@ -109,7 +109,7 @@ export function bookingClosedWithUnsuccessfulPickup(booking: LegAwareBooking & {
  * Missing return tracking does not count as completed.
  *
  * Important: do not let a stale `allLegsCompleted: false` override clear completed
- * journey statuses (Pamela Brown–class bug: completed return still listed as Upcoming).
+ * journey statuses (Jordan Sample–class bug: completed return still listed as Upcoming).
  */
 export function bookingFullyCompleted(
   booking: LegAwareBooking,
@@ -137,7 +137,7 @@ export function bookingFullyCompleted(
 
     if (booking.allLegsCompleted === true) return true;
 
-    // Pamela Brown–class: return tracking job missing/stale so returnJourneyStatus
+    // Jordan Sample–class: return tracking job missing/stale so returnJourneyStatus
     // never becomes "completed", while outbound is done, journey is completed, and
     // the return pickup day is already in the past.
     if (

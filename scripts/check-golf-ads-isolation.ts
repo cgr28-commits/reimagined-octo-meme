@@ -61,7 +61,10 @@ const PROTECTED: Array<[string, string]> = [
   // imports, <ReviewRequestNotice /> under the marketing tick box, and two noteReviewNotice(...) calls that do
   // nothing unless that line was on the customer's screen. No tracking, attribution, conversion, pricing,
   // payment or golf changes; scripts/check-review-sequence-site.ts asserts the wiring.
-  ["src/components/QuoteCard.tsx", "7e25ebce842c2be4188f1bcb6c06ee76beaf7daf0c12d62b75b430a41e4ef8c9"],
+  // Owner approval 19 Dec 2026 (#1260): the line goes live, and its choice also travels inside the booking
+  // (one ...reviewNoticeFields() in buildConfirmedBookingDetails, one import) so a "No thanks" cannot be
+  // lost. No tracking, attribution, conversion, pricing, payment or golf changes.
+  ["src/components/QuoteCard.tsx", "d83b976e7f6fecf24ef4c1af2819f713077cae7aee62549977695d6542a087be"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

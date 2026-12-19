@@ -310,7 +310,7 @@ export async function startReviewSequenceForJob(
     const email = normalizeReviewEmail(job.customerEmail || paid?.customerEmail);
     const whatsapp = normalizeReviewPhone(job.customerMobile);
     const keys = await reviewContactKeys(email, whatsapp);
-    const contact = keys.length ? await reviewDo<ReviewContactFacts>(env, "contacts", { keys }) : emptyReviewContactFacts();
+    const contact = keys.length ? await withPendingOptOut(env, keys, await reviewDo<ReviewContactFacts>(env, "contacts", { keys })) : emptyReviewContactFacts();
     const decision = decideReviewSequenceStart({
       settings,
       nowMs: now.getTime(),
@@ -525,7 +525,9 @@ async function stageFacts(env: ReviewSequenceEnv, seq: ReviewSequenceRecord, sta
   const store = env.TRACKING_STORE!;
   const job = seq.tokens[0] ? await getTrackingJob(store, seq.tokens[0]) : null;
   const paid = seq.payRef ? await getPaidBookingRecord(store, seq.payRef) : null;
-  const contact = seq.contactKeys.length ? await reviewDo<ReviewContactFacts>(env, "contacts", { keys: seq.contactKeys }) : emptyReviewContactFacts();
+  const contact = seq.contactKeys.length
+    ? await withPendingOptOut(env, seq.contactKeys, await reviewDo<ReviewContactFacts>(env, "contacts", { keys: seq.contactKeys }))
+    : emptyReviewContactFacts();
   const email = normalizeReviewEmail(seq.email);
   const whatsapp = normalizeReviewPhone(seq.mobile);
   // The template is only looked up for a stage that wants WhatsApp.
@@ -1032,6 +1034,144 @@ export async function legacyReviewGuards(env: ReviewSequenceEnv): Promise<Legacy
   };
 }
 
+/** A booking-form record the Durable Object could not take at the time, waiting to be retried. */
+export const REVIEW_NOTICE_RETRY_PREFIX = "review:notice-retry:";
+const NOTICE_RETRY_SECONDS = 14 * 24 * 60 * 60;
+
+/**
+ * A customer's "No thanks" that is not yet in the review store: one key per email address / mobile
+ * number (one-way keys only), with NO expiry. While any exists, every review send path treats the
+ * customer as opted out. Removed only after the opt-out is safely recorded in the store.
+ */
+export const REVIEW_OPTOUT_PENDING_PREFIX = "review:optout-pending:";
+
+/** True while an opt-out for any of these keys is waiting to be recorded. Throws on a storage error (callers then send nothing). */
+export async function reviewOptOutPending(env: Pick<ReviewSequenceEnv, "TRACKING_STORE">, keys: string[]): Promise<boolean> {
+  if (!env.TRACKING_STORE || !keys.length) return false;
+  const found = await Promise.all(keys.map((key) => env.TRACKING_STORE!.get(`${REVIEW_OPTOUT_PENDING_PREFIX}${key}`)));
+  return found.some(Boolean);
+}
+
+/** The store's facts, with a still-pending opt-out counted as opted out. */
+async function withPendingOptOut(env: ReviewSequenceEnv, keys: string[], facts: ReviewContactFacts): Promise<ReviewContactFacts> {
+  if (facts.optedOutAt || !(await reviewOptOutPending(env, keys))) return facts;
+  return { ...facts, optedOutAt: new Date().toISOString() };
+}
+
+/** What the booking form's review line showed the customer, sent inside the booking itself. */
+export type BookingReviewNotice = "shown" | "no_thanks";
+
+export function parseBookingReviewNotice(value: unknown): BookingReviewNotice | undefined {
+  return value === "shown" || value === "no_thanks" ? value : undefined;
+}
+
+/**
+ * Records the review line's choice that arrived WITH a booking (paid checkout or booking request),
+ * so a customer's "No thanks" does not depend on the page's separate background save. Never throws
+ * and never holds up the booking. A "No thanks" is first written as a pending opt-out (no expiry)
+ * that every send path honours; it is cleared only once recorded in the store, and the hourly run
+ * retries it for as long as it takes. A "shown" record that fails is simply retried for 14 days.
+ * A "No thanks" covers the email address and mobile number together: no channel, no reminder.
+ */
+export async function recordBookingReviewNotice(
+  env: ReviewSequenceEnv & { REVIEW_NOTICE_SITE_LIVE?: string },
+  input: { email?: string; mobile?: string; notice?: unknown },
+  nowIso = new Date().toISOString(),
+): Promise<"recorded" | "queued" | "skipped" | "lost"> {
+  const notice = parseBookingReviewNotice(input.notice);
+  if (!notice || env.REVIEW_NOTICE_SITE_LIVE?.trim() !== "1" || !env.REVIEW_SEQUENCES || !env.TRACKING_STORE) return "skipped";
+  let keys: string[];
+  try {
+    keys = await reviewContactKeys(input.email, input.mobile);
+  } catch (error) {
+    logError("review_notice_keys_failed", error);
+    return "skipped";
+  }
+  if (!keys.length) return "skipped";
+  const event: ContactEventInput = notice === "no_thanks" ? { keys, kind: "opted_out", source: "booking_form" } : { keys, kind: "notice" };
+  let pendingWritten = false;
+  if (notice === "no_thanks") {
+    // FIRST, before anything that can fail: a pending marker per key, with no expiry. Every review
+    // send path counts it as an opt-out, so no request goes while the real record is outstanding.
+    try {
+      await Promise.all(keys.map((key) => env.TRACKING_STORE!.put(`${REVIEW_OPTOUT_PENDING_PREFIX}${key}`, JSON.stringify(event))));
+      pendingWritten = true;
+    } catch (error) {
+      logError("review_optout_pending_failed", error);
+    }
+  }
+  try {
+    // Today's sender then asks the stop list for this customer, whatever the switches say later.
+    if (notice === "no_thanks") await markReviewStoreInUse(env.TRACKING_STORE, nowIso);
+    await reviewDo(env, "contact-event", event);
+    if (pendingWritten) await Promise.all(keys.map((key) => env.TRACKING_STORE!.delete(`${REVIEW_OPTOUT_PENDING_PREFIX}${key}`))).catch(() => undefined);
+    return "recorded";
+  } catch (error) {
+    if (notice === "no_thanks") {
+      logError("review_notice_record_failed", error);
+      if (pendingWritten) return "queued";
+      console.error("REVIEW OPT-OUT NOT SAVED: a booking-form \"No thanks\" could not be recorded or marked pending");
+      return "lost";
+    }
+    logError("review_notice_record_failed", error);
+    try {
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+      // Only the one-way keys are kept, never the address or number.
+      await env.TRACKING_STORE.put(`${REVIEW_NOTICE_RETRY_PREFIX}${id}`, JSON.stringify(event), { expirationTtl: NOTICE_RETRY_SECONDS });
+      return "queued";
+    } catch (queueError) {
+      console.error("REVIEW NOTICE NOT SAVED: a booking-form review choice could not be recorded or queued", queueError);
+      return "lost";
+    }
+  }
+}
+
+/** Hourly: records booking-form choices that were queued because the store could not take them. */
+export async function retryQueuedBookingReviewNotices(env: ReviewSequenceEnv): Promise<{ recorded: number; waiting: number }> {
+  const out = { recorded: 0, waiting: 0 };
+  if (!env.TRACKING_STORE || !env.REVIEW_SEQUENCES) return out;
+  // Pending opt-outs first. They never expire: retried every hour until recorded.
+  try {
+    const { keys } = await env.TRACKING_STORE.list({ prefix: REVIEW_OPTOUT_PENDING_PREFIX, limit: 100 });
+    for (const { name } of keys) {
+      const raw = await env.TRACKING_STORE.get(name);
+      if (!raw) continue;
+      try {
+        const event = JSON.parse(raw) as ContactEventInput;
+        await markReviewStoreInUse(env.TRACKING_STORE, new Date().toISOString());
+        await reviewDo(env, "contact-event", event);
+        await Promise.all([name, ...event.keys.map((key) => `${REVIEW_OPTOUT_PENDING_PREFIX}${key}`)].map((k) => env.TRACKING_STORE!.delete(k)));
+        out.recorded += 1;
+      } catch (error) {
+        logError("review_optout_retry_failed", error);
+        out.waiting += 1;
+      }
+    }
+  } catch (error) {
+    logError("review_optout_retry_list_failed", error);
+  }
+  try {
+    const { keys } = await env.TRACKING_STORE.list({ prefix: REVIEW_NOTICE_RETRY_PREFIX, limit: 100 });
+    for (const { name } of keys) {
+      const raw = await env.TRACKING_STORE.get(name);
+      if (!raw) continue;
+      try {
+        const event = JSON.parse(raw) as ContactEventInput;
+        if (event.kind === "opted_out") await markReviewStoreInUse(env.TRACKING_STORE, new Date().toISOString());
+        await reviewDo(env, "contact-event", event);
+        await env.TRACKING_STORE.delete(name);
+        out.recorded += 1;
+      } catch (error) {
+        logError("review_notice_retry_failed", error);
+        out.waiting += 1;
+      }
+    }
+  } catch (error) {
+    logError("review_notice_retry_list_failed", error);
+  }
+  return out;
+}
+
 /**
  * Has this customer said no to review requests (the booking-form line, a stop link, STOP, or the
  * owner's do-not-send list), or said they have already left a review? Used by today's sender too.
@@ -1044,10 +1184,12 @@ export async function reviewRequestsBlockedForCustomer(
   mobile: string | undefined,
   guards?: LegacyReviewGuards,
 ): Promise<boolean> {
-  const known = guards ?? (await legacyReviewGuards(env));
-  if (!known.storeInUse) return false;
   const keys = await reviewContactKeys(email, mobile);
   if (!keys.length) return false;
+  // A "No thanks" still waiting to be recorded blocks first, whatever else is known.
+  if (await reviewOptOutPending(env, keys)) return true;
+  const known = guards ?? (await legacyReviewGuards(env));
+  if (!known.storeInUse) return false;
   const facts = await reviewDo<ReviewContactFacts>(env, "contacts", { keys });
   return Boolean(facts.optedOutAt || facts.suppressedAt || facts.reviewedAt);
 }

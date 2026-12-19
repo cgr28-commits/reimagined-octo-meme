@@ -117,14 +117,14 @@ async function main() {
   assert.equal(n(own, "Paid booking — Sarah Jones — £45.00")?.category, "bookings");
   assert.equal(n(own, "Paid booking — CASH DUE £30 — Sarah")?.title, "New paid booking");
   assert.equal(n(own, "WhatsApp: Kiarash wants to speak to you")?.category, "messages");
-  assert.equal(n(own, "Booking Cancellation Confirmed – MAT-5452")?.category, "cancellations");
+  assert.equal(n(own, "Booking Cancellation Confirmed – MAT-0452")?.category, "cancellations");
   assert.equal(n(own, "REFUND FAILED — Sarah — MAT-1")?.category, "payments");
   assert.equal(n(own, "Card payment unsuccessful — Leigh — £53")?.category, "payments");
   assert.equal(n(own, "Short-notice request — needs your decision")?.category, "requests");
   assert.equal(n("sarah@example.com", "Question about my booking", "Sarah Jones")?.title, "Email from Sarah Jones");
   assert.equal(n("alerts@fonio.ai", "New phone call (fonio) - check for booking request")?.category, "calls");
   // Quote emails must stay quiet on the inbox→push path (direct quote push handles them; avoids duplicates).
-  for (const quiet of ["Quote viewed — £53 — Belfast International Airport", "Quote saved — £294.00 — x", "Contact details added to quote — £65 — x", "Customer clicked Book My Transfer — My Airport Taxi NI", "My Airport Taxi NI — Daily Quote Report — 11 November 2026", "Updated Booking Confirmation - MAT-5452", "Customer details captured — payment started — £45"]) {
+  for (const quiet of ["Quote viewed — £53 — Belfast International Airport", "Quote saved — £294.00 — x", "Contact details added to quote — £65 — x", "Customer clicked Book My Transfer — My Airport Taxi NI", "My Airport Taxi NI — Daily Quote Report — 11 November 2026", "Updated Booking Confirmation - MAT-0452", "Customer details captured — payment started — £45"]) {
     assert.equal(n(own, quiet), null, quiet);
   }
   assert.equal(n("no-reply@titan.email", "Titan confirmation code"), null);

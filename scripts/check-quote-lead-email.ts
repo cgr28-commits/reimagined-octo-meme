@@ -236,7 +236,7 @@ console.log("\n=== Phone validation and contact sanitisation ===");
     ...quoteBase,
     tripLabel: "Airport pickup",
     pickupLabel: "Dublin Airport, Co. Dublin, Ireland",
-    dropoffLabel: "18 Line of Road, Coalisland, Dungannon BT71 4FJ, UK",
+    dropoffLabel: "18 Example Road, Coalisland, Dungannon BT71 9ZZ, UK",
     airportCode: "DUB",
     estimatedPrice: "£204.00",
     totalGbp: 204,

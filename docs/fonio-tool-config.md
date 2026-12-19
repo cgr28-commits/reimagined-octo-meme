@@ -362,7 +362,7 @@ Address Search (`/voice/address-search`) now enforces these itself:
 - The caller's house number and full postcode are never swapped: matches with another house number
   or another postcode are dropped. If nothing is left: `ok: false`, `status: "not_found"`, `offerForm: true`.
 - House number + full postcode, street not found: if a street in that postcode sounds like what the
-  caller said, returns `status: "confirm"` with `say: "Is that 26 Lockvale Manor, Aghalee?"` and
+  caller said, returns `status: "confirm"` with `say: "Is that 26 Brookvale Manor, Aghalee?"` and
   `callerHouseNumberKept: true`. If Google has no place for that number, the `placeId` is
   `hn|<number>|<nearby Google placeId>`: Address Search (confirm) and Get Quote price from the nearby
   place in the same street and postcode, but every label keeps the caller's number.
@@ -376,10 +376,10 @@ Check: `scripts/check-voice-address-guards.ts`.
 
 ### General address recognition (owner, 14 Dec 2026, PR #1190)
 Address Search uses one rule set for every spoken address (`shared/voice-address-resolve.ts`):
-- Spoken postcodes are collapsed before searching ("B T 6 7, 0 L U" → "BT67 0LU"); UK postcodes and Eircodes are both read.
+- Spoken postcodes are collapsed before searching ("B T 6 7, 9 Z Z" → "BT67 9ZZ"); UK postcodes and Eircodes are both read.
 - The caller's house number (and flat number) is kept. A result with another number is never read out; when only the street or a neighbouring house is known, the caller's number is carried on it (`hn|<number>|<placeId>`).
 - A postcode / Eircode / town the caller gave must match. Small spelling slips are allowed ("Glengormly", "Carrickfergas"), and villages shown under their Royal Mail post town are accepted (Portadown → Craigavon, Comber → Newtownards).
-- Misheard street names match by sound only inside the caller's own postcode or town ("Lockdown Manor, Aghalee" → Lockvale Manor). Road / Street / Drive / Avenue / Upper are different streets.
+- Misheard street names match by sound only inside the caller's own postcode or town ("Brookdown Manor, Aghalee" → Brookvale Manor). Road / Street / Drive / Avenue / Upper are different streets.
 - A business or side street that only lists the street in its address is never used to place a house.
 - Up to three follow-up look-ups (street + postcode, street + town, postcode); then `not_found` + `offerForm`.
 - Hotels and landmarks: the place whose own name is what the caller said is preferred over bars, car parks or shops inside it ("Titanic Hotel Belfast", "SSE Arena"). Places at an airport ("Clayton Hotel Dublin Airport", "… car park") are not swapped for the terminal.

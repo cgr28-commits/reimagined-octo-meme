@@ -108,6 +108,7 @@ jobs:
           GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY_LIVE }}
           IDEAL_POSTCODES_API_KEY: ${{ secrets.IDEAL_POSTCODES_API_KEY }}
           GETADDRESS_API_KEY: ${{ secrets.GETADDRESS_API_KEY }}
+          EVENTS_FEED_TOKEN: ${{ secrets.EVENTS_FEED_TOKEN }}
           CI: "true"
           WORKERS_CI: "1"
         run: |
@@ -142,6 +143,12 @@ jobs:
             printf '%s' "$GETADDRESS_API_KEY" | npx wrangler secret put GETADDRESS_API_KEY
           else
             echo "::notice::GETADDRESS_API_KEY not set — getAddress.io is discontinued; use IDEAL_POSTCODES_API_KEY."
+          fi
+          if [ -n "$EVENTS_FEED_TOKEN" ]; then
+            echo "Syncing EVENTS_FEED_TOKEN secret (read-only, events feed via GitHub API)…"
+            printf '%s' "$EVENTS_FEED_TOKEN" | npx wrangler secret put EVENTS_FEED_TOKEN
+          else
+            echo "::notice::EVENTS_FEED_TOKEN not set: the events feed is read from the public raw URL, which stops working once the repository is private."
           fi
           if [ -n "$WEB3FORMS_ACCESS_KEY" ]; then
             echo "Syncing Web3Forms secret…"
@@ -332,7 +339,7 @@ jobs:
             if [ "$code" = "200" ]; then
               break
             fi
-            echo "paid-bookings returned $code — waiting… body=$(head -c 200 /tmp/pb.json)"
+            echo "paid-bookings returned $code — waiting…"
             sleep 15
           done
           node scripts/resend-latest-paid-confirmation.mjs

@@ -10,8 +10,8 @@ import {
   type UnfinishedCheckoutInput,
 } from "../shared/unfinished-payment";
 
-// Email typos (real case: "sallynottus@gmail.comEZY").
-assert.equal(emailTypoSuggestion("sallynottus@gmail.comEZY"), "sallynottus@gmail.com");
+// Email typos (real case: "fictional.customer@gmail.comEZY").
+assert.equal(emailTypoSuggestion("fictional.customer@gmail.comEZY"), "fictional.customer@gmail.com");
 assert.equal(emailTypoSuggestion("a.b@gmial.com"), "a.b@gmail.com");
 assert.equal(emailTypoSuggestion("x@hotmail.con"), "x@hotmail.com");
 assert.equal(emailTypoSuggestion("x@hotmail.co.uk"), null);
@@ -21,13 +21,13 @@ assert.equal(emailTypoSuggestion("x@company.co.uk"), null);
 assert.equal(emailTypoSuggestion("x@company.con"), "x@company.com");
 assert.equal(isUsableEmailAddress("colin.rice@me.com"), true);
 assert.equal(isUsableEmailAddress("nope"), false);
-assert.match(emailAddressProblem("sallynottus@gmail.comEZY") ?? "", /did you mean sallynottus@gmail\.com\?/);
+assert.match(emailAddressProblem("fictional.customer@gmail.comEZY") ?? "", /did you mean fictional.customer@gmail\.com\?/);
 const gate = getPaymentBookingBlockers({
   customerName: "Sally",
-  customerEmail: "sallynottus@gmail.comEZY",
+  customerEmail: "fictional.customer@gmail.comEZY",
   mobileNumber: "07700900123",
 } as Parameters<typeof getPaymentBookingBlockers>[0]);
-assert.ok(gate.some((b) => /did you mean sallynottus@gmail\.com/.test(b)), "Server blocks typo emails before payment");
+assert.ok(gate.some((b) => /did you mean fictional.customer@gmail\.com/.test(b)), "Server blocks typo emails before payment");
 console.log("OK  email typos caught with a suggestion, on the form and before payment");
 
 // Which checkouts to alert on.
@@ -41,8 +41,8 @@ const base = (over: Partial<UnfinishedCheckoutInput> & { booking?: Partial<Unfin
   paymentReference: over.paymentReference,
   unfinishedAlertSentAt: over.unfinishedAlertSentAt,
   booking: {
-    customerName: "Sally Sutton",
-    customerEmail: "sally@gmail.com",
+    customerName: "Sam Example",
+    customerEmail: "casey.example@example.com",
     mobileNumber: "07700900123",
     pickupLabel: "Belfast International Airport",
     dropoffLabel: "Aloft Belfast",
@@ -78,23 +78,23 @@ const grouped = selectUnfinishedCheckouts(
   now,
 );
 assert.equal(grouped.length, 2, "One alert per customer");
-const sally = grouped.find((g) => g.latest.booking.customerEmail === "sally@gmail.com")!;
+const sally = grouped.find((g) => g.latest.booking.customerEmail === "casey.example@example.com")!;
 assert.equal(sally.latest.checkoutId, "b");
 assert.equal(sally.attempts.length, 2);
 console.log("OK  10-minute delay, once per customer, skips paid/past/test/old");
 
 // Emails.
 const owner = buildOwnerUnfinishedPaymentEmail({
-  checkout: base({ booking: { customerEmail: "sallynottus@gmail.comEZY" } }),
+  checkout: base({ booking: { customerEmail: "fictional.customer@gmail.comEZY" } }),
   attempts: 2,
   sumUpStatus: "FAILED",
   customerEmailed: false,
   resumeUrl: "https://www.myairporttaxini.co.uk/book-quote/?id=abc",
 });
-assert.match(owner.subject, /Unfinished booking — Sally Sutton, £89/);
+assert.match(owner.subject, /Unfinished booking — Sam Example, £89/);
 assert.match(owner.body, /Card payment failed \(2 attempts\)/);
 assert.match(owner.body, /Mobile: 07700900123/);
-assert.match(owner.body, /probably sallynottus@gmail\.com/);
+assert.match(owner.body, /probably fictional.customer@gmail\.com/);
 assert.match(owner.body, /couldn't email the customer/);
 const customer = buildCustomerFinishBookingEmail({ checkout: base({}), resumeUrl: "https://x/book-quote/?id=abc", priceLabel: "£89" });
 assert.match(customer.subject, /isn't finished/);

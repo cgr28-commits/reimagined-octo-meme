@@ -4,7 +4,7 @@ import { FormEvent, useState } from "react";
 import BookingTermsConsent from "@/components/BookingTermsConsent";
 import MarketingOptIn from "@/components/MarketingOptIn";
 import ReviewRequestNotice from "@/components/ReviewRequestNotice";
-import { noteReviewNotice } from "@/lib/review-link-api";
+import { noteReviewNotice, reviewNoticeFields } from "@/lib/review-link-api";
 import { detectMobileDevice, useIsMobileDevice } from "@/lib/device";
 import { isValidEmailAddress, isValidMobileNumber } from "@/lib/booking-message";
 import { buildMarketingOptInFields, recordMarketingOptIn } from "@/lib/marketing-api";
@@ -126,6 +126,7 @@ export default function TourBookingForm({
       termsAcceptedAt: new Date().toISOString(),
       termsVersion: TERMS_LAST_UPDATED,
       ...buildMarketingOptInFields(marketingOptIn),
+      ...reviewNoticeFields(),
     };
   }
 

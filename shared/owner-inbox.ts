@@ -174,7 +174,7 @@ export type InboxBookingDetails = {
   manageUrl?: string;
 };
 
-/** "MAT-1563 · Fri 20 Nov 2026, 05:30 · Glengormley → Belfast International Airport" */
+/** "MAT-0563 · Fri 20 Nov 2026, 05:30 · Glengormley → Belfast International Airport" */
 export function bookingEmailSubject(booking: InboxBookingDetails): string {
   return [
     booking.reference,

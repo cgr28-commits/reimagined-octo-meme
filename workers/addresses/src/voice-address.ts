@@ -347,7 +347,7 @@ export async function handleVoiceAddressSearch(request: Request, env: Env): Prom
     });
   }
 
-  // Spoken postcodes arrive spelled out ("B T 6 7, 0 L U"): search the collapsed form.
+  // Spoken postcodes arrive spelled out ("B T 6 7, 9 Z Z"): search the collapsed form.
   const searchQuery = parseSpokenAddress(query).normalized || query;
   const { suggestions, unavailable, configured } = await collectVoiceAddressSuggestions(env, searchQuery, airportBias);
   if (unavailable && !suggestions.length) {
