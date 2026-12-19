@@ -568,7 +568,7 @@ async function main() {
         return n;
       }
     }
-    return 1 + (usedNos.size % ADDRESSES);
+    throw new Stop(`test data: all ${ADDRESSES} fictional customer addresses are used (a reused one would meet its own earlier payment page)`);
   };
   const nextEmail = () => `${tUser}+wo${freshNo()}@${tDomain}`;
   let EXTRAS = 0;
@@ -1075,11 +1075,9 @@ async function main() {
       };
       // The preview allows a few test requests a day per tester inbox; every listed tester inbox is tried in turn
       // (as the sandbox journey does), so one busy inbox does not stop this step.
-      // The preview allows a few quotation requests per email address per 24 hours. The workflow allows 80
-      // "+woN" variants of each tester inbox (they all arrive in that inbox), so a fresh variant is used each time.
-      const bases = (process.env.PREVIEW_TESTER_EMAIL || "").split(",").map((a) => a.trim().toLowerCase()).filter(Boolean);
-      const variant = (e) => { const [u, d] = e.split("@"); return d ? `${u}+wo${1 + Math.floor(Math.random() * 80)}@${d}` : e; };
-      const testers = bases.flatMap((e) => [variant(e), variant(e), variant(e)]);
+      // The preview allows a few quotation requests per email address per 24 hours. The workflow allows
+      // "+woN" variants of the tester inbox (they all arrive in that inbox), so fresh ones are used, set aside for this run.
+      const testers = Array.from({ length: 6 }, () => nextEmail());
       let customerEmail = testers[0] || TESTER;
       const requestFor = (email) => api("POST", "/bespoke-quotes/request", {
         body: {
@@ -1747,7 +1745,7 @@ async function main() {
       await section("Owner-issued quotation later", async () => {
         if (!ownerQuotePaid) return;
         const waitMs = ownerQuotePaid.holdEndedBy - Date.now() + 60_000;
-        if (waitMs > 0 && waitMs < 30 * 60_000) await sleep(waitMs);
+        if (waitMs > 0 && waitMs < 50 * 60_000) await sleep(waitMs); // Colin asked for this to be shown (18 Dec 13:45)
         const still = (await claimsOn(ownerQuotePaid.day)).filter((r) => r.stage === "confirmed" && ownerQuotePaid.held.some((h) => h.startMs === r.startMs && h.endMs === r.endMs));
         const past = Date.now() > ownerQuotePaid.holdEndedBy;
         record(
