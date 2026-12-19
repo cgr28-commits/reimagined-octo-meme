@@ -19,8 +19,8 @@
  *      A and B); a move inside the same period still is; airport collections keep the landing time they were priced at.
  *   3. Out-of-date receipts: no offer unless the receipt comes from the owner's pricing as it is now; and (3b) the
  *      checkout pays an offer only with the receipt fare and pricing version it was worked out from.
- *   4. No stacking: never with a return-offer link (website offer request, offer and checkout) or an Empty Run
- *      special price.
+ *   4. No stacking: never with a return-offer link (the return-offer page's offer request, the offer and the
+ *      checkout; a stray link on any other page is ignored) or an Empty Run special price.
  *
  * Run: npx tsx scripts/check-smart-journey-surcharge-periods.ts
  */
@@ -618,18 +618,29 @@ async function main() {
     assert.match(index, /decideSmartJourneyCheckout\(env as never, \{ token: body\.smartJourneyOffer, receipt: receiptClaims, nowMs: Date\.now\(\), returnOfferToken \}\)/, "the checkout passes the return-offer link");
     assert.match(index, /findSmartJourneyOffer\(env as never, sjBody\.quoteReceipt, \{\}, \{ returnOfferToken: sjBody\.returnOfferToken \}\)/, "the offer endpoint passes the return-offer link");
     assert.match(index, /if \(smartJourneyCheckout && returnOfferDiscountRate > 0\) \{/, "a resolved return-offer discount refuses the Smart Journey fare");
-    // The website (review of #1244, round 2): a page opened through a return-offer link sends that link with its offer
-    // request, so the offer lookup refuses it and no fare is shown that the checkout would refuse. The real helper runs
+    // The website (review of #1244, rounds 2 and 3): the return-offer page (/book?returnOffer=…) sends that link with its
+    // offer request, so the offer lookup refuses it and no fare is shown that the checkout would refuse. Only that page:
+    // its quote tool is the only one given the link, so the only one that sends it with the payment, and a stray
+    // ?returnOffer= on any other page must not hide a Smart Journey fare the checkout would accept. The real helper runs
     // here with the page address and the network stood in (no browser, no network); its request is answered the way the
     // Worker's endpoint answers a customer (the wiring is asserted just above).
     {
       const book = readFileSync("src/app/book/ReturnOfferBookClient.tsx", "utf8");
       assert.match(book, /searchParams\.get\("returnOffer"\)/, "the return-offer page reads its link from ?returnOffer=");
       assert.match(book, /returnOfferToken=\{token\}/, "and hands that same value to the quote tool");
+      assert.match(readFileSync("src/app/book/page.tsx", "utf8"), /<ReturnOfferBookClient \/>/, "that page is /book");
+      const { readdirSync } = await import("node:fs");
+      const pages = (readdirSync("src", { recursive: true }) as string[]).filter((f) => f.endsWith(".tsx")).map((f) => `src/${f}`);
+      assert.deepEqual(pages.filter((f) => /returnOfferToken=\{/.test(readFileSync(f, "utf8"))), ["src/app/book/ReturnOfferBookClient.tsx"], "no other page gives the quote tool a return-offer link");
       assert.match(readFileSync("src/components/QuoteCard.tsx", "utf8"), /void fetchSmartJourneyOffer\(smartJourneyReceipt, controller\.signal\)/, "the quote tool asks for offers through the helper");
-      const { fetchSmartJourneyOffer, returnOfferTokenOnPage } = await import("../src/lib/smart-journey-offer-api");
-      assert.equal(returnOfferTokenOnPage(`?returnOffer=${RETURN_OFFER}`), RETURN_OFFER);
-      assert.equal(returnOfferTokenOnPage("?from=airport"), "");
+      const { fetchSmartJourneyOffer, returnOfferTokenOnPage, RETURN_OFFER_PAGE_PATH } = await import("../src/lib/smart-journey-offer-api");
+      assert.equal(RETURN_OFFER_PAGE_PATH, "/book");
+      for (const path of ["/book/", "/book", "/book/index.html"]) assert.equal(returnOfferTokenOnPage({ pathname: path, search: `?returnOffer=${RETURN_OFFER}` }), RETURN_OFFER, `${path}: the return-offer page's link`);
+      assert.equal(returnOfferTokenOnPage({ pathname: "/book/", search: "?from=airport" }), "");
+      for (const path of ["/", "/airports/belfast-international/", "/airports/dublin/", "/book-quote/", "/booking-confirmed/", "/books/"]) {
+        assert.equal(returnOfferTokenOnPage({ pathname: path, search: `?returnOffer=${RETURN_OFFER}` }), "", `${path}: a stray ?returnOffer= is ignored`);
+      }
+      assert.equal(returnOfferTokenOnPage(null), "", "no page (server rendering): nothing");
       const sent: Array<{ url: string; body: { quoteReceipt?: unknown; returnOfferToken?: unknown } }> = [];
       const page = globalThis as { window?: unknown };
       const savedFetch = globalThis.fetch;
@@ -644,22 +655,29 @@ async function main() {
       }) as typeof fetch;
       let onReturnOfferPage: Awaited<ReturnType<typeof fetchSmartJourneyOffer>> = null;
       let onOrdinaryPage: Awaited<ReturnType<typeof fetchSmartJourneyOffer>> = null;
+      let withStrayLink: Awaited<ReturnType<typeof fetchSmartJourneyOffer>> = null;
       try {
-        page.window = { location: { search: `?returnOffer=${encodeURIComponent(RETURN_OFFER)}` } };
+        page.window = { location: { pathname: "/book/", search: `?returnOffer=${encodeURIComponent(RETURN_OFFER)}` } };
         onReturnOfferPage = await fetchSmartJourneyOffer(receipt);
-        page.window = { location: { search: "" } };
+        page.window = { location: { pathname: "/", search: "" } };
         onOrdinaryPage = await fetchSmartJourneyOffer(receipt);
+        // The homepage opened with a stray return-offer parameter: its quote tool would never send the link with the
+        // payment, so the checkout would accept the Smart Journey fare.
+        page.window = { location: { pathname: "/", search: `?returnOffer=${encodeURIComponent(RETURN_OFFER)}` } };
+        withStrayLink = await fetchSmartJourneyOffer(receipt);
       } finally {
         delete page.window;
         globalThis.fetch = savedFetch;
         if (savedApi === undefined) delete process.env.NEXT_PUBLIC_BOOKINGS_API_URL;
         else process.env.NEXT_PUBLIC_BOOKINGS_API_URL = savedApi;
       }
-      assert.equal(sent.length, 2);
-      assert.deepEqual(sent[0].body, { quoteReceipt: receipt, returnOfferToken: RETURN_OFFER }, "on a return-offer page the request carries the link");
+      assert.equal(sent.length, 3);
+      assert.deepEqual(sent[0].body, { quoteReceipt: receipt, returnOfferToken: RETURN_OFFER }, "on the return-offer page the request carries the link");
       assert.equal(onReturnOfferPage, null, "so no Smart Journey fare is shown there");
       assert.deepEqual(sent[1].body, { quoteReceipt: receipt }, "any other page sends the receipt only");
       assert.ok(onOrdinaryPage, "and still gets its offer");
+      assert.deepEqual(sent[2].body, { quoteReceipt: receipt }, "a stray ?returnOffer= on another page is not sent");
+      assert.ok(withStrayLink, "so it does not hide the offer there");
     }
     // An Empty Run special price in the receipt: no offer on top of it.
     const snapshot = buildEmptyRunPriceSnapshot({
@@ -678,7 +696,7 @@ async function main() {
     const special = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00", { transferAmountGbp: Math.round(q.amount * 0.9), emptyRun: snapshot! });
     const onSpecial = await offerFor(w, special.receipt, P.cityHall, P.collegeGreen);
     assert.deepEqual([onSpecial.offer, onSpecial.reason], [null, "special_price"], "no Smart Journey fare on an Empty Run special price");
-    ok("4. no stacking: a return-offer link refuses the offer and (authoritatively) the checkout, and the Worker is wired to it; the website sends the link with its offer request, so a return-offer page shows no Smart Journey fare; an Empty Run special price gets no Smart Journey fare");
+    ok("4. no stacking: a return-offer link refuses the offer and (authoritatively) the checkout, and the Worker is wired to it; the return-offer page (/book) sends the link with its offer request, so it shows no Smart Journey fare, and a stray link on any other page is ignored; an Empty Run special price gets no Smart Journey fare");
   }
 
   console.log(`\nAll surcharge-period checks passed (${passed}). Owner-pricing defaults with fictional test rules and switches; stand-in roads; no network; no fares printed.`);
