@@ -118,7 +118,7 @@ check("phones render benefits under the selected vehicle; desktop unchanged", ()
   assert.match(categories, /benefitsBelow && option.vehicle === anchorVehicle \?/);
   assert.match(categories, /\{benefitsBelow \? null : confidenceBox\}/);
   const card = readFileSync("src/components/QuoteCard.tsx", "utf8");
-  assert.match(card, /const benefitsUnderSelected = design2Home && mobileDesign3;/);
+  assert.match(card, /const benefitsUnderSelected = presentation === "homepage" && \(\(design2Home && mobileDesign3\) \|\| desktopWide\);/);
   const css = readFileSync("src/app/mobile-quote-results-compact.css", "utf8");
   assert.match(css, /\[data-vehicle-selected-benefits\]/);
   assert.ok(css.indexOf("[data-vehicle-selected-benefits]") > css.indexOf("@media (max-width: 1199.98px)"));
@@ -168,7 +168,7 @@ check("phones: no separate included list, no second free-cancellation line in th
   assert.match(seasonal, /if \(hideFreeCancellation && !hasStatus && !view.bookEarly && !view.note\) return null;/);
 });
 
-check("desktop unchanged: inclusion and waiting lines only when the benefits sit under the vehicle (phones)", () => {
+check("inclusion and waiting lines only when the benefits sit under the vehicle (homepage: phones, tablets, desktop)", () => {
   const card = readFileSync("src/components/QuoteCard.tsx", "utf8");
   assert.match(card, /confidenceInclusions=\{benefitsUnderSelected \? quoteConfidenceInclusionLines/);
   assert.match(card, /confidenceWaiting=\{benefitsUnderSelected \? quoteWaitingLines/);
@@ -177,6 +177,14 @@ check("desktop unchanged: inclusion and waiting lines only when the benefits sit
 check("hand-priced and enquiry-only journeys claim nothing in the green box", () => {
   const card = readFileSync("src/components/QuoteCard.tsx", "utf8");
   assert.match(card, /requestOnly: isVehiclePersonalQuote \|\| Boolean\(appliedPersonalQuote\) \|\| isManualQuoteJourney \|\|\s+pricingConfirmationRequired \|\| isEnquiryOnly,/);
+});
+
+check("desktop price panel drops the waiting time and cancellation when they are in Book with confidence", () => {
+  const card = readFileSync("src/components/QuoteCard.tsx", "utf8");
+  assert.match(card, /if \(requestOnly && desktopWide\) return null;/);
+  assert.match(card, /\{desktopWide \? null : \(/);
+  const css = readFileSync("src/app/desktop-home-premium.css", "utf8");
+  assert.match(css, /\[data-vehicle-selected-benefits\]/);
 });
 
 console.log(`\n${checks} checks passed`);
