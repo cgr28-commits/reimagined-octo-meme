@@ -564,6 +564,11 @@ async function main() {
     assert.equal(d.ok && d.amountGbp, 56, "the price comes from the signed offer");
     const tampered = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: { ...r.claims, passengers: 6 }, nowMs });
     assert.equal(tampered.ok, false, "an offer for a different party is refused");
+    // Bound to the receipt's fare too (review of #1244, round 2): another pricing version, normal fare or airport charges.
+    for (const [name, other] of [["pricing version", { pricingVersion: 2 }], ["normal fare", { transferAmountGbp: 75 }], ["airport charges", { airportFixedCostsGbp: 3 }]] as const) {
+      const paidWithOther = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: { ...r.claims, ...other }, nowMs });
+      assert.equal(paidWithOther.ok, false, `an offer paid with a receipt of another ${name} is refused`);
+    }
     const forged = await decideSmartJourneyCheckout(env as never, { token: ((t: string) => { const i = t.length - 10; return t.slice(0, i) + (t[i] === "A" ? "B" : "A") + t.slice(i + 1); })(found.offer!.token), receipt: r.claims, nowMs });
     assert.equal(forged.ok, false, "a changed offer is refused");
     const expired = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: r.claims, nowMs: NOW.getTime() + 21 * 60_000 });

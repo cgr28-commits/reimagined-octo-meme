@@ -18,13 +18,15 @@
  *
  * Rules kept from earlier stages: only Good, confirmed fits on drives that can carry a discount;
  * one-way journeys; standard saloon or estate; not inside the short-notice window (24 hours);
- * airport collections only at the landing time or later, and the flight's landing time is never
- * changed (the later collection time is stored separately); non-airport pickups may move earlier or
- * later within the owner's limits; drop-offs for a flight never later.
+ * airport collections (every pickup at an airport, airport to airport included) only at the landing
+ * time or later, and the flight's landing time is never changed (the later collection time is stored
+ * separately); non-airport pickups may move earlier or later within the owner's limits; drop-offs for
+ * a flight never later.
  *
  * Fare rules (independent review of #1244): the receipt must come from the owner's pricing as it is now; a moved
  * pickup must have the same surcharge and tolls as the time asked for; never with a return-offer link or an Empty
- * Run special price (no discount stacking).
+ * Run special price (no discount stacking). The checkout pays an offer only with a receipt of the pricing version, normal
+ * fare and airport charges the offer was worked out from (round 2).
  */
 
 import { matchServedAirportCode } from "../shared/served-airports";
@@ -108,6 +110,14 @@ export type SjOfferClaims = {
   priceGbp: number;
   /** The normal fare the customer was shown (from the signed receipt). */
   normalFareGbp: number;
+  /**
+   * The rest of the fare the offer was worked out from, from the same receipt (independent review of #1244, round 2):
+   * the owner's pricing version and the airport charges inside the normal fare. The checkout pays an offer only with a
+   * receipt of this pricing version carrying exactly this normal fare and these airport charges. Offers made before
+   * these were signed in have neither, and are refused.
+   */
+  pricingVersion: number;
+  airportChargesGbp: number;
   savingGbp: number;
   driveKey: string;
   opportunityId: string;
@@ -377,7 +387,11 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
 
     const fromAirport = matchServedAirportCode(r.pickupAddress);
     const toAirport = matchServedAirportCode(r.dropoffAddress);
-    const type: SjEnquiryType = fromAirport && !toAirport ? "airport_collection" : toAirport && !fromAirport ? "airport_dropoff" : "standard";
+    // A pickup at an airport is always an airport collection, airport to airport included (review of #1244, round 2):
+    // its time is the flight's landing time, so it is collected only at that time or later, and the booking keeps the
+    // landing time. Airport-to-airport journeys (e.g. Belfast International → Dublin Airport) used to be matched as an
+    // ordinary pickup, which could move the collection before the landing and replaced the landing time at checkout.
+    const type: SjEnquiryType = fromAirport ? "airport_collection" : toAirport ? "airport_dropoff" : "standard";
     const enquiry = {
       from: { label: r.pickupAddress, point: located.pickup, airportCode: fromAirport, ...ukOnIreland(r.pickupAddress, located.pickup) },
       to: { label: r.dropoffAddress, point: located.dropoff, airportCode: toAirport, ...ukOnIreland(r.dropoffAddress, located.dropoff) },
@@ -399,9 +413,9 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     timing.diaryMs = Date.now() - tDiary;
     // The receipt must come from the owner's pricing as it is now. A receipt made before a price or surcharge change
     // (receipts last up to 3 hours) gets no offer: its fare is out of date, and the checkout would refuse it anyway.
-    // Pricing that can't be read means no offer: the loader then falls back to the default settings (version 1), which
-    // never match a receipt made from the owner's saved settings (every save raises the version), and any other
-    // failure is caught here.
+    // Saved pricing that can't be read also means no offer, refused as "pricing_version": the loader doesn't fail, it
+    // falls back to the default settings (version 1), which never match a receipt made from the owner's saved settings
+    // (every save raises the version). "pricing_unreadable" is only for the loader itself failing unexpectedly.
     if (!fares) return { offer: null, reason: "pricing_unreadable" };
     if (fares.version !== r.pricingVersion) return { offer: null, reason: "pricing_version" };
     mark("match");
@@ -499,6 +513,8 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       pickupTime: hhmm(m.pickupMs!),
       priceGbp: priced.priceGbp,
       normalFareGbp: priced.normalFareGbp,
+      pricingVersion: r.pricingVersion,
+      airportChargesGbp: fare.airportChargesGbp,
       savingGbp: priced.savingGbp,
       driveKey: best.driveKey!,
       opportunityId: `${best.driveKey}@${movement.day}`.slice(0, 160),
@@ -586,6 +602,11 @@ export type SjCheckoutDecision =
 
 export const SJ_OFFER_GONE_MESSAGE = "Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.";
 
+/** Two amounts in pounds that are equal to the penny (anything that is not a real amount never is). */
+function samePence(a: unknown, b: unknown): boolean {
+  return typeof a === "number" && typeof b === "number" && Number.isFinite(a) && Number.isFinite(b) && Math.round(a * 100) === Math.round(b * 100);
+}
+
 /** Checked again immediately before a Smart Journey payment page is created. */
 export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { token: unknown; receipt: QuoteReceiptClaims; nowMs: number; returnOfferToken?: unknown }): Promise<SjCheckoutDecision> {
   const gone = (reason: string): SjCheckoutDecision => ({ ok: false, reason, message: SJ_OFFER_GONE_MESSAGE });
@@ -611,6 +632,13 @@ export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { toke
   if (c.corridor !== "belfast-dublin") return gone("not_pilot");
   const expected = journeyOf(input.receipt);
   if (JSON.stringify(c.journey) !== JSON.stringify(expected)) return gone("journey_mismatch");
+  // The offer is paid only with the receipt fare it was worked out from (independent review of #1244, round 2): the
+  // same pricing version, and the same normal fare and airport charges to the penny. The payment replaces the receipt's
+  // normal fare with the offer's price, so an offer made before a price or surcharge change, paired with a receipt made
+  // after it, would be charged against the new, higher normal fare: past the maximum discount, with the old normal fare
+  // on the booking. Offers made before this check carry no pricing version and are refused (they last 20 minutes).
+  if (!Number.isInteger(c.pricingVersion) || c.pricingVersion !== input.receipt.pricingVersion) return gone("pricing_version");
+  if (!samePence(c.normalFareGbp, shownTransferGbp(input.receipt)) || !samePence(c.airportChargesGbp, input.receipt.airportFixedCostsGbp)) return gone("fare_changed");
   if (c.rideStartMs - input.nowMs < SJ_SHORT_NOTICE_MS - SJ_OFFER_TTL_MS) return gone("short_notice");
   const collection = c.type === "airport_collection";
   return {

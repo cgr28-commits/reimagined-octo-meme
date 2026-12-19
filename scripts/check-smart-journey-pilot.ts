@@ -573,7 +573,9 @@ async function main() {
         const S = DEFAULT_SJ_PRICING_SETTINGS;
         assert.ok(c.priceGbp < c.normalFareGbp && c.savingGbp >= S.minimumSavingGbp, `${name}: a real saving, at least the minimum`);
         assert.ok(c.priceGbp >= S.minimumFareGbp.standard, `${name}: never under the vehicle minimum`);
-        assert.ok(c.priceGbp >= Math.floor(9 + (c.normalFareGbp - 9) * (1 - S.maxDiscountPercent / 100)), `${name}: never past the maximum discount; airport charges are never discounted`);
+        // Exact (review of #1244, round 2): the price is never below the maximum-discount floor itself, not even by pence.
+        const maxDiscountFloorGbp = 9 + (c.normalFareGbp - 9) * (1 - S.maxDiscountPercent / 100);
+        assert.ok(c.priceGbp >= maxDiscountFloorGbp - 1e-9, `${name}: never past the maximum discount; airport charges are never discounted`);
         prices.push({ name, rate, normal: c.normalFareGbp, price: c.priceGbp, saving: c.savingGbp });
       }
       // The fare moves with the surcharge: a higher surcharge never gives a lower Smart Journey fare.
@@ -590,6 +592,63 @@ async function main() {
       }
       ok("3g. surcharge periods: a Smart Journey fare on Christmas Eve, Christmas Day, Boxing Day, 29–30 Dec, New Year's Eve and Day, St Patrick's Day, a bank holiday and an event night, priced from the surcharged fare; it rises with the surcharge and keeps every minimum, the maximum discount and the minimum saving");
     }
+  }
+
+  // ── 3h. Airport-to-airport pickups follow the airport-collection rules (review of #1244, round 2) ──────────
+  // Belfast International → Dublin Airport: the time asked for is the flight's landing time at Belfast International.
+  // The collection is never before the landing, and the booking keeps the landing time (the collection time is stored
+  // separately), exactly as for any other airport collection.
+  {
+    const roads: SjRouteProvider = async (a, b) => {
+      const miles = Math.round(straightLineMiles(a, b) * 1.3 * 10) / 10;
+      return { miles, minutes: miles < 0.05 ? 0 : Math.round((miles / 50) * 60) + 3, source: "road" };
+    };
+    const a2a = async (tag: string, flexMinutes: number, driveAt: string) => {
+      const { ns } = fakeNamespace();
+      const { kv } = fakeKv();
+      const SECRET = `pilot-secret-${tag}`;
+      const OWNER_KEY = `pilot-owner-${tag}`;
+      const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv, SMART_JOURNEY_OFFERS: "1", QUOTE_RECEIPT_SECRET: SECRET, OWNER_ACCESS_KEY: OWNER_KEY };
+      const owner = (method: string, path: string, body?: unknown) =>
+        handleOwnerSmartJourney(new Request(`https://w.invalid${path}`, { method, headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: body === undefined ? undefined : JSON.stringify(body) }), env as never, { routes: roads, now: () => NOW });
+      await owner("POST", "/owner/smart-journey/settings", { activated: true, settings: { emptyDriveFlexMinutes: flexMinutes } });
+      // The owner drives Belfast International → Dublin Airport empty anyway.
+      assert.equal((await owner("POST", "/owner/smart-journey/journeys", { kind: "planned_empty", label: "Empty to Dublin Airport", date: DAY, time: driveAt, from: P.bfs, to: P.dub })).status, 201);
+      await setOffersSwitch(kv, true, NOW);
+      await kv.put(PILOT_KEY, JSON.stringify({ enabled: true }));
+      // Illustrative fare (hand-made receipt); the passenger's flight lands at Belfast International at 11:00.
+      const receipt = await signQuoteReceipt({ pricingVersion: 1, pickupPlaceId: "p1", dropoffPlaceId: "p2", pickupAddress: P.bfs.label, dropoffAddress: P.dub.label,
+        vehicleType: "Standard Saloon (1–4 passengers)", passengers: 2, suitcases: 2, outboundDate: DAY, outboundTime: "11:00",
+        returnJourney: false, returnDate: "", returnTime: "", journeyFareGbp: 230, airportFixedCostsGbp: 14, nightWeekendSurchargeGbp: 0,
+        transferAmountGbp: 244, preserveBfsMinimumPence: false, distanceKm: 175, durationMinutes: 115 }, SECRET, NOW.getTime());
+      const found = await findSmartJourneyOffer(env as never, receipt, { routes: roads, now: () => NOW, locate: async () => ({ pickup: { lat: P.bfs.lat, lng: P.bfs.lng }, dropoff: { lat: P.dub.lat, lng: P.dub.lng } }) });
+      const { verifyQuoteReceipt } = await import("../workers/addresses/src/quote-receipt");
+      const rc = (await verifyQuoteReceipt(receipt, SECRET, NOW.getTime()) as { ok: true; claims: QuoteReceiptClaims }).claims;
+      return { env, found, rc, SECRET };
+    };
+    const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+
+    // An empty drive leaving Belfast International 20 minutes before the landing, which can't move (flex 0): an ordinary
+    // pickup could be offered 20 minutes earlier, but a flight's passenger is never collected before it lands.
+    const early = await a2a("a2a-early", 0, "10:40");
+    assert.ok(!early.found.offer || minutesOf(early.found.offer.pickupTime) >= 11 * 60, `never collected before the 11:00 landing (offered ${early.found.offer?.pickupTime})`);
+    assert.deepEqual([early.found.offer, early.found.reason], [null, "no_fit"], "the only fit would be before the landing: no offer, normal quote only");
+
+    // An empty drive leaving Belfast International at 11:20 that may run up to an hour later: collected 20 minutes after
+    // the landing (an ordinary pickup would be moved the same way, and booked at 11:20).
+    const later = await a2a("a2a-later", 60, "11:20");
+    assert.ok(later.found.offer, `a collection after the landing is offered (got ${later.found.reason})`);
+    assert.equal(later.found.offer!.airportCollection, true, "offered as an airport collection");
+    assert.ok(minutesOf(later.found.offer!.pickupTime) >= 11 * 60, "collected at or after the landing");
+    const lc = (await verifyOffer(later.found.offer!.token, later.SECRET, NOW.getTime()) as { ok: true; claims: { type: string; rideStartMs: number; rideEndMs: number } }).claims;
+    assert.equal(lc.type, "airport_collection");
+    assert.ok((lc.rideEndMs - lc.rideStartMs) / 60_000 >= 60 + (await roads(P.bfs, P.dub)).minutes, "the reservation covers the 60-minute airport wait plus the drive");
+    const paidA2a = await decideSmartJourneyCheckout(later.env as never, { token: later.found.offer!.token, receipt: later.rc, nowMs: NOW.getTime() });
+    assert.ok(paidA2a.ok, `checkout accepted (${(paidA2a as { reason?: string }).reason})`);
+    const ok3h = paidA2a as Extract<typeof paidA2a, { ok: true }>;
+    assert.deepEqual([ok3h.tripDate, ok3h.tripTime], [DAY, "11:00"], "the booking keeps the flight's landing time");
+    assert.equal(ok3h.fields.collectionTime, later.found.offer!.pickupTime, "the later collection time is stored separately");
+    ok(`3h. airport-to-airport (Belfast International → Dublin Airport) follows the airport-collection rules: never collected before the landing; a later collection (${later.found.offer!.pickupTime}) keeps the 11:00 landing time on the booking and reserves the airport wait`);
   }
 
   // ── 4. Ordinary bookings on every route still take part in conflict protection ─────────────
