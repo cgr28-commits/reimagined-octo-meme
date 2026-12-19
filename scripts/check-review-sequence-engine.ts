@@ -82,6 +82,7 @@ import { REVIEW_OPTED_OUT_NOTE, REVIEW_STOPPED_NOTE, handleReviewRequestSendRequ
 import { ReviewSequences } from "../workers/addresses/src/review-sequence-do";
 import {
   REVIEW_NOTICE_RETRY_PREFIX,
+  REVIEW_OPTOUT_PENDING_PREFIX,
   REVIEW_START_RETRY_PREFIX,
   legacyReviewGuards,
   recordBookingReviewNotice,
@@ -3861,30 +3862,62 @@ async function main() {
       assert.equal(await reviewRequestsBlockedForCustomer(w.env, "fine@example.com", "", guards), false);
     }
     {
-      // The store cannot take it at booking time: the booking is not held up, the choice is queued
-      // (only the one-way keys, never the address or number) and recorded by the next hourly run.
+      // The store cannot record it at booking time (owner, 19 Dec 2026: "the customer must never receive
+      // a review request because of a technical failure"). The booking is not held up; a pending
+      // opt-out with NO expiry blocks every send path until the record is made, however long it takes.
       const w = makeWorld();
       await settings(w, { cooldownDays: 0 });
       at("2027-07-01T09:00:00Z");
+      // A sequence already running for this customer, reminders on.
+      await showNotice(w, "queued@example.com", "07700 900953");
+      const earlier = job({ customerEmail: "queued@example.com", customerMobile: "07700 900953" });
+      assert.deepEqual(await complete(w, earlier), { started: true });
+      at("2027-07-01T12:00:30Z");
+      await tick(w);
+      assert.equal(w.emails.length, 1);
+      // From now on the store refuses to record anything (it can still be read).
       const ns = w.env.REVIEW_SEQUENCES as unknown as { get: (id: string) => { fetch: (url: string, init?: RequestInit) => Promise<Response> } };
       const realGet = ns.get.bind(ns);
       let down = true;
       ns.get = (id: string) => {
         const stub = realGet(id);
-        return { fetch: async (url: string, init?: RequestInit) => { if (down) throw new Error("Durable Object is overloaded"); return stub.fetch(url, init); } };
+        return { fetch: async (url: string, init?: RequestInit) => { if (down && String(url).endsWith("/contact-event")) throw new Error("Durable Object is overloaded"); return stub.fetch(url, init); } };
       };
+      const puts: Array<[string, unknown]> = [];
+      const realPut = w.store.put.bind(w.store);
+      w.store.put = (async (key: string, value: string, options?: unknown) => { puts.push([key, options]); return realPut(key, value); }) as typeof w.store.put;
       assert.equal(await recordBookingReviewNotice(w.env, { email: "queued@example.com", mobile: "07700 900953", notice: "no_thanks" }), "queued", "returns normally: the booking goes on");
-      const queued = [...w.store.map.keys()].filter((k) => k.startsWith(REVIEW_NOTICE_RETRY_PREFIX));
-      assert.equal(queued.length, 1);
-      const raw = String(w.store.map.get(queued[0]));
-      assert.ok(!raw.includes("queued@example.com") && !raw.includes("900953"), "no address or number in the queue");
-      // Still down an hour later: kept.
-      assert.deepEqual(await retryQueuedBookingReviewNotices(w.env), { recorded: 0, waiting: 1 });
-      down = false;
-      assert.deepEqual(await retryQueuedBookingReviewNotices(w.env), { recorded: 1, waiting: 0 });
-      assert.equal([...w.store.map.keys()].filter((k) => k.startsWith(REVIEW_NOTICE_RETRY_PREFIX)).length, 0);
-      assert.equal(await reviewRequestsBlockedForCustomer(w.env, "queued@example.com", "", await legacyReviewGuards(w.env)), true, "honoured once recorded");
+      const pending = puts.filter(([k]) => k.startsWith(REVIEW_OPTOUT_PENDING_PREFIX));
+      assert.equal(pending.length, 2, "one pending marker for the email address, one for the mobile");
+      assert.ok(pending.every(([, options]) => options === undefined), "with no expiry");
+      for (const [k] of pending) {
+        const raw = String(w.store.map.get(k));
+        assert.ok(!raw.includes("queued@example.com") && !raw.includes("900953"), "no address or number stored");
+      }
+      // Blocked everywhere while pending: today's sender and its button (by email or by mobile alone),
+      // a new sequence, and the running sequence's WhatsApp reminder and final email.
+      const guards = await legacyReviewGuards(w.env);
+      assert.equal(await reviewRequestsBlockedForCustomer(w.env, "queued@example.com", "", guards), true);
+      assert.equal(await reviewRequestsBlockedForCustomer(w.env, "", "07700 900953", { storeInUse: false, notBeforeMs: null }), true, "even before the stop list is in use");
+      for (const day of ["2027-07-04T10:00:00Z", "2027-07-08T10:00:00Z", "2027-07-12T10:00:00Z"]) {
+        at(day);
+        await tick(w);
+      }
+      assert.deepEqual([w.emails.length, w.whatsapps.length], [1, 0], "no WhatsApp reminder, no final email");
       assert.deepEqual(await complete(w, job({ customerEmail: "queued@example.com", customerMobile: "07700 900953" })), { started: false, reason: "opted_out" });
+      // Still failing a month later, long after any 14-day window: still blocked, still waiting.
+      at("2027-08-05T10:00:00Z");
+      assert.equal((await retryQueuedBookingReviewNotices(w.env)).recorded, 0);
+      assert.equal(await reviewRequestsBlockedForCustomer(w.env, "queued@example.com", "", guards), true, "blocked 35 days later");
+      assert.deepEqual(await complete(w, job({ customerEmail: "queued@example.com", customerMobile: "07700 900953" })), { started: false, reason: "opted_out" });
+      // The store recovers: recorded, the markers go, and the customer stays opted out.
+      down = false;
+      assert.equal((await retryQueuedBookingReviewNotices(w.env)).waiting, 0);
+      assert.equal([...w.store.map.keys()].filter((k) => k.startsWith(REVIEW_OPTOUT_PENDING_PREFIX)).length, 0, "markers removed once recorded");
+      const facts = await reviewDo<Record<string, string | null>>(w.env, "contacts", { keys: await reviewContactKeys("queued@example.com", "07700 900953") });
+      assert.ok(facts.optedOutAt, "now in the store itself");
+      assert.equal(await reviewRequestsBlockedForCustomer(w.env, "queued@example.com", "", await legacyReviewGuards(w.env)), true);
+      assert.equal([...w.store.map.keys()].filter((k) => k.startsWith(REVIEW_NOTICE_RETRY_PREFIX)).length, 0);
     }
     {
       // Nothing is recorded when the line is not on the website, or when the booking carries no choice.
