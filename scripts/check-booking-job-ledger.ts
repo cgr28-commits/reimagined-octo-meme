@@ -21,13 +21,19 @@
  * step misses the ledger is recovered from the job itself; and a new reference releases only this job's own entries
  * under the old one, never another job's that shares it.
  *
+ * Review of #1246, round 3 (19 Dec 2026): a job whose record is behind its driver job keeps the driver job's time when it
+ * is marked paid again or backfilled (it was "corrected" back to the record's old time, and that time released); a job
+ * paid online and marked paid again under a receipt number isn't held a second time (a false clash alert); and the
+ * "record not updated" alert says the new time is reserved only when it was.
+ *
  * Real ledger class, in-memory KV, fictional jobs, no network.
  *
  * Run: npx tsx scripts/check-booking-job-ledger.ts
  */
 import assert from "node:assert/strict";
 import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
-import { reserveForCheckout, scheduledReconcile, setAlertHookForTests } from "../workers/addresses/src/booking-reservations-wiring";
+import { confirmPaid, reserveForCheckout, scheduledReconcile, setAlertHookForTests } from "../workers/addresses/src/booking-reservations-wiring";
+import { saveA2aQuoteRequest } from "../workers/addresses/src/a2a-quote-store";
 import { createBookingJobFromSubmission, handleBookingJobMarkPaidRequest } from "../workers/addresses/src/booking-job-handlers";
 import { getBookingJob } from "../workers/addresses/src/booking-job-store";
 import { handleDriverUpdateBookingRequest } from "../workers/addresses/src/driver-booking-handlers";
@@ -588,6 +594,128 @@ async function main() {
     assert.equal(await t.rival("19:00"), false, "a rival is refused for job B's time");
     assert.equal(await t.rival("08:00"), false, "and for job A's");
     ok("15. two jobs sharing a reference: marking one paid again under a new reference lets go of only its own entries; the other's time stays held");
+  }
+
+  // ── Review of #1246, round 3 ─────────────────────────────────────────────────────────────────────────────────────
+  /** A job moved on the Driver page from 10:00 to 15:00 whose job record couldn't be saved: the record still shows 10:00. */
+  const behindJob = async (t: ReturnType<typeof setup>, opts: { date?: string; ledgerDown?: boolean } = {}) => {
+    const job = await t.newJob("10:00", opts.date ? { tripDate: opts.date } : {});
+    assert.equal((await t.markPaid(job.id)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, job.id);
+    kvCtl.failPut = (key) => key === `booking-job:${job.id}`;
+    if (opts.ledgerDown) t.ctl.down = true;
+    const res = await t.edit(leg.token, { tripTime: "15:00" });
+    t.ctl.down = false;
+    kvCtl.failPut = null;
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await findTrackingJobsByPaymentReference(t.kv, job.id))[0].tripTime, "15:00", "the driver job shows 15:00");
+    assert.equal((await getBookingJob(t.kv, job.id))?.tripTime, "10:00", "the job record is behind its driver job");
+    return job;
+  };
+  const activate = (t: ReturnType<typeof setup>) =>
+    handleReservationsActivation(
+      new Request("https://worker.example/owner/reservations/activation", { method: "POST", headers: { "X-Owner-Key": OWNER_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ dryRun: false }) }),
+      t.env as never,
+    );
+  const pickups = async (t: ReturnType<typeof setup>, ref: string) => (await t.live(ref)).map((r) => [r.stage, hhmm(r.startMs + 30 * 60_000)]);
+  const protectionIssueTypes = new Set(["unknown", "missing", "stale_time", "duplicate", "wrong_driver", "cancelled", "false_clash"]);
+
+  // ── 16. A record behind its driver job, marked paid again under its reference: the driver job's time stays held ─────
+  {
+    const t = setup();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const job = await behindJob(t);
+    assert.deepEqual(await pickups(t, job.id), [["confirmed", "15:00"]], "the time he will drive is held");
+    const again = await t.markPaid(job.id);
+    assert.equal(again.status, 200, JSON.stringify(again.json));
+    assert.deepEqual(await pickups(t, job.id), [["confirmed", "15:00"]], "still 15:00 only: the record's 10:00 isn't recorded again, and 15:00 isn't released");
+    assert.equal(await t.rival("15:00"), false, "a 15:00 checkout is refused");
+    assert.equal(await t.rival("10:00"), true, "10:00 stays free");
+    assert.equal(alerts.length, 1, "nothing to tell him beyond the record not being updated");
+    setAlertHookForTests(undefined);
+    ok("16. a job whose record is behind its driver job, marked paid again under its reference: the driver job's 15:00 stays held and the record's old 10:00 isn't recorded again");
+  }
+
+  // ── 17. The activation backfill and the self-check work from the time a behind record's driver job shows ─────────
+  {
+    setAlertHookForTests(() => undefined);
+    // (a) The ledger holds the driver job's time: the self-check finds nothing wrong, and the backfill keeps it.
+    const t = setup();
+    const job = await behindJob(t);
+    await scheduledSmartJourneySelfCheck(t.env as never, new Date());
+    const report = (await lastSelfCheckReport(t.kv))!;
+    const short = job.id.slice(-8);
+    assert.deepEqual(report.issues.filter((i) => i.ref === short && protectionIssueTypes.has(i.type)).map((i) => i.type), [], `the self-check checks the time he will drive: ${JSON.stringify(report.issues)}`);
+    const res = await activate(t);
+    assert.equal(res.status, 200, `${res.status} ${(res.body as { error?: string }).error ?? ""}`);
+    assert.deepEqual(await pickups(t, job.id), [["confirmed", "15:00"]], "the backfill keeps 15:00 and doesn't record 10:00");
+    assert.equal(await t.rival("15:00"), false, "a 15:00 checkout is refused");
+    // (b) Watch-only, with the ledger down at the move: the ledger still holds the record's 10:00. The backfill run before
+    // enforcement holds the time he will drive and lets 10:00 go.
+    const w = setup("shadow");
+    const job2 = await behindJob(w, { date: DAY(31), ledgerDown: true });
+    assert.deepEqual(await pickups(w, job2.id), [["confirmed", "10:00"]], "nothing reached the ledger at the move");
+    assert.equal((await activate(w)).status, 200);
+    assert.deepEqual(await pickups(w, job2.id), [["confirmed", "15:00"]], "the backfill holds 15:00 and lets 10:00 go");
+    setAlertHookForTests(undefined);
+    ok("17. a job whose record is behind its driver job: the self-check checks the driver job's time, and the activation backfill holds it (keeping it, or moving the ledger to it), never the record's old time");
+  }
+
+  // ── 18. A job paid online, marked paid again under a receipt number: its time isn't held a second time ─────────────
+  {
+    const t = setup();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    // An enquiry priced with a personalised quote that the customer paid online: the booking is recorded under the online
+    // payment, which holds the time, and the enquiry is marked paid under that reference (as the quote's payment does).
+    const job = await t.newJob("11:30");
+    const online = "pi_online_test_18";
+    const { bookingJobId: _id, ...trip } = bookingJobLedgerBooking({ ...job, status: "paid", paymentReference: online });
+    void _id;
+    await savePaidBookingRecord(t.kv, { ...trip, status: "confirmed" } as never);
+    assert.equal((await confirmPaid(t.env as never, { booking: trip as never, checkoutReference: "", paymentReference: online }, quiet)).confirmed, 1);
+    await saveA2aQuoteRequest(t.kv, { reference: "MATNI-AQ-90018", paymentToken: "tok-test-18", status: "CONFIRMED", paymentReference: online, bookingJobId: job.id } as never);
+    await saveBookingJob(t.kv, { ...job, status: "paid", paymentReference: online, sentQuoteReference: "MATNI-AQ-90018", paidAt: new Date().toISOString() });
+    // The owner marks it paid again under his receipt number.
+    const res = await t.markPaid(job.id, { paymentReference: "RCPT-18" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.deepEqual(await t.live("RCPT-18"), [], "the trip isn't held a second time under the receipt");
+    assert.deepEqual((await t.live(online)).map((r) => [r.stage, hhmm(r.startMs + 30 * 60_000), r.conflict]), [["confirmed", "11:30", null]], "the online booking still holds it, nothing flagged");
+    assert.deepEqual(alerts, [], "no false clash alert");
+    assert.equal(await t.rival("11:30"), false, "a rival is refused");
+    // The activation backfill and the hourly self-check leave it to its online booking as well.
+    assert.equal((await activate(t)).status, 200);
+    assert.deepEqual(await t.live("RCPT-18"), [], "the backfill doesn't hold it again either");
+    await scheduledSmartJourneySelfCheck(t.env as never, new Date());
+    const report = (await lastSelfCheckReport(t.kv))!;
+    assert.deepEqual(report.issues.filter((i) => protectionIssueTypes.has(i.type)), [], `nothing reported: ${JSON.stringify(report.issues)}`);
+    setAlertHookForTests(undefined);
+    ok("18. a job paid online, marked paid again under a receipt number: its time stays held once, by its online booking (no second entry, no false clash alert; the backfill and self-check agree)");
+  }
+
+  // ── 19. "Record not updated" alert: it says the new time is reserved only when it was ────────────────────────────────
+  {
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const wording = (ref: string) => new RegExp(`^${ref}: Booking jobs not updated after your move to 15:00 [^.]*\\. Save it again on the Driver page\\.$`);
+    // Watch-only with the ledger down at the move: nothing was reserved.
+    const w = setup("shadow");
+    const job = await behindJob(w, { ledgerDown: true });
+    assert.equal(alerts.length, 1);
+    assert.match(alerts[0], wording(job.id));
+    assert.doesNotMatch(alerts[0], /reserved/i, "it doesn't say the new time was reserved");
+    // Reservations off: the same.
+    const off = setup("off");
+    const job2 = await behindJob(off);
+    assert.equal(alerts.length, 2);
+    assert.match(alerts[1], wording(job2.id));
+    // Enforced, the time was held: it says so.
+    const t = setup();
+    const job3 = await behindJob(t);
+    assert.match(alerts[2], new RegExp(`^${job3.id}: Booking jobs not updated after your move to 15:00 [^.]*\\. New time reserved; save it again on the Driver page\\.$`));
+    setAlertHookForTests(undefined);
+    ok("19. the 'Booking jobs not updated' alert says the new time is reserved only when it was (not in watch-only mode with the ledger down, nor with reservations off)");
   }
 
   console.log(`\nAll booking-job protection checks passed (${passed}). Fictional jobs; no network.`);

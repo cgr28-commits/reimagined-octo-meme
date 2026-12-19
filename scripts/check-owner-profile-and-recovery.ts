@@ -11,8 +11,11 @@
  *   C. Simultaneous checkouts while recovery is pending, running or blocked: none slips through.
  *   R. The independent reviews' scenarios (R1–R6 first round; R7–R17 second round; R18–R23 third round, 19 Dec 2026:
  *      an out-of-date copy of a booking read from KV, a clash kept when a later journey fails, only the journeys that
- *      changed re-judged, and a backlog that can't pause payments for good). R24: review of #1246, round 2 (a driver
- *      profile that can't be read neither takes a confirmed job from its driver nor raises a false alert).
+ *      changed re-judged, and a backlog that can't pause payments for good; R25–R28 fourth round: the out-of-date check
+ *      compares whole times and ignores a driver change, a cancellation read from an out-of-date copy is still applied,
+ *      and watch-only checkouts do no recovery work). R24: review of #1246, round 2 (a driver profile that can't be read
+ *      neither takes a confirmed job from its driver nor raises a false alert). Review of #1246, round 3: R29 (such an
+ *      acceptance supersedes a take-back waiting for recovery), and R18 shows payments wait while a record may be out of date.
  *
  * Runs the real ledger class with an in-process Durable Object stand-in and an in-memory KV. Fictional people and
  * bookings; no network. Each part fails on the code before the fix.
@@ -32,6 +35,7 @@ import {
   markForReconcileChecked,
   reconcilePending,
   recoverPending,
+  reserveAmendment,
   reserveForCheckout,
   scheduledReconcile,
   setAlertHookForTests,
@@ -120,9 +124,9 @@ function fakeKv() {
   /**
    * `failGet`: reads of one key that fail (a count, or Infinity for every read). Expiry (expirationTtl) is honoured.
    * `lag`: KV is eventually consistent; until `until`, reads of the key return `value`, the copy another location still
-   * serves from before a change.
+   * serves from before a change. `reads`: every key read and every prefix listed ("list:<prefix>"), in order.
    */
-  const ctl = { listFails: false, getFails: false, emptyFirstPage: false, failGet: new Map<string, number>(), lag: new Map<string, { value: string | null; until: number }>() };
+  const ctl = { listFails: false, getFails: false, emptyFirstPage: false, failGet: new Map<string, number>(), lag: new Map<string, { value: string | null; until: number }>(), reads: [] as string[] };
   const lapse = () => {
     for (const [k, at] of expiresAt)
       if (at <= Date.now()) {
@@ -132,6 +136,7 @@ function fakeKv() {
   };
   const kv = {
     async get(key: string, type?: string) {
+      ctl.reads.push(key);
       if (ctl.getFails) throw new Error("KV unavailable (simulated)");
       const left = ctl.failGet.get(key) ?? 0;
       if (left > 0) {
@@ -153,6 +158,7 @@ function fakeKv() {
       expiresAt.delete(key);
     },
     async list(opts?: { prefix?: string; limit?: number; cursor?: string }) {
+      ctl.reads.push(`list:${opts?.prefix ?? ""}`);
       if (ctl.listFails) throw new Error("KV list unavailable (simulated)");
       lapse();
       if (ctl.emptyFirstPage && !opts?.cursor) return { keys: [], list_complete: false, cursor: "page-2" };
@@ -212,9 +218,9 @@ const markerKeys = (data: Map<string, string>) => [...data.keys()].filter((k) =>
 /** A pickup time (London) from a ledger entry or claim: its start plus the 30-minute safety margin. */
 const pickupOf = (startMs: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(startMs + 30 * 60_000));
 /** A marker's note, or {} if it isn't the JSON note. */
-const noteOf = (raw: string | undefined): { windows?: unknown[]; checkoutReference?: string } => {
+const noteOf = (raw: string | undefined): { windows?: unknown[]; checkoutReference?: string; cancelled?: boolean } => {
   try {
-    return JSON.parse(raw ?? "{}") as { windows?: unknown[]; checkoutReference?: string };
+    return JSON.parse(raw ?? "{}") as { windows?: unknown[]; checkoutReference?: string; cancelled?: boolean };
   } catch {
     return {};
   }
@@ -966,6 +972,11 @@ async function main() {
     assert.equal(markerKeys(store.data).length, 1, "the booking stays on the recovery list");
     const during = await reserveForCheckout(e, { booking: booking("RIVAL18", "14:15"), reference: "chk-rival-R18a", channel: "website" }, quiet);
     assert.equal(during.ok, false, "meanwhile a 14:15 checkout is refused");
+    // The 14:00 entry alone refuses 14:15. The hold-off itself (review of #1246, round 3): an unrelated time is refused too,
+    // because payments wait while a booking's record may be out of date.
+    const elsewhere = await reserveForCheckout(e, { booking: booking("ELSE18", "18:30"), reference: "chk-else-R18a", channel: "website" }, quiet);
+    assert.equal(elsewhere.ok, false, "meanwhile an unrelated 18:30 checkout is refused too: payments wait");
+    if (!elsewhere.ok) assert.equal(elsewhere.message, RESERVATION_UNAVAILABLE_MESSAGE);
     // Once the copies have settled, the next pass finishes the recovery from the current booking.
     shiftMs += 5 * 60_000;
     await scheduledReconcile(e, Date.now(), quiet);
@@ -974,10 +985,12 @@ async function main() {
     const rival = await reserveForCheckout(e, { booking: booking("RIVAL18", "14:15"), reference: "chk-rival-R18b", channel: "website" }, quiet);
     assert.equal(rival.ok, false, "a 14:15 checkout is refused");
     if (!rival.ok) assert.equal(rival.message, RESERVATION_TAKEN_MESSAGE);
+    const after = await reserveForCheckout(e, { booking: booking("ELSE18", "18:30"), reference: "chk-else-R18b", channel: "website" }, quiet);
+    assert.equal(after.ok, true, "once recovered, the 18:30 checkout goes through");
     assert.deepEqual(alerts, [], "nothing to tell the owner");
     shiftMs = 0;
     setAlertHookForTests(undefined);
-    ok("R18. a pass reading an out-of-date copy of a moved booking leaves it alone (the new time stays held, the old one isn't recorded); once settled, it recovers with no alert");
+    ok("R18. a pass reading an out-of-date copy of a moved booking leaves it alone (the new time stays held, the old one isn't recorded) and payments wait meanwhile, also at unrelated times; once settled, it recovers with no alert");
   }
 
   {
@@ -1195,6 +1208,196 @@ async function main() {
     assert.deepEqual(alerts, [], "no alert: nothing was forced onto a booking he already has");
     setAlertHookForTests(undefined);
     ok("R24. a driver profile that can't be read doesn't take a confirmed job from its driver or force it onto the owner's own booking (no false alert); a new acceptance still keeps his time");
+  }
+
+  // ── R25–R28. Fourth independent review of #1243 (19 Dec 2026): each fails on the code before this round ─────────
+  /** Owner moves a 10:00 booking's drop-off further away: 30 minutes' drive becomes 120, so it needs 09:30–12:30. */
+  const further = (b: Record<string, unknown>) => ({ ...b, dropoffLabel: "Enniskillen BT74 6AA", routeDurationMinutes: 120 });
+  {
+    // R25. The out-of-date check compares whole times, start AND end. The drop-off moves during an outage; a pass reading
+    // the old copy (09:30–11:00, the same start) must not take the old entry as covering the longer ride.
+    const { e, ledger, store } = env();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const near = await paid(e, "PAY-R25", "10:00");
+    store.data.set("booking:ref:PAY-R25", JSON.stringify(near));
+    shiftMs += 60_000;
+    const far = further(near);
+    store.data.set("booking:ref:PAY-R25", JSON.stringify(far));
+    store.ctl.lag.set("booking:ref:PAY-R25", { value: JSON.stringify(near), until: Date.now() + 60_000 });
+    ledger.ctl.down = true;
+    await bookingChanged(e, near as never, far as never, quiet);
+    ledger.ctl.down = false;
+    shiftMs += 10_000;
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal(markerKeys(store.data).length, 1, "kept: the copy read ends earlier than the time its note remembers");
+    const during = await reserveForCheckout(e, { booking: booking("RIVAL25", "11:45"), reference: "chk-rival-R25a", channel: "website" }, quiet);
+    assert.equal(during.ok, false, "meanwhile an 11:45 checkout is refused");
+    shiftMs += 5 * 60_000;
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal(markerKeys(store.data).length, 0, "recovered once the copies have settled");
+    const [need] = occupancyClaimsForBooking(far as never, { reference: "PAY-R25" });
+    const mine = await mineOf(ledger, "PAY-R25");
+    assert.equal(mine.length, 1);
+    assert.ok(mine[0].startMs <= need.startMs && mine[0].endMs >= need.endMs, "the whole longer ride is held, to 12:30");
+    const rival = await reserveForCheckout(e, { booking: booking("RIVAL25", "11:45"), reference: "chk-rival-R25b", channel: "website" }, quiet);
+    assert.equal(rival.ok, false, "an 11:45 checkout is refused");
+    if (!rival.ok) assert.equal(rival.message, RESERVATION_TAKEN_MESSAGE);
+    assert.deepEqual(alerts, [], "nothing to tell the owner");
+    shiftMs = 0;
+    setAlertHookForTests(undefined);
+    ok("R25. a drop-off moved further away during an outage, read from an out-of-date copy with the same start: recovery waits, then holds the whole longer ride (an 11:45 checkout is refused)");
+  }
+
+  {
+    // R26. The owner takes a job back from another driver and moves its drop-off further away, both during one outage.
+    // The pass that moves the job back to him must not make its old entry look like the ledger was just told of the
+    // booking's time, so the old copy it reads is not taken as explaining the longer ride its note remembers.
+    const { e, ledger, store } = env();
+    const near = booking("PAY-R26", "10:00");
+    store.data.set("booking:ref:PAY-R26", JSON.stringify(near));
+    // A booking recorded after payment (its entry under the booking's own key, not a checkout's), accepted by Dan.
+    assert.equal((await confirmPaid(e, { booking: near, checkoutReference: "", paymentReference: "PAY-R26" }, quiet)).confirmed, 1);
+    await driverAssigned(e, near as never, "outbound", { name: "Dan Driver", mobile: "07700 900456" }, quiet);
+    shiftMs += 10 * 60_000;
+    ledger.ctl.down = true;
+    await jobReturnedToOwner(e, near as never, "outbound", quiet);
+    shiftMs += 1_000;
+    const far = further(near);
+    store.data.set("booking:ref:PAY-R26", JSON.stringify(far));
+    store.ctl.lag.set("booking:ref:PAY-R26", { value: JSON.stringify(near), until: Date.now() + 60_000 });
+    await bookingChanged(e, near as never, far as never, quiet);
+    ledger.ctl.down = false;
+    assert.equal(markerKeys(store.data).length, 2, "the take-back and the change both wait for recovery");
+    shiftMs += 10_000;
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal((await mineOf(ledger, "PAY-R26"))[0].driver, "owner", "the job is back on the owner");
+    assert.deepEqual(markerKeys(store.data), ["reservations:reconcile:PAY-R26"], "the change waits: the copy read is older than it");
+    shiftMs += 5 * 60_000;
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal(markerKeys(store.data).length, 0, "recovered once the copies have settled");
+    const [need] = occupancyClaimsForBooking(far as never, { reference: "PAY-R26" });
+    const mine = await mineOf(ledger, "PAY-R26");
+    assert.ok(mine.length === 1 && mine[0].startMs <= need.startMs && mine[0].endMs >= need.endMs, "the whole longer ride is held");
+    const rival = await reserveForCheckout(e, { booking: booking("RIVAL26", "11:45"), reference: "chk-rival-R26", channel: "website" }, quiet);
+    assert.equal(rival.ok, false, "an 11:45 checkout is refused");
+    shiftMs = 0;
+    ok("R26. a job taken back and its drop-off moved in the same outage: moving it back to the owner doesn't count as the ledger being told of its time, so the longer ride is still recovered");
+  }
+
+  {
+    // R27. A cancellation made during an outage, read from an out-of-date copy: the note says the booking was cancelled,
+    // so recovery waits for the current record and then lets the time go.
+    const { e, ledger, store } = env();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const b = await paid(e, "PAY-R27", "10:00");
+    store.data.set("booking:ref:PAY-R27", JSON.stringify(b));
+    shiftMs += 60_000;
+    const gone = { ...b, status: "cancelled", operationalStatus: "cancelled" };
+    store.data.set("booking:ref:PAY-R27", JSON.stringify(gone));
+    store.ctl.lag.set("booking:ref:PAY-R27", { value: JSON.stringify(b), until: Date.now() + 60_000 });
+    ledger.ctl.down = true;
+    await bookingChanged(e, b as never, gone as never, quiet);
+    ledger.ctl.down = false;
+    assert.equal(noteOf(store.data.get("reservations:reconcile:PAY-R27")).cancelled, true, "the note says the booking was cancelled");
+    shiftMs += 10_000;
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal(markerKeys(store.data).length, 1, "kept: the copy read still needs a time the cancellation freed");
+    assert.equal((await mineOf(ledger, "PAY-R27")).length, 1, "meanwhile the time stays held");
+    shiftMs += 5 * 60_000;
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal(markerKeys(store.data).length, 0, "recovered once the copies have settled");
+    assert.equal((await mineOf(ledger, "PAY-R27")).length, 0, "the cancelled booking's time is let go");
+    const free = await reserveForCheckout(e, { booking: booking("FREE27", "10:15"), reference: "chk-free-R27", channel: "website" }, quiet);
+    assert.equal(free.ok, true, "10:15 can be booked again");
+    assert.deepEqual(alerts, [], "nothing to tell the owner");
+    // A later change during the same outage that needs time again clears the mark (a booking taken off cancellation).
+    await markForReconcile(e, "PAY-R27X", { windows: [{ startMs: 1, endMs: 2 }], changed: true, cancelled: true });
+    await markForReconcile(e, "PAY-R27X", { windows: [{ startMs: 3, endMs: 4 }], changed: true, cancelled: false });
+    assert.equal(noteOf(store.data.get("reservations:reconcile:PAY-R27X")).cancelled, undefined, "no longer marked cancelled");
+    store.data.delete("reservations:reconcile:PAY-R27X");
+    shiftMs = 0;
+    setAlertHookForTests(undefined);
+    ok("R27. a cancellation made during an outage and read from an out-of-date copy: its note says so, recovery waits, then lets the time go (no alert)");
+  }
+
+  {
+    // R28. Watch-only checkouts and amendments do no recovery work (no recovery note or booking read; the 5-minute pass
+    // does it), while an enforced checkout still refuses until recovery is done.
+    const { e, ledger, store } = env();
+    const b = booking("PAY-R28", "10:00");
+    store.data.set("booking:ref:PAY-R28", JSON.stringify(b));
+    ledger.ctl.down = true;
+    await confirmPaid(e, { booking: b, checkoutReference: "", paymentReference: "PAY-R28" }, quiet);
+    ledger.ctl.down = false;
+    // Recovery can't finish yet: the booking can't be read for now (the ledger itself answers).
+    store.ctl.failGet.set("booking:ref:PAY-R28", Infinity);
+    const shadow = { ...(e as object), BOOKING_RESERVATIONS_MODE: "shadow" } as never;
+    const recoveryReads = () => store.ctl.reads.filter((k) => k.includes("reservations:reconcile:") || k.startsWith("booking:ref:"));
+    store.ctl.reads.length = 0;
+    const watch = await reserveForCheckout(shadow, { booking: booking("W28", "10:15"), reference: "chk-w28", channel: "website" }, quiet);
+    assert.equal(watch.ok, true, "watch-only never refuses");
+    assert.deepEqual(recoveryReads(), [], "a watch-only checkout reads no recovery note and no booking");
+    const own = await paid(shadow, "PAY-R28A", "18:00");
+    store.ctl.reads.length = 0;
+    const amend = await reserveAmendment(shadow, own as never, { ...own, tripTime: "19:00" } as never, {}, quiet);
+    assert.equal(amend.ok, true, "watch-only never refuses an amendment");
+    assert.deepEqual(recoveryReads(), [], "a watch-only amendment reads no recovery note either");
+    assert.equal(markerKeys(store.data).length, 1, "the booking still waits for recovery");
+    store.ctl.reads.length = 0;
+    // Enforced, the same checkout is refused while recovery isn't done, although the ledger answers.
+    const enforced = await reserveForCheckout(e, { booking: booking("E28", "15:00"), reference: "chk-e28", channel: "website" }, quiet);
+    assert.equal(enforced.ok, false, "enforced: refused while recovery isn't done");
+    if (!enforced.ok) assert.equal(enforced.message, RESERVATION_UNAVAILABLE_MESSAGE);
+    assert.ok(recoveryReads().includes("reservations:reconcile:PAY-R28"), "enforced: the checkout works through the recovery list first");
+    // Watch-only, the 5-minute pass does the work once the booking can be read.
+    store.ctl.failGet.delete("booking:ref:PAY-R28");
+    await scheduledReconcile(shadow, Date.now(), quiet);
+    assert.equal(markerKeys(store.data).length, 0, "the 5-minute pass recovers it");
+    assert.equal((await mineOf(ledger, "PAY-R28")).length, 1);
+    ok("R28. watch-only checkouts and amendments do no recovery work (the 5-minute pass does it); enforced, a checkout still refuses while recovery isn't done");
+  }
+
+  {
+    // R29. Review of #1246, round 3: the owner takes a job back from Dan while the ledger is down, then Dan accepts it again
+    // while his profile can't be read. That acceptance, applied with the same care as any unsure one, supersedes the
+    // take-back waiting for recovery: the next pass doesn't force the job onto the owner, flag it against the booking he
+    // already has at that time, or alert him.
+    const { e, ledger, store } = env();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const dan = { name: "Dan Driver", profileKey: "dan-driver" };
+    const job = await paid(e, "PAY-R29", "10:00");
+    store.data.set("booking:ref:PAY-R29", JSON.stringify(job));
+    await driverAssigned(e, job as never, "outbound", dan, quiet);
+    await paid(e, "PAY-R29-OWN", "10:00"); // the owner's own booking at the same time, while Dan drives the job
+    ledger.ctl.down = true;
+    await jobReturnedToOwner(e, job as never, "outbound", quiet);
+    ledger.ctl.down = false;
+    assert.deepEqual(markerKeys(store.data), ["reservations:reconcile:owner:PAY-R29:outbound"], "the take-back waits for recovery");
+    store.ctl.failGet.set("driver:vehicle:dan-driver", Infinity);
+    await driverAssigned(e, job as never, "outbound", dan, quiet);
+    store.ctl.failGet.delete("driver:vehicle:dan-driver");
+    assert.deepEqual(markerKeys(store.data), [], "Dan's acceptance supersedes it");
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal((await mineOf(ledger, "PAY-R29"))[0].driver, "dan-driver", "the job stays with Dan, with whom it is confirmed");
+    assert.ok(liveOf(await ledger.all()).every((r) => r.conflict === null), "nothing flagged");
+    assert.deepEqual(alerts, [], "no alert");
+    // The same acceptance while the ledger is still down leaves the take-back to be retried with the same care.
+    ledger.ctl.down = true;
+    await jobReturnedToOwner(e, job as never, "outbound", quiet);
+    store.ctl.failGet.set("driver:vehicle:dan-driver", Infinity);
+    await driverAssigned(e, job as never, "outbound", dan, quiet);
+    store.ctl.failGet.delete("driver:vehicle:dan-driver");
+    ledger.ctl.down = false;
+    assert.equal((noteOf(store.data.get("reservations:reconcile:owner:PAY-R29:outbound")) as { unsureOf?: string }).unsureOf, "dan-driver", "kept, as an unsure acceptance");
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal((await mineOf(ledger, "PAY-R29"))[0].driver, "dan-driver");
+    assert.deepEqual(markerKeys(store.data), []);
+    assert.deepEqual(alerts, [], "still no alert");
+    setAlertHookForTests(undefined);
+    ok("R29. a job taken back during an outage and then accepted again by its driver while their profile can't be read: the acceptance supersedes the take-back (no forced move, no false clash, no alert)");
   }
 
   console.log(`\nAll owner-profile and recovery checks passed (${passed}). Fictional people and bookings; no network.`);
