@@ -14,7 +14,7 @@
  *  I6  Nothing here issues a refund.
  */
 
-import { attachCheckout, confirmQuotationPayment, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
+import { attachCheckout, confirmQuotationPayment, releaseCheckout, reserveForCheckout, withHoldRoadTimes } from "./booking-reservations-wiring";
 import { notifyOwnerPush } from "./owner-push";
 import { stripeActiveFor, type PaymentProviderEnv } from "./payment-provider";
 import {
@@ -292,7 +292,8 @@ export async function startBespokeCheckout(
   }
 
   await attachCheckout(env as never, reservation, created.checkoutId, reservedPayableUntilMs);
-  const booking = reservationBooking;
+  // The road times the hold was measured with are kept, so the payment confirms the same reservation (19 Dec 2026).
+  const booking = withHoldRoadTimes(reservationBooking, reservation);
   await savePendingCheckout(env.TRACKING_STORE!, {
     checkoutId: created.checkoutId,
     checkoutReference: attempt.checkoutReference,
