@@ -70,7 +70,7 @@ await test("posts speak as a team; a genuine review may say “I”", () => {
   assert.deepEqual(says("“I would use them again.”\nSam, on Google", { topic: "review", review }), []);
 });
 await test("private details are stopped: phone, email, postcode, booking reference", () => {
-  for (const [t, c] of [["Call 028 9012 3456", "phone"], ["+44 7700 900123", "phone"], ["07700900123", "phone"], ["bookings@example.co.uk", "email"], ["Pickup at BT36 7XX", "postcode"], ["Ref MAT-7657", "booking-reference"], ["Your booking reference", "booking-reference"]]) assert.ok(says(t).includes(c), t);
+  for (const [t, c] of [["Call 028 9012 3456", "phone"], ["+44 7700 900123", "phone"], ["07700900123", "phone"], ["bookings@example.co.uk", "email"], ["Pickup at BT36 7XX", "postcode"], ["Ref MAT-0657", "booking-reference"], ["Your booking reference", "booking-reference"]]) assert.ok(says(t).includes(c), t);
   assert.ok(!says("Saturday 26 December 2026 at 10:00").includes("phone"));
 });
 await test("misleading or off-brand wording is stopped", () => {

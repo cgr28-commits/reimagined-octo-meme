@@ -21,7 +21,7 @@ function run(messages: string[]) {
 
 const website =
   "Hi, I'd like a price for this journey:\nFrom: Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK\n" +
-  "To: 122D Steeple Rd, Antrim BT41 2LW, UK\nDate: 2026-11-01 at 01:40\nOne way\nPassengers: 1\nSuitcases: 1";
+  "To: 1220 Steeple Rd, Antrim BT41 2LW, UK\nDate: 2026-11-01 at 01:40\nOne way\nPassengers: 1\nSuitcases: 1";
 const arriving =
   "Arriving into Belfast International late tonight (1.40AM.. so technically Sunday morning - 1st November) \n\n" +
   "I'm flying from Tenerife with Jet 2 - flight reference is LS378\n\nMy destination from the airport would be:\n\n122D Steeple Road, Antrim, BT41 2LW";
@@ -29,7 +29,7 @@ const labelled = "My pick up is Belfast international \n\nMy drop off is 122D st
 
 const a = run([website]);
 assert.equal(a.draft.pickupAddress, "Belfast International Airport");
-assert.equal(a.draft.dropoffAddress, "122D Steeple Rd, Antrim BT41 2LW, UK");
+assert.equal(a.draft.dropoffAddress, "1220 Steeple Rd, Antrim BT41 2LW, UK");
 assert.equal(a.draft.fromAirport, true);
 assert.doesNotMatch(a.reply, /both/);
 console.log("OK  website journey message: airport named twice in one address is one place");

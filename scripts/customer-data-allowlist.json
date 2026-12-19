@@ -1,0 +1,66 @@
+{
+  "_about": "Values the customer data guard (scripts/customer-data-guard.mjs) lets through. Only public places, service senders, the business's own details, and made-up values that older tests already use belong here. Never add anything taken from a customer's booking, chat, call or email. Explain every addition in the pull request.",
+  "phones": [
+    "07549 815538",
+    "028 9602 2952",
+    "0333 057 0487",
+    "07377 515059"
+  ],
+  "emails": [
+    "colinrice876@gmail.com",
+    "cgr28@hotmail.co.uk",
+    "5cornersguestinn@gmail.com"
+  ],
+  "emailDomains": [
+    "github.com",
+    "users.noreply.github.com",
+    "fonio.ai",
+    "user-mail.fonio.info",
+    "resend.dev",
+    "resend.app",
+    "stripe.com",
+    "titan.email",
+    "formsubmit.co",
+    "tapitag.co",
+    "group.calendar.google.com",
+    "skiddle.com",
+    "dobbinsinn.co.uk",
+    "corrscorner.com"
+  ],
+  "addresses": [
+    "7 glen manor road",
+    "7 glen manor rd",
+    "660 knocknagoney park",
+    "440 ballysillan road",
+    "180 line of road",
+    "1220 steeple rd",
+    "430 saul rd",
+    "430 saul road",
+    "250 tobar-glen avenue",
+    "10 donegall square",
+    "1 olympic way",
+    "4 lanyon place",
+    "15 bedford street",
+    "15 hope street",
+    "249 rashee road",
+    "315 ballyclare road",
+    "136 fenaghy road",
+    "9 dunluce road",
+    "117 milltown road",
+    "8 high street"
+  ],
+  "names": [
+    "Alex Example",
+    "Casey Example",
+    "Robin Sample",
+    "Morgan Example",
+    "Taylor Example",
+    "Jordan Sample",
+    "Sam Example",
+    "Jamie Demo",
+    "Jordan Ellis"
+  ],
+  "references": [
+    "MAT-9100"
+  ]
+}

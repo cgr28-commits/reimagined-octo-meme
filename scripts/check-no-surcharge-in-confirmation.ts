@@ -31,8 +31,8 @@ function check(name: string, f: WebsitePromoPricingFields, expect: Record<string
   }
 }
 
-// MAT-1031: journey fare already includes the £19.80 surcharge.
-check("MAT-1031 folded", { originalEligibleJourneyPriceGbp: 118.8, nightWeekendSurchargeGbp: 19.8, finalAmountPayableGbp: 119 }, { "Journey fare": "£119.00" });
+// MAT-0931: journey fare already includes the £19.80 surcharge.
+check("MAT-0931 folded", { originalEligibleJourneyPriceGbp: 118.8, nightWeekendSurchargeGbp: 19.8, finalAmountPayableGbp: 119 }, { "Journey fare": "£119.00" });
 // Journey fare supplied without the surcharge folded in.
 check("surcharge not yet folded", { originalEligibleJourneyPriceGbp: 99, nightWeekendSurchargeGbp: 19.8, finalAmountPayableGbp: 119 }, { "Journey fare": "£119.00" });
 // Owner's case: £90 includes the £15 surcharge; £15 Meet & Greet added separately.
@@ -76,7 +76,7 @@ const rcpt = (extra: Record<string, unknown>) => ({
     assert.match(body, /Amount paid[:\s]+£105/, `branded ${kind}: amount paid £105`);
   }
   const m = buildPaidConfirmationBrandedEmail(rcpt({ amountPaid: "£119.00", airportCode: "BFS", isFromAirport: false, airportAccessOption: "free", expressDropOffSelected: false, expressDropOffAirport: "BFS", originalEligibleJourneyPriceGbp: 118.8, nightWeekendSurchargeGbp: 19.8, finalAmountPayableGbp: 119 }));
-  assert.ok(!/surcharge/i.test(m.text + m.html), "MAT-1031 style: no surcharge in branded email");
+  assert.ok(!/surcharge/i.test(m.text + m.html), "MAT-0931 style: no surcharge in branded email");
   assert.match(m.text, /Journey fare: £119\b/);
 }
 

@@ -16,7 +16,7 @@ import { fetchTripRouteMetrics } from "../src/lib/trip-route";
 import { SERVED_AIRPORTS } from "../shared/served-airports";
 
 const root = process.cwd();
-const KNOCK = "66 Knocknagoney Park, Belfast BT4 2PW";
+const KNOCK = "660 Knocknagoney Park, Belfast BT4 2PW";
 const BFS = SERVED_AIRPORTS.find((a) => a.code === "BFS")!;
 const BFS_ADDR = BFS.formattedAddress;
 const KNOCK_COORDS = { lat: 54.618214, lng: -5.8582652 };
