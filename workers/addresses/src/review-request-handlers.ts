@@ -90,6 +90,8 @@ export const GOOGLE_REVIEW_EMAIL_TYPE = "google_review";
 export const REVIEW_EMAIL_LATEST_AFTER_DUE_MS = 24 * 60 * 60 * 1000;
 /** Shown on a booking whose automatic request was cancelled by a stop from the Google reviews screen. */
 export const REVIEW_STOPPED_NOTE = "Not sent: review automation was stopped before this request was due.";
+/** Shown on the booking when the customer said no ("No thanks", a stop link, STOP) or is on the do-not-send list. */
+export const REVIEW_OPTED_OUT_NOTE = "Not sent: the customer asked not to get review requests (or is on your do-not-send list).";
 
 function jsonResponse(body: unknown, status: number, origin: string | null) {
   return new Response(JSON.stringify(body), {
@@ -488,6 +490,21 @@ async function maybeProcessReviewRequest(
   // cannot be read, nothing is sent this hour (nothing has been saved, so the next run tries again).
   try {
     if (await reviewRequestsBlockedForCustomer(env, flags.email || current.customerEmail, current.customerMobile, guards)) {
+      // Said once on the booking, so the dashboard shows why (rather than "waiting"). Written onto the
+      // newest saved copy, and only if nothing has happened to it meanwhile.
+      if (current.reviewRequestLastError !== REVIEW_OPTED_OUT_NOTE) {
+        const latest = await getTrackingJob(env.TRACKING_STORE!, current.token);
+        if (
+          latest &&
+          journeyStatusOf(latest) === "completed" &&
+          reviewSendGuard(latest) === "send" &&
+          !latest.reviewSequenceAt?.trim() &&
+          latest.reviewRequestLastError !== REVIEW_OPTED_OUT_NOTE &&
+          (latest.journeyCompletedAt ?? "") === (current.journeyCompletedAt ?? "")
+        ) {
+          await saveTrackingJob(env.TRACKING_STORE!, { ...latest, reviewRequestFailedAt: new Date().toISOString(), reviewRequestLastError: REVIEW_OPTED_OUT_NOTE });
+        }
+      }
       return "not_eligible";
     }
   } catch {

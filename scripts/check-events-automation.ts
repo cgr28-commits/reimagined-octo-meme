@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { applyBelfastEventAction, toBelfastEventPublic, todayInLondon, type BelfastEventRecord } from "../shared/belfast-events";
 import { publishedVenuePickup } from "../shared/event-venue-pickups";
 import {
+  DEFAULT_EVENTS_FEED_API_URL,
   DEFAULT_EVENTS_FEED_URL,
   addDays,
   applyPlannedUpdate,
@@ -99,6 +100,33 @@ async function main() {
     const toml = readFileSync("workers/addresses/wrangler.toml", "utf8");
     assert.match(toml, /crons = \["\*\/5 \* \* \* \*", "30 \* \* \* \*"\]/, "existing cron triggers only");
     assert.equal(DEFAULT_EVENTS_FEED_URL, "https://raw.githubusercontent.com/cgr28-commits/reimagined-octo-meme/events-feed/events-feed/latest.json");
+  });
+  await test("feed location: raw file by default; GitHub's API with the read-only token (works when the repo is private)", async () => {
+    assert.equal(DEFAULT_EVENTS_FEED_API_URL, "https://api.github.com/repos/cgr28-commits/reimagined-octo-meme/contents/events-feed/latest.json?ref=events-feed");
+    const seen: Array<{ url: string; auth: string | null; accept: string | null }> = [];
+    const spy = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const h = new Headers(init?.headers);
+      seen.push({ url: String(input), auth: h.get("authorization"), accept: h.get("accept") });
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+    const store = new Map<string, string>();
+    const kv = { get: async (k: string) => store.get(k) ?? null, put: async (k: string, v: string) => void store.set(k, v), delete: async (k: string) => void store.delete(k), list: async () => ({ keys: [], list_complete: true }) };
+    const run = (extra: Record<string, string>) => runEventsAutomationTick({ TRACKING_STORE: kv, EVENTS_AUTOMATION: "1", ...extra } as never, NOW, { fetch: spy, sendEmail: async () => true });
+    await run({});
+    const first = seen.find((s) => s.url.includes("latest.json"))!;
+    assert.ok(first.url.startsWith(DEFAULT_EVENTS_FEED_URL), "no token: the public raw file, as before");
+    assert.equal(first.auth, null, "no token sent anywhere");
+    seen.length = 0;
+    await run({ EVENTS_FEED_TOKEN: "ghp_fictionalTEST" });
+    const viaApi = seen.find((s) => s.url.includes("latest.json"))!;
+    assert.ok(viaApi.url.startsWith(DEFAULT_EVENTS_FEED_API_URL), "token: GitHub's contents API");
+    assert.equal(viaApi.auth, "Bearer ghp_fictionalTEST");
+    assert.equal(viaApi.accept, "application/vnd.github.raw+json", "the API returns the file itself");
+    seen.length = 0;
+    await run({ EVENTS_FEED_TOKEN: "ghp_fictionalTEST", EVENTS_FEED_URL: "https://feeds.example.com/latest.json" });
+    const other = seen.find((s) => s.url.includes("latest.json"))!;
+    assert.ok(other.url.startsWith("https://feeds.example.com/"), "an override is still honoured");
+    assert.equal(other.auth, null, "the token never goes to a host other than api.github.com");
   });
   await test("feed: schema, age and runId are checked", () => {
     const base = { schema: 1, generatedAt: NOW.toISOString(), runId: "2026-12-07", events: [] };

@@ -238,27 +238,27 @@ async function main() {
     await assert.rejects(() => reviewApi.overview("key-123"), /Could not reach the server.*Nothing was changed/);
   });
 
-  await ok("W7 what the owner has and has not approved (go-live 19 Dec 2026)", () => {
-    // 1. NOT approved yet: the booking-form line and its privacy paragraph. One build switch, not set by the deploy.
-    //    Every workflow, the build configuration, the scripts and any environment file kept in the repo.
+  await ok("W7 what the owner has approved (go-live 19 Dec 2026; booking-form line 19 Dec 16:24)", () => {
+    // 1. Approved 19 Dec 2026: the booking-form line and its privacy paragraph. Set together, in the live
+    //    website build and the Worker, and nowhere else (no preview build or other workflow).
     const workflows = readdirSync(join(root, ".github/workflows")).filter((name) => /\.ya?ml$/.test(name)).map((name) => `.github/workflows/${name}`);
     assert.ok(workflows.includes(".github/workflows/deploy-pages.yml") && workflows.includes(".github/workflows/deploy-worker.yml"));
+    assert.match(read(".github/workflows/deploy-pages.yml"), /^\s*export NEXT_PUBLIC_REVIEW_NOTICE="1"$/m, "built into the live website");
     const envFiles = readdirSync(root).filter((name) => /^\.env/.test(name));
-    for (const file of [...workflows, "package.json", ...["next.config.ts", "next.config.mjs", "next.config.js"].filter((name) => existsSync(join(root, name))), ...envFiles]) {
-      assert.ok(!read(file).includes("NEXT_PUBLIC_REVIEW_NOTICE"), `${file} must not switch the booking-form line on without the owner's approval`);
-      assert.ok(!read(file).includes("REVIEW_NOTICE_SITE_LIVE"), `${file} must not tell the Worker the line is on the website`);
+    for (const file of [...workflows.filter((name) => name !== ".github/workflows/deploy-pages.yml"), "package.json", ...["next.config.ts", "next.config.mjs", "next.config.js"].filter((name) => existsSync(join(root, name))), ...envFiles]) {
+      assert.ok(!read(file).includes("NEXT_PUBLIC_REVIEW_NOTICE"), `${file}: the line is switched on in the live website build only`);
+      assert.ok(!read(file).includes("REVIEW_NOTICE_SITE_LIVE"), `${file}: the Worker's switch lives in wrangler.toml only`);
     }
-    //    The Worker's side of the same switch: mentioned in wrangler.toml only as a commented-out line.
+    //    The Worker's side of the same switch.
     const wrangler = read("workers/addresses/wrangler.toml");
-    assert.ok(wrangler.includes("# REVIEW_NOTICE_SITE_LIVE"), "documented");
-    assert.ok(!/^\s*REVIEW_NOTICE_SITE_LIVE\s*=/m.test(wrangler), "and not set");
+    assert.match(wrangler, /^REVIEW_NOTICE_SITE_LIVE = "1"$/m, "the Worker knows the line is on the website");
     assert.match(read("workers/addresses/src/review-sequence-routes.ts"), /reviewNoticeOnWebsite\(env\) && settings\.bookingNotice\.enabled/, "the public answer needs both the website and the owner's switch");
     const notice = read("src/components/ReviewRequestNotice.tsx");
     assert.match(notice, /if \(!reviewNoticeBuildEnabled\(\)\) return;/, "the line asks nothing unless built in");
     assert.match(notice, /if \(!config\) return null;/, "and shows nothing unless the owner has it on");
     assert.ok(!notice.includes("quote-secondary"), "wording uses the terms tick box's text style, readable on every surface");
-    // 2. The privacy page: untouched text file, paragraph gated by the same switch.
-    assert.ok(!/review request/i.test(read("src/lib/privacy.ts")), "privacy.ts is unchanged until go-live");
+    // 2. The privacy page: paragraph gated by the same switch, and the page dated for it.
+    assert.match(read("src/lib/privacy.ts"), /PRIVACY_LAST_UPDATED = "19 December 2026"/, "privacy page dated for the review paragraph");
     const privacyPage = read("src/app/privacy/page.tsx");
     assert.match(privacyPage, /REVIEW_REQUESTS_PRIVACY_LIVE \? \[\.\.\.PRIVACY_SECTIONS, \.\.\.REVIEW_REQUESTS_PRIVACY_SECTIONS\] : PRIVACY_SECTIONS/);
     assert.match(read("src/lib/privacy-review-requests.ts"), /process\.env\.NEXT_PUBLIC_REVIEW_NOTICE === "1"/);
@@ -303,13 +303,40 @@ async function main() {
     }
   });
 
-  await ok("W9 both booking forms carry the line beside the marketing tick box", () => {
+  await ok("W9 every booking form carries the line (owner, 19 Dec 2026: all applicable forms)", () => {
     const quoteCard = read("src/components/QuoteCard.tsx");
     assert.match(quoteCard, /<MarketingOptIn checked=\{marketingOptIn\} onCheckedChange=\{setMarketingOptIn\} \/>\s*\)\}\s*\{isTooSoonCheckout \? null : <ReviewRequestNotice \/>\}/);
     assert.equal(quoteCard.split("noteReviewNotice(").length - 1, 2, "recorded on the pay path and the request path");
     const tourForm = read("src/components/TourBookingForm.tsx");
     assert.equal(tourForm.split("<ReviewRequestNotice />").length - 1, 2, "WhatsApp and email versions of the tour form");
     assert.equal(tourForm.split("noteReviewNotice(").length - 1, 1);
+    // The return booking page (/book/?returnOffer=) is the main booking form (QuoteCard), so it carries the line.
+    assert.match(read("src/app/book/ReturnOfferBookClient.tsx"), /<QuoteCard/);
+    // The two quotation booking pages: the line under the Terms tick, recorded before payment starts.
+    for (const rel of ["src/app/book-quote/BookQuoteCustomerClient.tsx", "src/app/personal-quote/PersonalQuoteCustomerClient.tsx"]) {
+      const page = read(rel);
+      assert.equal(page.split("<ReviewRequestNotice />").length - 1, 1, rel);
+      assert.equal(page.split("noteReviewNotice(customerEmail, mobileNumber)").length - 1, 1, rel);
+      assert.ok(page.indexOf("noteReviewNotice(") < page.indexOf("createPaymentCheckout({"), `${rel}: noted before payment starts`);
+    }
+    // The choice also travels INSIDE the booking each form sends, so the server records a "No thanks"
+    // even if the page's own background save fails (owner, 19 Dec 2026).
+    assert.match(read("src/components/QuoteCard.tsx"), /\.\.\.buildMarketingOptInFields\(marketingOptIn\),\s*\.\.\.reviewNoticeFields\(\),/);
+    assert.match(read("src/components/TourBookingForm.tsx"), /\.\.\.buildMarketingOptInFields\(marketingOptIn\),\s*\.\.\.reviewNoticeFields\(\),/);
+    for (const rel of ["src/app/book-quote/BookQuoteCustomerClient.tsx", "src/app/personal-quote/PersonalQuoteCustomerClient.tsx"]) {
+      assert.ok(read(rel).includes("booking: { ...booking, ...reviewNoticeFields() },"), `${rel}: sent with the checkout`);
+    }
+    const worker = read("workers/addresses/src/index.ts");
+    assert.match(worker, /const reviewNoticeChoice = \(body\.booking as Record<string, unknown> \| undefined\)\?\.reviewNotice;/, "read from the checkout's booking");
+    assert.equal(worker.split("await recordBookingReviewNotice(").length - 1, 2, "recorded on the checkout and on the booking request");
+    assert.match(worker, /retryQueuedBookingReviewNotices\(env\)/, "queued choices retried hourly");
+    // The classic bookings card says why a request was deliberately not sent, instead of "Failed".
+    assert.match(read("src/components/OwnerPaidBookingsPanel.tsx"), /if \(status === "failed" && lastError\?\.startsWith\("Not sent:"\)\) return lastError;/);
+    assert.match(read("workers/addresses/src/review-request-handlers.ts"), /REVIEW_OPTED_OUT_NOTE = "Not sent:/);
+    // Every page with the Terms tick box has the line too.
+    for (const rel of ["src/components/QuoteCard.tsx", "src/components/TourBookingForm.tsx", "src/app/book-quote/BookQuoteCustomerClient.tsx", "src/app/personal-quote/PersonalQuoteCustomerClient.tsx"]) {
+      assert.ok(read(rel).includes("<ReviewRequestNotice />") && read(rel).includes("<BookingTermsConsent"), rel);
+    }
   });
 
   await ok("W10 the WhatsApp banner picture exists and is the size WhatsApp expects", () => {

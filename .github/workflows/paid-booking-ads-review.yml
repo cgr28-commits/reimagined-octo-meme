@@ -1,6 +1,7 @@
 name: Paid booking Ads upload checks
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'shared/google-ads-click-conversions.ts'
       - 'workers/addresses/**'
@@ -16,6 +17,7 @@ concurrency:
 jobs:
   upload-regressions:
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

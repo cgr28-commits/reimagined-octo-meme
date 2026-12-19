@@ -104,7 +104,7 @@ function booking(overrides: Partial<PaidBookingRecord> = {}): PaidBookingRecord 
     cashBalanceDue: 0,
     paymentMethod: "DEPOSIT_CARD_BALANCE",
     cardBalance: { status: "scheduled", depositPercentUsed: 20, balanceAtBookingGbp: 225 },
-    customerName: "Sam Rudd",
+    customerName: "Morgan Example",
     customerEmail: "sam@example.com",
     mobileNumber: "07700900000",
     tripLabel: "Airport drop-off",
@@ -140,7 +140,7 @@ async function main() {
 
   // ── Emails ──
   const receipt = {
-    customerName: "Sam Rudd",
+    customerName: "Morgan Example",
     customerEmail: "sam@example.com",
     mobileNumber: "07700900000",
     tripLabel: "Airport drop-off",

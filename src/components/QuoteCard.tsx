@@ -29,7 +29,7 @@ import {
 import BookingTermsConsent from "@/components/BookingTermsConsent";
 import MarketingOptIn from "@/components/MarketingOptIn";
 import ReviewRequestNotice from "@/components/ReviewRequestNotice";
-import { noteReviewNotice } from "@/lib/review-link-api";
+import { noteReviewNotice, reviewNoticeFields } from "@/lib/review-link-api";
 import { HEARD_ABOUT_OPTIONS } from "../../shared/heard-about";
 import {
   BookingErrorHelpCluster,
@@ -4921,6 +4921,7 @@ function QuoteCard({
       termsVersion: TERMS_LAST_UPDATED,
       cancellationPolicyVersion: CANCELLATION_POLICY_VERSION,
       ...buildMarketingOptInFields(marketingOptIn),
+      ...reviewNoticeFields(),
       ...(heardAbout ? { heardAbout } : {}),
     };
   }

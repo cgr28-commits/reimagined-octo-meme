@@ -455,15 +455,15 @@ async function main() {
       await page.getByLabel("Passenger name").fill("Manual Name");
       await page.getByTestId("harness-job-button").click();
       await page.waitForFunction(() => (document.querySelector("textarea") as HTMLTextAreaElement).value !== "Manual Name");
-      assert.equal(await page.getByLabel("Passenger name").inputValue(), "Mrs Aoife Gallagher", "prefilled from booking");
+      assert.equal(await page.getByLabel("Passenger name").inputValue(), "Mrs Casey Example", "prefilled from booking");
       assert.match((await page.getByTestId("name-board-status").textContent()) ?? "", /filled in from the booking/);
-      await page.getByLabel("Passenger name").fill("Aoife Gallagher\nHoliday Group");
+      await page.getByLabel("Passenger name").fill("Casey Example\nHoliday Group");
       await page.getByRole("button", { name: "Display Name Board" }).click();
-      assert.equal(await page.getByTestId("name-board-name").textContent(), "Aoife Gallagher\nHoliday Group", "driver edit wins");
+      assert.equal(await page.getByTestId("name-board-name").textContent(), "Casey Example\nHoliday Group", "driver edit wins");
       await page.getByRole("button", { name: "Exit name board and return to editing" }).click();
       await page.getByTestId("harness-job-button").click();
-      await page.waitForFunction(() => (document.querySelector("textarea") as HTMLTextAreaElement).value === "Mrs Aoife Gallagher");
-      assert.equal(await page.getByLabel("Passenger name").inputValue(), "Mrs Aoife Gallagher", "tapping the booking again re-applies its name");
+      await page.waitForFunction(() => (document.querySelector("textarea") as HTMLTextAreaElement).value === "Mrs Casey Example");
+      assert.equal(await page.getByLabel("Passenger name").inputValue(), "Mrs Casey Example", "tapping the booking again re-applies its name");
       await context.close();
     }
     ok("booking name fills the input, driver can edit or type manually, re-tap re-applies");

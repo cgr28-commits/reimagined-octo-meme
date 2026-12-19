@@ -3,7 +3,7 @@
  * booking check uses: the short-notice lead time, and overnight (when the owner can't
  * confirm an early short-notice pickup in time). Used so the chat says the real earliest
  * time straight away, instead of letting the customer guess later times one by one
- * (Aaron's chat, 11 Dec 2026: "now" → 02:10 → 02:12 → 02:14 → "earliest is 07:30").
+ * (a late-night WhatsApp chat in December 2026: "now" → 02:10 → 02:12 → 02:14 → "earliest is 07:30").
  */
 import { isBelowMinimumShortNoticeLead, isWithinMinimumBookingNotice } from "./booking-notice";
 import { isPickupTooSoonForOwnerOvernight } from "./owner-quiet-hours";

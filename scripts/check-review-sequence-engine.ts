@@ -78,10 +78,16 @@ import { EmailIndex } from "../workers/addresses/src/email-index-do";
 import { handleResendEmailEvents, runEmailCentreSweep, sendCentralEmail, type EmailCentreDeps } from "../workers/addresses/src/email-centre";
 import { emailStillRelevant } from "../workers/addresses/src/email-centre-wiring";
 import { unsubscribeMarketingEmail } from "../workers/addresses/src/marketing-store";
-import { REVIEW_STOPPED_NOTE, handleReviewRequestSendRequest, processDueReviewRequests } from "../workers/addresses/src/review-request-handlers";
+import { REVIEW_OPTED_OUT_NOTE, REVIEW_STOPPED_NOTE, handleReviewRequestSendRequest, processDueReviewRequests } from "../workers/addresses/src/review-request-handlers";
 import { ReviewSequences } from "../workers/addresses/src/review-sequence-do";
 import {
+  REVIEW_NOTICE_RETRY_PREFIX,
+  REVIEW_OPTOUT_PENDING_PREFIX,
   REVIEW_START_RETRY_PREFIX,
+  legacyReviewGuards,
+  recordBookingReviewNotice,
+  retryQueuedBookingReviewNotices,
+  reviewRequestsBlockedForCustomer,
   forgetReviewSettingsMemo,
   handleReviewWhatsAppReply,
   processDueReviewStages,
@@ -3158,6 +3164,28 @@ async function main() {
         assert.equal((await processDueReviewRequests(env)).sent, 0);
         assert.equal(customerEmailsTo("undated@example.com"), 0, "dated by when its request was first scheduled, which was before the stop");
       }
+      // --- M. (Owner, 19 Dec 2026) "No thanks" sent inside a booking, in today's single-request mode:
+      //        no review email, no review WhatsApp, the booking says why, and the button refuses too. ---
+      {
+        legacyEmails.length = 0;
+        const w = makeWorld({ liveTypes: "" });
+        const env = useWorld(w);
+        assert.equal(await recordBookingReviewNotice(w.env, { email: "nothanks-today@example.com", mobile: "07700 900961", notice: "no_thanks" }), "recorded");
+        const j = await completedAndDue(w, env, { customerEmail: "nothanks-today@example.com", customerMobile: "07700 900961" });
+        await completedAndDue(w, env, { customerEmail: "asked-today@example.com", customerMobile: "07700 900962" });
+        const run = await processDueReviewRequests(env);
+        assert.equal(run.sent, 1, JSON.stringify(run));
+        assert.equal(customerEmailsTo("nothanks-today@example.com"), 0, "no review email");
+        assert.equal(w.whatsapps.filter((m) => m.to === "447700900961").length, 0, "no review WhatsApp");
+        assert.equal(customerEmailsTo("asked-today@example.com"), 1, "everyone else as today");
+        const after = (await getTrackingJob(kv(w), j.token))!;
+        assert.equal(after.reviewRequestLastError, REVIEW_OPTED_OUT_NOTE, "the booking says why, for the dashboard");
+        assert.ok(after.reviewRequestFailedAt && !after.reviewRequestSentAt);
+        assert.equal((await processDueReviewRequests(env)).sent, 0, "and later runs send nothing either");
+        const byHand = await manualSend(env, j.token);
+        assert.equal(byHand.status, 400, "the Send review request button refuses");
+        assert.equal(customerEmailsTo("nothanks-today@example.com"), 0);
+      }
       // --- I. (Third review, follow-up) Other things that can happen to a booking during the same
       //        run: it is reopened (by the real reopen), its status moves on, it is completed again,
       //        or it is handed to the staged sequence. The note is not written over any of them. ---
@@ -3794,6 +3822,111 @@ async function main() {
       await handleReviewWhatsAppReply(w.env, "447700900933", "START", w.deps);
       const byMobile = await reviewDo<Record<string, string | null>>(w.env, "contacts", { keys: await reviewContactKeys("", "07700 900933") });
       assert.ok(byMobile.optedOutAt, "the stop link stands after START");
+    }
+  });
+
+  await ok("E37 a \"No thanks\" sent inside the booking: both channels, every reminder, never lost, never blocking", async () => {
+    {
+      // Recorded with the booking: the customer is not asked by email or WhatsApp, by today's single
+      // request or by the sequence, and a running sequence loses its reminders.
+      const w = makeWorld();
+      await settings(w, { cooldownDays: 0 });
+      at("2027-06-01T09:00:00Z");
+      // A sequence already running for this customer from an earlier booking, reminders waiting.
+      await showNotice(w, "both@example.com", "07700 900951");
+      const earlier = job({ customerEmail: "both@example.com", customerMobile: "07700 900951" });
+      assert.deepEqual(await complete(w, earlier), { started: true });
+      at("2027-06-01T12:00:30Z");
+      await tick(w);
+      assert.equal(w.emails.length, 1, "the initial request went");
+      // The next booking carries "No thanks".
+      assert.equal(await recordBookingReviewNotice(w.env, { email: "both@example.com", mobile: "07700 900951", notice: "no_thanks" }), "recorded");
+      const running = (await seqOf(w, earlier.paymentReference!)).seq!;
+      assert.equal(running.status, "ended", "the running sequence stops: no further reminder");
+      for (const day of ["2027-06-04T10:00:00Z", "2027-06-08T10:00:00Z", "2027-06-12T10:00:00Z"]) {
+        at(day);
+        await tick(w);
+      }
+      assert.deepEqual([w.emails.length, w.whatsapps.length], [1, 0], "no WhatsApp reminder and no final email");
+      // By email alone, and by mobile alone: both are covered.
+      const guards = await legacyReviewGuards(w.env);
+      assert.equal(guards.storeInUse, true, "today's sender asks the stop list");
+      assert.equal(await reviewRequestsBlockedForCustomer(w.env, "both@example.com", "", guards), true, "email blocked");
+      assert.equal(await reviewRequestsBlockedForCustomer(w.env, "", "+44 7700 900951", guards), true, "WhatsApp number blocked");
+      assert.equal(await reviewRequestsBlockedForCustomer(w.env, "someone-else@example.com", "07700 900952", guards), false);
+      at("2027-06-20T10:00:00Z");
+      assert.deepEqual(await complete(w, job({ customerEmail: "both@example.com", customerMobile: "07700 900951" })), { started: false, reason: "opted_out" });
+      assert.deepEqual(await complete(w, job({ customerEmail: "new-address@example.com", customerMobile: "07700 900951" })), { started: false, reason: "opted_out" }, "a later booking with only the same mobile");
+      // "shown" is recorded as shown, not as an opt-out.
+      assert.equal(await recordBookingReviewNotice(w.env, { email: "fine@example.com", mobile: "", notice: "shown" }), "recorded");
+      assert.equal(await reviewRequestsBlockedForCustomer(w.env, "fine@example.com", "", guards), false);
+    }
+    {
+      // The store cannot record it at booking time (owner, 19 Dec 2026: "the customer must never receive
+      // a review request because of a technical failure"). The booking is not held up; a pending
+      // opt-out with NO expiry blocks every send path until the record is made, however long it takes.
+      const w = makeWorld();
+      await settings(w, { cooldownDays: 0 });
+      at("2027-07-01T09:00:00Z");
+      // A sequence already running for this customer, reminders on.
+      await showNotice(w, "queued@example.com", "07700 900953");
+      const earlier = job({ customerEmail: "queued@example.com", customerMobile: "07700 900953" });
+      assert.deepEqual(await complete(w, earlier), { started: true });
+      at("2027-07-01T12:00:30Z");
+      await tick(w);
+      assert.equal(w.emails.length, 1);
+      // From now on the store refuses to record anything (it can still be read).
+      const ns = w.env.REVIEW_SEQUENCES as unknown as { get: (id: string) => { fetch: (url: string, init?: RequestInit) => Promise<Response> } };
+      const realGet = ns.get.bind(ns);
+      let down = true;
+      ns.get = (id: string) => {
+        const stub = realGet(id);
+        return { fetch: async (url: string, init?: RequestInit) => { if (down && String(url).endsWith("/contact-event")) throw new Error("Durable Object is overloaded"); return stub.fetch(url, init); } };
+      };
+      const puts: Array<[string, unknown]> = [];
+      const realPut = w.store.put.bind(w.store);
+      w.store.put = (async (key: string, value: string, options?: unknown) => { puts.push([key, options]); return realPut(key, value); }) as typeof w.store.put;
+      assert.equal(await recordBookingReviewNotice(w.env, { email: "queued@example.com", mobile: "07700 900953", notice: "no_thanks" }), "queued", "returns normally: the booking goes on");
+      const pending = puts.filter(([k]) => k.startsWith(REVIEW_OPTOUT_PENDING_PREFIX));
+      assert.equal(pending.length, 2, "one pending marker for the email address, one for the mobile");
+      assert.ok(pending.every(([, options]) => options === undefined), "with no expiry");
+      for (const [k] of pending) {
+        const raw = String(w.store.map.get(k));
+        assert.ok(!raw.includes("queued@example.com") && !raw.includes("900953"), "no address or number stored");
+      }
+      // Blocked everywhere while pending: today's sender and its button (by email or by mobile alone),
+      // a new sequence, and the running sequence's WhatsApp reminder and final email.
+      const guards = await legacyReviewGuards(w.env);
+      assert.equal(await reviewRequestsBlockedForCustomer(w.env, "queued@example.com", "", guards), true);
+      assert.equal(await reviewRequestsBlockedForCustomer(w.env, "", "07700 900953", { storeInUse: false, notBeforeMs: null }), true, "even before the stop list is in use");
+      for (const day of ["2027-07-04T10:00:00Z", "2027-07-08T10:00:00Z", "2027-07-12T10:00:00Z"]) {
+        at(day);
+        await tick(w);
+      }
+      assert.deepEqual([w.emails.length, w.whatsapps.length], [1, 0], "no WhatsApp reminder, no final email");
+      assert.deepEqual(await complete(w, job({ customerEmail: "queued@example.com", customerMobile: "07700 900953" })), { started: false, reason: "opted_out" });
+      // Still failing a month later, long after any 14-day window: still blocked, still waiting.
+      at("2027-08-05T10:00:00Z");
+      assert.equal((await retryQueuedBookingReviewNotices(w.env)).recorded, 0);
+      assert.equal(await reviewRequestsBlockedForCustomer(w.env, "queued@example.com", "", guards), true, "blocked 35 days later");
+      assert.deepEqual(await complete(w, job({ customerEmail: "queued@example.com", customerMobile: "07700 900953" })), { started: false, reason: "opted_out" });
+      // The store recovers: recorded, the markers go, and the customer stays opted out.
+      down = false;
+      assert.equal((await retryQueuedBookingReviewNotices(w.env)).waiting, 0);
+      assert.equal([...w.store.map.keys()].filter((k) => k.startsWith(REVIEW_OPTOUT_PENDING_PREFIX)).length, 0, "markers removed once recorded");
+      const facts = await reviewDo<Record<string, string | null>>(w.env, "contacts", { keys: await reviewContactKeys("queued@example.com", "07700 900953") });
+      assert.ok(facts.optedOutAt, "now in the store itself");
+      assert.equal(await reviewRequestsBlockedForCustomer(w.env, "queued@example.com", "", await legacyReviewGuards(w.env)), true);
+      assert.equal([...w.store.map.keys()].filter((k) => k.startsWith(REVIEW_NOTICE_RETRY_PREFIX)).length, 0);
+    }
+    {
+      // Nothing is recorded when the line is not on the website, or when the booking carries no choice.
+      const off = makeWorld({ noticeOnWebsite: false });
+      assert.equal(await recordBookingReviewNotice(off.env, { email: "a@example.com", notice: "no_thanks" }), "skipped");
+      const w = makeWorld();
+      assert.equal(await recordBookingReviewNotice(w.env, { email: "a@example.com", notice: undefined }), "skipped");
+      assert.equal(await recordBookingReviewNotice(w.env, { email: "a@example.com", notice: "yes please" }), "skipped");
+      assert.equal(await recordBookingReviewNotice(w.env, { email: "", mobile: "", notice: "no_thanks" }), "skipped");
     }
   });
 

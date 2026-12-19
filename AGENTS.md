@@ -31,6 +31,16 @@ Use the pull request as the shared record for every development session in this 
   deployments triggered by merging. A review comment or passing check does not grant approval.
   Keep all existing hosting, SEO and other safeguards in force.
 
+## CI minutes (owner instruction, 19 Dec 2026)
+
+The heavy pull-request checks (the browser reviews, `check-scripts`, booking approval, release
+preflight and events checks) run only when a pull request is **ready for review**, and again on
+every push after that. They don't run on drafts. While a PR is a draft, run the targeted checks
+for what you changed locally. Before asking Colin to approve a merge, mark the PR ready for review
+and wait for the full checks; a draft can't be merged anyway. The customer-data guard and the small
+guard workflows still run on every draft push. To run `check-scripts` on a draft, use its "Run
+workflow" button.
+
 ## Customer data (owner instruction, 19 Dec 2026 — applies to every agent)
 
 This repository is public. Nothing that identifies a genuine customer may enter it, in any form.
