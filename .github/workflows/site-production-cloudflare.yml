@@ -74,7 +74,7 @@ jobs:
           COPY_AUTH: owner:${{ secrets.STAGING_OWNER_ACCESS_KEY }}
         run: |
           set -o pipefail
-          npm ci --ignore-scripts >/dev/null
+          npm ci --ignore-scripts >/dev/null && npm install --no-save --package-lock=false playwright@1.58.2 >/dev/null
           npx playwright install --with-deps chromium >/dev/null
           COPY_URL="$URL" node scripts/check-cloudflare-copy-browser.mjs | tee browser.txt
           { echo '```'; tail -12 browser.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

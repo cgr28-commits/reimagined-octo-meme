@@ -13,8 +13,6 @@ name: Website staging on Cloudflare (isolated account)
         description: "Also rehearse a rollback on staging (deploy B, roll back to A, check, restore)"
         type: boolean
         default: false
-  push:
-    branches: [claude/cloudflare-site-staging]
 
 permissions:
   contents: read
