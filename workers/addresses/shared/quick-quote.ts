@@ -106,6 +106,11 @@ export type QuickQuoteJourney = {
   expressDropOffFee?: number;
   /** Airport the optional Express Drop-Off relates to. */
   expressDropOffAirport?: "BFS" | "BHD" | null;
+  /**
+   * Quoted while the owner's "Always include Belfast airport access charges" switch was on:
+   * the access charge is part of the fare and the customer cannot remove it (owner, 19 Dec 2026).
+   */
+  terminalAccessIncluded?: true;
 };
 
 export type QuickQuoteRecord = {

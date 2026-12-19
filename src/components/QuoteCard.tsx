@@ -7329,7 +7329,8 @@ function QuoteCard({
         return <TerminalAccessOptions key={`${leg.leg}-${leg.airportCode}-${leg.service}`}
           leg={leg.leg} airportCode={leg.airportCode} service={leg.service}
           choice={included ? "meet-greet" : choice} onChange={change}
-          freeAvailable={true} meetGreetIncluded={included}
+          freeAvailable={publicPricing.terminalAccess.alwaysIncluded !== true} meetGreetIncluded={included}
+          terminalIncluded={publicPricing.terminalAccess.alwaysIncluded === true}
           terminalFee={leg.airportCode === "BFS" ? publicPricing.terminalAccess.bfsGbp : publicPricing.terminalAccess.bhdGbp}
           meetGreetFee={leg.airportCode === "BFS" ? publicPricing.meetGreet.bfsGbp : publicPricing.meetGreet.bhdGbp}
           meetGreetOfferedEarlier={leg.service === "pick-up" && offeredAtVehicleStep(airportVisitKey(leg))}
