@@ -305,6 +305,7 @@ export async function createPricedQuickQuote(
   // A short hold (e.g. 2 hours) is spelt out, so the customer knows to pay in time.
   const shortHold = record.expiresAt != null && Date.parse(record.expiresAt) - Date.now() <= 12 * 60 * 60 * 1000;
   const whatsappReply = buildQuickQuoteWhatsAppReply({
+    journey: record.journey,
     amountLabel: record.quotedAmountLabel,
     fareShare: eventFareShareLabel(record.quotedAmount, record.journey),
     bookingUrl,
