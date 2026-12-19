@@ -5,7 +5,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { useSearchParams } from "next/navigation";
 import BookingTermsConsent from "@/components/BookingTermsConsent";
 import ReviewRequestNotice from "@/components/ReviewRequestNotice";
-import { noteReviewNotice } from "@/lib/review-link-api";
+import { noteReviewNotice, reviewNoticeFields } from "@/lib/review-link-api";
 import FiniteOptionSelect, {
   ONLINE_PASSENGER_OPTIONS,
   PERSONAL_QUOTE_SUITCASE_OPTIONS,
@@ -491,7 +491,8 @@ function PersonalQuoteInner() {
         amount: isLive && livePayment ? livePayment.amount : paymentDisplay!.paymentAmount,
         description: `Personal quote ${quote.code}`,
         redirectUrl: buildPaymentRedirectUrl(returnToken),
-        booking,
+        // The review line's choice goes with the booking (see reviewNoticeFields).
+        booking: { ...booking, ...reviewNoticeFields() },
         personalQuoteCode: quote.code,
         expressDropOffSelected: expressSelection.eligible
           ? expressDropOffSelected

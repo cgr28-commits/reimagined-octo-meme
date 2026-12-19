@@ -94,9 +94,22 @@ export function setReviewNoticeState(id: string, next: { shown: boolean; noThank
 }
 
 /**
+ * The line's choice, to send INSIDE the booking: {} when the line was not on screen. The server
+ * records it with the booking, so a "No thanks" never depends on the background save below.
+ */
+export function reviewNoticeFields(): { reviewNotice?: "shown" | "no_thanks" } {
+  if (!reviewNoticeBuildEnabled()) return {};
+  const states = [...shownStates.values()].filter((state) => state.shown);
+  if (!states.length) return {};
+  return { reviewNotice: states.some((state) => state.noThanks) ? "no_thanks" : "shown" };
+}
+
+/**
  * Called when a customer confirms a booking. Records that they were shown the line (and whether
  * they ticked "No thanks"). Does nothing unless the line was actually on their screen. A "No
- * thanks" on any copy of the line counts. Never throws and never delays the booking.
+ * thanks" on any copy of the line counts. Never throws and never delays the booking. This is only
+ * the quick path: the same choice is sent inside the booking (reviewNoticeFields) and recorded by
+ * the server, which queues and retries it if its store is busy, so a failure here loses nothing.
  */
 export function noteReviewNotice(email: string | undefined, mobile: string | undefined): void {
   if (!reviewNoticeBuildEnabled()) return;

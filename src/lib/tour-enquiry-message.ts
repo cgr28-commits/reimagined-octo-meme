@@ -2,6 +2,8 @@ import { formatUkDate, formatUkSubmissionTime } from "@/lib/format-datetime";
 import { formatMarketingOptInLine } from "../../shared/marketing";
 
 export type TourEnquiryDetails = {
+  /** Google review line on the booking form: "shown", or "no_thanks" when the customer ticked No thanks. */
+  reviewNotice?: "shown" | "no_thanks";
   customerName: string;
   customerEmail: string;
   mobileNumber: string;

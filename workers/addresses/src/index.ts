@@ -434,7 +434,7 @@ export { SocialCentre } from "./social-centre-do";
 // Google review sequence (owner brief, 19 Dec 2026): sequence records, click tokens and stop lists.
 // Inert until the owner switches the sequence on in the dashboard; today's single request is unchanged.
 export { ReviewSequences } from "./review-sequence-do";
-import { processDueReviewStages, refreshReviewSequenceStatuses, runReviewDailyTasks } from "./review-sequence";
+import { processDueReviewStages, recordBookingReviewNotice, refreshReviewSequenceStatuses, retryQueuedBookingReviewNotices, runReviewDailyTasks } from "./review-sequence";
 import { handleReviewSequenceRequest, isReviewSequencePath } from "./review-sequence-routes";
 import { handleSocialCentreRoute, isSocialCentrePath } from "./social-centre";
 import { runSocialConnectionWatch, SOCIAL_WATCH_CRON } from "./social-connection-watch";
@@ -1602,6 +1602,7 @@ function parsePaidBookingDetails(body: Record<string, unknown>): PaidBookingDeta
     marketingOptIn: details.marketingOptIn === true ? true : undefined,
     marketingOptInAt: String(details.marketingOptInAt ?? "").trim() || undefined,
     marketingConsentVersion: String(details.marketingConsentVersion ?? "").trim() || undefined,
+    ...(details.reviewNotice === "shown" || details.reviewNotice === "no_thanks" ? { reviewNotice: details.reviewNotice as "shown" | "no_thanks" } : {}),
     ...(parseHeardAbout(details.heardAbout) ? { heardAbout: parseHeardAbout(details.heardAbout) } : {}),
     attribution: sanitizeAdsAttribution(details.attribution),
   };
@@ -2112,6 +2113,12 @@ async function handleBookingRequest(
     console.error("Quote session booked mark failed", error);
   }
 
+  // The review line's choice, carried inside the booking (never blocks or fails the booking).
+  await recordBookingReviewNotice(env, {
+    email: body.booking?.customerEmail ?? body.tour?.customerEmail,
+    mobile: body.booking?.mobileNumber ?? body.tour?.mobileNumber,
+    notice: body.booking?.reviewNotice ?? body.tour?.reviewNotice,
+  }).catch(() => undefined);
   await maybeRecordMarketingFromPayload(env.TRACKING_STORE, {
     email: body.booking?.customerEmail ?? body.tour?.customerEmail,
     name: customerName,
@@ -2403,6 +2410,11 @@ async function handlePaymentRequest(
     return json({ error: "Meet & Greet must be arranged separately for an existing fixed-price payment link." }, 400, origin);
   }
   let booking = parsePaidBookingDetails(body);
+  if (booking?.reviewNotice) {
+    // The review line's choice travels with the booking, so a "No thanks" is kept even if the page's
+    // own background save failed. Never blocks or fails the checkout (queued and retried if need be).
+    await recordBookingReviewNotice(env, { email: booking.customerEmail, mobile: booking.mobileNumber, notice: booking.reviewNotice }).catch(() => undefined);
+  }
   if (booking) {
     // Only the server may attach the charged optional-service snapshot.
     delete booking.meetGreetFeeGbp;
@@ -7987,6 +7999,10 @@ export default {
       if (result.updated) console.log("Review sequence status refresh", JSON.stringify(result));
     }).catch((error) => console.error("Review sequence status refresh failed", error)));
     ctx.waitUntil(runReviewDailyTasks(env, new Date(event.scheduledTime)).catch(() => undefined));
+    // Booking-form "No thanks" choices the review store could not take at booking time.
+    ctx.waitUntil(retryQueuedBookingReviewNotices(env).then((result) => {
+      if (result.recorded || result.waiting) console.log("Review notice retry", JSON.stringify(result));
+    }).catch(() => undefined));
 
     // ~1 hour before pickup: branded “Track Your Driver” reminder (once per job).
     ctx.waitUntil(

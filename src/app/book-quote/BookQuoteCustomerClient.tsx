@@ -8,7 +8,7 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import BookingTermsConsent from "@/components/BookingTermsConsent";
 import ReviewRequestNotice from "@/components/ReviewRequestNotice";
-import { noteReviewNotice } from "@/lib/review-link-api";
+import { noteReviewNotice, reviewNoticeFields } from "@/lib/review-link-api";
 import { CustomerSmartAvailabilityBlocked } from "@/components/CustomerSmartAvailabilityBlocked";
 import { OwnerNoAvailabilityBlocked } from "@/components/OwnerNoAvailabilityBlocked";
 import { isCustomerSmartAvailabilityBlockMessage } from "@/lib/customer-smart-availability-client";
@@ -462,7 +462,8 @@ function BookQuoteInner() {
         amount: displayPricing.totalGbp,
         description: `My Airport Taxi NI booking`,
         redirectUrl: buildPaymentRedirectUrl(returnToken),
-        booking,
+        // The review line's choice goes with the booking (see reviewNoticeFields).
+        booking: { ...booking, ...reviewNoticeFields() },
         quickQuoteId: quote.id,
         standardWebsiteAmount: displayPricing.transferFareGbp,
         expressDropOffSelected: expressSelection.eligible

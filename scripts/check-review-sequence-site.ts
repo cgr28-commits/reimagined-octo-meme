@@ -319,6 +319,17 @@ async function main() {
       assert.equal(page.split("noteReviewNotice(customerEmail, mobileNumber)").length - 1, 1, rel);
       assert.ok(page.indexOf("noteReviewNotice(") < page.indexOf("createPaymentCheckout({"), `${rel}: noted before payment starts`);
     }
+    // The choice also travels INSIDE the booking each form sends, so the server records a "No thanks"
+    // even if the page's own background save fails (owner, 19 Dec 2026).
+    assert.match(read("src/components/QuoteCard.tsx"), /\.\.\.buildMarketingOptInFields\(marketingOptIn\),\s*\.\.\.reviewNoticeFields\(\),/);
+    assert.match(read("src/components/TourBookingForm.tsx"), /\.\.\.buildMarketingOptInFields\(marketingOptIn\),\s*\.\.\.reviewNoticeFields\(\),/);
+    for (const rel of ["src/app/book-quote/BookQuoteCustomerClient.tsx", "src/app/personal-quote/PersonalQuoteCustomerClient.tsx"]) {
+      assert.ok(read(rel).includes("booking: { ...booking, ...reviewNoticeFields() },"), `${rel}: sent with the checkout`);
+    }
+    const worker = read("workers/addresses/src/index.ts");
+    assert.match(worker, /reviewNotice: details\.reviewNotice/, "kept by the paid-booking parser");
+    assert.equal(worker.split("await recordBookingReviewNotice(").length - 1, 2, "recorded on the checkout and on the booking request");
+    assert.match(worker, /retryQueuedBookingReviewNotices\(env\)/, "queued choices retried hourly");
     // Every page with the Terms tick box has the line too.
     for (const rel of ["src/components/QuoteCard.tsx", "src/components/TourBookingForm.tsx", "src/app/book-quote/BookQuoteCustomerClient.tsx", "src/app/personal-quote/PersonalQuoteCustomerClient.tsx"]) {
       assert.ok(read(rel).includes("<ReviewRequestNotice />") && read(rel).includes("<BookingTermsConsent"), rel);

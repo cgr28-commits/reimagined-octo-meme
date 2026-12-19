@@ -1032,6 +1032,85 @@ export async function legacyReviewGuards(env: ReviewSequenceEnv): Promise<Legacy
   };
 }
 
+/** A booking-form record the Durable Object could not take at the time, waiting to be retried. */
+export const REVIEW_NOTICE_RETRY_PREFIX = "review:notice-retry:";
+const NOTICE_RETRY_SECONDS = 14 * 24 * 60 * 60;
+
+/** What the booking form's review line showed the customer, sent inside the booking itself. */
+export type BookingReviewNotice = "shown" | "no_thanks";
+
+export function parseBookingReviewNotice(value: unknown): BookingReviewNotice | undefined {
+  return value === "shown" || value === "no_thanks" ? value : undefined;
+}
+
+/**
+ * Records the review line's choice that arrived WITH a booking (paid checkout or booking request),
+ * so a customer's "No thanks" does not depend on the page's separate background save. Never throws
+ * and never holds up the booking: if the store cannot take it now, it is queued in KV and the
+ * hourly run retries it (for 14 days). A "No thanks" covers the customer's email address and
+ * mobile number together, so neither channel is used, for any request or reminder.
+ */
+export async function recordBookingReviewNotice(
+  env: ReviewSequenceEnv & { REVIEW_NOTICE_SITE_LIVE?: string },
+  input: { email?: string; mobile?: string; notice?: unknown },
+  nowIso = new Date().toISOString(),
+): Promise<"recorded" | "queued" | "skipped" | "lost"> {
+  const notice = parseBookingReviewNotice(input.notice);
+  if (!notice || env.REVIEW_NOTICE_SITE_LIVE?.trim() !== "1" || !env.REVIEW_SEQUENCES || !env.TRACKING_STORE) return "skipped";
+  let keys: string[];
+  try {
+    keys = await reviewContactKeys(input.email, input.mobile);
+  } catch (error) {
+    logError("review_notice_keys_failed", error);
+    return "skipped";
+  }
+  if (!keys.length) return "skipped";
+  const event: ContactEventInput = notice === "no_thanks" ? { keys, kind: "opted_out", source: "booking_form" } : { keys, kind: "notice" };
+  try {
+    // Today's sender then asks the stop list for this customer, whatever the switches say later.
+    if (notice === "no_thanks") await markReviewStoreInUse(env.TRACKING_STORE, nowIso);
+    await reviewDo(env, "contact-event", event);
+    return "recorded";
+  } catch (error) {
+    logError("review_notice_record_failed", error);
+    try {
+      const id = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
+      // Only the one-way keys are kept, never the address or number.
+      await env.TRACKING_STORE.put(`${REVIEW_NOTICE_RETRY_PREFIX}${id}`, JSON.stringify(event), { expirationTtl: NOTICE_RETRY_SECONDS });
+      return "queued";
+    } catch (queueError) {
+      console.error("REVIEW NOTICE NOT SAVED: a booking-form review choice could not be recorded or queued", queueError);
+      return "lost";
+    }
+  }
+}
+
+/** Hourly: records booking-form choices that were queued because the store could not take them. */
+export async function retryQueuedBookingReviewNotices(env: ReviewSequenceEnv): Promise<{ recorded: number; waiting: number }> {
+  const out = { recorded: 0, waiting: 0 };
+  if (!env.TRACKING_STORE || !env.REVIEW_SEQUENCES) return out;
+  try {
+    const { keys } = await env.TRACKING_STORE.list({ prefix: REVIEW_NOTICE_RETRY_PREFIX, limit: 100 });
+    for (const { name } of keys) {
+      const raw = await env.TRACKING_STORE.get(name);
+      if (!raw) continue;
+      try {
+        const event = JSON.parse(raw) as ContactEventInput;
+        if (event.kind === "opted_out") await markReviewStoreInUse(env.TRACKING_STORE, new Date().toISOString());
+        await reviewDo(env, "contact-event", event);
+        await env.TRACKING_STORE.delete(name);
+        out.recorded += 1;
+      } catch (error) {
+        logError("review_notice_retry_failed", error);
+        out.waiting += 1;
+      }
+    }
+  } catch (error) {
+    logError("review_notice_retry_list_failed", error);
+  }
+  return out;
+}
+
 /**
  * Has this customer said no to review requests (the booking-form line, a stop link, STOP, or the
  * owner's do-not-send list), or said they have already left a review? Used by today's sender too.
