@@ -56,7 +56,12 @@ const PROTECTED: Array<[string, string]> = [
   // drop-off, Dublin parking and tolls) passed to <QuoteVehicleCategories>, and on phones the included list,
   // Book with confidence and expected demand moved under the selected vehicle; waiting time moved into Book with confidence and the duplicate free-cancellation lines dropped there; the same on the desktop homepage (useDesktopWide). Wording and layout only: no
   // tracking, attribution, conversion, pricing, payment or golf changes; check-quote-confidence-inclusions asserts it.
-  ["src/components/QuoteCard.tsx", "51d8ebe1140afd74a333a17d9086d59c997cc90c07aede1f63816c29c2caab38"],
+  // Owner decision 19 Dec 2026 (Google review sequence, his option A: a review line with a "No thanks" box on
+  // the booking forms; not built into the site until he approves the wording, NEXT_PUBLIC_REVIEW_NOTICE): two
+  // imports, <ReviewRequestNotice /> under the marketing tick box, and two noteReviewNotice(...) calls that do
+  // nothing unless that line was on the customer's screen. No tracking, attribution, conversion, pricing,
+  // payment or golf changes; scripts/check-review-sequence-site.ts asserts the wiring.
+  ["src/components/QuoteCard.tsx", "7e25ebce842c2be4188f1bcb6c06ee76beaf7daf0c12d62b75b430a41e4ef8c9"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

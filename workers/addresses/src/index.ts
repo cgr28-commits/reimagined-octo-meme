@@ -431,6 +431,11 @@ export { ShortNoticeDecisionCoordinator } from "./short-notice-decision-coordina
 export { BookingReservations } from "./booking-reservations-do";
 // Social Media Centre Stage 2: owner-only drafts. Off unless SOCIAL_CENTRE_ENABLED = "1"; cannot publish.
 export { SocialCentre } from "./social-centre-do";
+// Google review sequence (owner brief, 19 Dec 2026): sequence records, click tokens and stop lists.
+// Inert until the owner switches the sequence on in the dashboard; today's single request is unchanged.
+export { ReviewSequences } from "./review-sequence-do";
+import { processDueReviewStages, refreshReviewSequenceStatuses, runReviewDailyTasks } from "./review-sequence";
+import { handleReviewSequenceRequest, isReviewSequencePath } from "./review-sequence-routes";
 import { handleSocialCentreRoute, isSocialCentrePath } from "./social-centre";
 import { runSocialConnectionWatch, SOCIAL_WATCH_CRON } from "./social-connection-watch";
 import { setShortNoticeDeadlineRunner } from "./short-notice-decision-coordinator";
@@ -822,6 +827,10 @@ type Env = {
   /** Social Media Centre (owner only, off unless "1"). Holds drafts; has no publishing code. */
   SOCIAL_CENTRE_ENABLED?: string;
   SOCIAL_CENTRE?: DurableObjectNamespace;
+  /** Google review sequence store (one Durable Object). Unused until the owner switches the sequence on. */
+  REVIEW_SEQUENCES?: DurableObjectNamespace;
+  /** "1" only when the website build shows the booking-form line (owner approval needed). Unset = off. */
+  REVIEW_NOTICE_SITE_LIVE?: string;
   RESEND_EMAIL_EVENTS_SECRET?: string;
   EMAIL_CENTRE_ALLOWLIST?: string;
   /** "1" turns on PUBLIC bespoke quote routes. Unset/anything else = off (default). */
@@ -5726,6 +5735,12 @@ export default {
       return handlePromoRequest(request, env, origin);
     }
 
+    // Google review sequence: tracked review links (public, token only) and the owner's Google reviews screen.
+    if (isReviewSequencePath(url.pathname)) {
+      const reviewSequenceResponse = await handleReviewSequenceRequest(request, env, origin, { emailDeps: emailCentreDeps(env) });
+      if (reviewSequenceResponse) return reviewSequenceResponse;
+    }
+
     // Christmas video viewing figures (anonymous counters + Owner Dashboard → Marketing).
     if (isChristmasVideoPath(url.pathname)) {
       return handleChristmasVideoRequest(request, env, origin);
@@ -7889,6 +7904,11 @@ export default {
       }).then(result => {
         if (result.checked) console.log("Guest Wi-Fi invitation cron", JSON.stringify(result));
       }).catch(error => console.error("Guest Wi-Fi invitation cron failed", error)));
+      // Google review sequence (owner switch, off by default): one settings read; nothing else unless
+      // the sequence is on. Each due stage is claimed before sending and rechecked against the booking.
+      ctx.waitUntil(processDueReviewStages(env, new Date(event.scheduledTime), { emailDeps: emailCentreDeps(env) }).then(result => {
+        if (result.checked || result.stopped) console.log("Review sequence cron", JSON.stringify(result));
+      }).catch(error => console.error("Review sequence cron failed", error)));
       ctx.waitUntil(processWhatsAppFollowUps(env, new Date(event.scheduledTime)).then(result => {
         if (result.sent) console.log("WhatsApp follow-up cron", JSON.stringify(result));
       }).catch(error => console.error("WhatsApp follow-up cron failed", error)));
@@ -7961,6 +7981,12 @@ export default {
         }
       }),
     );
+    // Google review sequence (off by default): delivery news for its emails; once a day, housekeeping
+    // and Google's own review count from the figure the website badge already fetched. No-ops until used.
+    ctx.waitUntil(refreshReviewSequenceStatuses(env, { emailDeps: emailCentreDeps(env) }).then((result) => {
+      if (result.updated) console.log("Review sequence status refresh", JSON.stringify(result));
+    }).catch((error) => console.error("Review sequence status refresh failed", error)));
+    ctx.waitUntil(runReviewDailyTasks(env, new Date(event.scheduledTime)).catch(() => undefined));
 
     // ~1 hour before pickup: branded “Track Your Driver” reminder (once per job).
     ctx.waitUntil(

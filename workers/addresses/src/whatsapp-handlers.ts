@@ -21,6 +21,8 @@
  */
 
 import { recordWhatsAppOptOutMessage } from "./tap-wifi-invite";
+import { handleReviewWhatsAppReply, recordReviewWhatsAppStatus } from "./review-sequence";
+import { emailCentreDeps } from "./email-centre-wiring";
 import { applyWhatsAppGolfRule } from "../shared/whatsapp-golf";
 import { handleWhatsAppPromoMessage, type WhatsAppPromoEnv } from "./whatsapp-promo";
 import {
@@ -653,6 +655,9 @@ export async function processWhatsAppWebhook(payload: unknown, env: WhatsAppEnv)
     await recordVoiceFollowUpStatus(store, { ...update, error: failure?.error }).catch((err) =>
       console.error(JSON.stringify({ event: "voice_followup_status_error", error: err instanceof Error ? err.message : String(err) })),
     );
+    // Google review reminders (staged sequence, off by default): delivered / read / failed for a
+    // reminder it sent. Any other message is ignored. Never throws.
+    await recordReviewWhatsAppStatus(env, update, failure, { emailDeps: emailCentreDeps(env as never) });
   }
 
   for (const failure of failures) {
@@ -917,6 +922,16 @@ async function handleInboundMessage(
     { from: "customer", text: message.text || describeNonTextWhatsAppMessage(message.type) },
     message.profileName,
   );
+  // Google review reminders (staged sequence, off by default): STOP ends them with one short
+  // confirmation, and a clear "done" records that a review was left. True only when the
+  // confirmation was sent here, so the same message is not answered twice. Never throws.
+  const freshEnoughToAnswer = !(message.timestamp && Date.now() / 1000 - message.timestamp > MAX_MESSAGE_AGE_SECONDS);
+  if (await handleReviewWhatsAppReply(env, message.from, message.text, { canReply: freshEnoughToAnswer })) {
+    // The confirmation answered it. The existing STOP marker and quote-reminder cancel still apply.
+    await recordWhatsAppOptOutMessage(store, message.from, message.text);
+    await cancelWhatsAppFollowUp(store, message.from);
+    return skip("review reminders stopped for this customer");
+  }
   if (env.WHATSAPP_BOT_ENABLED?.trim().toLowerCase() === "false") return skip("bot disabled");
   if (message.timestamp && Date.now() / 1000 - message.timestamp > MAX_MESSAGE_AGE_SECONDS) {
     return skip("message too old");
