@@ -561,6 +561,8 @@ async function main() {
   // journey as one customer, so a reused address would meet its own earlier page (run 18, 19 Dec). Calls with no
   // day get an address used nowhere else in the run. (The staging allowlist holds 80: a Worker setting is capped at 5 KB.)
   const usedNos = new Map(); // n → Set of days ("*" = any)
+  // How many plus-addresses the workflow allowed for this run (+wo1..+woN): 40 unless it says more.
+  const ADDRESSES = Math.max(40, Number(process.env.PREVIEW_TEST_ADDRESSES) || 40);
   const freshNo = (day = "*") => {
     const free = (n) => { const d = usedNos.get(n); return !d || (day !== "*" && !d.has("*") && !d.has(day)); };
     const pick = (n) => { if (!usedNos.has(n)) usedNos.set(n, new Set()); usedNos.get(n).add(day); return n; };
