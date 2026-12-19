@@ -16,13 +16,18 @@
  * sharing a reference from before are all protected by the backfill; and no route lookup is made while reservations
  * are off.
  *
+ * Review of #1246, round 2 (19 Dec 2026): a Driver-page move whose job record can't be saved still confirms the time
+ * the owner will drive (and he is told; saving again puts the record right); a move or a new reference whose second
+ * step misses the ledger is recovered from the job itself; and a new reference releases only this job's own entries
+ * under the old one, never another job's that shares it.
+ *
  * Real ledger class, in-memory KV, fictional jobs, no network.
  *
  * Run: npx tsx scripts/check-booking-job-ledger.ts
  */
 import assert from "node:assert/strict";
 import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
-import { reserveForCheckout } from "../workers/addresses/src/booking-reservations-wiring";
+import { reserveForCheckout, scheduledReconcile, setAlertHookForTests } from "../workers/addresses/src/booking-reservations-wiring";
 import { createBookingJobFromSubmission, handleBookingJobMarkPaidRequest } from "../workers/addresses/src/booking-job-handlers";
 import { getBookingJob } from "../workers/addresses/src/booking-job-store";
 import { handleDriverUpdateBookingRequest } from "../workers/addresses/src/driver-booking-handlers";
@@ -41,6 +46,10 @@ const ok = (name: string) => {
   passed++;
   console.log(`OK  ${name}`);
 };
+// The ledger reads Date.now(), so a hold lapsing an hour later can be tested.
+const realNow = Date.now.bind(Date);
+let shiftMs = 0;
+Date.now = () => realNow() + shiftMs;
 const ownerEmails: string[] = [];
 /** Route lookups attempted (Google place search, road router): none may be made while reservations are off. */
 let routeLookups = 0;
@@ -87,18 +96,22 @@ function ledgerNamespace() {
     },
   };
   const instance = new BookingReservations(state as never, {});
-  const ctl = { down: false };
+  /** `failOp`: ledger operations that fail as if the ledger had become unreachable part-way. */
+  const ctl = { down: false, failOp: null as null | ((op: string) => boolean) };
   const ns = {
     idFromName: (n: string) => n,
     get: () => ({
       fetch: async (url: string, init: RequestInit) => {
         if (ctl.down) throw new Error("Durable Object unreachable (simulated outage)");
+        if (ctl.failOp?.(String((JSON.parse(String(init.body)) as { op?: string }).op))) throw new Error("Durable Object unreachable (simulated, part-way)");
         return instance.fetch(new Request(url, init));
       },
     }),
   } as unknown as DurableObjectNamespace;
   return { ns, ctl, ledger: reservationLedger(ns) };
 }
+/** `failPut`: writes of matching keys fail (KV failing for a moment). */
+const kvCtl = { failPut: null as null | ((key: string) => boolean) };
 function memoryKv() {
   const data = new Map<string, string>();
   return {
@@ -109,6 +122,7 @@ function memoryKv() {
       return t === "json" ? JSON.parse(v) : v;
     },
     async put(key: string, value: string) {
+      if (kvCtl.failPut?.(key)) throw new Error("KV write failed (simulated)");
       data.set(key, value);
     },
     async delete(key: string) {
@@ -449,6 +463,131 @@ async function main() {
     assert.equal(routeLookups, 0, "no route lookup is made while reservations are off");
     assert.equal((await getBookingJob(t.kv, job.id))?.dropoffLabel, "Bangor Marina, Bangor BT20 5ED", "the job still follows its driver job");
     ok("12. with reservations off, marking a job paid and changing its address make no route lookup");
+  }
+
+  // ── 13. Moved on the Driver page, but the job record can't be saved: the time he will drive is confirmed ──────
+  {
+    const t = setup();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const job = await t.newJob("10:00");
+    assert.equal((await t.markPaid(job.id)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, job.id);
+    // The driver job saves at 15:00, but every write of the job record fails.
+    kvCtl.failPut = (key) => key === `booking-job:${job.id}`;
+    const res = await t.edit(leg.token, { tripTime: "15:00" });
+    kvCtl.failPut = null;
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.ok((res.json.warnings as string[] | undefined)?.includes("Booking job could not be updated"), "the response says the job record wasn't updated");
+    assert.equal((await findTrackingJobsByPaymentReference(t.kv, job.id))[0].tripTime, "15:00", "the driver job shows 15:00");
+    assert.equal((await getBookingJob(t.kv, job.id))?.tripTime, "10:00", "the job record is behind");
+    assert.deepEqual((await t.live(job.id)).map((r) => [r.stage, hhmm(r.startMs + 30 * 60_000)]), [["confirmed", "15:00"]], "the time he will drive is confirmed and the old one let go");
+    shiftMs += 60 * 60_000;
+    assert.equal(await t.rival("15:00"), false, "an hour later a 15:00 checkout is still refused");
+    assert.equal(await t.rival("10:00"), true, "10:00 is free");
+    shiftMs = 0;
+    assert.equal(alerts.length, 1, "the owner is told once");
+    assert.match(alerts[0], new RegExp(`^${job.id}: Booking jobs not updated after your move to 15:00 .*New time reserved; save it again on the Driver page\\.$`));
+    // Saving the driver job again, with nothing changed, puts the job record right.
+    const again = await t.edit(leg.token, { tripTime: "15:00" });
+    assert.equal(again.status, 200, JSON.stringify(again.json));
+    assert.equal(again.json.warnings, undefined);
+    assert.equal((await getBookingJob(t.kv, job.id))?.tripTime, "15:00", "the job record now shows 15:00");
+    assert.deepEqual((await t.live(job.id)).map((r) => [r.stage, hhmm(r.startMs + 30 * 60_000), r.conflict]), [["confirmed", "15:00", null]], "still one entry, nothing flagged");
+    assert.equal(alerts.length, 1);
+    // (b) The same while the ledger also drops before the reservation is moved: the move goes on the recovery list, and
+    // recovery holds the driver job's time (not the record's) until the job is saved again.
+    const D2 = DAY(31);
+    const job2 = await t.newJob("11:00", { tripDate: D2 });
+    assert.equal((await t.markPaid(job2.id)).status, 200);
+    const [leg2] = await findTrackingJobsByPaymentReference(t.kv, job2.id);
+    kvCtl.failPut = (key) => key === `booking-job:${job2.id}`;
+    t.ctl.failOp = (op) => op !== "hold";
+    const res2 = await t.edit(leg2.token, { tripTime: "16:00" });
+    kvCtl.failPut = null;
+    t.ctl.failOp = null;
+    assert.equal(res2.status, 200, JSON.stringify(res2.json));
+    assert.ok(await t.kv.get(`reservations:reconcile:${job2.id}`), "the move is on the recovery list");
+    shiftMs += 60 * 60_000; // the hold made before the move has lapsed
+    await scheduledReconcile(t.env as never, Date.now(), quiet);
+    assert.equal(await t.rival("16:00", D2), false, "the driver job's time stays held although the job record still shows 11:00");
+    assert.ok(await t.kv.get(`reservations:reconcile:${job2.id}`), "kept until the record is put right");
+    assert.equal(alerts.length, 2, `told once (when the record couldn't be saved): ${JSON.stringify(alerts)}`);
+    assert.match(alerts[1], new RegExp(`^${job2.id}: Booking jobs not updated after your move to 16:00 `));
+    const again2 = await t.edit(leg2.token, { tripTime: "16:00" });
+    assert.equal(again2.status, 200, JSON.stringify(again2.json));
+    await scheduledReconcile(t.env as never, Date.now(), quiet);
+    assert.equal(await t.kv.get(`reservations:reconcile:${job2.id}`), null, "recovered once saved again");
+    assert.equal((await getBookingJob(t.kv, job2.id))?.tripTime, "16:00");
+    assert.deepEqual((await t.live(job2.id)).map((r) => [r.stage, hhmm(r.startMs + 30 * 60_000), r.conflict]), [["confirmed", "16:00", null]]);
+    assert.equal(await t.rival("11:00", D2), true, "11:00 is free");
+    assert.equal(alerts.length, 2, "nothing else to tell him");
+    shiftMs = 0;
+    setAlertHookForTests(undefined);
+    ok("13. a Driver-page move whose job record can't be saved: the driver job's time is confirmed (not just held), the owner is told once, and saving again puts the record right (also when the move missed the ledger too)");
+  }
+
+  // ── 14. A move or a new reference whose second step misses the ledger is recovered from the job itself ─────────
+  {
+    const t = setup();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const marker = (ref: string) => t.kv.get(`reservations:reconcile:${ref}`);
+    // (a) Moved on the Driver page: the new time is held, then the ledger drops before the reservation is moved.
+    const job = await t.newJob("10:00");
+    assert.equal((await t.markPaid(job.id)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, job.id);
+    t.ctl.failOp = (op) => op !== "hold";
+    const res = await t.edit(leg.token, { tripTime: "15:00" });
+    t.ctl.failOp = null;
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, job.id))?.tripTime, "15:00");
+    assert.ok(await marker(job.id), "the move is on the recovery list");
+    await scheduledReconcile(t.env as never, Date.now(), quiet);
+    assert.equal(await marker(job.id), null, "recovered");
+    assert.deepEqual((await t.live(job.id)).map((r) => [r.stage, hhmm(r.startMs + 30 * 60_000), r.conflict]), [["confirmed", "15:00", null]], "the new time confirmed, the old one let go");
+    // (b) Marked paid again under a new reference: the ledger drops before its old entries are let go.
+    const job2 = await t.newJob("12:00");
+    assert.equal((await t.markPaid(job2.id)).status, 200);
+    t.ctl.failOp = (op) => op !== "hold";
+    const re = await t.markPaid(job2.id, { paymentReference: "RCPT-14" });
+    t.ctl.failOp = null;
+    assert.equal(re.status, 200, JSON.stringify(re.json));
+    assert.ok(await marker("RCPT-14"), "the new reference is on the recovery list");
+    await scheduledReconcile(t.env as never, Date.now(), quiet);
+    assert.equal(await marker("RCPT-14"), null, "recovered");
+    assert.equal((await t.live(job2.id)).length, 0, "the old reference holds nothing");
+    assert.deepEqual((await t.live("RCPT-14")).map((r) => [r.stage, hhmm(r.startMs + 30 * 60_000), r.conflict]), [["confirmed", "12:00", null]], "held under the new reference, nothing flagged");
+    shiftMs += 60 * 60_000;
+    assert.equal(await t.rival("15:00"), false);
+    assert.equal(await t.rival("12:00"), false);
+    assert.equal(await t.rival("10:00"), true, "the time moved away from is free");
+    shiftMs = 0;
+    assert.deepEqual(alerts, [], "no alert (no 'booking isn't recorded yet')");
+    setAlertHookForTests(undefined);
+    ok("14. a booking job's move, or its new reference, whose second step misses the ledger is recovered from the job itself: new time confirmed, old one let go, no wrong alert");
+  }
+
+  // ── 15. A new reference lets go of only this job's own entries under the old one ───────────────────────────────
+  {
+    const t = setup();
+    const a = await t.newJob("08:00");
+    const b = await t.newJob("19:00");
+    for (const j of [a, b]) await saveBookingJob(t.kv, { ...j, status: "paid", paymentReference: "CASH-OLD", paidAt: new Date().toISOString() });
+    const act = await handleReservationsActivation(
+      new Request("https://worker.example/owner/reservations/activation", { method: "POST", headers: { "X-Owner-Key": OWNER_KEY, "Content-Type": "application/json" }, body: JSON.stringify({ dryRun: false }) }),
+      t.env as never,
+    );
+    assert.equal(act.status, 200);
+    assert.deepEqual((await t.live("CASH-OLD")).map((r) => hhmm(r.startMs + 30 * 60_000)).sort(), ["08:00", "19:00"]);
+    // Job A is marked paid again under its own receipt number.
+    const res = await t.markPaid(a.id, { paymentReference: "RCPT-A" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.deepEqual((await t.live("CASH-OLD")).map((r) => hhmm(r.startMs + 30 * 60_000)), ["19:00"], "job B's time is still held under the shared reference");
+    assert.deepEqual((await t.live("RCPT-A")).map((r) => [hhmm(r.startMs + 30 * 60_000), r.conflict]), [["08:00", null]], "job A's time moved to its new reference");
+    assert.equal(await t.rival("19:00"), false, "a rival is refused for job B's time");
+    assert.equal(await t.rival("08:00"), false, "and for job A's");
+    ok("15. two jobs sharing a reference: marking one paid again under a new reference lets go of only its own entries; the other's time stays held");
   }
 
   console.log(`\nAll booking-job protection checks passed (${passed}). Fictional jobs; no network.`);
