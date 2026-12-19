@@ -19,6 +19,7 @@ import {
   type ExpressDropOffSelection,
 } from "./express-drop-off";
 import type { EmptyRunPriceSnapshot } from "./empty-run-record";
+import { formatQuoteBenefitLines, quoteBenefitsForQuotedJourney } from "./quote-benefits";
 
 /** Saloon / Estate public-style capacity (instant quote band). */
 export const QUICK_QUOTE_SALOON_MAX_PASSENGERS = INSTANT_QUOTE_MAX_PASSENGERS; // 4
@@ -257,20 +258,16 @@ export function formatQuickQuoteHeldUntil(expiresAt: string): string {
   return `${time} on ${day}`;
 }
 
-/** Only promise Belfast access when the priced record includes it. */
-export function airportQuoteBenefit(journey: Pick<QuickQuoteJourney, "airportCode" | "fromAirport" | "returnJourney" | "terminalAccessIncluded">): string {
-  const service = journey.returnJourney ? "pick-up and drop-off" : journey.fromAirport ? "pick-up" : "drop-off";
-  if (journey.airportCode === "DUB") {
-    return journey.fromAirport || journey.returnJourney
-      ? "Dublin Airport " + service + " included, with pick-up parking covered."
-      : "Dublin Airport drop-off included in your fare.";
-  }
-  if (!journey.terminalAccessIncluded || !["BFS", "BHD"].includes(journey.airportCode ?? "")) return "";
-  return "Terminal " + service + " included in your fare. No extra airport access fee.";
-}
-
+/**
+ * The WhatsApp reply the owner copies after making a Quick Quote (a manual quotation).
+ * With the quoted journey it lists the same "What's included" benefits as an automatic WhatsApp
+ * quote: shared/quote-benefits.ts is the one source for both (owner, 19 Dec 2026).
+ */
 export function buildQuickQuoteWhatsAppReply(input: {
+  /** The quoted journey: decides the benefits listed. Without it, no benefits are claimed. */
   journey?: QuickQuoteJourney;
+  /** For tests: when the quotation is made (decides whether free cancellation is still open). */
+  now?: Date;
   amountLabel: string;
   fareShare?: string | null;
   bookingUrl: string;
@@ -278,13 +275,15 @@ export function buildQuickQuoteWhatsAppReply(input: {
   /** Set for short holds (a few hours): the customer is told when the price goes. */
   heldUntil?: string | null;
 }): string {
-  const benefit = input.journey && airportQuoteBenefit(input.journey);
+  const included = input.journey
+    ? `*What's included:*\n${formatQuoteBenefitLines(quoteBenefitsForQuotedJourney(input.journey, input.now)).join("\n")}\n\n`
+    : "";
   const trip = input.eventName ? `your ${input.eventName} trip` : "this journey";
   const held = input.heldUntil ? `This price is held until ${formatQuickQuoteHeldUntil(input.heldUntil)}.\n\n` : "";
   return (
     `Hi, thanks for contacting My Airport Taxi NI.\n\n` +
     `Your fixed fare for ${trip} is ${input.amountLabel}.${input.fareShare ? ` ${input.fareShare}.` : ""}\n\n` +
-    (benefit ? `${benefit}\n\n` : "") +
+    included +
     held +
     `You can review the journey details, confirm your booking and pay securely here:\n\n` +
     `${input.bookingUrl}`

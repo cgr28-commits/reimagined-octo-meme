@@ -1,8 +1,12 @@
 /**
  * WhatsApp quotes (owner, 30 Oct 2026):
  * - Airport pickups show the 60-minute waiting time; other pickups show 10 minutes.
- *   Returns with one of each show both, labelled.
+ *   Returns with one of each show both, labelled by direction.
  * - Pickups less than 24 hours away get a 2-hour booking link; otherwise 24 hours.
+ *
+ * 19 Dec 2026: the wording and the choice of allowance now come from shared/quote-benefits.ts
+ * (scripts/check-quote-benefits.ts has the full set). The pickup and destination addresses are
+ * checked as well as the airport code and direction flags.
  *
  * Run: tsx scripts/check-whatsapp-waiting-and-short-notice.ts
  */
@@ -40,8 +44,22 @@ for (const journey of [toAirport, addressOnly]) {
   assert.doesNotMatch(benefits, /60 minutes|monitor your flight/, "non-airport pickup: no 60-minute line");
 }
 const both = buildWhatsAppBookingBenefits(returnTrip);
-assert.match(both, /Airport pickup: .*60 minutes/);
-assert.match(both, /Address pickup: 10 minutes/);
+assert.match(both, /Outward journey: 10 minutes' complimentary waiting at your pickup address/);
+assert.match(both, /Return journey: up to 60 minutes' complimentary waiting from landing/);
+
+// The addresses are checked too: flags that say "to the airport" cannot hide an airport pickup.
+const airportAddress = { ...toAirport, pickupAddress: "Belfast International Airport", dropoffAddress: "Belfast City Hall" };
+assert.equal(whatsAppPickupWaiting(airportAddress), "airport");
+assert.match(buildWhatsAppBookingBenefits(airportAddress), /60 minutes/);
+assert.doesNotMatch(buildWhatsAppBookingBenefits(airportAddress), /10 minutes/);
+assert.equal(whatsAppPickupWaiting({ pickupAddress: "Dublin Airport" }), "airport");
+assert.equal(whatsAppPickupWaiting({ pickupAddress: "BFS", dropoffAddress: "BHD", returnJourney: true }), "airport");
+// Terminal access is named only when it is in the fare, for the direction the fare was priced for.
+const withAccess = { terminalAccessIncluded: true };
+assert.match(buildWhatsAppBookingBenefits({ ...toAirport, ...withAccess }), /Terminal drop-off included – no additional airport access charges/);
+assert.match(buildWhatsAppBookingBenefits({ ...fromAirport, ...withAccess }), /Terminal pick-up included – no additional airport access charges/);
+assert.doesNotMatch(buildWhatsAppBookingBenefits(toAirport), /Terminal/, "switch off: nothing claimed");
+assert.doesNotMatch(buildWhatsAppBookingBenefits({ ...airportAddress, ...withAccess }), /Terminal/, "flags and addresses disagree: nothing claimed");
 
 for (const text of [
   buildWhatsAppQuoteReply({ amountLabel: "£40", bookingUrl: "https://x", journey: toAirport }),
@@ -83,12 +101,14 @@ assert.equal(resolveQuickQuoteTtlSeconds(soonBody), 2 * 60 * 60, "short-notice l
 const laterBody = whatsAppDraftToQuoteBody(later, now);
 assert.equal(resolveQuickQuoteTtlSeconds(laterBody), 24 * 60 * 60);
 
-const soonReply = buildWhatsAppQuoteReply({ amountLabel: "£40", bookingUrl: "https://x", journey: soon, linkHours: 2 });
+const soonReply = buildWhatsAppQuoteReply({ amountLabel: "£40", bookingUrl: "https://x", journey: soon, linkHours: 2, now });
 assert.match(soonReply, /link valid for 2 hours/);
 assert.match(soonReply, /less than 24 hours away/);
-const laterReply = buildWhatsAppQuoteReply({ amountLabel: "£40", bookingUrl: "https://x", journey: later, linkHours: 24 });
+assert.doesNotMatch(soonReply, /cancel/i, "12 hours away: free cancellation is no longer open, so it is not offered");
+const laterReply = buildWhatsAppQuoteReply({ amountLabel: "£40", bookingUrl: "https://x", journey: later, linkHours: 24, now });
 assert.match(laterReply, /link valid for 24 hours/);
 assert.doesNotMatch(laterReply, /less than 24 hours away/);
+assert.match(laterReply, /Free cancellation up to 24 hours before collection/);
 assert.match(
   buildWhatsAppQuoteReply({ amountLabel: "£40", bookingUrl: "https://x", journey: soon, linkHours: 2, requestOnly: true }),
   /confirm your booking shortly[\s\S]*link valid for 2 hours/,
@@ -99,11 +119,3 @@ assert.match(
 );
 
 console.log("PASS");
-
-const airportAddress = { ...toAirport, pickupAddress: "Belfast International Airport", dropoffAddress: "Belfast City Hall" };
-assert.match(buildWhatsAppBookingBenefits(airportAddress), /60 minutes/);
-assert.doesNotMatch(buildWhatsAppBookingBenefits(airportAddress), /10 minutes|Terminal pick-up/);
-assert.match(buildWhatsAppBookingBenefits({ ...airportAddress, terminalAccessIncluded: true }), /Terminal pick-up included/);
-assert.match(buildWhatsAppBookingBenefits({ ...toAirport, terminalAccessIncluded: true }), /Terminal drop-off included/);
-assert.equal(whatsAppPickupWaiting({ pickupAddress: "Dublin Airport" }), "airport");
-assert.equal(whatsAppPickupWaiting({ pickupAddress: "BFS", dropoffAddress: "BHD", returnJourney: true }), "airport");
