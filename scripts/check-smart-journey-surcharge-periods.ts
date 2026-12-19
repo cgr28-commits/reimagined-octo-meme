@@ -17,8 +17,9 @@
  *      the maximum discount, that maximum is exactly what sets the fare.
  *   2. Moved pickups: a pickup the match moves into another surcharge or toll period is never offered (review cases
  *      A and B); a move inside the same period still is; airport collections keep the landing time they were priced at.
- *   3. Out-of-date receipts: no offer unless the receipt comes from the owner's pricing as it is now; and (3b) the
- *      checkout pays an offer only with the receipt fare and pricing version it was worked out from.
+ *   3. Out-of-date receipts: no offer unless the receipt comes from the owner's pricing as it is now; (3b) the
+ *      checkout pays an offer only with the receipt fare and pricing version it was worked out from; and (3c) only at
+ *      the Smart Journey prices it was worked out from (price settings, per-drive prices, the pilot's extra costs).
  *   4. No stacking: never with a return-offer link (the return-offer page's offer request, the offer and the
  *      checkout; a stray link on any other page is ignored) or an Empty Run special price.
  *
@@ -30,7 +31,7 @@ import { BookingReservations } from "../workers/addresses/src/booking-reservatio
 import { straightLineMiles, type SjRouteProvider } from "../shared/smart-journey-core";
 import { signQuoteReceipt, verifyQuoteReceipt, type QuoteReceiptClaims } from "../workers/addresses/src/quote-receipt";
 import { decideSmartJourneyCheckout, findSmartJourneyOffer, movedPickupKeepsFare, setOffersSwitch, shownTransferGbp, signOffer, verifyOffer, type SjOfferClaims, type SjOfferRequest } from "../workers/addresses/src/smart-journey-offers";
-import { handleOwnerSmartJourney } from "../workers/addresses/src/smart-journey-handlers";
+import { handleOwnerSmartJourney, SJ_PRICING_KEY } from "../workers/addresses/src/smart-journey-handlers";
 import { PILOT_KEY } from "../workers/addresses/src/smart-journey-pilot";
 import { loadOwnerPricingOrDefault } from "../workers/addresses/src/owner-pricing-handlers";
 import { ownerPricingDefaults } from "../workers/addresses/src/owner-pricing-store";
@@ -595,6 +596,61 @@ async function main() {
     assert.equal(await outcome(v7.rc, fresh.offer!.token), "pricing_version", "and never with the old one");
     assertFloors("new offer after the surcharge", fc, recordOf(w, fc.id), 0);
     ok("3b. the checkout pays an offer only with the receipt fare it was made from: same pricing version, same normal fare and airport charges to the penny. An offer made before a surcharge was added is refused with the new receipt (it would be past the maximum discount); older offer tokens without a pricing version are refused; a new receipt with the same pricing and fare, signed a minute later, still pays");
+  }
+
+  // ── 3c. The checkout pays an offer only at the Smart Journey prices it was worked out from (review of #1244, round 3) ──
+  // An offer lasts 20 minutes. If the owner changes the Smart Journey prices meanwhile (price settings, a price for one
+  // drive, or the pilot's extra costs), the offer was worked out from prices that no longer apply: it is refused, and a
+  // new offer is worked out from the new prices.
+  {
+    const w = await world();
+    await w.emptyDrive(P.glengormley, P.collegeGreen, "2027-01-13", "10:45");
+    const { receipt, rc } = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00");
+    const newOffer = async () => {
+      const found = await offerFor(w, receipt, P.cityHall, P.collegeGreen);
+      assert.ok(found.offer, `offer expected (got ${found.reason})`);
+      return found.offer!.token;
+    };
+    const outcome = async (token: string) => {
+      const d = await decideSmartJourneyCheckout(w.env as never, { token, receipt: rc, nowMs: NOW.getTime() });
+      return d.ok ? "ok" : d.reason;
+    };
+    const ownerPrices = async (body: object) => {
+      const res = await w.owner("POST", "/owner/smart-journey/pricing", body);
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+    };
+    const first = await newOffer();
+    const fc = await claimsOf(first);
+    assert.deepEqual([fc.sjPricingVersion, fc.pilotExtraCostsGbp], [0, 0], "the offer carries the Smart Journey prices it was worked out from (none saved yet; no pilot extra costs)");
+    assert.equal(await outcome(first), "ok", "prices unchanged: payable");
+    // The owner raises the minimum contribution (the Smart Journey price settings).
+    await ownerPrices({ settings: { minimumContributionGbp: DEFAULT_SJ_PRICING_SETTINGS.minimumContributionGbp + 5 } });
+    assert.equal(await outcome(first), "sj_pricing_changed", "an offer made before a price-settings change is refused");
+    const second = await newOffer();
+    assert.equal(await outcome(second), "ok", "a new offer, worked out from the new settings, is payable");
+    // The owner sets a price for this one drive (tolls it adds).
+    await ownerPrices({ override: { driveKey: fc.driveKey, extraCostsGbp: 2 } });
+    assert.equal(await outcome(second), "sj_pricing_changed", "an offer made before a change to the drive's own price is refused");
+    const third = await newOffer();
+    assert.equal(await outcome(third), "ok");
+    // The pilot's extra costs change (owner's pilot settings).
+    await w.store.kv.put(PILOT_KEY, JSON.stringify({ enabled: true, extraCostsGbp: 3 }));
+    assert.equal(await outcome(third), "sj_pricing_changed", "an offer made before the pilot's extra costs changed is refused");
+    const fourth = await newOffer();
+    const c4 = await claimsOf(fourth);
+    assert.deepEqual([c4.sjPricingVersion > fc.sjPricingVersion, c4.pilotExtraCostsGbp], [true, 3]);
+    assert.equal(await outcome(fourth), "ok");
+    // An offer token made before this check (no Smart Journey prices in it), still unexpired: refused.
+    const { sjPricingVersion: _version, pilotExtraCostsGbp: _extra, ...older } = c4;
+    void _version;
+    void _extra;
+    assert.equal(await outcome(await signOffer(older as SjOfferClaims, SECRET)), "sj_pricing_changed", "an older offer token is refused, not accepted");
+    // The Smart Journey prices can't be read at payment: refused.
+    w.store.failing.add(SJ_PRICING_KEY);
+    assert.equal(await outcome(fourth), "sj_pricing_unreadable", "prices that can't be read refuse the offer");
+    w.store.failing.delete(SJ_PRICING_KEY);
+    assert.equal(await outcome(fourth), "ok", "readable again: payable");
+    ok("3c. the checkout pays an offer only at the Smart Journey prices it was worked out from: after the owner changes the price settings, a drive's own price or the pilot's extra costs, an offer made before is refused and a new one (from the new prices) is payable; older offer tokens without those prices, and prices that can't be read, are refused");
   }
 
   // ── 4. No stacking: return offers and Empty Run special prices ─────────────────────────────────
