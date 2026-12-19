@@ -1,5 +1,5 @@
 /**
- * Privacy wording for review requests (draft, awaiting the owner's approval).
+ * Privacy wording for review requests (owner approval 19 Dec 2026).
  *
  * It appears on the privacy page only in builds made with NEXT_PUBLIC_REVIEW_NOTICE=1: the same
  * switch that puts the review line on the booking forms, so the line can never be shown without

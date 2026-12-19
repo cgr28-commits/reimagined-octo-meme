@@ -1,7 +1,7 @@
 import { TOURS_LIVE } from "./private-tours-mode";
 import { BUSINESS_LEGAL } from "@/lib/business-legal";
 
-export const PRIVACY_LAST_UPDATED = "24 November 2026";
+export const PRIVACY_LAST_UPDATED = "19 December 2026";
 
 const BASE_PRIVACY_SECTIONS = [
   {

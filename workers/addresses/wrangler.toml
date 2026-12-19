@@ -298,11 +298,11 @@ BOOKING_RESERVATIONS_MODE = "shadow"
 # It never changes a booking or reservation and never contacts a customer. To stop it: set to "0".
 SMART_JOURNEY_SELF_CHECK = "1"
 # Google review sequence, booking-form line ("After your journey we may email or WhatsApp you to ask
-# for a Google review." with a "No thanks" box). NOT set: the line and its privacy-policy paragraph
-# are not on the website (they need the owner's approval). Set REVIEW_NOTICE_SITE_LIVE = "1" here ONLY
-# together with NEXT_PUBLIC_REVIEW_NOTICE=1 in the website build. Until then the Worker refuses to
-# switch the line on, the public answer says it is off, and reminders (which need it) reach no one.
-# REVIEW_NOTICE_SITE_LIVE = "1"
+# for a Google review." with a "No thanks" box). Owner approval 19 Dec 2026: the line and its
+# privacy-policy paragraph are built into the website (NEXT_PUBLIC_REVIEW_NOTICE=1 in deploy-pages.yml).
+# Keep the two together: remove both to take the line off. The line still shows only while the owner
+# has it switched on in the dashboard; reminders (which need it) stay off until he switches them on.
+REVIEW_NOTICE_SITE_LIVE = "1"
 
 # Minutes after journey COMPLETE before automated Google review email (hourly cron sends when due).
 REVIEW_REQUEST_DELAY_MINUTES = "120"
