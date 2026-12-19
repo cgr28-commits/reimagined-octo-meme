@@ -22,6 +22,7 @@ import { BackIcon, ChevronIcon } from "./OwnerMobileIcons";
 import OwnerReviewHistory, { reviewDateTime, reviewStageTitle } from "./OwnerReviewHistory";
 import {
   ReviewApiError,
+  rebaseReviewEdits,
   reviewApi,
   type ReviewOverview,
   type ReviewPendingItem,
@@ -34,6 +35,7 @@ import {
   REVIEW_NOTICE_TEXT,
   REVIEW_STAGE_NUMBERS,
   reviewEmailWordingProblems,
+  reviewInitialWhatsAppProblem,
   type ReviewChannel,
   type ReviewEmailWording,
   type ReviewSequenceSettings,
@@ -68,7 +70,9 @@ const STAGE_HINTS: Record<ReviewStageNo, string> = {
   3: "The last message. Says so in the wording",
 };
 
-const draftOf = (o: ReviewOverview): Draft => ({ reviewUrl: o.reviewUrl, settings: structuredClone(o.settings) });
+/** A deep copy. structuredClone where the browser has it (it keeps a blank number as it is), JSON otherwise. */
+const copyOf = <T,>(value: T): T => (typeof structuredClone === "function" ? structuredClone(value) : (JSON.parse(JSON.stringify(value)) as T));
+const draftOf = (o: ReviewOverview): Draft => ({ reviewUrl: o.reviewUrl, settings: copyOf(o.settings) });
 /** Reminder delays are typed in days. Half days are as fine as the server's whole hours need. */
 const delayProblem = (n: ReviewStageNo, hours: number): string | null => {
   if (!Number.isFinite(hours)) return "Enter a number.";
@@ -136,10 +140,10 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
   sheetOpen.current = Boolean(pending || suppressed || history);
   const acceptKeepingEdits = useCallback((next: ReviewOverview) => {
     const { overview: before, draft: current } = latest.current;
-    const edited = Boolean(before && current && JSON.stringify(current) !== JSON.stringify(draftOf(before)));
     setOverview(next);
-    // engine, engineSince and updatedAt are set by the server, never by an edit here.
-    setDraft(edited && current ? { ...current, settings: { ...current.settings, engine: next.settings.engine, engineSince: next.settings.engineSince, updatedAt: next.settings.updatedAt } } : draftOf(next));
+    // Only the fields edited here are kept. Everything else, and everything the server stamps
+    // itself, is taken as it is now, so a later Save cannot put back something changed elsewhere.
+    setDraft(before && current ? rebaseReviewEdits(draftOf(before), current, draftOf(next)) : draftOf(next));
   }, []);
 
   const load = useCallback(async () => {
@@ -264,11 +268,24 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
   const templateLabel = TEMPLATE_LABELS[overview.whatsapp.status] ?? overview.whatsapp.status;
   const templateWaiting = TEMPLATE_WAITING.has(overview.whatsapp.status);
   const templateNotSent = overview.whatsapp.status === "not_submitted";
+  // The initial request can only go by WhatsApp to customers who were shown the review line when
+  // they booked. With that line not live and the email fallback off, nobody would get anything.
+  const initialProblem = reviewInitialWhatsAppProblem(s, noticeOnWebsite && s.bookingNotice.enabled);
+  const firstSaved = overview.settings.stages[1];
+  const firstByWhatsApp = firstSaved.channel === "whatsapp" && noticeActive && templateApproved;
+  const firstRequestText =
+    firstSaved.channel === "email"
+      ? "one email first"
+      : firstByWhatsApp
+        ? `one WhatsApp message first for customers who were shown the review line when they booked${overview.settings.whatsappEmailFallback ? ", an email for everyone else" : ", nothing for everyone else"}`
+        : overview.settings.whatsappEmailFallback
+          ? "one email first (it is set to WhatsApp, which cannot be used for it yet)"
+          : "nothing at all for now (the initial request is set to WhatsApp, which cannot be used yet, and the email fallback is off)";
 
   const patch = (change: (settings: ReviewSequenceSettings) => void) =>
     setDraft((current) => {
       if (!current) return current;
-      const next = structuredClone(current);
+      const next = copyOf(current);
       change(next.settings);
       return next;
     });
@@ -314,8 +331,9 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
       title: "Switch review automation off?",
       body: (
         <>
-          No review requests are sent after completed journeys until you switch it back on, including today’s single request.
-          {overview.pending ? ` The ${overview.pending} review message${overview.pending === 1 ? "" : "s"} waiting now ${overview.pending === 1 ? "is" : "are"} cancelled for good.` : ""}
+          No review requests are sent after completed journeys until you switch it back on, including today’s single request. Requests still waiting are cancelled for good: journeys
+          completed before you switch it back on are never asked.
+          {overview.pending ? ` That includes the ${overview.pending} review message${overview.pending === 1 ? "" : "s"} waiting now.` : ""}
         </>
       ),
       action: "Switch it off",
@@ -349,6 +367,8 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
     const delayNote = delayProblem(n, stage.delayHours);
     // A reminder that is on (or being switched on) but cannot reach anyone yet.
     const blocked = n > 1 && stage.enabled && !noticeActive;
+    // The initial request set to WhatsApp while nobody can have been shown the review line.
+    const firstNotByWhatsApp = n === 1 && stage.enabled && stage.channel === "whatsapp" && !noticeActive;
     return (
       <section key={n} className={styles.card} style={{ overflow: "hidden" }} data-review-stage-card={n}>
         <div className={r.block}>
@@ -386,6 +406,18 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
             <div className={`${r.note} ${r.noteAmber}`}>
               This reminder reaches no one for now: reminders only go to customers who were shown the review line when they booked, and {remindersBlocked}.
             </div>
+          ) : null}
+          {firstNotByWhatsApp ? (
+            <div className={`${r.note} ${initialProblem ? r.noteRed : r.noteAmber}`} role={initialProblem ? "alert" : undefined} data-review-initial-whatsapp>
+              The initial request cannot go by WhatsApp yet: WhatsApp is only used for customers who were shown the review line when they booked, and {remindersBlocked}.{" "}
+              {initialProblem
+                ? "With “Email if WhatsApp can’t be used” off, nobody would get it, so this cannot be saved. Choose Email, or switch that on."
+                : "Every customer gets it by email instead."}
+            </div>
+          ) : n === 1 && stage.enabled && stage.channel === "whatsapp" ? (
+            <p className={r.small} data-review-initial-whatsapp-note>
+              Only customers who were shown the review line when they booked get this by WhatsApp. Everyone else gets {s.whatsappEmailFallback ? "the email instead" : "nothing, because the email fallback is off"}.
+            </p>
           ) : null}
           <div>
             <span className={r.label} id={`review-channel-${n}`}>
@@ -440,7 +472,9 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
                   ? ""
                   : n > 1 && !noticeActive
                     ? " It is not used until reminders can send."
-                    : s.whatsappEmailFallback
+                    : n === 1 && !noticeActive
+                      ? " It is not used until the review line is on the booking forms."
+                      : s.whatsappEmailFallback
                       ? " Until Meta approves it, this message goes by email instead."
                       : " Until Meta approves it, this message is not sent."}
               </span>
@@ -496,7 +530,9 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
       ) : null}
 
       {!overview.available ? (
-        <div className={`${r.note} ${r.noteBlue}`}>This is a preview server. The settings can be looked at here, but review messages are only ever sent from the live system.</div>
+        <div className={`${r.note} ${r.noteBlue}`} data-review-preview-note>
+          This is the preview server. The settings can be looked at here, but not changed: they are changed, and review messages are sent, only on the live system.
+        </div>
       ) : null}
 
       <section className={styles.card} style={{ overflow: "hidden" }} data-review-automation>
@@ -506,7 +542,7 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
               <p className={r.eyebrow}>Automation</p>
               <h2 className={r.cardTitle}>Review automation</h2>
             </div>
-            <Toggle checked={overview.masterEnabled} label="Review automation" disabled={busy} onChange={setMaster} />
+            <Toggle checked={overview.masterEnabled} label="Review automation" disabled={busy || !overview.available} onChange={setMaster} />
           </div>
           <p className={r.text}>Master switch, saved the moment you change it. Off cancels every pending message and stops new ones, including today’s single request.</p>
         </div>
@@ -563,7 +599,7 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
                       <br />
                       Today: one WhatsApp and one email after each completed journey, at any hour.
                       <br />
-                      The sequence: one {overview.settings.stages[1].channel === "email" ? "email" : "WhatsApp message"} first, sent between {overview.settings.sendFrom} and {overview.settings.sendUntil} only
+                      The sequence: {firstRequestText}, sent between {overview.settings.sendFrom} and {overview.settings.sendUntil} only
                       {remindersOn === 0
                         ? ", and nothing after it while both reminders are off."
                         : noticeActive
@@ -602,19 +638,24 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
           <button
             type="button"
             className={r.dangerWide}
-            disabled={busy}
+            disabled={busy || !overview.available}
             data-review-emergency-stop
             onClick={() =>
               ask({
                 title: "Stop everything now?",
-                body: <>Every review message still waiting is cancelled for good and review automation is switched off, including today’s single request. Nothing more is sent until you switch it back on.</>,
+                body: (
+                  <>
+                    Every review message still waiting is cancelled for good and review automation is switched off, including today’s single request. Nothing more is sent until you switch it back
+                    on, and journeys completed before then are never asked.
+                  </>
+                ),
                 action: "Stop everything",
                 danger: true,
                 run: () =>
                   run(async () => {
                     const out = await reviewApi.emergencyStop(ownerKey);
                     acceptKeepingEdits(out);
-                    onToast(`Stopped. ${out.stopped.messages} cancelled`);
+                    onToast(out.stopped.messages ? `Stopped. ${out.stopped.messages} cancelled` : "Stopped");
                   }),
               })
             }
@@ -746,11 +787,13 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
           type="button"
           className={styles.row}
           disabled={!overview.available}
-          onClick={() =>
-            run(async () => {
+          onClick={() => {
+            // Any toast still on screen is cleared first, so it cannot sit over the sheet's buttons.
+            onToast("");
+            void run(async () => {
               setPending((await reviewApi.pending(ownerKey)).items);
-            })
-          }
+            });
+          }}
         >
           <span className={styles.rowBody}>
             <span className={styles.rowTitle}>Pending reminders</span>
@@ -765,11 +808,12 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
           type="button"
           className={styles.row}
           disabled={!overview.available}
-          onClick={() =>
-            run(async () => {
+          onClick={() => {
+            onToast("");
+            void run(async () => {
               setSuppressed((await reviewApi.suppressions(ownerKey)).items);
-            })
-          }
+            });
+          }}
         >
           <span className={styles.rowBody}>
             <span className={styles.rowTitle}>Suppressed customers</span>
@@ -806,15 +850,17 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
         </div>
       </section>
 
-      <button type="button" className={`${styles.emeraldButton} ${r.wide}`} disabled={busy || !dirty || anyWordingProblem || anyDelayProblem} onClick={save} data-review-save>
+      <button type="button" className={`${styles.emeraldButton} ${r.wide}`} disabled={busy || !dirty || anyWordingProblem || anyDelayProblem || Boolean(initialProblem) || !overview.available} onClick={save} data-review-save>
         {busy ? "Saving…" : dirty ? "Save changes" : "No changes to save"}
       </button>
       {anyWordingProblem ? <p className={`${r.small} ${r.center}`}>The wording on the Messages tab needs a change before this can be saved.</p> : null}
       {anyDelayProblem ? <p className={`${r.small} ${r.center}`}>One of the “Send after completion” times needs a change before this can be saved.</p> : null}
+      {initialProblem ? <p className={`${r.small} ${r.center}`}>The initial request’s channel needs a change before this can be saved.</p> : null}
+      {!overview.available ? <p className={`${r.small} ${r.center}`}>Settings cannot be changed on the preview server.</p> : null}
       <button
         type="button"
         className={`${styles.linkButton} ${r.center}`}
-        disabled={busy}
+        disabled={busy || !overview.available}
         onClick={() =>
           ask({
             title: "Restore the default settings?",
@@ -1247,12 +1293,12 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
         <div className={styles.stickyFooter} data-review-unsaved-bar>
           <div className={`${styles.stickyFooterInner} ${r.unsavedBar}`}>
             <span className={r.unsavedText} role="status">
-              {anyWordingProblem || anyDelayProblem ? "Changes not saved: one needs fixing first" : "Changes not saved"}
+              {!overview.available ? "Cannot be saved on the preview server" : anyWordingProblem || anyDelayProblem || initialProblem ? "Changes not saved: one needs fixing first" : "Changes not saved"}
             </span>
             <button type="button" className={styles.secondaryButton} style={{ minHeight: 48 }} disabled={busy} onClick={discard} data-review-discard>
               Discard
             </button>
-            <button type="button" className={styles.emeraldButton} style={{ minHeight: 48 }} disabled={busy || anyWordingProblem || anyDelayProblem} onClick={save} data-review-save-bar>
+            <button type="button" className={styles.emeraldButton} style={{ minHeight: 48 }} disabled={busy || anyWordingProblem || anyDelayProblem || Boolean(initialProblem) || !overview.available} onClick={save} data-review-save-bar>
               {busy ? "Saving…" : "Save"}
             </button>
           </div>

@@ -134,6 +134,21 @@ async function call<T>(ownerKey: string, path: string, body?: unknown): Promise<
   return payload;
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+/**
+ * The owner's unsaved edits laid over the server's newest settings: a field is taken from `edited`
+ * only where it differs from what this screen loaded (`loaded`). Everything else comes from
+ * `fresh`, so a save can never put back a value that was changed somewhere else in the meantime.
+ */
+export function rebaseReviewEdits<T>(loaded: T, edited: T, fresh: T): T {
+  if (isRecord(loaded) && isRecord(edited) && isRecord(fresh)) {
+    const out: Record<string, unknown> = { ...fresh };
+    for (const key of Object.keys(edited)) out[key] = rebaseReviewEdits(loaded[key], edited[key], fresh[key]);
+    return out as T;
+  }
+  return Object.is(loaded, edited) || JSON.stringify(loaded) === JSON.stringify(edited) ? fresh : edited;
+}
+
 export const reviewApi = {
   overview: (ownerKey: string) => call<ReviewOverview>(ownerKey, ""),
   save: (ownerKey: string, input: { version: string; settings: ReviewSequenceSettings; reviewUrl: string }) =>
@@ -156,7 +171,7 @@ export const reviewApi = {
   cancelBooking: (ownerKey: string, paymentReference: string, reason: string) =>
     call<{ sequence: ReviewSequenceView | null }>(ownerKey, "/booking/cancel", { paymentReference, reason }),
   markReviewed: (ownerKey: string, paymentReference: string, undo = false) =>
-    call<{ sequence: ReviewSequenceView | null }>(ownerKey, "/booking/reviewed", { paymentReference, ...(undo ? { undo: true } : {}) }),
+    call<{ sequence: ReviewSequenceView | null; stillReviewed?: boolean }>(ownerKey, "/booking/reviewed", { paymentReference, ...(undo ? { undo: true } : {}) }),
   /** A customer who opted out asks to get review requests again. The owner confirms on the screen first. */
   undoOptOut: (ownerKey: string, value: string) => call<{ ok: boolean }>(ownerKey, "/opt-out/undo", { value, confirm: true }),
   suppressions: (ownerKey: string) => call<{ items: ReviewSuppression[] }>(ownerKey, "/suppressions"),

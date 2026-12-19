@@ -67,6 +67,18 @@ export type ReviewSequenceSettings = {
   bookingNotice: { enabled: boolean; since: string | null };
   wording: { email: Record<ReviewStageNo, ReviewEmailWording> };
   updatedAt: string | null;
+  /**
+   * Set the first time the owner adds a customer to the do-not-send list. From then on today's
+   * single-request sender asks the store about each customer before it sends. (Until the store has
+   * ever been used it asks nothing, so nothing new runs for a customer at go-live.)
+   */
+  storeUsedAt: string | null;
+  /**
+   * Set when review automation is stopped, or switched off or on, from the Google reviews screen.
+   * Today's single-request sender never asks a journey completed before this time, so a stop
+   * really cancels what was waiting and switching back on brings no catch-up.
+   */
+  legacyNotBefore: string | null;
 };
 
 /** Sequence settings joined with the existing Post-journey switches they share. */
@@ -156,6 +168,8 @@ export function defaultReviewSequenceSettings(): ReviewSequenceSettings {
     bookingNotice: { enabled: false, since: null },
     wording: defaultReviewWording(),
     updatedAt: null,
+    storeUsedAt: null,
+    legacyNotBefore: null,
   };
 }
 
@@ -248,6 +262,8 @@ export function normalizeReviewSequenceSettings(raw: unknown): ReviewSequenceSet
       },
     },
     updatedAt: isoOrNull(body.updatedAt),
+    storeUsedAt: isoOrNull(body.storeUsedAt),
+    legacyNotBefore: isoOrNull(body.legacyNotBefore),
   };
 }
 
@@ -256,43 +272,83 @@ export function normalizeReviewSequenceSettings(raw: unknown): ReviewSequenceSet
 // ---------------------------------------------------------------------------
 
 /** Star symbols. One on its own is decoration; two or more read as a rating. */
-const STAR_SYMBOLS = /[\u2B50\u2605\u2606\u2729\u272A-\u2730\u{1F31F}\u{1F320}]/gu;
+const STAR_SYMBOLS = /[\u2B50\u2B51\u2B52\u2605\u2606\u22C6\u2729\u272A-\u2730\u{1F31F}\u{1F320}]/gu;
+
+/** How many star symbols a piece of wording holds. */
+export function reviewStarSymbolCount(text: string): number {
+  return (String(text ?? "").match(STAR_SYMBOLS) ?? []).length;
+}
 
 const STAR_PATTERNS: RegExp[] = [
-  // "5 stars", "five-star", "5*", "five  stars", "5 ⭐"
-  /\b(5|five)\s*[-\u2010-\u2015]?\s*(\*|stars?\b|[\u2B50\u2605\u2606\u{1F31F}])/iu,
+  // "5*", "5 ⭐", "five (5) ★"
+  /\b(5|five)[\s()\-\u2010-\u2015]*(?:(?:5|five)[\s()\-\u2010-\u2015]*)?(\*|[\u2B50\u2B51\u2B52\u2605\u2606\u22C6\u{1F31F}])/iu,
+  // "5 stars", "five-star", "five  stars", "five (5) stars", "5 gold stars"
+  /\b(5|five)[\s()\-\u2010-\u2015]*(?:(?:5|five)[\s()\-\u2010-\u2015]*)?(?:[a-z]+\s+){0,2}stars?\b/i,
+  // rows of asterisks
+  /(?:\*\s*){2,}/,
   /\b5\s*\/\s*5\b/,
-  /\b(5|five)\s+out\s+of\s+(5|five)\b/i,
+  /\b10\s*\/\s*10\b/,
+  /\b(5|five|10|ten)\s+out\s+of\s+(5|five|10|ten)\b/i,
   /\b(top|full|high(est)?|perfect|maximum)\s+(marks|rating|score|stars?)\b/i,
-  /\b(positive|good|great|glowing|favourable|favorable|excellent|five[\s-]*star|5[\s-]*star)\s+(google\s+)?(review|rating|feedback)s?\b/i,
+  // "a 5 rating", "a rating of 5", "rate us 5"
+  /\b(5|five)[\s-]*(rating|score|marks?)\b/i,
+  /\b(rating|score|mark)\s+of\s+(5|five|10|ten)\b/i,
+  /\b(rate|score|mark)\s+(us|me|it|(?:your|our|the|this)\s+[a-z]+)\s+(?:a\s+|as\s+)?(5|five|10|ten)\b(?!\s*(?:minutes?|mins?|seconds?|secs?|hours?|days?))/i,
+  // asking for a particular kind of review
+  /\b(positive|good|great|glowing|favourable|favorable|excellent|perfect|amazing|fantastic|brilliant|wonderful|outstanding|superb|rave|stellar|nice|lovely|five[\s-]*star|5[\s-]*star)\s+(google\s+)?(review|rating|feedback)s?\b/i,
 ];
 
 const REWARD_PATTERNS: RegExp[] = [
-  /\b(discounts?|vouchers?|coupons?|cash\s?back|gift\s?cards?|gifts?|prizes?|prize draw|raffle|rewards?|incentives?|loyalty points?|give-?aways?|freebies?|competition|bonus)\b/i,
-  /\b\d+\s?%\s?off\b/i,
+  /\b(discount(s|ed)?|vouchers?|coupons?|cash[\s-]?back|money[\s-]back|gift\s?cards?|gifts?|prizes?|prize draw|raffle|rewards?|incentives?|loyalty points?|give-?aways?|freebies?|bonus)\b/i,
+  /\b\d+\s?(%|percent|per\s?cent)\s?(off|discount|back)\b/i,
+  /\bsave\s+(£|\d|up\s+to|money)/i,
+  /\bhalf[\s-]price\b/i,
+  /\b(reduced|cheaper|lower)\s+(fares?|prices?|rates?)\b/i,
   /\b(money|pounds?|£\s?\d+) off\b/i,
   /£\s?\d/,
   /\bfree\b/i,
-  /\bcomplimentary\b/i,
+  // "Complimentary waiting time" describes the service. A complimentary ride or upgrade is a reward.
+  /\bcomplimentary\s+(rides?|journeys?|trips?|transfers?|taxis?|fares?|upgrades?|drinks?|gifts?|vouchers?)\b/i,
   /\bwin(s|ning)?\b/i,
   /\bin (return|exchange) for\b/i,
   /\b(enter(ed)?|entry) (in|into|to) (a|the|our) (draw|competition)\b/i,
+  /\b(prize|monthly|weekly)\s+(competition|draw)\b/i,
+  /\bcompetition\s+(to\s+win|entry|entries|prize|winners?)\b/i,
 ];
 
-/** Everyday uses of "free" that offer nothing. Taken out before the reward check. */
-const HARMLESS_FREE = /\bfeel free\b|\bfree (minute|moment|second|time)\b/gi;
+/**
+ * Everyday wording that offers nothing ("feel free", "a free minute", "stress-free", "you're free
+ * to", "win your trust", "a gift to us", "we prize your opinion"). Taken out before the reward
+ * check. No lookbehind anywhere in this file: older Safari cannot parse it.
+ */
+const HARMLESS_REWARD_WORDS = new RegExp(
+  [
+    "\\bfeel free\\b",
+    "\\bfree (minute|moment|second|time)\\b",
+    "\\b(?!cost|charge|fee|fare|price|payment)[a-z]+[-\\u2010-\\u2015]free\\b",
+    "\\b(you(?:'|\\u2019)re|you are|i(?:'|\\u2019)m|i am|we(?:'|\\u2019)re|we are) free\\b",
+    "\\bfree to (share|leave|say|tell|write|give|do|contact|call|reply|get in touch)\\b",
+    "\\bwin(ning|s)? (your|our|their|back|over|you over)\\b",
+    "\\bwin-win\\b",
+    "\\bgift to (us|me)\\b",
+    "\\b(we|i) (really |truly |highly |greatly )?prize\\b",
+  ].join("|"),
+  "gi",
+);
 
 const LINK_PATTERN =
-  /https?:\/\/|\bwww\.|\b[a-z0-9-]+\.(com|co\.uk|org\.uk|org|net|io|ie|ly|app|link|gl|info|biz|eu|page|site|online|shop)\b|\b[a-z0-9-]+\.[a-z]{2,}\/\S/i;
+  /https?:\/\/|\bwww\.|\b[a-z0-9-]+\.(com|co\.uk|org\.uk|org|net|io|ie|ly|app|link|gl|info|biz|eu|page|site|online|shop|me|uk|tv|cc|ai|dev|xyz|club|live|store|blog|tech|taxi|cab|reviews?)\b|\b[a-z0-9-]+\.[a-z]{2,}\/\S/i;
+
+const STAR_PROBLEM = "Ask for an honest review, never a star rating or a positive review.";
 
 /** Reasons this wording may not be saved. Empty = fine. */
 export function reviewWordingProblems(text: string): string[] {
   const problems: string[] = [];
   const value = String(text ?? "");
-  if ((value.match(STAR_SYMBOLS) ?? []).length > 1 || STAR_PATTERNS.some((p) => p.test(value))) {
-    problems.push("Ask for an honest review, never a star rating or a positive review.");
+  if (reviewStarSymbolCount(value) > 1 || STAR_PATTERNS.some((p) => p.test(value))) {
+    problems.push(STAR_PROBLEM);
   }
-  const withoutHarmless = value.replace(HARMLESS_FREE, " ");
+  const withoutHarmless = value.replace(HARMLESS_REWARD_WORDS, " ");
   if (REWARD_PATTERNS.some((p) => p.test(withoutHarmless))) {
     problems.push("A review request cannot offer a discount, prize or any other reward.");
   }
@@ -328,6 +384,13 @@ export function reviewEmailWordingProblems(w: ReviewEmailWording): Partial<Recor
     if (field === "button" && value.includes("{First Name}")) problems.push("Keep the first name out of the button.");
     if (problems.length) out[field] = problems;
   }
+  // One star symbol is decoration. A star in most parts of the same email adds up to a row of them.
+  const fields = Object.keys(limits) as Array<keyof ReviewEmailWording>;
+  if (fields.reduce((total, field) => total + reviewStarSymbolCount(String(w[field] ?? "")), 0) > 2) {
+    for (const field of fields) {
+      if (reviewStarSymbolCount(String(w[field] ?? "")) > 0 && !(out[field] ?? []).includes(STAR_PROBLEM)) out[field] = [...(out[field] ?? []), STAR_PROBLEM];
+    }
+  }
   return out;
 }
 
@@ -338,7 +401,8 @@ export type ReviewSettingsInputResult =
 /**
  * Validate what the dashboard sends. Unlike normalizeReviewSequenceSettings this refuses bad
  * input instead of repairing it, so the owner sees why a change was not saved. `engine`,
- * `engineSince`, `bookingNotice.since` and `updatedAt` are stamped by the server, never trusted.
+ * `engineSince`, `bookingNotice.since`, `updatedAt`, `storeUsedAt` and `legacyNotBefore` are
+ * stamped by the server, never trusted.
  */
 export function parseReviewSequenceSettingsInput(raw: unknown, previous: ReviewSequenceSettings, nowIso: string): ReviewSettingsInputResult {
   const errors: string[] = [];
@@ -429,8 +493,21 @@ export function parseReviewSequenceSettingsInput(raw: unknown, previous: ReviewS
       },
       wording,
       updatedAt: nowIso,
+      // Stamped by the server's own actions, never taken from the screen.
+      storeUsedAt: previous.storeUsedAt,
+      legacyNotBefore: previous.legacyNotBefore,
     },
   };
+}
+
+/**
+ * The initial request can only go by WhatsApp to a customer who was shown the review line on the
+ * booking form. While that line is not live nobody has been, so with the email fallback off every
+ * completed journey would get nothing at all. That combination is refused. null = fine.
+ */
+export function reviewInitialWhatsAppProblem(settings: Pick<ReviewSequenceSettings, "stages" | "whatsappEmailFallback">, noticeLive: boolean): string | null {
+  if (!settings.stages[1].enabled || settings.stages[1].channel !== "whatsapp" || settings.whatsappEmailFallback || noticeLive) return null;
+  return "Initial request: WhatsApp can only be used for customers who were shown the review line on the booking form, and that line is not live. Choose Email, or switch on “Email if WhatsApp can’t be used”.";
 }
 
 // ---------------------------------------------------------------------------

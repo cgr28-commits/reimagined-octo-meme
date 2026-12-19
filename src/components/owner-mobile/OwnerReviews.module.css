@@ -293,6 +293,11 @@
   cursor: pointer;
 }
 
+.dangerWide:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .wide {
   width: 100%;
 }

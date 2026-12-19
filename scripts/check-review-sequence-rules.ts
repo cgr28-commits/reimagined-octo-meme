@@ -43,6 +43,8 @@ import {
   fillReviewFirstName,
   reviewMessageParagraphs,
   reviewWordingProblems,
+  reviewStarSymbolCount,
+  reviewInitialWhatsAppProblem,
   summariseReviewSequences,
   withinSendingHours,
   REVIEW_REMINDER_BODY,
@@ -348,6 +350,30 @@ async function main() {
       "find us on example.page",
       "Hi {Surname}",
       "Hi {First Name",
+      // From the second independent review: more ways of naming a rating or a reward, and bare addresses.
+      "*****",
+      "* * * * *",
+      "⭑⭑⭑⭑⭑",
+      "five (5) stars would be great",
+      "5 gold stars",
+      "a 5 rating would be great",
+      "a rating of 5",
+      "Please rate us 5",
+      "rate your driver five",
+      "A perfect review would be lovely",
+      "10/10 if you can",
+      "10 out of 10",
+      "Save 10% next time",
+      "10 percent off your next trip",
+      "Half price next journey",
+      "A money back offer for reviewers",
+      "a discounted fare next time",
+      "a cost-free journey",
+      "a complimentary ride for every review",
+      "our monthly draw",
+      "message us on wa.me/447700900123",
+      "see example.me",
+      "find us at mytaxi.uk",
     ];
     for (const text of bad) assert.ok(reviewWordingProblems(text).length > 0, `refused: ${text}`);
     const fine = [
@@ -360,8 +386,27 @@ async function main() {
       "⭐ Leave a Google Review",
       "It was no trouble at all, e.g. at short notice.",
       "Thank you for travelling with us.Tell us how it went.",
+      // From the second independent review: everyday wording that offers nothing and names no rating.
+      "We hope you had a stress-free journey.",
+      "A hassle-free, trouble-free trip is what we aim for.",
+      "If you’re free to share your thoughts, we’d love to hear them.",
+      "If you're free to share, please do.",
+      "We work hard to win your trust.",
+      "Your review is a gift to us.",
+      "It helps us stand out from the competition.",
+      "We hope the complimentary waiting time helped.",
+      "We prize your opinion.",
+      "We’d 100% appreciate it.",
+      "It takes 5 minutes to rate us.",
+      "Rate your journey in 5 seconds.",
+      "Our drivers start at 5. Stars or no stars, tell us honestly.",
     ];
     for (const text of fine) assert.deepEqual(reviewWordingProblems(text), [], `allowed: ${text}`);
+    // One star symbol is decoration. A star in most parts of the same email adds up to a row of them.
+    assert.deepEqual(reviewEmailWordingProblems({ ...d.wording.email[1], subject: "⭐ Thank you", button: "⭐ Leave a Google Review" }), {}, "a star in two parts is still decoration");
+    const starred = reviewEmailWordingProblems({ subject: "⭐ Thank you", heading: "⭐ How was it?", message: "Hi {First Name}, ⭐ thank you.", button: "⭐ Leave a Google Review", closing: "⭐ Thanks again." });
+    assert.deepEqual(Object.keys(starred).sort(), ["button", "closing", "heading", "message", "subject"], "a star in every part is refused in every part");
+    assert.equal(reviewStarSymbolCount("⭐ a ★ b ⭑"), 3);
     assert.ok(reviewEmailWordingProblems({ ...d.wording.email[1], subject: "" }).subject?.[0].includes("empty"));
     assert.ok(reviewEmailWordingProblems({ ...d.wording.email[1], button: "Leave a\nreview" }).button);
     assert.ok(reviewEmailWordingProblems({ ...d.wording.email[1], button: "{First Name}, leave a review" }).button, "no first name in the button");
@@ -447,6 +492,21 @@ async function main() {
     assert.deepEqual(errorsFor((b) => ((b.cooldownDays = "30"), (b.stages[1].delayHours = "0"), (b.whatsappCostGbp = "0.05"))), [], "numbers typed as text are accepted");
     assert.deepEqual(errorsFor(() => undefined), []);
     assert.equal(parseReviewSequenceSettingsInput(null, previous, now).ok, false);
+    // The two dates the server stamps by its own actions come from what is saved, never from the screen.
+    const stamped = { ...previous, storeUsedAt: "2027-01-05T09:00:00.000Z", legacyNotBefore: "2027-01-06T09:00:00.000Z" };
+    const carried = parseReviewSequenceSettingsInput({ ...input(), storeUsedAt: "2030-01-01T00:00:00.000Z", legacyNotBefore: null }, stamped, now);
+    assert.ok(carried.ok && carried.settings.storeUsedAt === stamped.storeUsedAt && carried.settings.legacyNotBefore === stamped.legacyNotBefore);
+    assert.deepEqual(
+      [normalizeReviewSequenceSettings({ storeUsedAt: "2027-01-05T09:00:00.000Z", legacyNotBefore: "nonsense" }).storeUsedAt, normalizeReviewSequenceSettings({ legacyNotBefore: "nonsense" }).legacyNotBefore, previous.storeUsedAt, previous.legacyNotBefore],
+      ["2027-01-05T09:00:00.000Z", null, null, null],
+    );
+    // The initial request by WhatsApp needs the booking-form line (or the email fallback).
+    const wa = (fallback: boolean, enabled = true) => ({ stages: { ...previous.stages, 1: { ...previous.stages[1], channel: "whatsapp" as const, enabled } }, whatsappEmailFallback: fallback });
+    assert.match(String(reviewInitialWhatsAppProblem(wa(false), false)), /not live/);
+    assert.equal(reviewInitialWhatsAppProblem(wa(true), false), null, "with the email fallback every customer still gets the email");
+    assert.equal(reviewInitialWhatsAppProblem(wa(false), true), null, "with the line live it is the owner's choice");
+    assert.equal(reviewInitialWhatsAppProblem(wa(false, false), false), null, "nothing to say about a message that is switched off");
+    assert.equal(reviewInitialWhatsAppProblem(previous, false), null, "the default (email) is fine");
   });
 
   // --- S9 ------------------------------------------------------------------

@@ -178,6 +178,7 @@ export default function OwnerReviewHistory({
   const [history, setHistory] = useState<ReviewBookingHistory | null>(initial ? { engine: "sequence", sequence: initial, noStart: null } : null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [info, setInfo] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const [marking, setMarking] = useState(false);
   const [reason, setReason] = useState("");
@@ -215,6 +216,7 @@ export default function OwnerReviewHistory({
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setError("");
+    setInfo("");
     try {
       await action();
     } catch (e) {
@@ -267,6 +269,8 @@ export default function OwnerReviewHistory({
               run(async () => {
                 const out = await reviewApi.markReviewed(ownerKey, sequence.id, true);
                 apply(out.sequence, "Mark removed");
+                // Only the owner's own mark can be taken back. What the customer said themselves stays.
+                if (out.stillReviewed) setInfo("Your mark is removed. This customer has also told us themselves that they left a review, so they are still not asked again.");
               })
             }
             data-review-unmark
@@ -276,6 +280,11 @@ export default function OwnerReviewHistory({
         </div>
       ) : null}
       {error ? <p className={`${r.note} ${r.noteRed}`}>{error}</p> : null}
+      {info ? (
+        <p className={`${r.note} ${r.noteGrey}`} data-review-still-reviewed>
+          {info}
+        </p>
+      ) : null}
       {marking ? (
         <div style={{ display: "grid", gap: 8 }} data-review-mark-confirm>
           <p className={r.label} style={{ marginBottom: 0 }}>

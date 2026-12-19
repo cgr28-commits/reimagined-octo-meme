@@ -25,6 +25,7 @@ Chromium only. Safari on a real iPhone could not be tested in this environment.
 | `16-reminders-need-the-booking-form-line.webp` | A reminder that is switched on but cannot send yet, the status chip, what the switch-over confirmation says, and the whole-or-half-days rule. |
 | `17-undo-and-errors.webp` | "Mark as reviewed" asking first and being taken back, removing a customer's opt-out at their request, and how a failed action is shown. |
 | `18-review-page-no-link.webp` | The customer page for "Stop review reminders", after "I've already left a review", and opened with no link details. No offer, video or floating button appears on this page. |
+| `19-initial-whatsapp-and-preview-server.webp` | The initial request set to WhatsApp (it goes by email until the booking-form line is live, and cannot be saved with the email fallback off), what switching over would then do, and the preview server, where settings can be looked at but not changed. |
 
 The WhatsApp banner itself is `public/whatsapp/review-header.jpg`.
 
@@ -52,6 +53,17 @@ What the figures assume:
   instead of WhatsApp. The existing email allowance covers it.
 - While both reminders are off (the state it goes live in) the cost is £0: customers keep getting
   today's single request.
+
+## How a stop works
+
+- Switching review automation off, or pressing the emergency stop, on the Google reviews screen
+  cancels what is waiting for good, in both modes. In today's single-request mode the moment of
+  the stop is kept: a journey completed before automation is switched back on is never asked
+  automatically (its booking says so), and switching back on brings no catch-up. A request can
+  still be sent by hand from the booking.
+- The older Post-journey card's own switch is unchanged: in today's mode it pauses, as it always
+  has. An email already handed to the email service and waiting for a retry is not recalled.
+- The do-not-send list applies in both modes from its first entry.
 
 ## What the dashboard cannot change
 

@@ -45,6 +45,12 @@ const WHATSAPP_OUTCOME_WAIT_MS = 48 * 3_600_000;
 const MAX_SUSPECTED_HITS = 10;
 /** Emails looked up for delivery news in one hourly run (unknown outcomes are never limited). */
 const CLAIMED_LOOKUPS_PER_RUN = 150;
+/**
+ * A delivered review email is still looked up for this long, because a spam complaint (or a late
+ * bounce) usually arrives after "delivered". It must still opt the customer out and stop reminders.
+ */
+const DELIVERED_WATCH_MS = 30 * DAY_MS;
+const DELIVERED_WATCH_EVERY_HOURS = 4;
 
 type ContactRecord = {
   lastSequenceAt?: string;
@@ -53,6 +59,8 @@ type ContactRecord = {
   lastMessageAt?: string;
   lastWhatsAppAt?: string;
   reviewedAt?: string;
+  /** Who said so. The owner's own mark can be taken back by the owner; the customer's own word cannot. */
+  reviewedBy?: "customer" | "owner";
   optedOutAt?: string;
   optOutSource?: ReviewOptOutSource;
   /** The customer's other key (email or mobile) opted out with this one, so an undo reaches both. */
@@ -92,6 +100,8 @@ function randomToken(): string {
 /** A provider's error text, shortened, with any phone number removed. */
 const cleanError = (text: unknown): string => String(text ?? "").replace(/\+?\d[\d\s]{6,}/g, "[number]").slice(0, 200);
 
+/** Every key that has opted out together with this one, so an undo by either reaches them all. */
+const linked = (before: string[] | undefined, now: string[]): string[] => [...new Set([...(before ?? []), ...now])].slice(0, 12);
 const later = (a: string | null, b: string | undefined): string | null => (b && (!a || b > a) ? b : a);
 const earlier = (a: string | null, b: string | undefined): string | null => (b && (!a || b < a) ? b : a);
 
@@ -459,6 +469,8 @@ export class ReviewSequences implements DurableObject {
     }
     await this.store.put(`seq:${id}`, seq);
     await this.settle(seq);
+    // The held first email of a reopened journey was never sent after all: the customer was not asked.
+    if (outcome.kind !== "sent") await this.forgetNeverAsked(seq);
     if (outcome.kind === "sent" && outcome.messageId) {
       // WhatsApp's failure report for this very message arrived before its send was saved here.
       const early = await this.store.get<DeliveryInput>(`pend:${outcome.messageId}`);
@@ -505,18 +517,24 @@ export class ReviewSequences implements DurableObject {
     if (!seq) return { stopped: false };
     if (seq.status === "ended") return { stopped: false, seq };
     await this.end(seq, input.reason, input.note);
-    const untouched = REVIEW_STAGE_NUMBERS.every((n) => seq.stages[n].status !== "sent" && seq.stages[n].status !== "claimed");
-    if (input.reason === "journey_reopened" && untouched) {
-      // Completed by mistake and reopened before anything went: the customer was never asked, so
-      // this does not count towards their cooldown.
-      await this.patchContacts(seq.contactKeys, (c) => {
-        if (c.lastSequenceAt !== seq.createdAt) return;
-        if (c.prevSequenceAt) c.lastSequenceAt = c.prevSequenceAt;
-        else delete c.lastSequenceAt;
-        delete c.prevSequenceAt;
-      });
-    }
+    await this.forgetNeverAsked(seq);
     return { stopped: true, seq };
+  }
+
+  /**
+   * Completed by mistake and reopened before anything went (or while its first email was still
+   * held, and that email was then never sent): the customer was never asked, so the sequence does
+   * not count towards their cooldown and the journey can be asked properly when it is completed again.
+   */
+  private async forgetNeverAsked(seq: ReviewSequenceRecord): Promise<void> {
+    if (seq.status !== "ended" || seq.endReason !== "journey_reopened") return;
+    if (!REVIEW_STAGE_NUMBERS.every((n) => seq.stages[n].status !== "sent" && seq.stages[n].status !== "claimed")) return;
+    await this.patchContacts(seq.contactKeys, (c) => {
+      if (c.lastSequenceAt !== seq.createdAt) return;
+      if (c.prevSequenceAt) c.lastSequenceAt = c.prevSequenceAt;
+      else delete c.lastSequenceAt;
+      delete c.prevSequenceAt;
+    });
   }
 
   /** Master off, emergency stop, or one stage switched off: cancel what is waiting, for good. */
@@ -635,7 +653,7 @@ export class ReviewSequences implements DurableObject {
     return entry.count <= PUBLIC_NOTICE_PER_HOUR;
   }
 
-  private async contactEvent(input: ContactEventInput): Promise<{ ok: boolean; ended: number; limited?: boolean; refused?: "spam_complaint" | "not_found" }> {
+  private async contactEvent(input: ContactEventInput): Promise<{ ok: boolean; ended: number; limited?: boolean; refused?: "spam_complaint" | "not_found" | "customer_said" }> {
     const keys = (input.keys ?? []).filter(Boolean);
     if (!keys.length) return { ok: false, ended: 0 };
     if (input.from && !this.publicRecordAllowed(String(input.from).slice(0, 64))) return { ok: true, ended: 0, limited: true };
@@ -651,7 +669,7 @@ export class ReviewSequences implements DurableObject {
       await this.patchContacts(keys, (c) => {
         c.optedOutAt = c.optedOutAt ?? nowIso;
         c.optOutSource = c.optOutSource ?? input.source ?? "owner";
-        c.optOutWith = keys;
+        c.optOutWith = linked(c.optOutWith, keys);
       });
       const ended = await this.endForContacts(keys, "opted_out");
       // Counted once per customer, however many times they say it. count false = a STOP that did
@@ -663,29 +681,52 @@ export class ReviewSequences implements DurableObject {
     if (input.kind === "opted_in") {
       // The owner, at the customer's own request. A spam complaint is never undone.
       // The owner types an email address or a mobile number. The other one opted out with it.
+      // Followed through every link, so the customer is not left opted out by the other one.
       const all = new Set(keys);
-      for (const key of keys) for (const other of (await this.store.get<ContactRecord>(`con:${key}`))?.optOutWith ?? []) all.add(other);
+      const queue = [...keys];
+      while (queue.length && all.size <= 24) {
+        for (const other of (await this.store.get<ContactRecord>(`con:${queue.shift()}`))?.optOutWith ?? []) {
+          if (all.has(other)) continue;
+          all.add(other);
+          queue.push(other);
+        }
+      }
+      // onlySource: lift only an opt-out that came this way (START after a WhatsApp STOP).
+      const only = input.onlySource;
       let complaint = false;
       let found = false;
       for (const key of all) {
         const c = await this.store.get<ContactRecord>(`con:${key}`);
-        if (c?.optedOutAt) found = true;
+        if (c?.optedOutAt && (!only || c.optOutSource === only)) found = true;
         if (c?.optOutSource === "spam_complaint") complaint = true;
       }
       if (complaint) return { ok: false, ended: 0, refused: "spam_complaint" };
       if (!found) return { ok: false, ended: 0, refused: "not_found" };
-      await this.patchContacts([...all], (c) => {
+      for (const key of all) {
+        const c = await this.store.get<ContactRecord>(`con:${key}`);
+        if (!c?.optedOutAt || (only && c.optOutSource !== only)) continue;
         delete c.optedOutAt;
         delete c.optOutSource;
         delete c.optOutWith;
-      });
+        await this.store.put(`con:${key}`, c);
+      }
       return { ok: true, ended: 0 };
     }
     if (input.kind === "unreviewed") {
-      await this.patchContacts(keys, (c) => {
+      // Only the owner's own mark is taken back. What the customer said themselves stays.
+      let kept = false;
+      for (const key of keys) {
+        const c = await this.store.get<ContactRecord>(`con:${key}`);
+        if (!c?.reviewedAt) continue;
+        if (c.reviewedBy === "customer") {
+          kept = true;
+          continue;
+        }
         delete c.reviewedAt;
-      });
-      return { ok: true, ended: 0 };
+        delete c.reviewedBy;
+        await this.store.put(`con:${key}`, c);
+      }
+      return kept ? { ok: false, ended: 0, refused: "customer_said" } : { ok: true, ended: 0 };
     }
     if (input.kind === "messaged") {
       // A review request the owner sent by hand from the booking: it counts towards the cooldown.
@@ -696,8 +737,11 @@ export class ReviewSequences implements DurableObject {
       return { ok: true, ended: 0 };
     }
     if (input.kind === "reviewed") {
+      const by = input.by === "owner" ? "owner" : "customer";
       await this.patchContacts(keys, (c) => {
         c.reviewedAt = c.reviewedAt ?? nowIso;
+        // Once the customer has said it themselves, it is theirs.
+        if (c.reviewedBy !== "customer") c.reviewedBy = by;
       });
       return { ok: true, ended: await this.endForContacts(keys, "already_reviewed") };
     }
@@ -761,7 +805,16 @@ export class ReviewSequences implements DurableObject {
     if (kind === "reviewed") {
       await this.patchContacts(seq.contactKeys, (c) => {
         c.reviewedAt = c.reviewedAt ?? nowIso;
+        c.reviewedBy = "customer";
       });
+      if (seq.status === "ended") {
+        // Nothing was left to stop. It still belongs on the booking's history.
+        const line = "Customer said they have already left a review";
+        if (!seq.events.some((e) => e.text === line)) {
+          this.note(seq, line);
+          await this.store.put(`seq:${seq.id}`, seq);
+        }
+      }
       await this.end(seq, "already_reviewed");
       await this.endForContacts(seq.contactKeys, "already_reviewed");
       return { ...base, counted: true };
@@ -770,7 +823,7 @@ export class ReviewSequences implements DurableObject {
     await this.patchContacts(seq.contactKeys, (c) => {
       c.optedOutAt = c.optedOutAt ?? nowIso;
       c.optOutSource = c.optOutSource ?? "email_link";
-      c.optOutWith = seq.contactKeys;
+      c.optOutWith = linked(c.optOutWith, seq.contactKeys);
     });
     if (!before.optedOutAt) await this.optOutEvent("email_link");
     if (!seq.optOut) seq.optOut = { at: nowIso, source: "email_link" };
@@ -872,20 +925,21 @@ export class ReviewSequences implements DurableObject {
         if (via === "email") c.emailFailedAt = nowIso;
         else c.whatsappFailedAt = nowIso;
       });
-      // The first request never arrived, so there is nothing to remind them of.
-      if (stage === 1) await this.end(seq, "no_channel");
-      // A spam complaint is the clearest opt-out there is.
+      // A spam complaint is the clearest opt-out there is. Recorded first, so the sequence's own
+      // reason reads "opted out" and not "no way to reach the customer".
       if (input.status === "complained") {
         const before = await this.contactFacts(seq.contactKeys);
         await this.patchContacts(seq.contactKeys, (c) => {
           c.optedOutAt = c.optedOutAt ?? nowIso;
           c.optOutSource = "spam_complaint";
-          c.optOutWith = seq.contactKeys;
+          c.optOutWith = linked(c.optOutWith, seq.contactKeys);
         });
         if (!before.optedOutAt) await this.optOutEvent("spam_complaint");
         await this.end(seq, "opted_out");
         await this.endForContacts(seq.contactKeys, "opted_out");
       }
+      // The first request never arrived, so there is nothing to remind them of.
+      if (stage === 1) await this.end(seq, "no_channel");
     }
     return { ok: true };
   }
@@ -932,28 +986,43 @@ export class ReviewSequences implements DurableObject {
     const ids = [...listed.keys()].map((key) => `seq:${key.slice(key.indexOf("|") + 1)}`);
     const unknown: ReviewDueItem[] = [];
     const awaitingNews: ReviewDueItem[] = [];
+    const delivered: ReviewDueItem[] = [];
+    // Delivered emails are looked at on every fourth hourly run: often enough for a complaint, which
+    // is also read at the last moment before any reminder leaves (recordLateEmailNews in the Worker).
+    const watchDelivered = this.now().getUTCHours() % DELIVERED_WATCH_EVERY_HOURS === 0;
     for (let i = 0; i < ids.length; i += 100) {
       const batch = await this.store.get<ReviewSequenceRecord>(ids.slice(i, i + 100));
       for (const seq of batch.values()) {
         for (const n of REVIEW_STAGE_NUMBERS) {
           const st = seq.stages[n];
-          if (st.status === "claimed") unknown.push({ seq, stage: n });
-          else if (st.status === "sent" && (st.sentVia ?? st.channel) === "email" && st.delivery === "accepted" && Boolean(st.sendKey) && nowMs - Date.parse(st.sentAt ?? "") < 4 * DAY_MS) {
-            awaitingNews.push({ seq, stage: n });
+          if (st.status === "claimed") {
+            unknown.push({ seq, stage: n });
+            continue;
           }
+          if (st.status !== "sent" || (st.sentVia ?? st.channel) !== "email" || !st.sendKey) continue;
+          const age = nowMs - Date.parse(st.sentAt ?? "");
+          if (st.delivery === "accepted" && age < 4 * DAY_MS) awaitingNews.push({ seq, stage: n });
+          // Delivered is not the last word: a spam complaint or a late bounce comes afterwards.
+          else if (watchDelivered && st.delivery === "delivered" && age < DELIVERED_WATCH_MS) delivered.push({ seq, stage: n });
         }
       }
     }
-    // Unknown outcomes always come first and none is left out. Emails only waiting for delivery news
-    // fill what room is left and take turns when there are many, so none is passed over for good.
+    // Unknown outcomes always come first and none is left out. Emails waiting for delivery news fill
+    // what room is left, then delivered ones on watch for a complaint. Each list takes turns when it
+    // is longer than its room, so none is passed over for good.
+    const takeTurns = async (list: ReviewDueItem[], room: number, cursor: string): Promise<ReviewDueItem[]> => {
+      if (list.length <= room) return list;
+      if (room <= 0) return [];
+      const from = ((await this.store.get<number>(cursor)) ?? 0) % list.length;
+      await this.store.put(cursor, from + room);
+      return [...list.slice(from), ...list.slice(0, from)].slice(0, room);
+    };
     const room = Math.max(0, CLAIMED_LOOKUPS_PER_RUN - unknown.length);
-    let turn = awaitingNews;
-    if (awaitingNews.length > room) {
-      const from = ((await this.store.get<number>("cur:news")) ?? 0) % awaitingNews.length;
-      turn = [...awaitingNews.slice(from), ...awaitingNews.slice(0, from)].slice(0, room);
-      await this.store.put("cur:news", from + room);
-    }
-    return { items: [...unknown, ...turn] };
+    // The delivered ones keep a share (a third), so a long queue of new sends cannot starve them.
+    const reserved = Math.min(delivered.length, Math.floor(room / 3));
+    const news = await takeTurns(awaitingNews, room - reserved, "cur:news");
+    const watch = await takeTurns(delivered, room - news.length, "cur:watch");
+    return { items: [...unknown, ...news, ...watch] };
   }
 
   // -------------------------------------------------------------------------
@@ -1105,6 +1174,10 @@ export type ContactEventInput = {
   source?: ReviewOptOutSource;
   /** opted_out only. false = honour it but leave it out of the opt-out figures. */
   count?: boolean;
+  /** opted_in only: lift only an opt-out that came from this source. */
+  onlySource?: ReviewOptOutSource;
+  /** reviewed only: "owner" = the owner's own mark (which the owner can take back). Default: the customer said so. */
+  by?: "owner" | "customer";
   label?: string;
   note?: string;
   /** Set only for records that arrive from the public booking form: the visitor's address, hashed. */

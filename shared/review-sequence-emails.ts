@@ -27,9 +27,15 @@ export const REVIEW_EMAIL_SUBHEADING = "Your experience matters to us.";
 /** Token used by test sends: the page works, nothing is counted. */
 export const REVIEW_TEST_TOKEN = "test";
 
-export function reviewStageSendKey(sequenceId: string, stage: ReviewStageNo): string {
+/**
+ * One email per stage per sequence: the Email Centre never sends the same key twice. `startedAt`
+ * (when the sequence started) is part of it, because a journey completed by mistake, reopened and
+ * completed again starts a new sequence for the same booking, whose emails are new emails.
+ */
+export function reviewStageSendKey(sequenceId: string, stage: ReviewStageNo, startedAt?: string): string {
   // Send keys allow letters, digits and : . _ - @ / only.
-  return `review-seq:${sequenceId.replace(/[^A-Za-z0-9._\-@/]/g, "_").slice(0, 150)}:s${stage}`;
+  const started = String(startedAt ?? "").replace(/\D/g, "").slice(0, 14);
+  return `review-seq:${sequenceId.replace(/[^A-Za-z0-9._\-@/]/g, "_").slice(0, 150)}:s${stage}${started ? `:${started}` : ""}`;
 }
 
 export function buildReviewSequenceEmail(input: {

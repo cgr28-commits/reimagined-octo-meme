@@ -38,12 +38,14 @@ import type { ContactEventInput, HitResult, ReportData } from "./review-sequence
 import {
   REVIEW_REMINDER_HEADER_URL,
   effectiveReviewSettings,
+  markReviewStoreInUse,
   readReviewSequenceSettings,
   readReviewSequenceSettingsStrict,
   reviewDo,
   reviewReminderTemplateDefinition,
   reviewReminderTemplateStatus,
   saveReviewSequenceSettings,
+  stampLegacyNotBefore,
   submitReviewReminderTemplate,
   type ReviewSequenceEnv,
 } from "./review-sequence";
@@ -68,6 +70,7 @@ import {
   parseReviewSequenceSettingsInput,
   reviewContactKeys,
   reviewEmailWordingProblems,
+  reviewInitialWhatsAppProblem,
   summariseReviewSequences,
   type ReviewEmailWording,
   type EffectiveReviewSettings,
@@ -175,8 +178,11 @@ async function handlePublic(request: Request, env: RouteEnv, origin: string | nu
   const body = await readBody(request);
 
   if (path === "/review/notice") {
-    const settings = await readReviewSequenceSettings(env.TRACKING_STORE);
-    if (!reviewNoticeOnWebsite(env) || !settings.bookingNotice.enabled || !env.REVIEW_SEQUENCES) return json({ ok: true, recorded: false }, 200, origin);
+    if (!reviewNoticeOnWebsite(env) || !env.REVIEW_SEQUENCES || !env.TRACKING_STORE) return json({ ok: true, recorded: false }, 200, origin);
+    // The page only sends this after showing the line. If the switch cannot be read just now the
+    // record is still kept: a "No thanks" must not be lost to a storage error.
+    const settings = await readReviewSequenceSettingsStrict(env.TRACKING_STORE).catch(() => null);
+    if (settings && !settings.bookingNotice.enabled) return json({ ok: true, recorded: false }, 200, origin);
     const keys = await reviewContactKeys(String(body.email ?? ""), String(body.mobile ?? ""));
     if (!keys.length) return json({ ok: true, recorded: false }, 200, origin);
     // One real customer makes one of these per booking, so a flood from one address is ignored.
@@ -332,11 +338,14 @@ function periodFrom(url: URL, now: Date): { fromMs: number; toMs: number } | nul
   return { fromMs: now.getTime() - days * 86_400_000, toMs: now.getTime() };
 }
 
+const NO_STORE = "This is the preview server. Review settings can be looked at here, but they are only changed on the live system. Nothing was changed.";
 const STALE_SETTINGS = "These settings were changed somewhere else after this screen was opened, so nothing was saved. The screen now shows them as they are: make your change again.";
 
 async function saveSettings(env: RouteEnv, body: Record<string, unknown>, now: Date): Promise<{ status: number; body: Record<string, unknown> }> {
   const store = env.TRACKING_STORE;
-  if (!store) return { status: 503, body: { error: "Storage is not available." } };
+  // A Worker without the sequence store (the preview site) shares the live settings: it can show
+  // them, never change them.
+  if (!store || !env.REVIEW_SEQUENCES) return { status: 503, body: { error: NO_STORE } };
   // A storage error here must stop the save: the forgiving read would answer with the defaults and
   // the save would then write them over the real settings (switching the sequence off).
   const previous = await readReviewSequenceSettingsStrict(store);
@@ -356,6 +365,10 @@ async function saveSettings(env: RouteEnv, body: Record<string, unknown>, now: D
   if (parsed.settings.bookingNotice.enabled && !previous.bookingNotice.enabled && !reviewNoticeOnWebsite(env)) {
     return { status: 409, body: { error: "The booking-form line is not on the website yet, so it cannot be switched on. Nothing was changed." } };
   }
+  // The initial request by WhatsApp, with no email fallback, while nobody can have been shown the
+  // booking-form line: every completed journey would get nothing.
+  const initialProblem = reviewInitialWhatsAppProblem(parsed.settings, parsed.settings.bookingNotice.enabled && reviewNoticeOnWebsite(env));
+  if (initialProblem) return { status: 400, body: { error: `${initialProblem} Nothing was changed.` } };
   const current = (await getBookingSettings(store)).postJourneyRequests;
   const delayHours = parsed.settings.stages[1].delayHours;
   const reviewUrl = typeof body.reviewUrl === "string" ? body.reviewUrl : undefined;
@@ -392,7 +405,7 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
   const store = env.TRACKING_STORE;
   const isGet = request.method === "GET";
   const isPost = request.method === "POST";
-  const needStore = () => json({ error: "The review sequence store is not available in this Worker." }, 503, origin);
+  const needStore = () => json({ error: NO_STORE }, 503, origin);
 
   if (sub === "/") {
     if (!isGet) return json({ error: "Method not allowed" }, 405, origin);
@@ -459,14 +472,22 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
   }
   if (sub === "/master") {
     // Review automation on or off, saved at once (the same switch as the Post-journey card).
-    if (!store) return needStore();
+    if (!store || !env.REVIEW_SEQUENCES) return needStore();
     if (typeof body.enabled !== "boolean") return json({ error: "Review automation: choose on or off." }, 400, origin);
     const current = (await getBookingSettings(store)).postJourneyRequests;
     let cancelled = 0;
     if (current.googleReviewRequestsEnabled !== body.enabled) {
+      // Journeys completed before this moment are never asked by today's sender either: switching
+      // off cancels what was waiting for good, and switching back on brings no catch-up. On: the
+      // date is saved before the switch, so nothing old can go in between. Off: the switch comes
+      // first (it is what stops sending); switching back on saves the date again in any case.
+      if (body.enabled) await stampLegacyNotBefore(store, now.toISOString());
       await updatePostJourneyRequestSettings(store, { ...current, googleReviewRequestsEnabled: body.enabled });
-      // Off: everything the sequence has waiting is cancelled, for good.
-      if (!body.enabled && env.REVIEW_SEQUENCES) cancelled = (await reviewDo<{ messages: number }>(env, "stop-all", { reason: "automation_off" })).messages;
+      if (!body.enabled) {
+        await stampLegacyNotBefore(store, now.toISOString()).catch(() => undefined);
+        // Everything the sequence has waiting is cancelled too, for good.
+        cancelled = (await reviewDo<{ messages: number }>(env, "stop-all", { reason: "automation_off" })).messages;
+      }
     }
     return json({ ...(await overview(env, deps)), cancelled }, 200, origin);
   }
@@ -482,6 +503,8 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
       if (!emailTypesLive(env)[1]) {
         return json({ error: "The new review emails have not had go-live approval yet, so the sequence cannot be switched on. Nothing was changed." }, 409, origin);
       }
+      const initialProblem = reviewInitialWhatsAppProblem(previous, previous.bookingNotice.enabled && reviewNoticeOnWebsite(env));
+      if (initialProblem) return json({ error: `${initialProblem} Nothing was changed.` }, 409, origin);
     }
     await saveReviewSequenceSettings(store, { ...previous, engine, engineSince: now.toISOString(), updatedAt: now.toISOString() });
     let cancelled = 0;
@@ -490,11 +513,14 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
     return json({ ...(await overview(env, deps)), cancelled }, 200, origin);
   }
   if (sub === "/emergency-stop") {
-    if (!store) return needStore();
+    if (!store || !env.REVIEW_SEQUENCES) return needStore();
     const current = (await getBookingSettings(store)).postJourneyRequests;
     // Switch review automation off first, so nothing new starts or sends while the rest is cancelled.
     await updatePostJourneyRequestSettings(store, { ...current, googleReviewRequestsEnabled: false });
-    const stopped = env.REVIEW_SEQUENCES ? await reviewDo<{ sequences: number; messages: number }>(env, "stop-all", { reason: "emergency_stop" }) : { sequences: 0, messages: 0 };
+    // Today's single request too: a journey completed before this moment is never asked, even after
+    // automation is switched back on (which saves the date again in any case).
+    await stampLegacyNotBefore(store, now.toISOString()).catch(() => undefined);
+    const stopped = await reviewDo<{ sequences: number; messages: number }>(env, "stop-all", { reason: "emergency_stop" });
     return json({ ...(await overview(env, deps)), stopped }, 200, origin);
   }
   if (sub === "/cancel-pending") {
@@ -503,7 +529,7 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
     return json({ ...(await overview(env, deps)), stopped }, 200, origin);
   }
   if (sub === "/restore-defaults") {
-    if (!store) return needStore();
+    if (!store || !env.REVIEW_SEQUENCES) return needStore();
     const previous = await readReviewSequenceSettingsStrict(store);
     const d = defaultReviewSequenceSettings();
     const current = (await getBookingSettings(store)).postJourneyRequests;
@@ -531,20 +557,23 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
     if (!env.REVIEW_SEQUENCES) return needStore();
     const found = await findSequence(env, body);
     if (!found.seq) return json({ error: "No review sequence was found for that booking." }, 404, origin);
+    let stillReviewed = false;
     if (sub === "/booking/cancel") {
       const reason = String(body.reason ?? "").trim();
       if (!(REVIEW_OWNER_CANCEL_REASONS as readonly string[]).includes(reason)) return json({ error: "Pick a reason for cancelling." }, 400, origin);
       await reviewDo(env, "stop", { id: found.seq.id, reason: "owner_cancelled", note: reason });
     } else if (body.undo === true) {
-      // Marked by mistake. What was cancelled stays cancelled; the customer can be asked again after a later booking.
-      await reviewDo(env, "contact-event", { keys: found.seq.contactKeys, kind: "unreviewed" } satisfies ContactEventInput);
+      // Marked by mistake. What was cancelled stays cancelled; the customer can be asked again after a
+      // later booking, unless they have also said themselves that they left a review (that stays).
+      const undone = await reviewDo<{ ok: boolean; refused?: string }>(env, "contact-event", { keys: found.seq.contactKeys, kind: "unreviewed" } satisfies ContactEventInput);
+      stillReviewed = undone.refused === "customer_said";
       await reviewDo(env, "note", { id: found.seq.id, text: "\"Reviewed\" mark removed by you" });
     } else {
-      await reviewDo(env, "contact-event", { keys: found.seq.contactKeys, kind: "reviewed" } satisfies ContactEventInput);
+      await reviewDo(env, "contact-event", { keys: found.seq.contactKeys, kind: "reviewed", by: "owner" } satisfies ContactEventInput);
       await reviewDo(env, "note", { id: found.seq.id, text: "Marked as reviewed by you" });
     }
     const after = await reviewDo<{ seq: ReviewSequenceRecord | null }>(env, "get", { id: found.seq.id });
-    return json({ ok: true, sequence: after.seq ? ownerView(after.seq) : null }, 200, origin);
+    return json({ ok: true, sequence: after.seq ? ownerView(after.seq) : null, ...(stillReviewed ? { stillReviewed: true } : {}) }, 200, origin);
   }
   if (sub === "/suppressions") {
     if (!env.REVIEW_SEQUENCES) return needStore();
@@ -560,6 +589,9 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
       if (!email && !phone) return json({ error: "Enter the customer's email address or mobile number." }, 400, origin);
       if (!note) return json({ error: "Add a short reason, so the list makes sense later." }, 400, origin);
       const keys = await reviewContactKeys(email, phone);
+      // From the first entry on, today's single-request sender asks this list before it sends
+      // (saved first: an entry must never exist that the sender does not know to look for).
+      if (store) await markReviewStoreInUse(store, now.toISOString());
       await reviewDo(env, "contact-event", { keys, kind: "suppressed", label: email || `+${phone}`, note } satisfies ContactEventInput);
     }
     return json({ ok: true, ...(await reviewDo<Record<string, unknown>>(env, "suppressions")) }, 200, origin);

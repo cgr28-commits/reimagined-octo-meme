@@ -20,7 +20,7 @@ import {
   safeGoogleReviewUrl,
   setReviewNoticeState,
 } from "../src/lib/review-link-api";
-import { ReviewApiError, reviewApi } from "../src/lib/review-sequence-api";
+import { ReviewApiError, rebaseReviewEdits, reviewApi } from "../src/lib/review-sequence-api";
 import { REVIEW_REMINDER_HEADER_URL, reviewReminderTemplateDefinition } from "../workers/addresses/src/review-sequence";
 
 const root = process.cwd();
@@ -348,7 +348,7 @@ async function main() {
     const screen = read("src/components/owner-mobile/OwnerReviewsScreen.tsx");
     // Review automation is not an edit waiting for Save: it has its own action.
     assert.match(screen, /type Draft = \{ reviewUrl: string; settings: ReviewSequenceSettings \};/);
-    assert.match(screen, /<Toggle checked=\{overview\.masterEnabled\} label="Review automation" disabled=\{busy\} onChange=\{setMaster\} \/>/);
+    assert.match(screen, /<Toggle checked=\{overview\.masterEnabled\} label="Review automation" disabled=\{busy \|\| !overview\.available\} onChange=\{setMaster\} \/>/);
     // A save carries the version the screen loaded.
     assert.match(screen, /reviewApi\.save\(ownerKey, \{ version: overview\.version, settings: draft\.settings, reviewUrl: draft\.reviewUrl \}\)/);
     // Edits waiting for Save are visible wherever the screen is scrolled to, and leaving asks first.
@@ -369,6 +369,59 @@ async function main() {
     const history = read("src/components/owner-mobile/OwnerReviewHistory.tsx");
     assert.match(history, /data-review-mark-confirm/, "Mark as reviewed asks first");
     assert.match(history, /data-review-unmark/, "and can be taken back");
+  });
+
+  // From the second independent review (19 Dec 2026).
+  await ok("W13 the screen after the second review: edits kept field by field, the preview server, the initial request by WhatsApp", () => {
+    // Another phone changes the sending hours and switches a reminder on. This screen has one
+    // unsaved edit (the cooldown) and presses a button that acts at once. Its draft must take every
+    // other value as it now is, so a later Save cannot put the old ones back.
+    const d = defaultReviewSequenceSettings();
+    const loaded = { reviewUrl: "https://g.page/r/abc/review", settings: d };
+    const edited = { reviewUrl: loaded.reviewUrl, settings: { ...structuredClone(d), cooldownDays: 30 } };
+    const freshSettings = { ...structuredClone(d), sendFrom: "10:00", updatedAt: "2027-01-12T09:00:00.000Z", legacyNotBefore: "2027-01-12T09:00:00.000Z", stages: { ...structuredClone(d.stages), 2: { ...d.stages[2], enabled: true } } };
+    const fresh = { reviewUrl: "https://g.page/r/xyz/review", settings: freshSettings };
+    const rebased = rebaseReviewEdits(loaded, edited, fresh);
+    assert.equal(rebased.settings.cooldownDays, 30, "the edit made here is kept");
+    assert.deepEqual(
+      [rebased.settings.sendFrom, rebased.settings.stages[2].enabled, rebased.settings.updatedAt, rebased.settings.legacyNotBefore, rebased.reviewUrl],
+      ["10:00", true, "2027-01-12T09:00:00.000Z", "2027-01-12T09:00:00.000Z", "https://g.page/r/xyz/review"],
+      "everything else is as the server now has it",
+    );
+    // Nothing edited: the fresh settings exactly. A field cleared on screen (a blank number) is an edit and is kept.
+    assert.deepEqual(rebaseReviewEdits(loaded, structuredClone(loaded), fresh), fresh);
+    const blank = structuredClone(loaded);
+    blank.settings.stages[2].delayHours = Number.NaN;
+    assert.ok(Number.isNaN(rebaseReviewEdits(loaded, blank, fresh).settings.stages[2].delayHours));
+    // Wording edited in one field only: that field is kept, the others follow the server.
+    const worded = structuredClone(loaded);
+    worded.settings.wording.email[1].closing = "Thanks again.";
+    const freshWording = structuredClone(fresh);
+    freshWording.settings.wording.email[1].subject = "A new subject saved elsewhere";
+    const merged = rebaseReviewEdits(loaded, worded, freshWording).settings.wording.email[1];
+    assert.deepEqual([merged.closing, merged.subject], ["Thanks again.", "A new subject saved elsewhere"]);
+
+    const screen = read("src/components/owner-mobile/OwnerReviewsScreen.tsx");
+    assert.match(screen, /setDraft\(before && current \? rebaseReviewEdits\(draftOf\(before\), current, draftOf\(next\)\) : draftOf\(next\)\);/);
+    // On the preview server the screen can be looked at, and nothing on it changes the live settings.
+    assert.match(screen, /data-review-preview-note/);
+    assert.match(screen, /not changed: they are changed, and review messages are sent, only on the live system/);
+    assert.match(screen, /disabled=\{busy \|\| !overview\.available\}\s+data-review-emergency-stop/);
+    assert.match(screen, /disabled=\{busy \|\| !dirty \|\| anyWordingProblem \|\| anyDelayProblem \|\| Boolean\(initialProblem\) \|\| !overview\.available\} onClick=\{save\} data-review-save/);
+    // The initial request set to WhatsApp: the screen says what really happens, and the combination
+    // that would leave every customer with nothing cannot be saved.
+    assert.match(screen, /data-review-initial-whatsapp/);
+    assert.match(screen, /const initialProblem = reviewInitialWhatsAppProblem\(s, noticeOnWebsite && s\.bookingNotice\.enabled\);/);
+    assert.match(screen, /The sequence: \{firstRequestText\}, sent between/);
+    assert.ok(!screen.includes('? "email" : "WhatsApp message"} first'), "the switch-on confirm no longer promises a WhatsApp that cannot go");
+    // A stop from this screen is described as it now works for today's single request too.
+    assert.match(screen, /journeys\s+completed before you switch it back on are never asked/);
+    assert.match(screen, /journeys completed before then are never asked/);
+    // Works on a browser without structuredClone.
+    assert.match(screen, /typeof structuredClone === "function" \? structuredClone\(value\) : \(JSON\.parse\(JSON\.stringify\(value\)\) as T\)/);
+    assert.equal((screen.match(/structuredClone\(/g) ?? []).length, 1, "used through the one helper only");
+    const history = read("src/components/owner-mobile/OwnerReviewHistory.tsx");
+    assert.match(history, /data-review-still-reviewed/, "removing the owner's mark says when the customer's own word stays");
   });
 
   globalThis.fetch = realFetch;
