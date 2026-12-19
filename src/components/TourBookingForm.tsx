@@ -3,6 +3,8 @@
 import { FormEvent, useState } from "react";
 import BookingTermsConsent from "@/components/BookingTermsConsent";
 import MarketingOptIn from "@/components/MarketingOptIn";
+import ReviewRequestNotice from "@/components/ReviewRequestNotice";
+import { noteReviewNotice } from "@/lib/review-link-api";
 import { detectMobileDevice, useIsMobileDevice } from "@/lib/device";
 import { isValidEmailAddress, isValidMobileNumber } from "@/lib/booking-message";
 import { buildMarketingOptInFields, recordMarketingOptIn } from "@/lib/marketing-api";
@@ -185,6 +187,8 @@ export default function TourBookingForm({
     setSubmitted(true);
     setSubmitError("");
     setBookingReference("");
+    // Review line (off unless built in and switched on by the owner): note what the customer saw. Never blocks.
+    noteReviewNotice(details.customerEmail, details.mobileNumber);
 
     let reference = "";
     try {
@@ -501,6 +505,7 @@ export default function TourBookingForm({
                 mode="booking-request"
               />
               <MarketingOptIn checked={marketingOptIn} onCheckedChange={setMarketingOptIn} />
+              <ReviewRequestNotice />
               <p className="text-xs text-white/55">Choose how to send your request:</p>
               <button
                 type="button"
@@ -554,6 +559,7 @@ export default function TourBookingForm({
                 mode="booking-request"
               />
               <MarketingOptIn checked={marketingOptIn} onCheckedChange={setMarketingOptIn} />
+              <ReviewRequestNotice />
               <div className="grid gap-3 sm:grid-cols-2">
                 <button
                   type="button"
