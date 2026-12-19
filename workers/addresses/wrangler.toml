@@ -316,6 +316,9 @@ crons = ["*/5 * * * *", "30 * * * *"]
 name = "reimagined-octo-meme-sa-preview"
 workers_dev = true
 preview_urls = true
+# No schedules, ever: without this line the preview inherits the live [triggers] and runs the live
+# jobs against the shared booking store (found and removed by hand 18 Dec 2026).
+triggers = { crons = [] }
 
 [[env.preview.kv_namespaces]]
 binding = "TRACKING_STORE"
@@ -338,6 +341,10 @@ RETURN_OFFER_AIRPORT_TO_LOCAL_DELAY_HOURS = "24"
 CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE = "1"
 # Promo codes on the preview site: code shown on screen, no email, no live marketing list writes.
 PROMO_PREVIEW_MODE = "1"
+# This preview Worker shares the LIVE booking store and Cloudflare runs its scheduled jobs too, but it has no email keys.
+# Its unfinished-payment job must not touch live checkouts (it cannot email, and would re-price them
+# through Google and mark them as failed, delaying the live reminder). Never add this to production.
+UNFINISHED_PAYMENT_ALERTS = "off"
 
 # Separate test database for the preview Worker (promo codes); never the live matni-drivers.
 [[env.preview.d1_databases]]
