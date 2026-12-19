@@ -164,7 +164,7 @@ export default function OwnerAmendmentTestClient() {
           Creates an isolated Manage Booking fixture: Five Corners Guest Inn → Belfast
           International, fully paid at the live website fare, with free amendment available.
           No SumUp checkout and no live card charge. Excluded from Upcoming Jobs. Does not
-          change MAT-3817 or production pricing.
+          change the payment-difference test booking or production pricing.
         </p>
 
         {!sessionReady ? (
