@@ -64,7 +64,13 @@ const PROTECTED: Array<[string, string]> = [
   // to this two-line change, 17 Dec 2026; merge still needs his approval):
   // two added lines only, an import and one <OwnerFareRecommendation /> element, which shows nothing while the
   // Worker switch is off. No tracking, pricing, payment or Ads code; scripts/check-fare-recommendation.ts.
-  ["src/components/OwnerBespokeRequestsPanel.tsx", "d388d8ad6836270722d8ef8d0631f2c5e53c3b8eec358119a4c1412cae618b88"],
+  // Smart Quote into the quotation (owner's brief, 18 Dec 2026): the Costs and quotation form can take the
+  // recommended fare and explanation on his press, and shows the email before sending. The same send action,
+  // duplicate protection and email; nothing new while the switch is off except the preview step.
+  // No tracking, pricing, payment or Ads code; scripts/check-smart-quote-quotation.ts and the browser review.
+  // After sending (owner's request, 18 Dec 2026): the form forgets the fare it used once the quotation is accepted,
+  // and notes beside the quotation when the recommended fare has since moved. Display only.
+  ["src/components/OwnerBespokeRequestsPanel.tsx", "9bc08c16bd80ffc9277190bc730f9a7e53f34aa515969d686b354c74786356a9"],
   // tracking-store.ts carries two owner-approved changes, and the fingerprint covers both:
   // - Unsuccessful pickups (#1195, live): isTrackingJobCancelled() also skips a leg closed as an
   //   unsuccessful pickup, so it gets no reviews or reminders.

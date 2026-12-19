@@ -186,7 +186,9 @@ EVENT_REQUESTS_ENABLED = "1"
 # It never contacts a customer and never changes a price, quotation, booking, payment or setting.
 # "check" = still off, but the owner can compare its fares with the website's for a set of public places. Also needs
 # his approval. "1" = on.
-OWNER_FARE_RECOMMENDATIONS = "0"
+# "check" approved by the owner on 18 Dec 2026 (13 matched, 0 failed), then "1" approved the same day (three-stage
+# rollout of #1237). Rollback: "check" or "0".
+OWNER_FARE_RECOMMENDATIONS = "1"
 # Golf Transfers enquiries (category "golf"): ON — owner launch, 6 Dec 2026 ("0" switches the
 # golf enquiry route off; stored enquiries stay readable in the dashboard).
 # Golf enquiries from these owner addresses are flagged as tests (never reported to Google Ads).
@@ -311,6 +313,9 @@ crons = ["*/5 * * * *", "30 * * * *"]
 name = "reimagined-octo-meme-sa-preview"
 workers_dev = true
 preview_urls = true
+# No schedules, ever: without this line the preview inherits the live [triggers] and runs the live
+# jobs against the shared booking store (found and removed by hand 18 Dec 2026).
+triggers = { crons = [] }
 
 [[env.preview.kv_namespaces]]
 binding = "TRACKING_STORE"
@@ -333,6 +338,10 @@ RETURN_OFFER_AIRPORT_TO_LOCAL_DELAY_HOURS = "24"
 CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE = "1"
 # Promo codes on the preview site: code shown on screen, no email, no live marketing list writes.
 PROMO_PREVIEW_MODE = "1"
+# This preview Worker shares the LIVE booking store and Cloudflare runs its scheduled jobs too, but it has no email keys.
+# Its unfinished-payment job must not touch live checkouts (it cannot email, and would re-price them
+# through Google and mark them as failed, delaying the live reminder). Never add this to production.
+UNFINISHED_PAYMENT_ALERTS = "off"
 
 # Separate test database for the preview Worker (promo codes); never the live matni-drivers.
 [[env.preview.d1_databases]]

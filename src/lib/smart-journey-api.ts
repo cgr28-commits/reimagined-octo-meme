@@ -120,6 +120,8 @@ export type SjPricingCandidate = {
 };
 
 export type SjPricingPreview = {
+  /** How the Worker read the journey: the customer-offer rule, whatever type the panel sent. */
+  enquiryType?: SjEnquiryType;
   fare: { normalFareGbp: number; airportChargesGbp: number; vehicle: SjVehicleClass; source: "entered" | "quote_tool" };
   offer: (SjPricedOffer & { movementId: string; driveKey: string | null; pickupMs: number | null; shiftMinutes: number | null }) | null;
   reason: string | null;

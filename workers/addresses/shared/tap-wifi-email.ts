@@ -2,8 +2,10 @@
  * Guest Wi-Fi invitation by email (owner, 13 Dec 2026: "Can we send it via email instead?").
  *
  * A service message about the customer's current journey, sent through the Email Centre in the
- * approved central branded template. Purely informational: no offers, reviews, tips or charging.
+ * approved central branded template. Purely informational: no offers, reviews or tips.
  * Wording is the owner's WhatsApp text; the greeting and the journey footnote are email-only.
+ * Owner (18 Dec 2026): phone charging is available — a short section directly below the button.
+ * No cable brand is named.
  */
 import { renderBrandedEmail, type RenderedBrandedEmail } from "./branded-email-template";
 import { TAP_WIFI_INVITE_BUTTON, TAP_WIFI_PAGE_URL } from "./tap-wifi";
@@ -20,6 +22,10 @@ export const GUEST_WIFI_EMAIL_PARAGRAPHS = [
   "Simply select the button below or tap the NFC tag or scan the QR code on the back of your seat for Wi-Fi connection details.",
 ];
 export const GUEST_WIFI_EMAIL_CLOSING = "Enjoy your journey!";
+/** Owner's wording, 18 Dec 2026. Shown immediately below the Connect to Guest Wi-Fi button. */
+export const GUEST_WIFI_EMAIL_CHARGING_TITLE = "Phone Charging Available";
+export const GUEST_WIFI_EMAIL_CHARGING_TEXT =
+  "Need to charge your phone during your journey? Just ask your driver for a charging cable to suit your phone.";
 export const GUEST_WIFI_EMAIL_BUTTON_URL = `${TAP_WIFI_PAGE_URL}#wifi`;
 
 function firstName(name: string | null | undefined): string {
@@ -50,6 +56,7 @@ export function buildGuestWifiInviteEmail(input: {
     paragraphs: [...(first ? [`Hi ${first},`] : []), ...GUEST_WIFI_EMAIL_PARAGRAPHS],
     // Opens the TAP page with the Wi-Fi details already showing (owner, 13 Dec 2026).
     button: { label: TAP_WIFI_INVITE_BUTTON, url: GUEST_WIFI_EMAIL_BUTTON_URL },
+    sectionsAfterButton: [{ title: GUEST_WIFI_EMAIL_CHARGING_TITLE, paragraphs: [GUEST_WIFI_EMAIL_CHARGING_TEXT] }],
     closingParagraphs: [GUEST_WIFI_EMAIL_CLOSING],
     ...(from && to ? { footnote: `This email is about your journey today from ${from} to ${to}.` } : {}),
   });

@@ -1291,7 +1291,9 @@ console.log("\n=== Preview Worker is isolated from production ===");
   assert.match(wrangler, /\[env\.preview\]/);
   assert.match(wrangler, /name = "reimagined-octo-meme-sa-preview"/);
   const preview = wrangler.slice(wrangler.indexOf("[env.preview]"));
-  assert.doesNotMatch(preview, /crons/);
+  // An environment without its own triggers inherits the live schedules, so the preview must set none explicitly.
+  assert.match(preview.slice(0, preview.indexOf("[[")), /^triggers = \{ crons = \[\] \}$/m, "preview Worker sets no schedules");
+  assert.doesNotMatch(preview, /crons = \["/, "preview Worker never has a schedule");
   assert.match(preview, /CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE = "1"/);
   const productionVars = wrangler.slice(wrangler.indexOf("[vars]"), wrangler.indexOf("[triggers]"));
   assert.doesNotMatch(

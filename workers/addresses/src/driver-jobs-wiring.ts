@@ -74,7 +74,9 @@ export function buildDriverJobsDeps(
         const paid = await getPaidBookingRecord(store, reference);
         if (paid) {
           const wiring = await import("./booking-reservations-wiring");
-          if (driver?.firstName?.trim()) await wiring.driverAssigned(env as never, paid, leg, driver.firstName.trim());
+          // The owner accepting through his own driver profile keeps the job on his time (18 Dec 2026).
+          if (driver?.firstName?.trim())
+            await wiring.driverAssigned(env as never, paid, leg, { name: driver.firstName.trim(), email: driver.email, mobile: driver.mobile, registration: driver.vehicleReg });
           else if (!driver) await wiring.jobReturnedToOwner(env as never, paid, leg);
         }
       } catch {

@@ -48,7 +48,7 @@ import {
   ukOnIreland,
 } from "../shared/smart-journey-core";
 import { buildSmartJourneyDiary, type SjAssignment, type SjCommitment, type SjDiary } from "../shared/smart-journey-diary";
-import { matchSmartJourneyEnquiry, type SjBlockedPeriod } from "../shared/smart-journey-match";
+import { airportOfPlace, enquiryTypeOf, matchSmartJourneyEnquiry, type SjBlockedPeriod } from "../shared/smart-journey-match";
 import {
   addDays,
   archivePastOpportunities,
@@ -216,10 +216,16 @@ async function websiteCommitments(store: KVNamespace, fromYmd: string, toYmd: st
     timed("requests", listOpenShortNoticeBookings(store).catch(() => [])),
   ]);
   const assignments = new Map<string, { assignmentStatus?: string; assignedDriverName?: string }>();
+  // A job the owner accepts (or is offered) through his own driver profile stays in HIS diary (18 Dec 2026): it is
+  // his time and his car, so no Smart Journey offer may be built on him being free then. When that can't be
+  // worked out, it stays his too.
+  const { createOwnerDriverCheck, identityOfTrackingJob } = await import("./owner-driver-identity");
+  const ownersOwn = createOwnerDriverCheck(store);
   for (const j of jobs) {
     const ref = j.paymentReference?.trim();
     if (!ref) continue;
-    assignments.set(j.journeyLeg === "return" ? `${ref}:return` : ref, j);
+    const own = j.assignedDriverName?.trim() ? await ownersOwn(identityOfTrackingJob(j)).catch(() => true) : false;
+    assignments.set(j.journeyLeg === "return" ? `${ref}:return` : ref, own ? { assignmentStatus: j.assignmentStatus } : j);
   }
   const out: SjCommitment[] = [];
   for (const b of bookings) {
@@ -558,19 +564,28 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
 
   // Stage 2b preview: what a customer would be offered for an enquiry (read-only, nothing is saved or sent)
   if (route === "pricing/preview" && request.method === "POST") {
-    const parsed = normalizeEnquiry(body.enquiry ?? body);
+    // The kind of journey is never taken from the browser (independent review of #1244, round 3): it is worked out
+    // below from the two places, by the customer offer's own rule. "standard" only takes the places, date and time
+    // through the shared checks.
+    const given = (body.enquiry ?? body) as Record<string, unknown> | null;
+    const parsed = normalizeEnquiry({ ...(given && typeof given === "object" ? given : {}), type: "standard" });
     if (!parsed.ok) return { status: 422, body: { errors: parsed.errors } };
     const passengers = Math.min(16, Math.max(1, Math.round(Number(body.passengers ?? 1)) || 1));
     const suitcases = Math.min(16, Math.max(0, Math.round(Number(body.suitcases ?? 0)) || 0));
     const requestedVehicle = SJ_VEHICLE_CLASSES.includes(body.vehicle as SjVehicleClass) ? (body.vehicle as SjVehicleClass) : "standard";
     const [built, pricing] = await Promise.all([buildOwnerDiary(env, parsed.enquiry.date, parsed.enquiry.date, deps), readPricing(store)]);
-    // Same reading of "…, UK" address labels as the customer offer, so the preview matches what customers get.
+    // The places are read as the customer offer reads them, so the preview matches what customers get: an end is an
+    // airport when it was chosen as one or its address names one, and "…, UK" labels count as Northern Ireland. Then the
+    // same rule as for customers (enquiryTypeOf): a pickup at an airport is an airport collection, airport to airport
+    // included, so it is matched from the landing time with the airport wait reserved.
     const previewEnquiry = enquiryOf(parsed.enquiry, parsed.label);
     for (const end of [previewEnquiry.from, previewEnquiry.to]) {
+      end.airportCode = airportOfPlace(end);
       if ((!end.area || end.area === "unknown") && end.point) Object.assign(end, ukOnIreland(end.label, end.point));
     }
+    previewEnquiry.type = enquiryTypeOf(previewEnquiry.from.airportCode, previewEnquiry.to.airportCode);
     const result = await matchSmartJourneyEnquiry({ diary: built.diary, enquiry: previewEnquiry, settings: built.settings, routes: built.routes, blocked: built.blocked });
-    if (result.enquiryBlockedReason) return { status: 200, body: { offer: null, reason: `Not offerable: ${result.enquiryBlockedReason}.`, candidates: [] } };
+    if (result.enquiryBlockedReason) return { status: 200, body: { enquiryType: previewEnquiry.type, offer: null, reason: `Not offerable: ${result.enquiryBlockedReason}.`, candidates: [] } };
 
     // The normal fare: given by the owner, or the website quote tool exactly as a customer gets it.
     let fare: { normalFareGbp: number; airportChargesGbp: number; vehicle: SjVehicleClass; source: "entered" | "quote_tool" };
@@ -621,6 +636,7 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
     return {
       status: 200,
       body: {
+        enquiryType: previewEnquiry.type,
         fare,
         offer: best ? { ...best.offer, movementId: best.movementId, driveKey: best.driveKey, pickupMs: best.pickupMs, shiftMinutes: best.shiftMinutes } : null,
         reason: best

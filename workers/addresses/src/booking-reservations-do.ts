@@ -45,12 +45,12 @@ import { SJ_MAX_MANUAL_JOURNEYS, type SjManualJourney } from "../shared/smart-jo
 const RES_PREFIX = "r:";
 const SOURCES_KEY = "invalid-sources";
 const VERSIONS_KEY = "driver-versions";
-/** The emergency stop for discounted checkouts. Written only by its own operation, never by the general save. */
-const STOP_KEY = "discount-stop";
 const MANUAL_SYNC_VERSION_KEY = "manual-sync-version";
 /** The owner's journeys: one key per journey (a value is limited in size) plus their version. */
 const JOURNEY_PREFIX = "mj:";
 const JOURNEYS_META_KEY = "mj-meta";
+/** The emergency stop for discounted checkouts. Written only by its own operation, never by the general save. */
+const STOP_KEY = "discount-stop";
 export const FLEET_LEDGER = "fleet";
 
 export type ReservationOp =
@@ -63,12 +63,12 @@ export type ReservationOp =
   | { op: "source_changed"; sourceRef: string; change: SourceChange }
   | { op: "source_restored"; sourceRef: string }
   | { op: "list"; fromMs: number; toMs: number; driver?: string }
-  | { op: "discount_stop"; stopped: boolean; note?: string }
-  | { op: "discount_stop_get" }
   | { op: "sweep" }
   | { op: "journeys_get"; seed?: JourneysDoc | null }
   | { op: "journeys_change"; change: JourneysChange; ifVersion?: number | null; seed?: JourneysDoc | null }
-  | ({ op: "manual_sync" } & ManualSyncInput);
+  | ({ op: "manual_sync" } & ManualSyncInput)
+  | { op: "discount_stop"; stopped: boolean; note?: string }
+  | { op: "discount_stop_get" };
 
 type PaymentOp = {
   id?: string;
@@ -90,8 +90,8 @@ export class BookingReservations {
     const map = await this.state.storage.list<Reservation>({ prefix: RES_PREFIX });
     const invalidSources = (await this.state.storage.get<LedgerState["invalidSources"]>(SOURCES_KEY)) ?? [];
     const driverVersions = (await this.state.storage.get<LedgerState["driverVersions"]>(VERSIONS_KEY)) ?? {};
-    const discountStop = (await this.state.storage.get<DiscountStop>(STOP_KEY)) ?? null;
     const manualSyncVersion = await this.state.storage.get<number>(MANUAL_SYNC_VERSION_KEY);
+    const discountStop = (await this.state.storage.get<DiscountStop>(STOP_KEY)) ?? null;
     return { reservations: [...map.values()], invalidSources, driverVersions, discountStop, ...(typeof manualSyncVersion === "number" ? { manualSyncVersion } : {}) };
   }
 
@@ -321,13 +321,13 @@ export function reservationLedger(namespace: ReservationsNamespace) {
     sourceChanged: (sourceRef: string, change: SourceChange) =>
       call<ReturnType<typeof decideSourceChanged>["result"]>({ op: "source_changed", sourceRef, change }),
     sourceRestored: (sourceRef: string) => call({ op: "source_restored", sourceRef }),
-    /** The emergency stop for discounted checkouts: set (true) or lift (false). Strongly consistent. */
-    discountStop: (stopped: boolean, note?: string) => call<DiscountStopResult>({ op: "discount_stop", stopped, ...(note ? { note } : {}) }),
-    discountStopState: () => call<DiscountStopResult>({ op: "discount_stop_get" }),
     journeysGet: (seed?: JourneysDoc | null) => call<{ ok: true; version: number; items: SjManualJourney[] } | { ok: false; code: "needs_seed" }>({ op: "journeys_get", ...(seed ? { seed } : {}) }),
     journeysChange: (change: JourneysChange, ifVersion?: number | null, seed?: JourneysDoc | null) =>
       call<JourneysChangeResult | { ok: false; code: "needs_seed" }>({ op: "journeys_change", change, ...(ifVersion !== undefined && ifVersion !== null ? { ifVersion } : {}), ...(seed ? { seed } : {}) }),
     manualSync: (input: ManualSyncInput) => call<ReturnType<typeof decideManualSync>["result"]>({ op: "manual_sync", ...input }),
+    /** The emergency stop for discounted checkouts: set (true) or lift (false). Strongly consistent. */
+    discountStop: (stopped: boolean, note?: string) => call<DiscountStopResult>({ op: "discount_stop", stopped, ...(note ? { note } : {}) }),
+    discountStopState: () => call<DiscountStopResult>({ op: "discount_stop_get" }),
     list: (fromMs: number, toMs: number, driver?: string) =>
       call<{ reservations: ReturnType<typeof listReservations>; invalidSources: LedgerState["invalidSources"]; driverVersions: LedgerState["driverVersions"]; discountStop?: DiscountStop | null }>({
         op: "list",
