@@ -1,6 +1,7 @@
 /* Mobile / tablet quote results (Design 3, below 1200px): vehicles first.
    Order: progress → compact journey summary → vehicle selection (images, capacity, prices)
-   → Book with confidence → Expected demand. Desktop (1200px+) is untouched.
+   → Book with confidence → Expected demand. Since 19 Dec 2026 the last three sit straight under
+   the selected vehicle card, before the other vehicles. Desktop (1200px+) is untouched.
    Rules sit in @layer base with a long :root chain so they beat the earlier base-layer rules. */
 @media (max-width: 1199.98px) {
   @layer base {
@@ -26,6 +27,18 @@
     html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary [data-vehicle-confidence] { order: 5; margin: 0 !important; }
     html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > [data-seasonal-booking-message] { order: 6; }
     html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > #quote-book-now-anchor { order: 9; }
+
+    /* Owner, 19 Dec 2026: Book with confidence (with the waiting time) and expected demand sit straight
+       under the vehicle card the system picked (data-vehicle-selected-benefits), before the other vehicles. */
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] [data-vehicle-selected-benefits] {
+      display: grid !important;
+      gap: 0.6rem !important;
+      margin: 0.6rem 0 0.35rem !important;
+    }
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary [data-vehicle-selected-benefits] > * {
+      margin: 0 !important;
+      order: 0 !important;
+    }
 
     /* Compact journey summary: names only, smaller chips. Edit and View route stay. */
     html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] [data-d2-vehicle-head] [data-d2-journey-card] {
