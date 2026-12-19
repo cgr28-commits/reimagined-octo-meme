@@ -84,7 +84,8 @@ async function quote(url,width,total=68,enabled=true,collection=false,returnTrip
  });
  // Phones (owner, 19 Dec 2026): waiting time and cancellation live in Book with confidence, under the picked vehicle.
  const included = card.locator(mobile ? '[data-vehicle-selected-benefits] [data-vehicle-confidence]' : width>=1200 ? '[data-results-included]' : '[data-quote-changing-info] [data-quote-reassurance]');
- await included.waitFor();
+ // The baseline (main) build predates the confidence box; it is only used for size comparisons.
+ if(url!==baseline) await included.waitFor();
  const vehicle = card.locator(mobile ? '[data-vehicle-category][aria-pressed="true"]' : '[data-quote-vehicle-summary]');
  const dimensions = await Promise.all([price, book, vehicle].map(locator=>locator.evaluate(el=>{
   const r=el.getBoundingClientRect(), s=getComputedStyle(el);
