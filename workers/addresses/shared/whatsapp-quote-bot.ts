@@ -1500,7 +1500,7 @@ export function buildWhatsAppPriceValueReply(journey: WhatsAppBenefitsJourney, n
     ["meet-greet", "terminal-access", "dublin-airport", "derry-airport", "tolls"].includes(benefit.id),
   );
   return (
-    `I understand. Just so you know what's included: it's a *fixed price*, so it won't change with traffic or delays, ` +
+    `I understand. Just so you know what's included: it's a *fixed fare*, with no extra charge for traffic delays, ` +
     `and you have a *pre-booked driver* waiting for you. ` +
     access.map((benefit) => `${benefit.text}. `).join("") +
     (waiting === "airport"

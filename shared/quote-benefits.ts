@@ -186,8 +186,8 @@ function visitsFor(
   return rows;
 }
 
-const NO_EXTRA_ACCESS = "no additional airport access charges";
-const NO_EXTRA = "no additional charges";
+const NO_EXTRA_ACCESS = "no extra airport access fee";
+const NO_EXTRA = "no extra charge";
 
 function joinServices(dropoff: boolean, pickup: boolean): string {
   return dropoff && pickup ? "drop-off and pick-up" : pickup ? "pick-up" : "drop-off";
@@ -244,7 +244,7 @@ export function resolveQuoteBenefits(input: QuoteBenefitsInput): QuoteBenefits {
   const freeCancellationAvailable = !(typeof hours === "number" && Number.isFinite(hours) && hours < FREE_CANCELLATION_WINDOW_HOURS);
 
   const benefits: QuoteBenefit[] = [
-    { id: "fixed-price", text: "Fixed price – no increase for traffic delays" },
+    { id: "fixed-price", text: "Fixed fare – no extra charge for traffic delays" },
     { id: "driver", text: "Pre-booked driver" },
   ];
 
@@ -369,7 +369,7 @@ export function resolveQuoteBenefits(input: QuoteBenefitsInput): QuoteBenefits {
   };
 }
 
-/** "✓ Fixed price – no increase for traffic delays", one line per benefit. */
+/** "✓ Fixed fare – no extra charge for traffic delays", one line per benefit. */
 export function formatQuoteBenefitLines(benefits: QuoteBenefits | readonly QuoteBenefit[]): string[] {
   const list = Array.isArray(benefits) ? (benefits as readonly QuoteBenefit[]) : (benefits as QuoteBenefits).benefits;
   return list.map((benefit) => `✓ ${benefit.text}`);
@@ -458,7 +458,7 @@ export function quoteBenefitsForQuotedJourney(journey: QuotedJourneyFacts, now: 
  */
 export function belfastTerminalAccessAssistantNote(included: boolean | null | undefined): string {
   return included === true
-    ? "Belfast airport terminal access: included in the prices we send (terminal drop-off or pick-up at Belfast International and Belfast City, no additional airport access charge)."
+    ? "Belfast airport terminal access: included in the prices we send (terminal drop-off or pick-up at Belfast International and Belfast City, no extra airport access fee)."
     : "Belfast airport terminal access: optional, not included in the prices we send; it can be added when booking.";
 }
 

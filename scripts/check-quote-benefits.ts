@@ -99,9 +99,9 @@ check("the reported £54 quotation, replayed: a home pickup to the airport is a 
     terminalAccessIncluded: true,
   };
   assert.deepEqual(formatQuoteBenefitLines(quoteBenefitsForQuotedJourney(quoted, NOW)), [
-    "✓ Fixed price – no increase for traffic delays",
+    "✓ Fixed fare – no extra charge for traffic delays",
     "✓ Pre-booked driver",
-    "✓ Terminal drop-off included – no additional airport access charges",
+    "✓ Terminal drop-off included – no extra airport access fee",
     "✓ 10 minutes' complimentary waiting at your pickup address",
   ]);
   const reply = buildWhatsAppQuoteReply({ amountLabel: "£54", bookingUrl: "https://example.test/q", journey: quoted, linkHours: 2, now: NOW });
@@ -119,9 +119,9 @@ check("the owner's example: a £54 airport collection lists exactly his six bene
   assert.deepEqual(
     lines({ pickupAddress: BFS, dropoffAddress: HOME, airportCode: "BFS", fromAirport: true, belfastTerminalAccessIncluded: true, ...far }),
     [
-      "✓ Fixed price – no increase for traffic delays",
+      "✓ Fixed fare – no extra charge for traffic delays",
       "✓ Pre-booked driver",
-      "✓ Terminal pick-up included – no additional airport access charges",
+      "✓ Terminal pick-up included – no extra airport access fee",
       "✓ Flight monitoring",
       "✓ Up to 60 minutes' complimentary waiting from landing",
       "✓ Free cancellation up to 24 hours before collection",
@@ -254,9 +254,9 @@ check("flags that disagree with the pickup address never produce a specific prom
 
 check("return journeys show the right allowance for each direction", () => {
   assert.deepEqual(lines({ pickupAddress: HOME, dropoffAddress: BFS, airportCode: "BFS", fromAirport: false, returnJourney: true, belfastTerminalAccessIncluded: true, ...far }), [
-    "✓ Fixed price – no increase for traffic delays",
+    "✓ Fixed fare – no extra charge for traffic delays",
     "✓ Pre-booked driver",
-    "✓ Terminal drop-off and pick-up included – no additional airport access charges",
+    "✓ Terminal drop-off and pick-up included – no extra airport access fee",
     "✓ Flight monitoring on your airport collection",
     "✓ Outward journey: 10 minutes' complimentary waiting at your pickup address",
     "✓ Return journey: up to 60 minutes' complimentary waiting from landing",
@@ -275,8 +275,8 @@ check("return journeys show the right allowance for each direction", () => {
 check("Belfast terminal access follows the dashboard switch and the charge actually quoted", () => {
   const collection = { pickupAddress: BFS, dropoffAddress: HOME, airportCode: "BFS", fromAirport: true, ...far };
   assert.doesNotMatch(text(collection), /Terminal/, "switch off and nothing charged: no terminal line");
-  assert.match(text({ ...collection, belfastTerminalAccessIncluded: true }), /✓ Terminal pick-up included – no additional airport access charges/);
-  assert.match(text({ pickupAddress: HOME, dropoffAddress: BHD, airportCode: "BHD", fromAirport: false, belfastTerminalAccessIncluded: true, ...far }), /✓ Terminal drop-off included – no additional airport access charges/);
+  assert.match(text({ ...collection, belfastTerminalAccessIncluded: true }), /✓ Terminal pick-up included – no extra airport access fee/);
+  assert.match(text({ pickupAddress: HOME, dropoffAddress: BHD, airportCode: "BHD", fromAirport: false, belfastTerminalAccessIncluded: true, ...far }), /✓ Terminal drop-off included – no extra airport access fee/);
   // The owner's price is still to be confirmed: no inclusion is promised.
   assert.doesNotMatch(text({ ...collection, belfastTerminalAccessIncluded: true, priceToBeConfirmed: true }), /Terminal/);
   // From a stored quotation: quoted with the switch on...
@@ -296,7 +296,7 @@ check("Belfast terminal access follows the dashboard switch and the charge actua
   // Airport to airport: only the airport the fare was priced for is named.
   assert.deepEqual(
     lines({ pickupAddress: BFS, dropoffAddress: BHD, airportCode: "BHD", fromAirport: false, belfastTerminalAccessIncluded: true, ...far }).filter((line) => /terminal/i.test(line)),
-    ["✓ Belfast City Airport terminal drop-off included – no additional airport access charges"],
+    ["✓ Belfast City Airport terminal drop-off included – no extra airport access fee"],
   );
 });
 
@@ -306,7 +306,7 @@ check("Business Class keeps Meet & Greet on airport collections", () => {
   assert.ok(!executive.some((line) => /Terminal pick-up/.test(line)), "Meet & Greet already covers the terminal pick-up");
   const executiveReturn = lines({ pickupAddress: HOME, dropoffAddress: BFS, airportCode: "BFS", fromAirport: false, returnJourney: true, executive: true, belfastTerminalAccessIncluded: true, ...far });
   assert.ok(executiveReturn.includes("✓ Meet & Greet in Arrivals, included with Business Class"));
-  assert.ok(executiveReturn.includes("✓ Terminal drop-off included – no additional airport access charges"));
+  assert.ok(executiveReturn.includes("✓ Terminal drop-off included – no extra airport access fee"));
   // No Meet & Greet line when Business Class collects from an address.
   assert.ok(!lines({ pickupAddress: HOME, dropoffAddress: BFS, airportCode: "BFS", fromAirport: false, executive: true }).some((line) => /Meet & Greet/.test(line)));
   // From a stored quotation, by its vehicle.
@@ -316,18 +316,18 @@ check("Business Class keeps Meet & Greet on airport collections", () => {
 });
 
 check("Dublin Airport: parking and tolls on collections, tolls on departures", () => {
-  assert.ok(lines({ pickupAddress: DUB, dropoffAddress: HOME, airportCode: "DUB", fromAirport: true, ...far }).includes("✓ Dublin Airport pick-up parking and road tolls included – no additional charges"));
+  assert.ok(lines({ pickupAddress: DUB, dropoffAddress: HOME, airportCode: "DUB", fromAirport: true, ...far }).includes("✓ Dublin Airport pick-up parking and road tolls included – no extra charge"));
   const departure = lines({ pickupAddress: HOME, dropoffAddress: DUB, airportCode: "DUB", fromAirport: false, ...far });
-  assert.ok(departure.includes("✓ Road tolls to Dublin Airport included – no additional charges"));
+  assert.ok(departure.includes("✓ Road tolls to Dublin Airport included – no extra charge"));
   assert.ok(!departure.some((line) => /parking/i.test(line)), "no parking benefit on a departure");
-  assert.ok(lines({ pickupAddress: HOME, dropoffAddress: DUB, airportCode: "DUB", fromAirport: false, returnJourney: true, ...far }).includes("✓ Dublin Airport pick-up parking and road tolls included – no additional charges"));
+  assert.ok(lines({ pickupAddress: HOME, dropoffAddress: DUB, airportCode: "DUB", fromAirport: false, returnJourney: true, ...far }).includes("✓ Dublin Airport pick-up parking and road tolls included – no extra charge"));
   // The Belfast switch makes no difference at Dublin, and no "terminal" wording is used there.
   assert.ok(!lines({ pickupAddress: DUB, dropoffAddress: HOME, airportCode: "DUB", fromAirport: true, belfastTerminalAccessIncluded: true }).some((line) => /Terminal/.test(line)));
   // Other cross-border journeys: only when the quote carries a tolls amount.
-  assert.ok(lines({ pickupAddress: HOME, dropoffAddress: "1 Example St, Dundalk", tollsGbp: 4 }).includes("✓ Cross-border road tolls included – no additional charges"));
+  assert.ok(lines({ pickupAddress: HOME, dropoffAddress: "1 Example St, Dundalk", tollsGbp: 4 }).includes("✓ Cross-border road tolls included – no extra charge"));
   assert.ok(!lines({ pickupAddress: HOME, dropoffAddress: "1 Example St, Dundalk", tollsGbp: 0 }).some((line) => /toll/i.test(line)));
   // City of Derry Airport charges are in the fare when the quote is flagged for it (the website).
-  assert.ok(lines({ pickupAddress: "City of Derry Airport", dropoffAddress: HOME, airportCode: "LDY", fromAirport: true }).includes("✓ City of Derry Airport pick-up included – no additional airport access charges"));
+  assert.ok(lines({ pickupAddress: "City of Derry Airport", dropoffAddress: HOME, airportCode: "LDY", fromAirport: true }).includes("✓ City of Derry Airport pick-up included – no extra airport access fee"));
 });
 
 check("free cancellation is only offered while the 24-hour window is open", () => {
@@ -354,7 +354,7 @@ check("nothing is ever described as fast track, priority or security", () => {
               const shown = text({ pickupAddress, dropoffAddress, airportCode, fromAirport, returnJourney, tollsGbp: 4, ...flags, ...far });
               assert.doesNotMatch(shown, /fast[\s-]?track|priority|security|skip the queue|express lane/i);
               assert.doesNotMatch(shown, /high[\s-]?spec/i);
-              assert.equal((shown.match(/Fixed price/g) ?? []).length, 1);
+              assert.equal((shown.match(/Fixed fare/g) ?? []).length, 1);
               combinations += 1;
             }
           }
@@ -430,10 +430,10 @@ check("every WhatsApp quotation message lists the same benefits for the same jou
   for (const [name, message] of Object.entries(messages)) assert.ok(message.includes(block), `${name} carries the shared list`);
   // The reminder repeats only what the fare contains at the airport.
   const record = { phone: "1", quoteId: "q", amountLabel: "£54", bookingUrl: "https://example.test/q", dueAt: "", lastCustomerAt: "" };
-  assert.match(buildWhatsAppFollowUpText(record, { journey, now: NOW }), /\*£54\* fixed price\.\n\n✓ Terminal pick-up included – no additional airport access charges\n\nIt only takes/);
+  assert.match(buildWhatsAppFollowUpText(record, { journey, now: NOW }), /\*£54\* fixed price\.\n\n✓ Terminal pick-up included – no extra airport access fee\n\nIt only takes/);
   assert.doesNotMatch(buildWhatsAppFollowUpText(record), /✓/, "no journey, no claim");
   // Sentences (price objection, 5% reminder) state the same facts.
-  assert.match(buildWhatsAppPriceValueReply(journey, NOW), /Terminal pick-up included – no additional airport access charges\. We monitor your flight, and up to \*60 minutes' waiting time\* from landing is included\. You can cancel up to 24 hours before pickup/);
+  assert.match(buildWhatsAppPriceValueReply(journey, NOW), /Terminal pick-up included – no extra airport access fee\. We monitor your flight, and up to \*60 minutes' waiting time\* from landing is included\. You can cancel up to 24 hours before pickup/);
   assert.match(buildWhatsAppFollowUpDiscountText(record, { amountLabel: "£51", bookingUrl: "https://example.test/d", journey, now: NOW }), /flight monitoring with up to 60 minutes' waiting from landing and free cancellation up to 24 hours before pickup/);
   // Inside the 24-hour window none of them offers free cancellation.
   const soon = new Date("2026-12-28T09:00:00Z");
@@ -510,7 +510,7 @@ check("the WhatsApp assistant is told what the prices include right now", () => 
   const context = (belfastTerminalAccessIncluded: boolean, now: Date) =>
     buildClaudeLedContext({ conversation, message: "is the drop off at the terminal included?", belfastTerminalAccessIncluded, now });
   // Dashboard switch on: terminal access is in every price; switch off: it is an optional extra.
-  assert.match(context(true, NOW), /Belfast airport terminal access: included in the prices we send .*no additional airport access charge/);
+  assert.match(context(true, NOW), /Belfast airport terminal access: included in the prices we send .*no extra airport access fee/);
   assert.match(context(false, NOW), /Belfast airport terminal access: optional, not included in the prices we send/);
   assert.doesNotMatch(context(true, NOW), /optional, not included/);
   assert.equal(belfastTerminalAccessAssistantNote(undefined), belfastTerminalAccessAssistantNote(false), "unknown is treated as not included");

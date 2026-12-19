@@ -56,8 +56,8 @@ assert.equal(whatsAppPickupWaiting({ pickupAddress: "Dublin Airport" }), "airpor
 assert.equal(whatsAppPickupWaiting({ pickupAddress: "BFS", dropoffAddress: "BHD", returnJourney: true }), "airport");
 // Terminal access is named only when it is in the fare, for the direction the fare was priced for.
 const withAccess = { terminalAccessIncluded: true };
-assert.match(buildWhatsAppBookingBenefits({ ...toAirport, ...withAccess }), /Terminal drop-off included – no additional airport access charges/);
-assert.match(buildWhatsAppBookingBenefits({ ...fromAirport, ...withAccess }), /Terminal pick-up included – no additional airport access charges/);
+assert.match(buildWhatsAppBookingBenefits({ ...toAirport, ...withAccess }), /Terminal drop-off included – no extra airport access fee/);
+assert.match(buildWhatsAppBookingBenefits({ ...fromAirport, ...withAccess }), /Terminal pick-up included – no extra airport access fee/);
 assert.doesNotMatch(buildWhatsAppBookingBenefits(toAirport), /Terminal/, "switch off: nothing claimed");
 assert.doesNotMatch(buildWhatsAppBookingBenefits({ ...airportAddress, ...withAccess }), /Terminal/, "flags and addresses disagree: nothing claimed");
 
