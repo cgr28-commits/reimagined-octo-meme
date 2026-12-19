@@ -63,13 +63,14 @@ main[data-return-book] .quote-flow li.quote-step-done * { color: #1a7f2e !import
 /* Desktop (1200px+): the shared desktop quote card is drawn for a navy background, but this page is
    white. Keep its secondary text, labels and passenger / suitcase buttons readable. Colour only —
    layout is unchanged and no other page is affected. The navy fare panel
-   ([data-quote-result-card]) keeps its own light-on-navy colours. */
+   ([data-quote-result-card]) and price-breakdown pop-up ([data-quote-breakdown-panel]) keep their own
+   light-on-navy colours. */
 @media (min-width: 1200px) {
-  main[data-return-book] .quote-flow :is(.quote-secondary, .quote-helper-text, .form-label, p, span, small, dt, dd, li):not(:is(button, a, .btn-primary, .quote-step, [data-quote-result-card]) *):not(.text-emerald):not([class*="text-emerald/"]):not(.quote-step) {
+  main[data-return-book] .quote-flow :is(.quote-secondary, .quote-helper-text, .form-label, p, span, small, dt, dd, li):not(:is(button, a, .btn-primary, .quote-step, [data-quote-result-card], [data-quote-breakdown-panel]) *):not(.text-emerald):not([class*="text-emerald/"]):not(.quote-step) {
     color: #33445a !important; -webkit-text-fill-color: #33445a;
   }
-  main[data-return-book] .quote-flow :is(.form-label, label, strong, b):not([data-quote-result-card] *) { color: #071c38 !important; -webkit-text-fill-color: #071c38; }
-  main[data-return-book] .quote-flow :is(.text-emerald, [class*="text-emerald/"]):not(button):not(a):not([data-quote-result-card] *) { color: #1a7f2e !important; -webkit-text-fill-color: #1a7f2e; }
+  main[data-return-book] .quote-flow :is(.form-label, label, strong, b):not(:is([data-quote-result-card], [data-quote-breakdown-panel]) *) { color: #071c38 !important; -webkit-text-fill-color: #071c38; }
+  main[data-return-book] .quote-flow :is(.text-emerald, [class*="text-emerald/"]):not(button):not(a):not(:is([data-quote-result-card], [data-quote-breakdown-panel]) *) { color: #1a7f2e !important; -webkit-text-fill-color: #1a7f2e; }
 
   /* "Book with confidence": this card is narrower than the homepage, so let long lines wrap, not cut off. */
   main[data-return-book] [data-vehicle-confidence-list] li { white-space: normal !important; min-width: 0 !important; overflow: visible !important; }

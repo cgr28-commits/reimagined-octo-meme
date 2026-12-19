@@ -51,4 +51,9 @@ for (const file of ["shared/website-promo-pricing.ts", "workers/addresses/shared
 }
 assert.doesNotMatch(readFileSync("src/components/QuoteCard.tsx", "utf8"), /Return saving \(\$\{fare\.returnOfferDiscountPercentLabel\}\)/);
 
+// The return page's desktop colour rules must leave the navy fare panel and breakdown pop-up alone.
+const css = readFileSync("src/app/book/return-book.css", "utf8");
+assert.match(css, /\[data-quote-result-card\], \[data-quote-breakdown-panel\]\) \*\)/, "desktop text rule skips navy panels");
+assert.equal((css.match(/:not\(:is\(\[data-quote-result-card\], \[data-quote-breakdown-panel\]\) \*\)/g) ?? []).length, 2, "label and green rules skip navy panels");
+
 console.log("Return-offer breakdown display checks passed.");
