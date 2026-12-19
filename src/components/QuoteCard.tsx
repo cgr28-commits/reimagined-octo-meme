@@ -2461,6 +2461,22 @@ function QuoteCard({
 
   const tripDetailsReady = hasQuoteRoute && isScheduleComplete;
 
+  /**
+   * 5% return offer on the homepage-style quote (phones/tablets): hide the address boxes only when both
+   * places are confirmed and complete. An offer can arrive without confirmed places (address lookup
+   * unavailable) or without a house number; then the boxes stay so the customer can fix them and see why.
+   */
+  const lockReturnOfferAddresses =
+    Boolean(returnOfferToken) &&
+    isQuoteReadyPlace(pickupPlace) &&
+    isQuoteReadyPlace(dropoffPlace) &&
+    addressTextMatchesPlace(pickupAddress, pickupPlace) &&
+    addressTextMatchesPlace(dropoffAddress, dropoffPlace) &&
+    !isIncompletePickupAddress &&
+    !isIncompleteDropoffAddress &&
+    !pickupPlaceError &&
+    !dropoffPlaceError;
+
   function syncScheduleFieldsFromInputs() {
     const nextDate = tripDateInputRef.current?.value?.trim() || "";
     const nextTime = tripTimeInputRef.current?.value?.trim() || "";
@@ -10175,6 +10191,8 @@ function QuoteCard({
         >
           {quoteStep >= 2
             ? "COMPLETE YOUR BOOKING"
+            : returnOfferToken
+              ? "Get Your Fixed Quote"
             : presentation === "homepage"
               ? design2Home
                 ? initialAirportCode && /^(BFS|BHD|DUB|LDY)$/.test(initialAirportCode)
@@ -10501,6 +10519,8 @@ function QuoteCard({
                 onQuickPickAirport={applyHomepageQuickPick}
                 formResetKey={formResetKey}
                 journeyMode={journeyMode === "return" ? "return" : "one-way"}
+                lockedJourney={Boolean(returnOfferToken)}
+                lockedAddresses={lockReturnOfferAddresses}
                 onJourneyModeChange={(value) => {
                   if (returnOfferToken) return;
                   markQuoteFunnelStarted();
@@ -10891,6 +10911,7 @@ function QuoteCard({
                             {renderStep1BookButton({ instantTransferLabel: true })}
                             {mobileDesign3 &&
                             liveQuote &&
+                            !returnOfferToken &&
                             !isVehiclePersonalQuote &&
                             !appliedPersonalQuote &&
                             saveQuoteSettings.enabled &&
