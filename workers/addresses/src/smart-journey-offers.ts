@@ -33,7 +33,7 @@ import { matchServedAirportCode } from "../shared/served-airports";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { ukOnIreland } from "../shared/smart-journey-core";
 import { roundCustomerPayableGbp } from "../shared/gbp";
-import { matchSmartJourneyEnquiry, type SjEnquiryType } from "../shared/smart-journey-match";
+import { enquiryTypeOf, matchSmartJourneyEnquiry, type SjEnquiryType } from "../shared/smart-journey-match";
 import { bestSmartJourneyOffer, driveKeyOf, priceSmartJourneyLeg, vehicleClassOf, type SjPricedOffer } from "../shared/smart-journey-pricing";
 import { bytesToBase64Url, base64UrlToBytes, hmacSha256, timingSafeEqual, verifyQuoteReceipt, type QuoteReceiptClaims } from "./quote-receipt";
 import { resolveProtectedQuoteRoute } from "./quote-handlers";
@@ -391,7 +391,8 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     // its time is the flight's landing time, so it is collected only at that time or later, and the booking keeps the
     // landing time. Airport-to-airport journeys (e.g. Belfast International → Dublin Airport) used to be matched as an
     // ordinary pickup, which could move the collection before the landing and replaced the landing time at checkout.
-    const type: SjEnquiryType = fromAirport ? "airport_collection" : toAirport ? "airport_dropoff" : "standard";
+    // The owner's preview uses this same rule (enquiryTypeOf), so it shows what customers are offered (round 3).
+    const type: SjEnquiryType = enquiryTypeOf(fromAirport, toAirport);
     const enquiry = {
       from: { label: r.pickupAddress, point: located.pickup, airportCode: fromAirport, ...ukOnIreland(r.pickupAddress, located.pickup) },
       to: { label: r.dropoffAddress, point: located.dropoff, airportCode: toAirport, ...ukOnIreland(r.dropoffAddress, located.dropoff) },

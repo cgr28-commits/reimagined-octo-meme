@@ -14,6 +14,7 @@
  */
 
 import { parseLondonLocalDateTime } from "./uk-time";
+import { matchServedAirportCode, type ServedAirportCode } from "./served-airports";
 import {
   areaOfPlace,
   lowerBoundMinutes,
@@ -42,6 +43,24 @@ export type SjEnquiry = {
   time: string;
   type: SjEnquiryType;
 };
+
+/**
+ * The served airport at one end of a passenger's journey: the airport the place was chosen as, or the one its address
+ * names. Customer offers read the quote's addresses by name in the same way.
+ */
+export function airportOfPlace(place: { label?: string | null; airportCode?: ServedAirportCode | null }): ServedAirportCode | null {
+  return place.airportCode ?? matchServedAirportCode(place.label ?? "");
+}
+
+/**
+ * The kind of journey, from the airports at its two ends. One rule for customer offers and the owner's preview
+ * (independent review of #1244, round 3), so the preview never prices a journey that customers are matched differently
+ * for. A pickup at an airport is always an airport collection, airport to airport included: its time is the flight's
+ * landing time. Otherwise a drop-off at an airport is an airport drop-off. Anything else is standard.
+ */
+export function enquiryTypeOf(pickupAirport: string | null | undefined, dropoffAirport: string | null | undefined): SjEnquiryType {
+  return pickupAirport ? "airport_collection" : dropoffAirport ? "airport_dropoff" : "standard";
+}
 
 /** A blocked period from Availability (London instants, ms). */
 export type SjBlockedPeriod = { startMs: number; endMs: number; label?: string };

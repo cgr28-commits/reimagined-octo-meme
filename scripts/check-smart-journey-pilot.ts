@@ -12,7 +12,7 @@ import { corridorEligibility, corridorSideOf, normalizeCorridorPilot, DEFAULT_CO
 import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { straightLineMiles, type SjRouteProvider } from "../shared/smart-journey-core";
 import { signQuoteReceipt, type QuoteReceiptClaims } from "../workers/addresses/src/quote-receipt";
-import { decideSmartJourneyCheckout, findSmartJourneyOffer, premiumDateRule, setOffersSwitch, verifyOffer } from "../workers/addresses/src/smart-journey-offers";
+import { decideSmartJourneyCheckout, findSmartJourneyOffer, premiumDateRule, setOffersSwitch, shownTransferGbp, verifyOffer } from "../workers/addresses/src/smart-journey-offers";
 import { handleOwnerSmartJourney } from "../workers/addresses/src/smart-journey-handlers";
 import { handleOwnerCorridorPilot, PILOT_KEY } from "../workers/addresses/src/smart-journey-pilot";
 import { priceSmartJourneyLeg, DEFAULT_SJ_PRICING_SETTINGS } from "../shared/smart-journey-pricing";
@@ -620,7 +620,13 @@ async function main() {
       const found = await findSmartJourneyOffer(env as never, receipt, { routes: roads, now: () => NOW, locate: async () => ({ pickup: { lat: P.bfs.lat, lng: P.bfs.lng }, dropoff: { lat: P.dub.lat, lng: P.dub.lng } }) });
       const { verifyQuoteReceipt } = await import("../workers/addresses/src/quote-receipt");
       const rc = (await verifyQuoteReceipt(receipt, SECRET, NOW.getTime()) as { ok: true; claims: QuoteReceiptClaims }).claims;
-      return { env, found, rc, SECRET };
+      /** The owner's "What would a customer pay?" for the same journey and fare, sent with the given type and places. */
+      const preview = async (type: string, places: { from: object; to: object } = { from: { ...P.bfs, airportCode: "BFS" }, to: { ...P.dub, airportCode: "DUB" } }) => {
+        const res = await owner("POST", "/owner/smart-journey/pricing/preview", { ...places, date: DAY, time: "11:00", type, normalFareGbp: shownTransferGbp(rc), airportChargesGbp: rc.airportFixedCostsGbp });
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        return res.body as { enquiryType?: string; offer: { priceGbp: number; pickupMs: number | null } | null; reason: string | null };
+      };
+      return { env, found, rc, SECRET, preview };
     };
     const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
@@ -645,6 +651,40 @@ async function main() {
     assert.deepEqual([ok3h.tripDate, ok3h.tripTime], [DAY, "11:00"], "the booking keeps the flight's landing time");
     assert.equal(ok3h.fields.collectionTime, later.found.offer!.pickupTime, "the later collection time is stored separately");
     ok(`3h. airport-to-airport (Belfast International → Dublin Airport) follows the airport-collection rules: never collected before the landing; a later collection (${later.found.offer!.pickupTime}) keeps the 11:00 landing time on the booking and reserves the airport wait`);
+
+    // 3i. The owner's preview reads a journey exactly as customers are matched (review of #1244, round 3). "What would a
+    // customer pay?" used the type the dashboard sent, and the dashboard sent "standard" for airport to airport. Landing
+    // 11:00 at Belfast International, the owner's empty drive to Dublin Airport at 10:40, which may run an hour later: as
+    // an ordinary pickup it fits at 11:00, but customers are matched as an airport collection (the 60-minute airport wait
+    // reserved), which does not fit. The preview must agree with customers whatever type it is sent, for airports picked
+    // from the dashboard's airport buttons or found by address search.
+    const hhmm = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));
+    const noFit = await a2a("a2a-preview-nofit", 60, "10:40");
+    assert.deepEqual([noFit.found.offer, noFit.found.reason], [null, "no_fit"], "customers: no offer");
+    const searched = { from: { label: "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK", lat: P.bfs.lat, lng: P.bfs.lng }, to: { label: "Dublin Airport, Co. Dublin, Ireland", lat: P.dub.lat, lng: P.dub.lng } };
+    for (const [how, places] of [["airport buttons", undefined], ["address search", searched]] as const) {
+      for (const sent of ["standard", "airport_collection", "airport_dropoff"]) {
+        const p = await noFit.preview(sent, places);
+        assert.equal(p.offer, null, `${how}, sent ${sent}: the preview shows no Smart Journey fare, as customers get none (it showed one at ${p.offer?.pickupMs ? hhmm(p.offer.pickupMs) : "?"})`);
+        assert.equal(p.enquiryType, "airport_collection", `${how}, sent ${sent}: the preview reads it as an airport collection, as for customers`);
+      }
+    }
+    // Where customers do get an offer, the preview shows the same fare at the same collection time.
+    const fits = await a2a("a2a-preview-fits", 90, "11:00");
+    assert.ok(fits.found.offer, `customers are offered a fare (got ${fits.found.reason})`);
+    const same = await fits.preview("standard");
+    assert.equal(same.enquiryType, "airport_collection");
+    assert.ok(same.offer, `the preview shows a fare (${same.reason})`);
+    assert.equal(same.offer!.priceGbp, fits.found.offer!.priceGbp, "the preview shows the price customers are offered");
+    assert.equal(hhmm(same.offer!.pickupMs!), fits.found.offer!.pickupTime, "at the collection time customers are offered");
+    // The dashboard sends airport to airport as an airport collection too, and labels its time as the landing time.
+    const panel = readFileSync("src/components/OwnerSmartJourneyPanel.tsx", "utf8");
+    assert.match(panel, /function journeyType\([^)]*\): SjEnquiryType \{\s*return pickupAirport \? "airport_collection" : dropoffAirport \? "airport_dropoff" : "standard";/, "a pickup at an airport is a collection, airport to airport included");
+    assert.match(panel, /setType\(journeyType\(from\?\.airportCode, to\?\.airportCode\)\)/, "Check an enquiry uses that rule");
+    assert.match(panel, /const type = journeyType\(airportByName\(from\), airportByName\(to\)\);/, "What would a customer pay? uses it, reading airports by name as customer offers do");
+    assert.doesNotMatch(panel, /airportCode && !to\?\.airportCode/, "no type rule leaves airport to airport as an ordinary pickup");
+    assert.match(panel, /type === "airport_collection" \? "Flight landing time" : "Pickup time"/, "an airport collection's time is labelled as the flight landing time");
+    ok("3i. the owner's preview reads airport to airport as an airport collection, as customers are matched, whatever type the dashboard sends: no fare where customers get none (drive 10:40, flex 60), the same fare and collection time where they get one; the dashboard sends and labels it the same way");
   }
 
   // ── 4. Ordinary bookings on every route still take part in conflict protection ─────────────
