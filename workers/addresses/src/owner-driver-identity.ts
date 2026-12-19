@@ -61,12 +61,18 @@ export function namedAsOwner(d: DriverIdentity): boolean {
 const UNREADABLE = Symbol("unreadable driver profile");
 
 /**
- * A check bound to one store, remembering what it has read (the owner's account once, each driver profile once),
- * for callers that test several jobs. Throws if the owner's account can't be read: the caller decides
- * (keep the job on the owner). A driver profile that can't be read counts as the owner's (independent review of
- * #1243, round 2: treated as no profile, it could say "not the owner" about his own).
+ * Who accepted a job, as far as can be told: the owner himself, another driver, or not known just now (his account or
+ * that driver's profile couldn't be read).
  */
-export function createOwnerDriverCheck(store: KVNamespace | undefined): (d: DriverIdentity) => Promise<boolean> {
+export type OwnerDriverVerdict = "owner" | "other" | "unknown";
+
+/**
+ * The verdict, bound to one store and remembering what it has read (the owner's account once, each driver profile
+ * once), for callers that test several jobs. Throws if the owner's account can't be read: the caller decides. A driver
+ * profile that exists but can't be read is "unknown" (independent review of #1243, round 2: treated as no profile, it
+ * could say "not the owner" about his own).
+ */
+function createOwnerDriverVerdict(store: KVNamespace | undefined): (d: DriverIdentity) => Promise<OwnerDriverVerdict> {
   let owner: Promise<OwnerFacts | null> | null = null;
   const profiles = new Map<string, Promise<{ email?: string; mobile?: string; registration?: string; displayName?: string } | null | typeof UNREADABLE>>();
   const loadOwner = () =>
@@ -89,15 +95,15 @@ export function createOwnerDriverCheck(store: KVNamespace | undefined): (d: Driv
     return profiles.get(key)!;
   };
   return async (d: DriverIdentity) => {
-    if (namedAsOwner(d)) return true;
+    if (namedAsOwner(d)) return "owner";
     const o = await loadOwner();
-    if (!o) return false;
+    if (!o) return "other";
     // A saved profile is looked up by its key, or by a FULL name (a bare first name could be another driver's key).
     const name = String(d.name ?? "").trim();
     const key = String(d.profileKey ?? "").trim() || (/\s/.test(name) ? name : "");
     const p = key ? await loadProfile(key) : null;
-    // It may be his own profile and nothing can be compared: the job keeps his time (fail safe).
-    if (p === UNREADABLE) return true;
+    // It may be his own profile and nothing can be compared.
+    if (p === UNREADABLE) return "unknown";
     const emails = [d.email, p?.email].map(text).filter(Boolean);
     const mobiles = [d.mobile, p?.mobile].map(mobileDigits).filter(Boolean);
     const registrations = [d.registration, p?.registration].map(registrationKey).filter(Boolean);
@@ -108,13 +114,38 @@ export function createOwnerDriverCheck(store: KVNamespace | undefined): (d: Driv
       (!!o.registration && registrations.includes(o.registration)) ||
       (!!o.fullName && names.includes(o.fullName))
     )
-      return true;
+      return "owner";
     // Nothing to tell them apart (no email, mobile or car known for this driver) and the same first name as the
     // owner: it may be him, so the job keeps his time. Holding it can only turn a customer away; freeing it could
     // double-book him. Any detail that differs from his settles it the other way.
     const nothingToGoOn = !emails.length && !mobiles.length && !registrations.length;
-    return nothingToGoOn && !!o.firstName && text(name).split(" ")[0] === o.firstName;
+    return nothingToGoOn && !!o.firstName && text(name).split(" ")[0] === o.firstName ? "owner" : "other";
   };
+}
+
+/**
+ * A check bound to one store, remembering what it has read (the owner's account once, each driver profile once),
+ * for callers that test several jobs. Throws if the owner's account can't be read: the caller decides
+ * (keep the job on the owner). A driver profile that can't be read counts as the owner's (independent review of
+ * #1243, round 2: treated as no profile, it could say "not the owner" about his own).
+ */
+export function createOwnerDriverCheck(store: KVNamespace | undefined): (d: DriverIdentity) => Promise<boolean> {
+  const verdict = createOwnerDriverVerdict(store);
+  return async (d: DriverIdentity) => (await verdict(d)) !== "other";
+}
+
+/**
+ * Who accepted this job: the owner, another driver, or not known just now (his account or the driver's profile can't
+ * be read). Never throws. The caller decides what "unknown" means: a job the owner might be driving keeps his time,
+ * but one already confirmed with that driver isn't taken from them (review of #1246, round 2).
+ */
+export async function ownerDriverVerdict(store: KVNamespace | undefined, d: DriverIdentity, log?: (m: string) => void): Promise<OwnerDriverVerdict> {
+  try {
+    return await createOwnerDriverVerdict(store)(d);
+  } catch (error) {
+    log?.(`owner driver check: ${error instanceof Error ? error.message : error}; it can't be told whether it is the owner`);
+    return "unknown";
+  }
 }
 
 /**
@@ -122,12 +153,7 @@ export function createOwnerDriverCheck(store: KVNamespace | undefined): (d: Driv
  * holding the owner's time, which can only turn a customer away, never double-book him.
  */
 export async function isOwnersOwnDriver(store: KVNamespace | undefined, d: DriverIdentity, log?: (m: string) => void): Promise<boolean> {
-  try {
-    return await createOwnerDriverCheck(store)(d);
-  } catch (error) {
-    log?.(`owner driver check: ${error instanceof Error ? error.message : error}; the job stays the owner's`);
-    return true;
-  }
+  return (await ownerDriverVerdict(store, d, log)) !== "other";
 }
 
 /** The identity details a tracking job carries for its assigned driver. */

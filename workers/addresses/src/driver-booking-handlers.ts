@@ -26,7 +26,7 @@ import { getBookingJob, saveBookingJob } from "./booking-job-store";
 import { calendarEventIdsForEdit } from "../shared/refund-leg-cancel";
 import type { BookingJobRecord } from "../shared/booking-job";
 import { routeFieldsAfterAddressChange, type Measure } from "./route-remeasure";
-import { bookingJobForReference, bookingJobHoldsTime, holdBookingJobChange, settleBookingJobChange } from "./booking-protection-paths";
+import { bookingJobBehindDriverJob, bookingJobForReference, bookingJobHoldsTime, bookingJobNotSaved, holdBookingJobChange, settleBookingJobChange } from "./booking-protection-paths";
 import { reservationsMode } from "./booking-reservations-wiring";
 import {
   getTrackingJob,
@@ -412,7 +412,11 @@ export async function handleDriverUpdateBookingRequest(
     record.customerMobile !== previousMobile ||
     (record.flightNumber ?? "") !== previousFlight;
 
-  if (!changed) {
+  // A job marked paid in Booking jobs whose record wasn't updated when its driver job was moved (review of #1246, round
+  // 2) is brought into line when the owner saves the driver job again, with nothing else changed: the job and its
+  // reserved time follow the driver job, as for a move.
+  const jobBehind = !changed && Boolean(record.paymentReference) && (await bookingJobBehindDriverJob(env.TRACKING_STORE, record).catch(() => false));
+  if (!changed && !jobBehind) {
     return jsonResponse({ ok: true, job: await enrichDriverJob(record, env, origin, role) }, 200, origin);
   }
 
@@ -430,6 +434,7 @@ export async function handleDriverUpdateBookingRequest(
   // as the dashboard edit moves a paid booking's (review of #1246: a move overlapping the old time used to grow
   // the reservation instead).
   const journeyChanged =
+    jobBehind ||
     record.tripDate !== previousDate ||
     record.tripTime !== previousTime ||
     (!isReturnLeg && (record.pickupLabel !== previousPickup || record.dropoffLabel !== previousDropoff));
@@ -483,16 +488,24 @@ export async function handleDriverUpdateBookingRequest(
   const warnings: string[] = [];
 
   if (jobChange) {
-    // The Booking jobs list shows the job at the time its driver job and its reservation now have.
-    const saved = await saveBookingJob(env.TRACKING_STORE, jobChange.after).then(
-      () => true,
-      () => {
-        warnings.push("Booking job could not be updated");
-        return false;
-      },
-    );
-    // Its reserved time then moves: the old time released, the new one confirmed (adopting what was held above).
-    if (saved && jobChange.held) await settleBookingJobChange(env as never, jobChange.before, jobChange.after, { sharedReference: jobChange.sharedReference });
+    // The Booking jobs list shows the job at the time its driver job and its reservation now have. A save that fails is
+    // tried again: KV can fail for a moment.
+    let saved = false;
+    for (let attempt = 0; attempt < 3 && !saved; attempt++) {
+      saved = await saveBookingJob(env.TRACKING_STORE, jobChange.after).then(
+        () => true,
+        () => false,
+      );
+    }
+    if (saved) {
+      // Its reserved time then moves: the old time released, the new one confirmed (adopting what was held above).
+      if (jobChange.held) await settleBookingJobChange(env as never, jobChange.before, jobChange.after, { sharedReference: jobChange.sharedReference });
+    } else {
+      // The driver job, which the owner will drive, is saved: its time is confirmed all the same, and he is told the job
+      // record is behind and how to put it right (review of #1246, round 2: only a 45-minute hold kept the new time).
+      warnings.push("Booking job could not be updated");
+      await bookingJobNotSaved(env as never, jobChange.before, jobChange.after, { leg: isReturnLeg ? "return" : "outbound", held: jobChange.held, sharedReference: jobChange.sharedReference });
+    }
   }
 
   if (record.paymentReference && paidBookingStoreConfigured(env.TRACKING_STORE) && !jobChange) {

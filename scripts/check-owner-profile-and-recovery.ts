@@ -11,7 +11,8 @@
  *   C. Simultaneous checkouts while recovery is pending, running or blocked: none slips through.
  *   R. The independent reviews' scenarios (R1–R6 first round; R7–R17 second round; R18–R23 third round, 19 Dec 2026:
  *      an out-of-date copy of a booking read from KV, a clash kept when a later journey fails, only the journeys that
- *      changed re-judged, and a backlog that can't pause payments for good).
+ *      changed re-judged, and a backlog that can't pause payments for good). R24: review of #1246, round 2 (a driver
+ *      profile that can't be read neither takes a confirmed job from its driver nor raises a false alert).
  *
  * Runs the real ledger class with an in-process Durable Object stand-in and an in-memory KV. Fictional people and
  * bookings; no network. Each part fails on the code before the fix.
@@ -1149,6 +1150,51 @@ async function main() {
     assert.equal(fine.ok, true, "others continue");
     shiftMs = 0;
     ok("R23. more than one call's share of bookings that can't be finished yet no longer pause every payment: the rest are reached, only their own times are refused, and a marker whose time has passed is cleared");
+  }
+
+  {
+    // R24. Review of #1246, round 2 (finding 8): a driver profile that can't be read no longer takes a job from the driver
+    // it is confirmed with, or forces it onto a booking the owner already has with an alert that he accepted it himself.
+    // A new acceptance that can't be told apart still keeps the owner's time.
+    const { e, ledger, store } = env();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const dan = { name: "Dan Driver", profileKey: "dan-driver" };
+    const unreadable = async (fn: () => Promise<unknown>) => {
+      store.ctl.failGet.set("driver:vehicle:dan-driver", Infinity);
+      try {
+        await fn();
+      } finally {
+        store.ctl.failGet.delete("driver:vehicle:dan-driver");
+      }
+    };
+    const entryOf = async (ref: string) => liveOf(await ledger.all()).find((r) => r.paymentReference === ref)!;
+    // (a) A job confirmed with Dan; the owner then books something of his own at the same time.
+    const job = await paid(e, "PAY-R24", "10:00");
+    await driverAssigned(e, job as never, "outbound", dan, quiet);
+    assert.equal((await entryOf("PAY-R24")).driver, "dan-driver");
+    await paid(e, "PAY-R24-OWN", "10:00");
+    // Dan's acceptance is recorded again while his profile can't be read.
+    await unreadable(() => driverAssigned(e, job as never, "outbound", dan, quiet));
+    assert.equal((await entryOf("PAY-R24")).driver, "dan-driver", "the job stays with Dan");
+    assert.ok(liveOf(await ledger.all()).every((r) => r.conflict === null), "nothing flagged");
+    // (b) A job another driver had, now accepted by Dan while his profile can't be read, at a time the owner has something:
+    // the owner's time is held already, so nothing is forced onto him.
+    const b = await paid(e, "PAY-R24-B", "15:00");
+    await driverAssigned(e, b as never, "outbound", "Sam Other", quiet);
+    await paid(e, "PAY-R24-OWN2", "15:00");
+    await unreadable(() => driverAssigned(e, b as never, "outbound", dan, quiet));
+    assert.equal((await entryOf("PAY-R24-B")).conflict, null, "nothing flagged");
+    // (c) The same when the owner is free then: the fail-safe moves it back onto him, so his time stays held.
+    const c = await paid(e, "PAY-R24-C", "18:00");
+    await driverAssigned(e, c as never, "outbound", "Sam Other", quiet);
+    await unreadable(() => driverAssigned(e, c as never, "outbound", dan, quiet));
+    assert.equal((await entryOf("PAY-R24-C")).driver, "owner", "can't be told apart: the owner's time is held");
+    const rival = await reserveForCheckout(e, { booking: booking("X24", "18:15"), reference: "chk-x24", channel: "website" }, quiet);
+    assert.equal(rival.ok, false, "a clashing checkout is refused");
+    assert.deepEqual(alerts, [], "no alert: nothing was forced onto a booking he already has");
+    setAlertHookForTests(undefined);
+    ok("R24. a driver profile that can't be read doesn't take a confirmed job from its driver or force it onto the owner's own booking (no false alert); a new acceptance still keeps his time");
   }
 
   console.log(`\nAll owner-profile and recovery checks passed (${passed}). Fictional people and bookings; no network.`);

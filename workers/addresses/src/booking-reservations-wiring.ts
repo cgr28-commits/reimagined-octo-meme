@@ -58,6 +58,11 @@ export function reservationsMode(env: ReservationsEnv): ReservationsMode {
 
 type Leg = "outbound" | "return";
 const LEGS: Leg[] = ["outbound", "return"];
+/** A job marked paid in Booking jobs carries its id (bookingJobLedgerBooking): its recovery marker remembers it. */
+const bookingJobOf = (b: unknown): { bookingJobId?: string } => {
+  const id = String((b as { bookingJobId?: unknown } | null)?.bookingJobId ?? "").trim();
+  return id ? { bookingJobId: id } : {};
+};
 
 const checkoutKey = (reference: string, leg: string) => `chk:${reference}:${leg}`;
 const paidKey = (paymentReference: string, leg: string, when: number) => `paid:${paymentReference}:${leg}:${when}`;
@@ -333,7 +338,7 @@ export async function confirmPaid(
   // can't be done new payments are refused, so the paid time can't be sold twice while its hold lapses.
   if (unreachable) {
     const held = input.checkoutReference && input.checkoutLeg ? { checkoutLeg: input.checkoutLeg } : {};
-    if (await markForReconcile(env as StoreEnv, input.paymentReference, { checkoutReference: input.checkoutReference || undefined, windows: every, ...held, keepAt: input.recovering === true })) summary.retrying = true;
+    if (await markForReconcile(env as StoreEnv, input.paymentReference, { checkoutReference: input.checkoutReference || undefined, windows: every, ...held, keepAt: input.recovering === true, ...bookingJobOf(input.booking) })) summary.retrying = true;
     else summary.conflicts.push(`${input.paymentReference}: paid, but its time could not be recorded or queued for a retry; please check it`);
   }
   return summary;
@@ -528,7 +533,7 @@ export type ChangeSummary = { released: number; reclaimed: number; offersWithdra
  * The owner's phone alert for a clash found outside a payment (a reschedule, or a job coming back
  * to the owner): the same notification a clashing payment sends. Never throws and never blocks.
  */
-async function alertOwnerOfClash(env: ReservationsEnv, lines: string[], log: Log): Promise<void> {
+export async function alertOwnerOfClash(env: ReservationsEnv, lines: string[], log: Log = defaultLog): Promise<void> {
   if (!lines.length) return;
   if (alertHookForTests) {
     alertHookForTests(lines);
@@ -603,7 +608,7 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
     // and which journeys changed (independent review of #1243, round 3): a journey whose time didn't change keeps its
     // Smart Journey entry as it was paid for. A cancellation changes every journey.
     const changedLegs = cancelled ? undefined : LEGS.filter((leg) => claimsKey(before.filter((c) => c.leg === leg)) !== claimsKey(after.filter((c) => c.leg === leg)));
-    await markForReconcile(env as StoreEnv, current.paymentReference, { windows: after, changed: true, ...(changedLegs ? { changedLegs } : {}) });
+    await markForReconcile(env as StoreEnv, current.paymentReference, { windows: after, changed: true, ...(changedLegs ? { changedLegs } : {}), ...bookingJobOf(current) });
   }
   await alertOwnerOfClash(env, summary.clashes, log);
   return summary;
@@ -614,15 +619,26 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
  *
  * Unless that driver is the owner himself (owner decision, 18 Dec 2026): a job he accepts through his own driver
  * profile stays on his time and his car, exactly like a job he never handed out. When that can't be worked out,
- * the job stays his too, which can only turn a customer away, never double-book him.
+ * the job keeps his time too, which can only turn a customer away, never double-book him; but a job already confirmed
+ * with that driver is not taken from them, and nothing is flagged or sent (keepOwnersTimeIfUnsure).
  */
 export async function driverAssigned(env: ReservationsEnv, booking: BookingSnapshot, leg: "outbound" | "return", accepted: string | DriverIdentity, log: Log = defaultLog): Promise<void> {
   if (reservationsMode(env) === "off") return;
   const identity: DriverIdentity = typeof accepted === "string" ? { name: accepted } : accepted;
   const driverName = String(identity.name ?? "").trim();
-  const { isOwnersOwnDriver } = await import("./owner-driver-identity");
-  if (!driverName || (await isOwnersOwnDriver((env as StoreEnv).TRACKING_STORE, identity, log))) {
+  const { ownerDriverVerdict } = await import("./owner-driver-identity");
+  const verdict = driverName ? await ownerDriverVerdict((env as StoreEnv).TRACKING_STORE, identity, log) : "owner";
+  if (verdict === "owner") {
     await jobReturnedToOwner(env, booking, leg, log, "you accepted it through your own driver profile, but you already have something at that time");
+    return;
+  }
+  if (verdict === "unknown") {
+    await keepOwnersTimeIfUnsure(env, booking, leg, ledgerKey(driverName, OWNER_DRIVER), log).catch(async (error) => {
+      log(`accepted ${booking.paymentReference}:${leg}: ${error instanceof Error ? error.message : error}`);
+      // The ledger could not be told: retried like any recovery, with the same care (nothing forced or taken away).
+      const legWindows = isCancelled(booking) ? [] : occupancyClaimsForBooking(booking, { reference: booking.paymentReference }).filter((c) => c.leg === leg);
+      await markOwnerRecovery(env as StoreEnv, booking.paymentReference, leg, legWindows, { unsureOf: ledgerKey(driverName, OWNER_DRIVER) });
+    });
     return;
   }
   await clearOwnerRecovery(env as StoreEnv, booking.paymentReference, leg);
@@ -676,6 +692,36 @@ export async function jobReturnedToOwner(
     if (!(await markOwnerRecovery(env as StoreEnv, booking.paymentReference, leg, legWindows)))
       await alertOwnerOfClash(env, [`${booking.paymentReference} (${leg}): this job is yours again, but your diary could not be updated; please check it`], log);
     return { moved: 0, clashes: [] };
+  }
+}
+
+/**
+ * A driver accepted a job, but whether it is the owner himself can't be told just now: his account or that driver's
+ * profile couldn't be read (review of #1246, round 2: the job was forced onto the owner, flagged against a booking he
+ * already had, and he was told he had accepted it through his own driver profile, although it was another driver's and
+ * already confirmed with them). Now:
+ *   - a journey already confirmed with that driver stays with them: nothing is taken away, flagged or sent;
+ *   - any other keeps the owner's time (the fail-safe): it is moved back onto him if he is free then. If he already has
+ *     something at that time, that time is held anyway, so nothing is forced onto him, flagged or sent.
+ * A ledger error is thrown (the caller puts it on the recovery list).
+ */
+async function keepOwnersTimeIfUnsure(env: ReservationsEnv, booking: BookingSnapshot, leg: "outbound" | "return", acceptedBy: string, log: Log): Promise<void> {
+  if (reservationsMode(env) === "off" || isCancelled(booking)) return;
+  const claims = occupancyClaimsForBooking(booking, { reference: booking.paymentReference }).filter((c) => c.leg === leg);
+  if (!claims.length) return;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  const listed = await ledger.list(Math.min(...claims.map((c) => c.startMs)), Math.max(...claims.map((c) => c.endMs)));
+  const mine = listed.reservations.filter((r) => r.paymentReference === booking.paymentReference && r.stage !== "released" && r.stage !== "invalidated");
+  const exact = mine.filter((e) => claims.some((c) => c.startMs === e.startMs && c.endMs === e.endMs));
+  for (const entry of exact.length ? exact : mine) {
+    if (entry.driver === acceptedBy) {
+      log(`accepted ${booking.paymentReference}:${leg}: whether it is the owner can't be told just now; it stays with ${acceptedBy}, with whom it is confirmed`);
+      continue;
+    }
+    const claim = claims.find((c) => c.startMs === entry.startMs && c.endMs === entry.endMs) ?? claims[0];
+    if (entry.driver === claim.driver && entry.vehicle === claim.vehicle) continue;
+    const r = (await ledger.reassign({ id: entry.id }, { driver: claim.driver, vehicle: claim.vehicle })) as { ok?: boolean; code?: string };
+    if (!r?.ok) log(`accepted ${booking.paymentReference}:${leg}: left where it is (${r?.code ?? "not moved"}); the owner's time then is held already`);
   }
 }
 
@@ -902,7 +948,7 @@ export async function reconcileBooking(
       if (!waiting) await alertOwnerOfClash(env, [`${b.paymentReference}: the booking's new time could not be confirmed after an outage; its old time is still held. Retrying automatically.`], defaultLog);
       // Entries at a time it moved away from: the booking was changed (which journeys, if its note said; otherwise
       // every one). Recovery retrying keeps the time its note was written (see putMarker).
-      await markForReconcile(env, b.paymentReference, { windows: claims, changed: true, ...(opts.changed && opts.changedLegs ? { changedLegs: opts.changedLegs } : {}), keepAt: strict });
+      await markForReconcile(env, b.paymentReference, { windows: claims, changed: true, ...(opts.changed && opts.changedLegs ? { changedLegs: opts.changedLegs } : {}), keepAt: strict, ...bookingJobOf(b) });
     }
     return false;
   };
@@ -1122,6 +1168,16 @@ type ReconcileNote = {
   windows?: HeldWindow[];
   changed?: boolean;
   changedLegs?: Leg[];
+  /**
+   * A booking job marked paid again under this (new) reference: the reference it held its time under before, and the
+   * times it held there, so only its own entries there are let go once it holds its time here (review of #1246, round 2).
+   */
+  previousReference?: string;
+  previousWindows?: HeldWindow[];
+  /** An owner marker for a job a driver accepted when it couldn't be told whether it was the owner: that driver's key. */
+  unsureOf?: string;
+  /** A job marked paid in Booking jobs (it has no paid booking record): recovered from the job itself. */
+  bookingJobId?: string;
   failures?: number;
   firstFailedAt?: string;
   clashes?: string[];
@@ -1131,7 +1187,19 @@ type ReconcileNote = {
   clashAlertedAt?: string;
 };
 
-type MarkerNote = { checkoutReference?: string; checkoutLeg?: "outbound" | "return"; windows?: HeldWindow[]; changed?: boolean; changedLegs?: Leg[]; keepAt?: boolean };
+type MarkerNote = {
+  checkoutReference?: string;
+  checkoutLeg?: "outbound" | "return";
+  windows?: HeldWindow[];
+  changed?: boolean;
+  changedLegs?: Leg[];
+  keepAt?: boolean;
+  previousReference?: string;
+  previousWindows?: HeldWindow[];
+  /** Owner markers only: set (or, with null, cleared) on every write. */
+  unsureOf?: string | null;
+  bookingJobId?: string;
+};
 
 export async function markForReconcile(env: StoreEnv, paymentReference: string, note: MarkerNote = {}): Promise<boolean> {
   return (await putMarker(env, `${RECONCILE_PREFIX}${paymentReference}`, note)) !== null;
@@ -1169,8 +1237,10 @@ async function putMarker(env: StoreEnv, key: string, note: MarkerNote): Promise<
     const adding = legsOf(note);
     const changedLegs = was === null || adding === null ? null : LEGS.filter((l) => was.includes(l) || adding.includes(l));
     const changed = before?.changed === true || note.changed === true;
-    const { changedLegs: _earlier, ...kept } = before ?? {};
+    const { changedLegs: _earlier, unsureOf: _unsure, ...kept } = before ?? {};
     void _earlier;
+    const unsureOf = note.unsureOf === undefined ? _unsure : note.unsureOf;
+    const previousWindows = (note.previousWindows ?? []).filter((w) => Number.isFinite(w.startMs) && Number.isFinite(w.endMs) && w.endMs > w.startMs).map((w) => ({ startMs: w.startMs, endMs: w.endMs }));
     const value: ReconcileNote = {
       ...kept,
       at: note.keepAt && before?.at ? before.at : new Date().toISOString(),
@@ -1179,6 +1249,9 @@ async function putMarker(env: StoreEnv, key: string, note: MarkerNote): Promise<
       ...(windows.length ? { windows } : {}),
       ...(changed ? { changed: true } : {}),
       ...(changed && changedLegs ? { changedLegs } : {}),
+      ...(note.previousReference ? { previousReference: note.previousReference, previousWindows } : {}),
+      ...(unsureOf ? { unsureOf } : {}),
+      ...(note.bookingJobId ? { bookingJobId: note.bookingJobId } : {}),
     };
     await store.put(key, JSON.stringify(value), { expirationTtl: markerTtl(value) });
     return value;
@@ -1191,9 +1264,13 @@ async function putMarker(env: StoreEnv, key: string, note: MarkerNote): Promise<
 /** Owner recovery markers: `reservations:reconcile:owner:<paymentReference>:<leg>`. */
 const OWNER_RECOVERY_TAG = "owner:";
 
-/** A job that should be the owner's again could not be moved back (ledger unreachable): retried like any recovery. */
-export async function markOwnerRecovery(env: StoreEnv, paymentReference: string, leg: "outbound" | "return", windows: HeldWindow[] = []): Promise<boolean> {
-  return (await putMarker(env, `${RECONCILE_PREFIX}${OWNER_RECOVERY_TAG}${paymentReference}:${leg}`, { windows })) !== null;
+/**
+ * A job that should be the owner's again could not be moved back (ledger unreachable): retried like any recovery.
+ * `unsureOf`: it was accepted by this driver while it couldn't be told whether that is the owner; it is then retried with
+ * the same care (keepOwnersTimeIfUnsure), unless a later write says the job is his for certain.
+ */
+export async function markOwnerRecovery(env: StoreEnv, paymentReference: string, leg: "outbound" | "return", windows: HeldWindow[] = [], opts: { unsureOf?: string } = {}): Promise<boolean> {
+  return (await putMarker(env, `${RECONCILE_PREFIX}${OWNER_RECOVERY_TAG}${paymentReference}:${leg}`, { windows, unsureOf: opts.unsureOf ?? null })) !== null;
 }
 
 /** Another driver now has the job for real: a pending move back to the owner is no longer wanted. */
@@ -1380,10 +1457,34 @@ export async function recoverPending(env: StoreEnv, nowMs = Date.now(), log: Log
   };
   waiting.sort((a, b) => rank(a.note) - rank(b.note) || atOf(a.note) - atOf(b.note) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
   let budget = RECONCILE_BATCH;
+  /** Booking jobs, read at most once per call, to tell whether one's reference is shared (bookingJobForRecovery). */
+  const jobsSeen: { all?: Promise<unknown[]> } = {};
   for (const { key, ref, ownerLeg, note } of waiting) {
     let booking: (BookingSnapshot & { checkoutReference?: string }) | null = null;
+    /** How to read the booking back when it is a job marked paid in Booking jobs (it has no paid booking record). */
+    let stored: (() => Promise<BookingSnapshot | null>) | undefined;
     try {
       booking = (await getPaidBookingRecord(store, ref)) as (BookingSnapshot & { checkoutReference?: string }) | null;
+      // No paid booking record: a job the owner marked paid in Booking jobs is recovered from the job itself, like any
+      // booking (review of #1246, round 2: it never was, and he was told its booking wasn't recorded yet).
+      const job = booking || !note.bookingJobId ? null : await (await import("./booking-protection-paths")).bookingJobForRecovery(store, ref, note.bookingJobId, jobsSeen);
+      if (job?.booking) {
+        booking = job.booking;
+        stored = job.stored;
+      } else if (job?.gone) {
+        // The job no longer holds this time (cancelled, or marked paid again under another reference, whose own steps
+        // look after it): nothing is left here to protect.
+        log(`reconcile ${ref}: its booking job no longer holds this time; cleared`);
+        await clear(key, note);
+        continue;
+      } else if (job?.behind && !over(note, null)) {
+        // Its record is behind its driver job (saving it failed when the driver job was moved; the owner was told then).
+        // Nothing is worked out from the record meanwhile: the times the marker remembers stay held, as does whatever
+        // the ledger has, until the owner saves the job again on the Driver page.
+        log(`reconcile ${ref}: its Booking jobs record is behind its driver job; its times stay held until it is saved again`);
+        holds.push(...(note.windows ?? []).map((w) => ({ ...w, ref })));
+        continue;
+      }
       if (!booking) {
         // Its times have all passed: nothing is left to hold, so it is cleared quietly (round 3; it used to stay for 14 days).
         if (over(note, null)) {
@@ -1393,15 +1494,26 @@ export async function recoverPending(env: StoreEnv, nowMs = Date.now(), log: Log
         }
         // No booking record (yet): its times stay held from what the marker remembers, until the record appears (the
         // next pass then recovers it) or the times have passed. Without remembered times nothing can be held: the
-        // owner is told and the marker is cleared.
+        // owner is told and the marker is cleared. Booking jobs sharing this reference (from before references were
+        // checked) can't be told apart, so theirs are held in the same way, and he is told that instead.
+        const shared = job?.sharedReference === true;
         if (note.windows?.length) {
           holds.push(...note.windows.map((w) => ({ ...w, ref })));
-          await tell(key, "unrecordedAlertedAt", `${ref}: paid, but its booking isn't recorded yet. Its time stays held until it is; please check it.`);
+          await tell(
+            key,
+            "unrecordedAlertedAt",
+            shared
+              ? `${ref}: more than one booking job uses this reference, so its reservation can't be recovered automatically. Its time stays held; please check them.`
+              : `${ref}: paid, but its booking isn't recorded yet. Its time stays held until it is; please check it.`,
+          );
           continue;
         }
         // (Left for the scheduled pass, which tells him: a checkout clearing it first meant he was never told.)
         if (!opts.alert) continue;
-        if (await tell(key, "unrecordedAlertedAt", `${ref}: a reservation waiting for recovery has no booking record; please check it.`)) await clear(key, note);
+        const line = shared
+          ? `${ref}: more than one booking job uses this reference, so a reservation waiting for recovery can't be put right automatically; please check them.`
+          : `${ref}: a reservation waiting for recovery has no booking record; please check it.`;
+        if (await tell(key, "unrecordedAlertedAt", line)) await clear(key, note);
         continue;
       }
       if (budget <= 0) {
@@ -1415,10 +1527,20 @@ export async function recoverPending(env: StoreEnv, nowMs = Date.now(), log: Log
       budget--;
       let clashes: string[] = [];
       if (ownerLeg) {
-        // A job that became the owner's again while the ledger was unreachable: put it back on him now.
+        // A job that became the owner's again while the ledger was unreachable: put it back on him now. One accepted by a
+        // driver who may or may not be him (unsureOf) is retried with the same care: nothing forced or taken away.
         const leg = ownerLeg[1] === "return" ? "return" : "outbound";
-        await moveJobToOwner(env, booking, leg, log, {});
+        if (note.unsureOf) await keepOwnersTimeIfUnsure(env, booking, leg, note.unsureOf, log);
+        else await moveJobToOwner(env, booking, leg, log, {});
       } else {
+        // A booking job marked paid again under this new reference (review of #1246, round 2): its new time is held
+        // first (its entries under the old reference don't count against it), then its own entries under the old
+        // reference are let go (never another booking's that shares it), then its time is recorded under this one below.
+        if (note.previousReference) {
+          const paths = await import("./booking-protection-paths");
+          await holdBookingChange(env, { paymentReference: note.previousReference } as BookingSnapshot, booking, nowMs);
+          await paths.releaseOldReferenceEntries(env, store, { reference: note.previousReference, windows: note.previousWindows ?? [], newReference: ref }, log);
+        }
         const withCheckout = note.checkoutReference && !booking.checkoutReference ? { ...booking, checkoutReference: note.checkoutReference } : booking;
         // A Concerts & Events collection adopts the checkout's return hold it was paid through (review of #1246), rather
         // than a second entry beside that hold being flagged as a clash with the booking's own hold.
@@ -1428,6 +1550,7 @@ export async function recoverPending(env: StoreEnv, nowMs = Date.now(), log: Log
           changedLegs: note.changedLegs,
           marker: { atMs: Date.parse(note.at ?? ""), windows: note.windows },
           ...heldAs,
+          ...(stored ? { stored } : {}),
         });
         if (r.restored) log(`reconcile ${ref}: missing protection restored on ${r.restored} journey(s)`);
         // Reported, never applied: the daily check lists it too, and the owner approves any reduction.
@@ -1771,6 +1894,30 @@ export async function releaseEntriesOfPayment(env: ReservationsEnv, paymentRefer
     }
   } catch (error) {
     log(`release ${ref}: ${error instanceof Error ? error.message : error}`);
+  }
+  return released;
+}
+
+/**
+ * Live entries of one payment let go: those overlapping `within` (all of them, over the next 400 days, when it is
+ * absent), except any overlapping `keep` (time another booking under the same reference needs). Review of #1246, round
+ * 2: a job marked paid again under a new reference released every entry of the old one, another job's included. Throws
+ * if the ledger can't be reached, so the caller can retry.
+ */
+export async function releaseEntriesWithin(env: ReservationsEnv, paymentReference: string, opts: { within?: HeldWindow[]; keep?: HeldWindow[] }, why: string): Promise<number> {
+  const ref = String(paymentReference ?? "").trim();
+  if (!ref || reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS) return 0;
+  const nowMs = Date.now();
+  const span = opts.within ?? [{ startMs: nowMs - 2 * 86_400_000, endMs: nowMs + 400 * 86_400_000 }];
+  if (!span.length) return 0;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS);
+  const overlap = (a: HeldWindow, b: HeldWindow) => a.startMs < b.endMs && b.startMs < a.endMs;
+  let released = 0;
+  for (const e of await entriesOfPayment(ledger, ref, span as OccupancyClaim[])) {
+    if (opts.within && !opts.within.some((w) => overlap(e, w))) continue;
+    if ((opts.keep ?? []).some((w) => overlap(e, w))) continue;
+    const r = (await ledger.release({ id: e.id }, why)) as { ok?: boolean } | null;
+    if (r?.ok) released++;
   }
   return released;
 }

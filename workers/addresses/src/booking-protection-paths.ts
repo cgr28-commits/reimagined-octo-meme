@@ -18,8 +18,14 @@
  * Review of #1246 (19 Dec 2026): a reference is one booking's only (mark-paid refuses one another booking uses), an
  * owner's change moves the job's time as bookingChanged moves a paid booking's (held before it is saved, confirmed
  * after), and an old entry is released only while the job, read back from Booking jobs, still needs what was recorded.
+ *
+ * Round 2 (19 Dec 2026): a Driver-page move whose job record can't be saved still moves the reservation to the driver
+ * job's time (bookingJobNotSaved), and saving again puts the record right; recovery markers remember the job, so a move
+ * or a new reference that misses the ledger is recovered from the job (bookingJobForRecovery); and a new reference lets go
+ * of only this job's own entries under the old one (releaseOldReferenceEntries).
  */
 import {
+  alertOwnerOfClash,
   bookingChanged,
   confirmHoldForPayment,
   confirmPaid,
@@ -27,14 +33,14 @@ import {
   markForReconcile,
   protectPaidJourneys,
   reconcileBookingNow,
-  releaseEntriesOfPayment,
+  releaseEntriesWithin,
   reservationsMode,
   withMeasuredRoadTime,
   type ReservationsEnv,
 } from "./booking-reservations-wiring";
 import { getBookingJob, listAllBookingJobs } from "./booking-job-store";
 import { getPaidBookingRecord } from "./paid-booking-store";
-import { notifyOwnerPush } from "./owner-push";
+import { findTrackingJobsByPaymentReference } from "./tracking-store";
 import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
 import type { BookingJobRecord } from "../shared/booking-job";
 import type { PaidBookingLikeForJobs } from "../shared/smart-conflict";
@@ -43,18 +49,16 @@ type Log = (msg: string) => void;
 const defaultLog: Log = (m) => console.warn(`[reservations] ${m}`);
 type StoreEnv = ReservationsEnv & { TRACKING_STORE?: KVNamespace };
 
-export type LedgerBooking = PaidBookingLikeForJobs & { paymentReference: string; checkoutReference?: string };
+export type LedgerBooking = PaidBookingLikeForJobs & { paymentReference: string; checkoutReference?: string; bookingJobId?: string };
 
-/** One push for clashes found here: the same notice the rest of the ledger sends. Never throws. */
+/** One push for clashes found here: the same notice the rest of the ledger sends (alertOwnerOfClash). Never throws. */
 async function alertOwner(env: ReservationsEnv, lines: string[]): Promise<void> {
   if (!lines.length) return;
-  await notifyOwnerPush(env as never, {
-    category: "bookings",
-    title: "Check this booking's time",
-    body: lines.join("; ").slice(0, 140),
-    url: "/owner/?ui=mobile#bookings",
-  }).catch(() => undefined);
+  await alertOwnerOfClash(env, lines).catch(() => undefined);
 }
+
+/** A booking's journeys as times (start and end, London instants in ms). */
+const windowsOf = (b: LedgerBooking) => occupancyClaimsForBooking(b, { reference: b.paymentReference }).map((c) => ({ startMs: c.startMs, endMs: c.endMs }));
 
 // ── Jobs the owner marks paid in Booking jobs ─────────────────────────────────────────────────────
 
@@ -88,6 +92,8 @@ export function bookingJobLedgerBooking(job: BookingJobRecord): LedgerBooking {
     status: job.status === "cancelled" ? "cancelled" : "confirmed",
     operationalStatus: job.status === "cancelled" ? "cancelled" : "confirmed",
     paymentStatus: "paid",
+    // Its recovery marker remembers the job, so recovery can read it back (it has no paid booking record).
+    bookingJobId: job.id,
   };
 }
 
@@ -237,12 +243,136 @@ export async function settleBookingJobChange(env: StoreEnv, before: BookingJobRe
       await bookingChanged(env, previous, current, log);
       return;
     }
-    await releaseEntriesOfPayment(env, previous.paymentReference, "job marked paid under a new reference", log);
+    // Under a new reference: the job's own entries under the old reference are let go (never another booking's that
+    // shares it: review of #1246, round 2), then its time is confirmed under the new one, adopting what step 1 held (which
+    // keeps the time meanwhile). If the old entries can't be let go, nothing is confirmed yet (it would be flagged as a
+    // clash with them): the new reference goes on the recovery list remembering the old one, and the next pass finishes
+    // the move. If the confirmation can't reach the ledger, confirmPaid puts the new reference on that list itself.
+    const store = env.TRACKING_STORE;
+    const released = store
+      ? await releaseOldReferenceEntries(env, store, { reference: previous.paymentReference, windows: windowsOf(previous), newReference: current.paymentReference }, log).then(
+          () => true,
+          (error) => {
+            log(`booking job ${previous.paymentReference}: ${error instanceof Error ? error.message : error}`);
+            return false;
+          },
+        )
+      : false;
+    if (!released) {
+      if (!(await markForReconcile(env, current.paymentReference, { windows: windowsOf(current), previousReference: previous.paymentReference, previousWindows: windowsOf(previous), bookingJobId: after.id })))
+        await alertOwner(env, [`${current.paymentReference}: marked paid under this new reference, but your diary couldn't be updated or queued for a retry; please check it`]);
+      return;
+    }
     const s = await confirmPaid(env, { booking: current, checkoutReference: "", paymentReference: current.paymentReference }, log);
     await alertOwner(env, s.conflicts);
   } catch (error) {
     log(`booking job ${current.paymentReference}: ${error instanceof Error ? error.message : error}`);
   }
+}
+
+/**
+ * The entries a booking job held under the reference it was marked paid under before, let go now that it holds (or is
+ * about to hold) its time under its new one. Review of #1246, round 2: every entry of the old reference was let go,
+ * including another job's that shared it (a rival could then book that job's time). Now, if another paid job in Booking
+ * jobs, or a booking paid online, still holds that reference, only this job's own entries go: those at the times it
+ * held there and at no time the other needs. Otherwise every entry of the old reference goes (it was this job's alone,
+ * including any left at a time it moved away from). Throws if the ledger or the jobs can't be read, so nothing is let go.
+ */
+export async function releaseOldReferenceEntries(
+  env: StoreEnv,
+  store: KVNamespace,
+  input: { reference: string; windows: Array<{ startMs: number; endMs: number }>; newReference: string },
+  log: Log = defaultLog,
+): Promise<number> {
+  const reference = String(input.reference ?? "").trim();
+  if (!reference || reference === input.newReference || reservationsMode(env) === "off") return 0;
+  const why = "job marked paid under a new reference";
+  const others = (await listAllBookingJobs(store)).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference);
+  const paid = await getPaidBookingRecord(store, reference);
+  if (!others.length && !paid) return releaseEntriesWithin(env, reference, {}, why);
+  const keep = [...others.map((j) => windowsOf(bookingJobLedgerBooking(j))).flat(), ...(paid ? windowsOf({ ...(paid as unknown as LedgerBooking), paymentReference: reference }) : [])];
+  log(`booking job ${input.newReference}: its old reference ${reference} is also another booking's; only its own entries there are let go`);
+  return releaseEntriesWithin(env, reference, { within: input.windows, keep }, why);
+}
+
+/**
+ * A booking job to recover from (it has no paid booking record), named by the id its recovery marker remembers: the job as
+ * the ledger sees it, and how to read it back (review of #1246, round 2). `gone`: the job no longer holds this time
+ * (cancelled, or marked paid again under another reference). `sharedReference`: another paid job holds the same
+ * reference, so this one can't be recovered on its own (its entries can't be told from the other's). `behind`: the job
+ * record shows a different date or time from its driver job (its save failed when the driver job was moved; the owner
+ * was told), so recovery doesn't work from the record until it is put right. Null when the job can't be found. Booking
+ * jobs are listed at most once per recovery call (`seen`). Throws if they can't be read.
+ */
+export async function bookingJobForRecovery(
+  store: KVNamespace,
+  reference: string,
+  bookingJobId: string,
+  seen: { all?: Promise<unknown[]> } = {},
+): Promise<
+  | { booking: LedgerBooking; stored: () => Promise<LedgerBooking | null>; gone?: undefined; sharedReference?: undefined; behind?: undefined }
+  | { booking?: undefined; gone: true; sharedReference?: undefined; behind?: undefined }
+  | { booking?: undefined; gone?: undefined; sharedReference: true; behind?: undefined }
+  | { booking?: undefined; gone?: undefined; sharedReference?: undefined; behind: true }
+  | null
+> {
+  const job = await getBookingJob(store, bookingJobId);
+  if (!job) return null;
+  if (!bookingJobHoldsTime(job) || bookingJobLedgerReference(job) !== reference) return { gone: true };
+  const all = (await (seen.all ??= listAllBookingJobs(store))) as BookingJobRecord[];
+  if (all.some((j) => j.id !== job.id && bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference)) return { sharedReference: true };
+  const days = [job.tripDate, job.returnJourney ? job.returnDate ?? "" : ""].filter(Boolean);
+  const legs = await findTrackingJobsByPaymentReference(store, reference, days);
+  if (legs.some((l) => (l.journeyLeg === "return" ? Boolean(job.returnJourney) && (l.tripDate !== job.returnDate || l.tripTime !== job.returnTime) : l.tripDate !== job.tripDate || l.tripTime !== job.tripTime)))
+    return { behind: true };
+  return { booking: bookingJobLedgerBooking(job), stored: storedBookingJob(store, { paymentReference: reference, bookingJobId: job.id })! };
+}
+
+/**
+ * The Driver page saved a booking job's new time on its driver job, but the Booking jobs record itself could not be
+ * saved, even when tried again (review of #1246, round 2: the edit still reported success, the ledger kept the old time
+ * confirmed with only a 45-minute hold at the new one, and saving again did nothing because the driver job already
+ * showed the new time). The driver job is what the owner will drive, so the reservation moves to its time all the same
+ * (step 2, as if the record had been saved), and he is told: saving the job again on the Driver page brings the record
+ * into line (bookingJobBehindDriverJob). Never throws.
+ */
+export async function bookingJobNotSaved(
+  env: StoreEnv,
+  before: BookingJobRecord,
+  after: BookingJobRecord,
+  opts: { leg: "outbound" | "return"; held: boolean; sharedReference?: boolean; log?: Log },
+): Promise<void> {
+  const log = opts.log ?? defaultLog;
+  const reserving = reservationsMode(env) !== "off";
+  // A shared reference had its new time added in step 1 already (nothing is moved for it).
+  if (reserving && opts.held && !opts.sharedReference) await settleBookingJobChange(env, before, after, { log });
+  const date = opts.leg === "return" ? after.returnDate ?? "" : after.tripDate;
+  const time = opts.leg === "return" ? after.returnTime ?? "" : after.tripTime;
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" }).format(new Date(`${date}T12:00:00Z`)) : date;
+  const ref = bookingJobLedgerReference(after);
+  log(`booking job ${ref}: its driver job was moved but the job record could not be saved`);
+  await alertOwner(env, [
+    `${ref}: Booking jobs not updated after your move to ${time} ${day}.${reserving ? " New time reserved;" : ""} save it again on the Driver page.`,
+  ]);
+}
+
+/**
+ * A booking job whose record is behind its driver job (its save failed when the driver job was moved): the date or time
+ * the driver job shows for its journey isn't the job's. Saving the driver job again then brings the job into line, and
+ * its reservation with it (review of #1246, round 2). False for anything else, or if it can't be told.
+ */
+export async function bookingJobBehindDriverJob(
+  store: KVNamespace,
+  driverJob: { paymentReference?: string | null; journeyLeg?: string | null; tripDate: string; tripTime: string },
+): Promise<boolean> {
+  const ref = String(driverJob.paymentReference ?? "").trim();
+  if (!ref || (await getPaidBookingRecord(store, ref))) return false;
+  const found = await bookingJobForReference(store, ref);
+  const job = found.job;
+  if (!job || found.sharedReference || !bookingJobHoldsTime(job)) return false;
+  return driverJob.journeyLeg === "return"
+    ? Boolean(job.returnJourney) && (job.returnDate !== driverJob.tripDate || job.returnTime !== driverJob.tripTime)
+    : job.tripDate !== driverJob.tripDate || job.tripTime !== driverJob.tripTime;
 }
 
 /**
