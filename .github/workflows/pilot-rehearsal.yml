@@ -56,7 +56,7 @@ jobs:
           set -euo pipefail
           for address in $(printf '%s' "${BESPOKE_PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do
             echo "::add-mask::$address"
-            for i in $(seq 1 200); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
+            for i in $(seq 1 80); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
           done
           node scripts/bespoke-preview-prepare.mjs > /dev/null
           node -e '
@@ -66,7 +66,7 @@ jobs:
             let t = fs.readFileSync(dir + process.env.WRANGLER_CONFIG, "utf8");
             t = t.replace(/^(STRIPE_TEST_EMAILS|PREVIEW_EMAIL_ALLOWLIST) = "([^"]*)"$/gm, (m, k, v) => {
               const base = v.split(",").map((e) => e.trim()).filter(Boolean);
-              const extra = base.flatMap((e) => { const [u, d] = e.split("@"); return d ? Array.from({ length: 200 }, (_, i) => `${u}+wo${i + 1}@${d}`) : []; });
+              const extra = base.flatMap((e) => { const [u, d] = e.split("@"); return d ? Array.from({ length: 80 }, (_, i) => `${u}+wo${i + 1}@${d}`) : []; });
               return `${k} = "${[...base, ...extra].join(",")}"`;
             });
             if (!/^BOOKING_RESERVATIONS_MODE = "enforce"$/m.test(t)) fail("the staging config is not the one this rehearsal was written for");
@@ -117,13 +117,13 @@ jobs:
           PREVIEW_WORKER_URL: ${{ steps.deploy.outputs.url }}
           PREVIEW_OWNER_KEY: ${{ secrets.BESPOKE_PREVIEW_OWNER_KEY }}
           PREVIEW_TESTER_EMAIL: ${{ secrets.BESPOKE_PREVIEW_TESTER_EMAIL }}
-          # The emergency-stop burst needs more fictional customers than the 40 allowed before (+wo1..+wo200: the run now uses more than 80, and a reused address met its own earlier unpaid page, 19 Dec).
-          PREVIEW_TEST_ADDRESSES: "200"
+          # The emergency-stop burst needs more fictional customers than the 40 allowed before (+wo1..+wo80).
+          PREVIEW_TEST_ADDRESSES: "80"
           SJ_SHOTS: shots/pilot
         run: |
           for address in $(printf '%s' "${PREVIEW_TESTER_EMAIL:-}" | tr ',' ' '); do
             echo "::add-mask::$address"
-            for i in $(seq 1 200); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
+            for i in $(seq 1 80); do echo "::add-mask::${address%@*}+wo${i}@${address#*@}"; done
           done
           node scripts/preview-pilot-rehearsal-e2e.mjs
       - name: Screenshots (fictional customers only)

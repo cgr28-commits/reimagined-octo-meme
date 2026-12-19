@@ -557,20 +557,21 @@ async function main() {
   const [tUser, tDomain] = TESTER.split("@");
   // Each fictional customer gets an allowed test address (+wo1..+wo40) not yet used in this run, picked at random,
   // so addresses from earlier runs (whose unpaid pages the payment guard remembers) rarely come back.
-  const usedNos = new Set();
-  // How many plus-addresses the workflow allowed for this run (+wo1..+woN): 40 unless it says more.
-  const ADDRESSES = Math.max(40, Number(process.env.PREVIEW_TEST_ADDRESSES) || 40);
-  const freshNo = () => {
+  // Each fictional address is used at most once per test day: the payment guard treats the same address, day and
+  // journey as one customer, so a reused address would meet its own earlier page (run 18, 19 Dec). Calls with no
+  // day get an address used nowhere else in the run. (The staging allowlist holds 80: a Worker setting is capped at 5 KB.)
+  const usedNos = new Map(); // n → Set of days ("*" = any)
+  const freshNo = (day = "*") => {
+    const free = (n) => { const d = usedNos.get(n); return !d || (day !== "*" && !d.has("*") && !d.has(day)); };
+    const pick = (n) => { if (!usedNos.has(n)) usedNos.set(n, new Set()); usedNos.get(n).add(day); return n; };
     for (let i = 0; i < 400; i++) {
       const n = 1 + Math.floor(Math.random() * ADDRESSES);
-      if (!usedNos.has(n)) {
-        usedNos.add(n);
-        return n;
-      }
+      if (!usedNos.has(n)) return pick(n);
     }
-    throw new Stop(`test data: all ${ADDRESSES} fictional customer addresses are used (a reused one would meet its own earlier payment page)`);
+    for (let n = 1; n <= ADDRESSES; n++) if (free(n)) return pick(n);
+    throw new Stop(`test data: no fictional customer address left for ${day} (all ${ADDRESSES} used)`);
   };
-  const nextEmail = () => `${tUser}+wo${freshNo()}@${tDomain}`;
+  const nextEmail = (day) => `${tUser}+wo${freshNo(day)}@${tDomain}`;
   let EXTRAS = 0;
   let T = null;
   let AIRPORT = null;
@@ -583,7 +584,7 @@ async function main() {
     // Each fictional customer gets their own email AND phone, fixed before any await (in run 6 five parallel
     // customers shared a phone number, which the existing duplicate-payment guard rightly stopped).
     const n = ++customerNo;
-    const email = who.email ?? nextEmail();
+    const email = who.email ?? nextEmail(day);
     const airport = who.airport === true;
     const q = who.quote ? who.quote : await api("POST", "/quote/calculate", { body: airport ? airportBody(day, time) : quoteBody(day, time) });
     if (!(q.status === 200 && q.json?.ok && typeof q.json.quoteReceipt === "string")) return { ok: false, refused: false, status: q.status, code: `quote ${q.json?.reason ?? ""}`, error: "", email, label };
