@@ -7,13 +7,15 @@
 // with a "Release gate" job that calls decideGate() below.
 
 export const GATE_JOB_NAME = "Release gate";
+export const RECHECK_STEP_NAME = "Release re-check";
 
 const FAILED = new Set(["failure", "cancelled", "timed_out", "startup_failure", "action_required", "stale"]);
 
 /**
  * What a finished run of a release workflow means for later releases.
  *  - "real":        it tried to deploy (or is from before the gate existed). Its conclusion counts.
- *  - "held":        the gate stopped it (release hold, or the gate itself failed). Nothing deployed.
+ *  - "held":        the gate or the deploy job's re-check stopped it (release hold, superseded on
+ *                   re-run, or the check itself failed). Nothing deployed.
  *  - "superseded":  the gate skipped it because newer code was already live. Nothing deployed.
  *  - "not-started": cancelled while waiting in the queue, before any job ran. Nothing deployed.
  *  - "active":      still waiting or running.
@@ -26,6 +28,10 @@ export function classifyRun(run, jobs) {
   const ran = (job) => job.conclusion && job.conclusion !== "skipped";
   if (!gate) return others.some(ran) ? "real" : "not-started";
   if (gate.conclusion === "failure") return "held";
+  // The deploy job's own re-check stopped it (for example "Re-run failed jobs" on an old release):
+  // nothing deployed, so it doesn't count as a failed release.
+  const stoppedByRecheck = others.some((job) => (job.steps || []).some((step) => step.name === RECHECK_STEP_NAME && step.conclusion === "failure"));
+  if (stoppedByRecheck) return "held";
   if (gate.conclusion !== "success") return "not-started";
   return others.some(ran) ? "real" : "superseded";
 }

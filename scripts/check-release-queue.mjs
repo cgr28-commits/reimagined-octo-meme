@@ -66,6 +66,10 @@ await check("R1 classification of finished runs", () => {
   assert.equal(classifyRun(legacy(5, "a1", "failure").run, legacy(5, "a1", "failure").jobs), "real", "runs from before the gate still count");
   assert.equal(classifyRun({ status: "in_progress" }, []), "active");
   assert.equal(classifyRun(timedOut(6, "a1").run, timedOut(6, "a1").jobs), "real", "a deploy cancelled by its time limit counts as a failed release");
+  // "Re-run failed jobs" on an old release, stopped by the deploy job's re-check: nothing deployed, no hold.
+  const stopped = { status: "completed", conclusion: "failure" };
+  assert.equal(classifyRun(stopped, [job(GATE_JOB_NAME, "success"), job("build", "success"), { name: "deploy", conclusion: "failure", steps: [{ name: "Release re-check", conclusion: "failure" }, { name: "Deploy", conclusion: "skipped" }] }]), "held");
+  assert.equal(classifyRun(stopped, [job(GATE_JOB_NAME, "success"), job("build", "success"), { name: "deploy", conclusion: "failure", steps: [{ name: "Release re-check", conclusion: "success" }, { name: "Deploy", conclusion: "failure" }] }]), "real", "a real deploy failure after a passing re-check still holds");
   // The gate itself cancelled by its time limit: nothing deployed.
   assert.equal(classifyRun({ status: "completed", conclusion: "cancelled" }, [job(GATE_JOB_NAME, "cancelled"), job("build", "skipped")]), "not-started");
 });
@@ -242,7 +246,7 @@ await check("W2 every job has a time limit; the gate runs first and decides", ()
     assert.match(build.text, /needs: gate\n\s+if: needs\.gate\.outputs\.deploy == 'true'/, `${file}: build waits for the gate`);
     const deploy = jobs.find((j) => j.name === "deploy");
     assert.match(deploy.text, /needs: build/, `${file}: deploy follows build`);
-    const recheckAt = deploy.text.indexOf("name: Release re-check");
+    const recheckAt = deploy.text.indexOf("name: Release re-check\n");
     assert.ok(recheckAt > 0, `${file}: the deploy job re-checks before deploying`);
     assert.match(deploy.text, /RELEASE_RECHECK: "1"/);
     assert.match(deploy.text, /actions: read/, `${file}: the re-check can read run history`);
