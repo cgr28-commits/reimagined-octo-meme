@@ -23,9 +23,13 @@ import {
   confirmPaid,
   driverAssigned,
   jobReturnedToOwner,
+  bookingChanged,
+  markForReconcile,
   reconcilePending,
+  recoverPending,
   reserveForCheckout,
   scheduledReconcile,
+  setAlertHookForTests,
   RESERVATION_TAKEN_MESSAGE,
   RESERVATION_UNAVAILABLE_MESSAGE,
 } from "../workers/addresses/src/booking-reservations-wiring";
@@ -81,12 +85,16 @@ function fakeNamespace() {
     },
   };
   const instance = new BookingReservations(state as never, {});
-  const ctl = { down: false };
+  const ctl = { down: false, allow: null as number | null };
   const ns = {
     idFromName: (n: string) => n,
     get: () => ({
       fetch: async (url: string, init: RequestInit) => {
         if (ctl.down) throw new Error("Durable Object unreachable (simulated outage)");
+        if (ctl.allow !== null) {
+          if (ctl.allow <= 0) throw new Error("Durable Object unreachable (simulated outage mid-way)");
+          ctl.allow--;
+        }
         return instance.fetch(new Request(url, init));
       },
     }),
@@ -100,7 +108,7 @@ function fakeNamespace() {
 
 function fakeKv() {
   const data = new Map<string, string>();
-  const ctl = { listFails: false, getFails: false };
+  const ctl = { listFails: false, getFails: false, emptyFirstPage: false };
   const kv = {
     async get(key: string, type?: string) {
       if (ctl.getFails) throw new Error("KV unavailable (simulated)");
@@ -113,8 +121,9 @@ function fakeKv() {
     async delete(key: string) {
       data.delete(key);
     },
-    async list(opts?: { prefix?: string; limit?: number }) {
+    async list(opts?: { prefix?: string; limit?: number; cursor?: string }) {
       if (ctl.listFails) throw new Error("KV list unavailable (simulated)");
+      if (ctl.emptyFirstPage && !opts?.cursor) return { keys: [], list_complete: false, cursor: "page-2" };
       const names = [...data.keys()].filter((k) => !opts?.prefix || k.startsWith(opts.prefix)).sort();
       const limit = opts?.limit ?? 1000;
       return { keys: names.slice(0, limit).map((name) => ({ name })), list_complete: names.length <= limit, cursor: "" };
@@ -182,12 +191,18 @@ async function main() {
     assert.equal(await check({ name: "Sam", mobile: "07700900123" }), true, "first name plus his mobile");
     assert.equal(await check({ name: "Sam", registration: "AB12CDE" }), true, "first name plus his car");
     assert.equal(await check({ name: "Sam", email: "OWNER@example.test" }), true, "his account email");
-    assert.equal(await check({ name: "Sam" }), false, "a first name alone is never enough");
+    assert.equal(await check({ name: "Sam" }), true, "the owner's first name with nothing else to go on: kept his (can't tell them apart)");
+    assert.equal(await check({ name: "Sam", mobile: "07700 900999" }), false, "the owner's first name but a different mobile: another driver");
+    assert.equal(await check({ name: "Sam", mobile: "+44 (0)7700 900123" }), true, "his mobile written +44 (0)7700…");
+    assert.equal(mobileDigits("+44 (0)7700 900123"), "07700900123");
     assert.equal(await check({ name: "Sam Other" }), false, "another driver who shares his first name");
     assert.equal(await check({ name: "Dan Driver", mobile: "07700 900456" }), false, "another driver");
     assert.equal(await check({ name: "Owner / Primary Driver" }), true, "the dashboard's owner label");
     assert.equal(await check({ name: "owner" }), true, "the owner's key");
-    ok("A1. the owner's own driver profile is recognised by mobile, car, email or full name; a first name alone never is");
+    // A profile saved under a bare first name is never looked up by name (it might be another driver's).
+    store.data.set("driver:vehicle:sam", JSON.stringify({ profileKey: "sam", displayName: "Sam", email: "", mobile: "07700 900123", make: "", model: "", colour: "", registration: "", updatedAt: "" }));
+    assert.equal(await createOwnerDriverCheck(store.kv)({ name: "Sam", email: "sam.someone@example.test" }), false, "a first-name profile key is not used to identify the owner");
+    ok("A1. the owner's own profile is recognised by mobile (any UK format), car, email or full name; his first name with nothing else to go on keeps his time; any detail that differs frees it");
   }
 
   for (const [path, identity] of [
@@ -372,16 +387,22 @@ async function main() {
     store.data.set("booking:ref:PAY-STUCK", JSON.stringify(b));
     ledger.ctl.down = true;
     await confirmPaid(e, { booking: b, checkoutReference: "", paymentReference: "PAY-STUCK" }, quiet);
-    const logs: string[] = [];
-    assert.equal(await reconcilePending(e, Date.now(), (m) => logs.push(m)), false);
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    assert.equal(await reconcilePending(e, Date.now(), quiet), false, "a checkout's recovery attempt refuses while it fails");
+    assert.equal(alerts.length, 0, "checkouts never alert");
+    await scheduledReconcile(e, Date.now(), quiet);
     const note1 = JSON.parse(store.data.get("reservations:reconcile:PAY-STUCK")!);
-    assert.ok(note1.alertedAt, "the owner is told the first time recovery fails");
-    assert.equal(await reconcilePending(e, Date.now(), (m) => logs.push(m)), false);
+    assert.ok(note1.alertedAt, "the scheduled pass tells the owner the first time recovery fails");
+    await Promise.all([scheduledReconcile(e, Date.now(), quiet), ...[1, 2, 3, 4].map(() => reconcilePending(e, Date.now(), quiet))]);
+    await scheduledReconcile(e, Date.now(), quiet);
     const note2 = JSON.parse(store.data.get("reservations:reconcile:PAY-STUCK")!);
     assert.equal(note2.alertedAt, note1.alertedAt, "told once, not at every retry");
+    assert.equal(alerts.length, 1, "one alert across three passes and four checkouts");
+    setAlertHookForTests(undefined);
     ledger.ctl.down = false;
     assert.equal(await reconcilePending(e, Date.now(), quiet), true);
-    ok("B6. the owner is told once when a booking's recovery fails (new payments pause until it succeeds)");
+    ok("B6. the owner is told once (by the scheduled pass, never by checkouts) when a booking's recovery fails");
   }
 
   {
@@ -431,6 +452,141 @@ async function main() {
     }
     assert.equal(markerKeys(store.data).length, 0);
     ok("C1. simultaneous checkouts: none while the ledger is down, none on the recovering booking's time, at most one on a free time");
+  }
+
+  // ── R. Independent review of #1243 (18 Dec 2026): each fails on the code before this round ─────────
+  {
+    // R1. Recovery must not release the entry it has just moved onto the booking's new time.
+    const { e, ledger, store } = env();
+    const b = booking("PAY-R1", "10:00", { returnJourney: true, returnDate: DAY, returnTime: "18:00" });
+    const hold = await reserveForCheckout(e, { booking: b, reference: "chk-R1", channel: "website" }, quiet);
+    assert.ok(hold.ok && hold.keys.length === 2);
+    await attachCheckout(e, hold, "cs_test_R1", Date.now() + 30 * 60_000, quiet);
+    // The outbound's confirmation lands, then the ledger drops before the return's.
+    ledger.ctl.allow = 1;
+    const s1 = await confirmPaid(e, { booking: b, checkoutReference: "chk-R1", paymentReference: "PAY-R1" }, quiet);
+    ledger.ctl.allow = null;
+    assert.equal(s1.confirmed, 1);
+    assert.equal(s1.retrying, true);
+    // Still in the outage, the owner moves the outbound from 10:00 to 14:00.
+    ledger.ctl.down = true;
+    const moved = { ...b, tripTime: "14:00" };
+    store.data.set("booking:ref:PAY-R1", JSON.stringify(moved));
+    await bookingChanged(e, b as never, moved as never, quiet);
+    ledger.ctl.down = false;
+    await scheduledReconcile(e, Date.now(), quiet);
+    const mine = liveOf(await ledger.all()).filter((r) => r.paymentReference === "PAY-R1" && r.stage === "confirmed");
+    const [outboundClaim] = (await import("../shared/booking-occupancy")).occupancyClaimsForBooking(moved as never, { reference: "PAY-R1" });
+    assert.ok(mine.some((r) => r.startMs <= outboundClaim.startMs && r.endMs >= outboundClaim.endMs), "the outbound is protected at its new time");
+    const rival = await reserveForCheckout(e, { booking: booking("RIVAL", "14:15"), reference: "chk-rival-R1", channel: "website" }, quiet);
+    assert.equal(rival.ok, false, "a rival checkout at 14:15 is refused: recovery kept the moved entry");
+    const free10 = await reserveForCheckout(e, { booking: booking("FREE", "10:00"), reference: "chk-free-R1", channel: "website" }, quiet);
+    assert.equal(free10.ok, true, "the old 10:00 time is free again");
+    assert.equal(markerKeys(store.data).length, 0);
+    ok("R1. a payment half-confirmed, then moved during the same outage: recovery keeps the entry it moved onto the new time (no double booking)");
+  }
+
+  {
+    // R2. A Smart Journey booking whose confirmation missed the ledger recovers (its own interval covers its leg).
+    const { e, ledger, store } = env();
+    const b = booking("PAY-SJ", "11:00");
+    const [claim] = (await import("../shared/booking-occupancy")).occupancyClaimsForBooking(b as never, { reference: "PAY-SJ" });
+    const interval = { startMs: claim.startMs + 20 * 60_000, endMs: claim.endMs - 40 * 60_000 }; // tighter than the ordinary window
+    const hold = await reserveForCheckout(e, { booking: b, reference: "chk-SJ", channel: "smart-journey", smartJourney: { opportunityId: "drive-1@day", sourceRefs: ["SRC-1"] }, interval }, quiet);
+    assert.ok(hold.ok && hold.keys.length === 1, "the discounted checkout holds its interval");
+    await attachCheckout(e, hold, "cs_test_SJ", Date.now() + 30 * 60_000, quiet);
+    store.data.set("booking:ref:PAY-SJ", JSON.stringify(b));
+    ledger.ctl.down = true;
+    const s2 = await confirmPaid(e, { booking: b, checkoutReference: "chk-SJ", paymentReference: "PAY-SJ" }, quiet);
+    assert.equal(s2.retrying, true);
+    ledger.ctl.down = false;
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal(markerKeys(store.data).length, 0, "recovered: the marker is cleared");
+    const sj = liveOf(await ledger.all()).filter((r) => r.paymentReference === "PAY-SJ");
+    assert.equal(sj.length, 1);
+    assert.equal(sj[0].stage, "confirmed");
+    const elsewhere = await reserveForCheckout(e, { booking: booking("ELSE", "17:00"), reference: "chk-else-SJ", channel: "website" }, quiet);
+    assert.equal(elsewhere.ok, true, "payments are not paused afterwards");
+    ok("R2. a Smart Journey payment whose confirmation missed the ledger recovers: its own interval counts as covering its journey (no 14-day pause)");
+  }
+
+  {
+    // R3. A recovery list whose first page comes back empty (deleted keys still counted) is followed to the end.
+    const { e, store } = env();
+    store.ctl.emptyFirstPage = true;
+    const r = await reserveForCheckout(e, { booking: booking("R3", "09:00"), reference: "chk-R3", channel: "website" }, quiet);
+    store.ctl.emptyFirstPage = false;
+    assert.equal(r.ok, true, "nothing waiting: not refused because of an empty first page");
+    ok("R3. the recovery list is followed through its cursor: an empty first page doesn't pause payments");
+  }
+
+  {
+    // R4. Recoveries running at the same moment record one entry, not one each.
+    const { e, ledger, store } = env();
+    const b = booking("PAY-DUP", "12:30");
+    store.data.set("booking:ref:PAY-DUP", JSON.stringify(b));
+    await markForReconcile(e, "PAY-DUP", { checkoutReference: "chk-never-held" });
+    await Promise.all([recoverPending(e, Date.now(), quiet), recoverPending(e, Date.now(), quiet), scheduledReconcile(e, Date.now(), quiet)]);
+    assert.equal(liveOf(await ledger.all()).filter((r) => r.paymentReference === "PAY-DUP").length, 1, "one entry");
+    ok("R4. three recoveries at once (a marker naming a checkout that never held anything): exactly one entry");
+  }
+
+  {
+    // R5. A paid booking with no booking record yet (a quotation payment held for review) keeps its time held.
+    const { e, ledger, store } = env();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const b = booking("PAY-REVIEW", "15:00");
+    ledger.ctl.down = true;
+    const s5 = await confirmPaid(e, { booking: b, checkoutReference: "", paymentReference: "PAY-REVIEW" }, quiet);
+    ledger.ctl.down = false;
+    assert.equal(s5.retrying, true);
+    await scheduledReconcile(e, Date.now(), quiet);
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal(markerKeys(store.data).length, 1, "the marker stays until the booking is recorded");
+    const clash = await reserveForCheckout(e, { booking: booking("C5", "15:15"), reference: "chk-c5", channel: "website" }, quiet);
+    assert.equal(clash.ok, false, "a checkout over its time is refused");
+    const other = await reserveForCheckout(e, { booking: booking("O5", "19:00"), reference: "chk-o5", channel: "website" }, quiet);
+    assert.equal(other.ok, true, "other times are not paused");
+    assert.equal(alerts.length, 1, "the owner is told once");
+    // The booking is recorded: the next pass recovers it and the hold is replaced by its entry.
+    store.data.set("booking:ref:PAY-REVIEW", JSON.stringify(b));
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal(markerKeys(store.data).length, 0);
+    assert.equal(liveOf(await ledger.all()).filter((r) => r.paymentReference === "PAY-REVIEW").length, 1);
+    setAlertHookForTests(undefined);
+    ok("R5. a paid booking not recorded yet keeps its time held (only that time refused), the owner is told once, and it recovers when recorded");
+  }
+
+  {
+    // R6. A recovery that keeps failing although the ledger answers stops pausing every payment after 15 minutes
+    // and three tries: from then on only that booking's time is refused, and the owner is told.
+    const { e, ledger, store } = env();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const a = booking("PAY-A6", "08:00");
+    const hold = await reserveForCheckout(e, { booking: a, reference: "chk-shared-6", channel: "website" }, quiet);
+    assert.ok(hold.ok);
+    await confirmPaid(e, { booking: a, checkoutReference: "chk-shared-6", paymentReference: "PAY-A6" }, quiet);
+    // A second payment wrongly naming the same checkout: recovery can never record it (the ledger refuses it).
+    const b6 = booking("PAY-B6", "13:00");
+    store.data.set("booking:ref:PAY-B6", JSON.stringify(b6));
+    await markForReconcile(e, "PAY-B6", { checkoutReference: "chk-shared-6" });
+    for (let i = 0; i < 3; i++) assert.equal(await reconcilePending(e, Date.now(), quiet), false, `try ${i + 1}: still pausing`);
+    shiftMs += 16 * 60_000;
+    await scheduledReconcile(e, Date.now(), quiet);
+    const state = await recoverPending(e, Date.now(), quiet);
+    assert.equal(state.done, true, "no longer pausing every payment");
+    assert.ok(state.holds.some((h) => h.ref === "PAY-B6"), "its time stays held");
+    const over = await reserveForCheckout(e, { booking: booking("X6", "13:15"), reference: "chk-x6", channel: "website" }, quiet);
+    assert.equal(over.ok, false, "a checkout over its time is refused");
+    const fine = await reserveForCheckout(e, { booking: booking("Y6", "18:00"), reference: "chk-y6", channel: "website" }, quiet);
+    assert.equal(fine.ok, true, "others continue");
+    assert.ok(alerts.some((l) => l.includes("PAY-B6") && l.includes("can't be recovered automatically")), "the owner is told");
+    shiftMs = 0;
+    setAlertHookForTests(undefined);
+    void ledger;
+    ok("R6. a fault a retry can't fix: after 15 minutes and three tries only that booking's time stays refused, others continue, and the owner is told");
   }
 
   console.log(`\nAll owner-profile and recovery checks passed (${passed}). Fictional people and bookings; no network.`);

@@ -26,15 +26,18 @@ export type DriverIdentity = {
   registration?: string | null;
 };
 
-type OwnerFacts = { email: string; mobile: string; registration: string; fullName: string };
+type OwnerFacts = { email: string; mobile: string; registration: string; fullName: string; firstName: string };
 
 const text = (value: unknown) => String(value ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 
 /** UK mobile digits in one form (07..., whether written +44 7..., 0044 7... or 07...). Empty unless plausible. */
 export function mobileDigits(value: unknown): string {
   let d = String(value ?? "").replace(/\D/g, "");
-  if (d.startsWith("0044")) d = `0${d.slice(4)}`;
-  else if (d.startsWith("44")) d = `0${d.slice(2)}`;
+  if (d.startsWith("0044") || d.startsWith("44")) {
+    // International form, with or without the "(0)" trunk digit: +44 7700…, +44 (0)7700…, 0044 7700….
+    d = d.slice(d.startsWith("0044") ? 4 : 2).replace(/^0/, "");
+    d = `0${d}`;
+  }
   return d.length >= 10 ? d : "";
 }
 
@@ -72,8 +75,9 @@ export function createOwnerDriverCheck(store: KVNamespace | undefined): (d: Driv
         email: text(o.email),
         mobile: mobileDigits(o.mobile),
         registration: registrationKey(o.registration),
-        // Only a full name counts: a first name alone may belong to another driver.
+        // Only a full name proves it: a first name alone may belong to another driver.
         fullName: fullName.includes(" ") ? fullName : "",
+        firstName: fullName.split(" ")[0] ?? "",
       };
     })());
   const loadProfile = (key: string) => {
@@ -84,18 +88,26 @@ export function createOwnerDriverCheck(store: KVNamespace | undefined): (d: Driv
     if (namedAsOwner(d)) return true;
     const o = await loadOwner();
     if (!o) return false;
-    const key = String(d.profileKey ?? "").trim() || String(d.name ?? "").trim();
+    // A saved profile is looked up by its key, or by a FULL name (a bare first name could be another driver's key).
+    const name = String(d.name ?? "").trim();
+    const key = String(d.profileKey ?? "").trim() || (/\s/.test(name) ? name : "");
     const p = key ? await loadProfile(key) : null;
     const emails = [d.email, p?.email].map(text).filter(Boolean);
     const mobiles = [d.mobile, p?.mobile].map(mobileDigits).filter(Boolean);
     const registrations = [d.registration, p?.registration].map(registrationKey).filter(Boolean);
     const names = [d.name, p?.displayName].map(text).filter(Boolean);
-    return (
+    if (
       (!!o.email && emails.includes(o.email)) ||
       (!!o.mobile && mobiles.includes(o.mobile)) ||
       (!!o.registration && registrations.includes(o.registration)) ||
       (!!o.fullName && names.includes(o.fullName))
-    );
+    )
+      return true;
+    // Nothing to tell them apart (no email, mobile or car known for this driver) and the same first name as the
+    // owner: it may be him, so the job keeps his time. Holding it can only turn a customer away; freeing it could
+    // double-book him. Any detail that differs from his settles it the other way.
+    const nothingToGoOn = !emails.length && !mobiles.length && !registrations.length;
+    return nothingToGoOn && !!o.firstName && text(name).split(" ")[0] === o.firstName;
   };
 }
 
