@@ -1959,7 +1959,7 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
   const [result, setResult] = useState<SjPricingPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  // For the time label only: the Worker works the kind of journey out itself, by the same rule as for customers.
+  // Labels the time. The Worker ignores the type sent and works it out itself, by the same rule as for customers.
   const type = journeyType(airportByName(from), airportByName(to));
 
   const run = async () => {
