@@ -12,6 +12,7 @@
  * this endpoint: production stays off until the owner approves activation.
  */
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
+import { bookingInactive } from "./smart-journey-self-check";
 import { listUpcomingPaidBookings } from "./paid-booking-store";
 import { listRecentPendingCheckouts } from "./pending-checkout-store";
 import { backfillReservations, reservationsMode, syncManualJourneys, MANUAL_SYNC_KEY, type ReservationsEnv } from "./booking-reservations-wiring";
@@ -48,7 +49,8 @@ export async function handleReservationsActivation(request: Request, env: Env, d
   const dryRun = body.dryRun !== false;
   if (!dryRun && mode === "off") return { status: 409, body: { error: "Reservations are switched off on this server.", mode } };
   const [paid, pending] = await Promise.all([
-    listUpcomingPaidBookings(env.TRACKING_STORE, { pastDays: 1, futureDays: 180, limit: 250 }),
+    // Only bookings that still hold time count towards the 250 (cancelled ones once pushed later bookings out).
+    listUpcomingPaidBookings(env.TRACKING_STORE, { pastDays: 1, futureDays: 180, limit: 250, keep: (b) => !(b as unknown as { isRefundTest?: boolean }).isRefundTest && !bookingInactive(b as never) }),
     listRecentPendingCheckouts(env.TRACKING_STORE, { limit: 200 }),
   ]);
   const report = await backfillReservations(env, { dryRun, nowMs: now.getTime(), paid: paid as never, pending: pending as never });
