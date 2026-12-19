@@ -398,6 +398,22 @@ async function main() {
     ok("4c. a failure between recording a moved booking's new time and releasing the old one: the old protection stays, the booking is marked (one owner alert) and retried; once the new time is recorded and verified, the old slot is released");
   }
 
+  // ── 4d. The moved booking carries its checkout reference (independent review, 19 Dec 2026) ─────────
+  // Recording the new time finds the entry by its checkout key and MOVES it onto the new time. That entry was on the
+  // "old slot" list; it must not then be released, or the booking would be left with no protection at all.
+  {
+    const { env, ledger } = enforced();
+    const t = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(ms));
+    const e = await paid(env as never, "MV-2", "10:00");
+    const moved = { ...e, tripTime: "15:00", checkoutReference: "CK-MV-2" };
+    await backfillReservations(env as never, { dryRun: false, nowMs: Date.now(), paid: [moved], pending: [] } as never);
+    const mine = live(await all(ledger)).filter((r) => r.paymentReference === "MV-2").map((r) => t(r.startMs + 30 * 60_000));
+    assert.deepEqual(mine, ["15:00"], "the booking keeps exactly its new time");
+    const other = await reserveForCheckout(env as never, { booking: booking("MV-OTHER", "15:00") as never, reference: "CK-MV-OTHER", channel: "website" }, quiet);
+    assert.equal(other.ok, false, "another customer cannot take the moved booking's time");
+    ok("4d. a moved booking that carries its checkout reference: the entry moved onto the new time is never released as an old slot; another customer is refused that time");
+  }
+
   // ── 7. Cancellation: the owner-approval request path, no duplicate hold, then available again ───
   {
     const { env, ledger } = enforced();

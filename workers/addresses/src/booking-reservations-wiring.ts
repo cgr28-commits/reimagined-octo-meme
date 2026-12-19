@@ -679,7 +679,17 @@ export async function reconcileBooking(
   // ONLY once the booking's new time is recorded and verified in the ledger; until then the old protection stays).
   const stale = listed.filter((x) => !covers(x));
   const releaseStale = async () => {
-    for (const e of stale) {
+    // Read the entries again first (independent review, 19 Dec 2026): recording the new time can MOVE one of these very
+    // entries onto it (an entry found by its checkout key is confirmed at the booking's current time), and that entry
+    // must never be released. Only entries still outside every journey of the booking go. If they can't be read
+    // again, nothing is released: the old time simply stays held (safe side) and the hourly pass tidies it.
+    let current = stale;
+    if (claims.length) {
+      const again = strict ? await entriesOfPayment(ledger, b.paymentReference, span) : await entriesOfPayment(ledger, b.paymentReference, span).catch(() => null);
+      if (!again) return;
+      current = again.filter((x) => stale.some((s0) => s0.id === x.id) && !covers(x));
+    }
+    for (const e of current) {
       const r = (await (strict ? ledger.release({ id: e.id }, "booking moved while the ledger was unavailable") : ledger.release({ id: e.id }, "booking moved while the ledger was unavailable").catch(() => null))) as { ok?: boolean } | null;
       if (r?.ok) out.staleReleased++;
     }
@@ -697,7 +707,13 @@ export async function reconcileBooking(
     try {
       if (await work()) return true;
     } catch (error) {
-      if (!stale.length) throw error;
+      // Strict callers are told; the activation pass (not strict) carries on with the other bookings and this one
+      // is retried (independent review, 19 Dec 2026: before, a failed read-back stopped the whole pass).
+      if (!stale.length && strict) throw error;
+    }
+    if (!stale.length) {
+      await markForReconcile(env, b.paymentReference);
+      return false;
     }
     // Not recorded and verified: the old time stays protected, the owner is told, and the booking stays on the
     // list the next checkout or pass works through first (an automatic retry).
