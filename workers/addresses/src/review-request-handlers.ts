@@ -369,7 +369,7 @@ export async function processDueReviewRequests(env: Env): Promise<ReviewRequestR
   try {
     guards = await legacyReviewGuards(env);
   } catch {
-    console.warn("Review request run skipped: the review settings could not be read. Nothing was sent; the next run tries again.");
+    console.warn("Review request run skipped: the review settings or stop records could not be read. Nothing was sent; the next run tries again.");
     return result;
   }
 
@@ -662,8 +662,11 @@ export async function handleReviewRequestSendRequest(
   // Asked not to get review requests (a stop link, STOP, "No thanks" when booking, your own
   // do-not-send list) or said they have already left a review. A resend does not override this.
   let blocked: boolean;
+  // Read once for this request: used for the check here and for the note after sending.
+  let guards: LegacyReviewGuards;
   try {
-    blocked = await reviewRequestsBlockedForCustomer(env, flags.email || job.customerEmail, job.customerMobile);
+    guards = await legacyReviewGuards(env);
+    blocked = await reviewRequestsBlockedForCustomer(env, flags.email || job.customerEmail, job.customerMobile, guards);
   } catch {
     const onPreview = !(env as { REVIEW_SEQUENCES?: unknown }).REVIEW_SEQUENCES;
     return jsonResponse(
@@ -807,7 +810,7 @@ export async function handleReviewRequestSendRequest(
   delete current.reviewRequestLastError;
   await saveTrackingJob(env.TRACKING_STORE, current);
   // Counts towards the customer's review cooldown once the sequence has ever been used. Never throws.
-  await noteManualReviewRequest(env, current, recipient.email);
+  await noteManualReviewRequest(env, current, recipient.email, guards);
 
   return jsonResponse(
     {

@@ -389,6 +389,15 @@ async function main() {
       "a tenner off",
       "We will donate to charity for every review",
       "find us at example dot com",
+      // From the third review's follow-up.
+      "Leave us a 10",
+      "Give us a 10\nThank you again.",
+      "Award us five!",
+      "Every star you can spare",
+      "Say nice things about us",
+      "Leave a few kind words on Google",
+      "A cuppa on us next time",
+      "We will give to charity for each review",
     ];
     for (const text of bad) assert.ok(reviewWordingProblems(text).length > 0, `refused: ${text}`);
     const fine = [
@@ -422,8 +431,60 @@ async function main() {
       "Thank you for your kind words and kind feedback.",
       "Give us 5 minutes of your time.",
       "We treat every journey with care.",
+      // From the third review's follow-up: honest wording that sits near the patterns. A wording
+      // check that refuses these would send the owner back to a developer for an everyday edit.
+      "If anything was not right, that is on us and we want to hear about it.",
+      "If we got something wrong, it’s on us to put it right.",
+      "If we got something wrong, it's on us to put it right.",
+      "The pressure is on us to keep standards high.",
+      "Getting you there on time is on us.",
+      "Any delay on the day was on us, not you.",
+      "It only takes a minute, and it is on us to earn it.",
+      "Your feedback, good or bad, helps us improve.",
+      "Whether you have something good or bad to say, we would like to hear it.",
+      "If something positive or negative stood out, please tell us.",
+      "If there was something nice about the journey, or something we could do better, let us know.",
+      "We hope you had something good to eat on your holiday.",
+      "Tell us something kind or something critical: both help.",
+      "What kind of review you leave is up to you.",
+      "Any kind of feedback helps.",
+      "Thank you for your kind review last year.",
+      "It was kind of you to travel with us.",
+      "Give us 10 minutes and we will be outside.",
+      "Give us a ring if anything was wrong.",
+      "Give us a five-minute warning next time.",
+      "Give us ten working days to reply.",
+      "Give us a 5 minute head start.",
+      "Award-winning service is our aim.",
+      "Our drivers are all stars in our eyes.",
+      "We hope to see you under the stars at the next concert.",
+      "A credit to the team, our driver went the extra mile.",
+      "Your card was credited in full.",
+      "A real treat of a sunset on the coast road.",
+      "We donate nothing and offer nothing for reviews.",
+      "Reviews are never rewarded.",
+      "Leave a testimonial if you wish.",
+      "Connect the dots: your feedback shapes our service.",
+      "Our driver Dot Com-ber collected you.",
+      "Parking was on the house side of the road.",
+      "We collected you from the house.",
+      "Coffee on the way was your choice.",
+      "Was the taxi on time?",
+      "The journey on Tuesday went well, we hope.",
+      "Rate us honestly.",
+      "Score us honestly, high or low.",
+      "Five minutes is all it takes.",
+      "10 out of our 12 drivers are local.",
+      "a quid pro quo is never offered",
     ];
     for (const text of fine) assert.deepEqual(reviewWordingProblems(text), [], `allowed: ${text}`);
+    // A huge pasted text is answered at once (only the part a field could ever hold is read), and
+    // is refused for its length whatever it says.
+    const started = Date.now();
+    for (const huge of ["a-".repeat(30000) + " dot", ("x".repeat(60) + " ").repeat(3000) + "dot com", "is on ".repeat(10000) + "us", "give us a ".repeat(8000)]) reviewWordingProblems(huge);
+    assert.ok(Date.now() - started < 1500, `huge texts are checked quickly (${Date.now() - started} ms)`);
+    const tooLong = reviewEmailWordingProblems({ ...d.wording.email[1], message: `${"Thank you for travelling with us. ".repeat(80)}Please leave a 5 star review.` });
+    assert.ok(tooLong.message?.some((m) => m.includes("characters or fewer")), "wording over its limit is refused for its length, wherever a bad phrase sits in it");
     // One star symbol is decoration. A star in most parts of the same email adds up to a row of them.
     assert.deepEqual(reviewEmailWordingProblems({ ...d.wording.email[1], subject: "⭐ Thank you", button: "⭐ Leave a Google Review" }), {}, "a star in two parts is still decoration");
     const starred = reviewEmailWordingProblems({ subject: "⭐ Thank you", heading: "⭐ How was it?", message: "Hi {First Name}, ⭐ thank you.", button: "⭐ Leave a Google Review", closing: "⭐ Thanks again." });

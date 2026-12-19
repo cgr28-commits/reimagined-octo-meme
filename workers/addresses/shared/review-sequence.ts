@@ -293,13 +293,19 @@ const STAR_PATTERNS: RegExp[] = [
   /\b(5|five)[\s-]*(rating|score|marks?)\b/i,
   /\b(rating|score|mark)\s+of\s+(5|five|10|ten)\b/i,
   /\b(rate|score|mark)\s+(us|me|it|(?:your|our|the|this)\s+[a-z]+)\s+(?:a\s+|as\s+)?(5|five|10|ten)\b(?!\s*(?:minutes?|mins?|seconds?|secs?|hours?|days?))/i,
-  /\b(give|award)\s+(us|me|it)\s+(?:a\s+)?(5|five|10|ten)\b(?!\s*(?:minutes?|mins?|seconds?|secs?|hours?|days?))/i,
+  // "give us a 10", "award us five", "leave us a 5 on Google". Not "give us ten working days",
+  // "give us a five-minute warning": the number must end the phrase or be followed by rating words.
+  /\b(give|award|leave)\s+(us|me|it)\s+(?:a\s+)?(5|five|10|ten)\b(?=[ \t]*(?:$|[\r\n.!?,;:)\u2019'"]|(?:out|stars?|rating|score|marks?|on\s+google|please|if|when)\b))/i,
   // "all the stars", "as many stars as you can"
-  /\b(all|as many|every one of)\s+(?:of\s+)?(?:the\s+|those\s+)?stars\b/i,
+  /\ball\s+(?:of\s+)?(?:the|those|five|5)\s+stars\b|\bas\s+many\s+stars\b|\bevery\s+(?:one\s+of\s+(?:the|those)\s+stars|star\s+you\s+can)\b/i,
   // asking for a particular kind of review
   /\b(positive|good|great|glowing|favourable|favorable|excellent|perfect|amazing|fantastic|brilliant|wonderful|outstanding|superb|rave|stellar|nice|lovely|five[\s-]*star|5[\s-]*star)\s+(google\s+)?(review|rating|feedback|testimonial)s?\b/i,
-  /\b(kind|generous)\s+(google\s+)?(review|rating|testimonial)s?\b/i,
-  /\bsomething\s+(nice|good|positive|lovely|kind)\b/i,
+  // "a kind review" asks for one. "Thank you for your kind review" does not.
+  /\b(a|an)\s+(kind|generous)\s+(google\s+)?(review|rating|testimonial)s?\b/i,
+  // "say something nice about us", "leave a few kind words". Not "something good or bad to say",
+  // "tell us something kind or something critical", "thank you for your kind words".
+  /\b(say|write|post|leave|share|put)\s+something\s+(nice|good|positive|lovely|kind)\b(?!\s+or\b)/i,
+  /\b(say|write|post|leave|share|put)\s+(?:(?:some|a\s+few|a\s+couple\s+of)\s+)?(nice|kind|good|positive|lovely)\s+(things?|words?)\b(?!\s+or\b)/i,
 ];
 
 const REWARD_PATTERNS: RegExp[] = [
@@ -319,11 +325,14 @@ const REWARD_PATTERNS: RegExp[] = [
   /\b(prize|monthly|weekly)\s+(competition|draw)\b/i,
   /\bcompetition\s+(to\s+win|entry|entries|prize|winners?)\b/i,
   // "your next journey is on us", "on the house", "a little treat", "credit towards", "a tenner off", a donation per review
-  /\b(is|are|it(?:'|\u2019)?s|one(?:'|\u2019)?s|journey|ride|trip|transfer|taxi|drink|coffee|treat)\s+on\s+us\b|\bon\s+the\s+house\b/i,
+  // A named thing that is "on us" is a reward. "That is on us", "the pressure is on us", "it's on us
+  // to put it right" are about responsibility and are fine, as is "the house side of the road".
+  /\b(journey|ride|trip|transfer|taxi|fare|drinks?|coffee|tea|cuppa|pint|lunch|dinner|meal|treat|next\s+one)(?:\s+(?:is|are|will\s+be)|(?:'|\u2019)s)?\s+on\s+us\b|\bon\s+the\s+house\b(?!\s+side\b)/i,
   /\b(little|small)\s+treat\b|\btreat\s+(for\s+you|for\s+your|yourself|waiting)\b/i,
   /\bcredit\s+(towards?|off|on\s+your)\b/i,
-  /\b(tenner|fiver|quid)\b/i,
-  /\bdonat(e|es|ed|ing|ion|ions)\b/i,
+  /\b(tenner|fiver)\b|\b(?:\d+|a\s+few|a\s+couple\s+of)\s+quid\b|\bquid\s+(off|back)\b/i,
+  // A donation for each review is a reward. "We donate nothing for reviews" is not.
+  /\b(donat[a-z]*|charit(?:y|ies|able))\b[^.!?\n]{0,80}\b(each|every|per)\s+(?:google\s+)?review\b|\b(each|every|per)\s+(?:google\s+)?review\b[^.!?\n]{0,80}\b(donat[a-z]*|charit(?:y|ies|able))\b/i,
 ];
 
 /**
@@ -340,6 +349,7 @@ const HARMLESS_REWARD_WORDS = new RegExp(
     "\\bfree to (share|leave|say|tell|write|give|do|contact|call|reply|get in touch)\\b",
     "\\bwin(ning|s)? (your|our|their|back|over|you over)\\b",
     "\\bwin-win\\b",
+    "\\baward[-\\s\\u2010-\\u2015]winning\\b",
     "\\bgift to (us|me)\\b",
     "\\b(we|i) (really |truly |highly |greatly )?prize\\b",
   ].join("|"),
@@ -347,22 +357,30 @@ const HARMLESS_REWARD_WORDS = new RegExp(
 );
 
 const LINK_PATTERN =
-  /https?:\/\/|\bwww\.|\b[a-z0-9-]+\s+dot\s+(com|co\s+uk|co\s*\.\s*uk|net|org|ie|uk)\b|\b[a-z0-9-]+\.(com|co\.uk|org\.uk|org|net|io|ie|ly|app|link|gl|info|biz|eu|page|site|online|shop|me|uk|tv|cc|ai|dev|xyz|club|live|store|blog|tech|taxi|cab|reviews?)\b|\b[a-z0-9-]+\.[a-z]{2,}\/\S/i;
+  /https?:\/\/|\bwww\.|\b[a-z0-9-]+\s+dot\s+(com|co\s+uk|co\s*\.\s*uk|net|org|ie|uk)\b(?![-\w])|\b[a-z0-9-]+\.(com|co\.uk|org\.uk|org|net|io|ie|ly|app|link|gl|info|biz|eu|page|site|online|shop|me|uk|tv|cc|ai|dev|xyz|club|live|store|blog|tech|taxi|cab|reviews?)\b|\b[a-z0-9-]+\.[a-z]{2,}\/\S/i;
 
 const STAR_PROBLEM = "Ask for an honest review, never a star rating or a positive review.";
+
+/**
+ * The longest stretch of wording the pattern checks read. Every field's own limit is well under
+ * it, and anything longer is refused for its length, so nothing that can be saved goes unread;
+ * it only keeps a huge pasted text from taking seconds to check.
+ */
+const WORDING_SCAN_MAX = 2000;
 
 /** Reasons this wording may not be saved. Empty = fine. */
 export function reviewWordingProblems(text: string): string[] {
   const problems: string[] = [];
   const value = String(text ?? "");
-  if (reviewStarSymbolCount(value) > 1 || STAR_PATTERNS.some((p) => p.test(value))) {
+  const scanned = value.slice(0, WORDING_SCAN_MAX);
+  if (reviewStarSymbolCount(value) > 1 || STAR_PATTERNS.some((p) => p.test(scanned))) {
     problems.push(STAR_PROBLEM);
   }
-  const withoutHarmless = value.replace(HARMLESS_REWARD_WORDS, " ");
+  const withoutHarmless = scanned.replace(HARMLESS_REWARD_WORDS, " ");
   if (REWARD_PATTERNS.some((p) => p.test(withoutHarmless))) {
     problems.push("A review request cannot offer a discount, prize or any other reward.");
   }
-  if (LINK_PATTERN.test(value)) {
+  if (LINK_PATTERN.test(scanned)) {
     problems.push("Leave web links out of the wording. The review button is the only link.");
   }
   const placeholders = value.match(/\{[^{}]*\}/g) ?? [];

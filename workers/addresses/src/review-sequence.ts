@@ -327,18 +327,22 @@ export async function startReviewSequenceForJob(
       await reviewDo(env, "no-start", { id, reason: "already_requested" });
       return { started: false, reason: "already_requested" };
     }
+    // Completed by mistake, reopened and completed again while the first sequence's email was still
+    // held by the email service. Once that email is dropped the customer has never been asked, the
+    // old sequence no longer stands in the way and the cooldown no longer applies (see the store's
+    // forgetNeverAsked), so this start is tried again by the hourly run instead of being refused
+    // for good. The store answers "cooldown", or "duplicate" when the cooldown is 0 days.
+    const waitsForHeldEmail = async (reason: ReviewNoStartReason): Promise<{ started: false; reason: ReviewNoStartReason; retry: true } | null> => {
+      const before = (await reviewDo<{ seq: ReviewSequenceRecord | null }>(env, "get", { id })).seq;
+      const heldAfterReopen = before?.status === "ended" && before.endReason === "journey_reopened" && REVIEW_STAGE_NUMBERS.some((n) => before.stages[n].status === "claimed");
+      if (!heldAfterReopen) return null;
+      if (job.token && !isRetry) await store.put(`${REVIEW_START_RETRY_PREFIX}${job.token}`, "1", { expirationTtl: START_RETRY_SECONDS });
+      return { started: false, reason, retry: true };
+    };
     if (!decision.start) {
       if (decision.reason === "cooldown") {
-        // Completed by mistake, reopened and completed again while the first sequence's email was
-        // still held by the email service. Once that email is dropped the customer has never been
-        // asked and the cooldown no longer applies (see the store's forgetNeverAsked), so this
-        // start is tried again by the hourly run instead of being refused for good.
-        const before = (await reviewDo<{ seq: ReviewSequenceRecord | null }>(env, "get", { id })).seq;
-        const heldAfterReopen = before?.status === "ended" && before.endReason === "journey_reopened" && REVIEW_STAGE_NUMBERS.some((n) => before.stages[n].status === "claimed");
-        if (heldAfterReopen) {
-          if (job.token && !isRetry) await store.put(`${REVIEW_START_RETRY_PREFIX}${job.token}`, "1", { expirationTtl: START_RETRY_SECONDS });
-          return { started: false, reason: "cooldown", retry: true };
-        }
+        const waiting = await waitsForHeldEmail("cooldown");
+        if (waiting) return waiting;
       }
       // Kept for the booking's history and the report. A booking still waiting for its final
       // journey is kept too: the entry is removed when that journey starts the sequence, and stays
@@ -364,8 +368,13 @@ export async function startReviewSequenceForJob(
     };
     const started = await reviewDo<{ created: boolean; reason?: ReviewNoStartReason }>(env, "start", { seq, cooldownDays: settings.cooldownDays });
     if (!started.created) {
-      if (started.reason && started.reason !== "duplicate") await reviewDo(env, "no-start", { id, reason: started.reason });
-      return { started: false, reason: started.reason ?? "duplicate" };
+      const reason = started.reason ?? "duplicate";
+      if (reason === "duplicate" || reason === "cooldown") {
+        const waiting = await waitsForHeldEmail(reason);
+        if (waiting) return waiting;
+      }
+      if (reason !== "duplicate") await reviewDo(env, "no-start", { id, reason });
+      return { started: false, reason };
     }
     return { started: true };
   } catch (error) {
@@ -739,6 +748,7 @@ export async function processDueReviewStages(env: ReviewSequenceEnv, now: Date, 
 export async function refreshReviewSequenceStatuses(env: ReviewSequenceEnv, deps: ReviewSequenceDeps = {}): Promise<{ checked: number; updated: number }> {
   const out = { checked: 0, updated: 0 };
   if (!env.TRACKING_STORE || !env.REVIEW_SEQUENCES) return out;
+  let sequenceOn = false;
   try {
     const saved = await readReviewSequenceSettings(env.TRACKING_STORE);
     const nowMs = nowOf(deps).getTime();
@@ -746,6 +756,7 @@ export async function refreshReviewSequenceStatuses(env: ReviewSequenceEnv, deps
     // while, so no record is left "outcome unknown" with the customer's details in it.
     const recentlyOn = Boolean(saved.engineSince) && nowMs - Date.parse(saved.engineSince!) < FOLLOW_UP_AFTER_SWITCH_OFF_MS;
     if (saved.engine !== "sequence" && !recentlyOn) return out;
+    sequenceOn = saved.engine === "sequence";
     // Sequences that were only waiting for WhatsApp's delivery news, and have waited long enough.
     await reviewDo(env, "settle-waiting");
     const { items } = await reviewDo<{ items: ReviewDueItem[] }>(env, "claimed");
@@ -775,18 +786,26 @@ export async function refreshReviewSequenceStatuses(env: ReviewSequenceEnv, deps
         out.updated += 1;
       }
     }
-    // After the held emails above have been settled: a start that was waiting for one can now go.
-    if (saved.engine === "sequence") await retryFailedReviewStarts(env, deps);
   } catch (error) {
     logError("review_sequence_refresh_failed", error);
+  }
+  // After the held emails above have been settled: a start that was waiting for one can now go.
+  // On its own, so a failure in the follow-up above never holds a start back.
+  if (sequenceOn) {
+    try {
+      await retryFailedReviewStarts(env, deps);
+    } catch (error) {
+      logError("review_sequence_start_retry_failed", error);
+    }
   }
   return out;
 }
 
 /**
  * Once a day (existing hourly cron, in the 05:00 hour UK time):
- *  - housekeeping, whenever the owner has ever saved anything here: old sequences, tokens and
- *    customer matches are deleted on time, whichever sender is in use;
+ *  - housekeeping, whenever the owner has ever saved or used anything here (the do-not-send list
+ *    counts): old sequences, tokens and customer matches are deleted on time, whichever sender is
+ *    in use;
  *  - Google's own review count for the Results screen, while the sequence is on. It reads the
  *    figure the website badge already fetched: no extra call to Google.
  */
@@ -794,13 +813,16 @@ export async function runReviewDailyTasks(env: ReviewSequenceEnv, now: Date): Pr
   const done = { purged: false, counted: false };
   if (!env.TRACKING_STORE || !env.REVIEW_SEQUENCES || !nowLondonTime(now).startsWith("05:")) return done;
   let saved: ReviewSequenceSettings;
+  let storeUsed = false;
   try {
     saved = await readReviewSequenceSettings(env.TRACKING_STORE);
+    // The do-not-send list or the booking-form line has been used, though nothing was ever saved.
+    storeUsed = Boolean(await env.TRACKING_STORE.get(REVIEW_STORE_USED_KEY));
   } catch {
     return done;
   }
   // Never used: nothing is stored, so nothing is asked.
-  if (saved.engine !== "sequence" && !saved.engineSince && !saved.updatedAt) return done;
+  if (saved.engine !== "sequence" && !saved.engineSince && !saved.updatedAt && !storeUsed) return done;
   try {
     await reviewDo(env, "purge", { cooldownDays: saved.cooldownDays });
     done.purged = true;
@@ -1035,10 +1057,16 @@ export async function reviewRequestsBlockedForCustomer(
  * customer so the cooldown counts it, and in the booking's sequence history when it has one.
  * Costs nothing until the sequence, the booking-form line or the do-not-send list has ever been used. Never throws.
  */
-export async function noteManualReviewRequest(env: ReviewSequenceEnv, job: Pick<TrackingJobRecord, "token" | "customerEmail" | "customerMobile">, email?: string): Promise<void> {
+export async function noteManualReviewRequest(
+  env: ReviewSequenceEnv,
+  job: Pick<TrackingJobRecord, "token" | "customerEmail" | "customerMobile">,
+  email?: string,
+  /** What the same request already read before sending, so it is not read twice. */
+  guards?: LegacyReviewGuards,
+): Promise<void> {
   if (!env.REVIEW_SEQUENCES || !env.TRACKING_STORE) return;
   try {
-    if (!(await legacyReviewGuards(env)).storeInUse) return;
+    if (!(guards ?? (await legacyReviewGuards(env))).storeInUse) return;
     const keys = await reviewContactKeys(email || job.customerEmail, job.customerMobile);
     if (keys.length) await reviewDo(env, "contact-event", { keys, kind: "messaged" } satisfies ContactEventInput);
     await reviewDo(env, "note", { journeyToken: job.token, text: "Review email sent by you from the booking" });

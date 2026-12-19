@@ -61,6 +61,13 @@
  * nothing is sent from the preview server (E31); a complaint on a stage still recorded as handed
  * over (E33); completed again within the hour (E35); STOP, "No thanks", then START (E36).
  *
+ * From that reviewer's follow-up on the fixes: the daily clean-up with only the do-not-send list in
+ * use (E24); a failed follow-up does not hold a start back (E27); a booking reopened, completed
+ * again or handed to the sequence during the run, records that cannot be dated, the mark when the
+ * sequence is switched on, one read of the three records per run and per manual send, the preview
+ * message on a manual send (E30 I to L); a complaint reported at the moment of sending (E33);
+ * completed again within the hour with a cooldown of 0 days (E35); STOP, the stop link, then START (E36).
+ *
  * Run: npx tsx scripts/check-review-sequence-engine.ts
  */
 import assert from "node:assert/strict";
@@ -68,7 +75,7 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { EmailLedger } from "../workers/addresses/src/email-ledger-do";
 import { EmailIndex } from "../workers/addresses/src/email-index-do";
-import { handleResendEmailEvents, runEmailCentreSweep, type EmailCentreDeps } from "../workers/addresses/src/email-centre";
+import { handleResendEmailEvents, runEmailCentreSweep, sendCentralEmail, type EmailCentreDeps } from "../workers/addresses/src/email-centre";
 import { emailStillRelevant } from "../workers/addresses/src/email-centre-wiring";
 import { unsubscribeMarketingEmail } from "../workers/addresses/src/marketing-store";
 import { REVIEW_STOPPED_NOTE, handleReviewRequestSendRequest, processDueReviewRequests } from "../workers/addresses/src/review-request-handlers";
@@ -98,6 +105,7 @@ import { allWhatsAppTemplateDefinitions } from "../workers/addresses/src/whatsap
 import { paidBookingRefKey } from "../shared/paid-booking-record";
 import { processWhatsAppWebhook } from "../workers/addresses/src/whatsapp-handlers";
 import { defaultReviewSequenceSettings, REVIEW_REMINDER_TEMPLATE, REVIEW_STOP_CONFIRMATION, reviewContactKeys, type ReviewSequenceRecord, type ReviewSequenceSettings } from "../shared/review-sequence";
+import { reviewStageSendKey } from "../shared/review-sequence-emails";
 import type { TrackingJobRecord } from "../shared/tracking";
 
 // ---------------------------------------------------------------------------
@@ -2430,6 +2438,16 @@ async function main() {
       assert.equal(w.sequences.use.requests, 0);
     }
     {
+      // (Third review, follow-up) Only the do-not-send list has been used and nothing was ever
+      // saved: what the store keeps is still cleaned up on time.
+      const w = makeWorld();
+      at("2027-01-11T10:00:00Z");
+      assert.equal((await ownerRaw(w, "/suppressions", { value: "listed@example.com", note: "Asked by phone" }))!.status, 200);
+      assert.equal(await w.store.get("review:sequence:settings"), null, "no settings were saved");
+      at("2027-01-12T05:30:00Z");
+      assert.deepEqual(await runReviewDailyTasks(w.env, now()), { purged: true, counted: false });
+    }
+    {
       // Used, then switched back to today's request. Old records are still deleted on time, even
       // though the sequence is off and Google's own figure is not being read.
       const w = makeWorld();
@@ -2701,6 +2719,36 @@ async function main() {
     await refreshReviewSequenceStatuses(w.env, w.deps);
     assert.ok(!w.store.map.has(`${REVIEW_START_RETRY_PREFIX}${gone.token}`));
     assert.equal((await seqOf(w, gone.paymentReference!)).seq, null);
+    {
+      // (Third review, follow-up) A failure while following up handed-over emails does not hold a
+      // waiting start back: the retry runs on its own.
+      const w2 = makeWorld();
+      await settings(w2, remindersOff());
+      at("2027-03-01T10:00:00Z");
+      const ns2 = w2.env.REVIEW_SEQUENCES as unknown as { get: (id: string) => { fetch: (url: string, init?: RequestInit) => Promise<Response> } };
+      const realGet2 = ns2.get.bind(ns2);
+      let failStart = true;
+      let failFollowUp = false;
+      ns2.get = (id: string) => {
+        const stub = realGet2(id);
+        return {
+          fetch: async (url: string, init?: RequestInit) => {
+            if (failStart && String(url).endsWith("/start")) throw new Error("Durable Object is overloaded");
+            if (failFollowUp && String(url).endsWith("/claimed")) throw new Error("Durable Object is overloaded");
+            return stub.fetch(url, init);
+          },
+        };
+      };
+      const k = job({ customerEmail: "held-back@example.com", customerMobile: "07700 900941" });
+      assert.deepEqual(await complete(w2, k), { started: false, reason: "error" });
+      failStart = false;
+      failFollowUp = true;
+      at("2027-03-01T11:00:00Z");
+      await refreshReviewSequenceStatuses(w2.env, w2.deps);
+      failFollowUp = false;
+      assert.equal((await seqOf(w2, k.paymentReference!)).seq?.status, "active", "started although the follow-up itself failed that hour");
+      assert.ok(!w2.store.map.has(`${REVIEW_START_RETRY_PREFIX}${k.token}`));
+    }
   });
 
   await ok("E28 Meta: a rejected template and the templates switch; a link visit costs nothing until first use", async () => {
@@ -3110,6 +3158,135 @@ async function main() {
         assert.equal((await processDueReviewRequests(env)).sent, 0);
         assert.equal(customerEmailsTo("undated@example.com"), 0, "dated by when its request was first scheduled, which was before the stop");
       }
+      // --- I. (Third review, follow-up) Other things that can happen to a booking during the same
+      //        run: it is reopened (by the real reopen), its status moves on, it is completed again,
+      //        or it is handed to the staged sequence. The note is not written over any of them. ---
+      for (const change of ["reopened", "no longer completed", "completed again", "handed to the sequence"] as const) {
+        legacyEmails.length = 0;
+        const w = makeWorld({ liveTypes: "" });
+        const env = useWorld(w);
+        const j = await completedAndDue(w, env, { customerEmail: "during-the-run@example.com", customerMobile: "" });
+        await pause();
+        await ownerNow(w, "/emergency-stop", {});
+        await pause();
+        await ownerNow(w, "/master", { enabled: true });
+        await pause();
+        const realGet = w.store.get.bind(w.store);
+        let readsOfBooking = 0;
+        let changed = false;
+        w.store.get = (async (key: string, type?: string) => {
+          if (key.includes(j.token) && !key.startsWith("track:day:")) {
+            readsOfBooking += 1;
+            if (readsOfBooking === 2 && !changed) {
+              changed = true;
+              w.store.get = realGet;
+              if (change === "reopened") {
+                const res = await handleReopenJobRequest(
+                  new Request("https://worker.example/paid-bookings/reopen-job", { method: "POST", headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: JSON.stringify({ paymentReference: j.paymentReference, trackingToken: j.token }) }),
+                  env,
+                  null,
+                );
+                assert.equal(res.status, 200, await res.clone().text());
+              } else {
+                const latest = (await getTrackingJob(kv(w), j.token))! as unknown as Record<string, unknown>;
+                const next: Record<string, unknown> = { ...latest };
+                // The status alone has moved on; the completion time is still on the record.
+                if (change === "no longer completed") next.journeyStatus = "en_route";
+                else if (change === "completed again") next.journeyCompletedAt = new Date().toISOString();
+                else next.reviewSequenceAt = latest.journeyCompletedAt;
+                await saveTrackingJob(kv(w), next as unknown as TrackingJobRecord);
+              }
+            }
+          }
+          return realGet(key, type);
+        }) as typeof w.store.get;
+        const first = await processDueReviewRequests(env);
+        w.store.get = realGet;
+        assert.equal(changed, true, `${change}: the change really landed between the run's read and its write`);
+        assert.equal(first.sent, 0, change);
+        const after = (await getTrackingJob(kv(w), j.token))!;
+        assert.notEqual(after.reviewRequestLastError, REVIEW_STOPPED_NOTE, `${change} during the run: not marked as cancelled`);
+        assert.equal(after.reviewRequestFailedAt, undefined, change);
+        if (change === "reopened" || change === "no longer completed") assert.notEqual(after.journeyStatus, "completed", `${change}: and it stays that way`);
+        if (change === "completed again") {
+          // Completed after the stop, so it is a new journey as far as the stop goes: asked at the next run.
+          assert.equal((await processDueReviewRequests(env)).sent, 1, "completed again after the stop: asked at the next run");
+          assert.equal(customerEmailsTo("during-the-run@example.com"), 1);
+        }
+      }
+      // --- J. (Third review, follow-up) A record that cannot be dated at all: asked as it always was
+      //        while no stop is on record; treated as older than the stop once there is one. ---
+      {
+        legacyEmails.length = 0;
+        const w = makeWorld({ liveTypes: "" });
+        const env = useWorld(w);
+        const withoutDates = async (email: string) => {
+          const j = await completedAndDue(w, env, { customerEmail: email, customerMobile: "" });
+          const bare = { ...(await getTrackingJob(kv(w), j.token))! } as Record<string, unknown>;
+          delete bare.journeyCompletedAt;
+          delete bare.reviewRequestScheduledAt;
+          await saveTrackingJob(kv(w), bare as unknown as TrackingJobRecord);
+          return j;
+        };
+        await withoutDates("nodates@example.com");
+        assert.equal((await processDueReviewRequests(env)).sent, 1, "no stop on record: a record without dates is asked as before");
+        assert.equal(customerEmailsTo("nodates@example.com"), 1);
+        const k = await withoutDates("nodates-after-stop@example.com");
+        await pause();
+        await ownerNow(w, "/emergency-stop", {});
+        await pause();
+        await ownerNow(w, "/master", { enabled: true });
+        assert.equal((await processDueReviewRequests(env)).sent, 0);
+        assert.equal(customerEmailsTo("nodates-after-stop@example.com"), 0, "with a stop on record it is treated as older than the stop");
+        assert.equal((await getTrackingJob(kv(w), k.token))!.reviewRequestLastError, REVIEW_STOPPED_NOTE, "and its booking says so");
+      }
+      // --- K. (Third review, follow-up) Switching the staged sequence on marks the stop list as in use. ---
+      {
+        const w = makeWorld();
+        clock.ms = Date.now();
+        assert.equal(await storeUsedMark(w), null);
+        const res = await ownerRaw(w, "/engine", { engine: "sequence" });
+        assert.equal(res!.status, 200, await res!.clone().text());
+        assert.ok(await storeUsedMark(w), "marked as in use when the sequence is switched on");
+      }
+      // --- L. (Third review, follow-up) What today's sender reads, and what a manual send says on
+      //        the preview server. ---
+      {
+        legacyEmails.length = 0;
+        const w = makeWorld({ liveTypes: "" });
+        const env = useWorld(w);
+        const j = await completedAndDue(w, env, { customerEmail: "counted@example.com", customerMobile: "" });
+        const other = await completedAndDue(w, env, { customerEmail: "counted-too@example.com", customerMobile: "" });
+        const realGet = w.store.get.bind(w.store);
+        const reads: string[] = [];
+        const counting = (async (key: string, type?: string) => {
+          if (key.startsWith("review:sequence:")) reads.push(key);
+          return realGet(key, type);
+        }) as typeof w.store.get;
+        const three = ["review:sequence:not-before", "review:sequence:settings", "review:sequence:store-used"];
+        w.store.get = counting;
+        const byHand = await manualSend(env, j.token);
+        w.store.get = realGet;
+        assert.equal(byHand.status, 200, await byHand.clone().text());
+        assert.deepEqual([...reads].sort(), three, "a manual send that goes out reads the three records once");
+        reads.length = 0;
+        w.store.get = counting;
+        const run = await processDueReviewRequests(env);
+        w.store.get = realGet;
+        assert.equal(run.sent, 1, JSON.stringify(run));
+        assert.deepEqual([...reads].sort(), three, "an hourly run reads them once, however many requests it sends");
+        assert.deepEqual([customerEmailsTo("counted@example.com"), customerEmailsTo("counted-too@example.com")], [1, 1]);
+        assert.equal(other.token.length > 0, true);
+        // On the preview server, once the stop list is in use: a manual send says where to send it from.
+        const third = await completedAndDue(w, env, { customerEmail: "from-preview@example.com", customerMobile: "" });
+        await w.store.put("review:sequence:store-used", new Date().toISOString());
+        const preview = { ...(env as unknown as Record<string, unknown>) };
+        delete preview.REVIEW_SEQUENCES;
+        const refused = await manualSend(preview as never, third.token);
+        assert.equal(refused.status, 503);
+        assert.match(String(((await refused.json()) as { error: string }).error), /preview server/);
+        assert.equal(customerEmailsTo("from-preview@example.com"), 0, "and nothing was sent");
+      }
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -3344,6 +3521,27 @@ async function main() {
       at("2027-03-05T10:00:00Z");
       assert.deepEqual(await complete(w, job({ customerEmail: "early@example.com", customerMobile: "07700 900912" })), { started: false, reason: "opted_out" });
     }
+    {
+      // (Third review, follow-up) The email service answers "complained" at the very moment the stage
+      // is sent (its own record of that send already holds a complaint): opted out there and then.
+      const w = makeWorld();
+      await settings(w, { ...remindersOff(), cooldownDays: 0 });
+      at("2027-03-10T10:00:00Z");
+      const j = job({ customerEmail: "pre@example.com", customerMobile: "07700 900555" });
+      await complete(w, j);
+      const seq0 = (await seqOf(w, j.paymentReference!)).seq!;
+      await sendCentralEmail(w.env as never, w.emailDeps, { sendKey: reviewStageSendKey(seq0.id, 1, seq0.createdAt), type: "review_initial", to: "pre@example.com", email: { subject: "x", html: "<p>x</p>", text: "x" }, ownerCopy: false } as never);
+      assert.equal(w.emails.length, 1, "the email service has this send on record");
+      await event(w, "email.delivered");
+      await event(w, "email.complained");
+      at("2027-03-10T12:00:30Z");
+      await tick(w);
+      assert.equal(w.emails.length, 1, "nothing is sent a second time");
+      const facts = await reviewDo<Record<string, string | null>>(w.env, "contacts", { keys: await reviewContactKeys("pre@example.com", "07700 900555") });
+      assert.ok(facts.optedOutAt, "opted out by the complaint the email service reported at once");
+      at("2027-03-12T10:00:00Z");
+      assert.deepEqual(await complete(w, job({ customerEmail: "pre@example.com", customerMobile: "07700 900555" })), { started: false, reason: "opted_out" });
+    }
   });
 
   await ok("E34 a settings read that fails is never taken as \"switched off\"; a \"No thanks\" is not lost", async () => {
@@ -3477,6 +3675,37 @@ async function main() {
       await tick(w2);
       assert.equal(w2.emails.length, 1, "asked once, two hours after the real completion");
     }
+    {
+      // (Third review, follow-up) The same with the cooldown set to 0 days. The store then answers
+      // "duplicate" rather than "cooldown"; the start waits for the held email all the same.
+      const w3 = makeWorld();
+      await settings(w3, { ...remindersOff(), cooldownDays: 0 });
+      at("2027-02-08T10:00:00Z");
+      const k = job({ customerEmail: "quick-zero@example.com", customerMobile: "07700 900914" });
+      await complete(w3, k);
+      const restore3 = refuseEmails(w3);
+      at("2027-02-08T12:00:30Z");
+      await tick(w3);
+      at("2027-02-08T12:02:00Z");
+      assert.equal(await stopReviewSequence(w3.env, { journeyToken: k.token }, "journey_reopened"), true);
+      restore3();
+      at("2027-02-08T12:10:00Z");
+      await sweep(w3);
+      assert.equal(w3.emails.length, 0);
+      at("2027-02-08T12:27:00Z");
+      assert.deepEqual(await complete(w3, { ...k, journeyCompletedAt: now().toISOString() }), { started: false, reason: "duplicate", retry: true });
+      assert.ok(await w3.store.get(`${REVIEW_START_RETRY_PREFIX}${k.token}`), "noted for the hourly run");
+      at("2027-02-08T13:00:00Z");
+      await refreshReviewSequenceStatuses(w3.env, w3.deps);
+      assert.equal((await seqOf(w3, k.paymentReference!)).seq?.status, "active", "started by the follow-up, once the held email was settled");
+      assert.equal(await w3.store.get(`${REVIEW_START_RETRY_PREFIX}${k.token}`), null);
+      at("2027-02-08T14:27:30Z");
+      await tick(w3);
+      assert.equal(w3.emails.length, 1, "asked once");
+      // An ordinary second completion of a booking whose sequence is running is still just a duplicate.
+      assert.deepEqual(await complete(w3, { ...k, journeyCompletedAt: now().toISOString() }), { started: false, reason: "duplicate" });
+      assert.equal(await w3.store.get(`${REVIEW_START_RETRY_PREFIX}${k.token}`), null, "and leaves no retry behind");
+    }
     // A sequence whose first email DID go still counts towards the cooldown when reopened.
     at("2027-01-12T10:00:00Z");
     assert.equal(await stopReviewSequence(w.env, { journeyToken: j.token }, "journey_reopened"), false, "nothing left to stop: it had finished");
@@ -3547,6 +3776,24 @@ async function main() {
       assert.ok(byMobile.optedOutAt, "still opted out by mobile number");
       at("2027-04-04T10:00:00Z");
       assert.deepEqual(await complete(w, job({ customerEmail: "another-address@example.com", customerMobile: "07700 900925" })), { started: false, reason: "opted_out" });
+    }
+    {
+      // (Third review, follow-up) STOP on WhatsApp, then the stop link in an email, then START: the
+      // stop link's "no" stands for the mobile number too.
+      const w = makeWorld();
+      await settings(w, { cooldownDays: 0 });
+      at("2027-05-01T09:00:00Z");
+      await publicPost(w, "/review/notice", { email: "link@example.com", mobile: "07700 900933" });
+      at("2027-05-01T10:00:00Z");
+      await complete(w, job({ customerEmail: "link@example.com", customerMobile: "07700 900933" }));
+      at("2027-05-01T12:00:30Z");
+      await tick(w);
+      const token = tokenIn(w.emails[0].html);
+      await handleReviewWhatsAppReply(w.env, "447700900933", "STOP", w.deps);
+      assert.equal(((await (await publicPost(w, "/review/hit", { t: token, a: "stop" })).json()) as { ok: boolean }).ok, true);
+      await handleReviewWhatsAppReply(w.env, "447700900933", "START", w.deps);
+      const byMobile = await reviewDo<Record<string, string | null>>(w.env, "contacts", { keys: await reviewContactKeys("", "07700 900933") });
+      assert.ok(byMobile.optedOutAt, "the stop link stands after START");
     }
   });
 
