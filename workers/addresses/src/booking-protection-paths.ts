@@ -199,9 +199,28 @@ export async function bookingPaidOnline(store: KVNamespace, job: BookingJobRecor
   const quote = String(job.sentQuoteReference ?? "").trim();
   if (quote) refs.push(String((await getA2aQuoteByReference(store, quote))?.paymentReference ?? ""));
   for (const ref of new Set(refs.map((r) => String(r ?? "").trim()).filter(Boolean))) {
-    if (await getPaidBookingRecord(store, ref)) return ref;
+    const record = await getPaidBookingRecord(store, ref);
+    if (record && recordStillHoldsTime(record, ref)) return ref;
   }
   return null;
+}
+
+/**
+ * A paid booking record that still holds a journey's time: not cancelled, refunded or a no-show, and with a journey to
+ * hold (final review of the release: a cancelled or refunded online booking, or the record the cancel flow saves for a
+ * cancelled job, was taken as still holding the job's time, so a job paid again in cash under a receipt held nothing and
+ * a rival checkout was accepted under enforcement). When in doubt the job holds its own time: at worst the same trip is
+ * held twice and flagged, never left free.
+ */
+function recordStillHoldsTime(record: unknown, reference: string): boolean {
+  const r = record as PaidBookingLikeForJobs & { cancelled?: unknown; status?: unknown; operationalStatus?: unknown };
+  const status = String(r.status ?? "").toLowerCase();
+  if (r.cancelled || String(r.operationalStatus ?? "").toLowerCase() === "cancelled" || ["cancelled", "refunded", "unsuccessful_pickup"].includes(status)) return false;
+  try {
+    return occupancyClaimsForBooking(r, { reference }).length > 0;
+  } catch {
+    return false;
+  }
 }
 
 /**

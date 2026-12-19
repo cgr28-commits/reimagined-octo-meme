@@ -656,6 +656,8 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
   const same = (a: OccupancyClaim[], b: OccupancyClaim[]) => a.length === b.length && a.every((x, i) => x.startMs === b[i].startMs && x.endMs === b[i].endMs && x.vehicle === b[i].vehicle);
   if (!cancelled && same(before, after)) return summary;
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  const changedLegs = cancelled ? undefined : LEGS.filter((leg) => claimsKey(before.filter((c) => c.leg === leg)) !== claimsKey(after.filter((c) => c.leg === leg)));
+  let told = false;
   try {
     const why = cancelled ? "booking cancelled" : "booking rescheduled";
     const done = new Set<string>();
@@ -689,6 +691,7 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
       summary.smartJourneyBookingsAffected.push(...r.confirmedAffected.map((x) => x.paymentReference ?? x.id));
       if (!cancelled) await ledger.sourceRestored(sourceRef).catch(() => undefined);
     }
+    told = true;
   } catch (error) {
     log(`booking change ${current.paymentReference}: ${error instanceof Error ? error.message : error}`);
     // The ledger could not be told: reconcile before anyone else can book (see reconcilePending). The marker says the
@@ -696,9 +699,13 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
     // and which journeys changed (independent review of #1243, round 3): a journey whose time didn't change keeps its
     // Smart Journey entry as it was paid for. A cancellation changes every journey. And whether the booking now needs no
     // time at all (round 4): an out-of-date copy read later still needs its old time, and must not be taken as current.
-    const changedLegs = cancelled ? undefined : LEGS.filter((leg) => claimsKey(before.filter((c) => c.leg === leg)) !== claimsKey(after.filter((c) => c.leg === leg)));
     await markForReconcile(env as StoreEnv, current.paymentReference, { windows: after, changed: true, ...(changedLegs ? { changedLegs } : {}), cancelled: after.length === 0, ...bookingJobOf(current) });
   }
+  // The ledger was told. A recovery note still waiting for this booking (an earlier change that missed the ledger) now
+  // records this latest change, so recovery compares later copies of the booking with it (final review of the release:
+  // a booking cancelled during an outage and reinstated afterwards kept a note saying "cancelled", and an old copy read
+  // in the next minute was taken as current, freeing the reinstated booking's time). Only a note that exists is updated.
+  if (told) await noteLatestChangeIfWaiting(env as StoreEnv, current.paymentReference, { windows: after, changed: true, ...(changedLegs ? { changedLegs } : {}), cancelled: after.length === 0, ...bookingJobOf(current) });
   await alertOwnerOfClash(env, summary.clashes, log);
   return summary;
 }
@@ -993,6 +1000,10 @@ export async function reconcileBooking(
     const remembered = m.cancelled ? [] : (m.windows ?? []).filter((w) => w.endMs > nowMs);
     if (!m.cancelled && !remembered.length) return false;
     if (windowsKey(remembered) === windowsKey(claims)) return false;
+    // A record that needs no time at all (it reads as cancelled) while the note remembers times: not trusted until the
+    // copies settle (final review of the release: with no journeys to check, every() was always true, so an old
+    // "cancelled" copy of a booking reinstated meanwhile was taken as current and its time was freed).
+    if (!claims.length) return true;
     return !claims.every((c) => listed.some((e) => toldAt(e) >= m.atMs && holdsWhole(e, c)));
   };
   if (recordMayBeOutOfDate()) {
@@ -1329,6 +1340,15 @@ type MarkerNote = {
   unsureOf?: string | null;
   bookingJobId?: string;
 };
+
+/** A recovery note that is already waiting for this booking takes this note's details; none is created (see bookingChanged). */
+async function noteLatestChangeIfWaiting(env: StoreEnv, paymentReference: string, note: MarkerNote): Promise<void> {
+  const store = env.TRACKING_STORE;
+  if (!store) return;
+  const key = `${RECONCILE_PREFIX}${paymentReference}`;
+  if (!(await store.get(key).catch(() => null))) return;
+  await putMarker(env, key, note);
+}
 
 export async function markForReconcile(env: StoreEnv, paymentReference: string, note: MarkerNote = {}): Promise<boolean> {
   return (await putMarker(env, `${RECONCILE_PREFIX}${paymentReference}`, note)) !== null;
