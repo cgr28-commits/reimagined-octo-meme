@@ -77,6 +77,9 @@ export function AvailabilityIndicatorCard({
 }) {
   const palette = AVAILABILITY_PALETTE[view.tone];
   const hasStatus = view.kind === "bar";
+  // Phones: with the free-cancellation line in Book with confidence, a date with no demand bar
+  // and no note would be an empty card, so show nothing.
+  if (hideFreeCancellation && !hasStatus && !view.bookEarly && !view.note) return null;
 
   return (
     <div

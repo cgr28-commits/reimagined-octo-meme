@@ -28,8 +28,8 @@
     html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > [data-seasonal-booking-message] { order: 6; }
     html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary > #quote-book-now-anchor { order: 9; }
 
-    /* Owner, 19 Dec 2026: what's included, Book with confidence and expected demand sit straight
-       under the selected vehicle card (data-vehicle-selected-benefits), before the other vehicles. */
+    /* Owner, 19 Dec 2026: Book with confidence (with the waiting time) and expected demand sit straight
+       under the vehicle card the system picked (data-vehicle-selected-benefits), before the other vehicles. */
     html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] [data-vehicle-selected-benefits] {
       display: grid !important;
       gap: 0.6rem !important;

@@ -115,7 +115,7 @@ check("request-only vehicle: no inclusion lines", () => {
 
 check("phones render benefits under the selected vehicle; desktop unchanged", () => {
   const categories = readFileSync("src/components/QuoteVehicleCategories.tsx", "utf8");
-  assert.match(categories, /isSelected && benefitsBelow \?/);
+  assert.match(categories, /benefitsBelow && option.vehicle === anchorVehicle \?/);
   assert.match(categories, /\{benefitsBelow \? null : confidenceBox\}/);
   const card = readFileSync("src/components/QuoteCard.tsx", "utf8");
   assert.match(card, /const benefitsUnderSelected = design2Home && mobileDesign3;/);
@@ -165,6 +165,13 @@ check("phones: no separate included list, no second free-cancellation line in th
   assert.doesNotMatch(card, /benefitsBefore=/);
   const seasonal = readFileSync("src/components/SeasonalBookingMessage.tsx", "utf8");
   assert.match(seasonal, /hideFreeCancellation \? null :/);
+  assert.match(seasonal, /if \(hideFreeCancellation && !hasStatus && !view.bookEarly && !view.note\) return null;/);
+});
+
+check("desktop unchanged: inclusion and waiting lines only when the benefits sit under the vehicle (phones)", () => {
+  const card = readFileSync("src/components/QuoteCard.tsx", "utf8");
+  assert.match(card, /confidenceInclusions=\{benefitsUnderSelected \? quoteConfidenceInclusionLines/);
+  assert.match(card, /confidenceWaiting=\{benefitsUnderSelected \? quoteWaitingLines/);
 });
 
 console.log(`\n${checks} checks passed`);

@@ -127,7 +127,7 @@ export default function QuoteVehicleCategories({
   confidenceInclusions = [],
   confidenceWaiting = [],
   benefitsUnderSelected = false,
-  benefitsBefore,
+  benefitsAnchorVehicle = null,
   benefitsAfter,
 }: {
   passengers: number | null;
@@ -158,13 +158,12 @@ export default function QuoteVehicleCategories({
   /** Complimentary waiting for this journey's pick-ups (phones), shown first in Book with confidence. */
   confidenceWaiting?: readonly ConfidenceInclusionLine[];
   /**
-   * Phones (Design 3, owner 19 Dec 2026): the benefits ("what's included", Book with confidence,
-   * expected demand) sit straight under the selected vehicle. Falls back to the top of the list
-   * when no vehicle is selected.
+   * Phones (Design 3, owner 19 Dec 2026): Book with confidence and expected demand sit straight
+   * under the vehicle the system picked for the party. Falls back to the top of the list.
    */
   benefitsUnderSelected?: boolean;
-  /** Rendered before Book with confidence in the under-selected block (e.g. the included list). */
-  benefitsBefore?: ReactNode;
+  /** The vehicle the system picked from passengers and bags; the benefits sit under it. */
+  benefitsAnchorVehicle?: string | null;
   /** Rendered after Book with confidence in the under-selected block (e.g. expected demand). */
   benefitsAfter?: ReactNode;
 }) {
@@ -185,10 +184,14 @@ export default function QuoteVehicleCategories({
     (option) => !hideUnsuitable || suitable.some((vehicle) => vehicle === option.vehicle),
   );
   if (options.length === 0) return null;
-  const selectedShown = options.some(
-    (option) => option.vehicle === selectedVehicle && suitable.some((vehicle) => vehicle === option.vehicle),
-  );
-  const benefitsBelow = benefitsUnderSelected && selectedShown;
+  // The benefits sit under the vehicle the system picked for this party (passengers and bags), not
+  // whichever card was tapped, so the list doesn't jump when the customer changes vehicle.
+  const fittingOptions = options.filter((option) => suitable.some((vehicle) => vehicle === option.vehicle));
+  const anchorVehicle =
+    fittingOptions.find((option) => option.vehicle === benefitsAnchorVehicle)?.vehicle ??
+    fittingOptions[0]?.vehicle ??
+    null;
+  const benefitsBelow = benefitsUnderSelected && anchorVehicle != null;
   // Book with confidence (owner, 14 Nov 2026): reassurance with the vehicle choice.
   const confidenceBox = (
     <div data-vehicle-confidence>
@@ -236,6 +239,7 @@ export default function QuoteVehicleCategories({
     <div className="scroll-mt-20 space-y-1.5" data-quote-vehicle-categories>
       {desktopTopNotice ? <div data-vehicle-top-notice>{desktopTopNotice}</div> : null}
       {benefitsBelow ? null : confidenceBox}
+      {benefitsUnderSelected && !benefitsBelow ? benefitsAfter : null}
       <p
         className="form-label mb-0 scroll-mt-20"
         data-quote-vehicle-options-heading
@@ -387,9 +391,8 @@ export default function QuoteVehicleCategories({
               {isSelected && selectedFooter ? (
                 <div data-vehicle-selected-footer>{selectedFooter}</div>
               ) : null}
-              {isSelected && benefitsBelow ? (
+              {benefitsBelow && option.vehicle === anchorVehicle ? (
                 <div data-vehicle-selected-benefits>
-                  {benefitsBefore}
                   {confidenceBox}
                   {benefitsAfter}
                 </div>

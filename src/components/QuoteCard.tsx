@@ -9614,15 +9614,17 @@ function QuoteCard({
         // Phones and tablets (below 1200px, homepage): the holiday notice directly under the selected
         // vehicle card and its price. Only the selected card renders it, so it shows once. Desktop keeps
         // it in the result panel under the total (holidayNote), so there is no second copy.
-        confidenceInclusions={quoteConfidenceInclusionLines({
+        // Phones only (owner, 19 Dec 2026); desktop Book with confidence is unchanged.
+        confidenceInclusions={benefitsUnderSelected ? quoteConfidenceInclusionLines({
           visits: listQuoteAirportVisits({ airportCode: effectiveAirportCode || null, fromAirport: isFromAirport,
             returnJourney, isAirportToAirport: isAirportToAirportJourney, pickupAirportCode, dropoffAirportCode }),
           belfastTerminalAlwaysIncluded: publicPricing.terminalAccess.alwaysIncluded === true,
           executive: isExecutiveVehicle(quoteVehicle),
           requestOnly: isVehiclePersonalQuote || Boolean(appliedPersonalQuote),
           tollsGbp: Number(currentServerFareParts?.dublinTollsGbp ?? liveQuote?.dublinTollsGbp ?? 0) || 0,
-        })}
+        }) : []}
         benefitsUnderSelected={benefitsUnderSelected}
+        benefitsAnchorVehicle={selectVehicleForParty(passengers, suitcases)}
         // Phones (owner, 19 Dec 2026): the waiting time moves into Book with confidence, which already
         // says 100% refund 24+ hours before pickup, so the separate included list and the demand box's
         // free-cancellation line are not shown there.
