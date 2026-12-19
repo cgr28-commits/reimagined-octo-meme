@@ -72,8 +72,30 @@ const paidKey = (paymentReference: string, leg: string, when: number) => `paid:$
 export type SmartJourneyClaim = { opportunityId: string; sourceRefs: string[]; ifDriverVersion?: number | null };
 
 export type ReserveOutcome =
-  | { ok: true; mode: ReservationsMode; keys: string[]; payableMinutes: number | null; replacesKeys?: string[] }
+  | { ok: true; mode: ReservationsMode; keys: string[]; payableMinutes: number | null; replacesKeys?: string[]; measured?: MeasuredRoadTimes }
   | { ok: false; mode: ReservationsMode; code: "time_taken" | "unavailable" | "offer_taken" | "offer_changed"; message: string };
+
+/** Road times measured before the hold, for the caller to keep on the booking so the payment confirms the same times. */
+export type MeasuredRoadTimes = { routeDurationMinutes?: number; routeDistanceKm?: number; returnRouteDurationMinutes?: number };
+
+/**
+ * The booking to save with the payment page: the road times the hold was measured with are kept on it, so the
+ * reservation confirmed at payment is the same length as the hold (19 Dec 2026: a quotation's return leg was held
+ * at its measured time but confirmed at the cautious allowance, because the measurement was not kept). Fields the
+ * booking already has are never replaced.
+ */
+export function withHoldRoadTimes<T extends object>(booking: T, outcome: ReserveOutcome | null | undefined): T {
+  const m = outcome && outcome.ok ? outcome.measured : undefined;
+  if (!m) return booking;
+  const b = booking as Record<string, unknown>;
+  const next: Record<string, unknown> = { ...b };
+  if (Number(m.routeDurationMinutes) > 0 && !(Number(b.routeDurationMinutes) > 0)) {
+    next.routeDurationMinutes = m.routeDurationMinutes;
+    if (Number(m.routeDistanceKm) > 0 && !(Number(b.routeDistanceKm) > 0)) next.routeDistanceKm = m.routeDistanceKm;
+  }
+  if (Number(m.returnRouteDurationMinutes) > 0 && !(Number(b.returnRouteDurationMinutes) > 0)) next.returnRouteDurationMinutes = m.returnRouteDurationMinutes;
+  return next as T;
+}
 
 type Log = (msg: string) => void;
 const defaultLog: Log = (m) => console.warn(`[reservations] ${m}`);
@@ -236,7 +258,23 @@ export async function reserveForCheckout(
       return fail("unavailable", RESERVATION_UNAVAILABLE_MESSAGE, error instanceof Error ? error.message : "ledger error");
     }
   }
-  return { ok: true, mode, keys: held, payableMinutes: mode === "enforce" ? CHECKOUT_PAGE_MINUTES : null, ...(replacesKeys.length ? { replacesKeys } : {}) };
+  const measured: MeasuredRoadTimes = {};
+  const src = input.booking as { routeDurationMinutes?: unknown; returnRouteDurationMinutes?: unknown };
+  if (booking !== input.booking) {
+    if (Number(booking.routeDurationMinutes) > 0 && !(Number(src.routeDurationMinutes) > 0)) {
+      measured.routeDurationMinutes = Number(booking.routeDurationMinutes);
+      if (Number(booking.routeDistanceKm) > 0) measured.routeDistanceKm = Number(booking.routeDistanceKm);
+    }
+    if (Number(booking.returnRouteDurationMinutes) > 0 && !(Number(src.returnRouteDurationMinutes) > 0)) measured.returnRouteDurationMinutes = Number(booking.returnRouteDurationMinutes);
+  }
+  return {
+    ok: true,
+    mode,
+    keys: held,
+    payableMinutes: mode === "enforce" ? CHECKOUT_PAGE_MINUTES : null,
+    ...(replacesKeys.length ? { replacesKeys } : {}),
+    ...(Object.keys(measured).length ? { measured } : {}),
+  };
 }
 
 /** Longest wait for a road-time lookup before a hold; after it the cautious allowance is used. */

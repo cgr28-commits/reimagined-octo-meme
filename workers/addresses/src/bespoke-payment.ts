@@ -14,7 +14,7 @@
  *  I6  Nothing here issues a refund.
  */
 
-import { attachCheckoutChecked, confirmQuotationPayment, releaseCheckout, reservationsMode, reserveForCheckout, RESERVATION_TAKEN_MESSAGE } from "./booking-reservations-wiring";
+import { attachCheckoutChecked, confirmQuotationPayment, releaseCheckout, reservationsMode, reserveForCheckout, RESERVATION_TAKEN_MESSAGE, withHoldRoadTimes } from "./booking-reservations-wiring";
 import { protectEventJourneys } from "./booking-protection-paths";
 import { notifyOwnerPush } from "./owner-push";
 import { stripeActiveFor, type PaymentProviderEnv } from "./payment-provider";
@@ -304,7 +304,8 @@ export async function startBespokeCheckout(
     await applyAction(env, deps, reference, { type: "system_release_payment_attempt", attemptId: attempt.attemptId, reason: "time no longer held for this payment page" }).catch(() => undefined);
     return fail(409, "reservation_unavailable", RESERVATION_TAKEN_MESSAGE);
   }
-  const booking = reservationBooking;
+  // The road times the hold was measured with are kept, so the payment confirms the same reservation (19 Dec 2026).
+  const booking = withHoldRoadTimes(reservationBooking, reservation);
   await savePendingCheckout(env.TRACKING_STORE!, {
     checkoutId: created.checkoutId,
     checkoutReference: attempt.checkoutReference,

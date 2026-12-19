@@ -716,6 +716,41 @@ async function main() {
     ok("an owner-issued quotation's payment confirms its reservation (before, its hold lapsed after the payment page's time and the paid journeys were left unprotected); repeats change nothing");
   }
 
+  // ── 16. The road times measured for a hold are kept with the payment page, so payment confirms the same times ──
+  // Staging, 19 Dec 2026: an owner quotation's return leg was held at its measured time (62 min) but confirmed at
+  // 90 min, because the measurement was used for the hold and not kept on the booking saved with the payment page.
+  {
+    const W = await import("../workers/addresses/src/booking-reservations-wiring");
+    const { readFileSync } = await import("node:fs");
+    const calls: string[] = [];
+    const road = (async (o: { pickupAddress: string; dropoffAddress: string }) => {
+      calls.push(`${o.pickupAddress} → ${o.dropoffAddress}`);
+      return { ok: true, metrics: { durationMinutes: 70, distanceKm: 84 } };
+    }) as never;
+    const { env: e, ledger } = env();
+    // Outbound already measured (30 min), return not: only the return is measured before the hold.
+    const b = measured(unmeasured("OWNQ-KEEP", "08:00", { returnJourney: true, returnDate: DAY, returnTime: "18:00" }), 30);
+    delete (b as Record<string, unknown>).returnRouteDurationMinutes;
+    const r = await reserveForCheckout(e, { booking: b as never, reference: "CK-OWNQ-KEEP", channel: "bespoke", measureRoute: road }, quiet);
+    assert.ok(r.ok && r.measured?.returnRouteDurationMinutes === 70, "the outcome reports what was measured");
+    assert.equal(r.ok && r.measured?.routeDurationMinutes, undefined, "the outbound time it already had is not reported as measured");
+    const heldMins = (await ledger.list(Date.now(), Date.now() + 90 * 86_400_000)).reservations
+      .filter((x) => x.idempotencyKey?.startsWith("chk:CK-OWNQ-KEEP:") && x.stage === "held").sort((x, y) => x.startMs - y.startMs).map(minutes);
+    const saved = W.withHoldRoadTimes(b, r);
+    assert.equal((saved as { returnRouteDurationMinutes?: number }).returnRouteDurationMinutes, 70, "kept on the saved booking");
+    assert.equal((saved as { routeDurationMinutes?: number }).routeDurationMinutes, 30, "a time the booking already had is never replaced");
+    assert.equal(W.withHoldRoadTimes(b, { ok: false, mode: "enforce", code: "time_taken", message: "" }), b, "nothing to keep after a refusal");
+    const s1 = await confirmPaid(e, { booking: saved as never, checkoutReference: "CK-OWNQ-KEEP", paymentReference: "OWNQ-KEEP" }, quiet);
+    assert.equal(s1.confirmed, 2);
+    const confirmedMins = (await liveOf(ledger, "OWNQ-KEEP")).sort((x, y) => x.startMs - y.startMs).map(minutes);
+    assert.deepEqual(confirmedMins, heldMins, "each leg is confirmed at exactly the length it was held");
+    assert.deepEqual(heldMins, [90, 130]);
+    // Both places that save a payment page keep the measured times.
+    assert.match(readFileSync("workers/addresses/src/bespoke-payment.ts", "utf8"), /const booking = withHoldRoadTimes\(reservationBooking, reservation\)/);
+    assert.match(readFileSync("workers/addresses/src/index.ts", "utf8"), /booking: withHoldRoadTimes\(booking, reservation\)/);
+    ok("the road times measured for a hold are kept with the payment page, so the payment confirms each leg at exactly the length it was held (staging found a quotation's return held at 62 min and confirmed at 90)");
+  }
+
   console.log(`\nAll ${passed} reservation-length checks passed. Fictional bookings only; no network.`);
 }
 
