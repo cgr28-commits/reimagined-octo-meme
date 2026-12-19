@@ -56,4 +56,6 @@ const css = readFileSync("src/app/book/return-book.css", "utf8");
 assert.match(css, /\[data-quote-result-card\], \[data-quote-breakdown-panel\]\) \*\)/, "desktop text rule skips navy panels");
 assert.equal((css.match(/:not\(:is\(\[data-quote-result-card\], \[data-quote-breakdown-panel\]\) \*\)/g) ?? []).length, 2, "label and green rules skip navy panels");
 
+assert.match(css, /\[data-quote-breakdown-panel\] :is\(dt, dd, p, span, li, h2, h3, h4, div\) \{\s*color: rgba\(255, 255, 255, 0\.88\)/, "breakdown pop-up text is light on navy");
+
 console.log("Return-offer breakdown display checks passed.");

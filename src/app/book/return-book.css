@@ -72,6 +72,17 @@ main[data-return-book] .quote-flow li.quote-step-done * { color: #1a7f2e !import
   main[data-return-book] .quote-flow :is(.form-label, label, strong, b):not(:is([data-quote-result-card], [data-quote-breakdown-panel]) *) { color: #071c38 !important; -webkit-text-fill-color: #071c38; }
   main[data-return-book] .quote-flow :is(.text-emerald, [class*="text-emerald/"]):not(button):not(a):not(:is([data-quote-result-card], [data-quote-breakdown-panel]) *) { color: #1a7f2e !important; -webkit-text-fill-color: #1a7f2e; }
 
+  /* Price-breakdown pop-up: navy panel, so light text (site-wide standalone rules would make the labels navy). */
+  main[data-return-book] [data-quote-breakdown-panel] :is(dt, dd, p, span, li, h2, h3, h4, div) {
+    color: rgba(255, 255, 255, 0.88) !important; -webkit-text-fill-color: rgba(255, 255, 255, 0.88);
+  }
+  main[data-return-book] [data-quote-breakdown-panel] :is(.text-emerald, [class*="text-emerald/"]) {
+    color: #4cd964 !important; -webkit-text-fill-color: #4cd964;
+  }
+  main[data-return-book] [data-quote-breakdown-panel] .line-through { color: rgba(255, 255, 255, 0.6) !important; -webkit-text-fill-color: rgba(255, 255, 255, 0.6); }
+  main[data-return-book] [data-quote-breakdown-panel] [data-breakdown-amount-payable] :is(dt, dd) { color: #ffffff !important; -webkit-text-fill-color: #ffffff; }
+  main[data-return-book] [data-quote-breakdown-panel] :is(button, a) :is(span, div) { color: inherit !important; -webkit-text-fill-color: currentColor; }
+
   /* "Book with confidence": this card is narrower than the homepage, so let long lines wrap, not cut off. */
   main[data-return-book] [data-vehicle-confidence-list] li { white-space: normal !important; min-width: 0 !important; overflow: visible !important; }
   main[data-return-book] [data-vehicle-confidence-list] li > span { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; min-width: 0 !important; }
