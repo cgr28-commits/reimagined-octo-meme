@@ -635,12 +635,21 @@ export async function driverAssigned(env: ReservationsEnv, booking: BookingSnaps
     return;
   }
   if (verdict === "unknown") {
-    await keepOwnersTimeIfUnsure(env, booking, leg, ledgerKey(driverName, OWNER_DRIVER), log).catch(async (error) => {
-      log(`accepted ${booking.paymentReference}:${leg}: ${error instanceof Error ? error.message : error}`);
-      // The ledger could not be told: retried like any recovery, with the same care (nothing forced or taken away).
-      const legWindows = isCancelled(booking) ? [] : occupancyClaimsForBooking(booking, { reference: booking.paymentReference }).filter((c) => c.leg === leg);
-      await markOwnerRecovery(env as StoreEnv, booking.paymentReference, leg, legWindows, { unsureOf: ledgerKey(driverName, OWNER_DRIVER) });
-    });
+    const applied = await keepOwnersTimeIfUnsure(env, booking, leg, ledgerKey(driverName, OWNER_DRIVER), log).then(
+      () => true,
+      async (error) => {
+        log(`accepted ${booking.paymentReference}:${leg}: ${error instanceof Error ? error.message : error}`);
+        // The ledger could not be told: retried like any recovery, with the same care (nothing forced or taken away).
+        const legWindows = isCancelled(booking) ? [] : occupancyClaimsForBooking(booking, { reference: booking.paymentReference }).filter((c) => c.leg === leg);
+        await markOwnerRecovery(env as StoreEnv, booking.paymentReference, leg, legWindows, { unsureOf: ledgerKey(driverName, OWNER_DRIVER) });
+        return false;
+      },
+    );
+    // A take-back still waiting for recovery is superseded by this acceptance, just applied with the same care: its move
+    // back to the owner, forced, must not run afterwards (review of #1246, round 3: it took the job from the driver it is
+    // confirmed with, flagged it against a booking the owner already had, and alerted him). As for another driver's
+    // acceptance, the marker goes; the owner's time is kept wherever keepOwnersTimeIfUnsure keeps it.
+    if (applied) await clearOwnerRecovery(env as StoreEnv, booking.paymentReference, leg);
     return;
   }
   await clearOwnerRecovery(env as StoreEnv, booking.paymentReference, leg);
