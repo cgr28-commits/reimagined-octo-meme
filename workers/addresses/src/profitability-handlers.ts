@@ -1,5 +1,5 @@
 import { corsHeaders } from "../shared/google-places";
-import { getExpressDropOffFeeGbp } from "../shared/express-drop-off";
+import { expressFeeFor, type TerminalAccessFeesGbp } from "../shared/express-drop-off";
 import { resolvePaymentAirportContextFromAddresses } from "../shared/open-website-payment-fares";
 import { calculateAuthoritativeWebsiteQuote } from "../../../src/lib/quote-service";
 import { calculateAirportToAirportQuote, formatQuote } from "../../../src/lib/quote";
@@ -42,6 +42,8 @@ function expressFeeForJourney(
   dropoffAddress: string,
   returnJourney: boolean,
   selected: boolean,
+  /** Owner dashboard Terminal Access amounts (single source, owner 19 Dec 2026). */
+  feesGbp?: TerminalAccessFeesGbp | null,
 ): number {
   if (!selected) return 0;
   const ctx = resolvePaymentAirportContextFromAddresses(pickupAddress, dropoffAddress);
@@ -49,7 +51,7 @@ function expressFeeForJourney(
   const codes = ctx.context.isAirportToAirport
     ? [ctx.context.pickupAirportCode, ctx.context.dropoffAirportCode]
     : [ctx.context.airportCode];
-  const perDirection = codes.reduce((sum, code) => sum + getExpressDropOffFeeGbp(code), 0);
+  const perDirection = codes.reduce((sum, code) => sum + expressFeeFor(code, feesGbp), 0);
   return returnJourney ? perDirection * 2 : perDirection;
 }
 
@@ -221,6 +223,7 @@ export async function handleOwnerProfitabilityTestRequest(
     dropoffAddress,
     returnJourney,
     body.expressSelected === true,
+    pricing.terminalAccess,
   );
   const report = await buildOwnerProfitabilityReport({
     pricing,

@@ -248,6 +248,8 @@ type QuickQuotePricing = {
   emptyRunSnapshot: EmptyRunPriceSnapshot | null;
   /** Owner switch "Always include Belfast airport access charges" was on when priced. */
   terminalAccessAlwaysIncluded: boolean;
+  /** Dashboard Terminal Access amounts used for this quote (stored on it). */
+  terminalAccessFeesGbp: { bfsGbp: number; bhdGbp: number };
 };
 
 /**
@@ -271,7 +273,7 @@ export async function createPricedQuickQuote(
   const priced = await priceQuickQuoteBody(body, env, meta);
   if (!priced.ok) return priced;
   const { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot,
-    terminalAccessAlwaysIncluded } = priced.pricing;
+    terminalAccessAlwaysIncluded, terminalAccessFeesGbp } = priced.pricing;
 
   const record = await createQuickQuoteRecord(env.TRACKING_STORE, {
     // A special price is re-checked against the live diary before it is shown again or charged.
@@ -285,6 +287,7 @@ export async function createPricedQuickQuote(
       expressDropOffAirport: expressFields.expressDropOffAirport,
       // Locks the "included" terms the customer was quoted: the booking page and checkout keep it.
       ...(terminalAccessAlwaysIncluded && expressFields.expressDropOffSelected ? { terminalAccessIncluded: true } : {}),
+      terminalAccessFeesGbp,
     },
     quotedAmount: composed.totalGbp,
     quotedAmountLabel: formatQuickQuoteAmount(composed.totalGbp),
@@ -422,6 +425,7 @@ async function priceQuickQuoteBody(
         airportCode: journey.airportCode,
         fromAirport: journey.fromAirport,
         returnJourney: journey.returnJourney,
+        feesGbp: ownerPricing.terminalAccess,
         selected: true,
         outboundSelected: true,
         returnSelected: true,
@@ -486,6 +490,8 @@ async function priceQuickQuoteBody(
     returnJourney: journey.returnJourney,
     // Owner switch on: the Belfast access charge is always part of the fare (no free-area choice).
     selected: accessAlwaysAdded || body.expressDropOffSelected !== false,
+    // Dashboard amounts, never the built-in £5 / £4 (owner, 19 Dec 2026).
+    feesGbp: ownerPricing.terminalAccess,
   });
   const expressFields = toExpressDropOffPersistedFields(expressSelection);
   const composed = composeFareWithExpressDropOff({
@@ -496,7 +502,8 @@ async function priceQuickQuoteBody(
   return {
     ok: true,
     pricing: { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot,
-      terminalAccessAlwaysIncluded: accessAlwaysAdded },
+      terminalAccessAlwaysIncluded: accessAlwaysAdded,
+      terminalAccessFeesGbp: { bfsGbp: ownerPricing.terminalAccess.bfsGbp, bhdGbp: ownerPricing.terminalAccess.bhdGbp } },
   };
 }
 

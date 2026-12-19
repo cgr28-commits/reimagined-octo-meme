@@ -18,6 +18,17 @@ import {
   validateOwnerPricingInput,
 } from "../shared/owner-pricing-config";
 import { isTerminalAccessAlwaysIncluded } from "../shared/terminal-access-config";
+import {
+  combinedQuoteExpressHint,
+  expressDropOffBreakdownLabel,
+  expressFeeFor,
+  expressQuoteExpressTitle,
+  parseTerminalAccessFeesGbp,
+  resolveExpressDropOff,
+} from "../shared/express-drop-off";
+import { resolveQuickQuoteCheckoutAmount } from "../shared/quick-quote";
+import { buildMeetGreetOfferEmail, meetGreetUpgradePrice, terminalAccessPaidForPickup } from "../shared/meet-greet-upgrade";
+import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 
 let checks = 0;
 function check(label: string, fn: () => void) {
@@ -176,9 +187,128 @@ check("Website checkout, saved quotes and Smart Quote pass the owner Terminal Ac
 });
 
 check("Worker copies of shared files are in sync", () => {
-  for (const file of ["meet-greet.ts", "owner-pricing-config.ts", "terminal-access-config.ts", "quick-quote.ts"]) {
+  for (const file of ["meet-greet.ts", "owner-pricing-config.ts", "terminal-access-config.ts", "quick-quote.ts", "express-drop-off.ts",
+    "personal-quote.ts", "meet-greet-upgrade.ts"]) {
     assert.equal(read(`workers/addresses/shared/${file}`), read(`shared/${file}`), file);
   }
+});
+
+// ── Owner, 19 Dec 2026: the dashboard is the single source for every quotation channel ──
+const dash = { bfsGbp: 6.5, bhdGbp: 4.25 };
+check("Express resolver uses dashboard amounts (built-in only for older quotes)", () => {
+  const bfsReturn = resolveExpressDropOff({ airportCode: "BFS", fromAirport: true, returnJourney: true, selected: true, feesGbp: dash });
+  assert.equal(bfsReturn.feeGbp, 13);
+  assert.ok(bfsReturn.legs.every((l) => l.feeIfSelectedGbp === 6.5));
+  assert.equal(resolveExpressDropOff({ airportCode: "BHD", fromAirport: false, selected: true, feesGbp: dash }).feeGbp, 4.25);
+  assert.equal(resolveExpressDropOff({ airportCode: "BFS", fromAirport: false, selected: true }).feeGbp, 5, "older quotes keep the built-in amount");
+  for (const bad of [{ bfsGbp: -1, bhdGbp: 4 }, { bfsGbp: 5 }, { bfsGbp: NaN, bhdGbp: 4 }, null, "x"]) {
+    assert.equal(parseTerminalAccessFeesGbp(bad), null);
+  }
+  assert.equal(expressFeeFor("DUB", dash), 0);
+});
+
+check("Quick-quote checkout charges the dashboard amounts stored on the quote", () => {
+  const record = { id: "x", quotedAmount: 60.5, calculatedAmount: 54, pricingSource: "website-pricing-engine",
+    journey: { airportCode: "BFS", fromAirport: false, returnJourney: false, expressDropOffSelected: true, expressDropOffFee: 6.5,
+      terminalAccessFeesGbp: dash, terminalAccessIncluded: true } } as unknown as Parameters<typeof resolveQuickQuoteCheckoutAmount>[0];
+  const priced = resolveQuickQuoteCheckoutAmount(record, true);
+  assert.equal(priced.express.feeGbp, 6.5);
+  assert.equal(priced.totalGbp, 60.5);
+});
+
+check("Customer and owner screens show the dashboard amount", () => {
+  assert.match(expressQuoteExpressTitle("BFS", "drop-off", true, 6.5), /£6\.50/);
+  assert.match(combinedQuoteExpressHint("BHD", 4.25), /£4\.25 Drop-Off \+ £4\.25 Pick-Up/);
+  assert.match(expressDropOffBreakdownLabel("BFS", true, "pick-up", 6.5), /£6\.50/);
+});
+
+check("Every quotation channel is wired to the dashboard amounts", () => {
+  const qq = read("workers/addresses/src/quick-quote-handlers.ts");
+  assert.equal((qq.match(/feesGbp: ownerPricing\.terminalAccess,/g) ?? []).length, 2, "quick quote: both Express resolutions");
+  assert.match(qq, /terminalAccessFeesGbp: \{ bfsGbp: ownerPricing\.terminalAccess\.bfsGbp, bhdGbp: ownerPricing\.terminalAccess\.bhdGbp \}/);
+  assert.match(read("shared/quick-quote.ts"), /feesGbp: record\.journey\.terminalAccessFeesGbp,/);
+  const wa = read("workers/addresses/src/whatsapp-handlers.ts");
+  assert.equal((wa.match(/feesGbp: pricedJourney\.terminalAccessFeesGbp,/g) ?? []).length, 2, "WhatsApp");
+  const pq = read("workers/addresses/src/personal-quote-handlers.ts");
+  assert.match(pq, /feesGbp: terminalAccessFeesGbp,/);
+  assert.match(pq, /feesGbp: stored\.terminalAccessFeesGbp,/);
+  assert.match(read("workers/addresses/src/personal-quote-store.ts"), /terminalAccessFeesGbp: input\.terminalAccessFeesGbp/);
+  assert.match(read("workers/addresses/src/profitability-handlers.ts"), /pricing\.terminalAccess,\n\s*\);/);
+  assert.match(read("src/app/book-quote/BookQuoteCustomerClient.tsx"), /feesGbp: journey\.terminalAccessFeesGbp,/);
+  assert.match(read("src/app/personal-quote/PersonalQuoteCustomerClient.tsx"), /feesGbp: quote\?\.terminalAccessFeesGbp,/);
+  for (const file of ["src/app/quick-quote/QuickQuoteOwnerClient.tsx", "src/components/OwnerPersonalQuotesPanel.tsx"]) {
+    const src = read(file);
+    const calls = (src.match(/resolveExpressDropOff\(\{/g) ?? []).length;
+    assert.equal((src.match(/feesGbp: dashboardTerminalAccess,/g) ?? []).length, calls, file);
+    assert.match(src, /useDashboardTerminalAccessFees\(\)/, file);
+  }
+  // Voice (Olivia) and follow-ups price through createPricedQuickQuote, so they inherit the above.
+  assert.match(read("workers/addresses/src/voice-quote.ts"), /createPricedQuickQuote/);
+  // No quotation channel reads the built-in amounts directly any more.
+  for (const file of ["workers/addresses/src/quick-quote-handlers.ts", "workers/addresses/src/personal-quote-handlers.ts",
+    "workers/addresses/src/whatsapp-handlers.ts", "workers/addresses/src/voice-quote.ts", "workers/addresses/src/saved-quote-handlers.ts",
+    "workers/addresses/src/profitability-handlers.ts", "src/components/OwnerPricingPanel.tsx", "src/components/QuoteCard.tsx"]) {
+    assert.doesNotMatch(read(file), /EXPRESS_DROP_OFF_FEES_GBP|getExpressDropOffFeeGbp|DEFAULT_TERMINAL_ACCESS_FEES/, file);
+  }
+});
+
+// ── Meet & Greet includes terminal access: never charged on top of it ──
+const mgBooking = (over: Record<string, unknown>) => ({ ...over }) as Parameters<typeof meetGreetUpgradePrice>[0];
+check("Meet & Greet at quote and checkout replaces the terminal charge (switch on and off)", () => {
+  for (const terminalAccessFees of [off.terminalAccess, on.terminalAccess, { ...dash, alwaysIncluded: true }]) {
+    const q = quoteAirportAccessCharges({ airportCode: "BHD", fromAirport: true, returnJourney: true, fees: off.meetGreet, terminalAccessFees,
+      visitChoices: { "outbound:BHD:pick-up": "meet-greet" } });
+    const pickup = q.legs.find((l) => l.service === "pick-up")!;
+    assert.equal(pickup.expressFeeGbp, 0);
+    assert.equal(pickup.chargeGbp, off.meetGreet.bhdGbp);
+  }
+});
+
+check("Emailed Meet & Greet offer deducts terminal access already paid for that pickup", () => {
+  const pricing = { meetGreet: off.meetGreet };
+  const paid = mgBooking({ terminalAccessVisits: [
+    { leg: "outbound", service: "drop-off", airportCode: "BFS", option: "express", expressFeeGbp: 5, meetGreetFeeGbp: 0, chargeGbp: 5 },
+    { leg: "return", service: "pick-up", airportCode: "BFS", option: "express", expressFeeGbp: 5, meetGreetFeeGbp: 0, chargeGbp: 5 },
+  ] });
+  assert.deepEqual(meetGreetUpgradePrice(paid, "return", "BFS", pricing), { amount: off.meetGreet.bfsGbp - 5, terminalAccessCreditGbp: 5 });
+  // Drop-off terminal access is a different visit: no credit against a pickup it doesn't cover.
+  assert.equal(terminalAccessPaidForPickup(paid, "outbound", "BFS"), 0);
+  const free = mgBooking({ terminalAccessVisits: [{ leg: "outbound", service: "pick-up", airportCode: "BHD", option: "free", expressFeeGbp: 0, meetGreetFeeGbp: 0, chargeGbp: 0 }] });
+  assert.deepEqual(meetGreetUpgradePrice(free, "outbound", "BHD", pricing), { amount: off.meetGreet.bhdGbp, terminalAccessCreditGbp: 0 });
+  const legacy = mgBooking({ outboundAirportAccessOption: "express", outboundAirportAccessChargeGbp: 4 });
+  assert.equal(meetGreetUpgradePrice(legacy, "outbound", "BHD", pricing).amount, off.meetGreet.bhdGbp - 4);
+  const huge = mgBooking({ outboundAirportAccessOption: "express", outboundAirportAccessChargeGbp: 99 });
+  assert.equal(meetGreetUpgradePrice(huge, "outbound", "BFS", pricing).amount, 0, "never negative");
+  const mail = buildMeetGreetOfferEmail({ token: "t", paymentReference: "p", customerReference: "MAT-0000", leg: "return", airport: "BFS",
+    amount: 10, terminalAccessCreditGbp: 5, pickupDate: "2027-01-10", pickupTime: "10:00", pickupLabel: "Belfast International Airport", dropoffLabel: "Example Road" }, "Test Customer");
+  assert.match(mail.text, /£10\.00/);
+  assert.match(mail.text, /already paid £5\.00 for terminal access/);
+  assert.match(mail.html, /already paid £5\.00 for terminal access/);
+  const handlers = read("workers/addresses/src/meet-greet-upgrade-handlers.ts");
+  assert.match(handlers, /const price = meetGreetUpgradePrice\(booking, leg, airportCode, pricing\);/);
+  assert.doesNotMatch(handlers, /amount: meetGreetFeeGbp\(/);
+});
+
+// ── Other fares: Business Class (above), returns (above), airport-to-airport (above) ──
+check("Holiday / night surcharges and the return discount never touch the airport charge", () => {
+  const base = { journeyFareBeforeAirportAccessGbp: 90, airportFixedCostsGbp: 0, returnJourney: true, returnDiscountRate: 0.05 };
+  const without = composeWebsiteFareBreakdown({ ...base, nightWeekendSurchargeGbp: 30, airportAccessChargeGbp: 0 });
+  const withAccess = composeWebsiteFareBreakdown({ ...base, nightWeekendSurchargeGbp: 30, airportAccessChargeGbp: 13,
+    outboundAirportAccessChargeGbp: 6.5, returnAirportAccessChargeGbp: 6.5 });
+  assert.equal(Math.round((withAccess.finalAmountPayableGbp - without.finalAmountPayableGbp) * 100) / 100, 13);
+  const noSurcharge = composeWebsiteFareBreakdown({ ...base, nightWeekendSurchargeGbp: 0, airportAccessChargeGbp: 13 });
+  const noSurchargeNoAccess = composeWebsiteFareBreakdown({ ...base, nightWeekendSurchargeGbp: 0, airportAccessChargeGbp: 0 });
+  assert.equal(Math.round((noSurcharge.finalAmountPayableGbp - noSurchargeNoAccess.finalAmountPayableGbp) * 100) / 100, 13);
+});
+
+check("Smart Journey replaces only the journey fare; the airport charge is kept in full", () => {
+  const index = read("workers/addresses/src/index.ts");
+  assert.match(index, /standardFinalAmountGbp - shownTransferGbp\(receiptClaims\) \+ smartJourneyCheckout\.amountGbp/);
+  // standardFinalAmountGbp is the normal fare including the access charge; the Smart Journey fare swaps the transfer part only.
+});
+
+check("Smart Quote recommendations use the same rule and dashboard settings", () => {
+  assert.match(read("workers/addresses/src/owner-fare-recommendation.ts"), /terminalAccessFees: pricing\.terminalAccess, meetGreetIncluded: executive/);
 });
 
 console.log(`\n${checks} checks passed: Always include Belfast airport access charges.`);

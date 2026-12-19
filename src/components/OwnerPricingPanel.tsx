@@ -28,7 +28,6 @@ import {
 } from "../../shared/owner-pricing-config";
 import { addLongDistanceTiers, LONG_DISTANCE_TIER_MILES } from "@/lib/long-distance-pricing";
 import { AIRPORT_FIXED_COSTS_GBP } from "../../shared/airport-fixed-costs";
-import { EXPRESS_DROP_OFF_FEES_GBP } from "../../shared/express-drop-off";
 import {
   fetchOwnerPricing,
   restoreOwnerPricingDefaults,
@@ -1790,7 +1789,7 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
           {(["BFS", "BHD", "DUB", "LDY"] as const).map((code) => {
             const row = AIRPORT_FIXED_COSTS_GBP[code];
             const express =
-              code === "BFS" || code === "BHD" ? EXPRESS_DROP_OFF_FEES_GBP[code] : 0;
+              code === "BFS" ? draft.terminalAccess.bfsGbp : code === "BHD" ? draft.terminalAccess.bhdGbp : 0;
             return (
               <li key={code}>
                 <span className="font-semibold text-white">{code}</span>
