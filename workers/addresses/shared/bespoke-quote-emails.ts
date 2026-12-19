@@ -276,6 +276,48 @@ export function buildBespokeQuotationEmail(record: BespokeQuoteRecord, quoteUrl:
   return { subject, text, html };
 }
 
+/**
+ * Owner's copy of a quotation that has just gone to the customer.
+ * Deliberately carries NO quotation link or token: that link opens the customer's
+ * private quotation and payment page, so it stays with the customer only.
+ */
+export function buildBespokeOwnerQuotationCopyEmail(record: BespokeQuoteRecord, dashboardUrl = `${BUSINESS_WEBSITE}/owner/`): BespokeEmail {
+  if (!record.quote) throw new Error("No quotation on record");
+  const amount = gbp(record.quote.amountGbp);
+  const expires = formatUkInstant(record.quote.expiresAt);
+  const message = record.quote.customerMessage;
+  const lines: Array<[string, string]> = [
+    ...journeyLines(record),
+    ["Customer", record.customer.name],
+    ["Email", record.customer.email],
+    ["Telephone", record.customer.phone],
+    ["Quoted price", amount],
+    ["Valid until", expires],
+  ];
+  const subject = `Quotation sent: ${amount} to ${record.customer.name} — ${record.reference}`;
+  const text = [
+    `Your quotation of ${amount} has been emailed to ${record.customer.name} (${record.customer.email}).`,
+    ...(message ? ["", "Your message to the customer:", message] : []),
+    "",
+    ...linesText(lines),
+    "",
+    `Reference: ${record.reference}`,
+    "This copy does not include the customer's private quotation link.",
+    `Owner Dashboard: ${dashboardUrl}`,
+  ].join("\n");
+  const html = shell(
+    "Quotation sent",
+    `<p style="margin:0 0 16px;">Your quotation of <strong style="color:#fff;">${escapeHtml(amount)}</strong> has been emailed to ${escapeHtml(record.customer.name)} (${escapeHtml(record.customer.email)}).</p>
+     ${message ? `<p style="margin:0 0 12px;white-space:pre-line;">${escapeHtml(message)}</p>` : ""}
+     ${linesHtml(lines)}
+     <p style="margin:16px 0 0;">Reference: <strong style="color:#fff;">${escapeHtml(record.reference)}</strong></p>
+     <p style="margin:12px 0 0;font-size:13px;color:#9fb3c8;">This copy does not include the customer's private quotation link.</p>
+     <p style="margin:12px 0 0;">Owner Dashboard: <a href="${escapeHtml(dashboardUrl)}" style="color:${BRAND_EMERALD};">${escapeHtml(dashboardUrl)}</a></p>`,
+    contactFooter(record),
+  );
+  return { subject, text, html };
+}
+
 // ---------------------------------------------------------------------------
 // 4. Quotation expired
 // ---------------------------------------------------------------------------
