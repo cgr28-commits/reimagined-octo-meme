@@ -1592,10 +1592,12 @@ async function main() {
         if (!day) return record("Premium dates", "INFO", "staging has no all-journeys surcharge date in the next 170 days to test against");
         await addJob(day, "07:00");
         const f = await askOffer(pilotQuoteBody(day, "11:00"));
-        record(`Premium date (${day}): the surcharged normal quote stands, no pilot fare`, !f.offer && f.reason === "premium_date" ? "PASS" : "FAIL", `reason: ${f.reason}`);
+        // Colin, 18 Dec 20:47 UK (#1244): Smart Journey fares apply in every surcharge period, worked out from the
+        // normal fare with the surcharge included; every floor still applies.
+        record(`Premium date (${day}): a pilot fare is offered, worked out from the surcharged normal fare`, f.offer && f.offer.priceGbp < f.q.json.amount ? "PASS" : "FAIL", f.offer ? `normal £${f.q.json.amount} (surcharge included) → pilot £${f.offer.priceGbp}` : `reason: ${f.reason}`);
       });
 
-      // P7b. Ordinary 14% surcharges stay eligible; the Christmas period does not (Colin, 17 Dec 08:51).
+      // P7b. Every surcharge period is eligible, the Christmas period included (Colin, 18 Dec 20:47 UK; #1244).
       await section("Ordinary surcharges vs Christmas", async () => {
         const sur = (f) => Number(f.q.json?.nightWeekendSurchargeGbp ?? 0);
         const st = pricing.json?.settings ?? {};
@@ -1623,7 +1625,7 @@ async function main() {
         if (!xDay) return record("Christmas period", "INFO", `staging Christmas setting: ${JSON.stringify(xmas)} — no date in range`);
         await addJob(xDay, "07:00");
         const fx = await askOffer(pilotQuoteBody(xDay, "11:00"));
-        record(`Christmas surcharge period (${xDay}, staging setting ${Math.round(Number(xmas.surchargeRate) * 100)}% ${xmas.startMonthDay}–${xmas.endMonthDay}): the surcharged normal quote stands, no pilot fare`, !fx.offer && fx.reason === "premium_date" ? "PASS" : "FAIL", `normal £${fx.q.json.amount} incl. surcharge £${sur(fx)}; reason: ${fx.reason}`);
+        record(`Christmas surcharge period (${xDay}, staging setting ${Math.round(Number(xmas.surchargeRate) * 100)}% ${xmas.startMonthDay}–${xmas.endMonthDay}): a pilot fare is offered, worked out from the surcharged normal fare`, fx.offer && sur(fx) > 0 && fx.offer.priceGbp < fx.q.json.amount ? "PASS" : "FAIL", fx.offer ? `normal £${fx.q.json.amount} incl. surcharge £${sur(fx)} → pilot £${fx.offer.priceGbp}` : `normal £${fx.q.json.amount} incl. surcharge £${sur(fx)}; reason: ${fx.reason}`);
       });
 
       // P7d. Booking amendments that cost more: the new time is held 45 minutes and the top-up payment page
