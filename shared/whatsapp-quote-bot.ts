@@ -637,7 +637,7 @@ function readRouteSide(raw: string, isPickupSide: boolean): RouteSide | null {
  * place, the first side is the pickup and the second the drop-off.
  */
 function applySimpleRoute(draft: WhatsAppQuoteDraft, text: string) {
-  // "Trying to get a quote for a taxi pick up at Banbridge to Belfast City airport" (26 Nov 2026):
+  // e.g. "Trying to get a quote for a taxi pick up at [town] to Belfast City airport":
   // when the message says where the pickup is ("pick up at", "from"), the route's "to" is the one
   // after it, not an earlier "trying to / want to / need to".
   const lead = text.match(PICKUP_LEAD_WORDS);
