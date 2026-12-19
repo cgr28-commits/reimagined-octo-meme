@@ -13,6 +13,7 @@ import {
   addDays,
   applyPlannedUpdate,
   buildChangePlan,
+  titleContains,
   dedupeCandidates,
   isOfficialSourceUrl,
   normaliseAutomationSettings,
@@ -614,6 +615,34 @@ async function main() {
   });
   await test("check now is refused while the production switch is off", async () => {
     assert.equal((await call("POST", { action: "check-now" }, "owner-key-123", { ...(env as object), EVENTS_AUTOMATION: undefined })).status, 409);
+  });
+
+  console.log("=== Owner safeguards, 19 Dec 2026 ===");
+  await test("never publishes an expired event: today only with a start time at least an hour away", () => {
+    // NOW is 06:02 London. d(0) is today.
+    const today = d(0);
+    assert.equal(buildChangePlan([], [verified({ dates: [today], startTime: undefined })], opts).filter((p) => p.kind === "create").length, 0, "no start time → not published today");
+    assert.equal(buildChangePlan([], [verified({ dates: [today], startTime: "06:30" })], opts).filter((p) => p.kind === "create").length, 0, "less than an hour away → not published");
+    assert.equal(buildChangePlan([], [verified({ dates: [today], startTime: "19:30" })], opts).filter((p) => p.kind === "create").length, 1, "this evening → published");
+    assert.equal(buildChangePlan([], [verified({ dates: [d(-1)] })], opts).length, 0, "yesterday → never");
+    assert.equal(buildChangePlan([], [verified({ dates: [d(4)], startTime: undefined })], opts).filter((p) => p.kind === "create").length, 1, "future without a time → published");
+  });
+  await test("duplicates under another spelling or venue name go to owner review, never a second listing", () => {
+    const listed = ownerRecord({ id: "two-door", title: "Two Door Cinema Club", category: "concert", venueId: "other", venueName: "SSE Arena Belfast", date: d(4) });
+    const v = verified({ title: "Two Door Cinema Club: UK Tour 2027", category: "concert", venueId: "the-o2-belfast", venueName: "The O2 Belfast", officialUrl: "https://www.theo2belfast.com/events/two-door" });
+    const plan = buildChangePlan([listed], [v], opts);
+    assert.equal(plan.filter((p) => p.kind === "create").length, 0);
+    assert.equal(plan.filter((p) => p.kind === "owner-review").length, 1);
+    assert.equal(titleContains("Live", "Live at the Waterfront"), false, "one word alone never matches");
+  });
+  await test("the dashboard switch stops publishing at once, including an update already running", async () => {
+    const { kv: store, store: kv } = memoryKv();
+    store.set("evauto:settings", JSON.stringify({ enabled: false, horizonDays: 56 }));
+    store.set("evauto:run", JSON.stringify({ id: "r1", trigger: "feed", feedRunId: "f1", feedGeneratedAt: NOW.toISOString(), startedAt: NOW.toISOString(), step: "apply", errors: [] }));
+    const before = [...store.keys()].filter((k) => k.startsWith("bevt:")).length;
+    assert.equal(await runEventsAutomationTick({ TRACKING_STORE: kv, EVENTS_AUTOMATION: "1" } as never, NOW, { fetch: (async () => { throw new Error("no fetch while off"); }) as typeof fetch, sendEmail: async () => true }), "stopped");
+    assert.equal([...store.keys()].filter((k) => k.startsWith("bevt:")).length, before, "no event written");
+    assert.equal(await runEventsAutomationTick({ TRACKING_STORE: kv, EVENTS_AUTOMATION: "1" } as never, NOW, { fetch: (async () => { throw new Error("no fetch while off"); }) as typeof fetch, sendEmail: async () => true }), "switched-off");
   });
 
   console.log(`\nAll events automation checks passed (${passed}).`);

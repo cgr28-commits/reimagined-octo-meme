@@ -367,6 +367,17 @@ export async function runEventsAutomationTick(env: EventsAutomationEnv, now = ne
   const store = env.TRACKING_STORE!;
   const state = (await getJson<AutomationState>(store, K.state)) ?? {};
   const today = todayInLondon(now);
+  // Owner rule 19 Dec 2026: the dashboard switch stops automatic publishing immediately, including
+  // an update already under way and the daily roll-forward of automatic listings.
+  const switchedOn = (await loadAutomationSettings(store)).enabled;
+  if (!switchedOn) {
+    const running = await getJson<RunState>(store, K.run);
+    if (running) {
+      await finishRun(env, deps, store, running, { state: "stopped", created: [], updated: [], hidden: [], ownerReview: [], unverified: [], errors: ["switched off in the Owner Dashboard; nothing more was changed"] }, now);
+      return "stopped";
+    }
+    return "switched-off";
+  }
   if (state.lastRollDay !== today) {
     state.lastRollDay = today;
     await putJson(store, K.state, state);

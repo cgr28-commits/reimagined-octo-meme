@@ -264,6 +264,33 @@ export function titleTokens(title: string): string[] {
   return [...new Set(foldText(title).replace(/[:.]/g, " ").split(" ").filter((w) => w.length >= 3 && !STOP.has(w)))];
 }
 
+/**
+ * True when one title is the other plus extra words, e.g. "Two Door Cinema Club" and
+ * "Two Door Cinema Club: UK Tour 2027" (owner rule 19 Dec 2026: duplicates under other spellings).
+ * The shorter title needs at least two meaningful words, so "Live" or "Christmas" alone never match.
+ */
+export function titleContains(a: string, b: string): boolean {
+  const x = titleTokens(a);
+  const y = titleTokens(b);
+  const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  if (short.length < 2) return false;
+  const longSet = new Set(long);
+  return short.every((w) => longSet.has(w));
+}
+
+/** London clock time now, "HH:MM". */
+function londonClock(now: Date): string {
+  return new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+}
+
+/** A start time today that is still at least an hour away (London). Unknown time → false. */
+export function startsLaterToday(startTime: string | undefined, now: Date): boolean {
+  if (!startTime || !/^\d{2}:\d{2}$/.test(startTime)) return false;
+  const [h, m] = londonClock(now).split(":").map(Number);
+  const [sh, sm] = startTime.split(":").map(Number);
+  return sh * 60 + sm - (h * 60 + m) >= 60;
+}
+
 export function titleSimilarity(a: string, b: string): number {
   const x = new Set(titleTokens(a));
   const y = new Set(titleTokens(b));
@@ -617,6 +644,9 @@ export function buildChangePlan(
         continue;
       }
       if (v.cancelled) continue; // never list a cancelled event
+      // Owner rule 19 Dec 2026: never publish an expired event. A new listing for today needs a
+      // known start time at least an hour away; without one it is left out.
+      if (g.date === today && !startsLaterToday(v.startTime, opts.now)) continue;
       // Owner decision 4 Dec 2026: never publish a duplicate. A listing for (nearly) the same title
       // on the same date in the same city — e.g. added by hand or by the weekly Chrome task under
       // a different venue spelling or link — goes to owner review instead of a second listing.
@@ -625,7 +655,7 @@ export function buildChangePlan(
         (r) =>
           (r.date === g.date || r.automation?.performances?.includes(g.date)) &&
           cityOf(r) === city &&
-          (r.id === sameSlug || titleSimilarity(r.title, v.title) >= 0.85),
+          (r.id === sameSlug || titleSimilarity(r.title, v.title) >= 0.85 || titleContains(r.title, v.title)),
       );
       if (lookalike) {
         if (!touched.has(lookalike.id)) {
