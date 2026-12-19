@@ -1305,6 +1305,75 @@ async function main() {
     ok("R28. watch-only checkouts and amendments do no recovery work (the 5-minute pass does it); enforced, a checkout still refuses while recovery isn't done");
   }
 
+  // ── R30–R31. Final review of the release (19 Dec 2026): each fails on the code before this change ─────────────────
+  {
+    // R30. An out-of-date copy that needs no time at all is never taken as current while the note remembers times. A
+    // cancelled booking is taken off cancellation at a new time during an outage; a pass reading the old "cancelled" copy
+    // must wait, not clear the note, and the new time is held once the copies settle.
+    const { e, ledger, store } = env();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const b = await paid(e, "PAY-R30", "10:00");
+    const gone = { ...b, status: "cancelled", operationalStatus: "cancelled" };
+    await bookingChanged(e, b as never, gone as never, quiet);
+    assert.equal((await mineOf(ledger, "PAY-R30")).length, 0, "the cancellation let the time go");
+    store.data.set("booking:ref:PAY-R30", JSON.stringify(gone));
+    shiftMs += 60_000;
+    const back = { ...b, tripTime: "14:00" };
+    store.data.set("booking:ref:PAY-R30", JSON.stringify(back));
+    store.ctl.lag.set("booking:ref:PAY-R30", { value: JSON.stringify(gone), until: Date.now() + 60_000 });
+    ledger.ctl.down = true;
+    await bookingChanged(e, gone as never, back as never, quiet);
+    ledger.ctl.down = false;
+    assert.equal(markerKeys(store.data).length, 1, "the change waits for recovery");
+    shiftMs += 10_000;
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal(markerKeys(store.data).length, 1, "kept: the copy read needs no time, but its note remembers 14:00");
+    const during = await reserveForCheckout(e, { booking: booking("RIVAL30", "14:15"), reference: "chk-rival-R30a", channel: "website" }, quiet);
+    assert.equal(during.ok, false, "meanwhile a 14:15 checkout is refused");
+    shiftMs += 5 * 60_000;
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal(markerKeys(store.data).length, 0, "recovered once the copies have settled");
+    const [need] = occupancyClaimsForBooking(back as never, { reference: "PAY-R30" });
+    const mine = await mineOf(ledger, "PAY-R30");
+    assert.equal(mine.length, 1, "the new time is held");
+    assert.ok(mine[0].startMs <= need.startMs && mine[0].endMs >= need.endMs, "the whole 14:00 journey is held");
+    const rival = await reserveForCheckout(e, { booking: booking("RIVAL30", "14:15"), reference: "chk-rival-R30b", channel: "website" }, quiet);
+    assert.equal(rival.ok, false, "a 14:15 checkout is refused");
+    assert.deepEqual(alerts, [], "nothing to tell the owner");
+    shiftMs = 0;
+    setAlertHookForTests(undefined);
+    ok("R30. an out-of-date copy that needs no time is not taken as current while the note remembers times: recovery waits, then holds the new time");
+  }
+
+  {
+    // R31. A later change the ledger IS told of updates a recovery note still waiting for the booking (its times, and
+    // whether it is cancelled), so recovery compares later copies with the latest change; no note is created otherwise.
+    const { e, ledger, store } = env();
+    const b = booking("PAY-R31", "10:00");
+    store.data.set("booking:ref:PAY-R31", JSON.stringify(b));
+    ledger.ctl.down = true;
+    await confirmPaid(e, { booking: b, checkoutReference: "", paymentReference: "PAY-R31" }, quiet);
+    ledger.ctl.down = false;
+    const waitingAt = noteOf(store.data.get("reservations:reconcile:PAY-R31")) as { windows?: Array<{ startMs: number }> };
+    assert.equal(pickupOf(waitingAt.windows?.[0]?.startMs ?? 0), "10:00", "the note remembers 10:00");
+    const moved = { ...b, tripTime: "14:00" };
+    store.data.set("booking:ref:PAY-R31", JSON.stringify(moved));
+    await bookingChanged(e, b as never, moved as never, quiet);
+    const latest = noteOf(store.data.get("reservations:reconcile:PAY-R31")) as { windows?: Array<{ startMs: number }>; cancelled?: boolean };
+    assert.equal(pickupOf(latest.windows?.[0]?.startMs ?? 0), "14:00", "the waiting note now remembers 14:00");
+    assert.notEqual(latest.cancelled, true);
+    const gone = { ...moved, status: "cancelled", operationalStatus: "cancelled" };
+    await bookingChanged(e, moved as never, gone as never, quiet);
+    assert.equal(noteOf(store.data.get("reservations:reconcile:PAY-R31")).cancelled, true, "and that it was cancelled");
+    // A booking with no waiting note gets none from a change the ledger was told of.
+    const fresh = env();
+    const other = await paid(fresh.e, "PAY-R31B", "18:00");
+    await bookingChanged(fresh.e, other as never, { ...other, tripTime: "19:00" } as never, quiet);
+    assert.equal(markerKeys(fresh.store.data).length, 0, "no note is created");
+    ok("R31. a later change the ledger is told of updates the recovery note still waiting for the booking (times, cancelled); none is created otherwise");
+  }
+
   console.log(`\nAll owner-profile and recovery checks passed (${passed}). Fictional people and bookings; no network.`);
 }
 
