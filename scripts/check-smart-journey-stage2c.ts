@@ -112,9 +112,10 @@ const quiet = () => undefined;
 // These engine tests keep their own (Belfast → Newry) journeys: the pilot is switched on and its area rule is
 // replaced by "anywhere", so they still test matching, pricing and reservations. The real corridor rule is
 // tested in check-smart-journey-pilot.ts.
-// Offer-engine fixtures run on 20 Dec, inside the DEFAULT Christmas surcharge window; those mechanics tests use
-// owner pricing with no special-date surcharges. The premium-date rule itself is tested in the pilot check.
-const NO_PREMIUM = async () => ({ specialDateFares: [], eventVenuePickups: [], christmas: { enabled: false, surchargeRate: 0 } });
+// Offer-engine fixtures run on 20 Dec, inside the DEFAULT Christmas surcharge window. The offer engine reads the
+// owner-pricing defaults here (no settings are stored): their receipts carry version 1, and the Christmas rate applies
+// all day, so the pickups these tests move stay in the same fare period. Surcharge periods are tested end to end in
+// check-smart-journey-surcharge-periods.ts.
 const PILOT_ANYWHERE = () => ({ eligible: true as const, direction: "southbound" as const, from: "test", to: "test" });
 const pilotOn = (kv: KVNamespace) => kv.put("smart-journey:pilot:belfast-dublin:v1", JSON.stringify({ enabled: true }));
 const DAY = "2026-12-20";
@@ -532,7 +533,7 @@ async function main() {
         NOW.getTime(),
       );
     const locate = async () => ({ pickup: { lat: CITY.lat, lng: CITY.lng }, dropoff: { lat: NEWRY.lat, lng: NEWRY.lng } });
-    const deps = { routes: roads, now: () => NOW, locate, corridorEligibility: PILOT_ANYWHERE, ownerPricing: NO_PREMIUM };
+    const deps = { routes: roads, now: () => NOW, locate, corridorEligibility: PILOT_ANYWHERE };
 
     const off = await findSmartJourneyOffer(env as never, await receipt(), deps);
     assert.equal(off.offer, null, "owner switch off: no offer");
@@ -732,7 +733,7 @@ async function main() {
       transferAmountGbp: 60, preserveBfsMinimumPence: false, distanceKm: 50, durationMinutes: 40 } as unknown as QuoteReceiptClaims;
     const token = await signQuoteReceipt(claimsFor, SECRET, NOW.getTime());
     const locate = async () => ({ pickup: { lat: LISBURN.lat, lng: LISBURN.lng }, dropoff: { lat: NEWRY.lat, lng: NEWRY.lng } });
-    const found = await findSmartJourneyOffer(env as never, token, { routes: roads, now: () => NOW, locate, corridorEligibility: PILOT_ANYWHERE, ownerPricing: NO_PREMIUM });
+    const found = await findSmartJourneyOffer(env as never, token, { routes: roads, now: () => NOW, locate, corridorEligibility: PILOT_ANYWHERE });
     assert.ok(found.offer, `offer expected for the partial-route passenger, got ${found.reason}`);
     const rc = (await verifyQuoteReceipt(token, SECRET, NOW.getTime())) as { ok: true; claims: QuoteReceiptClaims };
     const d = await decideSmartJourneyCheckout(env as never, { token: found.offer!.token, receipt: rc.claims, nowMs: NOW.getTime() + 60_000 });
@@ -823,7 +824,7 @@ async function main() {
       const offerFor = async (from: typeof BELFAST, time: string) => {
         const token = await receiptFor(from, time);
         const locate = async () => ({ pickup: { lat: from.lat, lng: from.lng }, dropoff: { lat: NEWRY.lat, lng: NEWRY.lng } });
-        const found = await findSmartJourneyOffer(env as never, token, { routes: roads, now: () => now, locate, corridorEligibility: PILOT_ANYWHERE, ownerPricing: NO_PREMIUM });
+        const found = await findSmartJourneyOffer(env as never, token, { routes: roads, now: () => now, locate, corridorEligibility: PILOT_ANYWHERE });
         return { found, token };
       };
       const decide = async (token: string, offerToken: string) => {
