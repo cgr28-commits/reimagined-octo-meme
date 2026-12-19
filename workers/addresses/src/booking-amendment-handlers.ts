@@ -871,7 +871,7 @@ export async function handleCustomerAmendSchedule(
       return jsonResponse(
         {
           error:
-            "This amendment test fixture cannot create a live SumUp top-up. Reset the fixture for same-fare tests, or use MAT-3817 for payment-difference tests.",
+            "This amendment test fixture cannot create a live SumUp top-up. Reset the fixture for same-fare tests, or use the payment-difference test booking for payment-difference tests.",
           reason: "amendment_test_fixture_no_sumup",
           contactRequired: true,
           review,

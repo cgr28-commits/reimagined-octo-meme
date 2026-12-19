@@ -101,7 +101,7 @@ async function main() {
       bookingLinkSent: "no",
       existingBooking: "no",
       name: "{{name}}",
-      pickup: "26 Lockdown Manor, BT67 0LU (caller also initially said Accolade; address not confirmed)",
+      pickup: "26 Brookdown Manor, BT67 9ZZ (caller also initially said Accolade; address not confirmed)",
       destination: "Dublin Airport",
       quoteId: "{{quoteId}}",
       bookingReference: "",
@@ -112,7 +112,7 @@ async function main() {
     const notice = await phone.decrypt(sent[0]!.body);
     assert.equal(notice.title, "No price given — ring back 07700 900093");
     assert.match(notice.body, /07700 900093/);
-    assert.match(notice.body, /26 Lockdown Manor → Dublin Airport/);
+    assert.match(notice.body, /26 Brookdown Manor → Dublin Airport/);
     assert.match(notice.body, /Why: Caller requested a taxi quote, but repeated address-matching problems/);
     assert.ok(notice.body.length <= 220);
     console.log(`OK  missed quote → owner phone: "${notice.title}" / "${notice.body}"`);
