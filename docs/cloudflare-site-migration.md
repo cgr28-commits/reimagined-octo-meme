@@ -19,29 +19,48 @@ changes DNS, makes the repository private, buys anything or switches production 
 3. Owner check on staging: homepage, a quote, the booking form up to the payment page (**stop before
    paying**: staging uses the live booking API), the dashboard sign-in page and the driver page.
 
-## Stage 2: production host alongside (⛔)
-1. Deploy the same Worker to the **production** account as `matni-site` with `SITE_STAGING` unset,
-   on its workers.dev address only. GitHub Pages keeps serving the live domain.
-2. Run the parity check against it (no auth).
+## Stage 2: production copy alongside (done 19 Dec 2026, prepare-only approval)
+- `site-production-cloudflare.yml` (run on demand) takes the **exact files of the latest GitHub Pages
+  deploy from main** and serves them from `matni-site` in the main account, on its workers.dev address
+  only. That address is owner-only and noindex (the Worker locks every `*.workers.dev` host).
+- Checks on every run: 401 without sign-in; parity with the live site (373 URLs, 0 differences on
+  19 Dec); and `check-cloudflare-copy-browser.mjs`, a desktop + mobile browser run where the browser asks
+  for www.myairporttaxini.co.uk and is answered from the Cloudflare copy, so origin, Google key referrer
+  and API allowed-origin are exactly as after the switch. Real address search and real fares from the live
+  API; booking form reached with fictional details, stopped before payment; owner dashboard, contact page,
+  WhatsApp link, 301s. Every write (bookings, checkout, messages, Ads conversions, fraud events) is
+  blocked and never sent.
 
-## Stage 3: switch the domain (⛔, about 5 minutes, no downtime)
-1. A day before: lower the TTL on `www` and the apex record (if not already proxied by Cloudflare).
-2. Add `www.myairporttaxini.co.uk` (and the apex redirect) as a Custom Domain / route of `matni-site`.
-3. Check straight away: homepage, a transfer page, `/sitemap.xml`, `/robots.txt`, a quote, the booking
-   form, the dashboard, the driver page, the events page. `site-watchdog.yml` keeps checking every 15
-   minutes.
-4. Search Console: inspect the homepage and one transfer page. Watch coverage for 48 hours.
-5. Keep GitHub Pages running and untouched until the repository decision.
+## Stage 3: switch the domain (⛔ Colin's approval)
+The domain's DNS is at **GoDaddy** (`ns63/ns64.domaincontrol.com`). A Worker can only take the domain
+once the zone is on Cloudflare (free plan, no cost).
+1. **Add the zone to Cloudflare (free)** in the main account. Cloudflare imports the DNS records.
+   Compare every record with GoDaddy's export before going further, especially email: MX
+   (`smtp.secureserver.net`, `mailstore1.secureserver.net`), SPF, DKIM/DMARC and any Resend, Google or
+   Titan verification records. All records **DNS only (grey cloud)** to start, `www` still a CNAME to
+   `cgr28-commits.github.io`. At this point nothing changes for customers or email.
+2. **Colin changes the nameservers at GoDaddy** to the two Cloudflare gives. Usually active within an
+   hour or two (can take up to 24 h); the site and email keep working throughout because the records are
+   identical.
+3. **The switch (about 5 minutes):** attach `www.myairporttaxini.co.uk` as a Custom Domain of
+   `matni-site`, plus a redirect from the bare domain to `www` exactly as today. Then remove the
+   workers.dev lock for the real domain only (already automatic: the lock applies to `*.workers.dev`).
+4. Check straight away: the browser check against the real domain, parity, a quote, the booking form,
+   dashboard, driver page, events; `site-watchdog.yml` every 15 minutes; Search Console inspect the
+   homepage and one transfer page; watch coverage for 48 hours.
+5. From the switch on, `deploy-pages.yml` also publishes the same files to `matni-site` on every push to
+   main (added in the switch PR), and GitHub Pages stays deployed as the fallback.
 
 ## Rollback (tested before stage 3)
 | Problem | Action | Time |
 |---|---|---|
-| Anything wrong after the switch | Remove the custom domain / route from `matni-site`, which points `www` back at GitHub Pages (still deployed and unchanged) | Minutes |
+| Anything wrong after the switch | Remove the Custom Domain from `matni-site` and set `www` back to the CNAME `cgr28-commits.github.io` in Cloudflare DNS (GitHub Pages is still deployed and unchanged) | Minutes |
+| Problem with the zone itself (email, a missing record) | Fix the record in Cloudflare; as a last resort Colin sets GoDaddy's nameservers back | Minutes to hours |
 | A page differs | Redeploy `matni-site` from the previous commit (`wrangler rollback`), or roll back as above | Minutes |
 | Staging misbehaves | Nothing to do for customers: staging is a separate account and owner-only | – |
 
-The rollback is rehearsed on staging first: deploy, roll back with `wrangler rollback`, and confirm the
-earlier version answers.
+Rehearsed on staging 19 Dec 2026 (run with `rehearse_rollback`): deployed version B, rolled back to A with
+`wrangler rollback`, A answered again in **9 seconds**, site 200 afterwards.
 
 ## After the switch
 - GitHub Pages stays as the fallback until Colin decides on the repository (private, then a clean new
