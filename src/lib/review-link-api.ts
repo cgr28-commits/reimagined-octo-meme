@@ -10,12 +10,14 @@ import { parseStoredGoogleReviewUrl } from "../../shared/post-journey-requests";
 
 export type ReviewLinkAction = "click" | "reviewed" | "stop";
 
-async function post(path: string, body: unknown): Promise<Record<string, unknown>> {
+async function post(path: string, body: unknown, keepalive = false): Promise<Record<string, unknown>> {
   const response = await fetch(`${resolveWorkerBaseUrl()}${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(body),
     cache: "no-store",
+    // keepalive: the request still completes if the page moves on (to the payment step) straight after.
+    ...(keepalive ? { keepalive: true } : {}),
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   return ((await response.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
@@ -75,22 +77,32 @@ export function fetchReviewNoticeConfig(): Promise<ReviewNoticeConfig | null> {
   return configRequest;
 }
 
-/** What the customer saw and chose on this page. Set by the line itself; read when they confirm a booking. */
-const shownState = { shown: false, noThanks: false };
+/** For checks: forget the remembered answer, as a new page visit would. */
+export function forgetReviewNoticeConfig(): void {
+  configRequest = null;
+}
 
-export function setReviewNoticeState(next: { shown: boolean; noThanks: boolean }): void {
-  shownState.shown = next.shown;
-  shownState.noThanks = next.noThanks;
+/**
+ * What the customer saw and chose on this page, kept per copy of the line (a page can hold more
+ * than one booking form). Set by the line itself; read when they confirm a booking.
+ */
+const shownStates = new Map<string, { shown: boolean; noThanks: boolean }>();
+
+export function setReviewNoticeState(id: string, next: { shown: boolean; noThanks: boolean } | null): void {
+  if (next) shownStates.set(id, next);
+  else shownStates.delete(id);
 }
 
 /**
  * Called when a customer confirms a booking. Records that they were shown the line (and whether
- * they ticked "No thanks"). Does nothing unless the line was actually on their screen. Never
- * throws and never delays the booking.
+ * they ticked "No thanks"). Does nothing unless the line was actually on their screen. A "No
+ * thanks" on any copy of the line counts. Never throws and never delays the booking.
  */
 export function noteReviewNotice(email: string | undefined, mobile: string | undefined): void {
-  if (!reviewNoticeBuildEnabled() || !shownState.shown) return;
-  const body = { email: String(email ?? "").trim(), mobile: String(mobile ?? "").trim(), noThanks: shownState.noThanks };
+  if (!reviewNoticeBuildEnabled()) return;
+  const states = [...shownStates.values()].filter((state) => state.shown);
+  if (!states.length) return;
+  const body = { email: String(email ?? "").trim(), mobile: String(mobile ?? "").trim(), noThanks: states.some((state) => state.noThanks) };
   if (!body.email && !body.mobile) return;
-  void post("/review/notice", body).catch(() => undefined);
+  void post("/review/notice", body, true).catch(() => undefined);
 }

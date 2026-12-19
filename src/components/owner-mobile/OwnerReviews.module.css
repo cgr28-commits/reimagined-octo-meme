@@ -632,3 +632,26 @@
   height: 20px;
   accent-color: #071c38;
 }
+
+/* Edits waiting for Save: a bar that stays at the bottom of the screen (reuses the app's fixed footer). */
+.unsavedBar {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.unsavedBar > button {
+  flex: 0 0 auto;
+  width: auto;
+  padding-left: 18px;
+  padding-right: 18px;
+}
+
+.unsavedText {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--navy);
+}

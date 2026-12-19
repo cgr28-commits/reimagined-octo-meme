@@ -21,6 +21,13 @@ export type ReviewOverview = {
   settings: ReviewSequenceSettings;
   masterEnabled: boolean;
   reviewUrl: string;
+  /** What this screen loaded. Sent back with a save, which is refused if the settings changed elsewhere since. */
+  version: string;
+  /** The website shows the booking-form line. Until it does, the line cannot be switched on and reminders reach no one. */
+  bookingNoticeOnWebsite: boolean;
+  whatsappTemplatesEnabled: boolean;
+  /** The owner's own mobile is saved on the server, so a test WhatsApp has somewhere to go. */
+  testWhatsAppReady: boolean;
   limits: {
     stage1MaxHours: number;
     stage2MinHours: number;
@@ -99,6 +106,13 @@ export type ReviewReportResponse = {
 export type ReviewPendingItem = { id: string; ref?: string; firstName: string; stage: ReviewStageNo; channel: ReviewChannel; dueAt: string };
 export type ReviewSuppression = { key: string; label: string; note: string; at: string };
 
+/** An answer the server refused. `payload` is what it sent back (a refused stale save carries the current settings). */
+export class ReviewApiError extends Error {
+  constructor(message: string, readonly payload: Record<string, unknown>) {
+    super(message);
+  }
+}
+
 async function call<T>(ownerKey: string, path: string, body?: unknown): Promise<T> {
   let response: Response;
   try {
@@ -116,14 +130,16 @@ async function call<T>(ownerKey: string, path: string, body?: unknown): Promise<
     throw new Error("Could not reach the server. Check your connection and try again. Nothing was changed.");
   }
   const payload = (await response.json().catch(() => ({}))) as T & { error?: string };
-  if (!response.ok) throw new Error(payload.error || "Could not reach the server. Nothing was changed.");
+  if (!response.ok) throw new ReviewApiError(payload.error || "Could not reach the server. Nothing was changed.", payload as Record<string, unknown>);
   return payload;
 }
 
 export const reviewApi = {
   overview: (ownerKey: string) => call<ReviewOverview>(ownerKey, ""),
-  save: (ownerKey: string, input: { masterEnabled: boolean; settings: ReviewSequenceSettings; reviewUrl: string }) =>
+  save: (ownerKey: string, input: { version: string; settings: ReviewSequenceSettings; reviewUrl: string }) =>
     call<ReviewOverview & { cancelled: Record<string, number> }>(ownerKey, "/settings", input),
+  /** Review automation on or off. Saved at once; off cancels everything waiting. */
+  setMaster: (ownerKey: string, enabled: boolean) => call<ReviewOverview & { cancelled: number }>(ownerKey, "/master", { enabled }),
   setEngine: (ownerKey: string, engine: "legacy" | "sequence") => call<ReviewOverview & { cancelled?: number }>(ownerKey, "/engine", { engine }),
   emergencyStop: (ownerKey: string) => call<ReviewOverview & { stopped: { sequences: number; messages: number } }>(ownerKey, "/emergency-stop", {}),
   cancelPending: (ownerKey: string) => call<ReviewOverview & { stopped: { sequences: number; messages: number } }>(ownerKey, "/cancel-pending", {}),
@@ -139,7 +155,10 @@ export const reviewApi = {
     ),
   cancelBooking: (ownerKey: string, paymentReference: string, reason: string) =>
     call<{ sequence: ReviewSequenceView | null }>(ownerKey, "/booking/cancel", { paymentReference, reason }),
-  markReviewed: (ownerKey: string, paymentReference: string) => call<{ sequence: ReviewSequenceView | null }>(ownerKey, "/booking/reviewed", { paymentReference }),
+  markReviewed: (ownerKey: string, paymentReference: string, undo = false) =>
+    call<{ sequence: ReviewSequenceView | null }>(ownerKey, "/booking/reviewed", { paymentReference, ...(undo ? { undo: true } : {}) }),
+  /** A customer who opted out asks to get review requests again. The owner confirms on the screen first. */
+  undoOptOut: (ownerKey: string, value: string) => call<{ ok: boolean }>(ownerKey, "/opt-out/undo", { value, confirm: true }),
   suppressions: (ownerKey: string) => call<{ items: ReviewSuppression[] }>(ownerKey, "/suppressions"),
   suppress: (ownerKey: string, value: string, note: string) => call<{ items: ReviewSuppression[] }>(ownerKey, "/suppressions", { value, note }),
   unsuppress: (ownerKey: string, key: string) => call<{ items: ReviewSuppression[] }>(ownerKey, "/suppressions", { remove: true, key }),

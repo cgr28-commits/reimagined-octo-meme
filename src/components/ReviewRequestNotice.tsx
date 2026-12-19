@@ -33,9 +33,9 @@ export default function ReviewRequestNotice() {
   }, []);
 
   useEffect(() => {
-    setReviewNoticeState({ shown: Boolean(config), noThanks });
-    return () => setReviewNoticeState({ shown: false, noThanks: false });
-  }, [config, noThanks]);
+    setReviewNoticeState(sentenceId, { shown: Boolean(config), noThanks });
+    return () => setReviewNoticeState(sentenceId, null);
+  }, [config, noThanks, sentenceId]);
 
   if (!config) return null;
 

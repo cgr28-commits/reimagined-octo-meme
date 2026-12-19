@@ -505,6 +505,17 @@ async function main() {
     assert.equal(report.suspectedAutomatedHits, 1);
     assert.equal(report.pendingNow, 2, "c stage 3 and the earlier booking's stage 3 (not the test booking's two)");
     assert.deepEqual(report.stopped.map((s) => [s.reason, s.count]), [["clicked", 1], ["opted_out", 1]].sort(), "finished is not a cancellation");
+    // Messages that were waiting and were cancelled: a's final email and d's two reminders, counted
+    // when their sequences stopped. (The test booking's and anything outside the period are not.)
+    assert.equal(report.cancelledMessages, 3);
+    // A stage switched off while its sequence carries on has its own cancelled time.
+    const stageOff = summariseReviewSequences(
+      [seq("e", { stages: { 1: st(1, { status: "sent", sentVia: "email", sentAt: "2027-01-11T12:00:00Z" }), 2: st(2, { status: "cancelled", cancelledAt: "2027-01-12T09:00:00Z", skipReason: "stage_off" }), 3: st(3, {}) } })],
+      [],
+      [],
+      { fromMs: utc("2027-01-10T00:00:00Z"), toMs: utc("2027-01-20T00:00:00Z"), costGbp: 0.049 },
+    );
+    assert.deepEqual([stageOff.cancelledMessages, stageOff.pendingNow], [1, 1]);
     assert.deepEqual(report.optOuts, { total: 2, bySource: { email_link: 1, booking_form: 1 } });
     assert.deepEqual(report.deliveryFailures, { permanent: 1, temporary: 1 });
     assert.deepEqual(report.whatsapp, { sent: 2, delivered: 1, costGbp: 0.049, spendGbp: 0.05, costPerClickGbp: 0.05 }, "spend counts delivered messages only");

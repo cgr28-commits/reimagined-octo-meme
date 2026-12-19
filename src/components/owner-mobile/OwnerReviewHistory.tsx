@@ -179,6 +179,7 @@ export default function OwnerReviewHistory({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [cancelling, setCancelling] = useState(false);
+  const [marking, setMarking] = useState(false);
   const [reason, setReason] = useState("");
 
   useEffect(() => {
@@ -225,6 +226,9 @@ export default function OwnerReviewHistory({
 
   if (!history || (!history.sequence && !history.noStart)) return null;
   const { sequence, noStart } = history;
+  // "Mark as reviewed" was pressed here by the owner, and has not been taken back since.
+  const lastEvent = (text: string) => (sequence ? sequence.events.map((e) => e.text).lastIndexOf(text) : -1);
+  const markedByOwner = lastEvent("Marked as reviewed by you") > lastEvent("\"Reviewed\" mark removed by you");
 
   const body = sequence ? (
     <>
@@ -250,8 +254,57 @@ export default function OwnerReviewHistory({
       {!sequence.noticeShown && sequence.status === "active" ? (
         <p className={r.small}>Reminders are off for this customer: they were not shown the review line on the booking form.</p>
       ) : null}
+      {markedByOwner ? (
+        <div className={`${r.note} ${r.noteGrey}`} data-review-marked>
+          You marked this customer as having left a review, so they are not asked again. If that was a mistake, removing the mark lets them be asked after a later booking.
+          <br />
+          <button
+            type="button"
+            className={styles.linkButton}
+            style={{ minHeight: 44, padding: 0 }}
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                const out = await reviewApi.markReviewed(ownerKey, sequence.id, true);
+                apply(out.sequence, "Mark removed");
+              })
+            }
+            data-review-unmark
+          >
+            Marked by mistake? Remove the mark
+          </button>
+        </div>
+      ) : null}
       {error ? <p className={`${r.note} ${r.noteRed}`}>{error}</p> : null}
-      {cancelling ? (
+      {marking ? (
+        <div style={{ display: "grid", gap: 8 }} data-review-mark-confirm>
+          <p className={r.label} style={{ marginBottom: 0 }}>
+            Has this customer told you they left a review?
+          </p>
+          <p className={r.small}>They get no more review messages, for this booking or later ones. Messages still waiting are cancelled for good.</p>
+          <div className={r.pair}>
+            <button type="button" className={styles.secondaryButton} style={{ minHeight: 48 }} disabled={busy} onClick={() => setMarking(false)}>
+              Not now
+            </button>
+            <button
+              type="button"
+              className={styles.primaryButton}
+              style={{ minHeight: 48 }}
+              disabled={busy}
+              onClick={() =>
+                run(async () => {
+                  const out = await reviewApi.markReviewed(ownerKey, sequence.id);
+                  setMarking(false);
+                  apply(out.sequence, "Marked as reviewed");
+                })
+              }
+              data-review-mark-yes
+            >
+              Yes, mark it
+            </button>
+          </div>
+        </div>
+      ) : cancelling ? (
         <div style={{ display: "grid", gap: 4 }} data-review-cancel-reasons>
           <p className={r.label} style={{ marginBottom: 0 }}>
             Why are you cancelling the remaining messages?
@@ -275,7 +328,7 @@ export default function OwnerReviewHistory({
                 run(async () => {
                   const out = await reviewApi.cancelBooking(ownerKey, sequence.id, reason);
                   setCancelling(false);
-                  apply(out.sequence, "Remaining review messages cancelled");
+                  apply(out.sequence, "Messages cancelled");
                 })
               }
             >
@@ -289,13 +342,8 @@ export default function OwnerReviewHistory({
             type="button"
             className={styles.secondaryButton}
             style={{ minHeight: 48 }}
-            disabled={busy || sequence.endReason === "already_reviewed"}
-            onClick={() =>
-              run(async () => {
-                const out = await reviewApi.markReviewed(ownerKey, sequence.id);
-                apply(out.sequence, "Marked as reviewed. No more review messages for this customer");
-              })
-            }
+            disabled={busy || markedByOwner || (sequence.endReason === "already_reviewed" && lastEvent("\"Reviewed\" mark removed by you") < 0)}
+            onClick={() => setMarking(true)}
             data-review-mark-reviewed
           >
             Mark as reviewed

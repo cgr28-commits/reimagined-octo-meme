@@ -5,26 +5,28 @@
  * Run: npx tsx scripts/check-review-sequence-site.ts
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_GOOGLE_REVIEW_URL } from "../shared/google-business-profile";
 import { REVIEW_NOTICE_OPT_OUT_LABEL, REVIEW_NOTICE_TEXT, defaultReviewSequenceSettings } from "../shared/review-sequence";
+import { shouldHidePublicSalesWidgets } from "../src/lib/owner-portal";
 import {
   confirmReviewLinkChoice,
   fetchReviewNoticeConfig,
+  forgetReviewNoticeConfig,
   noteReviewNotice,
   recordReviewLinkClick,
   reviewNoticeBuildEnabled,
   safeGoogleReviewUrl,
   setReviewNoticeState,
 } from "../src/lib/review-link-api";
-import { reviewApi } from "../src/lib/review-sequence-api";
+import { ReviewApiError, reviewApi } from "../src/lib/review-sequence-api";
 import { REVIEW_REMINDER_HEADER_URL, reviewReminderTemplateDefinition } from "../workers/addresses/src/review-sequence";
 
 const root = process.cwd();
 const read = (rel: string) => readFileSync(join(root, rel), "utf8");
 
-type Call = { url: string; method: string; headers: Record<string, string>; body: unknown };
+type Call = { url: string; method: string; headers: Record<string, string>; body: unknown; keepalive: boolean };
 let calls: Call[] = [];
 let answer: (call: Call) => Response | Promise<Response> = () => new Response("{}", { status: 200 });
 const realFetch = globalThis.fetch;
@@ -34,6 +36,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     method: init?.method ?? "GET",
     headers: Object.fromEntries(new Headers(init?.headers).entries()),
     body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+    keepalive: init?.keepalive === true,
   };
   calls.push(call);
   return answer(call);
@@ -58,11 +61,11 @@ async function main() {
     assert.equal(reviewNoticeBuildEnabled(), false);
     assert.equal(await fetchReviewNoticeConfig(), null);
     // Even if something marked the line as shown, a booking records nothing.
-    setReviewNoticeState({ shown: true, noThanks: true });
+    setReviewNoticeState("form", { shown: true, noThanks: true });
     noteReviewNotice("sarah@example.com", "07700 900123");
     await settle();
     assert.equal(calls.length, 0, "no request leaves the page");
-    setReviewNoticeState({ shown: false, noThanks: false });
+    setReviewNoticeState("form", null);
     for (const value of ["0", "true", "yes", " 1"]) {
       process.env.NEXT_PUBLIC_REVIEW_NOTICE = value;
       assert.equal(reviewNoticeBuildEnabled(), false, `"${value}" does not switch it on`);
@@ -82,25 +85,44 @@ async function main() {
     assert.equal(calls[0].url, "https://worker.example/review/config");
     assert.equal(calls[0].method, "GET");
     assert.equal(calls[0].body, undefined, "nothing about the visitor is sent");
+    // The owner has the line off (or the website gate is closed), the answer is damaged, or the
+    // server cannot be reached: no line.
+    for (const reply of [
+      () => json({ notice: false, text: REVIEW_NOTICE_TEXT, optOutLabel: REVIEW_NOTICE_OPT_OUT_LABEL }),
+      () => json({ notice: true }),
+      () => json({ notice: "yes", text: REVIEW_NOTICE_TEXT, optOutLabel: REVIEW_NOTICE_OPT_OUT_LABEL }),
+      () => json({ error: "no" }, 500),
+      () => new Response("not json", { status: 200 }),
+      () => {
+        throw new Error("offline");
+      },
+    ]) {
+      forgetReviewNoticeConfig();
+      answer = reply as typeof answer;
+      assert.equal(await fetchReviewNoticeConfig(), null);
+    }
+    forgetReviewNoticeConfig();
+    delete process.env.NEXT_PUBLIC_REVIEW_NOTICE;
   });
 
   await ok("W3 a booking records what the customer saw, and never holds the booking up", async () => {
     process.env.NEXT_PUBLIC_REVIEW_NOTICE = "1";
     // Line not on screen (owner has it off, or the form never reached that step): nothing.
-    setReviewNoticeState({ shown: false, noThanks: false });
+    setReviewNoticeState("form", { shown: false, noThanks: false });
     noteReviewNotice("sarah@example.com", "07700 900123");
     await settle();
     assert.equal(calls.length, 0);
     // Shown, box left alone.
-    setReviewNoticeState({ shown: true, noThanks: false });
+    setReviewNoticeState("form", { shown: true, noThanks: false });
     noteReviewNotice(" sarah@example.com ", " 07700 900123 ");
     await settle();
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, "https://worker.example/review/notice");
     assert.equal(calls[0].method, "POST");
     assert.deepEqual(calls[0].body, { email: "sarah@example.com", mobile: "07700 900123", noThanks: false });
+    assert.equal(calls[0].keepalive, true, "still completes if the page moves on to payment straight away");
     // Shown, "No thanks" ticked.
-    setReviewNoticeState({ shown: true, noThanks: true });
+    setReviewNoticeState("form", { shown: true, noThanks: true });
     noteReviewNotice("sarah@example.com", undefined);
     await settle();
     assert.deepEqual(calls[1].body, { email: "sarah@example.com", mobile: "", noThanks: true });
@@ -117,7 +139,23 @@ async function main() {
     answer = () => json({ error: "no" }, 500);
     assert.doesNotThrow(() => noteReviewNotice("sarah@example.com", ""));
     await settle();
-    setReviewNoticeState({ shown: false, noThanks: false });
+    // Two copies of the line on one page (two booking forms): a "No thanks" on either one counts,
+    // and one copy leaving the page does not wipe what the other one shows.
+    calls = [];
+    answer = () => json({});
+    setReviewNoticeState("form", { shown: true, noThanks: false });
+    setReviewNoticeState("second-form", { shown: true, noThanks: true });
+    noteReviewNotice("sarah@example.com", "");
+    await settle();
+    assert.equal((calls[0].body as { noThanks: boolean }).noThanks, true);
+    setReviewNoticeState("second-form", null);
+    noteReviewNotice("sarah@example.com", "");
+    await settle();
+    assert.deepEqual([calls.length, (calls[1].body as { noThanks: boolean }).noThanks], [2, false]);
+    setReviewNoticeState("form", null);
+    noteReviewNotice("sarah@example.com", "");
+    await settle();
+    assert.equal(calls.length, 2, "nothing once no copy of the line is on the page");
     delete process.env.NEXT_PUBLIC_REVIEW_NOTICE;
   });
 
@@ -173,6 +211,24 @@ async function main() {
     for (const call of calls) assert.equal(call.headers["x-owner-key"], "key-123");
     answer = () => json({ error: "The banner picture is not on the website yet. Nothing was sent to Meta." }, 502);
     await assert.rejects(() => reviewApi.submitTemplate("key-123"), /banner picture is not on the website yet/);
+    // A save carries the version the screen loaded, never the master switch (which has its own action).
+    calls = [];
+    answer = () => json({ ok: true });
+    const settings = defaultReviewSequenceSettings();
+    await reviewApi.save("key-123", { version: "v1", settings, reviewUrl: DEFAULT_GOOGLE_REVIEW_URL });
+    assert.deepEqual(Object.keys(calls[0].body as object).sort(), ["reviewUrl", "settings", "version"]);
+    await reviewApi.setMaster("key-123", false);
+    assert.deepEqual([calls[1].url, calls[1].body], ["https://worker.example/owner/review-sequence/master", { enabled: false }]);
+    await reviewApi.markReviewed("key-123", "SAMPLE-1");
+    await reviewApi.markReviewed("key-123", "SAMPLE-1", true);
+    assert.deepEqual([calls[2].body, calls[3].body], [{ paymentReference: "SAMPLE-1" }, { paymentReference: "SAMPLE-1", undo: true }]);
+    await reviewApi.undoOptOut("key-123", "sarah@example.com");
+    assert.deepEqual([calls[4].url, calls[4].body], ["https://worker.example/owner/review-sequence/opt-out/undo", { value: "sarah@example.com", confirm: true }]);
+    // A save refused because the settings changed elsewhere carries them back, for the screen to show.
+    answer = () => json({ ok: false, stale: true, error: "These settings were changed somewhere else", settings, version: "v2" }, 409);
+    const refused = await reviewApi.save("key-123", { version: "v1", settings, reviewUrl: "" }).catch((e) => e);
+    assert.ok(refused instanceof ReviewApiError);
+    assert.deepEqual([refused.payload.stale, refused.payload.version, refused.message], [true, "v2", "These settings were changed somewhere else"]);
     // The server's own message is shown; a dropped connection says nothing was changed.
     answer = () => json({ error: "The first reminder has not had go-live approval yet." }, 409);
     await assert.rejects(() => reviewApi.setEngine("key-123", "sequence"), /has not had go-live approval yet/);
@@ -184,9 +240,19 @@ async function main() {
 
   await ok("W7 what the owner has and has not approved (go-live 19 Dec 2026)", () => {
     // 1. NOT approved yet: the booking-form line and its privacy paragraph. One build switch, not set by the deploy.
-    for (const workflow of [".github/workflows/deploy-pages.yml", ".github/workflows/checks.yml"]) {
-      if (existsSync(join(root, workflow))) assert.ok(!read(workflow).includes("NEXT_PUBLIC_REVIEW_NOTICE"), `${workflow} must not switch the booking-form line on without the owner's approval`);
+    //    Every workflow, the build configuration, the scripts and any environment file kept in the repo.
+    const workflows = readdirSync(join(root, ".github/workflows")).filter((name) => /\.ya?ml$/.test(name)).map((name) => `.github/workflows/${name}`);
+    assert.ok(workflows.includes(".github/workflows/deploy-pages.yml") && workflows.includes(".github/workflows/deploy-worker.yml"));
+    const envFiles = readdirSync(root).filter((name) => /^\.env/.test(name));
+    for (const file of [...workflows, "package.json", ...["next.config.ts", "next.config.mjs", "next.config.js"].filter((name) => existsSync(join(root, name))), ...envFiles]) {
+      assert.ok(!read(file).includes("NEXT_PUBLIC_REVIEW_NOTICE"), `${file} must not switch the booking-form line on without the owner's approval`);
+      assert.ok(!read(file).includes("REVIEW_NOTICE_SITE_LIVE"), `${file} must not tell the Worker the line is on the website`);
     }
+    //    The Worker's side of the same switch: mentioned in wrangler.toml only as a commented-out line.
+    const wrangler = read("workers/addresses/wrangler.toml");
+    assert.ok(wrangler.includes("# REVIEW_NOTICE_SITE_LIVE"), "documented");
+    assert.ok(!/^\s*REVIEW_NOTICE_SITE_LIVE\s*=/m.test(wrangler), "and not set");
+    assert.match(read("workers/addresses/src/review-sequence-routes.ts"), /reviewNoticeOnWebsite\(env\) && settings\.bookingNotice\.enabled/, "the public answer needs both the website and the owner's switch");
     const notice = read("src/components/ReviewRequestNotice.tsx");
     assert.match(notice, /if \(!reviewNoticeBuildEnabled\(\)\) return;/, "the line asks nothing unless built in");
     assert.match(notice, /if \(!config\) return null;/, "and shows nothing unless the owner has it on");
@@ -221,6 +287,20 @@ async function main() {
     assert.match(client, /replaceState/, "the random code is taken off the address bar");
     assert.match(client, /window\.location\.replace\(/, "the review page is not left in the browser's history");
     assert.ok(!client.includes("data-customer-standalone"), "no site-wide standalone overrides");
+    // The first thing drawn is the same for every link, so someone who tapped "Stop review
+    // reminders" never sees "Taking you to Google". With no link details, nothing opens by itself.
+    assert.match(client, /useState<View>\(\{ kind: "loading" \}\)/);
+    assert.match(client, /if \(!link\.token\) \{\s*setView\(\{ kind: "plain" \}\);\s*return;/);
+    assert.match(client, /sessionStorage/, "a refresh keeps the customer's choice");
+    // No offer, pop-up video or floating sales button on this page: a discount beside a review
+    // request reads as a reward for reviewing.
+    for (const path of ["/review", "/review/"]) assert.equal(shouldHidePublicSalesWidgets(path), true, path);
+    assert.equal(shouldHidePublicSalesWidgets("/reviews"), false, "the public reviews page is not affected");
+    assert.match(read("src/components/PromoPopup.tsx"), /export function promoExcludedPath[\s\S]{0,200}if \(shouldHidePublicSalesWidgets\(path\)\) return true;/, "the 10% pop-up");
+    assert.match(read("src/components/ChristmasWelcome.tsx"), /const excluded = promoExcludedPath\(pathname\);/, "the Christmas welcome video");
+    for (const widget of ["src/components/QuoteAssistant.tsx", "src/components/WhatsAppQrLauncher.tsx"]) {
+      assert.match(read(widget), /if \(shouldHidePublicSalesWidgets\(pathname\)\) return null;/, widget);
+    }
   });
 
   await ok("W9 both booking forms carry the line beside the marketing tick box", () => {
@@ -262,6 +342,33 @@ async function main() {
     for (const rel of ["src/components/owner-mobile/OwnerReviews.module.css", "src/app/review/ReviewLinkClient.tsx", "src/components/ReviewRequestNotice.tsx"]) {
       assert.ok(!/#45d704/i.test(read(rel)), `${rel} does not use the old green`);
     }
+  });
+
+  await ok("W12 the dashboard screen: what saves at once, what waits for Save, and what is never lost", () => {
+    const screen = read("src/components/owner-mobile/OwnerReviewsScreen.tsx");
+    // Review automation is not an edit waiting for Save: it has its own action.
+    assert.match(screen, /type Draft = \{ reviewUrl: string; settings: ReviewSequenceSettings \};/);
+    assert.match(screen, /<Toggle checked=\{overview\.masterEnabled\} label="Review automation" disabled=\{busy\} onChange=\{setMaster\} \/>/);
+    // A save carries the version the screen loaded.
+    assert.match(screen, /reviewApi\.save\(ownerKey, \{ version: overview\.version, settings: draft\.settings, reviewUrl: draft\.reviewUrl \}\)/);
+    // Edits waiting for Save are visible wherever the screen is scrolled to, and leaving asks first.
+    assert.match(screen, /data-review-unsaved-bar/);
+    assert.match(screen, /<Header onBack=\{leave\}/);
+    assert.match(screen, /beforeunload/);
+    // The buttons that act at once keep any edits still waiting for Save.
+    for (const action of ["setMaster(ownerKey, enabled)", "emergencyStop(ownerKey)", "cancelPending(ownerKey)", "submitTemplate(ownerKey)", 'setEngine(ownerKey, "legacy")', 'setEngine(ownerKey, "sequence")']) {
+      const at = screen.indexOf(`reviewApi.${action}`);
+      assert.ok(at > 0, action);
+      assert.match(screen.slice(at - 40, at + 160), /acceptKeepingEdits\(/, `${action} keeps unsaved edits`);
+    }
+    // The screen never claims a reminder will send while the booking-form line is not live.
+    assert.match(screen, /const noticeActive = noticeOnWebsite && overview\.settings\.bookingNotice\.enabled;/);
+    assert.match(screen, /On, but cannot send yet/);
+    // The build flag is not read here: the server says whether the website shows the line.
+    assert.ok(!screen.includes("NEXT_PUBLIC_REVIEW_NOTICE"));
+    const history = read("src/components/owner-mobile/OwnerReviewHistory.tsx");
+    assert.match(history, /data-review-mark-confirm/, "Mark as reviewed asks first");
+    assert.match(history, /data-review-unmark/, "and can be taken back");
   });
 
   globalThis.fetch = realFetch;
