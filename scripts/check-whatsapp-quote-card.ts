@@ -296,6 +296,21 @@ async function main() {
     assert.equal(whatsAppQuoteCardEnabledFor({ WHATSAPP_QUOTE_CARD: "on" }, "447700900103"), true);
   });
 
+  await check("test mode with a missing, empty or malformed test number stays off for everyone (owner rule, 19 Dec)", () => {
+    for (const numbers of [undefined, "", " , ", "abc", "0", "07700", "+44", "12345"]) {
+      const env = { WHATSAPP_QUOTE_CARD: "test", WHATSAPP_QUOTE_CARD_TEST_NUMBERS: numbers };
+      for (const phone of ["447700900101", "", "0", "44"]) assert.equal(whatsAppQuoteCardEnabledFor(env, phone), false, `${numbers} / ${phone}`);
+    }
+  });
+
+  await check("production config: test mode only, never on for everyone; the test number is a secret, not in the repo", () => {
+    const toml = fs.readFileSync(path.join(process.cwd(), "workers/addresses/wrangler.toml"), "utf8");
+    const top = toml.split(/^\[env\./m)[0];
+    const mode = top.match(/^WHATSAPP_QUOTE_CARD\s*=\s*"([^"]*)"/m)?.[1];
+    assert.ok(mode === undefined || mode === "test" || mode === "off", `WHATSAPP_QUOTE_CARD is "${mode}"`);
+    assert.doesNotMatch(top, /^WHATSAPP_QUOTE_CARD_TEST_NUMBERS\s*=/m, "the owner's number must never be written in the public repo");
+  });
+
   await check("wired into the assistant behind the switch, with the no-duplicate rule in place", () => {
     const handlers = fs.readFileSync(path.join(process.cwd(), "workers/addresses/src/whatsapp-handlers.ts"), "utf8");
     assert.match(handlers, /if \(!availability\.requestOnly && whatsAppQuoteCardEnabledFor\(env, phone\)\)/);
@@ -308,7 +323,8 @@ async function main() {
     assert.match(runner, /processWhatsAppWebhook\(JSON\.parse\(raw\), this\.env, \{ insideReplyRunner: true \}\)/);
     assert.match(handlers, /const work = processWhatsAppWebhook\(payload, env\)\.catch/, "the webhook's own request never asks for a picture");
     const wrangler = fs.readFileSync(path.join(process.cwd(), "workers/addresses/wrangler.toml"), "utf8");
-    assert.doesNotMatch(wrangler, /WHATSAPP_QUOTE_CARD\s*=\s*"(on|test)"/, "not switched on in configuration");
+    // Owner approval 19 Dec 2026: test mode for his own number is allowed; "on" for everyone is not.
+    assert.doesNotMatch(wrangler, /WHATSAPP_QUOTE_CARD\s*=\s*"on"/, "not switched on for everyone in configuration");
   });
 
   await check("place names with accents and punctuation have glyphs in both weights", () => {

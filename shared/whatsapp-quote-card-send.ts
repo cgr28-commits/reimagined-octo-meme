@@ -45,11 +45,15 @@ export function whatsAppQuoteCardEnabledFor(env: WhatsAppQuoteCardEnv, phone: st
   if (mode !== "test") return false;
   // "07700 900101", "+44 7700 900101" and "447700900101" are the same phone.
   const canonical = (value: string) => normalizeWhatsAppNumber(value).replace(/^0(?=7)/, "44");
+  // Only a complete international mobile number counts (10–15 digits). A missing, empty or malformed
+  // test number keeps picture quotations off for everyone (owner rule, 19 Dec 2026).
+  const valid = (value: string) => /^[1-9]\d{9,14}$/.test(value);
   const target = canonical(phone);
+  if (!valid(target)) return false;
   return (env.WHATSAPP_QUOTE_CARD_TEST_NUMBERS ?? "")
     .split(",")
     .map(canonical)
-    .filter(Boolean)
+    .filter(valid)
     .includes(target);
 }
 
