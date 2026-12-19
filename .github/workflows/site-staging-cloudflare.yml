@@ -86,5 +86,14 @@ jobs:
         env:
           PARITY_AUTH: owner:${{ secrets.STAGING_OWNER_ACCESS_KEY }}
         run: |
+          set -o pipefail
+          # A freshly saved secret can take a little while to reach every Cloudflare location:
+          # wait until the owner sign-in works before comparing, so a delay isn't read as a difference.
+          for attempt in $(seq 1 24); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -u "$PARITY_AUTH" "${{ steps.deploy.outputs.url }}/")
+            [ "$code" = "200" ] && break
+            sleep 5
+          done
+          echo "Owner sign-in on staging answers $code"
           node scripts/check-hosting-parity.mjs --live https://www.myairporttaxini.co.uk --candidate "${{ steps.deploy.outputs.url }}" | tee parity.txt
           { echo '```'; cat parity.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
