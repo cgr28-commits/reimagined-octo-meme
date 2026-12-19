@@ -80,6 +80,13 @@ class_name = "BookingReservations"
 name = "SOCIAL_CENTRE"
 class_name = "SocialCentre"
 
+# Google review sequence (owner brief, 19 Dec 2026): sequence records, due index, click tokens and the
+# per-customer stop list, one instance. Additive: creates the new class only. Nothing uses it until the
+# owner switches the sequence on in the dashboard (default: today's single review request, unchanged).
+[[durable_objects.bindings]]
+name = "REVIEW_SEQUENCES"
+class_name = "ReviewSequences"
+
 [[migrations]]
 tag = "v1-refund-coordinator"
 new_sqlite_classes = ["RefundCoordinator"]
@@ -132,6 +139,11 @@ new_sqlite_classes = ["BookingReservations"]
 [[migrations]]
 tag = "v11-social-centre"
 new_sqlite_classes = ["SocialCentre"]
+
+# Google review sequence (additive, new class only). Take the next free tag if another PR merges first.
+[[migrations]]
+tag = "v12-review-sequences"
+new_sqlite_classes = ["ReviewSequences"]
 
 [build]
 command = "node ../../scripts/sync-worker-shared.mjs && npm run typecheck"
@@ -256,7 +268,10 @@ SOCIAL_INSTAGRAM_USERNAME = "myairporttaxini"
 # guest_wifi_invite (owner approval 13 Dec 2026): the complimentary guest Wi-Fi invitation, a service
 # email about the current journey. Sends only when Tap & Scan has Guest Wi-Fi AND the invitation on,
 # for the owner's selected driver profile, rechecked before sending. Remove it to stop new ones.
-EMAIL_CENTRE_LIVE_TYPES = "golf_ack,business_class_ack,event_ack,google_review,short_notice_received,quote_saved,short_notice_payment,short_notice_alternative,personal_quote,inbound_ack,golf_quotation,business_class_quotation,golf_quotation_expired,business_class_quotation_expired,quote_followup,paid_confirmation,journey_reminder,driver_details,driver_on_the_way,driver_arrived,airport_collection,cancellation_confirmation,refund_confirmation,golf_cancellation,updated_confirmation,golf_booking_confirmation,business_class_booking_confirmation,card_balance,short_notice_declined,event_quotation,event_confirmation,guest_wifi_invite"
+# review_initial + review_reminder + review_final (owner brief 19 Dec 2026): the staged Google review
+# sequence. Listed so the owner can switch the sequence on from the dashboard; none is ever sent while
+# the sequence is off (the default), and the two reminders have their own switches (off by default).
+EMAIL_CENTRE_LIVE_TYPES = "golf_ack,business_class_ack,event_ack,google_review,short_notice_received,quote_saved,short_notice_payment,short_notice_alternative,personal_quote,inbound_ack,golf_quotation,business_class_quotation,golf_quotation_expired,business_class_quotation_expired,quote_followup,paid_confirmation,journey_reminder,driver_details,driver_on_the_way,driver_arrived,airport_collection,cancellation_confirmation,refund_confirmation,golf_cancellation,updated_confirmation,golf_booking_confirmation,business_class_booking_confirmation,card_balance,short_notice_declined,event_quotation,event_confirmation,guest_wifi_invite,review_initial,review_reminder,review_final"
 # Public Events page list (/events/public) without the bespoke request forms (owner, 15 Nov 2026).
 EVENTS_HUB_PUBLIC = "1"
 # Phone receptionist: allow Send Booking Link + Provisional Booking on live Fonio tools.

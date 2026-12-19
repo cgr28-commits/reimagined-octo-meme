@@ -1,4 +1,6 @@
-import { sendReviewRequestWhatsApp } from "./whatsapp-templates";
+import { sendReviewRequestWhatsApp, whatsAppRecipient } from "./whatsapp-templates";
+import { whatsAppCustomerOptedOut } from "./tap-wifi-invite";
+import { reviewRequestsBlockedForCustomer } from "./review-sequence";
 import { buildGoogleReviewRequestEmail } from "../shared/booking-notifications";
 import { resolveGoogleReviewUrl } from "../shared/business-links";
 import { corsHeaders } from "../shared/google-places";
@@ -390,6 +392,11 @@ async function maybeProcessReviewRequest(
   if (reviewSendGuard(job) === "already_sent") {
     return "not_eligible";
   }
+  // Completed while the staged review sequence was on: that sequence owns this journey's
+  // requests, even if it has since been switched off. Never sent from here as well.
+  if (job.reviewSequenceAt?.trim()) {
+    return "not_eligible";
+  }
   // Golf bookings: one automatic review request, after the final journey only.
   if (job.golfJourney && job.golfJourney.number !== job.golfJourney.of) {
     return "not_eligible";
@@ -435,6 +442,13 @@ async function maybeProcessReviewRequest(
     return beforeScheduled ? "not_eligible" : "scheduled";
   }
 
+  // The customer said no to review requests (booking-form line, a stop link, STOP, or the owner's
+  // suppression). Checked only now, when a request is really about to go, and reads nothing until
+  // the booking-form line or the staged sequence has ever been switched on.
+  if (await reviewRequestsBlockedForCustomer(env, current.customerEmail, current.customerMobile)) {
+    return "not_eligible";
+  }
+
   // Duplicate-send lock. Read the newest saved copy, refuse if it was sent or already claimed,
   // then save a claim BEFORE anything is handed to WhatsApp or the mail provider. If the worker
   // stops after sending but before saving "sent", the claim stays and the job is never retried.
@@ -449,12 +463,15 @@ async function maybeProcessReviewRequest(
   await saveTrackingJob(env.TRACKING_STORE!, current);
 
   // WhatsApp review request (approved template only; once per job, even if the email retries).
-  await sendReviewRequestWhatsApp(env, {
-    jobKey: current.token,
-    customerName: current.customerName,
-    mobile: current.customerMobile,
-    tripDate: current.tripDate,
-  });
+  // Not sent to a number that replied STOP (the marker the guest Wi-Fi invitation already honours).
+  if (!(await whatsAppCustomerOptedOut(env.TRACKING_STORE!, whatsAppRecipient(current.customerMobile)))) {
+    await sendReviewRequestWhatsApp(env, {
+      jobKey: current.token,
+      customerName: current.customerName,
+      mobile: current.customerMobile,
+      tripDate: current.tripDate,
+    });
+  }
 
   const recipient = await resolveReviewRequestRecipient(env.TRACKING_STORE!, current);
   if (!recipient) {

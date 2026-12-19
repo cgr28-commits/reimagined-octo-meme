@@ -171,8 +171,15 @@ function hhmm(value: unknown, fallback: string): string {
   return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
 }
 
+/** A number, or a numeric string. A blank or missing value is NaN, never 0. */
+function numberOf(value: unknown): number {
+  if (typeof value === "number") return value;
+  if (typeof value !== "string" || !value.trim()) return NaN;
+  return Number(value.trim());
+}
+
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
-  const n = typeof value === "number" ? value : Number(String(value ?? "").trim());
+  const n = numberOf(value);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
 }
@@ -329,7 +336,7 @@ export function parseReviewSequenceSettingsInput(raw: unknown, previous: ReviewS
     const label = REVIEW_STAGE_LABELS[n];
     if (typeof s.enabled !== "boolean") errors.push(`${label}: choose on or off.`);
     if (s.channel !== "email" && s.channel !== "whatsapp") errors.push(`${label}: choose Email or WhatsApp.`);
-    const hours = typeof s.delayHours === "number" ? s.delayHours : Number(String(s.delayHours ?? "").trim());
+    const hours = numberOf(s.delayHours);
     const [min, max] =
       n === 1 ? [0, REVIEW_LIMITS.stage1MaxHours] : n === 2 ? [REVIEW_LIMITS.stage2MinHours, REVIEW_LIMITS.stage2MaxHours] : [REVIEW_LIMITS.stage3MinHours, REVIEW_LIMITS.stage3MaxHours];
     if (!Number.isFinite(hours) || hours < min || hours > max) {
@@ -349,7 +356,7 @@ export function parseReviewSequenceSettingsInput(raw: unknown, previous: ReviewS
     if (stages[3].delayHours < stages[2].delayHours + gap) errors.push("The final reminder must be at least a day after the first reminder.");
   }
   if (typeof body.whatsappEmailFallback !== "boolean") errors.push("Email fallback: choose on or off.");
-  const cooldown = typeof body.cooldownDays === "number" ? body.cooldownDays : Number(String(body.cooldownDays ?? "").trim());
+  const cooldown = numberOf(body.cooldownDays);
   if (!Number.isInteger(cooldown) || cooldown < 0 || cooldown > REVIEW_LIMITS.cooldownMaxDays) {
     errors.push(`The repeat-customer cooldown must be between 0 and ${REVIEW_LIMITS.cooldownMaxDays} days.`);
   }
@@ -357,7 +364,7 @@ export function parseReviewSequenceSettingsInput(raw: unknown, previous: ReviewS
   const until = hhmm(body.sendUntil, "");
   if (!from || !until) errors.push("Enter the sending hours as HH:MM, for example 09:00 and 20:00.");
   else if ((wallClockMinutes(until) ?? 0) - (wallClockMinutes(from) ?? 0) < 60) errors.push("The latest sending time must be at least an hour after the earliest.");
-  const cost = typeof body.whatsappCostGbp === "number" ? body.whatsappCostGbp : Number(String(body.whatsappCostGbp ?? "").trim());
+  const cost = numberOf(body.whatsappCostGbp);
   if (!Number.isFinite(cost) || cost < 0 || cost > 1) errors.push("The WhatsApp cost per message must be between £0 and £1.");
   const notice = body.bookingNotice && typeof body.bookingNotice === "object" ? (body.bookingNotice as Record<string, unknown>) : null;
   if (!notice || typeof notice.enabled !== "boolean") errors.push("Booking-form line: choose on or off.");
@@ -536,13 +543,15 @@ export const REVIEW_STOP_LABELS: Record<ReviewStopReason, string> = {
   finished: "All messages sent",
 };
 
-export type ReviewOptOutSource = "email_link" | "whatsapp_stop" | "booking_form" | "marketing_unsubscribe" | "owner";
+export type ReviewOptOutSource = "email_link" | "whatsapp_stop" | "booking_form" | "marketing_unsubscribe" | "spam_complaint" | "owner";
 
 export type ReviewSequenceRecord = {
   /** One per booking: the booking's payment reference when it has one, else the journey token. */
   id: string;
   /** Booking reference for the owner's screens. Never placed in a link. */
   ref?: string;
+  /** Payment reference of the paid booking, re-read before every send (cancelled or refunded?). */
+  payRef?: string;
   /** Journey (tracking) tokens of the booking, the final journey first. */
   tokens: string[];
   createdAt: string;
@@ -666,6 +675,8 @@ export type ReviewContactFacts = {
   lastSequenceAt: string | null;
   /** Last review message sent to them (any booking). */
   lastMessageAt: string | null;
+  /** Last review reminder sent to them on WhatsApp. */
+  lastWhatsAppAt: string | null;
   /** They said they already left a review. */
   reviewedAt: string | null;
   /** They asked for no review messages. */
@@ -679,7 +690,7 @@ export type ReviewContactFacts = {
 };
 
 export function emptyReviewContactFacts(): ReviewContactFacts {
-  return { lastSequenceAt: null, lastMessageAt: null, reviewedAt: null, optedOutAt: null, suppressedAt: null, noticeShownAt: null, emailFailedAt: null, whatsappFailedAt: null };
+  return { lastSequenceAt: null, lastMessageAt: null, lastWhatsAppAt: null, reviewedAt: null, optedOutAt: null, suppressedAt: null, noticeShownAt: null, emailFailedAt: null, whatsappFailedAt: null };
 }
 
 // ---------------------------------------------------------------------------
@@ -1028,11 +1039,21 @@ export const REVIEW_REMINDER_BUTTON = "Leave a review";
 /** One short confirmation after STOP. Free-form, sent inside the customer's own reply window. */
 export const REVIEW_STOP_CONFIRMATION = "You won’t receive any more review reminders from My Airport Taxi NI. Thank you.";
 
-/** A clear reply that they have already left a review. Kept narrow: anything else is left to the assistant. */
+/**
+ * A reply saying they have already left a review. Kept narrow: anything else is left to the
+ * assistant. "explicit" names a review. "short" is a bare "done", which only means a review when
+ * it directly answers a WhatsApp reminder (people say "done" about many things).
+ */
+export function reviewedReplyKind(text: string | null | undefined): "explicit" | "short" | null {
+  const t = String(text ?? "").trim().toLowerCase().replace(/[.!\s]+$/g, "").replace(/[’]/g, "'");
+  if (!t) return null;
+  if (/^(reviewed|already reviewed|left one|i left one|i've left one|left a review|i left a review|i've left a review|i have left a review|already left a review|already left one)$/.test(t)) return "explicit";
+  if (/^(done|all done|already done|done already|i've done it|ive done it|i did|did it)$/.test(t)) return "short";
+  return null;
+}
+
 export function isReviewedReply(text: string | null | undefined): boolean {
-  const t = String(text ?? "").trim().toLowerCase().replace(/[.!\s]+$/g, "");
-  if (!t) return false;
-  return /^(done|all done|already done|done already|i'?ve done it|i did|did it|reviewed|already reviewed|left one|i left one|i'?ve left one|left a review|i left a review|i'?ve left a review|i have left a review|already left a review|already left one)$/.test(t.replace(/[’]/g, "'"));
+  return reviewedReplyKind(text) !== null;
 }
 
 // ---------------------------------------------------------------------------

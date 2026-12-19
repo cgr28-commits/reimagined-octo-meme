@@ -1,0 +1,860 @@
+/**
+ * ReviewSequences Durable Object (one instance, "main"): every Google review sequence record,
+ * the due-stage index, the click tokens and the per-customer stop list (owner brief, 19 Dec 2026).
+ *
+ * Why a Durable Object: each action below runs to completion before the next starts, so two
+ * overlapping scheduled runs can never both claim (and send) the same stage, and two bookings by
+ * one customer completing together can never both start a sequence inside the cooldown.
+ *
+ * It only stores and decides. It never sends anything and never calls another service: the
+ * Worker (review-sequence.ts) claims a stage here, sends it, then reports the outcome back.
+ *
+ * Privacy: customers are matched across bookings by one-way keys of their email and mobile. A
+ * sequence keeps the first name, email and mobile it needs to send its own messages, and is
+ * deleted after RETENTION_DAYS. Tokens are random; nothing about the customer is in a link.
+ */
+import {
+  REVIEW_STAGE_NUMBERS,
+  emptyReviewContactFacts,
+  reviewSequenceHasPending,
+  type ReviewChannel,
+  type ReviewContactFacts,
+  type ReviewDelivery,
+  type ReviewNoStartReason,
+  type ReviewOptOutSource,
+  type ReviewSequenceRecord,
+  type ReviewStageNo,
+  type ReviewStageSkipReason,
+  type ReviewStopReason,
+} from "../shared/review-sequence";
+import { todayLondonDate } from "../shared/uk-time";
+
+export const REVIEW_SEQUENCES_NAME = "main";
+/** Sequences, tokens and report events are deleted after this long. */
+const RETENTION_DAYS = 400;
+const DAY_MS = 86_400_000;
+const MAX_EVENTS = 40;
+const MAX_SUSPECTED_HITS = 10;
+
+type ContactRecord = {
+  lastSequenceAt?: string;
+  /** The value lastSequenceAt had before the newest sequence, so an unsent, reopened one can be undone. */
+  prevSequenceAt?: string;
+  lastMessageAt?: string;
+  lastWhatsAppAt?: string;
+  reviewedAt?: string;
+  optedOutAt?: string;
+  optOutSource?: ReviewOptOutSource;
+  suppressedAt?: string;
+  /** What the owner typed (email or mobile), so the suppression list can be shown and undone. */
+  suppressLabel?: string;
+  suppressNote?: string;
+  noticeShownAt?: string;
+  emailFailedAt?: string;
+  whatsappFailedAt?: string;
+  /** This customer's recent sequence ids, newest first (at most 5). */
+  seqIds?: string[];
+};
+
+export type ReviewStageOutcome =
+  | { kind: "sent"; via: ReviewChannel; fallbackReason?: ReviewStageSkipReason; sendKey?: string; messageId?: string; delivery?: ReviewDelivery; byOwner?: boolean }
+  | { kind: "retry"; error: string; nextAt: string }
+  | { kind: "failed"; error: string }
+  | { kind: "skipped"; reason: ReviewStageSkipReason }
+  /** Handed over but the outcome is not known. Stays claimed: never sent again automatically. */
+  | { kind: "unknown"; error: string; via: ReviewChannel; sendKey?: string; fallbackReason?: ReviewStageSkipReason };
+
+export type ReviewDueItem = { seq: ReviewSequenceRecord; stage: ReviewStageNo };
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+function randomToken(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  let binary = "";
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+const later = (a: string | null, b: string | undefined): string | null => (b && (!a || b > a) ? b : a);
+const earlier = (a: string | null, b: string | undefined): string | null => (b && (!a || b < a) ? b : a);
+
+export class ReviewSequences implements DurableObject {
+  private queue: Promise<unknown> = Promise.resolve();
+
+  constructor(private readonly ctx: DurableObjectState) {}
+
+  protected now(): Date {
+    return new Date();
+  }
+
+  /** One action at a time, in arrival order. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(fn, fn);
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  private get store() {
+    return this.ctx.storage;
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const action = new URL(request.url).pathname.split("/").pop() ?? "";
+    const body = request.method === "POST" ? ((await request.json().catch(() => ({}))) as Record<string, unknown>) : {};
+    return this.serial(async () => {
+      switch (action) {
+        case "contacts":
+          return json(await this.contactFacts((body.keys as string[]) ?? []));
+        case "start":
+          return json(await this.start(body.seq as ReviewSequenceRecord, Number(body.cooldownDays) || 0));
+        case "no-start":
+          return json(await this.noStart(String(body.id ?? ""), body.reason as ReviewNoStartReason));
+        case "due":
+          return json(await this.due(Number(body.limit) || 20));
+        case "claim":
+          return json(await this.claim(String(body.id ?? ""), Number(body.stage) as ReviewStageNo));
+        case "defer":
+          return json(await this.defer(String(body.id ?? ""), Number(body.stage) as ReviewStageNo, String(body.until ?? "")));
+        case "result":
+          return json(await this.result(String(body.id ?? ""), Number(body.stage) as ReviewStageNo, body.outcome as ReviewStageOutcome));
+        case "stop":
+          return json(await this.stopOne(body as { id?: string; journeyToken?: string; reason: ReviewStopReason; note?: string }));
+        case "stop-all":
+          return json(await this.stopAll(body.reason as ReviewStopReason, body.stage ? (Number(body.stage) as ReviewStageNo) : undefined));
+        case "contact-event":
+          return json(await this.contactEvent(body as ContactEventInput));
+        case "hit":
+          return json(await this.hit(String(body.token ?? ""), body.kind as "click" | "reviewed" | "stop" | "peek", typeof body.why === "string" ? body.why : undefined));
+        case "delivery":
+          return json(await this.delivery(body as DeliveryInput));
+        case "get":
+          return json(await this.getOne(body as { id?: string; journeyToken?: string }));
+        case "note":
+          return json(await this.addNote(body as { id?: string; journeyToken?: string; text?: string }));
+        case "claimed":
+          return json(await this.claimedStages());
+        case "report":
+          return json(await this.report(String(body.from ?? ""), String(body.to ?? "")));
+        case "pending":
+          return json(await this.pending(Number(body.limit) || 100));
+        case "suppressions":
+          return json(await this.suppressions());
+        case "google-count":
+          return json(await this.googleCount(String(body.date ?? ""), Number(body.count), body.rating === undefined ? undefined : Number(body.rating)));
+        case "purge":
+          return json(await this.purge(Number(body.cooldownDays) || 0));
+        default:
+          return json({ error: "unknown action" }, 404);
+      }
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Customers
+  // -------------------------------------------------------------------------
+
+  private async contactFacts(keys: string[]): Promise<ReviewContactFacts> {
+    const facts = emptyReviewContactFacts();
+    for (const key of keys) {
+      const c = await this.store.get<ContactRecord>(`con:${key}`);
+      if (!c) continue;
+      facts.lastSequenceAt = later(facts.lastSequenceAt, c.lastSequenceAt);
+      facts.lastMessageAt = later(facts.lastMessageAt, c.lastMessageAt);
+      facts.lastWhatsAppAt = later(facts.lastWhatsAppAt, c.lastWhatsAppAt);
+      facts.reviewedAt = later(facts.reviewedAt, c.reviewedAt);
+      facts.optedOutAt = later(facts.optedOutAt, c.optedOutAt);
+      facts.suppressedAt = later(facts.suppressedAt, c.suppressedAt);
+      facts.noticeShownAt = earlier(facts.noticeShownAt, c.noticeShownAt);
+      facts.emailFailedAt = later(facts.emailFailedAt, c.emailFailedAt);
+      facts.whatsappFailedAt = later(facts.whatsappFailedAt, c.whatsappFailedAt);
+    }
+    return facts;
+  }
+
+  private async patchContacts(keys: string[], patch: (c: ContactRecord) => void): Promise<void> {
+    for (const key of keys) {
+      const c = (await this.store.get<ContactRecord>(`con:${key}`)) ?? {};
+      patch(c);
+      await this.store.put(`con:${key}`, c);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Sequences
+  // -------------------------------------------------------------------------
+
+  private dueKey(dueAt: string, id: string, stage: ReviewStageNo): string {
+    return `due:${dueAt}|${id}|${stage}`;
+  }
+
+  private note(seq: ReviewSequenceRecord, text: string): void {
+    seq.events.push({ at: this.now().toISOString(), text });
+    if (seq.events.length > MAX_EVENTS) seq.events.splice(0, seq.events.length - MAX_EVENTS);
+  }
+
+  private async dropIndexes(seq: ReviewSequenceRecord): Promise<void> {
+    const keys: string[] = [`at:${seq.completedAt}|${seq.id}`];
+    for (const n of REVIEW_STAGE_NUMBERS) {
+      const st = seq.stages[n];
+      keys.push(this.dueKey(st.dueAt, seq.id, n));
+      if (st.token) keys.push(`tok:${st.token}`);
+      if (st.messageId) keys.push(`msg:${st.messageId}`);
+    }
+    for (const t of seq.tokens) keys.push(`jt:${t}`);
+    await this.store.delete(keys);
+  }
+
+  /**
+   * Start a sequence. Refuses a second one for the same booking, and re-checks the customer's
+   * stop list and cooldown here, where two bookings completing together cannot overtake each other.
+   */
+  private async start(seq: ReviewSequenceRecord, cooldownDays: number): Promise<{ created: boolean; reason?: ReviewNoStartReason; seq?: ReviewSequenceRecord }> {
+    if (!seq?.id) return { created: false, reason: "duplicate" };
+    const nowIso = this.now().toISOString();
+    const existing = await this.store.get<ReviewSequenceRecord>(`seq:${seq.id}`);
+    if (existing) {
+      const untouched = REVIEW_STAGE_NUMBERS.every((n) => existing.stages[n].status !== "sent" && existing.stages[n].status !== "claimed");
+      // A journey completed by mistake, reopened before anything was sent, and completed again.
+      if (!(existing.status === "ended" && existing.endReason === "journey_reopened" && untouched)) {
+        return { created: false, reason: "duplicate", seq: existing };
+      }
+      await this.dropIndexes(existing);
+    }
+    const facts = await this.contactFacts(seq.contactKeys);
+    if (facts.suppressedAt) return { created: false, reason: "suppressed" };
+    if (facts.optedOutAt) return { created: false, reason: "opted_out" };
+    if (facts.reviewedAt) return { created: false, reason: "already_reviewed" };
+    const last = facts.lastSequenceAt ? Date.parse(facts.lastSequenceAt) : NaN;
+    // A replaced (reopened, never sent) sequence does not count against its own booking.
+    const lastWasThis = existing && facts.lastSequenceAt === existing.createdAt;
+    if (cooldownDays > 0 && Number.isFinite(last) && !lastWasThis && this.now().getTime() - last < cooldownDays * DAY_MS) {
+      return { created: false, reason: "cooldown" };
+    }
+    const record: ReviewSequenceRecord = { ...seq, createdAt: nowIso, status: "active", events: [] };
+    const puts: Record<string, unknown> = {};
+    for (const n of REVIEW_STAGE_NUMBERS) {
+      const st = record.stages[n];
+      if (st.status !== "scheduled") continue;
+      st.token = randomToken();
+      puts[`tok:${st.token}`] = { id: record.id, stage: n };
+      puts[this.dueKey(st.dueAt, record.id, n)] = 1;
+    }
+    this.note(record, "Sequence started");
+    puts[`seq:${record.id}`] = record;
+    puts[`at:${record.completedAt}|${record.id}`] = 1;
+    for (const t of record.tokens) puts[`jt:${t}`] = record.id;
+    await this.store.put(puts);
+    const refused = await this.store.get<{ at: string }>(`nosid:${record.id}`);
+    if (refused) await this.store.delete([`nosid:${record.id}`, `nos:${refused.at}|${record.id}`]);
+    await this.patchContacts(record.contactKeys, (c) => {
+      if (c.lastSequenceAt && c.lastSequenceAt !== nowIso) c.prevSequenceAt = c.lastSequenceAt;
+      else delete c.prevSequenceAt;
+      c.lastSequenceAt = nowIso;
+      c.seqIds = [record.id, ...(c.seqIds ?? []).filter((x) => x !== record.id)].slice(0, 5);
+    });
+    return { created: true, seq: record };
+  }
+
+  /** A completed journey that started nothing, for the report and the booking history. */
+  private async noStart(id: string, reason: ReviewNoStartReason): Promise<{ ok: boolean }> {
+    if (!id || !reason) return { ok: false };
+    if (await this.store.get(`seq:${id}`)) return { ok: true };
+    const at = this.now().toISOString();
+    const before = await this.store.get<{ at: string }>(`nosid:${id}`);
+    if (before) await this.store.delete(`nos:${before.at}|${id}`);
+    await this.store.put({ [`nos:${at}|${id}`]: { at, reason }, [`nosid:${id}`]: { at, reason } });
+    return { ok: true };
+  }
+
+  /** Stages whose time has come: at most one per sequence and one per customer per run. */
+  private async due(limit: number): Promise<{ items: ReviewDueItem[] }> {
+    const nowIso = this.now().toISOString();
+    const listed = await this.store.list({ prefix: "due:", end: `due:${nowIso}|\uffff`, limit: 200 });
+    const items: ReviewDueItem[] = [];
+    const seenSeq = new Set<string>();
+    const seenContact = new Set<string>();
+    for (const key of listed.keys()) {
+      if (items.length >= limit) break;
+      const [dueAt, id, stageText] = key.slice(4).split("|");
+      const stage = Number(stageText) as ReviewStageNo;
+      const seq = await this.store.get<ReviewSequenceRecord>(`seq:${id}`);
+      const st = seq?.stages[stage];
+      if (!seq || !st || seq.status !== "active" || st.status !== "scheduled" || st.dueAt !== dueAt) {
+        await this.store.delete(key); // stale index entry
+        continue;
+      }
+      if (seenSeq.has(id) || seq.contactKeys.some((k) => seenContact.has(k))) continue;
+      seenSeq.add(id);
+      for (const k of seq.contactKeys) seenContact.add(k);
+      items.push({ seq, stage });
+    }
+    return { items };
+  }
+
+  /** Take a stage for sending. Only one caller can ever win it. */
+  private async claim(id: string, stage: ReviewStageNo): Promise<{ ok: boolean; seq?: ReviewSequenceRecord }> {
+    const seq = await this.store.get<ReviewSequenceRecord>(`seq:${id}`);
+    const st = seq?.stages[stage];
+    if (!seq || !st || seq.status !== "active" || st.status !== "scheduled") return { ok: false };
+    await this.store.delete(this.dueKey(st.dueAt, id, stage));
+    st.status = "claimed";
+    st.claimedAt = this.now().toISOString();
+    await this.store.put(`seq:${id}`, seq);
+    return { ok: true, seq };
+  }
+
+  private async defer(id: string, stage: ReviewStageNo, until: string): Promise<{ ok: boolean }> {
+    const seq = await this.store.get<ReviewSequenceRecord>(`seq:${id}`);
+    const st = seq?.stages[stage];
+    if (!seq || !st || st.status !== "scheduled" || !Number.isFinite(Date.parse(until))) return { ok: false };
+    await this.store.delete(this.dueKey(st.dueAt, id, stage));
+    st.dueAt = new Date(Date.parse(until)).toISOString();
+    await this.store.put({ [`seq:${id}`]: seq, [this.dueKey(st.dueAt, id, stage)]: 1 });
+    return { ok: true };
+  }
+
+  /** End a sequence: every stage still waiting is cancelled, on both channels at once. */
+  private async end(seq: ReviewSequenceRecord, reason: ReviewStopReason, note?: string): Promise<void> {
+    if (seq.status === "ended") return;
+    const drop: string[] = [];
+    for (const n of REVIEW_STAGE_NUMBERS) {
+      const st = seq.stages[n];
+      if (st.status === "scheduled") {
+        drop.push(this.dueKey(st.dueAt, seq.id, n));
+        st.status = "cancelled";
+      }
+    }
+    seq.status = "ended";
+    seq.endedAt = this.now().toISOString();
+    seq.endReason = reason;
+    if (note) seq.endNote = note.slice(0, 200);
+    this.note(seq, reason === "finished" ? "Sequence finished" : `Sequence stopped: ${reason}`);
+    if (drop.length) await this.store.delete(drop);
+    await this.store.put(`seq:${seq.id}`, seq);
+  }
+
+  /** After a stage outcome: end the sequence when the first request never went, or nothing is left. */
+  private async settle(seq: ReviewSequenceRecord): Promise<void> {
+    if (seq.status !== "active") return;
+    const first = seq.stages[1];
+    if (first.status === "failed" || first.status === "skipped" || first.status === "off") return this.end(seq, "no_channel");
+    if (!reviewSequenceHasPending(seq)) return this.end(seq, "finished");
+  }
+
+  private async result(id: string, stage: ReviewStageNo, outcome: ReviewStageOutcome): Promise<{ ok: boolean; seq?: ReviewSequenceRecord }> {
+    const seq = await this.store.get<ReviewSequenceRecord>(`seq:${id}`);
+    const st = seq?.stages[stage];
+    if (!seq || !st || !outcome) return { ok: false };
+    // Only a claimed stage has an outcome to record (an owner's manual send claims first too).
+    if (st.status !== "claimed") return { ok: false, seq };
+    const nowIso = this.now().toISOString();
+    const clean = (text: string) => String(text ?? "").replace(/\+?\d[\d\s]{6,}/g, "[number]").slice(0, 200);
+    if (outcome.kind === "sent") {
+      st.status = "sent";
+      st.sentAt = nowIso;
+      st.sentVia = outcome.via;
+      st.delivery = outcome.delivery ?? "accepted";
+      if (outcome.fallbackReason) st.fallbackReason = outcome.fallbackReason;
+      if (outcome.sendKey) st.sendKey = outcome.sendKey;
+      if (outcome.byOwner) st.byOwner = true;
+      delete st.error;
+      if (outcome.messageId) {
+        st.messageId = outcome.messageId;
+        await this.store.put(`msg:${outcome.messageId}`, { id, stage });
+      }
+      this.note(seq, `Stage ${stage} sent by ${outcome.via === "email" ? "email" : "WhatsApp"}${outcome.fallbackReason ? " (instead of WhatsApp)" : ""}${outcome.byOwner ? ", by you" : ""}`);
+      await this.patchContacts(seq.contactKeys, (c) => {
+        c.lastMessageAt = nowIso;
+        if (outcome.via === "whatsapp") c.lastWhatsAppAt = nowIso;
+      });
+    } else if (outcome.kind === "retry") {
+      st.status = "scheduled";
+      st.attempts = (st.attempts ?? 0) + 1;
+      st.error = clean(outcome.error);
+      st.dueAt = new Date(Date.parse(outcome.nextAt)).toISOString();
+      delete st.claimedAt;
+      await this.store.put(this.dueKey(st.dueAt, id, stage), 1);
+    } else if (outcome.kind === "failed") {
+      st.status = "failed";
+      st.failedAt = nowIso;
+      st.error = clean(outcome.error);
+      this.note(seq, `Stage ${stage} failed`);
+    } else if (outcome.kind === "skipped") {
+      st.status = "skipped";
+      st.skipReason = outcome.reason;
+      this.note(seq, `Stage ${stage} skipped: ${outcome.reason}`);
+    } else {
+      st.error = clean(outcome.error);
+      st.sentVia = outcome.via;
+      if (outcome.sendKey) st.sendKey = outcome.sendKey;
+      if (outcome.fallbackReason) st.fallbackReason = outcome.fallbackReason;
+    }
+    await this.store.put(`seq:${id}`, seq);
+    await this.settle(seq);
+    return { ok: true, seq };
+  }
+
+  private async find(input: { id?: string; journeyToken?: string }): Promise<ReviewSequenceRecord | null> {
+    let id = String(input.id ?? "").trim();
+    if (!id && input.journeyToken) id = (await this.store.get<string>(`jt:${String(input.journeyToken).trim()}`)) ?? "";
+    return id ? (await this.store.get<ReviewSequenceRecord>(`seq:${id}`)) ?? null : null;
+  }
+
+  private async stopOne(input: { id?: string; journeyToken?: string; reason: ReviewStopReason; note?: string }): Promise<{ stopped: boolean; seq?: ReviewSequenceRecord }> {
+    const seq = await this.find(input);
+    if (!seq) return { stopped: false };
+    if (seq.status === "ended") return { stopped: false, seq };
+    await this.end(seq, input.reason, input.note);
+    const untouched = REVIEW_STAGE_NUMBERS.every((n) => seq.stages[n].status !== "sent" && seq.stages[n].status !== "claimed");
+    if (input.reason === "journey_reopened" && untouched) {
+      // Completed by mistake and reopened before anything went: the customer was never asked, so
+      // this does not count towards their cooldown.
+      await this.patchContacts(seq.contactKeys, (c) => {
+        if (c.lastSequenceAt !== seq.createdAt) return;
+        if (c.prevSequenceAt) c.lastSequenceAt = c.prevSequenceAt;
+        else delete c.lastSequenceAt;
+        delete c.prevSequenceAt;
+      });
+    }
+    return { stopped: true, seq };
+  }
+
+  /** Master off, emergency stop, or one stage switched off: cancel what is waiting, for good. */
+  private async stopAll(reason: ReviewStopReason, onlyStage?: ReviewStageNo): Promise<{ sequences: number; messages: number }> {
+    const listed = await this.store.list({ prefix: "due:" });
+    let sequences = 0;
+    let messages = 0;
+    const done = new Set<string>();
+    for (const key of listed.keys()) {
+      const [, id, stageText] = key.slice(4).split("|");
+      const stage = Number(stageText) as ReviewStageNo;
+      const seq = await this.store.get<ReviewSequenceRecord>(`seq:${id}`);
+      if (!seq || seq.status !== "active") {
+        await this.store.delete(key);
+        continue;
+      }
+      if (onlyStage === 1) {
+        // The initial request was switched off: without it there is nothing to remind anyone of.
+        if (stage !== 1 || seq.stages[1].status !== "scheduled" || done.has(id)) continue;
+        done.add(id);
+        messages += REVIEW_STAGE_NUMBERS.filter((n) => seq.stages[n].status === "scheduled").length;
+        sequences += 1;
+        await this.end(seq, reason);
+        continue;
+      }
+      if (onlyStage) {
+        if (stage !== onlyStage || seq.stages[stage].status !== "scheduled") continue;
+        seq.stages[stage].status = "cancelled";
+        seq.stages[stage].skipReason = "stage_off";
+        this.note(seq, `Stage ${stage} cancelled: switched off`);
+        await this.store.delete(key);
+        await this.store.put(`seq:${id}`, seq);
+        messages += 1;
+        await this.settle(seq);
+        continue;
+      }
+      if (done.has(id)) continue;
+      done.add(id);
+      messages += REVIEW_STAGE_NUMBERS.filter((n) => seq.stages[n].status === "scheduled").length;
+      sequences += 1;
+      await this.end(seq, reason);
+    }
+    return { sequences, messages };
+  }
+
+  // -------------------------------------------------------------------------
+  // Customer and owner events
+  // -------------------------------------------------------------------------
+
+  private async endForContacts(keys: string[], reason: ReviewStopReason, note?: string): Promise<number> {
+    const ids = new Set<string>();
+    for (const key of keys) {
+      const c = await this.store.get<ContactRecord>(`con:${key}`);
+      for (const id of c?.seqIds ?? []) ids.add(id);
+    }
+    let ended = 0;
+    for (const id of ids) {
+      const seq = await this.store.get<ReviewSequenceRecord>(`seq:${id}`);
+      if (!seq || seq.status !== "active") continue;
+      await this.end(seq, reason, note);
+      ended += 1;
+    }
+    return ended;
+  }
+
+  private async optOutEvent(source: ReviewOptOutSource): Promise<void> {
+    const at = this.now().toISOString();
+    await this.store.put(`opt:${at}|${randomToken().slice(0, 6)}`, { at, source });
+  }
+
+  private async contactEvent(input: ContactEventInput): Promise<{ ok: boolean; ended: number }> {
+    const keys = (input.keys ?? []).filter(Boolean);
+    if (!keys.length) return { ok: false, ended: 0 };
+    const nowIso = this.now().toISOString();
+    if (input.kind === "notice") {
+      await this.patchContacts(keys, (c) => {
+        c.noticeShownAt = c.noticeShownAt ?? nowIso;
+      });
+      return { ok: true, ended: 0 };
+    }
+    if (input.kind === "opted_out") {
+      const before = await this.contactFacts(keys);
+      await this.patchContacts(keys, (c) => {
+        c.optedOutAt = c.optedOutAt ?? nowIso;
+        c.optOutSource = c.optOutSource ?? input.source ?? "owner";
+      });
+      // Counted once per customer, however many times they say it.
+      if (!before.optedOutAt) await this.optOutEvent(input.source ?? "owner");
+      return { ok: true, ended: await this.endForContacts(keys, "opted_out") };
+    }
+    if (input.kind === "reviewed") {
+      await this.patchContacts(keys, (c) => {
+        c.reviewedAt = c.reviewedAt ?? nowIso;
+      });
+      return { ok: true, ended: await this.endForContacts(keys, "already_reviewed") };
+    }
+    if (input.kind === "suppressed") {
+      await this.patchContacts(keys, (c) => {
+        c.suppressedAt = nowIso;
+        c.suppressLabel = String(input.label ?? "").slice(0, 120);
+        c.suppressNote = String(input.note ?? "").slice(0, 200);
+      });
+      // A small index, so the owner's list never has to read every customer.
+      await this.store.put(Object.fromEntries(keys.map((k) => [`sup:${k}`, 1])));
+      return { ok: true, ended: await this.endForContacts(keys, "suppressed", input.note) };
+    }
+    if (input.kind === "unsuppressed") {
+      await this.patchContacts(keys, (c) => {
+        delete c.suppressedAt;
+        delete c.suppressLabel;
+        delete c.suppressNote;
+      });
+      await this.store.delete(keys.map((k) => `sup:${k}`));
+      return { ok: true, ended: 0 };
+    }
+    if (input.kind === "email_failed" || input.kind === "whatsapp_failed") {
+      await this.patchContacts(keys, (c) => {
+        if (input.kind === "email_failed") c.emailFailedAt = nowIso;
+        else c.whatsappFailedAt = nowIso;
+      });
+      return { ok: true, ended: 0 };
+    }
+    return { ok: false, ended: 0 };
+  }
+
+  /**
+   * A visit to a tracked link. "peek" reads without changing anything. A genuine "click" is saved
+   * once and ends the sequence; a suspected scanner is saved apart and changes nothing else.
+   */
+  private async hit(token: string, kind: "click" | "reviewed" | "stop" | "peek", why?: string): Promise<HitResult> {
+    const ref = token ? await this.store.get<{ id: string; stage: ReviewStageNo }>(`tok:${token}`) : undefined;
+    const seq = ref ? await this.store.get<ReviewSequenceRecord>(`seq:${ref.id}`) : undefined;
+    if (!ref || !seq) return { known: false };
+    const st = seq.stages[ref.stage];
+    const via = st.sentVia ?? st.channel;
+    const base: HitResult = { known: true, stage: ref.stage, via, sentAt: st.sentAt ?? null, isTest: seq.isTest === true };
+    const nowIso = this.now().toISOString();
+    if (kind === "peek") return base;
+    if (kind === "click") {
+      if (why) {
+        seq.suspectedHits = [...(seq.suspectedHits ?? []), { at: nowIso, stage: ref.stage, why: why.slice(0, 60) }].slice(-MAX_SUSPECTED_HITS);
+        await this.store.put(`seq:${seq.id}`, seq);
+        return { ...base, counted: false };
+      }
+      const first = !seq.click;
+      if (first) {
+        seq.click = { at: nowIso, stage: ref.stage, via };
+        this.note(seq, `Review link tapped (stage ${ref.stage})`);
+        await this.store.put(`seq:${seq.id}`, seq);
+      }
+      await this.end(seq, "clicked");
+      return { ...base, counted: first };
+    }
+    if (kind === "reviewed") {
+      await this.patchContacts(seq.contactKeys, (c) => {
+        c.reviewedAt = c.reviewedAt ?? nowIso;
+      });
+      await this.end(seq, "already_reviewed");
+      await this.endForContacts(seq.contactKeys, "already_reviewed");
+      return { ...base, counted: true };
+    }
+    const before = await this.contactFacts(seq.contactKeys);
+    await this.patchContacts(seq.contactKeys, (c) => {
+      c.optedOutAt = c.optedOutAt ?? nowIso;
+      c.optOutSource = c.optOutSource ?? "email_link";
+    });
+    if (!before.optedOutAt) await this.optOutEvent("email_link");
+    if (!seq.optOut) seq.optOut = { at: nowIso, source: "email_link" };
+    await this.store.put(`seq:${seq.id}`, seq);
+    await this.end(seq, "opted_out");
+    await this.endForContacts(seq.contactKeys, "opted_out");
+    return { ...base, counted: true };
+  }
+
+  /**
+   * Delivery news from the email or WhatsApp service. A permanent failure retires that channel.
+   * With fallbackToEmail, a WhatsApp message that could not be delivered hands its stage back as
+   * claimed, for the Worker to send by email instead (once only).
+   */
+  private async delivery(input: DeliveryInput): Promise<{ ok: boolean; fallback?: ReviewDueItem }> {
+    let id = String(input.id ?? "");
+    let stage = Number(input.stage) as ReviewStageNo;
+    if (!id && input.messageId) {
+      const ref = await this.store.get<{ id: string; stage: ReviewStageNo }>(`msg:${input.messageId}`);
+      if (!ref) return { ok: false };
+      id = ref.id;
+      stage = ref.stage;
+    }
+    const seq = id ? await this.store.get<ReviewSequenceRecord>(`seq:${id}`) : undefined;
+    const st = seq?.stages[stage];
+    if (!seq || !st || st.status !== "sent") return { ok: false };
+    const nowIso = this.now().toISOString();
+    const rank: Record<ReviewDelivery, number> = { accepted: 0, delivered: 1, read: 2, bounced: 3, complained: 3, failed: 3 };
+    if (st.delivery && rank[input.status] < rank[st.delivery]) return { ok: true }; // out-of-order news
+    if (st.delivery === input.status) return { ok: true };
+    st.delivery = input.status;
+    if (input.status === "delivered") st.deliveredAt = st.deliveredAt ?? nowIso;
+    if (input.status === "read") {
+      st.deliveredAt = st.deliveredAt ?? nowIso;
+      st.readAt = nowIso;
+    }
+    const bad = input.status === "bounced" || input.status === "complained" || input.status === "failed";
+    if (bad) {
+      st.failedAt = nowIso;
+      if (input.error) st.error = String(input.error).replace(/\+?\d[\d\s]{6,}/g, "[number]").slice(0, 200);
+      this.note(seq, `Stage ${stage} ${input.status}`);
+    }
+    await this.store.put(`seq:${id}`, seq);
+    const viaNow = st.sentVia ?? st.channel;
+    if (bad && viaNow === "whatsapp" && input.permanent !== false) {
+      await this.patchContacts(seq.contactKeys.filter((k) => k.startsWith("p:")), (c) => {
+        c.whatsappFailedAt = nowIso;
+      });
+    }
+    if (bad && viaNow === "whatsapp" && input.fallbackToEmail && seq.status === "active" && !st.fallbackReason && seq.email) {
+      const facts = await this.contactFacts(seq.contactKeys);
+      if (!facts.emailFailedAt && !facts.optedOutAt && !facts.suppressedAt && !facts.reviewedAt) {
+        st.status = "claimed";
+        st.claimedAt = nowIso;
+        st.fallbackReason = "whatsapp_failed";
+        delete st.delivery;
+        delete st.failedAt;
+        this.note(seq, `Stage ${stage}: WhatsApp could not deliver, sending by email instead`);
+        await this.store.put(`seq:${id}`, seq);
+        return { ok: true, fallback: { seq, stage } };
+      }
+    }
+    if (bad && input.permanent !== false) {
+      const via = st.sentVia ?? st.channel;
+      const keys = seq.contactKeys.filter((k) => k.startsWith(via === "email" ? "e:" : "p:"));
+      await this.patchContacts(keys, (c) => {
+        if (via === "email") c.emailFailedAt = nowIso;
+        else c.whatsappFailedAt = nowIso;
+      });
+      // The first request never arrived, so there is nothing to remind them of.
+      if (stage === 1) await this.end(seq, "no_channel");
+      // A spam complaint is the clearest opt-out there is.
+      if (input.status === "complained") {
+        const before = await this.contactFacts(seq.contactKeys);
+        await this.patchContacts(seq.contactKeys, (c) => {
+          c.optedOutAt = c.optedOutAt ?? nowIso;
+          c.optOutSource = c.optOutSource ?? "spam_complaint";
+        });
+        if (!before.optedOutAt) await this.optOutEvent("spam_complaint");
+        await this.end(seq, "opted_out");
+        await this.endForContacts(seq.contactKeys, "opted_out");
+      }
+    }
+    return { ok: true };
+  }
+
+  private async getOne(input: { id?: string; journeyToken?: string }): Promise<{ seq: ReviewSequenceRecord | null; noStart: { at: string; reason: ReviewNoStartReason } | null }> {
+    const seq = await this.find(input);
+    const id = String(input.id ?? "").trim();
+    const noStart = !seq && id ? (await this.store.get<{ at: string; reason: ReviewNoStartReason }>(`nosid:${id}`)) ?? null : null;
+    return { seq, noStart };
+  }
+
+  /** A line for the booking's review history (e.g. a manual send by the owner). */
+  private async addNote(input: { id?: string; journeyToken?: string; text?: string }): Promise<{ ok: boolean }> {
+    const seq = await this.find(input);
+    const text = String(input.text ?? "").trim().slice(0, 160);
+    if (!seq || !text) return { ok: false };
+    this.note(seq, text);
+    await this.store.put(`seq:${seq.id}`, seq);
+    return { ok: true };
+  }
+
+  /** Stages handed over whose outcome is still unknown, for the Worker to look up. */
+  private async claimedStages(): Promise<{ items: ReviewDueItem[] }> {
+    const since = new Date(this.now().getTime() - 45 * DAY_MS).toISOString();
+    const listed = await this.store.list({ prefix: "at:", start: `at:${since}` });
+    const items: ReviewDueItem[] = [];
+    for (const key of listed.keys()) {
+      const id = key.slice(key.indexOf("|") + 1);
+      const seq = await this.store.get<ReviewSequenceRecord>(`seq:${id}`);
+      if (!seq) continue;
+      for (const n of REVIEW_STAGE_NUMBERS) {
+        const st = seq.stages[n];
+        const waitingOnEmail = st.status === "sent" && (st.sentVia ?? st.channel) === "email" && st.delivery === "accepted" && Boolean(st.sendKey) && this.now().getTime() - Date.parse(st.sentAt ?? "") < 4 * DAY_MS;
+        if (st.status === "claimed" || waitingOnEmail) items.push({ seq, stage: n });
+      }
+      if (items.length >= 60) break;
+    }
+    return { items };
+  }
+
+  // -------------------------------------------------------------------------
+  // Owner screens
+  // -------------------------------------------------------------------------
+
+  private async report(from: string, to: string): Promise<ReportData> {
+    const fromMs = Date.parse(from);
+    const toMs = Date.parse(to);
+    if (!Number.isFinite(fromMs) || !Number.isFinite(toMs)) return { sequences: [], noStarts: [], optOuts: [], google: { latest: null, atStart: null } };
+    // A sequence can still be sending 30 days after its journey, so look back before the period.
+    const lookback = new Date(fromMs - 75 * DAY_MS).toISOString();
+    const listed = await this.store.list({ prefix: "at:", start: `at:${lookback}` });
+    const sequences: ReviewSequenceRecord[] = [];
+    const ids = [...listed.keys()].map((key) => `seq:${key.slice(key.indexOf("|") + 1)}`);
+    for (let i = 0; i < ids.length; i += 100) {
+      const batch = await this.store.get<ReviewSequenceRecord>(ids.slice(i, i + 100));
+      for (const seq of batch.values()) sequences.push(seq);
+    }
+    const range = { start: new Date(fromMs).toISOString(), end: new Date(toMs).toISOString() };
+    const noStarts = [...(await this.store.list<{ at: string; reason: ReviewNoStartReason }>({ prefix: "nos:", start: `nos:${range.start}`, end: `nos:${range.end}` })).values()];
+    const optOuts = [...(await this.store.list<{ at: string; source: ReviewOptOutSource }>({ prefix: "opt:", start: `opt:${range.start}`, end: `opt:${range.end}` })).values()];
+    // Counts are saved under UK dates. "latest" is the newest one inside the period.
+    const endDay = todayLondonDate(new Date(toMs - 1));
+    const latest = [...(await this.store.list<GoogleCount>({ prefix: "gc:", end: `gc:${endDay}\uffff`, reverse: true, limit: 1 })).values()][0] ?? null;
+    // The count on the day the period began (or the nearest day before it). When counts were only
+    // kept from part-way through the period, the first one inside it, so the date shown is honest.
+    const startDay = todayLondonDate(new Date(fromMs));
+    const before = [...(await this.store.list<GoogleCount>({ prefix: "gc:", end: `gc:${startDay}\uffff`, reverse: true, limit: 1 })).values()][0] ?? null;
+    const atStart = before ?? [...(await this.store.list<GoogleCount>({ prefix: "gc:", start: `gc:${startDay}`, limit: 1 })).values()][0] ?? null;
+    return { sequences, noStarts, optOuts, google: { latest, atStart } };
+  }
+
+  private async pending(limit: number): Promise<{ items: Array<{ id: string; ref?: string; firstName: string; stage: ReviewStageNo; channel: ReviewChannel; dueAt: string }>; total: number }> {
+    const listed = await this.store.list({ prefix: "due:" });
+    const items: Array<{ id: string; ref?: string; firstName: string; stage: ReviewStageNo; channel: ReviewChannel; dueAt: string }> = [];
+    for (const key of listed.keys()) {
+      if (items.length >= limit) break;
+      const [dueAt, id, stageText] = key.slice(4).split("|");
+      const seq = await this.store.get<ReviewSequenceRecord>(`seq:${id}`);
+      const stage = Number(stageText) as ReviewStageNo;
+      if (!seq || seq.status !== "active" || seq.stages[stage]?.status !== "scheduled") continue;
+      items.push({ id, ...(seq.ref ? { ref: seq.ref } : {}), firstName: seq.firstName, stage, channel: seq.stages[stage].channel, dueAt });
+    }
+    return { items, total: listed.size };
+  }
+
+  private async suppressions(): Promise<{ items: Array<{ key: string; label: string; note: string; at: string }> }> {
+    const listed = await this.store.list({ prefix: "sup:", limit: 500 });
+    const items: Array<{ key: string; label: string; note: string; at: string }> = [];
+    for (const indexKey of listed.keys()) {
+      const key = indexKey.slice(4);
+      const c = await this.store.get<ContactRecord>(`con:${key}`);
+      if (c?.suppressedAt) items.push({ key, label: c.suppressLabel ?? "", note: c.suppressNote ?? "", at: c.suppressedAt });
+      else await this.store.delete(indexKey); // stale index entry
+    }
+    items.sort((a, b) => (a.at < b.at ? 1 : -1));
+    return { items };
+  }
+
+  /** Google's own review count, saved at most once a day by the existing daily read. */
+  private async googleCount(date: string, count: number, rating?: number): Promise<{ ok: boolean }> {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(count) || count < 0) return { ok: false };
+    await this.store.put(`gc:${date}`, { date, count, ...(Number.isFinite(rating) ? { rating } : {}) });
+    return { ok: true };
+  }
+
+  /** Housekeeping: old sequences, tokens and report events go; cooldown matches go when the cooldown ends. */
+  private async purge(cooldownDays: number): Promise<{ sequences: number; contacts: number }> {
+    const nowMs = this.now().getTime();
+    const cutoff = new Date(nowMs - RETENTION_DAYS * DAY_MS).toISOString();
+    let sequences = 0;
+    const old = await this.store.list({ prefix: "at:", end: `at:${cutoff}`, limit: 100 });
+    for (const key of old.keys()) {
+      const id = key.slice(key.indexOf("|") + 1);
+      const seq = await this.store.get<ReviewSequenceRecord>(`seq:${id}`);
+      if (seq) await this.dropIndexes(seq);
+      await this.store.delete([key, `seq:${id}`]);
+      sequences += 1;
+    }
+    const staleRefusals = await this.store.list({ prefix: "nos:", end: `nos:${cutoff}`, limit: 100 });
+    for (const key of staleRefusals.keys()) await this.store.delete([key, `nosid:${key.slice(key.indexOf("|") + 1)}`]);
+    const staleOptOuts = await this.store.list({ prefix: "opt:", end: `opt:${cutoff}`, limit: 100 });
+    if (staleOptOuts.size) await this.store.delete([...staleOptOuts.keys()]);
+    const gcCutoff = new Date(nowMs - 800 * DAY_MS).toISOString().slice(0, 10);
+    const oldCounts = await this.store.list({ prefix: "gc:", end: `gc:${gcCutoff}`, limit: 200 });
+    if (oldCounts.size) await this.store.delete([...oldCounts.keys()]);
+    let contacts = 0;
+    // Kept at least as long as a sequence can still be running, so a stop request can always find it.
+    const cooldownEnd = new Date(nowMs - Math.max(cooldownDays, 45) * DAY_MS).toISOString();
+    const noticeEnd = new Date(nowMs - RETENTION_DAYS * DAY_MS).toISOString();
+    // Every customer record, a page at a time, so none is left behind as the list grows.
+    let after = "con:";
+    for (let page = 0; page < 40; page += 1) {
+      const batch = await this.store.list<ContactRecord>({ prefix: "con:", startAfter: after, limit: 250 });
+      for (const [key, c] of batch) {
+        after = key;
+        let changed = false;
+        const lastAsked = c.lastMessageAt && (!c.lastSequenceAt || c.lastMessageAt > c.lastSequenceAt) ? c.lastMessageAt : c.lastSequenceAt;
+        if (lastAsked && lastAsked < cooldownEnd) {
+          delete c.lastSequenceAt;
+          delete c.prevSequenceAt;
+          delete c.lastMessageAt;
+          delete c.lastWhatsAppAt;
+          delete c.seqIds;
+          changed = true;
+        }
+        if (c.noticeShownAt && c.noticeShownAt < noticeEnd) {
+          delete c.noticeShownAt;
+          changed = true;
+        }
+        if (!changed) continue;
+        contacts += 1;
+        if (Object.keys(c).length === 0) await this.store.delete(key);
+        else await this.store.put(key, c);
+      }
+      if (batch.size < 250) break;
+    }
+    return { sequences, contacts };
+  }
+}
+
+type GoogleCount = { date: string; count: number; rating?: number };
+
+export type ContactEventInput = {
+  keys: string[];
+  kind: "notice" | "opted_out" | "reviewed" | "suppressed" | "unsuppressed" | "email_failed" | "whatsapp_failed";
+  source?: ReviewOptOutSource;
+  label?: string;
+  note?: string;
+};
+
+export type DeliveryInput = {
+  id?: string;
+  stage?: ReviewStageNo;
+  messageId?: string;
+  status: ReviewDelivery;
+  /** false = a temporary problem; anything else retires the channel for this customer. */
+  permanent?: boolean;
+  /** WhatsApp only: hand the stage back for an email fallback when that is still possible. */
+  fallbackToEmail?: boolean;
+  error?: string;
+};
+
+export type HitResult =
+  | { known: false }
+  | { known: true; stage: ReviewStageNo; via: ReviewChannel; sentAt: string | null; isTest: boolean; counted?: boolean };
+
+export type ReportData = {
+  sequences: ReviewSequenceRecord[];
+  noStarts: Array<{ at: string; reason: ReviewNoStartReason }>;
+  optOuts: Array<{ at: string; source: ReviewOptOutSource }>;
+  google: { latest: GoogleCount | null; atStart: GoogleCount | null };
+};

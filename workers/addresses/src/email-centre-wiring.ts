@@ -28,6 +28,7 @@ import { GUEST_WIFI_EMAIL_RELEVANCE } from "../shared/tap-wifi-email";
 import { guestWifiEmailStillCurrent } from "./tap-wifi-invite";
 import { UNSUCCESSFUL_PICKUP_RELEVANCE } from "../shared/unsuccessful-pickup-email";
 import { getTrackingJob } from "./tracking-store";
+import { REVIEW_STAGE_RELEVANCE, reviewStageStillCurrent } from "./review-sequence";
 import { DRIVER_DETAILS_RELEVANCE, DRIVER_STATUS_RELEVANCE, JOURNEY_REMINDER_RELEVANCE, driverDetailsStillCurrent, driverStatusStillCurrent } from "./journey-email-centre";
 
 /**
@@ -42,6 +43,9 @@ export async function emailStillRelevant(
   now: Date = new Date(),
 ): Promise<{ ok: boolean; reason?: string }> {
   const store = env.TRACKING_STORE;
+  // Google review sequence: a held review email only goes while its stage is still waiting on it
+  // (not after a click, an opt-out, a cancellation or the automation being switched off).
+  if (relevance.kind === REVIEW_STAGE_RELEVANCE) return reviewStageStillCurrent(env, relevance.ref);
   if (relevance.kind === "short_notice_awaiting") {
     if (!store) throw new Error("tracking store not bound");
     const record = await getShortNoticeByReference(store, relevance.ref);

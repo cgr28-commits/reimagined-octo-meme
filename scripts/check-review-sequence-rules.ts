@@ -29,6 +29,7 @@ import {
   defaultReviewSequenceSettings,
   emptyReviewContactFacts,
   isReviewedReply,
+  reviewedReplyKind,
   nextSendTime,
   normalizeReviewEmail,
   normalizeReviewPhone,
@@ -136,6 +137,18 @@ async function main() {
     const round = normalizeReviewSequenceSettings(JSON.parse(JSON.stringify(settings())));
     assert.equal(round.engine, "sequence");
     assert.equal(round.stages[2].enabled, true);
+  });
+  await ok("S1 nothing saved yet, or fields missing: the defaults, never zeros", () => {
+    const d = defaultReviewSequenceSettings();
+    for (const raw of [null, undefined, {}, { stages: {} }, { stages: { 1: {}, 2: {}, 3: { delayHours: "" } }, cooldownDays: "", whatsappCostGbp: null, sendFrom: "", wording: {} }]) {
+      assert.deepEqual(normalizeReviewSequenceSettings(raw), d, JSON.stringify(raw));
+    }
+    // A saved zero is a real choice and is kept.
+    const zero = normalizeReviewSequenceSettings({ cooldownDays: 0, whatsappCostGbp: 0, stages: { 1: { delayHours: 0 } } });
+    assert.deepEqual([zero.cooldownDays, zero.whatsappCostGbp, zero.stages[1].delayHours], [0, 0, 0]);
+    // Numbers saved as text are read as numbers.
+    const text = normalizeReviewSequenceSettings({ cooldownDays: "30", stages: { 2: { delayHours: "96" } } });
+    assert.deepEqual([text.cooldownDays, text.stages[2].delayHours], [30, 96]);
   });
 
   // --- S2 ------------------------------------------------------------------
@@ -346,6 +359,10 @@ async function main() {
     assert.notDeepEqual(await reviewContactKeys("other@example.com", ""), [a[0]]);
     for (const t of ["done", "Done!", "already done", "I've left one", "I’ve left a review", "reviewed", "Already left a review."]) assert.ok(isReviewedReply(t), t);
     for (const t of ["", "no thanks", "done with you", "what review?", "ok", "STOP", "I will do it later"]) assert.ok(!isReviewedReply(t), t);
+    // Naming a review is clear on its own. A bare "done" is only read in the context of a reminder.
+    for (const t of ["reviewed", "I’ve left a review", "Already left a review.", "left one"]) assert.equal(reviewedReplyKind(t), "explicit", t);
+    for (const t of ["done", "Done!", "all done", "did it", "ive done it"]) assert.equal(reviewedReplyKind(t), "short", t);
+    for (const t of ["", "done the payment", "review", "I left"]) assert.equal(reviewedReplyKind(t), null, t);
   });
 
   // --- S8 ------------------------------------------------------------------
@@ -383,6 +400,15 @@ async function main() {
     assert.ok(errorsFor((b) => delete b.bookingNotice).some((e) => e.includes("Booking-form line")));
     assert.ok(errorsFor((b) => (b.wording.email[1].button = "⭐ Leave a Google Review")).some((e) => e.includes("star rating")));
     assert.ok(errorsFor((b) => (b.wording.email[3].message = "Review us for 10% off")).some((e) => e.includes("reward")));
+    // A blank or missing number is an error. It is never quietly saved as zero.
+    assert.ok(errorsFor((b) => delete b.cooldownDays).some((e) => e.includes("cooldown")));
+    assert.ok(errorsFor((b) => (b.cooldownDays = "")).some((e) => e.includes("cooldown")));
+    assert.ok(errorsFor((b) => (b.cooldownDays = null)).some((e) => e.includes("cooldown")));
+    assert.ok(errorsFor((b) => delete b.stages[1].delayHours).some((e) => e.includes("between 0 and")));
+    assert.ok(errorsFor((b) => (b.stages[1].delayHours = " ")).some((e) => e.includes("between 0 and")));
+    assert.ok(errorsFor((b) => delete b.stages[2].delayHours).some((e) => e.includes("between 1 and 14 days")));
+    assert.ok(errorsFor((b) => delete b.whatsappCostGbp).some((e) => e.includes("WhatsApp cost")));
+    assert.deepEqual(errorsFor((b) => ((b.cooldownDays = "30"), (b.stages[1].delayHours = "0"), (b.whatsappCostGbp = "0.05"))), [], "numbers typed as text are accepted");
     assert.deepEqual(errorsFor(() => undefined), []);
     assert.equal(parseReviewSequenceSettingsInput(null, previous, now).ok, false);
   });

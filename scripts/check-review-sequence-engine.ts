@@ -1,0 +1,1731 @@
+/**
+ * Google review sequence: every scenario in the owner's brief (19 Dec 2026), run against the real
+ * engine, the real ReviewSequences and Email Centre objects on fake storage, a mock Resend and a
+ * mock WhatsApp provider, with a clock the check controls. No network. No real customer can be
+ * contacted.
+ *
+ *  E1  single journey: email after 2 hours, WhatsApp after 3 days, email after 7 days; one channel
+ *      per stage; three messages at most; links carry a random token and nothing about the customer
+ *  E2  return journey: nothing after the outbound leg, one sequence after the final journey
+ *  E3  several journeys / vehicles on one booking: one sequence
+ *  E4  repeat customers: nothing inside the 90-day cooldown (capitals, phone formats), again after it
+ *  E5  customer without WhatsApp: the reminder goes by email once, counted as a fallback
+ *  E6  missing permissions: no booking-form line → no reminders; unsubscribed → nothing; no contact → nothing
+ *  E7  review link taps at each stage cancel what remains; scanner-like hits do not
+ *  E8  opt-outs: email Stop link, WhatsApp STOP (one confirmation), marketing unsubscribe, "no thanks" at booking
+ *  E9  cancelled and refunded bookings stop it; a partial refund does not; a reopened journey stops it
+ *  E10 two scheduled runs at the same moment send each stage once
+ *  E11 outages: a short one is retried without a second copy; after a long one overdue stages are
+ *      skipped and no customer gets two messages together
+ *  E12 failed delivery: a hard bounce retires email; a WhatsApp failure gives the email fallback
+ *  E13 dashboard switches are enforced by the server; a stage switched off cancels its messages;
+ *      switching one on sends nothing for earlier journeys; wording check; owner key
+ *  E14 nothing leaves outside 09:00–20:00 UK time, and the store is not even asked overnight
+ *  E15 emergency stop: everything waiting is cancelled, nothing leaves afterwards, switching back on sends nothing old
+ *  E16 today's single-request sender: unchanged while the sequence is off; leaves sequence journeys
+ *      alone; honours "no thanks" and WhatsApp STOP
+ *  E17 test bookings and unsuccessful pickups never start; unknown tokens reveal nothing; a held
+ *      email is not sent after the sequence stops; the reminder template cannot be submitted by accident
+ *  E18 report and booking history: clicks are never called reviews
+ *
+ * Run: npx tsx scripts/check-review-sequence-engine.ts
+ */
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { EmailLedger } from "../workers/addresses/src/email-ledger-do";
+import { EmailIndex } from "../workers/addresses/src/email-index-do";
+import { handleResendEmailEvents, type EmailCentreDeps } from "../workers/addresses/src/email-centre";
+import { emailStillRelevant } from "../workers/addresses/src/email-centre-wiring";
+import { unsubscribeMarketingEmail } from "../workers/addresses/src/marketing-store";
+import { processDueReviewRequests } from "../workers/addresses/src/review-request-handlers";
+import { ReviewSequences } from "../workers/addresses/src/review-sequence-do";
+import {
+  forgetReviewSettingsMemo,
+  handleReviewWhatsAppReply,
+  processDueReviewStages,
+  recordReviewWhatsAppStatus,
+  refreshReviewSequenceStatuses,
+  reviewDo,
+  reviewReminderTemplateDefinition,
+  reviewSequenceEngineOn,
+  saveReviewSequenceSettings,
+  startReviewSequenceForJob,
+  stopReviewSequence,
+  type ReviewSequenceDeps,
+  type ReviewSequenceEnv,
+} from "../workers/addresses/src/review-sequence";
+import { handleReviewSequenceRequest } from "../workers/addresses/src/review-sequence-routes";
+import { handleJourneyTransitionRequest } from "../workers/addresses/src/journey-handlers";
+import { handleReopenJobRequest } from "../workers/addresses/src/reopen-job-handlers";
+import { getTrackingJob, saveTrackingJob } from "../workers/addresses/src/tracking-store";
+import { allWhatsAppTemplateDefinitions } from "../workers/addresses/src/whatsapp-templates";
+import { paidBookingRefKey } from "../shared/paid-booking-record";
+import { processWhatsAppWebhook } from "../workers/addresses/src/whatsapp-handlers";
+import { defaultReviewSequenceSettings, REVIEW_REMINDER_TEMPLATE, REVIEW_STOP_CONFIRMATION, reviewContactKeys, type ReviewSequenceRecord, type ReviewSequenceSettings } from "../shared/review-sequence";
+import type { TrackingJobRecord } from "../shared/tracking";
+
+// ---------------------------------------------------------------------------
+// Clock and fakes
+// ---------------------------------------------------------------------------
+
+const clock = { ms: Date.parse("2027-01-11T10:00:00Z") }; // Monday 11 January 2027, 10:00 UK
+const now = () => new Date(clock.ms);
+const at = (iso: string) => {
+  clock.ms = Date.parse(iso);
+};
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+
+class MemoryKv {
+  map = new Map<string, string>();
+  async get(key: string, type?: string) {
+    const hit = this.map.get(key);
+    if (hit === undefined) return null;
+    return type === "json" ? JSON.parse(hit) : hit;
+  }
+  async put(key: string, value: string) {
+    this.map.set(key, value);
+  }
+  async delete(key: string) {
+    this.map.delete(key);
+  }
+  async list(options: { prefix?: string; limit?: number } = {}) {
+    const keys = [...this.map.keys()].filter((k) => k.startsWith(options.prefix ?? "")).sort().slice(0, options.limit ?? 1000).map((name) => ({ name }));
+    return { keys, list_complete: true, cacheStatus: null };
+  }
+}
+
+function fakeState(): DurableObjectState {
+  const data = new Map<string, unknown>();
+  let alarm: number | null = null;
+  let chain: Promise<unknown> = Promise.resolve();
+  const st = {
+    storage: {
+      async get<T>(k: string | string[]) {
+        // A small random pause, so overlapping callers really interleave.
+        await new Promise((r) => setTimeout(r, Math.random() * 2));
+        if (Array.isArray(k)) return new Map(k.filter((x) => data.has(x)).map((x) => [x, structuredClone(data.get(x))])) as unknown as T;
+        const v = data.get(k);
+        return v === undefined ? undefined : (structuredClone(v) as T);
+      },
+      async put(k: string | Record<string, unknown>, v?: unknown) {
+        await new Promise((r) => setTimeout(r, Math.random() * 2));
+        if (typeof k === "object") for (const [kk, vv] of Object.entries(k)) data.set(kk, structuredClone(vv));
+        else data.set(k, structuredClone(v));
+      },
+      async delete(k: string | string[]) {
+        if (Array.isArray(k)) return k.filter((x) => data.delete(x)).length;
+        return data.delete(k);
+      },
+      async deleteAll() {
+        data.clear();
+      },
+      async list(opts: { prefix?: string; start?: string; startAfter?: string; end?: string; limit?: number; reverse?: boolean } = {}) {
+        let keys = [...data.keys()].filter((x) => x.startsWith(opts.prefix ?? "")).sort();
+        if (opts.start) keys = keys.filter((x) => x >= opts.start!);
+        if (opts.startAfter) keys = keys.filter((x) => x > opts.startAfter!);
+        if (opts.end) keys = keys.filter((x) => x < opts.end!);
+        if (opts.reverse) keys.reverse();
+        if (opts.limit) keys = keys.slice(0, opts.limit);
+        return new Map(keys.map((x) => [x, structuredClone(data.get(x))]));
+      },
+      async setAlarm(t: number) {
+        alarm = t;
+      },
+      async getAlarm() {
+        return alarm;
+      },
+      async deleteAlarm() {
+        alarm = null;
+      },
+    },
+    blockConcurrencyWhile<T>(fn: () => Promise<T>) {
+      const next = chain.then(fn);
+      chain = next.catch(() => undefined);
+      return next;
+    },
+  };
+  return st as unknown as DurableObjectState;
+}
+
+function namespace<T extends { fetch(r: Request): Promise<Response> }>(make: () => T) {
+  const instances = new Map<string, T>();
+  const use = { requests: 0 };
+  return {
+    use,
+    ns: {
+      idFromName: (name: string) => name,
+      get: (id: string) => {
+        if (!instances.has(id)) instances.set(id, make());
+        const inst = instances.get(id)!;
+        return {
+          fetch: async (url: string, init?: RequestInit) => {
+            use.requests += 1;
+            return inst.fetch(new Request(url, init));
+          },
+        };
+      },
+    } as unknown as DurableObjectNamespace,
+  };
+}
+
+class TestLedger extends EmailLedger {
+  protected override now(): Date {
+    return now();
+  }
+}
+class TestIndex extends EmailIndex {
+  protected override now(): Date {
+    return now();
+  }
+}
+class TestSequences extends ReviewSequences {
+  protected override now(): Date {
+    return now();
+  }
+}
+
+const OWNER_KEY = "owner-key-for-checks";
+const SECRET = "whsec_" + Buffer.from("review-sequence-events").toString("base64");
+const SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+
+type World = ReturnType<typeof makeWorld>;
+
+function makeWorld(options: { templateApproved?: boolean; liveTypes?: string } = {}) {
+  forgetReviewSettingsMemo();
+  const store = new MemoryKv();
+  const index = namespace(() => new TestIndex(fakeState(), {}));
+  const ledger = namespace(() => new TestLedger(fakeState(), { EMAIL_INDEX: index.ns }));
+  const sequences = namespace(() => new TestSequences(fakeState()));
+  const emails: Array<{ key: string; to: string; subject: string; html: string; text: string; bcc?: string[] }> = [];
+  const resendIds = new Map<string, string>();
+  const whatsapps: Array<{ to: string; body: Record<string, any>; id: string }> = [];
+  const state = {
+    emailMode: "ok" as "ok" | "throw" | "422",
+    waMode: "ok" as "ok" | "http503" | "undeliverable" | "throw",
+    templateApproved: options.templateApproved ?? true,
+    templateLookups: 0,
+  };
+  const resendFetch = (async (_url: string, init: RequestInit) => {
+    if (state.emailMode === "throw") throw new Error("socket hang up");
+    if (state.emailMode === "422") return new Response('{"name":"validation_error","message":"Invalid to address"}', { status: 422 });
+    const key = new Headers(init.headers).get("Idempotency-Key") ?? "";
+    const body = JSON.parse(String(init.body)) as { to: string[]; subject: string; html: string; text: string; bcc?: string[] };
+    if (!resendIds.has(key)) {
+      resendIds.set(key, `re_${resendIds.size + 1}`);
+      emails.push({ key, to: body.to[0], subject: body.subject, html: body.html, text: body.text, ...(body.bcc ? { bcc: body.bcc } : {}) });
+    }
+    return Response.json({ id: resendIds.get(key) });
+  }) as unknown as typeof fetch;
+  const waFetch = (async (input: string, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("/configs/templates")) {
+      state.templateLookups += 1;
+      return Response.json({ waba_templates: [{ name: "mat_review_request", status: "APPROVED", language: "en_GB" }, ...(state.templateApproved ? [{ name: REVIEW_REMINDER_TEMPLATE, status: "APPROVED", language: "en_GB" }] : [])] });
+    }
+    if (url.includes("/messages")) {
+      if (state.waMode === "throw") throw new Error("connection reset");
+      if (state.waMode === "http503") return new Response(JSON.stringify({ error: { message: "Service temporarily unavailable" } }), { status: 503 });
+      if (state.waMode === "undeliverable") return new Response(JSON.stringify({ error: { message: "Message undeliverable", code: 131026 } }), { status: 400 });
+      const body = JSON.parse(String(init?.body ?? "{}"));
+      const id = `wamid.CHECK${whatsapps.length + 1}`;
+      whatsapps.push({ to: body.to, body, id });
+      return Response.json({ messages: [{ id }] });
+    }
+    return new Response("{}", { status: 404 });
+  }) as unknown as typeof fetch;
+  const env = {
+    TRACKING_STORE: store as unknown as KVNamespace,
+    EMAIL_CENTRE_ENABLED: "1",
+    EMAIL_LEDGER: ledger.ns,
+    EMAIL_INDEX: index.ns,
+    EMAIL_CENTRE_LIVE_TYPES: options.liveTypes ?? "google_review,review_initial,review_reminder,review_final",
+    RESEND_API_KEY: "re_check_never_sent",
+    RESEND_EMAIL_EVENTS_SECRET: SECRET,
+    D360_API_KEY: "dummy-360-key",
+    REVIEW_SEQUENCES: sequences.ns,
+    OWNER_ACCESS_KEY: OWNER_KEY,
+    DRIVER_ACCESS_KEY: "driver-key-for-checks",
+    OWNER_APPROVAL_WHATSAPP: "07700 900999",
+  } as unknown as ReviewSequenceEnv & Record<string, unknown>;
+  const emailDeps: EmailCentreDeps = {
+    fetchImpl: resendFetch,
+    now,
+    alertOwner: async () => undefined,
+    stillRelevant: (e, relevance) => emailStillRelevant(e as never, relevance, now()),
+  };
+  const deps: ReviewSequenceDeps = { now, fetchImpl: waFetch, emailDeps };
+  return { store, env, deps, emailDeps, emails, whatsapps, state, sequences, resendIds };
+}
+
+let counter = 0;
+function job(over: Partial<TrackingJobRecord> = {}): TrackingJobRecord {
+  counter += 1;
+  return {
+    token: `tok-${counter}`,
+    createdAt: new Date(clock.ms - 3 * DAY).toISOString(),
+    customerName: "Sarah Example",
+    customerEmail: "sarah@example.com",
+    customerMobile: "07700 900123",
+    pickupLabel: "Belfast International Airport",
+    dropoffLabel: "Bangor",
+    tripDate: new Date(clock.ms - HOUR).toISOString().slice(0, 10),
+    tripTime: "09:00",
+    pickupAt: new Date(clock.ms - HOUR).toISOString().slice(0, 16),
+    sharingActive: false,
+    journeyStatus: "completed",
+    journeyCompletedAt: now().toISOString(),
+    paymentReference: `PAY-${counter}`,
+    ...over,
+  } as TrackingJobRecord;
+}
+
+async function settings(w: World, over: Partial<ReviewSequenceSettings> = {}): Promise<ReviewSequenceSettings> {
+  const d = defaultReviewSequenceSettings();
+  const s: ReviewSequenceSettings = {
+    ...d,
+    engine: "sequence",
+    engineSince: "2027-01-01T00:00:00.000Z",
+    stages: { 1: d.stages[1], 2: { ...d.stages[2], enabled: true }, 3: { ...d.stages[3], enabled: true } },
+    bookingNotice: { enabled: true, since: "2027-01-01T00:00:00.000Z" },
+    ...over,
+  };
+  await saveReviewSequenceSettings(w.store as unknown as KVNamespace, s);
+  return s;
+}
+
+const publicPost = (w: World, path: string, body: unknown, agent = SAFARI) =>
+  handleReviewSequenceRequest(new Request(`https://worker.example${path}`, { method: "POST", headers: { "Content-Type": "application/json", "User-Agent": agent }, body: JSON.stringify(body) }), w.env, null, w.deps);
+const owner = (w: World, path: string, body?: unknown) =>
+  handleReviewSequenceRequest(
+    new Request(`https://worker.example/owner/review-sequence${path}`, { method: body === undefined ? "GET" : "POST", headers: { "X-Owner-Key": OWNER_KEY, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
+    w.env,
+    null,
+    w.deps,
+  );
+
+/** The customer is shown the booking-form line (and does not say no thanks). */
+const showNotice = (w: World, email = "sarah@example.com", mobile = "07700 900123") => publicPost(w, "/review/notice", { email, mobile });
+
+async function complete(w: World, j: TrackingJobRecord) {
+  const saved = { ...j, reviewSequenceAt: j.journeyCompletedAt };
+  await saveTrackingJob(w.store as unknown as KVNamespace, saved);
+  return startReviewSequenceForJob(w.env, saved, w.deps);
+}
+
+const tick = (w: World) => processDueReviewStages(w.env, now(), w.deps);
+const seqOf = async (w: World, id: string) => (await reviewDo<{ seq: ReviewSequenceRecord | null; noStart: { reason: string } | null }>(w.env, "get", { id }));
+const tokenIn = (html: string) => html.match(/\/review\/\?t=([A-Za-z0-9_-]+)/)?.[1] ?? "";
+const statuses = (seq: ReviewSequenceRecord) => [seq.stages[1].status, seq.stages[2].status, seq.stages[3].status];
+
+function signedEvent(type: string, emailId: string) {
+  const body = JSON.stringify({ type, created_at: now().toISOString(), data: { email_id: emailId, tags: { source: "email_centre" } } });
+  const id = `evt_${Math.random().toString(36).slice(2)}`;
+  const ts = String(Math.floor(Date.now() / 1000));
+  const key = Buffer.from(SECRET.replace(/^whsec_/, ""), "base64");
+  const sig = createHmac("sha256", key).update(`${id}.${ts}.${body}`).digest("base64");
+  return new Request("https://worker.example/email/resend-events", { method: "POST", headers: { "svix-id": id, "svix-timestamp": ts, "svix-signature": `v1,${sig}` }, body });
+}
+
+let passed = 0;
+async function ok(name: string, fn: () => Promise<void>) {
+  try {
+    await fn();
+    passed += 1;
+    console.log(`OK  ${name}`);
+  } catch (error) {
+    console.error(`FAIL ${name}`);
+    throw error;
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+async function main() {
+  await ok("E1 single journey: three stages, one channel each, at the right times", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-01-11T10:00:00Z");
+    await showNotice(w);
+    at("2027-01-11T12:05:00Z");
+    const j = job();
+    assert.deepEqual(await complete(w, j), { started: true });
+    const { seq } = await seqOf(w, j.paymentReference!);
+    assert.ok(seq);
+    assert.deepEqual([seq!.stages[1].dueAt, seq!.stages[2].dueAt, seq!.stages[3].dueAt], ["2027-01-11T14:05:00.000Z", "2027-01-14T12:05:00.000Z", "2027-01-18T12:05:00.000Z"]);
+    assert.equal(seq!.noticeShown, true);
+
+    at("2027-01-11T14:00:00Z");
+    assert.equal((await tick(w)).checked, 0, "not due yet");
+    at("2027-01-11T14:05:30Z");
+    assert.equal((await tick(w)).sent, 1);
+    assert.equal(w.emails.length, 1);
+    assert.equal(w.whatsapps.length, 0, "stage 1 is email only: never both channels");
+    const first = w.emails[0];
+    assert.equal(first.to, "sarah@example.com");
+    assert.equal(first.subject, "Thank you for travelling with My Airport Taxi NI 💚");
+    assert.ok(first.html.includes("Hi Sarah,"));
+    for (const line of [
+      "Hi Sarah,",
+      "Thank you for choosing My Airport Taxi NI. We hope you enjoyed your journey and everything went smoothly.",
+      "As a small local business, your feedback means a great deal to us and helps other customers book with confidence.",
+      "If you have a spare minute, we’d really appreciate an honest Google review.",
+      "Thank you again for supporting a local business.",
+    ]) {
+      assert.ok(first.text.includes(line), `the owner's wording: ${line}`);
+    }
+    assert.ok(!/colin|brian|rice/i.test(first.text + first.html.replace(/<[^>]+>/g, " ")), "the owner's own name is not in the email");
+    assert.ok(first.html.includes("Leave a Google Review"));
+    assert.ok(first.html.includes("already left a review"));
+    assert.ok(first.html.includes("Stop review reminders"));
+    assert.ok(!/[⭐★]/u.test(first.html + first.subject), "no stars anywhere");
+    assert.ok(!first.bcc, "no hidden owner copy");
+    const token = tokenIn(first.html);
+    assert.ok(token.length >= 20, "a random token");
+    // Nothing about the customer or the booking is in any link.
+    const links = [...first.html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+    for (const link of links) {
+      assert.ok(!/sarah|example\.com\/|7700|PAY-|tok-/i.test(link.replace("https://www.myairporttaxini.co.uk", "")), `no customer details in ${link}`);
+    }
+    assert.ok(!first.html.includes("g.page"), "the Google link itself is not in the email: the tracked page leads there");
+    assert.equal((await tick(w)).checked, 0, "a second run sends nothing");
+
+    at("2027-01-14T12:06:00Z");
+    assert.equal((await tick(w)).sent, 1);
+    assert.equal(w.emails.length, 1, "stage 2 is WhatsApp only");
+    assert.equal(w.whatsapps.length, 1);
+    const wa = w.whatsapps[0];
+    assert.equal(wa.to, "447700900123");
+    assert.equal(wa.body.template.name, REVIEW_REMINDER_TEMPLATE);
+    const comps = wa.body.template.components as Array<Record<string, any>>;
+    assert.equal(comps.find((c) => c.type === "body")!.parameters[0].text, "Sarah");
+    const buttonToken = comps.find((c) => c.type === "button")!.parameters[0].text;
+    assert.ok(buttonToken.length >= 20 && buttonToken !== token, "its own token");
+    assert.equal(comps.find((c) => c.type === "header")!.parameters[0].type, "image");
+
+    at("2027-01-18T12:06:00Z");
+    assert.equal((await tick(w)).sent, 1);
+    assert.equal(w.emails.length, 2);
+    const last = w.emails[1];
+    assert.equal(last.subject, "A little favour from My Airport Taxi NI");
+    assert.ok(last.html.includes("This will be our final reminder."));
+    for (const line of [
+      "Just a final little reminder from us.",
+      "If you haven’t already had the opportunity, we’d really appreciate your feedback about your recent journey.",
+      "Your review helps us improve our service and supports a small, independent Northern Ireland business.",
+      "If you’ve already left a review, thank you so much. We really appreciate your support.",
+    ]) {
+      assert.ok(last.text.includes(line), `the owner's wording: ${line}`);
+    }
+    const done = (await seqOf(w, j.paymentReference!)).seq!;
+    assert.deepEqual(statuses(done), ["sent", "sent", "sent"]);
+    assert.deepEqual([done.status, done.endReason], ["ended", "finished"]);
+    at("2027-01-25T12:00:00Z");
+    assert.equal((await tick(w)).checked, 0);
+    assert.equal(w.emails.length + w.whatsapps.length, 3, "three messages at most");
+  });
+
+  await ok("E2 return journey: one sequence, after the final journey", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-01-11T09:00:00Z");
+    await showNotice(w);
+    at("2027-01-11T10:00:00Z");
+    const out = job({ token: "ret-out", pairedToken: "ret-back", journeyLeg: "outbound", paymentReference: "PAY-RET" });
+    const back = job({ token: "ret-back", pairedToken: "ret-out", journeyLeg: "return", paymentReference: "PAY-RET", journeyStatus: "idle", journeyCompletedAt: undefined });
+    await saveTrackingJob(w.store as unknown as KVNamespace, back);
+    assert.deepEqual(await complete(w, out), { started: false, reason: "not_final_journey" });
+    const mid = await seqOf(w, "PAY-RET");
+    assert.equal(mid.seq, null);
+    assert.equal(mid.noStart, null, "waiting for the final journey is not a refusal");
+    at("2027-01-12T15:00:00Z");
+    assert.equal((await tick(w)).checked, 0, "nothing after the outbound leg");
+    at("2027-01-16T11:00:00Z");
+    assert.deepEqual(await complete(w, { ...back, journeyStatus: "completed", journeyCompletedAt: now().toISOString(), pickupAt: "2027-01-16T10:00" }), { started: true });
+    const { seq } = await seqOf(w, "PAY-RET");
+    assert.equal(seq!.completedAt, "2027-01-16T11:00:00.000Z", "timed from the final journey");
+    at("2027-01-16T13:01:00Z");
+    assert.equal((await tick(w)).sent, 1);
+    assert.equal(w.emails.length, 1, "one request for the whole booking");
+    // The other way round: the return leg was cancelled, so the outbound journey is the final one.
+    const w2 = makeWorld();
+    await settings(w2);
+    const out2 = job({ token: "c-out", pairedToken: "c-back", journeyLeg: "outbound", paymentReference: "PAY-C" });
+    await saveTrackingJob(w2.store as unknown as KVNamespace, job({ token: "c-back", pairedToken: "c-out", journeyLeg: "return", paymentReference: "PAY-C", journeyStatus: "completed", refundedAt: now().toISOString() }));
+    assert.deepEqual(await complete(w2, out2), { started: true });
+    // Golf and event bookings keep their last-journey rule.
+    assert.deepEqual(await complete(w2, job({ golfJourney: { masterPaymentReference: "PAY-GOLF", number: 1, of: 3 }, customerEmail: "golf@example.com", customerMobile: "07700 900555" })), { started: false, reason: "not_final_journey" });
+    const golf = await complete(w2, job({ golfJourney: { masterPaymentReference: "PAY-GOLF", number: 3, of: 3 }, customerEmail: "golf@example.com", customerMobile: "07700 900555" }));
+    assert.deepEqual(golf, { started: true });
+    assert.ok((await seqOf(w2, "PAY-GOLF")).seq, "keyed to the booking");
+  });
+
+  await ok("E3 several journeys on one booking: one sequence", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-01-11T10:00:00Z");
+    const a = job({ token: "veh-1", paymentReference: "PAY-GROUP" });
+    const b = job({ token: "veh-2", paymentReference: "PAY-GROUP" });
+    const results = await Promise.all([complete(w, a), complete(w, b)]);
+    assert.deepEqual(results.map((r) => r.started).sort(), [false, true], "exactly one starts, even when both complete together");
+    assert.equal(results.find((r) => !r.started)!.reason, "duplicate");
+    at("2027-01-11T12:01:00Z");
+    assert.equal((await tick(w)).sent, 1);
+    assert.equal(w.emails.length, 1);
+    // Entered as two separate bookings for the same customer: the cooldown stops the second.
+    assert.deepEqual(await complete(w, job({ paymentReference: "PAY-GROUP-2" })), { started: false, reason: "cooldown" });
+  });
+
+  await ok("E4 repeat customers: 90-day cooldown, matched by normalised email or phone", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-01-11T10:00:00Z");
+    assert.deepEqual(await complete(w, job()), { started: true });
+    at("2027-02-20T10:00:00Z");
+    assert.deepEqual(await complete(w, job({ customerEmail: " SARAH@Example.COM ", customerMobile: "" })), { started: false, reason: "cooldown" }, "same email, different capitals");
+    assert.deepEqual(await complete(w, job({ customerEmail: "other@example.com", customerMobile: "+44 (0)7700 900123" })), { started: false, reason: "cooldown" }, "same mobile, different format");
+    const refused = await seqOf(w, `PAY-${counter}`);
+    assert.equal(refused.noStart?.reason, "cooldown", "kept for the report");
+    assert.deepEqual(await complete(w, job({ customerEmail: "someone.else@example.com", customerMobile: "07700 900777" })), { started: true }, "a different customer is unaffected");
+    at("2027-04-12T10:00:00Z"); // 91 days after the first
+    assert.deepEqual(await complete(w, job()), { started: true }, "again after the cooldown");
+    // The cooldown is a setting: 0 switches it off.
+    const w2 = makeWorld();
+    await settings(w2, { cooldownDays: 0 });
+    assert.deepEqual(await complete(w2, job()), { started: true });
+    assert.deepEqual(await complete(w2, job()), { started: true });
+  });
+
+  await ok("E5 customer without WhatsApp: the reminder goes by email, once", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-01-11T09:00:00Z");
+    await showNotice(w, "sarah@example.com", "");
+    at("2027-01-11T10:00:00Z");
+    const j = job({ customerMobile: "" });
+    assert.deepEqual(await complete(w, j), { started: true });
+    at("2027-01-11T12:01:00Z");
+    await tick(w);
+    at("2027-01-14T10:01:00Z");
+    assert.equal((await tick(w)).sent, 1);
+    assert.equal(w.whatsapps.length, 0);
+    assert.equal(w.emails.length, 2);
+    assert.equal(w.emails[1].subject, "Thank you again from My Airport Taxi NI");
+    const { seq } = await seqOf(w, j.paymentReference!);
+    assert.deepEqual([seq!.stages[2].status, seq!.stages[2].sentVia, seq!.stages[2].fallbackReason], ["sent", "email", "no_mobile"]);
+    assert.equal(w.state.templateLookups > 0, true, "the template was looked up for the WhatsApp stage");
+    // Template not approved yet (the state before the owner submits it): same fallback.
+    const w2 = makeWorld({ templateApproved: false });
+    await settings(w2);
+    at("2027-02-01T09:00:00Z");
+    await showNotice(w2);
+    at("2027-02-01T10:00:00Z");
+    const j2 = job();
+    await complete(w2, j2);
+    at("2027-02-01T12:01:00Z");
+    await tick(w2);
+    at("2027-02-04T10:01:00Z");
+    await tick(w2);
+    assert.equal(w2.whatsapps.length, 0, "an unapproved template is never sent");
+    assert.equal((await seqOf(w2, j2.paymentReference!)).seq!.stages[2].fallbackReason, "template_not_approved");
+    // Fallback switched off: the stage is skipped, the final reminder still goes.
+    const w3 = makeWorld({ templateApproved: false });
+    await settings(w3, { whatsappEmailFallback: false });
+    at("2027-03-01T09:00:00Z");
+    await showNotice(w3);
+    at("2027-03-01T10:00:00Z");
+    const j3 = job();
+    await complete(w3, j3);
+    at("2027-03-01T12:01:00Z");
+    await tick(w3);
+    at("2027-03-04T10:01:00Z");
+    assert.equal((await tick(w3)).skipped, 1);
+    at("2027-03-08T10:01:00Z");
+    await tick(w3);
+    assert.deepEqual(statuses((await seqOf(w3, j3.paymentReference!)).seq!), ["sent", "skipped", "sent"]);
+    assert.equal(w3.emails.length, 2);
+  });
+
+  await ok("E6 missing permissions", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-01-11T10:00:00Z");
+    // Never shown the booking-form line: the first request only, as today. No reminders.
+    const j = job();
+    assert.deepEqual(await complete(w, j), { started: true });
+    const { seq } = await seqOf(w, j.paymentReference!);
+    assert.deepEqual(statuses(seq!), ["scheduled", "off", "off"]);
+    assert.equal(seq!.stages[2].skipReason, "no_notice");
+    at("2027-01-11T12:01:00Z");
+    await tick(w);
+    const after = (await seqOf(w, j.paymentReference!)).seq!;
+    assert.deepEqual([after.status, after.endReason], ["ended", "finished"]);
+    at("2027-01-20T12:00:00Z");
+    await tick(w);
+    assert.equal(w.emails.length, 1);
+    assert.equal(w.whatsapps.length, 0);
+    // Unsubscribed from marketing email: nothing at all.
+    await unsubscribeMarketingEmail(w.store as unknown as KVNamespace, "nomail@example.com");
+    assert.deepEqual(await complete(w, job({ customerEmail: "nomail@example.com", customerMobile: "07700 900444" })), { started: false, reason: "opted_out" });
+    // Sent STOP on WhatsApp at some point: nothing at all.
+    await w.store.put("whatsapp:optout:447700900333", now().toISOString());
+    assert.deepEqual(await complete(w, job({ customerEmail: "stopper@example.com", customerMobile: "07700 900333" })), { started: false, reason: "opted_out" });
+    // No usable email or mobile.
+    assert.deepEqual(await complete(w, job({ customerEmail: "", customerMobile: "" })), { started: false, reason: "no_contact" });
+    // Mobile only, and the first request is an email: no permitted way to send it.
+    assert.deepEqual(await complete(w, job({ customerEmail: "", customerMobile: "07700 900222" })), { started: false, reason: "no_channel" });
+    assert.equal(w.emails.length, 1);
+  });
+
+  await ok("E7 review link taps cancel what remains; scanner-like hits do not", async () => {
+    const run = async (clickAfterStage: 1 | 2 | 3) => {
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      if (clickAfterStage >= 2) {
+        at("2027-01-14T10:00:30Z");
+        await tick(w);
+      }
+      if (clickAfterStage === 3) {
+        at("2027-01-18T10:00:30Z");
+        await tick(w);
+      }
+      return { w, j };
+    };
+    {
+      const { w, j } = await run(1);
+      const token = tokenIn(w.emails[0].html);
+      // A security scanner opens the link three seconds after sending: saved apart, nothing stops.
+      at("2027-01-11T12:00:33Z");
+      let res = await publicPost(w, "/review/hit", { t: token });
+      assert.equal(((await res.json()) as { url: string }).url, "https://g.page/r/CbzkRdTv-0hNEBM/review");
+      let seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.equal(seq.click, undefined);
+      assert.equal(seq.suspectedHits?.length, 1);
+      assert.equal(seq.status, "active");
+      // A scanner's browser, later: still not a click.
+      at("2027-01-11T12:30:00Z");
+      await publicPost(w, "/review/hit", { t: token }, "Mozilla/5.0 (compatible; Barracuda Sentinel)");
+      seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.equal(seq.status, "active");
+      assert.equal(seq.suspectedHits?.length, 2);
+      // The customer taps.
+      at("2027-01-11T18:00:00Z");
+      res = await publicPost(w, "/review/hit", { t: token });
+      assert.equal(((await res.json()) as { url: string }).url, "https://g.page/r/CbzkRdTv-0hNEBM/review", "only ever the saved Google link");
+      seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.click?.stage, seq.click?.via], [1, "email"]);
+      assert.deepEqual([seq.status, seq.endReason], ["ended", "clicked"]);
+      assert.deepEqual(statuses(seq), ["sent", "cancelled", "cancelled"]);
+      // A second tap is not a second click.
+      await publicPost(w, "/review/hit", { t: token });
+      at("2027-01-20T12:00:00Z");
+      await tick(w);
+      assert.equal(w.whatsapps.length, 0);
+      assert.equal(w.emails.length, 1, "nothing after the click");
+    }
+    {
+      const { w, j } = await run(2);
+      const token = (w.whatsapps[0].body.template.components as Array<Record<string, any>>).find((c) => c.type === "button")!.parameters[0].text;
+      at("2027-01-14T10:00:33Z"); // a WhatsApp tap seconds after it arrives is genuine
+      await publicPost(w, "/review/hit", { t: token });
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.click?.stage, seq.click?.via, seq.endReason], [2, "whatsapp", "clicked"]);
+      assert.deepEqual(statuses(seq), ["sent", "sent", "cancelled"]);
+      at("2027-01-18T12:00:00Z");
+      await tick(w);
+      assert.equal(w.emails.length, 1, "no final email after the click");
+    }
+    {
+      const { w, j } = await run(3);
+      at("2027-01-19T09:00:00Z");
+      await publicPost(w, "/review/hit", { t: tokenIn(w.emails[1].html) });
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.click?.stage, seq.endReason], [3, "finished"], "recorded; there was nothing left to cancel");
+    }
+  });
+
+  await ok("E8 opt-outs end the sequence on both channels", async () => {
+    // Email "Stop review reminders": a page, then a confirm. Only the confirm changes anything.
+    {
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      assert.ok(w.emails[0].html.includes("&amp;a=stop") || w.emails[0].html.includes("&a=stop"));
+      const token = tokenIn(w.emails[0].html);
+      at("2027-01-12T09:00:00Z");
+      const res = await publicPost(w, "/review/hit", { t: token, a: "stop" });
+      assert.deepEqual(await res.json(), { ok: true });
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.status, seq.endReason, seq.optOut?.source], ["ended", "opted_out", "email_link"]);
+      assert.deepEqual(statuses(seq), ["sent", "cancelled", "cancelled"]);
+      at("2027-01-20T12:00:00Z");
+      await tick(w);
+      assert.equal(w.emails.length + w.whatsapps.length, 1);
+      // Their next booking, long after any cooldown: still nothing.
+      at("2027-09-01T10:00:00Z");
+      assert.deepEqual(await complete(w, job()), { started: false, reason: "opted_out" });
+    }
+    // "I've already left a review".
+    {
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      at("2027-01-12T09:00:00Z");
+      await publicPost(w, "/review/hit", { t: tokenIn(w.emails[0].html), a: "reviewed" });
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.status, seq.endReason], ["ended", "already_reviewed"]);
+      assert.equal(seq.click, undefined, "saying so is not a click");
+      at("2027-09-01T10:00:00Z");
+      assert.deepEqual(await complete(w, job()), { started: false, reason: "already_reviewed" }, "not asked again");
+    }
+    // WhatsApp STOP: marked, cancelled, one short confirmation.
+    {
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      at("2027-01-14T10:00:30Z");
+      await tick(w);
+      assert.equal(w.whatsapps.length, 1);
+      at("2027-01-14T10:12:00Z");
+      assert.equal(await handleReviewWhatsAppReply(w.env, "447700900123", "Thanks, lovely journey", w.deps), false, "an ordinary reply is left to the assistant");
+      assert.equal(await handleReviewWhatsAppReply(w.env, "447700900123", "STOP", w.deps), true, "the confirmation was sent here");
+      assert.equal(w.whatsapps.length, 2);
+      assert.equal(w.whatsapps[1].body.text.body, REVIEW_STOP_CONFIRMATION);
+      assert.equal(w.whatsapps[1].body.type, "text", "a free reply inside their own window, not a template");
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.status, seq.endReason], ["ended", "opted_out"]);
+      assert.equal(await handleReviewWhatsAppReply(w.env, "447700900123", "stop", w.deps), false, "no second confirmation");
+      assert.equal(w.whatsapps.length, 2);
+      at("2027-01-18T12:00:00Z");
+      await tick(w);
+      assert.equal(w.emails.length, 1, "the final email is cancelled too");
+    }
+    // A clear "done" after the reminder marks them as reviewed; the assistant still answers as usual.
+    {
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      at("2027-01-14T10:00:30Z");
+      await tick(w);
+      assert.equal(await handleReviewWhatsAppReply(w.env, "447700900123", "Done!", w.deps), false);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.endReason, "already_reviewed");
+      assert.equal(w.whatsapps.length, 1, "no extra message");
+    }
+    // A bare "done" means a review only when it answers a WhatsApp reminder from the last three days.
+    {
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      const reviewedAt = async () => (await reviewDo<{ reviewedAt: string | null }>(w.env, "contacts", { keys: (await seqOf(w, j.paymentReference!)).seq!.contactKeys })).reviewedAt;
+      // Only the email has gone so far: "done" on WhatsApp is about something else (a booking chat).
+      at("2027-01-12T15:00:00Z");
+      await handleReviewWhatsAppReply(w.env, "447700900123", "Done", w.deps);
+      assert.equal(await reviewedAt(), null);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.status, "active");
+      at("2027-01-14T10:00:30Z");
+      await tick(w);
+      assert.equal(w.whatsapps.length, 1);
+      // Four days after the reminder, a bare "done" is no longer read as an answer to it.
+      at("2027-01-18T10:00:00Z");
+      await handleReviewWhatsAppReply(w.env, "447700900123", "done", w.deps);
+      assert.equal(await reviewedAt(), null);
+      // Naming a review is clear at any point in the month after a review message.
+      at("2027-01-25T10:00:00Z");
+      await handleReviewWhatsAppReply(w.env, "447700900123", "I’ve left a review", w.deps);
+      assert.ok(await reviewedAt());
+      // Nobody who was never sent a review message is marked by saying so.
+      await handleReviewWhatsAppReply(w.env, "447700900999", "I left a review", w.deps);
+      assert.equal((await reviewDo<{ reviewedAt: string | null }>(w.env, "contacts", { keys: await reviewContactKeys("", "447700900999") })).reviewedAt, null);
+    }
+    // A STOP that arrives too late to answer (a replayed delivery) is still recorded, with no reply.
+    {
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      at("2027-01-14T10:00:30Z");
+      await tick(w);
+      assert.equal(await handleReviewWhatsAppReply(w.env, "447700900123", "STOP", { ...w.deps, canReply: false }), false);
+      assert.equal(w.whatsapps.length, 1, "no confirmation");
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.endReason, "opted_out");
+    }
+    // Unsubscribes from marketing email between stages: the next stage stops.
+    {
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      await unsubscribeMarketingEmail(w.store as unknown as KVNamespace, "sarah@example.com");
+      at("2027-01-14T10:00:30Z");
+      assert.equal((await tick(w)).stopped, 1);
+      assert.equal(w.whatsapps.length, 0);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.endReason, "opted_out");
+    }
+    // "No thanks" on the booking form: no sequence at all.
+    {
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await publicPost(w, "/review/notice", { email: "Sarah@Example.com", mobile: "07700900123", noThanks: true });
+      at("2027-01-11T10:00:00Z");
+      assert.deepEqual(await complete(w, job()), { started: false, reason: "opted_out" });
+      // With the line switched off the route records nothing.
+      const w2 = makeWorld();
+      await settings(w2, { bookingNotice: { enabled: false, since: null } });
+      const res = await publicPost(w2, "/review/notice", { email: "x@example.com", mobile: "", noThanks: true });
+      assert.deepEqual(await res.json(), { ok: true, recorded: false });
+      assert.equal(w2.sequences.use.requests, 0);
+    }
+  });
+
+  await ok("E9 cancelled, refunded and reopened bookings", async () => {
+    const start = async () => {
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      return { w, j };
+    };
+    {
+      // Refunded after the journey (the journey record is marked refunded).
+      const { w, j } = await start();
+      await saveTrackingJob(w.store as unknown as KVNamespace, { ...j, refundedAt: "2027-01-12T10:00:00.000Z" });
+      at("2027-01-14T10:00:30Z");
+      assert.equal((await tick(w)).stopped, 1);
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.endReason, ...statuses(seq)], ["booking_refunded", "sent", "cancelled", "cancelled"]);
+      assert.equal(w.whatsapps.length, 0);
+    }
+    {
+      // Booking cancelled on the paid record.
+      const { w, j } = await start();
+      await w.store.put(paidBookingRefKey(j.paymentReference!), JSON.stringify({ paymentReference: j.paymentReference, status: "cancelled", operationalStatus: "cancelled", cancelledAt: "2027-01-12T10:00:00.000Z", customerEmail: "sarah@example.com", customerName: "Sarah Example" }));
+      at("2027-01-14T10:00:30Z");
+      await tick(w);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.endReason, "booking_cancelled");
+      assert.equal(w.whatsapps.length, 0);
+    }
+    {
+      // A partial refund does not stop it.
+      const { w, j } = await start();
+      await w.store.put(paidBookingRefKey(j.paymentReference!), JSON.stringify({ paymentReference: j.paymentReference, status: "partially_refunded", paymentStatus: "partially_refunded", customerEmail: "sarah@example.com", customerName: "Sarah Example" }));
+      at("2027-01-14T10:00:30Z");
+      assert.equal((await tick(w)).sent, 1);
+      assert.equal(w.whatsapps.length, 1);
+    }
+    {
+      // Fully refunded on the paid record.
+      const { w, j } = await start();
+      await w.store.put(paidBookingRefKey(j.paymentReference!), JSON.stringify({ paymentReference: j.paymentReference, status: "refunded_active", paymentStatus: "fully_refunded", customerEmail: "sarah@example.com", customerName: "Sarah Example" }));
+      at("2027-01-14T10:00:30Z");
+      await tick(w);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.endReason, "booking_refunded");
+    }
+    {
+      // Reopened after the first request went: stopped at once, and not restarted by a second completion.
+      const { w, j } = await start();
+      assert.equal(await stopReviewSequence(w.env, { journeyToken: j.token }, "journey_reopened"), true);
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.endReason, ...statuses(seq)], ["journey_reopened", "sent", "cancelled", "cancelled"]);
+      at("2027-01-12T10:00:00Z");
+      assert.deepEqual(await complete(w, { ...j, journeyCompletedAt: now().toISOString() }), { started: false, reason: "cooldown" }, "they were asked yesterday");
+      at("2027-01-20T12:00:00Z");
+      await tick(w);
+      assert.equal(w.emails.length + w.whatsapps.length, 1, "nothing more for that booking");
+      // Even without the reopen call, the last check before a send sees the journey is no longer completed.
+      const again = await start();
+      await saveTrackingJob(again.w.store as unknown as KVNamespace, { ...again.j, journeyStatus: "en_route", journeyCompletedAt: undefined });
+      at("2027-01-14T10:00:30Z");
+      await tick(again.w);
+      assert.equal((await seqOf(again.w, again.j.paymentReference!)).seq!.endReason, "journey_reopened");
+    }
+    {
+      // Completed by mistake and reopened before anything was sent: a later completion starts afresh.
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      await stopReviewSequence(w.env, { journeyToken: j.token }, "journey_reopened");
+      at("2027-01-11T11:30:00Z");
+      assert.deepEqual(await complete(w, { ...j, journeyCompletedAt: now().toISOString() }), { started: true });
+      at("2027-01-11T13:30:30Z");
+      assert.equal((await tick(w)).sent, 1);
+      assert.equal(w.emails.length, 1);
+    }
+  });
+
+  await ok("E10 two scheduled runs at the same moment send each stage once", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-01-11T09:00:00Z");
+    for (let i = 0; i < 6; i += 1) await showNotice(w, `c${i}@example.com`, `0770090${1000 + i}`);
+    at("2027-01-11T10:00:00Z");
+    for (let i = 0; i < 6; i += 1) await complete(w, job({ customerEmail: `c${i}@example.com`, customerMobile: `0770090${1000 + i}` }));
+    at("2027-01-11T12:00:30Z");
+    const runs = await Promise.all([tick(w), tick(w), tick(w)]);
+    assert.equal(runs.reduce((t, r) => t + r.sent, 0), 6);
+    assert.equal(w.emails.length, 6, "one email each");
+    assert.equal(new Set(w.emails.map((e) => e.to)).size, 6);
+    at("2027-01-14T10:00:30Z");
+    await Promise.all([tick(w), tick(w), tick(w), tick(w)]);
+    assert.equal(w.whatsapps.length, 6, "one WhatsApp each");
+    assert.equal(new Set(w.whatsapps.map((m) => m.to)).size, 6);
+    at("2027-01-18T10:00:30Z");
+    await Promise.all([tick(w), tick(w)]);
+    assert.equal(w.emails.length, 12);
+  });
+
+  await ok("E11 outages: safe retries, no late sends, no two messages together", async () => {
+    {
+      // WhatsApp is down for half an hour: retried, and the customer gets exactly one message.
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      w.state.waMode = "http503";
+      at("2027-01-14T10:00:30Z");
+      assert.equal((await tick(w)).deferred, 1);
+      at("2027-01-14T10:05:30Z");
+      assert.equal((await tick(w)).checked, 0, "not hammered: it waits before trying again");
+      w.state.waMode = "ok";
+      at("2027-01-14T10:31:00Z");
+      assert.equal((await tick(w)).sent, 1);
+      assert.equal(w.whatsapps.length, 1);
+      assert.equal(w.emails.length, 1, "no fallback email for a temporary problem");
+    }
+    {
+      // WhatsApp does not answer at all (the connection drops): it may or may not have taken the
+      // message, so it is never sent again. Two days on it is marked failed; the final email still goes.
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      w.state.waMode = "throw";
+      at("2027-01-14T10:00:30Z");
+      assert.equal((await tick(w)).failed, 1);
+      w.state.waMode = "ok";
+      for (const t of ["2027-01-14T10:05:30Z", "2027-01-14T10:35:30Z", "2027-01-15T10:00:30Z"]) {
+        at(t);
+        assert.equal((await tick(w)).checked, 0);
+      }
+      assert.equal(w.whatsapps.length, 0, "not sent again");
+      assert.equal(w.emails.length, 1, "and no email in its place while the outcome is unknown");
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[2].status, "claimed");
+      at("2027-01-16T11:00:00Z");
+      await refreshReviewSequenceStatuses(w.env, w.deps);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[2].status, "failed");
+      at("2027-01-18T10:00:30Z");
+      assert.equal((await tick(w)).sent, 1);
+      assert.deepEqual(statuses((await seqOf(w, j.paymentReference!)).seq!), ["sent", "failed", "sent"]);
+      assert.equal(w.emails.length, 2);
+    }
+    {
+      // The email service does not answer: outcome unknown, so it is never sent again automatically.
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      w.state.emailMode = "throw";
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      w.state.emailMode = "ok";
+      at("2027-01-11T12:05:30Z");
+      assert.equal((await tick(w)).checked, 0, "claimed stages are not picked up again");
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[1].status, "claimed");
+      assert.equal(w.emails.length, 0);
+    }
+    {
+      // A long outage: the first request is more than 24 hours late, so it is skipped, never sent late.
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-12T13:00:00Z");
+      assert.equal((await tick(w)).skipped, 1);
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.stages[1].status, seq.stages[1].skipReason, seq.endReason], ["skipped", "overdue", "no_channel"]);
+      assert.equal(w.emails.length, 0);
+    }
+    {
+      // Reminders close together, and an outage that ends just before the second is due: the first
+      // goes late, and the second waits a full day. Never two messages together.
+      const w = makeWorld();
+      const d = defaultReviewSequenceSettings();
+      await settings(w, { stages: { 1: d.stages[1], 2: { enabled: true, channel: "whatsapp", delayHours: 144 }, 3: { enabled: true, channel: "email", delayHours: 168 } } });
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      // Stage 2 was due Sun 17th 10:00; the job only runs again on Mon 18th at 09:30 (23.5 hours late).
+      at("2027-01-18T09:30:00Z");
+      assert.equal((await tick(w)).sent, 1);
+      assert.equal(w.whatsapps.length, 1);
+      // Stage 3 is due at 10:00 the same morning.
+      at("2027-01-18T10:00:30Z");
+      const r = await tick(w);
+      assert.deepEqual([r.sent, r.deferred], [0, 1]);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[3].dueAt, "2027-01-19T09:30:00.000Z", "24 hours after the WhatsApp");
+      at("2027-01-19T09:30:30Z");
+      assert.equal((await tick(w)).sent, 1);
+      assert.equal(w.emails.length, 2);
+    }
+    {
+      // The same, but the outage lasts past 24 hours: the overdue reminder is skipped, the next one goes.
+      const w = makeWorld();
+      const d = defaultReviewSequenceSettings();
+      await settings(w, { stages: { 1: d.stages[1], 2: { enabled: true, channel: "whatsapp", delayHours: 144 }, 3: { enabled: true, channel: "email", delayHours: 168 } } });
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      at("2027-01-18T10:15:00Z");
+      const r1 = await tick(w);
+      assert.deepEqual([r1.sent, r1.skipped], [0, 1], "one stage per customer per run");
+      at("2027-01-18T10:20:00Z");
+      assert.equal((await tick(w)).sent, 1);
+      assert.deepEqual(statuses((await seqOf(w, j.paymentReference!)).seq!), ["sent", "skipped", "sent"]);
+      assert.equal(w.whatsapps.length, 0);
+    }
+  });
+
+  await ok("E12 failed delivery", async () => {
+    {
+      // A hard bounce on the first email: email is retired for that customer and the sequence ends.
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      const emailId = w.resendIds.get(w.emails[0].key)!;
+      const res = await handleResendEmailEvents(signedEvent("email.bounced", emailId), w.env, w.emailDeps);
+      assert.equal(res.status, 200);
+      at("2027-01-11T12:30:00Z");
+      assert.equal((await refreshReviewSequenceStatuses(w.env, w.deps)).updated, 1);
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.stages[1].delivery, seq.endReason], ["bounced", "no_channel"]);
+      assert.deepEqual(statuses(seq), ["sent", "cancelled", "cancelled"]);
+      at("2027-01-14T10:00:30Z");
+      await tick(w);
+      assert.equal(w.whatsapps.length, 0, "no reminder for a request that never arrived");
+      // Their next booking after the cooldown: email is not tried again.
+      at("2027-06-01T10:00:00Z");
+      assert.deepEqual(await complete(w, job()), { started: false, reason: "no_channel" });
+    }
+    {
+      // Delivered is recorded too.
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      await handleResendEmailEvents(signedEvent("email.delivered", w.resendIds.get(w.emails[0].key)!), w.env, w.emailDeps);
+      await refreshReviewSequenceStatuses(w.env, w.deps);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[1].delivery, "delivered");
+    }
+    {
+      // WhatsApp refuses at once (not on WhatsApp): that stage goes by email instead, and WhatsApp is retired.
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      w.state.waMode = "undeliverable";
+      at("2027-01-14T10:00:30Z");
+      assert.equal((await tick(w)).sent, 1);
+      assert.equal(w.whatsapps.length, 0);
+      assert.equal(w.emails.length, 2);
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.stages[2].sentVia, seq.stages[2].fallbackReason], ["email", "whatsapp_failed"]);
+      const facts = await reviewDo<{ whatsappFailedAt: string | null }>(w.env, "contacts", { keys: seq.contactKeys });
+      assert.ok(facts.whatsappFailedAt, "WhatsApp is not used for this customer again");
+    }
+    {
+      // WhatsApp accepts it, then reports it could not be delivered: the same fallback, once.
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      at("2027-01-14T10:00:30Z");
+      await tick(w);
+      const sent = w.whatsapps[0];
+      at("2027-01-14T10:01:00Z");
+      const failure = { id: sent.id, to: sent.to, timestamp: 0, code: 131026, error: "Message undeliverable" };
+      await recordReviewWhatsAppStatus(w.env, { id: sent.id, status: "failed", to: sent.to, timestamp: 0 }, failure, w.deps);
+      assert.equal(w.emails.length, 2, "the reminder went by email instead");
+      await recordReviewWhatsAppStatus(w.env, { id: sent.id, status: "failed", to: sent.to, timestamp: 0 }, failure, w.deps);
+      assert.equal(w.emails.length, 2, "a repeated report does not send it again");
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.stages[2].status, seq.stages[2].sentVia, seq.stages[2].fallbackReason], ["sent", "email", "whatsapp_failed"]);
+      // Delivered and read are recorded for a reminder that did arrive.
+      const w2 = makeWorld();
+      await settings(w2);
+      at("2027-02-01T09:00:00Z");
+      await showNotice(w2);
+      at("2027-02-01T10:00:00Z");
+      const j2 = job();
+      await complete(w2, j2);
+      at("2027-02-01T12:00:30Z");
+      await tick(w2);
+      at("2027-02-04T10:00:30Z");
+      await tick(w2);
+      const m = w2.whatsapps[0];
+      await recordReviewWhatsAppStatus(w2.env, { id: m.id, status: "read", to: m.to, timestamp: 0 }, undefined, w2.deps);
+      await recordReviewWhatsAppStatus(w2.env, { id: m.id, status: "delivered", to: m.to, timestamp: 0 }, undefined, w2.deps);
+      assert.equal((await seqOf(w2, j2.paymentReference!)).seq!.stages[2].delivery, "read", "news that arrives out of order does not go backwards");
+      await recordReviewWhatsAppStatus(w2.env, { id: "wamid.SOMETHING-ELSE", status: "delivered", to: m.to, timestamp: 0 }, undefined, w2.deps);
+    }
+  });
+
+  await ok("E13 dashboard switches are enforced by the server", async () => {
+    const w = makeWorld();
+    at("2027-01-11T08:00:00Z");
+    // Owner key needed.
+    const noKey = await handleReviewSequenceRequest(new Request("https://worker.example/owner/review-sequence"), w.env, null, w.deps);
+    assert.equal(noKey!.status, 401);
+    let view = (await (await owner(w, ""))!.json()) as Record<string, any>;
+    assert.equal(view.settings.engine, "legacy", "default: today's single request");
+    assert.deepEqual([view.settings.stages[2].enabled, view.settings.stages[3].enabled, view.settings.bookingNotice.enabled], [false, false, false]);
+    assert.equal(view.masterEnabled, true);
+    assert.equal(await reviewSequenceEngineOn(w.env), false);
+    // With the default engine a completed journey starts nothing and the store is never touched.
+    assert.deepEqual(await startReviewSequenceForJob(w.env, job(), w.deps), { started: false, reason: "engine_legacy" });
+    await tick(w);
+    assert.equal(w.sequences.use.requests <= 2, true, "only the two overview reads above");
+
+    // Switch the sequence on.
+    let res = await owner(w, "/engine", { engine: "sequence" });
+    assert.equal(res!.status, 200);
+    view = (await res!.json()) as Record<string, any>;
+    assert.equal(view.settings.engine, "sequence");
+    assert.equal(view.settings.engineSince, "2027-01-11T08:00:00.000Z");
+    assert.equal(await reviewSequenceEngineOn(w.env), true);
+    // It cannot be switched on while its emails are not enabled for the Email Centre.
+    const wOff = makeWorld({ liveTypes: "google_review" });
+    res = await owner(wOff, "/engine", { engine: "sequence" });
+    assert.equal(res!.status, 409);
+    assert.equal(await reviewSequenceEngineOn(wOff.env), false);
+
+    // Reminders on, booking-form line on.
+    const body = () => {
+      const s = structuredClone(view.settings);
+      return { masterEnabled: true, settings: { ...s, stages: { 1: s.stages[1], 2: { ...s.stages[2], enabled: true }, 3: { ...s.stages[3], enabled: true } }, bookingNotice: { enabled: true } } };
+    };
+    res = await owner(w, "/settings", body());
+    assert.equal(res!.status, 200);
+    view = (await res!.json()) as Record<string, any>;
+    assert.deepEqual([view.settings.stages[2].enabled, view.settings.stages[3].enabled, view.settings.bookingNotice.enabled, view.settings.engine], [true, true, true, "sequence"]);
+    assert.equal(view.settings.bookingNotice.since, "2027-01-11T08:00:00.000Z");
+
+    // The wording check is enforced on the server, whatever the screen sends.
+    const starry = body();
+    starry.settings.wording.email[1].button = "⭐ Leave a 5 star review";
+    res = await owner(w, "/settings", starry);
+    assert.equal(res!.status, 400);
+    assert.ok(((await res!.json()) as { error: string }).error.includes("star rating"));
+    const bribe = body();
+    bribe.settings.wording.email[3].message = "Hi {First Name},\n\nLeave a review for 10% off your next journey.";
+    assert.equal((await owner(w, "/settings", bribe))!.status, 400);
+    const badOrder = body();
+    badOrder.settings.stages[3].delayHours = 80;
+    assert.equal((await owner(w, "/settings", badOrder))!.status, 400);
+    // A link that is not a Google review link is refused, so the tracked page can only lead to Google.
+    res = await owner(w, "/settings", { ...body(), reviewUrl: "https://example.com/review" });
+    assert.equal(res!.status, 400);
+
+    // Two customers mid-sequence.
+    at("2027-01-11T09:00:00Z");
+    await showNotice(w, "a@example.com", "07700 900001");
+    await showNotice(w, "b@example.com", "07700 900002");
+    at("2027-01-11T10:00:00Z");
+    const a = job({ customerEmail: "a@example.com", customerMobile: "07700 900001" });
+    const b = job({ customerEmail: "b@example.com", customerMobile: "07700 900002" });
+    await complete(w, a);
+    await complete(w, b);
+    at("2027-01-11T12:00:30Z");
+    assert.equal((await tick(w)).sent, 2);
+
+    // Switch the first reminder off: its waiting messages are cancelled, the final reminder stays.
+    const off2 = body();
+    off2.settings.stages[2].enabled = false;
+    res = await owner(w, "/settings", off2);
+    assert.deepEqual(((await res!.json()) as { cancelled: Record<string, number> }).cancelled, { stage2: 2 });
+    assert.deepEqual(statuses((await seqOf(w, a.paymentReference!)).seq!), ["sent", "cancelled", "scheduled"]);
+    // Switch it back on: nothing comes back for those earlier journeys.
+    res = await owner(w, "/settings", body());
+    at("2027-01-14T10:00:30Z");
+    assert.equal((await tick(w)).checked, 0);
+    assert.equal(w.whatsapps.length, 0, "switching a stage on sends nothing for earlier journeys");
+    // A journey completed after it was switched back on gets it.
+    at("2027-01-14T11:00:00Z");
+    await showNotice(w, "c@example.com", "07700 900003");
+    at("2027-01-14T12:00:00Z");
+    const c = job({ customerEmail: "c@example.com", customerMobile: "07700 900003" });
+    await complete(w, c);
+    assert.deepEqual(statuses((await seqOf(w, c.paymentReference!)).seq!), ["scheduled", "scheduled", "scheduled"]);
+
+    // A changed delay applies to journeys completed afterwards; messages already scheduled keep their time.
+    const slower = body();
+    slower.settings.stages[3].delayHours = 240;
+    await owner(w, "/settings", slower);
+    assert.equal((await seqOf(w, a.paymentReference!)).seq!.stages[3].dueAt, "2027-01-18T10:00:00.000Z");
+
+    // Cancel one booking from its history: a reason is required and kept.
+    res = await owner(w, "/booking/cancel", { paymentReference: a.paymentReference });
+    assert.equal(res!.status, 400);
+    res = await owner(w, "/booking/cancel", { paymentReference: a.paymentReference, reason: "Customer asked" });
+    const cancelled = ((await res!.json()) as { sequence: Record<string, any> }).sequence;
+    assert.deepEqual([cancelled.status, cancelled.endReason, cancelled.endNote], ["ended", "owner_cancelled", "Customer asked"]);
+    // Suppress a customer: nothing more for them, now or on later bookings.
+    res = await owner(w, "/suppressions", { value: "07700 900002" });
+    assert.equal(res!.status, 400, "a reason is needed");
+    res = await owner(w, "/suppressions", { value: "07700 900002", note: "Asked not to be contacted" });
+    const list = ((await res!.json()) as { items: Array<{ key: string; label: string; note: string }> }).items;
+    assert.deepEqual([list.length, list[0].label, list[0].note], [1, "+447700900002", "Asked not to be contacted"]);
+    assert.equal((await seqOf(w, b.paymentReference!)).seq!.endReason, "suppressed");
+    at("2027-06-01T10:00:00Z");
+    assert.deepEqual(await complete(w, job({ customerEmail: "b@example.com", customerMobile: "07700 900002" })), { started: false, reason: "suppressed" });
+    res = await owner(w, "/suppressions", { remove: true, key: list[0].key });
+    assert.equal(((await res!.json()) as { items: unknown[] }).items.length, 0);
+
+    // Master switch off (on the existing card or this screen): everything waiting is cancelled, for good.
+    at("2027-01-14T13:00:00Z");
+    const w2 = makeWorld();
+    await settings(w2);
+    await showNotice(w2);
+    at("2027-01-14T14:00:00Z");
+    const d = job();
+    await complete(w2, d);
+    res = await owner(w2, "/settings", { masterEnabled: false, settings: (await (await owner(w2, ""))!.json() as Record<string, any>).settings });
+    assert.equal(res!.status, 200);
+    assert.deepEqual([(await seqOf(w2, d.paymentReference!)).seq!.endReason], ["automation_off"]);
+    await owner(w2, "/settings", { masterEnabled: true, settings: (await (await owner(w2, ""))!.json() as Record<string, any>).settings });
+    at("2027-01-14T16:00:30Z");
+    await tick(w2);
+    assert.equal(w2.emails.length, 0, "switching back on sends nothing old");
+
+    // Back to today's sender: the sequence's waiting messages are cancelled.
+    const w3 = makeWorld();
+    await settings(w3);
+    at("2027-01-15T10:00:00Z");
+    const e = job();
+    await complete(w3, e);
+    res = await owner(w3, "/engine", { engine: "legacy" });
+    assert.equal(((await res!.json()) as { cancelled: number }).cancelled, 1);
+    assert.equal(await reviewSequenceEngineOn(w3.env), false);
+    at("2027-01-15T12:00:30Z");
+    await tick(w3);
+    assert.equal(w3.emails.length, 0);
+
+    // Restore defaults: timings, hours, cooldown, wording. Switches and the booking-form line stay.
+    const w4 = makeWorld();
+    const dflt = defaultReviewSequenceSettings();
+    await settings(w4, { cooldownDays: 30, sendFrom: "10:00", sendUntil: "18:00", stages: { 1: dflt.stages[1], 2: { enabled: true, channel: "email", delayHours: 48 }, 3: { enabled: true, channel: "email", delayHours: 96 } } });
+    res = await owner(w4, "/restore-defaults", {});
+    const restored = ((await res!.json()) as Record<string, any>).settings;
+    assert.deepEqual([restored.cooldownDays, restored.sendFrom, restored.sendUntil, restored.stages[2].delayHours, restored.stages[2].channel, restored.stages[3].delayHours], [90, "09:00", "20:00", 72, "whatsapp", 168]);
+    assert.deepEqual([restored.stages[2].enabled, restored.stages[3].enabled, restored.bookingNotice.enabled, restored.engine], [true, true, true, "sequence"]);
+  });
+
+  await ok("E14 nothing leaves outside 09:00 to 20:00 UK time", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-07-09T21:40:00Z"); // Friday 22:40 British Summer Time
+    const j = job();
+    await complete(w, j);
+    assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[1].dueAt, "2027-07-10T08:00:00.000Z", "09:00 BST on Saturday");
+    const before = w.sequences.use.requests;
+    for (const t of ["2027-07-09T23:45:00Z", "2027-07-10T00:10:00Z", "2027-07-10T03:00:00Z", "2027-07-10T07:55:00Z"]) {
+      at(t);
+      assert.equal((await tick(w)).checked, 0);
+    }
+    assert.equal(w.sequences.use.requests, before, "overnight the store is not even asked");
+    assert.equal(w.emails.length, 0);
+    at("2027-07-10T08:00:20Z");
+    assert.equal((await tick(w)).sent, 1);
+    // The day the clocks go back: due in the small hours, sent at 09:00 GMT.
+    const w2 = makeWorld();
+    await settings(w2);
+    at("2027-10-30T22:30:00Z"); // Saturday 23:30 BST
+    const k = job();
+    await complete(w2, k);
+    assert.equal((await seqOf(w2, k.paymentReference!)).seq!.stages[1].dueAt, "2027-10-31T09:00:00.000Z");
+    at("2027-10-31T08:30:00Z");
+    assert.equal((await tick(w2)).checked, 0, "08:30 GMT is before the sending hours");
+    at("2027-10-31T09:00:10Z");
+    assert.equal((await tick(w2)).sent, 1);
+    // The owner's own hours are used.
+    const w3 = makeWorld();
+    await settings(w3, { sendFrom: "10:30", sendUntil: "17:00" });
+    at("2027-01-11T15:30:00Z");
+    const m = job();
+    await complete(w3, m);
+    assert.equal((await seqOf(w3, m.paymentReference!)).seq!.stages[1].dueAt, "2027-01-12T10:30:00.000Z", "17:30 is after 17:00");
+  });
+
+  await ok("E15 emergency stop", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-01-11T09:00:00Z");
+    for (let i = 0; i < 3; i += 1) await showNotice(w, `e${i}@example.com`, `0770090${2000 + i}`);
+    at("2027-01-11T10:00:00Z");
+    const jobs = [0, 1, 2].map((i) => job({ customerEmail: `e${i}@example.com`, customerMobile: `0770090${2000 + i}` }));
+    for (const j of jobs) await complete(w, j);
+    at("2027-01-11T12:00:30Z");
+    await tick(w);
+    assert.equal(w.emails.length, 3);
+    const res = await owner(w, "/emergency-stop", {});
+    const out = (await res!.json()) as Record<string, any>;
+    assert.deepEqual(out.stopped, { sequences: 3, messages: 6 });
+    assert.equal(out.masterEnabled, false, "review automation is switched off");
+    assert.equal(out.pending, 0);
+    for (const j of jobs) assert.equal((await seqOf(w, j.paymentReference!)).seq!.endReason, "emergency_stop");
+    // Nothing leaves afterwards, and nothing new starts.
+    at("2027-01-14T10:00:30Z");
+    await tick(w);
+    assert.equal(w.whatsapps.length, 0);
+    assert.deepEqual(await complete(w, job({ customerEmail: "new@example.com", customerMobile: "07700 902999" })), { started: false, reason: "master_off" });
+    // Switched back on: nothing old is sent; new journeys start normally.
+    const view = (await (await owner(w, ""))!.json()) as Record<string, any>;
+    await owner(w, "/settings", { masterEnabled: true, settings: view.settings });
+    at("2027-01-18T10:00:30Z");
+    await tick(w);
+    assert.equal(w.emails.length, 3);
+    assert.equal(w.whatsapps.length, 0);
+    at("2027-01-18T11:00:00Z");
+    assert.deepEqual(await complete(w, job({ customerEmail: "later@example.com", customerMobile: "07700 902888" })), { started: true });
+  });
+
+  await ok("E16 the real completion, reopen and single-request code", async () => {
+    // These handlers read the real clock, so this group runs at the real time.
+    clock.ms = Date.now();
+    const todayUk = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date());
+    const legacyEmails: string[] = [];
+    const realFetch = globalThis.fetch;
+    const useWorld = (w: World) => {
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith("https://api.resend.com/emails")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { to?: string | string[] };
+          legacyEmails.push([body.to].flat().join(","));
+          return Response.json({ id: `re_legacy_${legacyEmails.length}` });
+        }
+        return w.deps.fetchImpl!(input as string, init);
+      }) as typeof fetch;
+      return { ...w.env, BOOKING_FROM_EMAIL: "bookings@example.com" } as never;
+    };
+    const customerEmailsTo = (address: string) => legacyEmails.filter((to) => to.includes(address)).length;
+    /** A journey the driver is part-way through, dated today (the old sender looks at recent days). */
+    const live = (over: Partial<TrackingJobRecord> = {}) =>
+      job({ tripDate: todayUk, tripTime: "00:05", pickupAt: `${todayUk}T00:05`, journeyStatus: "en_route", journeyStartedAt: new Date(Date.now() - 600_000).toISOString(), journeyCompletedAt: undefined, ...over });
+    const seed = async (w: World, record: TrackingJobRecord) => {
+      await saveTrackingJob(w.store as unknown as KVNamespace, record);
+      const key = `track:day:${record.tripDate}`;
+      const existing = ((await w.store.get(key, "json")) as string[] | null) ?? [];
+      await w.store.put(key, JSON.stringify([...existing, record.token]));
+    };
+    const completeFor = (env: never, token: string) =>
+      handleJourneyTransitionRequest(new Request("https://worker.example/driver/journey", { method: "POST", headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: JSON.stringify({ token, action: "complete_journey" }) }), env, null);
+    const makeDue = async (w: World, token: string) => {
+      const saved = (await getTrackingJob(w.store as unknown as KVNamespace, token))!;
+      await saveTrackingJob(w.store as unknown as KVNamespace, { ...saved, reviewRequestDueAt: new Date(Date.now() - 60_000).toISOString() });
+    };
+    try {
+      // --- A. The sequence is off (the state at deploy): everything works exactly as today. ---
+      {
+        const w = makeWorld({ liveTypes: "" });
+        const env = useWorld(w);
+        const j = live({ customerEmail: "today@example.com", customerMobile: "" });
+        await seed(w, j);
+        const res = await completeFor(env, j.token);
+        assert.equal(res.status, 200, await res.clone().text());
+        const saved = (await getTrackingJob(w.store as unknown as KVNamespace, j.token))!;
+        assert.equal(saved.journeyStatus, "completed");
+        assert.ok(saved.reviewRequestScheduledAt && saved.reviewRequestDueAt, "today's single request is scheduled as before");
+        assert.equal(saved.reviewSequenceAt, undefined);
+        await makeDue(w, j.token);
+        const run = await processDueReviewRequests(env);
+        assert.equal(run.sent, 1, JSON.stringify(run));
+        assert.equal(customerEmailsTo("today@example.com"), 1, "today's review email went, once");
+        assert.equal(w.sequences.use.requests, 0, "the new store is never touched while everything new is off");
+        assert.equal(w.emails.length, 0, "and none of the new emails exist");
+      }
+      // --- B. Booking-form line on, sequence still off: "No thanks" is honoured by today's sender. ---
+      {
+        legacyEmails.length = 0;
+        const w = makeWorld({ liveTypes: "" });
+        const env = useWorld(w);
+        await settings(w, { engine: "legacy", engineSince: null, bookingNotice: { enabled: true, since: new Date(Date.now() - DAY).toISOString() } });
+        await publicPost(w, "/review/notice", { email: "nothanks@example.com", mobile: "", noThanks: true });
+        await publicPost(w, "/review/notice", { email: "fine@example.com", mobile: "" });
+        const no = live({ customerEmail: "nothanks@example.com", customerMobile: "" });
+        const yes = live({ customerEmail: "fine@example.com", customerMobile: "" });
+        await seed(w, no);
+        await seed(w, yes);
+        assert.equal((await completeFor(env, no.token)).status, 200);
+        assert.equal((await completeFor(env, yes.token)).status, 200);
+        await makeDue(w, no.token);
+        await makeDue(w, yes.token);
+        await processDueReviewRequests(env);
+        assert.equal(customerEmailsTo("fine@example.com"), 1);
+        assert.equal(customerEmailsTo("nothanks@example.com"), 0, "a customer who ticked No thanks is not asked");
+        await processDueReviewRequests(env);
+        assert.equal(customerEmailsTo("nothanks@example.com"), 0, "on later runs too");
+      }
+      // --- C. A number that replied STOP gets no review WhatsApp from today's sender. ---
+      {
+        legacyEmails.length = 0;
+        const w = makeWorld({ liveTypes: "" });
+        const env = useWorld(w);
+        await w.store.put("whatsapp:optout:447700900601", new Date().toISOString());
+        const stopped = live({ customerEmail: "stopped@example.com", customerMobile: "07700 900601" });
+        const open = live({ customerEmail: "open@example.com", customerMobile: "07700 900602" });
+        await seed(w, stopped);
+        await seed(w, open);
+        await completeFor(env, stopped.token);
+        await completeFor(env, open.token);
+        await makeDue(w, stopped.token);
+        await makeDue(w, open.token);
+        await processDueReviewRequests(env);
+        const reviewWhatsApps = w.whatsapps.filter((m) => m.body.template?.name === "mat_review_request").map((m) => m.to);
+        assert.deepEqual(reviewWhatsApps, ["447700900602"], "only the number that has not said STOP");
+        assert.equal(customerEmailsTo("open@example.com"), 1);
+      }
+      // --- D. The sequence is on: the real completion starts it, the real reopen stops it. ---
+      {
+        legacyEmails.length = 0;
+        const w = makeWorld();
+        const env = useWorld(w);
+        await settings(w, { engineSince: new Date(Date.now() - DAY).toISOString(), bookingNotice: { enabled: true, since: new Date(Date.now() - DAY).toISOString() } });
+        await showNotice(w, "seq@example.com", "07700 900603");
+        const j = live({ customerEmail: "seq@example.com", customerMobile: "07700 900603" });
+        await seed(w, j);
+        clock.ms = Date.now();
+        let res = await completeFor(env, j.token);
+        assert.equal(res.status, 200, await res.clone().text());
+        let saved = (await getTrackingJob(w.store as unknown as KVNamespace, j.token))!;
+        assert.ok(saved.reviewSequenceAt, "marked as the sequence's journey");
+        assert.equal(saved.reviewRequestScheduledAt, undefined, "today's single request is not scheduled as well");
+        let found = await seqOf(w, j.paymentReference!);
+        assert.equal(found.seq?.status, "active", "the sequence started from the real completion");
+        assert.deepEqual(statuses(found.seq!), ["scheduled", "scheduled", "scheduled"]);
+        // The old sender leaves it alone, whatever it finds.
+        const run = await processDueReviewRequests(env);
+        assert.equal(run.sent, 0);
+        assert.equal(legacyEmails.length, 0);
+        // Reopened by the owner (completed by mistake): every waiting message is cancelled.
+        const reopen = () =>
+          handleReopenJobRequest(new Request("https://worker.example/paid-bookings/reopen-job", { method: "POST", headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: JSON.stringify({ paymentReference: j.paymentReference, trackingToken: j.token }) }), env, null);
+        res = await reopen();
+        assert.equal(res.status, 200, await res.clone().text());
+        saved = (await getTrackingJob(w.store as unknown as KVNamespace, j.token))!;
+        assert.notEqual(saved.journeyStatus, "completed");
+        assert.equal(saved.reviewSequenceAt, undefined);
+        found = await seqOf(w, j.paymentReference!);
+        assert.deepEqual([found.seq!.status, found.seq!.endReason, ...statuses(found.seq!)], ["ended", "journey_reopened", "cancelled", "cancelled", "cancelled"]);
+        // Completed again, properly this time: one fresh sequence.
+        clock.ms = Date.now();
+        res = await completeFor(env, j.token);
+        assert.equal(res.status, 200, await res.clone().text());
+        found = await seqOf(w, j.paymentReference!);
+        assert.equal(found.seq?.status, "active");
+        // Switched back to today's sender: this journey still belongs to the sequence, so it is not sent twice.
+        await owner(w, "/engine", { engine: "legacy" });
+        const after = await processDueReviewRequests(env);
+        assert.equal(after.sent, 0);
+        assert.equal(legacyEmails.length, 0);
+        assert.equal(w.emails.length + w.whatsapps.length, 0);
+      }
+      // --- E. The real WhatsApp webhook: delivery reports, a failure, and STOP. ---
+      {
+        const webhook = (value: Record<string, unknown>) => ({ entry: [{ changes: [{ field: "messages", value }] }] });
+        const ts = () => String(Math.floor(Date.now() / 1000));
+        const allDay = { sendFrom: "00:00", sendUntil: "23:59" };
+        const reminded = async (mobile: string, email: string) => {
+          const w = makeWorld();
+          const env = { ...(useWorld(w) as unknown as Record<string, unknown>), WHATSAPP_BOT_ENABLED: "false" } as never;
+          await settings(w, { ...allDay, engineSince: new Date(Date.now() - 10 * DAY).toISOString(), bookingNotice: { enabled: true, since: new Date(Date.now() - 10 * DAY).toISOString() } });
+          const real = Date.now();
+          clock.ms = real - 4 * DAY;
+          await showNotice(w, email, mobile);
+          clock.ms = real - 3 * DAY - HOUR;
+          const j = job({ customerEmail: email, customerMobile: mobile });
+          await complete(w, j);
+          clock.ms = real - 3 * DAY + HOUR + 60_000;
+          assert.equal((await tick(w)).sent, 1);
+          clock.ms = real;
+          assert.equal((await tick(w)).sent, 1);
+          assert.equal(w.whatsapps.length, 1);
+          return { w, env, j, sent: w.whatsapps[0] };
+        };
+        {
+          const { w, env, j, sent } = await reminded("07700 900701", "wa1@example.com");
+          await processWhatsAppWebhook(webhook({ statuses: [{ id: sent.id, status: "delivered", recipient_id: sent.to, timestamp: ts() }] }), env);
+          assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[2].delivery, "delivered");
+          await processWhatsAppWebhook(webhook({ statuses: [{ id: sent.id, status: "read", recipient_id: sent.to, timestamp: ts() }] }), env);
+          assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[2].delivery, "read");
+          // A delivery report for some other message (a booking confirmation, say) changes nothing.
+          await processWhatsAppWebhook(webhook({ statuses: [{ id: "wamid.NOT-OURS", status: "failed", recipient_id: sent.to, timestamp: ts(), errors: [{ code: 131026, title: "Message undeliverable" }] }] }), env);
+          assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[2].delivery, "read");
+          // STOP: one confirmation from here, the assistant does not answer as well, and the
+          // existing STOP marker (read by the guest Wi-Fi invitation) is still written.
+          const before = w.whatsapps.length;
+          await processWhatsAppWebhook(webhook({ messages: [{ id: "wamid.IN1", from: sent.to, timestamp: ts(), type: "text", text: { body: "STOP" } }] }), env);
+          assert.equal(w.whatsapps.length, before + 1);
+          assert.equal(w.whatsapps[before].body.text.body, REVIEW_STOP_CONFIRMATION);
+          assert.ok(await w.store.get(`whatsapp:optout:${sent.to}`), "the existing STOP marker");
+          const seq = (await seqOf(w, j.paymentReference!)).seq!;
+          assert.deepEqual([seq.status, seq.endReason, ...statuses(seq)], ["ended", "opted_out", "sent", "sent", "cancelled"]);
+          // The same message delivered twice by WhatsApp, and a second STOP: no second confirmation.
+          await processWhatsAppWebhook(webhook({ messages: [{ id: "wamid.IN1", from: sent.to, timestamp: ts(), type: "text", text: { body: "STOP" } }] }), env);
+          await processWhatsAppWebhook(webhook({ messages: [{ id: "wamid.IN2", from: sent.to, timestamp: ts(), type: "text", text: { body: "Stop" } }] }), env);
+          assert.equal(w.whatsapps.filter((m) => m.body.text?.body === REVIEW_STOP_CONFIRMATION).length, 1);
+        }
+        {
+          // WhatsApp reports the reminder could not be delivered: it goes by email instead, once.
+          const { w, env, j, sent } = await reminded("07700 900702", "wa2@example.com");
+          const failed = webhook({ statuses: [{ id: sent.id, status: "failed", recipient_id: sent.to, timestamp: ts(), errors: [{ code: 131026, title: "Message undeliverable" }] }] });
+          await processWhatsAppWebhook(failed, env);
+          await processWhatsAppWebhook(failed, env);
+          const st = (await seqOf(w, j.paymentReference!)).seq!.stages[2];
+          assert.deepEqual([st.status, st.sentVia, st.fallbackReason], ["sent", "email", "whatsapp_failed"]);
+          // (The webhook sends through the Worker's own fetch, which this group records apart.)
+          assert.equal(w.emails.filter((e) => e.to === "wa2@example.com").length + customerEmailsTo("wa2@example.com"), 2, "the first request and one fallback");
+        }
+        {
+          // The customer has switched off marketing messages from the business in WhatsApp itself.
+          const { w, env, j, sent } = await reminded("07700 900703", "wa3@example.com");
+          await processWhatsAppWebhook(webhook({ statuses: [{ id: sent.id, status: "failed", recipient_id: sent.to, timestamp: ts(), errors: [{ code: 131050, title: "User has stopped marketing messages" }] }] }), env);
+          const seq = (await seqOf(w, j.paymentReference!)).seq!;
+          assert.deepEqual([seq.status, seq.endReason], ["ended", "opted_out"]);
+          assert.equal(w.emails.filter((e) => e.to === "wa3@example.com").length + customerEmailsTo("wa3@example.com"), 1, "no email in its place: they said stop");
+        }
+      }
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    // Tips, guest Wi-Fi and booking confirmations are separate: this work does not touch their senders.
+    for (const file of ["workers/addresses/src/tap-wifi-invite.ts", "workers/addresses/src/tap-wifi-email-send.ts", "workers/addresses/src/journey-tip-handlers.ts", "workers/addresses/src/finalize-paid-checkout.ts"]) {
+      assert.ok(!readFileSync(file, "utf8").includes("review-sequence"), `${file} is untouched`);
+    }
+  });
+
+  await ok("E17 exclusions, unknown tokens, held emails and the template", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-01-11T10:00:00Z");
+    assert.deepEqual(await complete(w, job({ customerName: "Staging Test", customerEmail: "staging-test@example.com" })), { started: false, reason: "test_booking" });
+    assert.deepEqual(await complete(w, job({ paymentReference: "stg-test-123", customerEmail: "t2@example.com", customerMobile: "07700 900020" })), { started: false, reason: "test_booking" });
+    assert.deepEqual(await complete(w, job({ customerEmail: "ns@example.com", customerMobile: "07700 900021", journeyStatus: "unsuccessful_pickup" })), { started: false, reason: "unsuccessful_pickup" });
+    assert.deepEqual(await complete(w, job({ customerEmail: "rf@example.com", customerMobile: "07700 900022", refundedAt: now().toISOString() })), { started: false, reason: "refunded" });
+    assert.deepEqual(await complete(w, job({ customerEmail: "late@example.com", customerMobile: "07700 900023", pickupAt: "2027-01-07T09:00" })), { started: false, reason: "completed_late" });
+    assert.equal(w.emails.length, 0);
+    // An unknown or made-up token reveals nothing, and still only leads to the saved Google link.
+    let res = await publicPost(w, "/review/hit", { t: "not-a-real-token" });
+    assert.deepEqual(await res.json(), { ok: true, url: "https://g.page/r/CbzkRdTv-0hNEBM/review" });
+    res = await publicPost(w, "/review/hit", { t: "not-a-real-token", a: "stop" });
+    assert.deepEqual(await res.json(), { ok: false });
+    res = await publicPost(w, "/review/hit", { t: "x", url: "https://evil.example/" });
+    assert.equal(((await res.json()) as { url: string }).url, "https://g.page/r/CbzkRdTv-0hNEBM/review", "a link in the request is ignored");
+    // A held email is not sent once its sequence has stopped.
+    const j = job({ customerEmail: "held@example.com", customerMobile: "07700 900030" });
+    await complete(w, j);
+    const { seq } = await seqOf(w, j.paymentReference!);
+    assert.deepEqual(await emailStillRelevant(w.env as never, { kind: "review_sequence_stage", ref: `${seq!.id}|1` }, now()), { ok: false, reason: "stage is scheduled" });
+    await reviewDo(w.env, "claim", { id: seq!.id, stage: 1 });
+    assert.deepEqual(await emailStillRelevant(w.env as never, { kind: "review_sequence_stage", ref: `${seq!.id}|1` }, now()), { ok: true });
+    await stopReviewSequence(w.env, { id: seq!.id }, "owner_cancelled");
+    assert.equal((await emailStillRelevant(w.env as never, { kind: "review_sequence_stage", ref: `${seq!.id}|1` }, now())).ok, false);
+    // The reminder template: Marketing, the owner's wording, a tracked button, and NOT in the list the
+    // existing template-submission route sends to Meta.
+    const def = reviewReminderTemplateDefinition();
+    assert.equal(def.name, "mat_review_reminder");
+    assert.equal(def.category, "MARKETING");
+    const bodyText = String((def.components.find((c) => c.type === "BODY") as { text: string }).text);
+    assert.ok(bodyText.startsWith("Hi {{1}} 👋"));
+    assert.ok(bodyText.includes("an honest Google review"));
+    assert.ok(bodyText.endsWith("Reply STOP to opt out of review reminders."));
+    assert.ok(!/[⭐★]/u.test(JSON.stringify(def)), "no stars");
+    const button = (def.components.find((c) => c.type === "BUTTONS") as { buttons: Array<{ text: string; url: string }> }).buttons[0];
+    assert.deepEqual([button.text, button.url], ["Leave a review", "https://www.myairporttaxini.co.uk/review/?t={{1}}"]);
+    assert.equal(allWhatsAppTemplateDefinitions().some((d) => String(d.name).startsWith("mat_review_reminder")), false, "cannot be submitted by the existing route");
+    for (const file of ["workers/addresses/src/review-sequence.ts", "workers/addresses/src/review-sequence-routes.ts", "workers/addresses/src/review-sequence-do.ts"]) {
+      assert.ok(!readFileSync(file, "utf8").includes("submitTemplateDefinition"), `${file} cannot submit a template to Meta`);
+    }
+    // Test sends: to the business mailbox or the owner's own mobile only, and never counted.
+    res = (await owner(w, "/test-email", { stage: 3 }))!;
+    assert.equal(res.status, 200);
+    const test = w.emails[w.emails.length - 1];
+    assert.equal(test.to, "My Airport Taxi NI <bookings@myairporttaxini.co.uk>");
+    assert.ok(test.subject.startsWith("TEST: "));
+    assert.equal(tokenIn(test.html), "test");
+    res = (await owner(w, "/test-whatsapp", {}))!;
+    assert.equal(res.status, 400, "a paid test needs an explicit confirm");
+    res = (await owner(w, "/test-whatsapp", { confirm: true }))!;
+    assert.equal(res.status, 200);
+    assert.equal(w.whatsapps[w.whatsapps.length - 1].to, "447700900999");
+    // The live preview is the real template and sends nothing.
+    const sentBefore = w.emails.length;
+    res = (await owner(w, "/preview-email", { stage: 1, wording: { subject: "Hello", heading: "How was it?", message: "Hi {First Name},\n\nThanks.", button: "Leave a Google Review", closing: "Thank you." } }))!;
+    const preview = (await res.json()) as { subject: string; html: string; problems: Record<string, unknown> };
+    assert.equal(preview.subject, "Hello");
+    assert.ok(preview.html.includes("Hi Sarah,") && preview.html.includes("How was it?"));
+    assert.deepEqual(preview.problems, {});
+    assert.equal(w.emails.length, sentBefore);
+  });
+
+  await ok("E18 report and booking history", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-01-11T09:00:00Z");
+    await showNotice(w);
+    await showNotice(w, "second@example.com", "07700 900040");
+    at("2027-01-11T10:00:00Z");
+    const a = job();
+    const b = job({ customerEmail: "second@example.com", customerMobile: "07700 900040" });
+    await complete(w, a);
+    await complete(w, b);
+    await complete(w, job({ customerEmail: "", customerMobile: "" }));
+    at("2027-01-11T12:00:30Z");
+    await tick(w);
+    at("2027-01-14T10:00:30Z");
+    await tick(w);
+    at("2027-01-14T10:02:00Z");
+    const waToken = (w.whatsapps[0].body.template.components as Array<Record<string, any>>).find((c) => c.type === "button")!.parameters[0].text;
+    await publicPost(w, "/review/hit", { t: waToken });
+    for (const m of w.whatsapps) await recordReviewWhatsAppStatus(w.env, { id: m.id, status: "delivered", to: m.to, timestamp: 0 }, undefined, w.deps);
+    await reviewDo(w.env, "google-count", { date: "2027-01-10", count: 23, rating: 5 });
+    await reviewDo(w.env, "google-count", { date: "2027-01-14", count: 25, rating: 5 });
+    at("2027-01-14T18:00:00Z");
+    let res = (await owner(w, "/report?days=7"))!;
+    const { report, google } = (await res.json()) as { report: Record<string, any>; google: Record<string, any> };
+    assert.equal(report.eligibleBookings, 2);
+    assert.deepEqual(report.notStarted, [{ reason: "no_contact", label: "No email or mobile on the booking", count: 1 }]);
+    assert.deepEqual([report.initialEmailsSent, report.whatsappRemindersSent, report.finalEmailsSent, report.emailFallbacks], [2, 2, 0, 0]);
+    assert.equal(report.uniqueClicks, 1);
+    assert.equal(report.pendingNow, 1, "the second customer's final email");
+    assert.deepEqual(report.stopped, [{ reason: "clicked", label: "Clicked review link", count: 1 }]);
+    assert.deepEqual(report.whatsapp, { sent: 2, delivered: 2, costGbp: 0.049, spendGbp: 0.1, costPerClickGbp: 0.1 });
+    assert.equal(report.costPerClickOverallGbp, 0.1);
+    assert.deepEqual([google.latest.count, google.atStart.count, google.change], [25, 23, 2]);
+    // Clicks are never presented as reviews: the only review figure is Google's own count.
+    const text = JSON.stringify(report).toLowerCase();
+    assert.ok(!/"reviews?"/.test(text) && !text.includes("reviewcount") && !text.includes("reviewsreceived"));
+    // No customer details in the report.
+    assert.ok(!/sarah|example\.com|7700/.test(JSON.stringify({ report, google })));
+    res = (await owner(w, "/report?from=2027-01-01&to=2027-01-12"))!;
+    assert.equal(((await res.json()) as { report: Record<string, any> }).report.whatsappRemindersSent, 0, "a custom range");
+    assert.equal((await owner(w, "/report?days=45"))!.status, 400);
+    // Booking history.
+    res = (await owner(w, `/booking?paymentReference=${a.paymentReference}`))!;
+    const history = ((await res.json()) as { sequence: Record<string, any> }).sequence;
+    assert.deepEqual(history.stages.map((s: { status: string }) => s.status), ["sent", "sent", "cancelled"]);
+    assert.deepEqual([history.endReasonLabel, history.click.stage, history.click.via], ["Clicked review link", 2, "whatsapp"]);
+    assert.deepEqual(history.stages[1].delivery, "delivered");
+    assert.ok(history.events.length >= 4);
+    res = (await owner(w, `/booking?token=${b.token}`))!;
+    assert.equal(((await res.json()) as { sequence: Record<string, any> }).sequence.status, "active", "found by journey too");
+    // Mark as reviewed from the booking.
+    res = (await owner(w, "/booking/reviewed", { paymentReference: b.paymentReference }))!;
+    assert.equal(((await res.json()) as { sequence: Record<string, any> }).sequence.endReason, "already_reviewed");
+    // Pending list.
+    res = (await owner(w, "/pending"))!;
+    assert.deepEqual(((await res.json()) as { items: unknown[] }).items, []);
+    // Public config for the booking form.
+    res = (await handleReviewSequenceRequest(new Request("https://worker.example/review/config"), w.env, null, w.deps))!;
+    assert.deepEqual(await res.json(), { notice: true, text: "After your journey we may email or WhatsApp you to ask for a Google review.", optOutLabel: "No thanks" });
+  });
+
+  console.log(`All review sequence engine checks passed (${passed}).`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
