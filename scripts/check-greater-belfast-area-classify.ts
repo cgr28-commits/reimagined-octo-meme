@@ -138,7 +138,7 @@ check("3. Belfast street without house/building → incomplete, not out-of-area"
 check("4. Missing postcode but valid coordinates inside boundary → inside", () => {
   const noPostcode = place({
     placeId: "no-pc",
-    formattedAddress: "18 Collingwood Ave, Belfast, UK",
+    formattedAddress: "18 Exampleton Ave, Belfast, UK",
     postalCode: null,
     streetNumber: "18",
     lat: 54.64,
@@ -221,21 +221,21 @@ check("Swapped lat/lng are not treated as inside the geofence", () => {
 });
 
 /**
- * Exact regression: 18 Collingwood Avenue, Belfast, BT7 1QT → Dublin Airport.
+ * Exact regression: 18 Exampleton Avenue, Belfast, BT7 1AA → Dublin Airport.
  * Fixture mirrors a realistic Google Places (New) details payload + Worker/OSRM
  * route metrics (not placeholder coords). Expected: inside Greater Belfast,
  * automatic fixed price, normal booking (not manual / out-of-area).
  */
-check("8. 18 Collingwood Avenue BT7 1QT → DUB: inside area, automatic fixed fare", () => {
+check("8. 18 Exampleton Avenue BT7 1AA → DUB: inside area, automatic fixed fare", () => {
   // Realistic Places API (New) place details shape → SelectedPlace fields.
   const googlePlacesDetailsFixture = {
-    id: "ChIJCollingwoodAveBT71QT",
-    formattedAddress: "18 Collingwood Avenue, Belfast BT7 1QT, UK",
+    id: "ChIJExampletonAveBT71AA",
+    formattedAddress: "18 Exampleton Avenue, Belfast BT7 1AA, UK",
     location: { latitude: 54.5833206, longitude: -5.9244653 },
-    displayName: { text: "18 Collingwood Avenue" },
+    displayName: { text: "18 Exampleton Avenue" },
     addressComponents: [
       { longText: "18", shortText: "18", types: ["street_number"] },
-      { longText: "Collingwood Avenue", shortText: "Collingwood Ave", types: ["route"] },
+      { longText: "Exampleton Avenue", shortText: "Exampleton Ave", types: ["route"] },
       { longText: "Belfast", shortText: "Belfast", types: ["postal_town", "locality"] },
       {
         longText: "County Antrim",
@@ -247,7 +247,7 @@ check("8. 18 Collingwood Avenue BT7 1QT → DUB: inside area, automatic fixed fa
         shortText: "Northern Ireland",
         types: ["administrative_area_level_1"],
       },
-      { longText: "BT7 1QT", shortText: "BT7 1QT", types: ["postal_code"] },
+      { longText: "BT7 1AA", shortText: "BT7 1AA", types: ["postal_code"] },
       { longText: "United Kingdom", shortText: "GB", types: ["country"] },
     ],
   };
@@ -271,11 +271,11 @@ check("8. 18 Collingwood Avenue BT7 1QT → DUB: inside area, automatic fixed fa
     c.types.includes("country"),
   )!.shortText;
 
-  assert.equal(postalCode, "BT7 1QT");
+  assert.equal(postalCode, "BT7 1AA");
   assert.equal(googlePlacesDetailsFixture.location.latitude, 54.5833206);
   assert.equal(googlePlacesDetailsFixture.location.longitude, -5.9244653);
 
-  const collingwood = place({
+  const exampleton = place({
     placeId: googlePlacesDetailsFixture.id,
     formattedAddress: googlePlacesDetailsFixture.formattedAddress,
     placeName: googlePlacesDetailsFixture.displayName.text,
@@ -289,7 +289,7 @@ check("8. 18 Collingwood Avenue BT7 1QT → DUB: inside area, automatic fixed fa
     countryCode,
   });
 
-  // Worker/OSRM-shaped metrics for Collingwood Ave → Dublin Airport
+  // Worker/OSRM-shaped metrics for Exampleton Ave → Dublin Airport
   // (project-osrm.org driving: ~159.3 km / ~6793 s).
   const workerRouteMetrics = {
     distanceKm: 159.2679,
@@ -297,19 +297,19 @@ check("8. 18 Collingwood Avenue BT7 1QT → DUB: inside area, automatic fixed fa
     source: "worker" as const,
   };
 
-  assert.equal(isWithinGreaterBelfastGeofence(collingwood.lat!, collingwood.lng!), true);
-  assert.equal(classifyPickupArea(collingwood).inside, true);
-  assert.equal(classifyPickupArea(collingwood).incomplete, false);
+  assert.equal(isWithinGreaterBelfastGeofence(exampleton.lat!, exampleton.lng!), true);
+  assert.equal(classifyPickupArea(exampleton).inside, true);
+  assert.equal(classifyPickupArea(exampleton).incomplete, false);
   assert.ok(
-    classifyPickupArea(collingwood).reason === "geofence" ||
-      classifyPickupArea(collingwood).reason === "postcode",
+    classifyPickupArea(exampleton).reason === "geofence" ||
+      classifyPickupArea(exampleton).reason === "postcode",
   );
-  assert.equal(isStandardInstantPickup(collingwood), true);
-  assert.equal(isOutOfAreaPickup(collingwood), false);
-  assert.equal(needsManualQuoteApproval(collingwood, dub), false);
+  assert.equal(isStandardInstantPickup(exampleton), true);
+  assert.equal(isOutOfAreaPickup(exampleton), false);
+  assert.equal(needsManualQuoteApproval(exampleton, dub), false);
 
   const fare = calculateQuote(
-    collingwood.formattedAddress,
+    exampleton.formattedAddress,
     "DUB",
     "Standard Saloon (1–4 passengers)",
     false,
@@ -320,7 +320,7 @@ check("8. 18 Collingwood Avenue BT7 1QT → DUB: inside area, automatic fixed fa
     },
     false,
   );
-  assert.ok(fare, "Collingwood → DUB must return an automatic fixed fare");
+  assert.ok(fare, "Exampleton → DUB must return an automatic fixed fare");
   assert.ok(fare.amount > 0, "fixed fare must be a positive GBP amount");
 });
 

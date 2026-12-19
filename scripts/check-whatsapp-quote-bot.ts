@@ -355,7 +355,7 @@ async function main() {
   assert.deepEqual(extractClockTimes("14.11.2026"), []);
   assert.equal(parseWeekdayDate("on Friday", now), "2026-10-30");
   assert.equal(parseWeekdayDate("wednesday", now), "2026-11-04", "same weekday means next week");
-  assert.equal(parseWeekdayDate("Sunnyside Road", now), null);
+  assert.equal(parseWeekdayDate("Samplehill Road", now), null);
 
   console.log("=== Intents ===");
   assert.equal(detectWhatsAppIntent("YES!"), "confirm");

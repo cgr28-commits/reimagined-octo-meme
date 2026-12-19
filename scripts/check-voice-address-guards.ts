@@ -3,8 +3,8 @@
  * mocked Google results. No real Places calls, no bookings, no payments, no messages.
  *
  * 1. "Dublin" → "Is that Dublin Airport or Dublin city centre?" (never Dublin Zoo).
- * 2. "26 Lockdown Manor, BT67 0LU" → "Is that 26 Lockvale Manor, Aghalee?" — the caller's
- *    house number kept; never 26 Manor Court BT67 0BJ, never 7 Lockvale Manor.
+ * 2. "26 Brookdown Manor, BT67 9ZZ" → "Is that 26 Brookvale Manor, Aghalee?" — the caller's
+ *    house number kept; never 26 Manor Court BT67 9ZY, never 7 Brookvale Manor.
  * 3. place_id alias accepted on confirm.
  * 4. A call with no price raises one owner alert with the number, journey and reason.
  */
@@ -68,36 +68,36 @@ async function main() {
   // ——— Pure helpers ———
   for (const q of ["Dublin", "dublin please", "To Dublin.", "Dublin city", "Dublin, Ireland"]) assert.ok(isBareDublinQuery(q), q);
   for (const q of ["Dublin Airport", "Dublin city centre hotel", "Temple Bar Dublin", "Dublin Zoo", "Belfast"]) assert.ok(!isBareDublinQuery(q), q);
-  assert.equal(extractFullUkPostcode("26 Lockdown Manor BT67 0LU"), "BT67 0LU");
-  assert.equal(extractFullUkPostcode("26 lockdown manor bt670lu"), "BT67 0LU");
-  assert.equal(extractCallerHouseNumber("26 Lockdown Manor, Aghalee"), "26");
+  assert.equal(extractFullUkPostcode("26 Brookdown Manor BT67 9ZZ"), "BT67 9ZZ");
+  assert.equal(extractFullUkPostcode("26 brookdown manor bt679zz"), "BT67 9ZZ");
+  assert.equal(extractCallerHouseNumber("26 Brookdown Manor, Aghalee"), "26");
   assert.equal(extractCallerHouseNumber("No. 4a Main Street"), "4A");
   assert.equal(extractCallerHouseNumber("Europa Hotel"), null);
-  assert.equal(extractCallerHouseNumber("BT67 0LU"), null);
-  assert.ok(streetSoundsLike("Lockdown Manor Aghalee", "Lockvale Manor") >= 0.6);
-  assert.ok(streetSoundsLike("Lockdown Manor", "Manor Court") < 0.6);
-  assert.ok(streetSoundsLike("Lockdown Manor", "Aghalee Post Office") < 0.6);
+  assert.equal(extractCallerHouseNumber("BT67 9ZZ"), null);
+  assert.ok(streetSoundsLike("Brookdown Manor Aghalee", "Brookvale Manor") >= 0.6);
+  assert.ok(streetSoundsLike("Brookdown Manor", "Manor Court") < 0.6);
+  assert.ok(streetSoundsLike("Brookdown Manor", "Aghalee Post Office") < 0.6);
   const kept = keepCallerHouseAndPostcode(
     [
-      sug("a", "26 Manor Court", "Moira, Craigavon BT67 0BJ"),
-      sug("b", "7 Lockvale Manor", "Aghalee, Craigavon BT67 0LU"),
-      sug("c", "26 Lockvale Manor", "Aghalee, Craigavon BT67 0LU"),
+      sug("a", "26 Manor Court", "Moira, Craigavon BT67 9ZY"),
+      sug("b", "7 Brookvale Manor", "Aghalee, Craigavon BT67 9ZZ"),
+      sug("c", "26 Brookvale Manor", "Aghalee, Craigavon BT67 9ZZ"),
     ],
     "26",
-    "BT67 0LU",
+    "BT67 9ZZ",
   );
   assert.deepEqual(kept.map((s) => s.id), ["c"]);
   const street = bestStreetInPostcode(
-    "Lockdown Manor",
-    [sug("po", "Aghalee Post Office", "Lurgan Road, Aghalee, Craigavon BT67 0LU"), sug("lv", "7 Lockvale Manor", "Aghalee, Craigavon BT67 0LU")],
-    "BT67 0LU",
+    "Brookdown Manor",
+    [sug("po", "Aghalee Post Office", "Lurgan Road, Aghalee, Craigavon BT67 9ZZ"), sug("lv", "7 Brookvale Manor", "Aghalee, Craigavon BT67 9ZZ")],
+    "BT67 9ZZ",
   );
-  assert.equal(street?.street, "Lockvale Manor");
-  const hn = houseNumberPlaceId("26", "ChIJlockvale7");
-  assert.deepEqual(parseHouseNumberPlaceId(hn), { houseNumber: "26", basePlaceId: "ChIJlockvale7" });
+  assert.equal(street?.street, "Brookvale Manor");
+  const hn = houseNumberPlaceId("26", "ChIJbrookvale7");
+  assert.deepEqual(parseHouseNumberPlaceId(hn), { houseNumber: "26", basePlaceId: "ChIJbrookvale7" });
   assert.equal(parseHouseNumberPlaceId("ChIJplain"), null);
-  assert.equal(withCallerHouseNumber("7 Lockvale Manor, Aghalee BT67 0LU", "26"), "26 Lockvale Manor, Aghalee BT67 0LU");
-  assert.equal(withCallerHouseNumber("Lockvale Manor, Aghalee", "26"), "26 Lockvale Manor, Aghalee");
+  assert.equal(withCallerHouseNumber("7 Brookvale Manor, Aghalee BT67 9ZZ", "26"), "26 Brookvale Manor, Aghalee BT67 9ZZ");
+  assert.equal(withCallerHouseNumber("Brookvale Manor, Aghalee", "26"), "26 Brookvale Manor, Aghalee");
   console.log("OK  helpers: bare Dublin, postcode, house number, sounds-like street, number-carrying place IDs");
 
   // ——— Handler: bare Dublin, even without Google, never a list ———
@@ -123,29 +123,29 @@ async function main() {
     if (url.includes("places:autocomplete")) {
       const q = String(JSON.parse(String(init?.body ?? "{}")).input ?? "");
       asked.push(q);
-      if (/^BT67 0LU$/i.test(q) || /lockdown manor bt67 0lu/i.test(q)) {
+      if (/^BT67 9ZZ$/i.test(q) || /brookdown manor bt67 9zz/i.test(q)) {
         return Response.json({
           suggestions: [
-            prediction("ChIJpo", "Aghalee Post Office", "Lurgan Road, Aghalee, Craigavon BT67 0LU, UK"),
-            prediction("ChIJlv7", "7 Lockvale Manor", "Aghalee, Craigavon BT67 0LU, UK"),
+            prediction("ChIJpo", "Aghalee Post Office", "Lurgan Road, Aghalee, Craigavon BT67 9ZZ, UK"),
+            prediction("ChIJlv7", "7 Brookvale Manor", "Aghalee, Craigavon BT67 9ZZ, UK"),
           ],
         });
       }
-      if (/^26 Lockvale Manor/i.test(q)) return Response.json({ suggestions: [] });
+      if (/^26 Brookvale Manor/i.test(q)) return Response.json({ suggestions: [] });
       // The live miss: Google changes the street and the postcode.
-      return Response.json({ suggestions: [prediction("ChIJmc26", "26 Manor Court", "Moira, Craigavon BT67 0BJ, UK")] });
+      return Response.json({ suggestions: [prediction("ChIJmc26", "26 Manor Court", "Moira, Craigavon BT67 9ZY, UK")] });
     }
     if (url.includes("places.googleapis.com/v1/places/")) {
       return Response.json({
         id: "ChIJlv7",
-        formattedAddress: "7 Lockvale Manor, Aghalee, Craigavon BT67 0LU, UK",
+        formattedAddress: "7 Brookvale Manor, Aghalee, Craigavon BT67 9ZZ, UK",
         location: { latitude: 54.52, longitude: -6.28 },
         types: ["premise"],
         addressComponents: [
           { longText: "7", shortText: "7", types: ["street_number"] },
-          { longText: "Lockvale Manor", shortText: "Lockvale Manor", types: ["route"] },
+          { longText: "Brookvale Manor", shortText: "Brookvale Manor", types: ["route"] },
           { longText: "Aghalee", shortText: "Aghalee", types: ["locality"] },
-          { longText: "BT67 0LU", shortText: "BT67 0LU", types: ["postal_code"] },
+          { longText: "BT67 9ZZ", shortText: "BT67 9ZZ", types: ["postal_code"] },
           { longText: "United Kingdom", shortText: "GB", types: ["country"] },
         ],
       });
@@ -154,21 +154,21 @@ async function main() {
   }) as typeof fetch;
   const google = { GOOGLE_PLACES_API_KEY: "test-key-not-real" };
   try {
-    body = await search({ place_query: "26 Lockdown Manor BT67 0LU", place_role: "pickup" }, google);
+    body = await search({ place_query: "26 Brookdown Manor BT67 9ZZ", place_role: "pickup" }, google);
     assert.equal(body.status, "confirm", JSON.stringify(body));
-    assert.equal(body.say, "Is that 26 Lockvale Manor, Aghalee?");
-    assert.doesNotMatch(JSON.stringify(body), /Manor Court|BT67 0BJ|"7 Lockvale/);
+    assert.equal(body.say, "Is that 26 Brookvale Manor, Aghalee?");
+    assert.doesNotMatch(JSON.stringify(body), /Manor Court|BT67 9ZY|"7 Brookvale/);
     assert.equal(body.callerHouseNumberKept, true);
     const confirmId = body.placeId as string;
     assert.deepEqual(parseHouseNumberPlaceId(confirmId), { houseNumber: "26", basePlaceId: "ChIJlv7" });
-    console.log("OK  '26 Lockdown Manor BT67 0LU' → 'Is that 26 Lockvale Manor, Aghalee?' (number kept)");
+    console.log("OK  '26 Brookdown Manor BT67 9ZZ' → 'Is that 26 Brookvale Manor, Aghalee?' (number kept)");
 
     body = await search({ placeId: confirmId, place_role: "pickup" }, google);
     assert.equal(body.status, "confirmed");
-    assert.match(body.displayAddress, /^26 Lockvale Manor/);
-    assert.match(body.displayAddress, /BT67 0LU/);
+    assert.match(body.displayAddress, /^26 Brookvale Manor/);
+    assert.match(body.displayAddress, /BT67 9ZZ/);
     assert.ok(body.lat && body.lng);
-    console.log("OK  confirming keeps '26 Lockvale Manor … BT67 0LU' with coordinates for pricing");
+    console.log("OK  confirming keeps '26 Brookvale Manor … BT67 9ZZ' with coordinates for pricing");
 
     // Wrong postcode / other house number only → nothing read out.
     body = await search({ place_query: "26 Nowhere Lane BT99 9ZZ", place_role: "pickup" }, google);
@@ -188,20 +188,20 @@ async function main() {
       return Response.json({
         suggestions: [
           // The premise search can echo the caller's own (misheard) words: never a street.
-          prediction("ChIJecho", "26 Lockdown Manor BT67 0LU", "Aghalee, Craigavon"),
-          prediction("ChIJlv26", "26 BT67 0LU", "Lockvale Manor, Aghalee, Craigavon"),
+          prediction("ChIJecho", "26 Brookdown Manor BT67 9ZZ", "Aghalee, Craigavon"),
+          prediction("ChIJlv26", "26 BT67 9ZZ", "Brookvale Manor, Aghalee, Craigavon"),
         ],
       });
     }
     return Response.json({}, { status: 404 });
   }) as typeof fetch;
   try {
-    body = await search({ place_query: "26 Lockdown Manor, Aghalee, BT67 0LU", place_role: "pickup" }, google);
+    body = await search({ place_query: "26 Brookdown Manor, Aghalee, BT67 9ZZ", place_role: "pickup" }, google);
     assert.equal(body.status, "confirm", JSON.stringify(body));
     assert.equal(body.placeId, "ChIJlv26");
-    assert.equal(body.say, "Is that 26 Lockvale Manor, Aghalee?");
-    assert.doesNotMatch(body.say, /Lockdown/);
-    console.log("OK  postcode-first Google label ('26 BT67 0LU, Lockvale Manor, …') → 'Is that 26 Lockvale Manor, Aghalee?'");
+    assert.equal(body.say, "Is that 26 Brookvale Manor, Aghalee?");
+    assert.doesNotMatch(body.say, /Brookdown/);
+    console.log("OK  postcode-first Google label ('26 BT67 9ZZ, Brookvale Manor, …') → 'Is that 26 Brookvale Manor, Aghalee?'");
   } finally {
     globalThis.fetch = prevFetch;
   }
@@ -215,7 +215,7 @@ async function main() {
     quoteId: "",
     linkSent: false,
     existingBooking: false,
-    pickup: "26 Lockdown Manor, BT67 0LU (address not confirmed)",
+    pickup: "26 Brookdown Manor, BT67 9ZZ (address not confirmed)",
     destination: "Dublin Airport",
     callerNumber: "07700 900321",
     name: "",
@@ -224,7 +224,7 @@ async function main() {
   });
   assert.ok(alert);
   assert.match(alert!.title, /ring back 07700 900321/);
-  assert.match(alert!.body, /26 Lockdown Manor → Dublin Airport/);
+  assert.match(alert!.body, /26 Brookdown Manor → Dublin Airport/);
   assert.match(alert!.body, /Why: Address could not be matched/);
   for (const skip of [{ quoteId: "q1" }, { linkSent: true }, { existingBooking: true }, { pickup: "", destination: "" }]) {
     assert.equal(

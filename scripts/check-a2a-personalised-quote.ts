@@ -170,7 +170,7 @@ console.log("\n=== Counter-offer detection + email wording ===");
     mobileNumber: "07123456789",
     tripLabel: "Address to Address",
     pickupLabel: "250 Tobar-Glen Avenue, Newtownabbey",
-    dropoffLabel: "22 Sunnyside Dr, Belfast BT7 3EE, UK",
+    dropoffLabel: "22 Samplehill Dr, Belfast BT7 3EE, UK",
     returnJourney: false,
     tripDate: "2026-08-30",
     tripTime: "10:00",
