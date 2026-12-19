@@ -33,6 +33,9 @@ import { buildOwnerFareBreakdown } from "../../../src/lib/owner-fare-breakdown";
 import { emptyRunPreviewForced, evaluateEmptyRunSafely } from "./empty-run-handlers";
 import { buildEmptyRunPriceSnapshot, type EmptyRunPriceSnapshot } from "../shared/empty-run-record";
 import { noteDriveChargeMiss, type DriveChargeMonitorEnv } from "./drive-charge-monitor";
+// Second import line kept apart: a known-failure fingerprint quotes the first line of this file.
+import { tripSurchargeRate } from "../../../src/lib/point-to-point-premium";
+import { quoteMonitoringOn, smartReturnBasis, type QuoteMonitoringEnv } from "./quote-monitoring";
 import { resolveJourneyAirportFees } from "../shared/airport-fixed-costs";
 import { signQuoteReceipt, LEGACY_QUOTE_RECEIPT_FORMAT, QUOTE_RECEIPT_FORMAT } from "./quote-receipt";
 import { isProfitabilityProtectionActive } from "../../../src/lib/owner-profitability-settings";
@@ -299,7 +302,7 @@ export async function handleQuoteCalculateRequest(
     TRACKING_STORE?: KVNamespace;
     CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE?: string;
     QUOTE_RECEIPT_SECRET?: string;
-  } & DriveChargeMonitorEnv,
+  } & DriveChargeMonitorEnv & QuoteMonitoringEnv,
   ctx?: Pick<ExecutionContext, "waitUntil">,
 ): Promise<Response> {
   const internals = env ? quoteInternals.get(env) : undefined;
@@ -1060,23 +1063,42 @@ export async function handleQuoteCalculateRequest(
     quoteBody.depositCash = publicDepositCashOffer(result.amount, defaultDepositCashSettings());
   }
 
-  if (env?.TRACKING_STORE && !internals?.comparison) {
+  // Only a customer's own request has a ctx here: owner prices and prices made inside the Worker are not monitored.
+  if (env?.TRACKING_STORE && ctx && quoteMonitoringOn(env) && !ownerMode && !internals?.comparison) {
     const outboundDate = String(body.outboundDate ?? schedule.outboundDate ?? "");
     const outboundTime = String(body.outboundTime ?? schedule.outboundTime ?? "");
-    void recordQuoteShadowSafely({
+    recordQuoteShadowSafely({
       store: env.TRACKING_STORE,
+      ctx,
+      secret: env.QUOTE_RECEIPT_SECRET,
       requested: {
         pickupLabel: pickupAddress,
         dropoffLabel: dropoffAddress,
         tripDate: outboundDate,
         tripTime: outboundTime,
+        ...(returnJourney ? { returnDate: String(body.returnDate ?? schedule.returnDate ?? ""), returnTime: String(body.returnTime ?? schedule.returnTime ?? "") } : {}),
         vehicle: resolved.vehicleType,
         airportCode,
         isFromAirport: fromAirport,
         durationMinutes: routeMetrics.durationMinutes,
       },
-      liveQuoted: true,
       liveAmountGbp: result.amount,
+      // A return's price is for the whole trip and an Estate's holds its supplement: neither is a fare Smart Return
+      // can be compared with, so those samples say "not evaluated".
+      smartReturnBasis: smartReturnBasis({
+        returnJourney,
+        vehicle: result.vehicleType,
+        amountGbp: result.amount,
+        journeyFareGbp: result.journeyFareGbp,
+        airportFixedCostsGbp: result.airportFixedCostsGbp,
+        tollsGbp: result.dublinTollsGbp,
+        specialPrice: Boolean(emptyRun?.applied),
+        // A festive, special-date or event rate on the outward leg: Smart Journey discounts never apply to those
+        // (owner, 17 Dec 2026), so the sample says "not evaluated" rather than showing a saving on a premium fare.
+        premiumRate:
+          tripSurchargeRate(schedule.outboundDate, schedule.outboundTime, pricing, schedule.endpoints) >
+          tripSurchargeRate(schedule.outboundDate, schedule.outboundTime, ({ ...pricing, christmas: { ...pricing.christmas, enabled: false }, specialDateFares: [], eventVenuePickups: [] } as typeof pricing), schedule.endpoints),
+      }),
     });
   }
 

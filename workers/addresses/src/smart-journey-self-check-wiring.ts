@@ -11,6 +11,7 @@ import { manualCommitments } from "./reservations-activation-handlers";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { offersAllowedHere, offersSwitch, type SjOffersEnv } from "./smart-journey-offers";
 import { trySendOwnerOperationalEmail, type WorkerEmailEnv } from "./worker-email";
+import { checkQuoteMonitoring, type QuoteMonitoringEnv } from "./quote-monitoring";
 import { BUSINESS_MAILBOX } from "../shared/business-email";
 import {
   bookingInactive,
@@ -24,6 +25,7 @@ import {
 } from "./smart-journey-self-check";
 
 export type SelfCheckEnv = DriverAuthEnv &
+  QuoteMonitoringEnv &
   ReservationsEnv &
   SjOffersEnv &
   WorkerEmailEnv & {
@@ -69,6 +71,7 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
   }
   return {
     manual,
+    quoteMonitoring: await checkQuoteMonitoring(env, nowMs),
     mode: reservationsMode(env),
     expectedMode: String(env.SMART_JOURNEY_EXPECTED_MODE ?? "").trim() || "shadow",
     offers: { enabled: Boolean(switchState.enabled), allowed: offersAllowedHere(env) },

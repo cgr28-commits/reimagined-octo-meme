@@ -25,11 +25,19 @@ export type SmartShadowRecord = {
   at: string;
   fingerprint: string;
   liveQuoted: boolean;
+  /** The price the customer was shown. For a return it is the whole trip, although only the outward leg is checked. */
   liveAmountGbp?: number;
+  /** Website samples say which (workers/addresses/src/quote-monitoring.ts). */
+  liveAmountCovers?: "one-way" | "whole return trip";
   availability: Pick<
     SmartAvailabilityDecision,
     "available" | "reason" | "alternatives" | "durationMinutes" | "bufferMinutes"
   >;
+  /**
+   * In website samples this is SMART_RETURN_NOT_EVALUATED with no money unless the price was a like-for-like one-way
+   * Saloon fare; then smartJourneyFareGbp is the whole price, to compare with liveAmountGbp. Indicative only: these
+   * are the older Smart Return rules, and never evidence for approving a discount.
+   */
   smartReturn: Pick<
     SmartReturnDecision,
     "eligible" | "reason" | "smartJourneyFareGbp" | "savingGbp" | "parentBookingId"
