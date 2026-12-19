@@ -3,8 +3,8 @@ name: Release queue sandbox (site)
 # NON-PRODUCTION test harness for the release queue (owner approval 19 Dec 2026). Runs only on
 # throwaway release-sandbox/** branches, deploys nothing, uses no secrets and has its own queue
 # group, so it can never hold up or touch a real release. The commit message steers the test:
-#   [sandbox-fail]     the simulated site deploy fails
-#   [sandbox-hang]     the simulated site deploy hangs until its 2-minute time limit (abandoned deploy)
+#   [sandbox-fail] or [sandbox-fail-site]   the simulated site deploy fails
+#   [sandbox-hang] or [sandbox-hang-site]   the simulated site deploy hangs until its 2-minute time limit
 #   [sandbox-recover]  run as a recovery release (release_override=recover)
 #   [sandbox-slow]     the simulated deploy takes 90 seconds, so later pushes queue up behind it
 # Results are reported on the PR that STATUS_ISSUE names, never on #1208.
@@ -29,6 +29,7 @@ jobs:
       actions: read
       contents: read
       issues: write
+      pull-requests: write # the sandbox reports on its PR; production reports on issue #1208 (issues: write)
     outputs:
       deploy: ${{ steps.gate.outputs.deploy }}
     steps:
@@ -63,6 +64,6 @@ jobs:
         run: |
           echo "Simulated site deploy of ${GITHUB_SHA::7} started $(date -u +%H:%M:%S)"
           case "$MSG" in *"[sandbox-slow]"*) sleep 90 ;; *) sleep 20 ;; esac
-          case "$MSG" in *"[sandbox-hang]"*) echo "Hanging (abandoned deploy)…"; sleep 600 ;; esac
-          case "$MSG" in *"[sandbox-fail]"*) echo "::error::Simulated site deploy failure"; exit 1 ;; esac
+          case "$MSG" in *"[sandbox-hang]"*|*"[sandbox-hang-site]"*) echo "Hanging (abandoned deploy)…"; sleep 600 ;; esac
+          case "$MSG" in *"[sandbox-fail]"*|*"[sandbox-fail-site]"*) echo "::error::Simulated site deploy failure"; exit 1 ;; esac
           echo "Simulated site deploy of ${GITHUB_SHA::7} finished $(date -u +%H:%M:%S)"

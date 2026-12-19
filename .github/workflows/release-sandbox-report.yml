@@ -12,13 +12,13 @@ permissions:
   actions: read
   contents: read
   checks: read
-  pull-requests: read
+  pull-requests: write # the sandbox reports on its PR; production reports on issue #1208
   issues: write
 
 jobs:
   report:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       GITHUB_TOKEN: ${{ github.token }}
       RELEASE_BRANCH: ${{ github.ref_name }}
@@ -37,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           done_ids=""
-          for i in $(seq 1 100); do
+          for i in $(seq 1 160); do
             pending=0
             for wf in release-sandbox-site.yml release-sandbox-worker.yml; do
               line=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?head_sha=$GITHUB_SHA&per_page=1" --jq '.workflow_runs[0] | "\(.id) \(.status)"')
