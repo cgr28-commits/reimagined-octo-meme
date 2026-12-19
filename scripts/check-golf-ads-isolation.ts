@@ -52,12 +52,16 @@ const PROTECTED: Array<[string, string]> = [
   // lockedAddresses for a return offer (addresses hidden only when both are confirmed and complete), Save my quote
   // is hidden for a return offer, and the heading stays "Get Your Fixed Quote". Display only: no tracking,
   // attribution, conversion, pricing, payment or golf changes.
+  // Owner request 19 Dec 2026 (Book with confidence inclusions): journey inclusion lines (terminal pick-up /
+  // drop-off, Dublin parking and tolls) passed to <QuoteVehicleCategories>, and on phones the included list,
+  // Book with confidence and expected demand moved under the selected vehicle; waiting time moved into Book with confidence and the duplicate free-cancellation lines dropped there. Wording and layout only: no
+  // tracking, attribution, conversion, pricing, payment or golf changes; check-quote-confidence-inclusions asserts it.
   // Owner decision 19 Dec 2026 (Google review sequence, his option A: a review line with a "No thanks" box on
   // the booking forms; not built into the site until he approves the wording, NEXT_PUBLIC_REVIEW_NOTICE): two
   // imports, <ReviewRequestNotice /> under the marketing tick box, and two noteReviewNotice(...) calls that do
   // nothing unless that line was on the customer's screen. No tracking, attribution, conversion, pricing,
   // payment or golf changes; scripts/check-review-sequence-site.ts asserts the wiring.
-  ["src/components/QuoteCard.tsx", "ee884a74212faf9b9e8c3e2011d13592358433bc7df978e8da955c183bcd1277"],
+  ["src/components/QuoteCard.tsx", "327f61643e9ab32f9af51690e6dc575df5626c40f0dd863de24b6d5e9c25d084"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

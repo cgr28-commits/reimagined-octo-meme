@@ -82,8 +82,10 @@ async function quote(url,width,total=68,enabled=true,collection=false,returnTrip
   await document.fonts.ready;
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  });
- const included = card.locator(mobile ? '[data-d3-included]' : width>=1200 ? '[data-results-included]' : '[data-quote-changing-info] [data-quote-reassurance]');
- await included.waitFor();
+ // Phones (owner, 19 Dec 2026): waiting time and cancellation live in Book with confidence, under the picked vehicle.
+ const included = card.locator(mobile ? '[data-vehicle-selected-benefits] [data-vehicle-confidence]' : width>=1200 ? '[data-results-included]' : '[data-quote-changing-info] [data-quote-reassurance]');
+ // The baseline (main) build predates the confidence box; it is only used for size comparisons.
+ if(url!==baseline) await included.waitFor();
  const vehicle = card.locator(mobile ? '[data-vehicle-category][aria-pressed="true"]' : '[data-quote-vehicle-summary]');
  const dimensions = await Promise.all([price, book, vehicle].map(locator=>locator.evaluate(el=>{
   const r=el.getBoundingClientRect(), s=getComputedStyle(el);
@@ -100,7 +102,7 @@ try {
   assert.match(await card.innerText(),/£68/);
   const benefits = await q.included.innerText();
   assert.match(benefits,/10 minutes’ complimentary waiting at pickup/i);
-  assert.match(benefits,/Free cancellation up to 24 hours before pickup/i);
+  assert.match(benefits,width<1200?/100% refund if cancelled 24\+ hours before pickup/i:/Free cancellation up to 24 hours before pickup/i);
   assert.doesNotMatch(benefits,/60 minutes|Terminal pick-up included|Your own pre-booked transfer/i);
   if(width>=1200) assert.match(benefits,/Fixed price, confirmed before you pay/);
   if(width<1200) {
@@ -168,7 +170,7 @@ try {
   const q=await quote(base,width,68,true,true);
   const benefits=await q.included.innerText();
   assert.match(benefits,/60 minutes’ (?:free|complimentary) waiting from your flight/i);
-  assert.match(benefits,/Free cancellation up to 24 hours before pickup/i);
+  assert.match(benefits,width<1200?/100% refund if cancelled 24\+ hours before pickup/i:/Free cancellation up to 24 hours before pickup/i);
   assert.ok(await q.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await q.card.screenshot({path:`${output}/${width}-collection.png`});
   await q.context.close();console.log('PASS airport collection',width);
@@ -182,7 +184,7 @@ try {
   const q=await quote(base,390,total,enabled),{page,card}=q;
   assert.match(await card.innerText(),new RegExp(`£${total}`));
   const eligible=publicDepositCashOffer(total,{enabled,percent:20,minimumGbp:15}).eligible;
-  assert.match(await q.included.innerText(), /Free cancellation up to 24 hours before pickup/i);
+  assert.match(await q.included.innerText(), /100% refund if cancelled 24\+ hours before pickup/i);
   await q.book.click();await page.locator('#name').waitFor();
   if(eligible)assert.match(await page.locator('[data-booking-payment-options]').innerText(),/£20.00 today[\s\S]*£80.00 cash/);
   else {assert.equal(await page.locator('[data-booking-payment-options]').count(),0);assert.equal(await page.getByRole('button',{name:`Pay £${total} & Confirm Booking`,exact:true}).count(),1);}
