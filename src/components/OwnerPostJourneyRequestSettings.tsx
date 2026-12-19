@@ -177,6 +177,9 @@ export default function OwnerPostJourneyRequestSettings({ ownerKey, settings, on
             ? "On — one invitation after a completed journey"
             : "Off — no automatic review invitation"}
       </p>
+      <p className="mt-2 text-sm text-white/65" data-owner-review-sequence-pointer>
+        Reminders, sending hours, wording and results are in the mobile dashboard, under More, Google reviews. They stay off until you approve them.
+      </p>
 
       <label className="mt-5 block text-sm font-semibold text-white" htmlFor="post-journey-delay-hours">
         Delay after completion

@@ -44,7 +44,12 @@ const PROTECTED: Array<[string, string]> = [
   // needs Colin's approval): two props on <TerminalAccessOptions> so the free Long Stay choice is hidden and the
   // terminal charge shown as included when the switch is on. No tracking, attribution, conversion, payment or golf
   // changes; scripts/check-terminal-access-always-included.ts asserts the wiring.
-  ["src/components/QuoteCard.tsx", "7b5f90be1b68ddd70149e972a0fcd223ec66421e226d5806f41fc8be837cc933"],
+  // Owner decision 19 Dec 2026 (Google review sequence, his option A: a review line with a "No thanks" box on
+  // the booking forms; not built into the site until he approves the wording, NEXT_PUBLIC_REVIEW_NOTICE): two
+  // imports, <ReviewRequestNotice /> under the marketing tick box, and two noteReviewNotice(...) calls that do
+  // nothing unless that line was on the customer's screen. No tracking, attribution, conversion, pricing,
+  // payment or golf changes; scripts/check-review-sequence-site.ts asserts the wiring.
+  ["src/components/QuoteCard.tsx", "328083005852ded1b85ffbe200e97f9385821c4ae57e67401ea05eda24890202"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

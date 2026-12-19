@@ -1,0 +1,274 @@
+/**
+ * Google review sequence: the website side (booking-form line, the /review/ page helpers, the
+ * dashboard's calls, and the things that keep it switched off until the owner approves go-live).
+ * No network: every request is answered by a stand-in here.
+ * Run: npx tsx scripts/check-review-sequence-site.ts
+ */
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { DEFAULT_GOOGLE_REVIEW_URL } from "../shared/google-business-profile";
+import { REVIEW_NOTICE_OPT_OUT_LABEL, REVIEW_NOTICE_TEXT, defaultReviewSequenceSettings } from "../shared/review-sequence";
+import {
+  confirmReviewLinkChoice,
+  fetchReviewNoticeConfig,
+  noteReviewNotice,
+  recordReviewLinkClick,
+  reviewNoticeBuildEnabled,
+  safeGoogleReviewUrl,
+  setReviewNoticeState,
+} from "../src/lib/review-link-api";
+import { reviewApi } from "../src/lib/review-sequence-api";
+import { REVIEW_REMINDER_HEADER_URL, reviewReminderTemplateDefinition } from "../workers/addresses/src/review-sequence";
+
+const root = process.cwd();
+const read = (rel: string) => readFileSync(join(root, rel), "utf8");
+
+type Call = { url: string; method: string; headers: Record<string, string>; body: unknown };
+let calls: Call[] = [];
+let answer: (call: Call) => Response | Promise<Response> = () => new Response("{}", { status: 200 });
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const call: Call = {
+    url: String(input),
+    method: init?.method ?? "GET",
+    headers: Object.fromEntries(new Headers(init?.headers).entries()),
+    body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined,
+  };
+  calls.push(call);
+  return answer(call);
+}) as typeof fetch;
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+let passed = 0;
+async function ok(name: string, run: () => void | Promise<void>) {
+  calls = [];
+  answer = () => json({});
+  await run();
+  passed += 1;
+  console.log(`OK  ${name}`);
+}
+
+async function main() {
+  process.env.NEXT_PUBLIC_BOOKINGS_API_URL = "https://worker.example/bookings";
+
+  await ok("W1 as shipped: the booking-form line is not built in and asks the server nothing", async () => {
+    delete process.env.NEXT_PUBLIC_REVIEW_NOTICE;
+    assert.equal(reviewNoticeBuildEnabled(), false);
+    assert.equal(await fetchReviewNoticeConfig(), null);
+    // Even if something marked the line as shown, a booking records nothing.
+    setReviewNoticeState({ shown: true, noThanks: true });
+    noteReviewNotice("sarah@example.com", "07700 900123");
+    await settle();
+    assert.equal(calls.length, 0, "no request leaves the page");
+    setReviewNoticeState({ shown: false, noThanks: false });
+    for (const value of ["0", "true", "yes", " 1"]) {
+      process.env.NEXT_PUBLIC_REVIEW_NOTICE = value;
+      assert.equal(reviewNoticeBuildEnabled(), false, `"${value}" does not switch it on`);
+    }
+    delete process.env.NEXT_PUBLIC_REVIEW_NOTICE;
+  });
+
+  await ok("W2 built in: one question per page, the line only when the owner has it on", async () => {
+    process.env.NEXT_PUBLIC_REVIEW_NOTICE = "1";
+    assert.equal(reviewNoticeBuildEnabled(), true);
+    answer = () => json({ notice: true, text: REVIEW_NOTICE_TEXT, optOutLabel: REVIEW_NOTICE_OPT_OUT_LABEL });
+    const first = await fetchReviewNoticeConfig();
+    assert.deepEqual(first, { notice: true, text: REVIEW_NOTICE_TEXT, optOutLabel: REVIEW_NOTICE_OPT_OUT_LABEL });
+    // Both booking forms on a page share the one answer.
+    assert.deepEqual(await fetchReviewNoticeConfig(), first);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://worker.example/review/config");
+    assert.equal(calls[0].method, "GET");
+    assert.equal(calls[0].body, undefined, "nothing about the visitor is sent");
+  });
+
+  await ok("W3 a booking records what the customer saw, and never holds the booking up", async () => {
+    process.env.NEXT_PUBLIC_REVIEW_NOTICE = "1";
+    // Line not on screen (owner has it off, or the form never reached that step): nothing.
+    setReviewNoticeState({ shown: false, noThanks: false });
+    noteReviewNotice("sarah@example.com", "07700 900123");
+    await settle();
+    assert.equal(calls.length, 0);
+    // Shown, box left alone.
+    setReviewNoticeState({ shown: true, noThanks: false });
+    noteReviewNotice(" sarah@example.com ", " 07700 900123 ");
+    await settle();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://worker.example/review/notice");
+    assert.equal(calls[0].method, "POST");
+    assert.deepEqual(calls[0].body, { email: "sarah@example.com", mobile: "07700 900123", noThanks: false });
+    // Shown, "No thanks" ticked.
+    setReviewNoticeState({ shown: true, noThanks: true });
+    noteReviewNotice("sarah@example.com", undefined);
+    await settle();
+    assert.deepEqual(calls[1].body, { email: "sarah@example.com", mobile: "", noThanks: true });
+    // No contact details: nothing to record.
+    noteReviewNotice("", "  ");
+    await settle();
+    assert.equal(calls.length, 2);
+    // A failed or refused request is swallowed: the booking carries on.
+    answer = () => {
+      throw new Error("offline");
+    };
+    assert.doesNotThrow(() => noteReviewNotice("sarah@example.com", ""));
+    await settle();
+    answer = () => json({ error: "no" }, 500);
+    assert.doesNotThrow(() => noteReviewNotice("sarah@example.com", ""));
+    await settle();
+    setReviewNoticeState({ shown: false, noThanks: false });
+    delete process.env.NEXT_PUBLIC_REVIEW_NOTICE;
+  });
+
+  await ok("W4 a review button can only ever lead to a Google review link", async () => {
+    assert.equal(safeGoogleReviewUrl(DEFAULT_GOOGLE_REVIEW_URL), DEFAULT_GOOGLE_REVIEW_URL);
+    for (const bad of ["https://evil.example/review", "http://g.page/r/abc/review", "javascript:alert(1)", "//g.page.evil.example/review", "", null, undefined, 7, "https://user:pw@g.page/r/abc/review", "https://g.page/r/abc"]) {
+      assert.equal(safeGoogleReviewUrl(bad), DEFAULT_GOOGLE_REVIEW_URL, `refused: ${String(bad)}`);
+    }
+    // The server's answer is checked again in the browser.
+    answer = () => json({ ok: true, url: "https://evil.example/review" });
+    assert.equal(await recordReviewLinkClick("AbCdEfGhIjKlMnOpQrStUvWx"), DEFAULT_GOOGLE_REVIEW_URL);
+    assert.deepEqual(calls[0].body, { t: "AbCdEfGhIjKlMnOpQrStUvWx" }, "only the random code is sent");
+    assert.equal(calls[0].url, "https://worker.example/review/hit");
+    // If the tap cannot be recorded the customer still reaches Google.
+    answer = () => {
+      throw new Error("offline");
+    };
+    assert.equal(await recordReviewLinkClick("AbCdEfGhIjKlMnOpQrStUvWx"), DEFAULT_GOOGLE_REVIEW_URL);
+    answer = () => json({}, 503);
+    assert.equal(await recordReviewLinkClick("AbCdEfGhIjKlMnOpQrStUvWx"), DEFAULT_GOOGLE_REVIEW_URL);
+  });
+
+  await ok("W5 already-reviewed and stop: done, expired or try again", async () => {
+    answer = () => json({ ok: true });
+    assert.equal(await confirmReviewLinkChoice("AbCdEfGhIjKlMnOpQrStUvWx", "stop"), "done");
+    assert.deepEqual(calls[0].body, { t: "AbCdEfGhIjKlMnOpQrStUvWx", a: "stop" });
+    answer = () => json({ ok: false });
+    assert.equal(await confirmReviewLinkChoice("AbCdEfGhIjKlMnOpQrStUvWx", "reviewed"), "expired");
+    answer = () => {
+      throw new Error("offline");
+    };
+    assert.equal(await confirmReviewLinkChoice("AbCdEfGhIjKlMnOpQrStUvWx", "stop"), "error");
+  });
+
+  await ok("W6 dashboard calls: the owner key on every one, plain errors, nothing assumed", async () => {
+    answer = () => json({ ok: true });
+    await reviewApi.overview(" key-123 ");
+    assert.equal(calls[0].url, "https://worker.example/owner/review-sequence");
+    assert.equal(calls[0].method, "GET");
+    assert.equal(calls[0].headers["x-owner-key"], "key-123");
+    await reviewApi.setEngine("key-123", "sequence");
+    assert.deepEqual([calls[1].url, calls[1].method, calls[1].body], ["https://worker.example/owner/review-sequence/engine", "POST", { engine: "sequence" }]);
+    await reviewApi.emergencyStop("key-123");
+    assert.equal(calls[2].url, "https://worker.example/owner/review-sequence/emergency-stop");
+    await reviewApi.report("key-123", { days: 30 });
+    assert.equal(calls[3].url, "https://worker.example/owner/review-sequence/report?days=30");
+    await reviewApi.report("key-123", { from: "2027-01-01", to: "2027-01-31" });
+    assert.equal(calls[4].url, "https://worker.example/owner/review-sequence/report?from=2027-01-01&to=2027-01-31");
+    // Sending the reminder to Meta: one confirmed request, and Meta's refusal is shown in its own words.
+    answer = () => json({ ok: true, submit: { ok: true, status: "submitted", detail: "Sent to Meta for approval." } });
+    assert.equal((await reviewApi.submitTemplate("key-123")).submit.detail, "Sent to Meta for approval.");
+    assert.deepEqual([calls[5].url, calls[5].method, calls[5].body], ["https://worker.example/owner/review-sequence/submit-template", "POST", { confirm: true }]);
+    for (const call of calls) assert.equal(call.headers["x-owner-key"], "key-123");
+    answer = () => json({ error: "The banner picture is not on the website yet. Nothing was sent to Meta." }, 502);
+    await assert.rejects(() => reviewApi.submitTemplate("key-123"), /banner picture is not on the website yet/);
+    // The server's own message is shown; a dropped connection says nothing was changed.
+    answer = () => json({ error: "The first reminder has not had go-live approval yet." }, 409);
+    await assert.rejects(() => reviewApi.setEngine("key-123", "sequence"), /has not had go-live approval yet/);
+    answer = () => {
+      throw new Error("offline");
+    };
+    await assert.rejects(() => reviewApi.overview("key-123"), /Could not reach the server.*Nothing was changed/);
+  });
+
+  await ok("W7 what the owner has and has not approved (go-live 19 Dec 2026)", () => {
+    // 1. NOT approved yet: the booking-form line and its privacy paragraph. One build switch, not set by the deploy.
+    for (const workflow of [".github/workflows/deploy-pages.yml", ".github/workflows/checks.yml"]) {
+      if (existsSync(join(root, workflow))) assert.ok(!read(workflow).includes("NEXT_PUBLIC_REVIEW_NOTICE"), `${workflow} must not switch the booking-form line on without the owner's approval`);
+    }
+    const notice = read("src/components/ReviewRequestNotice.tsx");
+    assert.match(notice, /if \(!reviewNoticeBuildEnabled\(\)\) return;/, "the line asks nothing unless built in");
+    assert.match(notice, /if \(!config\) return null;/, "and shows nothing unless the owner has it on");
+    assert.ok(!notice.includes("quote-secondary"), "wording uses the terms tick box's text style, readable on every surface");
+    // 2. The privacy page: untouched text file, paragraph gated by the same switch.
+    assert.ok(!/review request/i.test(read("src/lib/privacy.ts")), "privacy.ts is unchanged until go-live");
+    const privacyPage = read("src/app/privacy/page.tsx");
+    assert.match(privacyPage, /REVIEW_REQUESTS_PRIVACY_LIVE \? \[\.\.\.PRIVACY_SECTIONS, \.\.\.REVIEW_REQUESTS_PRIVACY_SECTIONS\] : PRIVACY_SECTIONS/);
+    assert.match(read("src/lib/privacy-review-requests.ts"), /process\.env\.NEXT_PUBLIC_REVIEW_NOTICE === "1"/);
+    // 3. Approved (go-live): the three review emails are on the Email Centre's live list, so the dashboard
+    //    switches work. Nothing is sent until the owner uses them: the saved defaults are today's single
+    //    request, both reminders off, booking-form line off.
+    const liveTypes = /EMAIL_CENTRE_LIVE_TYPES\s*=\s*"([^"]*)"/.exec(read("workers/addresses/wrangler.toml"))?.[1] ?? "";
+    for (const type of ["review_initial", "review_reminder", "review_final"]) {
+      assert.ok(liveTypes.split(",").map((value) => value.trim()).includes(type), `${type} is live`);
+    }
+    const defaults = defaultReviewSequenceSettings();
+    assert.deepEqual([defaults.engine, defaults.stages[2].enabled, defaults.stages[3].enabled, defaults.bookingNotice.enabled], ["legacy", false, false, false]);
+    // 4. NOT approved yet: the WhatsApp reminder is not among the templates the existing submission route can send to Meta.
+    assert.ok(!read("workers/addresses/src/whatsapp-templates.ts").includes("mat_review_reminder"));
+  });
+
+  await ok("W8 the review page stays out of search and is not covered by the cookie pop-up", () => {
+    const page = read("src/app/review/page.tsx");
+    assert.match(page, /index: false/);
+    assert.match(page, /follow: false/);
+    assert.match(page, /referrer: "no-referrer"/);
+    assert.ok(!read("scripts/generate-sitemap.mjs").includes('"/review'), "not in the sitemap list");
+    assert.ok(!/<loc>[^<]*\/review\/?<\/loc>/.test(read("public/sitemap.xml")), "not in the sitemap");
+    assert.match(read("src/components/CookieConsent.tsx"), /"\/review"/, "one tap on Stop review reminders, no pop-up in the way");
+    const client = read("src/app/review/ReviewLinkClient.tsx");
+    assert.match(client, /replaceState/, "the random code is taken off the address bar");
+    assert.match(client, /window\.location\.replace\(/, "the review page is not left in the browser's history");
+    assert.ok(!client.includes("data-customer-standalone"), "no site-wide standalone overrides");
+  });
+
+  await ok("W9 both booking forms carry the line beside the marketing tick box", () => {
+    const quoteCard = read("src/components/QuoteCard.tsx");
+    assert.match(quoteCard, /<MarketingOptIn checked=\{marketingOptIn\} onCheckedChange=\{setMarketingOptIn\} \/>\s*\)\}\s*\{isTooSoonCheckout \? null : <ReviewRequestNotice \/>\}/);
+    assert.equal(quoteCard.split("noteReviewNotice(").length - 1, 2, "recorded on the pay path and the request path");
+    const tourForm = read("src/components/TourBookingForm.tsx");
+    assert.equal(tourForm.split("<ReviewRequestNotice />").length - 1, 2, "WhatsApp and email versions of the tour form");
+    assert.equal(tourForm.split("noteReviewNotice(").length - 1, 1);
+  });
+
+  await ok("W10 the WhatsApp banner picture exists and is the size WhatsApp expects", () => {
+    assert.equal(REVIEW_REMINDER_HEADER_URL, "https://www.myairporttaxini.co.uk/whatsapp/review-header.jpg");
+    const header = reviewReminderTemplateDefinition().components.find((component) => component.type === "HEADER") as { format?: string } | undefined;
+    assert.equal(header?.format, "IMAGE");
+    const file = join(root, "public/whatsapp/review-header.jpg");
+    assert.ok(existsSync(file), "public/whatsapp/review-header.jpg");
+    assert.ok(statSync(file).size < 5_000_000, "under WhatsApp's 5 MB limit");
+    const bytes = readFileSync(file);
+    assert.deepEqual([bytes[0], bytes[1]], [0xff, 0xd8], "a JPEG");
+    // Width and height from the JPEG's frame header.
+    let at = 2;
+    let size: [number, number] | null = null;
+    while (at < bytes.length - 9 && !size) {
+      if (bytes[at] !== 0xff) break;
+      const marker = bytes[at + 1];
+      const length = bytes.readUInt16BE(at + 2);
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) size = [bytes.readUInt16BE(at + 7), bytes.readUInt16BE(at + 5)];
+      at += 2 + length;
+    }
+    assert.deepEqual(size, [1200, 628]);
+  });
+
+  await ok("W11 nothing temporary is left in the site", () => {
+    assert.ok(!existsSync(join(root, "src/app/zz-review-harness")), "the local preview page is never committed");
+    const screen = read("src/components/owner-mobile/OwnerReviewsScreen.tsx");
+    assert.ok(!/localhost|127\.0\.0\.1/.test(screen));
+    // Colours: the brand's emerald and navy only, never the old bright green.
+    for (const rel of ["src/components/owner-mobile/OwnerReviews.module.css", "src/app/review/ReviewLinkClient.tsx", "src/components/ReviewRequestNotice.tsx"]) {
+      assert.ok(!/#45d704/i.test(read(rel)), `${rel} does not use the old green`);
+    }
+  });
+
+  globalThis.fetch = realFetch;
+  console.log(`All review sequence site checks passed (${passed}).`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
