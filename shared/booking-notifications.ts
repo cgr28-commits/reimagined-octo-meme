@@ -162,8 +162,6 @@ export type PaidBookingDetails = {
   cancellationPolicyVersion?: string;
   marketingOptIn?: boolean;
   marketingOptInAt?: string;
-  /** Google review line on the booking form: "shown", or "no_thanks" when the customer ticked No thanks. */
-  reviewNotice?: "shown" | "no_thanks";
   marketingConsentVersion?: string;
   /** Optional "How did you hear about us?" answer from the booking form. */
   heardAbout?: string;

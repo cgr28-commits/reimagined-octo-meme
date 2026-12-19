@@ -327,7 +327,7 @@ async function main() {
       assert.ok(read(rel).includes("booking: { ...booking, ...reviewNoticeFields() },"), `${rel}: sent with the checkout`);
     }
     const worker = read("workers/addresses/src/index.ts");
-    assert.match(worker, /reviewNotice: details\.reviewNotice/, "kept by the paid-booking parser");
+    assert.match(worker, /const reviewNoticeChoice = \(body\.booking as Record<string, unknown> \| undefined\)\?\.reviewNotice;/, "read from the checkout's booking");
     assert.equal(worker.split("await recordBookingReviewNotice(").length - 1, 2, "recorded on the checkout and on the booking request");
     assert.match(worker, /retryQueuedBookingReviewNotices\(env\)/, "queued choices retried hourly");
     // Every page with the Terms tick box has the line too.

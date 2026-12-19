@@ -1602,7 +1602,6 @@ function parsePaidBookingDetails(body: Record<string, unknown>): PaidBookingDeta
     marketingOptIn: details.marketingOptIn === true ? true : undefined,
     marketingOptInAt: String(details.marketingOptInAt ?? "").trim() || undefined,
     marketingConsentVersion: String(details.marketingConsentVersion ?? "").trim() || undefined,
-    ...(details.reviewNotice === "shown" || details.reviewNotice === "no_thanks" ? { reviewNotice: details.reviewNotice as "shown" | "no_thanks" } : {}),
     ...(parseHeardAbout(details.heardAbout) ? { heardAbout: parseHeardAbout(details.heardAbout) } : {}),
     attribution: sanitizeAdsAttribution(details.attribution),
   };
@@ -2410,10 +2409,12 @@ async function handlePaymentRequest(
     return json({ error: "Meet & Greet must be arranged separately for an existing fixed-price payment link." }, 400, origin);
   }
   let booking = parsePaidBookingDetails(body);
-  if (booking?.reviewNotice) {
-    // The review line's choice travels with the booking, so a "No thanks" is kept even if the page's
-    // own background save failed. Never blocks or fails the checkout (queued and retried if need be).
-    await recordBookingReviewNotice(env, { email: booking.customerEmail, mobile: booking.mobileNumber, notice: booking.reviewNotice }).catch(() => undefined);
+  // The review line's choice travels with the booking (read from the raw booking, not the paid-booking
+  // record), so a "No thanks" is kept even if the page's own background save failed. Never blocks or
+  // fails the checkout: queued and retried if the review store is busy.
+  const reviewNoticeChoice = (body.booking as Record<string, unknown> | undefined)?.reviewNotice;
+  if (booking && reviewNoticeChoice) {
+    await recordBookingReviewNotice(env, { email: booking.customerEmail, mobile: booking.mobileNumber, notice: reviewNoticeChoice }).catch(() => undefined);
   }
   if (booking) {
     // Only the server may attach the charged optional-service snapshot.
