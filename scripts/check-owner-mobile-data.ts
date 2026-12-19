@@ -82,7 +82,7 @@ assert.ok(!urgentIds.includes("email:t3"), "archived thread ignored");
 assert.ok(urgentIds.includes("whatsapp:447700900456"));
 assert.ok(urgentIds.includes("unpaid:MAT-3"));
 assert.equal(summary.urgent.find((i) => i.id === "sn:SN-1")?.badge, "18 min");
-assert.equal(summary.unreadMessages, 3, "Sarah's email + Paul + Niamh");
+assert.equal(summary.unreadMessages, 3, "the first email + Paul + Niamh");
 
 const items = buildMessageItems(
   [],

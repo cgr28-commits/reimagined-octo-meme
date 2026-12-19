@@ -34,7 +34,7 @@ const check = (name: string, fn: () => void) => {
   console.log(`ok - ${name}`);
 };
 
-check("Dave: 'don't need the taxi now, got a direct flight to Dublin' ends the chat with no question or buttons", () => {
+check("Not needed: 'don't need the taxi now, got a direct flight to Dublin' ends the chat with no question or buttons", () => {
   const collecting: WhatsAppConversation = {
     ...newWhatsAppConversation(now),
     draft: { pickupAddress: "7 Glen Manor Road, BT36 7FU" },
@@ -42,7 +42,7 @@ check("Dave: 'don't need the taxi now, got a direct flight to Dublin' ends the c
   };
   const d = applyClaudeLedTurn(
     collecting,
-    turn({ action: "end_chat", reply: "No problem at all, Dave, glad you got a direct flight sorted. Have a great trip! 😊" }),
+    turn({ action: "end_chat", reply: "No problem at all, Robin, glad you got a direct flight sorted. Have a great trip! 😊" }),
     { now },
   );
   assert.equal(d.endChat, true);
@@ -53,11 +53,11 @@ check("Dave: 'don't need the taxi now, got a direct flight to Dublin' ends the c
   assert.deepEqual(d.conversation.draft, {});
 });
 
-check("Dave: 'Sweet cheers bud' after that is just a goodbye — still nothing bolted on", () => {
-  const d = applyClaudeLedTurn(newWhatsAppConversation(now), turn({ action: "end_chat", reply: "Cheers Dave, all the best! 👍" }), {
+check("Not needed: 'Sweet cheers mate' after that is just a goodbye — still nothing bolted on", () => {
+  const d = applyClaudeLedTurn(newWhatsAppConversation(now), turn({ action: "end_chat", reply: "Cheers Robin, all the best! 👍" }), {
     now,
   });
-  assert.equal(d.reply, "Cheers Dave, all the best! 👍");
+  assert.equal(d.reply, "Cheers Robin, all the best! 👍");
   assert.equal(d.buttons, undefined);
   assert.equal(d.list, undefined);
 });
