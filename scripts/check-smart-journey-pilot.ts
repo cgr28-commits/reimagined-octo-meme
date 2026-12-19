@@ -569,7 +569,9 @@ async function main() {
         const S = DEFAULT_SJ_PRICING_SETTINGS;
         assert.ok(c.priceGbp < c.normalFareGbp && c.savingGbp >= S.minimumSavingGbp, `${name}: a real saving, at least the minimum`);
         assert.ok(c.priceGbp >= S.minimumFareGbp.standard, `${name}: never under the vehicle minimum`);
-        assert.ok(c.priceGbp >= Math.floor(9 + (c.normalFareGbp - 9) * (1 - S.maxDiscountPercent / 100)), `${name}: never past the maximum discount; airport charges are never discounted`);
+        // Exact (review of #1244, round 2): the price is never below the maximum-discount floor itself, not even by pence.
+        const maxDiscountFloorGbp = 9 + (c.normalFareGbp - 9) * (1 - S.maxDiscountPercent / 100);
+        assert.ok(c.priceGbp >= maxDiscountFloorGbp - 1e-9, `${name}: never past the maximum discount; airport charges are never discounted`);
         prices.push({ name, rate, normal: c.normalFareGbp, price: c.priceGbp, saving: c.savingGbp });
       }
       // The fare moves with the surcharge: a higher surcharge never gives a lower Smart Journey fare.

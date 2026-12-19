@@ -413,9 +413,9 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     timing.diaryMs = Date.now() - tDiary;
     // The receipt must come from the owner's pricing as it is now. A receipt made before a price or surcharge change
     // (receipts last up to 3 hours) gets no offer: its fare is out of date, and the checkout would refuse it anyway.
-    // Pricing that can't be read means no offer: the loader then falls back to the default settings (version 1), which
-    // never match a receipt made from the owner's saved settings (every save raises the version), and any other
-    // failure is caught here.
+    // Saved pricing that can't be read also means no offer, refused as "pricing_version": the loader doesn't fail, it
+    // falls back to the default settings (version 1), which never match a receipt made from the owner's saved settings
+    // (every save raises the version). "pricing_unreadable" is only for the loader itself failing unexpectedly.
     if (!fares) return { offer: null, reason: "pricing_unreadable" };
     if (fares.version !== r.pricingVersion) return { offer: null, reason: "pricing_version" };
     mark("match");
