@@ -80,6 +80,13 @@ check("Dublin return: one line with tolls and parking", () => {
   ]);
 });
 
+check("Dublin Airport pick-up: tolls line even when the quote has no separate tolls figure", () => {
+  const visits = listQuoteAirportVisits({ airportCode: "DUB", fromAirport: true });
+  assert.deepEqual(texts({ ...base, tollsGbp: 0, visits }), [
+    "M1 tolls and Dublin Airport pick-up parking, all included in your price",
+  ]);
+});
+
 check("cross-border address journey with tolls", () => {
   assert.deepEqual(texts({ ...base, tollsGbp: 3, visits: [] }), ["Cross-border road tolls included in your price"]);
 });

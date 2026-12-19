@@ -6,8 +6,8 @@
  * - Belfast International / Belfast City: the closest terminal pick-up or drop-off point, only
  *   only while the owner switch "Always include Belfast airport access charges" is on. A Business
  *   Class pickup says Meet & Greet in Arrivals instead (already part of its fare).
- * - Dublin Airport and other cross-border journeys: M1 tolls and Dublin Airport pick-up parking,
- *   only when they are part of the quoted fare.
+ * - Dublin Airport: M1 tolls (always in Dublin Airport fares) and pick-up parking. Other
+ *   cross-border journeys: road tolls, only when the quote carries a tolls amount.
  *
  * Wording only. Never changes a price. Request-only vehicles (7 Seater, Business Class on
  * request) get no lines, because their price is confirmed by the owner.
@@ -97,11 +97,11 @@ export function quoteConfidenceInclusionLines(input: {
   const dublin = input.visits.filter((visit) => visit.airportCode === "DUB");
   const dublinPickup = dublin.some((visit) => visit.service === "pick-up");
   const tolls = input.tollsGbp > 0;
-  if (dublinPickup && tolls) {
+  // Dublin Airport fares always include the M1 toll allowance (both directions) and, on pick-ups,
+  // the Dublin Airport pick-up parking charge, so these lines don't depend on a separate tolls figure.
+  if (dublinPickup) {
     lines.push({ icon: "tolls", text: "M1 tolls and Dublin Airport pick-up parking, all included in your price" });
-  } else if (dublinPickup) {
-    lines.push({ icon: "pickup", text: "Dublin Airport pick-up parking included in your price" });
-  } else if (dublin.length && tolls) {
+  } else if (dublin.length) {
     lines.push({ icon: "tolls", text: "M1 tolls included, with no Dublin Airport drop-off charge" });
   } else if (tolls) {
     lines.push({ icon: "tolls", text: "Cross-border road tolls included in your price" });
