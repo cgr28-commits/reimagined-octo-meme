@@ -62,10 +62,10 @@ try {
   await page.getByRole('button',{name:/BOOK THIS TRANSFER.*£|Continue (?:with|to booking)/i}).waitFor();
   if(returning) await page.locator(width < 768 ? '[data-homepage-return-breakdown]' : '[data-homepage-return-breakdown-desktop]').waitFor();
   await page.waitForTimeout(1200);
-  // Demand indicator: exactly one card, with no percentage or "booked" wording. On desktop (1200px+) it sits
-  // directly above the vehicle choices. Below 1200px (Design 3, owner decision 19 Dec 2026, replacing 9 Dec)
-  // it sits straight under the vehicle the system picked, after "Book with confidence", before the other
-  // vehicles; it must never overlap a vehicle card.
+  // Demand indicator: at most one card, with no percentage or "booked" wording. Owner decision 19 Dec 2026
+  // (replacing 9 Dec and the desktop "above the vehicles" rule): on phones, tablets and desktop it sits
+  // straight under the vehicle the system picked, after "Book with confidence", before the other vehicles;
+  // it must never overlap a vehicle card. A date with no demand data shows no card.
   const demand=await page.evaluate(()=>{
    const cards=[...document.querySelectorAll('[data-seasonal-booking-message]')];
    const choices=document.querySelector('[data-quote-vehicle-categories]');
@@ -82,11 +82,8 @@ try {
   });
   // Phones: a date with no demand data shows no card at all (the free-cancellation line is in Book with
   // confidence), so the card may be absent there; it must never appear twice.
-  if(width<1200) assert.ok(demand.count<=1,`${width}px: demand indicator must appear at most once`);
-  else assert.equal(demand.count,1,`${width}px: demand indicator must appear exactly once`);
-  if(width<1200&&demand.count===0) {/* no demand data for this date: nothing to place */}
-  else if(width<1200) assert.ok(demand.underPicked,`${width}px: on phones and tablets the demand indicator sits under the picked vehicle, after Book with confidence, without overlapping a vehicle`);
-  else assert.ok(demand.above,`${width}px: on desktop the demand indicator sits above the vehicle choices`);
+  assert.ok(demand.count<=1,`${width}px: demand indicator must appear at most once`);
+  if(demand.count===1) assert.ok(demand.underPicked,`${width}px: the demand indicator sits under the picked vehicle, after Book with confidence, without overlapping a vehicle`);
   if(demand.count) assert.ok(demand.sameColumn,`${width}px: demand indicator must align with the vehicle choices`);
   if(demand.count) assert.doesNotMatch(demand.text,/\d+\s*%|percent|booked|fully|sold out/i,`${width}px: demand indicator must not show percentages or booking claims`);
   await page.locator('[data-quote-vehicle-options-heading]').scrollIntoViewIfNeeded();

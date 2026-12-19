@@ -83,7 +83,8 @@ async function quote(url,width,total=68,enabled=true,collection=false,returnTrip
   await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
  });
  // Phones (owner, 19 Dec 2026): waiting time and cancellation live in Book with confidence, under the picked vehicle.
- const included = card.locator(mobile ? '[data-vehicle-selected-benefits] [data-vehicle-confidence]' : width>=1200 ? '[data-results-included]' : '[data-quote-changing-info] [data-quote-reassurance]');
+ // Desktop too (owner, 19 Dec 2026): the waiting time and cancellation are in Book with confidence.
+ const included = (mobile || (width>=1200 && !classic)) ? page.locator('[data-vehicle-selected-benefits] [data-vehicle-confidence]') : card.locator(width>=1200 ? '[data-results-included]' : '[data-quote-changing-info] [data-quote-reassurance]');
  await included.waitFor();
  const vehicle = card.locator(mobile ? '[data-vehicle-category][aria-pressed="true"]' : '[data-quote-vehicle-summary]');
  const dimensions = await Promise.all([price, book, vehicle].map(locator=>locator.evaluate(el=>{
@@ -101,9 +102,13 @@ try {
   assert.match(await card.innerText(),/£68/);
   const benefits = await q.included.innerText();
   assert.match(benefits,/10 minutes’ complimentary waiting at pickup/i);
-  assert.match(benefits,width<1200?/100% refund if cancelled 24\+ hours before pickup/i:/Free cancellation up to 24 hours before pickup/i);
+  assert.match(benefits,/100% refund if cancelled 24\+ hours before pickup/i);
   assert.doesNotMatch(benefits,/60 minutes|Terminal pick-up included|Your own pre-booked transfer/i);
-  if(width>=1200) assert.match(benefits,/Fixed price, confirmed before you pay/);
+  if(width>=1200) {
+   const panel=await card.locator('[data-results-included]').innerText();
+   assert.match(panel,/Fixed price, confirmed before you pay/);
+   assert.doesNotMatch(panel,/cancellation|complimentary waiting/i,'desktop price panel must not repeat the waiting time or cancellation');
+  }
   if(width<1200) {
    const sticky=await card.locator('[data-d2-sticky]').boundingBox();
    assert.ok(sticky && sticky.y>=0 && sticky.y+sticky.height<=901,'The fare and continue button must be on screen');
@@ -169,7 +174,7 @@ try {
   const q=await quote(base,width,68,true,true);
   const benefits=await q.included.innerText();
   assert.match(benefits,/60 minutes’ (?:free|complimentary) waiting from your flight/i);
-  assert.match(benefits,width<1200?/100% refund if cancelled 24\+ hours before pickup/i:/Free cancellation up to 24 hours before pickup/i);
+  assert.match(benefits,/100% refund if cancelled 24\+ hours before pickup/i);
   assert.ok(await q.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await q.card.screenshot({path:`${output}/${width}-collection.png`});
   await q.context.close();console.log('PASS airport collection',width);
