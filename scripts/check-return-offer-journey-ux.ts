@@ -132,8 +132,12 @@ check("8. Return Offer clearly shows that 5% is already applied", () => {
   assert.match(card, /Your 5% Return Journey Offer/);
   assert.match(card, /Your 5% saving has been applied automatically/);
   assert.match(card, /no extra\s+discount option to choose/);
-  assert.match(book, /Your 5% Return Journey Offer/);
-  assert.match(book, /Your 5% saving has been applied automatically/);
+  const pageClient = read("src/app/book/ReturnOfferBookClient.tsx");
+  assert.doesNotMatch(book + pageClient, /Your 5% Return Journey Offer|Your 5% saving has been applied automatically/);
+  assert.match(book, /data-return-book/);
+  assert.match(pageClient, /quote\.firstName/);
+  assert.match(pageClient, /quote\.pickupLabel/);
+  assert.match(pageClient, /quote\.dropoffLabel/);
 });
 
 check("9. Quote route, visible route and payment payload all use the same airport", () => {

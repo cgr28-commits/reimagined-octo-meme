@@ -1,3 +1,4 @@
+import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
 import { returnDiscountRateForRecord } from "../shared/return-journey-discount";
 /**
  * Personal Quote Codes — owner create/list/deactivate + public validate / token lookup.
@@ -195,11 +196,15 @@ export async function handleOwnerCreatePersonalQuote(
         ? airportCodeRaw
         : null;
     const fromAirport = inferred?.fromAirport ?? body.fromAirport === true;
+    // Dashboard Terminal Access amounts, stored on the quote (owner, 19 Dec 2026: single source).
+    const ownerTerminalAccess = (await loadOwnerPricingOrDefault(env)).terminalAccess;
+    const terminalAccessFeesGbp = { bfsGbp: ownerTerminalAccess.bfsGbp, bhdGbp: ownerTerminalAccess.bhdGbp };
     const expressSelection = resolveExpressDropOff({
       airportCode,
       fromAirport,
       returnJourney: false,
       selected: body.expressDropOffSelected !== false,
+      feesGbp: terminalAccessFeesGbp,
     });
     const expressFields = toExpressDropOffPersistedFields(expressSelection);
 
@@ -284,6 +289,7 @@ export async function handleOwnerCreatePersonalQuote(
       expressDropOffSelected: expressFields.expressDropOffSelected,
       expressDropOffFee: expressFields.expressDropOffFee,
       expressDropOffAirport: expressFields.expressDropOffAirport,
+      terminalAccessFeesGbp,
       airportCode,
       fromAirport,
       ...(livePricing
@@ -484,6 +490,7 @@ export async function resolvePersonalQuoteForPayment(
     fromAirport,
     returnJourney: Boolean(options?.returnJourney),
     selected: options?.expressDropOffSelected,
+    feesGbp: stored.terminalAccessFeesGbp,
   });
   const expressFields = toExpressDropOffPersistedFields(expressSelection);
 

@@ -75,6 +75,30 @@ export function normaliseExpressDropOffAirport(
   return null;
 }
 
+/** Dashboard Terminal Access amounts, as stored on owner settings and on each quote. */
+export type TerminalAccessFeesGbp = { bfsGbp: number; bhdGbp: number };
+
+/** Accepts only finite £0–£100 amounts; anything else is ignored. */
+export function parseTerminalAccessFeesGbp(value: unknown): TerminalAccessFeesGbp | null {
+  if (!value || typeof value !== "object") return null;
+  const raw = value as Record<string, unknown>;
+  const ok = (n: unknown) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 100;
+  if (!ok(raw.bfsGbp) || !ok(raw.bhdGbp)) return null;
+  return { bfsGbp: roundGbp(raw.bfsGbp as number), bhdGbp: roundGbp(raw.bhdGbp as number) };
+}
+
+/** Per-visit fee: the dashboard amount when given, else the built-in default (old quotes only). */
+export function expressFeeFor(
+  airportCode: string | null | undefined,
+  feesGbp?: TerminalAccessFeesGbp | null,
+): number {
+  const code = normaliseExpressDropOffAirport(airportCode);
+  if (!code) return 0;
+  const fees = parseTerminalAccessFeesGbp(feesGbp);
+  if (fees) return code === "BFS" ? fees.bfsGbp : fees.bhdGbp;
+  return EXPRESS_DROP_OFF_FEES_GBP[code];
+}
+
 export function getExpressDropOffFeeGbp(
   airportCode: string | null | undefined,
 ): number {
@@ -147,6 +171,11 @@ export function resolveExpressDropOffLegs(input: {
   airportCode?: string | null;
   fromAirport?: boolean | null;
   returnJourney?: boolean | null;
+  /**
+   * Owner dashboard Terminal Access amounts (owner, 19 Dec 2026: the dashboard is the single source
+   * for every quotation channel). Missing only for records quoted before this existed.
+   */
+  feesGbp?: TerminalAccessFeesGbp | null;
 }): ExpressDropOffLeg[] {
   const airportCode = normaliseExpressDropOffAirport(input.airportCode);
   if (!airportCode) {
@@ -157,7 +186,7 @@ export function resolveExpressDropOffLegs(input: {
   const outboundService = resolveExpressAirportService({
     fromAirport: outboundFromAirport,
   });
-  const feeGbp = EXPRESS_DROP_OFF_FEES_GBP[airportCode];
+  const feeGbp = expressFeeFor(airportCode, input.feesGbp);
   const outbound: ExpressDropOffLeg = {
     leg: "outbound",
     service: outboundService,
@@ -240,6 +269,8 @@ export function resolveExpressDropOff(input: {
   selected?: boolean | null;
   outboundSelected?: boolean | null;
   returnSelected?: boolean | null;
+  /** Owner dashboard Terminal Access amounts (see resolveExpressDropOffLegs). */
+  feesGbp?: TerminalAccessFeesGbp | null;
 }): ExpressDropOffSelection {
   const rawLegs = resolveExpressDropOffLegs(input);
   const legs: ExpressDropOffResolvedLeg[] = rawLegs.map((leg) => {
@@ -405,9 +436,13 @@ export function expressQuoteExpressTitle(
   airportCode: ExpressDropOffAirportCode,
   service: ExpressAirportService,
   _expressSelected?: boolean,
+  /** Dashboard amount for this visit; the built-in amount only when not given. */
+  feeGbp?: number,
 ): string {
   void _expressSelected;
-  const fee = formatExpressDropOffGbp(EXPRESS_DROP_OFF_FEES_GBP[airportCode]);
+  const fee = formatExpressDropOffGbp(
+    typeof feeGbp === "number" && Number.isFinite(feeGbp) ? roundGbp(feeGbp) : EXPRESS_DROP_OFF_FEES_GBP[airportCode],
+  );
   const product = service === "pick-up" ? "Express Pickup" : "Express Drop-Off";
   return `${product} — +${fee}`;
 }
@@ -496,8 +531,14 @@ export function combinedQuoteFreeTitle(totalFeeGbp: number, freeSelected: boolea
 
 export function combinedQuoteExpressHint(
   airportCode: string | null | undefined,
+  /** Dashboard amount per visit; the built-in amount only when not given. */
+  perVisitFeeGbp?: number,
 ): string {
-  const fee = formatExpressDropOffGbp(getExpressDropOffFeeGbp(airportCode));
+  const fee = formatExpressDropOffGbp(
+    typeof perVisitFeeGbp === "number" && Number.isFinite(perVisitFeeGbp)
+      ? roundGbp(perVisitFeeGbp)
+      : getExpressDropOffFeeGbp(airportCode),
+  );
   return `${fee} Drop-Off + ${fee} Pick-Up · Both at the terminal`;
 }
 

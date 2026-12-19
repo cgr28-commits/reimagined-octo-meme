@@ -1,8 +1,7 @@
 import { cardPaymentsConfigured, createHostedCheckout, hostedCheckoutStillOpen, providerKeyFor } from "./payment-provider";
 import { configureStripe, isStripeCheckoutId } from "../shared/stripe-payments";
 import { ownerAuthorized } from "./driver-auth";
-import { airportPickupOffers, buildMeetGreetOfferEmail, meetGreetCheckoutReference, verifyMeetGreetPayment, MEET_GREET_EMAIL_DELAY_MS, type MeetGreetUpgrade } from "../shared/meet-greet-upgrade";
-import { meetGreetFeeGbp } from "../shared/meet-greet";
+import { airportPickupOffers, buildMeetGreetOfferEmail, meetGreetUpgradePrice, meetGreetCheckoutReference, verifyMeetGreetPayment, MEET_GREET_EMAIL_DELAY_MS, type MeetGreetUpgrade } from "../shared/meet-greet-upgrade";
 import { getPaidBookingRecord, listPaidBookingsCreatedSince, updatePaidBookingFields, savePaidBookingRecord } from "./paid-booking-store";
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
 import { trySendResendOnlyCustomerEmail, type WorkerEmailEnv } from "./worker-email";
@@ -135,8 +134,11 @@ export class MeetGreetCoordinator {
       let item = ((await this.state.storage.get<MeetGreetUpgrade[]>("offers")) ?? []).find(x => x.leg === leg);
       if (item?.offeredAt || item?.paidAt) { alreadySent++; continue; }
       if (item?.closedReason) continue;
+      // Meet & Greet includes terminal access: any terminal access already paid comes off the price.
+      const price = meetGreetUpgradePrice(booking, leg, airportCode, pricing);
       item ??= { token: newToken(), paymentReference: reference, customerReference: booking.customerReference!, airport: airportCode, leg,
-        amount: meetGreetFeeGbp(airportCode, pricing.meetGreet), pickupDate: leg === "return" ? booking.returnDate! : booking.tripDate,
+        amount: price.amount, ...(price.terminalAccessCreditGbp > 0 ? { terminalAccessCreditGbp: price.terminalAccessCreditGbp } : {}),
+        pickupDate: leg === "return" ? booking.returnDate! : booking.tripDate,
         pickupTime: leg === "return" ? booking.returnTime! : booking.tripTime, pickupLabel: leg === "return" ? booking.dropoffLabel : booking.pickupLabel,
         dropoffLabel: leg === "return" ? booking.pickupLabel : booking.dropoffLabel };
       if (manualLeg) item.manual = true;

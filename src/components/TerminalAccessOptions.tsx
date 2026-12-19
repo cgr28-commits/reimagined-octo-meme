@@ -20,12 +20,17 @@ type Props = {
   decided?: boolean;
   decisionError?: boolean;
   onDecide?: () => void;
+  /**
+   * Owner switch "Always include Belfast airport access charges" (19 Dec 2026): no free Long Stay
+   * choice; the terminal charge is part of the price and shown as included.
+   */
+  terminalIncluded?: boolean;
 };
 
 export default function TerminalAccessOptions(props: Props) {
   const { leg, airportCode, service, choice, onChange, freeAvailable, meetGreetIncluded,
     terminalFee, meetGreetFee, meetGreetOfferedEarlier = false,
-    requireDecision = false, decided = true, decisionError = false, onDecide } = props;
+    requireDecision = false, decided = true, decisionError = false, onDecide, terminalIncluded = false } = props;
   const id = `${leg}-${airportCode}-${service}`;
   const meetGreet = choice === "meet-greet" || meetGreetIncluded;
   const pickup = service === "pick-up";
@@ -38,7 +43,7 @@ export default function TerminalAccessOptions(props: Props) {
     <header>
       {leg === "return" && <p className="mb-0.5 text-xs font-medium text-white/65">Return journey</p>}
       <h3 className="text-sm font-semibold leading-snug text-white">Airport {direction} — {name}</h3>
-      <p className="mt-1 text-xs text-white/70">{pickup ? (meetGreet ? "Meet & Greet: your driver meets you inside Arrivals with a name board." : "Choose how you’d like to meet your driver.") : "Choose where you’d like your driver to drop you off."}</p>
+      <p className="mt-1 text-xs text-white/70">{pickup ? (meetGreet ? "Meet & Greet: your driver meets you inside Arrivals with a name board." : terminalIncluded && !requireDecision ? "Your driver meets you at the terminal." : "Choose how you’d like to meet your driver.") : terminalIncluded ? "Your driver drops you at the terminal." : "Choose where you’d like your driver to drop you off."}</p>
     </header>
     {pickup && requireDecision && <fieldset className="min-w-0 space-y-2" data-meet-greet-choice aria-required="true" aria-invalid={decisionError && !decided ? true : undefined}>
       <legend className="sr-only">Would you like Meet &amp; Greet at arrivals?</legend>
@@ -74,8 +79,11 @@ export default function TerminalAccessOptions(props: Props) {
     </label>}
     {(!pickup || !requireDecision || decided) && <fieldset className="min-w-0 space-y-2" disabled={meetGreet}>
       {/* With Meet & Greet there is nothing to choose, so no "Choose…" heading over the note. */}
-      <legend className={meetGreet ? "sr-only" : "mb-1.5 text-sm font-semibold text-white"}>{meetGreet ? `${direction} location` : `Choose Your ${direction} Location`}</legend>
-      {meetGreet ? <p className="rounded-xl border border-emerald/30 bg-emerald/5 px-3 py-2 text-xs leading-relaxed text-white/80" role="status">Terminal pickup included with Meet &amp; Greet. No separate access charge.</p> : <>
+      <legend className={meetGreet || terminalIncluded ? "sr-only" : "mb-1.5 text-sm font-semibold text-white"}>{meetGreet || terminalIncluded ? `${direction} location` : `Choose Your ${direction} Location`}</legend>
+      {meetGreet ? <p className="rounded-xl border border-emerald/30 bg-emerald/5 px-3 py-2 text-xs leading-relaxed text-white/80" role="status">Terminal pickup included with Meet &amp; Greet. No separate access charge.</p> : terminalIncluded ? <div className="rounded-xl border border-emerald/30 bg-emerald/5 px-3 py-2.5 text-sm text-white" role="status" data-access-option="terminal-included">
+        <p className="flex items-start gap-1.5 font-semibold"><span aria-hidden className="font-bold text-emerald">✓</span><span>Terminal {direction} included</span></p>
+        <p className="mt-0.5 pl-[1.125rem] text-xs leading-relaxed text-white/75">{pickup ? "Meet your driver at the designated pickup area, close to the terminal." : "Your driver uses the designated drop-off area, close to the terminal."} The airport access charge is included in your price.</p>
+      </div> : <>
         {freeAvailable && <label className={card(choice === "free")} data-access-option="free">
           <input type="radio" name={id} value="free" checked={choice === "free"} onChange={() => onChange("free")}
             className="mt-0.5 h-4 w-4 accent-emerald" />

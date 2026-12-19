@@ -1,0 +1,54 @@
+/* Extend the site's standalone desktop form colours to this mobile booking page. */
+html main[data-customer-standalone][data-return-book] {
+  background: #fff !important;
+  color: #071c38;
+  color-scheme: light;
+}
+
+@media (max-width: 1199.98px) {
+  /* Text. */
+  main[data-return-book] :is(h1, h2, h3, h4) { color: #071c38 !important; font-family: var(--font-sans), system-ui, sans-serif !important; letter-spacing: -0.02em; }
+  main[data-return-book] :is(.text-white, [class*="text-white/"], [class*="text-mist"], .text-slate-200, .text-slate-300):not(h1, h2, h3, h4):not(:is(button, a)[class*="bg-emerald"], :is(button, a)[class*="bg-emerald"] *, .btn-primary, .btn-primary *, [class*="bg-[#25D366]"], [class*="bg-[#25D366]"] *, [data-stripe-pay] *) { color: #33445a !important; }
+  main[data-return-book] :is(strong, b, dt, label, summary) { color: #071c38 !important; }
+  main[data-return-book] :is(.text-emerald, [class*="text-emerald/"], .text-emerald-light, .text-emerald-dark):not([class*="bg-emerald"]):not(h1, h2) { color: #1a7f2e !important; }
+  main[data-return-book] :is(.text-amber-200, .text-amber-300, .text-yellow-200, .text-yellow-300) { color: #8a5a00 !important; }
+  main[data-return-book] :is(.text-red-200, .text-red-300, .text-red-400) { color: #c62828 !important; }
+
+  /* Cards and panels: white, subtle border, soft shadow. */
+  main[data-return-book] :is(section, div, article, aside, details, li, form):is([class*="bg-white/"], .glass-card, .bg-navy, .bg-navy-light, .bg-navy-dark, [class*="bg-navy/"], [class*="bg-navy-light/"], [class*="bg-[#0b"], [class*="bg-[#071c38]"]):not([data-stripe-pay]) {
+    background-color: #ffffff !important; border-color: #dde4ec !important;
+    box-shadow: 0 1px 2px rgba(7, 28, 56, 0.05), 0 18px 40px -30px rgba(7, 28, 56, 0.4);
+  }
+  /* Cards inside cards stay flat and pale, so the hierarchy reads. */
+  main[data-return-book] :is([class*="bg-white/"], .glass-card, .bg-navy, .bg-navy-light, [class*="bg-navy/"]) :is(section, div, li, details, p, span):is([class*="bg-white/"], .bg-navy, .bg-navy-light, .bg-navy-dark, [class*="bg-navy/"], [class*="bg-navy-light/"]) {
+    background-color: #f7f9fc !important; box-shadow: none !important;
+  }
+  main[data-return-book] [class*="border-white/"] { border-color: #dde4ec !important; }
+  main[data-return-book] :is(hr, [class*="divide-white/"] > *) { border-color: #e3e9f0 !important; }
+  main[data-return-book] [class*="bg-emerald/"]:not(button):not(a) { background-color: #eaf7ed !important; border-color: #bfe5c7 !important; }
+  main[data-return-book] [class*="bg-amber-"]:not(button):not(a) { background-color: #fff7e6 !important; border-color: #f3d9a4 !important; }
+  main[data-return-book] [class*="bg-red-"]:not(button):not(a) { background-color: #fef2f2 !important; border-color: #fecaca !important; }
+
+  /* Form fields: light grey, navy text, emerald focus. */
+  main[data-return-book] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) {
+    background-color: #f4f6fa !important; border: 1px solid #cfd8e3 !important; color: #071c38 !important; -webkit-text-fill-color: #071c38;
+  }
+  main[data-return-book] :is(input, select, textarea)::placeholder { color: #7a8799 !important; -webkit-text-fill-color: #7a8799; }
+  main[data-return-book] :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus {
+    border-color: #2fbf4a !important; box-shadow: 0 0 0 3px rgba(47, 191, 74, 0.22) !important; outline: none !important; background-color: #fff !important;
+  }
+  main[data-return-book] :is(input[type="checkbox"], input[type="radio"]) { accent-color: #2fbf4a; }
+
+  /* Buttons: emerald with navy text; secondary white with a navy outline. */
+  main[data-return-book] :is(.btn-primary, button[class*="bg-emerald"], a[class*="bg-emerald"]):not([class*="bg-emerald/"]) {
+    background-color: #2fbf4a !important; color: #071c38 !important; -webkit-text-fill-color: #071c38; box-shadow: none !important;
+  }
+  main[data-return-book] :is(.btn-primary, button[class*="bg-emerald"], a[class*="bg-emerald"]):not([class*="bg-emerald/"]) * { color: #071c38 !important; -webkit-text-fill-color: #071c38; }
+  main[data-return-book] :is(.btn-primary, button[class*="bg-emerald"], a[class*="bg-emerald"]):not([class*="bg-emerald/"]):hover:not(:disabled) { background-color: #29ab42 !important; }
+  main[data-return-book] :is(.btn-secondary, :is(a, button)[class*="border-white/"]:not([class*="bg-emerald"])) {
+    background-color: #ffffff !important; color: #071c38 !important; -webkit-text-fill-color: #071c38; border: 1.5px solid rgba(7, 28, 56, 0.3) !important;
+  }
+  main[data-return-book] :is(.btn-secondary, :is(a, button)[class*="border-white/"]:not([class*="bg-emerald"])):hover { border-color: #071c38 !important; background-color: #f4f7fa !important; }
+  main[data-return-book] :is(a, button, input, select, textarea, summary):focus-visible { outline: 2px solid #2fbf4a !important; outline-offset: 2px; }
+  main[data-return-book] a:not([class*="bg-"]):not([class*="border"]):is(.underline, [class*="text-emerald"], [class*="hover:text-emerald"]) { color: #1a7f2e !important; }
+}
