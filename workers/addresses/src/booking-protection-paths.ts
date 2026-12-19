@@ -346,10 +346,17 @@ export async function protectEventJourneys(
     Date.now(),
     log,
   ).catch(() => null);
-  // Journey 1 retried by the recovery pass adopts the checkout's outward hold (not a second entry beside it).
-  const first = input.journeys.find((j) => j.leg === "outbound");
-  if (checkoutReference && first && checked?.retrying.includes(first.paymentReference)) {
-    await markForReconcile(env, first.paymentReference, { checkoutReference });
+  // A journey that could not be recorded goes on the recovery list with its own times and the checkout hold it was paid
+  // through (review of #1246). The times keep it held if its booking isn't recorded yet (a payment under review, or the
+  // booking step failed): before, recovery found no booking, told the owner and dropped it, and both journeys could be
+  // sold once the checkout's holds lapsed. The hold is adopted when it is recovered (journey 1 the outward hold, the
+  // collection the return hold), rather than a second entry beside it being flagged as a clash with the booking's own hold.
+  const retrying = checked ? checked.retrying : input.journeys.map((j) => j.paymentReference);
+  for (const j of input.journeys.filter((x) => retrying.includes(x.paymentReference))) {
+    const windows = occupancyClaimsForBooking(j.booking, { reference: j.paymentReference }).map((c) => ({ startMs: c.startMs, endMs: c.endMs }));
+    if (!(await markForReconcile(env, j.paymentReference, { windows, ...(checkoutReference ? { checkoutReference, checkoutLeg: j.leg } : {}) }))) {
+      log(`event ${j.paymentReference}: its times could not be added to the recovery list`);
+    }
   }
-  return { adopted, recorded: checked?.recorded ?? 0, retrying: checked?.retrying ?? [], clashes: [...clashes, ...(checked?.clashes ?? [])] };
+  return { adopted, recorded: checked?.recorded ?? 0, retrying, clashes: [...clashes, ...(checked?.clashes ?? [])] };
 }

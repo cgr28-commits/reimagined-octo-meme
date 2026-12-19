@@ -9,6 +9,11 @@
  * "-J02"), every journey is checked as golf journeys are, recovery covers every journey, and cancelling the
  * booking releases them all.
  *
+ * Review of #1246 (19 Dec 2026): recovering the collection adopts the checkout's return hold instead of flagging a second
+ * entry beside it as a clash; a payment whose booking isn't recorded yet (under review) keeps both journeys' times held
+ * through an outage after the checkout's holds lapse; and a one-journey quotation whose booking step fails after payment
+ * has its time confirmed at once.
+ *
  * Real Worker code (request → owner's quotation → Stripe checkout → payment → booking), mock Stripe API, real
  * reservation ledger class, in-memory KV. Fictional customers; no network.
  *
@@ -20,7 +25,9 @@ import { QuoteLeadCoordinator } from "../workers/addresses/src/quote-lead-coordi
 import { handleBespokeQuoteRoute, type BespokeQuoteEnv } from "../workers/addresses/src/bespoke-quote-handlers";
 import { finalizeBespokeCheckoutViaSharedPath } from "../workers/addresses/src/bespoke-payment";
 import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
-import { markForReconcile, reconcilePending, reserveForCheckout } from "../workers/addresses/src/booking-reservations-wiring";
+import { markForReconcile, reconcilePending, reserveForCheckout, scheduledReconcile } from "../workers/addresses/src/booking-reservations-wiring";
+import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-store";
+import { callCoordinator } from "../workers/addresses/src/bespoke-quote-handlers";
 import { getPaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { processBookingRefundOrCancel } from "../workers/addresses/src/refund-handlers";
 import { eventJourneyReference } from "../shared/event-journeys";
@@ -408,7 +415,15 @@ async function main() {
     assert.equal((await live(master)).length, 1, "journey 1 protected after recovery");
     assert.equal((await live(child)).length, 1, "the collection protected after recovery");
     assert.equal(await rival(42, "23:30"), false, "a rival for the collection is refused");
-    ok("3. an event paid while the ledger is unreachable has every journey protected by the recovery pass");
+    // Each journey adopted the checkout's own hold for it: nothing beside it, nothing flagged as a clash with itself.
+    const checkoutReference = (await getPendingCheckout(KV, ck.json.checkoutId))!.checkoutReference;
+    const [j1] = await live(master);
+    const [j2] = await live(child);
+    assert.deepEqual([j1.idempotencyKey, j1.conflict], [`chk:${checkoutReference}:outbound`, null], "journey 1 is the checkout's outward hold, unflagged");
+    assert.deepEqual([j2.idempotencyKey, j2.conflict], [`chk:${checkoutReference}:return`, null], "the collection is the checkout's return hold, unflagged");
+    const allLive = (await ledger.list(0, 9e15)).reservations.filter((r) => r.stage !== "released" && r.stage !== "invalidated" && r.idempotencyKey.startsWith(`chk:${checkoutReference}:`));
+    assert.equal(allLive.length, 2, "no hold of that checkout is left over");
+    ok("3. an event paid while the ledger is unreachable has every journey protected by the recovery pass, each adopting its own checkout hold (no clash flagged)");
   }
 
   // ── 4. Cancelling the booking releases every journey ────────────────────────────────────────────────
@@ -429,6 +444,76 @@ async function main() {
     assert.equal((await live(a.child)).length, 0, "the collection released");
     assert.equal(await rival(40, "23:30"), true, "the collection's time is free again");
     ok("4. cancelling the event booking releases every journey's time");
+  }
+
+  // ── 5. Paid but under review while the ledger is down: both journeys stay held after the checkout's holds lapse ──
+  {
+    const req = await call("/bespoke-quotes/request", eventBody(44));
+    const ref: string = req.json.reference;
+    const q = await owner(ref, { type: "owner_issue_quote", amountGbp: 150, validityHours: 48 });
+    const token = decodeURIComponent(q.json.customerLink.split("#t=")[1]);
+    const ck = await call("/bespoke-quotes/checkout", { token });
+    assert.equal(ck.status, 200, ck.text);
+    const checkoutReference = (await getPendingCheckout(KV, ck.json.checkoutId))!.checkoutReference;
+    // An amount the quotation doesn't match: the payment goes to the owner's review, so no booking is recorded yet.
+    sessions.get(ck.json.checkoutId)!.amount_total -= 1000;
+    pay(ck.json.checkoutId);
+    ledgerDown = true;
+    await finalizeBespokeCheckoutViaSharedPath(env, deps as never, ck.json.checkoutId);
+    ledgerDown = false;
+    const d = await detail(ref);
+    assert.equal(d.request.status, "PAYMENT_REVIEW", "the payment is under the owner's review");
+    const master: string = d.request.payments[0].paymentReference;
+    const child = eventJourneyReference(master, 2);
+    assert.equal(await getPaidBookingRecord(KV, master), null, "no booking is recorded while it is under review");
+    // The checkout's holds lapse (released here as the sweep would, about 45 minutes after the page was made).
+    for (const leg of ["outbound", "return"]) await ledger.release({ idempotencyKey: `chk:${checkoutReference}:${leg}` }, "test: lapsed");
+    assert.equal(await reconcilePending(env as never, Date.now(), quiet), true);
+    assert.equal(await rival(44, "18:30"), false, "the journey to the event stays held");
+    assert.equal(await rival(44, "23:30"), false, "the collection stays held");
+    // The 5-minute pass tells the owner and keeps both times held; it does not drop them.
+    await scheduledReconcile(env as never, Date.now(), quiet);
+    assert.equal(await rival(44, "18:30"), false);
+    assert.equal(await rival(44, "23:30"), false);
+    for (const r of [master, child]) assert.ok(kv.has(`reservations:reconcile:${r}`), `${r} stays on the recovery list until its booking is recorded`);
+    ok("5. an event paid while under review with the ledger down keeps both journeys' times held after the checkout's holds lapse");
+  }
+
+  // ── 6. A one-journey quotation whose booking step fails after payment: its time is confirmed at once ──
+  {
+    const req = await call(
+      "/bespoke-quotes/request",
+      eventBody(46, { serviceLegs: ["to_event"], returnJourney: false, returnDate: undefined, returnTime: undefined, returnPickupAddress: undefined, returnDestinationAddress: undefined }),
+    );
+    assert.ok([200, 201].includes(req.status), req.text);
+    const ref: string = req.json.reference;
+    const q = await owner(ref, { type: "owner_issue_quote", amountGbp: 90, validityHours: 48 });
+    const token = decodeURIComponent(q.json.customerLink.split("#t=")[1]);
+    const ck = await call("/bespoke-quotes/checkout", { token });
+    assert.equal(ck.status, 200, ck.text);
+    const checkoutReference = (await getPendingCheckout(KV, ck.json.checkoutId))!.checkoutReference;
+    // The booking step can't run yet (another worker holds it), so the payment is recorded but not booked.
+    const blocker = "test-booking-step-blocked";
+    assert.equal((await callCoordinator<{ acquired?: boolean }>(env.BESPOKE_QUOTE_COORDINATOR!, `quote:${ref}`, "lease", { name: "booking", token: blocker, ttlMs: 60_000 })).acquired, true);
+    pay(ck.json.checkoutId);
+    await finalizeBespokeCheckoutViaSharedPath(env, deps as never, ck.json.checkoutId);
+    const d = await detail(ref);
+    const paymentReference: string = d.request.payments[0].paymentReference;
+    assert.equal(await getPaidBookingRecord(KV, paymentReference), null, "the booking is not created yet");
+    const hold = (await ledger.list(0, 9e15)).reservations.filter((r) => r.idempotencyKey === `chk:${checkoutReference}:outbound`);
+    assert.deepEqual(hold.map((r) => [r.stage, r.paymentReference]), [["confirmed", paymentReference]], "the paid time is confirmed now: it can't lapse while the booking step waits");
+    // The booking step runs later: still one reservation for the journey.
+    await callCoordinator(env.BESPOKE_QUOTE_COORDINATOR!, `quote:${ref}`, "lease-release", { name: "booking", token: blocker });
+    await finalizeBespokeCheckoutViaSharedPath(env, deps as never, ck.json.checkoutId);
+    let after = await detail(ref);
+    if (after.request.status !== "CONFIRMED") {
+      await call("/bespoke-quotes/payment-status", { token, checkoutId: ck.json.checkoutId });
+      after = await detail(ref);
+    }
+    assert.equal(after.request.status, "CONFIRMED");
+    assert.deepEqual((await live(paymentReference)).map((r) => [r.stage, r.idempotencyKey]), [["confirmed", `chk:${checkoutReference}:outbound`]], "one reservation for the journey");
+    assert.equal(await rival(46, "18:30"), false);
+    ok("6. a one-journey quotation whose booking step fails after payment has its paid time confirmed at once; the booking later adds nothing beside it");
   }
 
   assert.deepEqual(unmocked, [], `no unexpected network calls: ${unmocked.join(", ")}`);
