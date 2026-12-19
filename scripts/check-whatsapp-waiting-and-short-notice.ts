@@ -99,3 +99,11 @@ assert.match(
 );
 
 console.log("PASS");
+
+const airportAddress = { ...toAirport, pickupAddress: "Belfast International Airport", dropoffAddress: "Belfast City Hall" };
+assert.match(buildWhatsAppBookingBenefits(airportAddress), /60 minutes/);
+assert.doesNotMatch(buildWhatsAppBookingBenefits(airportAddress), /10 minutes|Terminal pick-up/);
+assert.match(buildWhatsAppBookingBenefits({ ...airportAddress, terminalAccessIncluded: true }), /Terminal pick-up included/);
+assert.match(buildWhatsAppBookingBenefits({ ...toAirport, terminalAccessIncluded: true }), /Terminal drop-off included/);
+assert.equal(whatsAppPickupWaiting({ pickupAddress: "Dublin Airport" }), "airport");
+assert.equal(whatsAppPickupWaiting({ pickupAddress: "BFS", dropoffAddress: "BHD", returnJourney: true }), "airport");

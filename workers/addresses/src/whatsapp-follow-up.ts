@@ -15,6 +15,7 @@ export type WhatsAppFollowUp = {
   bookingUrl: string;
   /** e.g. "BT9 5AB → Belfast International Airport, Fri 30 Oct at 05:00". */
   journeyLabel?: string;
+  airportBenefit?: string;
   dueAt: string;
   lastCustomerAt: string;
 };
@@ -116,6 +117,7 @@ export function buildWhatsAppFollowUpText(record: WhatsAppFollowUp): string {
   const journey = record.journeyLabel ? ` for ${record.journeyLabel}` : "";
   return (
     `${hi}, just checking in on your quote${journey}: *${record.amountLabel}* fixed price.\n\n` +
+    (record.airportBenefit ? `${record.airportBenefit}\n\n` : "") +
     `It only takes a couple of minutes to book and pay securely here:\n${record.bookingUrl}\n\n` +
     `Any questions (luggage, child seats, flight delays), just reply here and I'll help.`
   );

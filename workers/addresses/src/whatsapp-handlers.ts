@@ -1,3 +1,4 @@
+import { airportQuoteBenefit } from "../shared/quick-quote";
 /**
  * WhatsApp Business Platform webhook — quote assistant.
  *
@@ -1275,7 +1276,7 @@ async function handleInboundMessage(
       conversation.discountOffered = true;
       conversation.lastQuoteUrl = offer.bookingUrl;
       conversation.lastQuoteAmountLabel = offer.amountLabel;
-      text = buildWhatsAppDiscountOfferReply({ ...offer, previousAmountLabel, journey: conversation.draft });
+      text = buildWhatsAppDiscountOfferReply({ ...offer, previousAmountLabel, journey: { ...conversation.draft, terminalAccessIncluded: offer.terminalAccessIncluded } });
       buttons = WHATSAPP_QUOTED_BUTTONS;
       quoteBanner = true;
       if (followUpDelay) {
@@ -1286,6 +1287,7 @@ async function handleInboundMessage(
           {
             phone,
             name: message.profileName,
+            airportBenefit: offer.airportBenefit,
             quoteId: offer.quoteId,
             amountLabel: offer.amountLabel,
             bookingUrl: offer.bookingUrl,
@@ -1350,6 +1352,9 @@ async function handleInboundMessage(
             linkHours: whatsAppQuoteLinkHours(leg.draft),
           })),
           journey: {
+            pickupAddress: conversation.draft.pickupAddress,
+            dropoffAddress: conversation.draft.dropoffAddress,
+            terminalAccessIncluded: ok.every(p => p.record.journey.terminalAccessIncluded) ? true : undefined,
             airportCode: conversation.draft.airportCode ?? null,
             fromAirport: conversation.draft.fromAirport,
             returnJourney: true,
@@ -1396,7 +1401,7 @@ async function handleInboundMessage(
           airportCode: pricedJourney.airportCode,
           fromAirport: pricedJourney.fromAirport,
           returnJourney: pricedJourney.returnJourney,
-          selected: false,
+          selected: pricedJourney.terminalAccessIncluded === true,
           feesGbp: pricedJourney.terminalAccessFeesGbp,
         });
         const optionalExpressFeeGbp = express.legs
@@ -1406,6 +1411,9 @@ async function handleInboundMessage(
           amountLabel: priced.record.quotedAmountLabel,
           bookingUrl: priced.bookingUrl,
           journey: {
+            pickupAddress: pricedJourney.pickupAddress,
+            dropoffAddress: pricedJourney.dropoffAddress,
+            terminalAccessIncluded: pricedJourney.terminalAccessIncluded,
             airportCode: pricedJourney.airportCode ?? null,
             fromAirport: pricedJourney.fromAirport,
             returnJourney: pricedJourney.returnJourney,
@@ -1434,6 +1442,7 @@ async function handleInboundMessage(
             {
               phone,
               name: message.profileName,
+              airportBenefit: airportQuoteBenefit(pricedJourney),
               quoteId: priced.record.id,
               amountLabel: priced.record.quotedAmountLabel,
               bookingUrl: priced.bookingUrl,
@@ -1478,6 +1487,8 @@ async function createWhatsAppDiscountOffer(
   bookingUrl: string;
   amountLabel: string;
   quoteId: string;
+  terminalAccessIncluded?: true;
+  airportBenefit: string;
   optionalExpressFeeLabel: string | null;
   linkHours: number;
 } | null> {
@@ -1504,7 +1515,7 @@ async function createWhatsAppDiscountOffer(
       airportCode: pricedJourney.airportCode,
       fromAirport: pricedJourney.fromAirport,
       returnJourney: pricedJourney.returnJourney,
-      selected: false,
+      selected: pricedJourney.terminalAccessIncluded === true,
       feesGbp: pricedJourney.terminalAccessFeesGbp,
     });
     const expressFee = express.legs.filter((leg) => !leg.selected).reduce((sum, leg) => sum + leg.feeIfSelectedGbp, 0);
@@ -1514,6 +1525,8 @@ async function createWhatsAppDiscountOffer(
       quotedAmount: priced.record.quotedAmount,
     });
     return {
+      terminalAccessIncluded: pricedJourney.terminalAccessIncluded,
+      airportBenefit: airportQuoteBenefit(pricedJourney),
       optionalExpressFeeLabel,
       linkHours: whatsAppQuoteLinkHours(conversation.draft),
       bookingUrl: priced.bookingUrl,
