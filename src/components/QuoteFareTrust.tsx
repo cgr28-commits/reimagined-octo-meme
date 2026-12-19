@@ -217,14 +217,12 @@ export function PromotionalPriceBreakdown({
       {hasPromo && !breakdown.returnJourney ? (
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <span className="text-white/60 line-through">
-            {/* The "was" price is exactly what the customer would pay without the saving (same
-                charges included), so it never looks lower than the price they pay. */}
-            {formatGbpFare(
-              breakdown.finalAmountPayableGbp + breakdown.totalPromotionalSavingGbp,
-            )}
+            {/* The "was" price is the amount payable (every charge and extra, e.g. Meet & Greet)
+                plus the saving, so it is never lower than the price the customer pays. */}
+            {formatGbpFare(finalPayableGbp + breakdown.totalPromotionalSavingGbp)}
           </span>
           <span className="text-sm font-semibold text-white">
-            {formatGbpFare(breakdown.finalAmountPayableGbp)}
+            {formatGbpFare(finalPayableGbp)}
           </span>
           <span className="font-semibold text-emerald">
             ✓ YOU SAVE {formatGbpFare(breakdown.totalPromotionalSavingGbp)}

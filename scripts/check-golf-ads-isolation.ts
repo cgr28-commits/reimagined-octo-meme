@@ -45,7 +45,7 @@ const PROTECTED: Array<[string, string]> = [
   // terminal charge shown as included when the switch is on. No tracking, attribution, conversion, payment or golf
   // changes; scripts/check-terminal-access-always-included.ts asserts the wiring.
   // Owner request 19 Dec 2026 ("I want it to look right for the customer", return-offer price breakdown; go-live
-  // needs Colin's approval): the checkout summary line reads "Return journey saving" without a percentage. Label
+  // needs Colin's approval): the phone "Price details" sheet line reads "Return journey saving" without a percentage. Label
   // text only: no tracking, attribution, conversion, pricing, payment or golf changes.
   ["src/components/QuoteCard.tsx", "cc7a997004ea149061b4fe1e2428c9e5b5ca6b006b75d75510c804a41c1e81bc"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
