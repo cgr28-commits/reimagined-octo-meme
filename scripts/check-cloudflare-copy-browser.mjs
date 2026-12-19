@@ -96,9 +96,17 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
   assert.ok(head.gtag, "the Google tag (Ads) must load");
   pass(`${label}: homepage from the copy, canonical ${head.canonical}, indexable, Google tag present`);
 
-  // 2. Real quote on the real API (prefilled Belfast City Hall → Belfast City Airport).
-  await page.goto(`${LIVE}/?previewJourney=bfs`, { waitUntil: "domcontentloaded" });
-  await page.waitForFunction(() => document.getElementById("pickup")?.value.includes("City Hall"), null, { timeout: 30000 });
+  // 2. Real quote on the real API, typed as a customer would (real address search).
+  await page.goto(`${LIVE}/`, { waitUntil: "domcontentloaded" });
+  await page.locator("#pickup").pressSequentially("Belfast City Hall", { delay: 40 });
+  await page.locator('[role="listbox"] [role="option"]').first().waitFor({ timeout: 30000 });
+  await page.locator('[role="listbox"] [role="option"]').first().locator("button, [role=button]").first().click().catch(() => page.locator('[role="listbox"] [role="option"]').first().click());
+  await page.locator("#dropoff").pressSequentially("George Best Belfast City Airport", { delay: 40 });
+  await page.locator('[role="listbox"] [role="option"]').first().waitFor({ timeout: 30000 });
+  await page.locator('[role="listbox"] [role="option"]').first().locator("button, [role=button]").first().click().catch(() => page.locator('[role="listbox"] [role="option"]').first().click());
+  const oneWay = page.getByRole("button", { name: "One Way", exact: true });
+  if (await oneWay.count()) await oneWay.first().click().catch(() => {});
+  pass(`${label}: real address search answered for both addresses`);
   await setQuoteCount(page, "passengers", 2);
   await setQuoteCount(page, "suitcases", 1);
   await page.locator("#date").fill(days(21), { force: true });
