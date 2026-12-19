@@ -4,6 +4,8 @@ name: Events automation dry run (writes nothing)
 
 "on":
   workflow_dispatch:
+  push:
+    branches: [claude/events-dry-run]
 
 permissions:
   contents: read
