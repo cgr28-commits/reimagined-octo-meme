@@ -2057,7 +2057,9 @@ async function replyWithPickupInfo(
   try {
     if (bookingRef) {
       const paid = await getPaidBookingRecordByCustomerReference(store, bookingRef);
-      if (paid) bookings = [paid];
+      // Only for the number the booking was made with: a reference alone must not reveal when and
+      // where someone is being collected (a reference from another phone looks like no booking).
+      if (paid && sameCustomerPhone(paid.mobileNumber, phone)) bookings = [paid];
     } else {
       const upcoming = await listUpcomingPaidBookings(store, { pastDays: 1, futureDays: 120, limit: 250 });
       bookings = upcoming.filter((b) => sameCustomerPhone(b.mobileNumber, phone));
