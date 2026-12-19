@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Guard: no route, no custom domain, main account
+      - name: "Guard: no route, no custom domain, main account"
         run: |
           set -euo pipefail
           grep -q '^account_id = "36c5c88df4c1f0259413d555f2679f3c"' wrangler.site.toml
