@@ -26,7 +26,12 @@ export function classifyRun(run, jobs) {
   const gate = list.find((job) => job.name === GATE_JOB_NAME);
   const others = list.filter((job) => job.name !== GATE_JOB_NAME);
   const ran = (job) => job.conclusion && job.conclusion !== "skipped";
-  if (!gate) return others.some(ran) ? "real" : "not-started";
+  if (!gate) {
+    // From before the gate existed: a run cancelled by the old cancel-in-progress was replaced by a
+    // newer one, so it isn't a failed release.
+    if (run.conclusion === "cancelled") return "not-started";
+    return others.some(ran) ? "real" : "not-started";
+  }
   if (gate.conclusion === "failure") return "held";
   // The deploy job's own re-check stopped it (for example "Re-run failed jobs" on an old release):
   // nothing deployed, so it doesn't count as a failed release.
@@ -37,6 +42,8 @@ export function classifyRun(run, jobs) {
 }
 
 /** Latest first, by when the run finished. */
+// Runs are listed newest-created first but decided by when they finished; the queue runs them one
+// at a time, so the two orders agree except for re-runs, which are gated themselves.
 export function byFinishedDesc(a, b) {
   return String(b.updated_at).localeCompare(String(a.updated_at)) || b.id - a.id;
 }
@@ -48,17 +55,31 @@ export function byFinishedDesc(a, b) {
  * @param {string} input.currentSha
  * @param {string} input.workflowFile   this workflow's file name
  * @param {string} input.override       "none" | "recover" | "watchdog"
- * @param {Array<{workflowFile:string, run:object, kind:string}>} input.history finished runs of every release workflow on the release branch
+ * @param {Array<{workflowFile:string, run:object, kind:string, automated?:boolean}>} input.history finished runs of every release workflow on the release branch
+ * @param {string[]} [input.incomplete]  workflows whose last real release wasn't found (fail safe: hold)
  * @param {(base:string, head:string) => Promise<string>} input.compare  GitHub compare status of head relative to base: "ahead" | "behind" | "identical" | "diverged"
  * @returns {Promise<{deploy:boolean, state:"deploy"|"held"|"superseded", reason:string, blocking?:object, lastDeployed?:object}>}
  */
-export async function decideGate({ currentRunId, currentSha, workflowFile, override = "none", history, compare }) {
+export async function decideGate({ currentRunId, currentSha, workflowFile, override = "none", history, incomplete = [], compare }) {
   const others = (history || []).filter((entry) => entry.run.id !== currentRunId);
+  const overriding = override === "recover" || override === "watchdog";
+
+  // 0. Fail safe: if a release workflow has runs but its last real release couldn't be found
+  //    (more held runs than the history search covers), don't guess.
+  if (incomplete.length && !overriding) {
+    return {
+      deploy: false,
+      state: "held",
+      reason: `Release hold: the last release of ${incomplete.join(", ")} could not be found in recent history (a long hold?). Recover deliberately.`,
+    };
+  }
 
   // 1. Release hold: the most recent release that actually tried to deploy, of ANY release
-  //    workflow (website or Worker), must have succeeded.
-  const lastReal = others.filter((entry) => entry.kind === "real").sort((a, b) => byFinishedDesc(a.run, b.run))[0];
-  const overriding = override === "recover" || override === "watchdog";
+  //    workflow (website or Worker), must have succeeded. A successful automated redeploy (site
+  //    watchdog, health check) is not an approved recovery, so it doesn't clear a hold.
+  const lastReal = others
+    .filter((entry) => entry.kind === "real" && !(entry.automated && entry.run.conclusion === "success"))
+    .sort((a, b) => byFinishedDesc(a.run, b.run))[0];
   if (lastReal && FAILED.has(lastReal.run.conclusion) && !overriding) {
     return {
       deploy: false,
@@ -113,7 +134,10 @@ const STATE_TEXT = {
   deploying: "🚀 Deploying",
   deployed: "✅ Deployed",
   failed: "❌ Failed: release hold is on",
+  "start-failed": "❌ Could not start (workflow error): nothing deployed",
   held: "⏸️ Held: an earlier release failed, nothing deployed",
+  stopped: "⊘ Stopped by its re-check: nothing deployed",
+  "gate-error": "⚠️ Gate error: nothing deployed, re-run it",
   superseded: "↷ Skipped: newer code already live",
   "not-started": "⊘ Cancelled before it started",
 };
@@ -159,7 +183,7 @@ export function renderStatus(data, { repo } = {}) {
       ? `**Process check:** ⚠️ ${data.audit.findings.length} finding(s), posted separately on this issue.`
       : "**Process check:** ✓ merged through a pull request with its checks passing.");
   }
-  if (Object.values(data.parts).some((part) => part.state === "failed" || part.state === "held")) {
+  if (Object.values(data.parts).some((part) => part.state === "failed")) {
     lines.push("");
     lines.push(RECOVERY_TEXT);
   }
@@ -169,11 +193,32 @@ export function renderStatus(data, { repo } = {}) {
 }
 
 export const RECOVERY_TEXT = [
-  "**Release hold. To recover (needs Colin's approval, like any deploy):** fix the cause, then either",
-  "re-run the failed run (\"Re-run all jobs\"), or run each held workflow on `main` from Actions with",
-  "`release_override = recover` (for example `gh workflow run deploy-worker.yml --ref main -f release_override=recover`,",
-  "then the same for `deploy-pages.yml`). The first successful release clears the hold; the waiting releases then continue.",
+  "**Release hold. To recover (needs Colin's approval, like any deploy):** fix the cause, then run a recovery release on `main`",
+  "from Actions with `release_override = recover` for **each** part that has changes waiting (it deploys the latest `main`):",
+  "`gh workflow run deploy-worker.yml --ref main -f release_override=recover` and `gh workflow run deploy-pages.yml --ref main -f release_override=recover`.",
+  "Held releases are not kept waiting: they end at once without deploying, so the recovery release is what brings `main` live.",
+  "The first successful recovery clears the hold for later merges.",
 ].join(" ");
+
+/**
+ * The status-comment state for a finished run.
+ * @param {string} kind     classifyRun() result
+ * @param {object} run      the finished run
+ * @param {Array}  jobs     its jobs (with steps)
+ * @param {object} [previous] the row the gate wrote while the run was going
+ */
+export function statusState(kind, run, jobs, previous = {}) {
+  if (run.conclusion === "startup_failure") return "start-failed";
+  if (kind === "real") return run.conclusion === "success" ? "deployed" : "failed";
+  if (kind === "superseded") return "superseded";
+  if (kind === "held") {
+    const stoppedByRecheck = (jobs || []).some((job) => (job.steps || []).some((step) => step.name === RECHECK_STEP_NAME && step.conclusion === "failure"));
+    if (stoppedByRecheck) return "stopped";
+    // The gate records "held" before it stops a run; a failed gate that recorded nothing errored.
+    return previous.state === "held" ? "held" : "gate-error";
+  }
+  return "not-started";
+}
 
 // ---------------------------------------------------------------------------------------------
 // Process audit: merges that skip the agreed process.
@@ -194,11 +239,12 @@ export const KNOWN_AUTOMATED_COMMITS = [
 export function auditCommit({ commit, pr, prChecks, branch = "main" }) {
   const findings = [];
   const firstLine = String(commit.message || "").split("\n")[0];
+  const who = safeName(commit.author);
   if (!pr) {
     if (KNOWN_AUTOMATED_COMMITS.some((re) => re.test(firstLine))) {
-      findings.push({ severity: "info", text: `Automated commit \`${short(commit.sha)}\` ("${firstLine}") went straight to main by design; it goes live with the next release.` });
+      findings.push({ severity: "info", text: `Automated commit \`${short(commit.sha)}\` (a scheduled job) went straight to ${branch} by design; it goes live with the next release.` });
     } else {
-      findings.push({ severity: "warning", text: `\`${short(commit.sha)}\` reached ${branch} without a pull request ("${firstLine.slice(0, 80)}", by ${commit.author || "unknown"}).` });
+      findings.push({ severity: "warning", text: `\`${short(commit.sha)}\` reached ${branch} without a pull request (pushed by ${who}).` });
     }
     return findings;
   }
@@ -219,6 +265,11 @@ export function auditOffBranchDeploys(runs, { releaseBranch = "main" } = {}) {
     .filter((run) => run.head_branch !== releaseBranch)
     .map((run) => ({
       severity: "warning",
-      text: `Production deploy workflow "${run.name}" ran from branch \`${run.head_branch}\` (run ${run.id}, ${run.event}, ${run.conclusion || run.status}). Production deploys should only come from \`${releaseBranch}\` through the release queue.`,
+      text: `Production deploy workflow "${safeName(run.name)}" ran from branch \`${safeName(run.head_branch)}\` (run ${run.id}, ${run.event}, ${run.conclusion || run.status}). Production deploys should only come from \`${releaseBranch}\` through the release queue.`,
     }));
+}
+
+/** Names from GitHub data, made safe for a public comment: no mentions, no code-span breaks. */
+export function safeName(text) {
+  return String(text || "unknown").replace(/[`@<>]/g, "").slice(0, 80) || "unknown";
 }

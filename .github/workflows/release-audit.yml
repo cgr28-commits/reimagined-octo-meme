@@ -22,7 +22,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -31,6 +31,5 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           AUDIT_MODE: ${{ github.event_name == 'schedule' && 'schedule' || 'push' }}
           RELEASE_BRANCH: main
-          RELEASE_WORKFLOWS: deploy-pages.yml,deploy-worker.yml
           STATUS_ISSUE: "1208"
         run: node scripts/release/release-audit.mjs

@@ -3,9 +3,14 @@
 // Offline: the decisions in scripts/release/release-logic.mjs with simulated run histories,
 // and the shape of the production deploy workflows. Run: node scripts/check-release-queue.mjs
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
+import { QUEUED_WITHOUT_GATE, releaseWorkflows } from "./release/config.mjs";
+import { loadHistory } from "./release/history.mjs";
+import { updateStatus } from "./release/status-comment.mjs";
 import {
   GATE_JOB_NAME,
+  safeName,
+  statusState,
   auditCommit,
   auditOffBranchDeploys,
   classifyRun,
@@ -147,9 +152,156 @@ await check("R11 first release ever (no history) deploys", async () => {
   assert.equal((await gate({ sha: "a1", file: PAGES }, [])).state, "deploy");
 });
 
-await check("R12 legacy failed runs from before the gate also hold (safe rollout)", async () => {
-  const entries = [[PAGES, legacy(1, "b2", "failure")]];
-  assert.equal((await gate({ sha: "c3", file: PAGES }, entries)).state, "held");
+await check("R12 rollout: a legacy failed run still holds, a legacy run cancelled by the old cancel-in-progress doesn't", async () => {
+  assert.equal((await gate({ sha: "c3", file: PAGES }, [[PAGES, legacy(1, "b2", "failure")]])).state, "held");
+  const cancelledLegacy = run(2, "b2", "cancelled", [job("build", "success"), job("deploy", "cancelled")]);
+  assert.equal(classifyRun(cancelledLegacy.run, cancelledLegacy.jobs), "not-started");
+  assert.equal((await gate({ sha: "c3", file: PAGES }, [[PAGES, deployed(1, "a1")], [PAGES, cancelledLegacy]])).state, "deploy");
+});
+
+await check("R13 a successful automated redeploy (watchdog, health check) does not clear a hold", async () => {
+  const entries = history([[WORKER, failedDeploy(1, "c3")], [PAGES, deployed(2, "d4")]]);
+  entries[1].automated = true;
+  const d = await decideGate({ currentRunId: 999, currentSha: "e5", workflowFile: WORKER, history: entries, compare });
+  assert.equal(d.state, "held", "the watchdog's success must not lift the Worker's hold");
+  // ...but its deploy still counts as live code for the superseded check.
+  const older = await decideGate({ currentRunId: 999, currentSha: "c3", workflowFile: PAGES, override: "recover", history: entries, compare });
+  assert.equal(older.state, "superseded");
+});
+
+await check("R14 history too long to find the last release: hold (fail safe), unless recovering", async () => {
+  const d = await decideGate({ currentRunId: 999, currentSha: "e5", workflowFile: PAGES, history: [], incomplete: [PAGES], compare });
+  assert.equal(d.state, "held");
+  assert.equal((await decideGate({ currentRunId: 999, currentSha: "e5", workflowFile: PAGES, override: "recover", history: [], incomplete: [PAGES], compare })).state, "deploy");
+});
+
+// ---------------------------------------------------------------------------------------------
+// History loading against a simulated GitHub API (paging, event filter, early stop, fail safe).
+function fakeGitHub(runsByWorkflow, jobsByRun) {
+  const calls = [];
+  return {
+    calls,
+    repo: "o/r",
+    async get(path) {
+      calls.push(path);
+      const runs = path.match(/workflows\/([^/]+)\/runs\?.*page=(\d+)/);
+      if (runs) {
+        const all = runsByWorkflow[runs[1]] || [];
+        const page = Number(runs[2]);
+        return { workflow_runs: all.slice((page - 1) * 50, page * 50) };
+      }
+      const jobs = path.match(/runs\/(\d+)\/jobs/);
+      if (jobs) return { jobs: jobsByRun[jobs[1]] || [] };
+      throw new Error(`unexpected ${path}`);
+    },
+  };
+}
+function series(file, specs) {
+  // specs newest first: [kind, sha, extra]
+  const runs = [];
+  const jobs = {};
+  specs.forEach(([type, sha, extra = {}], i) => {
+    const id = Number(`${file === PAGES ? 1 : 2}${String(i).padStart(4, "0")}`);
+    const made = { deployed, failedDeploy, held, superseded }[type](id, sha);
+    runs.push({ ...made.run, event: extra.event || "push", triggering_actor: { login: extra.actor || "colin" } });
+    jobs[id] = made.jobs;
+  });
+  return { runs, jobs };
+}
+
+await check("H1 a long hold (more held runs than one page) is still found", async () => {
+  const pages = series(PAGES, [...Array.from({ length: 75 }, () => ["held", "e5"]), ["failedDeploy", "c3"], ["deployed", "b2"]]);
+  const worker = series(WORKER, [["deployed", "b2"]]);
+  // The Worker's success is older than the Pages failure.
+  worker.runs[0].updated_at = "2026-12-01T00:00:00Z";
+  const gh = fakeGitHub({ [PAGES]: pages.runs, [WORKER]: worker.runs }, { ...pages.jobs, ...worker.jobs });
+  const { history: h, incomplete } = await loadHistory(gh, { workflows: [PAGES, WORKER], branch: "main", currentRunId: 999, workflowFile: WORKER });
+  assert.deepEqual(incomplete, []);
+  const d = await decideGate({ currentRunId: 999, currentSha: "f6", workflowFile: WORKER, history: h, incomplete, compare });
+  assert.equal(d.state, "held", "the failure 76 runs back still holds");
+  assert.ok(gh.calls.some((c) => /page=2/.test(c)), "it read the second page");
+});
+
+await check("H2 beyond the search limit: fail safe (hold)", async () => {
+  const pages = series(PAGES, Array.from({ length: 120 }, () => ["held", "e5"]));
+  const gh = fakeGitHub({ [PAGES]: pages.runs }, pages.jobs);
+  const { incomplete } = await loadHistory(gh, { workflows: [PAGES], branch: "main", currentRunId: 999, workflowFile: PAGES, maxPages: 2 });
+  assert.deepEqual(incomplete, [PAGES]);
+});
+
+await check("H3 stops early, skips other events and the current run, marks automated runs", async () => {
+  const pages = series(PAGES, [["deployed", "d4", { event: "workflow_dispatch", actor: "github-actions[bot]" }], ["deployed", "c3", { event: "schedule" }], ["deployed", "b2"], ["failedDeploy", "a1"]]);
+  const gh = fakeGitHub({ [PAGES]: pages.runs }, pages.jobs);
+  const { history: h } = await loadHistory(gh, { workflows: [PAGES], branch: "main", currentRunId: 999, workflowFile: PAGES });
+  assert.deepEqual(h.map((e) => e.run.head_sha), ["d4", "b2"], "schedule run skipped; stopped at the first real, non-automated release");
+  assert.equal(h[0].automated, true);
+  assert.equal(h[1].automated, false);
+});
+
+// ---------------------------------------------------------------------------------------------
+await check("T1 status states, including runs that couldn't start and gate errors", () => {
+  const r = (conclusion) => ({ status: "completed", conclusion });
+  assert.equal(statusState("not-started", r("startup_failure"), []), "start-failed");
+  assert.equal(statusState("real", r("success"), []), "deployed");
+  assert.equal(statusState("real", r("failure"), []), "failed");
+  assert.equal(statusState("superseded", r("success"), []), "superseded");
+  assert.equal(statusState("held", r("failure"), [job(GATE_JOB_NAME, "failure")], { state: "held" }), "held");
+  assert.equal(statusState("held", r("failure"), [job(GATE_JOB_NAME, "failure")], {}), "gate-error", "a failed gate that recorded no decision is an error, not a hold");
+  assert.equal(statusState("held", r("failure"), [{ name: "deploy", conclusion: "failure", steps: [{ name: "Release re-check", conclusion: "failure" }] }], { state: "deploying" }), "stopped");
+});
+
+await check("T2 status comment: concurrent writers don't lose updates; duplicates are merged", async () => {
+  const comments = [];
+  let nextId = 1;
+  let interfere = 1; // another writer overwrites our first write once
+  const gh = {
+    repo: "o/r",
+    async get(path) {
+      if (/\/commits\/[^/]+\/pulls$/.test(path)) return [];
+      if (/\/commits\//.test(path)) return { commit: { committer: { date: "2026-12-20T10:00:00Z" } } };
+      if (/issues\/7\/comments/.test(path)) return comments.map((c) => ({ ...c }));
+      throw new Error(path);
+    },
+    async post(path, body) { comments.push({ id: nextId++, body: body.body }); },
+    async patch(path, body) {
+      const id = Number(path.split("/").pop());
+      const c = comments.find((x) => x.id === id);
+      if (interfere-- > 0) {
+        const other = parseStatus(c.body) || emptyStatus("abc");
+        other.parts["x.yml"] = { label: "X", state: "deployed", runId: 5, at: "2026-12-20T10:09:00Z" };
+        c.body = renderStatus(other); // the other writer's version wins this round
+        return;
+      }
+      c.body = body.body;
+    },
+    async delete(path) { const id = Number(path.split("/").pop()); comments.splice(comments.findIndex((c) => c.id === id), 1); },
+  };
+  // Two comments already exist for the commit (two writers created one each).
+  const a = emptyStatus("abc"); a.parts["a.yml"] = { label: "A", state: "deploying", runId: 1, at: "2026-12-20T10:01:00Z" };
+  const b = emptyStatus("abc"); b.parts["b.yml"] = { label: "B", state: "queued", runId: 2, at: "2026-12-20T10:02:00Z" };
+  comments.push({ id: nextId++, body: renderStatus(a) }, { id: nextId++, body: renderStatus(b) });
+  const result = await updateStatus(gh, { issue: 7, sha: "abc", sleep: async () => {}, mutate(data) { data.parts["a.yml"] = { label: "A", state: "deployed", runId: 1, at: "2026-12-20T10:05:00Z" }; } });
+  assert.equal(result.ok, true);
+  assert.equal(comments.length, 1, "the duplicate was folded in and deleted");
+  const final = parseStatus(comments[0].body);
+  assert.equal(final.parts["a.yml"].state, "deployed", "our change survived the other writer");
+  assert.equal(final.parts["x.yml"].state, "deployed", "the other writer's row was kept");
+
+  // Without interference, a duplicate's rows are folded into the kept comment.
+  interfere = 0;
+  comments.push({ id: nextId++, body: renderStatus(b) });
+  await updateStatus(gh, { issue: 7, sha: "abc", sleep: async () => {}, mutate(data) { data.audit = { findings: [] }; } });
+  assert.equal(comments.length, 1);
+  const merged = parseStatus(comments[0].body);
+  assert.equal(merged.parts["b.yml"].state, "queued", "the duplicate's row was kept");
+  assert.equal(merged.parts["a.yml"].state, "deployed");
+  assert.deepEqual(merged.audit, { findings: [] });
+});
+
+await check("T3 names from GitHub can't mention people or break code spans in public comments", () => {
+  assert.equal(safeName("@colin `x` <b>"), "colin x b");
+  const findings = auditCommit({ commit: { sha: "abcdef1", message: "Booking 12345 for someone @someone", author: "@evil`" }, pr: null, prChecks: [] });
+  assert.doesNotMatch(findings[0].text, /@|12345|Booking/, "no mention and no commit message text");
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -233,12 +385,26 @@ await check("W1 both production deploy workflows share one queued release group,
   }
 });
 
+await check("W1b one list of release workflows; the other Worker-changing workflows wait in the same queue", () => {
+  assert.deepEqual(releaseWorkflows({}), ["deploy-pages.yml", "deploy-worker.yml"]);
+  for (const text of [pages, worker]) assert.doesNotMatch(text, /RELEASE_WORKFLOWS:/, "production workflows use config.mjs, not their own copy");
+  for (const file of QUEUED_WITHOUT_GATE) {
+    const text = read(`.github/workflows/${file}`);
+    assert.match(text, /\nconcurrency:\n(?:\s*#.*\n)*\s+group: production-release\n\s+queue: max\n/, `${file} waits in the release queue`);
+    for (const j of jobsOf(text)) assert.match(j.text, /timeout-minutes: \d+/, `${file}: ${j.name} has a time limit`);
+  }
+  // Nothing else may join the production queue without being listed.
+  for (const file of readdirSync(".github/workflows")) {
+    const text = read(`.github/workflows/${file}`);
+    if (/group: production-release/.test(text)) assert.ok(releaseWorkflows({}).includes(file) || QUEUED_WITHOUT_GATE.includes(file), `${file} is in the production queue but not listed in config.mjs`);
+  }
+});
+
 await check("W2 every job has a time limit; the gate runs first and decides", () => {
   for (const [file, text] of [["deploy-pages.yml", pages], ["deploy-worker.yml", worker]]) {
     const jobs = jobsOf(text);
     assert.equal(jobs[0].name, "gate", `${file}: gate is the first job`);
     assert.match(jobs[0].text, new RegExp(`name: ${GATE_JOB_NAME}\\n`), `${file}: the gate job keeps the name the scripts look for`);
-    assert.match(jobs[0].text, /RELEASE_WORKFLOWS: deploy-pages\.yml,deploy-worker\.yml\n/);
     assert.match(jobs[0].text, /STATUS_ISSUE: "1208"/);
     assert.match(jobs[0].text, /issues: write/);
     for (const j of jobs) assert.match(j.text, /timeout-minutes: \d+/, `${file}: ${j.name} has a time limit`);
@@ -282,7 +448,7 @@ await check("W5 status and audit workflows: names match, minimal permissions, ne
     assert.doesNotMatch(text, /production-release/, "reporting never waits in the release queue");
     assert.doesNotMatch(text, /secrets\./, "reporting uses no secrets");
     assert.doesNotMatch(text, /contents: write|pull-requests: write|actions: write/, "reporting can't change code or runs");
-    assert.match(text, /timeout-minutes: 5/);
+    assert.match(text, /timeout-minutes: \d+/);
   }
 });
 

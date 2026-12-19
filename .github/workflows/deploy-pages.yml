@@ -44,7 +44,6 @@ jobs:
       - id: gate
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          RELEASE_WORKFLOWS: deploy-pages.yml,deploy-worker.yml
           RELEASE_BRANCH: main
           RELEASE_OVERRIDE: ${{ inputs.release_override || 'none' }}
           STATUS_ISSUE: "1208"
@@ -182,7 +181,6 @@ jobs:
       - name: Release re-check
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          RELEASE_WORKFLOWS: deploy-pages.yml,deploy-worker.yml
           RELEASE_BRANCH: main
           RELEASE_OVERRIDE: ${{ inputs.release_override || 'none' }}
           RELEASE_RECHECK: "1"

@@ -35,6 +35,7 @@ export function github({ token = process.env.GITHUB_TOKEN, repo = process.env.GI
     get: (path) => request("GET", path),
     post: (path, body) => request("POST", path, body),
     patch: (path, body) => request("PATCH", path, body),
+    delete: (path) => request("DELETE", path),
   };
 }
 

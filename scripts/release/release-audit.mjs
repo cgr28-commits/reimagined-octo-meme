@@ -11,6 +11,7 @@
 // Posts on the coordination issue only when there is something to report.
 import { readFileSync } from "node:fs";
 import { github } from "./github.mjs";
+import { releaseWorkflows } from "./config.mjs";
 import { auditCommit, auditOffBranchDeploys, short } from "./release-logic.mjs";
 import { findPullRequest, findStatusComment, partLabel, postAlert, updateStatus } from "./status-comment.mjs";
 import { parseStatus } from "./release-logic.mjs";
@@ -20,7 +21,7 @@ const gh = github();
 const mode = env.AUDIT_MODE || "push";
 const branch = env.RELEASE_BRANCH || "main";
 const issue = env.STATUS_ISSUE || "";
-const releaseWorkflows = (env.RELEASE_WORKFLOWS || "").split(",").map((name) => name.trim()).filter(Boolean);
+const workflows = releaseWorkflows(env);
 
 async function latestCheckRuns(sha) {
   const all = [];
@@ -52,10 +53,20 @@ async function firstParentCommits(head, { stopAt = null, since = null, max = 30 
   return commits;
 }
 
+/** GitHub links a merge commit to its pull request a little after the push: ask a few times. */
+async function pullRequestFor(sha) {
+  for (let attempt = 1; attempt <= 4; attempt += 1) {
+    const pr = await findPullRequest(gh, sha);
+    if (pr) return pr;
+    if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, attempt * 10000));
+  }
+  return null;
+}
+
 async function auditCommits(commits) {
   const results = [];
   for (const commit of commits) {
-    const pr = await findPullRequest(gh, commit.sha);
+    const pr = await pullRequestFor(commit.sha);
     const prChecks = pr?.headSha ? await latestCheckRuns(pr.headSha) : [];
     results.push({ commit, pr, findings: auditCommit({ commit, pr, prChecks, branch }) });
   }
@@ -91,7 +102,7 @@ if (mode === "push") {
   // Mark this release as waiting in the queue (the deploy runs start a few seconds after the push).
   await new Promise((resolve) => setTimeout(resolve, 20000));
   const waiting = [];
-  for (const file of releaseWorkflows) {
+  for (const file of workflows) {
     const data = await gh.get(`/repos/{repo}/actions/workflows/${file}/runs?head_sha=${env.GITHUB_SHA}&per_page=5`);
     const run = (data.workflow_runs || []).find((item) => item.status !== "completed");
     if (run) waiting.push({ file, run });

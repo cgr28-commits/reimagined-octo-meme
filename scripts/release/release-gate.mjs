@@ -5,7 +5,7 @@
 // Exit code 1 means "held": the run shows red and nothing deploys.
 //
 // Environment (set in the workflow):
-//   RELEASE_WORKFLOWS  comma-separated workflow file names that make up a release
+//   RELEASE_WORKFLOWS  optional override of the list in config.mjs (the sandbox uses it)
 //   RELEASE_BRANCH     the release branch (main)
 //   RELEASE_OVERRIDE   none | recover | watchdog (workflow_dispatch input)
 //   STATUS_ISSUE       coordination issue number for the status comment (1208); empty to skip
@@ -13,12 +13,14 @@
 //                      the job (without updating #1208) if the release may no longer deploy. This
 //                      covers "Re-run failed jobs", which re-runs a failed deploy job without its gate.
 import { github, setOutput, summary } from "./github.mjs";
-import { classifyRun, decideGate } from "./release-logic.mjs";
-import { partLabel, updateStatus } from "./status-comment.mjs";
+import { partLabel, releaseWorkflows } from "./config.mjs";
+import { loadHistory } from "./history.mjs";
+import { decideGate } from "./release-logic.mjs";
+import { updateStatus } from "./status-comment.mjs";
 
 const env = process.env;
 const workflowFile = (env.GITHUB_WORKFLOW_REF || "").split("@")[0].split("/").pop();
-const workflows = (env.RELEASE_WORKFLOWS || "").split(",").map((name) => name.trim()).filter(Boolean);
+const workflows = releaseWorkflows(env);
 const branch = env.RELEASE_BRANCH || "main";
 const override = ["recover", "watchdog"].includes(env.RELEASE_OVERRIDE) ? env.RELEASE_OVERRIDE : "none";
 const currentRunId = Number(env.GITHUB_RUN_ID);
@@ -38,30 +40,6 @@ if ((env.GITHUB_REF_NAME || branch) !== branch) {
 
 const gh = github();
 
-/** Finished runs of every release workflow, newest first, classified; stops early per workflow. */
-async function loadHistory() {
-  const history = [];
-  for (const file of workflows) {
-    const data = await gh.get(`/repos/{repo}/actions/workflows/${file}/runs?branch=${encodeURIComponent(branch)}&status=completed&per_page=20`);
-    const runs = (data.workflow_runs || []).filter((run) => ["push", "workflow_dispatch"].includes(run.event));
-    let foundReal = false;
-    let foundDeployed = false;
-    for (const run of runs) {
-      if (run.id === currentRunId) continue;
-      const jobs = await gh.get(`/repos/{repo}/actions/runs/${run.id}/jobs?per_page=50`);
-      const kind = classifyRun(run, jobs.jobs);
-      history.push({ workflowFile: file, run, kind });
-      if (kind === "real") {
-        foundReal = true;
-        if (run.conclusion === "success") foundDeployed = true;
-      }
-      // The newest real run decides the hold; this workflow also needs its newest successful deploy.
-      if (foundReal && (file !== workflowFile || foundDeployed)) break;
-    }
-  }
-  return history;
-}
-
 async function compare(base, head) {
   const result = await gh.get(`/repos/{repo}/compare/${base}...${head}`);
   return result.status;
@@ -69,7 +47,8 @@ async function compare(base, head) {
 
 let decision;
 try {
-  decision = await decideGate({ currentRunId, currentSha, workflowFile, override, history: await loadHistory(), compare });
+  const { history, incomplete } = await loadHistory(gh, { workflows, branch, currentRunId, workflowFile });
+  decision = await decideGate({ currentRunId, currentSha, workflowFile, override, history, incomplete, compare });
 } catch (error) {
   // If GitHub can't be read, fail safe: do not deploy blind. The run shows red; re-run it.
   console.log(`::error::Release gate could not check the release history: ${error.message}`);
