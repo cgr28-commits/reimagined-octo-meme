@@ -42,7 +42,7 @@ const base = (over: Partial<UnfinishedCheckoutInput> & { booking?: Partial<Unfin
   unfinishedAlertSentAt: over.unfinishedAlertSentAt,
   booking: {
     customerName: "Sam Example",
-    customerEmail: "sally@gmail.com",
+    customerEmail: "casey.example@example.com",
     mobileNumber: "07700900123",
     pickupLabel: "Belfast International Airport",
     dropoffLabel: "Aloft Belfast",
@@ -78,7 +78,7 @@ const grouped = selectUnfinishedCheckouts(
   now,
 );
 assert.equal(grouped.length, 2, "One alert per customer");
-const sally = grouped.find((g) => g.latest.booking.customerEmail === "sally@gmail.com")!;
+const sally = grouped.find((g) => g.latest.booking.customerEmail === "casey.example@example.com")!;
 assert.equal(sally.latest.checkoutId, "b");
 assert.equal(sally.attempts.length, 2);
 console.log("OK  10-minute delay, once per customer, skips paid/past/test/old");

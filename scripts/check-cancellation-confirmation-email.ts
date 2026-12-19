@@ -137,7 +137,7 @@ assert.doesNotMatch(source, /TAAATEST006/);
 assert.doesNotMatch(source, /exceptional circumstances/i);
 assert.doesNotMatch(source, /review your request/i);
 
-// Late cancellation, Meet & Greet refunded as goodwill (Dave, 6 Nov 2026).
+// Late cancellation, Meet & Greet refunded as goodwill (a November 2026 case).
 const goodwill = buildCustomerCancellationEmails(
   details({
     refundAmount: "£15.00",

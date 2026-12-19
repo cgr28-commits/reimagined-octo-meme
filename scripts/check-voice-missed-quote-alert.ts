@@ -119,7 +119,7 @@ async function main() {
 
     // 2) An Irish mobile, with the reason fonio extracts.
     out = await afterCall(store, {
-      fromNumber: "+353834648832",
+      fromNumber: "+353830000456",
       conversationId: "8f97f2f0-test",
       summary: "Caller wanted a one-way taxi from Belfast International Airport to Dublin today.",
       bookingLinkSent: "no",
@@ -131,7 +131,7 @@ async function main() {
     });
     assert.equal(out.ownerAlerted, true);
     const notice2 = await phone.decrypt(sent[1]!.body);
-    assert.equal(notice2.title, "No price given — ring back +353 83 464 8832");
+    assert.equal(notice2.title, "No price given — ring back +353 83 000 0456");
     assert.match(notice2.body, /Belfast International Airport → Dublin/);
     assert.match(notice2.body, /Why: Hung up while choosing/);
     console.log(`OK  Irish number → "${notice2.title}"`);
