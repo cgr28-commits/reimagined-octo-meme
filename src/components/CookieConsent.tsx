@@ -15,7 +15,9 @@ import { updateGoogleConsent } from "@/lib/google-ads-client";
 // the page is dimmed and can't be used until the customer chooses Accept all
 // or Decline all. Both choices let them straight in (declining never blocks
 // a quote or booking). Owner/driver/admin screens don't show it.
-const HIDDEN_PATH_PREFIXES = ["/owner", "/driver", "/driver-portal", "/driver-accept", "/admin"];
+// "/review" is where a review email's buttons lead: "Stop review reminders" has to work in one tap,
+// so the pop-up is not put in front of it. Nothing there needs a cookie choice.
+const HIDDEN_PATH_PREFIXES = ["/owner", "/driver", "/driver-portal", "/driver-accept", "/admin", "/review"];
 
 export default function CookieConsent() {
   const pathname = usePathname() ?? "/";

@@ -69,6 +69,8 @@ import { isPreviewHost, sampleOwnerData } from "./owner-mobile-sample";
 import OwnerDriversScreen from "./OwnerDriversScreen";
 import OwnerIncidentsScreen, { IncidentsBanner } from "./OwnerIncidentsScreen";
 import OwnerNotificationsScreen from "./OwnerNotificationsScreen";
+import OwnerReviewsScreen from "./OwnerReviewsScreen";
+import OwnerReviewHistory from "./OwnerReviewHistory";
 import { ownerDrivers, type DriversSummary } from "@/lib/driver-accounts-api";
 import { ownerJobs, type DispatchSummary } from "@/lib/driver-jobs-api";
 import { ownerIncidents } from "@/lib/unsuccessful-pickups-api";
@@ -97,6 +99,7 @@ type View =
   | { kind: "customer"; id: string }
   | { kind: "drivers"; driverId?: string; jobs?: boolean }
   | { kind: "notifications" }
+  | { kind: "reviews" }
   | { kind: "incidents"; start: Parameters<typeof OwnerIncidentsScreen>[0]["start"]; back?: { ref: string; leg: OwnerOpsLeg["leg"] } };
 
 export type OwnerMobileAppProps = {
@@ -422,6 +425,7 @@ export default function OwnerMobileApp({
         onCopy={copy}
         onOpenMessage={openMessage}
         onFullControls={(date) => onOpenTool("jobs", { date, returnTab: tab })}
+        reviewHistory={sample ? null : <OwnerReviewHistory key={view.ref} ownerKey={ownerKey} paymentReference={view.ref} onToast={setToast} />}
         onIncident={
           incidentsWaiting === null || sample
             ? undefined
@@ -494,6 +498,8 @@ export default function OwnerMobileApp({
     );
   } else if (view.kind === "notifications") {
     screen = <OwnerNotificationsScreen ownerKey={ownerKey} onBack={() => setView({ kind: "tab" })} onToast={setToast} />;
+  } else if (view.kind === "reviews") {
+    screen = <OwnerReviewsScreen ownerKey={ownerKey} onBack={() => setView({ kind: "tab" })} onToast={setToast} />;
   } else if (view.kind === "drivers") {
     screen = (
       <OwnerDriversScreen
@@ -574,6 +580,7 @@ export default function OwnerMobileApp({
         newRequests={newRequests}
         onOpenDrivers={driversSummary ? () => setView({ kind: "drivers" }) : undefined}
         onOpenNotifications={sample ? undefined : () => setView({ kind: "notifications" })}
+        onOpenReviews={sample ? undefined : () => setView({ kind: "reviews" })}
         driversSummary={driversSummary}
         onOpenIncidents={incidentsWaiting === null || sample ? undefined : () => setView({ kind: "incidents", start: { kind: "list" } })}
         incidentsWaiting={incidentsWaiting ?? 0}
@@ -1090,9 +1097,12 @@ function BookingDetail({
   onOpenMessage,
   onFullControls,
   onIncident,
+  reviewHistory,
 }: {
   /** Opens the incident on this journey, or the form to record one. Absent when not set up. */
   onIncident?: (leg: OwnerOpsLeg, incidentId?: string) => void;
+  /** Google review requests for this booking (shown once the journey is completed). */
+  reviewHistory?: ReactNode;
   bookings: MobilePaidBooking[];
   refId: string;
   legKind: OwnerOpsLeg["leg"];
@@ -1304,6 +1314,7 @@ function BookingDetail({
           ) : null}
           {!thread && !chat ? <p style={{ margin: 0, fontSize: 14, color: "#5B6B80" }}>No emails or WhatsApp messages from this customer yet.</p> : null}
         </section>
+        {leg.completed ? reviewHistory : null}
       </main>
 
       <div className={styles.stickyFooter}>
@@ -2234,6 +2245,7 @@ function MoreScreen({
   newRequests = 0,
   onOpenDrivers,
   onOpenNotifications,
+  onOpenReviews,
   driversSummary,
   onOpenIncidents,
   incidentsWaiting = 0,
@@ -2247,6 +2259,7 @@ function MoreScreen({
   newRequests?: number;
   onOpenDrivers?: () => void;
   onOpenNotifications?: () => void;
+  onOpenReviews?: () => void;
   driversSummary?: DriversSummary | null;
   onOpenTool: (tool: OwnerDashboardToolTab) => void;
   onSwitchToClassic: () => void;
@@ -2308,6 +2321,21 @@ function MoreScreen({
                 </span>
               </span>
               {incidentsWaiting ? <span className={`${styles.chip} ${styles.red}`}>{incidentsWaiting} to review</span> : null}
+              <ChevronIcon size={18} />
+            </button>
+          </section>
+        ) : null}
+        {onOpenReviews ? (
+          <section className={styles.card} style={{ overflow: "hidden" }}>
+            <button type="button" className={styles.row} onClick={onOpenReviews} data-owner-more="google-reviews">
+              <span className={styles.rowBody}>
+                <span className={styles.rowTitle} style={{ fontWeight: 700 }}>
+                  Google reviews
+                </span>
+                <span className={styles.rowDetail} style={{ whiteSpace: "normal" }}>
+                  Review requests after journeys: reminders, wording and results
+                </span>
+              </span>
               <ChevronIcon size={18} />
             </button>
           </section>
