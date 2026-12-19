@@ -1,0 +1,55 @@
+name: Release queue sandbox (report)
+
+# NON-PRODUCTION test harness (see release-sandbox-site.yml). Plays the parts of
+# release-audit.yml (on push) and release-status.yml (when each simulated deploy finishes; the
+# real one uses workflow_run, which only runs from main). Reports on the PR, never on #1208.
+
+"on":
+  push:
+    branches: ["release-sandbox/**"]
+
+permissions:
+  actions: read
+  contents: read
+  checks: read
+  pull-requests: read
+  issues: write
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      RELEASE_BRANCH: ${{ github.ref_name }}
+      RELEASE_WORKFLOWS: release-sandbox-site.yml,release-sandbox-worker.yml
+      RELEASE_LABELS: '{"release-sandbox-site.yml":"Sandbox website","release-sandbox-worker.yml":"Sandbox Worker"}'
+      STATUS_ISSUE: "SANDBOX_PR"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release
+      - name: Process check (as release-audit.yml on push)
+        env:
+          AUDIT_MODE: push
+        run: node scripts/release/release-audit.mjs
+      - name: Record each simulated deploy as it finishes (as release-status.yml)
+        run: |
+          set -euo pipefail
+          done_ids=""
+          for i in $(seq 1 100); do
+            pending=0
+            for wf in release-sandbox-site.yml release-sandbox-worker.yml; do
+              line=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$wf/runs?head_sha=$GITHUB_SHA&per_page=1" --jq '.workflow_runs[0] | "\(.id) \(.status)"')
+              id=${line%% *}; status=${line##* }
+              [ -z "$id" ] || [ "$id" = "null" ] && { pending=1; continue; }
+              if [ "$status" = "completed" ]; then
+                case " $done_ids " in *" $id "*) ;; *) RUN_ID=$id node scripts/release/release-status.mjs; done_ids="$done_ids $id" ;; esac
+              else pending=1; fi
+            done
+            [ "$pending" = 0 ] && exit 0
+            sleep 10
+          done
+          echo "::error::Simulated deploys did not finish in time"; exit 1
+        env:
+          GH_TOKEN: ${{ github.token }}

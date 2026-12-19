@@ -1,0 +1,68 @@
+name: Release queue sandbox (site)
+
+# NON-PRODUCTION test harness for the release queue (owner approval 19 Dec 2026). Runs only on
+# throwaway release-sandbox/** branches, deploys nothing, uses no secrets and has its own queue
+# group, so it can never hold up or touch a real release. The commit message steers the test:
+#   [sandbox-fail]     the simulated site deploy fails
+#   [sandbox-hang]     the simulated site deploy hangs until its 2-minute time limit (abandoned deploy)
+#   [sandbox-recover]  run as a recovery release (release_override=recover)
+#   [sandbox-slow]     the simulated deploy takes 90 seconds, so later pushes queue up behind it
+# Results are reported on the PR that STATUS_ISSUE names, never on #1208.
+
+"on":
+  push:
+    branches: ["release-sandbox/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-sandbox-${{ github.ref_name }}
+  queue: max
+
+jobs:
+  gate:
+    name: Release gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    outputs:
+      deploy: ${{ steps.gate.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release
+      - id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_WORKFLOWS: release-sandbox-site.yml,release-sandbox-worker.yml
+          RELEASE_BRANCH: ${{ github.ref_name }}
+          RELEASE_OVERRIDE: ${{ contains(github.event.head_commit.message, '[sandbox-recover]') && 'recover' || 'none' }}
+          RELEASE_LABELS: '{"release-sandbox-site.yml":"Sandbox website","release-sandbox-worker.yml":"Sandbox Worker"}'
+          STATUS_ISSUE: "${{ vars.RELEASE_SANDBOX_ISSUE || '' }}"
+        run: node scripts/release/release-gate.mjs
+
+  build:
+    needs: gate
+    if: needs.gate.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo "Simulated site build of ${GITHUB_SHA::7} started $(date -u +%H:%M:%S)"
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          echo "Simulated site deploy of ${GITHUB_SHA::7} started $(date -u +%H:%M:%S)"
+          case "$MSG" in *"[sandbox-slow]"*) sleep 90 ;; *) sleep 20 ;; esac
+          case "$MSG" in *"[sandbox-hang]"*) echo "Hanging (abandoned deploy)…"; sleep 600 ;; esac
+          case "$MSG" in *"[sandbox-fail]"*) echo "::error::Simulated site deploy failure"; exit 1 ;; esac
+          echo "Simulated site deploy of ${GITHUB_SHA::7} finished $(date -u +%H:%M:%S)"

@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release_override:
+        description: "Release queue: 'recover' clears a release hold after a failed release (needs Colin's approval). 'watchdog' is used by the site watchdog."
+        type: choice
+        options: [none, recover, watchdog]
+        default: none
 
 permissions:
   contents: read
@@ -11,17 +17,47 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
-  # Cancel stuck/queued deploys so a new push is not blocked behind
-  # GitHub Pages "deployment_queued" timeouts.
-  cancel-in-progress: true
+  # One production release at a time, website and Worker together. Later releases wait in order
+  # (up to 100) instead of cancelling each other (owner approval 19 Dec 2026). This replaces
+  # cancel-in-progress: a GitHub Pages deploy stuck in "deployment_queued" now fails at the deploy
+  # job's time limit, which holds the queue (see docs/release-queue.md) instead of blocking it forever.
+  group: production-release
+  queue: max
 
 jobs:
+  # Release gate (release queue, owner approval 19 Dec 2026): deploys only if the last release
+  # succeeded and no newer code is already live. See docs/release-queue.md.
+  gate:
+    name: Release gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    outputs:
+      deploy: ${{ steps.gate.outputs.deploy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release
+      - id: gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_WORKFLOWS: deploy-pages.yml,deploy-worker.yml
+          RELEASE_BRANCH: main
+          RELEASE_OVERRIDE: ${{ inputs.release_override || 'none' }}
+          STATUS_ISSUE: "1208"
+        run: node scripts/release/release-gate.mjs
+
   # Only the deploy job should use the github-pages environment.
   # Putting it on build creates an extra environment deployment and can
   # leave GitHub Pages stuck in deployment_queued / in_progress.
   build:
+    needs: gate
+    if: needs.gate.outputs.deploy == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -128,6 +164,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     needs: build
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

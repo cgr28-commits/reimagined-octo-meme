@@ -1,0 +1,36 @@
+name: Release process check
+
+# Release queue (owner approval 19 Dec 2026). Reports changes that reached main outside the
+# agreed process: no pull request, or merged with failing or unfinished checks. It reports on
+# #1208 only; it never blocks, reverts or deploys anything. Also marks each release as waiting
+# in the queue on its #1208 status comment.
+
+"on":
+  push:
+    branches: [main]
+  schedule:
+    # Daily: catches commits pushed by scheduled jobs with the workflow token (they start no workflow).
+    - cron: "17 5 * * *"
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  actions: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          AUDIT_MODE: ${{ github.event_name == 'schedule' && 'schedule' || 'push' }}
+          RELEASE_BRANCH: main
+          RELEASE_WORKFLOWS: deploy-pages.yml,deploy-worker.yml
+          STATUS_ISSUE: "1208"
+        run: node scripts/release/release-audit.mjs

@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+// Process audit. Flags changes that reached production outside the agreed process.
+//
+// Modes (AUDIT_MODE):
+//   push      on every push to main: checks the new first-parent commits (merged through a
+//             pull request, checks passing) and marks the release as queued in its status comment.
+//   schedule  daily: re-checks the last 26 hours of main, which also catches commits that
+//             scheduled jobs push with the workflow token (those pushes start no workflows).
+//   deploy    when a production-capable deploy workflow finishes on a branch other than main.
+//
+// Posts on the coordination issue only when there is something to report.
+import { readFileSync } from "node:fs";
+import { github } from "./github.mjs";
+import { auditCommit, auditOffBranchDeploys, short } from "./release-logic.mjs";
+import { findPullRequest, findStatusComment, partLabel, postAlert, updateStatus } from "./status-comment.mjs";
+import { parseStatus } from "./release-logic.mjs";
+
+const env = process.env;
+const gh = github();
+const mode = env.AUDIT_MODE || "push";
+const branch = env.RELEASE_BRANCH || "main";
+const issue = env.STATUS_ISSUE || "";
+const releaseWorkflows = (env.RELEASE_WORKFLOWS || "").split(",").map((name) => name.trim()).filter(Boolean);
+
+async function latestCheckRuns(sha) {
+  const all = [];
+  for (let page = 1; page <= 5; page += 1) {
+    const data = await gh.get(`/repos/{repo}/commits/${sha}/check-runs?per_page=100&page=${page}`);
+    all.push(...(data.check_runs || []));
+    if ((data.check_runs || []).length < 100) break;
+  }
+  // A re-run makes a new check run with the same name: only the latest one counts.
+  const latest = new Map();
+  for (const check of all) {
+    const prev = latest.get(check.name);
+    if (!prev || String(check.started_at) > String(prev.started_at)) latest.set(check.name, check);
+  }
+  return [...latest.values()];
+}
+
+/** First-parent commits on main, newest first, from `head` back to (not including) `stopAt` or `since`. */
+async function firstParentCommits(head, { stopAt = null, since = null, max = 30 } = {}) {
+  const commits = [];
+  let sha = head;
+  while (sha && commits.length < max) {
+    if (stopAt && sha === stopAt) break;
+    const commit = await gh.get(`/repos/{repo}/commits/${sha}`);
+    if (since && new Date(commit.commit.committer.date) < since) break;
+    commits.push({ sha: commit.sha, message: commit.commit.message, author: commit.author?.login || commit.commit.author?.name || "" });
+    sha = commit.parents?.[0]?.sha || null;
+  }
+  return commits;
+}
+
+async function auditCommits(commits) {
+  const results = [];
+  for (const commit of commits) {
+    const pr = await findPullRequest(gh, commit.sha);
+    const prChecks = pr?.headSha ? await latestCheckRuns(pr.headSha) : [];
+    results.push({ commit, pr, findings: auditCommit({ commit, pr, prChecks }) });
+  }
+  return results;
+}
+
+async function report(results) {
+  const warnings = results.flatMap((result) => result.findings.filter((finding) => finding.severity === "warning"));
+  const infos = results.flatMap((result) => result.findings.filter((finding) => finding.severity === "info"));
+  for (const finding of [...warnings, ...infos]) console.log(`${finding.severity === "warning" ? "::warning::" : ""}${finding.text}`);
+  if (!warnings.length) return;
+  await postAlert(gh, {
+    issue,
+    body: [
+      `⚠️ **Release process check (${mode})**: ${warnings.length} finding(s).`,
+      "",
+      ...warnings.map((finding) => `- ${finding.text}`),
+      "",
+      "Nothing was blocked or rolled back by this check; it reports only. Colin decides what, if anything, to do.",
+      "",
+      "_Posted by the release queue_",
+    ].join("\n"),
+  });
+}
+
+if (mode === "push") {
+  const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, "utf8"));
+  const before = /^0+$/.test(event.before || "") ? null : event.before;
+  const commits = await firstParentCommits(env.GITHUB_SHA, { stopAt: before, max: 20 });
+  const results = await auditCommits(commits);
+  await report(results);
+
+  // Mark this release as waiting in the queue (the deploy runs start a few seconds after the push).
+  await new Promise((resolve) => setTimeout(resolve, 20000));
+  const waiting = [];
+  for (const file of releaseWorkflows) {
+    const data = await gh.get(`/repos/{repo}/actions/workflows/${file}/runs?head_sha=${env.GITHUB_SHA}&per_page=5`);
+    const run = (data.workflow_runs || []).find((item) => item.status !== "completed");
+    if (run) waiting.push({ file, run });
+  }
+  const own = results.find((result) => result.commit.sha === env.GITHUB_SHA);
+  await updateStatus(gh, {
+    issue,
+    sha: env.GITHUB_SHA,
+    mutate(data) {
+      for (const { file, run } of waiting) {
+        if (!data.parts[file]) data.parts[file] = { label: partLabel(file), state: "queued", runId: run.id, at: run.created_at };
+      }
+      data.audit = { findings: (own?.findings || []).filter((finding) => finding.severity === "warning").map((finding) => finding.text) };
+    },
+  });
+} else if (mode === "schedule") {
+  const since = new Date(Date.now() - 26 * 60 * 60 * 1000);
+  const head = (await gh.get(`/repos/{repo}/branches/${branch}`)).commit.sha;
+  const commits = await firstParentCommits(head, { since, max: 50 });
+  // Merges were already checked on their own push; this pass is for commits that started no workflow.
+  // A commit pushed by a person already got its own push check (and a status comment): skip those.
+  const unaudited = [];
+  for (const commit of commits) {
+    if (await findPullRequest(gh, commit.sha)) continue;
+    const status = issue ? await findStatusComment(gh, issue, commit.sha).catch(() => null) : null;
+    if (status && parseStatus(status.body)?.audit) continue;
+    unaudited.push(commit);
+  }
+  await report(await auditCommits(unaudited));
+} else if (mode === "deploy") {
+  const run = await gh.get(`/repos/{repo}/actions/runs/${env.RUN_ID}`);
+  const findings = auditOffBranchDeploys([run], { releaseBranch: branch });
+  await report([{ commit: { sha: run.head_sha }, findings }]);
+} else {
+  console.log(`::error::Unknown AUDIT_MODE ${mode}`);
+  process.exit(1);
+}
+console.log(`Release audit (${mode}) done${mode === "push" ? ` for ${short(env.GITHUB_SHA)}` : ""}.`);
