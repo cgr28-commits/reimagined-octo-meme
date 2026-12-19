@@ -33,6 +33,12 @@ async function get(base, path, withAuth) {
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
       const res = await fetch(base + path, { redirect: "manual", headers });
+      // A passing 5xx (GitHub Pages or Cloudflare having a moment) is retried, not reported as a difference.
+      if (res.status >= 500 && attempt < 3) {
+        await res.arrayBuffer();
+        await new Promise((r) => setTimeout(r, 2000 * attempt));
+        continue;
+      }
       const type = (res.headers.get("content-type") ?? "").split(";")[0].trim();
       const location = res.headers.get("location") ?? "";
       const body = type === "text/html" && res.status === 200 ? await res.text() : (await res.arrayBuffer(), "");
