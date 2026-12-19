@@ -590,10 +590,12 @@ async function main() {
     }
   }
 
-  // ── 3h. Airport-to-airport pickups follow the airport-collection rules (review of #1244, round 2) ──────────
+  // ── 3h. Airport-to-airport pickups follow the airport-collection rules (review of #1244, rounds 2 and 3) ──────
   // Belfast International → Dublin Airport: the time asked for is the flight's landing time at Belfast International.
-  // The collection is never before the landing, and the booking keeps the landing time (the collection time is stored
-  // separately), exactly as for any other airport collection.
+  // The collection is never before the landing, and the booking keeps the landing time, as for any other airport
+  // collection. Round 3: the passenger may have a flight to catch at Dublin Airport, so the collection stays at the
+  // landing time itself, as with a normal booking, and is never moved later (the 60-minute airport wait is still
+  // reserved on top). Any later move would leave less time for that flight than the normal fare does.
   {
     const roads: SjRouteProvider = async (a, b) => {
       const miles = Math.round(straightLineMiles(a, b) * 1.3 * 10) / 10;
@@ -626,7 +628,7 @@ async function main() {
         assert.equal(res.status, 200, JSON.stringify(res.body));
         return res.body as { enquiryType?: string; offer: { priceGbp: number; pickupMs: number | null } | null; reason: string | null };
       };
-      return { env, found, rc, SECRET, preview };
+      return { env, found, rc, SECRET, preview, owner };
     };
     const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
@@ -636,21 +638,33 @@ async function main() {
     assert.ok(!early.found.offer || minutesOf(early.found.offer.pickupTime) >= 11 * 60, `never collected before the 11:00 landing (offered ${early.found.offer?.pickupTime})`);
     assert.deepEqual([early.found.offer, early.found.reason], [null, "no_fit"], "the only fit would be before the landing: no offer, normal quote only");
 
-    // An empty drive leaving Belfast International at 11:20 that may run up to an hour later: collected 20 minutes after
-    // the landing (an ordinary pickup would be moved the same way, and booked at 11:20).
+    // An empty drive leaving Belfast International at 11:20 that may run up to an hour later. The round 2 rule collected
+    // the passenger at 11:20, 20 minutes after the landing, with the 60-minute wait on top: up to 20 minutes later at
+    // Dublin Airport than a normal booking for that flight. Airport to airport the collection never moves later: no offer.
     const later = await a2a("a2a-later", 60, "11:20");
-    assert.ok(later.found.offer, `a collection after the landing is offered (got ${later.found.reason})`);
-    assert.equal(later.found.offer!.airportCollection, true, "offered as an airport collection");
-    assert.ok(minutesOf(later.found.offer!.pickupTime) >= 11 * 60, "collected at or after the landing");
-    const lc = (await verifyOffer(later.found.offer!.token, later.SECRET, NOW.getTime()) as { ok: true; claims: { type: string; rideStartMs: number; rideEndMs: number } }).claims;
+    assert.ok(!later.found.offer || later.found.offer.pickupTime === "11:00", `airport to airport, never collected after the 11:00 landing (offered ${later.found.offer?.pickupTime})`);
+    assert.deepEqual([later.found.offer, later.found.reason], [null, "no_fit"], "the only fit is after the landing: no offer, normal quote only");
+    assert.equal((await later.preview("standard")).offer, null, "the owner's preview agrees: no Smart Journey fare");
+    // The owner's own "Check an enquiry" tool follows the same rule (the shared matcher) and says why.
+    const checked = (await later.owner("POST", "/owner/smart-journey/check", { from: { ...P.bfs, airportCode: "BFS" }, to: { ...P.dub, airportCode: "DUB" }, date: DAY, time: "11:00", type: "airport_collection" })).body as { result: { matches: Array<{ pickupMs: number | null }>; screenedOut: unknown[] } };
+    assert.ok(checked.result.matches.length + checked.result.screenedOut.length > 0, "Check an enquiry looks at the drive");
+    assert.ok(checked.result.matches.every((m) => m.pickupMs === null), "and suggests no collection after the landing either");
+
+    // An empty drive leaving Belfast International at 11:00 that may run up to 90 minutes later: collected at the landing
+    // time itself, the airport wait reserved, the booking at the landing time.
+    const atLanding = await a2a("a2a-at-landing", 90, "11:00");
+    assert.ok(atLanding.found.offer, `a collection at the landing is offered (got ${atLanding.found.reason})`);
+    assert.equal(atLanding.found.offer!.airportCollection, true, "offered as an airport collection");
+    assert.deepEqual([atLanding.found.offer!.pickupTime, atLanding.found.offer!.timeChanged], ["11:00", false], "collected at the landing time itself");
+    const lc = (await verifyOffer(atLanding.found.offer!.token, atLanding.SECRET, NOW.getTime()) as { ok: true; claims: { type: string; rideStartMs: number; rideEndMs: number } }).claims;
     assert.equal(lc.type, "airport_collection");
     assert.ok((lc.rideEndMs - lc.rideStartMs) / 60_000 >= 60 + (await roads(P.bfs, P.dub)).minutes, "the reservation covers the 60-minute airport wait plus the drive");
-    const paidA2a = await decideSmartJourneyCheckout(later.env as never, { token: later.found.offer!.token, receipt: later.rc, nowMs: NOW.getTime() });
+    const paidA2a = await decideSmartJourneyCheckout(atLanding.env as never, { token: atLanding.found.offer!.token, receipt: atLanding.rc, nowMs: NOW.getTime() });
     assert.ok(paidA2a.ok, `checkout accepted (${(paidA2a as { reason?: string }).reason})`);
     const ok3h = paidA2a as Extract<typeof paidA2a, { ok: true }>;
     assert.deepEqual([ok3h.tripDate, ok3h.tripTime], [DAY, "11:00"], "the booking keeps the flight's landing time");
-    assert.equal(ok3h.fields.collectionTime, later.found.offer!.pickupTime, "the later collection time is stored separately");
-    ok(`3h. airport-to-airport (Belfast International → Dublin Airport) follows the airport-collection rules: never collected before the landing; a later collection (${later.found.offer!.pickupTime}) keeps the 11:00 landing time on the booking and reserves the airport wait`);
+    assert.equal(ok3h.fields.collectionTime, "11:00", "and the collection time is the landing time");
+    ok("3h. airport-to-airport (Belfast International → Dublin Airport) follows the airport-collection rules: never collected before the landing, and (round 3) never after it either, to protect a flight from Dublin Airport: a drive that could only collect at 11:20 gets no offer (customers, the owner's preview and Check an enquiry agree); a drive at 11:00 is offered at the 11:00 landing, keeps it on the booking and reserves the airport wait");
 
     // 3i. The owner's preview reads a journey exactly as customers are matched (review of #1244, round 3). "What would a
     // customer pay?" used the type the dashboard sent, and the dashboard sent "standard" for airport to airport. Landing

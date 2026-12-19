@@ -902,7 +902,7 @@ function DiaryView({ ownerKey, onCheckFrom }: { ownerKey: string; onCheckFrom: (
 /* ---------------------------------------------------------------- check an enquiry */
 
 /** "Not the collection time": landing vs planned and latest collection, from the owner's settings. */
-function collectionNote(time: string, settings: SmartJourneySettings | null): string {
+function collectionNote(time: string, settings: SmartJourneySettings | null, toAirport = false): string {
   const ready = settings?.airportCollectionReadyMinutes ?? 30;
   const wait = settings?.airportCollectionWaitMinutes ?? 60;
   const m = /^(\d{2}):(\d{2})$/.exec(time);
@@ -911,7 +911,10 @@ function collectionNote(time: string, settings: SmartJourneySettings | null): st
     const t = (Number(m[1]) * 60 + Number(m[2]) + add) % 1440;
     return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
   };
-  return `This is the landing time, not the collection time. Collection is planned for about ${at(ready)} (landing + ${ready} min), latest ${at(wait)}. Planning assumptions, not guarantees. Only the landing time or later is ever suggested.`;
+  const suggested = toAirport
+    ? "Airport to airport: only the landing time itself is suggested, never later, to protect an onward flight."
+    : "Only the landing time or later is ever suggested.";
+  return `This is the landing time, not the collection time. Collection is planned for about ${at(ready)} (landing + ${ready} min), latest ${at(wait)}. Planning assumptions, not guarantees. ${suggested}`;
 }
 
 function MatchCard({ m, settings }: { m: Match; settings: SmartJourneySettings | null }) {
@@ -1048,7 +1051,7 @@ function CheckView({ ownerKey, home, initialDate, settings, onSaved }: { ownerKe
         {type !== "standard" ? (
           <p className={s.reason} style={{ marginTop: -4, marginBottom: 12 }}>
             {type === "airport_collection"
-              ? collectionNote(time, settings)
+              ? collectionNote(time, settings, Boolean(airportByName(to)))
               : "Airport drop-off: the time the passenger must be collected to make the flight. Never suggested later."}
           </p>
         ) : null}

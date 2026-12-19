@@ -20,8 +20,9 @@
  * one-way journeys; standard saloon or estate; not inside the short-notice window (24 hours);
  * airport collections (every pickup at an airport, airport to airport included) only at the landing
  * time or later, and the flight's landing time is never changed (the later collection time is stored
- * separately); non-airport pickups may move earlier or later within the owner's limits; drop-offs for
- * a flight never later.
+ * separately); airport to airport, only at the landing time itself, never later, so a flight from the
+ * second airport keeps the margin a normal booking gives (round 3); non-airport pickups may move earlier
+ * or later within the owner's limits; drop-offs for a flight never later.
  *
  * Fare rules (independent review of #1244): the receipt must come from the owner's pricing as it is now; a moved
  * pickup must have the same surcharge and tolls as the time asked for; never with a return-offer link or an Empty
@@ -392,6 +393,8 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     // landing time. Airport-to-airport journeys (e.g. Belfast International → Dublin Airport) used to be matched as an
     // ordinary pickup, which could move the collection before the landing and replaced the landing time at checkout.
     // The owner's preview uses this same rule (enquiryTypeOf), so it shows what customers are offered (round 3).
+    // Airport to airport, the match keeps the collection at the landing time itself, never later (round 3), so a flight
+    // from the second airport keeps the margin a normal booking gives.
     const type: SjEnquiryType = enquiryTypeOf(fromAirport, toAirport);
     const enquiry = {
       from: { label: r.pickupAddress, point: located.pickup, airportCode: fromAirport, ...ukOnIreland(r.pickupAddress, located.pickup) },

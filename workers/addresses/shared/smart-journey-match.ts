@@ -30,7 +30,10 @@ import type { SjDiary, SjMovement } from "./smart-journey-diary";
 export type SjEnquiryType =
   /** Any journey that is not an airport collection or drop-off. Earlier or later times may be suggested. */
   | "standard"
-  /** Time = the flight's landing time. Only the same or a later collection is ever suggested. */
+  /**
+   * Time = the flight's landing time. Only the same or a later collection is ever suggested; airport to airport, only
+   * the landing time itself.
+   */
   | "airport_collection"
   /** Time = the pickup time the passenger needs to make their flight. Never later. */
   | "airport_dropoff";
@@ -127,8 +130,19 @@ export function duration(minutes: number): string {
   return `${Math.floor(minutes / 60)} h ${String(minutes % 60).padStart(2, "0")} min`;
 }
 
+/**
+ * Airport to airport: collected at one airport, taken to another, where the passenger may have a flight to catch.
+ * (Independent review of #1244, round 3.)
+ */
+function airportToAirport(e: SjEnquiry): boolean {
+  return e.type === "airport_collection" && airportOfPlace(e.to) !== null;
+}
+
 /** Allowed pickup window for the enquiry type (ms). Airport rules protect the flight. */
 function allowedWindow(e: SjEnquiry, requestedMs: number, s: SmartJourneySettings): { first: number; last: number } {
+  // Airport to airport: the collection stays at the landing time, as with a normal booking, and is never moved later.
+  // The airport wait is still reserved on top, so an onward flight keeps the same margin as with the normal fare.
+  if (airportToAirport(e)) return { first: requestedMs, last: requestedMs };
   if (e.type === "airport_collection") return { first: requestedMs, last: requestedMs + s.airportCollectionLaterMinutes * MIN };
   if (e.type === "airport_dropoff") return { first: requestedMs - s.airportDropoffEarlierMinutes * MIN, last: requestedMs };
   return { first: requestedMs - s.flexEarlierMinutes * MIN, last: requestedMs + s.flexLaterMinutes * MIN };
@@ -247,7 +261,8 @@ export async function matchSmartJourneyEnquiry(input: {
             : `not enough time: ${short} min short of the time needed${nextTime}`,
         );
       }
-      if (enquiry.type === "airport_collection") base.reasons.push("airport collection: only the landing time or later is considered");
+      if (airportToAirport(enquiry)) base.reasons.push("airport to airport: only the landing time itself is considered, never later, to protect an onward flight");
+      else if (enquiry.type === "airport_collection") base.reasons.push("airport collection: only the landing time or later is considered");
       if (enquiry.type === "airport_dropoff") base.reasons.push("airport drop-off: never later than asked, to protect the flight");
       result.matches.push(base);
       continue;
