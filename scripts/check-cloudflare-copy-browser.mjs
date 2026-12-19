@@ -121,8 +121,7 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
   const quoteBody = await quote.json();
   assert.ok(Number(quoteBody.amount) > 0, "a real fare must come back");
   await page.locator('[data-quote-results="ready"]').waitFor({ state: "attached", timeout: 30000 });
-  const shown = await page.locator('[data-quote-results="ready"]').innerText();
-  assert.match(shown, /£\s?\d/);
+  await page.waitForFunction(() => /£\s?\d/.test(document.querySelector('[data-quote-results="ready"]')?.innerText ?? ""), null, { timeout: 30000 });
   await page.screenshot({ path: `${out}/${label}-quote.png` });
   pass(`${label}: real fixed price from the live API (£${Number(quoteBody.amount).toFixed(2)}), shown to the customer`);
 
