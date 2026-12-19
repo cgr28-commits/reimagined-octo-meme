@@ -234,9 +234,14 @@ export function quoteAirportAccessCharges(input: {
   fees?: MeetGreetFeesGbp | null;
   /** Executive airport pickup: Meet & Greet is part of the fare, not an extra charge. */
   meetGreetIncluded?: boolean;
-  terminalAccessFees?: { bfsGbp: number; bhdGbp: number };
+  /** Owner Terminal Access settings; alwaysIncluded adds the charge to every Belfast visit. */
+  terminalAccessFees?: { bfsGbp: number; bhdGbp: number; alwaysIncluded?: boolean };
   visitChoices?: TerminalAccessChoices;
 }): QuotedAirportAccess {
+  // Owner switch (19 Dec 2026): no free Long Stay option, so the terminal charge is always added.
+  // Meet & Greet stays an optional pickup upgrade (terminal access is part of it).
+  // Business Class (meetGreetIncluded) already includes terminal access in its fare: never added.
+  const alwaysIncluded = input.terminalAccessFees?.alwaysIncluded === true && !input.meetGreetIncluded;
   const expressLegs: ExpressLegChargeSnapshot[] = listTerminalAccessVisits(input).map(visit => {
     const prior = input.expressLegs?.find(row => airportVisitKey(row) === airportVisitKey(visit));
     return prior ?? { ...visit, selected: false, chargedFeeGbp: 0, feeGbp: visit.airportCode === "BFS" ? DEFAULT_TERMINAL_ACCESS_FEES.bfsGbp : DEFAULT_TERMINAL_ACCESS_FEES.bhdGbp };
@@ -250,7 +255,7 @@ export function quoteAirportAccessCharges(input: {
     const option: AirportAccessChoice = pickup && input.meetGreetIncluded
       ? "meet-greet"
       : requested === "meet-greet" && pickup ? "meet-greet"
-      : requested === "express" ? "express" : "free";
+      : requested === "express" || alwaysIncluded ? "express" : "free";
     const configured = visit.airportCode === "BFS"
       ? input.terminalAccessFees?.bfsGbp : input.terminalAccessFees?.bhdGbp;
     const terminalFee = configured == null ? mandatoryTerminalFeeGbp(visit) : roundGbp(Math.max(0, configured));

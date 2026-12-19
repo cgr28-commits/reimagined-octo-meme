@@ -65,6 +65,7 @@ import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import { roundCustomerPayableGbp, roundGbp } from "../shared/gbp";
 import { postcodeFareHasPence } from "../shared/postcode-pricing";
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
+import { isTerminalAccessAlwaysIncluded } from "../shared/terminal-access-config";
 import {
   normalizeEmptyRunPriceSnapshot,
   type EmptyRunLegDirection,
@@ -245,6 +246,10 @@ type QuickQuotePricing = {
   ttlSeconds: number | null;
   /** Set when the engine price is an Empty Run special price (kept on the stored quote). */
   emptyRunSnapshot: EmptyRunPriceSnapshot | null;
+  /** Owner switch "Always include Belfast airport access charges" was on when priced. */
+  terminalAccessAlwaysIncluded: boolean;
+  /** Dashboard Terminal Access amounts used for this quote (stored on it). */
+  terminalAccessFeesGbp: { bfsGbp: number; bhdGbp: number };
 };
 
 /**
@@ -267,8 +272,8 @@ export async function createPricedQuickQuote(
 ): Promise<PricedQuickQuoteResult> {
   const priced = await priceQuickQuoteBody(body, env, meta);
   if (!priced.ok) return priced;
-  const { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot } =
-    priced.pricing;
+  const { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot,
+    terminalAccessAlwaysIncluded, terminalAccessFeesGbp } = priced.pricing;
 
   const record = await createQuickQuoteRecord(env.TRACKING_STORE, {
     // A special price is re-checked against the live diary before it is shown again or charged.
@@ -280,6 +285,9 @@ export async function createPricedQuickQuote(
       expressDropOffSelected: expressFields.expressDropOffSelected,
       expressDropOffFee: expressFields.expressDropOffFee,
       expressDropOffAirport: expressFields.expressDropOffAirport,
+      // Locks the "included" terms the customer was quoted: the booking page and checkout keep it.
+      ...(terminalAccessAlwaysIncluded && expressFields.expressDropOffSelected ? { terminalAccessIncluded: true } : {}),
+      terminalAccessFeesGbp,
     },
     quotedAmount: composed.totalGbp,
     quotedAmountLabel: formatQuickQuoteAmount(composed.totalGbp),
@@ -344,6 +352,9 @@ async function priceQuickQuoteBody(
   /** Priced by the public quote tool: charge whole pounds like it does. Owner-typed prices stay exact. */
   let wholePoundLikeQuoteTool = false;
   let emptyRunSnapshot: EmptyRunPriceSnapshot | null = null;
+  // Live owner settings (website pricing, and the Belfast airport access switch for every quote).
+  const ownerPricing = await loadOwnerPricingOrDefault(env);
+  const terminalAccessAlwaysIncluded = isTerminalAccessAlwaysIncluded(ownerPricing.terminalAccess);
 
   if (pricingSource === "owner-manual") {
     const manual = parseQuickQuoteManualTransferFare(
@@ -358,7 +369,6 @@ async function priceQuickQuoteBody(
         ? "Minibus (partner / on request)"
         : resolveVehicle(journey.vehicleChoice, journey.passengers, journey.suitcases);
   } else {
-    const ownerPricing = await loadOwnerPricingOrDefault(env);
     // Same calculation as the public quote tool (live owner settings, route,
     // surcharges, drive-to-pickup charge). Only addresses/place IDs are sent.
     const quote = await priceWithMainQuoteTool(
@@ -415,6 +425,7 @@ async function priceQuickQuoteBody(
         airportCode: journey.airportCode,
         fromAirport: journey.fromAirport,
         returnJourney: journey.returnJourney,
+        feesGbp: ownerPricing.terminalAccess,
         selected: true,
         outboundSelected: true,
         returnSelected: true,
@@ -425,6 +436,7 @@ async function priceQuickQuoteBody(
         fromAirport: journey.fromAirport,
         returnJourney: journey.returnJourney,
         fees: ownerPricing.meetGreet,
+        terminalAccessFees: ownerPricing.terminalAccess,
         meetGreetIncluded: true,
       });
       transferFareBeforeDiscount = composeWebsiteFareBreakdown({
@@ -470,11 +482,16 @@ async function priceQuickQuoteBody(
     };
   }
 
+  // Business Class already includes terminal access in its fare, so the switch never adds it there.
+  const accessAlwaysAdded = terminalAccessAlwaysIncluded && !executivePayableIncludesAccess;
   const expressSelection = resolveExpressDropOff({
     airportCode: journey.airportCode,
     fromAirport: journey.fromAirport,
     returnJourney: journey.returnJourney,
-    selected: body.expressDropOffSelected !== false,
+    // Owner switch on: the Belfast access charge is always part of the fare (no free-area choice).
+    selected: accessAlwaysAdded || body.expressDropOffSelected !== false,
+    // Dashboard amounts, never the built-in £5 / £4 (owner, 19 Dec 2026).
+    feesGbp: ownerPricing.terminalAccess,
   });
   const expressFields = toExpressDropOffPersistedFields(expressSelection);
   const composed = composeFareWithExpressDropOff({
@@ -484,7 +501,9 @@ async function priceQuickQuoteBody(
 
   return {
     ok: true,
-    pricing: { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot },
+    pricing: { journey, vehicleTypeLabel, pricingSource, discounted, expressFields, composed, ttlSeconds, emptyRunSnapshot,
+      terminalAccessAlwaysIncluded: accessAlwaysAdded,
+      terminalAccessFeesGbp: { bfsGbp: ownerPricing.terminalAccess.bfsGbp, bhdGbp: ownerPricing.terminalAccess.bhdGbp } },
   };
 }
 

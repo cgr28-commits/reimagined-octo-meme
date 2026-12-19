@@ -38,9 +38,8 @@ jobs:
         run: npm run -s check:golf-release
       - name: Build site
         env:
-          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY }}
-          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
-          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+          # Live key ONLY under this name (18 Dec 2026): older branches' staging scripts read the old names, which are deleted, so they can never copy it.
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY_LIVE }}
           GETADDRESS_DOMAIN_TOKEN: ${{ secrets.GETADDRESS_DOMAIN_TOKEN }}
           BOOKINGS_API_URL: ${{ secrets.BOOKINGS_API_URL }}
           WEB3FORMS_ACCESS_KEY: ${{ secrets.WEB3FORMS_ACCESS_KEY }}
@@ -52,8 +51,11 @@ jobs:
           GOOGLE_ADS_WHATSAPP_CLICK_CONVERSION_LABEL: ${{ secrets.GOOGLE_ADS_WHATSAPP_CLICK_CONVERSION_LABEL }}
           GOOGLE_ADS_PHONE_CLICK_CONVERSION_LABEL: ${{ secrets.GOOGLE_ADS_PHONE_CLICK_CONVERSION_LABEL }}
         run: |
-          KEY="${GOOGLE_PLACES_API_KEY:-${GOOGLE_API_KEY:-${GOOGLE_MAPS_API_KEY}}}"
+          KEY="${GOOGLE_PLACES_API_KEY:-}"
           if [ -z "$KEY" ]; then
+            # Never publish the live site without its address search key: stop here, the current site stays up.
+            echo "::error::GOOGLE_PLACES_API_KEY_LIVE is not set. Not publishing (customer address search would stop)."
+            exit 1
             echo "::warning::No Google API key secret found. Add GOOGLE_PLACES_API_KEY under Settings → Secrets and variables → Actions (repository or github-pages environment)."
           else
             echo "Google API key configured (${#KEY} characters)"

@@ -28,7 +28,6 @@ import {
 } from "../../shared/owner-pricing-config";
 import { addLongDistanceTiers, LONG_DISTANCE_TIER_MILES } from "@/lib/long-distance-pricing";
 import { AIRPORT_FIXED_COSTS_GBP } from "../../shared/airport-fixed-costs";
-import { EXPRESS_DROP_OFF_FEES_GBP } from "../../shared/express-drop-off";
 import {
   fetchOwnerPricing,
   restoreOwnerPricingDefaults,
@@ -1766,11 +1765,31 @@ export default function OwnerPricingPanel({ ownerKey, isolated = false, aboveMob
           <MoneyField label="Terminal Access — Belfast City" value={draft.terminalAccess.bhdGbp}
             onChange={(bhdGbp) => update("terminalAccess", { ...draft.terminalAccess, bhdGbp })} />
         </div>
+        <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.03] p-3" data-terminal-access-always-included>
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-white">Always include Belfast airport access charges</p>
+              <p className="mt-1 text-xs leading-relaxed text-white/60">
+                {draft.terminalAccess.alwaysIncluded === true
+                  ? "On: the Terminal Access charge above is added to every Belfast International and Belfast City pickup and drop-off (each leg of a return). Customers aren’t offered the free Long Stay area. Meet & Greet is still an optional upgrade."
+                  : "Off: customers choose the free Long Stay area or Terminal Access (+ the charge above) before paying."}
+                {" "}Dublin and Derry are unchanged. Applies to new quotes after you save pricing settings.
+              </p>
+            </div>
+            <Toggle id="terminal-access-always-included" label="Always include Belfast airport access charges"
+              checked={draft.terminalAccess.alwaysIncluded === true}
+              onChange={(alwaysIncluded) => {
+                const { alwaysIncluded: _previous, ...fees } = draft.terminalAccess;
+                void _previous;
+                update("terminalAccess", alwaysIncluded ? { ...fees, alwaysIncluded: true } : fees);
+              }} />
+          </div>
+        </div>
         <ul className="mt-3 space-y-2 text-sm text-white/80">
           {(["BFS", "BHD", "DUB", "LDY"] as const).map((code) => {
             const row = AIRPORT_FIXED_COSTS_GBP[code];
             const express =
-              code === "BFS" || code === "BHD" ? EXPRESS_DROP_OFF_FEES_GBP[code] : 0;
+              code === "BFS" ? draft.terminalAccess.bfsGbp : code === "BHD" ? draft.terminalAccess.bhdGbp : 0;
             return (
               <li key={code}>
                 <span className="font-semibold text-white">{code}</span>

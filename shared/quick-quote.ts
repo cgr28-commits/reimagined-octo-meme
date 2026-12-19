@@ -106,6 +106,17 @@ export type QuickQuoteJourney = {
   expressDropOffFee?: number;
   /** Airport the optional Express Drop-Off relates to. */
   expressDropOffAirport?: "BFS" | "BHD" | null;
+  /**
+   * Quoted while the owner's "Always include Belfast airport access charges" switch was on:
+   * the access charge is part of the fare and the customer cannot remove it (owner, 19 Dec 2026).
+   */
+  terminalAccessIncluded?: true;
+  /**
+   * Owner dashboard Terminal Access amounts when the quote was made (owner, 19 Dec 2026: the
+   * dashboard is the single source). The booking page and checkout charge these. Older quotes
+   * without it keep the built-in amounts they were quoted with.
+   */
+  terminalAccessFeesGbp?: { bfsGbp: number; bhdGbp: number };
 };
 
 export type QuickQuoteRecord = {
@@ -585,6 +596,7 @@ export function resolveQuickQuoteCheckoutAmount(
     fromAirport: record.journey.fromAirport,
     returnJourney: record.journey.returnJourney,
     selected: expressDropOffSelected,
+    feesGbp: record.journey.terminalAccessFeesGbp,
   });
   const composed = composeFareWithExpressDropOff({
     transferFareGbp,

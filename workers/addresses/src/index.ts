@@ -2812,7 +2812,8 @@ async function handlePaymentRequest(
 
     // Customer Express choice only — fee/total recomputed from journey + selection.
     // Never trust a customer-supplied amount or Express fee.
-    const customerExpressSelected = parseCustomerExpressDropOffSelected(
+    // Quoted with the owner's "always include" switch on: the access charge cannot be removed.
+    const customerExpressSelected = j.terminalAccessIncluded === true || parseCustomerExpressDropOffSelected(
       body.expressDropOffSelected ?? booking?.expressDropOffSelected,
       j.expressDropOffSelected !== false,
     );

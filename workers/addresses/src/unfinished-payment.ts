@@ -14,7 +14,7 @@ import {
   selectUnfinishedCheckouts,
 } from "../shared/unfinished-payment";
 import type { MainQuoteEnv } from "./main-quote-pricing";
-import { listRecentPendingCheckouts, patchPendingCheckout, type PendingCheckoutRecord } from "./pending-checkout-store";
+import { getPendingCheckout, listRecentPendingCheckouts, patchPendingCheckout, type PendingCheckoutRecord } from "./pending-checkout-store";
 import { createPricedQuickQuote } from "./quick-quote-handlers";
 import { trySendOwnerOperationalEmail, trySendResendOnlyCustomerEmail, type WorkerEmailEnv } from "./worker-email";
 
@@ -23,6 +23,10 @@ type Env = WorkerEmailEnv & {
   SUMUP_API_KEY?: string;
   SITE_ORIGIN?: string;
   GOOGLE_PLACES_API_KEY?: string;
+  /** "off" on preview Workers that share the live booking store (env.preview). */
+  UNFINISHED_PAYMENT_ALERTS?: string;
+  /** Email Centre ledger Durable Object: its lease is atomic across every Worker instance. */
+  EMAIL_LEDGER?: DurableObjectNamespace;
 } & NonNullable<MainQuoteEnv>;
 
 const OWNER_INBOX = "bookings@myairporttaxini.co.uk";
@@ -37,7 +41,22 @@ function hoursUntil(date?: string, time?: string, now = new Date()): number {
 }
 
 /** A link that opens a fixed price for this journey: their own quote link, or a fresh one. */
-async function resumeLink(env: Env, pending: PendingCheckoutRecord): Promise<{ url: string; priceLabel?: string }> {
+type ResumeLink = { url: string; priceLabel?: string; /** Fresh quote links only: when the held price ends. */ expiresAt?: string | null };
+
+/** Reuse a stored link only while it has this long left, so a retry never emails an expired price. */
+export const RESUME_LINK_MIN_REMAINING_MS = 30 * 60 * 1000;
+
+export function reusableResumeLink(
+  pending: Pick<PendingCheckoutRecord, "unfinishedResumeUrl" | "unfinishedResumePriceLabel" | "unfinishedResumeExpiresAt">,
+  now: Date,
+): ResumeLink | null {
+  if (!pending.unfinishedResumeUrl) return null;
+  const expires = pending.unfinishedResumeExpiresAt ? Date.parse(pending.unfinishedResumeExpiresAt) : NaN;
+  if (Number.isFinite(expires) && expires - now.getTime() < RESUME_LINK_MIN_REMAINING_MS) return null;
+  return { url: pending.unfinishedResumeUrl, priceLabel: pending.unfinishedResumePriceLabel };
+}
+
+async function resumeLink(env: Env, pending: PendingCheckoutRecord): Promise<ResumeLink> {
   const origin = site(env);
   if (pending.quickQuoteId) return { url: buildQuickQuoteCustomerUrl(pending.quickQuoteId, origin), priceLabel: `£${pending.amount}` };
   if (pending.savedQuoteToken) return { url: buildSavedQuoteCustomerUrl(pending.savedQuoteToken, origin), priceLabel: `£${pending.amount}` };
@@ -73,7 +92,7 @@ async function resumeLink(env: Env, pending: PendingCheckoutRecord): Promise<{ u
         { ...env, TRACKING_STORE: env.TRACKING_STORE },
         { createdByOwner: false },
       );
-      if (priced.ok) return { url: priced.bookingUrl, priceLabel: priced.record.quotedAmountLabel };
+      if (priced.ok) return { url: priced.bookingUrl, priceLabel: priced.record.quotedAmountLabel, expiresAt: priced.record.expiresAt };
     } catch (error) {
       console.error("Unfinished payment: quick quote failed", error instanceof Error ? error.message : error);
     }
@@ -81,36 +100,109 @@ async function resumeLink(env: Env, pending: PendingCheckoutRecord): Promise<{ u
   return { url: `${origin}/#quote` };
 }
 
-export async function processUnfinishedPayments(env: Env, now = new Date()): Promise<{ alerted: number; customersEmailed: number; errors: number }> {
+/** Overlapping cron runs: a run holds a customer's alert lease for this long while sending. */
+export const UNFINISHED_ALERT_LEASE_MS = 120 * 1000;
+
+type Lease = { acquire: (key: string, token: string) => Promise<boolean>; release: (key: string, token: string) => Promise<void> };
+
+/**
+ * Atomic lease from the EmailLedger Durable Object (one instance per checkout, so every Worker
+ * instance anywhere talks to the same single-threaded object; blockConcurrencyWhile inside).
+ * KV is NOT used for this: it is eventually consistent, so two runs could both see "unclaimed".
+ */
+function durableLease(ns: DurableObjectNamespace): Lease {
+  const call = async (key: string, action: string, body: Record<string, unknown>) =>
+    ns.get(ns.idFromName(`lease:unfinished-payment:${key}`)).fetch(`https://email-ledger/${action}`, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  return {
+    acquire: async (key, token) => {
+      const res = await call(key, "lease", { token, ttlMs: UNFINISHED_ALERT_LEASE_MS });
+      const data = (await res.json().catch(() => ({}))) as { acquired?: boolean };
+      return res.ok && data.acquired === true;
+    },
+    release: async (key, token) => {
+      await call(key, "lease-release", { token }).catch(() => null);
+    },
+  };
+}
+
+/** Swappable for tests; production uses the real senders, SumUp and pricing. */
+export type UnfinishedPaymentDeps = {
+  resumeLink?: (env: Env, pending: PendingCheckoutRecord) => Promise<ResumeLink>;
+  sendCustomer?: typeof trySendResendOnlyCustomerEmail;
+  sendOwner?: typeof trySendOwnerOperationalEmail;
+  getCheckout?: typeof getSumUpCheckout;
+  claimToken?: () => string;
+  lease?: Lease;
+};
+
+export async function processUnfinishedPayments(
+  env: Env,
+  now = new Date(),
+  deps: UnfinishedPaymentDeps = {},
+): Promise<{ alerted: number; customersEmailed: number; errors: number }> {
   const result = { alerted: 0, customersEmailed: 0, errors: 0 };
   const store = env.TRACKING_STORE;
   if (!store) return result;
+  if (String(env.UNFINISHED_PAYMENT_ALERTS ?? "").trim().toLowerCase() === "off") return result;
   const records = (await listRecentPendingCheckouts(store, { limit: 80 })).filter(
     (r) => !r.isRefundTest && (r.checkoutKind ?? "booking") === "booking",
   );
   const groups = selectUnfinishedCheckouts(records, now);
   const apiKey = env.SUMUP_API_KEY?.trim() ?? "";
 
+  const sendCustomer = deps.sendCustomer ?? trySendResendOnlyCustomerEmail;
+  const sendOwner = deps.sendOwner ?? trySendOwnerOperationalEmail;
+  const getCheckout = deps.getCheckout ?? getSumUpCheckout;
+  const lease = deps.lease ?? (env.EMAIL_LEDGER ? durableLease(env.EMAIL_LEDGER) : null);
+  if (!lease) {
+    // Without the atomic lease two runs could both send, so this job does not run at all.
+    console.error("Unfinished payment alerts skipped: EMAIL_LEDGER (atomic lease) is not bound");
+    return result;
+  }
+
   for (const { latest, attempts } of groups.slice(0, 5)) {
+    // One run at a time per customer, across every Worker instance (atomic Durable Object lease).
+    const token = (deps.claimToken ?? (() => crypto.randomUUID()))();
+    if (!(await lease.acquire(latest.checkoutId, token).catch(() => false))) continue;
+    // Inside the lease: re-read the newest record; another run may have just finished it.
+    const fresh = await getPendingCheckout(store, latest.checkoutId);
+    if (fresh?.unfinishedAlertSentAt || (fresh?.unfinishedAlertFailures ?? 0) > (latest.unfinishedAlertFailures ?? 0)) {
+      await lease.release(latest.checkoutId, token);
+      continue;
+    }
     try {
       // The payment may have gone through without our finalize yet (recovery cron handles that).
       let status: string | undefined;
       let paidAlready = false;
       if (apiKey) {
         for (const attempt of attempts.slice(0, 6)) {
-          const checkout = await getSumUpCheckout(apiKey, attempt.checkoutId).catch(() => null);
+          const checkout = await getCheckout(apiKey, attempt.checkoutId).catch(() => null);
           if (checkout && isSumUpCheckoutPaid(checkout)) paidAlready = true;
           if (attempt === latest) status = checkout ? String(checkout.status ?? "").toUpperCase() : undefined;
         }
       }
       if (paidAlready) continue;
 
-      const link = await resumeLink(env, latest);
+      // A retry reuses the link priced the first time: re-pricing costs paid Google address lookups.
+      // Only while the held price still has 30+ minutes left; otherwise price it again (at most 3 tries in all).
+      // Paying through the link re-checks expiry and availability on the server either way.
+      let link: ResumeLink | null = reusableResumeLink(latest, now);
+      if (!link) {
+        link = await (deps.resumeLink ?? resumeLink)(env, latest);
+        await patchPendingCheckout(store, latest.checkoutId, {
+          unfinishedResumeUrl: link.url,
+          unfinishedResumePriceLabel: link.priceLabel,
+          unfinishedResumeExpiresAt: link.expiresAt ?? undefined,
+        });
+      }
       const email = String(latest.booking.customerEmail ?? "").trim();
       let customerEmailed = false;
       if (isUsableEmailAddress(email)) {
         const customer = buildCustomerFinishBookingEmail({ checkout: latest, resumeUrl: link.url, priceLabel: link.priceLabel });
-        const sent = await trySendResendOnlyCustomerEmail(env, {
+        const sent = await sendCustomer(env, {
           to: email,
           subject: customer.subject,
           body: customer.text,
@@ -128,7 +220,13 @@ export async function processUnfinishedPayments(env: Env, now = new Date()): Pro
         customerEmailed,
         resumeUrl: link.url,
       });
-      const ownerSent = await trySendOwnerOperationalEmail(env, { to: OWNER_INBOX, subject: owner.subject, body: owner.body });
+      // Same provider idempotency key on every retry: Resend returns the first message instead of a second.
+      const ownerSent = await sendOwner(env, {
+        to: OWNER_INBOX,
+        subject: owner.subject,
+        body: owner.body,
+        idempotencyKey: `unfinished-payment-owner:${latest.checkoutId}`,
+      });
 
       // Mark every attempt so this customer is alerted once, even if one email failed.
       if (ownerSent.sent || customerEmailed) {
@@ -136,12 +234,30 @@ export async function processUnfinishedPayments(env: Env, now = new Date()): Pro
         for (const a of attempts) await patchPendingCheckout(store, a.checkoutId, { unfinishedAlertSentAt: stamp });
         result.alerted++;
       } else {
+        // Neither email went: record it so the next try waits an hour, and give up after a few.
+        const stamp = now.toISOString();
+        for (const a of attempts) {
+          await patchPendingCheckout(store, a.checkoutId, {
+            unfinishedAlertFailedAt: stamp,
+            unfinishedAlertFailures: (a.unfinishedAlertFailures ?? 0) + 1,
+          });
+        }
         result.errors++;
       }
       console.log(JSON.stringify({ event: "unfinished_payment_alert", attempts: attempts.length, ownerSent: ownerSent.sent, customerEmailed }));
     } catch (error) {
       result.errors++;
       console.error("Unfinished payment alert failed", error instanceof Error ? error.message : error);
+      // Count a crash as a failed try too, so it backs off instead of repeating every run.
+      const stamp = now.toISOString();
+      for (const a of attempts) {
+        await patchPendingCheckout(store, a.checkoutId, {
+          unfinishedAlertFailedAt: stamp,
+          unfinishedAlertFailures: (a.unfinishedAlertFailures ?? 0) + 1,
+        }).catch(() => null);
+      }
+    } finally {
+      await lease.release(latest.checkoutId, token);
     }
   }
   return result;
