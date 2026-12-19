@@ -8,6 +8,7 @@ import { listUpcomingPaidBookings } from "./paid-booking-store";
 import { findTrackingJobsByPaymentReference } from "./tracking-store";
 import { listReservationsForMonitoring, manualClaimWindow, reservationsMode, type ReservationsEnv } from "./booking-reservations-wiring";
 import { manualCommitments } from "./reservations-activation-handlers";
+import { paidBookingJobsForLedger } from "./booking-protection-paths";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { createOwnerDriverCheck, identityOfTrackingJob } from "./owner-driver-identity";
 import { offersAllowedHere, offersSwitch, type SjOffersEnv } from "./smart-journey-offers";
@@ -65,6 +66,12 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
         acceptedDrivers.set(`${b.paymentReference}:${j.journeyLeg === "return" ? "return" : "outbound"}`, j.assignedDriverName.trim());
     }
   }
+  // Jobs the owner marked paid in Booking jobs have no paid booking record. Their time is in the ledger under the
+  // job's own reference (booking-protection-paths.ts), so they are checked like any booking rather than their
+  // entries being reported as reservations for an unknown payment. Their entries stay on the owner whoever drives
+  // them (driver changes are not followed for these jobs), so no accepted driver is looked up for them.
+  const day = (offset: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(nowMs + offset * 86_400_000));
+  const paidJobs = await paidBookingJobsForLedger(store, { fromYmd: day(-1), toYmd: day(180) }).catch(() => []);
   const manual: NonNullable<SelfCheckInputs["manual"]> = [];
   for (const c of await manualCommitments(store, new Date(nowMs)).catch(() => [])) {
     const startMs = parseLondonLocalDateTime(c.date, c.time)?.getTime();
@@ -77,7 +84,7 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
     mode: reservationsMode(env),
     expectedMode: String(env.SMART_JOURNEY_EXPECTED_MODE ?? "").trim() || "shadow",
     offers: { enabled: Boolean(switchState.enabled), allowed: offersAllowedHere(env) },
-    bookings: bookings as unknown as SelfCheckBooking[],
+    bookings: [...(bookings as unknown as SelfCheckBooking[]), ...(paidJobs as SelfCheckBooking[])],
     ledger: listed.reservations as never,
     acceptedDrivers,
   };
