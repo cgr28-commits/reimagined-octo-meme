@@ -66,7 +66,7 @@ async function main() {
     airportCode: "BFS",
     fromAirport: true,
     pickupAddress: "Belfast International Airport",
-    dropoffAddress: "660 Knocknagoney Park, Belfast BT4 2PW",
+    dropoffAddress: "66 Example Park, Belfast BT4 9ZZ",
     returnJourney: false,
     outboundDate: "2026-08-30",
     outboundTime: "12:37",

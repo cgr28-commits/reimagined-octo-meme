@@ -386,7 +386,7 @@ check("L4. Secure token generation + URL never contains fare", () => {
 
 check("L4b. WhatsApp message says personal quote (not private quote)", () => {
   const message = buildPersonalQuoteWhatsAppMessage({
-    customerName: "Justine Smith",
+    customerName: "Jordan Sample",
     agreedAmount: 50,
     pickupLabel: "Belfast City Hall",
     dropoffLabel: "Belfast International Airport",
