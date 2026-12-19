@@ -13,6 +13,7 @@
 import { DEFAULT_EVENTS_FEED_URL, EVENTS_AUTOMATION_DEFAULTS, buildChangePlan, dedupeCandidates, parseEventsFeed, type VerifiedEvent } from "../shared/events-automation";
 import { verifyOne } from "../workers/addresses/src/events-automation";
 
+async function main() {
 const ownerKey = process.env.OWNER_KEY ?? "";
 const api = (process.env.API_BASE ?? "https://reimagined-octo-meme.cgr28.workers.dev").replace(/\/$/, "");
 if (!ownerKey) throw new Error("OWNER_KEY is required (read-only GET of the live events)");
@@ -59,3 +60,9 @@ for (const r of reviews) line(`- ${r.city} · ${r.title}`);
 line(`\n## Not published: could not be confirmed on an official page (${notChecked.length})`);
 for (const n of notChecked) line(`- ${n}`);
 line(`\nUnchanged: ${plan.filter((p) => p.kind === "unchanged").length}. Fares, pickup points and high-demand percentages are never touched.`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
