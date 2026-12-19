@@ -267,6 +267,8 @@ function BookQuoteInner() {
       fromAirport: journey.fromAirport,
       returnJourney: journey.returnJourney,
       selected: expressDropOffSelected,
+      // Amounts stored on the quote from the owner dashboard (same as checkout charges).
+      feesGbp: journey.terminalAccessFeesGbp,
     });
   }, [journey, expressDropOffSelected]);
 
@@ -603,6 +605,7 @@ function BookQuoteInner() {
                 expressSelection.airportCode,
                 expressDropOffSelected,
                 expressSelection.service ?? "drop-off",
+                expressSelection.legs[0]?.feeIfSelectedGbp,
               )}
             </p>
           </div>
@@ -629,6 +632,7 @@ function BookQuoteInner() {
           editing={expressEditing}
           onEditingChange={setExpressEditing}
           airportCode={expressSelection.airportCode}
+          feeGbp={expressSelection.legs[0]?.feeIfSelectedGbp}
           service={expressSelection.service ?? "drop-off"}
           allowFreeAlternative={expressOptional}
           selected={expressDropOffSelected}
