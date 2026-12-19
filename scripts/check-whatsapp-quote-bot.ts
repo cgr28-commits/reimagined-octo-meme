@@ -1275,7 +1275,7 @@ assert.equal(detectWhatsAppIntent("BT9 6AA to Belfast International Friday 5am")
     bookingUrl: "https://example.test/d",
     journey: { airportCode: "DUB", fromAirport: true, returnJourney: false },
   });
-  for (const re of [/Fixed price/i, /Pre-booked driver/i, /60 minutes/, /24 hours before pickup/, /\*5% off\*/, /\*£237\.50\* \(was £250\)/, /example\.test\/d/]) {
+  for (const re of [/Fixed price/i, /Pre-booked driver/i, /60 minutes/, /24 hours before collection/, /\*5% off\*/, /\*£237\.50\* \(was £250\)/, /example\.test\/d/]) {
     assert.match(offer, re);
   }
   // Second time: no second discount — explain what's included instead.
@@ -1288,12 +1288,14 @@ assert.equal(detectWhatsAppIntent("BT9 6AA to Belfast International Friday 5am")
   assert.doesNotMatch(d.reply, /high.spec/i);
   assert.doesNotMatch(d.reply, /discount|£/);
   // Benefits shown with the price; waiting time only for this journey's pickup.
+  // Wording from shared/quote-benefits.ts (owner, 19 Dec 2026); `now` keeps the 24-hour window open.
   const priced = buildWhatsAppQuoteReply({
     amountLabel: "£250",
     bookingUrl: "https://example.test/q",
     journey: quoted.draft,
+    now,
   });
-  for (const re of [/Fixed price/, /Pre-booked driver/, /monitor your flight/, /60 minutes/, /24 hours before pickup for a full refund/]) {
+  for (const re of [/Fixed price/, /Pre-booked driver/, /Flight monitoring/, /60 minutes/, /Free cancellation up to 24 hours before collection/]) {
     assert.match(priced, re, "benefits shown with the price");
   }
   assert.doesNotMatch(priced, /10 minutes/, "airport pickup: no 10-minute line");

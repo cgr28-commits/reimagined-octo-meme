@@ -5,7 +5,8 @@
  * WhatsApp's 24-hour customer service window (so it is a free reply).
  */
 
-import { whatsAppPickupWaiting, type WhatsAppQuoteDraft } from "../shared/whatsapp-quote-bot";
+import { formatQuoteBenefitLines, quoteBenefitsForQuotedJourney } from "../shared/quote-benefits";
+import type { WhatsAppBenefitsJourney } from "../shared/whatsapp-quote-bot";
 
 export type WhatsAppFollowUp = {
   phone: string;
@@ -111,11 +112,29 @@ export function isWhatsAppFollowUpOptOut(text: string): boolean {
   );
 }
 
-export function buildWhatsAppFollowUpText(record: WhatsAppFollowUp): string {
+/** Airport inclusions in the quoted fare (terminal access, Dublin parking and tolls, Meet & Greet). */
+const FARE_INCLUSION_IDS = new Set(["meet-greet", "terminal-access", "dublin-airport", "derry-airport", "tolls"]);
+
+/**
+ * The plain reminder. Given the stored quotation's journey, it repeats the airport inclusions that
+ * are in the fare (worked out again when the reminder is sent, by shared/quote-benefits.ts).
+ */
+export function buildWhatsAppFollowUpText(
+  record: WhatsAppFollowUp,
+  options: { journey?: WhatsAppBenefitsJourney | null; now?: Date } = {},
+): string {
   const hi = record.name?.trim() ? `Hi ${record.name.trim().split(/\s+/)[0]}` : "Hi";
   const journey = record.journeyLabel ? ` for ${record.journeyLabel}` : "";
+  const inclusions = options.journey
+    ? formatQuoteBenefitLines(
+        quoteBenefitsForQuotedJourney(options.journey, options.now).benefits.filter((benefit) =>
+          FARE_INCLUSION_IDS.has(benefit.id),
+        ),
+      )
+    : [];
   return (
     `${hi}, just checking in on your quote${journey}: *${record.amountLabel}* fixed price.\n\n` +
+    (inclusions.length ? `${inclusions.join("\n")}\n\n` : "") +
     `It only takes a couple of minutes to book and pay securely here:\n${record.bookingUrl}\n\n` +
     `Any questions (luggage, child seats, flight delays), just reply here and I'll help.`
   );
@@ -130,27 +149,34 @@ export function buildWhatsAppFollowUpDiscountText(
     previousAmountLabel?: string;
     optionalExpressFeeLabel?: string | null;
     /** The quoted journey: decides which waiting time is mentioned. */
-    journey?: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney">;
+    journey?: WhatsAppBenefitsJourney;
     /** How long the new link lasts (24, or 2 for pickups under 24 hours away). */
     linkHours?: number;
+    /** For tests: when the message is written (decides whether free cancellation is still open). */
+    now?: Date;
   },
 ): string {
   const hi = record.name?.trim() ? `Hi ${record.name.trim().split(/\s+/)[0]}` : "Hi";
   const journey = record.journeyLabel ? ` for ${record.journeyLabel}` : "";
   const was = offer.previousAmountLabel ? ` (was ${offer.previousAmountLabel})` : "";
-  const waiting = whatsAppPickupWaiting(offer.journey ?? {});
+  // Same facts as the "What's included" list (shared/quote-benefits.ts), written as a sentence.
+  const facts = quoteBenefitsForQuotedJourney(offer.journey ?? {}, offer.now);
   const waitingText =
-    waiting === "airport"
-      ? "flight monitoring with up to 60 minutes' waiting at the airport"
-      : waiting === "address"
-        ? "10 minutes' complimentary waiting at pickup"
-        : "flight monitoring with up to 60 minutes' waiting at the airport, 10 minutes' waiting at your address pickup";
+    facts.waiting === "airport"
+      ? "flight monitoring with up to 60 minutes' waiting from landing"
+      : facts.waiting === "address"
+        ? "10 minutes' complimentary waiting at your pickup address"
+        : facts.waiting === "both"
+          ? "flight monitoring with up to 60 minutes' waiting from landing at the airport, 10 minutes' waiting at your address pickup"
+          : "up to 60 minutes' waiting from landing on airport collections, 10 minutes at other pickups";
   const hours = offer.linkHours ?? 24;
   return (
     `${hi}, just checking in on your quote${journey}.\n\n` +
     `If you're happy to book now, I can give you *5% off* — your new price is *${offer.amountLabel}*${was} 🎉\n\n` +
-    `That includes a fixed price, a pre-booked driver, ${waitingText} ` +
-    `and free cancellation up to 24 hours before pickup.\n\n` +
+    `That includes a fixed price, a pre-booked driver` +
+    (facts.freeCancellationAvailable
+      ? `, ${waitingText} and free cancellation up to 24 hours before pickup.\n\n`
+      : ` and ${waitingText}.\n\n`) +
     `Book here (link valid for ${hours} hour${hours === 1 ? "" : "s"}):\n${offer.bookingUrl}`
   );
 }
