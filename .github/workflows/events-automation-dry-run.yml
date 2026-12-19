@@ -1,0 +1,28 @@
+# Events automation DRY RUN (Colin, 19 Dec 2026): shows what the weekly update would publish, update or
+# hide. Reads the live events with a GET only and writes nothing. Run on demand.
+name: Events automation dry run (writes nothing)
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Dry run
+        env:
+          OWNER_KEY: ${{ secrets.OWNER_ACCESS_KEY }}
+        run: |
+          set -o pipefail
+          npx tsx scripts/events-automation-dry-run.ts | tee dry-run.md
+          cat dry-run.md >> "$GITHUB_STEP_SUMMARY"
