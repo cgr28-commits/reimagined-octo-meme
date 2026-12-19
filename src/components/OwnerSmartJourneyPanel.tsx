@@ -10,7 +10,7 @@
  * NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD=1.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { getServedAirport } from "../../shared/served-airports";
+import { getServedAirport, matchServedAirportCode } from "../../shared/served-airports";
 import { fetchWorkerAddressDetails, fetchWorkerAddressSuggestions, type WorkerAddressSuggestion } from "@/lib/addresses-api";
 import {
   smartJourneyApi,
@@ -231,6 +231,19 @@ const AIRPORT_PICKS = ["BFS", "BHD", "DUB", "LDY"] as const;
 function airportPlace(code: string): SjStoredPlace | null {
   const a = getServedAirport(code);
   return a ? { label: a.label, lat: a.lat, lng: a.lng, airportCode: a.code } : null;
+}
+
+/** A chosen place's airport: picked as an airport, or named by its address (as customer offers read addresses). */
+function airportByName(p: SjStoredPlace | null): string | null {
+  return p ? (p.airportCode ?? matchServedAirportCode(p.label)) : null;
+}
+
+/**
+ * The kind of journey, by the rule customer offers use: a pickup at an airport is an airport collection (its time is
+ * the flight's landing time), airport to airport included; otherwise a drop-off at an airport is an airport drop-off.
+ */
+function journeyType(pickupAirport: string | null | undefined, dropoffAirport: string | null | undefined): SjEnquiryType {
+  return pickupAirport ? "airport_collection" : dropoffAirport ? "airport_dropoff" : "standard";
 }
 
 function PlacePicker({
@@ -889,7 +902,7 @@ function DiaryView({ ownerKey, onCheckFrom }: { ownerKey: string; onCheckFrom: (
 /* ---------------------------------------------------------------- check an enquiry */
 
 /** "Not the collection time": landing vs planned and latest collection, from the owner's settings. */
-function collectionNote(time: string, settings: SmartJourneySettings | null): string {
+function collectionNote(time: string, settings: SmartJourneySettings | null, toAirport = false): string {
   const ready = settings?.airportCollectionReadyMinutes ?? 30;
   const wait = settings?.airportCollectionWaitMinutes ?? 60;
   const m = /^(\d{2}):(\d{2})$/.exec(time);
@@ -898,7 +911,10 @@ function collectionNote(time: string, settings: SmartJourneySettings | null): st
     const t = (Number(m[1]) * 60 + Number(m[2]) + add) % 1440;
     return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
   };
-  return `This is the landing time, not the collection time. Collection is planned for about ${at(ready)} (landing + ${ready} min), latest ${at(wait)}. Planning assumptions, not guarantees. Only the landing time or later is ever suggested.`;
+  const suggested = toAirport
+    ? "Airport to airport: only the landing time itself is suggested, never later, to protect an onward flight."
+    : "Only the landing time or later is ever suggested.";
+  return `This is the landing time, not the collection time. Collection is planned for about ${at(ready)} (landing + ${ready} min), latest ${at(wait)}. Planning assumptions, not guarantees. ${suggested}`;
 }
 
 function MatchCard({ m, settings }: { m: Match; settings: SmartJourneySettings | null }) {
@@ -974,10 +990,8 @@ function CheckView({ ownerKey, home, initialDate, settings, onSaved }: { ownerKe
 
   useEffect(() => setDate(initialDate), [initialDate]);
   useEffect(() => {
-    // Airport type follows the places chosen.
-    if (from?.airportCode && !to?.airportCode) setType("airport_collection");
-    else if (to?.airportCode && !from?.airportCode) setType("airport_dropoff");
-    else setType("standard");
+    // Airport type follows the places chosen, by the customer-offer rule: airport to airport is an airport collection.
+    setType(journeyType(from?.airportCode, to?.airportCode));
   }, [from?.airportCode, to?.airportCode]);
 
   const enquiry = (): SjEnquiryInput | null => (from && to ? { from, to, date, time, type, ...(label.trim() ? { label: label.trim() } : {}) } : null);
@@ -1037,7 +1051,7 @@ function CheckView({ ownerKey, home, initialDate, settings, onSaved }: { ownerKe
         {type !== "standard" ? (
           <p className={s.reason} style={{ marginTop: -4, marginBottom: 12 }}>
             {type === "airport_collection"
-              ? collectionNote(time, settings)
+              ? collectionNote(time, settings, Boolean(airportByName(to)))
               : "Airport drop-off: the time the passenger must be collected to make the flight. Never suggested later."}
           </p>
         ) : null}
@@ -1945,7 +1959,8 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
   const [result, setResult] = useState<SjPricingPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const type: SjEnquiryType = from?.airportCode && !to?.airportCode ? "airport_collection" : to?.airportCode && !from?.airportCode ? "airport_dropoff" : "standard";
+  // Labels the time. The Worker ignores the type sent and works it out itself, by the same rule as for customers.
+  const type = journeyType(airportByName(from), airportByName(to));
 
   const run = async () => {
     if (!from || !to) return setError("Choose where the passenger starts and finishes.");
