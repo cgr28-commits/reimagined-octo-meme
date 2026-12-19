@@ -3,7 +3,6 @@
  * Normalize-on-read. No destructive migration of existing bookings.
  */
 
-import { readQuoteRecords } from "./quote-monitoring";
 import {
   applySignedOffCustomerSmartOpsFlags,
   customerSmartOpsFlagsMatchSignedOff,
@@ -98,10 +97,19 @@ export async function saveSmartOpsState(
   return normalized;
 }
 
-/** The newest records, then any in the old shared list, which is only read now and never rewritten. */
+export async function appendSmartShadowRecord(
+  store: KVNamespace,
+  record: SmartShadowRecord,
+): Promise<void> {
+  const raw = await store.get(SHADOW_KEY, "json");
+  const current = Array.isArray(raw) ? (raw as SmartShadowRecord[]) : [];
+  const next = [record, ...current].slice(0, MAX_SHADOW);
+  await store.put(SHADOW_KEY, JSON.stringify(next), { expirationTtl: TTL });
+}
+
 export async function listSmartShadowRecords(store: KVNamespace): Promise<SmartShadowRecord[]> {
-  const [{ records }, old] = await Promise.all([readQuoteRecords(store), store.get(SHADOW_KEY, "json")]);
-  return [...records.map(({ id: _id, ...record }) => record), ...(Array.isArray(old) ? (old as SmartShadowRecord[]) : [])].slice(0, MAX_SHADOW);
+  const raw = await store.get(SHADOW_KEY, "json");
+  return Array.isArray(raw) ? (raw as SmartShadowRecord[]) : [];
 }
 
 /**

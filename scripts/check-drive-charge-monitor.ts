@@ -60,7 +60,7 @@ savePricing();
 const ORIGIN = "https://www.myairporttaxini.co.uk";
 const env: Record<string, unknown> = {
   TRACKING_STORE: kv, GOOGLE_PLACES_API_KEY: "t", QUOTE_RECEIPT_SECRET: "isolated-receipt-secret", OWNER_ACCESS_KEY: "owner-key-123456", DRIVER_ACCESS_KEY: "driver-key-123456",
-  SUMUP_API_KEY: "mock", SUMUP_MERCHANT_CODE: "mock", PUBLIC_SITE_ORIGIN: ORIGIN, DRIVE_CHARGE_MONITOR_ENABLED: "1", QUOTE_MONITORING_ENABLED: "1",
+  SUMUP_API_KEY: "mock", SUMUP_MERCHANT_CODE: "mock", PUBLIC_SITE_ORIGIN: ORIGIN, DRIVE_CHARGE_MONITOR_ENABLED: "1",
 };
 let background: Promise<unknown>[] = [];
 const ctx = { waitUntil: (p: Promise<unknown>) => { background.push(p); }, passThroughOnException() {} } as unknown as ExecutionContext;
@@ -138,8 +138,7 @@ async function main() {
       assert.deepEqual(await readDriveChargeMisses(env as never), { status: "off" });
     }
     env.DRIVE_CHARGE_MONITOR_ENABLED = "1";
-    assert.equal(background.length, 4, "each price's own watch-only record, and nothing from the counter");
-    await settle();
+    assert.equal(background.length, 0);
     assert.equal(misses().length + reads, 0);
   });
 
@@ -147,12 +146,11 @@ async function main() {
   await check("a failed measurement is counted once, in the background, and the answer is the same as with it off", async () => {
     env.DRIVE_CHARGE_MONITOR_ENABLED = "0";
     without = (await quote("armagh", "dub")).q.amount;
-    await settle();
     env.DRIVE_CHARGE_MONITOR_ENABLED = "1";
     const { q } = await quote("armagh", "dub");
     assert.equal(q.amount, without);
     assert.ok(!/drive-charge|routing_failed|missing_point/.test(JSON.stringify(q)), "nothing about it in the answer");
-    assert.equal(background.length, 2, "the price's watch-only record and the count");
+    assert.equal(background.length, 1);
     await settle();
     await quote("belfast", "armagh", {}, true);
     await settle();

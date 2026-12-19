@@ -62,12 +62,12 @@ import {
 } from "../shared/customer-smart-availability";
 import { getBookingSettings } from "./booking-settings-store";
 import {
+  appendSmartShadowRecord,
   getSmartOpsState,
   listSmartShadowRecords,
   reassessSmartReturnsForCancelledParent,
   saveSmartOpsState,
 } from "./smart-ops-store";
-import { monitorPublicQuote, sampleSmartReturn, type SmartReturnBasis } from "./quote-monitoring";
 
 export type SmartOpsEnv = DriverAuthEnv & {
   TRACKING_STORE: KVNamespace;
@@ -761,59 +761,46 @@ export async function handleOwnerSmartOpsCalendar(request: Request, env: SmartOp
   };
 }
 
-/**
- * Public website prices only: the caller passes the request's own ExecutionContext. Returns at once.
- * Fail-open: shadow must never break the live quote.
- */
-export function recordQuoteShadowSafely(input: {
-  store: KVNamespace;
-  ctx: Pick<ExecutionContext, "waitUntil">;
-  /** The Worker's signing secret. Only used to give a journey the same code on every copy of the Worker; never stored. */
-  secret?: string;
+export async function recordQuoteShadowSafely(input: {
+  store?: KVNamespace;
   requested: {
     pickupLabel: string;
     dropoffLabel: string;
     tripDate: string;
     tripTime: string;
-    /** A return is sampled separately from a one-way. Only its outward leg is evaluated. */
-    returnDate?: string;
-    returnTime?: string;
     vehicle?: string | null;
     airportCode?: string | null;
     isFromAirport?: boolean | null;
     durationMinutes?: number;
   };
-  /** The price the customer was shown: for a return, the whole trip. */
-  liveAmountGbp: number;
-  /** The like-for-like fare for Smart Return (smartReturnBasis in quote-monitoring.ts), or null: not evaluated. */
-  smartReturnBasis: SmartReturnBasis | null;
-}): void {
-  const { store, requested } = input;
-  monitorPublicQuote(store, input.ctx, requested, async () => {
-    const state = await getSmartOpsState(store);
-    const settings = await getBookingSettings(store);
-    const requestedDate = requested.tripDate || londonYmd();
-    const { occupied, parents } = await loadOccupied(store, {
+  liveQuoted: boolean;
+  liveAmountGbp?: number;
+}): Promise<void> {
+  if (!input.store) return;
+  try {
+    const state = await getSmartOpsState(input.store);
+    if (!state.config.flags.shadowMode) return;
+    const settings = await getBookingSettings(input.store);
+    const requestedDate = input.requested.tripDate || londonYmd();
+    const { occupied, parents } = await loadOccupied(input.store, {
       fromYmd: addDaysYmd(requestedDate, -3),
       toYmd: addDaysYmd(requestedDate, 3),
     });
-    // Smart Return never sees the price shown: only a like-for-like Saloon journey fare, or nothing.
-    return sampleSmartReturn(
-      evaluateSmartOpsShadow({
-        requested,
-        occupied,
-        parents,
-        rules: state.rules,
-        exceptions: state.exceptions,
-        legacyPeriods: settings.unavailablePeriods,
-        config: state.config,
-        liveQuoted: true,
-        liveAmountGbp: input.liveAmountGbp,
-        normalJourneyFareGbp: input.smartReturnBasis?.journeyFareGbp ?? 0,
-        // Only Saloon fares are compared now, but the dashboard's Estate supplement is never replaced by a default (owner rule, 3 Dec 2026).
-        estatePremiumGbp: await configuredEstatePremiumGbp(store),
-      }),
-      input.smartReturnBasis,
-    );
-  }, Date.now(), input.secret);
+    const record = evaluateSmartOpsShadow({
+      requested: input.requested,
+      occupied,
+      parents,
+      rules: state.rules,
+      exceptions: state.exceptions,
+      legacyPeriods: settings.unavailablePeriods,
+      config: state.config,
+      liveQuoted: input.liveQuoted,
+      liveAmountGbp: input.liveAmountGbp,
+      normalJourneyFareGbp: input.liveAmountGbp,
+      estatePremiumGbp: await configuredEstatePremiumGbp(input.store),
+    });
+    await appendSmartShadowRecord(input.store, record);
+  } catch {
+    // Fail-open: shadow must never break the live quote.
+  }
 }

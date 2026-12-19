@@ -1170,17 +1170,14 @@ export default function OwnerSmartAvailabilityPanel({ ownerKey }: OwnerSmartAvai
           Shadow log
         </summary>
         <p className="mt-2 text-xs text-white/45">
-          A sample of website prices: the first vehicle priced and the outward leg of a journey asked for. It does not
-          show that every journey was covered, and it is never evidence for a discount. Smart Return is only worked out
-          for a one-way Saloon fare; any other entry says “not evaluated”. New entries keep districts, date, time and
-          vehicle only, for 14 days. Entries from before 16 December hold full place names.
+          Route fingerprints only — no customer names, phones or addresses beyond the quote labels
+          already used for the journey.
         </p>
         <ul className="mt-3 space-y-2 text-xs text-white/70">
           {shadow.slice(0, 12).map((item) => (
             <li key={`${item.at}-${item.fingerprint}`} className="rounded-lg border border-white/10 px-3 py-2">
               {item.at.slice(0, 16)} · live {item.liveQuoted ? "quoted" : "no"} ·{" "}
-              {item.availability.reason} ·{" "}
-              {item.smartReturn.reason === "SMART_RETURN_NOT_EVALUATED" ? "Smart Return not evaluated" : `return ${item.smartReturn.reason}`}
+              {item.availability.reason} · return {item.smartReturn.reason}
             </li>
           ))}
           {shadow.length === 0 ? <li>No shadow samples yet.</li> : null}
