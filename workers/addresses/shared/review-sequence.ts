@@ -1,0 +1,1059 @@
+/**
+ * Google review sequence (owner brief, 19 Dec 2026): rules shared by the Worker, the Owner
+ * Dashboard and the checks. Pure functions only: no storage, no network, no clock of their own.
+ *
+ * One sequence per booking, after its final journey: up to three requests (initial request, first
+ * reminder, final reminder), one channel per stage, sent only inside the owner's UK sending hours.
+ * Everything defaults to today's behaviour: `engine: "legacy"` keeps the existing single request,
+ * and both reminders are off until the owner switches them on.
+ *
+ * Rules that live in code and must not be weakened:
+ *  - every eligible customer is treated the same. Nothing here looks at how a journey went;
+ *  - no reward is offered and no star rating is asked for (reviewWordingProblems);
+ *  - a tracked click is a click. It is never counted or shown as a review.
+ */
+import { parseLondonLocalDateTime, todayLondonDate, nowLondonTime, wallClockMinutes } from "./uk-time";
+
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
+
+export type ReviewChannel = "email" | "whatsapp";
+export type ReviewStageNo = 1 | 2 | 3;
+export const REVIEW_STAGE_NUMBERS: readonly ReviewStageNo[] = [1, 2, 3];
+export const REVIEW_STAGE_LABELS: Record<ReviewStageNo, string> = {
+  1: "Initial request",
+  2: "First reminder",
+  3: "Final reminder",
+};
+
+export type ReviewStageSettings = {
+  enabled: boolean;
+  channel: ReviewChannel;
+  /** Hours after the final journey is completed. */
+  delayHours: number;
+};
+
+export type ReviewEmailWording = {
+  subject: string;
+  heading: string;
+  /** Paragraphs separated by a blank line. `{First Name}` is the only placeholder. */
+  message: string;
+  button: string;
+  closing: string;
+};
+
+export type ReviewSequenceSettings = {
+  /** "legacy" = today's single request (default). "sequence" = the staged sequence. */
+  engine: "legacy" | "sequence";
+  /** When `engine` last changed. Journeys completed before it stay with the other sender. */
+  engineSince: string | null;
+  stages: Record<ReviewStageNo, ReviewStageSettings>;
+  /** A WhatsApp stage that cannot go by WhatsApp goes by email instead, where permitted. */
+  whatsappEmailFallback: boolean;
+  /** No new sequence for the same customer within this many days of their last one. 0 = off. */
+  cooldownDays: number;
+  /** UK local sending hours, "HH:mm". Messages due outside them wait for the next start. */
+  sendFrom: string;
+  sendUntil: string;
+  /** Cost of one delivered WhatsApp reminder, in pounds. Used for the spend estimate only. */
+  whatsappCostGbp: number;
+  /**
+   * The opt-out line on the website booking forms (owner chose the "soft opt-in", 19 Dec 2026),
+   * with its privacy policy paragraph. Reminders only go to customers who were shown the line.
+   */
+  bookingNotice: { enabled: boolean; since: string | null };
+  wording: { email: Record<ReviewStageNo, ReviewEmailWording> };
+  updatedAt: string | null;
+};
+
+/** Sequence settings joined with the existing Post-journey switches they share. */
+export type EffectiveReviewSettings = ReviewSequenceSettings & {
+  /** Existing master switch (Post-journey requests → Google review requests). */
+  masterEnabled: boolean;
+  /** Saved Google "write a review" link. Empty = not configured. */
+  reviewUrl: string;
+};
+
+export const REVIEW_SEQUENCE_SETTINGS_KEY = "review:sequence:settings";
+
+export const REVIEW_LIMITS = {
+  stage1MaxHours: 72,
+  stage2MinHours: 24,
+  stage2MaxHours: 14 * 24,
+  stage3MinHours: 48,
+  stage3MaxHours: 30 * 24,
+  /** Each reminder is at least this long after the stage before it. */
+  minGapBetweenStagesHours: 24,
+  cooldownMaxDays: 730,
+  subjectMax: 120,
+  headingMax: 60,
+  messageMax: 1200,
+  buttonMax: 40,
+  closingMax: 220,
+} as const;
+
+/** The owner's wording from the brief (19 Dec 2026). The star on the button is left off on purpose. */
+export function defaultReviewWording(): ReviewSequenceSettings["wording"] {
+  return {
+    email: {
+      1: {
+        subject: "Thank you for travelling with My Airport Taxi NI 💚",
+        heading: "How was your journey?",
+        message: [
+          "Hi {First Name},",
+          "Thank you for choosing My Airport Taxi NI. We hope you enjoyed your journey and everything went smoothly.",
+          "As a small local business, your feedback means a great deal to us and helps other customers book with confidence.",
+          "If you have a spare minute, we’d really appreciate an honest Google review.",
+        ].join("\n\n"),
+        button: "Leave a Google Review",
+        closing: "Thank you again for supporting a local business.",
+      },
+      // Used when the first reminder goes by email (the WhatsApp fallback, or the owner's choice).
+      2: {
+        subject: "Thank you again from My Airport Taxi NI",
+        heading: "How was your journey?",
+        message: [
+          "Hi {First Name},",
+          "Thank you again for travelling with My Airport Taxi NI.",
+          "If you have a spare minute, we’d really appreciate an honest Google review. As a small local business, every review makes a difference.",
+        ].join("\n\n"),
+        button: "Leave a Google Review",
+        closing: "If you’ve already left one, thank you!",
+      },
+      3: {
+        subject: "A little favour from My Airport Taxi NI",
+        heading: "A little favour",
+        message: [
+          "Hi {First Name},",
+          "Just a final little reminder from us.",
+          "If you haven’t already had the opportunity, we’d really appreciate your feedback about your recent journey.",
+          "Your review helps us improve our service and supports a small, independent Northern Ireland business.",
+        ].join("\n\n"),
+        button: "Leave a Google Review",
+        closing: "If you’ve already left a review, thank you so much. We really appreciate your support.",
+      },
+    },
+  };
+}
+
+export function defaultReviewSequenceSettings(): ReviewSequenceSettings {
+  return {
+    engine: "legacy",
+    engineSince: null,
+    stages: {
+      1: { enabled: true, channel: "email", delayHours: 2 },
+      2: { enabled: false, channel: "whatsapp", delayHours: 72 },
+      3: { enabled: false, channel: "email", delayHours: 168 },
+    },
+    whatsappEmailFallback: true,
+    cooldownDays: 90,
+    sendFrom: "09:00",
+    sendUntil: "20:00",
+    whatsappCostGbp: 0.049,
+    bookingNotice: { enabled: false, since: null },
+    wording: defaultReviewWording(),
+    updatedAt: null,
+  };
+}
+
+function isoOrNull(value: unknown): string | null {
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) ? value : null;
+}
+
+function hhmm(value: unknown, fallback: string): string {
+  const text = String(value ?? "").trim();
+  const m = text.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallback;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return fallback;
+  return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+}
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof value === "number" ? value : Number(String(value ?? "").trim());
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function channelOf(value: unknown, fallback: ReviewChannel): ReviewChannel {
+  return value === "email" || value === "whatsapp" ? value : fallback;
+}
+
+function wordingOf(raw: unknown, fallback: ReviewEmailWording): ReviewEmailWording {
+  const body = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const text = (v: unknown, d: string, max: number) => {
+    const s = typeof v === "string" ? v.replace(/\r\n?/g, "\n").trim() : "";
+    return s ? s.slice(0, max) : d;
+  };
+  return {
+    subject: text(body.subject, fallback.subject, REVIEW_LIMITS.subjectMax),
+    heading: text(body.heading, fallback.heading, REVIEW_LIMITS.headingMax),
+    message: text(body.message, fallback.message, REVIEW_LIMITS.messageMax),
+    button: text(body.button, fallback.button, REVIEW_LIMITS.buttonMax),
+    closing: text(body.closing, fallback.closing, REVIEW_LIMITS.closingMax),
+  };
+}
+
+/**
+ * Read stored settings. Anything missing or damaged falls back to the safe default (legacy
+ * engine, reminders off), so a bad record can never switch the sequence on.
+ */
+export function normalizeReviewSequenceSettings(raw: unknown): ReviewSequenceSettings {
+  const d = defaultReviewSequenceSettings();
+  const body = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const stagesRaw = body.stages && typeof body.stages === "object" ? (body.stages as Record<string, unknown>) : {};
+  const stage = (n: ReviewStageNo): ReviewStageSettings => {
+    const s = stagesRaw[String(n)] && typeof stagesRaw[String(n)] === "object" ? (stagesRaw[String(n)] as Record<string, unknown>) : {};
+    const def = d.stages[n];
+    const [min, max] =
+      n === 1 ? [0, REVIEW_LIMITS.stage1MaxHours] : n === 2 ? [REVIEW_LIMITS.stage2MinHours, REVIEW_LIMITS.stage2MaxHours] : [REVIEW_LIMITS.stage3MinHours, REVIEW_LIMITS.stage3MaxHours];
+    return {
+      // Stage 1 is on unless explicitly off (it is today's request). Reminders are off unless explicitly on.
+      enabled: n === 1 ? s.enabled !== false : s.enabled === true,
+      channel: channelOf(s.channel, def.channel),
+      delayHours: clampNumber(s.delayHours, min, max, def.delayHours),
+    };
+  };
+  const notice = body.bookingNotice && typeof body.bookingNotice === "object" ? (body.bookingNotice as Record<string, unknown>) : {};
+  const wordingRaw = body.wording && typeof body.wording === "object" ? ((body.wording as Record<string, unknown>).email as Record<string, unknown> | undefined) : undefined;
+  const from = hhmm(body.sendFrom, d.sendFrom);
+  const until = hhmm(body.sendUntil, d.sendUntil);
+  const hoursOk = (wallClockMinutes(until) ?? 0) - (wallClockMinutes(from) ?? 0) >= 60;
+  return {
+    engine: body.engine === "sequence" ? "sequence" : "legacy",
+    engineSince: isoOrNull(body.engineSince),
+    stages: { 1: stage(1), 2: stage(2), 3: stage(3) },
+    whatsappEmailFallback: body.whatsappEmailFallback !== false,
+    cooldownDays: Math.round(clampNumber(body.cooldownDays, 0, REVIEW_LIMITS.cooldownMaxDays, d.cooldownDays)),
+    sendFrom: hoursOk ? from : d.sendFrom,
+    sendUntil: hoursOk ? until : d.sendUntil,
+    whatsappCostGbp: Math.round(clampNumber(body.whatsappCostGbp, 0, 1, d.whatsappCostGbp) * 10000) / 10000,
+    bookingNotice: { enabled: notice.enabled === true, since: notice.enabled === true ? isoOrNull(notice.since) : null },
+    wording: {
+      email: {
+        1: wordingOf(wordingRaw?.["1"], d.wording.email[1]),
+        2: wordingOf(wordingRaw?.["2"], d.wording.email[2]),
+        3: wordingOf(wordingRaw?.["3"], d.wording.email[3]),
+      },
+    },
+    updatedAt: isoOrNull(body.updatedAt),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Wording check (Google review policy: no star rating asked for, no reward offered)
+// ---------------------------------------------------------------------------
+
+const STAR_PATTERNS: RegExp[] = [
+  /[\u2B50\u2605\u2606\u{1F31F}]/u,
+  /\b(5|five)[\s-]?stars?\b/i,
+  /\b5\s*\/\s*5\b/,
+  /\b(top|full|high(est)?|perfect|maximum) (marks|rating|score|stars?)\b/i,
+  /\b(positive|good|great|glowing|favourable|favorable|five[\s-]star|5[\s-]star) (google )?(review|rating|feedback)s?\b/i,
+];
+
+const REWARD_PATTERNS: RegExp[] = [
+  /\b(discount|voucher|coupon|cash\s?back|gift\s?card|prize|prize draw|raffle|reward|incentive|loyalty points?)\b/i,
+  /\b\d+\s?%\s?off\b/i,
+  /\b(money|pounds?|£\s?\d+) off\b/i,
+  /£\s?\d/,
+  /\bfree (ride|journey|transfer|trip|upgrade|taxi|lift)\b/i,
+  /\bin (return|exchange) for\b/i,
+  /\b(enter(ed)?|entry) (in|into|to) (a|the|our) (draw|competition)\b/i,
+];
+
+/** Reasons this wording may not be saved. Empty = fine. */
+export function reviewWordingProblems(text: string): string[] {
+  const problems: string[] = [];
+  const value = String(text ?? "");
+  if (STAR_PATTERNS.some((p) => p.test(value))) {
+    problems.push("Ask for an honest review, never a star rating or a positive review.");
+  }
+  if (REWARD_PATTERNS.some((p) => p.test(value))) {
+    problems.push("A review request cannot offer a discount, prize or any other reward.");
+  }
+  if (/https?:\/\/|\bwww\.|\b[a-z0-9-]+\.(com|co\.uk|org|net|io|ie)\b/i.test(value)) {
+    problems.push("Leave web links out of the wording. The review button is the only link.");
+  }
+  const placeholders = value.match(/\{[^{}]*\}/g) ?? [];
+  if (placeholders.some((p) => p !== "{First Name}")) {
+    problems.push("{First Name} is the only placeholder that can be used.");
+  }
+  if (/[{}]/.test(value.replace(/\{First Name\}/g, ""))) {
+    problems.push("Remove the stray { or } character.");
+  }
+  return [...new Set(problems)];
+}
+
+/** Every problem in one stage's email wording, keyed by field. */
+export function reviewEmailWordingProblems(w: ReviewEmailWording): Partial<Record<keyof ReviewEmailWording, string[]>> {
+  const out: Partial<Record<keyof ReviewEmailWording, string[]>> = {};
+  const limits: Record<keyof ReviewEmailWording, number> = {
+    subject: REVIEW_LIMITS.subjectMax,
+    heading: REVIEW_LIMITS.headingMax,
+    message: REVIEW_LIMITS.messageMax,
+    button: REVIEW_LIMITS.buttonMax,
+    closing: REVIEW_LIMITS.closingMax,
+  };
+  for (const field of Object.keys(limits) as Array<keyof ReviewEmailWording>) {
+    const value = String(w[field] ?? "").trim();
+    const problems = reviewWordingProblems(value);
+    if (!value) problems.unshift("This cannot be empty.");
+    if (value.length > limits[field]) problems.push(`Keep this to ${limits[field]} characters or fewer.`);
+    if (field !== "message" && /\n/.test(value)) problems.push("Keep this on one line.");
+    if (problems.length) out[field] = problems;
+  }
+  return out;
+}
+
+export type ReviewSettingsInputResult =
+  | { ok: true; settings: ReviewSequenceSettings }
+  | { ok: false; errors: string[] };
+
+/**
+ * Validate what the dashboard sends. Unlike normalizeReviewSequenceSettings this refuses bad
+ * input instead of repairing it, so the owner sees why a change was not saved. `engine`,
+ * `engineSince`, `bookingNotice.since` and `updatedAt` are stamped by the server, never trusted.
+ */
+export function parseReviewSequenceSettingsInput(raw: unknown, previous: ReviewSequenceSettings, nowIso: string): ReviewSettingsInputResult {
+  const errors: string[] = [];
+  const body = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  if (!body) return { ok: false, errors: ["Review settings are missing."] };
+  const stagesRaw = body.stages && typeof body.stages === "object" ? (body.stages as Record<string, unknown>) : null;
+  if (!stagesRaw) errors.push("The three stages are missing.");
+  const stages = {} as Record<ReviewStageNo, ReviewStageSettings>;
+  for (const n of REVIEW_STAGE_NUMBERS) {
+    const s = stagesRaw?.[String(n)] && typeof stagesRaw[String(n)] === "object" ? (stagesRaw[String(n)] as Record<string, unknown>) : {};
+    const label = REVIEW_STAGE_LABELS[n];
+    if (typeof s.enabled !== "boolean") errors.push(`${label}: choose on or off.`);
+    if (s.channel !== "email" && s.channel !== "whatsapp") errors.push(`${label}: choose Email or WhatsApp.`);
+    const hours = typeof s.delayHours === "number" ? s.delayHours : Number(String(s.delayHours ?? "").trim());
+    const [min, max] =
+      n === 1 ? [0, REVIEW_LIMITS.stage1MaxHours] : n === 2 ? [REVIEW_LIMITS.stage2MinHours, REVIEW_LIMITS.stage2MaxHours] : [REVIEW_LIMITS.stage3MinHours, REVIEW_LIMITS.stage3MaxHours];
+    if (!Number.isFinite(hours) || hours < min || hours > max) {
+      errors.push(
+        n === 1
+          ? `${label}: the delay must be between 0 and ${max} hours.`
+          : `${label}: the delay must be between ${min / 24} and ${max / 24} days.`,
+      );
+    } else if (n === 1 ? Math.abs(hours * 2 - Math.round(hours * 2)) > 1e-9 : !Number.isInteger(hours)) {
+      errors.push(n === 1 ? `${label}: use half-hour steps.` : `${label}: use whole hours.`);
+    }
+    stages[n] = { enabled: s.enabled === true, channel: channelOf(s.channel, previous.stages[n].channel), delayHours: Number.isFinite(hours) ? hours : previous.stages[n].delayHours };
+  }
+  if (!errors.length) {
+    const gap = REVIEW_LIMITS.minGapBetweenStagesHours;
+    if (stages[2].delayHours < stages[1].delayHours + gap) errors.push("The first reminder must be at least a day after the initial request.");
+    if (stages[3].delayHours < stages[2].delayHours + gap) errors.push("The final reminder must be at least a day after the first reminder.");
+  }
+  if (typeof body.whatsappEmailFallback !== "boolean") errors.push("Email fallback: choose on or off.");
+  const cooldown = typeof body.cooldownDays === "number" ? body.cooldownDays : Number(String(body.cooldownDays ?? "").trim());
+  if (!Number.isInteger(cooldown) || cooldown < 0 || cooldown > REVIEW_LIMITS.cooldownMaxDays) {
+    errors.push(`The repeat-customer cooldown must be between 0 and ${REVIEW_LIMITS.cooldownMaxDays} days.`);
+  }
+  const from = hhmm(body.sendFrom, "");
+  const until = hhmm(body.sendUntil, "");
+  if (!from || !until) errors.push("Enter the sending hours as HH:MM, for example 09:00 and 20:00.");
+  else if ((wallClockMinutes(until) ?? 0) - (wallClockMinutes(from) ?? 0) < 60) errors.push("The latest sending time must be at least an hour after the earliest.");
+  const cost = typeof body.whatsappCostGbp === "number" ? body.whatsappCostGbp : Number(String(body.whatsappCostGbp ?? "").trim());
+  if (!Number.isFinite(cost) || cost < 0 || cost > 1) errors.push("The WhatsApp cost per message must be between £0 and £1.");
+  const notice = body.bookingNotice && typeof body.bookingNotice === "object" ? (body.bookingNotice as Record<string, unknown>) : null;
+  if (!notice || typeof notice.enabled !== "boolean") errors.push("Booking-form line: choose on or off.");
+
+  const wordingRaw = body.wording && typeof body.wording === "object" ? ((body.wording as Record<string, unknown>).email as Record<string, unknown> | undefined) : undefined;
+  const wording = { email: {} as Record<ReviewStageNo, ReviewEmailWording> };
+  for (const n of REVIEW_STAGE_NUMBERS) {
+    const w = wordingRaw?.[String(n)];
+    if (w === undefined) {
+      wording.email[n] = previous.wording.email[n];
+      continue;
+    }
+    const b = w && typeof w === "object" ? (w as Record<string, unknown>) : {};
+    const candidate: ReviewEmailWording = {
+      subject: String(b.subject ?? "").replace(/\r\n?/g, "\n").trim(),
+      heading: String(b.heading ?? "").replace(/\r\n?/g, "\n").trim(),
+      message: String(b.message ?? "").replace(/\r\n?/g, "\n").trim(),
+      button: String(b.button ?? "").replace(/\r\n?/g, "\n").trim(),
+      closing: String(b.closing ?? "").replace(/\r\n?/g, "\n").trim(),
+    };
+    const problems = reviewEmailWordingProblems(candidate);
+    for (const [field, list] of Object.entries(problems)) {
+      for (const p of list ?? []) errors.push(`${REVIEW_STAGE_LABELS[n]} email, ${field}: ${p}`);
+    }
+    wording.email[n] = candidate;
+  }
+
+  if (errors.length) return { ok: false, errors: [...new Set(errors)] };
+  const noticeOn = notice!.enabled === true;
+  return {
+    ok: true,
+    settings: {
+      // The engine switch has its own action (it cancels or hands over pending work).
+      engine: previous.engine,
+      engineSince: previous.engineSince,
+      stages,
+      whatsappEmailFallback: body.whatsappEmailFallback === true,
+      cooldownDays: cooldown,
+      sendFrom: from,
+      sendUntil: until,
+      whatsappCostGbp: Math.round(cost * 10000) / 10000,
+      bookingNotice: {
+        enabled: noticeOn,
+        // Kept from the first switch-on, so a save that leaves it on does not move the date.
+        since: noticeOn ? (previous.bookingNotice.enabled && previous.bookingNotice.since ? previous.bookingNotice.since : nowIso) : null,
+      },
+      wording,
+      updatedAt: nowIso,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Sending hours (UK local time, clock changes handled by the date library)
+// ---------------------------------------------------------------------------
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+
+/** True when `ms` falls inside the sending hours, to the minute (09:00 to 20:00 includes 20:00). */
+export function withinSendingHours(ms: number, sendFrom: string, sendUntil: string): boolean {
+  const now = wallClockMinutes(nowLondonTime(new Date(ms)));
+  const from = wallClockMinutes(sendFrom);
+  const until = wallClockMinutes(sendUntil);
+  if (now === null || from === null || until === null) return false;
+  return now >= from && now <= until;
+}
+
+/**
+ * The first moment at or after `ms` that is inside the sending hours. A time before the start
+ * waits for today's start, a time after the end waits for tomorrow's start.
+ */
+export function nextSendTime(ms: number, sendFrom: string, sendUntil: string): number {
+  if (withinSendingHours(ms, sendFrom, sendUntil)) return ms;
+  const from = wallClockMinutes(sendFrom);
+  const now = wallClockMinutes(nowLondonTime(new Date(ms)));
+  let date = todayLondonDate(new Date(ms));
+  if (from !== null && now !== null && now > from) {
+    // After today's hours: tomorrow, counted on the UK calendar (noon avoids clock-change edges).
+    date = new Date(Date.parse(`${date}T12:00:00Z`) + DAY_MS).toISOString().slice(0, 10);
+  }
+  const start = parseLondonLocalDateTime(date, sendFrom);
+  // Never earlier than asked, even if the date library disagrees.
+  return start ? Math.max(start.getTime(), ms) : ms;
+}
+
+// ---------------------------------------------------------------------------
+// Sequence records
+// ---------------------------------------------------------------------------
+
+export type ReviewStageStatus =
+  /** Waiting for its time. */
+  | "scheduled"
+  /** Handed to the email or WhatsApp service; outcome not saved yet. Never sent twice. */
+  | "claimed"
+  | "sent"
+  | "failed"
+  | "skipped"
+  | "cancelled"
+  /** Never scheduled: the stage was off, or the customer was not shown the booking-form line. */
+  | "off";
+
+export type ReviewStageSkipReason =
+  | "stage_off"
+  | "no_notice"
+  | "overdue"
+  | "no_email"
+  | "no_mobile"
+  | "no_permission"
+  | "email_failed"
+  | "whatsapp_failed"
+  | "template_not_approved"
+  | "whatsapp_not_configured"
+  | "email_centre_off"
+  | "unknown_outcome";
+
+export type ReviewDelivery = "accepted" | "delivered" | "read" | "bounced" | "complained" | "failed";
+
+export type ReviewStageRecord = {
+  stage: ReviewStageNo;
+  /** Channel planned when the sequence started. */
+  channel: ReviewChannel;
+  /** Completion time plus the delay, before the sending hours were applied. */
+  plannedAt: string;
+  /** When it may be sent (inside the sending hours). Moves when a send is deferred. */
+  dueAt: string;
+  status: ReviewStageStatus;
+  skipReason?: ReviewStageSkipReason;
+  /** Channel actually used. Differs from `channel` only for an email fallback. */
+  sentVia?: ReviewChannel;
+  fallbackReason?: ReviewStageSkipReason;
+  claimedAt?: string;
+  sentAt?: string;
+  delivery?: ReviewDelivery;
+  deliveredAt?: string;
+  readAt?: string;
+  failedAt?: string;
+  /** Short provider error with any phone number removed. */
+  error?: string;
+  /** Random token carried by this message's links. */
+  token?: string;
+  /** Email Centre send key or WhatsApp message id. */
+  sendKey?: string;
+  messageId?: string;
+  attempts?: number;
+  /** A manual send by the owner from the booking. */
+  byOwner?: boolean;
+};
+
+export type ReviewStopReason =
+  | "clicked"
+  | "already_reviewed"
+  | "opted_out"
+  | "owner_cancelled"
+  | "suppressed"
+  | "booking_cancelled"
+  | "booking_refunded"
+  | "journey_reopened"
+  | "automation_off"
+  | "emergency_stop"
+  | "no_channel"
+  | "finished";
+
+export const REVIEW_STOP_LABELS: Record<ReviewStopReason, string> = {
+  clicked: "Clicked review link",
+  already_reviewed: "Already reviewed (customer said)",
+  opted_out: "Opted out",
+  owner_cancelled: "Cancelled by you",
+  suppressed: "Customer suppressed by you",
+  booking_cancelled: "Booking cancelled",
+  booking_refunded: "Booking refunded",
+  journey_reopened: "Journey reopened",
+  automation_off: "Automation switched off",
+  emergency_stop: "Emergency stop",
+  no_channel: "No way to reach the customer",
+  finished: "All messages sent",
+};
+
+export type ReviewOptOutSource = "email_link" | "whatsapp_stop" | "booking_form" | "marketing_unsubscribe" | "owner";
+
+export type ReviewSequenceRecord = {
+  /** One per booking: the booking's payment reference when it has one, else the journey token. */
+  id: string;
+  /** Booking reference for the owner's screens. Never placed in a link. */
+  ref?: string;
+  /** Journey (tracking) tokens of the booking, the final journey first. */
+  tokens: string[];
+  createdAt: string;
+  /** When the final journey was completed. */
+  completedAt: string;
+  firstName: string;
+  email?: string;
+  mobile?: string;
+  /** One-way hashes used for the cooldown and stop lists. */
+  contactKeys: string[];
+  /** The customer was shown the booking-form line, so reminders are allowed. */
+  noticeShown: boolean;
+  isTest?: boolean;
+  stages: Record<ReviewStageNo, ReviewStageRecord>;
+  status: "active" | "ended";
+  endedAt?: string;
+  endReason?: ReviewStopReason;
+  /** Extra detail for the owner, e.g. the reason picked for a manual cancel. */
+  endNote?: string;
+  /** First genuine tap on a review link. A click, not a review. */
+  click?: { at: string; stage: ReviewStageNo; via: ReviewChannel };
+  /** Hits that looked automated (email security scanners). Shown apart, never counted. */
+  suspectedHits?: Array<{ at: string; stage: ReviewStageNo; why: string }>;
+  optOut?: { at: string; source: ReviewOptOutSource };
+  /** Short audit trail for the booking history. */
+  events: Array<{ at: string; text: string }>;
+};
+
+export type ReviewNoStartReason =
+  | "engine_legacy"
+  | "master_off"
+  | "initial_off"
+  | "not_completed"
+  | "not_final_journey"
+  | "test_booking"
+  | "cancelled"
+  | "refunded"
+  | "unsuccessful_pickup"
+  | "completed_late"
+  | "no_contact"
+  | "opted_out"
+  | "suppressed"
+  | "already_reviewed"
+  | "cooldown"
+  | "no_channel"
+  | "duplicate";
+
+export const REVIEW_NO_START_LABELS: Record<ReviewNoStartReason, string> = {
+  engine_legacy: "Sequence not switched on",
+  master_off: "Review automation off",
+  initial_off: "Initial request off",
+  not_completed: "Journey not completed",
+  not_final_journey: "Not the booking's final journey",
+  test_booking: "Test booking",
+  cancelled: "Booking cancelled",
+  refunded: "Booking refunded",
+  unsuccessful_pickup: "Unsuccessful pickup (no-show)",
+  completed_late: "Marked completed more than three days after pickup",
+  no_contact: "No email or mobile on the booking",
+  opted_out: "Customer opted out",
+  suppressed: "Customer suppressed by you",
+  already_reviewed: "Customer said they already left a review",
+  cooldown: "Repeat customer inside the cooldown",
+  no_channel: "No permitted way to send the first request",
+  duplicate: "Sequence already started for this booking",
+};
+
+/** A journey marked Completed more than this long after its pickup time starts no sequence. */
+export const REVIEW_LATE_COMPLETION_MS = 3 * DAY_MS;
+/** A stage this far past its time is skipped, never sent late (also the retry limit). */
+export const REVIEW_OVERDUE_MS = DAY_MS;
+/** Two review messages to one customer are never closer together than this. */
+export const REVIEW_MIN_GAP_MS = DAY_MS;
+
+// ---------------------------------------------------------------------------
+// Contact matching (cooldown, stop lists)
+// ---------------------------------------------------------------------------
+
+export function normalizeReviewEmail(value: string | null | undefined): string {
+  const email = String(value ?? "").trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : "";
+}
+
+/**
+ * Customer mobile in international digits (UK 07… → 447…, Irish 08… → 3538…). Mirrors the
+ * WhatsApp recipient rule so the same number always gives the same key. "" when unsure.
+ */
+export function normalizeReviewPhone(value: string | null | undefined): string {
+  const raw = String(value ?? "").trim();
+  let digits = raw.replace(/\D/g, "");
+  const international = raw.startsWith("+") || digits.startsWith("00");
+  if (digits.startsWith("00")) digits = digits.slice(2);
+  if (/^440\d{10}$/.test(digits)) digits = `44${digits.slice(3)}`;
+  if (/^3530\d{8,10}$/.test(digits)) digits = `353${digits.slice(4)}`;
+  if (/^44\d{10}$/.test(digits) || /^353\d{8,10}$/.test(digits)) return digits;
+  if (/^07\d{9}$/.test(digits)) return `44${digits.slice(1)}`;
+  if (/^08[3-9]\d{7}$/.test(digits)) return `353${digits.slice(1)}`;
+  if (international && /^[1-9]\d{7,14}$/.test(digits)) return digits;
+  return "";
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const bytes = new TextEncoder().encode(text);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** One-way keys for a customer's email and mobile ("e:<hash>", "p:<hash>"). Empty when neither is usable. */
+export async function reviewContactKeys(email: string | null | undefined, mobile: string | null | undefined): Promise<string[]> {
+  const keys: string[] = [];
+  const e = normalizeReviewEmail(email);
+  const p = normalizeReviewPhone(mobile);
+  if (e) keys.push(`e:${await sha256Hex(`matni-review-contact:${e}`)}`);
+  if (p) keys.push(`p:${await sha256Hex(`matni-review-contact:${p}`)}`);
+  return keys;
+}
+
+/** What is known about a customer across bookings (joined over their email and mobile keys). */
+export type ReviewContactFacts = {
+  /** Start of their most recent sequence. */
+  lastSequenceAt: string | null;
+  /** Last review message sent to them (any booking). */
+  lastMessageAt: string | null;
+  /** They said they already left a review. */
+  reviewedAt: string | null;
+  /** They asked for no review messages. */
+  optedOutAt: string | null;
+  /** The owner suppressed them. */
+  suppressedAt: string | null;
+  /** They were shown the booking-form line (and did not say no). */
+  noticeShownAt: string | null;
+  emailFailedAt: string | null;
+  whatsappFailedAt: string | null;
+};
+
+export function emptyReviewContactFacts(): ReviewContactFacts {
+  return { lastSequenceAt: null, lastMessageAt: null, reviewedAt: null, optedOutAt: null, suppressedAt: null, noticeShownAt: null, emailFailedAt: null, whatsappFailedAt: null };
+}
+
+// ---------------------------------------------------------------------------
+// Planning
+// ---------------------------------------------------------------------------
+
+export function planReviewStages(input: {
+  completedAtMs: number;
+  settings: Pick<ReviewSequenceSettings, "stages" | "sendFrom" | "sendUntil">;
+  noticeShown: boolean;
+}): Record<ReviewStageNo, ReviewStageRecord> {
+  const out = {} as Record<ReviewStageNo, ReviewStageRecord>;
+  for (const n of REVIEW_STAGE_NUMBERS) {
+    const cfg = input.settings.stages[n];
+    const planned = input.completedAtMs + cfg.delayHours * HOUR_MS;
+    const due = nextSendTime(planned, input.settings.sendFrom, input.settings.sendUntil);
+    const off: ReviewStageSkipReason | null = !cfg.enabled ? "stage_off" : n > 1 && !input.noticeShown ? "no_notice" : null;
+    out[n] = {
+      stage: n,
+      channel: cfg.channel,
+      plannedAt: new Date(planned).toISOString(),
+      dueAt: new Date(due).toISOString(),
+      status: off ? "off" : "scheduled",
+      ...(off ? { skipReason: off } : {}),
+    };
+  }
+  return out;
+}
+
+export type ReviewChannelFacts = {
+  /** Usable customer email, or "". */
+  email: string;
+  /** Usable WhatsApp number in international digits, or "". */
+  whatsapp: string;
+  emailFailed: boolean;
+  whatsappFailed: boolean;
+  /** WhatsApp permission: the customer was shown the booking-form line and did not say no. */
+  whatsappPermission: boolean;
+  /** null = not checked yet (when a sequence starts). */
+  templateApproved: boolean | null;
+  whatsappConfigured: boolean | null;
+};
+
+export type ReviewChannelChoice =
+  | { via: ReviewChannel; fallbackReason?: ReviewStageSkipReason }
+  | { via: null; reason: ReviewStageSkipReason };
+
+/** Which channel a stage can really use. Only WhatsApp falls back, and only to email. */
+export function resolveReviewStageChannel(channel: ReviewChannel, fallbackOn: boolean, facts: ReviewChannelFacts): ReviewChannelChoice {
+  const emailBlock: ReviewStageSkipReason | null = !facts.email ? "no_email" : facts.emailFailed ? "email_failed" : null;
+  if (channel === "email") return emailBlock ? { via: null, reason: emailBlock } : { via: "email" };
+  const whatsappBlock: ReviewStageSkipReason | null = !facts.whatsapp
+    ? "no_mobile"
+    : !facts.whatsappPermission
+    ? "no_permission"
+    : facts.whatsappFailed
+    ? "whatsapp_failed"
+    : facts.whatsappConfigured === false
+    ? "whatsapp_not_configured"
+    : facts.templateApproved === false
+    ? "template_not_approved"
+    : null;
+  if (!whatsappBlock) return { via: "whatsapp" };
+  if (fallbackOn && !emailBlock) return { via: "email", fallbackReason: whatsappBlock };
+  return { via: null, reason: whatsappBlock };
+}
+
+export type ReviewJourneyFacts = {
+  /** Journey status of the final journey ("completed" to qualify). */
+  status: string;
+  completedAtMs: number | null;
+  /** Booked pickup time of that journey, when known. */
+  pickupAtMs: number | null;
+  isFinalJourney: boolean;
+  cancelled: boolean;
+  refunded: boolean;
+  unsuccessfulPickup: boolean;
+  testBooking: boolean;
+};
+
+export type ReviewStartDecision =
+  | { start: true; noticeShown: boolean; stages: Record<ReviewStageNo, ReviewStageRecord> }
+  | { start: false; reason: ReviewNoStartReason };
+
+/**
+ * Should a completed journey start a sequence? The same rules for every customer: nothing here
+ * depends on the journey itself, the fare, the driver or anything the customer said about it.
+ */
+export function decideReviewSequenceStart(input: {
+  settings: EffectiveReviewSettings;
+  nowMs: number;
+  journey: ReviewJourneyFacts;
+  contact: ReviewContactFacts;
+  channels: ReviewChannelFacts;
+  /** The email address unsubscribed from marketing, or the number sent STOP on WhatsApp. */
+  unsubscribed: boolean;
+}): ReviewStartDecision {
+  const { settings, journey, contact } = input;
+  if (settings.engine !== "sequence") return { start: false, reason: "engine_legacy" };
+  if (!settings.masterEnabled) return { start: false, reason: "master_off" };
+  if (!settings.stages[1].enabled) return { start: false, reason: "initial_off" };
+  if (journey.testBooking) return { start: false, reason: "test_booking" };
+  if (journey.unsuccessfulPickup) return { start: false, reason: "unsuccessful_pickup" };
+  if (journey.cancelled) return { start: false, reason: "cancelled" };
+  if (journey.refunded) return { start: false, reason: "refunded" };
+  if (journey.status !== "completed" || journey.completedAtMs === null) return { start: false, reason: "not_completed" };
+  if (!journey.isFinalJourney) return { start: false, reason: "not_final_journey" };
+  if (journey.pickupAtMs !== null && journey.completedAtMs - journey.pickupAtMs > REVIEW_LATE_COMPLETION_MS) {
+    return { start: false, reason: "completed_late" };
+  }
+  if (!input.channels.email && !input.channels.whatsapp) return { start: false, reason: "no_contact" };
+  if (contact.suppressedAt) return { start: false, reason: "suppressed" };
+  if (contact.optedOutAt || input.unsubscribed) return { start: false, reason: "opted_out" };
+  if (contact.reviewedAt) return { start: false, reason: "already_reviewed" };
+  const lastMs = contact.lastSequenceAt ? Date.parse(contact.lastSequenceAt) : NaN;
+  if (settings.cooldownDays > 0 && Number.isFinite(lastMs) && input.nowMs - lastMs < settings.cooldownDays * DAY_MS) {
+    return { start: false, reason: "cooldown" };
+  }
+  const noticeMs = contact.noticeShownAt ? Date.parse(contact.noticeShownAt) : NaN;
+  const noticeShown = settings.bookingNotice.enabled && Number.isFinite(noticeMs) && noticeMs <= journey.completedAtMs;
+  const first = resolveReviewStageChannel(settings.stages[1].channel, settings.whatsappEmailFallback, {
+    ...input.channels,
+    whatsappPermission: noticeShown,
+  });
+  if (first.via === null) return { start: false, reason: "no_channel" };
+  return { start: true, noticeShown, stages: planReviewStages({ completedAtMs: journey.completedAtMs, settings, noticeShown }) };
+}
+
+export type ReviewSendDecision =
+  | { action: "send"; via: ReviewChannel; fallbackReason?: ReviewStageSkipReason }
+  | { action: "defer"; untilMs: number; why: "outside_hours" | "min_gap" }
+  | { action: "skip"; reason: ReviewStageSkipReason }
+  | { action: "stop"; reason: ReviewStopReason };
+
+/**
+ * Last check before a stage is sent, run on freshly read facts. Order matters: anything that
+ * ends the whole sequence is checked before anything that only affects this stage.
+ */
+export function decideReviewStageSend(input: {
+  settings: EffectiveReviewSettings;
+  nowMs: number;
+  stage: ReviewStageRecord;
+  /** Stage 1 was sent (reminders only follow a first request that really went). */
+  firstRequestSent: boolean;
+  booking: { cancelled: boolean; refunded: boolean; completed: boolean };
+  contact: ReviewContactFacts;
+  unsubscribed: boolean;
+  channels: ReviewChannelFacts;
+}): ReviewSendDecision {
+  const { settings, stage, contact } = input;
+  if (settings.engine !== "sequence" || !settings.masterEnabled) return { action: "stop", reason: "automation_off" };
+  if (input.booking.cancelled) return { action: "stop", reason: "booking_cancelled" };
+  if (input.booking.refunded) return { action: "stop", reason: "booking_refunded" };
+  if (!input.booking.completed) return { action: "stop", reason: "journey_reopened" };
+  if (contact.suppressedAt) return { action: "stop", reason: "suppressed" };
+  if (contact.optedOutAt || input.unsubscribed) return { action: "stop", reason: "opted_out" };
+  if (contact.reviewedAt) return { action: "stop", reason: "already_reviewed" };
+  if (!settings.stages[stage.stage].enabled) return { action: "skip", reason: "stage_off" };
+  if (stage.stage > 1 && !input.firstRequestSent) return { action: "stop", reason: "no_channel" };
+  const dueMs = Date.parse(stage.dueAt);
+  if (Number.isFinite(dueMs) && input.nowMs - dueMs > REVIEW_OVERDUE_MS) return { action: "skip", reason: "overdue" };
+  if (!withinSendingHours(input.nowMs, settings.sendFrom, settings.sendUntil)) {
+    return { action: "defer", untilMs: nextSendTime(input.nowMs, settings.sendFrom, settings.sendUntil), why: "outside_hours" };
+  }
+  const lastMs = contact.lastMessageAt ? Date.parse(contact.lastMessageAt) : NaN;
+  if (Number.isFinite(lastMs) && input.nowMs - lastMs < REVIEW_MIN_GAP_MS) {
+    return { action: "defer", untilMs: nextSendTime(lastMs + REVIEW_MIN_GAP_MS, settings.sendFrom, settings.sendUntil), why: "min_gap" };
+  }
+  const choice = resolveReviewStageChannel(stage.channel, settings.whatsappEmailFallback, input.channels);
+  if (choice.via === null) return { action: "skip", reason: choice.reason };
+  return { action: "send", via: choice.via, ...(choice.fallbackReason ? { fallbackReason: choice.fallbackReason } : {}) };
+}
+
+/** True when nothing is left to send. */
+export function reviewSequenceHasPending(seq: Pick<ReviewSequenceRecord, "stages">): boolean {
+  return REVIEW_STAGE_NUMBERS.some((n) => seq.stages[n].status === "scheduled" || seq.stages[n].status === "claimed");
+}
+
+// ---------------------------------------------------------------------------
+// Link hits: genuine taps vs email security scanners
+// ---------------------------------------------------------------------------
+
+const SCANNER_AGENT = /bot\b|crawler|spider|scanner|preview|proofpoint|mimecast|barracuda|symantec|trend ?micro|forcepoint|fireeye|trellix|sophos|ironport|zscaler|safelinks|urldefense|headless|phantomjs|python|curl\/|wget|go-http|java\/|okhttp|libwww|httpclient/i;
+const SCANNER_NETWORK = /proofpoint|mimecast|barracuda|symantec|broadcom|trend micro|forcepoint|fireeye|trellix|sophos|ironport|zscaler|fortinet|palo alto|check point|microsoft/i;
+/** An email link opened this soon after sending is treated as a scanner. Not used for WhatsApp. */
+export const REVIEW_SCANNER_WINDOW_MS = 10_000;
+
+/** "human", or the reason a hit looks automated. Cautious on purpose: a missed scanner can only end a sequence early. */
+export function classifyReviewLinkHit(input: {
+  via: ReviewChannel;
+  sentAtMs: number | null;
+  nowMs: number;
+  userAgent: string | null | undefined;
+  /** Network owner of the visitor, when the platform reports it. */
+  network?: string | null;
+}): "human" | string {
+  const agent = String(input.userAgent ?? "").trim();
+  if (!agent) return "no browser details";
+  if (SCANNER_AGENT.test(agent)) return "automated browser";
+  if (input.via === "email") {
+    if (input.network && SCANNER_NETWORK.test(input.network)) return "email security network";
+    if (input.sentAtMs !== null && input.nowMs - input.sentAtMs < REVIEW_SCANNER_WINDOW_MS) return "opened within seconds of sending";
+  }
+  return "human";
+}
+
+// ---------------------------------------------------------------------------
+// Report (never presents clicks as reviews)
+// ---------------------------------------------------------------------------
+
+export type ReviewReportRow = { stage: ReviewStageNo; via: ReviewChannel; fallback: boolean; sent: number; delivered: number; read: number; clicks: number };
+
+export type ReviewReport = {
+  from: string;
+  to: string;
+  /** Sequences started in the period (final journey completed in it). */
+  eligibleBookings: number;
+  /** Completed journeys in the period that started nothing, by reason. */
+  notStarted: Array<{ reason: ReviewNoStartReason; label: string; count: number }>;
+  initialEmailsSent: number;
+  whatsappRemindersSent: number;
+  finalEmailsSent: number;
+  emailFallbacks: number;
+  /** One per customer per sequence. Clicks, not reviews. */
+  uniqueClicks: number;
+  suspectedAutomatedHits: number;
+  rows: ReviewReportRow[];
+  /** Waiting to be sent right now, whatever the period. */
+  pendingNow: number;
+  stopped: Array<{ reason: ReviewStopReason; label: string; count: number }>;
+  optOuts: { total: number; bySource: Partial<Record<ReviewOptOutSource, number>> };
+  deliveryFailures: { permanent: number; temporary: number };
+  whatsapp: { sent: number; delivered: number; costGbp: number; spendGbp: number; costPerClickGbp: number | null };
+  costPerClickOverallGbp: number | null;
+};
+
+function inPeriod(iso: string | undefined, fromMs: number, toMs: number): boolean {
+  const ms = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(ms) && ms >= fromMs && ms < toMs;
+}
+
+/**
+ * Figures for a period. Messages are counted by when they were sent, clicks by when they were
+ * tapped and stops by when they happened, so a week's report shows that week's activity.
+ */
+export function summariseReviewSequences(
+  sequences: ReviewSequenceRecord[],
+  noStarts: Array<{ at: string; reason: ReviewNoStartReason }>,
+  optOutEvents: Array<{ at: string; source: ReviewOptOutSource }>,
+  opts: { fromMs: number; toMs: number; costGbp: number },
+): ReviewReport {
+  const { fromMs, toMs } = opts;
+  const rows = new Map<string, ReviewReportRow>();
+  const row = (stage: ReviewStageNo, via: ReviewChannel, fallback: boolean) => {
+    const key = `${stage}:${via}:${fallback ? 1 : 0}`;
+    if (!rows.has(key)) rows.set(key, { stage, via, fallback, sent: 0, delivered: 0, read: 0, clicks: 0 });
+    return rows.get(key)!;
+  };
+  let eligible = 0;
+  let uniqueClicks = 0;
+  let suspected = 0;
+  let pendingNow = 0;
+  let permanent = 0;
+  let temporary = 0;
+  const stopped = new Map<ReviewStopReason, number>();
+  for (const seq of sequences) {
+    if (seq.isTest) continue;
+    if (inPeriod(seq.completedAt, fromMs, toMs)) eligible += 1;
+    for (const n of REVIEW_STAGE_NUMBERS) {
+      const st = seq.stages[n];
+      if (st.status === "scheduled" || st.status === "claimed") pendingNow += 1;
+      const via = st.sentVia ?? st.channel;
+      if (st.status === "sent" && inPeriod(st.sentAt, fromMs, toMs)) {
+        const r = row(n, via, Boolean(st.fallbackReason));
+        r.sent += 1;
+        if (st.delivery === "delivered" || st.delivery === "read") r.delivered += 1;
+        if (st.delivery === "read") r.read += 1;
+      }
+      if (st.status === "sent" && (st.delivery === "bounced" || st.delivery === "complained" || st.delivery === "failed") && inPeriod(st.failedAt ?? st.sentAt, fromMs, toMs)) {
+        permanent += 1;
+      }
+      if (st.status === "failed" && inPeriod(st.failedAt, fromMs, toMs)) temporary += 1;
+    }
+    if (seq.click && inPeriod(seq.click.at, fromMs, toMs)) {
+      uniqueClicks += 1;
+      const st = seq.stages[seq.click.stage];
+      row(seq.click.stage, seq.click.via, Boolean(st.fallbackReason)).clicks += 1;
+    }
+    suspected += (seq.suspectedHits ?? []).filter((h) => inPeriod(h.at, fromMs, toMs)).length;
+    if (seq.status === "ended" && seq.endReason && seq.endReason !== "finished" && inPeriod(seq.endedAt, fromMs, toMs)) {
+      stopped.set(seq.endReason, (stopped.get(seq.endReason) ?? 0) + 1);
+    }
+  }
+  const list = [...rows.values()].sort((a, b) => a.stage - b.stage || (a.via === b.via ? Number(a.fallback) - Number(b.fallback) : a.via === "whatsapp" ? -1 : 1));
+  const sum = (pick: (r: ReviewReportRow) => boolean, field: "sent" | "delivered" | "clicks") => list.filter(pick).reduce((t, r) => t + r[field], 0);
+  const waSent = sum((r) => r.via === "whatsapp", "sent");
+  const waDelivered = sum((r) => r.via === "whatsapp", "delivered");
+  const waClicks = sum((r) => r.via === "whatsapp", "clicks");
+  const spend = Math.round(waDelivered * opts.costGbp * 100) / 100;
+  const notStarted = new Map<ReviewNoStartReason, number>();
+  for (const n of noStarts) if (inPeriod(n.at, fromMs, toMs)) notStarted.set(n.reason, (notStarted.get(n.reason) ?? 0) + 1);
+  const bySource: Partial<Record<ReviewOptOutSource, number>> = {};
+  let optOutTotal = 0;
+  for (const o of optOutEvents) {
+    if (!inPeriod(o.at, fromMs, toMs)) continue;
+    optOutTotal += 1;
+    bySource[o.source] = (bySource[o.source] ?? 0) + 1;
+  }
+  const perClick = (clicks: number) => (clicks > 0 ? Math.round((spend / clicks) * 100) / 100 : null);
+  return {
+    from: new Date(fromMs).toISOString(),
+    to: new Date(toMs).toISOString(),
+    eligibleBookings: eligible,
+    notStarted: [...notStarted.entries()].map(([reason, count]) => ({ reason, label: REVIEW_NO_START_LABELS[reason], count })).sort((a, b) => b.count - a.count),
+    initialEmailsSent: sum((r) => r.stage === 1 && r.via === "email", "sent"),
+    whatsappRemindersSent: waSent,
+    finalEmailsSent: sum((r) => r.stage === 3 && r.via === "email", "sent"),
+    emailFallbacks: sum((r) => r.fallback, "sent"),
+    uniqueClicks,
+    suspectedAutomatedHits: suspected,
+    rows: list,
+    pendingNow,
+    stopped: [...stopped.entries()].map(([reason, count]) => ({ reason, label: REVIEW_STOP_LABELS[reason], count })).sort((a, b) => b.count - a.count),
+    optOuts: { total: optOutTotal, bySource },
+    deliveryFailures: { permanent, temporary },
+    whatsapp: { sent: waSent, delivered: waDelivered, costGbp: opts.costGbp, spendGbp: spend, costPerClickGbp: perClick(waClicks) },
+    costPerClickOverallGbp: perClick(uniqueClicks),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// WhatsApp reminder (approved template only)
+// ---------------------------------------------------------------------------
+
+/** Template name. Kept OUT of the public template list so it cannot be submitted by accident. */
+export const REVIEW_REMINDER_TEMPLATE = "mat_review_reminder";
+/** The owner's wording (19 Dec 2026). {{1}} is the customer's first name. */
+export const REVIEW_REMINDER_BODY = [
+  "Hi {{1}} 👋",
+  "Thank you again for travelling with My Airport Taxi NI.",
+  "If you have a spare minute, we’d really appreciate an honest Google review. As a small local business, every review makes a difference. 💚",
+  "If you’ve already left one, thank you!",
+  "Reply STOP to opt out of review reminders.",
+].join("\n\n");
+export const REVIEW_REMINDER_BUTTON = "Leave a review";
+/** One short confirmation after STOP. Free-form, sent inside the customer's own reply window. */
+export const REVIEW_STOP_CONFIRMATION = "You won’t receive any more review reminders from My Airport Taxi NI. Thank you.";
+
+/** A clear reply that they have already left a review. Kept narrow: anything else is left to the assistant. */
+export function isReviewedReply(text: string | null | undefined): boolean {
+  const t = String(text ?? "").trim().toLowerCase().replace(/[.!\s]+$/g, "");
+  if (!t) return false;
+  return /^(done|all done|already done|done already|i'?ve done it|i did|did it|reviewed|already reviewed|left one|i left one|i'?ve left one|left a review|i left a review|i'?ve left a review|i have left a review|already left a review|already left one)$/.test(t.replace(/[’]/g, "'"));
+}
+
+// ---------------------------------------------------------------------------
+// Public page
+// ---------------------------------------------------------------------------
+
+export const REVIEW_PAGE_PATH = "/review/";
+/** Booking-form line (owner approves the final wording from a preview). */
+export const REVIEW_NOTICE_TEXT = "After your journey we may email or WhatsApp you to ask for a Google review.";
+export const REVIEW_NOTICE_OPT_OUT_LABEL = "No thanks";
+
+export function reviewLinkUrl(siteUrl: string, token: string, action?: "reviewed" | "stop"): string {
+  const base = `${siteUrl.replace(/\/$/, "")}${REVIEW_PAGE_PATH}?t=${encodeURIComponent(token)}`;
+  return action ? `${base}&a=${action}` : base;
+}
+
+/** Message text with the first name filled in, as paragraphs. */
+export function reviewMessageParagraphs(message: string, firstName: string): string[] {
+  return String(message ?? "")
+    .replace(/\{First Name\}/g, firstName || "there")
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/\s*\n\s*/g, " ").trim())
+    .filter(Boolean);
+}

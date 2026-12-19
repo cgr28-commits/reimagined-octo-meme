@@ -1,0 +1,468 @@
+/**
+ * Google review sequence: the shared rules (shared/review-sequence.ts).
+ *
+ *  S1 defaults keep today's behaviour: legacy engine, both reminders off, booking-form line off;
+ *     a damaged or hostile settings record can never switch the sequence or a reminder on
+ *  S2 sending hours in UK time: before, inside, after, the inclusive last minute, midnight, and
+ *     both clock changes (last Sundays of March and October)
+ *  S3 stage planning: owner's example (Friday 22:40 → Sat 09:00, Tue 09:00, next Sat 09:00);
+ *     reminders are "off" for a customer who was not shown the booking-form line
+ *  S4 who starts a sequence: every exclusion in the brief, in the documented order, and nothing
+ *     that depends on the journey itself
+ *  S5 last check before a send: stop reasons, stage switch, overdue, hours, 24-hour gap, fallback
+ *  S6 wording check: star ratings, rewards, links and stray placeholders are refused; the owner's
+ *     own wording passes
+ *  S7 contact matching: capitals in emails, phone formats, same rule as the WhatsApp recipient
+ *  S8 settings input: validation messages, server-stamped fields, booking-notice date kept
+ *  S9 link hits: scanners are held apart; a WhatsApp tap seconds after sending is genuine
+ *  S10 report: messages by send time, clicks by tap time, spend = delivered × cost, clicks never
+ *      shown as reviews, test bookings left out
+ *
+ * Run: npx tsx scripts/check-review-sequence-rules.ts
+ */
+import assert from "node:assert/strict";
+import {
+  REVIEW_STAGE_NUMBERS,
+  classifyReviewLinkHit,
+  decideReviewSequenceStart,
+  decideReviewStageSend,
+  defaultReviewSequenceSettings,
+  emptyReviewContactFacts,
+  isReviewedReply,
+  nextSendTime,
+  normalizeReviewEmail,
+  normalizeReviewPhone,
+  normalizeReviewSequenceSettings,
+  parseReviewSequenceSettingsInput,
+  planReviewStages,
+  resolveReviewStageChannel,
+  reviewContactKeys,
+  reviewEmailWordingProblems,
+  reviewLinkUrl,
+  reviewMessageParagraphs,
+  reviewWordingProblems,
+  summariseReviewSequences,
+  withinSendingHours,
+  REVIEW_REMINDER_BODY,
+  type EffectiveReviewSettings,
+  type ReviewChannelFacts,
+  type ReviewJourneyFacts,
+  type ReviewSequenceRecord,
+  type ReviewStageRecord,
+} from "../shared/review-sequence";
+import { whatsAppRecipient } from "../workers/addresses/src/whatsapp-templates";
+
+let passed = 0;
+function ok(name: string, fn: () => void | Promise<void>) {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => {
+      passed += 1;
+    })
+    .catch((error) => {
+      console.error(`FAIL ${name}`);
+      throw error;
+    });
+}
+
+const utc = (iso: string) => Date.parse(iso);
+const iso = (ms: number) => new Date(ms).toISOString();
+
+function settings(over: Partial<EffectiveReviewSettings> = {}): EffectiveReviewSettings {
+  const base = defaultReviewSequenceSettings();
+  return {
+    ...base,
+    engine: "sequence",
+    engineSince: "2027-01-01T00:00:00.000Z",
+    stages: { 1: { ...base.stages[1] }, 2: { ...base.stages[2], enabled: true }, 3: { ...base.stages[3], enabled: true } },
+    bookingNotice: { enabled: true, since: "2027-01-01T00:00:00.000Z" },
+    masterEnabled: true,
+    reviewUrl: "https://g.page/r/example/review",
+    ...over,
+  };
+}
+const channels = (over: Partial<ReviewChannelFacts> = {}): ReviewChannelFacts => ({
+  email: "sam@example.com",
+  whatsapp: "447700900123",
+  emailFailed: false,
+  whatsappFailed: false,
+  whatsappPermission: true,
+  templateApproved: true,
+  whatsappConfigured: true,
+  ...over,
+});
+const journey = (over: Partial<ReviewJourneyFacts> = {}): ReviewJourneyFacts => ({
+  status: "completed",
+  completedAtMs: utc("2027-01-15T12:00:00Z"),
+  pickupAtMs: utc("2027-01-15T11:00:00Z"),
+  isFinalJourney: true,
+  cancelled: false,
+  refunded: false,
+  unsuccessfulPickup: false,
+  testBooking: false,
+  ...over,
+});
+const shown = { ...emptyReviewContactFacts(), noticeShownAt: "2027-01-10T10:00:00.000Z" };
+
+async function main() {
+  // --- S1 ------------------------------------------------------------------
+  await ok("S1 defaults are today's behaviour", () => {
+    const d = defaultReviewSequenceSettings();
+    assert.equal(d.engine, "legacy");
+    assert.equal(d.stages[1].enabled, true);
+    assert.equal(d.stages[1].channel, "email");
+    assert.equal(d.stages[1].delayHours, 2);
+    assert.deepEqual([d.stages[2].enabled, d.stages[2].channel, d.stages[2].delayHours], [false, "whatsapp", 72]);
+    assert.deepEqual([d.stages[3].enabled, d.stages[3].channel, d.stages[3].delayHours], [false, "email", 168]);
+    assert.equal(d.whatsappEmailFallback, true);
+    assert.equal(d.cooldownDays, 90);
+    assert.deepEqual([d.sendFrom, d.sendUntil], ["09:00", "20:00"]);
+    assert.equal(d.bookingNotice.enabled, false);
+  });
+  await ok("S1 a damaged record never switches anything on", () => {
+    for (const raw of [null, undefined, 7, "sequence", [], { engine: "SEQUENCE" }, { engine: true }, { stages: "x" }, { stages: { 2: { enabled: "yes" }, 3: { enabled: 1 } } }]) {
+      const s = normalizeReviewSequenceSettings(raw);
+      assert.equal(s.engine, "legacy", JSON.stringify(raw));
+      assert.equal(s.stages[2].enabled, false);
+      assert.equal(s.stages[3].enabled, false);
+      assert.equal(s.bookingNotice.enabled, false);
+    }
+    const s = normalizeReviewSequenceSettings({ sendFrom: "21:00", sendUntil: "08:00", cooldownDays: 99999, whatsappCostGbp: -4, stages: { 2: { delayHours: 1 }, 3: { delayHours: 99999 } } });
+    assert.deepEqual([s.sendFrom, s.sendUntil], ["09:00", "20:00"], "upside-down hours fall back to the default");
+    assert.equal(s.cooldownDays, 730);
+    assert.equal(s.whatsappCostGbp, 0);
+    assert.equal(s.stages[2].delayHours, 24);
+    assert.equal(s.stages[3].delayHours, 720);
+    const round = normalizeReviewSequenceSettings(JSON.parse(JSON.stringify(settings())));
+    assert.equal(round.engine, "sequence");
+    assert.equal(round.stages[2].enabled, true);
+  });
+
+  // --- S2 ------------------------------------------------------------------
+  await ok("S2 sending hours, winter", () => {
+    assert.equal(withinSendingHours(utc("2027-01-15T08:59:59Z"), "09:00", "20:00"), false);
+    assert.equal(withinSendingHours(utc("2027-01-15T09:00:00Z"), "09:00", "20:00"), true);
+    assert.equal(withinSendingHours(utc("2027-01-15T20:00:59Z"), "09:00", "20:00"), true, "the 20:00 minute is still inside");
+    assert.equal(withinSendingHours(utc("2027-01-15T20:01:00Z"), "09:00", "20:00"), false);
+    assert.equal(iso(nextSendTime(utc("2027-01-15T03:10:00Z"), "09:00", "20:00")), "2027-01-15T09:00:00.000Z", "early morning waits for today's start");
+    assert.equal(iso(nextSendTime(utc("2027-01-15T14:10:00Z"), "09:00", "20:00")), "2027-01-15T14:10:00.000Z", "inside the hours is unchanged");
+    assert.equal(iso(nextSendTime(utc("2027-01-15T22:40:00Z"), "09:00", "20:00")), "2027-01-16T09:00:00.000Z", "evening waits for tomorrow");
+    assert.equal(iso(nextSendTime(utc("2027-01-15T23:59:30Z"), "09:00", "20:00")), "2027-01-16T09:00:00.000Z", "just before midnight");
+    assert.equal(iso(nextSendTime(utc("2027-01-16T00:00:30Z"), "09:00", "20:00")), "2027-01-16T09:00:00.000Z", "just after midnight");
+    assert.equal(iso(nextSendTime(utc("2027-12-31T21:00:00Z"), "09:00", "20:00")), "2028-01-01T09:00:00.000Z", "across the year end");
+  });
+  await ok("S2 sending hours, British Summer Time and both clock changes", () => {
+    // Summer: 09:00 UK = 08:00 UTC.
+    assert.equal(withinSendingHours(utc("2027-07-10T07:59:00Z"), "09:00", "20:00"), false);
+    assert.equal(withinSendingHours(utc("2027-07-10T08:00:00Z"), "09:00", "20:00"), true);
+    assert.equal(withinSendingHours(utc("2027-07-10T19:00:30Z"), "09:00", "20:00"), true, "20:00 BST");
+    assert.equal(withinSendingHours(utc("2027-07-10T19:01:00Z"), "09:00", "20:00"), false, "20:01 BST");
+    assert.equal(iso(nextSendTime(utc("2027-07-10T21:30:00Z"), "09:00", "20:00")), "2027-07-11T08:00:00.000Z");
+    // Clocks go forward on Sunday 28 March 2027 (01:00 → 02:00). Saturday evening → Sunday 09:00 BST = 08:00 UTC.
+    assert.equal(iso(nextSendTime(utc("2027-03-27T22:00:00Z"), "09:00", "20:00")), "2027-03-28T08:00:00.000Z");
+    assert.equal(iso(nextSendTime(utc("2027-03-28T00:30:00Z"), "09:00", "20:00")), "2027-03-28T08:00:00.000Z");
+    // Clocks go back on Sunday 31 October 2027 (02:00 → 01:00). Saturday evening (BST) → Sunday 09:00 GMT = 09:00 UTC.
+    assert.equal(iso(nextSendTime(utc("2027-10-30T21:00:00Z"), "09:00", "20:00")), "2027-10-31T09:00:00.000Z");
+    assert.equal(iso(nextSendTime(utc("2027-10-31T00:30:00Z"), "09:00", "20:00")), "2027-10-31T09:00:00.000Z", "inside the repeated hour");
+    assert.equal(withinSendingHours(utc("2027-10-31T19:30:00Z"), "09:00", "20:00"), true, "19:30 GMT on the change day");
+    // Every result is inside the hours, for every hour of a year that includes both changes.
+    for (let ms = utc("2027-01-01T00:17:00Z"); ms < utc("2028-01-01T00:00:00Z"); ms += 7 * 3600_000 + 13 * 60_000) {
+      const next = nextSendTime(ms, "09:00", "20:00");
+      assert.ok(next >= ms, "never earlier than asked");
+      assert.ok(withinSendingHours(next, "09:00", "20:00"), `inside hours for ${iso(ms)} → ${iso(next)}`);
+      // 20:01 to 09:00 is just under 13 hours; the night the clocks go back adds one more.
+      assert.ok(next - ms <= 14 * 3600_000, `waits at most overnight for ${iso(ms)}`);
+    }
+  });
+
+  // --- S3 ------------------------------------------------------------------
+  await ok("S3 planning: the plan's own example", () => {
+    // Friday 15 Jan 2027, 22:40.
+    const stages = planReviewStages({ completedAtMs: utc("2027-01-15T22:40:00Z"), settings: settings(), noticeShown: true });
+    assert.equal(stages[1].plannedAt, "2027-01-16T00:40:00.000Z");
+    assert.equal(stages[1].dueAt, "2027-01-16T09:00:00.000Z", "Email 1 on Saturday at 09:00");
+    assert.equal(stages[2].dueAt, "2027-01-19T09:00:00.000Z", "WhatsApp on Tuesday at 09:00");
+    assert.equal(stages[3].dueAt, "2027-01-23T09:00:00.000Z", "Email 3 the following Saturday at 09:00");
+    assert.deepEqual(REVIEW_STAGE_NUMBERS.map((n) => stages[n].status), ["scheduled", "scheduled", "scheduled"]);
+    assert.deepEqual(REVIEW_STAGE_NUMBERS.map((n) => stages[n].channel), ["email", "whatsapp", "email"]);
+  });
+  await ok("S3 planning: daytime journey keeps its times; reminders off without the booking-form line or the switch", () => {
+    const day = planReviewStages({ completedAtMs: utc("2027-01-11T12:05:00Z"), settings: settings(), noticeShown: true });
+    assert.deepEqual([day[1].dueAt, day[2].dueAt, day[3].dueAt], ["2027-01-11T14:05:00.000Z", "2027-01-14T12:05:00.000Z", "2027-01-18T12:05:00.000Z"]);
+    const noNotice = planReviewStages({ completedAtMs: utc("2027-01-11T12:05:00Z"), settings: settings(), noticeShown: false });
+    assert.deepEqual([noNotice[1].status, noNotice[2].status, noNotice[3].status], ["scheduled", "off", "off"]);
+    assert.equal(noNotice[2].skipReason, "no_notice");
+    const off = planReviewStages({ completedAtMs: utc("2027-01-11T12:05:00Z"), settings: { ...settings(), stages: { ...settings().stages, 3: { enabled: false, channel: "email", delayHours: 168 } } }, noticeShown: true });
+    assert.deepEqual([off[2].status, off[3].status, off[3].skipReason], ["scheduled", "off", "stage_off"]);
+  });
+
+  // --- S4 ------------------------------------------------------------------
+  await ok("S4 who starts a sequence", () => {
+    const base = { settings: settings(), nowMs: utc("2027-01-15T12:00:05Z"), journey: journey(), contact: shown, channels: channels(), unsubscribed: false };
+    const started = decideReviewSequenceStart(base);
+    assert.equal(started.start, true);
+    assert.ok(started.start && started.noticeShown);
+    const why = (over: Partial<typeof base>) => {
+      const d = decideReviewSequenceStart({ ...base, ...over });
+      return d.start ? "start" : d.reason;
+    };
+    assert.equal(why({ settings: settings({ engine: "legacy" }) }), "engine_legacy");
+    assert.equal(why({ settings: settings({ masterEnabled: false }) }), "master_off");
+    assert.equal(why({ settings: settings({ stages: { ...settings().stages, 1: { enabled: false, channel: "email", delayHours: 2 } } }) }), "initial_off");
+    assert.equal(why({ journey: journey({ testBooking: true }) }), "test_booking");
+    assert.equal(why({ journey: journey({ unsuccessfulPickup: true }) }), "unsuccessful_pickup", "no-shows never start a sequence");
+    assert.equal(why({ journey: journey({ cancelled: true }) }), "cancelled");
+    assert.equal(why({ journey: journey({ refunded: true }) }), "refunded");
+    assert.equal(why({ journey: journey({ status: "en_route" }) }), "not_completed");
+    assert.equal(why({ journey: journey({ completedAtMs: null }) }), "not_completed");
+    assert.equal(why({ journey: journey({ isFinalJourney: false }) }), "not_final_journey", "return bookings wait for the final journey");
+    assert.equal(why({ journey: journey({ pickupAtMs: utc("2027-01-12T11:59:00Z") }) }), "completed_late", "completed more than three days after pickup");
+    assert.equal(why({ journey: journey({ pickupAtMs: utc("2027-01-12T12:30:00Z") }) }), "start", "inside three days");
+    assert.equal(why({ channels: channels({ email: "", whatsapp: "" }) }), "no_contact");
+    assert.equal(why({ contact: { ...shown, suppressedAt: "2027-01-01T00:00:00Z" } }), "suppressed");
+    assert.equal(why({ contact: { ...shown, optedOutAt: "2027-01-01T00:00:00Z" } }), "opted_out");
+    assert.equal(why({ unsubscribed: true }), "opted_out", "marketing unsubscribe or WhatsApp STOP");
+    assert.equal(why({ contact: { ...shown, reviewedAt: "2026-06-01T00:00:00Z" } }), "already_reviewed");
+    assert.equal(why({ contact: { ...shown, lastSequenceAt: "2026-11-01T12:00:00Z" } }), "cooldown", "75 days ago is inside 90");
+    assert.equal(why({ contact: { ...shown, lastSequenceAt: "2026-10-01T12:00:00Z" } }), "start", "106 days ago is outside 90");
+    assert.equal(why({ contact: { ...shown, lastSequenceAt: "2027-01-14T12:00:00Z" }, settings: settings({ cooldownDays: 0 }) }), "start", "cooldown of 0 is off");
+    assert.equal(why({ channels: channels({ email: "" }) }), "no_channel", "email stage, no email, no fallback from email");
+    // Not shown the booking-form line: the first request still goes, reminders do not.
+    const noNotice = decideReviewSequenceStart({ ...base, contact: emptyReviewContactFacts() });
+    assert.ok(noNotice.start && !noNotice.noticeShown && noNotice.stages[2].status === "off" && noNotice.stages[3].status === "off");
+    // The line switched off: nobody counts as shown, even with an old record.
+    const lineOff = decideReviewSequenceStart({ ...base, settings: settings({ bookingNotice: { enabled: false, since: null } }) });
+    assert.ok(lineOff.start && !lineOff.noticeShown);
+    // Shown the line only AFTER this journey: does not count for it.
+    const later = decideReviewSequenceStart({ ...base, contact: { ...emptyReviewContactFacts(), noticeShownAt: "2027-01-15T13:00:00Z" } });
+    assert.ok(later.start && !later.noticeShown);
+  });
+  await ok("S4 the decision takes no fact about the journey's quality", () => {
+    // The input type has no fare, rating, driver, complaint or tip field: a compile-time rule. This
+    // run-time check makes sure nobody adds one by accident through the journey facts.
+    assert.deepEqual(Object.keys(journey()).sort(), ["cancelled", "completedAtMs", "isFinalJourney", "pickupAtMs", "refunded", "status", "testBooking", "unsuccessfulPickup"]);
+  });
+
+  // --- S5 ------------------------------------------------------------------
+  const stage = (over: Partial<ReviewStageRecord> = {}): ReviewStageRecord => ({ stage: 2, channel: "whatsapp", plannedAt: "2027-01-18T12:00:00.000Z", dueAt: "2027-01-18T12:00:00.000Z", status: "scheduled", ...over });
+  await ok("S5 last check before a send", () => {
+    const base = {
+      settings: settings(),
+      nowMs: utc("2027-01-18T12:03:00Z"),
+      stage: stage(),
+      firstRequestSent: true,
+      booking: { cancelled: false, refunded: false, completed: true },
+      contact: { ...shown, lastMessageAt: "2027-01-15T14:00:00.000Z" },
+      unsubscribed: false,
+      channels: channels(),
+    };
+    const d = (over: Partial<typeof base> = {}) => decideReviewStageSend({ ...base, ...over });
+    assert.deepEqual(d(), { action: "send", via: "whatsapp" });
+    assert.deepEqual(d({ settings: settings({ engine: "legacy" }) }), { action: "stop", reason: "automation_off" });
+    assert.deepEqual(d({ settings: settings({ masterEnabled: false }) }), { action: "stop", reason: "automation_off" });
+    assert.deepEqual(d({ booking: { cancelled: true, refunded: false, completed: true } }), { action: "stop", reason: "booking_cancelled" });
+    assert.deepEqual(d({ booking: { cancelled: false, refunded: true, completed: true } }), { action: "stop", reason: "booking_refunded" });
+    assert.deepEqual(d({ booking: { cancelled: false, refunded: false, completed: false } }), { action: "stop", reason: "journey_reopened" });
+    assert.deepEqual(d({ contact: { ...shown, suppressedAt: "2027-01-16T00:00:00Z" } }), { action: "stop", reason: "suppressed" });
+    assert.deepEqual(d({ contact: { ...shown, optedOutAt: "2027-01-16T00:00:00Z" } }), { action: "stop", reason: "opted_out" });
+    assert.deepEqual(d({ unsubscribed: true }), { action: "stop", reason: "opted_out" });
+    assert.deepEqual(d({ contact: { ...shown, reviewedAt: "2027-01-16T00:00:00Z" } }), { action: "stop", reason: "already_reviewed" });
+    assert.deepEqual(d({ settings: settings({ stages: { ...settings().stages, 2: { enabled: false, channel: "whatsapp", delayHours: 72 } } }) }), { action: "skip", reason: "stage_off" });
+    assert.deepEqual(d({ firstRequestSent: false }), { action: "stop", reason: "no_channel" });
+    assert.deepEqual(d({ nowMs: utc("2027-01-19T12:01:00Z") }), { action: "skip", reason: "overdue" }, "more than 24 hours late is skipped, never sent late");
+    assert.deepEqual(d({ nowMs: utc("2027-01-18T20:05:00Z") }), { action: "defer", untilMs: utc("2027-01-19T09:00:00Z"), why: "outside_hours" });
+    assert.deepEqual(
+      d({ contact: { ...shown, lastMessageAt: "2027-01-17T15:00:00.000Z" } }),
+      { action: "defer", untilMs: utc("2027-01-18T15:00:00Z"), why: "min_gap" },
+      "24 hours between two messages to one customer",
+    );
+    assert.deepEqual(
+      d({ contact: { ...shown, lastMessageAt: "2027-01-17T19:30:00.000Z" }, nowMs: utc("2027-01-18T12:03:00Z") }),
+      { action: "defer", untilMs: utc("2027-01-18T19:30:00Z"), why: "min_gap" },
+    );
+    assert.deepEqual(
+      d({ contact: { ...shown, lastMessageAt: "2027-01-17T20:30:00.000Z" }, nowMs: utc("2027-01-18T12:03:00Z") }),
+      { action: "defer", untilMs: utc("2027-01-19T09:00:00Z"), why: "min_gap" },
+      "a gap that ends after hours waits for the morning",
+    );
+    // Fallbacks.
+    assert.deepEqual(d({ channels: channels({ whatsapp: "" }) }), { action: "send", via: "email", fallbackReason: "no_mobile" });
+    assert.deepEqual(d({ channels: channels({ whatsappPermission: false }) }), { action: "send", via: "email", fallbackReason: "no_permission" });
+    assert.deepEqual(d({ channels: channels({ whatsappFailed: true }) }), { action: "send", via: "email", fallbackReason: "whatsapp_failed" });
+    assert.deepEqual(d({ channels: channels({ templateApproved: false }) }), { action: "send", via: "email", fallbackReason: "template_not_approved" });
+    assert.deepEqual(d({ channels: channels({ whatsappConfigured: false }) }), { action: "send", via: "email", fallbackReason: "whatsapp_not_configured" });
+    assert.deepEqual(d({ channels: channels({ whatsapp: "", email: "" }) }), { action: "skip", reason: "no_mobile" });
+    assert.deepEqual(d({ channels: channels({ whatsapp: "", emailFailed: true }) }), { action: "skip", reason: "no_mobile" });
+    assert.deepEqual(d({ settings: settings({ whatsappEmailFallback: false }), channels: channels({ whatsapp: "" }) }), { action: "skip", reason: "no_mobile" }, "fallback off");
+    // Email stages never fall back to WhatsApp.
+    assert.deepEqual(resolveReviewStageChannel("email", true, channels({ email: "" })), { via: null, reason: "no_email" });
+    assert.deepEqual(resolveReviewStageChannel("email", true, channels({ emailFailed: true })), { via: null, reason: "email_failed" });
+  });
+
+  // --- S6 ------------------------------------------------------------------
+  await ok("S6 wording check", () => {
+    const d = defaultReviewSequenceSettings();
+    for (const n of REVIEW_STAGE_NUMBERS) assert.deepEqual(reviewEmailWordingProblems(d.wording.email[n]), {}, `default email ${n} passes`);
+    assert.deepEqual(reviewWordingProblems(REVIEW_REMINDER_BODY.replace("{{1}}", "{First Name}")), []);
+    const bad = [
+      "⭐ Leave a Google Review",
+      "We'd love a 5 star review",
+      "a five-star rating would mean the world",
+      "Please leave us a positive review",
+      "Give us top marks",
+      "Leave a review for 10% off your next trip",
+      "Get a £5 discount when you review us",
+      "Review us to be entered into a prize draw",
+      "a free journey in return for a review",
+      "Leave your review at https://example.com/review",
+      "Visit www.example.com",
+      "Hi {Surname}",
+      "Hi {First Name",
+    ];
+    for (const text of bad) assert.ok(reviewWordingProblems(text).length > 0, `refused: ${text}`);
+    const fine = ["Feel free to tell us how we did.", "We'd really appreciate an honest Google review.", "Hi {First Name},", "Thank you for supporting a local business 💚"];
+    for (const text of fine) assert.deepEqual(reviewWordingProblems(text), [], `allowed: ${text}`);
+    assert.ok(reviewEmailWordingProblems({ ...d.wording.email[1], subject: "" }).subject?.[0].includes("empty"));
+    assert.ok(reviewEmailWordingProblems({ ...d.wording.email[1], button: "Leave a\nreview" }).button);
+    assert.deepEqual(reviewMessageParagraphs("Hi {First Name},\n\nThank you\nfor travelling.", "Sarah"), ["Hi Sarah,", "Thank you for travelling."]);
+    assert.deepEqual(reviewMessageParagraphs("Hi {First Name},", ""), ["Hi there,"]);
+    assert.equal(reviewLinkUrl("https://www.example.co.uk/", "abc"), "https://www.example.co.uk/review/?t=abc");
+    assert.equal(reviewLinkUrl("https://www.example.co.uk", "a b", "stop"), "https://www.example.co.uk/review/?t=a%20b&a=stop");
+  });
+
+  // --- S7 ------------------------------------------------------------------
+  await ok("S7 contact matching", async () => {
+    assert.equal(normalizeReviewEmail("  Sam.Smith@Example.COM "), "sam.smith@example.com");
+    assert.equal(normalizeReviewEmail("not-an-email"), "");
+    const samples = ["07700 900123", "+44 7700 900123", "+44 (0)7700 900123", "0044 7700 900123", "447700900123", "087 123 4567", "+353 87 123 4567", "+1 415 555 0100", "028 9602 2952", "12345", "", null];
+    for (const s of samples) assert.equal(normalizeReviewPhone(s), whatsAppRecipient(s), `same rule as the WhatsApp recipient: ${s}`);
+    const a = await reviewContactKeys("Sam@Example.com", "07700 900123");
+    const b = await reviewContactKeys(" sam@example.com", "+44 (0)7700 900123");
+    assert.deepEqual(a, b, "capitals and phone formats give the same keys");
+    assert.equal(a.length, 2);
+    assert.ok(a[0].startsWith("e:") && a[1].startsWith("p:"));
+    assert.ok(!a.join(" ").includes("sam") && !a.join(" ").includes("7700"), "keys do not contain the email or number");
+    assert.deepEqual(await reviewContactKeys("", ""), []);
+    assert.notDeepEqual(await reviewContactKeys("other@example.com", ""), [a[0]]);
+    for (const t of ["done", "Done!", "already done", "I've left one", "I’ve left a review", "reviewed", "Already left a review."]) assert.ok(isReviewedReply(t), t);
+    for (const t of ["", "no thanks", "done with you", "what review?", "ok", "STOP", "I will do it later"]) assert.ok(!isReviewedReply(t), t);
+  });
+
+  // --- S8 ------------------------------------------------------------------
+  await ok("S8 settings input", () => {
+    const previous = defaultReviewSequenceSettings();
+    const now = "2027-02-01T10:00:00.000Z";
+    const input = () => JSON.parse(JSON.stringify({ ...previous, stages: { 1: previous.stages[1], 2: { ...previous.stages[2], enabled: true }, 3: previous.stages[3] } }));
+    const good = parseReviewSequenceSettingsInput({ ...input(), engine: "sequence", engineSince: "x", bookingNotice: { enabled: true, since: "1999-01-01T00:00:00Z" } }, previous, now);
+    assert.ok(good.ok);
+    if (good.ok) {
+      assert.equal(good.settings.engine, "legacy", "the engine is never switched through a settings save");
+      assert.equal(good.settings.stages[2].enabled, true);
+      assert.equal(good.settings.bookingNotice.since, now, "the date is stamped by the server");
+      assert.equal(good.settings.updatedAt, now);
+      const again = parseReviewSequenceSettingsInput({ ...input(), bookingNotice: { enabled: true } }, good.settings, "2027-03-01T10:00:00.000Z");
+      assert.ok(again.ok && again.settings.bookingNotice.since === now, "a later save keeps the first switch-on date");
+      const offAgain = parseReviewSequenceSettingsInput({ ...input(), bookingNotice: { enabled: false } }, good.settings, "2027-03-02T10:00:00.000Z");
+      assert.ok(offAgain.ok && offAgain.settings.bookingNotice.since === null);
+    }
+    const errorsFor = (patch: (body: Record<string, any>) => void) => {
+      const body = input();
+      patch(body);
+      const r = parseReviewSequenceSettingsInput(body, previous, now);
+      return r.ok ? [] : r.errors;
+    };
+    assert.ok(errorsFor((b) => (b.stages[2].delayHours = 12)).some((e) => e.includes("between 1 and 14 days")));
+    assert.ok(errorsFor((b) => (b.stages[3].delayHours = 80)).some((e) => e.includes("at least a day after the first reminder")));
+    assert.ok(errorsFor((b) => ((b.stages[1].delayHours = 60), (b.stages[2].delayHours = 72))).some((e) => e.includes("at least a day after the initial request")));
+    assert.ok(errorsFor((b) => (b.stages[1].delayHours = 2.25)).some((e) => e.includes("half-hour")));
+    assert.ok(errorsFor((b) => (b.stages[2].channel = "sms")).some((e) => e.includes("Email or WhatsApp")));
+    assert.ok(errorsFor((b) => (b.sendUntil = "09:30")).some((e) => e.includes("at least an hour")));
+    assert.ok(errorsFor((b) => (b.sendFrom = "9am")).some((e) => e.includes("HH:MM")));
+    assert.ok(errorsFor((b) => (b.cooldownDays = 1.5)).some((e) => e.includes("cooldown")));
+    assert.ok(errorsFor((b) => (b.whatsappCostGbp = 5)).some((e) => e.includes("WhatsApp cost")));
+    assert.ok(errorsFor((b) => delete b.bookingNotice).some((e) => e.includes("Booking-form line")));
+    assert.ok(errorsFor((b) => (b.wording.email[1].button = "⭐ Leave a Google Review")).some((e) => e.includes("star rating")));
+    assert.ok(errorsFor((b) => (b.wording.email[3].message = "Review us for 10% off")).some((e) => e.includes("reward")));
+    assert.deepEqual(errorsFor(() => undefined), []);
+    assert.equal(parseReviewSequenceSettingsInput(null, previous, now).ok, false);
+  });
+
+  // --- S9 ------------------------------------------------------------------
+  await ok("S9 link hits", () => {
+    const sent = utc("2027-01-16T09:00:00Z");
+    const safari = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+    assert.equal(classifyReviewLinkHit({ via: "email", sentAtMs: sent, nowMs: sent + 3 * 60_000, userAgent: safari }), "human");
+    assert.notEqual(classifyReviewLinkHit({ via: "email", sentAtMs: sent, nowMs: sent + 4_000, userAgent: safari }), "human", "an email link opened within seconds");
+    assert.equal(classifyReviewLinkHit({ via: "whatsapp", sentAtMs: sent, nowMs: sent + 4_000, userAgent: safari }), "human", "a WhatsApp tap can be immediate");
+    assert.notEqual(classifyReviewLinkHit({ via: "email", sentAtMs: sent, nowMs: sent + 3 * 60_000, userAgent: "" }), "human");
+    assert.notEqual(classifyReviewLinkHit({ via: "email", sentAtMs: sent, nowMs: sent + 3 * 60_000, userAgent: "Mozilla/5.0 HeadlessChrome/120" }), "human");
+    assert.notEqual(classifyReviewLinkHit({ via: "email", sentAtMs: sent, nowMs: sent + 3 * 60_000, userAgent: safari, network: "Proofpoint, Inc." }), "human");
+    assert.equal(classifyReviewLinkHit({ via: "whatsapp", sentAtMs: sent, nowMs: sent + 3 * 60_000, userAgent: safari, network: "Microsoft Corporation" }), "human", "the network rule is for email only");
+    assert.equal(classifyReviewLinkHit({ via: "email", sentAtMs: null, nowMs: sent, userAgent: safari, network: "British Telecommunications PLC" }), "human");
+  });
+
+  // --- S10 -----------------------------------------------------------------
+  await ok("S10 report", () => {
+    const st = (n: 1 | 2 | 3, over: Partial<ReviewStageRecord>): ReviewStageRecord => ({ stage: n, channel: n === 2 ? "whatsapp" : "email", plannedAt: "2027-01-01T00:00:00Z", dueAt: "2027-01-01T00:00:00Z", status: "scheduled", ...over });
+    const seq = (id: string, over: Partial<ReviewSequenceRecord>): ReviewSequenceRecord => ({
+      id, tokens: [id], createdAt: "2027-01-10T10:00:00Z", completedAt: "2027-01-10T10:00:00Z", firstName: "Sam", contactKeys: [], noticeShown: true,
+      stages: { 1: st(1, {}), 2: st(2, {}), 3: st(3, {}) }, status: "active", events: [], ...over,
+    });
+    const sequences: ReviewSequenceRecord[] = [
+      // Clicked from the WhatsApp reminder.
+      seq("a", {
+        stages: { 1: st(1, { status: "sent", sentVia: "email", sentAt: "2027-01-10T12:00:00Z", delivery: "delivered" }), 2: st(2, { status: "sent", sentVia: "whatsapp", sentAt: "2027-01-13T10:00:00Z", delivery: "read" }), 3: st(3, { status: "cancelled" }) },
+        status: "ended", endedAt: "2027-01-13T10:05:00Z", endReason: "clicked", click: { at: "2027-01-13T10:05:00Z", stage: 2, via: "whatsapp" },
+      }),
+      // Email fallback at stage 2, then everything sent, no click.
+      seq("b", {
+        stages: { 1: st(1, { status: "sent", sentVia: "email", sentAt: "2027-01-10T12:00:00Z", delivery: "delivered" }), 2: st(2, { status: "sent", sentVia: "email", fallbackReason: "no_mobile", sentAt: "2027-01-13T10:00:00Z", delivery: "accepted" }), 3: st(3, { status: "sent", sentVia: "email", sentAt: "2027-01-17T10:00:00Z", delivery: "bounced", failedAt: "2027-01-17T10:01:00Z" }) },
+        status: "ended", endedAt: "2027-01-17T10:00:00Z", endReason: "finished", suspectedHits: [{ at: "2027-01-10T12:00:03Z", stage: 1, why: "opened within seconds of sending" }],
+      }),
+      // WhatsApp sent but not delivered; still pending stage 3.
+      seq("c", { stages: { 1: st(1, { status: "sent", sentVia: "email", sentAt: "2027-01-11T12:00:00Z", delivery: "delivered" }), 2: st(2, { status: "sent", sentVia: "whatsapp", sentAt: "2027-01-14T10:00:00Z", delivery: "accepted" }), 3: st(3, {}) } }),
+      // Opted out after email 1 (clicked the email link first? no: just opted out).
+      seq("d", { stages: { 1: st(1, { status: "sent", sentVia: "email", sentAt: "2027-01-12T12:00:00Z", delivery: "delivered" }), 2: st(2, { status: "cancelled" }), 3: st(3, { status: "cancelled" }) }, status: "ended", endedAt: "2027-01-12T18:00:00Z", endReason: "opted_out" }),
+      // A test booking: left out of everything.
+      seq("t", { isTest: true, stages: { 1: st(1, { status: "sent", sentVia: "email", sentAt: "2027-01-12T12:00:00Z", delivery: "delivered" }), 2: st(2, {}), 3: st(3, {}) }, click: { at: "2027-01-12T13:00:00Z", stage: 1, via: "email" } }),
+      // Sent before the period: its messages are outside, its pending stage still counts as pending now.
+      seq("old", { completedAt: "2026-12-20T10:00:00Z", stages: { 1: st(1, { status: "sent", sentVia: "email", sentAt: "2026-12-20T12:00:00Z", delivery: "delivered" }), 2: st(2, { status: "failed", failedAt: "2027-01-10T09:00:00Z" }), 3: st(3, {}) } }),
+    ];
+    const report = summariseReviewSequences(
+      sequences,
+      [{ at: "2027-01-11T10:00:00Z", reason: "cooldown" }, { at: "2027-01-12T10:00:00Z", reason: "cooldown" }, { at: "2027-01-12T11:00:00Z", reason: "not_final_journey" }, { at: "2026-12-01T10:00:00Z", reason: "test_booking" }],
+      [{ at: "2027-01-12T18:00:00Z", source: "email_link" }, { at: "2027-01-13T09:00:00Z", source: "booking_form" }, { at: "2026-11-01T09:00:00Z", source: "whatsapp_stop" }],
+      { fromMs: utc("2027-01-10T00:00:00Z"), toMs: utc("2027-01-20T00:00:00Z"), costGbp: 0.049 },
+    );
+    assert.equal(report.eligibleBookings, 4, "a, b, c, d; not the test booking or the earlier one");
+    assert.equal(report.initialEmailsSent, 4);
+    assert.equal(report.whatsappRemindersSent, 2);
+    assert.equal(report.finalEmailsSent, 1);
+    assert.equal(report.emailFallbacks, 1);
+    assert.equal(report.uniqueClicks, 1);
+    assert.equal(report.suspectedAutomatedHits, 1);
+    assert.equal(report.pendingNow, 2, "c stage 3 and the earlier booking's stage 3 (not the test booking's two)");
+    assert.deepEqual(report.stopped.map((s) => [s.reason, s.count]), [["clicked", 1], ["opted_out", 1]].sort(), "finished is not a cancellation");
+    assert.deepEqual(report.optOuts, { total: 2, bySource: { email_link: 1, booking_form: 1 } });
+    assert.deepEqual(report.deliveryFailures, { permanent: 1, temporary: 1 });
+    assert.deepEqual(report.whatsapp, { sent: 2, delivered: 1, costGbp: 0.049, spendGbp: 0.05, costPerClickGbp: 0.05 }, "spend counts delivered messages only");
+    assert.equal(report.costPerClickOverallGbp, 0.05);
+    const wa = report.rows.find((r) => r.stage === 2 && r.via === "whatsapp")!;
+    assert.deepEqual([wa.sent, wa.delivered, wa.read, wa.clicks], [2, 1, 1, 1]);
+    const fb = report.rows.find((r) => r.fallback)!;
+    assert.deepEqual([fb.stage, fb.via, fb.sent, fb.clicks], [2, "email", 1, 0]);
+    assert.deepEqual(report.notStarted.map((n) => [n.reason, n.count]), [["cooldown", 2], ["not_final_journey", 1]]);
+    // Nothing in the report is called a review: clicks are clicks.
+    assert.ok(!Object.keys(report).some((k) => /review(s)?$/i.test(k) && k !== "eligibleBookings"), "no field presents clicks as reviews");
+    const empty = summariseReviewSequences([], [], [], { fromMs: 0, toMs: 1, costGbp: 0.049 });
+    assert.equal(empty.costPerClickOverallGbp, null);
+    assert.equal(empty.whatsapp.costPerClickGbp, null);
+  });
+
+  console.log(`All review sequence rule checks passed (${passed}).`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});
