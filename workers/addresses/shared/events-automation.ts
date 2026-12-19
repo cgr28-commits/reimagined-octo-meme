@@ -74,6 +74,12 @@ export function addDays(date: string, days: number): string {
 export const EVENTS_FEED_BRANCH = "events-feed";
 export const EVENTS_FEED_PATH = "events-feed/latest.json";
 export const DEFAULT_EVENTS_FEED_URL = `https://raw.githubusercontent.com/cgr28-commits/reimagined-octo-meme/${EVENTS_FEED_BRANCH}/${EVENTS_FEED_PATH}`;
+/**
+ * The same file through GitHub's contents API. Used when EVENTS_FEED_TOKEN (a read-only token) is set,
+ * so the feed still loads once the repository is private. raw.githubusercontent.com only serves
+ * public repositories.
+ */
+export const DEFAULT_EVENTS_FEED_API_URL = `https://api.github.com/repos/cgr28-commits/reimagined-octo-meme/contents/${EVENTS_FEED_PATH}?ref=${EVENTS_FEED_BRANCH}`;
 export const EVENTS_FEED_SCHEMA = 1;
 /** A feed older than this is ignored (never re-applied weeks later). */
 export const EVENTS_FEED_MAX_AGE_DAYS = 8;
