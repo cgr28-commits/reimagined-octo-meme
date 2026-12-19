@@ -7796,8 +7796,9 @@ export default {
     // Reservation recovery (18 Dec 2026): what the ledger missed during an outage (a payment's confirmation, a
     // booking change, a job going back to the owner) is put right within minutes, even if nobody checks out.
     // Inert while reservations are off. Never throws.
-    ctx.waitUntil(import("./booking-reservations-wiring").then((m) => m.scheduledReconcile(env as never)).catch(() => undefined));
     const cron = event.cron;
+    // Once per 5 minutes: the hourly :30 trigger fires at the same moment and must not run a second pass.
+    if (cron !== SELF_CHECK_CRON) ctx.waitUntil(import("./booking-reservations-wiring").then((m) => m.scheduledReconcile(env as never)).catch(() => undefined));
     // Smart Journey self-check (read-only; hourly, daily summary at 19:30 UK). Off unless SMART_JOURNEY_SELF_CHECK = "1".
     if (cron === SELF_CHECK_CRON) ctx.waitUntil(scheduledSmartJourneySelfCheck(env as never, new Date(event.scheduledTime)));
     // Social Media Centre: hourly check that the read-only Facebook connection still works, with an owner alert if not.
