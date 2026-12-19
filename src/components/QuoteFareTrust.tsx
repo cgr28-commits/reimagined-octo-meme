@@ -140,7 +140,7 @@ export function PromotionalSavingsSummary({
       ) : null}
       {breakdown.returnOfferSavingGbp > 0 ? (
         <p className="text-xs font-semibold uppercase tracking-wide text-emerald">
-          ✓ {breakdown.returnOfferDiscountPercentLabel} RETURN JOURNEY SAVING — YOU SAVE{" "}
+          ✓ RETURN JOURNEY SAVING — YOU SAVE{" "}
           {formatGbpFare(breakdown.returnOfferSavingGbp)}
         </p>
       ) : null}
@@ -217,12 +217,12 @@ export function PromotionalPriceBreakdown({
       {hasPromo && !breakdown.returnJourney ? (
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <span className="text-white/60 line-through">
-            {formatGbpFare(
-              breakdown.journeyFareBeforePromotionsGbp + breakdown.airportFixedCostsGbp,
-            )}
+            {/* The "was" price is the amount payable (every charge and extra, e.g. Meet & Greet)
+                plus the saving, so it is never lower than the price the customer pays. */}
+            {formatGbpFare(finalPayableGbp + breakdown.totalPromotionalSavingGbp)}
           </span>
           <span className="text-sm font-semibold text-white">
-            {formatGbpFare(breakdown.finalAmountPayableGbp)}
+            {formatGbpFare(finalPayableGbp)}
           </span>
           <span className="font-semibold text-emerald">
             ✓ YOU SAVE {formatGbpFare(breakdown.totalPromotionalSavingGbp)}
@@ -247,7 +247,8 @@ export function PromotionalPriceBreakdown({
         ) : null}
         {breakdown.returnOfferSavingGbp > 0 ? (
           <div className="flex justify-between gap-3">
-            <dt>Return journey saving ({breakdown.returnOfferDiscountPercentLabel})</dt>
+            {/* No percentage here: the saving applies to the base fare, not the whole line above. */}
+            <dt>Return journey saving</dt>
             <dd className="shrink-0 text-emerald/90">
               −{formatGbpFare(breakdown.returnOfferSavingGbp)}
             </dd>

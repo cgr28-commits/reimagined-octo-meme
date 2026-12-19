@@ -44,11 +44,14 @@ const PROTECTED: Array<[string, string]> = [
   // needs Colin's approval): two props on <TerminalAccessOptions> so the free Long Stay choice is hidden and the
   // terminal charge shown as included when the switch is on. No tracking, attribution, conversion, payment or golf
   // changes; scripts/check-terminal-access-always-included.ts asserts the wiring.
+  // Owner request 19 Dec 2026 ("I want it to look right for the customer", return-offer price breakdown; go-live
+  // needs Colin's approval): the phone "Price details" sheet line reads "Return journey saving" without a percentage. Label
+  // text only: no tracking, attribution, conversion, pricing, payment or golf changes.
   // Owner request 19 Dec 2026 (Book with confidence inclusions): journey inclusion lines (terminal pick-up /
   // drop-off, Dublin parking and tolls) passed to <QuoteVehicleCategories>, and on phones the included list,
   // Book with confidence and expected demand moved under the selected vehicle; waiting time moved into Book with confidence and the duplicate free-cancellation lines dropped there. Wording and layout only: no
   // tracking, attribution, conversion, pricing, payment or golf changes; check-quote-confidence-inclusions asserts it.
-  ["src/components/QuoteCard.tsx", "ed241d722106d0e3b726a60f487baa9dddb3c6ef4928361d712143b665c97eb9"],
+  ["src/components/QuoteCard.tsx", "4090a0842a919f6eef1268faafbaca36230449a62002af4021b2e1ee78f74ac3"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
@@ -107,7 +110,9 @@ const PROTECTED: Array<[string, string]> = [
     // Owner-approved 9 Dec 2026 (PR #1154, confirmation display): customer invoice row formatters only
   // (no Evening/Night/Weekend row, Meet & Greet once after Journey fare, two-decimal amounts).
   // No fare calculation, payment or Ads code changed; scripts/check-no-surcharge-in-confirmation.ts asserts the rows.
-  ["shared/website-promo-pricing.ts", "68d94cf25f96572dfc6ce96f74cbcffa09e74a9bc6ba7008d1c7ee600148eed1"],
+  // Owner request 19 Dec 2026 (return-offer price breakdown; go-live needs Colin's approval): the invoice row label
+  // "Return journey saving 5%" becomes "Return journey saving". Label text only: amounts and fare calculation unchanged.
+  ["shared/website-promo-pricing.ts", "1f31fdaf973db464a853e8caeed3cffcf15c015b91208261f911dc0a3550d9d3"],
   // Owner-approved 14 Dec 2026 (Smart Journey Stage 2c, staging only until activated): QuoteCard shows an
   // optional Smart Journey fare beside the normal quote (off unless the server allows offers); finalisation
   // confirms the shared reservation once per payment; Stripe sessions can be given a 30-minute life when
