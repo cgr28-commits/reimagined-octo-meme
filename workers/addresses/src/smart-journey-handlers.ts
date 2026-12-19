@@ -26,6 +26,7 @@
  * tracking, and nothing here is reachable by customers.
  */
 
+import { JOURNEYS_COPY_KEY, type JourneysChange } from "../shared/manual-journeys-store";
 import { stagingRouteFixtureOn } from "./resolve-route-metrics";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { OPERATING_BASE } from "./operating-base";
@@ -94,7 +95,8 @@ type Result = { status: number; body: unknown };
 
 export const SMART_JOURNEY_PREFIX = "smart-journey:";
 export const SJ_SETTINGS_KEY = "smart-journey:settings:v1";
-export const SJ_JOURNEYS_KEY = "smart-journey:journeys:v1";
+/** The KV copy of the owner's journeys. The journeys themselves are kept in the reservation ledger (18 Dec 2026). */
+export const SJ_JOURNEYS_KEY = JOURNEYS_COPY_KEY;
 export const SJ_CHOICES_KEY = "smart-journey:choices:v1";
 export const SJ_OPPORTUNITIES_KEY = "smart-journey:opportunities:v1";
 export const SJ_PRICING_KEY = "smart-journey:pricing:v1";
@@ -267,7 +269,7 @@ export async function buildOwnerDiary(
   const [settings, website, journeys, choices, blocked] = await Promise.all([
     loadSmartJourneySettings(store),
     websiteCommitments(store, loadFrom, loadTo),
-    readDoc<SjManualJourney[]>(store, SJ_JOURNEYS_KEY, []),
+    readJourneys(env),
     readDoc<Record<string, SjStoredChoice>>(store, SJ_CHOICES_KEY, {}),
     blockedPeriods(store, loadFrom, loadTo),
   ]);
@@ -285,8 +287,14 @@ function validRange(from: string, to: string): string | null {
   return null;
 }
 
+/** The owner's journeys as they stand (from the reservation ledger; see manual-journeys-store.ts). */
+async function readJourneys(env: SmartJourneyEnv): Promise<{ version: number; items: SjManualJourney[]; fromLedger: boolean }> {
+  const { readManualJourneys } = await import("./booking-reservations-wiring");
+  return readManualJourneys(env as never);
+}
+
 /** Stage 2c: manual journeys protect availability in the shared ledger (only when reservations are on). */
-async function syncLedgerAfterJourneyChange(env: SmartJourneyEnv, now: Date, changed: SjManualJourney[] = [], deleted = false): Promise<void> {
+async function syncLedgerAfterJourneyChange(env: SmartJourneyEnv, now: Date, changed: SjManualJourney[] = [], deleted = false, saved?: { version: number; items: SjManualJourney[] }): Promise<void> {
   try {
     const [{ syncManualJourneys, manualJourneyChanged }, { manualCommitments }] = await Promise.all([import("./booking-reservations-wiring"), import("./reservations-activation-handlers")]);
     // Unpaid Smart Journey offers resting on a changed or deleted owner journey are withdrawn.
@@ -301,9 +309,17 @@ async function syncLedgerAfterJourneyChange(env: SmartJourneyEnv, now: Date, cha
       );
       await manualJourneyChanged(env as never, ids, deleted ? "cancelled" : "rescheduled");
     }
-    await syncManualJourneys(env as never, await manualCommitments(env.TRACKING_STORE, now), now.getTime());
+    if (saved) {
+      // From the very version this change produced: a slower sync from an older version is ignored.
+      const today = londonToday(now);
+      await syncManualJourneys(env as never, expandManualJourneys(saved.items, addDays(today, -1), addDays(today, 61)), now.getTime(), undefined, saved.version);
+    } else {
+      await syncManualJourneys(env as never, await manualCommitments(env.TRACKING_STORE, now), now.getTime());
+    }
   } catch (error) {
     console.warn(`[smart-journey] ledger sync: ${error instanceof Error ? error.message : error}`);
+    // The journey is saved; its protection is retried automatically before the next checkout (18 Dec 2026).
+    await env.TRACKING_STORE?.put("reservations:manual-sync-retry", new Date(now).toISOString(), { expirationTtl: 14 * 86_400 }).catch(() => undefined);
   }
 }
 
@@ -342,31 +358,41 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
     }
   }
 
-  // Manual journeys
+  // Manual journeys. Each change is applied to the newest copy in the reservation ledger (one writer), so two
+  // quick changes from two devices or Cloudflare locations can never overwrite each other (18 Dec 2026). A change
+  // made from an out-of-date view of the same journey is refused, not applied.
   if (route === "journeys") {
-    const doc = await readDoc<SjManualJourney[]>(store, SJ_JOURNEYS_KEY, []);
+    const { changeManualJourneys } = await import("./booking-reservations-wiring");
+    const doc = await readJourneys(env);
     if (request.method === "GET") return { status: 200, body: { version: doc.version, journeys: doc.items } };
+    // Not confirmed: the ledger did not answer (or not in time). Said honestly: a slow change may still land.
+    const unsaved = { status: 503, body: { error: "The change could not be confirmed just now. Reload the diary to see whether it was saved before trying again." } };
+    const ifVersion = body.ifVersion === undefined || body.ifVersion === null || body.ifVersion === "" ? null : Number(body.ifVersion);
     if (request.method === "POST" || request.method === "PUT") {
       const existing = request.method === "PUT" ? doc.items.find((j) => j.id === String(body.id ?? "")) ?? null : null;
       if (request.method === "PUT" && !existing) return { status: 404, body: { error: "That journey no longer exists." } };
       if (request.method === "POST" && doc.items.length >= SJ_MAX_MANUAL_JOURNEYS) return { status: 409, body: { error: `Up to ${SJ_MAX_MANUAL_JOURNEYS} manual journeys.` } };
       const result = normalizeManualJourney(body.journey ?? body, { now, id: newId(), existing });
       if (!result.ok) return { status: 422, body: { errors: result.errors } };
-      doc.items = existing ? doc.items.map((j) => (j.id === existing.id ? result.journey : j)) : [...doc.items, result.journey];
-      const saved = await writeDoc(store, SJ_JOURNEYS_KEY, doc, body.ifVersion);
-      if (!saved) return { status: 409, body: { error: "The diary changed since you opened it. Reload and try again." } };
-      await syncLedgerAfterJourneyChange(env, now, existing ? [existing] : []);
+      // The journey as the editor last saw it: theirs if the dashboard sent it, else the one just read.
+      const sentBase = (body.journey as { updatedAt?: unknown } | undefined)?.updatedAt ?? body.baseUpdatedAt;
+      const baseUpdatedAt = typeof sentBase === "string" && sentBase ? sentBase : existing?.updatedAt ?? null;
+      const change: JourneysChange = existing ? { action: "update", journey: result.journey, baseUpdatedAt } : { action: "add", journey: result.journey };
+      const saved = await changeManualJourneys(env as never, change, ifVersion);
+      if (!saved) return unsaved;
+      if (!saved.ok) return { status: saved.code === "missing" ? 404 : saved.code === "full" ? 409 : saved.code === "invalid" ? 422 : 409, body: { error: saved.message, code: saved.code } };
+      await syncLedgerAfterJourneyChange(env, now, saved.previous ? [saved.previous] : [], false, saved);
       const warning = result.journey.kind === "planned_empty" ? undefined : AVAILABILITY_WARNING;
       return { status: request.method === "POST" ? 201 : 200, body: { version: saved.version, journey: result.journey, ...(warning ? { availabilityWarning: warning } : {}) } };
     }
     if (request.method === "DELETE") {
       const id = url.searchParams.get("id") ?? "";
       if (!doc.items.some((j) => j.id === id)) return { status: 404, body: { error: "That journey no longer exists." } };
-      const removed = doc.items.find((j) => j.id === id) ?? null;
-      doc.items = doc.items.filter((j) => j.id !== id);
-      const saved = await writeDoc(store, SJ_JOURNEYS_KEY, doc, url.searchParams.get("ifVersion") ?? undefined);
-      if (!saved) return { status: 409, body: { error: "The diary changed since you opened it. Reload and try again." } };
-      await syncLedgerAfterJourneyChange(env, now, removed ? [removed] : [], true);
+      const delIf = url.searchParams.get("ifVersion");
+      const saved = await changeManualJourneys(env as never, { action: "delete", id, baseUpdatedAt: url.searchParams.get("baseUpdatedAt") || null }, delIf ? Number(delIf) : null);
+      if (!saved) return unsaved;
+      if (!saved.ok) return { status: saved.code === "missing" ? 404 : 409, body: { error: saved.message, code: saved.code } };
+      await syncLedgerAfterJourneyChange(env, now, saved.previous ? [saved.previous] : [], true, saved);
       return { status: 200, body: { version: saved.version, deleted: id } };
     }
   }
