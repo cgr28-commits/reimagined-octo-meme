@@ -19,7 +19,7 @@ import { backfillReservations, reservationsMode, syncManualJourneys, MANUAL_SYNC
 import { offersAllowedHere, offersSwitch, setOffersSwitch, type SjOffersEnv } from "./smart-journey-offers";
 import { expandManualJourneys, addDays, type SjManualJourney } from "../shared/smart-journey-records";
 import { SJ_JOURNEYS_KEY } from "./smart-journey-handlers";
-import { paidBookingJobsForLedger } from "./booking-protection-paths";
+import { paidBookingJobsForLedger, storedBookingJob } from "./booking-protection-paths";
 
 export const ACTIVATION_PATHS = new Set(["/owner/reservations/activation", "/api/owner/reservations/activation"]);
 export const OFFERS_SWITCH_PATHS = new Set(["/owner/smart-journey/offers", "/api/owner/smart-journey/offers"]);
@@ -58,7 +58,16 @@ export async function handleReservationsActivation(request: Request, env: Env, d
   // job's own reference, like any upcoming booking (booking protection, 19 Dec 2026).
   const day = (offset: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(now.getTime() + offset * 86_400_000));
   const paid = [...paidRecords, ...(await paidBookingJobsForLedger(env.TRACKING_STORE, { fromYmd: day(-1), toYmd: day(400) }).catch(() => []))];
-  const report = await backfillReservations(env, { dryRun, nowMs: now.getTime(), paid: paid as never, pending: pending as never });
+  // A job is read back from Booking jobs before any old entry of it is released (review of #1246: it has no paid
+  // booking record, so nothing of it was ever released).
+  const store = env.TRACKING_STORE;
+  const report = await backfillReservations(env, {
+    dryRun,
+    nowMs: now.getTime(),
+    paid: paid as never,
+    pending: pending as never,
+    stored: (b) => storedBookingJob(store, b as never) as never,
+  });
   const manual = dryRun ? null : await syncManualJourneys(env, await manualCommitments(env.TRACKING_STORE, now), now.getTime());
   return { status: 200, body: { ...report, manualJourneys: manual } };
 }

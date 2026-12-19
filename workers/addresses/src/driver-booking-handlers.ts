@@ -25,8 +25,8 @@ import {
 import { getBookingJob, saveBookingJob } from "./booking-job-store";
 import { calendarEventIdsForEdit } from "../shared/refund-leg-cancel";
 import type { BookingJobRecord } from "../shared/booking-job";
-import { routeFieldsAfterAddressChange } from "./route-remeasure";
-import { bookingJobForReference, bookingJobHoldsTime, protectBookingJob } from "./booking-protection-paths";
+import { routeFieldsAfterAddressChange, type Measure } from "./route-remeasure";
+import { bookingJobForReference, bookingJobHoldsTime, holdBookingJobChange, settleBookingJobChange } from "./booking-protection-paths";
 import { reservationsMode } from "./booking-reservations-wiring";
 import {
   getTrackingJob,
@@ -309,6 +309,12 @@ function jsonResponse(body: unknown, status: number, origin: string | null) {
   });
 }
 
+/** A changed address is measured only while reservations are on; off, its old road time is just cleared (review of #1246). */
+const notMeasured: Measure = async () => ({ ok: false, reason: "missing_endpoint" });
+function routeLookup(env: Env): Measure | undefined {
+  return reservationsMode(env as never) === "off" ? notMeasured : undefined;
+}
+
 export async function handleDriverUpdateBookingRequest(
   request: Request,
   env: Env,
@@ -419,20 +425,28 @@ export async function handleDriverUpdateBookingRequest(
       ? await getPaidBookingRecord(env.TRACKING_STORE, record.paymentReference)
       : null;
   // A job the owner marked paid in Booking jobs has no paid booking record: its reserved time follows the job,
-  // so the job moves with its driver job. Its new time is recorded BEFORE anything is saved, and under
-  // enforcement the edit is refused if the ledger can't take it (it is not on the recovery list).
+  // so the job moves with its driver job. Its new time is held BEFORE anything is saved, and under enforcement
+  // the edit is refused if the ledger can't take it (it is not on the recovery list). Once saved, the time moves
+  // as the dashboard edit moves a paid booking's (review of #1246: a move overlapping the old time used to grow
+  // the reservation instead).
   const journeyChanged =
     record.tripDate !== previousDate ||
     record.tripTime !== previousTime ||
     (!isReturnLeg && (record.pickupLabel !== previousPickup || record.dropoffLabel !== previousDropoff));
-  let jobAfter: BookingJobRecord | null = null;
+  let jobChange: { before: BookingJobRecord; after: BookingJobRecord; sharedReference: boolean; held: boolean } | null = null;
   if (!paidBefore && record.paymentReference && journeyChanged) {
-    const job = await bookingJobForReference(env.TRACKING_STORE, record.paymentReference).catch(() => null);
+    const found = await bookingJobForReference(env.TRACKING_STORE, record.paymentReference, {
+      leg: isReturnLeg ? "return" : "outbound",
+      date: previousDate,
+      time: previousTime,
+    }).catch(() => ({ job: null, sharedReference: false }));
+    const job = found.job;
     if (bookingJobHoldsTime(job)) {
+      let jobAfter: BookingJobRecord;
       if (isReturnLeg) {
         jobAfter = { ...job, returnDate: record.tripDate, returnTime: record.tripTime };
       } else {
-        const route = await routeFieldsAfterAddressChange(env, job, { pickupLabel: record.pickupLabel, dropoffLabel: record.dropoffLabel });
+        const route = await routeFieldsAfterAddressChange(env, job, { pickupLabel: record.pickupLabel, dropoffLabel: record.dropoffLabel }, routeLookup(env));
         jobAfter = {
           ...job,
           tripDate: record.tripDate,
@@ -444,7 +458,7 @@ export async function handleDriverUpdateBookingRequest(
             : {}),
         };
       }
-      const protection = await protectBookingJob(env as never, jobAfter);
+      const protection = await holdBookingJobChange(env as never, job, jobAfter, { sharedReference: found.sharedReference });
       if (!protection.ok && reservationsMode(env as never) === "enforce") {
         return jsonResponse(
           {
@@ -455,6 +469,7 @@ export async function handleDriverUpdateBookingRequest(
           origin,
         );
       }
+      jobChange = { before: job, after: jobAfter, sharedReference: found.sharedReference, held: protection.ok };
     }
   }
 
@@ -467,19 +482,27 @@ export async function handleDriverUpdateBookingRequest(
 
   const warnings: string[] = [];
 
-  if (jobAfter) {
+  if (jobChange) {
     // The Booking jobs list shows the job at the time its driver job and its reservation now have.
-    await saveBookingJob(env.TRACKING_STORE, jobAfter).catch(() => warnings.push("Booking job could not be updated"));
+    const saved = await saveBookingJob(env.TRACKING_STORE, jobChange.after).then(
+      () => true,
+      () => {
+        warnings.push("Booking job could not be updated");
+        return false;
+      },
+    );
+    // Its reserved time then moves: the old time released, the new one confirmed (adopting what was held above).
+    if (saved && jobChange.held) await settleBookingJobChange(env as never, jobChange.before, jobChange.after, { sharedReference: jobChange.sharedReference });
   }
 
-  if (record.paymentReference && paidBookingStoreConfigured(env.TRACKING_STORE) && !jobAfter) {
+  if (record.paymentReference && paidBookingStoreConfigured(env.TRACKING_STORE) && !jobChange) {
     // A return-leg card belongs to the booking's return journey. Its date and time go to the
     // booking's return fields; they must never be copied over the outbound journey (which used to
     // happen). The leg keeps its own addresses, so the booking's outbound addresses are left alone.
     // A changed address gets its road time measured again (or cleared), as the dashboard's owner edit does.
     const routePatch =
       !isReturnLeg && paidBefore
-        ? await routeFieldsAfterAddressChange(env, paidBefore, { pickupLabel: record.pickupLabel, dropoffLabel: record.dropoffLabel })
+        ? await routeFieldsAfterAddressChange(env, paidBefore, { pickupLabel: record.pickupLabel, dropoffLabel: record.dropoffLabel }, routeLookup(env))
         : {};
     const updated = await updatePaidBookingFields(
       env.TRACKING_STORE,
