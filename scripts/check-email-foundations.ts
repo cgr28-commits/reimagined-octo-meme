@@ -1050,6 +1050,12 @@ async function main() {
       // Unsuccessful pickup message (draft PR, for owner approval): its type, unsuccessful_pickup_notice, is
       // deliberately absent from the approved live types above, so it can't send until the owner approves it.
       "workers/addresses/src/unsuccessful-pickups-wiring.ts",
+      // Google review sequence (draft PR, for owner approval, 19 Dec 2026): its types review_initial,
+      // review_reminder and review_final are deliberately absent from the approved live types above, so
+      // the sequence cannot be switched on and no customer can be emailed until the owner approves
+      // go-live. The routes file sends only the owner's own test email, to the business mailbox.
+      "workers/addresses/src/review-sequence.ts",
+      "workers/addresses/src/review-sequence-routes.ts",
     ].sort(),
     `only the Email Centre itself and the approved migrated senders: ${users.join(", ")}`,
   );

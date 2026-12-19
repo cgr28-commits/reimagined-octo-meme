@@ -1186,11 +1186,38 @@ async function main() {
     assert.equal(view.settings.engine, "sequence");
     assert.equal(view.settings.engineSince, "2027-01-11T08:00:00.000Z");
     assert.equal(await reviewSequenceEngineOn(w.env), true);
-    // It cannot be switched on while its emails are not enabled for the Email Centre.
+    // Before go-live approval (the state this change deploys in): the new emails are not on the
+    // Email Centre's approved list, so the sequence cannot be switched on and neither can a reminder.
     const wOff = makeWorld({ liveTypes: "google_review" });
     res = await owner(wOff, "/engine", { engine: "sequence" });
     assert.equal(res!.status, 409);
+    assert.ok(((await res!.json()) as { error: string }).error.includes("go-live approval"));
     assert.equal(await reviewSequenceEngineOn(wOff.env), false);
+    const offView = (await (await owner(wOff, ""))!.json()) as Record<string, any>;
+    assert.deepEqual(offView.emailCentre.live, { 1: false, 2: false, 3: false });
+    for (const n of [2, 3]) {
+      const s2 = structuredClone(offView.settings);
+      s2.stages[n].enabled = true;
+      res = await owner(wOff, "/settings", { masterEnabled: true, settings: s2 });
+      assert.equal(res!.status, 409, `stage ${n} cannot be switched on before approval`);
+    }
+    // Everything else can still be saved (timings, hours, wording), and nothing is sent.
+    const s3 = structuredClone(offView.settings);
+    s3.cooldownDays = 120;
+    res = await owner(wOff, "/settings", { masterEnabled: true, settings: s3 });
+    assert.equal(res!.status, 200);
+    assert.equal(((await res!.json()) as Record<string, any>).settings.cooldownDays, 120);
+    // Approved for the initial request only: the sequence can be switched on, the reminders cannot.
+    const wFirst = makeWorld({ liveTypes: "google_review,review_initial" });
+    res = await owner(wFirst, "/engine", { engine: "sequence" });
+    assert.equal(res!.status, 200);
+    const firstView = (await res!.json()) as Record<string, any>;
+    const s4 = structuredClone(firstView.settings);
+    s4.stages[3].enabled = true;
+    assert.equal((await owner(wFirst, "/settings", { masterEnabled: true, settings: s4 }))!.status, 409);
+    // The production settings file: none of the three is listed until the owner approves go-live.
+    const liveList = readFileSync("workers/addresses/wrangler.toml", "utf8").match(/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"/m)?.[1] ?? "";
+    for (const t of ["review_initial", "review_reminder", "review_final"]) assert.ok(!liveList.split(",").includes(t), `${t} is not live without approval`);
 
     // Reminders on, booking-form line on.
     const body = () => {

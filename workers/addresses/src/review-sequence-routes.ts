@@ -209,6 +209,8 @@ async function overview(env: RouteEnv, deps: ReviewRouteDeps) {
       button: REVIEW_REMINDER_BUTTON,
       bannerUrl: REVIEW_REMINDER_HEADER_URL,
     },
+    // "live" = this stage's email has had go-live approval (it is on the Email Centre's approved list).
+    // Until then the sequence cannot be switched on and that reminder's switch cannot be turned on.
     emailCentre: { on: emailCentreEnabled(env), live: emailTypesLive(env) },
     pending: pending.total,
     suppressed: suppressed.items.length,
@@ -293,6 +295,14 @@ async function saveSettings(env: RouteEnv, body: Record<string, unknown>, now: D
   const parsed = parseReviewSequenceSettingsInput(body.settings, previous, now.toISOString());
   if (!parsed.ok) return { status: 400, body: { error: parsed.errors[0], errors: parsed.errors } };
   if (typeof body.masterEnabled !== "boolean") return { status: 400, body: { error: "Review automation: choose on or off." } };
+  // A reminder can only be switched on once its email has had go-live approval (the Email Centre's
+  // list of approved customer emails, which only changes with the owner's recorded approval).
+  const live = emailTypesLive(env);
+  for (const n of [2, 3] as const) {
+    if (parsed.settings.stages[n].enabled && !previous.stages[n].enabled && !live[n]) {
+      return { status: 409, body: { error: `${REVIEW_STAGE_LABELS[n]}: not approved for go-live yet, so it cannot be switched on. Nothing was changed.` } };
+    }
+  }
   const current = (await getBookingSettings(store)).postJourneyRequests;
   try {
     // The master switch, the initial delay and the review link stay where they have always been saved.
@@ -394,7 +404,7 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
       const settings = await effectiveReviewSettings(env, previous);
       if (!settings.reviewUrl) return json({ error: "Save your Google review link first." }, 409, origin);
       if (!emailTypesLive(env)[1]) {
-        return json({ error: "The new review emails are not switched on in the Email Centre yet. Nothing was changed." }, 409, origin);
+        return json({ error: "The new review emails have not had go-live approval yet, so the sequence cannot be switched on. Nothing was changed." }, 409, origin);
       }
     }
     await saveReviewSequenceSettings(store, { ...previous, engine, engineSince: now.toISOString(), updatedAt: now.toISOString() });
