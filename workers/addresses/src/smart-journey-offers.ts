@@ -18,9 +18,10 @@
  *
  * Rules kept from earlier stages: only Good, confirmed fits on drives that can carry a discount;
  * one-way journeys; standard saloon or estate; not inside the short-notice window (24 hours);
- * airport collections only at the landing time or later, and the flight's landing time is never
- * changed (the later collection time is stored separately); non-airport pickups may move earlier or
- * later within the owner's limits; drop-offs for a flight never later.
+ * airport collections (every pickup at an airport, airport to airport included) only at the landing
+ * time or later, and the flight's landing time is never changed (the later collection time is stored
+ * separately); non-airport pickups may move earlier or later within the owner's limits; drop-offs for
+ * a flight never later.
  *
  * Fare rules (independent review of #1244): the receipt must come from the owner's pricing as it is now; a moved
  * pickup must have the same surcharge and tolls as the time asked for; never with a return-offer link or an Empty
@@ -386,7 +387,11 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
 
     const fromAirport = matchServedAirportCode(r.pickupAddress);
     const toAirport = matchServedAirportCode(r.dropoffAddress);
-    const type: SjEnquiryType = fromAirport && !toAirport ? "airport_collection" : toAirport && !fromAirport ? "airport_dropoff" : "standard";
+    // A pickup at an airport is always an airport collection, airport to airport included (review of #1244, round 2):
+    // its time is the flight's landing time, so it is collected only at that time or later, and the booking keeps the
+    // landing time. Airport-to-airport journeys (e.g. Belfast International → Dublin Airport) used to be matched as an
+    // ordinary pickup, which could move the collection before the landing and replaced the landing time at checkout.
+    const type: SjEnquiryType = fromAirport ? "airport_collection" : toAirport ? "airport_dropoff" : "standard";
     const enquiry = {
       from: { label: r.pickupAddress, point: located.pickup, airportCode: fromAirport, ...ukOnIreland(r.pickupAddress, located.pickup) },
       to: { label: r.dropoffAddress, point: located.dropoff, airportCode: toAirport, ...ukOnIreland(r.dropoffAddress, located.dropoff) },
