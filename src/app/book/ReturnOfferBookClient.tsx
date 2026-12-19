@@ -4,9 +4,8 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import QuoteCard from "@/components/QuoteCard";
-import { fetchReturnOfferByToken } from "@/lib/return-offer-api";
+import { fetchReturnOfferByToken, type ReturnOfferDetails } from "@/lib/return-offer-api";
 import { selectedPlaceFromReturnOffer } from "@/lib/selected-place";
-import type { ReturnOfferPublicSnapshot } from "../../../shared/return-offer";
 
 type TripDirection = "to-airport" | "from-airport";
 
@@ -20,7 +19,8 @@ function ReturnOfferInner() {
   const [token, setToken] = useState(
     () => searchParams.get("returnOffer")?.trim() ?? "",
   );
-  const [quote, setQuote] = useState<ReturnOfferPublicSnapshot | null>(null);
+  const [loadedToken, setLoadedToken] = useState("");
+  const [quote, setQuote] = useState<ReturnOfferDetails | null>(null);
   const [error, setError] = useState("");
   const [state, setState] = useState<"loading" | "ok" | "invalid">("loading");
 
@@ -37,7 +37,9 @@ function ReturnOfferInner() {
     let cancelled = false;
     (async () => {
       setState("loading");
-      const loaded = await fetchReturnOfferByToken(token);
+      const loaded = await fetchReturnOfferByToken(token).catch(() => ({
+        ok: false as const, error: "We couldn’t load your journey. Please refresh to try again.",
+      }));
       if (cancelled) return;
       if (!loaded.ok) {
         setState("invalid");
@@ -45,6 +47,7 @@ function ReturnOfferInner() {
         setQuote(null);
         return;
       }
+      setLoadedToken(token);
       setQuote(loaded.quote);
       setState("ok");
     })();
@@ -53,7 +56,7 @@ function ReturnOfferInner() {
     };
   }, [token]);
 
-  if (state === "loading") {
+  if (state === "loading" || (state === "ok" && token !== loadedToken)) {
     return (
       <p className="text-center text-sm text-white/70">Loading your return journey…</p>
     );
@@ -78,15 +81,34 @@ function ReturnOfferInner() {
   const confirmedDropoff = selectedPlaceFromReturnOffer(quote.dropoffPlace);
 
   return (
-    <QuoteCard
-      initialAirportCode={quote.airportCode}
-      initialDirection={direction}
-      initialAddressHint={localAddress}
-      initialJourneyIntent={direction}
-      initialPickupPlace={confirmedPickup}
-      initialDropoffPlace={confirmedDropoff}
-      returnOfferToken={token}
-    />
+    <>
+      <div className="px-2 pb-5 text-[#071c38]">
+        <h1 className="text-2xl font-bold tracking-tight">
+          {quote.firstName ? `Welcome back, ${quote.firstName}` : "Welcome back"}
+        </h1>
+        <p className="mt-1 text-sm text-[#33445a]">We’ve reversed your original journey. Check the details below and choose your travel date and time.</p>
+        <div className="mt-4 space-y-3 rounded-xl border border-[#dde4ec] bg-[#f4f7fa] p-4">
+          {([["Pickup", quote.pickupLabel], ["Drop-off", quote.dropoffLabel]] as const).map(([label, address]) => (
+            <div key={label} className="flex gap-3">
+              <div aria-hidden="true" className="mt-1.5 h-3 w-3 shrink-0 rounded-full border-[3px] border-[#168039]" />
+              <dl className="min-w-0">
+                <dt className="text-xs font-semibold uppercase tracking-wider">{label}</dt>
+                <dd className="mt-0.5 break-words font-semibold [overflow-wrap:anywhere]">{address}</dd>
+              </dl>
+            </div>
+          ))}
+        </div>
+      </div>
+      <QuoteCard
+        initialAirportCode={quote.airportCode}
+        initialDirection={direction}
+        initialAddressHint={localAddress}
+        initialJourneyIntent={direction}
+        initialPickupPlace={confirmedPickup}
+        initialDropoffPlace={confirmedDropoff}
+        returnOfferToken={token}
+      />
+    </>
   );
 }
 

@@ -72,6 +72,7 @@ export type BookingSettings = {
    */
   cardBalanceDeposit: CardBalanceDepositSettings;
   /** Post-journey tip and Google review messages. Missing saved values use the defaults. */
+  returnOffersEnabledSince?: string | null;
   postJourneyRequests: PostJourneyRequestSettings;
   /**
    * When short-notice approvals start again each morning, "HH:MM" UK time (04:00–11:00,
@@ -128,6 +129,7 @@ export function normalizeBookingSettings(
     raw?.minimumBookingNoticeHours,
   );
   return {
+    returnOffersEnabledSince: validOfferStart(raw?.returnOffersEnabledSince),
     unavailablePeriods: normalizeUnavailablePeriods(raw?.unavailablePeriods),
     saveQuote: normalizeSaveQuoteSettings(raw?.saveQuote),
     minimumBookingNoticeHours,
@@ -172,6 +174,8 @@ async function putBookingSettings(
   const previous = await getBookingSettings(store);
   const normalized = normalizeBookingSettings({
     ...settings,
+    returnOffersEnabledSince: settings.returnOffersEnabledSince === undefined
+      ? previous.returnOffersEnabledSince : settings.returnOffersEnabledSince,
     postJourneyRequests: settings.postJourneyRequests ?? previous.postJourneyRequests,
     // Every other save keeps the saved morning start (only its own update changes it).
     ownerMorningStartTime: settings.ownerMorningStartTime ?? previous.ownerMorningStartTime,
@@ -536,5 +540,20 @@ export async function updatePostJourneyRequestSettings(
     ...current,
     postJourneyRequests,
     updatedAt: new Date().toISOString(),
+  });
+}
+
+
+function validOfferStart(value: unknown): string | null {
+  return typeof value === "string" && Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString() === value ? value : null;
+}
+
+export async function updateReturnOfferEmails(store: KVNamespace, enabled: unknown) {
+  if (typeof enabled !== "boolean") throw new Error("Choose on or off for return offers.");
+  const current = await getBookingSettings(store);
+  return putBookingSettings(store, {
+    ...current,
+    returnOffersEnabledSince: enabled ? current.returnOffersEnabledSince ?? new Date().toISOString() : null,
   });
 }
