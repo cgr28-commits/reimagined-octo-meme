@@ -43,6 +43,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+          cache: npm
       - name: Deploy to matni-site (workers.dev only, owner-only)
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -68,3 +69,18 @@ jobs:
           echo "Without sign-in: 401. With owner sign-in: $code."
           node scripts/check-hosting-parity.mjs --live https://www.myairporttaxini.co.uk --candidate "$URL" | tee parity.txt
           { echo '```'; cat parity.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Real-browser check as customers will get it (real quotes; no bookings, payments or messages)
+        env:
+          COPY_AUTH: owner:${{ secrets.STAGING_OWNER_ACCESS_KEY }}
+        run: |
+          set -o pipefail
+          npm ci --ignore-scripts >/dev/null
+          npx playwright install --with-deps chromium >/dev/null
+          COPY_URL="$URL" node scripts/check-cloudflare-copy-browser.mjs | tee browser.txt
+          { echo '```'; tail -12 browser.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cloudflare-copy-screenshots
+          path: test-results/cloudflare-copy
+          if-no-files-found: ignore
