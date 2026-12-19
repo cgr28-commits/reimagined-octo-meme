@@ -15,6 +15,7 @@
  *   POST /owner/review-sequence/restore-defaults  timings, channels, hours, cooldown, fallback, wording
  *   GET  /owner/review-sequence/report            figures for a period
  *   GET  /owner/review-sequence/pending           what is waiting to be sent
+ *   GET  /owner/review-sequence/recent            the newest sequences, with their history
  *   GET  /owner/review-sequence/booking           one booking's review history
  *   POST /owner/review-sequence/booking/cancel    stop one booking's remaining messages (reason required)
  *   POST /owner/review-sequence/booking/reviewed  the customer told the owner they left a review
@@ -22,8 +23,10 @@
  *   POST /owner/review-sequence/preview-email     the real template with the given wording (nothing is sent)
  *   POST /owner/review-sequence/test-email        to the business mailbox only, marked TEST
  *   POST /owner/review-sequence/test-whatsapp     to the owner's own mobile only, approved template only
+ *   POST /owner/review-sequence/submit-template   send the reminder template to Meta for approval (once)
  *
- * Nothing here can submit a WhatsApp template to Meta.
+ * Only submit-template can send a WhatsApp template to Meta, only the reminder, and only when the
+ * owner confirms it (approved by Colin, 19 Dec 2026).
  */
 import { getBookingSettings, updatePostJourneyRequestSettings } from "./booking-settings-store";
 import { ownerAuthorized } from "./driver-auth";
@@ -37,6 +40,7 @@ import {
   reviewReminderTemplateDefinition,
   reviewReminderTemplateStatus,
   saveReviewSequenceSettings,
+  submitReviewReminderTemplate,
   type ReviewSequenceEnv,
 } from "./review-sequence";
 import { buildTemplatePayload, whatsAppRecipient } from "./whatsapp-templates";
@@ -108,6 +112,13 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
 
 const nowOf = (deps: ReviewRouteDeps) => deps.now?.() ?? new Date();
 
+/** The visitor's address as a short one-way hash, used only to count booking-form records per visitor. */
+async function visitorKey(request: Request): Promise<string> {
+  const address = request.headers.get("CF-Connecting-IP") || "unknown";
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`review-notice:${address}`));
+  return Array.from(new Uint8Array(digest).slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export async function handleReviewSequenceRequest(request: Request, env: RouteEnv, origin: string | null, deps: ReviewRouteDeps = {}): Promise<Response | null> {
   const path = stripApi(new URL(request.url).pathname);
   if (!isReviewSequencePath(path)) return null;
@@ -142,12 +153,11 @@ async function handlePublic(request: Request, env: RouteEnv, origin: string | nu
     if (!settings.bookingNotice.enabled || !env.REVIEW_SEQUENCES) return json({ ok: true, recorded: false }, 200, origin);
     const keys = await reviewContactKeys(String(body.email ?? ""), String(body.mobile ?? ""));
     if (!keys.length) return json({ ok: true, recorded: false }, 200, origin);
-    if (body.noThanks === true) {
-      await reviewDo(env, "contact-event", { keys, kind: "opted_out", source: "booking_form" } satisfies ContactEventInput);
-    } else {
-      await reviewDo(env, "contact-event", { keys, kind: "notice" } satisfies ContactEventInput);
-    }
-    return json({ ok: true, recorded: true }, 200, origin);
+    // One real customer makes one of these per booking, so a flood from one address is ignored.
+    const from = await visitorKey(request);
+    const event: ContactEventInput = body.noThanks === true ? { keys, kind: "opted_out", source: "booking_form", from } : { keys, kind: "notice", from };
+    const out = await reviewDo<{ limited?: boolean }>(env, "contact-event", event);
+    return json({ ok: true, recorded: out.limited !== true }, 200, origin);
   }
 
   // /review/hit
@@ -368,9 +378,16 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
     if (!env.REVIEW_SEQUENCES) return needStore();
     return json({ ok: true, ...(await reviewDo<Record<string, unknown>>(env, "pending", { limit: 100 })) }, 200, origin);
   }
+  if (isGet && sub === "/recent") {
+    if (!env.REVIEW_SEQUENCES) return needStore();
+    const { items } = await reviewDo<{ items: ReviewSequenceRecord[] }>(env, "recent", { limit: 40 });
+    return json({ ok: true, items: items.map(ownerView) }, 200, origin);
+  }
   if (isGet && sub === "/booking") {
-    const engine = (await readReviewSequenceSettings(store)).engine;
-    if (!env.REVIEW_SEQUENCES) return json({ ok: true, engine, sequence: null, noStart: null }, 200, origin);
+    const saved = await readReviewSequenceSettings(store);
+    const engine = saved.engine;
+    // Never switched on: there is no history to look up, so the store is not asked.
+    if (!env.REVIEW_SEQUENCES || (engine === "legacy" && !saved.engineSince)) return json({ ok: true, engine, sequence: null, noStart: null }, 200, origin);
     const found = await findSequence(env, url.searchParams);
     return json(
       {
@@ -521,6 +538,12 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
     const payload = buildTemplatePayload(REVIEW_REMINDER_TEMPLATE as never, ["there"], REVIEW_TEST_TOKEN, REVIEW_REMINDER_HEADER_URL);
     const sent = await postWhatsAppMessage(env, to, payload, deps.fetchImpl ?? fetch);
     return json({ ok: sent.sent, ...(sent.error ? { error: sent.error.replace(/\+?\d[\d\s]{6,}/g, "[number]").slice(0, 200) } : {}) }, sent.sent ? 200 : 502, origin);
+  }
+  if (sub === "/submit-template") {
+    // Sends the reminder's wording and banner to Meta for review. No message goes to anyone.
+    if (body.confirm !== true) return json({ error: "Confirm that the reminder should be sent to Meta for approval." }, 400, origin);
+    const submit = await submitReviewReminderTemplate(env, deps.fetchImpl ?? fetch);
+    return json({ ...(await overview(env, deps)), submit, ...(submit.ok ? {} : { error: submit.detail }) }, submit.ok ? 200 : 502, origin);
   }
   return json({ error: "Not found" }, 404, origin);
 }

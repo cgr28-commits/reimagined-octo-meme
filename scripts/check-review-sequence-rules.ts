@@ -483,6 +483,16 @@ async function main() {
     const empty = summariseReviewSequences([], [], [], { fromMs: 0, toMs: 1, costGbp: 0.049 });
     assert.equal(empty.costPerClickOverallGbp, null);
     assert.equal(empty.whatsapp.costPerClickGbp, null);
+    // Three delivered reminders (£0.147) and two clicks: £0.07 a click, worked out from the exact spend
+    // (the rounded spend, £0.15, would give £0.08).
+    const reminded = (id: string, clicked: boolean): ReviewSequenceRecord =>
+      seq(id, {
+        stages: { 1: st(1, { status: "sent", sentVia: "email", sentAt: "2027-01-10T12:00:00Z", delivery: "delivered" }), 2: st(2, { status: "sent", sentVia: "whatsapp", sentAt: "2027-01-13T10:00:00Z", delivery: "delivered" }), 3: st(3, { status: "cancelled" }) },
+        status: "ended", endedAt: "2027-01-13T11:00:00Z", endReason: clicked ? "clicked" : "owner_cancelled",
+        ...(clicked ? { click: { at: "2027-01-13T10:30:00Z", stage: 2, via: "whatsapp" } } : {}),
+      });
+    const pennies = summariseReviewSequences([reminded("p1", true), reminded("p2", true), reminded("p3", false)], [], [], { fromMs: utc("2027-01-10T00:00:00Z"), toMs: utc("2027-01-20T00:00:00Z"), costGbp: 0.049 });
+    assert.deepEqual([pennies.whatsapp.spendGbp, pennies.whatsapp.costPerClickGbp, pennies.costPerClickOverallGbp], [0.15, 0.07, 0.07]);
   });
 
   console.log(`All review sequence rule checks passed (${passed}).`);

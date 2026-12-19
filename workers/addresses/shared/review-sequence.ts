@@ -481,6 +481,22 @@ export type ReviewStageSkipReason =
   | "email_centre_off"
   | "unknown_outcome";
 
+/** Plain words for the owner's screens. */
+export const REVIEW_SKIP_LABELS: Record<ReviewStageSkipReason, string> = {
+  stage_off: "This message is switched off",
+  no_notice: "The customer was not shown the booking-form line",
+  overdue: "More than 24 hours late, so it was not sent",
+  no_email: "No email address on the booking",
+  no_mobile: "No mobile number on the booking",
+  no_permission: "No permission to use WhatsApp",
+  email_failed: "An earlier email to this address could not be delivered",
+  whatsapp_failed: "WhatsApp could not deliver it",
+  template_not_approved: "Meta has not approved the WhatsApp template",
+  whatsapp_not_configured: "The business WhatsApp is not connected",
+  email_centre_off: "The Email Centre is switched off",
+  unknown_outcome: "The outcome could not be confirmed",
+};
+
 export type ReviewDelivery = "accepted" | "delivered" | "read" | "bounced" | "complained" | "failed";
 
 export type ReviewStageRecord = {
@@ -989,7 +1005,8 @@ export function summariseReviewSequences(
   const waSent = sum((r) => r.via === "whatsapp", "sent");
   const waDelivered = sum((r) => r.via === "whatsapp", "delivered");
   const waClicks = sum((r) => r.via === "whatsapp", "clicks");
-  const spend = Math.round(waDelivered * opts.costGbp * 100) / 100;
+  const exactSpend = waDelivered * opts.costGbp;
+  const spend = Math.round(exactSpend * 100) / 100;
   const notStarted = new Map<ReviewNoStartReason, number>();
   for (const n of noStarts) if (inPeriod(n.at, fromMs, toMs)) notStarted.set(n.reason, (notStarted.get(n.reason) ?? 0) + 1);
   const bySource: Partial<Record<ReviewOptOutSource, number>> = {};
@@ -999,7 +1016,8 @@ export function summariseReviewSequences(
     optOutTotal += 1;
     bySource[o.source] = (bySource[o.source] ?? 0) + 1;
   }
-  const perClick = (clicks: number) => (clicks > 0 ? Math.round((spend / clicks) * 100) / 100 : null);
+  // Worked out from the exact spend, then rounded once (rounding twice can be a penny out).
+  const perClick = (clicks: number) => (clicks > 0 ? Math.round((exactSpend / clicks) * 100) / 100 : null);
   return {
     from: new Date(fromMs).toISOString(),
     to: new Date(toMs).toISOString(),

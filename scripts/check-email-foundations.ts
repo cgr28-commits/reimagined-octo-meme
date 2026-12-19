@@ -984,7 +984,10 @@ async function main() {
         // Stage 4 (owner approval 8 Dec 2026): journey_reminder, driver_details, driver_on_the_way, driver_arrived.
         const approved = ["golf_ack", "business_class_ack", "event_ack", "google_review", "short_notice_received", "quote_saved", "short_notice_payment", "short_notice_alternative", "personal_quote", "inbound_ack", "golf_quotation", "business_class_quotation", "golf_quotation_expired", "business_class_quotation_expired", "quote_followup", "paid_confirmation", "journey_reminder", "driver_details", "driver_on_the_way", "driver_arrived", "airport_collection", "cancellation_confirmation", "refund_confirmation", "golf_cancellation", "updated_confirmation", "golf_booking_confirmation", "business_class_booking_confirmation", "card_balance", "short_notice_declined", "event_quotation", "event_confirmation",
           // Guest Wi-Fi invitation (owner approval, 13 Dec 2026). Still gated by the Tap & Scan switches.
-          "guest_wifi_invite"];
+          "guest_wifi_invite",
+          // Staged Google review sequence (owner go-live, 19 Dec 2026). Listing them sends nothing: the
+          // sequence and each reminder still have to be switched on by the owner in the dashboard.
+          "review_initial", "review_reminder", "review_final"];
         for (const t of live.split(",").map((x) => x.trim()).filter(Boolean)) assert.ok(approved.includes(t), `${t} is not an approved migrated type`);
         assert.doesNotMatch(toml, /^EMAIL_CENTRE_(TYPES|ALLOWLIST) =/m, "no leftover test routing alongside a live stage");
       } else {
@@ -1050,10 +1053,10 @@ async function main() {
       // Unsuccessful pickup message (draft PR, for owner approval): its type, unsuccessful_pickup_notice, is
       // deliberately absent from the approved live types above, so it can't send until the owner approves it.
       "workers/addresses/src/unsuccessful-pickups-wiring.ts",
-      // Google review sequence (draft PR, for owner approval, 19 Dec 2026): its types review_initial,
-      // review_reminder and review_final are deliberately absent from the approved live types above, so
-      // the sequence cannot be switched on and no customer can be emailed until the owner approves
-      // go-live. The routes file sends only the owner's own test email, to the business mailbox.
+      // Google review sequence (owner go-live, 19 Dec 2026): its types review_initial, review_reminder
+      // and review_final are on the approved live list above. Nothing is sent until the owner switches
+      // the sequence on in the dashboard (the saved default is today's single request, reminders off).
+      // The routes file sends only the owner's own test email, to the business mailbox.
       "workers/addresses/src/review-sequence.ts",
       "workers/addresses/src/review-sequence-routes.ts",
     ].sort(),

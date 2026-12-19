@@ -32,8 +32,16 @@ import { todayLondonDate } from "../shared/uk-time";
 export const REVIEW_SEQUENCES_NAME = "main";
 /** Sequences, tokens and report events are deleted after this long. */
 const RETENTION_DAYS = 400;
+/** Booking-form records accepted from one visitor address in an hour. A real customer makes one per booking. */
+const PUBLIC_NOTICE_PER_HOUR = 30;
 const DAY_MS = 86_400_000;
 const MAX_EVENTS = 40;
+/**
+ * WhatsApp accepts nearly every message and reports a failure afterwards. A sequence whose last
+ * message went by WhatsApp stays open this long for that news, so an undelivered reminder can
+ * still go by email instead.
+ */
+const WHATSAPP_OUTCOME_WAIT_MS = 48 * 3_600_000;
 const MAX_SUSPECTED_HITS = 10;
 
 type ContactRecord = {
@@ -135,10 +143,14 @@ export class ReviewSequences implements DurableObject {
           return json(await this.addNote(body as { id?: string; journeyToken?: string; text?: string }));
         case "claimed":
           return json(await this.claimedStages());
+        case "settle-waiting":
+          return json(await this.settleWaiting());
         case "report":
           return json(await this.report(String(body.from ?? ""), String(body.to ?? "")));
         case "pending":
           return json(await this.pending(Number(body.limit) || 100));
+        case "recent":
+          return json(await this.recent(Number(body.limit) || 30));
         case "suppressions":
           return json(await this.suppressions());
         case "google-count":
@@ -329,6 +341,10 @@ export class ReviewSequences implements DurableObject {
     seq.status = "ended";
     seq.endedAt = this.now().toISOString();
     seq.endReason = reason;
+    // Nothing more will be sent, so the address and number are no longer needed here. The customer's
+    // stop list and cooldown are kept under one-way keys, and the booking keeps its own details.
+    delete seq.email;
+    delete seq.mobile;
     if (note) seq.endNote = note.slice(0, 200);
     this.note(seq, reason === "finished" ? "Sequence finished" : `Sequence stopped: ${reason}`);
     if (drop.length) await this.store.delete(drop);
@@ -340,7 +356,41 @@ export class ReviewSequences implements DurableObject {
     if (seq.status !== "active") return;
     const first = seq.stages[1];
     if (first.status === "failed" || first.status === "skipped" || first.status === "off") return this.end(seq, "no_channel");
-    if (!reviewSequenceHasPending(seq)) return this.end(seq, "finished");
+    if (reviewSequenceHasPending(seq)) return;
+    // Every message has gone. If the last word from WhatsApp is only "accepted", wait for its outcome.
+    const until = this.whatsAppOutcomeDue(seq);
+    if (until !== null && until > this.now().getTime()) {
+      await this.store.put(`wait:${new Date(until).toISOString()}|${seq.id}`, 1);
+      return;
+    }
+    return this.end(seq, "finished");
+  }
+
+  /** When the wait for a WhatsApp message's delivery outcome ends, or null when none is awaited. */
+  private whatsAppOutcomeDue(seq: ReviewSequenceRecord): number | null {
+    let until: number | null = null;
+    for (const n of REVIEW_STAGE_NUMBERS) {
+      const st = seq.stages[n];
+      if (st.status !== "sent" || (st.sentVia ?? st.channel) !== "whatsapp" || st.delivery !== "accepted") continue;
+      const sentMs = Date.parse(st.sentAt ?? "");
+      if (Number.isFinite(sentMs)) until = Math.max(until ?? 0, sentMs + WHATSAPP_OUTCOME_WAIT_MS);
+    }
+    return until;
+  }
+
+  /** Hourly: sequences that were only waiting for WhatsApp's delivery news, and have waited long enough. */
+  private async settleWaiting(): Promise<{ ended: number }> {
+    const listed = await this.store.list({ prefix: "wait:", end: `wait:${this.now().toISOString()}|\uffff`, limit: 100 });
+    let ended = 0;
+    for (const key of listed.keys()) {
+      await this.store.delete(key);
+      const seq = await this.store.get<ReviewSequenceRecord>(`seq:${key.slice(key.indexOf("|") + 1)}`);
+      if (!seq || seq.status !== "active") continue;
+      await this.settle(seq);
+      // settle() changes the record it is given.
+      if ((seq.status as ReviewSequenceRecord["status"]) === "ended") ended += 1;
+    }
+    return { ended };
   }
 
   private async result(id: string, stage: ReviewStageNo, outcome: ReviewStageOutcome): Promise<{ ok: boolean; seq?: ReviewSequenceRecord }> {
@@ -461,6 +511,18 @@ export class ReviewSequences implements DurableObject {
       sequences += 1;
       await this.end(seq, reason);
     }
+    if (!onlyStage) {
+      // Sequences with nothing left to send that were only waiting for WhatsApp's delivery news:
+      // closed too, so a late failure cannot bring an email after a stop.
+      const waiting = await this.store.list({ prefix: "wait:" });
+      for (const key of waiting.keys()) {
+        await this.store.delete(key);
+        const id = key.slice(key.indexOf("|") + 1);
+        if (done.has(id)) continue;
+        const seq = await this.store.get<ReviewSequenceRecord>(`seq:${id}`);
+        if (seq && seq.status === "active") await this.end(seq, reason);
+      }
+    }
     return { sequences, messages };
   }
 
@@ -489,9 +551,29 @@ export class ReviewSequences implements DurableObject {
     await this.store.put(`opt:${at}|${randomToken().slice(0, 6)}`, { at, source });
   }
 
-  private async contactEvent(input: ContactEventInput): Promise<{ ok: boolean; ended: number }> {
+  /**
+   * Records from the public booking form, counted per visitor address (already hashed by the
+   * caller). Held in memory only: a flood keeps this object awake, so the count holds for it, and
+   * nothing about the visitor is stored.
+   */
+  private readonly publicRecords = new Map<string, { count: number; since: number }>();
+
+  private publicRecordAllowed(from: string): boolean {
+    const nowMs = this.now().getTime();
+    if (this.publicRecords.size > 5000) this.publicRecords.clear();
+    const entry = this.publicRecords.get(from);
+    if (!entry || nowMs - entry.since >= 3_600_000) {
+      this.publicRecords.set(from, { count: 1, since: nowMs });
+      return true;
+    }
+    entry.count += 1;
+    return entry.count <= PUBLIC_NOTICE_PER_HOUR;
+  }
+
+  private async contactEvent(input: ContactEventInput): Promise<{ ok: boolean; ended: number; limited?: boolean }> {
     const keys = (input.keys ?? []).filter(Boolean);
     if (!keys.length) return { ok: false, ended: 0 };
+    if (input.from && !this.publicRecordAllowed(String(input.from).slice(0, 64))) return { ok: true, ended: 0, limited: true };
     const nowIso = this.now().toISOString();
     if (input.kind === "notice") {
       await this.patchContacts(keys, (c) => {
@@ -646,6 +728,8 @@ export class ReviewSequences implements DurableObject {
         return { ok: true, fallback: { seq, stage } };
       }
     }
+    // Delivery news for the last message can be what the sequence was waiting for.
+    if (viaNow === "whatsapp" && seq.status === "active") await this.settle(seq);
     if (bad && input.permanent !== false) {
       const via = st.sentVia ?? st.channel;
       const keys = seq.contactKeys.filter((k) => k.startsWith(via === "email" ? "e:" : "p:"));
@@ -751,6 +835,14 @@ export class ReviewSequences implements DurableObject {
     return { items, total: listed.size };
   }
 
+  /** The newest sequences, for the owner's list. */
+  private async recent(limit: number): Promise<{ items: ReviewSequenceRecord[] }> {
+    const listed = await this.store.list({ prefix: "at:", reverse: true, limit: Math.min(Math.max(limit, 1), 100) });
+    const ids = [...listed.keys()].map((key) => `seq:${key.slice(key.indexOf("|") + 1)}`);
+    const found = ids.length ? await this.store.get<ReviewSequenceRecord>(ids) : new Map<string, ReviewSequenceRecord>();
+    return { items: ids.map((id) => found.get(id)).filter((seq): seq is ReviewSequenceRecord => Boolean(seq)) };
+  }
+
   private async suppressions(): Promise<{ items: Array<{ key: string; label: string; note: string; at: string }> }> {
     const listed = await this.store.list({ prefix: "sup:", limit: 500 });
     const items: Array<{ key: string; label: string; note: string; at: string }> = [];
@@ -786,6 +878,8 @@ export class ReviewSequences implements DurableObject {
     }
     const staleRefusals = await this.store.list({ prefix: "nos:", end: `nos:${cutoff}`, limit: 100 });
     for (const key of staleRefusals.keys()) await this.store.delete([key, `nosid:${key.slice(key.indexOf("|") + 1)}`]);
+    const staleWaits = await this.store.list({ prefix: "wait:", end: `wait:${new Date(nowMs - 7 * DAY_MS).toISOString()}`, limit: 100 });
+    if (staleWaits.size) await this.store.delete([...staleWaits.keys()]);
     const staleOptOuts = await this.store.list({ prefix: "opt:", end: `opt:${cutoff}`, limit: 100 });
     if (staleOptOuts.size) await this.store.delete([...staleOptOuts.keys()]);
     const gcCutoff = new Date(nowMs - 800 * DAY_MS).toISOString().slice(0, 10);
@@ -834,6 +928,8 @@ export type ContactEventInput = {
   source?: ReviewOptOutSource;
   label?: string;
   note?: string;
+  /** Set only for records that arrive from the public booking form: the visitor's address, hashed. */
+  from?: string;
 };
 
 export type DeliveryInput = {

@@ -192,7 +192,7 @@ const SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
 
 type World = ReturnType<typeof makeWorld>;
 
-function makeWorld(options: { templateApproved?: boolean; liveTypes?: string } = {}) {
+function makeWorld(options: { templateApproved?: boolean; liveTypes?: string; whatsApp?: boolean } = {}) {
   forgetReviewSettingsMemo();
   const store = new MemoryKv();
   const index = namespace(() => new TestIndex(fakeState(), {}));
@@ -206,6 +206,12 @@ function makeWorld(options: { templateApproved?: boolean; liveTypes?: string } =
     waMode: "ok" as "ok" | "http503" | "undeliverable" | "throw",
     templateApproved: options.templateApproved ?? true,
     templateLookups: 0,
+    /** What Meta holds for the reminder once it has been submitted (null = never submitted). */
+    templateWithMeta: null as string | null,
+    submissions: [] as Array<Record<string, any>>,
+    submitMode: "ok" as "ok" | "refused",
+    bannerOnline: true,
+    bannerLookups: 0,
   };
   const resendFetch = (async (_url: string, init: RequestInit) => {
     if (state.emailMode === "throw") throw new Error("socket hang up");
@@ -220,9 +226,21 @@ function makeWorld(options: { templateApproved?: boolean; liveTypes?: string } =
   }) as unknown as typeof fetch;
   const waFetch = (async (input: string, init?: RequestInit) => {
     const url = String(input);
+    if (url.includes("/whatsapp/review-header.jpg")) {
+      state.bannerLookups += 1;
+      return state.bannerOnline ? new Response("jpeg", { status: 200, headers: { "Content-Type": "image/jpeg" } }) : new Response("Not found", { status: 404, headers: { "Content-Type": "text/html" } });
+    }
+    if (url.includes("/configs/templates") && init?.method === "POST") {
+      const body = JSON.parse(String(init.body ?? "{}")) as Record<string, any>;
+      state.submissions.push(body);
+      if (state.submitMode === "refused") return new Response(JSON.stringify({ meta: { success: false, developer_message: "Invalid parameter: call +44 7700 900999" } }), { status: 400 });
+      state.templateWithMeta = "submitted";
+      return Response.json({ id: "tpl_1", status: "submitted" });
+    }
     if (url.includes("/configs/templates")) {
       state.templateLookups += 1;
-      return Response.json({ waba_templates: [{ name: "mat_review_request", status: "APPROVED", language: "en_GB" }, ...(state.templateApproved ? [{ name: REVIEW_REMINDER_TEMPLATE, status: "APPROVED", language: "en_GB" }] : [])] });
+      const reminder = state.templateApproved ? "APPROVED" : state.templateWithMeta;
+      return Response.json({ waba_templates: [{ name: "mat_review_request", status: "APPROVED", language: "en_GB" }, ...(reminder ? [{ name: REVIEW_REMINDER_TEMPLATE, status: reminder, language: "en_GB" }] : [])] });
     }
     if (url.includes("/messages")) {
       if (state.waMode === "throw") throw new Error("connection reset");
@@ -243,7 +261,7 @@ function makeWorld(options: { templateApproved?: boolean; liveTypes?: string } =
     EMAIL_CENTRE_LIVE_TYPES: options.liveTypes ?? "google_review,review_initial,review_reminder,review_final",
     RESEND_API_KEY: "re_check_never_sent",
     RESEND_EMAIL_EVENTS_SECRET: SECRET,
-    D360_API_KEY: "dummy-360-key",
+    ...(options.whatsApp === false ? {} : { D360_API_KEY: "dummy-360-key" }),
     REVIEW_SEQUENCES: sequences.ns,
     OWNER_ACCESS_KEY: OWNER_KEY,
     DRIVER_ACCESS_KEY: "driver-key-for-checks",
@@ -295,8 +313,13 @@ async function settings(w: World, over: Partial<ReviewSequenceSettings> = {}): P
   return s;
 }
 
-const publicPost = (w: World, path: string, body: unknown, agent = SAFARI) =>
-  handleReviewSequenceRequest(new Request(`https://worker.example${path}`, { method: "POST", headers: { "Content-Type": "application/json", "User-Agent": agent }, body: JSON.stringify(body) }), w.env, null, w.deps);
+const publicPost = (w: World, path: string, body: unknown, agent = SAFARI, address?: string) =>
+  handleReviewSequenceRequest(
+    new Request(`https://worker.example${path}`, { method: "POST", headers: { "Content-Type": "application/json", "User-Agent": agent, ...(address ? { "CF-Connecting-IP": address } : {}) }, body: JSON.stringify(body) }),
+    w.env,
+    null,
+    w.deps,
+  );
 const owner = (w: World, path: string, body?: unknown) =>
   handleReviewSequenceRequest(
     new Request(`https://worker.example/owner/review-sequence${path}`, { method: body === undefined ? "GET" : "POST", headers: { "X-Owner-Key": OWNER_KEY, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
@@ -1163,6 +1186,91 @@ async function main() {
     }
   });
 
+  await ok("E12b the WhatsApp reminder as the last message", async () => {
+    // The owner uses the first reminder (WhatsApp) and not the final email.
+    const lastIsWhatsApp = async () => {
+      const w = makeWorld();
+      const d = defaultReviewSequenceSettings();
+      await settings(w, { stages: { 1: d.stages[1], 2: { ...d.stages[2], enabled: true }, 3: { ...d.stages[3], enabled: false } } });
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      at("2027-01-14T10:00:30Z");
+      assert.equal((await tick(w)).sent, 1);
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.status, ...statuses(seq)], ["active", "sent", "sent", "off"], "kept open for WhatsApp's delivery news");
+      return { w, j, sent: w.whatsapps[0] };
+    };
+    {
+      // WhatsApp reports it undelivered an hour later: it goes by email instead, and then it is finished.
+      const { w, j, sent } = await lastIsWhatsApp();
+      at("2027-01-14T11:00:00Z");
+      await recordReviewWhatsAppStatus(w.env, { id: sent.id, status: "failed", to: sent.to, timestamp: 0 }, { id: sent.id, to: sent.to, timestamp: 0, code: 131049, error: "(#131049) This message was not delivered to maintain healthy ecosystem engagement" }, w.deps);
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.stages[2].sentVia, seq.stages[2].fallbackReason, seq.status, seq.endReason], ["email", "whatsapp_failed", "ended", "finished"]);
+      assert.equal(w.emails.length, 2);
+      assert.equal(w.emails[1].subject, "Thank you again from My Airport Taxi NI");
+      // Meta's own limit on marketing messages is not the customer's fault: WhatsApp is not retired for them.
+      assert.equal((await reviewDo<{ whatsappFailedAt: string | null }>(w.env, "contacts", { keys: seq.contactKeys })).whatsappFailedAt, null);
+      assert.equal(seq.email, undefined, "the address is dropped from the record once nothing more can be sent");
+    }
+    {
+      // Delivered: finished straight away.
+      const { w, j, sent } = await lastIsWhatsApp();
+      at("2027-01-14T10:02:00Z");
+      await recordReviewWhatsAppStatus(w.env, { id: sent.id, status: "delivered", to: sent.to, timestamp: 0 }, undefined, w.deps);
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.status, seq.endReason, seq.stages[2].delivery], ["ended", "finished", "delivered"]);
+      await recordReviewWhatsAppStatus(w.env, { id: sent.id, status: "read", to: sent.to, timestamp: 0 }, undefined, w.deps);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[2].delivery, "read");
+    }
+    {
+      // No news at all: closed by the hourly job once two days have passed.
+      const { w, j } = await lastIsWhatsApp();
+      at("2027-01-15T10:00:00Z");
+      await refreshReviewSequenceStatuses(w.env, w.deps);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.status, "active");
+      at("2027-01-16T10:01:00Z");
+      await refreshReviewSequenceStatuses(w.env, w.deps);
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.status, seq.endReason], ["ended", "finished"]);
+    }
+    {
+      // "Cancel all pending" while it waits: a failure reported afterwards brings no email.
+      const { w, j, sent } = await lastIsWhatsApp();
+      await owner(w, "/cancel-pending", {});
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.endReason, "owner_cancelled");
+      at("2027-01-14T11:00:00Z");
+      await recordReviewWhatsAppStatus(w.env, { id: sent.id, status: "failed", to: sent.to, timestamp: 0 }, { id: sent.id, to: sent.to, timestamp: 0, code: 131026, error: "(#131026) Message undeliverable" }, w.deps);
+      assert.equal(w.emails.length, 1, "only the first request");
+    }
+    {
+      // The reminder is switched off while it waits: a failure reported afterwards brings no email.
+      const { w, j, sent } = await lastIsWhatsApp();
+      const view = (await (await owner(w, ""))!.json()) as Record<string, any>;
+      const off = structuredClone(view.settings);
+      off.stages[2].enabled = false;
+      assert.equal((await owner(w, "/settings", { masterEnabled: true, settings: off }))!.status, 200);
+      at("2027-01-14T11:00:00Z");
+      await recordReviewWhatsAppStatus(w.env, { id: sent.id, status: "failed", to: sent.to, timestamp: 0 }, { id: sent.id, to: sent.to, timestamp: 0, code: 131026, error: "(#131026) Message undeliverable" }, w.deps);
+      assert.equal(w.emails.length, 1);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[2].status, "failed");
+    }
+    {
+      // A tap on the reminder's button while it waits: counted, and that is the end of it.
+      const { w, j, sent } = await lastIsWhatsApp();
+      at("2027-01-14T10:20:00Z");
+      const token = (sent.body.template.components as Array<Record<string, any>>).find((c) => c.type === "button")!.parameters[0].text;
+      await publicPost(w, "/review/hit", { t: token });
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.status, seq.endReason, seq.click?.stage], ["ended", "clicked", 2]);
+    }
+  });
+
   await ok("E13 dashboard switches are enforced by the server", async () => {
     const w = makeWorld();
     at("2027-01-11T08:00:00Z");
@@ -1215,9 +1323,19 @@ async function main() {
     const s4 = structuredClone(firstView.settings);
     s4.stages[3].enabled = true;
     assert.equal((await owner(wFirst, "/settings", { masterEnabled: true, settings: s4 }))!.status, 409);
-    // The production settings file: none of the three is listed until the owner approves go-live.
+    // The production settings file: all three are listed (owner go-live, 19 Dec 2026), so his dashboard
+    // switches work. Listing them sends nothing: a Worker with them listed and nothing saved is still on
+    // today's single request with both reminders off.
     const liveList = readFileSync("workers/addresses/wrangler.toml", "utf8").match(/^EMAIL_CENTRE_LIVE_TYPES = "([^"]*)"/m)?.[1] ?? "";
-    for (const t of ["review_initial", "review_reminder", "review_final"]) assert.ok(!liveList.split(",").includes(t), `${t} is not live without approval`);
+    for (const t of ["review_initial", "review_reminder", "review_final"]) assert.ok(liveList.split(",").includes(t), `${t} is on the live list`);
+    const wLive = makeWorld({ liveTypes: liveList });
+    const asDeployed = (await (await owner(wLive, ""))!.json()) as Record<string, any>;
+    assert.deepEqual(
+      [asDeployed.settings.engine, asDeployed.settings.engineSince, asDeployed.settings.stages[2].enabled, asDeployed.settings.stages[3].enabled, asDeployed.settings.bookingNotice.enabled],
+      ["legacy", null, false, false, false],
+      "as deployed: today's single request, reminders off, booking-form line off",
+    );
+    assert.deepEqual(asDeployed.emailCentre.live, { 1: true, 2: true, 3: true });
 
     // Reminders on, booking-form line on.
     const body = () => {
@@ -1662,8 +1780,16 @@ async function main() {
     const button = (def.components.find((c) => c.type === "BUTTONS") as { buttons: Array<{ text: string; url: string }> }).buttons[0];
     assert.deepEqual([button.text, button.url], ["Leave a review", "https://www.myairporttaxini.co.uk/review/?t={{1}}"]);
     assert.equal(allWhatsAppTemplateDefinitions().some((d) => String(d.name).startsWith("mat_review_reminder")), false, "cannot be submitted by the existing route");
-    for (const file of ["workers/addresses/src/review-sequence.ts", "workers/addresses/src/review-sequence-routes.ts", "workers/addresses/src/review-sequence-do.ts"]) {
-      assert.ok(!readFileSync(file, "utf8").includes("submitTemplateDefinition"), `${file} cannot submit a template to Meta`);
+    // Sending it to Meta (approved by the owner, 19 Dec 2026) has exactly one way in: the owner's
+    // confirmed action in the dashboard. No scheduled job, sender or customer route can reach it.
+    const engineSource = readFileSync("workers/addresses/src/review-sequence.ts", "utf8");
+    const routesSource = readFileSync("workers/addresses/src/review-sequence-routes.ts", "utf8");
+    assert.equal(engineSource.split("submitTemplateDefinition(").length - 1, 1, "one place submits, inside submitReviewReminderTemplate");
+    assert.equal(engineSource.split("submitReviewReminderTemplate(").length - 1, 1, "defined once, never called from the engine itself");
+    assert.equal(routesSource.split("submitReviewReminderTemplate(").length - 1, 1, "called from one route");
+    assert.match(routesSource, /if \(sub === "\/submit-template"\) \{[\s\S]{0,260}if \(body\.confirm !== true\) return json\(/, "and only after the owner's confirmation");
+    for (const file of ["workers/addresses/src/review-sequence-do.ts", "workers/addresses/src/index.ts", "workers/addresses/src/whatsapp-handlers.ts", "workers/addresses/src/journey-handlers.ts"]) {
+      assert.ok(!readFileSync(file, "utf8").includes("submitReviewReminderTemplate"), `${file} cannot send the template to Meta`);
     }
     // Test sends: to the business mailbox or the owner's own mobile only, and never counted.
     res = (await owner(w, "/test-email", { stage: 3 }))!;
@@ -1747,6 +1873,106 @@ async function main() {
     // Public config for the booking form.
     res = (await handleReviewSequenceRequest(new Request("https://worker.example/review/config"), w.env, null, w.deps))!;
     assert.deepEqual(await res.json(), { notice: true, text: "After your journey we may email or WhatsApp you to ask for a Google review.", optOutLabel: "No thanks" });
+  });
+
+  await ok("E19 a flood of booking-form records from one address", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-01-11T09:00:00Z");
+    const shown = async (email: string) => (await reviewDo<{ noticeShownAt: string | null }>(w.env, "contacts", { keys: await reviewContactKeys(email, "") })).noticeShownAt;
+    const record = async (email: string, address: string, extra: Record<string, unknown> = {}) =>
+      (await ((await publicPost(w, "/review/notice", { email, mobile: "", ...extra }, SAFARI, address))!.json())) as { ok: boolean; recorded: boolean };
+    // Thirty records in an hour from one address are taken (a hotel desk booking for many guests).
+    for (let i = 1; i <= 30; i += 1) assert.deepEqual(await record(`guest${i}@example.com`, "203.0.113.7"), { ok: true, recorded: true }, `record ${i}`);
+    assert.ok(await shown("guest30@example.com"));
+    // The thirty-first is answered politely and nothing is stored, a "no thanks" included.
+    assert.deepEqual(await record("guest31@example.com", "203.0.113.7"), { ok: true, recorded: false });
+    assert.equal(await shown("guest31@example.com"), null);
+    assert.deepEqual(await record("guest32@example.com", "203.0.113.7", { noThanks: true }), { ok: true, recorded: false });
+    assert.equal((await reviewDo<{ optedOutAt: string | null }>(w.env, "contacts", { keys: await reviewContactKeys("guest32@example.com", "") })).optedOutAt, null);
+    // Another visitor is not affected.
+    assert.deepEqual(await record("someone@example.com", "198.51.100.20"), { ok: true, recorded: true });
+    assert.ok(await shown("someone@example.com"));
+    // An hour later the first address is accepted again.
+    at("2027-01-11T10:00:01Z");
+    assert.deepEqual(await record("guest31@example.com", "203.0.113.7"), { ok: true, recorded: true });
+    assert.ok(await shown("guest31@example.com"));
+    // The owner's own actions (suppress a customer) are never counted against a visitor.
+    for (let i = 1; i <= 35; i += 1) {
+      const res = (await owner(w, "/suppressions", { value: `guest${i}@example.com`, note: "Asked by phone" }))!;
+      assert.equal(res.status, 200, `owner suppression ${i}`);
+    }
+  });
+
+  await ok("E20 the reminder goes to Meta only when the owner sends it, and only once", async () => {
+    const w = makeWorld({ templateApproved: false });
+    await settings(w);
+    at("2027-01-11T09:00:00Z");
+    const submit = (world: World, body: unknown = { confirm: true }) => owner(world, "/submit-template", body);
+    type Answer = { submit?: { ok: boolean; status: string; detail: string }; error?: string; whatsapp?: { status: string } };
+    // Only the owner, and only with a deliberate confirmation.
+    const noKey = await handleReviewSequenceRequest(
+      new Request("https://worker.example/owner/review-sequence/submit-template", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: true }) }),
+      w.env,
+      null,
+      w.deps,
+    );
+    assert.equal(noKey!.status, 401);
+    assert.equal((await submit(w, {}))!.status, 400);
+    assert.equal((await submit(w, { confirm: "yes" }))!.status, 400);
+    assert.equal(w.state.submissions.length, 0, "nothing reaches Meta without the owner's confirmation");
+    // Not while the banner picture is missing from the website (Meta reviews that picture).
+    w.state.bannerOnline = false;
+    let res = (await submit(w))!;
+    let out = (await res.json()) as Answer;
+    assert.equal(res.status, 502);
+    assert.deepEqual([out.submit!.ok, out.submit!.status], [false, "not_submitted"]);
+    assert.match(out.error ?? "", /banner picture is not on the website yet/);
+    assert.equal(w.state.submissions.length, 0);
+    w.state.bannerOnline = true;
+    // Sent: exactly the reminder, as a marketing template, with the banner, the wording and the tracked button.
+    res = (await submit(w))!;
+    out = (await res.json()) as Answer;
+    assert.equal(res.status, 200);
+    assert.deepEqual(out.submit, { ok: true, status: "submitted", detail: "Sent to Meta for approval." });
+    assert.equal(out.whatsapp!.status, "submitted", "the screen shows the new status straight away");
+    assert.equal(w.state.submissions.length, 1);
+    const sent = w.state.submissions[0];
+    assert.deepEqual([sent.name, sent.category, sent.language], ["mat_review_reminder", "MARKETING", "en_GB"]);
+    assert.deepEqual(sent.components, reviewReminderTemplateDefinition().components);
+    const [header, bodyPart, buttons] = sent.components;
+    assert.deepEqual(header, { type: "HEADER", format: "IMAGE", example: { header_handle: ["https://www.myairporttaxini.co.uk/whatsapp/review-header.jpg"] } });
+    assert.ok(bodyPart.text.startsWith("Hi {{1}} 👋") && bodyPart.text.includes("Reply STOP to opt out of review reminders."));
+    assert.ok(!/5[\s-]?star|five[\s-]?star|discount|voucher|reward/i.test(bodyPart.text), "no star rating asked for, no reward offered");
+    assert.deepEqual(buttons.buttons, [{ type: "URL", text: "Leave a review", url: "https://www.myairporttaxini.co.uk/review/?t={{1}}", example: ["https://www.myairporttaxini.co.uk/review/?t=abc123"] }]);
+    // Pressed again (or by a second device): Meta already has it, so nothing is sent again.
+    res = (await submit(w))!;
+    out = (await res.json()) as Answer;
+    assert.deepEqual([res.status, out.submit!.ok, out.submit!.status], [200, true, "submitted"]);
+    assert.match(out.submit!.detail, /Already with Meta/);
+    assert.equal(w.state.submissions.length, 1);
+    // Submitting sent no message to anyone, and a reminder still cannot go by WhatsApp until Meta approves.
+    assert.equal(w.whatsapps.length, 0);
+    assert.equal(w.emails.length, 0);
+    assert.equal((await owner(w, "/test-whatsapp", { confirm: true }))!.status, 409);
+    // Meta refuses it: reported in plain words, with no phone number repeated, and it can be tried again.
+    const w2 = makeWorld({ templateApproved: false });
+    await settings(w2);
+    w2.state.submitMode = "refused";
+    res = (await submit(w2))!;
+    out = (await res.json()) as Answer;
+    assert.equal(res.status, 502);
+    assert.deepEqual([out.submit!.ok, out.submit!.status], [false, "not_submitted"]);
+    assert.match(out.error ?? "", /^Meta did not accept it\./);
+    assert.ok(!/7700 900999/.test(out.error ?? ""), "a number in the provider's reply is not repeated");
+    // The business WhatsApp not connected: nothing is attempted.
+    const w3 = makeWorld({ templateApproved: false, whatsApp: false });
+    res = (await submit(w3))!;
+    out = (await res.json()) as Answer;
+    assert.deepEqual([res.status, out.submit!.status], [502, "whatsapp_not_configured"]);
+    assert.equal(w3.state.submissions.length + w3.state.bannerLookups, 0);
+    // The existing template route still cannot submit it: it is not in that route's list.
+    assert.ok(!allWhatsAppTemplateDefinitions().some((def) => def.name === (REVIEW_REMINDER_TEMPLATE as never)));
   });
 
   console.log(`All review sequence engine checks passed (${passed}).`);

@@ -25,7 +25,7 @@ import { REVIEW_SEQUENCES_NAME, type ContactEventInput, type DeliveryInput, type
 import { whatsAppCustomerOptedOut } from "./tap-wifi-invite";
 import { getTrackingJob, isTrackingJobCancelled } from "./tracking-store";
 import { appendWhatsAppChat } from "./whatsapp-chat-log";
-import { WHATSAPP_TEMPLATE_LANGUAGE, buildTemplatePayload, getTemplateStatuses, type WhatsAppTemplateEnv } from "./whatsapp-templates";
+import { WHATSAPP_TEMPLATE_LANGUAGE, buildTemplatePayload, getTemplateStatuses, submitTemplateDefinition, type WhatsAppTemplateEnv } from "./whatsapp-templates";
 import { resolveGoogleReviewUrl } from "../shared/business-links";
 import { reviewFirstName } from "../shared/google-review-branded";
 import { defaultPostJourneyRequestSettings, isPostJourneyTestBooking } from "../shared/post-journey-requests";
@@ -301,12 +301,12 @@ export async function stopReviewSequence(
 }
 
 // ---------------------------------------------------------------------------
-// WhatsApp reminder (approved template only; never submitted from here)
+// WhatsApp reminder (sent only once Meta has approved the template)
 // ---------------------------------------------------------------------------
 
 /**
- * Exactly what would be submitted to Meta once the owner approves. Kept OUT of
- * whatsAppTemplateDefinitions, so the existing template-submission route cannot submit it.
+ * Exactly what is submitted to Meta. Kept OUT of whatsAppTemplateDefinitions, so the existing
+ * template-submission route cannot submit it: only the owner's own action below can.
  */
 export function reviewReminderTemplateDefinition(): { name: string; category: "MARKETING"; language: string; components: Array<Record<string, unknown>> } {
   return {
@@ -323,6 +323,33 @@ export function reviewReminderTemplateDefinition(): { name: string; category: "M
 
 export function reviewReminderChatText(firstName: string): string {
   return `${REVIEW_REMINDER_BODY.replace("{{1}}", firstName)}\n\n[Button: ${REVIEW_REMINDER_BUTTON}]`;
+}
+
+/**
+ * Owner-only (Colin approved sending it to Meta, 19 Dec 2026): submit mat_review_reminder, and
+ * nothing else, to Meta for review. Submitting costs nothing and sends no message to anyone.
+ * Never resubmits: if WhatsApp already has the template, its status is returned. Refuses while the
+ * banner picture is not on the website, because Meta reviews (and later shows) that picture.
+ */
+export async function submitReviewReminderTemplate(env: ReviewSequenceEnv, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; status: string; detail: string }> {
+  const provider = resolveWhatsAppProvider(env);
+  if (!provider) return { ok: false, status: "whatsapp_not_configured", detail: "The business WhatsApp is not connected. Nothing was sent to Meta." };
+  const before = (await getTemplateStatuses(env, { refresh: true, fetchImpl })) as Record<string, string> | null;
+  if (before === null) return { ok: false, status: "unknown", detail: "Could not read the template list from WhatsApp. Nothing was sent to Meta." };
+  if (before[REVIEW_REMINDER_TEMPLATE]) return { ok: true, status: before[REVIEW_REMINDER_TEMPLATE], detail: "Already with Meta. Nothing was sent again." };
+  let bannerOnline = false;
+  try {
+    const picture = await fetchImpl(REVIEW_REMINDER_HEADER_URL, { method: "GET" });
+    bannerOnline = picture.ok && (picture.headers.get("Content-Type") ?? "").toLowerCase().startsWith("image/");
+  } catch {
+    bannerOnline = false;
+  }
+  if (!bannerOnline) return { ok: false, status: "not_submitted", detail: "The banner picture is not on the website yet. Nothing was sent to Meta." };
+  const result = await submitTemplateDefinition(env, provider, reviewReminderTemplateDefinition() as unknown as Parameters<typeof submitTemplateDefinition>[2], fetchImpl);
+  const after = (await getTemplateStatuses(env, { refresh: true, fetchImpl })) as Record<string, string> | null;
+  // The provider's own words can be long: keep the first part, and never a phone number.
+  const detail = result.ok ? "Sent to Meta for approval." : `Meta did not accept it. ${result.detail.replace(/\+?\d[\d\s]{8,}/g, "[number]").slice(0, 300)}`;
+  return { ok: result.ok, status: after?.[REVIEW_REMINDER_TEMPLATE] ?? (result.ok ? "pending" : "not_submitted"), detail };
 }
 
 export async function reviewReminderTemplateStatus(env: ReviewSequenceEnv, fetchImpl?: typeof fetch): Promise<string> {
@@ -563,6 +590,8 @@ export async function refreshReviewSequenceStatuses(env: ReviewSequenceEnv, deps
   if (!env.TRACKING_STORE || !env.REVIEW_SEQUENCES) return out;
   try {
     if ((await readReviewSequenceSettings(env.TRACKING_STORE)).engine !== "sequence") return out;
+    // Sequences that were only waiting for WhatsApp's delivery news, and have waited long enough.
+    await reviewDo(env, "settle-waiting");
     const { items } = await reviewDo<{ items: ReviewDueItem[] }>(env, "claimed");
     const nowMs = nowOf(deps).getTime();
     for (const { seq, stage } of items) {
@@ -666,7 +695,11 @@ export async function recordReviewWhatsAppStatus(
     const unsubscribed = await customerUnsubscribed(env.TRACKING_STORE, normalizeReviewEmail(seq.email), "");
     let outcome: ReviewStageOutcome;
     try {
-      outcome = unsubscribed ? { kind: "failed", error: "WhatsApp could not deliver; email not permitted" } : await sendStageEmail(env, settings, seq, stage, deps, "whatsapp_failed");
+      outcome = !settings.stages[stage].enabled
+        ? { kind: "failed", error: "WhatsApp could not deliver; this stage has since been switched off" }
+        : unsubscribed
+          ? { kind: "failed", error: "WhatsApp could not deliver; email not permitted" }
+          : await sendStageEmail(env, settings, seq, stage, deps, "whatsapp_failed");
     } catch (error) {
       outcome = { kind: "unknown", via: "email", error: error instanceof Error ? error.message : String(error), fallbackReason: "whatsapp_failed" };
     }
