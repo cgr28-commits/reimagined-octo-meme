@@ -95,6 +95,65 @@ check("booking and payment references must be made up", () => {
   assert.deepEqual(rules(`paymentReference: "PAY-CASEY-B"`), []);
 });
 
+check("a real person named as the source of a test or fix is stopped; owners, companies and made-up people pass", () => {
+  const person = join("Ber", "nad", "ette");
+  for (const line of [
+    `// ${person}'s chat, 3 Dec: asked for a pickup "now"`,
+    `From ${person}'s WhatsApp messages on 5 Dec`,
+    `${person} (26 Nov) wrote "Trying to get a quote"`,
+    `Fixes the 09:00 call (caller ${"end"}ing ${join("48", "21")})`,
+  ]) assert.ok(rules(line).some((rule) => rule === "named source" || rule === "partial phone number"), line);
+  for (const line of [
+    "Owner's journeys kept in the ledger",
+    "Google's review link",
+    "Today's bookings",
+    "A customer's chat, rebuilt with made-up details",
+    "Robin's chat (fictional)",
+    "Translink's journey planner",
+  ]) assert.deepEqual(rules(line).filter((rule) => rule === "named source" || rule === "partial phone number"), [], line);
+});
+
+check("a merge only reports lines new to both sides, and --not-on skips what main already has", () => {
+  const os = require("node:os") as typeof import("node:os");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "guard-merge-"));
+  const sh = (...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const guard = (...args: string[]) => {
+    try {
+      execFileSync("node", ["scripts/customer-data-guard.mjs", ...args], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+      return 0;
+    } catch (error) {
+      return (error as { status: number }).status;
+    }
+  };
+  fs.mkdirSync(path.join(dir, "scripts"));
+  fs.copyFileSync(guardPath, path.join(dir, "scripts/customer-data-guard.mjs"));
+  fs.copyFileSync(path.join(root, "scripts/customer-data-allowlist.json"), path.join(dir, "scripts/customer-data-allowlist.json"));
+  sh("init", "-q", "-b", "main");
+  sh("config", "user.email", "guard@example.com");
+  sh("config", "user.name", "Guard Test");
+  fs.writeFileSync(path.join(dir, "a.txt"), "start\n");
+  sh("add", "-A");
+  sh("commit", "-q", "-m", "start");
+  sh("checkout", "-q", "-b", "older");
+  fs.writeFileSync(path.join(dir, "b.txt"), "branch work\n");
+  sh("add", "b.txt");
+  sh("commit", "-q", "-m", "branch work");
+  sh("checkout", "-q", "main");
+  // A line main already carries (it was checked, or allowed, when it reached main).
+  fs.writeFileSync(path.join(dir, "a.txt"), `start\ncall ${mobile}\n`);
+  sh("commit", "-q", "-am", "main line");
+  sh("checkout", "-q", "older");
+  try { sh("merge", "--no-commit", "--no-ff", "main"); } catch { /* stops before committing */ }
+  assert.equal(guard("--staged"), 0, "merging main into an older branch does not re-report main's lines");
+  sh("commit", "-q", "-m", "merge main");
+  assert.equal(guard("--range", "HEAD~1", "--not-on", "main"), 0, "a push that only brings main in reports nothing");
+  assert.equal(guard("--range", "HEAD~1"), 1, "without --not-on the old behaviour still stops it (main itself keeps it)");
+  fs.writeFileSync(path.join(dir, "b.txt"), `branch work\nring ${mobile}\n`);
+  sh("commit", "-q", "-am", "new detail on the branch");
+  assert.equal(guard("--range", "HEAD~1", "--not-on", "main"), 1, "a detail new to the branch is still stopped");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 check("only added lines of a change are read, with their file and line number", () => {
   const diff = [
     "diff --git a/scripts/a.ts b/scripts/a.ts",
