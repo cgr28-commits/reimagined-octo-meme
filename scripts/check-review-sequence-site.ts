@@ -379,12 +379,12 @@ async function main() {
     const d = defaultReviewSequenceSettings();
     const loaded = { reviewUrl: "https://g.page/r/abc/review", settings: d };
     const edited = { reviewUrl: loaded.reviewUrl, settings: { ...structuredClone(d), cooldownDays: 30 } };
-    const freshSettings = { ...structuredClone(d), sendFrom: "10:00", updatedAt: "2027-01-12T09:00:00.000Z", legacyNotBefore: "2027-01-12T09:00:00.000Z", stages: { ...structuredClone(d.stages), 2: { ...d.stages[2], enabled: true } } };
+    const freshSettings = { ...structuredClone(d), sendFrom: "10:00", updatedAt: "2027-01-12T09:00:00.000Z", engineSince: "2027-01-12T09:00:00.000Z", stages: { ...structuredClone(d.stages), 2: { ...d.stages[2], enabled: true } } };
     const fresh = { reviewUrl: "https://g.page/r/xyz/review", settings: freshSettings };
     const rebased = rebaseReviewEdits(loaded, edited, fresh);
     assert.equal(rebased.settings.cooldownDays, 30, "the edit made here is kept");
     assert.deepEqual(
-      [rebased.settings.sendFrom, rebased.settings.stages[2].enabled, rebased.settings.updatedAt, rebased.settings.legacyNotBefore, rebased.reviewUrl],
+      [rebased.settings.sendFrom, rebased.settings.stages[2].enabled, rebased.settings.updatedAt, rebased.settings.engineSince, rebased.reviewUrl],
       ["10:00", true, "2027-01-12T09:00:00.000Z", "2027-01-12T09:00:00.000Z", "https://g.page/r/xyz/review"],
       "everything else is as the server now has it",
     );
@@ -407,6 +407,10 @@ async function main() {
     assert.match(screen, /data-review-preview-note/);
     assert.match(screen, /not changed: they are changed, and review messages are sent, only on the live system/);
     assert.match(screen, /disabled=\{busy \|\| !overview\.available\}\s+data-review-emergency-stop/);
+    // (Third review) Nothing is sent from the preview server either.
+    assert.match(screen, /disabled=\{busy \|\| !overview\.available\}\s+data-review-submit-template/);
+    assert.match(screen, /disabled=\{busy \|\| dirty \|\| !overview\.emailCentre\.on \|\| !overview\.available\}/);
+    assert.match(screen, /!overview\.testWhatsAppReady \|\| !overview\.whatsappTemplatesEnabled \|\| !overview\.available\}/);
     assert.match(screen, /disabled=\{busy \|\| !dirty \|\| anyWordingProblem \|\| anyDelayProblem \|\| Boolean\(initialProblem\) \|\| !overview\.available\} onClick=\{save\} data-review-save/);
     // The initial request set to WhatsApp: the screen says what really happens, and the combination
     // that would leave every customer with nothing cannot be saved.

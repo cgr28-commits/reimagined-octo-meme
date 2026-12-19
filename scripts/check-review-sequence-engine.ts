@@ -55,6 +55,12 @@
  *  E35 a journey reopened while its first email was held is asked properly when completed again
  *  E36 undo paths: linked opt-outs, the customer's own word, a late "already reviewed", START after STOP
  *
+ * From the third independent review (19 Dec 2026), added to the groups above: a "No thanks"
+ * outlives the line being switched off, the two dates today's sender goes by cannot be lost to a
+ * settings save, the stop note is never written over a manual send, undated records (E30 F to H);
+ * nothing is sent from the preview server (E31); a complaint on a stage still recorded as handed
+ * over (E33); completed again within the hour (E35); STOP, "No thanks", then START (E36).
+ *
  * Run: npx tsx scripts/check-review-sequence-engine.ts
  */
 import assert from "node:assert/strict";
@@ -2842,6 +2848,9 @@ async function main() {
     };
   };
   const savedSettings = async (w: World) => (await new MemoryKvReader(w).get()) as Record<string, any> | null;
+  /** The two dates today's sender goes by, each under its own key (saving settings never rewrites them). */
+  const storeUsedMark = (w: World) => w.store.get("review:sequence:store-used") as Promise<string | null>;
+  const notBeforeMark = (w: World) => w.store.get("review:sequence:not-before") as Promise<string | null>;
 
   await ok("E30 today's mode as it goes live: the do-not-send list, a stop that really cancels, storage errors", async () => {
     // Today's sender reads the real clock, so this group runs at the real time.
@@ -2895,9 +2904,8 @@ async function main() {
         assert.equal(await savedSettings(w), null, "nothing has ever been saved");
         const add = await ownerNow(w, "/suppressions", { value: "never@example.com", note: "Asked by phone not to be contacted" });
         assert.equal(add!.status, 200);
-        const record = (await savedSettings(w))!;
-        assert.ok(record.storeUsedAt, "the list is marked as in use");
-        assert.deepEqual([record.engine, record.engineSince, record.bookingNotice.enabled, record.updatedAt], ["legacy", null, false, null], "and nothing else about the settings moved");
+        assert.ok(await storeUsedMark(w), "the list is marked as in use");
+        assert.equal(await savedSettings(w), null, "and the settings themselves are still untouched");
         const blocked = await completedAndDue(w, env, { customerEmail: "never@example.com", customerMobile: "07700 900901" });
         await completedAndDue(w, env, { customerEmail: "asked@example.com", customerMobile: "07700 900902" });
         const run = await processDueReviewRequests(env);
@@ -2931,8 +2939,9 @@ async function main() {
         const stop = await ownerNow(w, "/emergency-stop", {});
         const stopped = (await stop!.json()) as Record<string, any>;
         assert.deepEqual([stop!.status, stopped.masterEnabled, stopped.stopped], [200, false, { sequences: 0, messages: 0 }]);
-        const stoppedAt = (await savedSettings(w))!.legacyNotBefore as string;
+        const stoppedAt = (await notBeforeMark(w))!;
         assert.ok(stoppedAt, "the moment of the stop is kept");
+        assert.equal(await savedSettings(w), null, "in its own place: the settings are still untouched");
         assert.equal((await processDueReviewRequests(env)).sent, 0, "nothing while automation is off");
         // A journey completed while automation is off.
         await pause();
@@ -2940,7 +2949,7 @@ async function main() {
         await pause();
         const on = await ownerNow(w, "/master", { enabled: true });
         assert.deepEqual([on!.status, ((await on!.json()) as Record<string, any>).masterEnabled], [200, true]);
-        assert.ok(((await savedSettings(w))!.legacyNotBefore as string) > stoppedAt, "switching back on moves the date forward");
+        assert.ok((await notBeforeMark(w))! > stoppedAt, "switching back on moves the date forward");
         const afterOn = await processDueReviewRequests(env);
         assert.equal(afterOn.sent, 0, JSON.stringify(afterOn));
         assert.equal(legacyEmails.length, 0, "switching back on brings no catch-up: not the request that was waiting, nor the journey completed while off");
@@ -2973,7 +2982,7 @@ async function main() {
         const version = ((await (await ownerNow(w, ""))!.json()) as Record<string, any>).version as string;
         const off = (await (await ownerNow(w, "/master", { enabled: false }))!.json()) as Record<string, any>;
         assert.equal(off.masterEnabled, false);
-        assert.ok((await savedSettings(w))!.legacyNotBefore);
+        assert.ok(await notBeforeMark(w));
         assert.equal(off.version, version.replace("|on|", "|off|"), "only the switch moved in the screen's version");
         await pause();
         await ownerNow(w, "/master", { enabled: true });
@@ -3011,6 +3020,96 @@ async function main() {
         assert.equal(legacyEmails.length, 0);
         assert.equal((await processDueReviewRequests(env)).sent, 1, "it goes at the next run, once the list can be read");
       }
+      // --- F. (Third review) A "No thanks" outlives the booking-form line being switched off again,
+      //        and neither date can be lost to a save of the settings. ---
+      {
+        legacyEmails.length = 0;
+        const w = makeWorld({ liveTypes: "" });
+        const env = useWorld(w);
+        clock.ms = Date.now();
+        let view = (await (await ownerRaw(w, ""))!.json()) as Record<string, any>;
+        const lineOn = structuredClone(view.settings);
+        lineOn.bookingNotice = { enabled: true };
+        assert.equal((await ownerRaw(w, "/settings", { version: view.version, settings: lineOn }))!.status, 200);
+        assert.ok(await storeUsedMark(w), "marked as in use the moment the line is first switched on");
+        assert.deepEqual(await (await publicPost(w, "/review/notice", { email: "saidno@example.com", mobile: "07700 900931", noThanks: true })).json(), { ok: true, recorded: true });
+        view = (await (await ownerRaw(w, ""))!.json()) as Record<string, any>;
+        const lineOff = structuredClone(view.settings);
+        lineOff.bookingNotice = { enabled: false };
+        assert.equal((await ownerRaw(w, "/settings", { version: view.version, settings: lineOff }))!.status, 200);
+        await completedAndDue(w, env, { customerEmail: "saidno@example.com", customerMobile: "07700 900931" });
+        assert.equal((await processDueReviewRequests(env)).sent, 0, "the line is off again, the \"No thanks\" still stands");
+        assert.equal(customerEmailsTo("saidno@example.com"), 0);
+        // A stop, then the settings record is rewritten whole by something that never saw either date
+        // (a save racing the stop). Neither date is in that record, so neither can be lost.
+        await pause();
+        await ownerNow(w, "/emergency-stop", {});
+        await saveReviewSequenceSettings(kv(w), defaultReviewSequenceSettings());
+        assert.ok((await storeUsedMark(w)) && (await notBeforeMark(w)), "both dates survive a rewrite of the settings");
+        await completedAndDue(w, env, { customerEmail: "afterstop@example.com", customerMobile: "" });
+        await pause();
+        await ownerNow(w, "/master", { enabled: true });
+        const run = await processDueReviewRequests(env);
+        assert.deepEqual([run.sent, legacyEmails.length], [0, 0], "no catch-up, and the customer who said no is still not asked");
+        // Restore defaults and a later save leave them alone too.
+        await ownerNow(w, "/restore-defaults", {});
+        assert.ok((await storeUsedMark(w)) && (await notBeforeMark(w)));
+      }
+      // --- G. (Third review) The note on a cancelled booking is never written over something that
+      //        happened to it during the same run (here: the owner sends its request by hand). ---
+      {
+        legacyEmails.length = 0;
+        const w = makeWorld({ liveTypes: "" });
+        const env = useWorld(w);
+        const j = await completedAndDue(w, env, { customerEmail: "byhand@example.com", customerMobile: "" });
+        await pause();
+        await ownerNow(w, "/emergency-stop", {});
+        await pause();
+        await ownerNow(w, "/master", { enabled: true });
+        // The hourly run has already read this booking (its copy says "not sent") when the owner's
+        // manual send lands, just before the run would write its note.
+        const realGet = w.store.get.bind(w.store);
+        let readsOfBooking = 0;
+        let sentByHand = false;
+        w.store.get = (async (key: string, type?: string) => {
+          if (key.includes(j.token) && !key.startsWith("track:day:")) {
+            readsOfBooking += 1;
+            if (readsOfBooking === 2 && !sentByHand) {
+              sentByHand = true;
+              w.store.get = realGet;
+              const res = await manualSend(env, j.token);
+              assert.equal(res.status, 200, await res.clone().text());
+            }
+          }
+          return realGet(key, type);
+        }) as typeof w.store.get;
+        await processDueReviewRequests(env);
+        w.store.get = realGet;
+        assert.equal(sentByHand, true, "the manual send really landed between the run's read and its write");
+        const after = (await getTrackingJob(kv(w), j.token))!;
+        assert.ok(after.reviewRequestSentAt, "the booking still says the request was sent");
+        assert.notEqual(after.reviewRequestLastError, REVIEW_STOPPED_NOTE, "and is not marked as cancelled");
+        const again = await manualSend(env, j.token);
+        assert.equal(again.status, 409, "so a second press is still refused as already sent");
+        assert.equal(customerEmailsTo("byhand@example.com"), 1, "one email, not two");
+      }
+      // --- H. (Third review) An older record with no completion time is not asked after a stop either. ---
+      {
+        legacyEmails.length = 0;
+        const w = makeWorld({ liveTypes: "" });
+        const env = useWorld(w);
+        const j = await completedAndDue(w, env, { customerEmail: "undated@example.com", customerMobile: "" });
+        const saved = (await getTrackingJob(kv(w), j.token))!;
+        const undated = { ...saved } as Record<string, unknown>;
+        delete undated.journeyCompletedAt;
+        await saveTrackingJob(kv(w), undated as unknown as TrackingJobRecord);
+        await pause();
+        await ownerNow(w, "/emergency-stop", {});
+        await pause();
+        await ownerNow(w, "/master", { enabled: true });
+        assert.equal((await processDueReviewRequests(env)).sent, 0);
+        assert.equal(customerEmailsTo("undated@example.com"), 0, "dated by when its request was first scheduled, which was before the stop");
+      }
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -3041,6 +3140,10 @@ async function main() {
       ["/cancel-pending", {}],
       ["/suppressions", { value: "someone@example.com", note: "x" }],
       ["/opt-out/undo", { value: "someone@example.com", confirm: true }],
+      // (Third review) Nothing is sent from there either: no test email, test WhatsApp or template to Meta.
+      ["/test-email", { stage: 1 }],
+      ["/test-whatsapp", { confirm: true }],
+      ["/submit-template", { confirm: true }],
     ];
     for (const [path, body] of writes) {
       const res = await call(path, body);
@@ -3048,7 +3151,10 @@ async function main() {
       assert.match(String(((await res!.json()) as { error: string }).error), /preview server/, path);
     }
     assert.equal(snapshot(), before, "nothing in the shared store was changed");
+    assert.deepEqual([w.emails.length, w.whatsapps.length, w.state.submissions.length], [0, 0, 0], "and nothing was sent anywhere");
     assert.equal(((await (await call(""))!.json()) as Record<string, any>).masterEnabled, true);
+    // A preview of the wording is still only a look.
+    assert.equal((await call("/preview-email", { stage: 1 }))!.status, 200);
   });
 
   await ok("E32 the initial request by WhatsApp needs the booking-form line or the email fallback", async () => {
@@ -3209,6 +3315,35 @@ async function main() {
       const report = ((await (await owner(w, "/report?days=30"))!.json()) as Record<string, any>).report;
       assert.equal(report.optOuts.bySource.spam_complaint, 1);
     }
+    {
+      // (Third review) The first email was held, then sent by the Email Centre's own run, delivered
+      // and marked as spam, all before the hourly follow-up had recorded it as sent. The complaint
+      // still opts the customer out.
+      const w = makeWorld();
+      await settings(w, { ...remindersOff(), cooldownDays: 0 });
+      at("2027-03-01T10:00:00Z");
+      const j = job({ customerEmail: "early@example.com", customerMobile: "07700 900912" });
+      await complete(w, j);
+      const restore = refuseEmails(w);
+      at("2027-03-01T12:00:30Z");
+      await tick(w);
+      restore();
+      at("2027-03-01T12:15:00Z");
+      await sweep(w);
+      assert.equal(w.emails.length, 1, "sent by the Email Centre once the service recovered");
+      await event(w, "email.delivered");
+      at("2027-03-01T12:40:00Z");
+      await event(w, "email.complained");
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[1].status, "claimed", "the follow-up has not run yet");
+      at("2027-03-01T13:00:00Z");
+      await refreshReviewSequenceStatuses(w.env, w.deps);
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.stages[1].status, seq.stages[1].delivery, seq.status], ["sent", "complained", "ended"]);
+      const facts = await reviewDo<Record<string, string | null>>(w.env, "contacts", { keys: await reviewContactKeys("early@example.com", "07700 900912") });
+      assert.ok(facts.optedOutAt && facts.emailFailedAt, "opted out, and the address is not used again");
+      at("2027-03-05T10:00:00Z");
+      assert.deepEqual(await complete(w, job({ customerEmail: "early@example.com", customerMobile: "07700 900912" })), { started: false, reason: "opted_out" });
+    }
   });
 
   await ok("E34 a settings read that fails is never taken as \"switched off\"; a \"No thanks\" is not lost", async () => {
@@ -3312,6 +3447,36 @@ async function main() {
     at("2027-01-11T17:00:30Z");
     await tick(w);
     assert.equal(w.emails.length, 1, "asked once, after the real completion");
+    {
+      // (Third review) The same, but completed again 25 minutes later, before the hourly follow-up
+      // has settled the held email. The start waits and is made by that follow-up.
+      const w2 = makeWorld();
+      await settings(w2, remindersOff());
+      at("2027-02-01T10:00:00Z");
+      const k = job({ customerEmail: "quick@example.com", customerMobile: "07700 900913" });
+      await complete(w2, k);
+      const restore2 = refuseEmails(w2);
+      at("2027-02-01T12:00:30Z");
+      await tick(w2);
+      at("2027-02-01T12:02:00Z");
+      assert.equal(await stopReviewSequence(w2.env, { journeyToken: k.token }, "journey_reopened"), true);
+      restore2();
+      at("2027-02-01T12:10:00Z");
+      await sweep(w2);
+      assert.equal(w2.emails.length, 0);
+      at("2027-02-01T12:27:00Z");
+      const again = { ...k, journeyCompletedAt: now().toISOString() };
+      assert.deepEqual(await complete(w2, again), { started: false, reason: "cooldown", retry: true });
+      assert.ok(await w2.store.get(`${REVIEW_START_RETRY_PREFIX}${k.token}`), "noted for the hourly run");
+      assert.equal((await seqOf(w2, k.paymentReference!)).noStart, null, "not recorded as refused");
+      at("2027-02-01T13:00:00Z");
+      await refreshReviewSequenceStatuses(w2.env, w2.deps);
+      assert.equal((await seqOf(w2, k.paymentReference!)).seq?.status, "active", "started by the follow-up, once the held email was settled");
+      assert.equal(await w2.store.get(`${REVIEW_START_RETRY_PREFIX}${k.token}`), null);
+      at("2027-02-01T14:27:30Z");
+      await tick(w2);
+      assert.equal(w2.emails.length, 1, "asked once, two hours after the real completion");
+    }
     // A sequence whose first email DID go still counts towards the cooldown when reopened.
     at("2027-01-12T10:00:00Z");
     assert.equal(await stopReviewSequence(w.env, { journeyToken: j.token }, "journey_reopened"), false, "nothing left to stop: it had finished");
@@ -3373,6 +3538,15 @@ async function main() {
       await handleReviewWhatsAppReply(w.env, "447700900924", "START", w.deps);
       at("2027-04-03T10:00:00Z");
       assert.deepEqual(await complete(w, job({ customerEmail: "nothanks2@example.com", customerMobile: "07700 900924" })), { started: false, reason: "opted_out" });
+      // (Third review) STOP first, then "No thanks" when booking, then START: the later "No thanks"
+      // stands for the mobile number as well as the email address.
+      await handleReviewWhatsAppReply(w.env, "447700900925", "STOP", w.deps);
+      await publicPost(w, "/review/notice", { email: "later-no@example.com", mobile: "07700 900925", noThanks: true });
+      await handleReviewWhatsAppReply(w.env, "447700900925", "START", w.deps);
+      const byMobile = await reviewDo<Record<string, string | null>>(w.env, "contacts", { keys: await reviewContactKeys("", "07700 900925") });
+      assert.ok(byMobile.optedOutAt, "still opted out by mobile number");
+      at("2027-04-04T10:00:00Z");
+      assert.deepEqual(await complete(w, job({ customerEmail: "another-address@example.com", customerMobile: "07700 900925" })), { started: false, reason: "opted_out" });
     }
   });
 

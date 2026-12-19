@@ -374,6 +374,21 @@ async function main() {
       "message us on wa.me/447700900123",
       "see example.me",
       "find us at mytaxi.uk",
+      // From the third independent review.
+      "A kind review would mean a lot",
+      "Say something nice about us",
+      "a glowing testimonial",
+      "Give us a 10",
+      "all the stars, please",
+      "as many stars as you can",
+      "Your next journey is on us",
+      "the next one’s on us",
+      "a coffee on the house",
+      "a little treat for reviewers",
+      "credit towards your next journey",
+      "a tenner off",
+      "We will donate to charity for every review",
+      "find us at example dot com",
     ];
     for (const text of bad) assert.ok(reviewWordingProblems(text).length > 0, `refused: ${text}`);
     const fine = [
@@ -400,6 +415,13 @@ async function main() {
       "It takes 5 minutes to rate us.",
       "Rate your journey in 5 seconds.",
       "Our drivers start at 5. Stars or no stars, tell us honestly.",
+      // From the third independent review: everyday wording near the new patterns.
+      "Thank you for relying on us.",
+      "You can count on us again.",
+      "It was a treat to have you on board.",
+      "Thank you for your kind words and kind feedback.",
+      "Give us 5 minutes of your time.",
+      "We treat every journey with care.",
     ];
     for (const text of fine) assert.deepEqual(reviewWordingProblems(text), [], `allowed: ${text}`);
     // One star symbol is decoration. A star in most parts of the same email adds up to a row of them.
@@ -492,14 +514,6 @@ async function main() {
     assert.deepEqual(errorsFor((b) => ((b.cooldownDays = "30"), (b.stages[1].delayHours = "0"), (b.whatsappCostGbp = "0.05"))), [], "numbers typed as text are accepted");
     assert.deepEqual(errorsFor(() => undefined), []);
     assert.equal(parseReviewSequenceSettingsInput(null, previous, now).ok, false);
-    // The two dates the server stamps by its own actions come from what is saved, never from the screen.
-    const stamped = { ...previous, storeUsedAt: "2027-01-05T09:00:00.000Z", legacyNotBefore: "2027-01-06T09:00:00.000Z" };
-    const carried = parseReviewSequenceSettingsInput({ ...input(), storeUsedAt: "2030-01-01T00:00:00.000Z", legacyNotBefore: null }, stamped, now);
-    assert.ok(carried.ok && carried.settings.storeUsedAt === stamped.storeUsedAt && carried.settings.legacyNotBefore === stamped.legacyNotBefore);
-    assert.deepEqual(
-      [normalizeReviewSequenceSettings({ storeUsedAt: "2027-01-05T09:00:00.000Z", legacyNotBefore: "nonsense" }).storeUsedAt, normalizeReviewSequenceSettings({ legacyNotBefore: "nonsense" }).legacyNotBefore, previous.storeUsedAt, previous.legacyNotBefore],
-      ["2027-01-05T09:00:00.000Z", null, null, null],
-    );
     // The initial request by WhatsApp needs the booking-form line (or the email fallback).
     const wa = (fallback: boolean, enabled = true) => ({ stages: { ...previous.stages, 1: { ...previous.stages[1], channel: "whatsapp" as const, enabled } }, whatsappEmailFallback: fallback });
     assert.match(String(reviewInitialWhatsAppProblem(wa(false), false)), /not live/);

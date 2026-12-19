@@ -35,10 +35,12 @@ import {
   REVIEW_REMINDER_BODY,
   REVIEW_REMINDER_BUTTON,
   REVIEW_REMINDER_TEMPLATE,
+  REVIEW_NOT_BEFORE_KEY,
   REVIEW_SEQUENCE_SETTINGS_KEY,
   REVIEW_SKIP_LABELS,
   REVIEW_STAGE_NUMBERS,
   REVIEW_STOP_CONFIRMATION,
+  REVIEW_STORE_USED_KEY,
   decideReviewSequenceStart,
   decideReviewStageSend,
   defaultReviewSequenceSettings,
@@ -190,21 +192,24 @@ async function effectiveReviewSettingsStrict(env: ReviewSequenceEnv): Promise<Ef
   return effectiveReviewSettings(env, await readReviewSequenceSettingsStrict(env.TRACKING_STORE!));
 }
 
-/** The owner's do-not-send list is in use: today's sender now asks the store before it sends. */
-export async function markReviewStoreInUse(store: KVNamespace, nowIso: string): Promise<void> {
-  const saved = await readReviewSequenceSettingsStrict(store);
-  if (saved.storeUsedAt) return;
-  await saveReviewSequenceSettings(store, { ...saved, storeUsedAt: nowIso });
+/**
+ * The stop list can now have something in it to honour (the owner's do-not-send list, the
+ * booking-form line or the sequence is being used): from here on today's sender asks the store
+ * before it sends. Kept under its own key, which saving settings never rewrites. Never cleared.
+ */
+export async function markReviewStoreInUse(store: Pick<KVNamespace, "get" | "put">, nowIso: string): Promise<void> {
+  if (await store.get(REVIEW_STORE_USED_KEY)) return;
+  await store.put(REVIEW_STORE_USED_KEY, nowIso);
 }
 
 /**
  * Review automation was stopped, or switched off or on, from the Google reviews screen. Today's
- * sender never asks a journey completed before this moment (the date only ever moves forward).
+ * sender never asks a journey completed before this moment. Its own key; only ever moves forward.
  */
-export async function stampLegacyNotBefore(store: KVNamespace, nowIso: string): Promise<void> {
-  const saved = await readReviewSequenceSettingsStrict(store);
-  if (saved.legacyNotBefore && saved.legacyNotBefore >= nowIso) return;
-  await saveReviewSequenceSettings(store, { ...saved, legacyNotBefore: nowIso });
+export async function stampLegacyNotBefore(store: Pick<KVNamespace, "get" | "put">, nowIso: string): Promise<void> {
+  const saved = await store.get(REVIEW_NOT_BEFORE_KEY);
+  if (saved && saved >= nowIso) return;
+  await store.put(REVIEW_NOT_BEFORE_KEY, nowIso);
 }
 
 /** True when the staged sequence (not today's single request) handles newly completed journeys. */
@@ -290,7 +295,7 @@ export async function startReviewSequenceForJob(
   deps: ReviewSequenceDeps = {},
   /** The hourly second try: a storage error is not noted again, so the tries end after two days. */
   isRetry = false,
-): Promise<{ started: boolean; reason?: ReviewNoStartReason | "error" }> {
+): Promise<{ started: boolean; reason?: ReviewNoStartReason | "error"; /** Not started yet: the hourly run tries again. */ retry?: boolean }> {
   try {
     const store = env.TRACKING_STORE;
     if (!store || !env.REVIEW_SEQUENCES) return { started: false, reason: "engine_legacy" };
@@ -323,6 +328,18 @@ export async function startReviewSequenceForJob(
       return { started: false, reason: "already_requested" };
     }
     if (!decision.start) {
+      if (decision.reason === "cooldown") {
+        // Completed by mistake, reopened and completed again while the first sequence's email was
+        // still held by the email service. Once that email is dropped the customer has never been
+        // asked and the cooldown no longer applies (see the store's forgetNeverAsked), so this
+        // start is tried again by the hourly run instead of being refused for good.
+        const before = (await reviewDo<{ seq: ReviewSequenceRecord | null }>(env, "get", { id })).seq;
+        const heldAfterReopen = before?.status === "ended" && before.endReason === "journey_reopened" && REVIEW_STAGE_NUMBERS.some((n) => before.stages[n].status === "claimed");
+        if (heldAfterReopen) {
+          if (job.token && !isRetry) await store.put(`${REVIEW_START_RETRY_PREFIX}${job.token}`, "1", { expirationTtl: START_RETRY_SECONDS });
+          return { started: false, reason: "cooldown", retry: true };
+        }
+      }
       // Kept for the booking's history and the report. A booking still waiting for its final
       // journey is kept too: the entry is removed when that journey starts the sequence, and stays
       // if it never takes place.
@@ -372,9 +389,9 @@ async function retryFailedReviewStarts(env: ReviewSequenceEnv, deps: ReviewSeque
       continue;
     }
     const out = await startReviewSequenceForJob(env, job, deps, true);
-    // Started, or refused for a real reason (which is now recorded). A storage error keeps the note
-    // until it expires, two days after the first failure.
-    if (out.reason !== "error") await store.delete(name);
+    // Started, or refused for a real reason (which is now recorded). A storage error, or a start
+    // still waiting for a held email to be settled, keeps the note until it expires (two days).
+    if (out.reason !== "error" && !out.retry) await store.delete(name);
     if (out.started) started += 1;
   }
   return started;
@@ -563,6 +580,7 @@ async function sendStageEmail(
   if (result.status === "skipped") return { kind: "skipped", reason: result.error === "email_centre_off" ? "email_centre_off" : "overdue" };
   if (result.status === "failed" || result.status === "bounced" || result.status === "complained") {
     if (result.status !== "failed") await reviewDo(env, "contact-event", { keys: seq.contactKeys.filter((k) => k.startsWith("e:")), kind: "email_failed" } satisfies ContactEventInput).catch(() => undefined);
+    if (result.status === "complained") await reviewDo(env, "contact-event", { keys: seq.contactKeys, kind: "opted_out", source: "spam_complaint" } satisfies ContactEventInput).catch(() => undefined);
     return { kind: "failed", error: `Email Centre: ${result.error || result.status}` };
   }
   // queued / sending / uncertain / needs_review: handed over, outcome not known yet. Never sent twice.
@@ -728,7 +746,6 @@ export async function refreshReviewSequenceStatuses(env: ReviewSequenceEnv, deps
     // while, so no record is left "outcome unknown" with the customer's details in it.
     const recentlyOn = Boolean(saved.engineSince) && nowMs - Date.parse(saved.engineSince!) < FOLLOW_UP_AFTER_SWITCH_OFF_MS;
     if (saved.engine !== "sequence" && !recentlyOn) return out;
-    if (saved.engine === "sequence") await retryFailedReviewStarts(env, deps);
     // Sequences that were only waiting for WhatsApp's delivery news, and have waited long enough.
     await reviewDo(env, "settle-waiting");
     const { items } = await reviewDo<{ items: ReviewDueItem[] }>(env, "claimed");
@@ -742,10 +759,15 @@ export async function refreshReviewSequenceStatuses(env: ReviewSequenceEnv, deps
         if (status === "accepted" || status === "delivered" || status === "delivery_delayed") {
           outcome = { kind: "sent", via: "email", ...(st.sendKey ? { sendKey: st.sendKey } : {}), delivery: status === "delivered" ? "delivered" : "accepted", ...(st.fallbackReason ? { fallbackReason: st.fallbackReason } : {}) };
         } else if (status === "skipped") outcome = { kind: "skipped", reason: st.skipReason ?? "overdue" };
-        else if (status === "failed" || status === "bounced" || status === "complained") outcome = { kind: "failed", error: `Email Centre: ${status}` };
+        else if (status === "bounced" || status === "complained") {
+          // It did go, and has since bounced or been marked as spam: recorded as sent, then the news
+          // is applied (a complaint opts the customer out), exactly as for an email recorded earlier.
+          outcome = { kind: "sent", via: "email", ...(st.sendKey ? { sendKey: st.sendKey } : {}), delivery: "accepted", ...(st.fallbackReason ? { fallbackReason: st.fallbackReason } : {}) };
+        } else if (status === "failed") outcome = { kind: "failed", error: `Email Centre: ${status}` };
         else if (stale) outcome = { kind: "failed", error: "Outcome not confirmed" };
         if (!outcome) continue;
         await reviewDo(env, "result", { id: seq.id, stage, outcome });
+        if (status === "bounced" || status === "complained") await reviewDo(env, "delivery", { id: seq.id, stage, status } satisfies DeliveryInput);
         out.updated += 1;
       } else if ((status === "delivered" || status === "bounced" || status === "complained") && status !== st.delivery) {
         // Includes news that comes after "delivered": a spam complaint or a late bounce.
@@ -753,6 +775,8 @@ export async function refreshReviewSequenceStatuses(env: ReviewSequenceEnv, deps
         out.updated += 1;
       }
     }
+    // After the held emails above have been settled: a start that was waiting for one can now go.
+    if (saved.engine === "sequence") await retryFailedReviewStarts(env, deps);
   } catch (error) {
     logError("review_sequence_refresh_failed", error);
   }
@@ -975,11 +999,13 @@ export type LegacyReviewGuards = {
  * do-not-send list, or a journey whose request was cancelled by a stop.)
  */
 export async function legacyReviewGuards(env: ReviewSequenceEnv): Promise<LegacyReviewGuards> {
-  if (!env.TRACKING_STORE) return { storeInUse: false, notBeforeMs: null };
-  const saved = await readReviewSequenceSettingsStrict(env.TRACKING_STORE);
-  const notBefore = saved.legacyNotBefore ? Date.parse(saved.legacyNotBefore) : NaN;
+  const store = env.TRACKING_STORE;
+  if (!store) return { storeInUse: false, notBeforeMs: null };
+  const [saved, storeUsed, stopped] = await Promise.all([readReviewSequenceSettingsStrict(store), store.get(REVIEW_STORE_USED_KEY), store.get(REVIEW_NOT_BEFORE_KEY)]);
+  const notBefore = stopped ? Date.parse(stopped) : NaN;
   return {
-    storeInUse: saved.bookingNotice.enabled || Boolean(saved.engineSince) || Boolean(saved.storeUsedAt),
+    // The line or the sequence being on counts too, whatever the mark says.
+    storeInUse: Boolean(storeUsed) || saved.bookingNotice.enabled || Boolean(saved.engineSince),
     notBeforeMs: Number.isFinite(notBefore) ? notBefore : null,
   };
 }

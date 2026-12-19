@@ -67,18 +67,6 @@ export type ReviewSequenceSettings = {
   bookingNotice: { enabled: boolean; since: string | null };
   wording: { email: Record<ReviewStageNo, ReviewEmailWording> };
   updatedAt: string | null;
-  /**
-   * Set the first time the owner adds a customer to the do-not-send list. From then on today's
-   * single-request sender asks the store about each customer before it sends. (Until the store has
-   * ever been used it asks nothing, so nothing new runs for a customer at go-live.)
-   */
-  storeUsedAt: string | null;
-  /**
-   * Set when review automation is stopped, or switched off or on, from the Google reviews screen.
-   * Today's single-request sender never asks a journey completed before this time, so a stop
-   * really cancels what was waiting and switching back on brings no catch-up.
-   */
-  legacyNotBefore: string | null;
 };
 
 /** Sequence settings joined with the existing Post-journey switches they share. */
@@ -90,6 +78,21 @@ export type EffectiveReviewSettings = ReviewSequenceSettings & {
 };
 
 export const REVIEW_SEQUENCE_SETTINGS_KEY = "review:sequence:settings";
+/**
+ * Two dates today's single-request sender goes by. Each has a storage key of its own, apart from
+ * the settings record, so that saving settings (which rewrites that record whole) can never
+ * remove one. Each holds one ISO date.
+ *
+ * "Store used": set the first time the stop list can have something in it to honour (the owner's
+ * do-not-send list gets an entry, the booking-form line is switched on, or the sequence is). From
+ * then on today's sender asks the store about each customer before it sends. Never cleared.
+ *
+ * "Not before": set when review automation is stopped, or switched off or on, from the Google
+ * reviews screen. Today's sender never asks a journey completed before it, so a stop really
+ * cancels what was waiting and switching back on brings no catch-up. Only ever moves forward.
+ */
+export const REVIEW_STORE_USED_KEY = "review:sequence:store-used";
+export const REVIEW_NOT_BEFORE_KEY = "review:sequence:not-before";
 
 export const REVIEW_LIMITS = {
   stage1MaxHours: 72,
@@ -168,8 +171,6 @@ export function defaultReviewSequenceSettings(): ReviewSequenceSettings {
     bookingNotice: { enabled: false, since: null },
     wording: defaultReviewWording(),
     updatedAt: null,
-    storeUsedAt: null,
-    legacyNotBefore: null,
   };
 }
 
@@ -262,8 +263,6 @@ export function normalizeReviewSequenceSettings(raw: unknown): ReviewSequenceSet
       },
     },
     updatedAt: isoOrNull(body.updatedAt),
-    storeUsedAt: isoOrNull(body.storeUsedAt),
-    legacyNotBefore: isoOrNull(body.legacyNotBefore),
   };
 }
 
@@ -294,8 +293,13 @@ const STAR_PATTERNS: RegExp[] = [
   /\b(5|five)[\s-]*(rating|score|marks?)\b/i,
   /\b(rating|score|mark)\s+of\s+(5|five|10|ten)\b/i,
   /\b(rate|score|mark)\s+(us|me|it|(?:your|our|the|this)\s+[a-z]+)\s+(?:a\s+|as\s+)?(5|five|10|ten)\b(?!\s*(?:minutes?|mins?|seconds?|secs?|hours?|days?))/i,
+  /\b(give|award)\s+(us|me|it)\s+(?:a\s+)?(5|five|10|ten)\b(?!\s*(?:minutes?|mins?|seconds?|secs?|hours?|days?))/i,
+  // "all the stars", "as many stars as you can"
+  /\b(all|as many|every one of)\s+(?:of\s+)?(?:the\s+|those\s+)?stars\b/i,
   // asking for a particular kind of review
-  /\b(positive|good|great|glowing|favourable|favorable|excellent|perfect|amazing|fantastic|brilliant|wonderful|outstanding|superb|rave|stellar|nice|lovely|five[\s-]*star|5[\s-]*star)\s+(google\s+)?(review|rating|feedback)s?\b/i,
+  /\b(positive|good|great|glowing|favourable|favorable|excellent|perfect|amazing|fantastic|brilliant|wonderful|outstanding|superb|rave|stellar|nice|lovely|five[\s-]*star|5[\s-]*star)\s+(google\s+)?(review|rating|feedback|testimonial)s?\b/i,
+  /\b(kind|generous)\s+(google\s+)?(review|rating|testimonial)s?\b/i,
+  /\bsomething\s+(nice|good|positive|lovely|kind)\b/i,
 ];
 
 const REWARD_PATTERNS: RegExp[] = [
@@ -314,6 +318,12 @@ const REWARD_PATTERNS: RegExp[] = [
   /\b(enter(ed)?|entry) (in|into|to) (a|the|our) (draw|competition)\b/i,
   /\b(prize|monthly|weekly)\s+(competition|draw)\b/i,
   /\bcompetition\s+(to\s+win|entry|entries|prize|winners?)\b/i,
+  // "your next journey is on us", "on the house", "a little treat", "credit towards", "a tenner off", a donation per review
+  /\b(is|are|it(?:'|\u2019)?s|one(?:'|\u2019)?s|journey|ride|trip|transfer|taxi|drink|coffee|treat)\s+on\s+us\b|\bon\s+the\s+house\b/i,
+  /\b(little|small)\s+treat\b|\btreat\s+(for\s+you|for\s+your|yourself|waiting)\b/i,
+  /\bcredit\s+(towards?|off|on\s+your)\b/i,
+  /\b(tenner|fiver|quid)\b/i,
+  /\bdonat(e|es|ed|ing|ion|ions)\b/i,
 ];
 
 /**
@@ -337,7 +347,7 @@ const HARMLESS_REWARD_WORDS = new RegExp(
 );
 
 const LINK_PATTERN =
-  /https?:\/\/|\bwww\.|\b[a-z0-9-]+\.(com|co\.uk|org\.uk|org|net|io|ie|ly|app|link|gl|info|biz|eu|page|site|online|shop|me|uk|tv|cc|ai|dev|xyz|club|live|store|blog|tech|taxi|cab|reviews?)\b|\b[a-z0-9-]+\.[a-z]{2,}\/\S/i;
+  /https?:\/\/|\bwww\.|\b[a-z0-9-]+\s+dot\s+(com|co\s+uk|co\s*\.\s*uk|net|org|ie|uk)\b|\b[a-z0-9-]+\.(com|co\.uk|org\.uk|org|net|io|ie|ly|app|link|gl|info|biz|eu|page|site|online|shop|me|uk|tv|cc|ai|dev|xyz|club|live|store|blog|tech|taxi|cab|reviews?)\b|\b[a-z0-9-]+\.[a-z]{2,}\/\S/i;
 
 const STAR_PROBLEM = "Ask for an honest review, never a star rating or a positive review.";
 
@@ -401,8 +411,7 @@ export type ReviewSettingsInputResult =
 /**
  * Validate what the dashboard sends. Unlike normalizeReviewSequenceSettings this refuses bad
  * input instead of repairing it, so the owner sees why a change was not saved. `engine`,
- * `engineSince`, `bookingNotice.since`, `updatedAt`, `storeUsedAt` and `legacyNotBefore` are
- * stamped by the server, never trusted.
+ * `engineSince`, `bookingNotice.since` and `updatedAt` are stamped by the server, never trusted.
  */
 export function parseReviewSequenceSettingsInput(raw: unknown, previous: ReviewSequenceSettings, nowIso: string): ReviewSettingsInputResult {
   const errors: string[] = [];
@@ -493,9 +502,6 @@ export function parseReviewSequenceSettingsInput(raw: unknown, previous: ReviewS
       },
       wording,
       updatedAt: nowIso,
-      // Stamped by the server's own actions, never taken from the screen.
-      storeUsedAt: previous.storeUsedAt,
-      legacyNotBefore: previous.legacyNotBefore,
     },
   };
 }

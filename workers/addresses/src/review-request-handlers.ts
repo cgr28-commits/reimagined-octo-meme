@@ -443,10 +443,24 @@ async function maybeProcessReviewRequest(
   // this journey was completed: its request was cancelled then, for good. Said once on the booking,
   // so its review status does not go on reading "scheduled".
   if (guards.notBeforeMs !== null) {
-    const completedMs = Date.parse(job.journeyCompletedAt ?? "");
-    if (Number.isFinite(completedMs) && completedMs < guards.notBeforeMs) {
-      if (journeyStatusOf(job) === "completed" && !job.reviewRequestClaimedAt?.trim() && job.reviewRequestLastError !== REVIEW_STOPPED_NOTE) {
-        await saveTrackingJob(env.TRACKING_STORE!, { ...job, reviewRequestFailedAt: new Date().toISOString(), reviewRequestLastError: REVIEW_STOPPED_NOTE });
+    // Dated by its completion, or (an older record without one) by when its request was first
+    // scheduled. A journey that cannot be dated at all is treated as older than the stop.
+    const datedMs = [job.journeyCompletedAt, job.reviewRequestScheduledAt].map((iso) => Date.parse(iso ?? "")).find((ms) => Number.isFinite(ms));
+    if (datedMs === undefined || datedMs < guards.notBeforeMs) {
+      if (job.reviewRequestLastError !== REVIEW_STOPPED_NOTE) {
+        // Written onto the newest saved copy, and only if nothing has happened to it meanwhile (the
+        // owner may have just sent this request by hand, or reopened the journey).
+        const latest = await getTrackingJob(env.TRACKING_STORE!, job.token);
+        if (
+          latest &&
+          journeyStatusOf(latest) === "completed" &&
+          reviewSendGuard(latest) === "send" &&
+          !latest.reviewSequenceAt?.trim() &&
+          latest.reviewRequestLastError !== REVIEW_STOPPED_NOTE &&
+          (latest.journeyCompletedAt ?? "") === (job.journeyCompletedAt ?? "")
+        ) {
+          await saveTrackingJob(env.TRACKING_STORE!, { ...latest, reviewRequestFailedAt: new Date().toISOString(), reviewRequestLastError: REVIEW_STOPPED_NOTE });
+        }
       }
       return "not_eligible";
     }
@@ -651,8 +665,13 @@ export async function handleReviewRequestSendRequest(
   try {
     blocked = await reviewRequestsBlockedForCustomer(env, flags.email || job.customerEmail, job.customerMobile);
   } catch {
+    const onPreview = !(env as { REVIEW_SEQUENCES?: unknown }).REVIEW_SEQUENCES;
     return jsonResponse(
-      { error: "The do-not-send list could not be checked just now, so nothing was sent. Please try again in a minute." },
+      {
+        error: onPreview
+          ? "The do-not-send list cannot be checked from the preview server, so nothing was sent. Send it from the live dashboard."
+          : "The do-not-send list could not be checked just now, so nothing was sent. Please try again in a minute.",
+      },
       503,
       origin,
     );

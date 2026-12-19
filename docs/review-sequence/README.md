@@ -64,6 +64,11 @@ What the figures assume:
 - The older Post-journey card's own switch is unchanged: in today's mode it pauses, as it always
   has. An email already handed to the email service and waiting for a retry is not recalled.
 - The do-not-send list applies in both modes from its first entry.
+- A customer's "No thanks" on a booking form is kept, and honoured in both modes, also after the
+  booking-form line has been switched off again.
+- The moment of a stop and the "stop list is in use" mark are kept apart from the settings
+  (`review:sequence:not-before`, `review:sequence:store-used`), so saving settings can never
+  erase them.
 
 ## What the dashboard cannot change
 

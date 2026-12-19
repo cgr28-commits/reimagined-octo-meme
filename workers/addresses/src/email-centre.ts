@@ -431,7 +431,7 @@ async function attempt(
           to: "queued",
           source: "system",
           // A hold until a set time is not a fault (a review email outside its sending hours): say so plainly.
-          error: heldOnPurpose ? `Held: ${why}. It is checked again then.` : `Could not check the booking / quotation before sending (${why}); held and checked again.`,
+          error: heldOnPurpose ? `Held on purpose: ${why}. Checked again at the next attempt time.` : `Could not check the booking / quotation before sending (${why}); held and checked again.`,
           nextAttemptAt: new Date(nextMs).toISOString(),
         });
         return { status: "queued", error: "relevance_check_failed" };

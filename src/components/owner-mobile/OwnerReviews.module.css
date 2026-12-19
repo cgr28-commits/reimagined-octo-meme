@@ -298,6 +298,12 @@
   cursor: default;
 }
 
+/* A button that cannot be pressed right now must look it. */
+.dimWhenDisabled:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .wide {
   width: 100%;
 }

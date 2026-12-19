@@ -338,7 +338,7 @@ function periodFrom(url: URL, now: Date): { fromMs: number; toMs: number } | nul
   return { fromMs: now.getTime() - days * 86_400_000, toMs: now.getTime() };
 }
 
-const NO_STORE = "This is the preview server. Review settings can be looked at here, but they are only changed on the live system. Nothing was changed.";
+const NO_STORE = "This is the preview server. Review settings can be looked at here, but they are only changed, and anything only sent, on the live system. Nothing was changed or sent.";
 const STALE_SETTINGS = "These settings were changed somewhere else after this screen was opened, so nothing was saved. The screen now shows them as they are: make your change again.";
 
 async function saveSettings(env: RouteEnv, body: Record<string, unknown>, now: Date): Promise<{ status: number; body: Record<string, unknown> }> {
@@ -386,6 +386,10 @@ async function saveSettings(env: RouteEnv, body: Record<string, unknown>, now: D
       return { status: 400, body: { error: error instanceof Error ? error.message : "Could not save the review settings." } };
     }
   }
+  // From the first time the booking-form line is on, a customer can have said "No thanks": today's
+  // sender asks the stop list from then on, for good (also after the line is switched off again).
+  // Saved first, and under its own key, so there is never a "No thanks" the sender does not look for.
+  if (parsed.settings.bookingNotice.enabled && !previous.bookingNotice.enabled) await markReviewStoreInUse(store, now.toISOString());
   await saveReviewSequenceSettings(store, parsed.settings);
   const cancelled: Record<string, number> = {};
   if (env.REVIEW_SEQUENCES) {
@@ -506,6 +510,7 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
       const initialProblem = reviewInitialWhatsAppProblem(previous, previous.bookingNotice.enabled && reviewNoticeOnWebsite(env));
       if (initialProblem) return json({ error: `${initialProblem} Nothing was changed.` }, 409, origin);
     }
+    if (engine === "sequence") await markReviewStoreInUse(store, now.toISOString());
     await saveReviewSequenceSettings(store, { ...previous, engine, engineSince: now.toISOString(), updatedAt: now.toISOString() });
     let cancelled = 0;
     // Going back to today's sender: everything the sequence had waiting is cancelled, for good.
@@ -621,6 +626,7 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
     }
     const email = buildReviewSequenceEmail({ stage, wording, customerName: "Sarah", token: REVIEW_TEST_TOKEN, test: sub === "/test-email" });
     if (sub === "/preview-email") return json({ ok: true, subject: email.subject, html: email.html, problems: reviewEmailWordingProblems(wording) }, 200, origin);
+    if (!env.REVIEW_SEQUENCES) return needStore();
     if (!emailCentreEnabled(env)) return json({ ok: false, error: "The Email Centre is switched off, so a test cannot be sent." }, 409, origin);
     const minute = now.toISOString().slice(0, 16).replace(/[^0-9]/g, "");
     // To the business mailbox ONLY (fixed here; never a customer, never an input). Marked as a test.
@@ -639,6 +645,7 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
   }
   if (sub === "/test-whatsapp") {
     // A real template message: Meta charges for it, so the owner confirms each one.
+    if (!env.REVIEW_SEQUENCES) return needStore();
     if (body.confirm !== true) return json({ error: "Confirm the test: it is a real WhatsApp message and Meta charges for it." }, 400, origin);
     if (env.WHATSAPP_TEMPLATES_ENABLED?.trim().toLowerCase() === "false") return json({ ok: false, error: "WhatsApp template messages are switched off, so a test cannot be sent." }, 409, origin);
     const to = whatsAppRecipient(env.OWNER_APPROVAL_WHATSAPP);
@@ -651,6 +658,7 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
   }
   if (sub === "/submit-template") {
     // Sends the reminder's wording and banner to Meta for review. No message goes to anyone.
+    if (!env.REVIEW_SEQUENCES) return needStore();
     if (body.confirm !== true) return json({ error: "Confirm that the reminder should be sent to Meta for approval." }, 400, origin);
     const submit = await submitReviewReminderTemplate(env, deps.fetchImpl ?? fetch);
     return json({ ...(await overview(env, deps)), submit, ...(submit.ok ? {} : { error: submit.detail }) }, submit.ok ? 200 : 502, origin);

@@ -102,6 +102,12 @@ const cleanError = (text: unknown): string => String(text ?? "").replace(/\+?\d[
 
 /** Every key that has opted out together with this one, so an undo by either reaches them all. */
 const linked = (before: string[] | undefined, now: string[]): string[] => [...new Set([...(before ?? []), ...now])].slice(0, 12);
+/**
+ * The first reason a customer opted out is kept, with one exception: a WhatsApp STOP gives way to
+ * any later one. START lifts only a STOP (see opted_in), so a customer who has since said no
+ * another way (a stop link, "No thanks" when booking, the owner) stays opted out after START.
+ */
+const strongerSource = (before: ReviewOptOutSource | undefined, now: ReviewOptOutSource): ReviewOptOutSource => (!before || (before === "whatsapp_stop" && now !== "whatsapp_stop") ? now : before);
 const later = (a: string | null, b: string | undefined): string | null => (b && (!a || b > a) ? b : a);
 const earlier = (a: string | null, b: string | undefined): string | null => (b && (!a || b < a) ? b : a);
 
@@ -668,7 +674,7 @@ export class ReviewSequences implements DurableObject {
       const before = await this.contactFacts(keys);
       await this.patchContacts(keys, (c) => {
         c.optedOutAt = c.optedOutAt ?? nowIso;
-        c.optOutSource = c.optOutSource ?? input.source ?? "owner";
+        c.optOutSource = strongerSource(c.optOutSource, input.source ?? "owner");
         c.optOutWith = linked(c.optOutWith, keys);
       });
       const ended = await this.endForContacts(keys, "opted_out");
@@ -822,7 +828,7 @@ export class ReviewSequences implements DurableObject {
     const before = await this.contactFacts(seq.contactKeys);
     await this.patchContacts(seq.contactKeys, (c) => {
       c.optedOutAt = c.optedOutAt ?? nowIso;
-      c.optOutSource = c.optOutSource ?? "email_link";
+      c.optOutSource = strongerSource(c.optOutSource, "email_link");
       c.optOutWith = linked(c.optOutWith, seq.contactKeys);
     });
     if (!before.optedOutAt) await this.optOutEvent("email_link");

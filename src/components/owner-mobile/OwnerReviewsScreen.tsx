@@ -964,7 +964,7 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
               <button
                 type="button"
                 className={styles.primaryButton}
-                disabled={busy}
+                disabled={busy || !overview.available}
                 data-review-submit-template
                 onClick={() =>
                   ask({
@@ -990,9 +990,10 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
             ) : null}
             <button
               type="button"
-              className={styles.secondaryButton}
+              className={`${styles.secondaryButton} ${r.dimWhenDisabled}`}
               style={{ minHeight: 48 }}
-              disabled={busy || !templateApproved || !overview.testWhatsAppReady || !overview.whatsappTemplatesEnabled}
+              data-review-test-whatsapp
+              disabled={busy || !templateApproved || !overview.testWhatsAppReady || !overview.whatsappTemplatesEnabled || !overview.available}
               onClick={() =>
                 ask({
                   title: "Send a test WhatsApp?",
@@ -1066,9 +1067,9 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
 
       <button
         type="button"
-        className={styles.secondaryButton}
+        className={`${styles.secondaryButton} ${r.dimWhenDisabled}`}
         style={{ minHeight: 52, fontSize: 16 }}
-        disabled={busy || dirty || !overview.emailCentre.on}
+        disabled={busy || dirty || !overview.emailCentre.on || !overview.available}
         onClick={() =>
           run(async () => {
             const out = await reviewApi.testEmail(ownerKey, messageStage);
@@ -1082,7 +1083,7 @@ export default function OwnerReviewsScreen({ ownerKey, onBack, onToast }: { owne
       </button>
       <p className={`${r.small} ${r.center}`}>
         Goes to bookings@myairporttaxini.co.uk only, marked TEST. Test clicks are not counted.
-        {dirty ? " Save the wording first, so the test matches what customers would get." : ""}
+        {!overview.available ? " Tests are sent from the live system only." : dirty ? " Save the wording first, so the test matches what customers would get." : ""}
       </p>
       <button type="button" className={`${styles.emeraldButton} ${r.wide}`} disabled={busy || !dirty || anyWordingProblem || anyDelayProblem} onClick={save}>
         {busy ? "Saving…" : dirty ? "Save wording" : "No changes to save"}
