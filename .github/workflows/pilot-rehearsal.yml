@@ -92,7 +92,8 @@ jobs:
       - name: Deploy to the staging Worker, watch-only first (staging account only)
         id: deploy
         env:
-          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY || secrets.GOOGLE_API_KEY || secrets.GOOGLE_MAPS_API_KEY }}
+          # Staging only ever gets the separate capped staging key (never the live key; see #1245).
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY_STAGING }}
         run: |
           set -uo pipefail
           (cd workers/addresses && npx wrangler deploy -c "$EN_CONFIG_SHADOW" > /tmp/deploy.out 2>&1) || { echo "::error::staging deploy failed"; grep -i -E "error|✘" /tmp/deploy.out | grep -v -i "email" | head -5; exit 1; }
