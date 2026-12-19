@@ -10,7 +10,7 @@ import { saveQuote, type SaveQuoteResult } from "@/lib/saved-quote-api";
 
 import { formatMeetGreetGbp, meetGreetFeeGbp, MEET_GREET_CHECKOUT_BENEFITS, normaliseMeetGreetAirport, standardPickupExplanation } from "../../shared/meet-greet";
 import { airportVisitKey, listTerminalAccessVisits, type TerminalAccessChoices } from "../../shared/meet-greet";
-import { listQuoteAirportVisits, quoteConfidenceInclusionLines } from "../../shared/quote-confidence-inclusions";
+import { listQuoteAirportVisits, quoteConfidenceInclusionLines, quoteWaitingLines } from "../../shared/quote-confidence-inclusions";
 import TerminalAccessOptions from "@/components/TerminalAccessOptions";
 
 
@@ -9569,7 +9569,7 @@ function QuoteCard({
     );
   }
 
-  function renderSeasonalBookingMessage() {
+  function renderSeasonalBookingMessage(options: { hideFreeCancellation?: boolean } = {}) {
     // Demand level depends only on the journey date, so this must not depend on the selected vehicle's
     // price state (pending/updating/personal quote): the card sits above the vehicle heading, and
     // mounting/unmounting it while a fare reprices would shift the vehicle choices below it.
@@ -9581,6 +9581,7 @@ function QuoteCard({
         pickup={pickupAddress}
         dropoff={dropoffAddress}
         needsApproval={isAvailabilityRequest}
+        hideFreeCancellation={options.hideFreeCancellation}
       />
     );
   }
@@ -9622,8 +9623,16 @@ function QuoteCard({
           tollsGbp: Number(currentServerFareParts?.dublinTollsGbp ?? liveQuote?.dublinTollsGbp ?? 0) || 0,
         })}
         benefitsUnderSelected={benefitsUnderSelected}
-        benefitsBefore={benefitsUnderSelected ? renderD3IncludedList() : null}
-        benefitsAfter={benefitsUnderSelected ? renderSeasonalBookingMessage() : null}
+        // Phones (owner, 19 Dec 2026): the waiting time moves into Book with confidence, which already
+        // says 100% refund 24+ hours before pickup, so the separate included list and the demand box's
+        // free-cancellation line are not shown there.
+        confidenceWaiting={benefitsUnderSelected ? quoteWaitingLines({
+          visits: listQuoteAirportVisits({ airportCode: effectiveAirportCode || null, fromAirport: isFromAirport,
+            returnJourney, isAirportToAirport: isAirportToAirportJourney, pickupAirportCode, dropoffAirportCode }),
+          returnJourney,
+          isAirportToAirport: isAirportToAirportJourney,
+        }) : []}
+        benefitsAfter={benefitsUnderSelected ? renderSeasonalBookingMessage({ hideFreeCancellation: true }) : null}
         selectedFooter={
           design2Home && liveQuote && !isVehiclePersonalQuote && !appliedPersonalQuote && testChargeAmount === null &&
           !authoritativeQuoteFailed && holidayPricingNotices({ outboundDate: tripDate, returnJourney, returnDate }).length ? (

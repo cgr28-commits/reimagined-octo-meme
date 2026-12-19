@@ -13,7 +13,7 @@
  * request) get no lines, because their price is confirmed by the owner.
  */
 
-export type ConfidenceInclusionIcon = "pickup" | "dropoff" | "meet-greet" | "tolls";
+export type ConfidenceInclusionIcon = "pickup" | "dropoff" | "meet-greet" | "tolls" | "waiting";
 
 export type ConfidenceInclusionLine = { icon: ConfidenceInclusionIcon; text: string };
 
@@ -102,9 +102,34 @@ export function quoteConfidenceInclusionLines(input: {
   if (dublinPickup) {
     lines.push({ icon: "tolls", text: "M1 tolls and Dublin Airport pick-up parking, all included in your price" });
   } else if (dublin.length) {
-    lines.push({ icon: "tolls", text: "M1 tolls included, with no Dublin Airport drop-off charge" });
+    lines.push({ icon: "tolls", text: "M1 tolls and Dublin Airport drop-off included in your price" });
   } else if (tolls) {
     lines.push({ icon: "tolls", text: "Cross-border road tolls included in your price" });
   }
   return lines;
+}
+
+/**
+ * Complimentary waiting for this journey (owner, 19 Dec 2026), shown in Book with confidence on
+ * phones: up to 60 minutes from landing on an airport pick-up, 10 minutes on any other pick-up.
+ * A return with one of each names which pick-up each allowance applies to.
+ */
+export function quoteWaitingLines(input: {
+  visits: readonly QuoteAirportVisit[];
+  returnJourney: boolean;
+  isAirportToAirport?: boolean;
+}): ConfidenceInclusionLine[] {
+  const airportPickups = input.visits.filter((visit) => visit.service === "pick-up").length;
+  const totalPickups = input.isAirportToAirport ? airportPickups : input.returnJourney ? 2 : 1;
+  const addressPickups = Math.max(0, totalPickups - airportPickups);
+  if (airportPickups && addressPickups) {
+    return [
+      { icon: "waiting", text: "Up to 60 minutes’ free waiting from your flight’s landing time on your airport pick-up" },
+      { icon: "waiting", text: "10 minutes’ complimentary waiting on your other pick-up" },
+    ];
+  }
+  if (airportPickups) {
+    return [{ icon: "waiting", text: "Up to 60 minutes’ free waiting from your flight’s landing time" }];
+  }
+  return [{ icon: "waiting", text: "10 minutes’ complimentary waiting at pickup" }];
 }

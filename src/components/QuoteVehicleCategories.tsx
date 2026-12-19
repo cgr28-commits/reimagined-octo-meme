@@ -2,7 +2,7 @@
 
 import { DRIVER_UPDATES_CONFIDENCE_LINE } from "@/components/DriverUpdatesBenefits";
 import type { ReactNode } from "react";
-import { LockKeyhole, ShieldCheck, Star, MessageCircle, PlaneLanding, PlaneTakeoff, UserCheck, Route } from "lucide-react";
+import { LockKeyhole, ShieldCheck, Star, MessageCircle, PlaneLanding, PlaneTakeoff, UserCheck, Route, Clock } from "lucide-react";
 import type { ConfidenceInclusionLine } from "../../shared/quote-confidence-inclusions";
 import { useGoogleReviewSummary } from "@/lib/google-review-summary";
 import { withBasePath } from "@/lib/paths";
@@ -125,6 +125,7 @@ export default function QuoteVehicleCategories({
   desktopTopNotice,
   selectedFooter,
   confidenceInclusions = [],
+  confidenceWaiting = [],
   benefitsUnderSelected = false,
   benefitsBefore,
   benefitsAfter,
@@ -154,6 +155,8 @@ export default function QuoteVehicleCategories({
   selectedFooter?: ReactNode;
   /** Journey inclusions for "Book with confidence" (terminal access, tolls, parking). */
   confidenceInclusions?: readonly ConfidenceInclusionLine[];
+  /** Complimentary waiting for this journey's pick-ups (phones), shown first in Book with confidence. */
+  confidenceWaiting?: readonly ConfidenceInclusionLine[];
   /**
    * Phones (Design 3, owner 19 Dec 2026): the benefits ("what's included", Book with confidence,
    * expected demand) sit straight under the selected vehicle. Falls back to the top of the list
@@ -191,6 +194,12 @@ export default function QuoteVehicleCategories({
     <div data-vehicle-confidence>
       <p data-vehicle-confidence-title>Book with confidence</p>
       <ul data-vehicle-confidence-list>
+        {confidenceWaiting.map((line) => (
+          <li key={line.text} data-vehicle-confidence-waiting>
+            <InclusionIcon icon={line.icon} />
+            <span>{line.text}</span>
+          </li>
+        ))}
         <li>
           <ShieldCheck size={18} strokeWidth={2.2} aria-hidden="true" />
           <span>100% refund if cancelled 24+ hours before pickup</span>
@@ -398,6 +407,7 @@ function InclusionIcon({ icon }: { icon: ConfidenceInclusionLine["icon"] }) {
   if (icon === "pickup") return <PlaneLanding {...props} />;
   if (icon === "dropoff") return <PlaneTakeoff {...props} />;
   if (icon === "meet-greet") return <UserCheck {...props} />;
+  if (icon === "waiting") return <Clock {...props} />;
   return <Route {...props} />;
 }
 

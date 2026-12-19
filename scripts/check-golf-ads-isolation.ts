@@ -46,9 +46,9 @@ const PROTECTED: Array<[string, string]> = [
   // changes; scripts/check-terminal-access-always-included.ts asserts the wiring.
   // Owner request 19 Dec 2026 (Book with confidence inclusions): journey inclusion lines (terminal pick-up /
   // drop-off, Dublin parking and tolls) passed to <QuoteVehicleCategories>, and on phones the included list,
-  // Book with confidence and expected demand moved under the selected vehicle. Wording and layout only: no
+  // Book with confidence and expected demand moved under the selected vehicle; waiting time moved into Book with confidence and the duplicate free-cancellation lines dropped there. Wording and layout only: no
   // tracking, attribution, conversion, pricing, payment or golf changes; check-quote-confidence-inclusions asserts it.
-  ["src/components/QuoteCard.tsx", "fd3cd47e9f7d6f606fd710d8e60450a58ba989db5b59daadbb043f3dafd4e18a"],
+  ["src/components/QuoteCard.tsx", "8342a53f07fa0236964fabe58a962af8cfde804402093cf2b10e3090498b87c6"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

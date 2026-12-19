@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { listQuoteAirportVisits, quoteConfidenceInclusionLines } from "../shared/quote-confidence-inclusions";
+import { listQuoteAirportVisits, quoteConfidenceInclusionLines, quoteWaitingLines } from "../shared/quote-confidence-inclusions";
 
 let checks = 0;
 function check(label: string, fn: () => void) {
@@ -69,7 +69,7 @@ check("Dublin Airport pick-up: tolls and parking", () => {
 check("Dublin Airport drop-off: tolls, no drop-off charge", () => {
   const visits = listQuoteAirportVisits({ airportCode: "DUB", fromAirport: false });
   assert.deepEqual(texts({ ...base, tollsGbp: 3, visits }), [
-    "M1 tolls included, with no Dublin Airport drop-off charge",
+    "M1 tolls and Dublin Airport drop-off included in your price",
   ]);
 });
 
@@ -104,7 +104,7 @@ check("airport to airport: Belfast pick-up and Dublin drop-off", () => {
   const visits = listQuoteAirportVisits({ isAirportToAirport: true, pickupAirportCode: "BFS", dropoffAirportCode: "DUB" });
   assert.deepEqual(texts({ ...base, tollsGbp: 3, visits }), [
     "Picked up at the closest point to the Belfast International terminal, included in your price",
-    "M1 tolls included, with no Dublin Airport drop-off charge",
+    "M1 tolls and Dublin Airport drop-off included in your price",
   ]);
 });
 
@@ -122,6 +122,49 @@ check("phones render benefits under the selected vehicle; desktop unchanged", ()
   const css = readFileSync("src/app/mobile-quote-results-compact.css", "utf8");
   assert.match(css, /\[data-vehicle-selected-benefits\]/);
   assert.ok(css.indexOf("[data-vehicle-selected-benefits]") > css.indexOf("@media (max-width: 1199.98px)"));
+});
+
+const waiting = (input: Parameters<typeof listQuoteAirportVisits>[0]) =>
+  quoteWaitingLines({
+    visits: listQuoteAirportVisits(input),
+    returnJourney: Boolean(input.returnJourney),
+    isAirportToAirport: Boolean(input.isAirportToAirport),
+  }).map((line) => line.text);
+
+check("waiting: address pick-up to the airport is 10 minutes", () => {
+  assert.deepEqual(waiting({ airportCode: "BFS", fromAirport: false }), ["10 minutes’ complimentary waiting at pickup"]);
+});
+
+check("waiting: airport pick-up is up to 60 minutes from landing", () => {
+  assert.deepEqual(waiting({ airportCode: "DUB", fromAirport: true }), [
+    "Up to 60 minutes’ free waiting from your flight’s landing time",
+  ]);
+});
+
+check("waiting: return with both kinds of pick-up names each", () => {
+  assert.deepEqual(waiting({ airportCode: "BHD", fromAirport: false, returnJourney: true }), [
+    "Up to 60 minutes’ free waiting from your flight’s landing time on your airport pick-up",
+    "10 minutes’ complimentary waiting on your other pick-up",
+  ]);
+});
+
+check("waiting: ordinary journey is 10 minutes", () => {
+  assert.deepEqual(waiting({}), ["10 minutes’ complimentary waiting at pickup"]);
+});
+
+check("waiting: airport to airport is a flight pick-up", () => {
+  assert.deepEqual(waiting({ isAirportToAirport: true, pickupAirportCode: "BFS", dropoffAirportCode: "DUB" }), [
+    "Up to 60 minutes’ free waiting from your flight’s landing time",
+  ]);
+});
+
+check("phones: no separate included list, no second free-cancellation line in the demand box", () => {
+  const card = readFileSync("src/components/QuoteCard.tsx", "utf8");
+  assert.match(card, /\{design2Home && !mobileDesign3 \? renderD3IncludedList\(\) : null\}/);
+  assert.match(card, /renderSeasonalBookingMessage\(\{ hideFreeCancellation: true \}\)/);
+  assert.doesNotMatch(card, /benefitsBefore=/);
+  const seasonal = readFileSync("src/components/SeasonalBookingMessage.tsx", "utf8");
+  assert.match(seasonal, /hideFreeCancellation \? null :/);
 });
 
 console.log(`\n${checks} checks passed`);
