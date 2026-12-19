@@ -495,7 +495,7 @@ export default function AddressInput({
           ? prediction.description
           : postal;
 
-      // Never treat a street-line suggestion ("18 Collingwood Avenue") as a
+      // Never treat a street-line suggestion ("18 Example Avenue") as a
       // venue name — that duplicates Ave/Avenue (and Rd/Road) onto the postal.
       const suggestionName = prediction.mainText?.trim() || "";
       const suggestionIsStreetLine = looksLikeStreetAddressLine(suggestionName);

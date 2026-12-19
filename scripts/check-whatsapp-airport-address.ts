@@ -21,33 +21,33 @@ function run(messages: string[]) {
 
 const website =
   "Hi, I'd like a price for this journey:\nFrom: Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK\n" +
-  "To: 1220 Steeple Rd, Antrim BT41 2LW, UK\nDate: 2026-11-01 at 01:40\nOne way\nPassengers: 1\nSuitcases: 1";
+  "To: 140 Sample Rd, Antrim BT41 9ZZ, UK\nDate: 2026-11-08 at 01:40\nOne way\nPassengers: 1\nSuitcases: 1";
 const arriving =
-  "Arriving into Belfast International late tonight (1.40AM.. so technically Sunday morning - 1st November) \n\n" +
-  "I'm flying from Tenerife with Jet 2 - flight reference is LS378\n\nMy destination from the airport would be:\n\n122D Steeple Road, Antrim, BT41 2LW";
-const labelled = "My pick up is Belfast international \n\nMy drop off is 122D steeple road, Antrim";
+  "Arriving into Belfast International late tonight (1.40AM.. so technically Sunday morning - 8th November) \n\n" +
+  "I'm flying from Lanzarote with Jet 2 - flight reference is LS1234\n\nMy destination from the airport would be:\n\n14D Sample Road, Antrim, BT41 9ZZ";
+const labelled = "My pick up is Belfast international \n\nMy drop off is 14D sample road, Antrim";
 
 const a = run([website]);
 assert.equal(a.draft.pickupAddress, "Belfast International Airport");
-assert.equal(a.draft.dropoffAddress, "1220 Steeple Rd, Antrim BT41 2LW, UK");
+assert.equal(a.draft.dropoffAddress, "140 Sample Rd, Antrim BT41 9ZZ, UK");
 assert.equal(a.draft.fromAirport, true);
 assert.doesNotMatch(a.reply, /both/);
 console.log("OK  website journey message: airport named twice in one address is one place");
 
 const b = run([website, arriving, labelled]);
-assert.match(b.draft.dropoffAddress ?? "", /^122D Steeple R.*BT41 2LW/i, "keeps the full address with postcode");
-assert.equal(b.draft.outboundDate, "2026-11-01", "'tonight (… 1st November)' keeps the calendar date");
+assert.match(b.draft.dropoffAddress ?? "", /^14D Sample R.*BT41 9ZZ/i, "keeps the full address with postcode");
+assert.equal(b.draft.outboundDate, "2026-11-08", "'tonight (… 8th November)' keeps the calendar date");
 assert.equal(b.draft.returnDate, undefined, "one-way trips get no return date");
-assert.equal(b.draft.flightNumber, "LS378");
+assert.equal(b.draft.flightNumber, "LS1234");
 console.log("OK  follow-ups keep the journey; calendar date beats 'tonight' on one-way trips");
 
 const c = run([arriving]);
 assert.equal(c.draft.pickupAddress, "Belfast International Airport", "'arriving into' the airport is the pickup");
-assert.equal(c.draft.dropoffAddress, "122D Steeple Road, Antrim, BT41 2LW");
-assert.equal(c.draft.outboundDate, "2026-11-01");
+assert.equal(c.draft.dropoffAddress, "14D Sample Road, Antrim, BT41 9ZZ");
+assert.equal(c.draft.outboundDate, "2026-11-08");
 const d = run([labelled]);
 assert.equal(d.draft.pickupAddress, "Belfast International Airport");
-assert.equal(d.draft.dropoffAddress, "122D steeple road, Antrim");
+assert.equal(d.draft.dropoffAddress, "14D sample road, Antrim");
 console.log("OK  'arriving into' = pickup; 'my drop off is …' / 'destination … would be:' are read");
 
 const e = run(["Belfast International to Belfast City airport on 5th November at 10am"]);
