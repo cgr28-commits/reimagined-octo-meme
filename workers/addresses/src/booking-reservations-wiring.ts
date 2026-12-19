@@ -813,6 +813,47 @@ export async function reconcileBooking(
 const RECONCILE_PREFIX = "reservations:reconcile:";
 
 /**
+ * Golf bookings (owner decision, 18 Dec 2026: protect them whether or not one falls in the trial). A golf booking
+ * is saved as one booking per journey, by bank transfer or cash ("Paid another way") or online, and none of
+ * those journeys used to reach the ledger: the owner's time was left open until the hourly check reported it.
+ * Each journey is now recorded as a confirmed booking the moment it is saved. Add-only: protection that is
+ * missing is added or grown, nothing is ever shortened (reductions stay with the owner, as everywhere else).
+ * A paid booking is never refused: a clash is recorded and the owner is alerted. If the ledger cannot be
+ * reached, the journey goes on the list every checkout works through first (reconcilePending), so it is
+ * retried automatically, and the owner is told once. Never throws.
+ */
+export async function protectPaidJourneys(
+  env: ReservationsEnv,
+  bookings: Array<PaidBookingLikeForJobs & { paymentReference: string }>,
+  nowMs = Date.now(),
+  log: Log = defaultLog,
+): Promise<{ recorded: number; retrying: string[]; clashes: string[] } | null> {
+  if (reservationsMode(env) === "off" || !bookings.length) return null;
+  const out = { recorded: 0, retrying: [] as string[], clashes: [] as string[] };
+  let ledger: ReturnType<typeof reservationLedger>;
+  try {
+    ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  } catch {
+    return null;
+  }
+  for (const b of bookings) {
+    try {
+      const r = await reconcileBooking(env as StoreEnv, ledger, b as BookingSnapshot, nowMs, true);
+      out.recorded += r.claimed + r.restored;
+      out.clashes.push(...r.clashes);
+    } catch (error) {
+      log(`protect ${b.paymentReference}: ${error instanceof Error ? error.message : error}`);
+      await markForReconcile(env as StoreEnv, b.paymentReference);
+      out.retrying.push(b.paymentReference);
+    }
+  }
+  const alerts = [...out.clashes];
+  if (out.retrying.length) alerts.push(`${out.retrying.join(", ")}: not yet protected (reservations unavailable); retrying automatically`);
+  await alertOwnerOfClash(env, alerts, log);
+  return out;
+}
+
+/**
  * A booking change the ledger could not be told about (it was unreachable). The booking is put on a list
  * that every new checkout and customer amendment works through first (reconcilePending), so its new time is
  * protected before anyone else can take it, without waiting for the hourly pass. Never throws.
