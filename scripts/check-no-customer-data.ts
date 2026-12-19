@@ -162,7 +162,12 @@ check("the guard is wired in: hooks, install script, CI backstop and agent rules
   const agents = read("AGENTS.md");
   assert.match(agents, /## Customer data \(owner instruction, 19 Dec 2026/);
   assert.match(agents, /All testing uses fictional customer information/);
-  assert.match(agents, /Do not rewrite shared Git history/);
+  assert.match(agents, /Do not rewrite shared Git history/);  const workflow = fs.readFileSync(path.join(root, ".github/workflows/customer-data-guard.yml"), "utf8");
+  for (const trigger of ["pull_request:", "push:", "issues:", "issue_comment:", "pull_request_review:", "pull_request_review_comment:"]) {
+    assert.match(workflow, new RegExp(`^  ${trigger}`, "m"), `workflow runs on ${trigger}`);
+  }
+  assert.match(workflow, /--text "\$RUNNER_TEMP\/text\.md"/, "pull request, issue and comment text is checked");
+  assert.doesNotMatch(workflow, /run:[^\n]*\$\{\{ github\.event\.(comment|issue|review|pull_request)\.(body|title)/, "text reaches the shell only through env");
 });
 
 check("scripts that call the live Worker from CI do not print records", () => {
