@@ -34,12 +34,12 @@ function check(name: string, fn: () => void) {
 
 const localPlace: ReturnOfferPlaceSnapshot = {
   placeId: "ChIJ-newtownabbey-return",
-  formattedAddress: "12 Ballyduff Road, Newtownabbey BT36 6QD, UK",
-  displayAddress: "12 Ballyduff Road, Newtownabbey BT36 6QD, UK",
+  formattedAddress: "12 Example Road, Newtownabbey BT36 9ZZ, UK",
+  displayAddress: "12 Example Road, Newtownabbey BT36 9ZZ, UK",
   placeName: null,
   lat: 54.6872,
   lng: -5.9521,
-  postalCode: "BT36 6QD",
+  postalCode: "BT36 9ZZ",
   countryCode: "GB",
 };
 

@@ -29,7 +29,7 @@ const check = (name: string, fn: () => void) => {
 };
 
 const groupOfSix: WhatsAppQuoteDraft = {
-  pickupAddress: "440 Ballysillan Road, Belfast BT14 6JY, UK",
+  pickupAddress: "44 Sample Road, Belfast BT14 9ZZ, UK",
   dropoffAddress: "Dublin Airport",
   airportCode: "DUB",
   fromAirport: false,
@@ -120,7 +120,7 @@ check("Claude reading Tríona's message records 6 out / 4 back and reaches the s
     reply: "Perfect, here's your journey:",
     action: "ready_to_confirm",
     updates: {
-      pickup: "440 Ballysillan Road, BT14 6JY",
+      pickup: "44 Sample Road, BT14 9ZZ",
       dropoff: "Dublin Airport",
       date: "2027-02-01",
       passengers: 6,

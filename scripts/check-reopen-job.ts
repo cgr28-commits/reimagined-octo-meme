@@ -778,7 +778,7 @@ async function main() {
       customerName: "Taylor Example",
       customerEmail: "customer@example.com",
       customerMobile: "+447000000000",
-      pickupLabel: "Mediq, Unit 3, Curran Business Park, Portland Rd, Larne BT40 1DH, UK",
+      pickupLabel: "Sample Ltd, Unit 3, Example Business Park, Sample Rd, Larne BT40 9ZZ, UK",
       dropoffLabel: "George Best Belfast City Airport, Airport Rd, Belfast BT3 9JH, UK",
       tripDate: "2026-10-05",
       tripTime: "15:40",
