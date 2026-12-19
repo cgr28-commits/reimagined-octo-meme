@@ -31,6 +31,8 @@ import {
 import { SITE } from "@/lib/data";
 
 const OWNER_KEY_STORAGE = "matni-owner-key";
+/** Owner decision 5 Dec 2026: no new real £1 SumUp test payments (server also refuses). */
+const SUMUP_TEST_CHECKOUT_ENABLED: boolean = false;
 
 function money(amount: number): string {
   return `£${amount.toFixed(2)}`;
@@ -313,7 +315,12 @@ export default function OwnerRefundTestClient() {
         <div className="mx-auto max-w-3xl px-4 sm:px-6 min-[64rem]:px-8">
           <div className="mb-6 rounded-2xl border border-amber-400/40 bg-amber-500/15 p-4">
             <p className="text-sm font-bold uppercase tracking-wider text-amber-200">
-              LIVE SUMUP TEST — REAL £1 PAYMENT AND REAL REFUND
+              LEGACY SUMUP TEST BOOKINGS — REAL MONEY · REFUNDS ONLY
+            </p>
+            <p className="mt-2 text-sm font-semibold text-amber-50">
+              New SumUp test payments are switched off. Use the{" "}
+              <a href="/owner/refund-test/" className="underline">Stripe test-mode Refund Test</a>{" "}
+              (no real money). This page only refunds £1 SumUp test bookings made before 5 Dec 2026.
             </p>
             <p className="mt-2 text-sm text-amber-50/90">
               Owner-only. Fixed £1.00 server-side. Does not change website fares. Does not create a
@@ -328,7 +335,7 @@ export default function OwnerRefundTestClient() {
             <p className="text-sm font-semibold uppercase tracking-widest text-sky-300">
               Owner tools · TEST BOOKING / REFUND TEST
             </p>
-            <h1 className="mt-2 text-3xl font-bold text-white">£1 SumUp refund test</h1>
+            <h1 className="mt-2 text-3xl font-bold text-white">Legacy £1 SumUp test bookings</h1>
             <p className="mt-3 text-sm text-white/70">
               Pay £1 via SumUp Hosted Checkout, then issue partial refunds through one clear submit
               action. Not linked from public navigation.
@@ -357,14 +364,17 @@ export default function OwnerRefundTestClient() {
           ) : (
             <div className="space-y-6">
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void startCheckout()}
-                  className="min-h-11 rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-bold text-navy disabled:opacity-60"
-                >
-                  {busy ? "Working…" : "Create £1.00 LIVE SumUp test checkout"}
-                </button>
+                {/* Switched off 5 Dec 2026: new test payments use Stripe test mode. */}
+                {SUMUP_TEST_CHECKOUT_ENABLED ? (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void startCheckout()}
+                    className="min-h-11 rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-bold text-navy disabled:opacity-60"
+                  >
+                    {busy ? "Working…" : "Create £1.00 LIVE SumUp test checkout"}
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   disabled={busy || loading}
