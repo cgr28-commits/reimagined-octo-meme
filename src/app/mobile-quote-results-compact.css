@@ -35,8 +35,9 @@
       gap: 0.6rem !important;
       margin: 0.6rem 0 0.35rem !important;
     }
-    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] [data-vehicle-selected-benefits] > * {
+    html:root:root:root:root:root:root:root:root[data-mobile-d3] .quote-flow[data-quote-results="ready"] #quote-results-summary [data-vehicle-selected-benefits] > * {
       margin: 0 !important;
+      order: 0 !important;
     }
 
     /* Compact journey summary: names only, smaller chips. Edit and View route stay. */
