@@ -131,3 +131,29 @@ jobs:
     steps:
       - uses: actions/deploy-pages@v4
         id: deployment
+
+  # Cloudflare copy of the same files (migration, approved by Colin for 21 Dec 2026). Runs after GitHub
+  # Pages has published, so Pages is never held up and stays the fallback. Before the domain switch it only
+  # updates the owner-only *.workers.dev copy; after the switch it is what customers get.
+  cloudflare:
+    runs-on: ubuntu-latest
+    needs: [build, deploy]
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: github-pages
+          path: pages
+      - name: Unpack exactly what GitHub Pages published
+        run: mkdir -p out && tar -xf pages/artifact.tar -C out && echo "$(find out -type f | wc -l) files"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Publish to the matni-site Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "::warning::CLOUDFLARE_API_TOKEN missing: Cloudflare copy not updated"; exit 0; fi
+          npx --yes wrangler@4 deploy -c wrangler.site.toml
