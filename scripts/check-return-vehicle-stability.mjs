@@ -6,6 +6,7 @@ import { chromium, webkit } from 'playwright';
 import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from '../shared/owner-pricing-config';
 import { SALOON_VEHICLE, ESTATE_VEHICLE, EXECUTIVE_VEHICLE, MINIBUS_VEHICLE } from '../src/lib/vehicle-selection';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
+import { bookedPercentFor } from '../shared/demand-indicator';
 const base=process.env.TEST_BASE_URL || 'http://localhost:3000';
 const engine=process.env.PLAYWRIGHT_BROWSER || 'chromium';
 const output=`test-results/homepage-booking/${engine}`;
@@ -83,6 +84,8 @@ try {
   // Phones: a date with no demand data shows no card at all (the free-cancellation line is in Book with
   // confidence), so the card may be absent there; it must never appear twice.
   assert.ok(demand.count<=1,`${width}px: demand indicator must appear at most once`);
+  // A date with demand data must show the card exactly once (review, 19 Dec 2026), so the check never goes quiet.
+  if(bookedPercentFor(futureDate(5))!==null) assert.equal(demand.count,1,`${width}px: demand indicator must show for a date with demand data`);
   if(demand.count===1) assert.ok(demand.underPicked,`${width}px: the demand indicator sits under the picked vehicle, after Book with confidence, without overlapping a vehicle`);
   if(demand.count) assert.ok(demand.sameColumn,`${width}px: demand indicator must align with the vehicle choices`);
   if(demand.count) assert.doesNotMatch(demand.text,/\d+\s*%|percent|booked|fully|sold out/i,`${width}px: demand indicator must not show percentages or booking claims`);

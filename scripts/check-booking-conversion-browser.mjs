@@ -84,7 +84,7 @@ async function quote(url,width,total=68,enabled=true,collection=false,returnTrip
  });
  // Phones (owner, 19 Dec 2026): waiting time and cancellation live in Book with confidence, under the picked vehicle.
  // Desktop too (owner, 19 Dec 2026): the waiting time and cancellation are in Book with confidence.
- const included = (mobile || (width>=1200 && !classic)) ? page.locator('[data-vehicle-selected-benefits] [data-vehicle-confidence]') : card.locator(width>=1200 ? '[data-results-included]' : '[data-quote-changing-info] [data-quote-reassurance]');
+ const included = (mobile || width>=1200) ? page.locator('[data-vehicle-selected-benefits] [data-vehicle-confidence]') : card.locator(width>=1200 ? '[data-results-included]' : '[data-quote-changing-info] [data-quote-reassurance]');
  // The baseline build predates the confidence box; it is only used for size comparisons.
  if(url!==baseline) await included.waitFor();
  const vehicle = card.locator(mobile ? '[data-vehicle-category][aria-pressed="true"]' : '[data-quote-vehicle-summary]');
