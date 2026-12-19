@@ -1,19 +1,33 @@
 name: Customer data guard
 
-# Backstop for the commit and push hooks: fails a pull request that adds genuine customer details.
-# The repository is public, so this is the last line of defence, not the first. See AGENTS.md.
+# Backstop for the commit and push hooks (AGENTS.md, "Customer data"). The repository is public.
+# Hooks only run on a machine that installed them; this workflow also covers what bypasses them:
+# pushes made with --no-verify, commits made in the GitHub website or through the API, and the
+# text of pull requests, issues, comments and reviews. It never prints a detail in full.
 on:
   pull_request:
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: ["**"]
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created, edited]
+  pull_request_review:
+    types: [submitted, edited]
+  pull_request_review_comment:
+    types: [created, edited]
 
 permissions:
   contents: read
 
 concurrency:
-  group: customer-data-guard-${{ github.event.pull_request.number }}
+  group: customer-data-guard-${{ github.event_name }}-${{ github.event.pull_request.number || github.event.issue.number || github.ref }}-${{ github.event.comment.id || github.event.review.id || 'body' }}
   cancel-in-progress: true
 
 jobs:
-  guard:
+  code:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -24,4 +38,37 @@ jobs:
         with:
           node-version: 22
       - name: No customer details in what this pull request adds
+        if: github.event_name == 'pull_request'
         run: node scripts/customer-data-guard.mjs --range "origin/${{ github.base_ref }}"
+      - name: No customer details in what this push adds (also catches --no-verify and website commits)
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            BASE="$(git merge-base HEAD origin/main)"
+          else
+            BASE="$BEFORE"
+          fi
+          node scripts/customer-data-guard.mjs --range "$BASE"
+
+  text:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            scripts/customer-data-guard.mjs
+            scripts/customer-data-allowlist.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: No customer details in the title or text just written
+        env:
+          TITLE: ${{ github.event.pull_request.title || github.event.issue.title }}
+          BODY: ${{ github.event.comment.body || github.event.review.body || github.event.pull_request.body || github.event.issue.body }}
+        run: |
+          printf '%s\n\n%s\n' "$TITLE" "$BODY" > "$RUNNER_TEMP/text.md"
+          node scripts/customer-data-guard.mjs --text "$RUNNER_TEMP/text.md"
