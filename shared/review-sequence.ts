@@ -9,7 +9,9 @@
  *
  * Rules that live in code and must not be weakened:
  *  - every eligible customer is treated the same. Nothing here looks at how a journey went;
- *  - no reward is offered and no star rating is asked for (reviewWordingProblems);
+ *  - no reward is offered and no star rating is asked for (reviewWordingProblems). One star
+ *    symbol on its own is decoration (the owner's own button wording has one); rows of stars and
+ *    any "5 star" wording are refused;
  *  - a tracked click is a click. It is never counted or shown as a review.
  */
 import { parseLondonLocalDateTime, todayLondonDate, nowLondonTime, wallClockMinutes } from "./uk-time";
@@ -253,35 +255,48 @@ export function normalizeReviewSequenceSettings(raw: unknown): ReviewSequenceSet
 // Wording check (Google review policy: no star rating asked for, no reward offered)
 // ---------------------------------------------------------------------------
 
+/** Star symbols. One on its own is decoration; two or more read as a rating. */
+const STAR_SYMBOLS = /[\u2B50\u2605\u2606\u2729\u272A-\u2730\u{1F31F}\u{1F320}]/gu;
+
 const STAR_PATTERNS: RegExp[] = [
-  /[\u2B50\u2605\u2606\u{1F31F}]/u,
-  /\b(5|five)[\s-]?stars?\b/i,
+  // "5 stars", "five-star", "5*", "five  stars", "5 ⭐"
+  /\b(5|five)\s*[-\u2010-\u2015]?\s*(\*|stars?\b|[\u2B50\u2605\u2606\u{1F31F}])/iu,
   /\b5\s*\/\s*5\b/,
-  /\b(top|full|high(est)?|perfect|maximum) (marks|rating|score|stars?)\b/i,
-  /\b(positive|good|great|glowing|favourable|favorable|five[\s-]star|5[\s-]star) (google )?(review|rating|feedback)s?\b/i,
+  /\b(5|five)\s+out\s+of\s+(5|five)\b/i,
+  /\b(top|full|high(est)?|perfect|maximum)\s+(marks|rating|score|stars?)\b/i,
+  /\b(positive|good|great|glowing|favourable|favorable|excellent|five[\s-]*star|5[\s-]*star)\s+(google\s+)?(review|rating|feedback)s?\b/i,
 ];
 
 const REWARD_PATTERNS: RegExp[] = [
-  /\b(discount|voucher|coupon|cash\s?back|gift\s?card|prize|prize draw|raffle|reward|incentive|loyalty points?)\b/i,
+  /\b(discounts?|vouchers?|coupons?|cash\s?back|gift\s?cards?|gifts?|prizes?|prize draw|raffle|rewards?|incentives?|loyalty points?|give-?aways?|freebies?|competition|bonus)\b/i,
   /\b\d+\s?%\s?off\b/i,
   /\b(money|pounds?|£\s?\d+) off\b/i,
   /£\s?\d/,
-  /\bfree (ride|journey|transfer|trip|upgrade|taxi|lift)\b/i,
+  /\bfree\b/i,
+  /\bcomplimentary\b/i,
+  /\bwin(s|ning)?\b/i,
   /\bin (return|exchange) for\b/i,
   /\b(enter(ed)?|entry) (in|into|to) (a|the|our) (draw|competition)\b/i,
 ];
+
+/** Everyday uses of "free" that offer nothing. Taken out before the reward check. */
+const HARMLESS_FREE = /\bfeel free\b|\bfree (minute|moment|second|time)\b/gi;
+
+const LINK_PATTERN =
+  /https?:\/\/|\bwww\.|\b[a-z0-9-]+\.(com|co\.uk|org\.uk|org|net|io|ie|ly|app|link|gl|info|biz|eu|page|site|online|shop)\b|\b[a-z0-9-]+\.[a-z]{2,}\/\S/i;
 
 /** Reasons this wording may not be saved. Empty = fine. */
 export function reviewWordingProblems(text: string): string[] {
   const problems: string[] = [];
   const value = String(text ?? "");
-  if (STAR_PATTERNS.some((p) => p.test(value))) {
+  if ((value.match(STAR_SYMBOLS) ?? []).length > 1 || STAR_PATTERNS.some((p) => p.test(value))) {
     problems.push("Ask for an honest review, never a star rating or a positive review.");
   }
-  if (REWARD_PATTERNS.some((p) => p.test(value))) {
+  const withoutHarmless = value.replace(HARMLESS_FREE, " ");
+  if (REWARD_PATTERNS.some((p) => p.test(withoutHarmless))) {
     problems.push("A review request cannot offer a discount, prize or any other reward.");
   }
-  if (/https?:\/\/|\bwww\.|\b[a-z0-9-]+\.(com|co\.uk|org|net|io|ie)\b/i.test(value)) {
+  if (LINK_PATTERN.test(value)) {
     problems.push("Leave web links out of the wording. The review button is the only link.");
   }
   const placeholders = value.match(/\{[^{}]*\}/g) ?? [];
@@ -310,6 +325,7 @@ export function reviewEmailWordingProblems(w: ReviewEmailWording): Partial<Recor
     if (!value) problems.unshift("This cannot be empty.");
     if (value.length > limits[field]) problems.push(`Keep this to ${limits[field]} characters or fewer.`);
     if (field !== "message" && /\n/.test(value)) problems.push("Keep this on one line.");
+    if (field === "button" && value.includes("{First Name}")) problems.push("Keep the first name out of the button.");
     if (problems.length) out[field] = problems;
   }
   return out;
@@ -518,6 +534,8 @@ export type ReviewStageRecord = {
   deliveredAt?: string;
   readAt?: string;
   failedAt?: string;
+  /** When a waiting message was cancelled (its sequence stopped, or its stage was switched off). */
+  cancelledAt?: string;
   /** Short provider error with any phone number removed. */
   error?: string;
   /** Random token carried by this message's links. */
@@ -613,6 +631,7 @@ export type ReviewNoStartReason =
   | "already_reviewed"
   | "cooldown"
   | "no_channel"
+  | "already_requested"
   | "duplicate";
 
 export const REVIEW_NO_START_LABELS: Record<ReviewNoStartReason, string> = {
@@ -620,7 +639,7 @@ export const REVIEW_NO_START_LABELS: Record<ReviewNoStartReason, string> = {
   master_off: "Review automation off",
   initial_off: "Initial request off",
   not_completed: "Journey not completed",
-  not_final_journey: "Not the booking's final journey",
+  not_final_journey: "Waiting for the booking's final journey (or it never took place)",
   test_booking: "Test booking",
   cancelled: "Booking cancelled",
   refunded: "Booking refunded",
@@ -632,6 +651,7 @@ export const REVIEW_NO_START_LABELS: Record<ReviewNoStartReason, string> = {
   already_reviewed: "Customer said they already left a review",
   cooldown: "Repeat customer inside the cooldown",
   no_channel: "No permitted way to send the first request",
+  already_requested: "Today's single request was already sent for this journey",
   duplicate: "Sequence already started for this booking",
 };
 
@@ -937,6 +957,8 @@ export type ReviewReport = {
   /** Waiting to be sent right now, whatever the period. */
   pendingNow: number;
   stopped: Array<{ reason: ReviewStopReason; label: string; count: number }>;
+  /** Messages that were waiting and were cancelled when their sequence stopped, or their stage was switched off. */
+  cancelledMessages: number;
   optOuts: { total: number; bySource: Partial<Record<ReviewOptOutSource, number>> };
   deliveryFailures: { permanent: number; temporary: number };
   whatsapp: { sent: number; delivered: number; costGbp: number; spendGbp: number; costPerClickGbp: number | null };
@@ -971,6 +993,7 @@ export function summariseReviewSequences(
   let pendingNow = 0;
   let permanent = 0;
   let temporary = 0;
+  let cancelledMessages = 0;
   const stopped = new Map<ReviewStopReason, number>();
   for (const seq of sequences) {
     if (seq.isTest) continue;
@@ -989,6 +1012,7 @@ export function summariseReviewSequences(
         permanent += 1;
       }
       if (st.status === "failed" && inPeriod(st.failedAt, fromMs, toMs)) temporary += 1;
+      if (st.status === "cancelled" && inPeriod(st.cancelledAt ?? seq.endedAt, fromMs, toMs)) cancelledMessages += 1;
     }
     if (seq.click && inPeriod(seq.click.at, fromMs, toMs)) {
       uniqueClicks += 1;
@@ -1032,6 +1056,7 @@ export function summariseReviewSequences(
     rows: list,
     pendingNow,
     stopped: [...stopped.entries()].map(([reason, count]) => ({ reason, label: REVIEW_STOP_LABELS[reason], count })).sort((a, b) => b.count - a.count),
+    cancelledMessages,
     optOuts: { total: optOutTotal, bySource },
     deliveryFailures: { permanent, temporary },
     whatsapp: { sent: waSent, delivered: waDelivered, costGbp: opts.costGbp, spendGbp: spend, costPerClickGbp: perClick(waClicks) },
@@ -1088,10 +1113,14 @@ export function reviewLinkUrl(siteUrl: string, token: string, action?: "reviewed
   return action ? `${base}&a=${action}` : base;
 }
 
+/** `{First Name}` filled in. The name is placed as it is: nothing in it is read as a pattern. */
+export function fillReviewFirstName(text: string, firstName: string): string {
+  return String(text ?? "").replace(/\{First Name\}/g, () => firstName || "there");
+}
+
 /** Message text with the first name filled in, as paragraphs. */
 export function reviewMessageParagraphs(message: string, firstName: string): string[] {
-  return String(message ?? "")
-    .replace(/\{First Name\}/g, firstName || "there")
+  return fillReviewFirstName(message, firstName)
     .split(/\n{2,}/)
     .map((p) => p.replace(/\s*\n\s*/g, " ").trim())
     .filter(Boolean);

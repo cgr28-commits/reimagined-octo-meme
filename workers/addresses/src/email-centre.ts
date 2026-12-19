@@ -420,11 +420,16 @@ async function attempt(
       try {
         check = await deps.stillRelevant(env, state.relevance);
       } catch (error) {
+        // A check may ask for the email to stay held until a set time (review emails outside their
+        // sending hours carry holdUntil). Anything else is checked again in 10 minutes, as before.
+        const nowMs = nowOf(deps).getTime();
+        const untilMs = Date.parse(String((error as { holdUntil?: unknown } | null)?.holdUntil ?? ""));
+        const nextMs = Number.isFinite(untilMs) && untilMs > nowMs ? Math.min(untilMs, nowMs + 24 * 3_600_000) : nowMs + 10 * 60_000;
         await transition(env, deps, sendKey, {
           to: "queued",
           source: "system",
           error: `Could not check the booking / quotation before sending (${error instanceof Error ? error.message : "error"}); held and checked again.`,
-          nextAttemptAt: new Date(nowOf(deps).getTime() + 10 * 60_000).toISOString(),
+          nextAttemptAt: new Date(nextMs).toISOString(),
         });
         return { status: "queued", error: "relevance_check_failed" };
       }

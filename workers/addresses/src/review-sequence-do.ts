@@ -43,6 +43,8 @@ const MAX_EVENTS = 40;
  */
 const WHATSAPP_OUTCOME_WAIT_MS = 48 * 3_600_000;
 const MAX_SUSPECTED_HITS = 10;
+/** Emails looked up for delivery news in one hourly run (unknown outcomes are never limited). */
+const CLAIMED_LOOKUPS_PER_RUN = 150;
 
 type ContactRecord = {
   lastSequenceAt?: string;
@@ -53,6 +55,8 @@ type ContactRecord = {
   reviewedAt?: string;
   optedOutAt?: string;
   optOutSource?: ReviewOptOutSource;
+  /** The customer's other key (email or mobile) opted out with this one, so an undo reaches both. */
+  optOutWith?: string[];
   suppressedAt?: string;
   /** What the owner typed (email or mobile), so the suppression list can be shown and undone. */
   suppressLabel?: string;
@@ -84,6 +88,9 @@ function randomToken(): string {
   for (const b of bytes) binary += String.fromCharCode(b);
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
+
+/** A provider's error text, shortened, with any phone number removed. */
+const cleanError = (text: unknown): string => String(text ?? "").replace(/\+?\d[\d\s]{6,}/g, "[number]").slice(0, 200);
 
 const later = (a: string | null, b: string | undefined): string | null => (b && (!a || b > a) ? b : a);
 const earlier = (a: string | null, b: string | undefined): string | null => (b && (!a || b < a) ? b : a);
@@ -127,6 +134,8 @@ export class ReviewSequences implements DurableObject {
           return json(await this.defer(String(body.id ?? ""), Number(body.stage) as ReviewStageNo, String(body.until ?? "")));
         case "result":
           return json(await this.result(String(body.id ?? ""), Number(body.stage) as ReviewStageNo, body.outcome as ReviewStageOutcome));
+        case "held-skip":
+          return json(await this.heldSkip(String(body.id ?? ""), Number(body.stage) as ReviewStageNo, body.reason as ReviewStageSkipReason));
         case "stop":
           return json(await this.stopOne(body as { id?: string; journeyToken?: string; reason: ReviewStopReason; note?: string }));
         case "stop-all":
@@ -232,7 +241,6 @@ export class ReviewSequences implements DurableObject {
       if (!(existing.status === "ended" && existing.endReason === "journey_reopened" && untouched)) {
         return { created: false, reason: "duplicate", seq: existing };
       }
-      await this.dropIndexes(existing);
     }
     const facts = await this.contactFacts(seq.contactKeys);
     if (facts.suppressedAt) return { created: false, reason: "suppressed" };
@@ -244,6 +252,8 @@ export class ReviewSequences implements DurableObject {
     if (cooldownDays > 0 && Number.isFinite(last) && !lastWasThis && this.now().getTime() - last < cooldownDays * DAY_MS) {
       return { created: false, reason: "cooldown" };
     }
+    // Only now, with nothing left that can refuse it, is the reopened record's index cleared.
+    if (existing) await this.dropIndexes(existing);
     const record: ReviewSequenceRecord = { ...seq, createdAt: nowIso, status: "active", events: [] };
     const puts: Record<string, unknown> = {};
     for (const n of REVIEW_STAGE_NUMBERS) {
@@ -336,6 +346,7 @@ export class ReviewSequences implements DurableObject {
       if (st.status === "scheduled") {
         drop.push(this.dueKey(st.dueAt, seq.id, n));
         st.status = "cancelled";
+        st.cancelledAt = this.now().toISOString();
       }
     }
     seq.status = "ended";
@@ -400,7 +411,6 @@ export class ReviewSequences implements DurableObject {
     // Only a claimed stage has an outcome to record (an owner's manual send claims first too).
     if (st.status !== "claimed") return { ok: false, seq };
     const nowIso = this.now().toISOString();
-    const clean = (text: string) => String(text ?? "").replace(/\+?\d[\d\s]{6,}/g, "[number]").slice(0, 200);
     if (outcome.kind === "sent") {
       st.status = "sent";
       st.sentAt = nowIso;
@@ -422,28 +432,66 @@ export class ReviewSequences implements DurableObject {
     } else if (outcome.kind === "retry") {
       st.status = "scheduled";
       st.attempts = (st.attempts ?? 0) + 1;
-      st.error = clean(outcome.error);
+      st.error = cleanError(outcome.error);
       st.dueAt = new Date(Date.parse(outcome.nextAt)).toISOString();
       delete st.claimedAt;
       await this.store.put(this.dueKey(st.dueAt, id, stage), 1);
     } else if (outcome.kind === "failed") {
       st.status = "failed";
       st.failedAt = nowIso;
-      st.error = clean(outcome.error);
+      st.error = cleanError(outcome.error);
       this.note(seq, `Stage ${stage} failed`);
+    } else if (outcome.kind === "skipped" && seq.status === "ended") {
+      // Held by the email service while the sequence was stopped, and never sent.
+      st.status = "cancelled";
+      st.cancelledAt = nowIso;
+      delete st.skipReason;
+      this.note(seq, `Stage ${stage} not sent: the sequence had been stopped`);
     } else if (outcome.kind === "skipped") {
       st.status = "skipped";
       st.skipReason = outcome.reason;
       this.note(seq, `Stage ${stage} skipped: ${outcome.reason}`);
     } else {
-      st.error = clean(outcome.error);
+      st.error = cleanError(outcome.error);
       st.sentVia = outcome.via;
       if (outcome.sendKey) st.sendKey = outcome.sendKey;
       if (outcome.fallbackReason) st.fallbackReason = outcome.fallbackReason;
     }
     await this.store.put(`seq:${id}`, seq);
     await this.settle(seq);
+    if (outcome.kind === "sent" && outcome.messageId) {
+      // WhatsApp's failure report for this very message arrived before its send was saved here.
+      const early = await this.store.get<DeliveryInput>(`pend:${outcome.messageId}`);
+      if (early) {
+        await this.store.delete(`pend:${outcome.messageId}`);
+        await this.delivery({ ...early, messageId: outcome.messageId, holdIfUnknown: false, deferEmailTo: early.deferEmailTo ?? nowIso });
+        return { ok: true, seq: (await this.store.get<ReviewSequenceRecord>(`seq:${id}`)) ?? seq };
+      }
+    }
     return { ok: true, seq };
+  }
+
+  /** The email service is holding this stage's email and will not send it: keep the reason for the history. */
+  private async heldSkip(id: string, stage: ReviewStageNo, reason: ReviewStageSkipReason): Promise<{ ok: boolean }> {
+    const seq = await this.store.get<ReviewSequenceRecord>(`seq:${id}`);
+    const st = seq?.stages[stage];
+    if (!seq || !st || st.status !== "claimed" || !reason) return { ok: false };
+    st.skipReason = reason;
+    await this.store.put(`seq:${id}`, seq);
+    return { ok: true };
+  }
+
+  /** Sequences still open. A sequence lives at most about five weeks after its journey. */
+  private async activeSequences(): Promise<ReviewSequenceRecord[]> {
+    const since = new Date(this.now().getTime() - 60 * DAY_MS).toISOString();
+    const listed = await this.store.list({ prefix: "at:", start: `at:${since}` });
+    const ids = [...listed.keys()].map((key) => `seq:${key.slice(key.indexOf("|") + 1)}`);
+    const out: ReviewSequenceRecord[] = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const batch = await this.store.get<ReviewSequenceRecord>(ids.slice(i, i + 100));
+      for (const seq of batch.values()) if (seq.status === "active") out.push(seq);
+    }
+    return out;
   }
 
   private async find(input: { id?: string; journeyToken?: string }): Promise<ReviewSequenceRecord | null> {
@@ -497,6 +545,7 @@ export class ReviewSequences implements DurableObject {
       if (onlyStage) {
         if (stage !== onlyStage || seq.stages[stage].status !== "scheduled") continue;
         seq.stages[stage].status = "cancelled";
+        seq.stages[stage].cancelledAt = this.now().toISOString();
         seq.stages[stage].skipReason = "stage_off";
         this.note(seq, `Stage ${stage} cancelled: switched off`);
         await this.store.delete(key);
@@ -520,7 +569,23 @@ export class ReviewSequences implements DurableObject {
         const id = key.slice(key.indexOf("|") + 1);
         if (done.has(id)) continue;
         const seq = await this.store.get<ReviewSequenceRecord>(`seq:${id}`);
-        if (seq && seq.status === "active") await this.end(seq, reason);
+        if (seq && seq.status === "active") {
+          done.add(id);
+          await this.end(seq, reason);
+        }
+      }
+    }
+    if (!onlyStage || onlyStage === 1) {
+      // A message already handed to the email service has no entry in the lists above. Its sequence
+      // is closed here, so the email is refused when it is re-checked before leaving.
+      for (const seq of await this.activeSequences()) {
+        if (done.has(seq.id)) continue;
+        const handedOver = REVIEW_STAGE_NUMBERS.filter((n) => seq.stages[n].status === "claimed");
+        if (onlyStage === 1 ? seq.stages[1].status !== "claimed" : false) continue;
+        done.add(seq.id);
+        messages += handedOver.length;
+        sequences += 1;
+        await this.end(seq, reason);
       }
     }
     return { sequences, messages };
@@ -570,7 +635,7 @@ export class ReviewSequences implements DurableObject {
     return entry.count <= PUBLIC_NOTICE_PER_HOUR;
   }
 
-  private async contactEvent(input: ContactEventInput): Promise<{ ok: boolean; ended: number; limited?: boolean }> {
+  private async contactEvent(input: ContactEventInput): Promise<{ ok: boolean; ended: number; limited?: boolean; refused?: "spam_complaint" | "not_found" }> {
     const keys = (input.keys ?? []).filter(Boolean);
     if (!keys.length) return { ok: false, ended: 0 };
     if (input.from && !this.publicRecordAllowed(String(input.from).slice(0, 64))) return { ok: true, ended: 0, limited: true };
@@ -586,10 +651,49 @@ export class ReviewSequences implements DurableObject {
       await this.patchContacts(keys, (c) => {
         c.optedOutAt = c.optedOutAt ?? nowIso;
         c.optOutSource = c.optOutSource ?? input.source ?? "owner";
+        c.optOutWith = keys;
       });
-      // Counted once per customer, however many times they say it.
-      if (!before.optedOutAt) await this.optOutEvent(input.source ?? "owner");
-      return { ok: true, ended: await this.endForContacts(keys, "opted_out") };
+      const ended = await this.endForContacts(keys, "opted_out");
+      // Counted once per customer, however many times they say it. count false = a STOP that did
+      // not answer a review reminder: honoured all the same, and only a review opt-out in the
+      // figures if it stopped a sequence that was running.
+      if (!before.optedOutAt && (input.count !== false || ended > 0)) await this.optOutEvent(input.source ?? "owner");
+      return { ok: true, ended };
+    }
+    if (input.kind === "opted_in") {
+      // The owner, at the customer's own request. A spam complaint is never undone.
+      // The owner types an email address or a mobile number. The other one opted out with it.
+      const all = new Set(keys);
+      for (const key of keys) for (const other of (await this.store.get<ContactRecord>(`con:${key}`))?.optOutWith ?? []) all.add(other);
+      let complaint = false;
+      let found = false;
+      for (const key of all) {
+        const c = await this.store.get<ContactRecord>(`con:${key}`);
+        if (c?.optedOutAt) found = true;
+        if (c?.optOutSource === "spam_complaint") complaint = true;
+      }
+      if (complaint) return { ok: false, ended: 0, refused: "spam_complaint" };
+      if (!found) return { ok: false, ended: 0, refused: "not_found" };
+      await this.patchContacts([...all], (c) => {
+        delete c.optedOutAt;
+        delete c.optOutSource;
+        delete c.optOutWith;
+      });
+      return { ok: true, ended: 0 };
+    }
+    if (input.kind === "unreviewed") {
+      await this.patchContacts(keys, (c) => {
+        delete c.reviewedAt;
+      });
+      return { ok: true, ended: 0 };
+    }
+    if (input.kind === "messaged") {
+      // A review request the owner sent by hand from the booking: it counts towards the cooldown.
+      await this.patchContacts(keys, (c) => {
+        c.lastMessageAt = nowIso;
+        c.lastSequenceAt = nowIso;
+      });
+      return { ok: true, ended: 0 };
     }
     if (input.kind === "reviewed") {
       await this.patchContacts(keys, (c) => {
@@ -666,6 +770,7 @@ export class ReviewSequences implements DurableObject {
     await this.patchContacts(seq.contactKeys, (c) => {
       c.optedOutAt = c.optedOutAt ?? nowIso;
       c.optOutSource = c.optOutSource ?? "email_link";
+      c.optOutWith = seq.contactKeys;
     });
     if (!before.optedOutAt) await this.optOutEvent("email_link");
     if (!seq.optOut) seq.optOut = { at: nowIso, source: "email_link" };
@@ -680,19 +785,30 @@ export class ReviewSequences implements DurableObject {
    * With fallbackToEmail, a WhatsApp message that could not be delivered hands its stage back as
    * claimed, for the Worker to send by email instead (once only).
    */
-  private async delivery(input: DeliveryInput): Promise<{ ok: boolean; fallback?: ReviewDueItem }> {
+  private async delivery(input: DeliveryInput): Promise<{ ok: boolean; fallback?: ReviewDueItem; deferred?: boolean }> {
     let id = String(input.id ?? "");
     let stage = Number(input.stage) as ReviewStageNo;
-    if (!id && input.messageId) {
+    const nowIso = this.now().toISOString();
+    const byMessage = !id && Boolean(input.messageId);
+    if (byMessage) {
       const ref = await this.store.get<{ id: string; stage: ReviewStageNo }>(`msg:${input.messageId}`);
-      if (!ref) return { ok: false };
+      if (!ref) {
+        // Not a reminder known here. A failure can overtake the save of its own send by a moment,
+        // so it is kept for a day and applied if that send is then recorded (see result()).
+        if (input.status === "failed" && input.holdIfUnknown) {
+          await this.store.put(`pend:${input.messageId}`, { ...input, holdIfUnknown: false, at: nowIso, ...(input.error ? { error: cleanError(input.error) } : {}) });
+        }
+        return { ok: false };
+      }
       id = ref.id;
       stage = ref.stage;
     }
     const seq = id ? await this.store.get<ReviewSequenceRecord>(`seq:${id}`) : undefined;
     const st = seq?.stages[stage];
     if (!seq || !st || st.status !== "sent") return { ok: false };
-    const nowIso = this.now().toISOString();
+    // News found by a WhatsApp message id only counts while that message is still this stage's send
+    // (after an email fallback, a repeated report about the old WhatsApp message changes nothing).
+    if (byMessage && ((st.sentVia ?? st.channel) !== "whatsapp" || st.messageId !== input.messageId)) return { ok: false };
     const rank: Record<ReviewDelivery, number> = { accepted: 0, delivered: 1, read: 2, bounced: 3, complained: 3, failed: 3 };
     if (st.delivery && rank[input.status] < rank[st.delivery]) return { ok: true }; // out-of-order news
     if (st.delivery === input.status) return { ok: true };
@@ -705,7 +821,7 @@ export class ReviewSequences implements DurableObject {
     const bad = input.status === "bounced" || input.status === "complained" || input.status === "failed";
     if (bad) {
       st.failedAt = nowIso;
-      if (input.error) st.error = String(input.error).replace(/\+?\d[\d\s]{6,}/g, "[number]").slice(0, 200);
+      if (input.error) st.error = cleanError(input.error);
       this.note(seq, `Stage ${stage} ${input.status}`);
     }
     await this.store.put(`seq:${id}`, seq);
@@ -718,11 +834,30 @@ export class ReviewSequences implements DurableObject {
     if (bad && viaNow === "whatsapp" && input.fallbackToEmail && seq.status === "active" && !st.fallbackReason && seq.email) {
       const facts = await this.contactFacts(seq.contactKeys);
       if (!facts.emailFailedAt && !facts.optedOutAt && !facts.suppressedAt && !facts.reviewedAt) {
-        st.status = "claimed";
-        st.claimedAt = nowIso;
-        st.fallbackReason = "whatsapp_failed";
+        // The WhatsApp message never arrived, so it no longer counts as this customer's last message,
+        // and later news about it is not looked up again.
+        await this.forgetFailedWhatsApp(seq, stage, st.sentAt);
+        if (st.messageId) await this.store.delete(`msg:${st.messageId}`);
+        delete st.messageId;
         delete st.delivery;
         delete st.failedAt;
+        st.fallbackReason = "whatsapp_failed";
+        const deferMs = Date.parse(String(input.deferEmailTo ?? ""));
+        if (Number.isFinite(deferMs)) {
+          // Outside the sending hours: the email waits for its turn like any other stage, and gets
+          // every check a stage gets before it leaves.
+          st.status = "scheduled";
+          st.channel = "email";
+          st.dueAt = new Date(deferMs).toISOString();
+          delete st.sentAt;
+          delete st.sentVia;
+          delete st.claimedAt;
+          this.note(seq, `Stage ${stage}: WhatsApp could not deliver, an email will go instead`);
+          await this.store.put({ [`seq:${id}`]: seq, [this.dueKey(st.dueAt, id, stage)]: 1 });
+          return { ok: true, deferred: true };
+        }
+        st.status = "claimed";
+        st.claimedAt = nowIso;
         this.note(seq, `Stage ${stage}: WhatsApp could not deliver, sending by email instead`);
         await this.store.put(`seq:${id}`, seq);
         return { ok: true, fallback: { seq, stage } };
@@ -744,7 +879,8 @@ export class ReviewSequences implements DurableObject {
         const before = await this.contactFacts(seq.contactKeys);
         await this.patchContacts(seq.contactKeys, (c) => {
           c.optedOutAt = c.optedOutAt ?? nowIso;
-          c.optOutSource = c.optOutSource ?? "spam_complaint";
+          c.optOutSource = "spam_complaint";
+          c.optOutWith = seq.contactKeys;
         });
         if (!before.optedOutAt) await this.optOutEvent("spam_complaint");
         await this.end(seq, "opted_out");
@@ -752,6 +888,23 @@ export class ReviewSequences implements DurableObject {
       }
     }
     return { ok: true };
+  }
+
+  /** A WhatsApp message that never arrived stops counting as the customer's last review message. */
+  private async forgetFailedWhatsApp(seq: ReviewSequenceRecord, stage: ReviewStageNo, sentAt: string | undefined): Promise<void> {
+    if (!sentAt) return;
+    const earlier = REVIEW_STAGE_NUMBERS.filter((n) => n !== stage && seq.stages[n].status === "sent")
+      .map((n) => seq.stages[n].sentAt ?? "")
+      .filter(Boolean)
+      .sort()
+      .pop();
+    await this.patchContacts(seq.contactKeys, (c) => {
+      if (c.lastMessageAt === sentAt) {
+        if (earlier) c.lastMessageAt = earlier;
+        else delete c.lastMessageAt;
+      }
+      if (c.lastWhatsAppAt === sentAt) delete c.lastWhatsAppAt;
+    });
   }
 
   private async getOne(input: { id?: string; journeyToken?: string }): Promise<{ seq: ReviewSequenceRecord | null; noStart: { at: string; reason: ReviewNoStartReason } | null }> {
@@ -773,21 +926,34 @@ export class ReviewSequences implements DurableObject {
 
   /** Stages handed over whose outcome is still unknown, for the Worker to look up. */
   private async claimedStages(): Promise<{ items: ReviewDueItem[] }> {
-    const since = new Date(this.now().getTime() - 45 * DAY_MS).toISOString();
+    const nowMs = this.now().getTime();
+    const since = new Date(nowMs - 45 * DAY_MS).toISOString();
     const listed = await this.store.list({ prefix: "at:", start: `at:${since}` });
-    const items: ReviewDueItem[] = [];
-    for (const key of listed.keys()) {
-      const id = key.slice(key.indexOf("|") + 1);
-      const seq = await this.store.get<ReviewSequenceRecord>(`seq:${id}`);
-      if (!seq) continue;
-      for (const n of REVIEW_STAGE_NUMBERS) {
-        const st = seq.stages[n];
-        const waitingOnEmail = st.status === "sent" && (st.sentVia ?? st.channel) === "email" && st.delivery === "accepted" && Boolean(st.sendKey) && this.now().getTime() - Date.parse(st.sentAt ?? "") < 4 * DAY_MS;
-        if (st.status === "claimed" || waitingOnEmail) items.push({ seq, stage: n });
+    const ids = [...listed.keys()].map((key) => `seq:${key.slice(key.indexOf("|") + 1)}`);
+    const unknown: ReviewDueItem[] = [];
+    const awaitingNews: ReviewDueItem[] = [];
+    for (let i = 0; i < ids.length; i += 100) {
+      const batch = await this.store.get<ReviewSequenceRecord>(ids.slice(i, i + 100));
+      for (const seq of batch.values()) {
+        for (const n of REVIEW_STAGE_NUMBERS) {
+          const st = seq.stages[n];
+          if (st.status === "claimed") unknown.push({ seq, stage: n });
+          else if (st.status === "sent" && (st.sentVia ?? st.channel) === "email" && st.delivery === "accepted" && Boolean(st.sendKey) && nowMs - Date.parse(st.sentAt ?? "") < 4 * DAY_MS) {
+            awaitingNews.push({ seq, stage: n });
+          }
+        }
       }
-      if (items.length >= 60) break;
     }
-    return { items };
+    // Unknown outcomes always come first and none is left out. Emails only waiting for delivery news
+    // fill what room is left and take turns when there are many, so none is passed over for good.
+    const room = Math.max(0, CLAIMED_LOOKUPS_PER_RUN - unknown.length);
+    let turn = awaitingNews;
+    if (awaitingNews.length > room) {
+      const from = ((await this.store.get<number>("cur:news")) ?? 0) % awaitingNews.length;
+      turn = [...awaitingNews.slice(from), ...awaitingNews.slice(0, from)].slice(0, room);
+      await this.store.put("cur:news", from + room);
+    }
+    return { items: [...unknown, ...turn] };
   }
 
   // -------------------------------------------------------------------------
@@ -883,14 +1049,20 @@ export class ReviewSequences implements DurableObject {
     const staleOptOuts = await this.store.list({ prefix: "opt:", end: `opt:${cutoff}`, limit: 100 });
     if (staleOptOuts.size) await this.store.delete([...staleOptOuts.keys()]);
     const gcCutoff = new Date(nowMs - 800 * DAY_MS).toISOString().slice(0, 10);
-    const oldCounts = await this.store.list({ prefix: "gc:", end: `gc:${gcCutoff}`, limit: 200 });
+    const oldCounts = await this.store.list({ prefix: "gc:", end: `gc:${gcCutoff}`, limit: 100 });
     if (oldCounts.size) await this.store.delete([...oldCounts.keys()]);
+    // WhatsApp failure reports kept for a send that was never recorded here (other messages' failures).
+    const heldReports = await this.store.list<{ at?: string }>({ prefix: "pend:", limit: 100 });
+    const staleReports = [...heldReports].filter(([, v]) => !v?.at || nowMs - Date.parse(v.at) > DAY_MS).map(([k]) => k);
+    if (staleReports.length) await this.store.delete(staleReports);
     let contacts = 0;
     // Kept at least as long as a sequence can still be running, so a stop request can always find it.
     const cooldownEnd = new Date(nowMs - Math.max(cooldownDays, 45) * DAY_MS).toISOString();
     const noticeEnd = new Date(nowMs - RETENTION_DAYS * DAY_MS).toISOString();
-    // Every customer record, a page at a time, so none is left behind as the list grows.
-    let after = "con:";
+    // Every customer record, a page at a time. A run that cannot finish carries on from the same
+    // place next time, so none is left behind as the list grows.
+    let after = (await this.store.get<string>("cur:purge")) ?? "con:";
+    let finished = false;
     for (let page = 0; page < 40; page += 1) {
       const batch = await this.store.list<ContactRecord>({ prefix: "con:", startAfter: after, limit: 250 });
       for (const [key, c] of batch) {
@@ -914,8 +1086,13 @@ export class ReviewSequences implements DurableObject {
         if (Object.keys(c).length === 0) await this.store.delete(key);
         else await this.store.put(key, c);
       }
-      if (batch.size < 250) break;
+      if (batch.size < 250) {
+        finished = true;
+        break;
+      }
     }
+    if (finished) await this.store.delete("cur:purge");
+    else await this.store.put("cur:purge", after);
     return { sequences, contacts };
   }
 }
@@ -924,8 +1101,10 @@ type GoogleCount = { date: string; count: number; rating?: number };
 
 export type ContactEventInput = {
   keys: string[];
-  kind: "notice" | "opted_out" | "reviewed" | "suppressed" | "unsuppressed" | "email_failed" | "whatsapp_failed";
+  kind: "notice" | "opted_out" | "opted_in" | "reviewed" | "unreviewed" | "messaged" | "suppressed" | "unsuppressed" | "email_failed" | "whatsapp_failed";
   source?: ReviewOptOutSource;
+  /** opted_out only. false = honour it but leave it out of the opt-out figures. */
+  count?: boolean;
   label?: string;
   note?: string;
   /** Set only for records that arrive from the public booking form: the visitor's address, hashed. */
@@ -941,6 +1120,13 @@ export type DeliveryInput = {
   permanent?: boolean;
   /** WhatsApp only: hand the stage back for an email fallback when that is still possible. */
   fallbackToEmail?: boolean;
+  /**
+   * With fallbackToEmail: do not hand the stage back now. Schedule the email for this time instead
+   * (the next sending hour), to be sent by the normal run with all of its checks.
+   */
+  deferEmailTo?: string;
+  /** A failed report for a message id not known here is kept for a day (see result()). */
+  holdIfUnknown?: boolean;
   error?: string;
 };
 

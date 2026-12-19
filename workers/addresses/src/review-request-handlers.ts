@@ -1,6 +1,6 @@
 import { sendReviewRequestWhatsApp, whatsAppRecipient } from "./whatsapp-templates";
 import { whatsAppCustomerOptedOut } from "./tap-wifi-invite";
-import { reviewRequestsBlockedForCustomer } from "./review-sequence";
+import { noteManualReviewRequest, reviewRequestsBlockedForCustomer } from "./review-sequence";
 import { buildGoogleReviewRequestEmail } from "../shared/booking-notifications";
 import { resolveGoogleReviewUrl } from "../shared/business-links";
 import { corsHeaders } from "../shared/google-places";
@@ -449,6 +449,17 @@ async function maybeProcessReviewRequest(
     return "not_eligible";
   }
 
+  // Has this number replied STOP on WhatsApp (the marker the guest Wi-Fi invitation already
+  // honours)? Read BEFORE the claim below is saved, and never allowed to fail the run: a storage
+  // error here must not leave the job claimed with nothing sent. If it cannot be read, the WhatsApp
+  // message is left out and the email still goes.
+  let whatsAppStopped = false;
+  try {
+    whatsAppStopped = await whatsAppCustomerOptedOut(env.TRACKING_STORE!, whatsAppRecipient(current.customerMobile));
+  } catch {
+    whatsAppStopped = true;
+  }
+
   // Duplicate-send lock. Read the newest saved copy, refuse if it was sent or already claimed,
   // then save a claim BEFORE anything is handed to WhatsApp or the mail provider. If the worker
   // stops after sending but before saving "sent", the claim stays and the job is never retried.
@@ -463,8 +474,8 @@ async function maybeProcessReviewRequest(
   await saveTrackingJob(env.TRACKING_STORE!, current);
 
   // WhatsApp review request (approved template only; once per job, even if the email retries).
-  // Not sent to a number that replied STOP (the marker the guest Wi-Fi invitation already honours).
-  if (!(await whatsAppCustomerOptedOut(env.TRACKING_STORE!, whatsAppRecipient(current.customerMobile)))) {
+  // Not sent to a number that replied STOP (read above, before the claim).
+  if (!whatsAppStopped) {
     await sendReviewRequestWhatsApp(env, {
       jobKey: current.token,
       customerName: current.customerName,
@@ -602,6 +613,34 @@ export async function handleReviewRequestSendRequest(
     );
   }
 
+  // Asked not to get review requests (a stop link, STOP, "No thanks" when booking, your own
+  // do-not-send list) or said they have already left a review. A resend does not override this.
+  if (await reviewRequestsBlockedForCustomer(env, flags.email || job.customerEmail, job.customerMobile)) {
+    return jsonResponse(
+      {
+        error:
+          "This customer asked not to get review requests, said they have already left a review, or is on your do-not-send list. Review request not sent.",
+      },
+      400,
+      origin,
+    );
+  }
+  // Completed while the staged review sequence was on: that sequence sends this journey's
+  // requests. From here an email only goes as a deliberate extra copy.
+  if (job.reviewSequenceAt?.trim() && !forceResend) {
+    return jsonResponse(
+      {
+        ok: false,
+        sequenceOwned: true,
+        error:
+          "This journey's review requests are sent by the Google reviews sequence, so nothing was sent from here. See Google reviews in the dashboard for what has gone and what is waiting.",
+        reviewRequest: buildReviewRequestSummary(job),
+      },
+      409,
+      origin,
+    );
+  }
+
   if (reviewSendGuard(job) === "claimed_needs_review" && !forceResend) {
     return jsonResponse(
       {
@@ -706,6 +745,8 @@ export async function handleReviewRequestSendRequest(
   delete current.reviewRequestFailedAt;
   delete current.reviewRequestLastError;
   await saveTrackingJob(env.TRACKING_STORE, current);
+  // Counts towards the customer's review cooldown once the sequence has ever been used. Never throws.
+  await noteManualReviewRequest(env, current, recipient.email);
 
   return jsonResponse(
     {

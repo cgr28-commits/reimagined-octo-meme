@@ -434,7 +434,7 @@ export { SocialCentre } from "./social-centre-do";
 // Google review sequence (owner brief, 19 Dec 2026): sequence records, click tokens and stop lists.
 // Inert until the owner switches the sequence on in the dashboard; today's single request is unchanged.
 export { ReviewSequences } from "./review-sequence-do";
-import { processDueReviewStages, refreshReviewSequenceStatuses, saveReviewGoogleCount } from "./review-sequence";
+import { processDueReviewStages, refreshReviewSequenceStatuses, runReviewDailyTasks } from "./review-sequence";
 import { handleReviewSequenceRequest, isReviewSequencePath } from "./review-sequence-routes";
 import { handleSocialCentreRoute, isSocialCentrePath } from "./social-centre";
 import { runSocialConnectionWatch, SOCIAL_WATCH_CRON } from "./social-connection-watch";
@@ -829,6 +829,8 @@ type Env = {
   SOCIAL_CENTRE?: DurableObjectNamespace;
   /** Google review sequence store (one Durable Object). Unused until the owner switches the sequence on. */
   REVIEW_SEQUENCES?: DurableObjectNamespace;
+  /** "1" only when the website build shows the booking-form line (owner approval needed). Unset = off. */
+  REVIEW_NOTICE_SITE_LIVE?: string;
   RESEND_EMAIL_EVENTS_SECRET?: string;
   EMAIL_CENTRE_ALLOWLIST?: string;
   /** "1" turns on PUBLIC bespoke quote routes. Unset/anything else = off (default). */
@@ -7979,12 +7981,12 @@ export default {
         }
       }),
     );
-    // Google review sequence (off by default): delivery news for its emails, and Google's own review
-    // count once a day from the figure the website badge already fetched. Both no-ops while it is off.
+    // Google review sequence (off by default): delivery news for its emails; once a day, housekeeping
+    // and Google's own review count from the figure the website badge already fetched. No-ops until used.
     ctx.waitUntil(refreshReviewSequenceStatuses(env, { emailDeps: emailCentreDeps(env) }).then((result) => {
       if (result.updated) console.log("Review sequence status refresh", JSON.stringify(result));
     }).catch((error) => console.error("Review sequence status refresh failed", error)));
-    ctx.waitUntil(saveReviewGoogleCount(env, new Date(event.scheduledTime)).catch(() => false));
+    ctx.waitUntil(runReviewDailyTasks(env, new Date(event.scheduledTime)).catch(() => undefined));
 
     // ~1 hour before pickup: branded “Track Your Driver” reminder (once per job).
     ctx.waitUntil(

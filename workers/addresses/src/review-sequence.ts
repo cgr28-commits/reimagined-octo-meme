@@ -36,6 +36,7 @@ import {
   REVIEW_REMINDER_BUTTON,
   REVIEW_REMINDER_TEMPLATE,
   REVIEW_SEQUENCE_SETTINGS_KEY,
+  REVIEW_SKIP_LABELS,
   REVIEW_STAGE_NUMBERS,
   REVIEW_STOP_CONFIRMATION,
   decideReviewSequenceStart,
@@ -45,10 +46,12 @@ import {
   reviewedReplyKind,
   normalizeReviewEmail,
   normalizeReviewPhone,
+  nextSendTime,
   normalizeReviewSequenceSettings,
   reviewContactKeys,
   withinSendingHours,
   type EffectiveReviewSettings,
+  type ReviewChannel,
   type ReviewChannelFacts,
   type ReviewContactFacts,
   type ReviewJourneyFacts,
@@ -81,13 +84,28 @@ export type ReviewSequenceDeps = {
 
 const SITE = "https://www.myairporttaxini.co.uk";
 /**
- * Banner for the WhatsApp reminder (logo, the Google mark on white, "Review us on Google").
- * The file is NOT in the repository yet: it needs Google's current official mark and the
- * owner's approval, and the template cannot be submitted to Meta until it is live.
+ * Banner for the WhatsApp reminder (logo, the Google mark, "Review us on Google"):
+ * public/whatsapp/review-header.jpg. It is supplied with every send, so the picture Meta sees with
+ * the template is only its sample. The template cannot be submitted until the file is online.
  */
 export const REVIEW_REMINDER_HEADER_URL = `${SITE}/whatsapp/review-header.jpg`;
 /** Email Centre recheck for a held review email (email-centre-wiring.ts). ref = "<sequence id>|<stage>". */
 export const REVIEW_STAGE_RELEVANCE = "review_sequence_stage";
+/** A journey whose sequence could not be started because storage failed. Tried again each hour for two days. */
+export const REVIEW_START_RETRY_PREFIX = "review:sequence:start-retry:";
+const START_RETRY_SECONDS = 2 * 86_400;
+/** After the sequence is switched back off, what it left behind is still followed up for this long. */
+const FOLLOW_UP_AFTER_SWITCH_OFF_MS = 60 * 86_400_000;
+
+/**
+ * Thrown by the Email Centre recheck to keep a review email held until a set time (the next
+ * sending hour) instead of sending or dropping it.
+ */
+export class ReviewEmailHold extends Error {
+  constructor(message: string, readonly holdUntil: string) {
+    super(message);
+  }
+}
 const RETRY_AFTER_MS = 30 * 60 * 1000;
 const MAX_PER_RUN = 25;
 /** How recently a review WhatsApp must have gone for a STOP reply to get the review confirmation. */
@@ -116,6 +134,14 @@ export async function readReviewSequenceSettings(store: Pick<KVNamespace, "get">
   if (!store) return defaultReviewSequenceSettings();
   const raw = await store.get(REVIEW_SEQUENCE_SETTINGS_KEY, "json").catch(() => null);
   return normalizeReviewSequenceSettings(raw);
+}
+
+/**
+ * For anything that saves: a storage error is an error, never "no settings yet". (The forgiving read
+ * above answers with the safe defaults, which a save would then write over the real settings.)
+ */
+export async function readReviewSequenceSettingsStrict(store: Pick<KVNamespace, "get">): Promise<ReviewSequenceSettings> {
+  return normalizeReviewSequenceSettings(await store.get(REVIEW_SEQUENCE_SETTINGS_KEY, "json"));
 }
 
 export async function saveReviewSequenceSettings(store: Pick<KVNamespace, "put">, settings: ReviewSequenceSettings): Promise<void> {
@@ -186,7 +212,13 @@ function bookingFullyRefunded(paid: PaidLike): boolean {
   return Boolean(paid) && (paid!.status === "refunded" || paid!.status === "refunded_active" || paid!.paymentStatus === "fully_refunded");
 }
 
-/** Golf and event bookings: the last journey. Return bookings: when the other leg is done or not going ahead. */
+const pickupMsOf = (job: TrackingJobRecord): number | null => (job.pickupAt ? parseLondonLocalIso(job.pickupAt)?.getTime() ?? null : null);
+
+/**
+ * Golf and event bookings: the last journey. Return bookings: the later of the two legs, or either
+ * leg once the other is done or not going ahead. The later leg counts whatever the earlier one's
+ * status says, so a leg that was never marked Completed cannot hold the request back for good.
+ */
 async function isFinalJourney(store: KVNamespace, job: TrackingJobRecord): Promise<boolean> {
   if (job.golfJourney && job.golfJourney.number !== job.golfJourney.of) return false;
   if (!eventJourneyAllowsReviewRequest(job)) return false;
@@ -194,7 +226,11 @@ async function isFinalJourney(store: KVNamespace, job: TrackingJobRecord): Promi
   if (!pairedToken) return true;
   const paired = await getTrackingJob(store, pairedToken);
   if (!paired || isTrackingJobCancelled(paired)) return true;
-  return journeyStatusOf(paired) === "completed";
+  if (journeyStatusOf(paired) === "completed") return true;
+  const mine = pickupMsOf(job);
+  const theirs = pickupMsOf(paired);
+  if (mine !== null && theirs !== null && mine !== theirs) return mine > theirs;
+  return job.journeyLeg === "return";
 }
 
 async function journeyFacts(store: KVNamespace, job: TrackingJobRecord, paid: PaidLike): Promise<ReviewJourneyFacts> {
@@ -226,6 +262,8 @@ export async function startReviewSequenceForJob(
   env: ReviewSequenceEnv,
   job: TrackingJobRecord,
   deps: ReviewSequenceDeps = {},
+  /** The hourly second try: a storage error is not noted again, so the tries end after two days. */
+  isRetry = false,
 ): Promise<{ started: boolean; reason?: ReviewNoStartReason | "error" }> {
   try {
     const store = env.TRACKING_STORE;
@@ -250,9 +288,17 @@ export async function startReviewSequenceForJob(
     });
     const id = reviewSequenceIdForJob(job);
     if (!id) return { started: false, reason: "no_contact" };
+    // Today's single request already went (or was handed over) for this journey, before the
+    // sequence was switched on: it is not asked a second time.
+    if (job.reviewRequestSentAt?.trim() || job.reviewRequestClaimedAt?.trim()) {
+      await reviewDo(env, "no-start", { id, reason: "already_requested" });
+      return { started: false, reason: "already_requested" };
+    }
     if (!decision.start) {
-      // Waiting for the final journey is not a refusal, so it is not counted.
-      if (decision.reason !== "not_final_journey" && decision.reason !== "engine_legacy") await reviewDo(env, "no-start", { id, reason: decision.reason });
+      // Kept for the booking's history and the report. A booking still waiting for its final
+      // journey is kept too: the entry is removed when that journey starts the sequence, and stays
+      // if it never takes place.
+      if (decision.reason !== "engine_legacy") await reviewDo(env, "no-start", { id, reason: decision.reason });
       return { started: false, reason: decision.reason };
     }
     const seq: ReviewSequenceRecord = {
@@ -279,8 +325,31 @@ export async function startReviewSequenceForJob(
     return { started: true };
   } catch (error) {
     logError("review_sequence_start_failed", error);
+    // Storage failed. This journey already belongs to the sequence, so it is noted to be tried
+    // again by the hourly run rather than left with no request and no record.
+    if (job.token && !isRetry) await env.TRACKING_STORE?.put(`${REVIEW_START_RETRY_PREFIX}${job.token}`, "1", { expirationTtl: START_RETRY_SECONDS }).catch(() => undefined);
     return { started: false, reason: "error" };
   }
+}
+
+/** Hourly: journeys whose sequence could not be started because storage failed at the time. */
+async function retryFailedReviewStarts(env: ReviewSequenceEnv, deps: ReviewSequenceDeps): Promise<number> {
+  const store = env.TRACKING_STORE!;
+  const listed = await store.list({ prefix: REVIEW_START_RETRY_PREFIX, limit: 25 });
+  let started = 0;
+  for (const { name } of listed.keys) {
+    const job = await getTrackingJob(store, name.slice(REVIEW_START_RETRY_PREFIX.length));
+    if (!job || journeyStatusOf(job) !== "completed") {
+      await store.delete(name);
+      continue;
+    }
+    const out = await startReviewSequenceForJob(env, job, deps, true);
+    // Started, or refused for a real reason (which is now recorded). A storage error keeps the note
+    // until it expires, two days after the first failure.
+    if (out.reason !== "error") await store.delete(name);
+    if (out.started) started += 1;
+  }
+  return started;
 }
 
 /** Journey reopened, or the owner cancels from the booking. Never throws. */
@@ -322,7 +391,7 @@ export function reviewReminderTemplateDefinition(): { name: string; category: "M
 }
 
 export function reviewReminderChatText(firstName: string): string {
-  return `${REVIEW_REMINDER_BODY.replace("{{1}}", firstName)}\n\n[Button: ${REVIEW_REMINDER_BUTTON}]`;
+  return `${REVIEW_REMINDER_BODY.replace("{{1}}", () => firstName)}\n\n[Button: ${REVIEW_REMINDER_BUTTON}]`;
 }
 
 /**
@@ -336,7 +405,10 @@ export async function submitReviewReminderTemplate(env: ReviewSequenceEnv, fetch
   if (!provider) return { ok: false, status: "whatsapp_not_configured", detail: "The business WhatsApp is not connected. Nothing was sent to Meta." };
   const before = (await getTemplateStatuses(env, { refresh: true, fetchImpl })) as Record<string, string> | null;
   if (before === null) return { ok: false, status: "unknown", detail: "Could not read the template list from WhatsApp. Nothing was sent to Meta." };
-  if (before[REVIEW_REMINDER_TEMPLATE]) return { ok: true, status: before[REVIEW_REMINDER_TEMPLATE], detail: "Already with Meta. Nothing was sent again." };
+  const held = before[REVIEW_REMINDER_TEMPLATE];
+  // The same wording would be rejected again: it has to be changed first, which is not a dashboard action.
+  if (held === "rejected") return { ok: false, status: held, detail: "Meta rejected this reminder. Its wording has to change before it can be sent again, so nothing was sent." };
+  if (held) return { ok: true, status: held, detail: "Already with Meta. Nothing was sent again." };
   let bannerOnline = false;
   try {
     const picture = await fetchImpl(REVIEW_REMINDER_HEADER_URL, { method: "GET" });
@@ -395,7 +467,7 @@ type StageFacts = {
   channels: ReviewChannelFacts;
 };
 
-async function stageFacts(env: ReviewSequenceEnv, seq: ReviewSequenceRecord, stage: ReviewStageNo, deps: ReviewSequenceDeps): Promise<StageFacts> {
+async function stageFacts(env: ReviewSequenceEnv, seq: ReviewSequenceRecord, stage: ReviewStageNo, deps: ReviewSequenceDeps, as?: ReviewChannel): Promise<StageFacts> {
   const store = env.TRACKING_STORE!;
   const job = seq.tokens[0] ? await getTrackingJob(store, seq.tokens[0]) : null;
   const paid = seq.payRef ? await getPaidBookingRecord(store, seq.payRef) : null;
@@ -403,7 +475,7 @@ async function stageFacts(env: ReviewSequenceEnv, seq: ReviewSequenceRecord, sta
   const email = normalizeReviewEmail(seq.email);
   const whatsapp = normalizeReviewPhone(seq.mobile);
   // The template is only looked up for a stage that wants WhatsApp.
-  const wa = seq.stages[stage].channel === "whatsapp" ? await whatsAppChannelState(env, deps) : null;
+  const wa = (as ?? seq.stages[stage].channel) === "whatsapp" ? await whatsAppChannelState(env, deps) : null;
   return {
     booking: {
       cancelled: bookingCancelled(paid) || Boolean(job?.unsuccessfulPickup),
@@ -501,6 +573,16 @@ async function sendStageWhatsApp(
   return { kind: "failed", error: sent.error ?? "WhatsApp send failed" };
 }
 
+/** A last check said the whole sequence must stop. */
+async function applyStageStop(env: ReviewSequenceEnv, seq: ReviewSequenceRecord, reason: ReviewStopReason, facts: StageFacts): Promise<void> {
+  if (reason === "opted_out" && facts.unsubscribed && !facts.contact.optedOutAt) {
+    // Unsubscribed from marketing email, or sent STOP on WhatsApp, since the sequence started.
+    await reviewDo(env, "contact-event", { keys: seq.contactKeys, kind: "opted_out", source: "marketing_unsubscribe" } satisfies ContactEventInput);
+  } else {
+    await reviewDo(env, "stop", { id: seq.id, reason });
+  }
+}
+
 async function processOne(env: ReviewSequenceEnv, settings: EffectiveReviewSettings, item: ReviewDueItem, deps: ReviewSequenceDeps): Promise<keyof Omit<ReviewRunResult, "checked">> {
   const { seq, stage } = item;
   const now = nowOf(deps);
@@ -513,12 +595,7 @@ async function processOne(env: ReviewSequenceEnv, settings: EffectiveReviewSetti
     ...facts,
   });
   if (decision.action === "stop") {
-    if (decision.reason === "opted_out" && facts.unsubscribed && !facts.contact.optedOutAt) {
-      // Unsubscribed from marketing email, or sent STOP on WhatsApp, since the sequence started.
-      await reviewDo(env, "contact-event", { keys: seq.contactKeys, kind: "opted_out", source: "marketing_unsubscribe" } satisfies ContactEventInput);
-    } else {
-      await reviewDo(env, "stop", { id: seq.id, reason: decision.reason });
-    }
+    await applyStageStop(env, seq, decision.reason, facts);
     return "stopped";
   }
   if (decision.action === "defer") {
@@ -589,11 +666,16 @@ export async function refreshReviewSequenceStatuses(env: ReviewSequenceEnv, deps
   const out = { checked: 0, updated: 0 };
   if (!env.TRACKING_STORE || !env.REVIEW_SEQUENCES) return out;
   try {
-    if ((await readReviewSequenceSettings(env.TRACKING_STORE)).engine !== "sequence") return out;
+    const saved = await readReviewSequenceSettings(env.TRACKING_STORE);
+    const nowMs = nowOf(deps).getTime();
+    // Switched back to today's request: what the sequence handed over is still followed up for a
+    // while, so no record is left "outcome unknown" with the customer's details in it.
+    const recentlyOn = Boolean(saved.engineSince) && nowMs - Date.parse(saved.engineSince!) < FOLLOW_UP_AFTER_SWITCH_OFF_MS;
+    if (saved.engine !== "sequence" && !recentlyOn) return out;
+    if (saved.engine === "sequence") await retryFailedReviewStarts(env, deps);
     // Sequences that were only waiting for WhatsApp's delivery news, and have waited long enough.
     await reviewDo(env, "settle-waiting");
     const { items } = await reviewDo<{ items: ReviewDueItem[] }>(env, "claimed");
-    const nowMs = nowOf(deps).getTime();
     for (const { seq, stage } of items) {
       out.checked += 1;
       const st = seq.stages[stage];
@@ -603,7 +685,7 @@ export async function refreshReviewSequenceStatuses(env: ReviewSequenceEnv, deps
         let outcome: ReviewStageOutcome | null = null;
         if (status === "accepted" || status === "delivered" || status === "delivery_delayed") {
           outcome = { kind: "sent", via: "email", ...(st.sendKey ? { sendKey: st.sendKey } : {}), delivery: status === "delivered" ? "delivered" : "accepted", ...(st.fallbackReason ? { fallbackReason: st.fallbackReason } : {}) };
-        } else if (status === "skipped") outcome = { kind: "skipped", reason: "overdue" };
+        } else if (status === "skipped") outcome = { kind: "skipped", reason: st.skipReason ?? "overdue" };
         else if (status === "failed" || status === "bounced" || status === "complained") outcome = { kind: "failed", error: `Email Centre: ${status}` };
         else if (stale) outcome = { kind: "failed", error: "Outcome not confirmed" };
         if (!outcome) continue;
@@ -621,39 +703,82 @@ export async function refreshReviewSequenceStatuses(env: ReviewSequenceEnv, deps
 }
 
 /**
- * Google's own review count, kept once a day for the Results screen (existing hourly cron, at
- * 05:30 UK). It reads the figure the website badge already fetched: no extra call to Google.
+ * Once a day (existing hourly cron, in the 05:00 hour UK time):
+ *  - housekeeping, whenever the owner has ever saved anything here: old sequences, tokens and
+ *    customer matches are deleted on time, whichever sender is in use;
+ *  - Google's own review count for the Results screen, while the sequence is on. It reads the
+ *    figure the website badge already fetched: no extra call to Google.
  */
-export async function saveReviewGoogleCount(env: ReviewSequenceEnv, now: Date): Promise<boolean> {
-  if (!env.TRACKING_STORE || !env.REVIEW_SEQUENCES || !nowLondonTime(now).startsWith("05:")) return false;
+export async function runReviewDailyTasks(env: ReviewSequenceEnv, now: Date): Promise<{ purged: boolean; counted: boolean }> {
+  const done = { purged: false, counted: false };
+  if (!env.TRACKING_STORE || !env.REVIEW_SEQUENCES || !nowLondonTime(now).startsWith("05:")) return done;
+  let saved: ReviewSequenceSettings;
   try {
-    if ((await readReviewSequenceSettings(env.TRACKING_STORE)).engine !== "sequence") return false;
+    saved = await readReviewSequenceSettings(env.TRACKING_STORE);
+  } catch {
+    return done;
+  }
+  // Never used: nothing is stored, so nothing is asked.
+  if (saved.engine !== "sequence" && !saved.engineSince && !saved.updatedAt) return done;
+  try {
+    await reviewDo(env, "purge", { cooldownDays: saved.cooldownDays });
+    done.purged = true;
+  } catch (error) {
+    logError("review_sequence_purge_failed", error);
+  }
+  if (saved.engine !== "sequence") return done;
+  try {
     const summary = await getGoogleReviewSummary(env.TRACKING_STORE);
     const fresh = summary && now.getTime() - Date.parse(summary.updatedAt) < 36 * 3_600_000;
     // A day Google could not be read has no figure. It is never saved as zero.
-    if (!summary || !fresh) return false;
-    await reviewDo(env, "google-count", { date: todayLondonDate(now), count: summary.count, rating: summary.rating });
-    await reviewDo(env, "purge", { cooldownDays: (await readReviewSequenceSettings(env.TRACKING_STORE)).cooldownDays });
-    return true;
+    if (summary && fresh) {
+      await reviewDo(env, "google-count", { date: todayLondonDate(now), count: summary.count, rating: summary.rating });
+      done.counted = true;
+    }
   } catch (error) {
     logError("review_sequence_google_count_failed", error);
-    return false;
   }
+  return done;
 }
 
-/** Email Centre recheck: a held review email is only sent while its stage is still waiting on it. */
-export async function reviewStageStillCurrent(env: ReviewSequenceEnv, ref: string): Promise<{ ok: boolean; reason?: string }> {
+/**
+ * Email Centre recheck. A review email the Email Centre could not send at once (rate limit, daily
+ * allowance, no answer) is sent later by the Email Centre itself, so it gets the same last check
+ * here that every stage gets before it leaves:
+ *  - anything that would stop the sequence stops it, and the email is not sent;
+ *  - a stage that would now be skipped (switched off, too late, address bounced) is not sent;
+ *  - outside the sending hours it stays held until they start (ReviewEmailHold).
+ */
+export async function reviewStageStillCurrent(env: ReviewSequenceEnv, ref: string, deps: ReviewSequenceDeps = {}): Promise<{ ok: boolean; reason?: string }> {
   const cut = ref.lastIndexOf("|");
   const id = ref.slice(0, cut);
   const stage = Number(ref.slice(cut + 1)) as ReviewStageNo;
-  const settings = await effectiveReviewSettings(env);
-  if (settings.engine !== "sequence" || !settings.masterEnabled) return { ok: false, reason: "review automation is off" };
   const { seq } = await reviewDo<{ seq: ReviewSequenceRecord | null }>(env, "get", { id });
   const st = seq?.stages[stage];
   if (!seq || !st) return { ok: false, reason: "sequence not found" };
   if (st.status !== "claimed") return { ok: false, reason: `stage is ${st.status}` };
   if (seq.status === "ended") return { ok: false, reason: `sequence stopped (${seq.endReason ?? "ended"})` };
-  return { ok: true };
+  const settings = await effectiveReviewSettings(env);
+  // Judged as the email it is, whatever channel the stage was planned for (an email sent instead of WhatsApp).
+  const facts = await stageFacts(env, seq, stage, deps, "email");
+  const decision = decideReviewStageSend({
+    settings,
+    nowMs: nowOf(deps).getTime(),
+    stage: { ...st, channel: "email" },
+    firstRequestSent: stage === 1 || seq.stages[1].status === "sent",
+    ...facts,
+  });
+  if (decision.action === "send") return { ok: true };
+  if (decision.action === "defer") {
+    throw new ReviewEmailHold(decision.why === "outside_hours" ? "outside the review sending hours" : "too soon after this customer's last review message", new Date(decision.untilMs).toISOString());
+  }
+  if (decision.action === "stop") {
+    await applyStageStop(env, seq, decision.reason, facts);
+    return { ok: false, reason: `sequence stopped (${decision.reason})` };
+  }
+  // Kept with the stage, so its history says why it was not sent once the Email Centre has let it go.
+  await reviewDo(env, "held-skip", { id, stage, reason: decision.reason }).catch(() => undefined);
+  return { ok: false, reason: REVIEW_SKIP_LABELS[decision.reason] };
 }
 
 // ---------------------------------------------------------------------------
@@ -676,18 +801,24 @@ export async function recordReviewWhatsAppStatus(
     }
     const kind = classifyWhatsAppFailure(failure?.error, failure?.code);
     if (kind === "opted_out") {
-      await reviewDo(env, "delivery", { messageId: update.id, status: "failed", permanent: false, ...(failure?.error ? { error: failure.error } : {}) } satisfies DeliveryInput);
+      const known = await reviewDo<{ ok: boolean }>(env, "delivery", { messageId: update.id, status: "failed", permanent: false, ...(failure?.error ? { error: failure.error } : {}) } satisfies DeliveryInput);
       const keys = await reviewContactKeys("", update.to);
-      await reviewDo(env, "contact-event", { keys, kind: "opted_out", source: "whatsapp_stop" } satisfies ContactEventInput);
+      // Honoured whichever message it was about. Counted as a review opt-out only for a review reminder.
+      await reviewDo(env, "contact-event", { keys, kind: "opted_out", source: "whatsapp_stop", count: known.ok } satisfies ContactEventInput);
       return;
     }
     const settings = await effectiveReviewSettings(env);
-    // WhatsApp could not deliver it: that stage goes by email instead, where permitted.
+    const nowMs = nowOf(deps).getTime();
+    const inHours = withinSendingHours(nowMs, settings.sendFrom, settings.sendUntil);
+    // WhatsApp could not deliver it: that stage goes by email instead, where permitted. Inside the
+    // sending hours it is sent now; outside them it waits for the next start, like any other stage.
     const done = await reviewDo<{ ok: boolean; fallback?: ReviewDueItem }>(env, "delivery", {
       messageId: update.id,
       status: "failed",
       permanent: kind === "undeliverable",
-      fallbackToEmail: settings.whatsappEmailFallback && settings.masterEnabled && withinSendingHours(nowOf(deps).getTime(), settings.sendFrom, settings.sendUntil),
+      fallbackToEmail: settings.whatsappEmailFallback && settings.masterEnabled,
+      ...(inHours ? {} : { deferEmailTo: new Date(nextSendTime(nowMs, settings.sendFrom, settings.sendUntil)).toISOString() }),
+      holdIfUnknown: true,
       ...(failure?.error ? { error: failure.error } : {}),
     } satisfies DeliveryInput);
     if (!done.ok || !done.fallback) return;
@@ -733,9 +864,14 @@ export async function handleReviewWhatsAppReply(
     const facts = await reviewDo<ReviewContactFacts>(env, "contacts", { keys });
     const lastMs = facts.lastMessageAt ? Date.parse(facts.lastMessageAt) : NaN;
     const recent = Number.isFinite(lastMs) && nowOf(deps).getTime() - lastMs < STOP_REPLY_WINDOW_MS;
+    const lastWaMs = facts.lastWhatsAppAt ? Date.parse(facts.lastWhatsAppAt) : NaN;
+    // A review reminder went to this number on WhatsApp in the last month.
+    const answersWhatsApp = Number.isFinite(lastWaMs) && nowOf(deps).getTime() - lastWaMs < STOP_REPLY_WINDOW_MS;
     if (stop) {
-      await reviewDo(env, "contact-event", { keys, kind: "opted_out", source: "whatsapp_stop" } satisfies ContactEventInput);
-      if (!recent || facts.optedOutAt || deps.canReply === false) return false;
+      // STOP is honoured for every customer. It is only counted as a review opt-out, and only
+      // answered here, when it follows a review reminder on WhatsApp.
+      await reviewDo(env, "contact-event", { keys, kind: "opted_out", source: "whatsapp_stop", count: answersWhatsApp } satisfies ContactEventInput);
+      if (!answersWhatsApp || facts.optedOutAt || deps.canReply === false) return false;
       const sent = await postWhatsAppMessage(env, phone, { type: "text", text: { body: REVIEW_STOP_CONFIRMATION } }, deps.fetchImpl ?? fetch);
       if (!sent.sent) return false;
       await appendWhatsAppChat(env.TRACKING_STORE, phone, { from: "assistant", text: REVIEW_STOP_CONFIRMATION }).catch(() => undefined);
@@ -743,7 +879,6 @@ export async function handleReviewWhatsAppReply(
     }
     // Naming a review counts for a month after any review message. A bare "done" only counts when
     // it answers a WhatsApp reminder sent in the last three days.
-    const lastWaMs = facts.lastWhatsAppAt ? Date.parse(facts.lastWhatsAppAt) : NaN;
     const answersReminder = Number.isFinite(lastWaMs) && nowOf(deps).getTime() - lastWaMs < SHORT_REPLY_WINDOW_MS;
     if (reviewed === "explicit" ? recent : answersReminder) await reviewDo(env, "contact-event", { keys, kind: "reviewed" } satisfies ContactEventInput);
     return false;
@@ -774,6 +909,24 @@ export async function reviewRequestsBlockedForCustomer(env: ReviewSequenceEnv, e
   } catch (error) {
     logError("review_sequence_blocked_check_failed", error);
     return false;
+  }
+}
+
+/**
+ * The owner sent a review request by hand from the booking (today's sender). Noted against the
+ * customer so the cooldown counts it, and in the booking's sequence history when it has one.
+ * Costs nothing until the sequence or the booking-form line has ever been switched on. Never throws.
+ */
+export async function noteManualReviewRequest(env: ReviewSequenceEnv, job: Pick<TrackingJobRecord, "token" | "customerEmail" | "customerMobile">, email?: string): Promise<void> {
+  if (!env.REVIEW_SEQUENCES || !env.TRACKING_STORE) return;
+  try {
+    const settings = await reviewSettingsForHooks(env);
+    if (!settings.bookingNotice.enabled && !settings.engineSince) return;
+    const keys = await reviewContactKeys(email || job.customerEmail, job.customerMobile);
+    if (keys.length) await reviewDo(env, "contact-event", { keys, kind: "messaged" } satisfies ContactEventInput);
+    await reviewDo(env, "note", { journeyToken: job.token, text: "Review email sent by you from the booking" });
+  } catch (error) {
+    logError("review_sequence_manual_note_failed", error);
   }
 }
 

@@ -45,7 +45,8 @@ export async function emailStillRelevant(
   const store = env.TRACKING_STORE;
   // Google review sequence: a held review email only goes while its stage is still waiting on it
   // (not after a click, an opt-out, a cancellation or the automation being switched off).
-  if (relevance.kind === REVIEW_STAGE_RELEVANCE) return reviewStageStillCurrent(env, relevance.ref);
+  // It gets the full last check every review message gets, and stays held outside the sending hours.
+  if (relevance.kind === REVIEW_STAGE_RELEVANCE) return reviewStageStillCurrent(env, relevance.ref, { now: () => now });
   if (relevance.kind === "short_notice_awaiting") {
     if (!store) throw new Error("tracking store not bound");
     const record = await getShortNoticeByReference(store, relevance.ref);

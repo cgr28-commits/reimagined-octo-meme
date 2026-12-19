@@ -8,7 +8,9 @@
  *
  * Owner (owner key):
  *   GET  /owner/review-sequence                   settings, template and Email Centre state
- *   POST /owner/review-sequence/settings          save (validated; wording check enforced here)
+ *   POST /owner/review-sequence/settings          save (validated; wording check enforced here; refused if the
+ *                                                 settings changed somewhere else since the screen loaded them)
+ *   POST /owner/review-sequence/master            review automation on or off, at once (off cancels what is waiting)
  *   POST /owner/review-sequence/engine            switch between today's single request and the sequence
  *   POST /owner/review-sequence/emergency-stop    cancel everything waiting and switch review automation off
  *   POST /owner/review-sequence/cancel-pending    cancel everything waiting, automation stays on
@@ -18,8 +20,9 @@
  *   GET  /owner/review-sequence/recent            the newest sequences, with their history
  *   GET  /owner/review-sequence/booking           one booking's review history
  *   POST /owner/review-sequence/booking/cancel    stop one booking's remaining messages (reason required)
- *   POST /owner/review-sequence/booking/reviewed  the customer told the owner they left a review
+ *   POST /owner/review-sequence/booking/reviewed  the customer told the owner they left a review (and its undo)
  *   GET|POST /owner/review-sequence/suppressions  customers never sent a review message
+ *   POST /owner/review-sequence/opt-out/undo      a customer who opted out asks to be included again
  *   POST /owner/review-sequence/preview-email     the real template with the given wording (nothing is sent)
  *   POST /owner/review-sequence/test-email        to the business mailbox only, marked TEST
  *   POST /owner/review-sequence/test-whatsapp     to the owner's own mobile only, approved template only
@@ -36,6 +39,7 @@ import {
   REVIEW_REMINDER_HEADER_URL,
   effectiveReviewSettings,
   readReviewSequenceSettings,
+  readReviewSequenceSettingsStrict,
   reviewDo,
   reviewReminderTemplateDefinition,
   reviewReminderTemplateStatus,
@@ -66,6 +70,7 @@ import {
   reviewEmailWordingProblems,
   summariseReviewSequences,
   type ReviewEmailWording,
+  type EffectiveReviewSettings,
   type ReviewNoStartReason,
   type ReviewSequenceRecord,
   type ReviewSequenceSettings,
@@ -75,7 +80,28 @@ import { REVIEW_SEQUENCE_EMAIL_TYPES, REVIEW_TEST_TOKEN, buildReviewSequenceEmai
 import { parseLondonLocalDateTime, todayLondonDate } from "../shared/uk-time";
 import { postWhatsAppMessage } from "../shared/whatsapp-cloud";
 
-type RouteEnv = ReviewSequenceEnv & { OWNER_APPROVAL_WHATSAPP?: string };
+type RouteEnv = ReviewSequenceEnv & {
+  OWNER_APPROVAL_WHATSAPP?: string;
+  /**
+   * "1" only once the website itself shows the booking-form line (the site is built with
+   * NEXT_PUBLIC_REVIEW_NOTICE=1, which needs the owner's approval of the line and its privacy
+   * paragraph). Until then the line cannot be switched on here, whatever the dashboard sends.
+   */
+  REVIEW_NOTICE_SITE_LIVE?: string;
+};
+
+/** The website shows the booking-form line, so it can be switched on and its records are accepted. */
+export function reviewNoticeOnWebsite(env: RouteEnv): boolean {
+  return env.REVIEW_NOTICE_SITE_LIVE?.trim() === "1";
+}
+
+/**
+ * What a settings screen was looking at when it was opened. A save carries it back, and is refused
+ * if anything here has changed since (another phone, the Post-journey card, an emergency stop).
+ */
+export function reviewSettingsVersion(settings: EffectiveReviewSettings): string {
+  return [settings.updatedAt ?? "new", settings.engine, settings.masterEnabled ? "on" : "off", settings.stages[1].delayHours, settings.reviewUrl].join("|");
+}
 export type ReviewRouteDeps = { now?: () => Date; fetchImpl?: typeof fetch; emailDeps?: EmailCentreDeps };
 
 const PUBLIC_PATHS = new Set(["/review/config", "/review/hit", "/review/notice"]);
@@ -141,7 +167,7 @@ async function handlePublic(request: Request, env: RouteEnv, origin: string | nu
   if (path === "/review/config") {
     if (request.method !== "GET") return json({ error: "Method not allowed" }, 405, origin);
     const settings = await readReviewSequenceSettings(env.TRACKING_STORE);
-    const on = settings.bookingNotice.enabled && Boolean(env.REVIEW_SEQUENCES);
+    const on = reviewNoticeOnWebsite(env) && settings.bookingNotice.enabled && Boolean(env.REVIEW_SEQUENCES);
     // Cacheable for a few minutes: the same answer for everyone, and it saves Worker requests.
     return json({ notice: on, text: REVIEW_NOTICE_TEXT, optOutLabel: REVIEW_NOTICE_OPT_OUT_LABEL }, 200, origin, { "Cache-Control": "public, max-age=300" });
   }
@@ -150,7 +176,7 @@ async function handlePublic(request: Request, env: RouteEnv, origin: string | nu
 
   if (path === "/review/notice") {
     const settings = await readReviewSequenceSettings(env.TRACKING_STORE);
-    if (!settings.bookingNotice.enabled || !env.REVIEW_SEQUENCES) return json({ ok: true, recorded: false }, 200, origin);
+    if (!reviewNoticeOnWebsite(env) || !settings.bookingNotice.enabled || !env.REVIEW_SEQUENCES) return json({ ok: true, recorded: false }, 200, origin);
     const keys = await reviewContactKeys(String(body.email ?? ""), String(body.mobile ?? ""));
     if (!keys.length) return json({ ok: true, recorded: false }, 200, origin);
     // One real customer makes one of these per booking, so a flood from one address is ignored.
@@ -166,7 +192,9 @@ async function handlePublic(request: Request, env: RouteEnv, origin: string | nu
   const settings = await effectiveReviewSettings(env);
   // The only place a tracked link can lead: the saved Google review link. Never a value from the request.
   const url = settings.reviewUrl;
-  if (!token || token === REVIEW_TEST_TOKEN || !env.REVIEW_SEQUENCES || !/^[A-Za-z0-9_-]{24}$/.test(token)) {
+  // Never switched on: no token has ever been issued, so the store is not asked.
+  const everUsed = settings.engine === "sequence" || Boolean(settings.engineSince);
+  if (!token || token === REVIEW_TEST_TOKEN || !env.REVIEW_SEQUENCES || !everUsed || !/^[A-Za-z0-9_-]{24}$/.test(token)) {
     // Test sends and unknown visitors: the page still works, nothing is recorded.
     return json(action === "click" ? { ok: true, url } : { ok: token === REVIEW_TEST_TOKEN }, 200, origin);
   }
@@ -209,6 +237,12 @@ async function overview(env: RouteEnv, deps: ReviewRouteDeps) {
     settings: sequence,
     masterEnabled,
     reviewUrl,
+    /** Sent back with a save, which is refused if the settings changed somewhere else in between. */
+    version: reviewSettingsVersion(settings),
+    /** The website shows the booking-form line. Until it does, the line cannot be switched on and reminders reach no one. */
+    bookingNoticeOnWebsite: reviewNoticeOnWebsite(env),
+    whatsappTemplatesEnabled: env.WHATSAPP_TEMPLATES_ENABLED?.trim().toLowerCase() !== "false",
+    testWhatsAppReady: Boolean(whatsAppRecipient(env.OWNER_APPROVAL_WHATSAPP)),
     limits: REVIEW_LIMITS,
     stageLabels: REVIEW_STAGE_LABELS,
     cancelReasons: REVIEW_OWNER_CANCEL_REASONS,
@@ -298,13 +332,18 @@ function periodFrom(url: URL, now: Date): { fromMs: number; toMs: number } | nul
   return { fromMs: now.getTime() - days * 86_400_000, toMs: now.getTime() };
 }
 
+const STALE_SETTINGS = "These settings were changed somewhere else after this screen was opened, so nothing was saved. The screen now shows them as they are: make your change again.";
+
 async function saveSettings(env: RouteEnv, body: Record<string, unknown>, now: Date): Promise<{ status: number; body: Record<string, unknown> }> {
   const store = env.TRACKING_STORE;
   if (!store) return { status: 503, body: { error: "Storage is not available." } };
-  const previous = await readReviewSequenceSettings(store);
+  // A storage error here must stop the save: the forgiving read would answer with the defaults and
+  // the save would then write them over the real settings (switching the sequence off).
+  const previous = await readReviewSequenceSettingsStrict(store);
+  const before = await effectiveReviewSettings(env, previous);
+  if (typeof body.version !== "string" || body.version !== reviewSettingsVersion(before)) return { status: 409, body: { ok: false, error: STALE_SETTINGS, stale: true } };
   const parsed = parseReviewSequenceSettingsInput(body.settings, previous, now.toISOString());
   if (!parsed.ok) return { status: 400, body: { error: parsed.errors[0], errors: parsed.errors } };
-  if (typeof body.masterEnabled !== "boolean") return { status: 400, body: { error: "Review automation: choose on or off." } };
   // A reminder can only be switched on once its email has had go-live approval (the Email Centre's
   // list of approved customer emails, which only changes with the owner's recorded approval).
   const live = emailTypesLive(env);
@@ -313,29 +352,34 @@ async function saveSettings(env: RouteEnv, body: Record<string, unknown>, now: D
       return { status: 409, body: { error: `${REVIEW_STAGE_LABELS[n]}: not approved for go-live yet, so it cannot be switched on. Nothing was changed.` } };
     }
   }
+  // The booking-form line can only be switched on once the website itself shows it.
+  if (parsed.settings.bookingNotice.enabled && !previous.bookingNotice.enabled && !reviewNoticeOnWebsite(env)) {
+    return { status: 409, body: { error: "The booking-form line is not on the website yet, so it cannot be switched on. Nothing was changed." } };
+  }
   const current = (await getBookingSettings(store)).postJourneyRequests;
-  try {
-    // The master switch, the initial delay and the review link stay where they have always been saved.
-    await updatePostJourneyRequestSettings(store, {
-      tipRequestsEnabled: current.tipRequestsEnabled,
-      googleReviewRequestsEnabled: body.masterEnabled,
-      delayHours: parsed.settings.stages[1].delayHours,
-      googleReviewUrl: body.reviewUrl ?? current.googleReviewUrl,
-    });
-  } catch (error) {
-    return { status: 400, body: { error: error instanceof Error ? error.message : "Could not save the review settings." } };
+  const delayHours = parsed.settings.stages[1].delayHours;
+  const reviewUrl = typeof body.reviewUrl === "string" ? body.reviewUrl : undefined;
+  // The initial delay and the review link stay where they have always been saved, and are only
+  // written when this save really changes them. The master switch has its own action.
+  if (delayHours !== current.delayHours || (reviewUrl !== undefined && reviewUrl.trim() !== (current.googleReviewUrl ?? "").trim())) {
+    try {
+      await updatePostJourneyRequestSettings(store, {
+        tipRequestsEnabled: current.tipRequestsEnabled,
+        googleReviewRequestsEnabled: current.googleReviewRequestsEnabled,
+        delayHours,
+        googleReviewUrl: reviewUrl ?? current.googleReviewUrl,
+      });
+    } catch (error) {
+      return { status: 400, body: { error: error instanceof Error ? error.message : "Could not save the review settings." } };
+    }
   }
   await saveReviewSequenceSettings(store, parsed.settings);
   const cancelled: Record<string, number> = {};
   if (env.REVIEW_SEQUENCES) {
-    if (!body.masterEnabled && current.googleReviewRequestsEnabled) {
-      cancelled.all = (await reviewDo<{ messages: number }>(env, "stop-all", { reason: "automation_off" })).messages;
-    } else {
-      // Switching a stage off cancels its waiting messages, for good.
-      for (const n of REVIEW_STAGE_NUMBERS) {
-        if (previous.stages[n].enabled && !parsed.settings.stages[n].enabled) {
-          cancelled[`stage${n}`] = (await reviewDo<{ messages: number }>(env, "stop-all", { reason: "automation_off", stage: n })).messages;
-        }
+    // Switching a stage off cancels its waiting messages, for good.
+    for (const n of REVIEW_STAGE_NUMBERS) {
+      if (previous.stages[n].enabled && !parsed.settings.stages[n].enabled) {
+        cancelled[`stage${n}`] = (await reviewDo<{ messages: number }>(env, "stop-all", { reason: "automation_off", stage: n })).messages;
       }
     }
   }
@@ -409,13 +453,28 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
 
   if (sub === "/settings") {
     const saved = await saveSettings(env, body, now);
-    return json(saved.status === 200 ? { ...saved.body, ...(await overview(env, deps)) } : saved.body, saved.status, origin);
+    // A refused stale save still answers with the settings as they are now, so the screen can show them.
+    const withScreen = saved.status === 200 || saved.body.stale === true;
+    return json(withScreen ? { ...(await overview(env, deps)), ...saved.body } : saved.body, saved.status, origin);
+  }
+  if (sub === "/master") {
+    // Review automation on or off, saved at once (the same switch as the Post-journey card).
+    if (!store) return needStore();
+    if (typeof body.enabled !== "boolean") return json({ error: "Review automation: choose on or off." }, 400, origin);
+    const current = (await getBookingSettings(store)).postJourneyRequests;
+    let cancelled = 0;
+    if (current.googleReviewRequestsEnabled !== body.enabled) {
+      await updatePostJourneyRequestSettings(store, { ...current, googleReviewRequestsEnabled: body.enabled });
+      // Off: everything the sequence has waiting is cancelled, for good.
+      if (!body.enabled && env.REVIEW_SEQUENCES) cancelled = (await reviewDo<{ messages: number }>(env, "stop-all", { reason: "automation_off" })).messages;
+    }
+    return json({ ...(await overview(env, deps)), cancelled }, 200, origin);
   }
   if (sub === "/engine") {
     if (!store || !env.REVIEW_SEQUENCES) return needStore();
     const engine = body.engine === "sequence" ? "sequence" : body.engine === "legacy" ? "legacy" : null;
     if (!engine) return json({ error: "Choose the sequence or today's single request." }, 400, origin);
-    const previous = await readReviewSequenceSettings(store);
+    const previous = await readReviewSequenceSettingsStrict(store);
     if (previous.engine === engine) return json(await overview(env, deps), 200, origin);
     if (engine === "sequence") {
       const settings = await effectiveReviewSettings(env, previous);
@@ -445,7 +504,7 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
   }
   if (sub === "/restore-defaults") {
     if (!store) return needStore();
-    const previous = await readReviewSequenceSettings(store);
+    const previous = await readReviewSequenceSettingsStrict(store);
     const d = defaultReviewSequenceSettings();
     const current = (await getBookingSettings(store)).postJourneyRequests;
     // Timings, channels, sending hours, cooldown, fallback and wording. The on/off switches, the
@@ -476,6 +535,10 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
       const reason = String(body.reason ?? "").trim();
       if (!(REVIEW_OWNER_CANCEL_REASONS as readonly string[]).includes(reason)) return json({ error: "Pick a reason for cancelling." }, 400, origin);
       await reviewDo(env, "stop", { id: found.seq.id, reason: "owner_cancelled", note: reason });
+    } else if (body.undo === true) {
+      // Marked by mistake. What was cancelled stays cancelled; the customer can be asked again after a later booking.
+      await reviewDo(env, "contact-event", { keys: found.seq.contactKeys, kind: "unreviewed" } satisfies ContactEventInput);
+      await reviewDo(env, "note", { id: found.seq.id, text: "\"Reviewed\" mark removed by you" });
     } else {
       await reviewDo(env, "contact-event", { keys: found.seq.contactKeys, kind: "reviewed" } satisfies ContactEventInput);
       await reviewDo(env, "note", { id: found.seq.id, text: "Marked as reviewed by you" });
@@ -500,6 +563,20 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
       await reviewDo(env, "contact-event", { keys, kind: "suppressed", label: email || `+${phone}`, note } satisfies ContactEventInput);
     }
     return json({ ok: true, ...(await reviewDo<Record<string, unknown>>(env, "suppressions")) }, 200, origin);
+  }
+  if (sub === "/opt-out/undo") {
+    // Only at the customer's own request. A spam complaint, a WhatsApp STOP and a marketing
+    // unsubscribe are kept elsewhere and are not changed by this.
+    if (!env.REVIEW_SEQUENCES) return needStore();
+    const value = String(body.value ?? "").trim();
+    const email = normalizeReviewEmail(value);
+    const phone = email ? "" : normalizeReviewPhone(value);
+    if (!email && !phone) return json({ error: "Enter the customer's email address or mobile number." }, 400, origin);
+    if (body.confirm !== true) return json({ error: "Confirm that the customer asked to get review requests again." }, 400, origin);
+    const out = await reviewDo<{ ok: boolean; refused?: string }>(env, "contact-event", { keys: await reviewContactKeys(email, phone), kind: "opted_in" } satisfies ContactEventInput);
+    if (out.refused === "spam_complaint") return json({ ok: false, error: "This customer marked a review email as spam, so they stay opted out." }, 409, origin);
+    if (!out.ok) return json({ ok: false, error: "No opt-out was found for that email address or mobile number." }, 404, origin);
+    return json({ ok: true }, 200, origin);
   }
   if (sub === "/preview-email" || sub === "/test-email") {
     const stage = Number(body.stage) as ReviewStageNo;
@@ -531,6 +608,7 @@ async function handleOwner(request: Request, env: RouteEnv, origin: string | nul
   if (sub === "/test-whatsapp") {
     // A real template message: Meta charges for it, so the owner confirms each one.
     if (body.confirm !== true) return json({ error: "Confirm the test: it is a real WhatsApp message and Meta charges for it." }, 400, origin);
+    if (env.WHATSAPP_TEMPLATES_ENABLED?.trim().toLowerCase() === "false") return json({ ok: false, error: "WhatsApp template messages are switched off, so a test cannot be sent." }, 409, origin);
     const to = whatsAppRecipient(env.OWNER_APPROVAL_WHATSAPP);
     if (!to) return json({ ok: false, error: "Your own mobile number is not saved in the Worker settings." }, 409, origin);
     const status = await reviewReminderTemplateStatus(env, deps.fetchImpl);

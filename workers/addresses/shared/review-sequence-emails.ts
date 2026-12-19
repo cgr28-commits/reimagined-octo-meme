@@ -11,7 +11,7 @@
  */
 import { BRAND_WEBSITE_URL, renderBrandedEmail, type RenderedBrandedEmail } from "./branded-email-template";
 import { GOOGLE_G_ICON_URL, reviewFirstName } from "./google-review-branded";
-import { reviewLinkUrl, reviewMessageParagraphs, type ReviewEmailWording, type ReviewStageNo } from "./review-sequence";
+import { fillReviewFirstName, reviewLinkUrl, reviewMessageParagraphs, type ReviewEmailWording, type ReviewStageNo } from "./review-sequence";
 
 /** Email Centre types. Each must be listed in EMAIL_CENTRE_LIVE_TYPES before it can send. */
 export const REVIEW_SEQUENCE_EMAIL_TYPES: Record<ReviewStageNo, string> = {
@@ -43,15 +43,16 @@ export function buildReviewSequenceEmail(input: {
 }): RenderedBrandedEmail {
   const site = input.siteUrl ?? BRAND_WEBSITE_URL;
   const firstName = reviewFirstName(input.customerName);
-  const closing = input.wording.closing.trim();
+  // {First Name} works in the subject, heading, message and closing line (never in the button).
+  const closing = fillReviewFirstName(input.wording.closing, firstName).trim();
   return renderBrandedEmail({
-    subject: `${input.test ? "TEST: " : ""}${input.wording.subject}`,
+    subject: `${input.test ? "TEST: " : ""}${fillReviewFirstName(input.wording.subject, firstName)}`,
     preheader:
       input.stage === 1
         ? "Thank you for travelling with us. A quick Google review makes a real difference."
         : "If you have a spare minute, we’d really appreciate an honest Google review.",
     eyebrow: "",
-    headline: input.wording.heading,
+    headline: fillReviewFirstName(input.wording.heading, firstName),
     subheadline: REVIEW_EMAIL_SUBHEADING,
     paragraphs: reviewMessageParagraphs(input.wording.message, firstName),
     button: { label: input.wording.button, url: reviewLinkUrl(site, input.token) },

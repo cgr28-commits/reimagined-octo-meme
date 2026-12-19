@@ -27,6 +27,23 @@
  *  E17 test bookings and unsuccessful pickups never start; unknown tokens reveal nothing; a held
  *      email is not sent after the sequence stops; the reminder template cannot be submitted by accident
  *  E18 report and booking history: clicks are never called reviews
+ *  E19 a flood of booking-form records from one address is ignored
+ *  E20 the reminder goes to Meta only when the owner sends it, and only once
+ *
+ * From the independent review (19 Dec 2026):
+ *  E21 a review email the Email Centre is holding gets the full last check before it leaves:
+ *      sending hours, stops, switches, refunds, cancellations and unsubscribes
+ *  E22 a repeated WhatsApp failure report after the email fallback changes nothing
+ *  E23 today's sender: its manual send honours the stop list and the sequence; a storage error
+ *      cannot leave a request claimed and unsent; a journey already asked is not asked again
+ *  E24 follow-up and housekeeping carry on after a switch back; nothing is starved or orphaned
+ *  E25 WhatsApp failure news outside the sending hours, and news that arrives early
+ *  E26 STOP is honoured for everyone, answered and counted only after a WhatsApp reminder;
+ *      opt-outs and "reviewed" marks can be undone by the owner
+ *  E27 a sequence that could not start because storage failed is started by the hourly run
+ *  E28 Meta: a rejected template, the templates switch; a link visit costs nothing until first use
+ *  E29 settings: a stale screen cannot save, a storage error cannot reset anything, unchanged
+ *      settings are not rewritten, and the booking-form line needs the website to show it
  *
  * Run: npx tsx scripts/check-review-sequence-engine.ts
  */
@@ -35,18 +52,20 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { EmailLedger } from "../workers/addresses/src/email-ledger-do";
 import { EmailIndex } from "../workers/addresses/src/email-index-do";
-import { handleResendEmailEvents, type EmailCentreDeps } from "../workers/addresses/src/email-centre";
+import { handleResendEmailEvents, runEmailCentreSweep, type EmailCentreDeps } from "../workers/addresses/src/email-centre";
 import { emailStillRelevant } from "../workers/addresses/src/email-centre-wiring";
 import { unsubscribeMarketingEmail } from "../workers/addresses/src/marketing-store";
-import { processDueReviewRequests } from "../workers/addresses/src/review-request-handlers";
+import { handleReviewRequestSendRequest, processDueReviewRequests } from "../workers/addresses/src/review-request-handlers";
 import { ReviewSequences } from "../workers/addresses/src/review-sequence-do";
 import {
+  REVIEW_START_RETRY_PREFIX,
   forgetReviewSettingsMemo,
   handleReviewWhatsAppReply,
   processDueReviewStages,
   recordReviewWhatsAppStatus,
   refreshReviewSequenceStatuses,
   reviewDo,
+  runReviewDailyTasks,
   reviewReminderTemplateDefinition,
   reviewSequenceEngineOn,
   saveReviewSequenceSettings,
@@ -192,7 +211,7 @@ const SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebK
 
 type World = ReturnType<typeof makeWorld>;
 
-function makeWorld(options: { templateApproved?: boolean; liveTypes?: string; whatsApp?: boolean } = {}) {
+function makeWorld(options: { templateApproved?: boolean; liveTypes?: string; whatsApp?: boolean; noticeOnWebsite?: boolean } = {}) {
   forgetReviewSettingsMemo();
   const store = new MemoryKv();
   const index = namespace(() => new TestIndex(fakeState(), {}));
@@ -266,6 +285,8 @@ function makeWorld(options: { templateApproved?: boolean; liveTypes?: string; wh
     OWNER_ACCESS_KEY: OWNER_KEY,
     DRIVER_ACCESS_KEY: "driver-key-for-checks",
     OWNER_APPROVAL_WHATSAPP: "07700 900999",
+    // The website shows the booking-form line (it needs the owner's approval; off as shipped).
+    ...(options.noticeOnWebsite === false ? {} : { REVIEW_NOTICE_SITE_LIVE: "1" }),
   } as unknown as ReviewSequenceEnv & Record<string, unknown>;
   const emailDeps: EmailCentreDeps = {
     fetchImpl: resendFetch,
@@ -320,13 +341,28 @@ const publicPost = (w: World, path: string, body: unknown, agent = SAFARI, addre
     null,
     w.deps,
   );
-const owner = (w: World, path: string, body?: unknown) =>
+const ownerRaw = (w: World, path: string, body?: unknown) =>
   handleReviewSequenceRequest(
     new Request(`https://worker.example/owner/review-sequence${path}`, { method: body === undefined ? "GET" : "POST", headers: { "X-Owner-Key": OWNER_KEY, "Content-Type": "application/json" }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }),
     w.env,
     null,
     w.deps,
   );
+/**
+ * The owner's screen. A settings save goes the way the screen sends it: with the version it loaded
+ * (a save without one is refused, see E13). `masterEnabled` in a body is the screen's own switch,
+ * which saves at once through its own action.
+ */
+async function owner(w: World, path: string, body?: unknown) {
+  if (path !== "/settings" || !body || typeof body !== "object" || "version" in body) return ownerRaw(w, path, body);
+  const { masterEnabled, ...rest } = body as Record<string, unknown>;
+  let view = (await (await ownerRaw(w, ""))!.json()) as Record<string, any>;
+  if (typeof masterEnabled === "boolean" && masterEnabled !== view.masterEnabled) {
+    await ownerRaw(w, "/master", { enabled: masterEnabled });
+    view = (await (await ownerRaw(w, ""))!.json()) as Record<string, any>;
+  }
+  return ownerRaw(w, "/settings", { version: view.version, ...rest });
+}
 
 /** The customer is shown the booking-form line (and does not say no thanks). */
 const showNotice = (w: World, email = "sarah@example.com", mobile = "07700 900123") => publicPost(w, "/review/notice", { email, mobile });
@@ -461,13 +497,16 @@ async function main() {
     assert.deepEqual(await complete(w, out), { started: false, reason: "not_final_journey" });
     const mid = await seqOf(w, "PAY-RET");
     assert.equal(mid.seq, null);
-    assert.equal(mid.noStart, null, "waiting for the final journey is not a refusal");
+    assert.equal(mid.noStart?.reason, "not_final_journey", "the wait is on record, so a booking whose final journey never happens is not silent");
     at("2027-01-12T15:00:00Z");
     assert.equal((await tick(w)).checked, 0, "nothing after the outbound leg");
     at("2027-01-16T11:00:00Z");
     assert.deepEqual(await complete(w, { ...back, journeyStatus: "completed", journeyCompletedAt: now().toISOString(), pickupAt: "2027-01-16T10:00" }), { started: true });
-    const { seq } = await seqOf(w, "PAY-RET");
+    const { seq, noStart: cleared } = await seqOf(w, "PAY-RET");
     assert.equal(seq!.completedAt, "2027-01-16T11:00:00.000Z", "timed from the final journey");
+    assert.equal(cleared, null, "the wait is cleared once the final journey starts the sequence");
+    const waiting = (await (await owner(w, "/report?days=30"))!.json()) as Record<string, any>;
+    assert.ok(!waiting.report.notStarted.some((n: { reason: string }) => n.reason === "not_final_journey"), "and is no longer counted");
     at("2027-01-16T13:01:00Z");
     assert.equal((await tick(w)).sent, 1);
     assert.equal(w.emails.length, 1, "one request for the whole booking");
@@ -477,6 +516,35 @@ async function main() {
     const out2 = job({ token: "c-out", pairedToken: "c-back", journeyLeg: "outbound", paymentReference: "PAY-C" });
     await saveTrackingJob(w2.store as unknown as KVNamespace, job({ token: "c-back", pairedToken: "c-out", journeyLeg: "return", paymentReference: "PAY-C", journeyStatus: "completed", refundedAt: now().toISOString() }));
     assert.deepEqual(await complete(w2, out2), { started: true });
+    // The outbound leg was never marked Completed (left "on the way"). The return leg is the later
+    // of the two, so it is the final journey whatever the first one's status says.
+    const w3 = makeWorld();
+    await settings(w3);
+    at("2027-02-01T10:00:00Z");
+    const stuck = job({ token: "s-out", pairedToken: "s-back", journeyLeg: "outbound", paymentReference: "PAY-STUCK", journeyStatus: "en_route", journeyCompletedAt: undefined, pickupAt: "2027-02-01T09:00" });
+    await saveTrackingJob(w3.store as unknown as KVNamespace, stuck);
+    at("2027-02-05T16:00:00Z");
+    const later = job({ token: "s-back", pairedToken: "s-out", journeyLeg: "return", paymentReference: "PAY-STUCK", pickupAt: "2027-02-05T15:00" });
+    assert.deepEqual(await complete(w3, later), { started: true }, "the later leg starts the sequence");
+    // The outbound leg is then marked Completed days late: no second sequence, and no misleading "not started" entry.
+    at("2027-02-06T10:00:00Z");
+    assert.equal((await complete(w3, { ...stuck, journeyStatus: "completed", journeyCompletedAt: now().toISOString() })).started, false);
+    const stuckSeq = await seqOf(w3, "PAY-STUCK");
+    assert.equal(stuckSeq.seq!.completedAt, "2027-02-05T16:00:00.000Z");
+    assert.equal(stuckSeq.noStart, null);
+    // Legs marked Completed in the wrong order (the later one first): the earlier one changes nothing.
+    at("2027-02-10T12:00:00Z");
+    const early = job({ token: "o-out", pairedToken: "o-back", journeyLeg: "outbound", paymentReference: "PAY-ORDER", journeyStatus: "idle", journeyCompletedAt: undefined, pickupAt: "2027-02-08T09:00", customerEmail: "order@example.com", customerMobile: "07700 900444" });
+    await saveTrackingJob(w3.store as unknown as KVNamespace, early);
+    assert.deepEqual(await complete(w3, job({ token: "o-back", pairedToken: "o-out", journeyLeg: "return", paymentReference: "PAY-ORDER", pickupAt: "2027-02-10T11:00", customerEmail: "order@example.com", customerMobile: "07700 900444" })), { started: true });
+    // A return leg that never takes place: the booking stays on record as waiting, visible in the report.
+    at("2027-03-01T10:00:00Z");
+    const lonely = job({ token: "l-out", pairedToken: "l-back", journeyLeg: "outbound", paymentReference: "PAY-LONELY", pickupAt: "2027-03-01T09:00", customerEmail: "lonely@example.com", customerMobile: "07700 900445" });
+    await saveTrackingJob(w3.store as unknown as KVNamespace, job({ token: "l-back", pairedToken: "l-out", journeyLeg: "return", paymentReference: "PAY-LONELY", journeyStatus: "idle", journeyCompletedAt: undefined, pickupAt: "2027-03-09T09:00", customerEmail: "lonely@example.com", customerMobile: "07700 900445" }));
+    assert.deepEqual(await complete(w3, lonely), { started: false, reason: "not_final_journey" });
+    at("2027-03-20T10:00:00Z");
+    const lonelyReport = (await (await owner(w3, "/report?days=30"))!.json()) as Record<string, any>;
+    assert.deepEqual(lonelyReport.report.notStarted.find((n: { reason: string }) => n.reason === "not_final_journey")?.count, 1);
     // Golf and event bookings keep their last-journey rule.
     assert.deepEqual(await complete(w2, job({ golfJourney: { masterPaymentReference: "PAY-GOLF", number: 1, of: 3 }, customerEmail: "golf@example.com", customerMobile: "07700 900555" })), { started: false, reason: "not_final_journey" });
     const golf = await complete(w2, job({ golfJourney: { masterPaymentReference: "PAY-GOLF", number: 3, of: 3 }, customerEmail: "golf@example.com", customerMobile: "07700 900555" }));
@@ -1427,10 +1495,14 @@ async function main() {
     at("2027-01-14T14:00:00Z");
     const d = job();
     await complete(w2, d);
-    res = await owner(w2, "/settings", { masterEnabled: false, settings: (await (await owner(w2, ""))!.json() as Record<string, any>).settings });
+    res = await owner(w2, "/master", { enabled: false });
     assert.equal(res!.status, 200);
+    const masterOff = (await res!.json()) as Record<string, any>;
+    assert.deepEqual([masterOff.masterEnabled, masterOff.cancelled, masterOff.pending], [false, 3, 0], "saved at once, and what was waiting is cancelled");
     assert.deepEqual([(await seqOf(w2, d.paymentReference!)).seq!.endReason], ["automation_off"]);
-    await owner(w2, "/settings", { masterEnabled: true, settings: (await (await owner(w2, ""))!.json() as Record<string, any>).settings });
+    assert.equal((await owner(w2, "/master", {}))!.status, 400, "on or off must be said");
+    res = await owner(w2, "/master", { enabled: true });
+    assert.equal(((await res!.json()) as Record<string, any>).masterEnabled, true);
     at("2027-01-14T16:00:30Z");
     await tick(w2);
     assert.equal(w2.emails.length, 0, "switching back on sends nothing old");
@@ -1498,9 +1570,9 @@ async function main() {
     const w = makeWorld();
     await settings(w);
     at("2027-01-11T09:00:00Z");
-    for (let i = 0; i < 3; i += 1) await showNotice(w, `e${i}@example.com`, `0770090${2000 + i}`);
+    for (let i = 0; i < 3; i += 1) await showNotice(w, `e${i}@example.com`, `0770090020${i}`);
     at("2027-01-11T10:00:00Z");
-    const jobs = [0, 1, 2].map((i) => job({ customerEmail: `e${i}@example.com`, customerMobile: `0770090${2000 + i}` }));
+    const jobs = [0, 1, 2].map((i) => job({ customerEmail: `e${i}@example.com`, customerMobile: `0770090020${i}` }));
     for (const j of jobs) await complete(w, j);
     at("2027-01-11T12:00:30Z");
     await tick(w);
@@ -1515,7 +1587,7 @@ async function main() {
     at("2027-01-14T10:00:30Z");
     await tick(w);
     assert.equal(w.whatsapps.length, 0);
-    assert.deepEqual(await complete(w, job({ customerEmail: "new@example.com", customerMobile: "07700 902999" })), { started: false, reason: "master_off" });
+    assert.deepEqual(await complete(w, job({ customerEmail: "new@example.com", customerMobile: "07700 900299" })), { started: false, reason: "master_off" });
     // Switched back on: nothing old is sent; new journeys start normally.
     const view = (await (await owner(w, ""))!.json()) as Record<string, any>;
     await owner(w, "/settings", { masterEnabled: true, settings: view.settings });
@@ -1524,7 +1596,7 @@ async function main() {
     assert.equal(w.emails.length, 3);
     assert.equal(w.whatsapps.length, 0);
     at("2027-01-18T11:00:00Z");
-    assert.deepEqual(await complete(w, job({ customerEmail: "later@example.com", customerMobile: "07700 902888" })), { started: true });
+    assert.deepEqual(await complete(w, job({ customerEmail: "later@example.com", customerMobile: "07700 900288" })), { started: true });
   });
 
   await ok("E16 the real completion, reopen and single-request code", async () => {
@@ -1973,6 +2045,763 @@ async function main() {
     assert.equal(w3.state.submissions.length + w3.state.bannerLookups, 0);
     // The existing template route still cannot submit it: it is not in that route's list.
     assert.ok(!allWhatsAppTemplateDefinitions().some((def) => def.name === (REVIEW_REMINDER_TEMPLATE as never)));
+  });
+
+
+  // -------------------------------------------------------------------------
+  // From the independent review (19 Dec 2026)
+  // -------------------------------------------------------------------------
+
+  /** The email service refuses everything (rate limit or daily allowance) until restore() is called. */
+  const refuseEmails = (w: World, body = '{"name":"rate_limit_exceeded","message":"Too many requests"}') => {
+    const working = w.emailDeps.fetchImpl!;
+    w.emailDeps.fetchImpl = (async () => new Response(body, { status: 429 })) as unknown as typeof fetch;
+    return () => {
+      w.emailDeps.fetchImpl = working;
+    };
+  };
+  /** The Email Centre's own background run, which sends what it was holding. */
+  const sweep = (w: World) => runEmailCentreSweep(w.env, w.emailDeps);
+  const remindersOff = () => {
+    const d = defaultReviewSequenceSettings();
+    return { stages: { 1: d.stages[1], 2: { ...d.stages[2], enabled: false }, 3: { ...d.stages[3], enabled: false } } };
+  };
+
+  await ok("E21 a held review email gets the full last check before it leaves", async () => {
+    {
+      // The daily allowance runs out at 19:00. The Email Centre would try again just after midnight:
+      // the email must wait for 09:00, and must not be looked at every ten minutes until then.
+      const w = makeWorld();
+      await settings(w, remindersOff());
+      at("2027-01-11T17:00:00Z");
+      const j = job();
+      await complete(w, j);
+      const restore = refuseEmails(w, '{"name":"daily_quota_exceeded","message":"You have reached your daily email sending quota"}');
+      at("2027-01-11T19:00:30Z");
+      await tick(w);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[1].status, "claimed", "handed to the Email Centre, outcome not known");
+      restore();
+      for (const t of ["2027-01-11T20:30:00Z", "2027-01-11T23:30:00Z", "2027-01-12T00:05:00Z", "2027-01-12T00:35:00Z"]) {
+        at(t);
+        await sweep(w);
+        assert.equal(w.emails.length, 0, `nothing leaves at ${t}`);
+      }
+      const asked = w.sequences.use.requests;
+      for (const t of ["2027-01-12T03:00:00Z", "2027-01-12T06:00:00Z", "2027-01-12T08:59:00Z"]) {
+        at(t);
+        await sweep(w);
+      }
+      assert.equal(w.emails.length, 0);
+      assert.equal(w.sequences.use.requests, asked, "held until the sending hours start, not re-checked through the night");
+      at("2027-01-12T09:00:30Z");
+      await sweep(w);
+      assert.equal(w.emails.length, 1, "sent when the sending hours start");
+      at("2027-01-12T09:30:00Z");
+      await refreshReviewSequenceStatuses(w.env, w.deps);
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.stages[1].status, seq.stages[1].sentVia], ["sent", "email"]);
+    }
+    {
+      // Rate-limited in the last minute of the sending hours: the retry minutes later is outside them.
+      const w = makeWorld();
+      await settings(w, remindersOff());
+      at("2027-01-11T17:59:00Z");
+      const j = job();
+      await complete(w, j);
+      const restore = refuseEmails(w);
+      at("2027-01-11T19:59:30Z");
+      await tick(w);
+      restore();
+      for (const t of ["2027-01-11T20:03:00Z", "2027-01-11T20:10:00Z", "2027-01-11T20:30:00Z", "2027-01-11T23:30:00Z", "2027-01-12T08:30:00Z"]) {
+        at(t);
+        await sweep(w);
+        assert.equal(w.emails.length, 0, `nothing leaves at ${t}`);
+      }
+      at("2027-01-12T09:01:00Z");
+      await sweep(w);
+      assert.equal(w.emails.length, 1);
+    }
+    /** A first request held by the Email Centre at 12:00, then something changes, then the email service recovers. */
+    const heldThen = async (change: (w: World, j: TrackingJobRecord) => Promise<unknown>, over: Partial<ReviewSequenceSettings> = remindersOff()) => {
+      const w = makeWorld();
+      await settings(w, over);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      const restore = refuseEmails(w);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[1].status, "claimed");
+      at("2027-01-11T12:02:00Z");
+      const result = await change(w, j);
+      restore();
+      for (const t of ["2027-01-11T12:10:00Z", "2027-01-11T12:40:00Z", "2027-01-11T13:40:00Z", "2027-01-11T15:40:00Z"]) {
+        at(t);
+        await sweep(w);
+      }
+      at("2027-01-11T16:00:00Z");
+      await refreshReviewSequenceStatuses(w.env, w.deps);
+      return { w, j, result, seq: (await seqOf(w, j.paymentReference!)).seq! };
+    };
+    {
+      // Nothing changes: the email goes as soon as the service recovers (it is inside the sending hours).
+      const { w, seq } = await heldThen(async () => undefined);
+      assert.equal(w.emails.length, 1);
+      assert.equal(seq.stages[1].status, "sent");
+    }
+    {
+      // "Cancel all pending reminders" with both reminders off (the state at go-live): the held email is not sent.
+      const { w, seq, result } = await heldThen((w) => owner(w, "/cancel-pending", {}));
+      assert.deepEqual(((await (result as Response).json()) as Record<string, any>).stopped, { sequences: 1, messages: 1 }, "the held email is counted as cancelled");
+      assert.equal(w.emails.length, 0, "nothing reaches the customer after the cancel");
+      assert.deepEqual([seq.status, seq.endReason, seq.stages[1].status], ["ended", "owner_cancelled", "cancelled"]);
+    }
+    {
+      // The same with reminders on.
+      const d = defaultReviewSequenceSettings();
+      const { w, seq } = await heldThen((w) => owner(w, "/cancel-pending", {}), { stages: { 1: d.stages[1], 2: { ...d.stages[2], enabled: true }, 3: { ...d.stages[3], enabled: true } } });
+      assert.equal(w.emails.length, 0);
+      assert.deepEqual([seq.endReason, ...statuses(seq)], ["owner_cancelled", "cancelled", "cancelled", "cancelled"]);
+    }
+    {
+      // The initial request is switched off while one is held: it is not sent.
+      const { w, seq } = await heldThen(async (w) => {
+        const view = (await (await owner(w, ""))!.json()) as Record<string, any>;
+        const s = structuredClone(view.settings);
+        s.stages[1].enabled = false;
+        return owner(w, "/settings", { settings: s });
+      });
+      assert.equal(w.emails.length, 0);
+      assert.deepEqual([seq.status, seq.stages[1].status], ["ended", "cancelled"]);
+    }
+    {
+      // One booking's messages cancelled, the emergency stop, and switching review automation off.
+      for (const act of [
+        (w: World, j: TrackingJobRecord) => owner(w, "/booking/cancel", { paymentReference: j.paymentReference, reason: "Customer asked" }),
+        (w: World) => owner(w, "/emergency-stop", {}),
+        (w: World) => owner(w, "/master", { enabled: false }),
+        (w: World) => owner(w, "/engine", { engine: "legacy" }),
+      ]) {
+        const { w, seq } = await heldThen(act);
+        assert.equal(w.emails.length, 0);
+        assert.deepEqual([seq.status, seq.stages[1].status], ["ended", "cancelled"]);
+      }
+    }
+    {
+      // The booking is refunded, or cancelled, or the customer unsubscribes, while the email is held.
+      const refunded = await heldThen((w, j) => saveTrackingJob(w.store as unknown as KVNamespace, { ...j, reviewSequenceAt: j.journeyCompletedAt, refundedAt: now().toISOString() } as TrackingJobRecord));
+      assert.equal(refunded.w.emails.length, 0, "not sent after a refund");
+      assert.deepEqual([refunded.seq.endReason, refunded.seq.stages[1].status], ["booking_refunded", "cancelled"]);
+      const cancelled = await heldThen((w, j) => w.store.put(paidBookingRefKey(j.paymentReference!), JSON.stringify({ paymentReference: j.paymentReference, status: "cancelled", operationalStatus: "cancelled", cancelledAt: now().toISOString(), customerEmail: "sarah@example.com", customerName: "Sarah Example" })));
+      assert.equal(cancelled.w.emails.length, 0, "not sent after a cancellation");
+      assert.equal(cancelled.seq.endReason, "booking_cancelled");
+      const unsubscribed = await heldThen((w) => unsubscribeMarketingEmail(w.store as unknown as KVNamespace, "sarah@example.com"));
+      assert.equal(unsubscribed.w.emails.length, 0, "not sent after an unsubscribe");
+      assert.equal(unsubscribed.seq.endReason, "opted_out");
+    }
+    {
+      // A later stage held while that stage is switched off: skipped with the reason on record, and
+      // the rest of the sequence carries on.
+      const w = makeWorld();
+      const d = defaultReviewSequenceSettings();
+      await settings(w, { stages: { 1: d.stages[1], 2: { ...d.stages[2], enabled: false }, 3: { ...d.stages[3], enabled: true } } });
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      assert.equal(w.emails.length, 1);
+      const restore = refuseEmails(w);
+      at("2027-01-18T10:00:30Z");
+      await tick(w);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[3].status, "claimed");
+      const view = (await (await owner(w, ""))!.json()) as Record<string, any>;
+      const s = structuredClone(view.settings);
+      s.stages[3].enabled = false;
+      assert.equal((await owner(w, "/settings", { settings: s }))!.status, 200);
+      restore();
+      at("2027-01-18T10:20:00Z");
+      await sweep(w);
+      at("2027-01-18T11:00:00Z");
+      await refreshReviewSequenceStatuses(w.env, w.deps);
+      assert.equal(w.emails.length, 1, "the final reminder is not sent once it is switched off");
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.stages[3].status, seq.stages[3].skipReason, seq.endReason], ["skipped", "stage_off", "finished"]);
+    }
+  });
+
+  await ok("E22 a repeated WhatsApp failure report after the email fallback changes nothing", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-01-11T09:00:00Z");
+    await showNotice(w);
+    at("2027-01-11T10:00:00Z");
+    const j = job();
+    await complete(w, j);
+    at("2027-01-11T12:00:30Z");
+    await tick(w);
+    at("2027-01-14T10:00:30Z");
+    await tick(w);
+    const sent = w.whatsapps[0];
+    const failure = { id: sent.id, to: sent.to, timestamp: 0, code: 131026, error: "(#131026) Message undeliverable" };
+    at("2027-01-14T10:01:00Z");
+    await recordReviewWhatsAppStatus(w.env, { id: sent.id, status: "failed", to: sent.to, timestamp: 0 }, failure, w.deps);
+    assert.equal(w.emails.length, 2, "the reminder went by email instead");
+    // WhatsApp delivers the same report again (its webhooks are "at least once").
+    for (const t of ["2027-01-14T10:01:05Z", "2027-01-14T11:00:00Z"]) {
+      at(t);
+      await recordReviewWhatsAppStatus(w.env, { id: sent.id, status: "failed", to: sent.to, timestamp: 0 }, failure, w.deps);
+    }
+    let seq = (await seqOf(w, j.paymentReference!)).seq!;
+    assert.deepEqual([seq.stages[2].status, seq.stages[2].sentVia, seq.stages[2].delivery, seq.stages[2].failedAt ?? null], ["sent", "email", "accepted", null], "the email that went is not marked as failed");
+    const facts = await reviewDo<Record<string, string | null>>(w.env, "contacts", { keys: seq.contactKeys });
+    assert.equal(facts.emailFailedAt, null, "and the customer's email address is not retired");
+    assert.ok(facts.whatsappFailedAt, "only WhatsApp is");
+    assert.equal(w.emails.length, 2, "no third message");
+    at("2027-01-18T10:00:30Z");
+    assert.equal((await tick(w)).sent, 1, "the final reminder still goes");
+    seq = (await seqOf(w, j.paymentReference!)).seq!;
+    assert.deepEqual(statuses(seq), ["sent", "sent", "sent"]);
+    at("2027-06-01T10:00:00Z");
+    assert.deepEqual(await complete(w, job()), { started: true }, "and their next booking after the cooldown is asked as normal");
+  });
+
+  await ok("E23 today's sender: manual sends, a storage error at the claim, a journey already asked", async () => {
+    clock.ms = Date.now();
+    const todayUk = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date());
+    const legacyEmails: string[] = [];
+    const realFetch = globalThis.fetch;
+    const useWorld = (w: World) => {
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.startsWith("https://api.resend.com/emails")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as { to?: string | string[] };
+          legacyEmails.push([body.to].flat().join(","));
+          return Response.json({ id: `re_legacy_${legacyEmails.length}` });
+        }
+        return w.deps.fetchImpl!(input as string, init);
+      }) as typeof fetch;
+      return { ...w.env, BOOKING_FROM_EMAIL: "bookings@example.com" } as never;
+    };
+    const manualSend = (env: never, token: string, forceResend = false) =>
+      handleReviewRequestSendRequest(new Request("https://worker.example/paid-bookings/review-request", { method: "POST", headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: JSON.stringify({ token, ...(forceResend ? { forceResend: true } : {}) }) }), env, null);
+    const allDay = () => ({ sendFrom: "00:00", sendUntil: "23:59", engineSince: new Date(Date.now() - 10 * DAY).toISOString(), bookingNotice: { enabled: true, since: new Date(Date.now() - 10 * DAY).toISOString() } });
+    try {
+      {
+        // The customer pressed "Stop review reminders". The existing "Send review request" button
+        // on their booking must not send them another one.
+        const w = makeWorld();
+        const env = useWorld(w);
+        await settings(w, allDay());
+        const real = Date.now();
+        clock.ms = real - 3 * HOUR;
+        const j = job({ customerEmail: "optout@example.com", customerMobile: "07700 900811" });
+        await complete(w, j);
+        clock.ms = real - 30 * 60_000;
+        assert.equal((await tick(w)).sent, 1);
+        clock.ms = real - 10 * 60_000;
+        assert.deepEqual(await (await publicPost(w, "/review/hit", { t: tokenIn(w.emails[0].html), a: "stop" })).json(), { ok: true });
+        clock.ms = real;
+        for (const force of [false, true]) {
+          const res = await manualSend(env, j.token, force);
+          assert.equal(res.status, 400, `refused${force ? " even as a resend" : ""}`);
+          assert.match(String(((await res.json()) as { error: string }).error), /asked not to get review requests/);
+        }
+        assert.equal(legacyEmails.length, 0, "nothing was sent to a customer who opted out");
+
+        // A journey the sequence looks after: the button does not add a second request by accident.
+        clock.ms = real - 3 * HOUR;
+        const k = job({ customerEmail: "owned@example.com", customerMobile: "07700 900812" });
+        await complete(w, k);
+        clock.ms = real;
+        let res = await manualSend(env, k.token);
+        assert.equal(res.status, 409);
+        assert.equal(((await res.json()) as { sequenceOwned?: boolean }).sequenceOwned, true);
+        assert.equal(legacyEmails.length, 0);
+        // A deliberate extra copy is still possible, is on the booking's review history, and counts
+        // as this customer's last review message (so the sequence's own request keeps its distance).
+        res = await manualSend(env, k.token, true);
+        assert.equal(res.status, 200, await res.clone().text());
+        assert.deepEqual([legacyEmails.length, legacyEmails[0].includes("owned@example.com")], [1, true]);
+        const seq = (await seqOf(w, k.paymentReference!)).seq!;
+        assert.ok(seq.events.some((e) => e.text === "Review email sent by you from the booking"));
+        const facts = await reviewDo<Record<string, string | null>>(w.env, "contacts", { keys: seq.contactKeys });
+        assert.ok(facts.lastMessageAt, "counted as a message to this customer");
+        clock.ms = real + 5 * 60_000;
+        const run = await tick(w);
+        assert.deepEqual([run.sent, run.deferred], [0, 1], "the sequence's own first request waits a day after the copy sent by hand");
+      }
+      {
+        // Never switched on: the manual send works exactly as today and the new store is never asked.
+        legacyEmails.length = 0;
+        const w = makeWorld({ liveTypes: "" });
+        const env = useWorld(w);
+        const j = job({ customerEmail: "plain@example.com", customerMobile: "07700 900813" });
+        await saveTrackingJob(w.store as unknown as KVNamespace, j);
+        const res = await manualSend(env, j.token);
+        assert.equal(res.status, 200, await res.clone().text());
+        assert.deepEqual(legacyEmails.filter((to) => to.includes("plain@example.com")).length, 1);
+        assert.equal(w.sequences.use.requests, 0);
+      }
+      {
+        // Today's automatic request: the storage read for the WhatsApp STOP marker fails once. The
+        // request must still go (by email), and the job must not be left claimed with nothing sent.
+        legacyEmails.length = 0;
+        const w = makeWorld({ liveTypes: "" });
+        const env = useWorld(w);
+        const j = job({ tripDate: todayUk, tripTime: "00:05", pickupAt: `${todayUk}T00:05`, journeyStatus: "en_route", journeyStartedAt: new Date(Date.now() - 600_000).toISOString(), journeyCompletedAt: undefined, customerEmail: "blip@example.com", customerMobile: "07700 900650" });
+        await saveTrackingJob(w.store as unknown as KVNamespace, j);
+        await w.store.put(`track:day:${j.tripDate}`, JSON.stringify([j.token]));
+        const done = await handleJourneyTransitionRequest(new Request("https://worker.example/driver/journey", { method: "POST", headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: JSON.stringify({ token: j.token, action: "complete_journey" }) }), env, null);
+        assert.equal(done.status, 200, await done.clone().text());
+        const saved = (await getTrackingJob(w.store as unknown as KVNamespace, j.token))!;
+        await saveTrackingJob(w.store as unknown as KVNamespace, { ...saved, reviewRequestDueAt: new Date(Date.now() - 60_000).toISOString() });
+        const realGet = w.store.get.bind(w.store);
+        let failed = 0;
+        w.store.get = (async (key: string, type?: string) => {
+          if (key.startsWith("whatsapp:optout:") && failed === 0) {
+            failed += 1;
+            throw new Error("KV GET failed: 503");
+          }
+          return realGet(key, type);
+        }) as typeof w.store.get;
+        const run = await processDueReviewRequests(env);
+        assert.equal(failed, 1, "the read really failed");
+        assert.equal(run.sent, 1, JSON.stringify(run));
+        const after = (await getTrackingJob(w.store as unknown as KVNamespace, j.token))!;
+        assert.ok(after.reviewRequestSentAt, "the request was sent");
+        assert.equal(after.reviewRequestClaimedAt, undefined, "and no claim is left behind");
+        assert.equal(legacyEmails.filter((to) => to.includes("blip@example.com")).length, 1);
+        assert.equal(w.whatsapps.filter((m) => m.body.template?.name === "mat_review_request").length, 0, "the WhatsApp message is left out when the STOP marker cannot be read");
+        assert.equal((await processDueReviewRequests(env)).sent, 0, "and it is not sent again");
+      }
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    {
+      // Today's single request already went for this journey; the sequence is then switched on and
+      // the journey is reopened and completed again. It is not asked a second time.
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job({ reviewRequestScheduledAt: "2027-01-10T10:00:00.000Z", reviewRequestDueAt: "2027-01-10T12:00:00.000Z", reviewRequestSentAt: "2027-01-10T12:30:00.000Z" } as Partial<TrackingJobRecord>);
+      assert.deepEqual(await complete(w, j), { started: false, reason: "already_requested" });
+      assert.equal((await seqOf(w, j.paymentReference!)).noStart?.reason, "already_requested", "and the reason is on the booking's history");
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      assert.equal(w.emails.length, 0);
+    }
+  });
+
+  await ok("E24 follow-up and housekeeping after a switch back; nothing starved or orphaned", async () => {
+    {
+      // Never used: the daily run asks the store nothing.
+      const w = makeWorld();
+      at("2027-01-11T05:30:00Z");
+      assert.deepEqual(await runReviewDailyTasks(w.env, now()), { purged: false, counted: false });
+      assert.equal(w.sequences.use.requests, 0);
+    }
+    {
+      // Used, then switched back to today's request. Old records are still deleted on time, even
+      // though the sequence is off and Google's own figure is not being read.
+      const w = makeWorld();
+      await settings(w, remindersOff());
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      assert.equal((await owner(w, "/engine", { engine: "legacy" }))!.status, 200);
+      assert.ok((await seqOf(w, j.paymentReference!)).seq);
+      at("2027-06-01T12:00:00Z");
+      assert.deepEqual(await runReviewDailyTasks(w.env, now()), { purged: false, counted: false }, "only in the 05:00 hour");
+      at("2027-06-01T04:30:00Z"); // 05:30 UK in summer
+      assert.deepEqual(await runReviewDailyTasks(w.env, now()), { purged: true, counted: false });
+      assert.ok((await seqOf(w, j.paymentReference!)).seq, "kept while it is inside the retention time");
+      at("2028-03-01T05:30:00Z");
+      assert.deepEqual(await runReviewDailyTasks(w.env, now()), { purged: true, counted: false });
+      assert.equal((await seqOf(w, j.paymentReference!)).seq, null, "deleted after the retention time, with the sequence off");
+      assert.deepEqual(await (await publicPost(w, "/review/hit", { t: tokenIn(w.emails[0].html), a: "stop" })).json(), { ok: false }, "and its link token with it");
+    }
+    {
+      // An email was held when the owner switched back to today's request. Its record is still
+      // resolved by the hourly run, not left "outcome unknown" for good.
+      const w = makeWorld();
+      await settings(w, remindersOff());
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      const restore = refuseEmails(w);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      await owner(w, "/engine", { engine: "legacy" });
+      restore();
+      at("2027-01-11T12:20:00Z");
+      await sweep(w);
+      assert.equal(w.emails.length, 0);
+      at("2027-01-11T13:00:00Z");
+      assert.equal((await refreshReviewSequenceStatuses(w.env, w.deps)).updated, 1, "followed up although the sequence is now off");
+      const seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.status, seq.stages[1].status, seq.email ?? null, seq.mobile ?? null], ["ended", "cancelled", null, null], "resolved, and it no longer holds the customer's address or number");
+    }
+    {
+      // Seventy emails are still waiting for delivery news. A newer email whose outcome is unknown
+      // must still be looked up: it is never crowded out.
+      const w = makeWorld();
+      await settings(w, remindersOff());
+      at("2027-01-11T10:00:00Z");
+      const many = Array.from({ length: 70 }, (_, i) => job({ customerEmail: `many${i}@example.com`, customerMobile: `07700 9005${String(i).padStart(2, "0")}` }));
+      for (const j of many) await complete(w, j);
+      at("2027-01-11T10:30:00Z");
+      const last = job({ customerEmail: "newest@example.com", customerMobile: "07700 900599" });
+      await complete(w, last);
+      for (const t of ["2027-01-11T12:00:30Z", "2027-01-11T12:05:30Z", "2027-01-11T12:10:30Z"]) {
+        at(t);
+        await tick(w);
+      }
+      assert.equal(w.emails.length, 70);
+      const restore = refuseEmails(w);
+      at("2027-01-11T12:30:30Z");
+      await tick(w);
+      assert.equal((await seqOf(w, last.paymentReference!)).seq!.stages[1].status, "claimed");
+      restore();
+      at("2027-01-11T12:45:00Z");
+      await sweep(w);
+      assert.equal(w.emails.length, 71, "the Email Centre sent it once the service recovered");
+      at("2027-01-11T13:00:00Z");
+      await refreshReviewSequenceStatuses(w.env, w.deps);
+      assert.equal((await seqOf(w, last.paymentReference!)).seq!.stages[1].status, "sent", "its outcome is recorded");
+    }
+    {
+      // Completed by mistake and reopened; the customer is then put on the do-not-send list; the
+      // journey is completed again. Refused, and the earlier record is still whole and still listed.
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job({ customerEmail: "reopened@example.com", customerMobile: "07700 900470" });
+      await complete(w, j);
+      await stopReviewSequence(w.env, { journeyToken: j.token }, "journey_reopened");
+      await owner(w, "/suppressions", { value: "reopened@example.com", note: "Asked not to be contacted" });
+      at("2027-01-11T11:00:00Z");
+      assert.deepEqual(await complete(w, { ...j, journeyCompletedAt: now().toISOString() }), { started: false, reason: "suppressed" });
+      const { seq } = await seqOf(w, j.paymentReference!);
+      assert.deepEqual([seq!.status, seq!.endReason], ["ended", "journey_reopened"]);
+      const recent = (await (await owner(w, "/recent"))!.json()) as { items: Array<{ id: string }> };
+      assert.ok(recent.items.some((item) => item.id === seq!.id), "still in the owner's list, not orphaned");
+    }
+  });
+
+  await ok("E25 WhatsApp failure news outside the sending hours, and news that arrives early", async () => {
+    {
+      // The reminder is accepted at 19:55 and WhatsApp reports at 20:30 that it could not be
+      // delivered. The email goes instead, but not at night: when the sending hours start.
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T19:55:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-12T09:00:30Z");
+      await tick(w);
+      at("2027-01-14T19:55:30Z");
+      await tick(w);
+      assert.equal(w.whatsapps.length, 1);
+      const sent = w.whatsapps[0];
+      at("2027-01-14T20:30:00Z");
+      await recordReviewWhatsAppStatus(w.env, { id: sent.id, status: "failed", to: sent.to, timestamp: 0 }, { id: sent.id, to: sent.to, timestamp: 0, code: 131026, error: "(#131026) Message undeliverable" }, w.deps);
+      assert.equal(w.emails.length, 1, "nothing is sent at 20:30");
+      let seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.stages[2].status, seq.stages[2].channel, seq.stages[2].dueAt, seq.stages[2].fallbackReason], ["scheduled", "email", "2027-01-15T09:00:00.000Z", "whatsapp_failed"]);
+      at("2027-01-14T23:00:00Z");
+      await tick(w);
+      assert.equal(w.emails.length, 1);
+      at("2027-01-15T09:00:30Z");
+      assert.equal((await tick(w)).sent, 1, "sent by email when the sending hours start");
+      assert.equal(w.emails.length, 2);
+      seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.stages[2].status, seq.stages[2].sentVia, seq.stages[2].fallbackReason], ["sent", "email", "whatsapp_failed"]);
+      at("2027-01-15T09:05:00Z");
+      const report = ((await (await owner(w, "/report?days=30"))!.json()) as Record<string, any>).report;
+      assert.equal(report.emailFallbacks, 1);
+      // A second report about the old WhatsApp message changes nothing.
+      await recordReviewWhatsAppStatus(w.env, { id: sent.id, status: "failed", to: sent.to, timestamp: 0 }, { id: sent.id, to: sent.to, timestamp: 0, code: 131026, error: "(#131026) Message undeliverable" }, w.deps);
+      assert.equal((await seqOf(w, j.paymentReference!)).seq!.stages[2].delivery, "accepted");
+    }
+    {
+      // WhatsApp's failure report overtakes the save of the send it is about. It is kept, and
+      // applied the moment that send is recorded, so the email fallback still happens.
+      const w = makeWorld();
+      await settings(w);
+      at("2027-01-11T09:00:00Z");
+      await showNotice(w);
+      at("2027-01-11T10:00:00Z");
+      const j = job();
+      await complete(w, j);
+      at("2027-01-11T12:00:30Z");
+      await tick(w);
+      at("2027-01-14T10:00:00Z");
+      const early = `wamid.CHECK${w.whatsapps.length + 1}`;
+      await recordReviewWhatsAppStatus(w.env, { id: early, status: "failed", to: "447700900123", timestamp: 0 }, { id: early, to: "447700900123", timestamp: 0, code: 131026, error: "(#131026) Message undeliverable" }, w.deps);
+      at("2027-01-14T10:00:30Z");
+      await tick(w);
+      assert.equal(w.whatsapps[0].id, early, "the send the early report was about");
+      let seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.stages[2].status, seq.stages[2].channel, seq.stages[2].fallbackReason], ["scheduled", "email", "whatsapp_failed"]);
+      at("2027-01-14T10:05:30Z");
+      assert.equal((await tick(w)).sent, 1);
+      assert.equal(w.emails.length, 2, "the reminder went by email instead");
+      seq = (await seqOf(w, j.paymentReference!)).seq!;
+      assert.deepEqual([seq.stages[2].status, seq.stages[2].sentVia], ["sent", "email"]);
+    }
+  });
+
+  await ok("E26 STOP for everyone; opt-outs and \"reviewed\" marks can be undone by the owner", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-01-11T09:00:00Z");
+    await showNotice(w);
+    const optOuts = async () => ((await (await owner(w, "/report?days=30"))!.json()) as Record<string, any>).report.optOuts.total;
+    // A number that has never had a review message replies STOP (to something else). It is honoured
+    // for review requests too, but it is not a review opt-out in the figures, and the review
+    // confirmation is not sent: the assistant answers it as it always has.
+    assert.equal(await handleReviewWhatsAppReply(w.env, "447700900777", "STOP", w.deps), false);
+    assert.equal(w.whatsapps.length, 0);
+    assert.equal(await optOuts(), 0);
+    at("2027-01-11T10:00:00Z");
+    assert.deepEqual(await complete(w, job({ customerEmail: "other@example.com", customerMobile: "07700 900777" })), { started: false, reason: "opted_out" });
+    // STOP on WhatsApp when the only review message so far was an email: the sequence stops (so it
+    // counts), but the review confirmation is still not sent, because no review reminder went there.
+    const j = job();
+    await complete(w, j);
+    at("2027-01-11T12:00:30Z");
+    await tick(w);
+    assert.equal(w.emails.length, 1);
+    assert.equal(await handleReviewWhatsAppReply(w.env, "447700900123", "Stop", w.deps), false);
+    assert.equal(w.whatsapps.length, 0, "no review confirmation: the last review message was an email");
+    assert.equal((await seqOf(w, j.paymentReference!)).seq!.endReason, "opted_out");
+    at("2027-01-11T12:05:00Z");
+    assert.equal(await optOuts(), 1, "it stopped a running sequence, so it is counted");
+
+    // Undoing an opt-out, at the customer's own request.
+    const w2 = makeWorld();
+    await settings(w2, remindersOff());
+    at("2027-02-01T10:00:00Z");
+    const a = job({ customerEmail: "mistake@example.com", customerMobile: "07700 900480" });
+    await complete(w2, a);
+    at("2027-02-01T12:00:30Z");
+    await tick(w2);
+    await publicPost(w2, "/review/hit", { t: tokenIn(w2.emails[0].html), a: "stop" });
+    at("2027-06-01T10:00:00Z");
+    assert.deepEqual(await complete(w2, job({ customerEmail: "mistake@example.com", customerMobile: "07700 900480" })), { started: false, reason: "opted_out" });
+    assert.equal((await owner(w2, "/opt-out/undo", { value: "mistake@example.com" }))!.status, 400, "needs the owner's confirmation");
+    assert.equal((await owner(w2, "/opt-out/undo", { value: "nobody@example.com", confirm: true }))!.status, 404);
+    assert.equal((await owner(w2, "/opt-out/undo", { value: "not an address", confirm: true }))!.status, 400);
+    assert.equal((await owner(w2, "/opt-out/undo", { value: "mistake@example.com", confirm: true }))!.status, 200);
+    at("2027-06-02T10:00:00Z");
+    assert.deepEqual(await complete(w2, job({ customerEmail: "mistake@example.com", customerMobile: "07700 900480" })), { started: true }, "asked again after the undo");
+    // A spam complaint is never undone.
+    at("2027-06-02T12:00:30Z");
+    await tick(w2);
+    await handleResendEmailEvents(signedEvent("email.complained", w2.resendIds.get(w2.emails[w2.emails.length - 1].key)!), w2.env, w2.emailDeps);
+    at("2027-06-02T13:00:00Z");
+    await refreshReviewSequenceStatuses(w2.env, w2.deps);
+    const refusedUndo = await owner(w2, "/opt-out/undo", { value: "mistake@example.com", confirm: true });
+    assert.equal(refusedUndo!.status, 409);
+    assert.match(String(((await refusedUndo!.json()) as { error: string }).error), /spam/);
+
+    // "Mark as reviewed" pressed on the wrong booking: it can be taken back.
+    const w3 = makeWorld();
+    await settings(w3, remindersOff());
+    at("2027-03-01T10:00:00Z");
+    const b = job({ customerEmail: "wrong@example.com", customerMobile: "07700 900481" });
+    await complete(w3, b);
+    let res = await owner(w3, "/booking/reviewed", { paymentReference: b.paymentReference });
+    assert.equal(((await res!.json()) as { sequence: Record<string, any> }).sequence.endReason, "already_reviewed");
+    res = await owner(w3, "/booking/reviewed", { paymentReference: b.paymentReference, undo: true });
+    const undone = ((await res!.json()) as { sequence: Record<string, any> }).sequence;
+    assert.ok(undone.events.some((e: { text: string }) => e.text === "Marked as reviewed by you") && undone.events.some((e: { text: string }) => e.text === "\"Reviewed\" mark removed by you"), "both steps are on the history");
+    at("2027-07-01T10:00:00Z");
+    assert.deepEqual(await complete(w3, job({ customerEmail: "wrong@example.com", customerMobile: "07700 900481" })), { started: true }, "their next booking after the cooldown is asked");
+  });
+
+  await ok("E27 a sequence that could not start is started by the hourly run", async () => {
+    const w = makeWorld();
+    await settings(w, remindersOff());
+    at("2027-01-11T10:00:00Z");
+    const ns = w.env.REVIEW_SEQUENCES as unknown as { get: (id: string) => { fetch: (url: string, init?: RequestInit) => Promise<Response> } };
+    const realGet = ns.get.bind(ns);
+    let failing = true;
+    ns.get = (id: string) => {
+      const stub = realGet(id);
+      return {
+        fetch: async (url: string, init?: RequestInit) => {
+          if (failing && String(url).endsWith("/start")) throw new Error("Durable Object is overloaded");
+          return stub.fetch(url, init);
+        },
+      };
+    };
+    const j = job();
+    assert.deepEqual(await complete(w, j), { started: false, reason: "error" });
+    const note = `${REVIEW_START_RETRY_PREFIX}${j.token}`;
+    assert.ok(w.store.map.has(note), "noted to be tried again");
+    const puts: string[] = [];
+    const realPut = w.store.put.bind(w.store);
+    w.store.put = (async (key: string, value: string) => {
+      puts.push(key);
+      return realPut(key, value);
+    }) as typeof w.store.put;
+    // Still failing an hour later: the note stays, and is not renewed (the tries end after two days).
+    at("2027-01-11T11:00:00Z");
+    await refreshReviewSequenceStatuses(w.env, w.deps);
+    assert.ok(w.store.map.has(note));
+    assert.equal(puts.filter((k) => k === note).length, 0, "not written again");
+    assert.equal((await seqOf(w, j.paymentReference!)).seq, null);
+    // Storage recovers: the next hourly run starts it, in time for the first request.
+    failing = false;
+    at("2027-01-11T11:30:00Z");
+    await refreshReviewSequenceStatuses(w.env, w.deps);
+    assert.ok(!w.store.map.has(note), "the note is cleared");
+    assert.equal((await seqOf(w, j.paymentReference!)).seq?.status, "active");
+    at("2027-01-11T12:00:30Z");
+    assert.equal((await tick(w)).sent, 1);
+    assert.equal(w.emails.length, 1);
+    // A journey that is no longer completed when its turn comes is dropped.
+    const gone = job({ customerEmail: "gone@example.com", customerMobile: "07700 900490" });
+    await saveTrackingJob(w.store as unknown as KVNamespace, { ...gone, journeyStatus: "idle", journeyCompletedAt: undefined });
+    await realPut(`${REVIEW_START_RETRY_PREFIX}${gone.token}`, "1");
+    await refreshReviewSequenceStatuses(w.env, w.deps);
+    assert.ok(!w.store.map.has(`${REVIEW_START_RETRY_PREFIX}${gone.token}`));
+    assert.equal((await seqOf(w, gone.paymentReference!)).seq, null);
+  });
+
+  await ok("E28 Meta: a rejected template and the templates switch; a link visit costs nothing until first use", async () => {
+    {
+      const w = makeWorld({ templateApproved: false });
+      await settings(w);
+      w.state.templateWithMeta = "REJECTED";
+      const res = await owner(w, "/submit-template", { confirm: true });
+      assert.equal(res!.status, 502, "a rejected template is not reported as waiting with Meta");
+      const body = (await res!.json()) as Record<string, any>;
+      assert.equal(body.submit.status, "rejected");
+      assert.match(body.error, /rejected/);
+      assert.equal(w.state.submissions.length, 0, "and the same wording is not sent again");
+    }
+    {
+      // WhatsApp template messages switched off for the whole business: the paid test respects it.
+      const w = makeWorld();
+      await settings(w);
+      (w.env as Record<string, unknown>).WHATSAPP_TEMPLATES_ENABLED = "false";
+      const res = await owner(w, "/test-whatsapp", { confirm: true });
+      assert.equal(res!.status, 409);
+      assert.equal(w.whatsapps.length, 0);
+      assert.equal(((await (await owner(w, ""))!.json()) as Record<string, any>).whatsappTemplatesEnabled, false);
+    }
+    {
+      // Never switched on: a visit with a well-formed (made-up) token asks the store nothing.
+      const w = makeWorld();
+      const res = await publicPost(w, "/review/hit", { t: "ABCDEFGHIJKLMNOPQRSTUVWX" });
+      assert.deepEqual(await res.json(), { ok: true, url: "https://g.page/r/CbzkRdTv-0hNEBM/review" });
+      assert.deepEqual(await (await publicPost(w, "/review/hit", { t: "ABCDEFGHIJKLMNOPQRSTUVWX", a: "stop" })).json(), { ok: false });
+      assert.equal(w.sequences.use.requests, 0);
+    }
+  });
+
+  await ok("E29 settings: stale screens, storage errors, unchanged settings, the website gate", async () => {
+    const w = makeWorld();
+    await settings(w);
+    at("2027-01-11T10:00:00Z");
+    const screen = (await (await owner(w, ""))!.json()) as Record<string, any>;
+    assert.equal(typeof screen.version, "string");
+    // A save with no version (or a made-up one) is refused.
+    assert.equal((await ownerRaw(w, "/settings", { settings: screen.settings }))!.status, 409);
+    assert.equal((await ownerRaw(w, "/settings", { version: "old", settings: screen.settings }))!.status, 409);
+    // Review automation is switched off on another device. This phone still shows it on, and the
+    // owner changes something unrelated and saves: refused, and automation stays off.
+    assert.equal((await owner(w, "/master", { enabled: false }))!.status, 200);
+    const stale = structuredClone(screen.settings);
+    stale.cooldownDays = 30;
+    const refused = await ownerRaw(w, "/settings", { version: screen.version, settings: stale });
+    assert.equal(refused!.status, 409);
+    const refusedBody = (await refused!.json()) as Record<string, any>;
+    assert.deepEqual([refusedBody.stale, refusedBody.ok, refusedBody.masterEnabled, refusedBody.settings.cooldownDays], [true, false, false, 90], "nothing saved, and the answer carries the settings as they really are");
+    assert.match(refusedBody.error, /changed somewhere else/);
+    // With the fresh screen the same change saves.
+    const saved = await ownerRaw(w, "/settings", { version: refusedBody.version, settings: stale });
+    assert.equal(saved!.status, 200);
+    const after = (await saved!.json()) as Record<string, any>;
+    assert.deepEqual([after.settings.cooldownDays, after.masterEnabled], [30, false], "the unrelated change is saved and automation is still off");
+    assert.notEqual(after.version, refusedBody.version, "and the version moves on");
+    // The initial delay and the review link live with the existing Post-journey settings. A save
+    // that does not change them does not rewrite those settings.
+    const writes: string[] = [];
+    const realPut = w.store.put.bind(w.store);
+    w.store.put = (async (key: string, value: string) => {
+      writes.push(key);
+      return realPut(key, value);
+    }) as typeof w.store.put;
+    const unchanged = structuredClone(after.settings);
+    unchanged.sendUntil = "19:00";
+    assert.equal((await ownerRaw(w, "/settings", { version: after.version, settings: unchanged, reviewUrl: after.reviewUrl }))!.status, 200);
+    assert.deepEqual(writes, ["review:sequence:settings"], "only the sequence settings were written");
+    writes.length = 0;
+    const view2 = (await (await owner(w, ""))!.json()) as Record<string, any>;
+    const slower = structuredClone(view2.settings);
+    slower.stages[1].delayHours = 3;
+    assert.equal((await ownerRaw(w, "/settings", { version: view2.version, settings: slower }))!.status, 200);
+    assert.ok(writes.some((k) => k !== "review:sequence:settings"), "a changed delay is saved where the delay has always been kept");
+    w.store.put = realPut as typeof w.store.put;
+    // Storage cannot be read for a moment while a save, the engine switch or a restore is made:
+    // nothing is written, and the sequence is not silently switched off.
+    const realGet = w.store.get.bind(w.store);
+    let failNext = 0;
+    w.store.get = (async (key: string, type?: string) => {
+      if (key === "review:sequence:settings" && failNext > 0) {
+        failNext -= 1;
+        throw new Error("KV GET failed: 503");
+      }
+      return realGet(key, type);
+    }) as typeof w.store.get;
+    const view3 = (await (await owner(w, ""))!.json()) as Record<string, any>;
+    for (const act of [() => ownerRaw(w, "/settings", { version: view3.version, settings: view3.settings }), () => ownerRaw(w, "/restore-defaults", {}), () => ownerRaw(w, "/engine", { engine: "legacy" })]) {
+      failNext = 1;
+      const res = await act();
+      assert.equal(res!.status, 500);
+      assert.match(String(((await res!.json()) as { error: string }).error), /Nothing was changed/);
+      failNext = 0;
+      forgetReviewSettingsMemo();
+      assert.equal(await reviewSequenceEngineOn(w.env), true, "the sequence is still on");
+    }
+    w.store.get = realGet as typeof w.store.get;
+
+    // The booking-form line. Until the website itself shows it, it cannot be switched on, the public
+    // answer says it is off, and nothing sent to the record route is kept.
+    const off = makeWorld({ noticeOnWebsite: false });
+    await settings(off, { bookingNotice: { enabled: false, since: null } });
+    const offView = (await (await owner(off, ""))!.json()) as Record<string, any>;
+    assert.equal(offView.bookingNoticeOnWebsite, false);
+    const wantOn = structuredClone(offView.settings);
+    wantOn.bookingNotice = { enabled: true };
+    const gate = await owner(off, "/settings", { settings: wantOn });
+    assert.equal(gate!.status, 409);
+    assert.match(String(((await gate!.json()) as { error: string }).error), /not on the website yet/);
+    // Even if a saved setting says on (an older save), the website gate still decides.
+    await settings(off, { bookingNotice: { enabled: true, since: "2027-01-01T00:00:00.000Z" } });
+    const config = await handleReviewSequenceRequest(new Request("https://worker.example/review/config"), off.env, null, off.deps);
+    assert.equal(((await config!.json()) as { notice: boolean }).notice, false);
+    const before = off.sequences.use.requests;
+    assert.deepEqual(await (await publicPost(off, "/review/notice", { email: "someone@example.com", mobile: "07700 900491", noThanks: true })).json(), { ok: true, recorded: false });
+    assert.equal(off.sequences.use.requests, before, "nothing reaches the store");
+    // Reminders need the line, so with it off a sequence plans the first request only.
+    at("2027-02-01T10:00:00Z");
+    const j = job({ customerEmail: "someone@example.com", customerMobile: "07700 900491" });
+    await complete(off, j);
+    const planned = (await seqOf(off, j.paymentReference!)).seq!;
+    assert.deepEqual([planned.noticeShown, ...statuses(planned), planned.stages[2].skipReason], [false, "scheduled", "off", "off", "no_notice"]);
   });
 
   console.log(`All review sequence engine checks passed (${passed}).`);

@@ -40,6 +40,7 @@ import {
   reviewContactKeys,
   reviewEmailWordingProblems,
   reviewLinkUrl,
+  fillReviewFirstName,
   reviewMessageParagraphs,
   reviewWordingProblems,
   summariseReviewSequences,
@@ -318,7 +319,15 @@ async function main() {
     for (const n of REVIEW_STAGE_NUMBERS) assert.deepEqual(reviewEmailWordingProblems(d.wording.email[n]), {}, `default email ${n} passes`);
     assert.deepEqual(reviewWordingProblems(REVIEW_REMINDER_BODY.replace("{{1}}", "{First Name}")), []);
     const bad = [
-      "⭐ Leave a Google Review",
+      // A row of stars, or any wording that names five of them.
+      "⭐⭐⭐⭐⭐ Leave a Google Review",
+      "⭐ Leave a review ⭐",
+      "★★★★★",
+      "We'd love a 5* review",
+      "a five  stars review please",
+      "5 ⭐ if you can",
+      "5 out of 5 would be lovely",
+      "An excellent review helps us",
       "We'd love a 5 star review",
       "a five-star rating would mean the world",
       "Please leave us a positive review",
@@ -327,16 +336,41 @@ async function main() {
       "Get a £5 discount when you review us",
       "Review us to be entered into a prize draw",
       "a free journey in return for a review",
+      "Leave a review and win an iPad",
+      "Review us for a free coffee",
+      "There's a gift waiting when you review us",
+      "Our giveaway is open to reviewers",
+      "A complimentary upgrade for every review",
       "Leave your review at https://example.com/review",
       "Visit www.example.com",
+      "Review us at g.page/r/abc123",
+      "Tap bit.ly/3xyz to review",
+      "find us on example.page",
       "Hi {Surname}",
       "Hi {First Name",
     ];
     for (const text of bad) assert.ok(reviewWordingProblems(text).length > 0, `refused: ${text}`);
-    const fine = ["Feel free to tell us how we did.", "We'd really appreciate an honest Google review.", "Hi {First Name},", "Thank you for supporting a local business 💚"];
+    const fine = [
+      "Feel free to tell us how we did.",
+      "If you have a free minute, we'd love to hear from you.",
+      "We'd really appreciate an honest Google review.",
+      "Hi {First Name},",
+      "Thank you for supporting a local business 💚",
+      // One star symbol on its own is decoration (the owner's own button wording). It asks for nothing.
+      "⭐ Leave a Google Review",
+      "It was no trouble at all, e.g. at short notice.",
+      "Thank you for travelling with us.Tell us how it went.",
+    ];
     for (const text of fine) assert.deepEqual(reviewWordingProblems(text), [], `allowed: ${text}`);
     assert.ok(reviewEmailWordingProblems({ ...d.wording.email[1], subject: "" }).subject?.[0].includes("empty"));
     assert.ok(reviewEmailWordingProblems({ ...d.wording.email[1], button: "Leave a\nreview" }).button);
+    assert.ok(reviewEmailWordingProblems({ ...d.wording.email[1], button: "{First Name}, leave a review" }).button, "no first name in the button");
+    assert.deepEqual(reviewEmailWordingProblems({ ...d.wording.email[1], subject: "Thank you, {First Name}", heading: "{First Name}, how was it?", closing: "Thanks again, {First Name}." }), {}, "the first name works in the subject, heading and closing");
+    // A first name is placed as it is: nothing in it is read as a replacement pattern.
+    for (const name of ["$&", "$'", "$`", "$1", "A$$B"]) {
+      assert.deepEqual(reviewMessageParagraphs("Hi {First Name}, thank you.", name), [`Hi ${name}, thank you.`], `first name ${name}`);
+      assert.equal(fillReviewFirstName("Thanks, {First Name}", name), `Thanks, ${name}`);
+    }
     assert.deepEqual(reviewMessageParagraphs("Hi {First Name},\n\nThank you\nfor travelling.", "Sarah"), ["Hi Sarah,", "Thank you for travelling."]);
     assert.deepEqual(reviewMessageParagraphs("Hi {First Name},", ""), ["Hi there,"]);
     assert.equal(reviewLinkUrl("https://www.example.co.uk/", "abc"), "https://www.example.co.uk/review/?t=abc");
@@ -398,7 +432,9 @@ async function main() {
     assert.ok(errorsFor((b) => (b.cooldownDays = 1.5)).some((e) => e.includes("cooldown")));
     assert.ok(errorsFor((b) => (b.whatsappCostGbp = 5)).some((e) => e.includes("WhatsApp cost")));
     assert.ok(errorsFor((b) => delete b.bookingNotice).some((e) => e.includes("Booking-form line")));
-    assert.ok(errorsFor((b) => (b.wording.email[1].button = "⭐ Leave a Google Review")).some((e) => e.includes("star rating")));
+    // The owner's own button wording, with its single star, can be saved. A row of stars cannot.
+    assert.deepEqual(errorsFor((b) => (b.wording.email[1].button = "⭐ Leave a Google Review")), []);
+    assert.ok(errorsFor((b) => (b.wording.email[1].button = "⭐⭐⭐⭐⭐ Leave a Review")).some((e) => e.includes("star rating")));
     assert.ok(errorsFor((b) => (b.wording.email[3].message = "Review us for 10% off")).some((e) => e.includes("reward")));
     // A blank or missing number is an error. It is never quietly saved as zero.
     assert.ok(errorsFor((b) => delete b.cooldownDays).some((e) => e.includes("cooldown")));
