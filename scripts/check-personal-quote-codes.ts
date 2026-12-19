@@ -396,7 +396,7 @@ check("L4b. WhatsApp message says personal quote (not private quote)", () => {
   assert.doesNotMatch(message, /private quote/i);
   assert.match(
     message,
-    /^Hi Justine, here is your personal quote from My Airport Taxi NI for your airport transfer\. Your agreed fixed price is £50\.00\. You can review the journey and pay securely here: https:\/\/www\.myairporttaxini\.co\.uk\/personal-quote\/\?t=abc$/,
+    /^Hi Jordan, here is your personal quote from My Airport Taxi NI for your airport transfer\. Your agreed fixed price is £50\.00\. You can review the journey and pay securely here: https:\/\/www\.myairporttaxini\.co\.uk\/personal-quote\/\?t=abc$/,
   );
   // Customer-facing UI / page title must also use personal quote wording.
   assert.match(read("src/app/personal-quote/page.tsx"), /Your personal quote/);
