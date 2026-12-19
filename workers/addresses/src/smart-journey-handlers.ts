@@ -318,6 +318,8 @@ async function syncLedgerAfterJourneyChange(env: SmartJourneyEnv, now: Date, cha
     }
   } catch (error) {
     console.warn(`[smart-journey] ledger sync: ${error instanceof Error ? error.message : error}`);
+    // The journey is saved; its protection is retried automatically before the next checkout (18 Dec 2026).
+    await env.TRACKING_STORE?.put("reservations:manual-sync-retry", new Date(now).toISOString(), { expirationTtl: 14 * 86_400 }).catch(() => undefined);
   }
 }
 

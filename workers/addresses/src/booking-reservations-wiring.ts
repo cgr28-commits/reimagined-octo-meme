@@ -765,9 +765,37 @@ export async function markForReconcile(env: StoreEnv, paymentReference: string):
  * unreachable): when enforced, the caller then refuses, so a new booking can never take a time an owner edit
  * moved a booking into during an outage.
  */
+/** Set when a change to the owner's journeys was saved but its ledger sync failed (18 Dec 2026). */
+export const MANUAL_SYNC_RETRY_KEY = "reservations:manual-sync-retry";
+
+/**
+ * A journey change whose ledger sync failed is synced again here, from the journeys in the ledger and their
+ * version (so it can never undo a newer sync). Runs with the pending pass before every checkout and amendment.
+ * True when nothing was waiting or the retry succeeded. Never throws.
+ */
+export async function retryManualSync(env: StoreEnv, nowMs = Date.now(), log: Log = defaultLog): Promise<boolean> {
+  const store = env.TRACKING_STORE;
+  if (!store || !env.BOOKING_RESERVATIONS || reservationsMode(env) === "off") return true;
+  try {
+    if (!(await store.get(MANUAL_SYNC_RETRY_KEY))) return true;
+    const doc = await readManualJourneys(env);
+    if (!doc.fromLedger) return false; // never sync from a copy that could be out of date
+    const { expandManualJourneys, addDays } = await import("../shared/smart-journey-records");
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(nowMs));
+    await syncManualJourneys(env, expandManualJourneys(doc.items, addDays(today, -1), addDays(today, 61)), nowMs, log, doc.version);
+    await store.delete(MANUAL_SYNC_RETRY_KEY);
+    log(`owner journeys: an earlier failed ledger sync was retried and succeeded (version ${doc.version})`);
+    return true;
+  } catch (error) {
+    log(`owner journeys: retry of a failed ledger sync failed again: ${error instanceof Error ? error.message : error}`);
+    return false;
+  }
+}
+
 export async function reconcilePending(env: StoreEnv, nowMs = Date.now(), log: Log = defaultLog): Promise<boolean> {
   const store = env.TRACKING_STORE;
   if (!store || reservationsMode(env) === "off") return true;
+  await retryManualSync(env, nowMs, log);
   let keys: string[] = [];
   try {
     keys = (await store.list({ prefix: RECONCILE_PREFIX, limit: 20 })).keys.map((k) => k.name);

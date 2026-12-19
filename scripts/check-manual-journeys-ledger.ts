@@ -262,6 +262,35 @@ async function main() {
     ok("first use takes over the existing journeys and version from KV; the KV copy follows each change; with the ledger unreachable a change is refused (503) and nothing is written, reading falls back to the copy, and no sync is made from it; a ledger that never answers holds no reader up (copy after 2.5 s) and a change it does not confirm within 8 s is reported as not confirmed");
   }
 
+  // ── 6. A journey saved but its ledger sync failed: retried automatically before the next checkout ──
+  {
+    const { ledger, kv, at, call, claims } = setUp();
+    let failSync = false;
+    const flaky = {
+      idFromName: (n: string) => ledger.ns.idFromName(n),
+      get: (id: unknown) => {
+        const stub = ledger.ns.get(id as never);
+        return {
+          fetch: async (url: string, init: RequestInit) => {
+            if (failSync && JSON.parse(String(init.body ?? "{}")).op === "manual_sync") return new Response("unavailable", { status: 503 });
+            return stub.fetch(url, init);
+          },
+        };
+      },
+    };
+    const env = { ...at(), BOOKING_RESERVATIONS: flaky };
+    failSync = true;
+    assert.equal((await call(env, "POST", "/owner/smart-journey/journeys", job("Saved, sync failed", 9, "07:00"))).status, 201, "the journey itself is saved");
+    assert.equal((await claims()).length, 0, "its protection could not be recorded");
+    assert.ok(kv.backing.has("reservations:manual-sync-retry"), "and a retry is marked");
+    failSync = false;
+    const { reconcilePending } = await import("../workers/addresses/src/booking-reservations-wiring");
+    assert.equal(await reconcilePending(env as never, Date.now(), () => undefined), true, "the pass before the next checkout retries it");
+    assert.equal((await claims()).length, 1, "the journey is now protected");
+    assert.ok(!kv.backing.has("reservations:manual-sync-retry"), "the retry mark is cleared");
+    ok("a journey saved while its ledger sync failed is marked, and the pass that runs before every checkout retries the sync from the ledger's journeys and version, protecting it");
+  }
+
   console.log(`\nAll ${passed} owner-journey checks passed. Fictional journeys only; no network.`);
 }
 
