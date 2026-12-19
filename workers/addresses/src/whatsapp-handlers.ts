@@ -20,6 +20,8 @@
  * and the owner gets an email.
  */
 
+import { sendWhatsAppQuoteCard, whatsAppQuoteCardEnabledFor } from "../shared/whatsapp-quote-card-send";
+import type { QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
 import { recordWhatsAppOptOutMessage } from "./tap-wifi-invite";
 import { handleReviewWhatsAppReply, recordReviewWhatsAppStatus } from "./review-sequence";
 import { emailCentreDeps } from "./email-centre-wiring";
@@ -83,6 +85,7 @@ import {
   type WhatsAppConversation,
   type WhatsAppJourneyLeg,
   type WhatsAppQuoteDraft,
+  shortNoticeNote,
 } from "../shared/whatsapp-quote-bot";
 import { quoteNeedsScheduleUpFront } from "../shared/owner-pricing-config";
 import { getOwnerPricingSettings } from "./owner-pricing-store";
@@ -191,6 +194,10 @@ export type WhatsAppEnv = WhatsAppCloudEnv & WorkerEmailEnv & {
   PROMO_HASH_SECRET?: string;
   /** "false" stops the assistant sending promo codes on request. */
   WHATSAPP_PROMO_ENABLED?: string;
+  /** Quotation picture with a Book now button: unset or "off" (default), "test" (listed numbers only) or "on". */
+  WHATSAPP_QUOTE_CARD?: string;
+  /** Comma-separated numbers that get the picture quotation while WHATSAPP_QUOTE_CARD is "test". */
+  WHATSAPP_QUOTE_CARD_TEST_NUMBERS?: string;
   TRACKING_STORE?: KVNamespace;
   SITE_ORIGIN?: string;
   GOOGLE_PLACES_API_KEY?: string;
@@ -642,7 +649,14 @@ export function whatsAppRunnerName(payload: unknown): string {
   return parsed.messages[0]?.from || parsed.echoes[0]?.to || parsed.failures[0]?.to || "other";
 }
 
-export async function processWhatsAppWebhook(payload: unknown, env: WhatsAppEnv): Promise<void> {
+/** Where the work is running. The reply runner has a long processing allowance; the webhook's own request may not. */
+export type WhatsAppProcessOptions = { insideReplyRunner?: boolean };
+
+export async function processWhatsAppWebhook(
+  payload: unknown,
+  env: WhatsAppEnv,
+  options: WhatsAppProcessOptions = {},
+): Promise<void> {
   const store = env.TRACKING_STORE;
   if (!store) return;
   // Replies can run in the reply runner (its own Worker instance): load the morning start here too.
@@ -679,7 +693,7 @@ export async function processWhatsAppWebhook(payload: unknown, env: WhatsAppEnv)
   }
 
   for (const message of messages) {
-    await handleInboundMessage(message, env, store);
+    await handleInboundMessage(message, env, store, options);
   }
 }
 
@@ -887,6 +901,7 @@ async function handleInboundMessage(
   message: WhatsAppInboundMessage,
   env: WhatsAppEnv,
   store: KVNamespace,
+  options: WhatsAppProcessOptions = {},
 ): Promise<void> {
   if (await store.get(messageKey(message.id))) return;
   await store.put(messageKey(message.id), "1", { expirationTtl: DEDUPE_TTL_SECONDS });
@@ -1202,6 +1217,8 @@ async function handleInboundMessage(
   let text = decision.reply;
   let buttons: WhatsAppReplyButton[] | undefined = decision.buttons;
   let quoteBanner = false;
+  /** Set when this reply is a priced quotation that may go as the picture message instead. */
+  let quoteCard: (QuoteCardMessageInput & { bookingUrl: string; picture: boolean }) | undefined;
   // Only set when asking for a journey detail; the quote/discount/handoff paths never carry one.
   let list: WhatsAppReplyList | undefined = decision.list;
 
@@ -1443,6 +1460,18 @@ async function handleInboundMessage(
         });
         buttons = WHATSAPP_QUOTED_BUTTONS;
         quoteBanner = true;
+        if (!availability.requestOnly && whatsAppQuoteCardEnabledFor(env, phone)) {
+          const cardLinkHours = whatsAppQuoteLinkHours(conversation.draft);
+          quoteCard = {
+            amountLabel: priced.record.quotedAmountLabel,
+            journey: pricedJourney,
+            linkHours: cardLinkHours,
+            notes: [shortNoticeNote(cardLinkHours)],
+            bookingUrl: priced.bookingUrl,
+            // The personal picture is drawn only inside the reply runner; elsewhere the brand banner is used.
+            picture: options.insideReplyRunner === true,
+          };
+        }
         logEvent("whatsapp_quote_sent", phone, {
           idSuffix: priced.record.id.slice(-6),
           quotedAmount: priced.record.quotedAmount,
@@ -1486,6 +1515,32 @@ async function handleInboundMessage(
   await store.put(conversationKey(phone), JSON.stringify(conversation), {
     expirationTtl: CONVERSATION_TTL_SECONDS,
   });
+  if (text && quoteCard) {
+    // One quotation, one message: the picture message, or (only when WhatsApp refused it) the ordinary one.
+    const card = await sendWhatsAppQuoteCard(env, phone, { ...quoteCard, staticBannerUrl: WHATSAPP_BRAND_HEADER_URL });
+    logEvent("whatsapp_quote_card", phone, {
+      sent: card.sent,
+      header: card.header,
+      renderMs: card.renderMs,
+      uploadMs: card.uploadMs,
+      pictureBytes: card.pictureBytes,
+      pictureError: card.pictureError,
+      error: card.error,
+    });
+    if (card.sent) {
+      await recordDiag(store, { lastReplyOkAt: nowIso() });
+      await appendWhatsAppChat(store, phone, {
+        from: "assistant",
+        text: `${card.body}\n[${card.header === "picture" ? "Quotation picture" : "Banner"} | Button: Book now]`,
+      });
+      return;
+    }
+    if (!card.safeToFallBack) {
+      // No answer from WhatsApp: it may have arrived, so nothing else is sent.
+      await appendWhatsAppChat(store, phone, { from: "assistant", text: card.body, failed: true });
+      return;
+    }
+  }
   if (text) await reply(env, phone, text, buttons, list, quoteBanner ? WHATSAPP_BRAND_HEADER_URL : undefined);
 }
 

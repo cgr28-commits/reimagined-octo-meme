@@ -1228,7 +1228,7 @@ export function isWhatsAppSendQuoteMessage(text: string): boolean {
   return /^\s*hi,?\s+please send me this quote\b/i.test(text);
 }
 
-function shortNoticeNote(linkHours?: number): string {
+export function shortNoticeNote(linkHours?: number): string {
   return linkHours === WHATSAPP_SHORT_NOTICE_LINK_HOURS
     ? `⏳ Your pickup is less than 24 hours away and availability changes quickly, so this price is held for ${linkValidityLabel(linkHours)}.\n\n`
     : "";
