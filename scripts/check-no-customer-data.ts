@@ -44,13 +44,13 @@ const bookingRef = join("MAT", "-", "48", "17");
 const paymentRef = join("TAA", "A6", "PZ", "MB", "A7");
 
 check("phone numbers that are not plainly fictional are stopped", () => {
-  for (const value of [mobile, mobileIntl, whatsappId, landline, irishMobile]) {
+  for (const value of [mobile, mobileIntl, whatsappId, landline, irishMobile, join("+44 (0)", mobile.slice(1))]) {
     assert.deepEqual(rules(`customerMobile: "${value}"`), ["phone"], value.slice(0, 5));
   }
 });
 
 check("fictional and business phone numbers pass", () => {
-  for (const value of ["07700 900123", "+44 7700 900456", "447700900101", "07549 815538", "028 9602 2952", "0333 057 0487", "07000000000", "07123456789", join("028 9649 ", "6123")]) {
+  for (const value of ["07700 900123", "+44 7700 900456", "+44 (0)7700 900123", "447700900101", "07549 815538", "028 9602 2952", "0333 057 0487", "07000000000", "07123456789", join("028 9649 ", "6123")]) {
     assert.deepEqual(rules(`mobile: "${value}"`), [], value);
   }
 });
@@ -62,6 +62,10 @@ check("personal email addresses are stopped; example, business and placeholder o
     assert.deepEqual(rules(`email: "${value}"`), [], value);
   }
   assert.deepEqual(rules('src="/images/logo@2x.png"'), []);
+  // A web address written with sign-in details is not an email address; one carried in a query still is.
+  assert.deepEqual(rules('const bad = "https://user:pw@g.page/r/abc/review";'), []);
+  assert.deepEqual(rules(`fetch("https://example.com/find?email=${personalEmail}")`), ["email"]);
+  assert.deepEqual(rules(`href="mailto:${personalEmail}"`), ["email"]);
   assert.deepEqual(rules('import x from "@types/node"'), []);
 });
 

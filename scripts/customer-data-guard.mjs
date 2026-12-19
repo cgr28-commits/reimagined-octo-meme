@@ -68,8 +68,9 @@ export function loadAllowlist(file = ALLOWLIST_PATH) {
 
 function digitsOf(value) {
   let digits = String(value).replace(/\D/g, "");
-  if (digits.startsWith("44")) digits = `0${digits.slice(2)}`;
-  if (digits.startsWith("353")) digits = `0${digits.slice(3)}`;
+  // "+44 (0)7700 900123" carries both the country code and the trunk zero: read it as 07700 900123.
+  if (digits.startsWith("44")) digits = `0${digits.slice(digits.startsWith("440") ? 3 : 2)}`;
+  if (digits.startsWith("353")) digits = `0${digits.slice(digits.startsWith("3530") ? 4 : 3)}`;
   return digits;
 }
 
@@ -102,6 +103,8 @@ export function scanLine(line, allow) {
     const address = match[0].toLowerCase();
     const [local, domain] = [address.slice(0, address.lastIndexOf("@")), address.slice(address.lastIndexOf("@") + 1)];
     if (ASSET_EXTENSION.test(address) || /^\d/.test(domain)) continue;
+    // "https://user:pw@host/path" is a web address written with sign-in details, not an email address.
+    if (/[a-z][a-z0-9+.-]*:\/\/[^\s/@"'`<>]*$/i.test(line.slice(0, match.index))) continue;
     if (SAFE_EMAIL_DOMAIN.test(domain) || allow.emails.has(address) || allow.emailDomains.has(domain)) continue;
     if (CONSUMER_EMAIL_DOMAIN.test(domain) && FICTIONAL_LOCAL_PART.test(local)) continue;
     if (!CONSUMER_EMAIL_DOMAIN.test(domain) && /^(x|y|a|b|acme|company|bf|else)\.(com|co|co\.uk|con)$/.test(domain)) continue;
