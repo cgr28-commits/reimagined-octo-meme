@@ -330,6 +330,9 @@ async function main() {
     assert.match(worker, /const reviewNoticeChoice = \(body\.booking as Record<string, unknown> \| undefined\)\?\.reviewNotice;/, "read from the checkout's booking");
     assert.equal(worker.split("await recordBookingReviewNotice(").length - 1, 2, "recorded on the checkout and on the booking request");
     assert.match(worker, /retryQueuedBookingReviewNotices\(env\)/, "queued choices retried hourly");
+    // The classic bookings card says why a request was deliberately not sent, instead of "Failed".
+    assert.match(read("src/components/OwnerPaidBookingsPanel.tsx"), /if \(status === "failed" && lastError\?\.startsWith\("Not sent:"\)\) return lastError;/);
+    assert.match(read("workers/addresses/src/review-request-handlers.ts"), /REVIEW_OPTED_OUT_NOTE = "Not sent:/);
     // Every page with the Terms tick box has the line too.
     for (const rel of ["src/components/QuoteCard.tsx", "src/components/TourBookingForm.tsx", "src/app/book-quote/BookQuoteCustomerClient.tsx", "src/app/personal-quote/PersonalQuoteCustomerClient.tsx"]) {
       assert.ok(read(rel).includes("<ReviewRequestNotice />") && read(rel).includes("<BookingTermsConsent"), rel);

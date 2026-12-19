@@ -78,7 +78,7 @@ import { EmailIndex } from "../workers/addresses/src/email-index-do";
 import { handleResendEmailEvents, runEmailCentreSweep, sendCentralEmail, type EmailCentreDeps } from "../workers/addresses/src/email-centre";
 import { emailStillRelevant } from "../workers/addresses/src/email-centre-wiring";
 import { unsubscribeMarketingEmail } from "../workers/addresses/src/marketing-store";
-import { REVIEW_STOPPED_NOTE, handleReviewRequestSendRequest, processDueReviewRequests } from "../workers/addresses/src/review-request-handlers";
+import { REVIEW_OPTED_OUT_NOTE, REVIEW_STOPPED_NOTE, handleReviewRequestSendRequest, processDueReviewRequests } from "../workers/addresses/src/review-request-handlers";
 import { ReviewSequences } from "../workers/addresses/src/review-sequence-do";
 import {
   REVIEW_NOTICE_RETRY_PREFIX,
@@ -3162,6 +3162,28 @@ async function main() {
         await ownerNow(w, "/master", { enabled: true });
         assert.equal((await processDueReviewRequests(env)).sent, 0);
         assert.equal(customerEmailsTo("undated@example.com"), 0, "dated by when its request was first scheduled, which was before the stop");
+      }
+      // --- M. (Owner, 19 Dec 2026) "No thanks" sent inside a booking, in today's single-request mode:
+      //        no review email, no review WhatsApp, the booking says why, and the button refuses too. ---
+      {
+        legacyEmails.length = 0;
+        const w = makeWorld({ liveTypes: "" });
+        const env = useWorld(w);
+        assert.equal(await recordBookingReviewNotice(w.env, { email: "nothanks-today@example.com", mobile: "07700 900961", notice: "no_thanks" }), "recorded");
+        const j = await completedAndDue(w, env, { customerEmail: "nothanks-today@example.com", customerMobile: "07700 900961" });
+        await completedAndDue(w, env, { customerEmail: "asked-today@example.com", customerMobile: "07700 900962" });
+        const run = await processDueReviewRequests(env);
+        assert.equal(run.sent, 1, JSON.stringify(run));
+        assert.equal(customerEmailsTo("nothanks-today@example.com"), 0, "no review email");
+        assert.equal(w.whatsapps.filter((m) => m.to === "447700900961").length, 0, "no review WhatsApp");
+        assert.equal(customerEmailsTo("asked-today@example.com"), 1, "everyone else as today");
+        const after = (await getTrackingJob(kv(w), j.token))!;
+        assert.equal(after.reviewRequestLastError, REVIEW_OPTED_OUT_NOTE, "the booking says why, for the dashboard");
+        assert.ok(after.reviewRequestFailedAt && !after.reviewRequestSentAt);
+        assert.equal((await processDueReviewRequests(env)).sent, 0, "and later runs send nothing either");
+        const byHand = await manualSend(env, j.token);
+        assert.equal(byHand.status, 400, "the Send review request button refuses");
+        assert.equal(customerEmailsTo("nothanks-today@example.com"), 0);
       }
       // --- I. (Third review, follow-up) Other things that can happen to a booking during the same
       //        run: it is reopened (by the real reopen), its status moves on, it is completed again,
