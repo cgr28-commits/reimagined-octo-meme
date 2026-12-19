@@ -134,14 +134,14 @@ assert.deepEqual(labelled.missingMandatoryForQuote, []);
 console.log("=== Saul Rd structured WhatsApp regression (BFS → BT30, no flight) ===");
 const SAUL_MSG = `*Trip Type:* One-way
 *Pickup Address:* Belfast International Airport
-*Drop-off Address:* 43 Saul Rd, Downpatrick BT30 6PA
+*Drop-off Address:* 430 Saul Rd, Downpatrick BT30 6PA
 *Date:* 29th August
 *Time:* 10:00 am
 *Passengers:* 4
 *Suitcases:* 4`;
 const saul = parseQuickQuoteMessage(SAUL_MSG, fixedNow);
 assert.equal(saul.pickupAddress.value, "Belfast International Airport");
-assert.equal(saul.dropoffAddress.value, "43 Saul Rd, Downpatrick BT30 6PA");
+assert.equal(saul.dropoffAddress.value, "430 Saul Rd, Downpatrick BT30 6PA");
 assert.equal(saul.passengers.value, 4);
 assert.equal(saul.suitcases.value, 4);
 assert.equal(countFieldValue(saul.passengers.value), "4");
@@ -358,9 +358,9 @@ assert.match(addressInput, /autoConfirmExact/);
 
 console.log("=== High-confidence address match helper ===");
 assert.equal(
-  isHighConfidenceAddressMatch("43 Saul Rd, Downpatrick BT30 6PA", {
-    description: "43 Saul Road, Downpatrick BT30 6PA, UK",
-    mainText: "43 Saul Road",
+  isHighConfidenceAddressMatch("430 Saul Rd, Downpatrick BT30 6PA", {
+    description: "430 Saul Road, Downpatrick BT30 6PA, UK",
+    mainText: "430 Saul Road",
     secondaryText: "Downpatrick BT30 6PA, UK",
   }),
   true,

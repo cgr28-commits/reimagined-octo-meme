@@ -118,10 +118,10 @@ console.log("\n=== 2. Upcoming Jobs matrix ===");
   );
   assert.equal(isCompletedWorkBooking(completedReal), true, "completed real → History");
 
-  // Pamela Brown–class: return booking fully done but stale allLegsCompleted:false
+  // Jordan Sample–class: return booking fully done but stale allLegsCompleted:false
   // and nextUnfinishedLegDate still set to the return date.
   const pamelaBrown = {
-    customerName: "Pamela Brown",
+    customerName: "Jordan Sample",
     status: "confirmed",
     tripDate: "2026-08-08",
     tripTime: "12:15",
@@ -135,23 +135,23 @@ console.log("\n=== 2. Upcoming Jobs matrix ===");
     nextUnfinishedLegDate: "2026-08-19",
     nextUnfinishedLegTime: "02:35",
     journeyCompletedAt: "2026-08-19T03:10:00.000Z",
-    paymentReference: "TAA-PAMELA-BROWN",
+    paymentReference: "TAA-JORDAN-SAMPLE",
   };
   assert.equal(
     isUpcomingWorkBooking(pamelaBrown, today),
     false,
-    "Pamela Brown completed return → not Upcoming",
+    "Jordan Sample completed return → not Upcoming",
   );
   assert.equal(
     isCompletedWorkBooking(pamelaBrown),
     true,
-    "Pamela Brown completed return → History only",
+    "Jordan Sample completed return → History only",
   );
 
   // Real-world variant: return tracking job missing → returnJourneyStatus undefined,
   // stale nextUnfinishedLegDate, allLegsCompleted false, but journey completed + return day past.
   const pamelaMissingReturnStatus = {
-    customerName: "Pamela Brown",
+    customerName: "Jordan Sample",
     status: "confirmed",
     tripDate: "2026-08-08",
     tripTime: "12:15",
@@ -165,7 +165,7 @@ console.log("\n=== 2. Upcoming Jobs matrix ===");
     nextUnfinishedLegDate: "2026-08-19",
     nextUnfinishedLegTime: "02:35",
     journeyCompletedAt: "2026-08-19T03:10:00.000Z",
-    paymentReference: "TAA-PAMELA-BROWN-2",
+    paymentReference: "TAA-JORDAN-SAMPLE-2",
   };
   assert.equal(
     isUpcomingWorkBooking(pamelaMissingReturnStatus, today),
@@ -181,7 +181,7 @@ console.log("\n=== 2. Upcoming Jobs matrix ===");
   const handlers = read("workers/addresses/src/paid-booking-handlers.ts");
   assert.match(
     handlers,
-    /Pamela Brown|returnDayPast|resolvedAllLegsCompleted/,
+    /Jordan Sample|returnDayPast|resolvedAllLegsCompleted/,
     "API enrichment repairs past completed returns with missing return status",
   );
 

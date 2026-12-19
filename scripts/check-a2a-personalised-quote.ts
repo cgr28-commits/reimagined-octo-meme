@@ -169,7 +169,7 @@ console.log("\n=== Counter-offer detection + email wording ===");
     customerEmail: "test@example.com",
     mobileNumber: "07123456789",
     tripLabel: "Address to Address",
-    pickupLabel: "25 Tobar-Glen Avenue, Newtownabbey",
+    pickupLabel: "250 Tobar-Glen Avenue, Newtownabbey",
     dropoffLabel: "22 Sunnyside Dr, Belfast BT7 3EE, UK",
     returnJourney: false,
     tripDate: "2026-08-30",

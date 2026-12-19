@@ -1,0 +1,27 @@
+name: Customer data guard
+
+# Backstop for the commit and push hooks: fails a pull request that adds genuine customer details.
+# The repository is public, so this is the last line of defence, not the first. See AGENTS.md.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: customer-data-guard-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: No customer details in what this pull request adds
+        run: node scripts/customer-data-guard.mjs --range "origin/${{ github.base_ref }}"
