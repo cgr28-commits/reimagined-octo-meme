@@ -13,7 +13,8 @@
  *      never discounted), and it rises with the surcharge.
  *   2. Moved pickups: a pickup the match moves into another surcharge or toll period is never offered (review cases
  *      A and B); a move inside the same period still is; airport collections keep the landing time they were priced at.
- *   3. Out-of-date receipts: no offer unless the receipt comes from the owner's pricing as it is now.
+ *   3. Out-of-date receipts: no offer unless the receipt comes from the owner's pricing as it is now; and (3b) the
+ *      checkout pays an offer only with the receipt fare and pricing version it was worked out from.
  *   4. No stacking: never with a return-offer link (offer and checkout) or an Empty Run special price.
  *
  * Run: npx tsx scripts/check-smart-journey-surcharge-periods.ts
@@ -23,7 +24,7 @@ import { readFileSync } from "node:fs";
 import { BookingReservations } from "../workers/addresses/src/booking-reservations-do";
 import { straightLineMiles, type SjRouteProvider } from "../shared/smart-journey-core";
 import { signQuoteReceipt, verifyQuoteReceipt, type QuoteReceiptClaims } from "../workers/addresses/src/quote-receipt";
-import { decideSmartJourneyCheckout, findSmartJourneyOffer, movedPickupKeepsFare, setOffersSwitch, shownTransferGbp, verifyOffer, type SjOfferClaims, type SjOfferRequest } from "../workers/addresses/src/smart-journey-offers";
+import { decideSmartJourneyCheckout, findSmartJourneyOffer, movedPickupKeepsFare, setOffersSwitch, shownTransferGbp, signOffer, verifyOffer, type SjOfferClaims, type SjOfferRequest } from "../workers/addresses/src/smart-journey-offers";
 import { handleOwnerSmartJourney } from "../workers/addresses/src/smart-journey-handlers";
 import { PILOT_KEY } from "../workers/addresses/src/smart-journey-pilot";
 import { loadOwnerPricingOrDefault } from "../workers/addresses/src/owner-pricing-handlers";
@@ -134,6 +135,8 @@ const OWNER_PRICING_KEY = "owner:pricing-settings";
 // Test rules only (fictional): St Patrick's Day, and a concert with a surcharge on pickups FROM its venue that night.
 const ST_PATRICK: SpecialDateFare = { name: "St Patrick's Day", enabled: true, start: "2027-03-17T00:00", end: "2027-03-17T23:59", annual: true, direction: "all", venue: "", rate: 0.3 };
 const CONCERT: SpecialDateFare = { name: "Concert", enabled: true, start: "2027-01-13T18:00", end: "2027-01-14T03:00", annual: false, direction: "from", venue: "Croke Park", rate: 0.25 };
+// Added by the owner after an offer was made (section 3b, test rule only): a 50% surcharge all day on 13 Jan 2027.
+const TEST_SURCHARGE_DAY: SpecialDateFare = { name: "Test surcharge", enabled: true, start: "2027-01-13T00:00", end: "2027-01-13T23:59", annual: false, direction: "all", venue: "", rate: 0.5 };
 const TEST_PRICING = (() => {
   const d = defaultOwnerPricingSettings();
   return { ...d, version: 7, specialDateFares: [...(d.specialDateFares ?? []), ST_PATRICK, CONCERT] };
@@ -466,6 +469,57 @@ async function main() {
       assert.ok(again.offer, `readable again: offered (got ${again.reason})`);
     }
     ok("3. out-of-date receipts: a receipt made from older pricing gets no offer; pricing that can't be read gives no offer; the current receipt does");
+  }
+
+  // ── 3b. The checkout pays an offer only with the receipt fare it was worked out from (review of #1244, round 2) ──
+  {
+    const w = await world();
+    await w.emptyDrive(P.glengormley, P.collegeGreen, "2027-01-13", "10:45");
+    const v7 = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00");
+    const found = await offerFor(w, v7.receipt, P.cityHall, P.collegeGreen);
+    assert.ok(found.offer, `offer expected (got ${found.reason})`);
+    const oc = await claimsOf(found.offer!.token);
+    assert.deepEqual([oc.pricingVersion, oc.normalFareGbp, oc.airportChargesGbp], [7, shownTransferGbp(v7.rc), v7.rc.airportFixedCostsGbp], "the offer carries the pricing version and the fare it was worked out from");
+    const pay = (receipt: QuoteReceiptClaims, token = found.offer!.token) => decideSmartJourneyCheckout(w.env as never, { token, receipt, nowMs: NOW.getTime() });
+    const outcome = async (receipt: QuoteReceiptClaims, token?: string) => {
+      const d = await pay(receipt, token);
+      return d.ok ? "ok" : d.reason;
+    };
+    const paid = await pay(v7.rc);
+    assert.ok(paid.ok && paid.fields.normalFareGbp === shownTransferGbp(v7.rc), "payable with the receipt it was made from; the booking records that normal fare");
+    // The same quote made again (a new receipt, same pricing and fare): still payable.
+    const again = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00");
+    assert.equal(await outcome(again.rc), "ok", "a new receipt with the same pricing and fare: still payable");
+    // Same pricing version, but another normal fare (e.g. a different measured route) or other airport charges: refused.
+    const otherFare = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00", { transferAmountGbp: v7.rc.transferAmountGbp + 1 });
+    assert.equal(await outcome(otherFare.rc), "fare_changed", "a receipt with another normal fare is refused");
+    const otherCharges = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00", { airportFixedCostsGbp: v7.rc.airportFixedCostsGbp + 2 });
+    assert.equal(await outcome(otherCharges.rc), "fare_changed", "a receipt with other airport charges is refused");
+    // An offer token made before this check (no pricing version or airport charges in it), still unexpired: refused.
+    const { pricingVersion: _version, airportChargesGbp: _charges, ...older } = oc;
+    void _version;
+    void _charges;
+    const olderToken = await signOffer(older as SjOfferClaims, SECRET);
+    assert.equal(await outcome(v7.rc, olderToken), "pricing_version", "an older offer token without a pricing version is refused, not accepted");
+
+    // The review's case: the owner then adds a surcharge for that day (version 8). The old offer with a new receipt would
+    // be charged against the new, higher normal fare (the payment swaps that fare for the offer's price): past the
+    // maximum discount. Refused.
+    await w.store.kv.put(OWNER_PRICING_KEY, JSON.stringify({ ...TEST_PRICING, version: 8, specialDateFares: [...TEST_PRICING.specialDateFares, TEST_SURCHARGE_DAY] }));
+    const v8 = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00");
+    assert.equal(v8.rc.pricingVersion, 8);
+    assert.ok(shownTransferGbp(v8.rc) > shownTransferGbp(v7.rc), "the new normal fare is higher");
+    assert.ok(oc.priceGbp < shownTransferGbp(v8.rc) * (1 - DEFAULT_SJ_PRICING_SETTINGS.maxDiscountPercent / 100), "the old offer is past the maximum discount of the new normal fare");
+    assert.equal(await outcome(v8.rc), "pricing_version", "a version 7 offer with a version 8 receipt is refused");
+    // A new offer from the new receipt is worked out from the new normal fare, and is payable with it.
+    const fresh = await offerFor(w, v8.receipt, P.cityHall, P.collegeGreen);
+    assert.ok(fresh.offer, `a new offer from the version 8 receipt (got ${fresh.reason})`);
+    const fc = await claimsOf(fresh.offer!.token);
+    assert.deepEqual([fc.pricingVersion, fc.normalFareGbp], [8, shownTransferGbp(v8.rc)]);
+    assert.equal(await outcome(v8.rc, fresh.offer!.token), "ok", "the new offer is payable with the new receipt");
+    assert.equal(await outcome(v7.rc, fresh.offer!.token), "pricing_version", "and never with the old one");
+    assertFloors("new offer after the surcharge", fc, recordOf(w, fc.id), 0);
+    ok("3b. the checkout pays an offer only with the receipt fare it was made from: same pricing version, same normal fare and airport charges to the penny. An offer made before a surcharge was added is refused with the new receipt (it would be past the maximum discount); older offer tokens without a pricing version are refused; a new receipt with the same pricing and fare still pays");
   }
 
   // ── 4. No stacking: return offers and Empty Run special prices ─────────────────────────────────
