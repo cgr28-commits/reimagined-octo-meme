@@ -44,11 +44,12 @@ async function newContext(viewport) {
     const req = route.request();
     const url = new URL(req.url());
     if (url.origin === LIVE) {
-      const res = await route.fetch({ url: copy + url.pathname + url.search, headers: { ...req.headers(), authorization: authHeader }, maxRedirects: 0 });
+      let res;
+      try { res = await route.fetch({ url: copy + url.pathname + url.search, headers: { ...req.headers(), authorization: authHeader }, maxRedirects: 0 }); } catch { return route.abort().catch(() => {}); }
       served.copy += 1;
       const headers = res.headers();
       if (headers.location) headers.location = headers.location.replace(copy, LIVE);
-      return route.fulfill({ response: res, headers });
+      return route.fulfill({ response: res, headers }).catch(() => {});
     }
     const host = url.hostname;
     if (/googleadservices\.com|doubleclick\.net|google-analytics\.com|analytics\.google\.com/.test(host) || (host.endsWith("google.com") && /\/(pagead|ccm|rmkt)\//.test(url.pathname))) {
@@ -148,6 +149,7 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
   pass(`${label}: /contact → /contact/ is a permanent 301`);
 
   assert.deepEqual(consoleErrors.filter((e) => !/Failed to fetch|NetworkError|aborted|Load failed/i.test(e)), [], "no page errors");
+  await context.unrouteAll({ behavior: "ignoreErrors" });
   await context.close();
 }
 
