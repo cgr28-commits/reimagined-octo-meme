@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { RETURN_OFFER_CONFIG } from "../workers/addresses/shared/return-offer";
+import { updateReturnOfferEmails } from "../workers/addresses/src/booking-settings-store";
 import { DRIVER_ACCOUNT_SESSION_HEADER, hashToken, type D1PreparedLike } from "../workers/addresses/src/driver-accounts";
 import { handleDriverJobsRequest, type DriverJobsDeps } from "../workers/addresses/src/driver-jobs";
 import { handleJourneyTransitionRequest } from "../workers/addresses/src/journey-handlers";
@@ -322,17 +322,17 @@ test("an incident recorded while a refund is running is not overwritten by it", 
 
 test("no review request and no automatic return offer follow an unsuccessful pickup", async () => {
   const airport = { isFromAirport: true, pickupLabel: "Belfast International Airport", dropoffLabel: "1 Example Street, Belfast", tripTime: "08:00" };
+  // Activate in the fake store before either booking so both clear the new-booking cutoff.
+  const keep = clock;
+  clock = new Date(keep.getTime() - 60_000);
+  try { await updateReturnOfferEmails(KV, true); } finally { clock = keep; }
   const failed = await booking({ ...airport, customerEmail: "failed@example.invalid" });
   const control = await booking({ ...airport, customerEmail: "control@example.invalid" });
   await recordIt(failed.ref);
-  const keep = clock;
   clock = new Date("2026-12-12T12:00:00Z");
   fake.outbound.length = 0;
-  // Automatic offers are paused on the live site (owner setting). Unpaused here so the new rule,
-  // not the pause, is what stops the offer.
-  RETURN_OFFER_CONFIG.automaticEmailsPaused = false;
   const offers = await processDueReturnOffers(env as never);
-  RETURN_OFFER_CONFIG.automaticEmailsPaused = true;
+  await updateReturnOfferEmails(KV, false);
   const reviews = await processDueReviewRequests(env as never);
   const offerOf = (ref: string) => [...kvData.entries()].filter(([k, v]) => k.startsWith("return-offer") && v.includes(ref)).map(([, v]) => v).join("");
   const record = JSON.parse(offerOf(failed.ref));
