@@ -57,14 +57,18 @@ export function namedAsOwner(d: DriverIdentity): boolean {
   );
 }
 
+/** A driver profile that exists but can't be read just now. */
+const UNREADABLE = Symbol("unreadable driver profile");
+
 /**
  * A check bound to one store, remembering what it has read (the owner's account once, each driver profile once),
  * for callers that test several jobs. Throws if the owner's account can't be read: the caller decides
- * (keep the job on the owner).
+ * (keep the job on the owner). A driver profile that can't be read counts as the owner's (independent review of
+ * #1243, round 2: treated as no profile, it could say "not the owner" about his own).
  */
 export function createOwnerDriverCheck(store: KVNamespace | undefined): (d: DriverIdentity) => Promise<boolean> {
   let owner: Promise<OwnerFacts | null> | null = null;
-  const profiles = new Map<string, Promise<{ email?: string; mobile?: string; registration?: string; displayName?: string } | null>>();
+  const profiles = new Map<string, Promise<{ email?: string; mobile?: string; registration?: string; displayName?: string } | null | typeof UNREADABLE>>();
   const loadOwner = () =>
     (owner ??= (async () => {
       if (!store) return null;
@@ -81,7 +85,7 @@ export function createOwnerDriverCheck(store: KVNamespace | undefined): (d: Driv
       };
     })());
   const loadProfile = (key: string) => {
-    if (!profiles.has(key)) profiles.set(key, store ? getDriverVehicleProfile(store, key).catch(() => null) : Promise.resolve(null));
+    if (!profiles.has(key)) profiles.set(key, store ? getDriverVehicleProfile(store, key).catch((): typeof UNREADABLE => UNREADABLE) : Promise.resolve(null));
     return profiles.get(key)!;
   };
   return async (d: DriverIdentity) => {
@@ -92,6 +96,8 @@ export function createOwnerDriverCheck(store: KVNamespace | undefined): (d: Driv
     const name = String(d.name ?? "").trim();
     const key = String(d.profileKey ?? "").trim() || (/\s/.test(name) ? name : "");
     const p = key ? await loadProfile(key) : null;
+    // It may be his own profile and nothing can be compared: the job keeps his time (fail safe).
+    if (p === UNREADABLE) return true;
     const emails = [d.email, p?.email].map(text).filter(Boolean);
     const mobiles = [d.mobile, p?.mobile].map(mobileDigits).filter(Boolean);
     const registrations = [d.registration, p?.registration].map(registrationKey).filter(Boolean);
