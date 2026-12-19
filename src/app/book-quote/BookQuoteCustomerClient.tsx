@@ -7,6 +7,8 @@ import { emailAddressProblem } from "../../../shared/email-typo";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import BookingTermsConsent from "@/components/BookingTermsConsent";
+import ReviewRequestNotice from "@/components/ReviewRequestNotice";
+import { noteReviewNotice } from "@/lib/review-link-api";
 import { CustomerSmartAvailabilityBlocked } from "@/components/CustomerSmartAvailabilityBlocked";
 import { OwnerNoAvailabilityBlocked } from "@/components/OwnerNoAvailabilityBlocked";
 import { isCustomerSmartAvailabilityBlockMessage } from "@/lib/customer-smart-availability-client";
@@ -451,6 +453,8 @@ function BookQuoteInner() {
       return;
     }
 
+    // Review line (owner approval 19 Dec 2026): note what the customer saw. Never blocks the booking.
+    noteReviewNotice(customerEmail, mobileNumber);
     setPaying(true);
     try {
       const returnToken = createPaymentReturnToken();
@@ -860,6 +864,7 @@ function BookQuoteInner() {
           error={!termsAccepted && error.includes("Terms") ? error : undefined}
         />
         )}
+        {isTooSoonPickup ? null : <ReviewRequestNotice />}
       </div>
 
       {isOwnerNoAvailabilityMessage(error) ? (

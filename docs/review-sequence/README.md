@@ -19,7 +19,7 @@ Chromium only. Safari on a real iPhone could not be tested in this environment.
 | `09-booking-history.webp` | Review history on a booking, and cancelling what remains. |
 | `10-customer-review-page.webp` | What a customer sees after tapping a button in a message. |
 | `11-customer-emails-laptop.webp`, `12-customer-emails-phone.webp` | The three emails as received. |
-| `13-booking-form-line-NOT-LIVE.webp` | The booking-form line (option A). **Not on the website.** It is built in only when Colin approves the wording and the privacy paragraph. |
+| `13-booking-form-line-NOT-LIVE.webp` | The booking-form line (option A). Approved by Colin on 19 Dec 2026 and built into the website, with the privacy paragraph, on every booking form (main form, return booking page, tour form, quotation and personal quote pages). It shows only while the dashboard switch is on. |
 | `14-more-menu.webp` | The new row in the mobile dashboard's More menu. |
 | `15-saving-and-leaving.webp` | What saves at once and what waits for Save: the confirm before review automation goes off, the bar that stays on screen while edits are unsaved, the question asked before leaving, and a save refused because the settings were changed on another device. |
 | `16-reminders-need-the-booking-form-line.webp` | A reminder that is switched on but cannot send yet, the status chip, what the switch-over confirmation says, and the whole-or-half-days rule. |
@@ -74,6 +74,6 @@ What the figures assume:
 
 - The WhatsApp reminder's wording. Meta approves the exact words, so a change means a new
   submission to Meta. The email wording is editable in the dashboard.
-- Whether the booking-form line is on the website. That is a website build setting and needs
-  Colin's approval of the line and its privacy paragraph. Until then the dashboard shows the
-  switch as "Not on the website yet" and reminders reach no one.
+- Whether the booking-form line is built into the website. That is a website build setting
+  (`NEXT_PUBLIC_REVIEW_NOTICE=1` in `deploy-pages.yml`, with `REVIEW_NOTICE_SITE_LIVE` in the Worker),
+  approved by Colin on 19 Dec 2026. Showing it is then the dashboard switch.
