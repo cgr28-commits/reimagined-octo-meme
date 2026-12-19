@@ -83,6 +83,8 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
   const res = await page.goto(`${LIVE}/`, { waitUntil: "domcontentloaded" });
   assert.equal(res.status(), 200);
   assert.ok(served.copy > 0, "pages must come from the Cloudflare copy");
+  // The Google tag loads after the page becomes interactive (next/script afterInteractive).
+  await page.waitForFunction(() => [...document.scripts].some((s) => /googletagmanager\.com\/gtag\/js\?id=(AW|G)-/.test(s.src)), null, { timeout: 30000 }).catch(() => {});
   const head = await page.evaluate(() => ({
     title: document.title,
     canonical: document.querySelector('link[rel="canonical"]')?.href ?? "",
