@@ -1,0 +1,70 @@
+# Cloudflare PRODUCTION copy of the website, ahead of the switch (Colin's approval 19 Dec 2026: prepare only).
+# Takes the exact files of the latest successful GitHub Pages deploy from main (same bytes customers get
+# today, Google Ads tags included) and serves them from the "matni-site" Worker in the main account.
+# No route and no custom domain: only the owner-only, noindex *.workers.dev address. DNS is not touched.
+name: Website production copy on Cloudflare (no domain)
+
+"on":
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: site-production-cloudflare
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Guard: no route, no custom domain, main account
+        run: |
+          set -euo pipefail
+          grep -q '^account_id = "36c5c88df4c1f0259413d555f2679f3c"' wrangler.site.toml
+          if grep -Eq '^\s*(route|routes|\[\[routes\]\]|custom_domain)' wrangler.site.toml; then
+            echo "::error::wrangler.site.toml has a route or domain. Adding the domain is the live switch (Colin's approval)."; exit 1
+          fi
+      - name: Fetch the files GitHub Pages is serving now
+        env:
+          GH_TOKEN: ${{ github.token }}
+          R: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          run=$(gh api "repos/$R/actions/workflows/deploy-pages.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0]')
+          id=$(jq -r .id <<<"$run"); sha=$(jq -r .head_sha <<<"$run")
+          art=$(gh api "repos/$R/actions/runs/$id/artifacts" --jq '.artifacts[]|select(.name=="github-pages")|.id' | head -1)
+          gh api "repos/$R/actions/artifacts/$art/zip" > pages.zip
+          mkdir -p out && unzip -q pages.zip -d pages && tar -xf pages/artifact.tar -C out
+          echo "Pages run $id, main ${sha:0:7}: $(find out -type f | wc -l) files" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Deploy to matni-site (workers.dev only, owner-only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SITE_KEY: ${{ secrets.STAGING_OWNER_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$SITE_KEY"
+          npx --yes wrangler@4 deploy -c wrangler.site.toml | tee deploy.log
+          printf '%s' "$SITE_KEY" | npx --yes wrangler@4 secret put SITE_STAGING_PASSWORD -c wrangler.site.toml
+          url="$(grep -oE 'https://matni-site\.[a-z0-9-]+\.workers\.dev' deploy.log | head -1)"
+          echo "URL=$url" >> "$GITHUB_ENV"
+          echo "Production copy: $url (owner-only until the switch)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Locked without sign-in, and parity with the live site
+        env:
+          PARITY_AUTH: owner:${{ secrets.STAGING_OWNER_ACCESS_KEY }}
+        run: |
+          set -o pipefail
+          for attempt in $(seq 1 24); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' -u "$PARITY_AUTH" "$URL/"); [ "$code" = "200" ] && break; sleep 5
+          done
+          anon=$(curl -s -o /dev/null -w '%{http_code}' "$URL/")
+          [ "$anon" = "401" ] || { echo "::error::workers.dev answered $anon without sign-in (must be 401)"; exit 1; }
+          echo "Without sign-in: 401. With owner sign-in: $code."
+          node scripts/check-hosting-parity.mjs --live https://www.myairporttaxini.co.uk --candidate "$URL" | tee parity.txt
+          { echo '```'; cat parity.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
