@@ -31,7 +31,20 @@ changes DNS, makes the repository private, buys anything or switches production 
   WhatsApp link, 301s. Every write (bookings, checkout, messages, Ads conversions, fraud events) is
   blocked and never sent.
 
-## Stage 3: switch the domain (⛔ Colin's approval)
+## Stage 3: switch the domain (approved by Colin for Monday 21 Dec 2026, with conditions)
+Colin's conditions: GoDaddy stays the registrar; export and back up every DNS record first; verify MX,
+SPF, DKIM and DMARC; check DNSSEC before the nameserver change; SSL certificate active before any web
+traffic moves; events-feed token set; latest site changes in the copy; quiet booking period; other
+deployments paused (hold on #1208); GitHub Pages kept as the fallback; no staging password or noindex on
+the real domain. After: all 373 URLs again, quotes, booking forms, Stripe, WhatsApp, email in and out,
+Ads tracking, dashboard, mobile; 24 hours of monitoring and real cost figures before the repo goes private.
+No new spending without his approval.
+
+Checked 19 Dec: **DNSSEC is off** (no DS record at Nominet), so nothing needs disabling before the
+nameserver change. Public records seen: apex A ×4 (GitHub Pages), `www` CNAME `cgr28-commits.github.io`,
+MX `smtp.secureserver.net` (0) and `mailstore1.secureserver.net` (10), SPF
+`v=spf1 include:secureserver.net -all`, DMARC `p=reject`, Resend DKIM `resend._domainkey`, and the
+`send` subdomain MX to Amazon SES (Resend). The full list comes from GoDaddy's export on the day.
 The domain's DNS is at **GoDaddy** (`ns63/ns64.domaincontrol.com`). A Worker can only take the domain
 once the zone is on Cloudflare (free plan, no cost).
 1. **Add the zone to Cloudflare (free)** in the main account. Cloudflare imports the DNS records.
