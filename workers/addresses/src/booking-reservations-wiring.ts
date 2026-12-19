@@ -1439,3 +1439,78 @@ export async function manualJourneyChanged(env: ReservationsEnv, commitmentIds: 
   }
   return withdrawn;
 }
+
+/* ---------------------------------------------------------------- paths found outside the ledger (19 Dec 2026) */
+// Ledger steps for the paths the independent audit of 18 Dec 2026 found outside the ledger (booking-protection-paths.ts
+// and the quotation payment page). Here so that only this module talks to the ledger; added at the end so nothing
+// above changes.
+
+/**
+ * One booking brought into line with the ledger now, exactly as the recovery pass does (missing journeys recorded,
+ * a moved journey's old entry released only once its new time is recorded and verified; a clash is recorded and
+ * returned, never refused). For a booking the recovery pass cannot load (a job marked paid in Booking jobs has no
+ * paid booking record), so a ledger failure is thrown to the caller instead of being queued.
+ */
+export async function reconcileBookingNow(env: ReservationsEnv, booking: BookingSnapshot, nowMs = Date.now()) {
+  return reconcileBooking(env as StoreEnv, reservationLedger(env.BOOKING_RESERVATIONS!), booking, nowMs, true);
+}
+
+/**
+ * Every live entry of one payment released: a cancelled booking holds no time at all, including time its record
+ * doesn't show (a job marked paid in Booking jobs, read back from one of its driver jobs). Never throws: if the
+ * ledger can't be reached the time stays held (it can only turn a customer away) and the self-check reports it.
+ */
+export async function releaseEntriesOfPayment(env: ReservationsEnv, paymentReference: string, why: string, log: Log = defaultLog): Promise<number> {
+  const ref = String(paymentReference ?? "").trim();
+  if (!ref || reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS) return 0;
+  let released = 0;
+  try {
+    const ledger = reservationLedger(env.BOOKING_RESERVATIONS);
+    const nowMs = Date.now();
+    for (const e of await entriesOfPayment(ledger, ref, [{ startMs: nowMs - 2 * 86_400_000, endMs: nowMs + 400 * 86_400_000 } as OccupancyClaim])) {
+      const r = (await ledger.release({ id: e.id }, why).catch(() => null)) as { ok?: boolean } | null;
+      if (r?.ok) released++;
+    }
+  } catch (error) {
+    log(`release ${ref}: ${error instanceof Error ? error.message : error}`);
+  }
+  return released;
+}
+
+/**
+ * A checkout hold confirmed for one payment in a single ledger step (the time is never released in between): the
+ * hold is adopted, or, if it has gone, the payment's own entry is recorded from the fallback. Unpaid pages that
+ * overlap it are closed (enforcement only). A clash is recorded and flagged (ownerAlert), never refused. Throws if
+ * the ledger can't be reached.
+ */
+export async function confirmHoldForPayment(
+  env: ReservationsEnv,
+  input: Parameters<ReturnType<typeof reservationLedger>["confirm"]>[0],
+  why: string,
+  log: Log = defaultLog,
+): Promise<{ ok?: boolean; outcome?: string; ownerAlert?: boolean; code?: string }> {
+  const r = (await reservationLedger(env.BOOKING_RESERVATIONS!).confirm(input)) as { ok?: boolean; outcome?: string; ownerAlert?: boolean; code?: string };
+  await closeOverlappingPages(env, r, why, log);
+  return r;
+}
+
+/**
+ * Ties the hold to its payment page, as attachCheckout does, and says whether every hold took the page. False only
+ * when the ledger refused (the hold was released while the page was being made): the page must then be closed and
+ * never handed out. An unreachable ledger is not a refusal: the hold made moments before outlasts the page.
+ */
+export async function attachCheckoutChecked(env: ReservationsEnv, outcome: ReserveOutcome, checkoutId: string, payableUntilMs: number | null, log: Log = defaultLog): Promise<boolean> {
+  if (!outcome.ok || !outcome.keys.length || !env.BOOKING_RESERVATIONS) return true;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS);
+  // Shadow: the hold keeps the length it was made with, as in attachCheckout.
+  const until = outcome.mode === "shadow" ? null : payableUntilMs;
+  let all = true;
+  for (const key of outcome.keys) {
+    const r = (await ledger.attach({ idempotencyKey: key }, checkoutId, until).catch((e) => {
+      log(`attach ${key}: ${e instanceof Error ? e.message : e}`);
+      return null;
+    })) as { ok?: boolean } | null;
+    if (r && r.ok === false) all = false;
+  }
+  return all;
+}
