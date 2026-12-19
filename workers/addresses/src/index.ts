@@ -32,7 +32,7 @@ import {
   ownerRequestPriceUrl,
 } from "./owner-request-link";
 import { indexEmptyRunCheckout, indexEmptyRunRequest, retryEmptyRunSourceActions } from "./empty-run-dependents";
-import { decideSmartJourneyCheckout, findSmartJourneyOffer, shownTransferGbp, SJ_OFFER_GONE_MESSAGE, type SjCheckoutDecision } from "./smart-journey-offers";
+import { decideSmartJourneyCheckout, findSmartJourneyOffer, markSmartJourneyOfferShown, shownTransferGbp, SJ_OFFER_GONE_MESSAGE, type SjCheckoutDecision } from "./smart-journey-offers";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { attachCheckout, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
 import { replaceableCheckoutReferences, supersedeEarlierCheckouts } from "./supersede-checkout";
@@ -5949,6 +5949,16 @@ export default {
 
     // Smart Journey (Stage 2c): an optional fare after the normal quote. Answers "no offer" whenever
     // offers are off (always, in production, until approved); never changes the normal quote.
+    // The website reports a pilot offer it actually displayed (signed offer token only; for the pilot report).
+    if (url.pathname === "/quote/smart-journey/shown" || url.pathname === "/api/quote/smart-journey/shown") {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, origin);
+      const shownBody = (await request.json().catch(() => null)) as { token?: unknown } | null;
+      const allowed = await allowBookingFunnelRequest(request, env).catch(() => true);
+      if (allowed && shownBody) await markSmartJourneyOfferShown(env as never, shownBody.token).catch(() => undefined);
+      return new Response(null, { status: 204, headers: corsHeaders(origin) });
+    }
+
     if (url.pathname === "/quote/smart-journey" || url.pathname === "/api/quote/smart-journey") {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
       if (request.method !== "POST") return json({ error: "Method not allowed" }, 405, origin);
@@ -5960,7 +5970,7 @@ export default {
           ])
         : { offer: null, reason: "invalid" };
       // Customers never see why there was no offer; the owner key (testing) does.
-      const sjOut = ownerAuthorized(request, env) ? { offer: found.offer, reason: found.reason } : { offer: found.offer };
+      const sjOut = ownerAuthorized(request, env) ? { offer: found.offer, reason: found.reason, timing: (found as { timing?: unknown }).timing ?? null } : { offer: found.offer };
       return new Response(JSON.stringify(sjOut), {
         status: 200,
         headers: { ...corsHeaders(origin), "Content-Type": "application/json", "Cache-Control": "no-store" },
@@ -6303,6 +6313,18 @@ export default {
         return json(result, 200, origin);
       }
       return json({ error: "Method not allowed" }, 405, origin);
+    }
+
+    // Belfast–Dublin Smart Journey pilot (owner only): settings, emergency stop, reporting.
+    {
+      const pilotPath = ({ "/owner/smart-journey/pilot": "settings", "/owner/smart-journey/pilot/stop": "stop", "/owner/smart-journey/pilot/report": "report" } as const)[url.pathname as "/owner/smart-journey/pilot"];
+      if (pilotPath) {
+        if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+        const { handleOwnerCorridorPilot } = await import("./smart-journey-pilot");
+        const { offersLive } = await import("./smart-journey-offers");
+        const result = await handleOwnerCorridorPilot(request, env as never, pilotPath, { offersLive: () => offersLive(env as never) });
+        return json(result.body, result.status, origin);
+      }
     }
 
     // Smart Journey Stage 1b: owner-only planning records (separate "smart-journey:" storage).

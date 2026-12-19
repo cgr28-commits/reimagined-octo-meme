@@ -163,7 +163,35 @@ async function callRoot<T>(path: string, ownerKey: string, init?: { method?: str
   return body as T;
 }
 
+export type SjCorridorTown = { id: string; name: string; side: "north" | "south"; radiusKm: number; enabled: boolean };
+export type SjCorridorPilot = {
+  settings: { enabled: boolean; emergencyStop: boolean; towns: SjCorridorTown[]; extraCostsGbp: number; updatedAt: string | null };
+  pilotLive: boolean;
+  offersLive?: boolean;
+  coverage?: { belfastSide: string[]; dublinSide: string[]; notIncluded: string[]; townsPartlyCovered: string[]; rules: string[] };
+};
+export type SjCorridorReport = {
+  from: string;
+  to: string;
+  offersGenerated: number;
+  offersDisplayed: number;
+  acceptedBookings: number;
+  acceptanceRatePercent: number | null;
+  additionalRevenueGbp: number;
+  customerSavingsGbp: number;
+  extraMiles: number;
+  emptyMilesSaved: number;
+  estimatedContributionGbp: number;
+  byDirection: Record<"southbound" | "northbound", { offers: number; displayed: number; accepted: number }>;
+};
+
 export const smartJourneyApi = {
+  pilot: (k: string) => call<SjCorridorPilot>("pilot", k),
+  savePilot: (k: string, body: { enabled?: boolean; towns?: Array<{ id: string; enabled: boolean }>; extraCostsGbp?: number }) =>
+    call<SjCorridorPilot>("pilot", k, { method: "POST", body }),
+  stopPilot: (k: string, resume = false) => call<SjCorridorPilot>("pilot/stop", k, { method: "POST", body: resume ? { resume: true } : {} }),
+  pilotReport: (k: string, from: string, to: string) =>
+    call<{ report: SjCorridorReport }>(`pilot/report?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`, k),
   offersSwitch: (k: string) => call<SjOffersSwitch>("offers", k),
   setOffersSwitch: (k: string, enabled: boolean) => call<SjOffersSwitch>("offers", k, { method: "POST", body: { enabled } }),
   activationStatus: (k: string) => callRoot<SjActivationStatus>("/owner/reservations/activation", k),

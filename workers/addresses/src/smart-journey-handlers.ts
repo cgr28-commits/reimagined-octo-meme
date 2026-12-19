@@ -89,6 +89,8 @@ export type SmartJourneyDeps = {
   fetchImpl?: typeof fetch;
   /** Tests: the normal website fare (defaults to the real quote tool, in-process). */
   normalFare?: (body: Record<string, unknown>) => Promise<MainQuoteResult>;
+  /** Owner-only timing of the diary's parts (customer offers report it with the owner key). */
+  onTiming?: (step: string, ms: number) => void;
 };
 type Result = { status: number; body: unknown };
 
@@ -200,11 +202,16 @@ function fromOccupied(job: SmartOccupiedJob, status: SjCommitment["status"], ass
 }
 
 /** Website bookings (paid = confirmed) and open short-notice requests (unconfirmed), with assignments. */
-async function websiteCommitments(store: KVNamespace, fromYmd: string, toYmd: string): Promise<SjCommitment[]> {
+async function websiteCommitments(store: KVNamespace, fromYmd: string, toYmd: string, onTiming?: (step: string, ms: number) => void): Promise<SjCommitment[]> {
+  const timed = <T,>(step: string, p: Promise<T>) => {
+    if (!onTiming) return p;
+    const t = Date.now();
+    return p.finally(() => onTiming(step, Date.now() - t));
+  };
   const [bookings, jobs, requests] = await Promise.all([
-    listPaidBookingsForTripRange(store, fromYmd, toYmd, { limit: 400 }),
-    listTrackingJobsForDateRange(store, fromYmd, toYmd),
-    listOpenShortNoticeBookings(store).catch(() => []),
+    timed("bookings", listPaidBookingsForTripRange(store, fromYmd, toYmd, { limit: 400 })),
+    timed("jobs", listTrackingJobsForDateRange(store, fromYmd, toYmd)),
+    timed("requests", listOpenShortNoticeBookings(store).catch(() => [])),
   ]);
   const assignments = new Map<string, { assignmentStatus?: string; assignedDriverName?: string }>();
   for (const j of jobs) {
@@ -239,7 +246,7 @@ async function blockedPeriods(store: KVNamespace, fromYmd: string, toYmd: string
   }
 }
 
-function routesFor(deps: SmartJourneyDeps): SjRouteProvider {
+export function routesFor(deps: SmartJourneyDeps): SjRouteProvider {
   if (deps.routes) return deps.routes;
   const live = createOsrmRouteProvider({
     headers: { "User-Agent": "MyAirportTaxiNI/1.0 (+https://www.myairporttaxini.co.uk/contact/)", Referer: "https://www.myairporttaxini.co.uk/" },
@@ -266,14 +273,16 @@ export async function buildOwnerDiary(
   const loadTo = addDays(toYmd, 1);
   const [settings, website, journeys, choices, blocked] = await Promise.all([
     loadSmartJourneySettings(store),
-    websiteCommitments(store, loadFrom, loadTo),
+    websiteCommitments(store, loadFrom, loadTo, deps.onTiming),
     readDoc<SjManualJourney[]>(store, SJ_JOURNEYS_KEY, []),
     readDoc<Record<string, SjStoredChoice>>(store, SJ_CHOICES_KEY, {}),
     blockedPeriods(store, loadFrom, loadTo),
   ]);
   const routes = routesFor(deps);
   const commitments = [...website, ...expandManualJourneys(journeys.items, loadFrom, loadTo)];
+  const tBuild = Date.now();
   const diary = await buildSmartJourneyDiary({ commitments, base: { ...OPERATING_BASE }, settings, routes, choices: choices.items });
+  deps.onTiming?.("build", Date.now() - tBuild);
   return { diary, blocked, settings, routes };
 }
 
