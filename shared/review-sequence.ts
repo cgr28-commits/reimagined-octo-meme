@@ -293,20 +293,30 @@ const STAR_PATTERNS: RegExp[] = [
   /\b(5|five)[\s-]*(rating|score|marks?)\b/i,
   /\b(rating|score|mark)\s+of\s+(5|five|10|ten)\b/i,
   /\b(rate|score|mark)\s+(us|me|it|(?:your|our|the|this)\s+[a-z]+)\s+(?:a\s+|as\s+)?(5|five|10|ten)\b(?!\s*(?:minutes?|mins?|seconds?|secs?|hours?|days?))/i,
-  // "give us a 10", "award us five", "leave us a 5 on Google". Not "give us ten working days",
-  // "give us a five-minute warning": the number must end the phrase or be followed by rating words.
-  /\b(give|award|leave)\s+(us|me|it)\s+(?:a\s+)?(5|five|10|ten)\b(?=[ \t]*(?:$|[\r\n.!?,;:)\u2019'"]|(?:out|stars?|rating|score|marks?|on\s+google|please|if|when)\b))/i,
+  // "give us five!", "award us five", "leave us 10 on Google". Not "give us ten working days",
+  // "give us 10 and we will be there": the number must end the phrase or be followed by rating words.
+  /\b(give|award|leave)\s+(us|me|it)\s+(5|five|10|ten)\b(?=[ \t]*(?:$|[\r\n.!?,;:)\u2019'"]|(?:out|stars?|rating|score|marks?|on\s+google|please|if|when)\b))/i,
+  // "give us a 10 for our service", "give our driver a 5": with "a" it is a score, unless a length
+  // of time follows ("give us a five-minute warning", "give us a 5 minute head start").
+  /\b(give|award|leave)\s+(us|me|it|(?:our|your|the|this)\s+[a-z]+)\s+a\s+(5|five|10|ten)\b(?![\s-]*(?:minutes?|mins?|seconds?|secs?|hours?|days?|weeks?|working|o(?:'|\u2019)?clock|per\s?cent|%))/i,
   // "all the stars", "as many stars as you can"
   /\ball\s+(?:of\s+)?(?:the|those|five|5)\s+stars\b|\bas\s+many\s+stars\b|\bevery\s+(?:one\s+of\s+(?:the|those)\s+stars|star\s+you\s+can)\b/i,
   // asking for a particular kind of review
   /\b(positive|good|great|glowing|favourable|favorable|excellent|perfect|amazing|fantastic|brilliant|wonderful|outstanding|superb|rave|stellar|nice|lovely|five[\s-]*star|5[\s-]*star)\s+(google\s+)?(review|rating|feedback|testimonial)s?\b/i,
   // "a kind review" asks for one. "Thank you for your kind review" does not.
-  /\b(a|an)\s+(kind|generous)\s+(google\s+)?(review|rating|testimonial)s?\b/i,
-  // "say something nice about us", "leave a few kind words". Not "something good or bad to say",
-  // "tell us something kind or something critical", "thank you for your kind words".
-  /\b(say|write|post|leave|share|put)\s+something\s+(nice|good|positive|lovely|kind)\b(?!\s+or\b)/i,
+  /\b(?:(?:a|an|some|any)\s+(?:[a-z]+\s+)?|(?:leave|write|give|post|share)\s+(?:us\s+|me\s+)?)(kind|generous)\s+(google\s+)?(review|rating|testimonial)s?\b|\b(kind|generous)\s+(google\s+)?(reviews|ratings|testimonials)\s*,?\s*please\b/i,
+  // "say something nice about us", "mention something positive", "something nice on Google",
+  // "leave a few kind words", "put in a good word". Not "something good or bad to say", "tell us
+  // something kind or something critical", "something nice about the journey", "your kind words".
+  /\b(say|write|post|leave|share|put|mention|add|love|appreciate)\s+something\s+(nice|good|positive|lovely|kind)\b(?!\s+or\b)/i,
+  /\btell\s+(everyone|people|others|your\s+friends|google)\s+something\s+(nice|good|positive|lovely|kind)\b(?!\s+or\b)/i,
+  /\bsomething\s+(nice|good|positive|lovely|kind)\s+(on\s+google|about\s+(?:us|our\s+[a-z]+|your\s+driver|the\s+driver))\b/i,
   /\b(say|write|post|leave|share|put)\s+(?:(?:some|a\s+few|a\s+couple\s+of)\s+)?(nice|kind|good|positive|lovely)\s+(things?|words?)\b(?!\s+or\b)/i,
+  /\b(nice|kind|good|positive|lovely)\s+words?\s+on\s+google\b|\bput\s+in\s+a\s+good\s+word\b|\ba\s+good\s+word\s+(?:in\s+)?for\s+us\b/i,
 ];
+
+const GIVING = "(?:donat[a-z]*|charit(?:y|ies|able))";
+const FOR_A_REVIEW = "(?:(?:each|every|per)\\s+(?:google\\s+)?review|(?:if|when|once|after)\\s+you\\s+(?:leave\\s+(?:us\\s+)?a\\s+)?review|review\\s+and\\b|as\\s+(?:a\\s+)?thanks?\\b|in\\s+your\\s+name)";
 
 const REWARD_PATTERNS: RegExp[] = [
   /\b(discount(s|ed)?|vouchers?|coupons?|cash[\s-]?back|money[\s-]back|gift\s?cards?|gifts?|prizes?|prize draw|raffle|rewards?|incentives?|loyalty points?|give-?aways?|freebies?|bonus)\b/i,
@@ -327,12 +337,13 @@ const REWARD_PATTERNS: RegExp[] = [
   // "your next journey is on us", "on the house", "a little treat", "credit towards", "a tenner off", a donation per review
   // A named thing that is "on us" is a reward. "That is on us", "the pressure is on us", "it's on us
   // to put it right" are about responsibility and are fine, as is "the house side of the road".
-  /\b(journey|ride|trip|transfer|taxi|fare|drinks?|coffee|tea|cuppa|pint|lunch|dinner|meal|treat|next\s+one)(?:\s+(?:is|are|will\s+be)|(?:'|\u2019)s)?\s+on\s+us\b|\bon\s+the\s+house\b(?!\s+side\b)/i,
+  /\b(journey|ride|trip|transfer|taxi|booking|fare|drinks?|coffee|tea|cuppa|pint|lunch|dinner|meal|treat|next\s+one|this\s+one|next\s+time)(?:\s+(?:is|are|will\s+be)|(?:'|\u2019)s)?\s+on\s+us\b(?!\s+to\b)|\bon\s+us\s+next\s+time\b|\bon\s+the\s+house\b(?!\s+side\b)/i,
   /\b(little|small)\s+treat\b|\btreat\s+(for\s+you|for\s+your|yourself|waiting)\b/i,
   /\bcredit\s+(towards?|off|on\s+your)\b/i,
-  /\b(tenner|fiver)\b|\b(?:\d+|a\s+few|a\s+couple\s+of)\s+quid\b|\bquid\s+(off|back)\b/i,
-  // A donation for each review is a reward. "We donate nothing for reviews" is not.
-  /\b(donat[a-z]*|charit(?:y|ies|able))\b[^.!?\n]{0,80}\b(each|every|per)\s+(?:google\s+)?review\b|\b(each|every|per)\s+(?:google\s+)?review\b[^.!?\n]{0,80}\b(donat[a-z]*|charit(?:y|ies|able))\b/i,
+  /\b(tenner|fiver)\b|\b(?:\d+|a\s+few|a\s+couple\s+of|two|three|five|ten|twenty)\s+quid\b|\bquid\s+(?:or\s+two\s+)?(off|back)\b/i,
+  // A donation tied to a review is a reward ("for every review", "if you review us", "leave a
+  // review and we donate", "in your name"). "We donate nothing for reviews" is not.
+  new RegExp(`\\b${GIVING}\\b[^.!?\\n]{0,80}\\b${FOR_A_REVIEW}|\\b${FOR_A_REVIEW}[^.!?\\n]{0,80}\\b${GIVING}\\b`, "i"),
 ];
 
 /**

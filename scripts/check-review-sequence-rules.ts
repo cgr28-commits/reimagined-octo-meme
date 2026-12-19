@@ -398,6 +398,24 @@ async function main() {
       "Leave a few kind words on Google",
       "A cuppa on us next time",
       "We will give to charity for each review",
+      // From the third review's final confirmation: asks and rewards the narrowed patterns had let back in.
+      "Your next booking is on us",
+      "This one’s on us",
+      "It's on us next time",
+      "We'll donate to charity if you review us",
+      "Leave a review and we donate to charity",
+      "A donation is made in your name",
+      "Give us a 10 for our service",
+      "Give us a five and tell your friends",
+      "Give our driver a 5",
+      "Leave us kind reviews",
+      "An especially kind review",
+      "Mention something positive",
+      "Something nice on Google would mean a lot",
+      "Put in a good word for us",
+      "A few kind words on Google would help",
+      "Ten quid off",
+      "find us at example dot com/review",
     ];
     for (const text of bad) assert.ok(reviewWordingProblems(text).length > 0, `refused: ${text}`);
     const fine = [
@@ -476,6 +494,23 @@ async function main() {
       "Five minutes is all it takes.",
       "10 out of our 12 drivers are local.",
       "a quid pro quo is never offered",
+      // From the third review's final confirmation: honest wording around the same patterns.
+      "Give us 10 and we will be there.",
+      "Give us a 10 minute head start.",
+      "Leave us 5 minutes to find you.",
+      "Leave it ten minutes and call again.",
+      "All the best from all of us.",
+      "Say something good or bad, as you see it.",
+      "Thank you for your kind words.",
+      "We read the kind words and the critical ones alike.",
+      "Leave kind or unkind words: both are welcome.",
+      "You can rely on us for your next journey.",
+      "For your next transfer, count on us.",
+      "Was the fare on us to quote clearly? Yes.",
+      "We collected you from the house on time.",
+      "We support a local charity all year round.",
+      "Every review is read by the team.",
+      "Our award winning drivers thank you.",
     ];
     for (const text of fine) assert.deepEqual(reviewWordingProblems(text), [], `allowed: ${text}`);
     // A huge pasted text is answered at once (only the part a field could ever hold is read), and
