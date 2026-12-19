@@ -13,13 +13,15 @@
  *   1. Surcharge periods: Christmas period (29 and 30 Dec), New Year, St Patrick's Day, an event-venue pickup, night,
  *      weekend, and an airport collection on New Year's Day: the offer starts from the engine's surcharged fare and
  *      keeps every floor (vehicle minimum, minimum contribution, maximum discount, minimum saving; airport charges
- *      never discounted), and it rises with the surcharge.
+ *      never discounted), and it rises with the surcharge. Where the owner's own price for a drive asks for more than
+ *      the maximum discount, that maximum is exactly what sets the fare.
  *   2. Moved pickups: a pickup the match moves into another surcharge or toll period is never offered (review cases
  *      A and B); a move inside the same period still is; airport collections keep the landing time they were priced at.
- *   3. Out-of-date receipts: no offer unless the receipt comes from the owner's pricing as it is now; and (3b) the
- *      checkout pays an offer only with the receipt fare and pricing version it was worked out from.
- *   4. No stacking: never with a return-offer link (website offer request, offer and checkout) or an Empty Run
- *      special price.
+ *   3. Out-of-date receipts: no offer unless the receipt comes from the owner's pricing as it is now; (3b) the
+ *      checkout pays an offer only with the receipt fare and pricing version it was worked out from; and (3c) only at
+ *      the Smart Journey prices it was worked out from (price settings, per-drive prices, the pilot's extra costs).
+ *   4. No stacking: never with a return-offer link (the return-offer page's offer request, the offer and the
+ *      checkout; a stray link on any other page is ignored) or an Empty Run special price.
  *
  * Run: npx tsx scripts/check-smart-journey-surcharge-periods.ts
  */
@@ -29,7 +31,7 @@ import { BookingReservations } from "../workers/addresses/src/booking-reservatio
 import { straightLineMiles, type SjRouteProvider } from "../shared/smart-journey-core";
 import { signQuoteReceipt, verifyQuoteReceipt, type QuoteReceiptClaims } from "../workers/addresses/src/quote-receipt";
 import { decideSmartJourneyCheckout, findSmartJourneyOffer, movedPickupKeepsFare, setOffersSwitch, shownTransferGbp, signOffer, verifyOffer, type SjOfferClaims, type SjOfferRequest } from "../workers/addresses/src/smart-journey-offers";
-import { handleOwnerSmartJourney } from "../workers/addresses/src/smart-journey-handlers";
+import { handleOwnerSmartJourney, SJ_PRICING_KEY } from "../workers/addresses/src/smart-journey-handlers";
 import { PILOT_KEY } from "../workers/addresses/src/smart-journey-pilot";
 import { loadOwnerPricingOrDefault } from "../workers/addresses/src/owner-pricing-handlers";
 import { ownerPricingDefaults } from "../workers/addresses/src/owner-pricing-store";
@@ -186,7 +188,7 @@ async function world() {
     const res = await owner("POST", "/owner/smart-journey/journeys", { kind: "external_booking", label: "OTS job", externalSource: "ots", date, time, from, to, confirmed: true });
     assert.equal(res.status, 201, JSON.stringify(res.body));
   };
-  return { env, store, report, emptyDrive, job };
+  return { env, store, report, emptyDrive, job, owner };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -197,7 +199,7 @@ type World = Awaited<ReturnType<typeof world>>;
  * the receipt signed with the same fields. Profitability protection (off here) never changes a fare in the Worker
  * (analysis only), and the Derry corridor is off (asserted in section 0).
  */
-async function quoteLikeTheWorker(w: World, from: Place, to: Place, date: string, time: string, over: Partial<QuoteReceiptClaims> = {}) {
+async function quoteLikeTheWorker(w: World, from: Place, to: Place, date: string, time: string, over: Partial<QuoteReceiptClaims> = {}, signedAtMs = NOW.getTime()) {
   const fares = await loadOwnerPricingOrDefault(w.env);
   const pickupAirport = matchServedAirportCode(from.label);
   const dropoffAirport = matchServedAirportCode(to.label);
@@ -257,8 +259,8 @@ async function quoteLikeTheWorker(w: World, from: Place, to: Place, date: string
     distanceKm: ROUTE.distanceKm,
     durationMinutes: ROUTE.durationMinutes,
     ...over,
-  }, SECRET, NOW.getTime());
-  const verified = await verifyQuoteReceipt(receipt, SECRET, NOW.getTime());
+  }, SECRET, signedAtMs);
+  const verified = await verifyQuoteReceipt(receipt, SECRET, signedAtMs);
   assert.ok(verified.ok, "the signed receipt verifies");
   const claims = (verified as { ok: true; claims: QuoteReceiptClaims }).claims;
   return { q, receipt, claims, rc: claims, fares, driveChargeGbp: positioning.chargeGbp };
@@ -398,7 +400,33 @@ async function main() {
       assertFloors("airport collection on New Year's Day", oc, recordOf(w, oc.id), q.airportFixedCostsGbp ?? 0);
       lines.push("an airport collection on New Year's Day");
     }
-    ok(`1. surcharge periods end to end (real quote engine → signed receipt → offer): ${lines.join("; ")}. Each offer starts from the engine's surcharged fare as shown, keeps the vehicle minimum, minimum contribution, maximum discount and minimum saving, never discounts airport charges, and is never cheaper than an ordinary day`);
+    // The maximum discount is what limits the fare (review of #1244, round 3). At the default discounts (20% for a full
+    // route, 10% partial) the 30% maximum never binds, so every case above would pass without it. Here the owner sets a
+    // fixed fare for the drive at half of 30% off New Year's Day's surcharged fare: the offer is raised to exactly the
+    // maximum-discount floor (whole pounds), well above the vehicle minimum and the minimum contribution.
+    {
+      const w = await world();
+      await southbound("2027-01-01", "11:00")(w);
+      const { q, rc, receipt } = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-01", "11:00");
+      const first = await offerFor(w, receipt, P.cityHall, P.collegeGreen);
+      assert.ok(first.offer, `New Year's Day is offered (got ${first.reason})`);
+      const S = DEFAULT_SJ_PRICING_SETTINGS;
+      const charges = q.airportFixedCostsGbp ?? 0;
+      const maxDiscountFloorGbp = charges + (shownTransferGbp(rc) - charges) * (1 - S.maxDiscountPercent / 100);
+      const fixedFareGbp = Math.floor(maxDiscountFloorGbp / 2);
+      const saved = await w.owner("POST", "/owner/smart-journey/pricing", { override: { driveKey: (await claimsOf(first.offer!.token)).driveKey, fixedFareGbp } });
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      const found = await offerFor(w, receipt, P.cityHall, P.collegeGreen);
+      assert.ok(found.offer, `the drive's fixed fare still gives an offer (got ${found.reason})`);
+      const oc = await claimsOf(found.offer!.token);
+      assert.equal(oc.priceGbp, Math.ceil(maxDiscountFloorGbp - 1e-9), "a fixed fare below 30% off is raised to exactly the maximum-discount floor, in whole pounds");
+      const record = recordOf(w, oc.id);
+      const contributionFloorGbp = (record.extraMiles * S.runningCostPerMileGbp.standard + charges + S.cardFeeFixedGbp + S.minimumContributionGbp) / (1 - S.cardFeePercent / 100);
+      assert.ok(maxDiscountFloorGbp > Math.max(S.minimumFareGbp.standard, contributionFloorGbp) + 1, "the maximum discount, not the vehicle minimum or the minimum contribution, sets this fare");
+      assertFloors("a fixed fare below the maximum discount", oc, record, charges);
+      lines.push("New Year's Day with the owner's fixed fare for the drive at half of 30% off, raised to exactly the maximum-discount floor");
+    }
+    ok(`1. surcharge periods end to end (real quote engine → signed receipt → offer): ${lines.join("; ")}. Each offer starts from the engine's surcharged fare as shown, keeps the vehicle minimum, minimum contribution, maximum discount and minimum saving, never discounts airport charges, and is never cheaper than an ordinary day; where the owner's price asks for more than 30% off, the maximum discount is what sets the fare`);
   }
 
   // ── 2. Moved pickups never change fare period (review cases A and B) ───────────────────────────
@@ -523,16 +551,21 @@ async function main() {
     assert.ok(found.offer, `offer expected (got ${found.reason})`);
     const oc = await claimsOf(found.offer!.token);
     assert.deepEqual([oc.pricingVersion, oc.normalFareGbp, oc.airportChargesGbp], [7, shownTransferGbp(v7.rc), v7.rc.airportFixedCostsGbp], "the offer carries the pricing version and the fare it was worked out from");
-    const pay = (receipt: QuoteReceiptClaims, token = found.offer!.token) => decideSmartJourneyCheckout(w.env as never, { token, receipt, nowMs: NOW.getTime() });
-    const outcome = async (receipt: QuoteReceiptClaims, token?: string) => {
-      const d = await pay(receipt, token);
+    const pay = (receipt: QuoteReceiptClaims, token = found.offer!.token, nowMs = NOW.getTime()) => decideSmartJourneyCheckout(w.env as never, { token, receipt, nowMs });
+    const outcome = async (receipt: QuoteReceiptClaims, token?: string, nowMs?: number) => {
+      const d = await pay(receipt, token, nowMs);
       return d.ok ? "ok" : d.reason;
     };
     const paid = await pay(v7.rc);
     assert.ok(paid.ok && paid.fields.normalFareGbp === shownTransferGbp(v7.rc), "payable with the receipt it was made from; the booking records that normal fare");
-    // The same quote made again (a new receipt, same pricing and fare): still payable.
-    const again = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00");
-    assert.equal(await outcome(again.rc), "ok", "a new receipt with the same pricing and fare: still payable");
+    // The same quote made again a minute later (review of #1244, round 3): a genuinely different receipt, signed later so
+    // it expires later, with the same pricing and fare. Paid a minute later: still payable.
+    const minuteLater = NOW.getTime() + 60_000;
+    const again = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00", {}, minuteLater);
+    assert.notEqual(again.receipt, v7.receipt, "a different receipt");
+    assert.equal(again.rc.exp - v7.rc.exp, 60, "signed a minute later");
+    assert.deepEqual([again.rc.pricingVersion, shownTransferGbp(again.rc), again.rc.airportFixedCostsGbp], [v7.rc.pricingVersion, shownTransferGbp(v7.rc), v7.rc.airportFixedCostsGbp], "with the same pricing and fare");
+    assert.equal(await outcome(again.rc, undefined, minuteLater), "ok", "a new receipt with the same pricing and fare: still payable");
     // Same pricing version, but another normal fare (e.g. a different measured route) or other airport charges: refused.
     const otherFare = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00", { transferAmountGbp: v7.rc.transferAmountGbp + 1 });
     assert.equal(await outcome(otherFare.rc), "fare_changed", "a receipt with another normal fare is refused");
@@ -562,7 +595,62 @@ async function main() {
     assert.equal(await outcome(v8.rc, fresh.offer!.token), "ok", "the new offer is payable with the new receipt");
     assert.equal(await outcome(v7.rc, fresh.offer!.token), "pricing_version", "and never with the old one");
     assertFloors("new offer after the surcharge", fc, recordOf(w, fc.id), 0);
-    ok("3b. the checkout pays an offer only with the receipt fare it was made from: same pricing version, same normal fare and airport charges to the penny. An offer made before a surcharge was added is refused with the new receipt (it would be past the maximum discount); older offer tokens without a pricing version are refused; a new receipt with the same pricing and fare still pays");
+    ok("3b. the checkout pays an offer only with the receipt fare it was made from: same pricing version, same normal fare and airport charges to the penny. An offer made before a surcharge was added is refused with the new receipt (it would be past the maximum discount); older offer tokens without a pricing version are refused; a new receipt with the same pricing and fare, signed a minute later, still pays");
+  }
+
+  // ── 3c. The checkout pays an offer only at the Smart Journey prices it was worked out from (review of #1244, round 3) ──
+  // An offer lasts 20 minutes. If the owner changes the Smart Journey prices meanwhile (price settings, a price for one
+  // drive, or the pilot's extra costs), the offer was worked out from prices that no longer apply: it is refused, and a
+  // new offer is worked out from the new prices.
+  {
+    const w = await world();
+    await w.emptyDrive(P.glengormley, P.collegeGreen, "2027-01-13", "10:45");
+    const { receipt, rc } = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00");
+    const newOffer = async () => {
+      const found = await offerFor(w, receipt, P.cityHall, P.collegeGreen);
+      assert.ok(found.offer, `offer expected (got ${found.reason})`);
+      return found.offer!.token;
+    };
+    const outcome = async (token: string) => {
+      const d = await decideSmartJourneyCheckout(w.env as never, { token, receipt: rc, nowMs: NOW.getTime() });
+      return d.ok ? "ok" : d.reason;
+    };
+    const ownerPrices = async (body: object) => {
+      const res = await w.owner("POST", "/owner/smart-journey/pricing", body);
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+    };
+    const first = await newOffer();
+    const fc = await claimsOf(first);
+    assert.deepEqual([fc.sjPricingVersion, fc.pilotExtraCostsGbp], [0, 0], "the offer carries the Smart Journey prices it was worked out from (none saved yet; no pilot extra costs)");
+    assert.equal(await outcome(first), "ok", "prices unchanged: payable");
+    // The owner raises the minimum contribution (the Smart Journey price settings).
+    await ownerPrices({ settings: { minimumContributionGbp: DEFAULT_SJ_PRICING_SETTINGS.minimumContributionGbp + 5 } });
+    assert.equal(await outcome(first), "sj_pricing_changed", "an offer made before a price-settings change is refused");
+    const second = await newOffer();
+    assert.equal(await outcome(second), "ok", "a new offer, worked out from the new settings, is payable");
+    // The owner sets a price for this one drive (tolls it adds).
+    await ownerPrices({ override: { driveKey: fc.driveKey, extraCostsGbp: 2 } });
+    assert.equal(await outcome(second), "sj_pricing_changed", "an offer made before a change to the drive's own price is refused");
+    const third = await newOffer();
+    assert.equal(await outcome(third), "ok");
+    // The pilot's extra costs change (owner's pilot settings).
+    await w.store.kv.put(PILOT_KEY, JSON.stringify({ enabled: true, extraCostsGbp: 3 }));
+    assert.equal(await outcome(third), "sj_pricing_changed", "an offer made before the pilot's extra costs changed is refused");
+    const fourth = await newOffer();
+    const c4 = await claimsOf(fourth);
+    assert.deepEqual([c4.sjPricingVersion > fc.sjPricingVersion, c4.pilotExtraCostsGbp], [true, 3]);
+    assert.equal(await outcome(fourth), "ok");
+    // An offer token made before this check (no Smart Journey prices in it), still unexpired: refused.
+    const { sjPricingVersion: _version, pilotExtraCostsGbp: _extra, ...older } = c4;
+    void _version;
+    void _extra;
+    assert.equal(await outcome(await signOffer(older as SjOfferClaims, SECRET)), "sj_pricing_changed", "an older offer token is refused, not accepted");
+    // The Smart Journey prices can't be read at payment: refused.
+    w.store.failing.add(SJ_PRICING_KEY);
+    assert.equal(await outcome(fourth), "sj_pricing_unreadable", "prices that can't be read refuse the offer");
+    w.store.failing.delete(SJ_PRICING_KEY);
+    assert.equal(await outcome(fourth), "ok", "readable again: payable");
+    ok("3c. the checkout pays an offer only at the Smart Journey prices it was worked out from: after the owner changes the price settings, a drive's own price or the pilot's extra costs, an offer made before is refused and a new one (from the new prices) is payable; older offer tokens without those prices, and prices that can't be read, are refused");
   }
 
   // ── 4. No stacking: return offers and Empty Run special prices ─────────────────────────────────
@@ -586,18 +674,29 @@ async function main() {
     assert.match(index, /decideSmartJourneyCheckout\(env as never, \{ token: body\.smartJourneyOffer, receipt: receiptClaims, nowMs: Date\.now\(\), returnOfferToken \}\)/, "the checkout passes the return-offer link");
     assert.match(index, /findSmartJourneyOffer\(env as never, sjBody\.quoteReceipt, \{\}, \{ returnOfferToken: sjBody\.returnOfferToken \}\)/, "the offer endpoint passes the return-offer link");
     assert.match(index, /if \(smartJourneyCheckout && returnOfferDiscountRate > 0\) \{/, "a resolved return-offer discount refuses the Smart Journey fare");
-    // The website (review of #1244, round 2): a page opened through a return-offer link sends that link with its offer
-    // request, so the offer lookup refuses it and no fare is shown that the checkout would refuse. The real helper runs
+    // The website (review of #1244, rounds 2 and 3): the return-offer page (/book?returnOffer=…) sends that link with its
+    // offer request, so the offer lookup refuses it and no fare is shown that the checkout would refuse. Only that page:
+    // its quote tool is the only one given the link, so the only one that sends it with the payment, and a stray
+    // ?returnOffer= on any other page must not hide a Smart Journey fare the checkout would accept. The real helper runs
     // here with the page address and the network stood in (no browser, no network); its request is answered the way the
     // Worker's endpoint answers a customer (the wiring is asserted just above).
     {
       const book = readFileSync("src/app/book/ReturnOfferBookClient.tsx", "utf8");
       assert.match(book, /searchParams\.get\("returnOffer"\)/, "the return-offer page reads its link from ?returnOffer=");
       assert.match(book, /returnOfferToken=\{token\}/, "and hands that same value to the quote tool");
+      assert.match(readFileSync("src/app/book/page.tsx", "utf8"), /<ReturnOfferBookClient \/>/, "that page is /book");
+      const { readdirSync } = await import("node:fs");
+      const pages = (readdirSync("src", { recursive: true }) as string[]).filter((f) => f.endsWith(".tsx")).map((f) => `src/${f}`);
+      assert.deepEqual(pages.filter((f) => /returnOfferToken=\{/.test(readFileSync(f, "utf8"))), ["src/app/book/ReturnOfferBookClient.tsx"], "no other page gives the quote tool a return-offer link");
       assert.match(readFileSync("src/components/QuoteCard.tsx", "utf8"), /void fetchSmartJourneyOffer\(smartJourneyReceipt, controller\.signal\)/, "the quote tool asks for offers through the helper");
-      const { fetchSmartJourneyOffer, returnOfferTokenOnPage } = await import("../src/lib/smart-journey-offer-api");
-      assert.equal(returnOfferTokenOnPage(`?returnOffer=${RETURN_OFFER}`), RETURN_OFFER);
-      assert.equal(returnOfferTokenOnPage("?from=airport"), "");
+      const { fetchSmartJourneyOffer, returnOfferTokenOnPage, RETURN_OFFER_PAGE_PATH } = await import("../src/lib/smart-journey-offer-api");
+      assert.equal(RETURN_OFFER_PAGE_PATH, "/book");
+      for (const path of ["/book/", "/book", "/book/index.html"]) assert.equal(returnOfferTokenOnPage({ pathname: path, search: `?returnOffer=${RETURN_OFFER}` }), RETURN_OFFER, `${path}: the return-offer page's link`);
+      assert.equal(returnOfferTokenOnPage({ pathname: "/book/", search: "?from=airport" }), "");
+      for (const path of ["/", "/airports/belfast-international/", "/airports/dublin/", "/book-quote/", "/booking-confirmed/", "/books/"]) {
+        assert.equal(returnOfferTokenOnPage({ pathname: path, search: `?returnOffer=${RETURN_OFFER}` }), "", `${path}: a stray ?returnOffer= is ignored`);
+      }
+      assert.equal(returnOfferTokenOnPage(null), "", "no page (server rendering): nothing");
       const sent: Array<{ url: string; body: { quoteReceipt?: unknown; returnOfferToken?: unknown } }> = [];
       const page = globalThis as { window?: unknown };
       const savedFetch = globalThis.fetch;
@@ -612,22 +711,29 @@ async function main() {
       }) as typeof fetch;
       let onReturnOfferPage: Awaited<ReturnType<typeof fetchSmartJourneyOffer>> = null;
       let onOrdinaryPage: Awaited<ReturnType<typeof fetchSmartJourneyOffer>> = null;
+      let withStrayLink: Awaited<ReturnType<typeof fetchSmartJourneyOffer>> = null;
       try {
-        page.window = { location: { search: `?returnOffer=${encodeURIComponent(RETURN_OFFER)}` } };
+        page.window = { location: { pathname: "/book/", search: `?returnOffer=${encodeURIComponent(RETURN_OFFER)}` } };
         onReturnOfferPage = await fetchSmartJourneyOffer(receipt);
-        page.window = { location: { search: "" } };
+        page.window = { location: { pathname: "/", search: "" } };
         onOrdinaryPage = await fetchSmartJourneyOffer(receipt);
+        // The homepage opened with a stray return-offer parameter: its quote tool would never send the link with the
+        // payment, so the checkout would accept the Smart Journey fare.
+        page.window = { location: { pathname: "/", search: `?returnOffer=${encodeURIComponent(RETURN_OFFER)}` } };
+        withStrayLink = await fetchSmartJourneyOffer(receipt);
       } finally {
         delete page.window;
         globalThis.fetch = savedFetch;
         if (savedApi === undefined) delete process.env.NEXT_PUBLIC_BOOKINGS_API_URL;
         else process.env.NEXT_PUBLIC_BOOKINGS_API_URL = savedApi;
       }
-      assert.equal(sent.length, 2);
-      assert.deepEqual(sent[0].body, { quoteReceipt: receipt, returnOfferToken: RETURN_OFFER }, "on a return-offer page the request carries the link");
+      assert.equal(sent.length, 3);
+      assert.deepEqual(sent[0].body, { quoteReceipt: receipt, returnOfferToken: RETURN_OFFER }, "on the return-offer page the request carries the link");
       assert.equal(onReturnOfferPage, null, "so no Smart Journey fare is shown there");
       assert.deepEqual(sent[1].body, { quoteReceipt: receipt }, "any other page sends the receipt only");
       assert.ok(onOrdinaryPage, "and still gets its offer");
+      assert.deepEqual(sent[2].body, { quoteReceipt: receipt }, "a stray ?returnOffer= on another page is not sent");
+      assert.ok(withStrayLink, "so it does not hide the offer there");
     }
     // An Empty Run special price in the receipt: no offer on top of it.
     const snapshot = buildEmptyRunPriceSnapshot({
@@ -646,7 +752,7 @@ async function main() {
     const special = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00", { transferAmountGbp: Math.round(q.amount * 0.9), emptyRun: snapshot! });
     const onSpecial = await offerFor(w, special.receipt, P.cityHall, P.collegeGreen);
     assert.deepEqual([onSpecial.offer, onSpecial.reason], [null, "special_price"], "no Smart Journey fare on an Empty Run special price");
-    ok("4. no stacking: a return-offer link refuses the offer and (authoritatively) the checkout, and the Worker is wired to it; the website sends the link with its offer request, so a return-offer page shows no Smart Journey fare; an Empty Run special price gets no Smart Journey fare");
+    ok("4. no stacking: a return-offer link refuses the offer and (authoritatively) the checkout, and the Worker is wired to it; the return-offer page (/book) sends the link with its offer request, so it shows no Smart Journey fare, and a stray link on any other page is ignored; an Empty Run special price gets no Smart Journey fare");
   }
 
   console.log(`\nAll surcharge-period checks passed (${passed}). Owner-pricing defaults with fictional test rules and switches; stand-in roads; no network; no fares printed.`);

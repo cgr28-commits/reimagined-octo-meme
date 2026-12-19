@@ -20,20 +20,22 @@
  * one-way journeys; standard saloon or estate; not inside the short-notice window (24 hours);
  * airport collections (every pickup at an airport, airport to airport included) only at the landing
  * time or later, and the flight's landing time is never changed (the later collection time is stored
- * separately); non-airport pickups may move earlier or later within the owner's limits; drop-offs for
- * a flight never later.
+ * separately); airport to airport, only at the landing time itself, never later, so a flight from the
+ * second airport keeps the margin a normal booking gives (round 3); non-airport pickups may move earlier
+ * or later within the owner's limits; drop-offs for a flight never later.
  *
  * Fare rules (independent review of #1244): the receipt must come from the owner's pricing as it is now; a moved
  * pickup must have the same surcharge and tolls as the time asked for; never with a return-offer link or an Empty
  * Run special price (no discount stacking). The checkout pays an offer only with a receipt of the pricing version, normal
- * fare and airport charges the offer was worked out from (round 2).
+ * fare and airport charges the offer was worked out from (round 2), and only while the owner's Smart Journey prices (price
+ * settings, per-drive prices and the pilot's extra costs) are as they were when it was made (round 3).
  */
 
 import { matchServedAirportCode } from "../shared/served-airports";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { ukOnIreland } from "../shared/smart-journey-core";
 import { roundCustomerPayableGbp } from "../shared/gbp";
-import { matchSmartJourneyEnquiry, type SjEnquiryType } from "../shared/smart-journey-match";
+import { enquiryTypeOf, matchSmartJourneyEnquiry, type SjEnquiryType } from "../shared/smart-journey-match";
 import { bestSmartJourneyOffer, driveKeyOf, priceSmartJourneyLeg, vehicleClassOf, type SjPricedOffer } from "../shared/smart-journey-pricing";
 import { bytesToBase64Url, base64UrlToBytes, hmacSha256, timingSafeEqual, verifyQuoteReceipt, type QuoteReceiptClaims } from "./quote-receipt";
 import { resolveProtectedQuoteRoute } from "./quote-handlers";
@@ -118,6 +120,14 @@ export type SjOfferClaims = {
    */
   pricingVersion: number;
   airportChargesGbp: number;
+  /**
+   * The Smart Journey prices the offer was worked out from (independent review of #1244, round 3): the version of the
+   * owner's Smart Journey price settings and per-drive prices (one stored document; every save raises its version),
+   * and the pilot's extra costs. The checkout refuses the offer once either has changed. Offers made before these were
+   * signed in have neither, and are refused.
+   */
+  sjPricingVersion: number;
+  pilotExtraCostsGbp: number;
   savingGbp: number;
   driveKey: string;
   opportunityId: string;
@@ -391,7 +401,10 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     // its time is the flight's landing time, so it is collected only at that time or later, and the booking keeps the
     // landing time. Airport-to-airport journeys (e.g. Belfast International → Dublin Airport) used to be matched as an
     // ordinary pickup, which could move the collection before the landing and replaced the landing time at checkout.
-    const type: SjEnquiryType = fromAirport ? "airport_collection" : toAirport ? "airport_dropoff" : "standard";
+    // The owner's preview uses this same rule (enquiryTypeOf), so it shows what customers are offered (round 3).
+    // Airport to airport, the match keeps the collection at the landing time itself, never later (round 3), so a flight
+    // from the second airport keeps the margin a normal booking gives.
+    const type: SjEnquiryType = enquiryTypeOf(fromAirport, toAirport);
     const enquiry = {
       from: { label: r.pickupAddress, point: located.pickup, airportCode: fromAirport, ...ukOnIreland(r.pickupAddress, located.pickup) },
       to: { label: r.dropoffAddress, point: located.dropoff, airportCode: toAirport, ...ukOnIreland(r.dropoffAddress, located.dropoff) },
@@ -515,6 +528,8 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
       normalFareGbp: priced.normalFareGbp,
       pricingVersion: r.pricingVersion,
       airportChargesGbp: fare.airportChargesGbp,
+      sjPricingVersion: pricing.version,
+      pilotExtraCostsGbp: pilot.extraCostsGbp,
       savingGbp: priced.savingGbp,
       driveKey: best.driveKey!,
       opportunityId: `${best.driveKey}@${movement.day}`.slice(0, 160),
@@ -620,8 +635,9 @@ export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { toke
   const v = await verifyOffer(input.token, secret, input.nowMs);
   if (!v.ok) return gone(v.reason);
   const c = v.claims;
-  // Pilot emergency stop (or the pilot switched off): unpaid pilot offers cannot be paid.
-  if (c.corridor === "belfast-dublin" && !corridorPilotLive(await readCorridorPilot(env.TRACKING_STORE))) return gone("pilot_stopped");
+  // Pilot emergency stop (or the pilot switched off): unpaid pilot offers cannot be paid, at once.
+  const pilot = await readCorridorPilot(env.TRACKING_STORE);
+  if (c.corridor === "belfast-dublin" && !corridorPilotLive(pilot)) return gone("pilot_stopped");
   // The stop as the reservation ledger holds it: one place, the same everywhere at once (the setting above is a KV
   // value and can lag at other locations). If it cannot be read, the fare is refused: a discounted checkout never
   // starts on a stop that could not be verified. The claim itself checks again, in the same step that takes the time.
@@ -639,6 +655,13 @@ export async function decideSmartJourneyCheckout(env: SjOffersEnv, input: { toke
   // on the booking. Offers made before this check carry no pricing version and are refused (they last 20 minutes).
   if (!Number.isInteger(c.pricingVersion) || c.pricingVersion !== input.receipt.pricingVersion) return gone("pricing_version");
   if (!samePence(c.normalFareGbp, shownTransferGbp(input.receipt)) || !samePence(c.airportChargesGbp, input.receipt.airportFixedCostsGbp)) return gone("fare_changed");
+  // And only at the Smart Journey prices it was worked out from (independent review of #1244, round 3): the owner's
+  // Smart Journey price settings and per-drive prices unchanged since (same version), and the same pilot extra costs.
+  // After any change (a higher minimum, a smaller discount, a drive set to no offer, a new cost) the offer is no longer
+  // available; asked again, the customer gets the current price. Prices that can't be read refuse it too.
+  const sjPricing = await readPricing(env.TRACKING_STORE).catch(() => null);
+  if (!sjPricing) return gone("sj_pricing_unreadable");
+  if (!Number.isInteger(c.sjPricingVersion) || c.sjPricingVersion !== sjPricing.version || !samePence(c.pilotExtraCostsGbp, pilot.extraCostsGbp)) return gone("sj_pricing_changed");
   if (c.rideStartMs - input.nowMs < SJ_SHORT_NOTICE_MS - SJ_OFFER_TTL_MS) return gone("short_notice");
   const collection = c.type === "airport_collection";
   return {
