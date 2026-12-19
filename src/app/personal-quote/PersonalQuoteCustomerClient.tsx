@@ -209,8 +209,10 @@ function PersonalQuoteInner() {
         fromAirport: journeyIntent?.fromAirport ?? false,
         returnJourney,
         selected: expressDropOffSelected,
+        // Amounts stored on the quote from the owner dashboard (same as checkout charges).
+        feesGbp: quote?.terminalAccessFeesGbp,
       }),
-    [journeyIntent, quote?.expressDropOffAirport, returnJourney, expressDropOffSelected],
+    [journeyIntent, quote?.expressDropOffAirport, quote?.terminalAccessFeesGbp, returnJourney, expressDropOffSelected],
   );
 
   // Airport pickup one-way stores Express as ineligible/false. Enabling return makes the
@@ -622,6 +624,7 @@ function PersonalQuoteInner() {
                 expressSelection.airportCode,
                 expressDropOffSelected,
                 expressSelection.service ?? "drop-off",
+                expressSelection.legs[0]?.feeIfSelectedGbp,
               )}
             </p>
           ) : null}
@@ -687,6 +690,7 @@ function PersonalQuoteInner() {
                 expressSelection.airportCode,
                 expressDropOffSelected,
                 expressSelection.service ?? "drop-off",
+                expressSelection.legs[0]?.feeIfSelectedGbp,
               )}
             </p>
           </div>
@@ -702,6 +706,7 @@ function PersonalQuoteInner() {
       {expressSelection.eligible && expressSelection.airportCode ? (
         <div className="mt-5">
           <ExpressDropOffChoice
+            feeGbp={expressSelection.legs[0]?.feeIfSelectedGbp}
             mode="summary"
             editing={expressEditing}
             onEditingChange={setExpressEditing}

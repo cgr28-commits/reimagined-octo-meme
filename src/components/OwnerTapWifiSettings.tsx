@@ -11,6 +11,7 @@ import {
   parseTapWifiOwnerSettings,
   type TapWifiOwnerSettings,
 } from "../../shared/tap-wifi";
+import { GUEST_WIFI_EMAIL_CHARGING_TEXT, GUEST_WIFI_EMAIL_CHARGING_TITLE } from "../../shared/tap-wifi-email";
 import { fetchOwnerTapWifi, saveOwnerTapWifi, sendOwnerTapWifiTestEmail, submitOwnerTapWifiTemplate, type TapWifiInviteReportRow } from "@/lib/tap-api";
 import { fetchDriverVehicleProfiles } from "@/lib/tracking-api";
 
@@ -242,6 +243,12 @@ export default function OwnerTapWifiSettings({ ownerKey }: { ownerKey: string })
             <p className="mt-2 font-semibold">{TAP_WIFI_INVITE_HEADER}</p>
             <p className="mt-2 whitespace-pre-line">{TAP_WIFI_INVITE_BODY}</p>
             <p className="mt-2">[Button: {TAP_WIFI_INVITE_BUTTON}]</p>
+            {settings.invite.channel === "email" && (
+              <>
+                <p className="mt-2 font-semibold">{GUEST_WIFI_EMAIL_CHARGING_TITLE}</p>
+                <p className="mt-1">{GUEST_WIFI_EMAIL_CHARGING_TEXT}</p>
+              </>
+            )}
           </details>
         </div>
 

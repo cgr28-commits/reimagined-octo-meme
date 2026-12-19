@@ -62,6 +62,8 @@ export type PersonalQuoteRecord = {
   expressDropOffSelected?: boolean;
   expressDropOffFee?: number;
   expressDropOffAirport?: "BFS" | "BHD" | null;
+  /** Owner dashboard Terminal Access amounts when the quote was made (owner, 19 Dec 2026). */
+  terminalAccessFeesGbp?: { bfsGbp: number; bhdGbp: number };
   /** Journey direction hints for Express Drop-Off eligibility. */
   airportCode?: "BFS" | "BHD" | "DUB" | "LDY" | null;
   fromAirport?: boolean;
@@ -103,6 +105,8 @@ export type PersonalQuotePublicSummary = {
   expressDropOffSelected?: boolean;
   expressDropOffFee?: number;
   expressDropOffAirport?: "BFS" | "BHD" | null;
+  /** Owner dashboard Terminal Access amounts stored on the quote. */
+  terminalAccessFeesGbp?: { bfsGbp: number; bhdGbp: number };
   pricingMode?: "live-discount";
   discountType?: PersonalQuoteDiscountType;
   discountValue?: number;
@@ -694,6 +698,7 @@ export function toPersonalQuotePublicSummary(
     ...(typeof record.expressDropOffSelected === "boolean"
       ? { expressDropOffSelected: record.expressDropOffSelected }
       : {}),
+    ...(record.terminalAccessFeesGbp ? { terminalAccessFeesGbp: record.terminalAccessFeesGbp } : {}),
     ...(typeof record.expressDropOffFee === "number"
       ? { expressDropOffFee: roundGbp(record.expressDropOffFee) }
       : {}),

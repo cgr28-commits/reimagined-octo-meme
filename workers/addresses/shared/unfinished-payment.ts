@@ -25,6 +25,14 @@ import { formatUkDateTime } from "./uk-time";
 export const UNFINISHED_PAYMENT_DELAY_MS = 10 * 60 * 1000;
 /** Older checkouts are left alone (the cron only looks back this far). */
 export const UNFINISHED_PAYMENT_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+/**
+ * When neither email could be sent, try again at most this often, and give up after
+ * UNFINISHED_ALERT_MAX_FAILURES tries. Without this the 5-minute cron retried the same
+ * checkouts every run for a day, re-pricing each one through paid Google lookups
+ * (staging, 15–18 Dec 2026: email blocked there, so it never stopped).
+ */
+export const UNFINISHED_ALERT_RETRY_MS = 60 * 60 * 1000;
+export const UNFINISHED_ALERT_MAX_FAILURES = 3;
 
 export type UnfinishedCheckoutInput = {
   checkoutId: string;
@@ -34,6 +42,10 @@ export type UnfinishedCheckoutInput = {
   finalizedAt?: string;
   paymentReference?: string;
   unfinishedAlertSentAt?: string;
+  /** Last time neither the owner nor the customer email could be sent. */
+  unfinishedAlertFailedAt?: string;
+  /** How many runs failed to send either email. */
+  unfinishedAlertFailures?: number;
   booking: {
     customerName?: string;
     customerEmail?: string;
@@ -97,6 +109,10 @@ export function selectUnfinishedCheckouts<T extends UnfinishedCheckoutInput>(rec
   for (const attempts of groups.values()) {
     // Already alerted for this customer: never again for the same attempts.
     if (attempts.some((a) => a.unfinishedAlertSentAt)) continue;
+    // Emails failing: back off, then give up, so the same checkouts are never re-priced every run.
+    if (attempts.some((a) => (a.unfinishedAlertFailures ?? 0) >= UNFINISHED_ALERT_MAX_FAILURES)) continue;
+    const lastFailed = Math.max(0, ...attempts.map((a) => Date.parse(a.unfinishedAlertFailedAt ?? "") || 0));
+    if (lastFailed && nowMs - lastFailed < UNFINISHED_ALERT_RETRY_MS) continue;
     const sorted = [...attempts].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     out.push({ latest: sorted[0]!, attempts: sorted });
   }

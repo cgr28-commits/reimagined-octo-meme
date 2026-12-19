@@ -1397,6 +1397,7 @@ async function handleInboundMessage(
           fromAirport: pricedJourney.fromAirport,
           returnJourney: pricedJourney.returnJourney,
           selected: false,
+          feesGbp: pricedJourney.terminalAccessFeesGbp,
         });
         const optionalExpressFeeGbp = express.legs
           .filter((leg) => !leg.selected)
@@ -1504,6 +1505,7 @@ async function createWhatsAppDiscountOffer(
       fromAirport: pricedJourney.fromAirport,
       returnJourney: pricedJourney.returnJourney,
       selected: false,
+      feesGbp: pricedJourney.terminalAccessFeesGbp,
     });
     const expressFee = express.legs.filter((leg) => !leg.selected).reduce((sum, leg) => sum + leg.feeIfSelectedGbp, 0);
     const optionalExpressFeeLabel = expressFee > 0 ? formatExpressDropOffGbp(expressFee) : null;

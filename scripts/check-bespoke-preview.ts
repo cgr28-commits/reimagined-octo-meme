@@ -136,7 +136,9 @@ async function main() {
   );
   const blockedBefore = preview.previewBlockedCalls.length;
   const reachedBefore = reached.length;
-  await processUnfinishedPayments({ TRACKING_STORE: KV, RESEND_API_KEY: "re_preview", ...goodEnv } as never).catch(() => undefined);
+  // The job needs its atomic lease (EMAIL_LEDGER Durable Object in production); a stand-in here so it reaches the email step.
+  const lease = { acquire: async () => true, release: async () => undefined };
+  await processUnfinishedPayments({ TRACKING_STORE: KV, RESEND_API_KEY: "re_preview", ...goodEnv } as never, new Date(), { lease }).catch(() => undefined);
   const newBlocked = preview.previewBlockedCalls.slice(blockedBefore);
   assert.ok(newBlocked.length > 0, "the job tried to email and was blocked");
   assert.ok(reached.slice(reachedBefore).every((r) => !/resend|formsubmit|web3forms|mailchannels/.test(r)), "no email left the preview");
