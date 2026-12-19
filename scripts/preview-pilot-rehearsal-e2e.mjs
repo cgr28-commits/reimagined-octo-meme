@@ -1075,7 +1075,11 @@ async function main() {
       };
       // The preview allows a few test requests a day per tester inbox; every listed tester inbox is tried in turn
       // (as the sandbox journey does), so one busy inbox does not stop this step.
-      const testers = (process.env.PREVIEW_TESTER_EMAIL || "").split(",").map((a) => a.trim().toLowerCase()).filter(Boolean);
+      // The preview allows a few quotation requests per email address per 24 hours. The workflow allows 80
+      // "+woN" variants of each tester inbox (they all arrive in that inbox), so a fresh variant is used each time.
+      const bases = (process.env.PREVIEW_TESTER_EMAIL || "").split(",").map((a) => a.trim().toLowerCase()).filter(Boolean);
+      const variant = (e) => { const [u, d] = e.split("@"); return d ? `${u}+wo${1 + Math.floor(Math.random() * 80)}@${d}` : e; };
+      const testers = bases.flatMap((e) => [variant(e), variant(e), variant(e)]);
       let customerEmail = testers[0] || TESTER;
       const requestFor = (email) => api("POST", "/bespoke-quotes/request", {
         body: {
