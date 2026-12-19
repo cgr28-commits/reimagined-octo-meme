@@ -39,13 +39,16 @@ assert.equal(getLegacyEmbeddedAccessFeeGbp("BFS"), 0);
 assert.equal(getLegacyEmbeddedAccessFeeGbp("BHD"), 0);
 
 // Address ↔ airport: 0–4 mi → £29 journey (no embed strip)
-assert.equal(calculateQuote(CITY, "BFS", S, false, {}, M4, false)!.amount, 29);
+// Belfast International has the owner-approved £45 Saloon minimum (23 Oct 2026; code default,
+// the dashboard value is applied live). Belfast City has no minimum and stays on the £29 curve.
+assert.equal(calculateQuote(CITY, "BFS", S, false, {}, M4, false)!.amount, 45);
 assert.equal(calculateQuote(CITY, "BHD", S, false, {}, M4, false)!.amount, 29);
 assert.equal(calculateQuote(CITY, "BFS", S, false, {}, null, false), null);
 
-// A2A includes the configured terminal charge at both airport ends.
-assert.equal(getAirportToAirportFixedCostGbp("BFS", "BHD"), 9);
-assert.equal(getAirportToAirportFixedCostGbp("BHD", "BFS"), 9);
+// Since ac02470a (24 Oct 2026, optional airport access) terminal access is a separate charge the
+// customer chooses, not part of the fixed A2A cost (same rule #1096 applied to the A2A pricing tests).
+assert.equal(getAirportToAirportFixedCostGbp("BFS", "BHD"), 0);
+assert.equal(getAirportToAirportFixedCostGbp("BHD", "BFS"), 0);
 const underlying = calculatePointToPointQuote(
   bfs.formattedAddress,
   bhd.formattedAddress,
@@ -76,10 +79,11 @@ const bhdBfs = calculateAirportToAirportQuote(
   M17,
 )!;
 assert.equal(bfsBhd.journeyFareGbp, underlying.amount);
-assert.equal(bfsBhd.airportFixedCostsGbp, 9);
-assert.equal(bhdBfs.airportFixedCostsGbp, 9);
-assert.equal(bfsBhd.amount, underlying.amount + 9);
-assert.equal(bhdBfs.amount, underlying.amount + 9);
+// Terminal access is optional and added at checkout (ac02470a; same as #1096's A2A checks).
+assert.equal(bfsBhd.airportFixedCostsGbp, 0);
+assert.equal(bhdBfs.airportFixedCostsGbp, 0);
+assert.equal(bfsBhd.amount, underlying.amount);
+assert.equal(bhdBfs.amount, underlying.amount);
 
 // Dublin: ~98 mi → interpolated Saloon journey + fixed
 const dubDrop = calculateQuote(CITY, "DUB", S, false, {}, M98, false)!;
