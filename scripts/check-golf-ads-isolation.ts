@@ -47,11 +47,16 @@ const PROTECTED: Array<[string, string]> = [
   // Owner request 19 Dec 2026 ("I want it to look right for the customer", return-offer price breakdown; go-live
   // needs Colin's approval): the phone "Price details" sheet line reads "Return journey saving" without a percentage. Label
   // text only: no tracking, attribution, conversion, pricing, payment or golf changes.
+  // Owner request 19 Dec 2026 (5 percent return-offer page on phones, PR #1254; go-live approved by Colin): the
+  // return page uses the homepage-style quote on phones/tablets, so HomepageQuoteFields gets lockedJourney/
+  // lockedAddresses for a return offer (addresses hidden only when both are confirmed and complete), Save my quote
+  // is hidden for a return offer, and the heading stays "Get Your Fixed Quote". Display only: no tracking,
+  // attribution, conversion, pricing, payment or golf changes.
   // Owner request 19 Dec 2026 (Book with confidence inclusions): journey inclusion lines (terminal pick-up /
   // drop-off, Dublin parking and tolls) passed to <QuoteVehicleCategories>, and on phones the included list,
   // Book with confidence and expected demand moved under the selected vehicle; waiting time moved into Book with confidence and the duplicate free-cancellation lines dropped there; the same on the desktop homepage (useDesktopWide). Wording and layout only: no
   // tracking, attribution, conversion, pricing, payment or golf changes; check-quote-confidence-inclusions asserts it.
-  ["src/components/QuoteCard.tsx", "b07fe206b6177334f9a7bb39a9095049554a9cbe04382e74590c93b39f1a7750"],
+  ["src/components/QuoteCard.tsx", "51d8ebe1140afd74a333a17d9086d59c997cc90c07aede1f63816c29c2caab38"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

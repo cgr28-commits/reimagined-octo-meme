@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import QuoteCard from "@/components/QuoteCard";
 import { fetchReturnOfferByToken, type ReturnOfferDetails } from "@/lib/return-offer-api";
 import { selectedPlaceFromReturnOffer } from "@/lib/selected-place";
+import { useMobileDesign3 } from "@/lib/use-mobile-design3";
 
 type TripDirection = "to-airport" | "from-airport";
 
@@ -16,6 +17,10 @@ function readTokenFromLocation(): string {
 
 function ReturnOfferInner() {
   const searchParams = useSearchParams();
+  // Phones and tablets (Design 3, below 1200px) use the current homepage-style quote: Design 3 hides a
+  // standard quote's price card and shows a bottom price bar only on homepage-style quotes. Desktop keeps
+  // the standard quote layout (approved 19 Dec 2026).
+  const phoneDesign = useMobileDesign3();
   const [token, setToken] = useState(
     () => searchParams.get("returnOffer")?.trim() ?? "",
   );
@@ -99,7 +104,12 @@ function ReturnOfferInner() {
           ))}
         </div>
       </div>
+      {/* data-hub-quote only on phones/tablets. No id="quote": the #quote-scoped Design 3 rules assume the
+          homepage hero layout and broke this page (checked 19 Dec 2026); the unscoped Design 3 rules,
+          bottom bar and return-book.css give the current phone design here. */}
+      <div data-hub-quote={phoneDesign ? "" : undefined}>
       <QuoteCard
+        presentation={phoneDesign ? "homepage" : undefined}
         initialAirportCode={quote.airportCode}
         initialDirection={direction}
         initialAddressHint={localAddress}
@@ -108,6 +118,7 @@ function ReturnOfferInner() {
         initialDropoffPlace={confirmedDropoff}
         returnOfferToken={token}
       />
+      </div>
     </>
   );
 }
