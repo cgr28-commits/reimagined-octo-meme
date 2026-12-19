@@ -8,6 +8,11 @@ name: Website staging on Cloudflare (isolated account)
 
 "on":
   workflow_dispatch:
+    inputs:
+      rehearse_rollback:
+        description: "Also rehearse a rollback on staging (deploy B, roll back to A, check, restore)"
+        type: boolean
+        default: false
   push:
     branches: [claude/cloudflare-site-staging]
 
@@ -97,3 +102,28 @@ jobs:
           echo "Owner sign-in on staging answers $code"
           node scripts/check-hosting-parity.mjs --live https://www.myairporttaxini.co.uk --candidate "${{ steps.deploy.outputs.url }}" | tee parity.txt
           { echo '```'; cat parity.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Rollback rehearsal (staging only)
+        if: steps.secrets.outputs.ready == 'true' && steps.deploy.outputs.url != '' && inputs.rehearse_rollback
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.STAGING_CLOUDFLARE_API_TOKEN }}
+          PARITY_AUTH: owner:${{ secrets.STAGING_OWNER_ACCESS_KEY }}
+          URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          set -euo pipefail
+          build() { curl -s -D - -o /dev/null -u "$PARITY_AUTH" "$URL/?r=$RANDOM" | tr -d '\r' | awk -F': ' 'tolower($1)=="x-site-build"{print $2}'; }
+          waitfor() { for i in $(seq 1 36); do b="$(build)"; [ "$b" = "$1" ] && { echo "$b"; return 0; }; sleep 5; done; echo "timed out waiting for $1 (saw '${b:-none}')"; return 1; }
+          npx --yes wrangler@4 deploy -c wrangler.site-staging.toml --var SITE_BUILD:rehearsal-a | tee a.log
+          A="$(grep -oE 'Current Version ID: [0-9a-f-]+' a.log | awk '{print $4}')"
+          waitfor rehearsal-a
+          npx --yes wrangler@4 deploy -c wrangler.site-staging.toml --var SITE_BUILD:rehearsal-b | tee b.log
+          waitfor rehearsal-b
+          start=$(date +%s)
+          npx --yes wrangler@4 rollback "$A" -c wrangler.site-staging.toml -m "Rollback rehearsal" -y
+          waitfor rehearsal-a
+          took=$(( $(date +%s) - start ))
+          code=$(curl -s -o /dev/null -w '%{http_code}' -u "$PARITY_AUTH" "$URL/")
+          [ "$code" = "200" ] || { echo "::error::Site answered $code after rollback"; exit 1; }
+          echo "Rollback rehearsal: B → A in ${took}s, site answers 200 after rollback." | tee -a "$GITHUB_STEP_SUMMARY"
+          # Leave staging on a normal deploy (no marker).
+          npx --yes wrangler@4 deploy -c wrangler.site-staging.toml >/dev/null
+          waitfor ""

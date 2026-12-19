@@ -38,7 +38,20 @@ const ok = (name: string) => console.log(`OK  ${++n}. ${name}`);
   const pub = await serveSite(req("/"), live);
   assert.equal(pub.status, 200);
   assert.equal(pub.headers.get("X-Robots-Tag"), null);
-  ok("production mode is public with no noindex");
+  ok("production mode is public with no noindex on the real domain");
+
+  const wd = (path: string, auth?: string) => new Request(`https://matni-site.example.workers.dev${path}`, auth ? { headers: { Authorization: auth } } : {});
+  const prodKey = { ASSETS: assets, SITE_STAGING_PASSWORD: KEY };
+  assert.equal((await serveSite(wd("/"), prodKey)).status, 401, "production copy on workers.dev: owner-only before the switch");
+  const wdOk = await serveSite(wd("/", basic("owner", KEY)), prodKey);
+  assert.equal(wdOk.status, 200);
+  assert.equal(wdOk.headers.get("X-Robots-Tag"), "noindex, nofollow");
+  assert.equal((await serveSite(wd("/"), live)).status, 401, "no key: workers.dev stays locked");
+  ok("the production copy's workers.dev address stays owner-only and noindex, never a public duplicate");
+
+  const marked = await serveSite(req("/"), { ASSETS: assets, SITE_BUILD: "rehearsal-b" });
+  assert.equal(marked.headers.get("X-Site-Build"), "rehearsal-b");
+  ok("an optional build marker is returned for the rollback rehearsal");
 
   const slash = await serveSite(req("/transfers/belfast-to-dublin-airport"), live);
   assert.equal(slash.status, 301, "GitHub Pages uses 301 for the trailing slash");

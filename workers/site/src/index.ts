@@ -4,7 +4,8 @@
  *
  * - Staging (SITE_STAGING="1"): owner-only. HTTP Basic auth with user "owner" and the staging owner
  *   key, plus noindex, so search engines and customers never see it.
- * - Production (SITE_STAGING unset): public. Only used after Colin approves the switch.
+ * - Production (SITE_STAGING unset): public on the real domain only. Its *.workers.dev address stays
+ *   owner-only and noindex, so the copy can be checked before the switch without being a public duplicate.
  *
  * GitHub Pages answers "/page" with a 301 to "/page/"; Cloudflare's asset handler uses 307. Search
  * engines treat 301 as permanent, so the Worker turns those trailing-slash 307s into 301s to keep
@@ -14,6 +15,8 @@ export interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
   SITE_STAGING?: string;
   SITE_STAGING_PASSWORD?: string;
+  /** Optional build marker returned as X-Site-Build (used by the rollback rehearsal). */
+  SITE_BUILD?: string;
 }
 
 function unauthorised(): Response {
@@ -45,7 +48,7 @@ export function stagingAllowed(request: Request, password: string | undefined): 
 }
 
 export async function serveSite(request: Request, env: Env): Promise<Response> {
-  const staging = env.SITE_STAGING === "1";
+  const staging = env.SITE_STAGING === "1" || new URL(request.url).hostname.endsWith(".workers.dev");
   if (staging && !stagingAllowed(request, env.SITE_STAGING_PASSWORD)) return unauthorised();
   const res = await env.ASSETS.fetch(request);
   let out = res;
@@ -57,9 +60,10 @@ export async function serveSite(request: Request, env: Env): Promise<Response> {
       out = new Response(null, { status: 301, headers: { Location: `${to.pathname}${to.search}` } });
     }
   }
-  if (staging) {
+  if (staging || env.SITE_BUILD) {
     out = new Response(out.body, out);
-    out.headers.set("X-Robots-Tag", "noindex, nofollow");
+    if (staging) out.headers.set("X-Robots-Tag", "noindex, nofollow");
+    if (env.SITE_BUILD) out.headers.set("X-Site-Build", env.SITE_BUILD);
   }
   return out;
 }
