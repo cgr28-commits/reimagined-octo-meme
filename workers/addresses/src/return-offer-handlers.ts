@@ -2,6 +2,7 @@
  * Return Journey Offer: hourly processor + public token lookup.
  */
 
+import { getBookingSettings } from "./booking-settings-store";
 import { corsHeaders, resolvePlaceFromAddressLabel } from "../shared/google-places";
 import { BUSINESS_WEBSITE } from "../shared/business-email";
 import {
@@ -228,10 +229,8 @@ export async function processDueReturnOffers(
   const config = resolveReturnOfferConfig(env);
   const now = new Date();
 
-  // Owner pause: no automatic offer emails and nothing newly scheduled.
-  if (config.automaticEmailsPaused) {
-    return result;
-  }
+  const { returnOffersEnabledSince: since } = await getBookingSettings(store);
+  if (!since) return result;
 
   const recent = await listRecentPaidBookings(store, { days: 90, limit: 200 });
   const snapshots = recent.map(paidBookingToReturnOfferSnapshot);
@@ -247,6 +246,8 @@ export async function processDueReturnOffers(
   const candidates = [...byRef.values()];
 
   for (const booking of candidates) {
+    // Keep older bookings in the matching pool, but never send a backlog.
+    if (!(Date.parse(booking.createdAt) > Date.parse(since))) continue;
     result.scanned += 1;
     try {
       const existing = await getReturnOfferByPaymentReference(store, booking.paymentReference);
@@ -277,6 +278,7 @@ export async function processDueReturnOffers(
         continue;
       }
 
+      if ((await getBookingSettings(store)).returnOffersEnabledSince !== since) break;
       const delivered = await deliverClaimedReturnOfferEmail({
         env,
         booking,
