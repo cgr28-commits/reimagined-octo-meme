@@ -78,6 +78,8 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
   const context = await newContext(viewport);
   const page = await context.newPage();
   const consoleErrors = [];
+  const shot = () => page.screenshot({ path: `${out}/${label}-failure.png`, fullPage: false }).catch(() => {});
+  try {
   page.on("pageerror", (e) => consoleErrors.push(String(e)));
 
   // 1. Homepage, SEO head and Google tag.
@@ -99,12 +101,12 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
 
   // 2. Real quote on the real API, typed as a customer would (real address search).
   await page.goto(`${LIVE}/`, { waitUntil: "domcontentloaded" });
-  await page.locator("#pickup").pressSequentially("Belfast City Hall", { delay: 40 });
-  await page.locator('[role="listbox"] [role="option"]').first().waitFor({ timeout: 30000 });
-  await page.locator('[role="listbox"] [role="option"]').first().locator("button, [role=button]").first().click().catch(() => page.locator('[role="listbox"] [role="option"]').first().click());
-  await page.locator("#dropoff").pressSequentially("George Best Belfast City Airport", { delay: 40 });
-  await page.locator('[role="listbox"] [role="option"]').first().waitFor({ timeout: 30000 });
-  await page.locator('[role="listbox"] [role="option"]').first().locator("button, [role=button]").first().click().catch(() => page.locator('[role="listbox"] [role="option"]').first().click());
+  await page.locator("#pickup:visible").first().pressSequentially("Belfast City Hall", { delay: 40 });
+  await page.locator('[role="listbox"]:visible [role="option"]').first().waitFor({ timeout: 30000 });
+  await page.locator('[role="listbox"]:visible [role="option"]').first().locator("button, [role=button]").first().click().catch(() => page.locator('[role="listbox"]:visible [role="option"]').first().click());
+  await page.locator("#dropoff:visible").first().pressSequentially("George Best Belfast City Airport", { delay: 40 });
+  await page.locator('[role="listbox"]:visible [role="option"]').first().waitFor({ timeout: 30000 });
+  await page.locator('[role="listbox"]:visible [role="option"]').first().locator("button, [role=button]").first().click().catch(() => page.locator('[role="listbox"]:visible [role="option"]').first().click());
   const oneWay = page.getByRole("button", { name: "One Way", exact: true });
   if (await oneWay.count()) await oneWay.first().click().catch(() => {});
   pass(`${label}: real address search answered for both addresses`);
@@ -149,6 +151,7 @@ for (const [label, viewport] of [["desktop", { width: 1366, height: 900 }], ["mo
   pass(`${label}: /contact → /contact/ is a permanent 301`);
 
   assert.deepEqual(consoleErrors.filter((e) => !/Failed to fetch|NetworkError|aborted|Load failed/i.test(e)), [], "no page errors");
+  } catch (error) { await shot(); throw error; }
   await context.unrouteAll({ behavior: "ignoreErrors" });
   await context.close();
 }
