@@ -179,7 +179,7 @@ await check("A1 process check: merge through a PR with passing checks is clean",
 await check("A2 process check: direct push, failing and unfinished checks are flagged", () => {
   const direct = auditCommit({ commit: { sha: "c3c3c3c", message: "hotfix\n\nbody", author: "someone" }, pr: null, prChecks: [] });
   assert.equal(direct[0].severity, "warning");
-  assert.match(direct[0].text, /without a pull request/);
+  assert.match(direct[0].text, /reached main without a pull request/);
   const failing = auditCommit({ commit: { sha: "c3" }, pr: { number: 7 }, prChecks: [{ name: "browser-review", status: "completed", conclusion: "failure" }, { name: "lint", status: "in_progress", conclusion: null }] });
   assert.equal(failing.length, 2);
   assert.match(failing[0].text, /#7 was merged with 1 failing check\(s\): browser-review/);
@@ -242,6 +242,12 @@ await check("W2 every job has a time limit; the gate runs first and decides", ()
     assert.match(build.text, /needs: gate\n\s+if: needs\.gate\.outputs\.deploy == 'true'/, `${file}: build waits for the gate`);
     const deploy = jobs.find((j) => j.name === "deploy");
     assert.match(deploy.text, /needs: build/, `${file}: deploy follows build`);
+    const recheckAt = deploy.text.indexOf("name: Release re-check");
+    assert.ok(recheckAt > 0, `${file}: the deploy job re-checks before deploying`);
+    assert.match(deploy.text, /RELEASE_RECHECK: "1"/);
+    assert.match(deploy.text, /actions: read/, `${file}: the re-check can read run history`);
+    const firstDeployStep = Math.min(...["deploy-pages@", "wrangler", "npm ci"].map((t) => deploy.text.indexOf(t)).filter((i) => i >= 0));
+    assert.ok(recheckAt < firstDeployStep, `${file}: the re-check comes before any deploy step`);
     assert.match(text, /release_override:\n\s+description:[^\n]+\n\s+type: choice\n\s+options: \[none, recover, watchdog\]\n\s+default: none/, `${file}: recovery input`);
   }
 });

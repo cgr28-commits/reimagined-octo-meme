@@ -164,7 +164,7 @@ export function renderStatus(data, { repo } = {}) {
 
 export const RECOVERY_TEXT = [
   "**Release hold. To recover (needs Colin's approval, like any deploy):** fix the cause, then either",
-  "re-run the failed run (\"Re-run failed jobs\"), or run each held workflow on `main` from Actions with",
+  "re-run the failed run (\"Re-run all jobs\"), or run each held workflow on `main` from Actions with",
   "`release_override = recover` (for example `gh workflow run deploy-worker.yml --ref main -f release_override=recover`,",
   "then the same for `deploy-pages.yml`). The first successful release clears the hold; the waiting releases then continue.",
 ].join(" ");
@@ -185,14 +185,14 @@ export const KNOWN_AUTOMATED_COMMITS = [
  * @param {Array<{name:string, conclusion:string|null, status:string}>} input.prChecks  check runs on the PR's head commit
  * @returns {Array<{severity:"warning"|"info", text:string}>}
  */
-export function auditCommit({ commit, pr, prChecks }) {
+export function auditCommit({ commit, pr, prChecks, branch = "main" }) {
   const findings = [];
   const firstLine = String(commit.message || "").split("\n")[0];
   if (!pr) {
     if (KNOWN_AUTOMATED_COMMITS.some((re) => re.test(firstLine))) {
       findings.push({ severity: "info", text: `Automated commit \`${short(commit.sha)}\` ("${firstLine}") went straight to main by design; it goes live with the next release.` });
     } else {
-      findings.push({ severity: "warning", text: `\`${short(commit.sha)}\` reached main without a pull request ("${firstLine.slice(0, 80)}", by ${commit.author || "unknown"}).` });
+      findings.push({ severity: "warning", text: `\`${short(commit.sha)}\` reached ${branch} without a pull request ("${firstLine.slice(0, 80)}", by ${commit.author || "unknown"}).` });
     }
     return findings;
   }

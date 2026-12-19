@@ -165,9 +165,27 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # Release re-check: a "Re-run failed jobs" re-runs this job without the gate, so check again.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release
+          path: .release-check
+      - name: Release re-check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_WORKFLOWS: deploy-pages.yml,deploy-worker.yml
+          RELEASE_BRANCH: main
+          RELEASE_OVERRIDE: ${{ inputs.release_override || 'none' }}
+          RELEASE_RECHECK: "1"
+        run: node .release-check/scripts/release/release-gate.mjs
       - uses: actions/deploy-pages@v4
         id: deployment

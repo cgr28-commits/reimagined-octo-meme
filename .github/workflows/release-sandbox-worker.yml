@@ -58,7 +58,22 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 2
+    permissions:
+      actions: read
+      contents: read
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release
+          path: .release-check
+      - name: Release re-check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_WORKFLOWS: release-sandbox-site.yml,release-sandbox-worker.yml
+          RELEASE_BRANCH: ${{ github.ref_name }}
+          RELEASE_OVERRIDE: ${{ contains(github.event.head_commit.message, '[sandbox-recover]') && 'recover' || 'none' }}
+          RELEASE_RECHECK: "1"
+        run: node .release-check/scripts/release/release-gate.mjs
       - env:
           MSG: ${{ github.event.head_commit.message }}
         run: |

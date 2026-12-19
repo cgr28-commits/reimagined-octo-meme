@@ -9,6 +9,9 @@
 //   RELEASE_BRANCH     the release branch (main)
 //   RELEASE_OVERRIDE   none | recover | watchdog (workflow_dispatch input)
 //   STATUS_ISSUE       coordination issue number for the status comment (1208); empty to skip
+//   RELEASE_RECHECK    "1" in the deploy job itself: re-checks just before deploying and fails
+//                      the job (without updating #1208) if the release may no longer deploy. This
+//                      covers "Re-run failed jobs", which re-runs a failed deploy job without its gate.
 import { github, setOutput, summary } from "./github.mjs";
 import { classifyRun, decideGate } from "./release-logic.mjs";
 import { partLabel, updateStatus } from "./status-comment.mjs";
@@ -21,6 +24,7 @@ const override = ["recover", "watchdog"].includes(env.RELEASE_OVERRIDE) ? env.RE
 const currentRunId = Number(env.GITHUB_RUN_ID);
 const currentSha = env.GITHUB_SHA;
 const issue = env.STATUS_ISSUE || "";
+const recheck = env.RELEASE_RECHECK === "1";
 
 if (!workflowFile || !workflows.includes(workflowFile)) {
   console.log(`::error::Release gate: this workflow (${workflowFile || "unknown"}) is not listed in RELEASE_WORKFLOWS (${workflows.join(", ")}).`);
@@ -75,6 +79,11 @@ try {
 
 const label = partLabel(workflowFile);
 console.log(`${decision.state.toUpperCase()}: ${decision.reason}`);
+if (recheck) {
+  if (decision.deploy) process.exit(0);
+  console.log(`::error::Deploy stopped by the release re-check: ${decision.reason} If this was "Re-run failed jobs" on an old release, use "Re-run all jobs" or a recovery release on main instead.`);
+  process.exit(1);
+}
 await summary(`### Release gate: ${decision.state}\n\n${decision.reason}\n`);
 await setOutput("deploy", decision.deploy ? "true" : "false");
 await setOutput("state", decision.state);

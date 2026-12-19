@@ -15,7 +15,7 @@ different sessions, cancelled each other's website deploy.
 | Never older code over newer | The gate skips a deploy if newer code from the same workflow is already live (GitHub does not strictly guarantee queue order). |
 | Status on #1208 | One comment per released commit, edited in place: waiting, deploying, deployed, failed, held, skipped. A failure posts one separate alert, which notifies. |
 | Detect process bypasses | `release-audit.yml` (every push to main, and daily) flags commits on main without a pull request, and merges with failing or unfinished checks. `release-status.yml` flags production-capable deploy workflows that ran from another branch. Report only, never blocks. |
-| Safe recovery | Every deploy job has a time limit, so an abandoned deploy fails (and holds) instead of blocking the queue forever. Recovery: re-run the failed run, or run the workflow on `main` with `release_override = recover`. |
+| Safe recovery | Every deploy job has a time limit, so an abandoned deploy fails (and holds) instead of blocking the queue forever. Recovery: re-run the failed run ("Re-run all jobs"), or run the workflow on `main` with `release_override = recover`. Each deploy job re-checks just before deploying, so "Re-run failed jobs" on an old release can't put older code live. |
 | Cloudflare migration, private repo | Nothing here depends on GitHub Pages: any production workflow joins by using the same group, the gate job and its file name in `RELEASE_WORKFLOWS`. Everything uses only the workflow token, so it works the same in a private repo. |
 | Cost | Waiting in the queue uses no runner minutes. Added work is a gate job (~15 s) per deploy, a status job (~10 s) per finished deploy and a check (~30 s) per push: about 1 to 2 minutes per merge. |
 | Approvals and checks kept | No deploy step, secret, environment, release check or approval rule changed. Merging still needs Colin's explicit approval. |
@@ -27,7 +27,7 @@ recovery release succeeds. The live site and Worker keep running the last succes
 
 1. Read the failed run (linked from the alert on #1208) and fix the cause.
 2. Recovery is a deploy, so it needs Colin's approval like any other.
-3. Either **re-run** the failed run ("Re-run failed jobs"), or run the held workflows on `main`:
+3. Either **re-run** the failed run ("Re-run all jobs"), or run the held workflows on `main`:
    `gh workflow run deploy-worker.yml --ref main -f release_override=recover`, then the same for
    `deploy-pages.yml`. The first successful release clears the hold; waiting releases continue.
 

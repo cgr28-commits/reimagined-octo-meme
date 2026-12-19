@@ -33,7 +33,7 @@ await updateStatus(gh, {
       state,
       runId,
       at: run.updated_at,
-      note: state === "failed" ? `ended "${run.conclusion}".` : previous.note,
+      note: state === "failed" ? (run.conclusion === "cancelled" ? "stopped: it ran past its time limit or was cancelled." : `ended "${run.conclusion}".`) : previous.note,
     };
   },
 });

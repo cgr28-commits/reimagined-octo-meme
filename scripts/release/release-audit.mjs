@@ -57,7 +57,7 @@ async function auditCommits(commits) {
   for (const commit of commits) {
     const pr = await findPullRequest(gh, commit.sha);
     const prChecks = pr?.headSha ? await latestCheckRuns(pr.headSha) : [];
-    results.push({ commit, pr, findings: auditCommit({ commit, pr, prChecks }) });
+    results.push({ commit, pr, findings: auditCommit({ commit, pr, prChecks, branch }) });
   }
   return results;
 }
@@ -111,16 +111,22 @@ if (mode === "push") {
   const since = new Date(Date.now() - 26 * 60 * 60 * 1000);
   const head = (await gh.get(`/repos/{repo}/branches/${branch}`)).commit.sha;
   const commits = await firstParentCommits(head, { since, max: 50 });
-  // Merges were already checked on their own push; this pass is for commits that started no workflow.
-  // A commit pushed by a person already got its own push check (and a status comment): skip those.
+  // Commits already checked on their own push carry the result in their status comment: skip
+  // those. This pass is for commits that started no workflow: pushes and merges made with the
+  // workflow token (scheduled jobs, the Cursor auto-merge workflow if it is switched back on).
   const unaudited = [];
   for (const commit of commits) {
-    if (await findPullRequest(gh, commit.sha)) continue;
     const status = issue ? await findStatusComment(gh, issue, commit.sha).catch(() => null) : null;
     if (status && parseStatus(status.body)?.audit) continue;
     unaudited.push(commit);
   }
-  await report(await auditCommits(unaudited));
+  const results = await auditCommits(unaudited);
+  await report(results);
+  // Record what was reported, so tomorrow's pass (its window overlaps by two hours) doesn't repeat it.
+  for (const result of results) {
+    const warnings = result.findings.filter((finding) => finding.severity === "warning").map((finding) => finding.text);
+    if (warnings.length) await updateStatus(gh, { issue, sha: result.commit.sha, mutate(data) { data.audit = { findings: warnings }; } });
+  }
 } else if (mode === "deploy") {
   const run = await gh.get(`/repos/{repo}/actions/runs/${env.RUN_ID}`);
   const findings = auditOffBranchDeploys([run], { releaseBranch: branch });

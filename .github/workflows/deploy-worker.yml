@@ -98,7 +98,25 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    # Explicit so the release re-check can read run history; the deploy itself only uses
+    # Cloudflare secrets and reads the code.
+    permissions:
+      actions: read
+      contents: read
     steps:
+      # Release re-check: a "Re-run failed jobs" re-runs this job without the gate, so check again.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/release
+          path: .release-check
+      - name: Release re-check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_WORKFLOWS: deploy-pages.yml,deploy-worker.yml
+          RELEASE_BRANCH: main
+          RELEASE_OVERRIDE: ${{ inputs.release_override || 'none' }}
+          RELEASE_RECHECK: "1"
+        run: node .release-check/scripts/release/release-gate.mjs
       - uses: actions/checkout@v4
 
       - uses: actions/setup-node@v4
