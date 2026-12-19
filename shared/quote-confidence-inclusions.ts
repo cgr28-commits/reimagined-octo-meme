@@ -1,0 +1,110 @@
+/**
+ * "Book with confidence" journey inclusions (owner, 19 Dec 2026).
+ *
+ * Extra lines for the green "Book with confidence" box on the quote screen, saying what this
+ * journey's fixed price already includes at the airport and on the road:
+ * - Belfast International / Belfast City: the closest terminal pick-up or drop-off point, only
+ *   only while the owner switch "Always include Belfast airport access charges" is on. A Business
+ *   Class pickup says Meet & Greet in Arrivals instead (already part of its fare).
+ * - Dublin Airport and other cross-border journeys: M1 tolls and Dublin Airport pick-up parking,
+ *   only when they are part of the quoted fare.
+ *
+ * Wording only. Never changes a price. Request-only vehicles (7 Seater, Business Class on
+ * request) get no lines, because their price is confirmed by the owner.
+ */
+
+export type ConfidenceInclusionIcon = "pickup" | "dropoff" | "meet-greet" | "tolls";
+
+export type ConfidenceInclusionLine = { icon: ConfidenceInclusionIcon; text: string };
+
+export type QuoteAirportVisit = {
+  leg: "outbound" | "return";
+  service: "pick-up" | "drop-off";
+  airportCode: string;
+};
+
+const BELFAST_AIRPORT_NAMES: Record<string, string> = {
+  BFS: "Belfast International",
+  BHD: "Belfast City Airport",
+};
+
+/** Every airport visit in the journey (any airport code), in journey order. */
+export function listQuoteAirportVisits(input: {
+  airportCode?: string | null;
+  fromAirport?: boolean | null;
+  returnJourney?: boolean | null;
+  isAirportToAirport?: boolean | null;
+  pickupAirportCode?: string | null;
+  dropoffAirportCode?: string | null;
+}): QuoteAirportVisit[] {
+  const rows: QuoteAirportVisit[] = [];
+  const add = (leg: QuoteAirportVisit["leg"], service: QuoteAirportVisit["service"], code: string | null | undefined) => {
+    const airportCode = String(code ?? "").trim().toUpperCase();
+    if (airportCode) rows.push({ leg, service, airportCode });
+  };
+  if (input.isAirportToAirport) {
+    add("outbound", "pick-up", input.pickupAirportCode);
+    add("outbound", "drop-off", input.dropoffAirportCode);
+    if (input.returnJourney) {
+      add("return", "pick-up", input.dropoffAirportCode);
+      add("return", "drop-off", input.pickupAirportCode);
+    }
+    return rows;
+  }
+  add("outbound", input.fromAirport ? "pick-up" : "drop-off", input.airportCode);
+  if (input.returnJourney) add("return", input.fromAirport ? "drop-off" : "pick-up", input.airportCode);
+  return rows;
+}
+
+export function quoteConfidenceInclusionLines(input: {
+  visits: readonly QuoteAirportVisit[];
+  /** Owner switch: Belfast terminal access always included in the fare. */
+  belfastTerminalAlwaysIncluded: boolean;
+  /** Business Class selected (Meet & Greet in Arrivals included on its airport pickups). */
+  executive: boolean;
+  /** The selected vehicle is request-only (price confirmed by the owner). */
+  requestOnly: boolean;
+  /** Road tolls in the quoted fare (Dublin M1 tolls and other cross-border tolls). */
+  tollsGbp: number;
+}): ConfidenceInclusionLine[] {
+  if (input.requestOnly) return [];
+  const lines: ConfidenceInclusionLine[] = [];
+
+  // Belfast airports: one line per airport, pick-up and drop-off wording by direction.
+  for (const code of ["BFS", "BHD"] as const) {
+    const visits = input.visits.filter((visit) => visit.airportCode === code);
+    if (!visits.length) continue;
+    const name = BELFAST_AIRPORT_NAMES[code];
+    const pickup = visits.some((visit) => visit.service === "pick-up");
+    const dropoff = visits.some((visit) => visit.service === "drop-off");
+    const meetGreet = pickup && input.executive;
+    if (meetGreet) {
+      lines.push({ icon: "meet-greet", text: `Meet & Greet in Arrivals at ${name}, included with Business Class` });
+    }
+    if (!input.belfastTerminalAlwaysIncluded) continue;
+    const terminalPickup = pickup && !meetGreet;
+    const terminalDropoff = dropoff;
+    if (terminalPickup && terminalDropoff) {
+      lines.push({ icon: "dropoff", text: `Drop-off and pick-up at the closest point to the ${name} terminal, included in your price` });
+    } else if (terminalPickup) {
+      lines.push({ icon: "pickup", text: `Picked up at the closest point to the ${name} terminal, included in your price` });
+    } else if (terminalDropoff) {
+      lines.push({ icon: "dropoff", text: `Dropped off at the closest point to the ${name} terminal, included in your price` });
+    }
+  }
+
+  // Dublin Airport and other cross-border journeys: parking and tolls already in the fare.
+  const dublin = input.visits.filter((visit) => visit.airportCode === "DUB");
+  const dublinPickup = dublin.some((visit) => visit.service === "pick-up");
+  const tolls = input.tollsGbp > 0;
+  if (dublinPickup && tolls) {
+    lines.push({ icon: "tolls", text: "M1 tolls and Dublin Airport pick-up parking, all included in your price" });
+  } else if (dublinPickup) {
+    lines.push({ icon: "pickup", text: "Dublin Airport pick-up parking included in your price" });
+  } else if (dublin.length && tolls) {
+    lines.push({ icon: "tolls", text: "M1 tolls included, with no Dublin Airport drop-off charge" });
+  } else if (tolls) {
+    lines.push({ icon: "tolls", text: "Cross-border road tolls included in your price" });
+  }
+  return lines;
+}

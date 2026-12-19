@@ -10,6 +10,7 @@ import { saveQuote, type SaveQuoteResult } from "@/lib/saved-quote-api";
 
 import { formatMeetGreetGbp, meetGreetFeeGbp, MEET_GREET_CHECKOUT_BENEFITS, normaliseMeetGreetAirport, standardPickupExplanation } from "../../shared/meet-greet";
 import { airportVisitKey, listTerminalAccessVisits, type TerminalAccessChoices } from "../../shared/meet-greet";
+import { listQuoteAirportVisits, quoteConfidenceInclusionLines } from "../../shared/quote-confidence-inclusions";
 import TerminalAccessOptions from "@/components/TerminalAccessOptions";
 
 
@@ -9552,6 +9553,22 @@ function QuoteCard({
   }
 
   /** Date-specific booking message — only with a real instant price for the chosen vehicle. */
+  /** Design 3 (?mobile=d3) only, shown by its stylesheet: what the fare includes, with the
+   *  waiting time that applies to this pickup. */
+  function renderD3IncludedList() {
+    if (!design2Home) return null;
+    return (
+      <ul className="hidden" data-d3-included>
+        <li>
+          {isFromAirport
+            ? "Up to 60 minutes’ free waiting from your flight’s landing time"
+            : "10 minutes’ complimentary waiting at pickup"}
+        </li>
+        <li>Free cancellation up to 24 hours before pickup</li>
+      </ul>
+    );
+  }
+
   function renderSeasonalBookingMessage() {
     // Demand level depends only on the journey date, so this must not depend on the selected vehicle's
     // price state (pending/updating/personal quote): the card sits above the vehicle heading, and
@@ -9572,10 +9589,13 @@ function QuoteCard({
     if (passengers == null || suitcases == null) {
       return null;
     }
+    // Phones (Design 3 homepage, owner 19 Dec 2026): what's included, Book with confidence and
+    // expected demand sit straight under the selected vehicle. Desktop is unchanged.
+    const benefitsUnderSelected = design2Home && mobileDesign3;
     return (
       <>
       {renderEmptyRunNotice()}
-      {renderSeasonalBookingMessage()}
+      {benefitsUnderSelected ? null : renderSeasonalBookingMessage()}
       <QuoteVehicleCategories
         passengers={passengers}
         suitcases={suitcases}
@@ -9593,6 +9613,17 @@ function QuoteCard({
         // Phones and tablets (below 1200px, homepage): the holiday notice directly under the selected
         // vehicle card and its price. Only the selected card renders it, so it shows once. Desktop keeps
         // it in the result panel under the total (holidayNote), so there is no second copy.
+        confidenceInclusions={quoteConfidenceInclusionLines({
+          visits: listQuoteAirportVisits({ airportCode: effectiveAirportCode || null, fromAirport: isFromAirport,
+            returnJourney, isAirportToAirport: isAirportToAirportJourney, pickupAirportCode, dropoffAirportCode }),
+          belfastTerminalAlwaysIncluded: publicPricing.terminalAccess.alwaysIncluded === true,
+          executive: isExecutiveVehicle(quoteVehicle),
+          requestOnly: isVehiclePersonalQuote || Boolean(appliedPersonalQuote),
+          tollsGbp: Number(currentServerFareParts?.dublinTollsGbp ?? liveQuote?.dublinTollsGbp ?? 0) || 0,
+        })}
+        benefitsUnderSelected={benefitsUnderSelected}
+        benefitsBefore={benefitsUnderSelected ? renderD3IncludedList() : null}
+        benefitsAfter={benefitsUnderSelected ? renderSeasonalBookingMessage() : null}
         selectedFooter={
           design2Home && liveQuote && !isVehiclePersonalQuote && !appliedPersonalQuote && testChargeAmount === null &&
           !authoritativeQuoteFailed && holidayPricingNotices({ outboundDate: tripDate, returnJourney, returnDate }).length ? (
@@ -10834,18 +10865,7 @@ function QuoteCard({
                       <PromoQuoteBanner config={promoConfig} className="mt-3" />
                     ) : null}
                     {renderDesktopMeetGreetUpgrades()}
-                    {design2Home ? (
-                      /* Design 3 (?mobile=d3) only, shown by its stylesheet: what the fare includes,
-                         with the waiting time that applies to this pickup. */
-                      <ul className="hidden" data-d3-included>
-                        <li>
-                          {isFromAirport
-                            ? "Up to 60 minutes’ free waiting from your flight’s landing time"
-                            : "10 minutes’ complimentary waiting at pickup"}
-                        </li>
-                        <li>Free cancellation up to 24 hours before pickup</li>
-                      </ul>
-                    ) : null}
+                    {design2Home && !mobileDesign3 ? renderD3IncludedList() : null}
                     {presentation === "homepage" && returnJourney && openWebsiteFareBreakdown ? (
                       <div className="hidden rounded-xl border border-white/15 bg-white/5 px-3 py-2.5 md:block" data-homepage-return-breakdown-desktop>
                         <PromotionalPriceBreakdown

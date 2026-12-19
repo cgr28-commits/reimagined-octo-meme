@@ -2,7 +2,8 @@
 
 import { DRIVER_UPDATES_CONFIDENCE_LINE } from "@/components/DriverUpdatesBenefits";
 import type { ReactNode } from "react";
-import { LockKeyhole, ShieldCheck, Star, MessageCircle } from "lucide-react";
+import { LockKeyhole, ShieldCheck, Star, MessageCircle, PlaneLanding, PlaneTakeoff, UserCheck, Route } from "lucide-react";
+import type { ConfidenceInclusionLine } from "../../shared/quote-confidence-inclusions";
 import { useGoogleReviewSummary } from "@/lib/google-review-summary";
 import { withBasePath } from "@/lib/paths";
 import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";
@@ -123,6 +124,10 @@ export default function QuoteVehicleCategories({
   desktopRequestPrices = {},
   desktopTopNotice,
   selectedFooter,
+  confidenceInclusions = [],
+  benefitsUnderSelected = false,
+  benefitsBefore,
+  benefitsAfter,
 }: {
   passengers: number | null;
   suitcases: number | null;
@@ -147,6 +152,18 @@ export default function QuoteVehicleCategories({
   desktopTopNotice?: ReactNode;
   /** Shown straight under the chosen vehicle (its price) — phones' date-specific booking message. */
   selectedFooter?: ReactNode;
+  /** Journey inclusions for "Book with confidence" (terminal access, tolls, parking). */
+  confidenceInclusions?: readonly ConfidenceInclusionLine[];
+  /**
+   * Phones (Design 3, owner 19 Dec 2026): the benefits ("what's included", Book with confidence,
+   * expected demand) sit straight under the selected vehicle. Falls back to the top of the list
+   * when no vehicle is selected.
+   */
+  benefitsUnderSelected?: boolean;
+  /** Rendered before Book with confidence in the under-selected block (e.g. the included list). */
+  benefitsBefore?: ReactNode;
+  /** Rendered after Book with confidence in the under-selected block (e.g. expected demand). */
+  benefitsAfter?: ReactNode;
 }) {
   const enabled = enabledVehicleTypesForQuote({
     publicMinibusEnabled,
@@ -165,38 +182,51 @@ export default function QuoteVehicleCategories({
     (option) => !hideUnsuitable || suitable.some((vehicle) => vehicle === option.vehicle),
   );
   if (options.length === 0) return null;
+  const selectedShown = options.some(
+    (option) => option.vehicle === selectedVehicle && suitable.some((vehicle) => vehicle === option.vehicle),
+  );
+  const benefitsBelow = benefitsUnderSelected && selectedShown;
+  // Book with confidence (owner, 14 Nov 2026): reassurance with the vehicle choice.
+  const confidenceBox = (
+    <div data-vehicle-confidence>
+      <p data-vehicle-confidence-title>Book with confidence</p>
+      <ul data-vehicle-confidence-list>
+        <li>
+          <ShieldCheck size={18} strokeWidth={2.2} aria-hidden="true" />
+          <span>100% refund if cancelled 24+ hours before pickup</span>
+        </li>
+        <li>
+          <Star size={18} strokeWidth={2.2} aria-hidden="true" data-vehicle-confidence-star />
+          <span data-confidence-rating-text>
+            <ConfidenceRatingText />
+          </span>
+          {/* Phones only (shown by mobile-home-mockup.css): same Google badge content as the homepage. */}
+          <span data-confidence-rating-phone hidden>
+            <GoogleReviewsBadge variant="confidence" />
+          </span>
+        </li>
+        <li>
+          <LockKeyhole size={18} strokeWidth={2.2} aria-hidden="true" />
+          <span>Secure online booking</span>
+        </li>
+        {confidenceInclusions.map((line) => (
+          <li key={line.text} data-vehicle-confidence-inclusion={line.icon}>
+            <InclusionIcon icon={line.icon} />
+            <span>{line.text}</span>
+          </li>
+        ))}
+        <li data-vehicle-confidence-driver-updates>
+          <MessageCircle size={18} strokeWidth={2.2} aria-hidden="true" />
+          <span>{DRIVER_UPDATES_CONFIDENCE_LINE}</span>
+        </li>
+      </ul>
+    </div>
+  );
 
   return (
     <div className="scroll-mt-20 space-y-1.5" data-quote-vehicle-categories>
       {desktopTopNotice ? <div data-vehicle-top-notice>{desktopTopNotice}</div> : null}
-      {/* Book with confidence (owner, 14 Nov 2026): reassurance right before the vehicle choice. */}
-      <div data-vehicle-confidence>
-        <p data-vehicle-confidence-title>Book with confidence</p>
-        <ul data-vehicle-confidence-list>
-          <li>
-            <ShieldCheck size={18} strokeWidth={2.2} aria-hidden="true" />
-            <span>100% refund if cancelled 24+ hours before pickup</span>
-          </li>
-          <li>
-            <Star size={18} strokeWidth={2.2} aria-hidden="true" data-vehicle-confidence-star />
-            <span data-confidence-rating-text>
-              <ConfidenceRatingText />
-            </span>
-            {/* Phones only (shown by mobile-home-mockup.css): same Google badge content as the homepage. */}
-            <span data-confidence-rating-phone hidden>
-              <GoogleReviewsBadge variant="confidence" />
-            </span>
-          </li>
-          <li>
-            <LockKeyhole size={18} strokeWidth={2.2} aria-hidden="true" />
-            <span>Secure online booking</span>
-          </li>
-          <li data-vehicle-confidence-driver-updates>
-            <MessageCircle size={18} strokeWidth={2.2} aria-hidden="true" />
-            <span>{DRIVER_UPDATES_CONFIDENCE_LINE}</span>
-          </li>
-        </ul>
-      </div>
+      {benefitsBelow ? null : confidenceBox}
       <p
         className="form-label mb-0 scroll-mt-20"
         data-quote-vehicle-options-heading
@@ -348,12 +378,27 @@ export default function QuoteVehicleCategories({
               {isSelected && selectedFooter ? (
                 <div data-vehicle-selected-footer>{selectedFooter}</div>
               ) : null}
+              {isSelected && benefitsBelow ? (
+                <div data-vehicle-selected-benefits>
+                  {benefitsBefore}
+                  {confidenceBox}
+                  {benefitsAfter}
+                </div>
+              ) : null}
             </div>
           );
         })}
       </div>
     </div>
   );
+}
+
+function InclusionIcon({ icon }: { icon: ConfidenceInclusionLine["icon"] }) {
+  const props = { size: 18, strokeWidth: 2.2, "aria-hidden": true } as const;
+  if (icon === "pickup") return <PlaneLanding {...props} />;
+  if (icon === "dropoff") return <PlaneTakeoff {...props} />;
+  if (icon === "meet-greet") return <UserCheck {...props} />;
+  return <Route {...props} />;
 }
 
 /** Desktop "Book with confidence" rating text: the shared live Google numbers, or none. */

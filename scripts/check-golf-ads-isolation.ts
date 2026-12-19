@@ -44,7 +44,11 @@ const PROTECTED: Array<[string, string]> = [
   // needs Colin's approval): two props on <TerminalAccessOptions> so the free Long Stay choice is hidden and the
   // terminal charge shown as included when the switch is on. No tracking, attribution, conversion, payment or golf
   // changes; scripts/check-terminal-access-always-included.ts asserts the wiring.
-  ["src/components/QuoteCard.tsx", "7b5f90be1b68ddd70149e972a0fcd223ec66421e226d5806f41fc8be837cc933"],
+  // Owner request 19 Dec 2026 (Book with confidence inclusions): journey inclusion lines (terminal pick-up /
+  // drop-off, Dublin parking and tolls) passed to <QuoteVehicleCategories>, and on phones the included list,
+  // Book with confidence and expected demand moved under the selected vehicle. Wording and layout only: no
+  // tracking, attribution, conversion, pricing, payment or golf changes; check-quote-confidence-inclusions asserts it.
+  ["src/components/QuoteCard.tsx", "fd3cd47e9f7d6f606fd710d8e60450a58ba989db5b59daadbb043f3dafd4e18a"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
