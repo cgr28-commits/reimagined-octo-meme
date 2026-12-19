@@ -1,3 +1,4 @@
+import { matchServedAirportCode } from "./served-airports";
 /**
  * WhatsApp quote assistant — conversation logic (no network, no storage).
  *
@@ -18,7 +19,7 @@ import {
   stripWhatsAppMarkdown,
   type QuickQuoteAirportCode,
 } from "./quick-quote-parse";
-import { QUICK_QUOTE_MINIBUS_MAX_PASSENGERS, QUICK_QUOTE_SALOON_MAX_PASSENGERS } from "./quick-quote";
+import { airportQuoteBenefit, QUICK_QUOTE_MINIBUS_MAX_PASSENGERS, QUICK_QUOTE_SALOON_MAX_PASSENGERS } from "./quick-quote";
 import { findKnownPlaces, normaliseForKnownPlaces } from "./belfast-landmarks";
 import { parseLondonLocalDateTime, todayLondonDate } from "./uk-time";
 
@@ -1079,8 +1080,12 @@ function linkValidityLabel(hours: number): string {
 export type WhatsAppPickupWaiting = "airport" | "address" | "both";
 
 export function whatsAppPickupWaiting(
-  draft: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney">,
+  draft: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney" | "pickupAddress" | "dropoffAddress">,
 ): WhatsAppPickupWaiting {
+  const pickup = matchServedAirportCode(draft.pickupAddress ?? "");
+  const dropoff = matchServedAirportCode(draft.dropoffAddress ?? "");
+  if (pickup && dropoff) return "airport";
+  if (pickup || dropoff) return draft.returnJourney ? "both" : pickup ? "airport" : "address";
   if (!draft.airportCode) return "address";
   if (draft.returnJourney) return "both";
   return draft.fromAirport ? "airport" : "address";
@@ -1089,26 +1094,29 @@ export function whatsAppPickupWaiting(
 /** Waiting-time lines for this booking only: 60 minutes at airports, 10 minutes elsewhere. */
 function waitingLines(waiting: WhatsAppPickupWaiting): string[] {
   if (waiting === "airport") {
-    return [`✈️ We monitor your flight, with up to 60 minutes' waiting included`];
+    return [`✈️ We monitor your flight, with up to 60 minutes' waiting included from landing`];
   }
   if (waiting === "address") {
     return [`⏱️ 10 minutes' complimentary waiting at pickup`];
   }
   return [
-    `✈️ Airport pickup: we monitor your flight, with up to 60 minutes' waiting included`,
+    `✈️ Airport pickup: we monitor your flight, with up to 60 minutes' waiting included from landing`,
     `⏱️ Address pickup: 10 minutes' complimentary waiting`,
   ];
 }
 
 /** What this booking includes — shown with the price and when a customer says it's too much. */
 export function buildWhatsAppBookingBenefits(
-  draft: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney">,
+  draft: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney" | "pickupAddress" | "dropoffAddress"> & { terminalAccessIncluded?: true },
 ): string {
+  const waiting = whatsAppPickupWaiting(draft);
+  const benefit = airportQuoteBenefit({ ...draft, fromAirport: waiting === "airport", returnJourney: waiting === "both" });
   return [
     `*What's included:*`,
     `✅ Fixed price — it won't change with traffic or delays`,
     `🚘 Pre-booked driver`,
-    ...waitingLines(whatsAppPickupWaiting(draft)),
+    ...(benefit ? [`✅ ${benefit}`] : []),
+    ...waitingLines(waiting),
     `↩️ Cancel up to 24 hours before pickup for a full refund`,
   ].join("\n");
 }
@@ -1244,7 +1252,7 @@ export function buildWhatsAppQuoteReply(input: {
   amountLabel: string;
   bookingUrl: string;
   /** The quoted journey: decides which waiting time is shown. */
-  journey?: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney">;
+  journey?: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney" | "pickupAddress" | "dropoffAddress"> & { terminalAccessIncluded?: true };
   /** How long the booking link lasts (24, or 2 for pickups under 24 hours away). */
   linkHours?: number;
   /** Kept for callers; the optional Express fee is shown on the booking page, not in the chat. */
@@ -1295,7 +1303,7 @@ export function buildWhatsAppSplitQuoteReply(input: {
     sevenSeater: boolean;
     linkHours: number;
   }>;
-  journey?: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney">;
+  journey?: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney" | "pickupAddress" | "dropoffAddress"> & { terminalAccessIncluded?: true };
   requestOnly?: boolean;
   scheduleChosen?: boolean;
 }): string {
@@ -1473,7 +1481,7 @@ export function buildWhatsAppDiscountOfferReply(input: {
   amountLabel: string;
   bookingUrl: string;
   optionalExpressFeeLabel?: string | null;
-  journey?: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney">;
+  journey?: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney" | "pickupAddress" | "dropoffAddress"> & { terminalAccessIncluded?: true };
   linkHours?: number;
 }): string {
   const was = input.previousAmountLabel ? ` (was ${input.previousAmountLabel})` : "";
