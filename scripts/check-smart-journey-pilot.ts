@@ -498,9 +498,9 @@ async function main() {
     // each surcharge, and that moved pickups keep their fare period, is checked end to end in
     // check-smart-journey-surcharge-periods.ts.
     {
-      const offerOn = async (tag: string, day: string, journeyFareGbp: number) => {
+      const offerOn = async (tag: string, day: string, journeyFareGbp: number, override?: Record<string, number>) => {
         const { ns } = fakeNamespace();
-        const { kv } = fakeKv();
+        const { kv, data } = fakeKv();
         const SECRET = `pilot-secret-${tag}`;
         const OWNER_KEY = `pilot-owner-${tag}`;
         const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv, SMART_JOURNEY_OFFERS: "1", QUOTE_RECEIPT_SECRET: SECRET, OWNER_ACCESS_KEY: OWNER_KEY };
@@ -531,7 +531,19 @@ async function main() {
           returnJourney: false, returnDate: "", returnTime: "", journeyFareGbp, airportFixedCostsGbp: 9, nightWeekendSurchargeGbp: 0,
           transferAmountGbp, preserveBfsMinimumPence: false, distanceKm: 159, durationMinutes: 111 }, SECRET, NOW.getTime());
         const deps = { routes: roads, now: () => NOW, locate: async () => ({ pickup: { lat: P.dub.lat, lng: P.dub.lng }, dropoff: { lat: P.cityHall.lat, lng: P.cityHall.lng } }) };
-        return { found: await findSmartJourneyOffer(env as never, receipt, deps), transferAmountGbp };
+        const first = await findSmartJourneyOffer(env as never, receipt, deps);
+        /** The pilot report record of an offer: its extra miles and contribution (no customer details). */
+        const recordOf = (offerId: string) => {
+          const key = [...data.keys()].find((k) => k.startsWith("smart-journey:pilot:offer:") && k.endsWith(`:${offerId}`));
+          assert.ok(key, "the offer is in the pilot report");
+          return JSON.parse(data.get(key)!) as { extraMiles: number; contributionGbp: number };
+        };
+        if (!override || !first.offer) return { found: first, transferAmountGbp, recordOf };
+        // The owner's own price for this drive ("Set a price for this drive" on the Pricing tab), then the customer asks again.
+        const { claims } = (await verifyOffer(first.offer.token, SECRET, NOW.getTime())) as { ok: true; claims: { driveKey: string } };
+        const saved = await owner("POST", "/owner/smart-journey/pricing", { override: { driveKey: claims.driveKey, ...override } });
+        assert.equal(saved.status, 200, JSON.stringify(saved.body));
+        return { found: await findSmartJourneyOffer(env as never, receipt, deps), transferAmountGbp, recordOf };
       };
       const BASE = 263.8; // the corridor fare with no surcharge (as in the scenarios above)
       const nextDate = (md: string) => {
@@ -577,6 +589,26 @@ async function main() {
       // The fare moves with the surcharge: a higher surcharge never gives a lower Smart Journey fare.
       const sorted = [...prices].sort((a, b) => a.rate - b.rate);
       for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i].price >= sorted[i - 1].price, `${sorted[i].name} (+${sorted[i].rate * 100}%) is not cheaper than ${sorted[i - 1].name} (+${sorted[i - 1].rate * 100}%)`);
+      // The maximum discount is what limits the fare (review of #1244, round 3). At the default discounts (20% for a full
+      // route, 10% partial) the 30% maximum never binds, so every case above would pass without it. Here the owner's own
+      // price for the drive asks for more than the maximum: a fixed fare far below 30% off, and a 45% discount. On
+      // Christmas Day (+100%) each is raised to exactly the maximum-discount floor (whole pounds; airport charges never
+      // discounted), well above the vehicle minimum and the minimum contribution, so the maximum discount is what sets it.
+      const maxDiscountCases = [["a fixed fare far below 30% off", { fixedFareGbp: 100 }], ["a 45% discount", { discountPercent: 45 }]] as const;
+      for (const [i, [label, override]] of maxDiscountCases.entries()) {
+        const tag = `sur-max-${i}`;
+        const { found, recordOf } = await offerOn(tag, nextDate("12-25"), Math.round(BASE * 2 * 100) / 100, override);
+        assert.ok(found.offer, `${label}: a Smart Journey fare is offered (got ${found.reason})`);
+        const c = ((await verifyOffer(found.offer!.token, `pilot-secret-${tag}`, NOW.getTime())) as { claims: { id: string; priceGbp: number; normalFareGbp: number } }).claims;
+        const S = DEFAULT_SJ_PRICING_SETTINGS;
+        const maxDiscountFloorGbp = 9 + (c.normalFareGbp - 9) * (1 - S.maxDiscountPercent / 100);
+        assert.equal(c.priceGbp, Math.ceil(maxDiscountFloorGbp - 1e-9), `${label}: raised to exactly the 30% maximum-discount floor, in whole pounds`);
+        if ("fixedFareGbp" in override) assert.ok(override.fixedFareGbp < maxDiscountFloorGbp, `${label}: asks for less than the floor`);
+        const record = recordOf(c.id);
+        const contributionFloorGbp = (record.extraMiles * S.runningCostPerMileGbp.standard + 9 + S.cardFeeFixedGbp + S.minimumContributionGbp) / (1 - S.cardFeePercent / 100);
+        assert.ok(maxDiscountFloorGbp > Math.max(S.minimumFareGbp.standard, contributionFloorGbp) + 1, `${label}: the maximum discount, not the vehicle minimum or the minimum contribution, sets the fare`);
+        assert.ok(record.contributionGbp >= S.minimumContributionGbp, `${label}: the minimum contribution is kept`);
+      }
       // Short journeys keep every floor with a surcharge too (the floors bind there, as on any day).
       const match = { rating: "good", matchType: "full_route", extraMiles: 2, discountEligible: true, provisional: false, routesVerified: true } as never;
       const short = (normalFareGbp: number) => priceSmartJourneyLeg({ settings: DEFAULT_SJ_PRICING_SETTINGS, match, fare: { normalFareGbp, airportChargesGbp: 0, vehicle: "standard" } });
@@ -586,7 +618,7 @@ async function main() {
           assert.ok(o.priceGbp! >= DEFAULT_SJ_PRICING_SETTINGS.minimumFareGbp.standard && o.savingGbp! >= DEFAULT_SJ_PRICING_SETTINGS.minimumSavingGbp, `£${fare}: floors kept`);
         }
       }
-      ok("3g. surcharge periods: a Smart Journey fare on Christmas Eve, Christmas Day, Boxing Day, 29–30 Dec, New Year's Eve and Day, St Patrick's Day, a bank holiday and an event night, priced from the surcharged fare; it rises with the surcharge and keeps every minimum, the maximum discount and the minimum saving");
+      ok("3g. surcharge periods: a Smart Journey fare on Christmas Eve, Christmas Day, Boxing Day, 29–30 Dec, New Year's Eve and Day, St Patrick's Day, a bank holiday and an event night, priced from the surcharged fare; it rises with the surcharge and keeps every minimum, the maximum discount and the minimum saving. Where the owner's own price for a drive asks for more than 30% off (a low fixed fare or a 45% discount), the 30% maximum discount is what sets the fare");
     }
   }
 
@@ -632,11 +664,21 @@ async function main() {
     };
     const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
-    // An empty drive leaving Belfast International 20 minutes before the landing, which can't move (flex 0): an ordinary
-    // pickup could be offered 20 minutes earlier, but a flight's passenger is never collected before it lands.
-    const early = await a2a("a2a-early", 0, "10:40");
+    // An empty drive leaving Belfast International at 09:30, which may run up to an hour later (review of #1244, round 3:
+    // a case the old rule really did offer before the landing). Matched as an ordinary pickup, as airport to airport was
+    // before round 2, it fits at 10:30, 30 minutes before the flight lands, a move still rated Good, and no airport wait
+    // is reserved. As an airport collection the passenger is never collected before the landing, and the drive cannot
+    // collect at 11:00 and still carry the airport wait: no offer.
+    const early = await a2a("a2a-early", 60, "09:30");
     assert.ok(!early.found.offer || minutesOf(early.found.offer.pickupTime) >= 11 * 60, `never collected before the 11:00 landing (offered ${early.found.offer?.pickupTime})`);
-    assert.deepEqual([early.found.offer, early.found.reason], [null, "no_fit"], "the only fit would be before the landing: no offer, normal quote only");
+    assert.deepEqual([early.found.offer, early.found.reason], [null, "no_fit"], "the only fits are before the landing: no offer, normal quote only");
+    assert.equal((await early.preview("standard")).offer, null, "the owner's preview agrees: no Smart Journey fare");
+    // An empty drive leaving at 10:40 that may run an hour later: with the airport wait reserved it can carry the
+    // passenger only if collected at 10:40, 20 minutes before the flight lands (a move still rated Good). Never before the
+    // landing: no offer. (This is the case that fails if collections before the landing were ever allowed.)
+    const before = await a2a("a2a-before", 60, "10:40");
+    assert.ok(!before.found.offer || minutesOf(before.found.offer.pickupTime) >= 11 * 60, `never collected before the 11:00 landing (offered ${before.found.offer?.pickupTime})`);
+    assert.deepEqual([before.found.offer, before.found.reason], [null, "no_fit"], "the only fit is before the landing: no offer, normal quote only");
 
     // An empty drive leaving Belfast International at 11:20 that may run up to an hour later. The round 2 rule collected
     // the passenger at 11:20, 20 minutes after the landing, with the 60-minute wait on top: up to 20 minutes later at

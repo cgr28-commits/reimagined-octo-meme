@@ -13,7 +13,8 @@
  *   1. Surcharge periods: Christmas period (29 and 30 Dec), New Year, St Patrick's Day, an event-venue pickup, night,
  *      weekend, and an airport collection on New Year's Day: the offer starts from the engine's surcharged fare and
  *      keeps every floor (vehicle minimum, minimum contribution, maximum discount, minimum saving; airport charges
- *      never discounted), and it rises with the surcharge.
+ *      never discounted), and it rises with the surcharge. Where the owner's own price for a drive asks for more than
+ *      the maximum discount, that maximum is exactly what sets the fare.
  *   2. Moved pickups: a pickup the match moves into another surcharge or toll period is never offered (review cases
  *      A and B); a move inside the same period still is; airport collections keep the landing time they were priced at.
  *   3. Out-of-date receipts: no offer unless the receipt comes from the owner's pricing as it is now; and (3b) the
@@ -186,7 +187,7 @@ async function world() {
     const res = await owner("POST", "/owner/smart-journey/journeys", { kind: "external_booking", label: "OTS job", externalSource: "ots", date, time, from, to, confirmed: true });
     assert.equal(res.status, 201, JSON.stringify(res.body));
   };
-  return { env, store, report, emptyDrive, job };
+  return { env, store, report, emptyDrive, job, owner };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -197,7 +198,7 @@ type World = Awaited<ReturnType<typeof world>>;
  * the receipt signed with the same fields. Profitability protection (off here) never changes a fare in the Worker
  * (analysis only), and the Derry corridor is off (asserted in section 0).
  */
-async function quoteLikeTheWorker(w: World, from: Place, to: Place, date: string, time: string, over: Partial<QuoteReceiptClaims> = {}) {
+async function quoteLikeTheWorker(w: World, from: Place, to: Place, date: string, time: string, over: Partial<QuoteReceiptClaims> = {}, signedAtMs = NOW.getTime()) {
   const fares = await loadOwnerPricingOrDefault(w.env);
   const pickupAirport = matchServedAirportCode(from.label);
   const dropoffAirport = matchServedAirportCode(to.label);
@@ -257,8 +258,8 @@ async function quoteLikeTheWorker(w: World, from: Place, to: Place, date: string
     distanceKm: ROUTE.distanceKm,
     durationMinutes: ROUTE.durationMinutes,
     ...over,
-  }, SECRET, NOW.getTime());
-  const verified = await verifyQuoteReceipt(receipt, SECRET, NOW.getTime());
+  }, SECRET, signedAtMs);
+  const verified = await verifyQuoteReceipt(receipt, SECRET, signedAtMs);
   assert.ok(verified.ok, "the signed receipt verifies");
   const claims = (verified as { ok: true; claims: QuoteReceiptClaims }).claims;
   return { q, receipt, claims, rc: claims, fares, driveChargeGbp: positioning.chargeGbp };
@@ -398,7 +399,33 @@ async function main() {
       assertFloors("airport collection on New Year's Day", oc, recordOf(w, oc.id), q.airportFixedCostsGbp ?? 0);
       lines.push("an airport collection on New Year's Day");
     }
-    ok(`1. surcharge periods end to end (real quote engine → signed receipt → offer): ${lines.join("; ")}. Each offer starts from the engine's surcharged fare as shown, keeps the vehicle minimum, minimum contribution, maximum discount and minimum saving, never discounts airport charges, and is never cheaper than an ordinary day`);
+    // The maximum discount is what limits the fare (review of #1244, round 3). At the default discounts (20% for a full
+    // route, 10% partial) the 30% maximum never binds, so every case above would pass without it. Here the owner sets a
+    // fixed fare for the drive at half of 30% off New Year's Day's surcharged fare: the offer is raised to exactly the
+    // maximum-discount floor (whole pounds), well above the vehicle minimum and the minimum contribution.
+    {
+      const w = await world();
+      await southbound("2027-01-01", "11:00")(w);
+      const { q, rc, receipt } = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-01", "11:00");
+      const first = await offerFor(w, receipt, P.cityHall, P.collegeGreen);
+      assert.ok(first.offer, `New Year's Day is offered (got ${first.reason})`);
+      const S = DEFAULT_SJ_PRICING_SETTINGS;
+      const charges = q.airportFixedCostsGbp ?? 0;
+      const maxDiscountFloorGbp = charges + (shownTransferGbp(rc) - charges) * (1 - S.maxDiscountPercent / 100);
+      const fixedFareGbp = Math.floor(maxDiscountFloorGbp / 2);
+      const saved = await w.owner("POST", "/owner/smart-journey/pricing", { override: { driveKey: (await claimsOf(first.offer!.token)).driveKey, fixedFareGbp } });
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      const found = await offerFor(w, receipt, P.cityHall, P.collegeGreen);
+      assert.ok(found.offer, `the drive's fixed fare still gives an offer (got ${found.reason})`);
+      const oc = await claimsOf(found.offer!.token);
+      assert.equal(oc.priceGbp, Math.ceil(maxDiscountFloorGbp - 1e-9), "a fixed fare below 30% off is raised to exactly the maximum-discount floor, in whole pounds");
+      const record = recordOf(w, oc.id);
+      const contributionFloorGbp = (record.extraMiles * S.runningCostPerMileGbp.standard + charges + S.cardFeeFixedGbp + S.minimumContributionGbp) / (1 - S.cardFeePercent / 100);
+      assert.ok(maxDiscountFloorGbp > Math.max(S.minimumFareGbp.standard, contributionFloorGbp) + 1, "the maximum discount, not the vehicle minimum or the minimum contribution, sets this fare");
+      assertFloors("a fixed fare below the maximum discount", oc, record, charges);
+      lines.push("New Year's Day with the owner's fixed fare for the drive at half of 30% off, raised to exactly the maximum-discount floor");
+    }
+    ok(`1. surcharge periods end to end (real quote engine → signed receipt → offer): ${lines.join("; ")}. Each offer starts from the engine's surcharged fare as shown, keeps the vehicle minimum, minimum contribution, maximum discount and minimum saving, never discounts airport charges, and is never cheaper than an ordinary day; where the owner's price asks for more than 30% off, the maximum discount is what sets the fare`);
   }
 
   // ── 2. Moved pickups never change fare period (review cases A and B) ───────────────────────────
@@ -523,16 +550,21 @@ async function main() {
     assert.ok(found.offer, `offer expected (got ${found.reason})`);
     const oc = await claimsOf(found.offer!.token);
     assert.deepEqual([oc.pricingVersion, oc.normalFareGbp, oc.airportChargesGbp], [7, shownTransferGbp(v7.rc), v7.rc.airportFixedCostsGbp], "the offer carries the pricing version and the fare it was worked out from");
-    const pay = (receipt: QuoteReceiptClaims, token = found.offer!.token) => decideSmartJourneyCheckout(w.env as never, { token, receipt, nowMs: NOW.getTime() });
-    const outcome = async (receipt: QuoteReceiptClaims, token?: string) => {
-      const d = await pay(receipt, token);
+    const pay = (receipt: QuoteReceiptClaims, token = found.offer!.token, nowMs = NOW.getTime()) => decideSmartJourneyCheckout(w.env as never, { token, receipt, nowMs });
+    const outcome = async (receipt: QuoteReceiptClaims, token?: string, nowMs?: number) => {
+      const d = await pay(receipt, token, nowMs);
       return d.ok ? "ok" : d.reason;
     };
     const paid = await pay(v7.rc);
     assert.ok(paid.ok && paid.fields.normalFareGbp === shownTransferGbp(v7.rc), "payable with the receipt it was made from; the booking records that normal fare");
-    // The same quote made again (a new receipt, same pricing and fare): still payable.
-    const again = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00");
-    assert.equal(await outcome(again.rc), "ok", "a new receipt with the same pricing and fare: still payable");
+    // The same quote made again a minute later (review of #1244, round 3): a genuinely different receipt, signed later so
+    // it expires later, with the same pricing and fare. Paid a minute later: still payable.
+    const minuteLater = NOW.getTime() + 60_000;
+    const again = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00", {}, minuteLater);
+    assert.notEqual(again.receipt, v7.receipt, "a different receipt");
+    assert.equal(again.rc.exp - v7.rc.exp, 60, "signed a minute later");
+    assert.deepEqual([again.rc.pricingVersion, shownTransferGbp(again.rc), again.rc.airportFixedCostsGbp], [v7.rc.pricingVersion, shownTransferGbp(v7.rc), v7.rc.airportFixedCostsGbp], "with the same pricing and fare");
+    assert.equal(await outcome(again.rc, undefined, minuteLater), "ok", "a new receipt with the same pricing and fare: still payable");
     // Same pricing version, but another normal fare (e.g. a different measured route) or other airport charges: refused.
     const otherFare = await quoteLikeTheWorker(w, P.cityHall, P.collegeGreen, "2027-01-13", "11:00", { transferAmountGbp: v7.rc.transferAmountGbp + 1 });
     assert.equal(await outcome(otherFare.rc), "fare_changed", "a receipt with another normal fare is refused");
@@ -562,7 +594,7 @@ async function main() {
     assert.equal(await outcome(v8.rc, fresh.offer!.token), "ok", "the new offer is payable with the new receipt");
     assert.equal(await outcome(v7.rc, fresh.offer!.token), "pricing_version", "and never with the old one");
     assertFloors("new offer after the surcharge", fc, recordOf(w, fc.id), 0);
-    ok("3b. the checkout pays an offer only with the receipt fare it was made from: same pricing version, same normal fare and airport charges to the penny. An offer made before a surcharge was added is refused with the new receipt (it would be past the maximum discount); older offer tokens without a pricing version are refused; a new receipt with the same pricing and fare still pays");
+    ok("3b. the checkout pays an offer only with the receipt fare it was made from: same pricing version, same normal fare and airport charges to the penny. An offer made before a surcharge was added is refused with the new receipt (it would be past the maximum discount); older offer tokens without a pricing version are refused; a new receipt with the same pricing and fare, signed a minute later, still pays");
   }
 
   // ── 4. No stacking: return offers and Empty Run special prices ─────────────────────────────────
