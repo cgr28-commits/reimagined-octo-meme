@@ -1,6 +1,7 @@
 name: Terminal access review
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'shared/**'
       - 'src/components/TerminalAccessOptions.tsx'
@@ -19,7 +20,7 @@ concurrency:
 
 jobs:
   booking-and-mobile:
-    if: github.head_ref == 'feat/optional-terminal-access'
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.head_ref == 'feat/optional-terminal-access')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
