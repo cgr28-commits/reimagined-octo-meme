@@ -4,6 +4,10 @@ import Footer from "@/components/Footer";
 import Header from "@/components/Header";
 import { SITE } from "@/lib/data";
 import { PRIVACY_LAST_UPDATED, PRIVACY_SECTIONS } from "@/lib/privacy";
+import { REVIEW_REQUESTS_PRIVACY_LIVE, REVIEW_REQUESTS_PRIVACY_SECTIONS } from "@/lib/privacy-review-requests";
+
+// The review-requests paragraph joins the page only with the booking-form line (same build switch).
+const SECTIONS = REVIEW_REQUESTS_PRIVACY_LIVE ? [...PRIVACY_SECTIONS, ...REVIEW_REQUESTS_PRIVACY_SECTIONS] : PRIVACY_SECTIONS;
 
 export const metadata: Metadata = {
   title: `Privacy Policy | ${SITE.name}`,
@@ -42,7 +46,7 @@ export default function PrivacyPage() {
           </header>
 
           <div className="mt-12 space-y-10">
-            {PRIVACY_SECTIONS.map((section, index) => (
+            {SECTIONS.map((section, index) => (
               <section
                 key={section.title}
                 className="rounded-2xl border border-white/10 bg-white/[0.03] p-6 sm:p-8"

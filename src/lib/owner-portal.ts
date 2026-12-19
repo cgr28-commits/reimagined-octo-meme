@@ -43,6 +43,9 @@ export function shouldHidePublicSalesWidgets(pathname: string | null | undefined
     path === "/book-quote" ||
     path === "/quick-quote" ||
     path === "/booking-confirmed" ||
-    path === "/tip"
+    path === "/tip" ||
+    // The page a review email or reminder opens (leave a review, "I've already left one", stop
+    // reminders). No offer may appear there: a discount beside a review request reads as a reward.
+    path === "/review"
   );
 }

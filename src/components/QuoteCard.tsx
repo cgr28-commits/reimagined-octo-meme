@@ -28,6 +28,8 @@ import {
 } from "../../shared/quote-display-gate";
 import BookingTermsConsent from "@/components/BookingTermsConsent";
 import MarketingOptIn from "@/components/MarketingOptIn";
+import ReviewRequestNotice from "@/components/ReviewRequestNotice";
+import { noteReviewNotice } from "@/lib/review-link-api";
 import { HEARD_ABOUT_OPTIONS } from "../../shared/heard-about";
 import {
   BookingErrorHelpCluster,
@@ -5491,6 +5493,8 @@ function QuoteCard({
       setPaymentError(blockers[0]);
       return;
     }
+    // Review line (off unless built in and switched on by the owner): note what the customer saw. Never blocks.
+    noteReviewNotice(bookingDetails.customerEmail, bookingDetails.mobileNumber);
 
     // Persist draft + pending payment, then open SumUp. Mobile stays same-tab;
     // desktop shows the payment-ready panel and opens SumUp from Continue.
@@ -6214,6 +6218,7 @@ function QuoteCard({
     });
 
     const details = buildConfirmedBookingDetails();
+    noteReviewNotice(details.customerEmail, details.mobileNumber);
     const isMobile = isMobileDevice ?? detectMobileDevice();
     setSubmitted(true);
     setSubmitError("");
@@ -8421,6 +8426,7 @@ function QuoteCard({
           {isTooSoonCheckout ? null : (
           <MarketingOptIn checked={marketingOptIn} onCheckedChange={setMarketingOptIn} />
           )}
+          {isTooSoonCheckout ? null : <ReviewRequestNotice />}
 
           {ownerClosed ? (
             <div id="owner-no-availability-blocked">
