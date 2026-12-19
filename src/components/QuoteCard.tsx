@@ -269,6 +269,7 @@ import QuoteResultShowcase, {
 import QuoteVehicleCategories from "@/components/QuoteVehicleCategories";
 import { useMobileDesign2 } from "@/lib/use-mobile-design2";
 import { useMobileDesign3 } from "@/lib/use-mobile-design3";
+import { useDesktopWide } from "@/lib/use-desktop-wide";
 import QuoteCheckoutSummary from "@/components/QuoteCheckoutSummary";
 import FestivePricingNotice from "@/components/FestivePricingNotice";
 import { holidayPricingNotices } from "@/lib/festive-pricing-notice";
@@ -1084,6 +1085,7 @@ function QuoteCard({
   // then journey type, date and time on the Vehicle step before any price is shown.
   const mobileDesign2 = useMobileDesign2();
   const mobileDesign3 = useMobileDesign3();
+  const desktopWide = useDesktopWide();
   const design2Home = mobileDesign2 && presentation === "homepage";
   // A venue collection needs a schedule to distinguish event dates, even with time premiums off.
   const [scheduleUpFrontPreview, setScheduleUpFrontPreview] = useState<boolean | null>(null);
@@ -9422,15 +9424,21 @@ function QuoteCard({
     if (presentation !== "homepage") return null;
     const requestOnly = vehicleNeedsPersonalQuote(quoteVehicle) || isEnquiryOnly;
     const airportPickup = checkoutTimeLabel("outbound") !== "Pickup time";
+    if (requestOnly && desktopWide) return null;
     return (
       <ul className="hidden" data-results-included>
         {requestOnly ? null : <li>Fixed price, confirmed before you pay</li>}
-        <li>
-          {airportPickup
-            ? "Up to 60 minutes’ complimentary waiting from your flight’s actual landing time"
-            : "Up to 10 minutes’ complimentary waiting at pickup"}
-        </li>
-        <li>Free cancellation up to 24 hours before pickup</li>
+        {/* Owner, 19 Dec 2026: waiting time and free cancellation are in Book with confidence. */}
+        {desktopWide ? null : (
+          <>
+            <li>
+              {airportPickup
+                ? "Up to 60 minutes’ complimentary waiting from your flight’s actual landing time"
+                : "Up to 10 minutes’ complimentary waiting at pickup"}
+            </li>
+            <li>Free cancellation up to 24 hours before pickup</li>
+          </>
+        )}
       </ul>
     );
   }
@@ -9590,9 +9598,10 @@ function QuoteCard({
     if (passengers == null || suitcases == null) {
       return null;
     }
-    // Phones (Design 3 homepage, owner 19 Dec 2026): what's included, Book with confidence and
-    // expected demand sit straight under the selected vehicle. Desktop is unchanged.
-    const benefitsUnderSelected = design2Home && mobileDesign3;
+    // Homepage quote (owner, 19 Dec 2026): Book with confidence (waiting time, terminal / tolls
+    // lines) and expected demand sit straight under the vehicle the system picked, with free
+    // cancellation mentioned once. Phones and tablets (Design 3, below 1200px) and desktop (1200px+).
+    const benefitsUnderSelected = presentation === "homepage" && ((design2Home && mobileDesign3) || desktopWide);
     return (
       <>
       {renderEmptyRunNotice()}
