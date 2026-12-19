@@ -24,7 +24,7 @@ jobs:
       RELEASE_BRANCH: ${{ github.ref_name }}
       RELEASE_WORKFLOWS: release-sandbox-site.yml,release-sandbox-worker.yml
       RELEASE_LABELS: '{"release-sandbox-site.yml":"Sandbox website","release-sandbox-worker.yml":"Sandbox Worker"}'
-      STATUS_ISSUE: "1271"
+      STATUS_ISSUE: "${{ vars.RELEASE_SANDBOX_ISSUE }}"
     steps:
       - uses: actions/checkout@v4
         with:

@@ -75,7 +75,12 @@ if (state === "failed") {
     const last = data.workflow_runs?.[0];
     if (!last) continue;
     const lastJobs = (await gh.get(`/repos/{repo}/actions/runs/${last.id}/jobs?per_page=50`)).jobs || [];
-    if (classifyRun(last, lastJobs) === "held") waiting.push(`${partLabel(file)} (last run ${last.id} was held, commit \`${short(last.head_sha)}\`)`);
+    if (classifyRun(last, lastJobs) !== "held") continue;
+    // Its next run may already be waiting in the queue (for example the other half of the same
+    // recovery): then nothing needs doing.
+    const open = await gh.get(`/repos/{repo}/actions/workflows/${file}/runs?branch=${encodeURIComponent(branch)}&per_page=10`);
+    if ((open.workflow_runs || []).some((item) => item.status !== "completed" && item.id > last.id)) continue;
+    waiting.push(`${partLabel(file)} (last run ${last.id} was held, commit \`${short(last.head_sha)}\`)`);
   }
   await postAlert(gh, {
     issue,
