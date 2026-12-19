@@ -694,6 +694,27 @@ async function main() {
     ok("18. a job paid online, marked paid again under a receipt number: its time stays held once, by its online booking (no second entry, no false clash alert; the backfill and self-check agree)");
   }
 
+  // ── 20. A job whose online booking was cancelled, then paid in cash under a receipt: its own time is held ─────────
+  {
+    const t = setup();
+    // As 18, but the online booking was cancelled (the customer then paid cash): its record no longer holds the time.
+    const job = await t.newJob("11:30");
+    const online = "pi_online_test_20";
+    const { bookingJobId: _id, ...trip } = bookingJobLedgerBooking({ ...job, status: "paid", paymentReference: online });
+    void _id;
+    await savePaidBookingRecord(t.kv, { ...trip, status: "cancelled", operationalStatus: "cancelled" } as never);
+    await saveA2aQuoteRequest(t.kv, { reference: "MATNI-AQ-90020", paymentToken: "tok-test-20", status: "CONFIRMED", paymentReference: online, bookingJobId: job.id } as never);
+    await saveBookingJob(t.kv, { ...job, status: "awaiting_payment", sentQuoteReference: "MATNI-AQ-90020" });
+    const res = await t.markPaid(job.id, { paymentReference: "RCPT-20" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.deepEqual((await t.live("RCPT-20")).map((r) => [r.stage, hhmm(r.startMs + 30 * 60_000)]), [["confirmed", "11:30"]], "the cash payment holds the time under the receipt");
+    assert.equal(await t.rival("11:30"), false, "a rival is refused");
+    // The backfill keeps it held under the receipt too.
+    assert.equal((await activate(t)).status, 200);
+    assert.equal((await t.live("RCPT-20")).length, 1, "still held once after the backfill");
+    ok("20. a job whose online booking was cancelled, then paid in cash under a receipt number: its own time is held (a rival is refused)");
+  }
+
   // ── 19. "Record not updated" alert: it says the new time is reserved only when it was ────────────────────────────────
   {
     const alerts: string[] = [];
