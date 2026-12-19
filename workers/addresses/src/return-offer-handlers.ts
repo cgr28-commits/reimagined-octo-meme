@@ -69,6 +69,7 @@ function jsonResponse(body: unknown, status: number, origin: string | null): Res
     headers: {
       "Content-Type": "application/json",
       ...corsHeaders(origin),
+      "Cache-Control": "private, no-store",
     },
   });
 }
@@ -439,11 +440,14 @@ export async function handleGetReturnOffer(
   }
 
   const quote: ReturnOfferPublicSnapshot = await enrichReturnOfferSnapshotPlaces(env, record);
+  // Only include a short given name after validating the private offer link.
+  const name = record.customerName?.trim().split(/\s+/)[0] ?? "";
+  const firstName = /^[\p{L}\p{M}’'-]{1,40}$/u.test(name) ? name : undefined;
   return jsonResponse(
     {
       ok: true,
       tokenValid: true,
-      quote,
+      quote: { ...quote, firstName },
     },
     200,
     origin,

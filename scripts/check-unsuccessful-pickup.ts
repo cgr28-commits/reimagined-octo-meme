@@ -324,7 +324,7 @@ test("no review request and no automatic return offer follow an unsuccessful pic
   const airport = { isFromAirport: true, pickupLabel: "Belfast International Airport", dropoffLabel: "1 Example Street, Belfast", tripTime: "08:00" };
   // Activate in the fake store before either booking so both clear the new-booking cutoff.
   const keep = clock;
-  clock = new Date(keep.getTime() - 60_000);
+  clock = new Date("2026-12-08T17:59:00Z"); // Fixtures are created at 18:00 UTC on 8 December.
   try { await updateReturnOfferEmails(KV, true); } finally { clock = keep; }
   const failed = await booking({ ...airport, customerEmail: "failed@example.invalid" });
   const control = await booking({ ...airport, customerEmail: "control@example.invalid" });

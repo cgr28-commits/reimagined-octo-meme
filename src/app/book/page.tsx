@@ -1,3 +1,5 @@
+import "./return-book.css";
+import { businessWhatsAppChatUrl } from "../../../shared/business-email";
 import type { Metadata } from "next";
 import Link from "next/link";
 import Logo from "@/components/Logo";
@@ -16,24 +18,23 @@ export const metadata: Metadata = {
  */
 export default function BookReturnOfferPage() {
   return (
-    <>
-    <StandaloneBrandBar />
-    <main data-customer-standalone className="min-h-screen min-w-0 max-w-[100%] overflow-x-clip bg-navy px-3 py-8 text-white sm:px-6 sm:py-10">
-      <div className="mx-auto mb-6 w-full min-w-0 max-w-lg px-0 text-center sm:mb-8">
-        <Link href="/" aria-label="My Airport Taxi NI — home" className="inline-block">
-          <Logo wide className="mx-auto h-11 w-auto max-w-full sm:h-14" priority />
-        </Link>
-        <h1 className="mt-2 break-words font-display text-3xl text-white">
-          Your 5% Return Journey Offer
-        </h1>
-        <p className="mt-2 text-sm text-white/70">
-          Your 5% saving has been applied automatically.
-        </p>
+    <div className="min-h-screen bg-[#e9eef4]">
+      <StandaloneBrandBar />
+      <div className="mx-auto max-w-[640px] sm:py-8">
+        <div className="border-b-4 border-[#2fbf4a] bg-[#071c38] px-5 py-5 text-center sm:rounded-t-2xl min-[75rem]:py-0">
+          <Link href="/" aria-label="My Airport Taxi NI home" className="inline-block min-[75rem]:hidden">
+            <Logo wide className="mx-auto h-11 w-auto max-w-full" priority />
+          </Link>
+        </div>
+        <main data-customer-standalone data-return-book className="min-w-0 bg-white px-3 py-5 sm:px-6">
+          <ReturnOfferBookClient />
+        </main>
+        <footer className="bg-[#071c38] px-4 py-6 text-center text-sm leading-7 text-[#c9d4e2] sm:rounded-b-2xl">
+          <Link className="font-bold text-[#2fbf4a]" href="/">www.myairporttaxini.co.uk</Link>
+          <div><a href={businessWhatsAppChatUrl()}>WhatsApp</a> · <Link href="/contact/">Contact</Link></div>
+          <div><Link href="/terms/">Terms</Link> · <Link href="/privacy/">Privacy</Link></div>
+        </footer>
       </div>
-      <div className="mx-auto w-full min-w-0 max-w-lg">
-        <ReturnOfferBookClient />
-      </div>
-    </main>
-    </>
+    </div>
   );
 }
