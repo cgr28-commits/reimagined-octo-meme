@@ -704,7 +704,7 @@ export function isWhatsAppTownOnlyAddress(value: string | undefined): boolean {
 }
 
 /**
- * "My drop off is 122D Steeple Road, Antrim", "My destination from the airport would be:
+ * "My drop off is 14D Sample Road, Antrim", "My destination from the airport would be:
  * <address>", "Pickup address: 12 Main St": the address after a labelled pickup / drop-off.
  */
 function applyLabelledAddresses(draft: WhatsAppQuoteDraft, text: string) {

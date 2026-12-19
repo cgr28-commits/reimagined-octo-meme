@@ -476,7 +476,7 @@ export async function handlePaidBookingsListRequest(
         if (!flightNumber && job.flightNumber) flightNumber = job.flightNumber;
       }
 
-      // Pamela Brown–class repair at the API boundary: if the return tracking job is
+      // Jordan Sample–class repair at the API boundary: if the return tracking job is
       // missing so returnJourneyStatus never becomes "completed", but outbound is done,
       // the active journey is completed, and the return pickup day is already past —
       // treat the booking as fully completed and stop advertising a next unfinished leg.

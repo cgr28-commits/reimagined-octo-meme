@@ -137,7 +137,7 @@ console.log("=== Financial totals: external refund counted once Â· full refund Â
     amountRefunded: 49,
     status: "refunded",
     paymentStatus: "fully_refunded",
-    customerName: "Richard Chambers",
+    customerName: "Robin Sample",
     refundedAt: "2026-08-19T15:00:00Z",
     tripDate: "2026-08-25",
     refundHistory: [

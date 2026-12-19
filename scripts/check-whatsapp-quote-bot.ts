@@ -355,7 +355,7 @@ async function main() {
   assert.deepEqual(extractClockTimes("14.11.2026"), []);
   assert.equal(parseWeekdayDate("on Friday", now), "2026-10-30");
   assert.equal(parseWeekdayDate("wednesday", now), "2026-11-04", "same weekday means next week");
-  assert.equal(parseWeekdayDate("Sunnyside Road", now), null);
+  assert.equal(parseWeekdayDate("Samplehill Road", now), null);
 
   console.log("=== Intents ===");
   assert.equal(detectWhatsAppIntent("YES!"), "confirm");
@@ -639,14 +639,14 @@ async function main() {
     const msg = (id: string, text: string) => ({
       object: "whatsapp_business_account",
       entry: [{ changes: [{ field: "messages", value: {
-        contacts: [{ wa_id: who, profile: { name: "Aaron Test" } }],
+        contacts: [{ wa_id: who, profile: { name: "Robin Sample" } }],
         messages: [{ id, from: who, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: text } }],
       } }] }],
     });
     try {
       const day = addCalendarDays(todayLondonDate(), 3).split("-").reverse().join("/");
       await processWhatsAppWebhook(
-        msg("oa1", `From 33 John St, Omagh BT78 1DW to 41 Pomeroy Rd, Dungannon BT70 3AZ on ${day} at 10am, 3 people no bags one way`),
+        msg("oa1", `From 10 Sample St, Omagh BT78 9ZZ to 20 Example Rd, Dungannon BT70 9ZZ on ${day} at 10am, 3 people no bags one way`),
         oaEnv,
       );
       assert.match(oaSent.at(-1)!, /Reply \*YES\*/, "details collected and summarised as normal");
@@ -661,10 +661,10 @@ async function main() {
       // The owner gets the customer's contact details and the full journey.
       const email = oaEmails.find((b) => b.includes("out-of-area journey to check")) ?? "";
       assert.ok(email, "owner notified");
-      assert.match(email, /Aaron Test/);
+      assert.match(email, /Robin Sample/);
       assert.match(email, /\+447700900321/);
-      assert.match(email, /From: 33 John St, Omagh BT78 1DW/);
-      assert.match(email, /To: 41 Pomeroy Rd, Dungannon BT70 3AZ/);
+      assert.match(email, /From: 10 Sample St, Omagh BT78 9ZZ/);
+      assert.match(email, /To: 20 Example Rd, Dungannon BT70 9ZZ/);
       assert.match(email, /Passengers: 3/);
       assert.match(email, /Suitcases: 0/);
       assert.match(email, /Date: \d{4}-\d{2}-\d{2} at 10:00/);
@@ -676,7 +676,7 @@ async function main() {
       await processWhatsAppWebhook(msg("oa4", "hello?"), oaEnv);
       assert.equal(oaSent.length, before, "assistant stays quiet");
       // …and an owner reply doesn't turn it into a 30-minute pause.
-      await ownerReplyToWhatsAppChat(oaEnv, who, "Hi Aaron, sorry, that one's outside our area.").catch(() => undefined);
+      await ownerReplyToWhatsAppChat(oaEnv, who, "Hi Robin, sorry, that one's outside our area.").catch(() => undefined);
       assert.equal(oaKv.get(`whatsapp:paused:${who}`)?.value, "out_of_area");
       assert.equal(oaKv.get(`whatsapp:paused:${who}`)?.ttl, undefined);
       // Only the owner's "Hand back to assistant" lifts it.
@@ -687,8 +687,8 @@ async function main() {
       // In area (Belfast pickup) is still priced as normal, not handed over.
       const inArea = "447700900322";
       await processWhatsAppWebhook(
-        { ...msg("ia1", `From Royal Avenue, Belfast BT1 1DA to 33 John St, Omagh BT78 1DW on ${day} at 10am, 2 people 1 bag one way`),
-          entry: [{ changes: [{ field: "messages", value: { messages: [{ id: "ia1", from: inArea, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: `From Royal Avenue, Belfast BT1 1DA to 33 John St, Omagh BT78 1DW on ${day} at 10am, 2 people 1 bag one way` } }] } }] }] },
+        { ...msg("ia1", `From Royal Avenue, Belfast BT1 1DA to 10 Sample St, Omagh BT78 9ZZ on ${day} at 10am, 2 people 1 bag one way`),
+          entry: [{ changes: [{ field: "messages", value: { messages: [{ id: "ia1", from: inArea, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: `From Royal Avenue, Belfast BT1 1DA to 10 Sample St, Omagh BT78 9ZZ on ${day} at 10am, 2 people 1 bag one way` } }] } }] }] },
         oaEnv,
       );
       await processWhatsAppWebhook(

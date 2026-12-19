@@ -51,7 +51,7 @@ const SECRET = "whsec_" + Buffer.from("0123456789abcdef0123456789abcdef").toStri
 function booking(): PaidBookingRecord {
   return {
     paymentReference: "PAY-1",
-    customerReference: "MAT-1563",
+    customerReference: "MAT-0563",
     checkoutId: "chk-1",
     amount: 55,
     currency: "GBP",
@@ -80,7 +80,7 @@ async function main() {
   assert.equal(baseSubject("Re: RE: Fwd: Pickup time"), "Pickup time");
   assert.equal(inboxThreadKey("Sarah <SARAH@example.com>", "Re: Pickup time"), "sarah@example.com|pickup time");
   const subject = bookingEmailSubject({
-    reference: "MAT-1563",
+    reference: "MAT-0563",
     customerName: "Sarah",
     customerEmail: "s@x.com",
     tripDate: "2026-11-20",
@@ -88,7 +88,7 @@ async function main() {
     pickupLabel: "12 Main Street, Glengormley BT36",
     dropoffLabel: "Belfast International Airport (BFS), Aldergrove",
   });
-  assert.equal(subject, "MAT-1563 · Fri 20 Nov 2026, 05:30 · 12 Main Street → Belfast International Airport (BFS)");
+  assert.equal(subject, "MAT-0563 · Fri 20 Nov 2026, 05:30 · 12 Main Street → Belfast International Airport (BFS)");
   const sig = signatureHtml();
   assert.match(sig, /https:\/\/www\.myairporttaxini\.co\.uk\/logo-email-wide\.png/, "signature has the real logo");
   assert.doesNotMatch(sig, /Brian/, "no personal name in the signature");
@@ -129,7 +129,7 @@ async function main() {
           id: "em-1",
           from: "Sarah Jones <sarah@example.com>",
           to: ["bookings@myairporttaxini.co.uk"],
-          subject: "Question about MAT-1563",
+          subject: "Question about MAT-0563",
           text: "Hi, can you pick us up at 5am instead?",
           html: "<p>Hi, can you pick us up at 5am instead?</p>",
           created_at: "2026-10-30T08:00:00.000Z",
@@ -211,7 +211,7 @@ async function main() {
   assert.equal(list.connected, true);
   assert.equal(list.threads.length, 1);
   assert.equal(list.threads[0]!.unread, 1);
-  assert.equal(list.threads[0]!.bookingRef, "MAT-1563");
+  assert.equal(list.threads[0]!.bookingRef, "MAT-0563");
   assert.equal(list.threads[0]!.counterpartName, "Sarah Jones");
   const threadKey = list.threads[0]!.threadKey;
 
@@ -220,7 +220,7 @@ async function main() {
   const thread = (await res.json()) as { messages: Array<{ read?: boolean; attachments?: unknown[] }>; bookings: Array<{ reference: string; paymentReference: string }> };
   assert.equal(thread.messages[0]!.read, true);
   assert.equal(thread.messages[0]!.attachments?.length, 1);
-  assert.deepEqual(thread.bookings.map((b) => b.reference), ["MAT-1563"]);
+  assert.deepEqual(thread.bookings.map((b) => b.reference), ["MAT-0563"]);
 
   // Reply: threads (In-Reply-To), Re: subject, signature, BCC to mailbox, booking box, stored as sent.
   res = await handleOwnerInboxReply(
@@ -236,7 +236,7 @@ async function main() {
   assert.equal(res.status, 200);
   const reply = sent[0]!;
   assert.deepEqual(reply.to, ["Sarah Jones <sarah@example.com>"]);
-  assert.equal(reply.subject, "Re: Question about MAT-1563");
+  assert.equal(reply.subject, "Re: Question about MAT-0563");
   assert.deepEqual(reply.bcc, ["bookings@myairporttaxini.co.uk"]);
   assert.equal((reply.headers as Record<string, string>)["In-Reply-To"], "<abc@mail.example.com>");
   assert.match(String(reply.html), /logo-email-wide\.png/);
@@ -314,7 +314,7 @@ async function main() {
   res = await handleOwnerEmailCustomerDraft(new Request("https://w/owner/email-customer/draft?paymentReference=PAY-1", { headers: ownerHeaders }), env, null);
   const draft = (await res.json()) as { to: string; subject: string };
   assert.equal(draft.to, "sarah@example.com");
-  assert.match(draft.subject, /^MAT-1563 · Fri 20 Nov 2026, 05:30 · 12 Main Street → Belfast International Airport/);
+  assert.match(draft.subject, /^MAT-0563 · Fri 20 Nov 2026, 05:30 · 12 Main Street → Belfast International Airport/);
   res = await handleOwnerEmailCustomer(
     new Request("https://w/owner/email-customer", {
       method: "POST",

@@ -1642,7 +1642,7 @@ export async function checkWhatsAppAvailability(
       if (!date || !time) continue;
       // Too soon: under the short-notice lead time, or overnight (22:00–07:00) when the owner
       // can't confirm an early short-notice pickup in time. Tell them the real earliest time
-      // at once, with a button for it (11 Dec 2026: Aaron tried 02:10, 02:12, 02:14 first).
+      // at once, with a button for it (a customer once tried three times a few minutes apart first).
       const belowLead = isBelowMinimumShortNoticeLead(date, time, now, settings.minimumShortNoticeLeadHours);
       const overnight =
         leg === "outbound" &&
@@ -2139,7 +2139,9 @@ async function replyWithPickupInfo(
   try {
     if (bookingRef) {
       const paid = await getPaidBookingRecordByCustomerReference(store, bookingRef);
-      if (paid) bookings = [paid];
+      // Only for the number the booking was made with: a reference alone must not reveal when and
+      // where someone is being collected (a reference from another phone looks like no booking).
+      if (paid && sameCustomerPhone(paid.mobileNumber, phone)) bookings = [paid];
     } else {
       const upcoming = await listUpcomingPaidBookings(store, { pastDays: 1, futureDays: 120, limit: 250 });
       bookings = upcoming.filter((b) => sameCustomerPhone(b.mobileNumber, phone));

@@ -28,8 +28,8 @@ const check = (name: string, fn: () => void) => {
   console.log(`ok - ${name}`);
 };
 
-const triona: WhatsAppQuoteDraft = {
-  pickupAddress: "44 Ballysillan Road, Belfast BT14 6JY, UK",
+const groupOfSix: WhatsAppQuoteDraft = {
+  pickupAddress: "44 Sample Road, Belfast BT14 9ZZ, UK",
   dropoffAddress: "Dublin Airport",
   airportCode: "DUB",
   fromAirport: false,
@@ -45,15 +45,15 @@ const triona: WhatsAppQuoteDraft = {
 };
 
 check("6 passengers is no longer handed to the team", () => {
-  assert.equal(validateWhatsAppDraft({ ...triona }, now), null);
-  assert.equal(validateWhatsAppDraft({ ...triona, returnJourney: false, passengers: 7 }, now), null);
+  assert.equal(validateWhatsAppDraft({ ...groupOfSix }, now), null);
+  assert.equal(validateWhatsAppDraft({ ...groupOfSix, returnJourney: false, passengers: 7 }, now), null);
 });
 
 check("more than 7 still goes to the team", () => {
-  const problem = validateWhatsAppDraft({ ...triona, returnJourney: false, passengers: 8 }, now);
+  const problem = validateWhatsAppDraft({ ...groupOfSix, returnJourney: false, passengers: 8 }, now);
   assert.ok(problem?.handoff);
   assert.match(problem!.message, /more than 7/);
-  const back = validateWhatsAppDraft({ ...triona, passengers: 4, returnPassengers: 9 }, now);
+  const back = validateWhatsAppDraft({ ...groupOfSix, passengers: 4, returnPassengers: 9 }, now);
   assert.ok(back?.handoff);
 });
 
@@ -61,17 +61,17 @@ check("5–7 passengers or 5+ cases price the 7 Seater; 4 and 4 stay in a car", 
   assert.equal(whatsAppNeedsSevenSeater(4, 4), false);
   assert.equal(whatsAppNeedsSevenSeater(5, 0), true);
   assert.equal(whatsAppNeedsSevenSeater(2, 6), true);
-  const body = whatsAppDraftToQuoteBody({ ...triona, returnJourney: false }, now);
+  const body = whatsAppDraftToQuoteBody({ ...groupOfSix, returnJourney: false }, now);
   assert.equal(body.vehicleChoice, "Minibus");
   assert.equal(body.passengers, 6);
   assert.equal(body.suitcases, 5, "the website's top 7 Seater luggage choice is 5+");
-  const car = whatsAppDraftToQuoteBody({ ...triona, returnJourney: false, passengers: 3, suitcases: 2 }, now);
+  const car = whatsAppDraftToQuoteBody({ ...groupOfSix, returnJourney: false, passengers: 3, suitcases: 2 }, now);
   assert.equal(car.vehicleChoice, "Saloon");
   assert.equal(car.suitcases, 2);
 });
 
 check("Tríona: 6 out in the 7 Seater, 4 back in a car → two one-way quotes with the right legs", () => {
-  const legs = whatsAppQuoteLegs(triona);
+  const legs = whatsAppQuoteLegs(groupOfSix);
   assert.equal(legs.length, 2);
   const [out, back] = legs;
   assert.equal(out!.leg, "outbound");
@@ -81,7 +81,7 @@ check("Tríona: 6 out in the 7 Seater, 4 back in a car → two one-way quotes wi
   assert.equal(whatsAppDraftToQuoteBody(out!.draft, now).vehicleChoice, "Minibus");
   assert.equal(back!.leg, "return");
   assert.equal(back!.draft.pickupAddress, "Dublin Airport");
-  assert.equal(back!.draft.dropoffAddress, triona.pickupAddress);
+  assert.equal(back!.draft.dropoffAddress, groupOfSix.pickupAddress);
   assert.equal(back!.draft.fromAirport, true);
   assert.equal(back!.draft.outboundDate, "2027-02-15");
   assert.equal(back!.draft.outboundTime, "19:00");
@@ -93,13 +93,13 @@ check("Tríona: 6 out in the 7 Seater, 4 back in a car → two one-way quotes wi
 });
 
 check("flight number goes with the airport pickup leg only", () => {
-  const legs = whatsAppQuoteLegs({ ...triona, flightNumber: "EI3341" });
+  const legs = whatsAppQuoteLegs({ ...groupOfSix, flightNumber: "EI3341" });
   assert.equal(legs[0]!.draft.flightNumber, undefined);
   assert.equal(legs[1]!.draft.flightNumber, "EI3341");
 });
 
 check("different group but same vehicle both ways → one return quote sized for the bigger group", () => {
-  const legs = whatsAppQuoteLegs({ ...triona, passengers: 3, suitcases: 2, returnPassengers: 4, returnSuitcases: 4 });
+  const legs = whatsAppQuoteLegs({ ...groupOfSix, passengers: 3, suitcases: 2, returnPassengers: 4, returnSuitcases: 4 });
   assert.equal(legs.length, 1);
   assert.equal(legs[0]!.draft.passengers, 4);
   assert.equal(legs[0]!.draft.suitcases, 4);
@@ -107,7 +107,7 @@ check("different group but same vehicle both ways → one return quote sized for
 });
 
 check("same group both ways is unchanged (one return quote)", () => {
-  const d = { ...triona };
+  const d = { ...groupOfSix };
   delete d.returnPassengers;
   delete d.returnSuitcases;
   const legs = whatsAppQuoteLegs(d);
@@ -120,7 +120,7 @@ check("Claude reading Tríona's message records 6 out / 4 back and reaches the s
     reply: "Perfect, here's your journey:",
     action: "ready_to_confirm",
     updates: {
-      pickup: "44 Ballysillan Road, BT14 6JY",
+      pickup: "44 Sample Road, BT14 9ZZ",
       dropoff: "Dublin Airport",
       date: "2027-02-01",
       passengers: 6,
@@ -143,18 +143,18 @@ check("Claude reading Tríona's message records 6 out / 4 back and reaches the s
 });
 
 check("a return count equal to the outward count is not kept; one way clears it", () => {
-  const conv: WhatsAppConversation = { ...newWhatsAppConversation(now), draft: { ...triona } };
+  const conv: WhatsAppConversation = { ...newWhatsAppConversation(now), draft: { ...groupOfSix } };
   const same = applyClaudeLedTurn(conv, { reply: "ok", action: "reply", updates: { returnPassengers: 6, returnSuitcases: 6 } }, { now });
   assert.equal(same.conversation.draft.returnPassengers, undefined);
   assert.equal(same.conversation.draft.returnSuitcases, undefined);
-  const conv2: WhatsAppConversation = { ...newWhatsAppConversation(now), draft: { ...triona } };
+  const conv2: WhatsAppConversation = { ...newWhatsAppConversation(now), draft: { ...groupOfSix } };
   const oneWay = applyClaudeLedTurn(conv2, { reply: "ok", action: "reply", updates: { returnJourney: false } }, { now });
   assert.equal(oneWay.conversation.draft.returnPassengers, undefined);
 });
 
 check("summary shows the return group only when it differs", () => {
-  assert.match(buildWhatsAppSummary(triona), /Return:\* 4 passengers/);
-  const same = { ...triona };
+  assert.match(buildWhatsAppSummary(groupOfSix), /Return:\* 4 passengers/);
+  const same = { ...groupOfSix };
   delete same.returnPassengers;
   delete same.returnSuitcases;
   assert.doesNotMatch(buildWhatsAppSummary(same), /Return:\* \d+ passengers/);

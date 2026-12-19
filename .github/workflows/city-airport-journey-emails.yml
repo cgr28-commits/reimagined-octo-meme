@@ -1,6 +1,7 @@
 name: City Airport maps and journey reminders
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'shared/belfast-city-airport-map.ts'
       - 'shared/belfast-international-airport-map.ts'
@@ -25,6 +26,7 @@ concurrency:
 jobs:
   journey-emails:
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

@@ -1,6 +1,6 @@
 /**
  * Editing the outbound time of a return booking must only move the outbound
- * diary entry (Neill Thompson, Nov 2026: the return was dragged onto the
+ * diary entry (Morgan Example, Nov 2026: the return was dragged onto the
  * outbound date and vanished from its real day).
  */
 import assert from "node:assert/strict";

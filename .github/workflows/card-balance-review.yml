@@ -1,6 +1,7 @@
 name: Deposit + card balance review
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'shared/deposit-card-balance.ts'
       - 'shared/deposit-cash.ts'
@@ -23,6 +24,7 @@ concurrency:
 jobs:
   card-balance:
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

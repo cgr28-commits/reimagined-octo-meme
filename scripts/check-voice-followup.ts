@@ -65,8 +65,8 @@ async function main() {
   assert.equal(r.reason, "already queued today");
 
   // Owner 14 Dec 2026: Irish mobiles too, same checks; landlines and other countries still never.
-  assert.equal(followUpMobile("+353 83 464 8832"), "353834648832");
-  assert.equal(followUpMobile("0834648832"), "353834648832");
+  assert.equal(followUpMobile("+353 83 000 0456"), "353830000456");
+  assert.equal(followUpMobile("0830000456"), "353830000456");
   assert.equal(followUpMobile("00353861234567"), "353861234567");
   assert.equal(followUpMobile("07700 900123"), "447700900123");
   assert.equal(followUpMobile("+35312345678"), "", "Irish landline");
@@ -76,10 +76,10 @@ async function main() {
   {
     const si = memoryStore();
     const envI = { ...env, TRACKING_STORE: si as unknown as KVNamespace };
-    const ri = await (await handleVoiceCallEnded(call({ fromNumber: "+353834648832", pickup: "Belfast International Airport", destination: "Dublin" }), envI, t0)).json();
+    const ri = await (await handleVoiceCallEnded(call({ fromNumber: "+353830000456", pickup: "Belfast International Airport", destination: "Dublin" }), envI, t0)).json();
     assert.equal(ri.queued, true, "Irish caller gets the follow-up");
-    assert.equal(JSON.parse(si.kv.get(VOICE_FOLLOWUP_QUEUE_KEY)!)[0].mobile, "353834648832");
-    const ri2 = await (await handleVoiceCallEnded(call({ fromNumber: "+353 83 464 8832", pickup: "Belfast International Airport", destination: "Dublin" }), envI, t0)).json();
+    assert.equal(JSON.parse(si.kv.get(VOICE_FOLLOWUP_QUEUE_KEY)!)[0].mobile, "353830000456");
+    const ri2 = await (await handleVoiceCallEnded(call({ fromNumber: "+353 83 000 0456", pickup: "Belfast International Airport", destination: "Dublin" }), envI, t0)).json();
     assert.equal(ri2.queued, false, "never a duplicate, however the number is written");
     // Caller said not to send anything → nothing.
     const rn = await (await handleVoiceCallEnded(call({ fromNumber: "07700900999", pickup: "Aghalee", destination: "Dublin Airport", variables: { do_not_contact: "yes" } }), envI, t0)).json();

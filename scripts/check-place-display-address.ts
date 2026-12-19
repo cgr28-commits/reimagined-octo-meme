@@ -87,10 +87,10 @@ check(
 
 // Regression: Avenue vs Ave / Road vs Rd must not duplicate the street line
 check(
-  "Collingwood Avenue vs Ave (no duplicate)",
-  "18 Collingwood Avenue",
-  "18 Collingwood Ave, Belfast BT15 3AB, UK",
-  "18 Collingwood Ave, Belfast BT15 3AB, UK",
+  "Exampleton Avenue vs Ave (no duplicate)",
+  "18 Exampleton Avenue",
+  "18 Exampleton Ave, Belfast BT15 3AB, UK",
+  "18 Exampleton Ave, Belfast BT15 3AB, UK",
 );
 
 check(
@@ -123,10 +123,10 @@ check(
 );
 
 check(
-  "Sunnyside Drive vs Dr (no duplicate)",
-  "22 Sunnyside Drive",
-  "22 Sunnyside Dr, Belfast BT7 3EE, UK",
-  "22 Sunnyside Dr, Belfast BT7 3EE, UK",
+  "Samplehill Drive vs Dr (no duplicate)",
+  "22 Samplehill Drive",
+  "22 Samplehill Dr, Belfast BT7 3EE, UK",
+  "22 Samplehill Dr, Belfast BT7 3EE, UK",
 );
 
 // Structured SelectedPlace → visible input uses displayAddress
@@ -160,27 +160,27 @@ assert.equal(placeDisplayText(residential), "42 Belmont Road, Belfast BT4 2AN, U
 assert.equal(residential.placeName, null);
 console.log("OK  Residential SelectedPlace stays clean");
 
-const collingwood = selectedPlaceFromParts({
-  placeId: "ChIJ_collingwood_test",
-  formattedAddress: "18 Collingwood Ave, Belfast BT15 3AB, UK",
-  placeName: "18 Collingwood Avenue",
+const exampleton = selectedPlaceFromParts({
+  placeId: "ChIJ_exampleton_test",
+  formattedAddress: "18 Exampleton Ave, Belfast BT15 3AB, UK",
+  placeName: "18 Exampleton Avenue",
   lat: 54.64,
   lng: -5.93,
   postalCode: "BT15 3AB",
 });
 assert.equal(
-  placeDisplayText(collingwood),
-  "18 Collingwood Ave, Belfast BT15 3AB, UK",
+  placeDisplayText(exampleton),
+  "18 Exampleton Ave, Belfast BT15 3AB, UK",
   "selectedPlaceFromParts must not duplicate Avenue/Ave",
 );
-assert.equal(isStandardInstantPickup(collingwood), true);
-assert.equal(isOutOfAreaPickup(collingwood), false);
-console.log("OK  Collingwood Ave Belfast is standard pickup (not out-of-area)");
+assert.equal(isStandardInstantPickup(exampleton), true);
+assert.equal(isOutOfAreaPickup(exampleton), false);
+console.log("OK  Exampleton Ave Belfast is standard pickup (not out-of-area)");
 
 // Postcode-only safety net if formatted text was polluted
 const polluted = selectedPlaceFromParts({
   placeId: "ChIJ_polluted_test",
-  formattedAddress: "18 Collingwood Avenue, 18 Collingwood Ave",
+  formattedAddress: "18 Exampleton Avenue, 18 Exampleton Ave",
   placeName: null,
   lat: 54.64,
   lng: -5.93,
@@ -190,7 +190,7 @@ assert.equal(isStandardInstantPickup(polluted), true);
 assert.equal(isOutOfAreaPickup(polluted), false);
 console.log("OK  postalCode still classifies Greater Belfast when formatted is polluted");
 
-console.log("\n=== Central normalisation (May St range + Sunnyside) ===");
+console.log("\n=== Central normalisation (May St range + Samplehill) ===");
 assert.equal(hasLeadingStreetNumber("1-11 May St, Belfast BT1 4NA, UK"), true);
 assert.equal(
   withStreetNumber("11", "1-11 May St, Belfast BT1 4NA, UK"),
@@ -201,8 +201,8 @@ assert.equal(
   "1-11 May St, Belfast BT1 4NA, UK",
 );
 assert.equal(
-  normaliseJourneyAddressLabel("22 Sunnyside Drive, 22 Sunnyside Dr, Belfast BT7 3EE, UK"),
-  "22 Sunnyside Dr, Belfast BT7 3EE, UK",
+  normaliseJourneyAddressLabel("22 Samplehill Drive, 22 Samplehill Dr, Belfast BT7 3EE, UK"),
+  "22 Samplehill Dr, Belfast BT7 3EE, UK",
 );
 const maySt = selectedPlaceFromParts({
   placeId: "ChIJ_may_st_test",
@@ -215,6 +215,6 @@ const maySt = selectedPlaceFromParts({
 assert.equal(placeDisplayText(maySt), "1-11 May St, Belfast BT1 4NA, UK");
 assert.equal(maySt.formattedAddress, "1-11 May St, Belfast BT1 4NA, UK");
 assert.equal(maySt.placeName, null);
-console.log("OK  May St range + Sunnyside Drive/Dr cleaned at central normaliser");
+console.log("OK  May St range + Samplehill Drive/Dr cleaned at central normaliser");
 
 console.log("\nAll place-display checks passed.");
