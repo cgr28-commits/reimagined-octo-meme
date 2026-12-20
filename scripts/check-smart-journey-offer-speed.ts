@@ -234,11 +234,21 @@ async function main() {
     const rec = await s.receipt(P.dub, P.cityHall);
     const hung = { ...s.env, BOOKING_RESERVATIONS: { idFromName: (n: string) => n, get: () => ({ fetch: () => new Promise(() => undefined) }) } };
     const t = await timed(() => findSmartJourneyOffer(hung as never, rec, { now: () => NOW, locate: s.at(P.dub, P.cityHall), innerRoutes: roadsWithDelay(0, { n: 0 }) }));
-    assert.deepEqual([t.v.offer, t.v.reason], [null, "budget"]);
-    assert.equal(t.v.timing?.phase, "ledger", "the timing names the slow step");
-    assert.ok(t.ms < SJ_OFFER_BUDGET.totalMs + 400, `${t.ms} ms`);
-    rows.push(`Reservation ledger never answers: ${t.ms} ms, no offer (budget; slow step: ${t.v.timing?.phase})`);
-    ok(`8. any other slow step (ledger never answering): answered in ${t.ms} ms (overall budget ${SJ_OFFER_BUDGET.totalMs} ms), no offer, slow step named`);
+    // Since 20 Dec 2026 the owner's journeys are read from the ledger first: when it doesn't answer, they come from the
+    // copy, and no offer is made on the copy, so the answer comes sooner (2.5 s) and says why.
+    assert.deepEqual([t.v.offer, t.v.reason], [null, "diary_unverified"]);
+    assert.equal(t.v.timing?.phase, "diary", "the timing names the slow step");
+    assert.ok(t.ms < 2_500 + 400, `${t.ms} ms`);
+    // A ledger that answers the journeys read but then never answers the offer's own check is still time-boxed.
+    const real = (s.env as { BOOKING_RESERVATIONS?: { idFromName(n: string): unknown; get(id: unknown): { fetch(u: string, i: RequestInit): Promise<Response> } } }).BOOKING_RESERVATIONS;
+    assert.ok(real, "the test ledger");
+    const partly = { ...s.env, BOOKING_RESERVATIONS: { idFromName: (n: string) => real!.idFromName(n), get: (id: unknown) => ({ fetch: (u: string, i: RequestInit) => (JSON.parse(String(i.body ?? "{}")).op === "journeys_get" ? real!.get(id).fetch(u, i) : new Promise<Response>(() => undefined)) }) } };
+    const t2 = await timed(() => findSmartJourneyOffer(partly as never, rec, { now: () => NOW, locate: s.at(P.dub, P.cityHall), innerRoutes: roadsWithDelay(0, { n: 0 }) }));
+    assert.deepEqual([t2.v.offer, t2.v.reason], [null, "budget"]);
+    assert.equal(t2.v.timing?.phase, "ledger", "the timing names the slow step");
+    assert.ok(t2.ms < SJ_OFFER_BUDGET.totalMs + 400, `${t2.ms} ms`);
+    rows.push(`Reservation ledger never answers: ${t.ms} ms, no offer (diary unverified); answers the diary but not the check: ${t2.ms} ms, no offer (budget; slow step: ${t2.v.timing?.phase})`);
+    ok(`8. a ledger that never answers: no offer in ${t.ms} ms (the owner's journeys couldn't be read from it); one that answers the diary but not the offer check: no offer in ${t2.ms} ms (budget ${SJ_OFFER_BUDGET.totalMs} ms), slow step named`);
   }
 
   // 9. A search that runs out of time but finishes later in the background never records an offer.
@@ -252,7 +262,8 @@ async function main() {
     assert.equal(events(), 1, "one record for the one offer returned");
     // Slow: the reservation ledger answers only after 7 s, so the 6 s budget ends the search first.
     const real = s.env.BOOKING_RESERVATIONS as unknown as { get: () => { fetch: (u: string, i: RequestInit) => Promise<Response> } };
-    const slow = { ...s.env, BOOKING_RESERVATIONS: { idFromName: (n: string) => n, get: () => ({ fetch: async (u: string, i: RequestInit) => { await sleep(7000); return real.get().fetch(u, i); } }) } };
+    // (The owner's journeys are read at once: a slow journeys read now ends with no offer at 2.5 s, see 8.)
+    const slow = { ...s.env, BOOKING_RESERVATIONS: { idFromName: (n: string) => n, get: () => ({ fetch: async (u: string, i: RequestInit) => { if (JSON.parse(String(i.body ?? "{}")).op !== "journeys_get") await sleep(7000); return real.get().fetch(u, i); } }) } };
     const late = await findSmartJourneyOffer(slow as never, rec, { now: () => NOW, locate: s.at(P.dub, P.cityHall), innerRoutes: roadsWithDelay(0, { n: 0 }) });
     assert.deepEqual([late.offer, late.reason], [null, "budget"]);
     await sleep(2500); // the abandoned search has now finished in the background
