@@ -182,15 +182,24 @@ async function main() {
       await page.goto(origin);
       const sizes: Record<string, number> = {};
       for (const sample of CASES) {
-        await page.getByLabel("Passenger name").fill(sample.name);
         const expectedText = sample.name.replace(/\s*\n\s*/g, "\n");
-        // The editor's live preview proves the typed name is in state before Display is tapped.
-        try {
-          await page.waitForFunction(
+        const previewShows = (timeout: number) =>
+          page.waitForFunction(
             (want) => document.querySelector("[data-testid=name-board-preview-name]")?.textContent === want,
             expectedText,
-            { timeout: 5_000 },
+            { timeout },
           );
+        // The editor's live preview proves the typed name is in state before Display is tapped.
+        // WebKit occasionally drops a Playwright fill() of multi-line text into the textarea (the
+        // field keeps the previous name; seen on the third iPhone size only). Clear and fill once
+        // more before failing; the check still fails if the app itself loses the name.
+        await page.getByLabel("Passenger name").fill(sample.name);
+        try {
+          await previewShows(5_000).catch(async () => {
+            await page.getByLabel("Passenger name").fill("");
+            await page.getByLabel("Passenger name").fill(sample.name);
+            await previewShows(5_000);
+          });
         } catch (error) {
           const state = await page.evaluate(() => ({
             textarea: (document.querySelector("textarea") as HTMLTextAreaElement).value,
