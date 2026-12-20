@@ -42,6 +42,7 @@ import {
   reservationsMode,
   withMeasuredRoadTime,
   type ReservationsEnv,
+  releaseEntriesOfPayment,
 } from "./booking-reservations-wiring";
 import { getA2aQuoteByReference } from "./a2a-quote-store";
 import { getBookingJob, listAllBookingJobs } from "./booking-job-store";
@@ -400,6 +401,35 @@ export async function releaseOldReferenceEntries(
   const keep = [...others.map((j) => windowsOf(bookingJobLedgerBooking(j))).flat(), ...(paid ? windowsOf({ ...(paid as unknown as LedgerBooking), paymentReference: reference }) : [])];
   log(`booking job ${input.newReference}: its old reference ${reference} is also another booking's; only its own entries there are let go`);
   return releaseEntriesWithin(env, reference, { within: input.windows, keep }, why);
+}
+
+/**
+ * A booking cancelled through the refund flow lets go of the time held under its payment reference, but never another
+ * booking's (independent review of #1246, 20 Dec 2026). A reference saved before each booking needed its own can be
+ * shared by older paid Booking jobs: the entries over their journeys are kept, and only the cancelled booking's are
+ * released. A job whose journeys overlap the cancelled booking's is taken to be that booking itself. Never throws: if
+ * the Booking jobs can't be read, nothing is released (the time stays held, which can only turn a customer away, and
+ * the hourly self-check reports it).
+ */
+export async function releaseCancelledBookingTime(env: StoreEnv, cancelled: LedgerBooking, why: string, log: Log = defaultLog): Promise<number> {
+  const reference = String(cancelled.paymentReference ?? "").trim();
+  if (!reference || reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS) return 0;
+  try {
+    // Its journeys as booked (the record is cancelled now, so its status is set aside to read them).
+    const own = windowsOf({ ...cancelled, paymentReference: reference, status: "confirmed", operationalStatus: "confirmed", cancelled: false } as LedgerBooking);
+    const overlaps = (a: { startMs: number; endMs: number }, b: { startMs: number; endMs: number }) => a.startMs < b.endMs && b.startMs < a.endMs;
+    const others = env.TRACKING_STORE
+      ? (await listAllBookingJobs(env.TRACKING_STORE)).filter(
+          (j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference && !windowsOf(bookingJobLedgerBooking(j)).some((w) => own.some((o) => overlaps(w, o))),
+        )
+      : [];
+    if (!others.length) return releaseEntriesOfPayment(env, reference, why, log);
+    log(`cancelled ${reference}: the reference is also another booking's; its journeys keep their time`);
+    return releaseEntriesWithin(env, reference, { keep: others.map((j) => windowsOf(bookingJobLedgerBooking(j))).flat() }, why);
+  } catch (error) {
+    log(`cancelled ${reference}: ${error instanceof Error ? error.message : error}; its time stays held`);
+    return 0;
+  }
 }
 
 /**
