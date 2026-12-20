@@ -1092,6 +1092,10 @@ async function main() {
         after = await openPage(day, "08:15", `CAN-3-${i + 2}`, { fresh: true });
       }
       const freedAfterS = Math.round((Date.now() - cancelledAt) / 1000);
+      // Diagnostics: every entry on that day still holding time near 08:15, whatever its stage or reference.
+      const near = (await claimsOn(day)).filter((r) => r.stage !== "released" && r.stage !== "invalidated");
+      const nearText = near.map((r) => `${r.stage} ${span(r)} ref …${String(r.paymentReference ?? "").slice(-6)} key ${String(r.idempotencyKey ?? "").replace(/[A-Za-z0-9_-]{8,}/g, (m) => "…" + m.slice(-6)).slice(0, 60)} exp ${r.expiresAtMs ? Math.round((r.expiresAtMs - Date.now()) / 60000) + "m" : "none"}`).join(" | ");
+      record("Cancellation diagnostics: entries still live on the cancellation day just after the check", "INFO", nearText || "none");
       record(
         "Cancellation: a paid booking's time is protected until it is cancelled; the cancellation frees it at once in the ledger, and within about a minute the next customer can book that time",
         c1Entry && noPage(before) && cancelled.status === 200 && c1After.length === 0 && after.ok ? "PASS" : "FAIL",
@@ -1703,7 +1707,12 @@ async function main() {
       // expires after 30 (Stripe's own expiry is read back from the Stripe sandbox afterwards, see #1208).
       await section("Amendment top-up page", async () => {
         // Its own clean day: D[7] is also a candidate for the emergency-stop bookings, which then hold the afternoon.
-        const dayTU = free.filter((x) => !D.includes(x) && new Date(`${x}T12:00:00Z`).getUTCDay() !== 6).slice(-2)[0] ?? D[7];
+        // A day with nothing held on it at this moment (another part of the run may have used the old pick).
+        let dayTU = null;
+        for (const x of [...free].reverse().filter((x) => !D.includes(x) && new Date(`${x}T12:00:00Z`).getUTCDay() !== 6)) {
+          if ((await claimsOn(x)).every((r) => r.stage === "released" || r.stage === "invalidated")) { dayTU = x; break; }
+        }
+        dayTU = dayTU ?? D[7];
         const TU = await openPage(dayTU, "16:00", "TU");
         const payTU = TU.ok ? await payPage(TU.checkoutId, "tu") : { ok: false, error: describe(TU) };
         need(payTU.ok, `booking: ${payTU.error}`);
