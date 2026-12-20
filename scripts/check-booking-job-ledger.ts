@@ -159,7 +159,7 @@ function setup(mode = "enforce") {
       bookingReference: `MATNI-${jobCounter}`,
       kind: "booking-request",
       booking: {
-        customerName: "Phone Customer",
+        customerName: "Alex Example",
         customerEmail: "phone.customer@example.invalid",
         mobileNumber: "07700900456",
         tripLabel: "Airport transfer",

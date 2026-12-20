@@ -259,7 +259,7 @@ async function quoted(day: number, time: string) {
   customerCounter += 1;
   const req = await call("/bespoke-quotes/request", {
     category: "event",
-    customerName: "Ciara Customer",
+    customerName: "Alex Example",
     customerEmail: `attach-refusal-${customerCounter}@example.com`,
     customerPhone: "07700 900321",
     pickupAddress: `${customerCounter} Market Square, Lisburn BT28 1AG`,
