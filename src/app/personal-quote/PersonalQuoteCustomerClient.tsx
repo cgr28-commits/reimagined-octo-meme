@@ -4,6 +4,8 @@ import { emailAddressProblem } from "../../../shared/email-typo";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import BookingTermsConsent from "@/components/BookingTermsConsent";
+import ReviewRequestNotice from "@/components/ReviewRequestNotice";
+import { noteReviewNotice, reviewNoticeFields } from "@/lib/review-link-api";
 import FiniteOptionSelect, {
   ONLINE_PASSENGER_OPTIONS,
   PERSONAL_QUOTE_SUITCASE_OPTIONS,
@@ -481,13 +483,16 @@ function PersonalQuoteInner() {
         throw new Error(blockers[0]);
       }
 
+      // Review line (owner approval 19 Dec 2026): note what the customer saw. Never blocks the booking.
+      noteReviewNotice(customerEmail, mobileNumber);
       // Amount here is display-only — Worker recalculates from KV + returnJourney + Express choice.
       const returnToken = createPaymentReturnToken();
       const checkout = await createPaymentCheckout({
         amount: isLive && livePayment ? livePayment.amount : paymentDisplay!.paymentAmount,
         description: `Personal quote ${quote.code}`,
         redirectUrl: buildPaymentRedirectUrl(returnToken),
-        booking,
+        // The review line's choice goes with the booking (see reviewNoticeFields).
+        booking: { ...booking, ...reviewNoticeFields() },
         personalQuoteCode: quote.code,
         expressDropOffSelected: expressSelection.eligible
           ? expressDropOffSelected
@@ -910,6 +915,7 @@ function PersonalQuoteInner() {
           mode="card-payment"
           paymentAmountLabel={paymentDisplay.paymentAmountLabel}
         />
+        <ReviewRequestNotice />
 
         {isOwnerNoAvailabilityMessage(error) ? (
           <OwnerNoAvailabilityBlocked

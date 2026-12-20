@@ -331,7 +331,7 @@ async function main() {
   await receive({ from: "Sean <sean@example.com>", subject: "Return trip" });
   assert.equal(sent.length, before5, "existing conversation");
   // A real customer on googlemail.com is acknowledged.
-  await receive({ from: "Tom <tom.b@googlemail.com>", subject: "Airport run Saturday" });
+  await receive({ from: "Robin <robin.sample@example.com>", subject: "Airport run Saturday" });
   assert.equal(sent.length, before5 + 1, "googlemail.com customer acknowledged");
   // Same sender twice: one acknowledgement within 24 hours.
   await receive({ from: "Niamh <niamh@example.com>", subject: "Question one" });

@@ -1,6 +1,7 @@
 name: Payment link journey review
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'src/lib/booking-draft-storage.ts'
       - 'src/components/QuoteCard.tsx'
@@ -19,6 +20,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
