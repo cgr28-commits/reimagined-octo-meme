@@ -52,11 +52,16 @@ export type DurationPreviewRow = {
 const fmt = (ms: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
 const short = (r: string | null | undefined) => String(r ?? "").slice(-8) || "?";
 
+/** The most bookings one audit reads. More than this and the summary reports listLimitReached = 1. */
+export const AUDIT_LIST_LIMIT = 250;
+
 export async function buildDurationPreview(env: Env, opts: { nowMs: number; measure: boolean; measureRoute?: Measure }): Promise<{ rows: DurationPreviewRow[]; summary: Record<string, number> }> {
   const store = env.TRACKING_STORE!;
   const measureRoute = opts.measureRoute ?? resolveWorkerTripRouteMetricsForPayment;
   const [bookings, listed] = await Promise.all([
-    listUpcomingPaidBookings(store, { pastDays: 1, futureDays: 180, limit: 250 }),
+    // Only bookings that still hold time count towards the 250, so cancelled ones can never push a live
+    // booking out of the audit. If the list is still full, the summary says so (listLimitReached).
+    listUpcomingPaidBookings(store, { pastDays: 1, futureDays: 180, limit: AUDIT_LIST_LIMIT, keep: (b) => !(b as unknown as SelfCheckBooking).isRefundTest && !bookingInactive(b as unknown as SelfCheckBooking) }),
     reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS
       ? Promise.resolve({ reservations: [] as Array<{ paymentReference: string | null; stage: string; startMs: number; endMs: number; idempotencyKey: string }> })
       : listReservationsForMonitoring(env, opts.nowMs - 2 * 86_400_000, opts.nowMs + 182 * 86_400_000),
@@ -160,7 +165,12 @@ export async function buildDurationPreview(env: Env, opts: { nowMs: number; meas
   }
 
   rows.sort((a, b) => a.pickupLondon.localeCompare(b.pickupLondon));
-  const summary: Record<string, number> = { journeys: rows.length, totalShortfallMinutes: rows.reduce((t, r) => t + (r.shortfallMinutes ?? 0), 0) };
+  const summary: Record<string, number> = {
+    journeys: rows.length,
+    totalShortfallMinutes: rows.reduce((t, r) => t + (r.shortfallMinutes ?? 0), 0),
+    bookingsRead: bookings.length,
+    listLimitReached: bookings.length >= AUDIT_LIST_LIMIT ? 1 : 0,
+  };
   for (const r of rows) {
     summary[`source_${r.source}`] = (summary[`source_${r.source}`] ?? 0) + 1;
     summary[r.verdict] = (summary[r.verdict] ?? 0) + 1;

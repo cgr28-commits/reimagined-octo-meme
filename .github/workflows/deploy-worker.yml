@@ -110,6 +110,7 @@ jobs:
           GETADDRESS_API_KEY: ${{ secrets.GETADDRESS_API_KEY }}
           EVENTS_FEED_TOKEN: ${{ secrets.EVENTS_FEED_TOKEN }}
           WHATSAPP_QUOTE_CARD_TEST_NUMBERS: ${{ secrets.WHATSAPP_QUOTE_CARD_TEST_NUMBERS }}
+          OWNER_APPROVAL_WHATSAPP: ${{ secrets.OWNER_APPROVAL_WHATSAPP }}
           CI: "true"
           WORKERS_CI: "1"
         run: |
@@ -150,6 +151,12 @@ jobs:
             printf '%s' "$WHATSAPP_QUOTE_CARD_TEST_NUMBERS" | npx wrangler secret put WHATSAPP_QUOTE_CARD_TEST_NUMBERS
           else
             echo "::notice::WHATSAPP_QUOTE_CARD_TEST_NUMBERS not set: picture quotations stay off for everyone."
+          fi
+          if [ -n "$OWNER_APPROVAL_WHATSAPP" ]; then
+            echo "Syncing OWNER_APPROVAL_WHATSAPP secret (owner's verified mobile: owner tests, Owner-only picture cards, booking approval alerts)…"
+            printf '%s' "$OWNER_APPROVAL_WHATSAPP" | npx wrangler secret put OWNER_APPROVAL_WHATSAPP
+          else
+            echo "::notice::OWNER_APPROVAL_WHATSAPP not set in GitHub: any value already on the Worker is left unchanged."
           fi
           if [ -n "$EVENTS_FEED_TOKEN" ]; then
             echo "Syncing EVENTS_FEED_TOKEN secret (read-only, events feed via GitHub API)…"

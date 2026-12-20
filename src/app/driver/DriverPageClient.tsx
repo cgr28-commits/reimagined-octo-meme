@@ -20,6 +20,7 @@ import OwnerEmailCentrePanel from "@/components/OwnerEmailCentrePanel";
 import OwnerBelfastEventsPanel from "@/components/OwnerBelfastEventsPanel";
 import OwnerEventToursPanel from "@/components/OwnerEventToursPanel";
 import OwnerWhatsAppChatsPanel from "@/components/OwnerWhatsAppChatsPanel";
+import OwnerWhatsAppMessageCentre from "@/components/OwnerWhatsAppMessageCentre";
 import OwnerMarketingPanel from "@/components/OwnerMarketingPanel";
 import OwnerChristmasVideoPanel from "@/components/OwnerChristmasVideoPanel";
 import OwnerPromoCodesPanel from "@/components/OwnerPromoCodesPanel";
@@ -3735,6 +3736,13 @@ export default function DriverPageClient({
               {isOwnerView && savedKey && ownerToolTab === "whatsapp" ? (
                 <div id="owner-tool-panel-whatsapp" role="tabpanel" aria-label="WhatsApp chats">
                   <OwnerWhatsAppChatsPanel ownerKey={savedKey} />
+                </div>
+              ) : null}
+
+              {isOwnerView && savedKey && ownerToolTab === "whatsapp-centre" ? (
+                <div id="owner-tool-panel-whatsapp-centre" role="tabpanel" aria-label="WhatsApp Message Centre">
+                  <OwnerToolBackBar title="WhatsApp Message Centre" onBack={() => setOwnerToolTab("more")} />
+                  <OwnerWhatsAppMessageCentre ownerKey={savedKey} />
                 </div>
               ) : null}
 

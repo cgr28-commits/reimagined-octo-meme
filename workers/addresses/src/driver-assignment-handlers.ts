@@ -708,7 +708,9 @@ export async function handleDriverAssignmentResponseRequest(
       const paidRecord = await getPaidBookingRecord(env.TRACKING_STORE, record.paymentReference);
       if (paidRecord) {
         const { driverAssigned } = await import("./booking-reservations-wiring");
-        await driverAssigned(env as never, paidRecord, record.journeyLeg === "return" ? "return" : "outbound", record.assignedDriverName);
+        const { identityOfTrackingJob } = await import("./owner-driver-identity");
+        // The owner accepting through his own driver profile keeps the job on his time (18 Dec 2026).
+        await driverAssigned(env as never, paidRecord, record.journeyLeg === "return" ? "return" : "outbound", identityOfTrackingJob(record));
       }
     } catch {
       // Fail-open: the driver's acceptance stands.

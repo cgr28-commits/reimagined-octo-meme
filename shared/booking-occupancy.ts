@@ -24,7 +24,7 @@
  * 60-minute default is no longer used: it under-protected long journeys.
  */
 
-import { estimateDurationMinutes, isLongDistanceJourney, occupiedJobsFromPaidBooking, type PaidBookingLikeForJobs } from "./smart-conflict";
+import { estimateDurationMinutes, isAirportPickupJourney, isLongDistanceJourney, occupiedJobsFromPaidBooking, type PaidBookingLikeForJobs } from "./smart-conflict";
 import { parseLondonLocalDateTime } from "./uk-time";
 
 export const OWNER_DRIVER = "owner";
@@ -73,7 +73,10 @@ export function occupancyClaimsForBooking(
     const pickupMs = parseLondonLocalDateTime(job.tripDate, job.tripTime)?.getTime() ?? NaN;
     if (!Number.isFinite(pickupMs)) continue;
     const { journey, source } = journeyTimeFor(job, s);
-    const wait = job.isFromAirport ? s.airportWaitMinutes : 0;
+    // Airport waiting for any collection at a served airport, by flag OR by the pickup address (18 Dec 2026):
+    // owner-quoted bookings carry no airport flag, so a Dublin Airport collection was protected without the
+    // hour the driver may wait for the passenger.
+    const wait = isAirportPickupJourney(job) ? s.airportWaitMinutes : 0;
     const leg = job.leg === "return" ? "return" : "outbound";
     const driverName = leg === "return" ? opts.returnDriver ?? opts.driver : opts.driver;
     out.push({

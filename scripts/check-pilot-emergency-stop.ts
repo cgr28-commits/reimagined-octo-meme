@@ -611,7 +611,8 @@ async function main() {
     assert.equal(await attachCheckout(env2 as never, before, "cs_test_SJ-MID", NOW.getTime() + 30 * 60_000, quiet), false, "the page made after its hold was released is reported, so it is closed");
     void l2;
     const index = readFileSync("workers/addresses/src/index.ts", "utf8");
-    assert.match(index, /if \(smartJourneyCheckout && !attached\) \{[\s\S]{0,400}expireStripeCheckoutSession\(checkout\.checkoutId\)/, "the checkout route closes such a page at once");
+    // Since #1246 the same route closes any page whose hold was released while it was made; a discounted page in any mode.
+    assert.match(index, /if \(!pageHeld && reservation\?\.ok && \(reservation\.mode === "enforce" \|\| smartJourneyCheckout\)\) \{[\s\S]{0,400}expireStripeCheckoutSession\(checkout\.checkoutId\)/, "the checkout route closes such a page at once");
     // Lifting closes nothing.
     const lift = await pilotCall(env, "POST", "stop", { resume: true });
     assert.equal((lift.body as { unpaidDiscountedPages?: unknown }).unpaidDiscountedPages, undefined);

@@ -292,7 +292,7 @@ export async function handleOwnerCorridorPilot(
           dublinSide: ["Dublin Airport", "Dublin city (inside the M50, about 10 km from the centre)"],
           notIncluded: [...BELFAST_SIDE_EXCLUDES],
           townsPartlyCovered: current.towns.filter((t) => townCoverage(t).partlyCovered).map((t) => t.id),
-          rules: ["One-way journeys only", "Standard saloon and estate only", "No pilot fares in the Christmas surcharge period or on event / special-date surcharges (ordinary 14% night, evening and weekend fares stay eligible)"],
+          rules: ["One-way journeys only", "Standard saloon and estate only", "Smart Journey fares are worked out from the normal fare, holiday and event surcharges included; every minimum, the maximum discount and the minimum saving still apply"],
         },
         pilotLive: liveWith(current, central),
         // Customers see pilot offers only when this AND the existing Smart Journey offer switches are on.

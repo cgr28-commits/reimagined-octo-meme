@@ -23,6 +23,7 @@ import {
   decideConfirm,
   decideDiscountStop,
   decideHold,
+  decideManualSync,
   decideProcessing,
   decideReassign,
   decideRelease,
@@ -34,13 +35,20 @@ import {
   type DiscountStopResult,
   type HoldInput,
   type LedgerState,
+  type ManualSyncInput,
   type Reservation,
   type SourceChange,
 } from "../shared/booking-reservations";
+import { applyJourneysChange, type JourneysChange, type JourneysChangeResult, type JourneysDoc } from "../shared/manual-journeys-store";
+import { SJ_MAX_MANUAL_JOURNEYS, type SjManualJourney } from "../shared/smart-journey-records";
 
 const RES_PREFIX = "r:";
 const SOURCES_KEY = "invalid-sources";
 const VERSIONS_KEY = "driver-versions";
+const MANUAL_SYNC_VERSION_KEY = "manual-sync-version";
+/** The owner's journeys: one key per journey (a value is limited in size) plus their version. */
+const JOURNEY_PREFIX = "mj:";
+const JOURNEYS_META_KEY = "mj-meta";
 /** The emergency stop for discounted checkouts. Written only by its own operation, never by the general save. */
 const STOP_KEY = "discount-stop";
 export const FLEET_LEDGER = "fleet";
@@ -55,9 +63,12 @@ export type ReservationOp =
   | { op: "source_changed"; sourceRef: string; change: SourceChange }
   | { op: "source_restored"; sourceRef: string }
   | { op: "list"; fromMs: number; toMs: number; driver?: string }
+  | { op: "sweep" }
+  | { op: "journeys_get"; seed?: JourneysDoc | null }
+  | { op: "journeys_change"; change: JourneysChange; ifVersion?: number | null; seed?: JourneysDoc | null }
+  | ({ op: "manual_sync" } & ManualSyncInput)
   | { op: "discount_stop"; stopped: boolean; note?: string }
-  | { op: "discount_stop_get" }
-  | { op: "sweep" };
+  | { op: "discount_stop_get" };
 
 type PaymentOp = {
   id?: string;
@@ -79,8 +90,34 @@ export class BookingReservations {
     const map = await this.state.storage.list<Reservation>({ prefix: RES_PREFIX });
     const invalidSources = (await this.state.storage.get<LedgerState["invalidSources"]>(SOURCES_KEY)) ?? [];
     const driverVersions = (await this.state.storage.get<LedgerState["driverVersions"]>(VERSIONS_KEY)) ?? {};
+    const manualSyncVersion = await this.state.storage.get<number>(MANUAL_SYNC_VERSION_KEY);
     const discountStop = (await this.state.storage.get<DiscountStop>(STOP_KEY)) ?? null;
-    return { reservations: [...map.values()], invalidSources, driverVersions, discountStop };
+    return { reservations: [...map.values()], invalidSources, driverVersions, discountStop, ...(typeof manualSyncVersion === "number" ? { manualSyncVersion } : {}) };
+  }
+
+  /** The owner's journeys, or null if they were never stored here (the KV copy is then the seed). */
+  private async loadJourneys(): Promise<JourneysDoc | null> {
+    const meta = await this.state.storage.get<{ version: number }>(JOURNEYS_META_KEY);
+    if (!meta) return null;
+    const map = await this.state.storage.list<SjManualJourney>({ prefix: JOURNEY_PREFIX });
+    const order = (await this.state.storage.get<string[]>(`${JOURNEYS_META_KEY}:order`)) ?? [];
+    const items = [...map.values()];
+    const rank = new Map(order.map((id, i) => [id, i]));
+    items.sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
+    return { version: meta.version, items };
+  }
+
+  /** Writes the journeys that changed and their version; the version is written last. */
+  private async saveJourneys(before: JourneysDoc | null, after: JourneysDoc): Promise<void> {
+    const prev = new Map((before?.items ?? []).map((j) => [j.id, JSON.stringify(j)]));
+    const puts: Record<string, unknown> = {};
+    for (const j of after.items) if (prev.get(j.id) !== JSON.stringify(j)) puts[JOURNEY_PREFIX + j.id] = j;
+    const keep = new Set(after.items.map((j) => j.id));
+    const deletes = (before?.items ?? []).filter((j) => !keep.has(j.id)).map((j) => JOURNEY_PREFIX + j.id);
+    const entries = Object.entries(puts);
+    for (let i = 0; i < entries.length; i += 100) await this.state.storage.put(Object.fromEntries(entries.slice(i, i + 100)));
+    for (let i = 0; i < deletes.length; i += 100) await this.state.storage.delete(deletes.slice(i, i + 100));
+    await this.state.storage.put({ [`${JOURNEYS_META_KEY}:order`]: after.items.map((j) => j.id), [JOURNEYS_META_KEY]: { version: after.version } });
   }
 
   /** Writes only what changed; deletes pruned claims. One atomic batch per request. */
@@ -92,6 +129,7 @@ export class BookingReservations {
     }
     if (JSON.stringify(before.invalidSources) !== JSON.stringify(after.invalidSources)) puts[SOURCES_KEY] = after.invalidSources;
     if (JSON.stringify(before.driverVersions) !== JSON.stringify(after.driverVersions)) puts[VERSIONS_KEY] = after.driverVersions;
+    if (after.manualSyncVersion !== undefined && after.manualSyncVersion !== before.manualSyncVersion) puts[MANUAL_SYNC_VERSION_KEY] = after.manualSyncVersion;
     const keep = new Set(after.reservations.map((r) => r.id));
     const deletes = before.reservations.filter((r) => !keep.has(r.id)).map((r) => RES_PREFIX + r.id);
     // Durable Object storage writes in one call are atomic; batches are kept within its limits.
@@ -205,6 +243,34 @@ export class BookingReservations {
           result = { lapsed: d.lapsed, pruned: d.pruned, nextExpiryMs: d.nextExpiryMs, staleProcessing: d.staleProcessing };
           break;
         }
+        case "journeys_get":
+        case "journeys_change": {
+          let doc = await this.loadJourneys();
+          let seeded = false;
+          if (!doc) {
+            // First use: start from the KV copy the Worker passes. Without one, ask for it.
+            const seed = body.seed;
+            if (!seed || !Array.isArray(seed.items)) return Response.json({ ok: false, code: "needs_seed" });
+            doc = { version: Number(seed.version) || 0, items: seed.items };
+            seeded = true;
+          }
+          if (body.op === "journeys_get") {
+            if (seeded) await this.saveJourneys(null, doc);
+            result = { ok: true, version: doc.version, items: doc.items };
+            break;
+          }
+          const r: JourneysChangeResult = applyJourneysChange(doc, body.change, body.ifVersion, SJ_MAX_MANUAL_JOURNEYS);
+          if (r.ok) await this.saveJourneys(seeded ? null : doc, { version: r.version, items: r.items });
+          else if (seeded) await this.saveJourneys(null, doc);
+          result = r;
+          break;
+        }
+        case "manual_sync": {
+          const d = decideManualSync(before, body, nowMs, newId);
+          after = d.state;
+          result = d.result;
+          break;
+        }
         default:
           return Response.json({ error: "Unknown operation" }, { status: 400 });
       }
@@ -255,6 +321,10 @@ export function reservationLedger(namespace: ReservationsNamespace) {
     sourceChanged: (sourceRef: string, change: SourceChange) =>
       call<ReturnType<typeof decideSourceChanged>["result"]>({ op: "source_changed", sourceRef, change }),
     sourceRestored: (sourceRef: string) => call({ op: "source_restored", sourceRef }),
+    journeysGet: (seed?: JourneysDoc | null) => call<{ ok: true; version: number; items: SjManualJourney[] } | { ok: false; code: "needs_seed" }>({ op: "journeys_get", ...(seed ? { seed } : {}) }),
+    journeysChange: (change: JourneysChange, ifVersion?: number | null, seed?: JourneysDoc | null) =>
+      call<JourneysChangeResult | { ok: false; code: "needs_seed" }>({ op: "journeys_change", change, ...(ifVersion !== undefined && ifVersion !== null ? { ifVersion } : {}), ...(seed ? { seed } : {}) }),
+    manualSync: (input: ManualSyncInput) => call<ReturnType<typeof decideManualSync>["result"]>({ op: "manual_sync", ...input }),
     /** The emergency stop for discounted checkouts: set (true) or lift (false). Strongly consistent. */
     discountStop: (stopped: boolean, note?: string) => call<DiscountStopResult>({ op: "discount_stop", stopped, ...(note ? { note } : {}) }),
     discountStopState: () => call<DiscountStopResult>({ op: "discount_stop_get" }),
