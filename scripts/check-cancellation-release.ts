@@ -13,6 +13,9 @@ import assert from "node:assert/strict";
 import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
 import { bookingChanged, confirmPaid, reserveForCheckout } from "../workers/addresses/src/booking-reservations-wiring";
 import { repairCancelledBookingTime } from "../workers/addresses/src/booking-protection-paths";
+// The repair lets go through releaseCancelledBookingTime, whose keeping of another Booking job's time under the same
+// reference is tested in check-booking-job-ledger; the source check below pins that the repair uses it.
+import { readFileSync } from "node:fs";
 import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 
 let passed = 0;
@@ -154,19 +157,55 @@ async function main() {
     const jobConfirm = await ledger.confirm({ idempotencyKey: "paid:BJ-test-1:outbound:1", paymentReference: "BJ-test-1", fallback: { idempotencyKey: "paid:BJ-test-1:outbound:1", kind: "booking", driver: "owner", vehicle: "owner-car", startMs: Date.now() + 20 * 86_400_000, endMs: Date.now() + 20 * 86_400_000 + 3_600_000 } } as never);
     assert.ok((jobConfirm as { ok: boolean }).ok, "a Booking job's time (no paid record)");
     // Off: nothing happens.
-    const off = await repairCancelledBookingTime({ ...env, BOOKING_RESERVATIONS_MODE: "off" } as never, Date.now(), quiet);
+    const LATER = Date.now() + 10 * 60_000;
+    // Just changed: left for a later pass (a "cancelled" copy may be out of date).
+    const early = await repairCancelledBookingTime(env as never, Date.now(), quiet);
+    assert.equal(early.released, 0, "a booking changed in the last few minutes is left for a later pass");
+    const off = await repairCancelledBookingTime({ ...env, BOOKING_RESERVATIONS_MODE: "off" } as never, LATER, quiet);
     assert.deepEqual(off, { checked: 0, released: 0 }, "inert while reservations are off");
     assert.equal((await mine(ledger, "pi_test_stuck1")).length, 1);
     // Watch-only and enforced both repair (a cancelled booking needs no time either way).
-    const r = await repairCancelledBookingTime({ ...env, BOOKING_RESERVATIONS_MODE: "shadow" } as never, Date.now(), quiet);
+    const r = await repairCancelledBookingTime({ ...env, BOOKING_RESERVATIONS_MODE: "shadow" } as never, LATER, quiet);
     assert.equal(r.released, 1, "exactly the stuck entry is let go");
     assert.equal((await mine(ledger, "pi_test_stuck1")).length, 0, "the cancelled booking holds nothing now");
     assert.equal((await mine(ledger, "pi_test_running1")).length, 1, "a running booking keeps its time");
     assert.equal((await mine(ledger, "pi_test_refunded1")).length, 1, "a refunded booking that still runs keeps its time");
     assert.equal((await mine(ledger, "BJ-test-1")).length, 1, "a Booking job with no paid record is left to its own path");
-    const again = await repairCancelledBookingTime(env as never, Date.now(), quiet);
+    const again = await repairCancelledBookingTime(env as never, LATER, quiet);
     assert.equal(again.released, 0, "a second pass changes nothing");
-    ok("B. a cancelled booking still holding time is let go by the hourly repair; running, refunded-but-running and Booking-job time is kept; nothing while off");
+    ok("B. a cancelled booking still holding time is let go by the hourly repair (once settled); running, refunded-but-running and Booking-job time is kept; nothing while off");
+  }
+
+  // ── A2. The return cancelled on its own, and a cancellation recorded by its time alone ──────
+  {
+    const { env, kv, ledger } = set();
+    const b = booking("pi_test_ret2", "09:00", { returnJourney: true, returnDate: RET, returnTime: "15:00", returnRouteDurationMinutes: 30 });
+    await paid(env as never, kv, b);
+    await bookingChanged(env as never, b as never, { ...b, cancelledLegs: ["return"] } as never, quiet);
+    let left = await mine(ledger, "pi_test_ret2");
+    assert.equal(left.length, 1, "the cancelled return lets go");
+    assert.ok(left[0].startMs < Date.now() + 31 * 86_400_000, "the outbound keeps its time");
+    const c = booking("pi_test_ret3", "12:00", { returnJourney: true, returnDate: RET, returnTime: "18:00", returnRouteDurationMinutes: 30 });
+    await paid(env as never, kv, c);
+    await bookingChanged(env as never, c as never, { ...c, returnCancelledAt: new Date().toISOString() } as never, quiet);
+    left = await mine(ledger, "pi_test_ret3");
+    assert.equal(left.length, 1, "returnCancelledAt alone counts");
+    ok("A2. a cancelled return lets go and the outbound keeps its time; the cancellation time alone is enough");
+  }
+
+  // ── S1. A one-journey cancel leaves the other journey with the driver who accepted it ───────
+  {
+    const { env, kv, ledger } = set();
+    const b = booking("pi_test_drv1", "08:00", { returnJourney: true, returnDate: RET, returnTime: "16:00", returnRouteDurationMinutes: 30 });
+    await paid(env as never, kv, b);
+    const ret = (await mine(ledger, "pi_test_drv1")).find((e) => e.startMs > Date.now() + 36 * 86_400_000)!;
+    const moved = await ledger.reassign({ id: (ret as unknown as { id: string }).id }, { driver: "sam-test", vehicle: "sam-test-car" });
+    assert.ok((moved as { ok: boolean }).ok, "the return is accepted by another driver");
+    await bookingChanged(env as never, b as never, { ...b, cancelledLegs: ["outbound"] } as never, quiet);
+    const left = (await mine(ledger, "pi_test_drv1")) as unknown as Array<{ id: string; driver: string }>;
+    assert.equal(left.length, 1);
+    assert.deepEqual([left[0].id, left[0].driver], [(ret as unknown as { id: string }).id, "sam-test"], "the return keeps its entry and its driver");
+    ok("S1. cancelling one journey leaves the other journey's entry and its accepted driver exactly as they were");
   }
 
   // ── C. A payment confirmed just after its booking was cancelled ──────────────────────────────
@@ -185,6 +224,14 @@ async function main() {
     await paid(env as never, kv, d);
     assert.equal((await mine(ledger, "pi_test_normal1")).length, 1, "an ordinary paid booking keeps its time");
     ok("C. a payment confirmed just after its booking was cancelled lets the time go at once; an ordinary payment keeps it");
+  }
+
+  {
+    const src = readFileSync(new URL("../workers/addresses/src/booking-protection-paths.ts", import.meta.url), "utf8");
+    const body = src.slice(src.indexOf("export async function repairCancelledBookingTime"), src.indexOf("export async function bookingJobForRecovery"));
+    assert.match(body, /releaseCancelledBookingTime\(env, record/, "the repair releases through the shared-reference-safe path");
+    assert.doesNotMatch(body, /releaseEntriesOfPayment\(/, "never all entries of the payment directly");
+    ok("M6. the repair lets go only through the release that keeps another Booking job's time under the same reference");
   }
 
   console.log(`\nAll ${passed} cancellation-release checks passed. Fictional bookings; no network.`);

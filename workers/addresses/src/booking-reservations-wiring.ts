@@ -715,18 +715,29 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
     const why = cancelled ? "booking cancelled" : "booking rescheduled";
     const done = new Set<string>();
     // The booking's own entries, found by payment reference, then any stored under its keys.
-    for (const entry of await entriesOfPayment(ledger, previous.paymentReference, before).catch(() => [])) {
+    const entries = await entriesOfPayment(ledger, previous.paymentReference, before).catch(() => []);
+    // Only the journeys that changed are let go and recorded again (independent review of #1286, 20 Dec 2026): a
+    // journey left as it was keeps its entry, its accepted driver and its car. Before, every entry of the payment was
+    // released and the unchanged journey recorded again on the owner, so a one-journey cancel or move took the other
+    // journey off the driver who had accepted it. When an entry can't be told apart (it overlaps a changed and an
+    // unchanged journey), everything is done as before.
+    const overlapsAny = (e: { startMs: number; endMs: number }, list: OccupancyClaim[]) => list.some((c) => e.startMs < c.endMs && c.startMs < e.endMs);
+    const changedBefore = changedLegs ? before.filter((c) => changedLegs.includes(c.leg)) : before;
+    const keptBefore = changedLegs ? before.filter((c) => !changedLegs.includes(c.leg)) : [];
+    const scoped = keptBefore.length > 0 && !entries.some((e) => overlapsAny(e, keptBefore) && overlapsAny(e, changedBefore));
+    const toRelease = scoped ? entries.filter((e) => !overlapsAny(e, keptBefore)) : entries;
+    for (const entry of toRelease) {
       const r = (await ledger.release({ id: entry.id }, why).catch(() => null)) as { ok?: boolean } | null;
       if (r?.ok) {
         summary.released++;
         done.add(entry.id);
       }
     }
-    for (const key of keysFor(previous, before)) {
+    for (const key of keysFor(previous, scoped ? changedBefore : before)) {
       const r = (await ledger.release({ idempotencyKey: key }, why).catch(() => null)) as { ok?: boolean; reservation?: { id?: string } } | null;
       if (r?.ok && !done.has(String(r.reservation?.id ?? ""))) summary.released++;
     }
-    for (const c of after) {
+    for (const c of scoped ? after.filter((x) => changedLegs!.includes(x.leg)) : after) {
       const r = (await ledger.confirm({
         idempotencyKey: paidKey(current.paymentReference, c.leg, c.startMs),
         paymentReference: current.paymentReference,
@@ -737,12 +748,16 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
       if (r?.ownerAlert) summary.clashes.push(`${current.paymentReference} (${c.leg}): new time clashes with another booking`);
     }
     // Smart Journey offers name the diary commitment ids: the payment reference and "<ref>:return".
-    for (const sourceRef of new Set(before.map((c) => c.legId))) {
-      const r = await ledger.sourceChanged(sourceRef, cancelled ? "cancelled" : "rescheduled");
+    // Offers resting on a journey: a journey that no longer runs (the booking, or that journey alone, cancelled) is
+    // gone for good; a moved one is withdrawn and restored; with the scoped change, an unchanged journey's are left alone.
+    const afterLegIds = new Set(after.map((c) => c.legId));
+    for (const sourceRef of new Set((scoped ? changedBefore : before).map((c) => c.legId))) {
+      const gone = cancelled || !afterLegIds.has(sourceRef);
+      const r = await ledger.sourceChanged(sourceRef, gone ? "cancelled" : "rescheduled");
       summary.offersWithdrawn += r.invalidated.length;
       await closePaymentPages(r.invalidated, log);
       summary.smartJourneyBookingsAffected.push(...r.confirmedAffected.map((x) => x.paymentReference ?? x.id));
-      if (!cancelled) await ledger.sourceRestored(sourceRef).catch(() => undefined);
+      if (!gone) await ledger.sourceRestored(sourceRef).catch(() => undefined);
     }
     told = true;
   } catch (error) {

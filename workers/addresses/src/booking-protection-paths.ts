@@ -417,7 +417,9 @@ export async function releaseCancelledBookingTime(env: StoreEnv, cancelled: Ledg
   if (!reference || reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS) return 0;
   try {
     // Its journeys as booked (the record is cancelled now, so its status is set aside to read them).
-    const own = windowsOf({ ...cancelled, paymentReference: reference, status: "confirmed", operationalStatus: "confirmed", cancelled: false } as LedgerBooking);
+    // Every journey as booked, including any cancelled on its own (review of #1286): the booking itself is still told
+    // apart from another job sharing the reference.
+    const own = windowsOf({ ...cancelled, paymentReference: reference, status: "confirmed", operationalStatus: "confirmed", cancelled: false, cancelledLegs: [], outboundCancelledAt: undefined, returnCancelledAt: undefined } as LedgerBooking);
     const overlaps = (a: { startMs: number; endMs: number }, b: { startMs: number; endMs: number }) => a.startMs < b.endMs && b.startMs < a.endMs;
     const others = env.TRACKING_STORE
       ? (await listAllBookingJobs(env.TRACKING_STORE)).filter(
@@ -447,14 +449,27 @@ export async function repairCancelledBookingTime(env: StoreEnv, nowMs = Date.now
   if (reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS || !env.TRACKING_STORE) return out;
   try {
     const { reservations } = await listReservationsForMonitoring(env, nowMs - 2 * 86_400_000, nowMs + 400 * 86_400_000);
-    const refs = new Set<string>();
-    for (const r of reservations as Array<{ stage?: string; endMs?: number; paymentReference?: string | null }>) {
-      if ((r.stage === "confirmed" || r.stage === "processing") && Number(r.endMs) > nowMs && r.paymentReference) refs.add(String(r.paymentReference));
+    // Each live entry's newest change: a booking whose entries or record changed in the last few minutes is left for a
+    // later pass (review of #1286: a copy still reading "cancelled" just after a payment brought the booking back must
+    // not free its time; the same settle time the recovery pass waits).
+    const SETTLE_MS = 5 * 60_000;
+    const lastChange = new Map<string, number>();
+    for (const r of reservations as Array<{ stage?: string; endMs?: number; paymentReference?: string | null; createdAtMs?: number; updatedAtMs?: number; timeToldAtMs?: number }>) {
+      if (!((r.stage === "confirmed" || r.stage === "processing") && Number(r.endMs) > nowMs && r.paymentReference)) continue;
+      const ref = String(r.paymentReference);
+      const at = Math.max(Number(r.createdAtMs) || 0, Number(r.updatedAtMs) || 0, Number(r.timeToldAtMs) || 0);
+      lastChange.set(ref, Math.max(lastChange.get(ref) ?? 0, at));
     }
-    for (const ref of [...refs].slice(0, 300)) {
+    const refs = new Set(lastChange.keys());
+    // At most 300 a pass, taking a different slice each hour so every booking is reached.
+    const all = [...refs].sort();
+    const from = all.length > 300 ? (Math.floor(nowMs / 3_600_000) * 300) % all.length : 0;
+    for (const ref of [...all.slice(from), ...all.slice(0, from)].slice(0, 300)) {
       const record = await getPaidBookingRecord(env.TRACKING_STORE, ref).catch(() => null);
       if (!record) continue; // a Booking job, or not readable: left to its own path
       out.checked++;
+      const cancelledAt = Date.parse(String((record as { cancelledAt?: string }).cancelledAt ?? "")) || 0;
+      if (nowMs - Math.max(lastChange.get(ref) ?? 0, cancelledAt) < SETTLE_MS) continue;
       const cancelled = (record as { operationalStatus?: string }).operationalStatus === "cancelled" || (record as { status?: string }).status === "cancelled";
       if (!cancelled) continue;
       if (occupancyClaimsForBooking(record as never, { reference: ref }).length) continue;
