@@ -19,7 +19,7 @@ import {
   type QuoteCardContour,
   type QuoteCardWeight,
 } from "./quote-card-render";
-import { formatQuoteBenefitLines, quoteBenefitsForQuotedJourney, type QuotedJourneyFacts } from "./quote-benefits";
+import { quoteBenefitsForQuotedJourney, type QuotedJourneyFacts } from "./quote-benefits";
 
 export const QUOTE_CARD_WIDTH = 1200;
 export const QUOTE_CARD_HEIGHT = 628;
@@ -326,21 +326,61 @@ function trimmedAddress(address: string | null | undefined, segments: number): s
  * The text of the message. It stands on its own: the fare, both addresses in full, each date and
  * time with what the time means, the party, the vehicle, every benefit and how to book.
  */
-export function buildQuoteCardMessageText(input: QuoteCardMessageInput): { body: string; footer: string; button: string } {
+/**
+ * Compact "What's included" for the WhatsApp quotation (owner, 20 Dec 2026): shorter lines, plus live
+ * driver updates and Wi-Fi/charging where available. Every benefit still comes from the shared source;
+ * only the wording is tightened. Terminal access keeps the owner's exact wording.
+ */
+export function quoteCardBenefitLines(benefits: ReturnType<typeof quoteBenefitsForQuotedJourney>): string[] {
+  const short = (b: { id: string; text: string }): string => {
+    if (b.id === "fixed-price") return "Fixed fare – no extra charge for traffic";
+    if (b.id === "terminal-access") return b.text;
+    return b.text
+      .replace(/ – no extra charge$/, "")
+      .replace(/^Outward journey: /, "Outward: ")
+      .replace(/^Return journey: /, "Return: ")
+      .replace(/(\d+) minutes' complimentary waiting at your pickup address/, "$1 minutes' free waiting at pickup")
+      .replace(/([Uu]p to \d+) minutes' complimentary waiting from landing/, "$1 minutes' free waiting after landing")
+      .replace(/(\d+) minutes at other pickups/, "$1 at other pickups");
+  };
+  const out: string[] = [];
+  for (const b of benefits.benefits) {
+    if (b.id === "cancellation") continue;
+    out.push(short(b));
+    if (b.id === "driver") out.push("Live driver updates – on the way & arrived");
+  }
+  out.push("Complimentary Wi-Fi & phone charging, where available");
+  const cancellation = benefits.benefits.find((b) => b.id === "cancellation");
+  if (cancellation) out.push(cancellation.text);
+  return out.map((line) => `✓ ${line}`);
+}
+
+/**
+ * The message text. With the picture above it (`withPicture`), the fare, dates, times, party and vehicle
+ * are already in the picture, so the text keeps only the exact addresses and what's included (owner,
+ * 20 Dec 2026: no duplication). Without the picture (banner fallback) the text carries everything.
+ */
+export function buildQuoteCardMessageText(input: QuoteCardMessageInput, options: { withPicture?: boolean } = {}): { body: string; footer: string; button: string } {
   const now = input.now ?? new Date();
   const facts = buildQuoteCardFacts(input.journey, input.amountLabel, now);
-  const benefits = formatQuoteBenefitLines(quoteBenefitsForQuotedJourney(input.journey, now));
+  const benefits = quoteCardBenefitLines(quoteBenefitsForQuotedJourney(input.journey, now));
+  const compact = options.withPicture === true;
   const build = (pickup: string, dropoff: string, closing: boolean) => {
-    const lines: string[] = [`*${facts.fareLabel} ${facts.returnJourney ? "fixed return fare" : "fixed fare"}*`, `From: ${pickup}`, `To: ${dropoff}`];
-    if (!facts.legs.length) lines.push("Date and time: you choose them when you book");
-    for (const leg of facts.legs) {
-      const time = quoteCardTimeLine(leg);
-      lines.push(`${leg.heading ? `${leg.heading}: ` : ""}${leg.dateLabel}${time ? ` · ${time}` : ""}`);
+    const lines: string[] = compact ? [] : [`*${facts.fareLabel} ${facts.returnJourney ? "fixed return fare" : "fixed fare"}*`];
+    lines.push(`From: ${pickup}`, `To: ${dropoff}`);
+    if (!compact) {
+      if (!facts.legs.length) lines.push("Date and time: you choose them when you book");
+      for (const leg of facts.legs) {
+        const time = quoteCardTimeLine(leg);
+        lines.push(`${leg.heading ? `${leg.heading}: ` : ""}${leg.dateLabel}${time ? ` · ${time}` : ""}`);
+      }
+      lines.push([facts.partyLabel, facts.vehicleLabel].filter(Boolean).join(" · "));
+    } else if (!facts.legs.length) {
+      lines.push("Date and time: you choose them when you book");
     }
-    lines.push([facts.partyLabel, facts.vehicleLabel].filter(Boolean).join(" · "));
     lines.push("", "*What's included*", ...benefits);
     for (const note of input.notes ?? []) if (note.trim()) lines.push("", note.trim());
-    if (closing) lines.push("", "Need to change anything? Just tell me.");
+    if (closing) lines.push("", "Need to change anything? Simply reply to this message.");
     return lines.join("\n");
   };
   const pickup = (input.journey.pickupAddress ?? "").trim() || facts.from;

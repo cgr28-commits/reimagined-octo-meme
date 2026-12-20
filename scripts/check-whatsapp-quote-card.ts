@@ -150,7 +150,7 @@ async function main() {
     assert.match(returnText, /Out: Wed 3 Feb · Collection 04:30\nBack: Wed 10 Feb · Flight lands 21:40/);
   });
 
-  await check("the text under the picture stands on its own: fare, addresses, date, time, party, vehicle, benefits, how to book", () => {
+  await check("banner fallback text stands on its own: fare, addresses, date, time, party, vehicle, compact benefits, how to book", () => {
     const text = buildQuoteCardMessageText({ amountLabel: "£54", journey: collection, now: NOW, linkHours: 24 });
     assert.equal(
       text.body,
@@ -162,14 +162,16 @@ async function main() {
         "2 passengers · 2 suitcases · Saloon",
         "",
         "*What's included*",
-        "✓ Fixed fare – no extra charge for traffic delays",
+        "✓ Fixed fare – no extra charge for traffic",
         "✓ Pre-booked driver",
+        "✓ Live driver updates – on the way & arrived",
         "✓ Terminal pick-up included – no extra airport access fee",
         "✓ Flight monitoring",
-        "✓ Up to 60 minutes' complimentary waiting from landing",
+        "✓ Up to 60 minutes' free waiting after landing",
+        "✓ Complimentary Wi-Fi & phone charging, where available",
         "✓ Free cancellation up to 24 hours before collection",
         "",
-        "Need to change anything? Just tell me.",
+        "Need to change anything? Simply reply to this message.",
       ].join("\n"),
     );
     assert.equal(text.footer, "Tap Book now to pay securely. Link valid for 24 hours.");
@@ -180,13 +182,39 @@ async function main() {
       assert.ok(message.body.length <= QUOTE_CARD_BODY_MAX, `${name}: body is ${message.body.length} characters`);
       assert.ok(message.footer.length <= QUOTE_CARD_FOOTER_MAX && message.button.length <= QUOTE_CARD_BUTTON_MAX, name);
       assert.ok(message.body.startsWith(`*${amount} fixed`), `${name}: fare first`);
-      for (const line of formatQuoteBenefitLines(quoteBenefitsForQuotedJourney(journey, NOW))) assert.ok(message.body.includes(line), `${name}: missing "${line}"`);
+      // Every benefit of the shared source is still there (same count, plus the two owner additions).
+      const shared = quoteBenefitsForQuotedJourney(journey, NOW).benefits.length;
+      assert.equal((message.body.match(/^✓ /gm) ?? []).length, shared + 2, `${name}: benefit count`);
       assert.match(message.footer, /Link valid for 2 hours/);
     }
     const drop = buildQuoteCardMessageText({ amountLabel: "£54", journey: dropOff, now: NOW, linkHours: 24 }).body;
     assert.match(drop, /✓ Terminal drop-off included – no extra airport access fee/);
-    assert.match(drop, /✓ 10 minutes' complimentary waiting at your pickup address/);
+    assert.match(drop, /✓ 10 minutes' free waiting at pickup/);
     assert.doesNotMatch(drop, /Flight monitoring|60 minutes/);
+  });
+
+  await check("with the picture: no fare, date, time, party or vehicle repeated; exact addresses and benefits stay (owner, 20 Dec)", () => {
+    const text = buildQuoteCardMessageText({ amountLabel: "£54", journey: collection, now: NOW, linkHours: 24 }, { withPicture: true });
+    assert.equal(
+      text.body,
+      [
+        `From: ${BFS}`,
+        `To: ${HOME}`,
+        "",
+        "*What's included*",
+        "✓ Fixed fare – no extra charge for traffic",
+        "✓ Pre-booked driver",
+        "✓ Live driver updates – on the way & arrived",
+        "✓ Terminal pick-up included – no extra airport access fee",
+        "✓ Flight monitoring",
+        "✓ Up to 60 minutes' free waiting after landing",
+        "✓ Complimentary Wi-Fi & phone charging, where available",
+        "✓ Free cancellation up to 24 hours before collection",
+        "",
+        "Need to change anything? Simply reply to this message.",
+      ].join("\n"),
+    );
+    assert.doesNotMatch(text.body, /£54|Flight lands|passengers|suitcases|Saloon/);
   });
 
   await check("the vehicle shown is the one the fare was priced for; none is named when it is unknown", () => {
@@ -233,6 +261,19 @@ async function main() {
     assert.deepEqual(sent.interactive.header, { type: "image", image: { id: "MEDIA123" } });
     assert.doesNotMatch(JSON.stringify(sent), /"link"/, "no picture address anywhere in the message");
     assert.ok(typeof result.renderMs === "number" && typeof result.uploadMs === "number" && result.pictureBytes === file.size);
+    const body = (sent as unknown as { interactive: { body: { text: string } } }).interactive.body.text;
+    assert.doesNotMatch(body, /£54|passengers/, "with the picture, the text doesn't repeat the fare or party");
+    assert.match(body, /^From: /);
+    assert.equal(result.body, body, "the chat record keeps what was actually sent");
+  });
+
+  await check("banner fallback carries the full text (fare, date, party), since there is no picture", async () => {
+    const provider = fakeProvider([refuse(500), ok({ messages: [{ id: "wamid.TEST" }] })]);
+    const result = await sendWhatsAppQuoteCard(env, "447700900101", input(collection), provider.fetchImpl);
+    assert.equal(result.header, "banner");
+    const body = (provider.calls.at(-1)!.json as { interactive: { body: { text: string } } }).interactive.body.text;
+    assert.match(body, /^\*£54 fixed fare\*/);
+    assert.match(body, /2 passengers/);
   });
 
   await check("picture cannot be uploaded: the same single message goes with the standard banner", async () => {
@@ -303,11 +344,12 @@ async function main() {
     }
   });
 
-  await check("production config: test mode only, never on for everyone; the test number is a secret, not in the repo", () => {
+  await check("production config: a known mode (on since the owner's approval of 20 Dec); a test number is never in the repo", () => {
     const toml = fs.readFileSync(path.join(process.cwd(), "workers/addresses/wrangler.toml"), "utf8");
     const top = toml.split(/^\[env\./m)[0];
     const mode = top.match(/^WHATSAPP_QUOTE_CARD\s*=\s*"([^"]*)"/m)?.[1];
-    assert.ok(mode === undefined || mode === "test" || mode === "off", `WHATSAPP_QUOTE_CARD is "${mode}"`);
+    // Owner approval 20 Dec 2026: on for every customer. Any other value must still be a known mode.
+    assert.ok(mode === undefined || mode === "on" || mode === "test" || mode === "off", `WHATSAPP_QUOTE_CARD is "${mode}"`);
     assert.doesNotMatch(top, /^WHATSAPP_QUOTE_CARD_TEST_NUMBERS\s*=/m, "the owner's number must never be written in the public repo");
   });
 
@@ -323,8 +365,8 @@ async function main() {
     assert.match(runner, /processWhatsAppWebhook\(JSON\.parse\(raw\), this\.env, \{ insideReplyRunner: true \}\)/);
     assert.match(handlers, /const work = processWhatsAppWebhook\(payload, env\)\.catch/, "the webhook's own request never asks for a picture");
     const wrangler = fs.readFileSync(path.join(process.cwd(), "workers/addresses/wrangler.toml"), "utf8");
-    // Owner approval 19 Dec 2026: test mode for his own number is allowed; "on" for everyone is not.
-    assert.doesNotMatch(wrangler, /WHATSAPP_QUOTE_CARD\s*=\s*"on"/, "not switched on for everyone in configuration");
+    // Owner approval 20 Dec 2026: on for every customer, with the banner and text quotation as fallbacks.
+    assert.match(wrangler, /WHATSAPP_QUOTE_CARD\s*=\s*"(on|test|off)"/, "the switch is a known mode");
   });
 
   await check("place names with accents and punctuation have glyphs in both weights", () => {

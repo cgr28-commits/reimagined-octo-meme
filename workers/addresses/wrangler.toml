@@ -331,11 +331,11 @@ WHATSAPP_CLAUDE_LED = "all"
 WHATSAPP_QUOTE_FORM = "all"
 WHATSAPP_QUOTE_FORM_ID = "1136470702219959"
 WHATSAPP_QUOTE_FORM_MODE = "published"
-# WhatsApp picture quotation (#1259). Owner approval 19 Dec 2026: TEST MODE ONLY, restricted to the owner's
-# own mobile, which is the Worker secret WHATSAPP_QUOTE_CARD_TEST_NUMBERS (synced from the GitHub secret of
-# the same name; never written here). Every other customer keeps today's text quotation. A missing or
-# invalid test number keeps it off for everyone. Rollback: delete this line and deploy.
-WHATSAPP_QUOTE_CARD = "test"
+# WhatsApp picture quotation (#1259). Owner approval 20 Dec 2026: ON for every customer. If the picture
+# can't be made or WhatsApp refuses it, the same message goes with the standard banner, then the ordinary
+# text quotation. Back to text quotations: set this to "off" and deploy (or edit the variable in the
+# Cloudflare dashboard for an instant change).
+WHATSAPP_QUOTE_CARD = "on"
 
 # */5 expires unanswered short-notice requests and sends four-hour journey reminders.
 # 30 * * * * keeps the existing hourly jobs, including the 19:30 London quote report.
