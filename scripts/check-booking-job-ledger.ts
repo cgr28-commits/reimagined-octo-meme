@@ -1178,8 +1178,9 @@ async function main() {
   // ── 34. Enforced: a job paid under another job's id is cancelled; that other job keeps its time, even at the same time ─
   {
     const t = setup();
-    // C, another customer's one-way trip, paid under its own id.
-    const c = await t.newJob("17:00", { tripDate: DAY(33), customerName: "Casey Example", customerEmail: "casey.customer@example.invalid", mobileNumber: "07700900789" });
+    // C, a one-way trip for the same customer, paid under its own id. It looks like a Driver-page copy of B's return (same
+    // customer, one-way, at that time, its id the reference), but it was booked like any job, not made by the Driver page.
+    const c = await t.newJob("17:00", { tripDate: DAY(33) });
     assert.equal((await t.markPaid(c.id)).status, 200);
     // B, a return whose return is at C's time, paid under C's id before references were checked, with its own driver jobs.
     const b = await t.newJob("10:00", { returnJourney: true, returnDate: DAY(33), returnTime: "17:00" });
@@ -1206,7 +1207,7 @@ async function main() {
     assert.equal(await t.rival("17:00", DAY(33)), false, "C's time stays held at the cancellation: a rival is refused");
     assert.equal((await activate(t)).status, 200);
     assert.equal(await t.rival("17:00", DAY(33)), false, "and after the backfill");
-    ok("34. enforced: a job paid under another job's id is cancelled; that other customer's job isn't taken for a Driver-page copy, even at the same time, and keeps its time");
+    ok("34. enforced: a job paid under another job's id is cancelled; the other job isn't taken for a Driver-page copy, even for the same customer at the same time, and keeps its time");
   }
 
   // ── 35. A Driver-page copy made for the outward journey, then the booking cancelled from its return: nothing stays held ──
