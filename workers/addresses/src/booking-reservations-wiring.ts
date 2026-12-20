@@ -1101,7 +1101,13 @@ export async function reconcileBooking(
     try {
       if (await work()) return true;
     } catch (error) {
-      if (!stale.length) throw error;
+      // Strict callers are told; the activation pass (not strict) carries on with the other bookings and this one
+      // is retried (independent review, 19 Dec 2026: before, a failed read-back stopped the whole pass).
+      if (!stale.length && strict) throw error;
+    }
+    if (!stale.length) {
+      await markForReconcile(env, b.paymentReference);
+      return false;
     }
     // Not recorded and verified: the old time stays protected, the owner is told, and the booking stays on the
     // list the next checkout or pass works through first (an automatic retry).
