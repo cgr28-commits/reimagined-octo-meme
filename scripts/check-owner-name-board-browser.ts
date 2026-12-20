@@ -150,6 +150,23 @@ function ok(label: string) {
   console.log(`OK  ${label}`);
 }
 
+/**
+ * Fill the passenger name and wait until the editor's preview shows it. WebKit occasionally drops
+ * a Playwright fill() into the textarea (the field keeps the previous value), so clear and fill
+ * once more before failing. The check still fails if the app itself loses the name.
+ */
+async function fillPassengerName(page: import("playwright").Page, name: string) {
+  const want = name.replace(/\s*\n\s*/g, "\n");
+  const shows = (timeout: number) =>
+    page.waitForFunction((w) => document.querySelector("[data-testid=name-board-preview-name]")?.textContent === w, want, { timeout });
+  await page.getByLabel("Passenger name").fill(name);
+  await shows(5_000).catch(async () => {
+    await page.getByLabel("Passenger name").fill("");
+    await page.getByLabel("Passenger name").fill(name);
+    await shows(5_000);
+  });
+}
+
 async function main() {
   const outDir = mkdtempSync(join(tmpdir(), "name-board-"));
   mkdirSync(shotsDir, { recursive: true });
@@ -489,14 +506,16 @@ async function main() {
       await page.goto(origin);
       const startUrl = page.url();
       const startTitle = await page.title();
-      await page.getByLabel("Passenger name").fill(PRIVATE_NAME);
+      await fillPassengerName(page, PRIVATE_NAME);
       await page.getByRole("button", { name: "Display Name Board" }).click();
       await page.getByTestId("name-board-theme-toggle").click();
       await page.getByRole("button", { name: "Exit name board and return to editing" }).click();
       assert.equal(page.url(), startUrl, "URL unchanged");
       assert.equal(await page.title(), startTitle, "title unchanged");
 
-      // Saved locally, restored after reload.
+      // Saved locally, restored after reload. Wait for the save first (WebKit can reload before
+      // the editor's state reaches localStorage).
+      await page.waitForFunction((want) => (localStorage.getItem("matni-name-board-v1") || "").includes(want), PRIVATE_NAME, { timeout: 5_000 });
       await page.reload();
       assert.equal(await page.getByLabel("Passenger name").inputValue(), PRIVATE_NAME, "last name restored on this device");
       const storage = await page.evaluate(() => ({
