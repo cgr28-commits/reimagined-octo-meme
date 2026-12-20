@@ -471,7 +471,10 @@ export async function confirmPaid(
   // time first, then this confirmation held it again ("late payment, honoured"). The saved record is read once more;
   // if it now says cancelled, the time just confirmed is let go again. Anything unreadable leaves it held, and the
   // hourly repair (repairCancelledBookingTime) looks again.
-  if (summary.confirmed > 0 && (env as { TRACKING_STORE?: KVNamespace }).TRACKING_STORE) {
+  // Only a checkout's own confirmation (the race is the website's: the record is saved, then the ledger told). Recovery
+  // and the activation backfill confirm what the booking's records say holds time now; for a Booking job marked paid
+  // again after a cancellation, the old "cancelled" record under its reference is out of date (#1283's test 24).
+  if (summary.confirmed > 0 && input.checkoutReference && !input.recovering && (env as { TRACKING_STORE?: KVNamespace }).TRACKING_STORE) {
     const now = await getPaidBookingRecord((env as { TRACKING_STORE: KVNamespace }).TRACKING_STORE, input.paymentReference).catch(() => null);
     if (now && (now.operationalStatus === "cancelled" || now.status === "cancelled")) {
       // The same release a cancellation makes: another Booking job sharing the reference keeps its time.
