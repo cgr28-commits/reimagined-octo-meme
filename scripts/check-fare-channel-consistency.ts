@@ -161,7 +161,7 @@ function bodyFor(j: Journey) {
   });
 }
 
-type Priced = { amount: number; journeyFareGbp?: number; airportFixedCostsGbp?: number; outboundOneWayBeforeAccessGbp?: number; returnOneWayBeforeAccessGbp?: number };
+type Priced = { amount: number; nightWeekendSurchargeGbp?: number; journeyFareGbp?: number; airportFixedCostsGbp?: number; outboundOneWayBeforeAccessGbp?: number; returnOneWayBeforeAccessGbp?: number };
 async function website(j: Journey): Promise<Priced> {
   const res = await worker.fetch(
     new Request("https://worker.example/quote/calculate", { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://www.myairporttaxini.co.uk" }, body: JSON.stringify(bodyFor(j)) }),
@@ -180,13 +180,39 @@ async function internal(j: Journey): Promise<Priced> {
 async function quickQuote(j: Journey): Promise<number> {
   const b = bodyFor(j) as Record<string, unknown>;
   const q = await createPricedQuickQuote(
-    { ...b, vehicleChoice: j.vehicle === ESTATE_VEHICLE ? "Estate" : "Saloon", priceSource: "website-pricing-engine", validityMode: "24h", expressDropOffSelected: false },
+    { ...b, vehicleChoice: j.vehicle === ESTATE_VEHICLE ? "Estate" : "Saloon", priceSource: "website-pricing-engine", validityMode: "24h", expressDropOffSelected: true },
     env as never,
     { createdByOwner: true, request: new Request("https://internal.invalid/owner", { method: "POST", headers: { "X-Owner-Key": OWNER_KEY } }) },
   );
   assert.ok(q.ok, `quick quote: ${JSON.stringify(q).slice(0, 300)}`);
   const record = (q as { record: Record<string, unknown> }).record;
   return Number(record.transferFareBeforeDiscount ?? record.calculatedFare ?? record.quotedAmount);
+}
+
+/**
+ * What the booking checkout charges for this journey: offer an impossible £1 and read the server's own
+ * amount from the refusal (409). Nothing is created and no payment provider is called.
+ */
+async function checkoutCharge(j: Journey): Promise<number> {
+  const b = bodyFor(j) as Record<string, string | number | boolean>;
+  const access = "express"; // terminal access taken, as the Quick Quote below (always included in the live settings)
+  const booking = {
+    outboundAirportAccessOption: access, returnAirportAccessOption: access,
+    customerName: "Robin Sample", customerEmail: "robin.sample@example.com", mobileNumber: "07700900123",
+    pickupLabel: b.pickupAddress, dropoffLabel: b.dropoffAddress, tripLabel: j.fromAirport ? "Airport pickup" : "Airport drop-off",
+    tripDate: j.date, tripTime: "12:00", returnJourney: j.returnJourney,
+    ...(j.returnJourney ? { returnDate: b.returnDate, returnTime: b.returnTime } : {}),
+    passengers: 2, suitcases: 2, vehicle: j.vehicle, isAirportTrip: true, isFromAirport: j.fromAirport, airportCode: j.airport,
+    ...(j.fromAirport ? { flightNumber: "EI1234" } : {}), termsAcceptedAt: new Date().toISOString(),
+  };
+  const res = await worker.fetch(
+    new Request("https://worker.example/payments", { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://www.myairporttaxini.co.uk" }, body: JSON.stringify({ booking, pickupPlaceId: j.fromAirport ? `quickselect-${j.airport}` : "ChIJ-isolated-test", dropoffPlaceId: j.fromAirport ? "ChIJ-isolated-test" : `quickselect-${j.airport}`, amount: 1, acceptedFinalAmountGbp: 1, description: "Airport transfer", redirectUrl: "https://www.myairporttaxini.co.uk/booking-confirmed/" }) }),
+    { ...env, SUMUP_API_KEY: "test-only", SUMUP_MERCHANT_CODE: "test-merchant" } as never,
+  );
+  const body = (await res.json()) as { serverAmountGbp?: number; code?: string; error?: string };
+  assert.equal(res.status, 409, `checkout must refuse £1 for ${j.town.name} ${j.airport}: ${JSON.stringify(body).slice(0, 200)}`);
+  assert.equal(typeof body.serverAmountGbp, "number", `checkout names its amount: ${JSON.stringify(body).slice(0, 200)}`);
+  return body.serverAmountGbp!;
 }
 
 let checks = 0;
@@ -208,7 +234,10 @@ async function main() {
         const i = await internal(base);
         const qq = await quickQuote(base);
         assert.equal(i.amount, w.amount, `${town.name} ${airport} ${fromAirport ? "from" : "to"}: WhatsApp/Smart Quote/Smart Journey £${i.amount} vs website £${w.amount}`);
-        if (qq !== w.amount) mismatches.push(`${town.name} ${airport} ${fromAirport ? "from" : "to"}: owner Quick Quote £${qq} vs website £${w.amount} (journey £${w.journeyFareGbp}, airport costs £${w.airportFixedCostsGbp})`);
+        const charged = await checkoutCharge(base);
+        if (qq !== charged) mismatches.push(`${town.name} ${airport} ${fromAirport ? "from" : "to"}: owner Quick Quote £${qq} vs booking checkout £${charged}`);
+        checks += 1;
+        if (false) mismatches.push(`${town.name} ${airport} ${fromAirport ? "from" : "to"}: owner Quick Quote £${qq} vs website £${w.amount} (journey £${w.journeyFareGbp}, airport costs £${w.airportFixedCostsGbp})`);
         assert.ok(w.amount >= settings.saloon!.minimumFareGbp! - 0.001 || w.amount > 0, "a fare is produced");
         if (airport === "DUB") assert.ok((w.airportFixedCostsGbp ?? 0) > 0, `${town.name} ↔ Dublin: the toll/parking allowance is inside the fare`);
         checks += 3;
@@ -237,7 +266,11 @@ async function main() {
   for (const town of TOWNS) {
     const ordinary = await website({ town, airport: "DUB", fromAirport: false, returnJourney: false, vehicle: SALOON_VEHICLE, date: ORDINARY });
     const fixed = ordinary.airportFixedCostsGbp ?? 0;
-    const journey = ordinary.amount - fixed;
+    // The ordinary fare may already carry the everyday surcharge (e.g. the owner's 14% airport rate);
+    // with "highest applicable" stacking a seasonal rate replaces it rather than adding to it.
+    const surcharge = ordinary.nightWeekendSurchargeGbp ?? 0;
+    const base = ordinary.amount - fixed - surcharge;
+    const everyday = base > 0 ? surcharge / base : 0;
     for (const [label, date, rate] of [
       ["Christmas window", CHRISTMAS, christmasRate],
       ["New Year", NEW_YEAR, special(NEW_YEAR, town.address, AIRPORTS.DUB.label)?.rate ?? 0],
@@ -247,8 +280,9 @@ async function main() {
       const i = await internal(j);
       assert.equal(i.amount, w.amount, `${town.name} ${label}: channels agree`);
       assert.equal(w.airportFixedCostsGbp ?? 0, fixed, `${town.name} ${label}: airport costs are not surcharged`);
-      const expected = roundGbp(journey * (1 + rate) + fixed);
-      assert.ok(Math.abs(w.amount - expected) <= 1, `${town.name} ${label}: £${w.amount} vs journey £${journey} × ${1 + rate} + £${fixed} = £${expected}`);
+      const applied = settings.surchargeStacking === "highest_applicable" || settings.surchargeStacking == null ? Math.max(everyday, rate) : everyday + rate;
+      const expected = roundGbp(base * (1 + applied) + fixed);
+      assert.ok(Math.abs(w.amount - expected) <= 1, `${town.name} ${label}: £${w.amount} vs base £${roundGbp(base)} × ${roundGbp(1 + applied)} + £${fixed} = £${expected}`);
       checks += 3;
       rows.push(`${town.name.padEnd(13)} → DUB  ${label.padEnd(16)} £${w.amount} (ordinary £${ordinary.amount}, rate ${Math.round(rate * 100)}%)`);
     }
