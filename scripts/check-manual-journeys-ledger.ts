@@ -400,6 +400,32 @@ async function main() {
     ok("a re-sync that keeps failing refuses payments while new; once stuck, if the ledger can be read, only the journeys the ledger holds stay refused (even one the copy missed) and Colin is alerted once by the scheduled pass; a full outage stays refused; cleared on success");
   }
 
+  // ── 9. A ledger that has never held the journeys is not seeded from a copy that couldn't be read (review of #1284) ──
+  {
+    const { kv, at, call } = setUp();
+    kv.backing.set(SJ_JOURNEYS_KEY, JSON.stringify({ version: 4, items: [{ id: "keep1", kind: "external_booking", label: "Seed job", externalSource: "ots", date: day(8), time: "07:00", from: GLEN, to: DUB, confirmed: true, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z" }] }));
+    const base = at();
+    let failing = true;
+    const flakyStore = new Proxy(base.TRACKING_STORE as object, {
+      get(t, k) {
+        const v = (t as Record<string | symbol, unknown>)[k];
+        if (k === "get") return async (...a: unknown[]) => { if (failing) throw new Error("KV read failed"); return (v as (...x: unknown[]) => unknown).apply(t, a); };
+        return typeof v === "function" ? (v as (...x: unknown[]) => unknown).bind(t) : v;
+      },
+    });
+    const env = { ...base, TRACKING_STORE: flakyStore };
+    const W = await import("../workers/addresses/src/booking-reservations-wiring");
+    const blind = await W.readManualJourneys(env as never);
+    assert.equal(blind.fromLedger, false, "a failed copy read does not seed the ledger");
+    const write = await W.changeManualJourneys(env as never, { action: "add", journey: { ...job("While unreadable", 9, "07:00"), id: "unread1", createdAt: "2026-12-20T00:00:00.000Z", updatedAt: "2026-12-20T00:00:00.000Z" } } as never);
+    assert.equal(write, null, "a change while the copy is unreadable is not saved over an empty seed");
+    failing = false;
+    const seen = await W.readManualJourneys(env as never);
+    assert.deepEqual([seen.fromLedger, seen.version, seen.items.map((j) => (j as { label: string }).label)], [true, 4, ["Seed job"]], "once the copy reads, the ledger is seeded with the real journeys");
+    assert.equal(((await call(env, "GET", "/owner/smart-journey/journeys")).body as { journeys: unknown[] }).journeys.length, 1);
+    ok("a ledger that has never held the journeys is never seeded from a copy that failed to read; it seeds from the real copy once it reads");
+  }
+
   console.log(`\nAll ${passed} owner-journey checks passed. Fictional journeys only; no network.`);
 }
 
