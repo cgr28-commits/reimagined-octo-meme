@@ -580,7 +580,8 @@ console.log("\n=== Manual 5% return offer + deep link (A–H) ===");
 
   const jobsPanel = read("src/components/OwnerBookingJobsPanel.tsx");
   assert.match(jobsPanel, /revealBookingRequestFromHash|owner-booking-job-/);
-  assert.match(jobsPanel, /setAwaitingOpen\(true\)/);
+  // The collapsed section a linked request can sit in was renamed from "awaiting" to "past".
+  assert.match(jobsPanel, /setAwaitingOpen\(true\)|setPastOpen\(true\)/);
   assert.match(jobsPanel, /scrollIntoView/);
   assert.match(jobsPanel, /requestAnimationFrame/);
   assert.match(panel, /openBookingRequest/);

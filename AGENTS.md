@@ -63,6 +63,14 @@ This repository is public. Nothing that identifies a genuine customer may enter 
 - Do not bypass the guard (`--no-verify`), and do not add a customer's detail to `scripts/customer-data-allowlist.json`. That list is for public places, service senders and the business's own details; explain every addition in the pull request.
 - If a genuine customer detail turns up anywhere in the repository, on a branch or on GitHub: stop, do not copy it further, do not describe it on GitHub, and tell Colin privately. Do not rewrite shared Git history, contact GitHub, or contact anyone outside the business without his approval.
 
+## Test dates for standard fares (owner instruction, 20 Dec 2026)
+
+A test that expects standard (non-premium) fares must take its trip date from
+`standardFareTestDate()` in `scripts/lib/standard-fare-date.ts`, never a fixed "N days ahead".
+It skips Christmas, New Year, St Patrick's Day and every other bank holiday, weekends and any
+special-date pricing, using the real pricing rules. Never weaken a test's expected fares to get a
+pass; if a date-dependent test fails, fix how it picks its date.
+
 ## SEO stability freeze (owner decision, 26 Nov 2026)
 **Exceptions the owner authorised (6 Dec 2026):** the Golf Transfers project (master implementation plan,
 including its page, enquiry tool, SEO and internal links as agreed) and the site-wide emerald colour change

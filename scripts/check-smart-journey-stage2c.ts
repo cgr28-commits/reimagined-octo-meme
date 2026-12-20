@@ -110,6 +110,25 @@ function fakeKv() {
 const quiet = () => undefined;
 const DAY = "2026-12-20";
 const NOW = new Date("2026-12-14T09:00:00Z");
+
+// Controlled clock (20 Dec 2026). The fixtures are dated around DAY and most steps take `now: () => NOW`,
+// but some code under test reads the real clock (reserveForCheckout → reconcilePending(Date.now())). Once real
+// time passed DAY's 07:00 pickup the check started failing. Run the whole check on its own clock instead: it
+// starts at NOW and ticks in real time, so every timing assertion behaves exactly as before.
+{
+  const RealDate = Date;
+  const offsetMs = NOW.getTime() - RealDate.now();
+  class ControlledDate extends RealDate {
+    constructor(...args: ConstructorParameters<DateConstructor> | []) {
+      if (args.length === 0) super(RealDate.now() + offsetMs);
+      else super(...(args as ConstructorParameters<DateConstructor>));
+    }
+    static now(): number {
+      return RealDate.now() + offsetMs;
+    }
+  }
+  globalThis.Date = ControlledDate as DateConstructor;
+}
 const booking = (ref: string, time: string, extra: Record<string, unknown> = {}) => ({
   paymentReference: ref,
   tripDate: DAY,
