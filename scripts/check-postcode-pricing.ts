@@ -15,6 +15,7 @@ import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import { resolveOpenWebsitePaymentTransferFares, resolveSumUpChargeAmountGbp } from "../shared/open-website-payment-fares";
 import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-store";
 
+import { standardFareTestDate } from "./lib/standard-fare-date";
 function kv() {
   const data = new Map<string,string>();
   const store = { async get(k:string,t?:string){const v=data.get(k);return v==null?null:t==="json"?JSON.parse(v):v}, async put(k:string,v:string){data.set(k,v)}, async delete(k:string){data.delete(k)}, async list(){return {keys:[],list_complete:true}} } as unknown as KVNamespace;
@@ -156,9 +157,9 @@ async function main(){
     const payEnv={TRACKING_STORE:payments.store,SUMUP_API_KEY:"test-only",SUMUP_MERCHANT_CODE:"test-merchant",GOOGLE_PLACES_API_KEY:"test-google",OWNER_ACCESS_KEY:"test-owner",PUBLIC_SITE_ORIGIN:"https://www.myairporttaxini.co.uk"};
     // Pin a UK-daytime clock: overnight (23:00–07:00) requests need owner approval under the 24/7 policy.
     Date.now=()=>pinnedNow;
-    // Ten days ahead, moved past the Christmas surcharge window (14–31 Dec) and New Year's Day,
-    // so the expected standard fares don't change with the calendar (it failed from 20 Dec).
-    const date=(()=>{const d=new Date(Date.now()+10*86400000);const special=()=>{const m=d.getUTCMonth(),day=d.getUTCDate();return (m===11&&day>=14)||(m===0&&day<=2);};while(special())d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10);})();
+    // Ten days ahead, moved to the first date with standard fares (no Christmas, New Year,
+    // St Patrick's Day, bank holiday, weekend or special-date pricing): see standard-fare-date.ts.
+    const date=standardFareTestDate(10);
     for(const address of addresses)for(const [airportCode,saloon] of [["DUB",245],["BFS",55],["BHD",35]] as const)for(const vehicle of [S,E]){
       const fare=saloon+(vehicle===E?approvedPricing.estate.upliftGbp:0);
       const q=quote(address,vehicle,airportCode,false,false,approvedPricing);
