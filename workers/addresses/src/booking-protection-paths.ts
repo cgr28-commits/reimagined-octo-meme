@@ -1,0 +1,633 @@
+/**
+ * Booking protection for the paths the 18 Dec 2026 independent audit found outside the ledger (19 Dec 2026).
+ *
+ *   - Jobs the owner marks paid in Booking jobs (cash, card machine, bank transfer). They have no paid booking
+ *     record, so they are put in the ledger from the job itself, under the job's payment reference.
+ *   - Concerts & Events bookings with more than one journey. The checkout holds every journey; each journey's
+ *     hold is confirmed under that journey's own booking reference (the master for journey 1, "-J02" for the
+ *     collection), so a cancellation, an edit, a driver change and recovery all find it.
+ *
+ * The ledger itself is only reached through booking-reservations-wiring.ts; the ledger rules are unchanged.
+ *
+ * Why the job's own payment reference (kind "booking", keys "paid:<ref>:<leg>:<start>"): it is the reference
+ * the job's driver jobs and any later refund already carry, so the existing helpers (reconcileBooking,
+ * bookingChanged) work on these jobs unchanged; and the hourly self-check and the activation backfill load
+ * the same jobs (paidBookingJobsForLedger), so their entries are known bookings there (checked for missing,
+ * moved and duplicate time) instead of being reported as reservations for an unknown payment.
+ *
+ * Review of #1246 (19 Dec 2026): a reference is one booking's only (mark-paid refuses one another booking uses), an
+ * owner's change moves the job's time as bookingChanged moves a paid booking's (held before it is saved, confirmed
+ * after), and an old entry is released only while the job, read back from Booking jobs, still needs what was recorded.
+ *
+ * Round 2 (19 Dec 2026): a Driver-page move whose job record can't be saved still moves the reservation to the driver
+ * job's time (bookingJobNotSaved), and saving again puts the record right; recovery markers remember the job, so a move
+ * or a new reference that misses the ledger is recovered from the job (bookingJobForRecovery); and a new reference lets go
+ * of only this job's own entries under the old one (releaseOldReferenceEntries).
+ *
+ * Round 3 (19 Dec 2026): a job is protected at the times its driver jobs show (bookingJobAsDriven), so a record left behind
+ * its driver job is never "corrected" back to its old time by marking it paid again or by the activation backfill; and a
+ * job that is a booking paid online (bookingPaidOnline) keeps holding its time through that booking alone, also once it
+ * is marked paid again under a receipt number.
+ */
+import {
+  alertOwnerOfClash,
+  bookingChanged,
+  confirmHoldForPayment,
+  confirmPaid,
+  holdBookingChange,
+  markForReconcile,
+  protectPaidJourneys,
+  reconcileBookingNow,
+  releaseEntriesWithin,
+  reservationsMode,
+  withMeasuredRoadTime,
+  type ReservationsEnv,
+  releaseEntriesOfPayment,
+} from "./booking-reservations-wiring";
+import { getA2aQuoteByReference } from "./a2a-quote-store";
+import { getBookingJob, listAllBookingJobs } from "./booking-job-store";
+import { getPaidBookingRecord } from "./paid-booking-store";
+import { findTrackingJobsByPaymentReference } from "./tracking-store";
+import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
+import type { BookingJobRecord } from "../shared/booking-job";
+import type { PaidBookingLikeForJobs } from "../shared/smart-conflict";
+
+type Log = (msg: string) => void;
+const defaultLog: Log = (m) => console.warn(`[reservations] ${m}`);
+type StoreEnv = ReservationsEnv & { TRACKING_STORE?: KVNamespace };
+
+export type LedgerBooking = PaidBookingLikeForJobs & { paymentReference: string; checkoutReference?: string; bookingJobId?: string };
+
+/** One push for clashes found here: the same notice the rest of the ledger sends (alertOwnerOfClash). Never throws. */
+async function alertOwner(env: ReservationsEnv, lines: string[]): Promise<void> {
+  if (!lines.length) return;
+  await alertOwnerOfClash(env, lines).catch(() => undefined);
+}
+
+/** A booking's journeys as times (start and end, London instants in ms). */
+const windowsOf = (b: LedgerBooking) => occupancyClaimsForBooking(b, { reference: b.paymentReference }).map((c) => ({ startMs: c.startMs, endMs: c.endMs }));
+
+// ── Jobs the owner marks paid in Booking jobs ─────────────────────────────────────────────────────
+
+/** The reference a booking job holds its time under: the one its driver jobs carry. */
+export function bookingJobLedgerReference(job: Pick<BookingJobRecord, "id" | "paymentReference">): string {
+  return String(job.paymentReference || job.id || "").trim();
+}
+
+/** Booking jobs that are bookings (not vehicle enquiries) and are marked paid. */
+export function bookingJobHoldsTime(job: BookingJobRecord | null | undefined): job is BookingJobRecord {
+  return Boolean(job && job.status === "paid" && job.kind !== "vehicle-enquiry" && job.tripDate && job.tripTime);
+}
+
+/** A booking job as the ledger sees it: its journeys, under its payment reference, on the owner. */
+export function bookingJobLedgerBooking(job: BookingJobRecord): LedgerBooking {
+  return {
+    paymentReference: bookingJobLedgerReference(job),
+    pickupLabel: job.pickupLabel,
+    dropoffLabel: job.dropoffLabel,
+    tripDate: job.tripDate,
+    tripTime: job.tripTime,
+    returnJourney: Boolean(job.returnJourney),
+    returnDate: job.returnDate ?? "",
+    returnTime: job.returnTime ?? "",
+    vehicle: job.vehicle,
+    airportCode: job.airportCode ?? null,
+    isFromAirport: job.isFromAirport ?? null,
+    ...(Number(job.routeDurationMinutes) > 0 ? { routeDurationMinutes: Number(job.routeDurationMinutes) } : {}),
+    ...(Number(job.returnRouteDurationMinutes) > 0 ? { returnRouteDurationMinutes: Number(job.returnRouteDurationMinutes) } : {}),
+    ...(Number(job.routeDistanceKm) > 0 ? { routeDistanceKm: Number(job.routeDistanceKm) } : {}),
+    status: job.status === "cancelled" ? "cancelled" : "confirmed",
+    operationalStatus: job.status === "cancelled" ? "cancelled" : "confirmed",
+    paymentStatus: "paid",
+    // Its recovery marker remembers the job, so recovery can read it back (it has no paid booking record).
+    bookingJobId: job.id,
+  };
+}
+
+/**
+ * The job with its road time filled in when it has none (each leg on its own route), so its reservation holds
+ * the real drive instead of a cautious estimate. Unchanged if it cannot be measured in time, and while reservations
+ * are off: no route lookup is made then (review of #1246). Never throws.
+ */
+export async function bookingJobWithRoadTime(env: ReservationsEnv, job: BookingJobRecord, log: Log = defaultLog): Promise<BookingJobRecord> {
+  if (reservationsMode(env) === "off") return job;
+  const measured = await withMeasuredRoadTime(env, bookingJobLedgerBooking(job), bookingJobLedgerReference(job), undefined, log).catch(() => null);
+  if (!measured) return job;
+  const extra: Pick<BookingJobRecord, "routeDurationMinutes" | "returnRouteDurationMinutes" | "routeDistanceKm"> = {};
+  if (Number(measured.routeDurationMinutes) > 0) extra.routeDurationMinutes = Number(measured.routeDurationMinutes);
+  if (Number(measured.returnRouteDurationMinutes) > 0) extra.returnRouteDurationMinutes = Number(measured.returnRouteDurationMinutes);
+  if (Number(measured.routeDistanceKm) > 0) extra.routeDistanceKm = Number(measured.routeDistanceKm);
+  return Object.keys(extra).length ? { ...job, ...extra } : job;
+}
+
+export type JobProtection = { ok: boolean; recorded: number; clashes: string[]; reductions?: string[]; skipped?: string; error?: string };
+
+/** What mark-paid needs to know about the reference a job is about to be marked paid under. */
+export type ReferenceCheck = {
+  /** Plain-English refusal when another booking already uses the reference (the job is then not marked paid). */
+  refusal: string | null;
+  /** The reference is also another job's: recorded from before references were checked. Its time is then only added to. */
+  sharedReference: boolean;
+};
+
+/**
+ * One reference, one booking (review of #1246). Driver jobs, refunds, cancellations and the reservation ledger all find a
+ * booking by its payment reference, so a reference another booking already uses ties the two together: one's
+ * cancellation or move released the other's time, and the second got no driver job. A reference already used by another
+ * job in Booking jobs (as its own reference or as its id) or by a booking paid online is refused, in every mode (this is
+ * about the records, not only reservations). Marking a job paid again under the reference it already has is never refused.
+ */
+export async function checkPaymentReference(store: KVNamespace, job: BookingJobRecord, reference: string): Promise<ReferenceCheck> {
+  const ref = String(reference ?? "").trim();
+  const saved = String(job.paymentReference ?? "").trim();
+  const others = (await listAllBookingJobs(store)).filter((j) => j.id !== job.id && (j.id === ref || String(j.paymentReference ?? "").trim() === ref));
+  if (job.status === "paid" && ref === saved) return { refusal: null, sharedReference: others.length > 0 };
+  const blankHint = ref === job.id ? "" : ", or leave it blank to use this booking's own reference";
+  if (others.length) {
+    return {
+      refusal: `The payment reference ${ref} is already used by another booking (${others[0].id}). Each booking needs its own reference, so this job has not been marked paid. Please enter a different reference, for example the receipt number${blankHint}.`,
+      sharedReference: true,
+    };
+  }
+  if (await getPaidBookingRecord(store, ref)) {
+    return {
+      refusal: `The payment reference ${ref} already belongs to a booking paid online. Each booking needs its own reference, so this job has not been marked paid. Please enter a different reference, for example the receipt number${blankHint}.`,
+      sharedReference: false,
+    };
+  }
+  return { refusal: null, sharedReference: false };
+}
+
+/**
+ * A booking job as the self-check and the backfill load it: which job it is, and whether its reference is its own.
+ * `addOnly`: whether its record matches its driver jobs couldn't be read, so its time is only added to, never released.
+ */
+export type LedgerBookingJob = LedgerBooking & { bookingJobId: string; sharedReference: boolean; addOnly?: boolean };
+
+/**
+ * A booking job at the times its driver jobs show (review of #1246, round 3). The Driver page moves the driver job first;
+ * when the job record then can't be saved, the record is behind (bookingJobNotSaved) and the driver job is what the owner
+ * will drive. `behind`: a journey's date or time differs from the record's; the job returned then carries the driver jobs'
+ * date and time for it, so its reservation is worked out from the time he will drive, never moved back to the record's.
+ * Throws if the driver jobs can't be read.
+ */
+export async function bookingJobAsDriven(store: KVNamespace, job: BookingJobRecord): Promise<{ job: BookingJobRecord; behind: boolean }> {
+  const reference = bookingJobLedgerReference(job);
+  const days = [job.tripDate, job.returnJourney ? job.returnDate ?? "" : ""].filter(Boolean);
+  const legs = await findTrackingJobsByPaymentReference(store, reference, days);
+  const outbound = legs.find((l) => l.journeyLeg !== "return" && (l.tripDate !== job.tripDate || l.tripTime !== job.tripTime));
+  const back = job.returnJourney ? legs.find((l) => l.journeyLeg === "return" && (l.tripDate !== job.returnDate || l.tripTime !== job.returnTime)) : undefined;
+  if (!outbound && !back) return { job, behind: false };
+  return {
+    job: {
+      ...job,
+      ...(outbound ? { tripDate: outbound.tripDate, tripTime: outbound.tripTime } : {}),
+      ...(back ? { returnDate: back.tripDate, returnTime: back.tripTime } : {}),
+    },
+    behind: true,
+  };
+}
+
+/**
+ * The reference of the booking paid online that this job is, if any: its paid booking record already holds the job's time
+ * (review of #1246, round 3). Found by the job's own reference or id (a job made for an online booking carries that
+ * booking's reference), or by the personalised quote linked to it once the customer paid it (an enquiry). It stays that
+ * booking after the owner marks it paid again under a receipt number, so its time is never held a second time under the
+ * receipt (the same trip twice, and a false clash alert). Null when it is none; throws if this can't be read.
+ */
+export async function bookingPaidOnline(store: KVNamespace, job: BookingJobRecord): Promise<string | null> {
+  const refs = [bookingJobLedgerReference(job), job.id];
+  const quote = String(job.sentQuoteReference ?? "").trim();
+  if (quote) refs.push(String((await getA2aQuoteByReference(store, quote))?.paymentReference ?? ""));
+  for (const ref of new Set(refs.map((r) => String(r ?? "").trim()).filter(Boolean))) {
+    const record = await getPaidBookingRecord(store, ref);
+    if (record && recordStillHoldsTime(record, ref)) return ref;
+  }
+  return null;
+}
+
+/**
+ * A paid booking record that still holds a journey's time: not cancelled, refunded or a no-show, and with a journey to
+ * hold (final review of the release: a cancelled or refunded online booking, or the record the cancel flow saves for a
+ * cancelled job, was taken as still holding the job's time, so a job paid again in cash under a receipt held nothing and
+ * a rival checkout was accepted under enforcement). When in doubt the job holds its own time: at worst the same trip is
+ * held twice and flagged, never left free.
+ */
+function recordStillHoldsTime(record: unknown, reference: string): boolean {
+  const r = record as PaidBookingLikeForJobs & { cancelled?: unknown; status?: unknown; operationalStatus?: unknown };
+  const status = String(r.status ?? "").toLowerCase();
+  if (r.cancelled || String(r.operationalStatus ?? "").toLowerCase() === "cancelled" || ["cancelled", "refunded", "unsuccessful_pickup"].includes(status)) return false;
+  try {
+    return occupancyClaimsForBooking(r, { reference }).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reads a booking job back as the ledger sees it, for reconcileBooking's `stored` (review of #1246): the job as it is
+ * saved now, under the same reference, if it still holds time, at the times its driver jobs show (round 3). A reference
+ * shared with another job never reads back, nor does a job whose driver jobs couldn't be read when it was loaded
+ * (`addOnly`), so nothing of it is released (its time is only added to). Undefined for a booking that is not a booking job.
+ */
+export function storedBookingJob(
+  store: KVNamespace,
+  b: { paymentReference: string; bookingJobId?: string; sharedReference?: boolean; addOnly?: boolean },
+): (() => Promise<LedgerBooking | null>) | undefined {
+  const id = String(b.bookingJobId ?? "").trim();
+  if (!id) return undefined;
+  return async () => {
+    if (b.sharedReference || b.addOnly) return null;
+    const job = await getBookingJob(store, id);
+    if (!bookingJobHoldsTime(job) || bookingJobLedgerReference(job) !== b.paymentReference) return null;
+    return bookingJobLedgerBooking((await bookingJobAsDriven(store, job)).job);
+  };
+}
+
+/**
+ * Puts a paid booking job's journeys in the ledger, or brings them to the job's current time (a moved journey's
+ * old entry is released only once the new time is recorded and verified, and only while the job as saved still needs
+ * what was recorded). Never refuses: a clash is recorded, flagged and the owner is alerted, as for any paid booking.
+ * Time held beyond what the job needs is reported (`reductions`, logged), never cut: that needs the owner's approval.
+ * `ok: false` means the ledger could not be told: under enforcement the caller then refuses the change, so the owner's
+ * time is never left unprotected. A job that is a booking paid online (bookingPaidOnline) is protected by that booking's
+ * record and skipped. A job is protected at the times its driver jobs show (round 3: a record left behind its driver job
+ * had its old time recorded again and the time the owner will drive released). Never throws.
+ */
+export async function protectBookingJob(env: StoreEnv, job: BookingJobRecord, opts: { nowMs?: number; log?: Log; sharedReference?: boolean } = {}): Promise<JobProtection> {
+  const log = opts.log ?? defaultLog;
+  if (reservationsMode(env) === "off") return { ok: true, recorded: 0, clashes: [], skipped: "reservations off" };
+  if (!bookingJobHoldsTime(job)) return { ok: true, recorded: 0, clashes: [], skipped: "not a paid booking" };
+  const reference = bookingJobLedgerReference(job);
+  if (!reference) return { ok: true, recorded: 0, clashes: [], skipped: "no reference" };
+  try {
+    const store = env.TRACKING_STORE;
+    if (store && (await bookingPaidOnline(store, job))) {
+      return { ok: true, recorded: 0, clashes: [], skipped: "protected by its paid booking record" };
+    }
+    // (A reference shared with another job can't be told apart from it by its driver jobs: its record's times are only
+    // added to, as before.)
+    const driven = store && !opts.sharedReference ? await bookingJobAsDriven(store, job) : { job, behind: false };
+    if (driven.behind) log(`booking job ${reference}: its record is behind its driver job; protected at the driver job's time`);
+    const booking = bookingJobLedgerBooking(driven.job);
+    const stored = store ? storedBookingJob(store, { paymentReference: reference, bookingJobId: job.id, sharedReference: opts.sharedReference }) : undefined;
+    const r = await reconcileBookingNow(env, booking, opts.nowMs ?? Date.now(), stored ? { stored } : {});
+    for (const line of r.reductions) log(`booking job: ${line}`);
+    await alertOwner(env, r.clashes);
+    return { ok: true, recorded: r.claimed + r.restored, clashes: r.clashes, ...(r.reductions.length ? { reductions: r.reductions } : {}) };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    log(`booking job ${reference}: ${message}`);
+    return { ok: false, recorded: 0, clashes: [], error: message };
+  }
+}
+
+/**
+ * A job that is a booking paid online, marked paid again under another reference (a receipt number): the booking paid
+ * online it is (bookingPaidOnline), whose own record keeps holding its time, so neither step of the change touches the
+ * ledger (review of #1246, round 3: the trip was held again under the receipt, flagged as clashing with itself, and the
+ * owner alerted). Null for any other change: a Driver-page edit keeps its reference. Throws if it can't be read.
+ */
+async function paidOnlineReferenceChange(env: StoreEnv, before: BookingJobRecord, after: BookingJobRecord): Promise<string | null> {
+  if (!env.TRACKING_STORE || bookingJobLedgerReference(before) === bookingJobLedgerReference(after)) return null;
+  return bookingPaidOnline(env.TRACKING_STORE, before);
+}
+
+/**
+ * An owner's change to a paid booking job, step 1 of 2 (review of #1246): an edit on the Driver page, or the job marked
+ * paid again under a new reference. Its new time is held BEFORE the change is saved (holdBookingChange: the job's own
+ * entries never count against it). `ok: false` means the ledger could not be told: under enforcement the caller refuses
+ * the change, so nothing is saved. A reference shared with another job (from before references were checked) can't be
+ * moved safely, so the new time is only added (protectBookingJob) and step 2 leaves it. A booking paid online given a
+ * receipt number is skipped, as protectBookingJob skips it (round 3). Never throws.
+ */
+export async function holdBookingJobChange(env: StoreEnv, before: BookingJobRecord, after: BookingJobRecord, opts: { sharedReference?: boolean; log?: Log } = {}): Promise<JobProtection> {
+  const log = opts.log ?? defaultLog;
+  if (reservationsMode(env) === "off") return { ok: true, recorded: 0, clashes: [], skipped: "reservations off" };
+  if (!bookingJobHoldsTime(after)) return { ok: true, recorded: 0, clashes: [], skipped: "not a paid booking" };
+  try {
+    const online = await paidOnlineReferenceChange(env, before, after);
+    if (online) {
+      log(`booking job ${after.id}: paid online as ${online}; its time stays held under that payment, not ${bookingJobLedgerReference(after)}`);
+      return { ok: true, recorded: 0, clashes: [], skipped: "protected by its paid booking record" };
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    log(`booking job ${bookingJobLedgerReference(after)}: ${message}`);
+    return { ok: false, recorded: 0, clashes: [], error: message };
+  }
+  if (opts.sharedReference) {
+    log(`booking job ${after.id}: its reference ${bookingJobLedgerReference(after)} is shared with another job; its new time is added, nothing is released`);
+    return protectBookingJob(env, after, { sharedReference: true, log });
+  }
+  try {
+    const r = await holdBookingChange(env, bookingJobLedgerBooking(before), bookingJobLedgerBooking(after));
+    return { ok: true, recorded: r.held, clashes: [] };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    log(`booking job ${bookingJobLedgerReference(after)}: ${message}`);
+    return { ok: false, recorded: 0, clashes: [], error: message };
+  }
+}
+
+/**
+ * An owner's change to a paid booking job, step 2 of 2, once the change is saved: its time MOVES, as bookingChanged moves a
+ * paid booking's (review of #1246: before, a move that overlapped the old time grew the reservation instead). The old
+ * time is released and the new time confirmed, adopting what step 1 held, so it is never flagged as clashing with itself
+ * and never free in between. Under a new reference, the old reference's time is released and the job's confirmed under
+ * the new one. A clash is flagged and the owner alerted. If the ledger can't be told now, the change goes on the recovery
+ * list, which holds the new time. A booking paid online given a receipt number is left to its own record, as in step 1
+ * (round 3). Never throws.
+ */
+export async function settleBookingJobChange(env: StoreEnv, before: BookingJobRecord, after: BookingJobRecord, opts: { sharedReference?: boolean; log?: Log } = {}): Promise<void> {
+  const log = opts.log ?? defaultLog;
+  if (reservationsMode(env) === "off" || opts.sharedReference || !bookingJobHoldsTime(after)) return;
+  const previous = bookingJobLedgerBooking(before);
+  const current = bookingJobLedgerBooking(after);
+  try {
+    if (previous.paymentReference === current.paymentReference) {
+      await bookingChanged(env, previous, current, log);
+      return;
+    }
+    // (Step 1 already asked; if this can't be read now, the move goes ahead as step 1 decided.)
+    if (await paidOnlineReferenceChange(env, before, after).catch(() => null)) return;
+    // Under a new reference: the job's own entries under the old reference are let go (never another booking's that
+    // shares it: review of #1246, round 2), then its time is confirmed under the new one, adopting what step 1 held (which
+    // keeps the time meanwhile). If the old entries can't be let go, nothing is confirmed yet (it would be flagged as a
+    // clash with them): the new reference goes on the recovery list remembering the old one, and the next pass finishes
+    // the move. If the confirmation can't reach the ledger, confirmPaid puts the new reference on that list itself.
+    const store = env.TRACKING_STORE;
+    const released = store
+      ? await releaseOldReferenceEntries(env, store, { reference: previous.paymentReference, windows: windowsOf(previous), newReference: current.paymentReference }, log).then(
+          () => true,
+          (error) => {
+            log(`booking job ${previous.paymentReference}: ${error instanceof Error ? error.message : error}`);
+            return false;
+          },
+        )
+      : false;
+    if (!released) {
+      if (!(await markForReconcile(env, current.paymentReference, { windows: windowsOf(current), previousReference: previous.paymentReference, previousWindows: windowsOf(previous), bookingJobId: after.id })))
+        await alertOwner(env, [`${current.paymentReference}: marked paid under this new reference, but your diary couldn't be updated or queued for a retry; please check it`]);
+      return;
+    }
+    const s = await confirmPaid(env, { booking: current, checkoutReference: "", paymentReference: current.paymentReference }, log);
+    await alertOwner(env, s.conflicts);
+  } catch (error) {
+    log(`booking job ${current.paymentReference}: ${error instanceof Error ? error.message : error}`);
+  }
+}
+
+/**
+ * The entries a booking job held under the reference it was marked paid under before, let go now that it holds (or is
+ * about to hold) its time under its new one. Review of #1246, round 2: every entry of the old reference was let go,
+ * including another job's that shared it (a rival could then book that job's time). Now, if another paid job in Booking
+ * jobs, or a booking paid online, still holds that reference, only this job's own entries go: those at the times it
+ * held there and at no time the other needs. Otherwise every entry of the old reference goes (it was this job's alone,
+ * including any left at a time it moved away from). Throws if the ledger or the jobs can't be read, so nothing is let go.
+ */
+export async function releaseOldReferenceEntries(
+  env: StoreEnv,
+  store: KVNamespace,
+  input: { reference: string; windows: Array<{ startMs: number; endMs: number }>; newReference: string },
+  log: Log = defaultLog,
+): Promise<number> {
+  const reference = String(input.reference ?? "").trim();
+  if (!reference || reference === input.newReference || reservationsMode(env) === "off") return 0;
+  const why = "job marked paid under a new reference";
+  const others = (await listAllBookingJobs(store)).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference);
+  const paid = await getPaidBookingRecord(store, reference);
+  if (!others.length && !paid) return releaseEntriesWithin(env, reference, {}, why);
+  const keep = [...others.map((j) => windowsOf(bookingJobLedgerBooking(j))).flat(), ...(paid ? windowsOf({ ...(paid as unknown as LedgerBooking), paymentReference: reference }) : [])];
+  log(`booking job ${input.newReference}: its old reference ${reference} is also another booking's; only its own entries there are let go`);
+  return releaseEntriesWithin(env, reference, { within: input.windows, keep }, why);
+}
+
+/**
+ * A booking cancelled through the refund flow lets go of the time held under its payment reference, but never another
+ * booking's (independent review of #1246, 20 Dec 2026). A reference saved before each booking needed its own can be
+ * shared by older paid Booking jobs: the entries over their journeys are kept, and only the cancelled booking's are
+ * released. A job whose journeys overlap the cancelled booking's is taken to be that booking itself. Never throws: if
+ * the Booking jobs can't be read, nothing is released (the time stays held, which can only turn a customer away, and
+ * the hourly self-check reports it).
+ */
+export async function releaseCancelledBookingTime(env: StoreEnv, cancelled: LedgerBooking, why: string, log: Log = defaultLog): Promise<number> {
+  const reference = String(cancelled.paymentReference ?? "").trim();
+  if (!reference || reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS) return 0;
+  try {
+    // Its journeys as booked (the record is cancelled now, so its status is set aside to read them).
+    const own = windowsOf({ ...cancelled, paymentReference: reference, status: "confirmed", operationalStatus: "confirmed", cancelled: false } as LedgerBooking);
+    const overlaps = (a: { startMs: number; endMs: number }, b: { startMs: number; endMs: number }) => a.startMs < b.endMs && b.startMs < a.endMs;
+    const others = env.TRACKING_STORE
+      ? (await listAllBookingJobs(env.TRACKING_STORE)).filter(
+          (j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference && !windowsOf(bookingJobLedgerBooking(j)).some((w) => own.some((o) => overlaps(w, o))),
+        )
+      : [];
+    if (!others.length) return releaseEntriesOfPayment(env, reference, why, log);
+    log(`cancelled ${reference}: the reference is also another booking's; its journeys keep their time`);
+    return releaseEntriesWithin(env, reference, { keep: others.map((j) => windowsOf(bookingJobLedgerBooking(j))).flat() }, why);
+  } catch (error) {
+    log(`cancelled ${reference}: ${error instanceof Error ? error.message : error}; its time stays held`);
+    return 0;
+  }
+}
+
+/**
+ * A booking job to recover from (it has no paid booking record), named by the id its recovery marker remembers: the job as
+ * the ledger sees it, and how to read it back (review of #1246, round 2). `gone`: the job no longer holds this time
+ * (cancelled, or marked paid again under another reference). `sharedReference`: another paid job holds the same
+ * reference, so this one can't be recovered on its own (its entries can't be told from the other's). `behind`: the job
+ * record shows a different date or time from its driver job (its save failed when the driver job was moved; the owner
+ * was told), so recovery doesn't work from the record until it is put right. Null when the job can't be found. Booking
+ * jobs are listed at most once per recovery call (`seen`). Throws if they can't be read.
+ */
+export async function bookingJobForRecovery(
+  store: KVNamespace,
+  reference: string,
+  bookingJobId: string,
+  seen: { all?: Promise<unknown[]> } = {},
+): Promise<
+  | { booking: LedgerBooking; stored: () => Promise<LedgerBooking | null>; gone?: undefined; sharedReference?: undefined; behind?: undefined }
+  | { booking?: undefined; gone: true; sharedReference?: undefined; behind?: undefined }
+  | { booking?: undefined; gone?: undefined; sharedReference: true; behind?: undefined }
+  | { booking?: undefined; gone?: undefined; sharedReference?: undefined; behind: true }
+  | null
+> {
+  const job = await getBookingJob(store, bookingJobId);
+  if (!job) return null;
+  if (!bookingJobHoldsTime(job) || bookingJobLedgerReference(job) !== reference) return { gone: true };
+  const all = (await (seen.all ??= listAllBookingJobs(store))) as BookingJobRecord[];
+  if (all.some((j) => j.id !== job.id && bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference)) return { sharedReference: true };
+  if ((await bookingJobAsDriven(store, job)).behind) return { behind: true };
+  return { booking: bookingJobLedgerBooking(job), stored: storedBookingJob(store, { paymentReference: reference, bookingJobId: job.id })! };
+}
+
+/**
+ * The Driver page saved a booking job's new time on its driver job, but the Booking jobs record itself could not be
+ * saved, even when tried again (review of #1246, round 2: the edit still reported success, the ledger kept the old time
+ * confirmed with only a 45-minute hold at the new one, and saving again did nothing because the driver job already
+ * showed the new time). The driver job is what the owner will drive, so the reservation moves to its time all the same
+ * (step 2, as if the record had been saved), and he is told: saving the job again on the Driver page brings the record
+ * into line (bookingJobBehindDriverJob). The message says the new time is reserved only when step 1 held it (round 3: it
+ * said so in watch-only mode with the ledger down, when nothing was). Never throws.
+ */
+export async function bookingJobNotSaved(
+  env: StoreEnv,
+  before: BookingJobRecord,
+  after: BookingJobRecord,
+  opts: { leg: "outbound" | "return"; held: boolean; sharedReference?: boolean; log?: Log },
+): Promise<void> {
+  const log = opts.log ?? defaultLog;
+  const reserved = reservationsMode(env) !== "off" && opts.held;
+  // A shared reference had its new time added in step 1 already (nothing is moved for it).
+  if (reserved && !opts.sharedReference) await settleBookingJobChange(env, before, after, { log });
+  const date = opts.leg === "return" ? after.returnDate ?? "" : after.tripDate;
+  const time = opts.leg === "return" ? after.returnTime ?? "" : after.tripTime;
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", day: "numeric", month: "short" }).format(new Date(`${date}T12:00:00Z`)) : date;
+  const ref = bookingJobLedgerReference(after);
+  log(`booking job ${ref}: its driver job was moved but the job record could not be saved${reserved ? "" : "; its new time is not reserved"}`);
+  await alertOwner(env, [`${ref}: Booking jobs not updated after your move to ${time} ${day}.${reserved ? " New time reserved; save" : " Save"} it again on the Driver page.`]);
+}
+
+/**
+ * A booking job whose record is behind its driver job (its save failed when the driver job was moved): the date or time
+ * the driver job shows for its journey isn't the job's. Saving the driver job again then brings the job into line, and
+ * its reservation with it (review of #1246, round 2). False for anything else, or if it can't be told.
+ */
+export async function bookingJobBehindDriverJob(
+  store: KVNamespace,
+  driverJob: { paymentReference?: string | null; journeyLeg?: string | null; tripDate: string; tripTime: string },
+): Promise<boolean> {
+  const ref = String(driverJob.paymentReference ?? "").trim();
+  if (!ref || (await getPaidBookingRecord(store, ref))) return false;
+  const found = await bookingJobForReference(store, ref);
+  const job = found.job;
+  if (!job || found.sharedReference || !bookingJobHoldsTime(job)) return false;
+  return driverJob.journeyLeg === "return"
+    ? Boolean(job.returnJourney) && (job.returnDate !== driverJob.tripDate || job.returnTime !== driverJob.tripTime)
+    : job.tripDate !== driverJob.tripDate || job.tripTime !== driverJob.tripTime;
+}
+
+/**
+ * The paid booking job a payment reference belongs to (the reference its driver jobs carry: its own, or its id). Jobs
+ * marked paid under one reference before references were checked (review of #1246) are told apart by the journey being
+ * edited, as it was before the edit; if that still matches more than one, none is returned. `sharedReference` says the
+ * reference is not one job's alone.
+ */
+export async function bookingJobForReference(
+  store: KVNamespace,
+  reference: string,
+  journey?: { leg: "outbound" | "return"; date: string; time: string },
+): Promise<{ job: BookingJobRecord | null; sharedReference: boolean }> {
+  const ref = String(reference ?? "").trim();
+  if (!ref) return { job: null, sharedReference: false };
+  const holders = (await listAllBookingJobs(store)).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === ref);
+  if (holders.length <= 1) return { job: holders[0] ?? null, sharedReference: false };
+  const same = journey
+    ? holders.filter((j) => (journey.leg === "return" ? j.returnJourney && j.returnDate === journey.date && j.returnTime === journey.time : j.tripDate === journey.date && j.tripTime === journey.time))
+    : [];
+  return { job: same.length === 1 ? same[0] : null, sharedReference: true };
+}
+
+/**
+ * Paid booking jobs with no paid booking record, as ledger bookings, for the hourly self-check and the activation
+ * backfill. Only jobs with a journey on or after `fromYmd` and on or before `toYmd`. Every job is included, also one
+ * sharing its reference with another (from before references were checked): each is checked and protected, and
+ * `sharedReference` keeps the backfill from releasing either one's time (review of #1246: only the first was loaded).
+ *
+ * Round 3: each job is loaded at the times its driver jobs show (bookingJobAsDriven), so the backfill never records a
+ * record's old time and releases the time the owner will drive, and the self-check checks what he will drive. If its
+ * driver jobs can't be read, its record's times are loaded `addOnly` (added to, never released). A job that is a booking
+ * paid online is left to that booking's record (bookingPaidOnline), also once given a receipt number.
+ */
+export async function paidBookingJobsForLedger(store: KVNamespace, range: { fromYmd: string; toYmd: string }): Promise<LedgerBookingJob[]> {
+  const jobs = (await listAllBookingJobs(store)).filter(bookingJobHoldsTime);
+  const holders = new Map<string, number>();
+  for (const job of jobs) holders.set(bookingJobLedgerReference(job), (holders.get(bookingJobLedgerReference(job)) ?? 0) + 1);
+  const out: LedgerBookingJob[] = [];
+  for (const job of jobs) {
+    const days = [job.tripDate, job.returnJourney ? job.returnDate ?? "" : ""].filter(Boolean);
+    if (!days.some((d) => d >= range.fromYmd && d <= range.toYmd)) continue;
+    const reference = bookingJobLedgerReference(job);
+    if (!reference) continue;
+    if (await bookingPaidOnline(store, job).catch(() => null)) continue;
+    const sharedReference = (holders.get(reference) ?? 0) > 1;
+    // A shared reference's driver jobs can't be told apart: its record's times are loaded (and only added to).
+    const driven = sharedReference ? null : await bookingJobAsDriven(store, job).catch(() => null);
+    out.push({ ...bookingJobLedgerBooking(driven?.job ?? job), bookingJobId: job.id, sharedReference, ...(driven || sharedReference ? {} : { addOnly: true }) });
+  }
+  return out;
+}
+
+// ── Concerts & Events with more than one journey ──────────────────────────────────────────────────
+
+export type EventLedgerJourney = {
+  /** The journey's booking reference: the master payment for journey 1, "<master>-J02" for the collection. */
+  paymentReference: string;
+  /** The checkout hold this journey was held under: journey 1 = the outbound hold, the collection = the return hold. */
+  leg: "outbound" | "return";
+  /** The journey as its own booking (one leg). */
+  booking: PaidBookingLikeForJobs;
+};
+
+/**
+ * Every journey of a multi-journey event booking holds the owner's time under its own booking reference.
+ * The checkout held them as one booking (outbound + return); each hold is confirmed for its journey (one step
+ * in the ledger, so the time is never released in between), then every journey is checked and anything still
+ * missing is recorded (protectPaidJourneys: a journey that cannot be recorded goes on the recovery list).
+ * Never refused: a clash is flagged and the owner is alerted. Harmless when repeated. Never throws.
+ */
+export async function protectEventJourneys(
+  env: StoreEnv,
+  input: { checkoutReference?: string | null; journeys: EventLedgerJourney[] },
+  log: Log = defaultLog,
+): Promise<{ adopted: number; recorded: number; retrying: string[]; clashes: string[] } | null> {
+  if (reservationsMode(env) === "off" || !input.journeys.length || !env.BOOKING_RESERVATIONS) return null;
+  const clashes: string[] = [];
+  let adopted = 0;
+  const checkoutReference = String(input.checkoutReference ?? "").trim();
+  if (checkoutReference) {
+    for (const j of input.journeys) {
+      const claim = occupancyClaimsForBooking(j.booking, { reference: j.paymentReference }).find((c) => c.leg === "outbound");
+      if (!claim) continue;
+      try {
+        const r = await confirmHoldForPayment(
+          env,
+          {
+            idempotencyKey: `chk:${checkoutReference}:${j.leg}`,
+            paymentReference: j.paymentReference,
+            fallback: { idempotencyKey: `paid:${j.paymentReference}:outbound:${claim.startMs}`, kind: "booking", driver: claim.driver, vehicle: claim.vehicle, startMs: claim.startMs, endMs: claim.endMs },
+          },
+          "time paid for by an event booking",
+          log,
+        );
+        if (r?.ok) adopted++;
+        else log(`event ${j.paymentReference}: hold ${j.leg} not adopted (${r?.code ?? "refused"}); recorded on its own below`);
+        if (r?.ownerAlert) clashes.push(`${j.paymentReference}: paid, but the time clashes with another booking`);
+      } catch (error) {
+        // Recorded (or put on the recovery list) by protectPaidJourneys below.
+        log(`event ${j.paymentReference}: ${error instanceof Error ? error.message : error}`);
+      }
+    }
+  }
+  await alertOwner(env, clashes);
+  const checked = await protectPaidJourneys(
+    env,
+    input.journeys.map((j) => ({ ...j.booking, paymentReference: j.paymentReference })),
+    Date.now(),
+    log,
+  ).catch(() => null);
+  // A journey that could not be recorded goes on the recovery list with its own times and the checkout hold it was paid
+  // through (review of #1246). The times keep it held if its booking isn't recorded yet (a payment under review, or the
+  // booking step failed): before, recovery found no booking, told the owner and dropped it, and both journeys could be
+  // sold once the checkout's holds lapsed. The hold is adopted when it is recovered (journey 1 the outward hold, the
+  // collection the return hold), rather than a second entry beside it being flagged as a clash with the booking's own hold.
+  const retrying = checked ? checked.retrying : input.journeys.map((j) => j.paymentReference);
+  for (const j of input.journeys.filter((x) => retrying.includes(x.paymentReference))) {
+    const windows = occupancyClaimsForBooking(j.booking, { reference: j.paymentReference }).map((c) => ({ startMs: c.startMs, endMs: c.endMs }));
+    if (!(await markForReconcile(env, j.paymentReference, { windows, ...(checkoutReference ? { checkoutReference, checkoutLeg: j.leg } : {}) }))) {
+      log(`event ${j.paymentReference}: its times could not be added to the recovery list`);
+    }
+  }
+  return { adopted, recorded: checked?.recorded ?? 0, retrying, clashes: [...clashes, ...(checked?.clashes ?? [])] };
+}

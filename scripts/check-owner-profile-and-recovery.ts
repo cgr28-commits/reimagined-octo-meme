@@ -13,7 +13,9 @@
  *      an out-of-date copy of a booking read from KV, a clash kept when a later journey fails, only the journeys that
  *      changed re-judged, and a backlog that can't pause payments for good; R25–R28 fourth round: the out-of-date check
  *      compares whole times and ignores a driver change, a cancellation read from an out-of-date copy is still applied,
- *      and watch-only checkouts do no recovery work. R24 is in #1246, which builds on this).
+ *      and watch-only checkouts do no recovery work). R24: review of #1246, round 2 (a driver profile that can't be read
+ *      neither takes a confirmed job from its driver nor raises a false alert). Review of #1246, round 3: R29 (such an
+ *      acceptance supersedes a take-back waiting for recovery), and R18 shows payments wait while a record may be out of date.
  *
  * Runs the real ledger class with an in-process Durable Object stand-in and an in-memory KV. Fictional people and
  * bookings; no network. Each part fails on the code before the fix.
@@ -970,6 +972,11 @@ async function main() {
     assert.equal(markerKeys(store.data).length, 1, "the booking stays on the recovery list");
     const during = await reserveForCheckout(e, { booking: booking("RIVAL18", "14:15"), reference: "chk-rival-R18a", channel: "website" }, quiet);
     assert.equal(during.ok, false, "meanwhile a 14:15 checkout is refused");
+    // The 14:00 entry alone refuses 14:15. The hold-off itself (review of #1246, round 3): an unrelated time is refused too,
+    // because payments wait while a booking's record may be out of date.
+    const elsewhere = await reserveForCheckout(e, { booking: booking("ELSE18", "18:30"), reference: "chk-else-R18a", channel: "website" }, quiet);
+    assert.equal(elsewhere.ok, false, "meanwhile an unrelated 18:30 checkout is refused too: payments wait");
+    if (!elsewhere.ok) assert.equal(elsewhere.message, RESERVATION_UNAVAILABLE_MESSAGE);
     // Once the copies have settled, the next pass finishes the recovery from the current booking.
     shiftMs += 5 * 60_000;
     await scheduledReconcile(e, Date.now(), quiet);
@@ -978,10 +985,12 @@ async function main() {
     const rival = await reserveForCheckout(e, { booking: booking("RIVAL18", "14:15"), reference: "chk-rival-R18b", channel: "website" }, quiet);
     assert.equal(rival.ok, false, "a 14:15 checkout is refused");
     if (!rival.ok) assert.equal(rival.message, RESERVATION_TAKEN_MESSAGE);
+    const after = await reserveForCheckout(e, { booking: booking("ELSE18", "18:30"), reference: "chk-else-R18b", channel: "website" }, quiet);
+    assert.equal(after.ok, true, "once recovered, the 18:30 checkout goes through");
     assert.deepEqual(alerts, [], "nothing to tell the owner");
     shiftMs = 0;
     setAlertHookForTests(undefined);
-    ok("R18. a pass reading an out-of-date copy of a moved booking leaves it alone (the new time stays held, the old one isn't recorded); once settled, it recovers with no alert");
+    ok("R18. a pass reading an out-of-date copy of a moved booking leaves it alone (the new time stays held, the old one isn't recorded) and payments wait meanwhile, also at unrelated times; once settled, it recovers with no alert");
   }
 
   {
@@ -1156,6 +1165,51 @@ async function main() {
     ok("R23. more than one call's share of bookings that can't be finished yet no longer pause every payment: the rest are reached, only their own times are refused, and a marker whose time has passed is cleared");
   }
 
+  {
+    // R24. Review of #1246, round 2 (finding 8): a driver profile that can't be read no longer takes a job from the driver
+    // it is confirmed with, or forces it onto a booking the owner already has with an alert that he accepted it himself.
+    // A new acceptance that can't be told apart still keeps the owner's time.
+    const { e, ledger, store } = env();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const dan = { name: "Dan Driver", profileKey: "dan-driver" };
+    const unreadable = async (fn: () => Promise<unknown>) => {
+      store.ctl.failGet.set("driver:vehicle:dan-driver", Infinity);
+      try {
+        await fn();
+      } finally {
+        store.ctl.failGet.delete("driver:vehicle:dan-driver");
+      }
+    };
+    const entryOf = async (ref: string) => liveOf(await ledger.all()).find((r) => r.paymentReference === ref)!;
+    // (a) A job confirmed with Dan; the owner then books something of his own at the same time.
+    const job = await paid(e, "PAY-R24", "10:00");
+    await driverAssigned(e, job as never, "outbound", dan, quiet);
+    assert.equal((await entryOf("PAY-R24")).driver, "dan-driver");
+    await paid(e, "PAY-R24-OWN", "10:00");
+    // Dan's acceptance is recorded again while his profile can't be read.
+    await unreadable(() => driverAssigned(e, job as never, "outbound", dan, quiet));
+    assert.equal((await entryOf("PAY-R24")).driver, "dan-driver", "the job stays with Dan");
+    assert.ok(liveOf(await ledger.all()).every((r) => r.conflict === null), "nothing flagged");
+    // (b) A job another driver had, now accepted by Dan while his profile can't be read, at a time the owner has something:
+    // the owner's time is held already, so nothing is forced onto him.
+    const b = await paid(e, "PAY-R24-B", "15:00");
+    await driverAssigned(e, b as never, "outbound", "Sam Other", quiet);
+    await paid(e, "PAY-R24-OWN2", "15:00");
+    await unreadable(() => driverAssigned(e, b as never, "outbound", dan, quiet));
+    assert.equal((await entryOf("PAY-R24-B")).conflict, null, "nothing flagged");
+    // (c) The same when the owner is free then: the fail-safe moves it back onto him, so his time stays held.
+    const c = await paid(e, "PAY-R24-C", "18:00");
+    await driverAssigned(e, c as never, "outbound", "Sam Other", quiet);
+    await unreadable(() => driverAssigned(e, c as never, "outbound", dan, quiet));
+    assert.equal((await entryOf("PAY-R24-C")).driver, "owner", "can't be told apart: the owner's time is held");
+    const rival = await reserveForCheckout(e, { booking: booking("X24", "18:15"), reference: "chk-x24", channel: "website" }, quiet);
+    assert.equal(rival.ok, false, "a clashing checkout is refused");
+    assert.deepEqual(alerts, [], "no alert: nothing was forced onto a booking he already has");
+    setAlertHookForTests(undefined);
+    ok("R24. a driver profile that can't be read doesn't take a confirmed job from its driver or force it onto the owner's own booking (no false alert); a new acceptance still keeps his time");
+  }
+
   // ── R25–R28. Fourth independent review of #1243 (19 Dec 2026): each fails on the code before this round ─────────
   /** Owner moves a 10:00 booking's drop-off further away: 30 minutes' drive becomes 120, so it needs 09:30–12:30. */
   const further = (b: Record<string, unknown>) => ({ ...b, dropoffLabel: "Enniskillen BT74 6AA", routeDurationMinutes: 120 });
@@ -1303,6 +1357,47 @@ async function main() {
     assert.equal(markerKeys(store.data).length, 0, "the 5-minute pass recovers it");
     assert.equal((await mineOf(ledger, "PAY-R28")).length, 1);
     ok("R28. watch-only checkouts and amendments do no recovery work (the 5-minute pass does it); enforced, a checkout still refuses while recovery isn't done");
+  }
+
+  {
+    // R29. Review of #1246, round 3: the owner takes a job back from Dan while the ledger is down, then Dan accepts it again
+    // while his profile can't be read. That acceptance, applied with the same care as any unsure one, supersedes the
+    // take-back waiting for recovery: the next pass doesn't force the job onto the owner, flag it against the booking he
+    // already has at that time, or alert him.
+    const { e, ledger, store } = env();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const dan = { name: "Dan Driver", profileKey: "dan-driver" };
+    const job = await paid(e, "PAY-R29", "10:00");
+    store.data.set("booking:ref:PAY-R29", JSON.stringify(job));
+    await driverAssigned(e, job as never, "outbound", dan, quiet);
+    await paid(e, "PAY-R29-OWN", "10:00"); // the owner's own booking at the same time, while Dan drives the job
+    ledger.ctl.down = true;
+    await jobReturnedToOwner(e, job as never, "outbound", quiet);
+    ledger.ctl.down = false;
+    assert.deepEqual(markerKeys(store.data), ["reservations:reconcile:owner:PAY-R29:outbound"], "the take-back waits for recovery");
+    store.ctl.failGet.set("driver:vehicle:dan-driver", Infinity);
+    await driverAssigned(e, job as never, "outbound", dan, quiet);
+    store.ctl.failGet.delete("driver:vehicle:dan-driver");
+    assert.deepEqual(markerKeys(store.data), [], "Dan's acceptance supersedes it");
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal((await mineOf(ledger, "PAY-R29"))[0].driver, "dan-driver", "the job stays with Dan, with whom it is confirmed");
+    assert.ok(liveOf(await ledger.all()).every((r) => r.conflict === null), "nothing flagged");
+    assert.deepEqual(alerts, [], "no alert");
+    // The same acceptance while the ledger is still down leaves the take-back to be retried with the same care.
+    ledger.ctl.down = true;
+    await jobReturnedToOwner(e, job as never, "outbound", quiet);
+    store.ctl.failGet.set("driver:vehicle:dan-driver", Infinity);
+    await driverAssigned(e, job as never, "outbound", dan, quiet);
+    store.ctl.failGet.delete("driver:vehicle:dan-driver");
+    ledger.ctl.down = false;
+    assert.equal((noteOf(store.data.get("reservations:reconcile:owner:PAY-R29:outbound")) as { unsureOf?: string }).unsureOf, "dan-driver", "kept, as an unsure acceptance");
+    await scheduledReconcile(e, Date.now(), quiet);
+    assert.equal((await mineOf(ledger, "PAY-R29"))[0].driver, "dan-driver");
+    assert.deepEqual(markerKeys(store.data), []);
+    assert.deepEqual(alerts, [], "still no alert");
+    setAlertHookForTests(undefined);
+    ok("R29. a job taken back during an outage and then accepted again by its driver while their profile can't be read: the acceptance supersedes the take-back (no forced move, no false clash, no alert)");
   }
 
   // ── R30–R31. Final review of the release (19 Dec 2026): each fails on the code before this change ─────────────────
