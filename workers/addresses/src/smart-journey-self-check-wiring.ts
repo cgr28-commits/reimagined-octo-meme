@@ -84,10 +84,21 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
     mode: reservationsMode(env),
     expectedMode: String(env.SMART_JOURNEY_EXPECTED_MODE ?? "").trim() || "shadow",
     offers: { enabled: Boolean(switchState.enabled), allowed: offersAllowedHere(env) },
-    bookings: [...(bookings as unknown as SelfCheckBooking[]), ...(paidJobs as SelfCheckBooking[])],
+    bookings: [...withoutRecordsSupersededByJobs(bookings as unknown as SelfCheckBooking[], paidJobs as SelfCheckBooking[]), ...(paidJobs as SelfCheckBooking[])],
     ledger: listed.reservations as never,
     acceptedDrivers,
   };
+}
+
+/**
+ * A cancelled or refunded paid record under a reference that a paid Booking job holds now is left out (follow-up to
+ * #1246, 20 Dec 2026): the job was paid again after the booking was cancelled through the refund flow, so the time held
+ * under that reference is the job's, not the cancelled booking's ("cancelled, but its time is still reserved" was a
+ * false alert that invited letting real paid time go). The job itself is checked as any paid booking.
+ */
+function withoutRecordsSupersededByJobs(records: SelfCheckBooking[], jobs: SelfCheckBooking[]): SelfCheckBooking[] {
+  const held = new Set(jobs.map((j) => j.paymentReference).filter(Boolean));
+  return records.filter((r) => !(r?.paymentReference && held.has(r.paymentReference) && bookingInactive(r)));
 }
 
 /** Called from the Worker's scheduled handler on the hourly trigger. Never throws. */

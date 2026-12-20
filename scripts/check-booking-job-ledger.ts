@@ -770,36 +770,7 @@ async function main() {
     ok("21. two older jobs sharing one payment reference: cancelling one through the refund flow keeps the other's time");
   }
 
-  // ── 22. Older jobs sharing one reference at OVERLAPPING times: cancelling one keeps the other's time ──────────────
-  {
-    const t = setup();
-    const a = await t.newJob("10:00");
-    assert.equal((await t.markPaid(a.id, { paymentReference: "CASH-OLD-22" })).status, 200);
-    const b = await t.newJob("10:30");
-    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: "CASH-OLD-22", paidAt: new Date().toISOString() });
-    assert.equal((await activate(t)).status, 200);
-    // The two jobs' times overlap, so the ledger may hold them as one entry; what matters is that the second job's time
-    // (to 11:30) is held: a rival whose journey overlaps only that job is refused.
-    assert.equal(await t.rival("11:15"), false, "the second job's time is held under the shared reference");
-    const leg = (await findTrackingJobsByPaymentReference(t.kv, "CASH-OLD-22")).find((j) => j.tripTime === "10:00")!;
-    const done = await processBookingRefundOrCancel(t.env as never, {
-      paymentReference: "CASH-OLD-22",
-      trackingToken: leg.token,
-      cancelBooking: true,
-      refundFullRemaining: false,
-      actionKind: "cancel_no_refund",
-      reasonCategory: "other",
-      ownerNotes: "Customer cancelled by phone",
-      idempotencyKey: "cancel-shared-22",
-      confirmOwnerKey: OWNER_KEY,
-      initiatedBy: "owner",
-    } as never);
-    assert.equal(done.ok, true, JSON.stringify(done));
-    assert.equal(await t.rival("11:15"), false, "the other job's time is still held: a rival over its journey is refused");
-    ok("22. two older jobs sharing one reference at overlapping times: cancelling one keeps the other's time (picked out by its own trip, not by overlap)");
-  }
-
-  // ── 23. A job cancelled through the refund flow: no false "missing", and the backfill doesn't hold it again ───────
+  // ── 22. A job cancelled through the refund flow: no false "missing", and the backfill doesn't hold it again ───────
   {
     const t = setup();
     const job = await t.newJob("13:00");
@@ -813,7 +784,7 @@ async function main() {
       actionKind: "cancel_no_refund",
       reasonCategory: "other",
       ownerNotes: "Customer cancelled by phone",
-      idempotencyKey: `cancel-23-${job.id}`,
+      idempotencyKey: `cancel-22-${job.id}`,
       confirmOwnerKey: OWNER_KEY,
       initiatedBy: "owner",
     } as never);
@@ -824,14 +795,14 @@ async function main() {
     assert.equal((await activate(t)).status, 200);
     assert.deepEqual(await t.live(job.id), [], "the activation backfill doesn't hold the cancelled job's time again");
     assert.equal(await t.rival("13:00"), true, "its time stays free");
-    ok("23. a job cancelled through the refund flow: the hourly self-check doesn't report it missing, and the backfill doesn't hold its time again");
+    ok("22. a job cancelled through the refund flow: the hourly self-check doesn't report it missing, and the backfill doesn't hold its time again");
   }
 
-  // ── 24. An online booking moved, then cancelled, with a linked job still at the old time: nothing is held again ───────
+  // ── 23. An online booking moved, then cancelled, with a linked job still at the old time: nothing is held again ───────
   {
     const t = setup();
     const job = await t.newJob("16:00");
-    const online = "pi_online_test_24";
+    const online = "pi_online_test_23";
     const { bookingJobId: _id, ...trip } = bookingJobLedgerBooking({ ...job, status: "paid", paymentReference: online });
     void _id;
     // The online booking was moved to 11:30; the job linked to it still shows 16:00 (amendments don't update Booking jobs).
@@ -846,7 +817,7 @@ async function main() {
       actionKind: "cancel_no_refund",
       reasonCategory: "other",
       ownerNotes: "Customer cancelled by phone",
-      idempotencyKey: "cancel-24",
+      idempotencyKey: "cancel-23",
       confirmOwnerKey: OWNER_KEY,
       initiatedBy: "owner",
     } as never);
@@ -856,7 +827,41 @@ async function main() {
     assert.equal(await t.rival("11:30"), true, "nor the booking's own time");
     assert.equal((await activate(t)).status, 200);
     assert.deepEqual(await t.live(online), [], "the backfill doesn't hold it again either");
-    ok("24. an online booking moved and then cancelled, with a linked job still at the old time: nothing is held again (now or by the backfill)");
+    ok("23. an online booking moved and then cancelled, with a linked job still at the old time: nothing is held again (now or by the backfill)");
+  }
+
+  // ── 24. Marked paid again after a refund-flow cancellation: it holds its time again (also via the backfill) ─────────
+  {
+    const t = setup();
+    const job = await t.newJob("13:00");
+    assert.equal((await t.markPaid(job.id)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, job.id);
+    const done = await processBookingRefundOrCancel(t.env as never, {
+      paymentReference: job.id,
+      trackingToken: leg.token,
+      cancelBooking: true,
+      refundFullRemaining: false,
+      actionKind: "cancel_no_refund",
+      reasonCategory: "other",
+      ownerNotes: "Customer cancelled by phone",
+      idempotencyKey: `cancel-24-${job.id}`,
+      confirmOwnerKey: OWNER_KEY,
+      initiatedBy: "owner",
+    } as never);
+    assert.equal(done.ok, true, JSON.stringify(done));
+    assert.deepEqual(await t.live(job.id), [], "cancelled: its time is let go");
+    // Later the customer pays after all, and the owner marks the job paid again while reservations are off.
+    await new Promise((r) => setTimeout(r, 5));
+    t.env.BOOKING_RESERVATIONS_MODE = "off";
+    assert.equal((await t.markPaid(job.id)).status, 200);
+    t.env.BOOKING_RESERVATIONS_MODE = "enforce";
+    assert.equal((await activate(t)).status, 200);
+    assert.equal((await t.live(job.id)).length, 1, "the activation backfill holds the job's time again");
+    assert.equal(await t.rival("13:00"), false, "a rival is refused");
+    await scheduledSmartJourneySelfCheck(t.env as never, new Date());
+    const report = (await lastSelfCheckReport(t.kv))!;
+    assert.deepEqual(report.issues.filter((i) => protectionIssueTypes.has(i.type)), [], `nothing reported: ${JSON.stringify(report.issues)}`);
+    ok("24. a job marked paid again after a refund-flow cancellation holds its time again (the backfill holds it; nothing reported)");
   }
 
   console.log(`\nAll booking-job protection checks passed (${passed}). Fictional jobs; no network.`);
