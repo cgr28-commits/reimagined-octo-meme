@@ -362,7 +362,7 @@ async function closePaymentPages(withdrawn: Array<{ checkoutId?: string | null }
  * `conflicts`: everything the owner should hear about. `clashes`: just the payments recorded onto time something else
  * already had (flagged on their entries), as opposed to a payment the ledger refused to record.
  */
-export type ConfirmSummary = { confirmed: number; late: number; conflicts: string[]; clashes?: string[]; pagesClosed?: number; retrying?: boolean };
+export type ConfirmSummary = { confirmed: number; late: number; conflicts: string[]; clashes?: string[]; pagesClosed?: number; retrying?: boolean; cancelledMeanwhile?: boolean };
 
 /** Tests only: stands in for Stripe when pages are closed. */
 let pageOpsForTests: PageOps | undefined;
@@ -466,6 +466,21 @@ export async function confirmPaid(
     const held = input.checkoutReference && input.checkoutLeg ? { checkoutLeg: input.checkoutLeg } : {};
     if (await markForReconcile(env as StoreEnv, input.paymentReference, { checkoutReference: input.checkoutReference || undefined, windows: every, ...held, keepAt: input.recovering === true, ...bookingJobOf(input.booking) })) summary.retrying = true;
     else summary.conflicts.push(`${input.paymentReference}: paid, but its time could not be recorded or queued for a retry; please check it`);
+  }
+  // Cancelled while its payment was being confirmed (independent review, 20 Dec 2026): the cancellation let go of the
+  // time first, then this confirmation held it again ("late payment, honoured"). The saved record is read once more;
+  // if it now says cancelled, the time just confirmed is let go again. Anything unreadable leaves it held, and the
+  // hourly repair (repairCancelledBookingTime) looks again.
+  if (summary.confirmed > 0 && (env as { TRACKING_STORE?: KVNamespace }).TRACKING_STORE) {
+    const now = await getPaidBookingRecord((env as { TRACKING_STORE: KVNamespace }).TRACKING_STORE, input.paymentReference).catch(() => null);
+    if (now && (now.operationalStatus === "cancelled" || now.status === "cancelled")) {
+      // The same release a cancellation makes: another Booking job sharing the reference keeps its time.
+      const released = await import("./booking-protection-paths")
+        .then(({ releaseCancelledBookingTime }) => releaseCancelledBookingTime(env as never, now as never, "cancelled while its payment was confirmed", log))
+        .catch(() => 0);
+      log(`confirm ${input.paymentReference}: the booking was cancelled meanwhile; ${released} entr${released === 1 ? "y" : "ies"} let go`);
+      summary.cancelledMeanwhile = true;
+    }
   }
   return summary;
 }

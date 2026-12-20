@@ -1,0 +1,196 @@
+/**
+ * Cancellations let go of their time (independent review of every cancellation and refund route, 20 Dec 2026):
+ *   A. one journey of a return cancelled on its own releases that journey, and only that one;
+ *   B. a release that failed part-way (the booking is cancelled, its time still held) is put right by the hourly repair;
+ *   C. a payment confirmed just after its booking was cancelled lets the time go again at once;
+ *   and the repair leaves alone a booking that still runs (even refunded), a Booking job with no record, and does
+ *   nothing while reservations are off.
+ * Runs the real ledger class with an in-process Durable Object stand-in. Fictional bookings, no network.
+ *
+ * Run: npx tsx scripts/check-cancellation-release.ts
+ */
+import assert from "node:assert/strict";
+import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
+import { bookingChanged, confirmPaid, reserveForCheckout } from "../workers/addresses/src/booking-reservations-wiring";
+import { repairCancelledBookingTime } from "../workers/addresses/src/booking-protection-paths";
+import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
+
+let passed = 0;
+const ok = (name: string) => {
+  passed++;
+  console.log(`OK  ${name}`);
+};
+globalThis.fetch = (async (input: RequestInfo | URL) => {
+  throw new Error(`Unexpected network call ${String(input)}`);
+}) as typeof fetch;
+
+// ── Stand-ins ─────────────────────────────────────────────────────────────────────────────
+function fakeNamespace() {
+  const storage = new Map<string, unknown>();
+  let chain: Promise<unknown> = Promise.resolve();
+  let alarm: number | null = null;
+  const state = {
+    storage: {
+      async list<T>({ prefix }: { prefix: string }) {
+        return new Map([...storage].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, structuredClone(v) as T]));
+      },
+      async get<T>(key: string) {
+        return storage.has(key) ? (structuredClone(storage.get(key)) as T) : undefined;
+      },
+      async put(entries: Record<string, unknown>) {
+        for (const [k, v] of Object.entries(entries)) storage.set(k, structuredClone(v));
+      },
+      async delete(keys: string[]) {
+        for (const k of keys) storage.delete(k);
+      },
+      async getAlarm() {
+        return alarm;
+      },
+      async setAlarm(at: number) {
+        alarm = at;
+      },
+    },
+    blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T> {
+      const next = chain.then(fn, fn);
+      chain = next.catch(() => undefined);
+      return next;
+    },
+  };
+  const instance = new BookingReservations(state as never, {});
+  return {
+    ns: {
+      idFromName: (n: string) => n,
+      get: () => ({ fetch: (url: string, init: RequestInit) => instance.fetch(new Request(url, init)) }),
+    } as unknown as DurableObjectNamespace,
+    storage,
+  };
+}
+
+function fakeKv() {
+  const data = new Map<string, string>();
+  return {
+    data,
+    kv: {
+      async get(key: string, type?: string) {
+        const v = data.get(key);
+        return v == null ? null : type === "json" ? JSON.parse(v) : v;
+      },
+      async put(key: string, value: string) {
+        data.set(key, value);
+      },
+      async delete(key: string) {
+        data.delete(key);
+      },
+      async list(opts?: { prefix?: string }) {
+        return { keys: [...data.keys()].filter((k) => !opts?.prefix || k.startsWith(opts.prefix)).map((name) => ({ name })), list_complete: true, cursor: "" };
+      },
+    } as unknown as KVNamespace,
+  };
+}
+
+const quiet = () => undefined;
+const DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + 30 * 86_400_000));
+const booking = (ref: string, time: string, extra: Record<string, unknown> = {}) => ({
+  paymentReference: ref,
+  tripDate: DAY,
+  tripTime: time,
+  pickupLabel: "Lisburn BT28",
+  dropoffLabel: "Belfast City Hall, Belfast BT1 5GS",
+  routeDurationMinutes: 30,
+  vehicle: "Standard Saloon (1–4 passengers)",
+  status: "confirmed",
+  ...extra,
+});
+const live = (list: Array<{ stage: string }>) => list.filter((r) => r.stage !== "released" && r.stage !== "invalidated");
+const all = async (ledger: ReturnType<typeof reservationLedger>) => (await ledger.list(Date.now() - 86_400_000, Date.now() + 90 * 86_400_000)).reservations as Array<{ stage: string; paymentReference?: string | null; startMs: number; idempotencyKey?: string }>;
+const RET = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + 37 * 86_400_000));
+const set = () => {
+  const { ns } = fakeNamespace();
+  const { kv } = fakeKv();
+  const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv };
+  return { env, kv, ledger: reservationLedger(ns), ns };
+};
+const paid = async (env: never, kv: KVNamespace, b: Record<string, unknown>) => {
+  const ref = String(b.paymentReference);
+  const r = await reserveForCheckout(env, { booking: b as never, reference: `CK-${ref}`, channel: "website" }, quiet);
+  assert.ok(r.ok, `checkout for ${ref}`);
+  await savePaidBookingRecord(kv, b as never);
+  await confirmPaid(env, { booking: b as never, checkoutReference: `CK-${ref}`, paymentReference: ref }, quiet);
+};
+const mine = async (ledger: ReturnType<typeof reservationLedger>, ref: string) => live(await all(ledger)).filter((r) => r.paymentReference === ref);
+
+async function main() {
+  // ── A. One journey of a return cancelled on its own ──────────────────────────────────────────
+  {
+    const { env, kv, ledger } = set();
+    const b = booking("pi_test_ret1", "09:00", { returnJourney: true, returnDate: RET, returnTime: "15:00", returnRouteDurationMinutes: 30 });
+    await paid(env as never, kv, b);
+    assert.equal((await mine(ledger, "pi_test_ret1")).length, 2, "both journeys held once paid");
+    const after = { ...b, cancelledLegs: ["outbound"], outboundCancelledAt: new Date().toISOString() };
+    await bookingChanged(env as never, b as never, after as never, quiet);
+    const left = await mine(ledger, "pi_test_ret1");
+    assert.equal(left.length, 1, "the cancelled journey lets go of its time");
+    assert.ok(left[0].startMs > Date.now() + 36 * 86_400_000, "the return journey keeps its time");
+    // A newcomer can now book the outbound's time.
+    const rival = await reserveForCheckout(env as never, { booking: booking("pi_test_rival1", "09:15") as never, reference: "CK-rival1", channel: "website" }, quiet);
+    assert.ok(rival.ok, "the freed time can be booked");
+    ok("A. one journey of a return cancelled on its own frees that journey's time and keeps the other");
+  }
+
+  // ── B. A release that failed part-way: the hourly repair lets it go ──────────────────────────
+  {
+    const { env, kv, ledger } = set();
+    const b = booking("pi_test_stuck1", "10:00");
+    await paid(env as never, kv, b);
+    // The booking is cancelled, but its release never reached the ledger.
+    await savePaidBookingRecord(kv, { ...b, operationalStatus: "cancelled" } as never);
+    assert.equal((await mine(ledger, "pi_test_stuck1")).length, 1, "stuck: cancelled but still held");
+    // Bookings the repair must leave alone.
+    const running = booking("pi_test_running1", "14:00");
+    await paid(env as never, kv, running);
+    const refunded = booking("pi_test_refunded1", "18:00");
+    await paid(env as never, kv, refunded);
+    await savePaidBookingRecord(kv, { ...refunded, status: "refunded" } as never); // refunded but still running
+    const jobConfirm = await ledger.confirm({ idempotencyKey: "paid:BJ-test-1:outbound:1", paymentReference: "BJ-test-1", fallback: { idempotencyKey: "paid:BJ-test-1:outbound:1", kind: "booking", driver: "owner", vehicle: "owner-car", startMs: Date.now() + 20 * 86_400_000, endMs: Date.now() + 20 * 86_400_000 + 3_600_000 } } as never);
+    assert.ok((jobConfirm as { ok: boolean }).ok, "a Booking job's time (no paid record)");
+    // Off: nothing happens.
+    const off = await repairCancelledBookingTime({ ...env, BOOKING_RESERVATIONS_MODE: "off" } as never, Date.now(), quiet);
+    assert.deepEqual(off, { checked: 0, released: 0 }, "inert while reservations are off");
+    assert.equal((await mine(ledger, "pi_test_stuck1")).length, 1);
+    // Watch-only and enforced both repair (a cancelled booking needs no time either way).
+    const r = await repairCancelledBookingTime({ ...env, BOOKING_RESERVATIONS_MODE: "shadow" } as never, Date.now(), quiet);
+    assert.equal(r.released, 1, "exactly the stuck entry is let go");
+    assert.equal((await mine(ledger, "pi_test_stuck1")).length, 0, "the cancelled booking holds nothing now");
+    assert.equal((await mine(ledger, "pi_test_running1")).length, 1, "a running booking keeps its time");
+    assert.equal((await mine(ledger, "pi_test_refunded1")).length, 1, "a refunded booking that still runs keeps its time");
+    assert.equal((await mine(ledger, "BJ-test-1")).length, 1, "a Booking job with no paid record is left to its own path");
+    const again = await repairCancelledBookingTime(env as never, Date.now(), quiet);
+    assert.equal(again.released, 0, "a second pass changes nothing");
+    ok("B. a cancelled booking still holding time is let go by the hourly repair; running, refunded-but-running and Booking-job time is kept; nothing while off");
+  }
+
+  // ── C. A payment confirmed just after its booking was cancelled ──────────────────────────────
+  {
+    const { env, kv, ledger } = set();
+    const b = booking("pi_test_late1", "11:00");
+    const r = await reserveForCheckout(env as never, { booking: b as never, reference: "CK-pi_test_late1", channel: "website" }, quiet);
+    assert.ok(r.ok);
+    // Saved as paid, then cancelled by the owner before the ledger was told of the payment.
+    await savePaidBookingRecord(kv, { ...b, operationalStatus: "cancelled" } as never);
+    const c = await confirmPaid(env as never, { booking: b as never, checkoutReference: "CK-pi_test_late1", paymentReference: "pi_test_late1" }, quiet);
+    assert.equal(c.cancelledMeanwhile, true, "the confirmation sees the cancellation");
+    assert.equal((await mine(ledger, "pi_test_late1")).length, 0, "and lets the time go again");
+    // An ordinary payment is untouched by the extra read.
+    const d = booking("pi_test_normal1", "16:00");
+    await paid(env as never, kv, d);
+    assert.equal((await mine(ledger, "pi_test_normal1")).length, 1, "an ordinary paid booking keeps its time");
+    ok("C. a payment confirmed just after its booking was cancelled lets the time go at once; an ordinary payment keeps it");
+  }
+
+  console.log(`\nAll ${passed} cancellation-release checks passed. Fictional bookings; no network.`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

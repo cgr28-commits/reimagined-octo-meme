@@ -44,6 +44,7 @@ import {
   type ReservationsEnv,
   releaseEntriesOfPayment,
 } from "./booking-reservations-wiring";
+import { reservationLedger } from "./booking-reservations-do";
 import { getA2aQuoteByReference } from "./a2a-quote-store";
 import { getBookingJob, listAllBookingJobs } from "./booking-job-store";
 import { getPaidBookingRecord } from "./paid-booking-store";
@@ -430,6 +431,43 @@ export async function releaseCancelledBookingTime(env: StoreEnv, cancelled: Ledg
     log(`cancelled ${reference}: ${error instanceof Error ? error.message : error}; its time stays held`);
     return 0;
   }
+}
+
+/**
+ * Hourly repair (independent review, 20 Dec 2026): a paid booking that is cancelled but still holds time. A cancellation
+ * lets go of its time when it is made, but a release that failed part-way, a cancellation made while the ledger was
+ * switched off, or a payment confirmed just after the cancellation could leave time held, and cancelling again does
+ * nothing. Only bookings whose own record says they need no time at all (the same rule the ledger uses) are let go,
+ * through releaseCancelledBookingTime, so another booking sharing the reference keeps its time. A refunded booking that
+ * still runs keeps its time. Never throws; anything that can't be read is left held (which can only turn a customer
+ * away) and the self-check keeps reporting it.
+ */
+export async function repairCancelledBookingTime(env: StoreEnv, nowMs = Date.now(), log: Log = defaultLog): Promise<{ checked: number; released: number }> {
+  const out = { checked: 0, released: 0 };
+  if (reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS || !env.TRACKING_STORE) return out;
+  try {
+    const { reservations } = await reservationLedger(env.BOOKING_RESERVATIONS).list(nowMs - 2 * 86_400_000, nowMs + 400 * 86_400_000);
+    const refs = new Set<string>();
+    for (const r of reservations as Array<{ stage?: string; endMs?: number; paymentReference?: string | null }>) {
+      if ((r.stage === "confirmed" || r.stage === "processing") && Number(r.endMs) > nowMs && r.paymentReference) refs.add(String(r.paymentReference));
+    }
+    for (const ref of [...refs].slice(0, 300)) {
+      const record = await getPaidBookingRecord(env.TRACKING_STORE, ref).catch(() => null);
+      if (!record) continue; // a Booking job, or not readable: left to its own path
+      out.checked++;
+      const cancelled = (record as { operationalStatus?: string }).operationalStatus === "cancelled" || (record as { status?: string }).status === "cancelled";
+      if (!cancelled) continue;
+      if (occupancyClaimsForBooking(record as never, { reference: ref }).length) continue;
+      const n = await releaseCancelledBookingTime(env, record as unknown as LedgerBooking, "repair: cancelled booking still held", log);
+      if (n > 0) {
+        out.released += n;
+        log(`repaired ${ref}: cancelled, ${n} entr${n === 1 ? "y" : "ies"} let go`);
+      }
+    }
+  } catch (error) {
+    log(`cancelled-booking repair: ${error instanceof Error ? error.message : error}; nothing changed`);
+  }
+  return out;
 }
 
 /**
