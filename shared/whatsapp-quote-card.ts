@@ -333,7 +333,7 @@ function trimmedAddress(address: string | null | undefined, segments: number): s
  */
 export function quoteCardBenefitLines(benefits: ReturnType<typeof quoteBenefitsForQuotedJourney>): string[] {
   const short = (b: { id: string; text: string }): string => {
-    if (b.id === "fixed-price") return "Fixed fare – no extra for traffic";
+    if (b.id === "fixed-price") return "Fixed fare – no extra charge for traffic";
     if (b.id === "terminal-access") return b.text;
     return b.text
       .replace(/ – no extra charge$/, "")
