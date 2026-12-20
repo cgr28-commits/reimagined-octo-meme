@@ -33,4 +33,7 @@ assert.notEqual(standardFareTestDate(0, "12:00", at("2027-03-17")), "2027-03-17"
 assert.notEqual(standardFareTestDate(0, "12:00", at("2027-03-29")), "2027-03-29", "Easter Monday 2027 skipped");
 assert.notEqual(standardFareTestDate(0, "12:00", at("2027-07-12")), "2027-07-12", "the Twelfth skipped");
 assert.equal(standardFareTestDate(0, "12:00", at("2027-02-10")), "2027-02-10", "an ordinary Wednesday is used as is");
+// A test's own special-date rules count too, whatever venue they name (e.g. a City Hall rule).
+const cityHall = [{ name: "City Hall", enabled: true, start: "2027-02-10T00:00", end: "2027-02-10T23:59", annual: false, direction: "to" as const, venue: "City Hall", rate: 0.1 }];
+assert.notEqual(standardFareTestDate(0, "12:00", at("2027-02-10"), cityHall), "2027-02-10", "a venue rule's date is skipped");
 console.log("All standard-fare test date checks passed.");
