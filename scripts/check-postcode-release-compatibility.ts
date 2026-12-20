@@ -47,7 +47,9 @@ async function main() {
   const oldConfig=(await historical.call({path:"/pricing/public"})).body.config;
   // Pin a UK-daytime clock (tomorrow 12:00 UTC): overnight requests need owner approval under the 24/7 policy.
   Date.now=()=>pinnedNow;
-  const date=new Date(Date.now()+10*86400000).toISOString().slice(0,10);
+  // Ten days ahead, moved past the Christmas surcharge window (14–31 Dec) and New Year's Day, so
+  // the expected standard fares don't change with the calendar.
+  const date=(()=>{const d=new Date(Date.now()+10*86400000);const special=()=>{const m=d.getUTCMonth(),day=d.getUTCDate();return (m===11&&day>=14)||(m===0&&day<=2);};while(special())d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10);})();
   for(const district of ["BT1","BT2"])for(const [airport,saloon] of [["BHD",35],["BFS",55],["DUB",245]] as const)for(const vehicle of [S,E]){
    const address=district==="BT1"?"Belfast City Hall, Belfast BT1 5GS":"Grand Central Hotel, Belfast BT2 7FF";
    const airportAddress=airport==="BHD"?"Belfast City Airport (BHD)":airport==="BFS"?"Belfast International Airport (BFS)":"Dublin Airport (DUB)";
