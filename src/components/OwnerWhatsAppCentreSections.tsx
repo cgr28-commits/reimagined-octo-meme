@@ -192,7 +192,7 @@ export function CentreMessages({ ownerKey, overview, reload }: { ownerKey: strin
           </div>
         );
       })}
-      {!overview.ownerTestReady ? <Note tone="warn" text="Your verified owner mobile isn't set on the server, so tests are unavailable." /> : null}
+      {!overview.ownerTestReady ? <Note tone="warn" text="Your verified owner mobile isn't set on the server yet, so tests are unavailable. Add it as the GitHub secret OWNER_APPROVAL_WHATSAPP; the next Worker deploy sets it." /> : null}
       <p className="text-xs text-white/55">Tests go only to your verified owner mobile with a made-up booking. WhatsApp charges each one like a normal message.</p>
 
       {changes.length ? (

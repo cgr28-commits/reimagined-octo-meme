@@ -78,19 +78,58 @@ export function OwnerWhatsAppPictureCards({ ownerKey }: { ownerKey: string }) {
         </p>
       </div>
 
-      <fieldset className="grid gap-2 sm:grid-cols-3" disabled={!report || busy}>
-        <legend className="sr-only">Picture cards</legend>
-        {MODES.map((m) => (
-          <label key={m.mode} className={`flex min-h-11 cursor-pointer flex-col rounded-lg border p-3 text-sm text-white ${draft.mode === m.mode ? "border-[#2FBF4A] bg-[#2FBF4A]/15" : "border-white/20"}`}>
-            <span className="flex items-center gap-2 font-bold">
-              <input type="radio" name="picture-card-mode" className="h-5 w-5 accent-[#2FBF4A]" checked={draft.mode === m.mode} onChange={() => { setConfirmOn(false); setDraft({ ...draft, mode: m.mode }); }} />
-              {m.label}
-            </span>
-            <span className="mt-1 text-xs text-white/65">{m.help}</span>
-          </label>
-        ))}
-      </fieldset>
-      {report && !report.ownerReady ? <p className="rounded-lg border border-[#e0b44c] bg-[#fff4d6] px-3 py-2 text-xs font-semibold text-[#5c3d00]">Your verified owner mobile isn’t set on the server, so “Owner only” reaches nobody.</p> : null}
+      {/* Buttons, not radio inputs inside a disabled fieldset: on iPhone Safari a fieldset that starts
+          disabled (while loading) can leave its radios untappable after it is enabled (owner, 20 Dec 2026). */}
+      <div role="radiogroup" aria-label="Picture cards" className="grid gap-2 sm:grid-cols-3">
+        {MODES.map((m) => {
+          const selected = draft.mode === m.mode;
+          return (
+            <button
+              key={m.mode}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              data-picture-card-mode={m.mode}
+              disabled={!report || busy}
+              onClick={() => {
+                setConfirmOn(false);
+                setDraft({ ...draft, mode: m.mode });
+              }}
+              className={`flex min-h-11 flex-col rounded-lg border p-3 text-left text-sm text-white disabled:opacity-60 ${selected ? "border-2 border-[#2FBF4A] bg-[#2FBF4A]/15" : "border-white/20"}`}
+            >
+              <span className="flex items-center gap-2 font-bold">
+                <span
+                  aria-hidden
+                  className="inline-flex h-5 w-5 flex-none items-center justify-center rounded-full border-2"
+                  style={{ borderColor: selected ? "#2FBF4A" : "#94A3B8", backgroundColor: selected ? "#2FBF4A" : "transparent" }}
+                >
+                  {selected ? <span className="h-2 w-2 rounded-full" style={{ backgroundColor: "#FFFFFF" }} /> : null}
+                </span>
+                {m.label}
+              </span>
+              <span className="mt-1 text-xs text-white/65">{m.help}</span>
+            </button>
+          );
+        })}
+      </div>
+      {!report && !status ? <p className="text-xs text-white/60">Loading…</p> : null}
+      {!report && status ? (
+        <button
+          type="button"
+          onClick={() => {
+            setStatus("");
+            load().catch((error) => setStatus(error instanceof Error ? error.message : "Could not load picture cards."));
+          }}
+          className="min-h-11 rounded-lg border border-white/25 px-4 text-sm font-semibold text-white"
+        >
+          Try again
+        </button>
+      ) : null}
+      {report && !report.ownerReady ? (
+        <p className="rounded-lg border border-[#e0b44c] bg-[#fff4d6] px-3 py-2 text-xs font-semibold text-[#5c3d00]">
+          Your verified owner mobile isn’t set on the server yet, so “Owner only” would reach nobody. Add it as the GitHub secret OWNER_APPROVAL_WHATSAPP; the next Worker deploy sets it.
+        </p>
+      ) : null}
 
       <ul className="divide-y divide-white/10">
         {(report?.kinds ?? []).map((k) => (
