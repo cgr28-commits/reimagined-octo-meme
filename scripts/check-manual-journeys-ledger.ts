@@ -329,6 +329,60 @@ async function main() {
     ok("a change the ledger saved without confirming in time is marked for a re-sync; until it is protected, enforced checkouts are refused; then it is protected");
   }
 
+  // ── 8. A re-sync that keeps failing alerts Colin once and narrows to his journeys' own times (20 Dec 2026) ──
+  // Before: every payment was refused for up to 14 days with no alert. Now: refused while the failure is new;
+  // once stuck (3 failures over 15 minutes) Colin is alerted once and only his journeys' times stay refused.
+  {
+    const { ledger, kv, at, call } = setUp();
+    const ok1 = await call({ ...at(), BOOKING_RESERVATIONS_MODE: "enforce" }, "POST", "/owner/smart-journey/journeys", job("School run", 9, "08:00"));
+    assert.equal(ok1.status, 201, "a journey saved and protected (so its copy is up to date)");
+    let down = true;
+    const flaky = {
+      idFromName: (n: string) => ledger.ns.idFromName(n),
+      get: (id: unknown) => {
+        const stub = ledger.ns.get(id as never);
+        return {
+          fetch: async (url: string, init: RequestInit) => {
+            const op = JSON.parse(String(init.body ?? "{}")).op;
+            if (down && (op === "journeys_get" || op === "manual_sync")) return new Response("unavailable", { status: 503 });
+            return stub.fetch(url, init);
+          },
+        };
+      },
+    };
+    const env = { ...at(), BOOKING_RESERVATIONS: flaky, BOOKING_RESERVATIONS_MODE: "enforce" };
+    const W = await import("../workers/addresses/src/booking-reservations-wiring");
+    await W.markManualSyncRetry(env.TRACKING_STORE as never);
+    const alerts: string[][] = [];
+    W.setAlertHookForTests((lines) => alerts.push(lines));
+    try {
+      const t0 = Date.now();
+      const r1 = await W.recoverPending(env as never, t0, () => undefined);
+      const r2 = await W.recoverPending(env as never, t0 + 5 * 60_000, () => undefined);
+      assert.equal(r1.done, false, "a new failure refuses every payment, as before");
+      assert.equal(r2.done, false);
+      assert.equal(alerts.length, 0, "no alert yet");
+      const r3 = await W.recoverPending(env as never, t0 + 20 * 60_000, () => undefined);
+      assert.equal(r3.done, true, "once stuck, other times can be booked again");
+      const mine = r3.holds.filter((h) => h.ref.startsWith("manual:"));
+      assert.equal(mine.length, 1, "the journey's own time stays refused");
+      const nine = Date.now() + 9 * 86_400_000;
+      assert.ok(mine[0].startMs < nine + 86_400_000 && mine[0].endMs > nine - 86_400_000, "on the journey's day");
+      assert.equal(alerts.length, 1, "Colin is alerted once");
+      const r4 = await W.recoverPending(env as never, t0 + 40 * 60_000, () => undefined);
+      assert.equal(r4.done, true);
+      assert.equal(alerts.length, 1, "and not again");
+      down = false;
+      const r5 = await W.recoverPending(env as never, t0 + 45 * 60_000, () => undefined);
+      assert.equal(r5.done, true);
+      assert.equal(r5.holds.filter((h) => h.ref.startsWith("manual:")).length, 0, "once the re-sync succeeds, nothing extra is held");
+      assert.ok(!kv.backing.has("reservations:manual-sync-retry"), "and the mark is cleared");
+    } finally {
+      W.setAlertHookForTests(undefined);
+    }
+    ok("a re-sync that keeps failing refuses payments only while new; once stuck it alerts Colin once and keeps only his journeys' times refused; cleared when it succeeds");
+  }
+
   console.log(`\nAll ${passed} owner-journey checks passed. Fictional journeys only; no network.`);
 }
 
