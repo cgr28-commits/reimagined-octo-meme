@@ -134,7 +134,10 @@ const OWNER_JOBS_PAST_PAGE_DAYS = 31;
 function reviewStatusLabel(
   status: OwnerReviewRequestSummary["status"] | undefined,
   dueAt?: string,
+  lastError?: string,
 ): string {
+  // A deliberate "not sent" (the customer said no, or automation was stopped) says so, not "Failed".
+  if (status === "failed" && lastError?.startsWith("Not sent:")) return lastError;
   switch (status) {
     case "scheduled":
       return dueAt ? `Scheduled for ${formatUkInstant(dueAt)}` : "Scheduled";
@@ -2098,6 +2101,7 @@ export default function OwnerPaidBookingsPanel({
                   {reviewStatusLabel(
                     booking.reviewRequest?.status,
                     booking.reviewRequest?.dueAt,
+                    booking.reviewRequest?.lastError,
                   )}
                   {booking.reviewRequest?.status === "sent" &&
                   reviewOwnerCopyLabel(booking.reviewRequest.ownerBccSent) ? (

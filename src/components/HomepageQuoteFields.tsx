@@ -81,6 +81,13 @@ type HomepageQuoteFieldsProps = {
   homepagePolish?: boolean;
   journeyMode: JourneyMode;
   onJourneyModeChange: (mode: JourneyMode) => void;
+  /**
+   * 5% return-offer page: the journey is fixed by the original booking. Hides the journey-type
+   * toggle, the address boxes, swap and quick picks (the page shows the reversed journey above).
+   */
+  lockedJourney?: boolean;
+  /** With lockedJourney: hide the address boxes too (only when both addresses are confirmed and complete). */
+  lockedAddresses?: boolean;
   pickupAddress: string;
   dropoffAddress: string;
   onPickupChange: (value: string) => void;
@@ -329,6 +336,8 @@ export default function HomepageQuoteFields({
   onQuickPickAirport,
   journeyMode,
   onJourneyModeChange,
+  lockedJourney = false,
+  lockedAddresses = false,
   pickupAddress,
   dropoffAddress,
   onPickupChange,
@@ -428,7 +437,7 @@ export default function HomepageQuoteFields({
         </div>
       )}
       <div className="space-y-1" data-homepage-quote-scroll>
-      <div hidden={design2}>
+      <div hidden={design2 || lockedJourney}>
         <p className="form-label mb-1">Journey type</p>
         <div
           role="group"
@@ -463,6 +472,7 @@ export default function HomepageQuoteFields({
         </div>
       </div>
 
+      {lockedJourney && lockedAddresses ? null : (<>
       <AddressInput
         key={`homepage-pickup-${formResetKey}`}
         id="pickup"
@@ -510,7 +520,7 @@ export default function HomepageQuoteFields({
         </p>
       ) : null}
 
-      {design2 ? (
+      {design2 && !lockedJourney ? (
         <div data-d2-swap-row>
           <button type="button" data-d2-swap aria-label="Swap pickup and drop-off" onClick={onSwap}>
             <ArrowDownUp size={18} strokeWidth={2.2} aria-hidden="true" />
@@ -519,7 +529,7 @@ export default function HomepageQuoteFields({
       ) : null}
       {/* Laptop/desktop (1200px+): the same swap, sitting between the two address boxes.
           Phones and tablets use the design2 button above (owner, 16 Nov 2026). */}
-      {!design2 ? (
+      {!design2 && !lockedJourney ? (
         <button type="button" data-desktop-swap aria-label="Swap pickup and drop-off" title="Swap pickup and drop-off" onClick={onSwap}>
           <ArrowDownUp size={18} strokeWidth={2.4} aria-hidden="true" />
         </button>
@@ -549,9 +559,10 @@ export default function HomepageQuoteFields({
         </p>
       ) : null}
 
-      {quickPicks && onQuickPickAirport ? <QuickPickChips placement="fields" onPick={onQuickPickAirport} chosenPlaceIds={[pickupConfirmedPlace?.placeId, dropoffConfirmedPlace?.placeId]} /> : null}
+      {quickPicks && !lockedJourney && onQuickPickAirport ? <QuickPickChips placement="fields" onPick={onQuickPickAirport} chosenPlaceIds={[pickupConfirmedPlace?.placeId, dropoffConfirmedPlace?.placeId]} /> : null}
+      </>)}
 
-      {design3 ? (
+      {design3 && !lockedJourney ? (
         <div role="group" aria-label="Journey type" data-d2-segment data-d3-home-segment>
           <button type="button" aria-pressed={journeyMode !== "return"} onClick={() => onJourneyModeChange("one-way")}>
             One way
@@ -657,7 +668,7 @@ export default function HomepageQuoteFields({
           </label>
         </div>
       ) : null}
-      {quoteFormActive && (passengers ?? 0) >= 2 ? (
+      {quoteFormActive && !lockedJourney && (passengers ?? 0) >= 2 ? (
         <label data-event-transfer-choice className="col-span-full flex min-h-11 cursor-pointer items-center gap-2 text-sm font-semibold">
           <input type="checkbox" checked={eventTransfer} onChange={(e) => onEventTransferChange(e.target.checked)}
             className="h-4 w-4 shrink-0 accent-emerald" />

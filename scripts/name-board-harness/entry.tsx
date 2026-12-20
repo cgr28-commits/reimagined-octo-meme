@@ -23,7 +23,7 @@ function Harness() {
       <button
         type="button"
         data-testid="harness-job-button"
-        onClick={() => setPrefill({ name: "Mrs Aoife Gallagher", requestId: Date.now() })}
+        onClick={() => setPrefill({ name: "Mrs Casey Example", requestId: Date.now() })}
         style={{ marginBottom: 12 }}
       >
         Booking: Show name board

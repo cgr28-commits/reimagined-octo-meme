@@ -22,6 +22,8 @@ import { appendVoiceCallLog } from "./voice-call-log-store";
 import { normalizeReceiptConfirmed } from "../shared/voice-call-log";
 import { claimLinkDeliveryAlert } from "./voice-link-delivery";
 import { notifyOwnerPush, type OwnerPushEnv } from "./owner-push";
+import type { WorkerEmailEnv } from "./worker-email";
+import { callerMobileForLink, sendPromisedQuoteLink, type PromisedLinkResult } from "./voice-promised-link";
 
 export const VOICE_FOLLOWUP_QUEUE_KEY = "voice:followup:queue";
 const LINK_SENT_PREFIX = "voice:link-sent:";
@@ -33,7 +35,7 @@ const KEEP_MS = 2 * 24 * 60 * 60 * 1000;
 const MAX_QUEUE = 100;
 const MAX_SENDS_PER_RUN = 5;
 
-type Env = WhatsAppTemplateEnv & OwnerPushEnv & { TRACKING_STORE?: KVNamespace; VOICE_WEBHOOK_SECRET?: string };
+type Env = WhatsAppTemplateEnv & OwnerPushEnv & WorkerEmailEnv & { TRACKING_STORE?: KVNamespace; VOICE_WEBHOOK_SECRET?: string };
 
 /** Caller's number as the owner would dial it ("07700 900321", "+353 83 000 0123"), or "". */
 export function callBackNumber(raw: string): string {
@@ -223,6 +225,19 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
     .slice(0, 40);
   const reason = (pick(input, ["quoteFailReason", "quote_fail_reason"]) || summary).slice(0, 120);
 
+  // Olivia said the booking link was sent (fonio's after-call flag): make sure it really was. She once
+  // said "I am sending it now" without calling Send Booking Link. Sent only to the caller's own caller ID
+  // as fonio reports it (never a number spoken on the call, owner rule of 14 Dec 2026), never when the
+  // caller asked not to be contacted, and de-duplicated per quote, so a link that did go out during the
+  // call is never sent twice. If it can't be sent, the owner is emailed the details instead.
+  let promisedLink: PromisedLinkResult | "" = "";
+  if (linkSentOnCall && quoteId && !doNotContact) {
+    const callerIdMobile = callerMobileForLink(pick(input, ["fromNumber", "from_number", "callerNumber", "caller_number", "personNumber"]));
+    promisedLink = await sendPromisedQuoteLink(env, store, { quoteId, mobile: callerIdMobile, name, conversationId }).catch(
+      () => "failed" as const,
+    );
+  }
+
   let followUpQueued = false;
   let followUpReason = "";
 
@@ -258,11 +273,15 @@ export async function handleVoiceCallEnded(request: Request, env: Env, now = new
 
   const outcome = followUpQueued
     ? "follow_up_queued"
-    : linkSentOnCall
-      ? "booking_link_sent"
-      : existingBooking
-        ? "existing_booking"
-        : followUpReason || "logged";
+    : promisedLink === "sent"
+      ? "booking_link_sent_after_call"
+      : promisedLink && promisedLink !== "already_sent"
+        ? `link_promised_not_sent:${promisedLink}`
+        : linkSentOnCall
+          ? "booking_link_sent"
+          : existingBooking
+            ? "existing_booking"
+            : followUpReason || "logged";
 
   try {
     await appendVoiceCallLog(store, {

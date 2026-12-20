@@ -29,6 +29,7 @@ import {
   type EventCity,
 } from "../shared/belfast-events";
 import {
+  DEFAULT_EVENTS_FEED_API_URL,
   DEFAULT_EVENTS_FEED_URL,
   addDays,
   applyPlannedUpdate,
@@ -59,6 +60,8 @@ export type EventsAutomationEnv = BelfastEventsEnv &
     EVENTS_AUTOMATION?: string;
     /** Optional override of the feed location (default: events-feed branch of the website repo). */
     EVENTS_FEED_URL?: string;
+    /** Read-only GitHub token (secret). When set, the feed is read through GitHub's API, which also works for a private repository. */
+    EVENTS_FEED_TOKEN?: string;
     BOOKING_TO_EMAIL?: string;
   };
 
@@ -142,9 +145,15 @@ async function audit(store: KVNamespace, now: Date, entry: Record<string, unknow
 // ---------------------------------------------------------------------------------------------
 
 async function fetchFeed(env: EventsAutomationEnv, deps: EventsAutomationDeps, now: Date): Promise<{ ok: true; feed: EventsFeed; rejected: number } | { ok: false; error: string }> {
-  const base = env.EVENTS_FEED_URL?.trim() || DEFAULT_EVENTS_FEED_URL;
+  const token = env.EVENTS_FEED_TOKEN?.trim();
+  const base = env.EVENTS_FEED_URL?.trim() || (token ? DEFAULT_EVENTS_FEED_API_URL : DEFAULT_EVENTS_FEED_URL);
+  // The token only ever goes to GitHub's API, never to another host named in EVENTS_FEED_URL.
+  const viaApi = Boolean(token) && new URL(base).hostname === "api.github.com";
+  const headers: Record<string, string> = viaApi
+    ? { accept: "application/vnd.github.raw+json", authorization: `Bearer ${token}`, "user-agent": "MyAirportTaxiNI-events-feed", "x-github-api-version": "2022-11-28" }
+    : { accept: "application/json" };
   try {
-    const res = await (deps.fetch ?? fetch)(`${base}${base.includes("?") ? "&" : "?"}t=${Math.floor(now.getTime() / 60000)}`, { headers: { accept: "application/json" } });
+    const res = await (deps.fetch ?? fetch)(`${base}${base.includes("?") ? "&" : "?"}t=${Math.floor(now.getTime() / 60000)}`, { headers });
     if (res.status === 404) return { ok: false, error: "no feed has been published yet" };
     if (!res.ok) return { ok: false, error: `feed could not be read (${res.status})` };
     const text = await res.text();
@@ -358,6 +367,17 @@ export async function runEventsAutomationTick(env: EventsAutomationEnv, now = ne
   const store = env.TRACKING_STORE!;
   const state = (await getJson<AutomationState>(store, K.state)) ?? {};
   const today = todayInLondon(now);
+  // Owner rule 19 Dec 2026: the dashboard switch stops automatic publishing immediately, including
+  // an update already under way and the daily roll-forward of automatic listings.
+  const switchedOn = (await loadAutomationSettings(store)).enabled;
+  if (!switchedOn) {
+    const running = await getJson<RunState>(store, K.run);
+    if (running) {
+      await finishRun(env, deps, store, running, { state: "stopped", created: [], updated: [], hidden: [], ownerReview: [], unverified: [], errors: ["switched off in the Owner Dashboard; nothing more was changed"] }, now);
+      return "stopped";
+    }
+    return "switched-off";
+  }
   if (state.lastRollDay !== today) {
     state.lastRollDay = today;
     await putJson(store, K.state, state);

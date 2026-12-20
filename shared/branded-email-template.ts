@@ -38,7 +38,9 @@ function compactPanelFooterHtml(s: BrandedEmailSpec): string {
     `<div style="font:700 15px/1.4 ${BRAND_SANS};color:${INK};">My Airport Taxi NI</div>` +
     `<div style="font:13px/1.7 ${SANS};color:${INK};margin-top:4px;"><a href="${BRAND_WEBSITE_URL}/" style="color:${GREEN_TEXT};text-decoration:none;font-weight:700;">${BRAND_WEBSITE_LABEL}</a></div>` +
     `<div style="font:12px/1.6 ${SANS};color:${MUTED};margin-top:8px;">${escapeEmailHtml(s.footnote ?? "")}<br>` +
-    `<a href="${BRAND_WEBSITE_URL}/terms/" style="color:${MUTED};">Terms</a> · <a href="${BRAND_WEBSITE_URL}/privacy/" style="color:${MUTED};">Privacy</a></div></div>`;
+    `<a href="${BRAND_WEBSITE_URL}/terms/" style="color:${MUTED};">Terms</a> · <a href="${BRAND_WEBSITE_URL}/privacy/" style="color:${MUTED};">Privacy</a>` +
+    (s.unsubscribeUrl ? ` · <a href="${escapeEmailHtml(safeUrl(s.unsubscribeUrl))}" style="color:${MUTED};">${escapeEmailHtml(s.unsubscribeLabel ?? "Unsubscribe")}</a>` : "") +
+    `</div></div>`;
 }
 const SURROUND_LIGHT = "#E9EEF4";
 const LIGHT_FIXED = `background-color:${SURROUND_LIGHT};background-image:linear-gradient(${SURROUND_LIGHT},${SURROUND_LIGHT});`;
@@ -100,6 +102,8 @@ export type BrandedEmailSpec = {
   closingParagraphs?: string[];
   /** Marketing emails must carry an unsubscribe link. */
   unsubscribeUrl?: string;
+  /** Words for that link (default "Unsubscribe"), e.g. "Stop review reminders". */
+  unsubscribeLabel?: string;
   footnote?: string;
   /** Review-request layout: one full-width centred button, no WhatsApp line in the footer. */
   prominentButton?: boolean;
@@ -294,13 +298,13 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
     ? `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:6px 0 18px;"><tr><td style="background:${BRAND_EMERALD};border-radius:12px;" bgcolor="${BRAND_EMERALD}"><a href="${escapeEmailHtml(safeUrl(s.button.url))}" style="display:inline-block;padding:15px 28px;font:700 16px/1.2 ${SANS};color:${BRAND_NAVY};-webkit-text-fill-color:${BRAND_NAVY};text-decoration:none;">${escapeEmailHtml(s.button.label)}</a></td></tr></table>`
     : "";
   const secondary = s.secondaryLink
-    ? `<p style="margin:0 0 18px;font:14px/1.5 ${SANS};"><a href="${escapeEmailHtml(safeUrl(s.secondaryLink.url))}" style="color:${GREEN_TEXT};font-weight:700;text-decoration:underline;">${escapeEmailHtml(s.secondaryLink.label)}</a></p>`
+    ? `<p style="margin:0 0 ${s.compactSans ? 12 : 18}px;${s.compactSans ? "text-align:center;" : ""}font:${s.compactSans ? 13 : 14}px/1.5 ${SANS};"><a href="${escapeEmailHtml(safeUrl(s.secondaryLink.url))}" style="color:${GREEN_TEXT};font-weight:700;text-decoration:underline;">${escapeEmailHtml(s.secondaryLink.label)}</a></p>`
     : "";
   const badges = s.showPaymentBadges
     ? `<p style="margin:0 0 16px;"><img src="${BRAND_PAYMENT_BADGES_URL}" alt="Visa, Mastercard, American Express, Apple Pay, Google Pay" width="240" style="display:block;width:240px;max-width:100%;height:auto;border:0;"></p>`
     : "";
   const unsubscribe = s.unsubscribeUrl
-    ? ` · <a href="${escapeEmailHtml(safeUrl(s.unsubscribeUrl))}" style="color:#C9D4E2;">Unsubscribe</a>`
+    ? ` · <a href="${escapeEmailHtml(safeUrl(s.unsubscribeUrl))}" style="color:#C9D4E2;">${escapeEmailHtml(s.unsubscribeLabel ?? "Unsubscribe")}</a>`
     : "";
   const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapeEmailHtml(s.subject)}</title>
@@ -350,6 +354,6 @@ WhatsApp <a href="${WHATSAPP_HREF}" style="color:${BRAND_EMERALD};text-decoratio
   if (!s.omitSignoff) lines.push("Kind regards,");
   lines.push("My Airport Taxi NI", BRAND_WEBSITE_LABEL);
   if (!s.hideWhatsApp) lines.push(`WhatsApp ${BRAND_WHATSAPP_HANDLE}`);
-  if (s.unsubscribeUrl) lines.push("", `Unsubscribe: ${safeUrl(s.unsubscribeUrl)}`);
+  if (s.unsubscribeUrl) lines.push("", `${s.unsubscribeLabel ?? "Unsubscribe"}: ${safeUrl(s.unsubscribeUrl)}`);
   return { subject: s.subject, html: finalHtml, text: lines.join("\n") };
 }

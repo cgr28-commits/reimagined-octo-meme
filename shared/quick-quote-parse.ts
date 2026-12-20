@@ -617,7 +617,7 @@ function extractFlightNumber(text: string): ParsedQuickQuoteField<string> {
     if (!/\b(flight|fly(?:ing)?|airline|depart(?:ure|ing)?|landing|arrival)\b/.test(window)) {
       continue;
     }
-    // Skip if this token sits inside a full UK postcode like BT30 6PA.
+    // Skip if this token sits inside a full UK postcode like BT30 9ZZ.
     const postcodeWindow = text.slice(Math.max(0, idx - 1), idx + match[0].length + 5);
     if (/\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/i.test(postcodeWindow)) continue;
     return field(code, "high", match[0]);

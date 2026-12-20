@@ -58,7 +58,7 @@ console.log("=== 1. pairedToken with different paymentReference is ignored ===")
   const bookingB = baseJob({
     token: "token-b",
     paymentReference: "PAY-JILL-B",
-    customerName: "Jill Matchett",
+    customerName: "Casey Example",
     tripDate: "2026-08-23",
     tripTime: "11:30",
     pickupAt: "2026-08-23T11:30",
@@ -130,7 +130,7 @@ console.log("\n=== 3. Calendar: refund A does not complete B ===");
   const jobB = {
     token: "token-b",
     paymentReference: "PAY-JILL-B",
-    customerName: "Jill Matchett",
+    customerName: "Casey Example",
     customerMobile: "07000000002",
     pickupLabel: "B pickup",
     dropoffLabel: "BFS",
@@ -159,7 +159,7 @@ console.log("\n=== 3. Calendar: refund A does not complete B ===");
   } as OwnerPaidBookingSummary;
   const bookingB = {
     paymentReference: "PAY-JILL-B",
-    customerName: "Jill Matchett",
+    customerName: "Casey Example",
     status: "confirmed",
     tripDate: "2026-08-23",
     tripTime: "11:30",

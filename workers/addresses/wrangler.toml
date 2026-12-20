@@ -80,6 +80,15 @@ class_name = "BookingReservations"
 name = "SOCIAL_CENTRE"
 class_name = "SocialCentre"
 
+# Google review sequence (owner brief, 19 Dec 2026): sequence records, due index, click tokens and the
+# per-customer stop list, one instance. Additive: creates the new class only. Nothing uses it until the
+# owner switches the sequence on in the dashboard (default: today's single review request, unchanged).
+# That switch, and the two reminder switches, only work for email types listed in
+# EMAIL_CENTRE_LIVE_TYPES below (review_initial, review_reminder, review_final: owner go-live 19 Dec 2026).
+[[durable_objects.bindings]]
+name = "REVIEW_SEQUENCES"
+class_name = "ReviewSequences"
+
 [[migrations]]
 tag = "v1-refund-coordinator"
 new_sqlite_classes = ["RefundCoordinator"]
@@ -132,6 +141,11 @@ new_sqlite_classes = ["BookingReservations"]
 [[migrations]]
 tag = "v11-social-centre"
 new_sqlite_classes = ["SocialCentre"]
+
+# Google review sequence (additive, new class only). Take the next free tag if another PR merges first.
+[[migrations]]
+tag = "v12-review-sequences"
+new_sqlite_classes = ["ReviewSequences"]
 
 [build]
 command = "node ../../scripts/sync-worker-shared.mjs && npm run typecheck"
@@ -256,9 +270,18 @@ SOCIAL_INSTAGRAM_USERNAME = "myairporttaxini"
 # guest_wifi_invite (owner approval 13 Dec 2026): the complimentary guest Wi-Fi invitation, a service
 # email about the current journey. Sends only when Tap & Scan has Guest Wi-Fi AND the invitation on,
 # for the owner's selected driver profile, rechecked before sending. Remove it to stop new ones.
-EMAIL_CENTRE_LIVE_TYPES = "golf_ack,business_class_ack,event_ack,google_review,short_notice_received,quote_saved,short_notice_payment,short_notice_alternative,personal_quote,inbound_ack,golf_quotation,business_class_quotation,golf_quotation_expired,business_class_quotation_expired,quote_followup,paid_confirmation,journey_reminder,driver_details,driver_on_the_way,driver_arrived,airport_collection,cancellation_confirmation,refund_confirmation,golf_cancellation,updated_confirmation,golf_booking_confirmation,business_class_booking_confirmation,card_balance,short_notice_declined,event_quotation,event_confirmation,guest_wifi_invite"
+# review_initial + review_reminder + review_final (owner go-live 19 Dec 2026, "make live"): the three
+# emails of the staged Google review sequence. Listing them sends nothing: it lets the owner switch the
+# sequence and its reminders on in the dashboard (More, Google reviews). The saved default stays today's
+# single request with both reminders off. Remove one to make its dashboard switch refuse again.
+EMAIL_CENTRE_LIVE_TYPES = "golf_ack,business_class_ack,event_ack,google_review,short_notice_received,quote_saved,short_notice_payment,short_notice_alternative,personal_quote,inbound_ack,golf_quotation,business_class_quotation,golf_quotation_expired,business_class_quotation_expired,quote_followup,paid_confirmation,journey_reminder,driver_details,driver_on_the_way,driver_arrived,airport_collection,cancellation_confirmation,refund_confirmation,golf_cancellation,updated_confirmation,golf_booking_confirmation,business_class_booking_confirmation,card_balance,short_notice_declined,event_quotation,event_confirmation,guest_wifi_invite,review_initial,review_reminder,review_final"
 # Public Events page list (/events/public) without the bespoke request forms (owner, 15 Nov 2026).
 EVENTS_HUB_PUBLIC = "1"
+# Automatic events publishing (owner approval 19 Dec 2026, after a dry run). Reads the Monday research feed,
+# re-checks each event on its official page, publishes new ones, never touches his own events, fares,
+# surcharges or pickup points, and emails him a summary incl. rejected events. His dashboard switch
+# (Belfast events → Automatic updates) stops it at once. Rollback: delete this line and deploy.
+EVENTS_AUTOMATION = "1"
 # Phone receptionist: allow Send Booking Link + Provisional Booking on live Fonio tools.
 VOICE_ENABLE_BOOKING_TOOLS = "1"
 # Flighty ignores flight entries we create (Nov 2026 tests), so do not add them to the diary.
@@ -279,6 +302,13 @@ BOOKING_RESERVATIONS_MODE = "shadow"
 # owner new discrepancies at once, a daily summary at 19:30 UK time, and an alert if the check fails.
 # It never changes a booking or reservation and never contacts a customer. To stop it: set to "0".
 SMART_JOURNEY_SELF_CHECK = "1"
+# Google review sequence, booking-form line ("After your journey we may email or WhatsApp you to ask
+# for a Google review." with a "No thanks" box). Owner approval 19 Dec 2026: the line and its
+# privacy-policy paragraph are built into the website (NEXT_PUBLIC_REVIEW_NOTICE=1 in deploy-pages.yml).
+# Keep the two together: remove both to take the line off. The line still shows only while the owner
+# has it switched on in the dashboard; reminders (which need it) stay off until he switches them on.
+REVIEW_NOTICE_SITE_LIVE = "1"
+
 # Minutes after journey COMPLETE before automated Google review email (hourly cron sends when due).
 REVIEW_REQUEST_DELAY_MINUTES = "120"
 # Return Journey Offer delays (hours). JSON defaults live in shared/return-offer-config.json.
@@ -301,6 +331,11 @@ WHATSAPP_CLAUDE_LED = "all"
 WHATSAPP_QUOTE_FORM = "all"
 WHATSAPP_QUOTE_FORM_ID = "1136470702219959"
 WHATSAPP_QUOTE_FORM_MODE = "published"
+# WhatsApp picture quotation (#1259). Owner approval 20 Dec 2026: ON for every customer. If the picture
+# can't be made or WhatsApp refuses it, the same message goes with the standard banner, then the ordinary
+# text quotation. Back to text quotations: set this to "off" and deploy (or edit the variable in the
+# Cloudflare dashboard for an instant change).
+WHATSAPP_QUOTE_CARD = "on"
 
 # */5 expires unanswered short-notice requests and sends four-hour journey reminders.
 # 30 * * * * keeps the existing hourly jobs, including the 19:30 London quote report.

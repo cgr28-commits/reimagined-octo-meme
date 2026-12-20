@@ -20,7 +20,11 @@
  * and the owner gets an email.
  */
 
+import { sendWhatsAppQuoteCard, whatsAppQuoteCardEnabledFor } from "../shared/whatsapp-quote-card-send";
+import type { QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
 import { recordWhatsAppOptOutMessage } from "./tap-wifi-invite";
+import { handleReviewWhatsAppReply, recordReviewWhatsAppStatus } from "./review-sequence";
+import { emailCentreDeps } from "./email-centre-wiring";
 import { applyWhatsAppGolfRule } from "../shared/whatsapp-golf";
 import { handleWhatsAppPromoMessage, type WhatsAppPromoEnv } from "./whatsapp-promo";
 import {
@@ -77,9 +81,11 @@ import {
   type WhatsAppAddressField,
   type WhatsAppAddressOption,
   type WhatsAppAddressPick,
+  type WhatsAppBenefitsJourney,
   type WhatsAppConversation,
   type WhatsAppJourneyLeg,
   type WhatsAppQuoteDraft,
+  shortNoticeNote,
 } from "../shared/whatsapp-quote-bot";
 import { quoteNeedsScheduleUpFront } from "../shared/owner-pricing-config";
 import { getOwnerPricingSettings } from "./owner-pricing-store";
@@ -144,6 +150,8 @@ import {
 import { buildManageBookingUrl } from "../shared/manage-booking-token";
 import { consumeQuickQuoteCreateQuota, getQuickQuote } from "./quick-quote-store";
 import {
+  WHATSAPP_FOLLOW_UP_MIN_REMAINING_MS,
+  buildWhatsAppFollowUpCardText,
   buildWhatsAppFollowUpText,
   cancelWhatsAppFollowUp,
   deferWhatsAppFollowUp,
@@ -153,7 +161,9 @@ import {
   listDueWhatsAppFollowUps,
   scheduleWhatsAppFollowUp,
   whatsAppFollowUpDelayMs,
+  type WhatsAppFollowUp,
 } from "./whatsapp-follow-up";
+import type { QuickQuoteRecord } from "../shared/quick-quote";
 import { formatUkDate, todayLondonDate } from "../shared/uk-time";
 import { addCalendarDays } from "../shared/quick-quote-parse";
 import {
@@ -166,6 +176,12 @@ import {
 } from "../shared/whatsapp-driver-contact";
 import { OWNER_VEHICLE_PROFILE_KEY } from "../shared/driver-vehicle";
 import { WHATSAPP_BRAND_HEADER_URL } from "./whatsapp-templates";
+import {
+  freeCancellationClosedAssistantNote,
+  pickQuotedJourneyFacts,
+  quotedJourneyIncludesBelfastTerminalAccess,
+} from "../shared/quote-benefits";
+import { isTerminalAccessAlwaysIncluded } from "../shared/terminal-access-config";
 import { getDriverVehicleProfile } from "./driver-vehicle-store";
 import { listTrackingJobsForDateRange } from "./tracking-store";
 import { trySendOwnerOperationalEmail, type WorkerEmailEnv } from "./worker-email";
@@ -182,6 +198,10 @@ export type WhatsAppEnv = WhatsAppCloudEnv & WorkerEmailEnv & {
   PROMO_HASH_SECRET?: string;
   /** "false" stops the assistant sending promo codes on request. */
   WHATSAPP_PROMO_ENABLED?: string;
+  /** Quotation picture with a Book now button: unset or "off" (default), "test" (listed numbers only) or "on". */
+  WHATSAPP_QUOTE_CARD?: string;
+  /** Comma-separated numbers that get the picture quotation while WHATSAPP_QUOTE_CARD is "test". */
+  WHATSAPP_QUOTE_CARD_TEST_NUMBERS?: string;
   TRACKING_STORE?: KVNamespace;
   SITE_ORIGIN?: string;
   GOOGLE_PLACES_API_KEY?: string;
@@ -633,7 +653,14 @@ export function whatsAppRunnerName(payload: unknown): string {
   return parsed.messages[0]?.from || parsed.echoes[0]?.to || parsed.failures[0]?.to || "other";
 }
 
-export async function processWhatsAppWebhook(payload: unknown, env: WhatsAppEnv): Promise<void> {
+/** Where the work is running. The reply runner has a long processing allowance; the webhook's own request may not. */
+export type WhatsAppProcessOptions = { insideReplyRunner?: boolean };
+
+export async function processWhatsAppWebhook(
+  payload: unknown,
+  env: WhatsAppEnv,
+  options: WhatsAppProcessOptions = {},
+): Promise<void> {
   const store = env.TRACKING_STORE;
   if (!store) return;
   // Replies can run in the reply runner (its own Worker instance): load the morning start here too.
@@ -646,6 +673,9 @@ export async function processWhatsAppWebhook(payload: unknown, env: WhatsAppEnv)
     await recordVoiceFollowUpStatus(store, { ...update, error: failure?.error }).catch((err) =>
       console.error(JSON.stringify({ event: "voice_followup_status_error", error: err instanceof Error ? err.message : String(err) })),
     );
+    // Google review reminders (staged sequence, off by default): delivered / read / failed for a
+    // reminder it sent. Any other message is ignored. Never throws.
+    await recordReviewWhatsAppStatus(env, update, failure, { emailDeps: emailCentreDeps(env as never) });
   }
 
   for (const failure of failures) {
@@ -667,7 +697,7 @@ export async function processWhatsAppWebhook(payload: unknown, env: WhatsAppEnv)
   }
 
   for (const message of messages) {
-    await handleInboundMessage(message, env, store);
+    await handleInboundMessage(message, env, store, options);
   }
 }
 
@@ -875,6 +905,7 @@ async function handleInboundMessage(
   message: WhatsAppInboundMessage,
   env: WhatsAppEnv,
   store: KVNamespace,
+  options: WhatsAppProcessOptions = {},
 ): Promise<void> {
   if (await store.get(messageKey(message.id))) return;
   await store.put(messageKey(message.id), "1", { expirationTtl: DEDUPE_TTL_SECONDS });
@@ -910,6 +941,16 @@ async function handleInboundMessage(
     { from: "customer", text: message.text || describeNonTextWhatsAppMessage(message.type) },
     message.profileName,
   );
+  // Google review reminders (staged sequence, off by default): STOP ends them with one short
+  // confirmation, and a clear "done" records that a review was left. True only when the
+  // confirmation was sent here, so the same message is not answered twice. Never throws.
+  const freshEnoughToAnswer = !(message.timestamp && Date.now() / 1000 - message.timestamp > MAX_MESSAGE_AGE_SECONDS);
+  if (await handleReviewWhatsAppReply(env, message.from, message.text, { canReply: freshEnoughToAnswer })) {
+    // The confirmation answered it. The existing STOP marker and quote-reminder cancel still apply.
+    await recordWhatsAppOptOutMessage(store, message.from, message.text);
+    await cancelWhatsAppFollowUp(store, message.from);
+    return skip("review reminders stopped for this customer");
+  }
   if (env.WHATSAPP_BOT_ENABLED?.trim().toLowerCase() === "false") return skip("bot disabled");
   if (message.timestamp && Date.now() / 1000 - message.timestamp > MAX_MESSAGE_AGE_SECONDS) {
     return skip("message too old");
@@ -1180,6 +1221,8 @@ async function handleInboundMessage(
   let text = decision.reply;
   let buttons: WhatsAppReplyButton[] | undefined = decision.buttons;
   let quoteBanner = false;
+  /** Set when this reply is a priced quotation that may go as the picture message instead. */
+  let quoteCard: (QuoteCardMessageInput & { bookingUrl: string; picture: boolean }) | undefined;
   // Only set when asking for a journey detail; the quote/discount/handoff paths never carry one.
   let list: WhatsAppReplyList | undefined = decision.list;
 
@@ -1275,7 +1318,8 @@ async function handleInboundMessage(
       conversation.discountOffered = true;
       conversation.lastQuoteUrl = offer.bookingUrl;
       conversation.lastQuoteAmountLabel = offer.amountLabel;
-      text = buildWhatsAppDiscountOfferReply({ ...offer, previousAmountLabel, journey: conversation.draft });
+      // Benefits come from the journey as it was priced, not from the chat draft's own flags.
+      text = buildWhatsAppDiscountOfferReply({ ...offer, previousAmountLabel, journey: offer.journey });
       buttons = WHATSAPP_QUOTED_BUTTONS;
       quoteBanner = true;
       if (followUpDelay) {
@@ -1349,10 +1393,14 @@ async function handleInboundMessage(
             sevenSeater: whatsAppNeedsSevenSeater(leg.draft.passengers, leg.draft.suitcases),
             linkHours: whatsAppQuoteLinkHours(leg.draft),
           })),
+          // Both legs as they were priced: the outward record gives the addresses and direction,
+          // and terminal access is only claimed when it is in the fare of both legs.
           journey: {
-            airportCode: conversation.draft.airportCode ?? null,
-            fromAirport: conversation.draft.fromAirport,
+            ...pickQuotedJourneyFacts(ok[0]!.record.journey),
             returnJourney: true,
+            expressDropOffSelected: undefined,
+            expressDropOffFee: undefined,
+            terminalAccessIncluded: ok.every((p) => quotedJourneyIncludesBelfastTerminalAccess(p.record.journey)),
           },
           requestOnly: availability.requestOnly,
           scheduleChosen: Boolean(conversation.draft.outboundDate && conversation.draft.outboundTime),
@@ -1396,7 +1444,7 @@ async function handleInboundMessage(
           airportCode: pricedJourney.airportCode,
           fromAirport: pricedJourney.fromAirport,
           returnJourney: pricedJourney.returnJourney,
-          selected: false,
+          selected: pricedJourney.terminalAccessIncluded === true,
           feesGbp: pricedJourney.terminalAccessFeesGbp,
         });
         const optionalExpressFeeGbp = express.legs
@@ -1405,11 +1453,8 @@ async function handleInboundMessage(
         text = buildWhatsAppQuoteReply({
           amountLabel: priced.record.quotedAmountLabel,
           bookingUrl: priced.bookingUrl,
-          journey: {
-            airportCode: pricedJourney.airportCode ?? null,
-            fromAirport: pricedJourney.fromAirport,
-            returnJourney: pricedJourney.returnJourney,
-          },
+          // The journey as priced: both addresses, the direction, the pickup time and what the fare contains.
+          journey: pickQuotedJourneyFacts(pricedJourney),
           linkHours: whatsAppQuoteLinkHours(conversation.draft),
           scheduleChosen: Boolean(conversation.draft.outboundDate && conversation.draft.outboundTime),
           sevenSeater: whatsAppNeedsSevenSeater(quoteDraft.passengers, quoteDraft.suitcases),
@@ -1419,6 +1464,18 @@ async function handleInboundMessage(
         });
         buttons = WHATSAPP_QUOTED_BUTTONS;
         quoteBanner = true;
+        if (!availability.requestOnly && whatsAppQuoteCardEnabledFor(env, phone)) {
+          const cardLinkHours = whatsAppQuoteLinkHours(conversation.draft);
+          quoteCard = {
+            amountLabel: priced.record.quotedAmountLabel,
+            journey: pricedJourney,
+            linkHours: cardLinkHours,
+            notes: [shortNoticeNote(cardLinkHours)],
+            bookingUrl: priced.bookingUrl,
+            // The personal picture is drawn only inside the reply runner; elsewhere the brand banner is used.
+            picture: options.insideReplyRunner === true,
+          };
+        }
         logEvent("whatsapp_quote_sent", phone, {
           idSuffix: priced.record.id.slice(-6),
           quotedAmount: priced.record.quotedAmount,
@@ -1462,6 +1519,32 @@ async function handleInboundMessage(
   await store.put(conversationKey(phone), JSON.stringify(conversation), {
     expirationTtl: CONVERSATION_TTL_SECONDS,
   });
+  if (text && quoteCard) {
+    // One quotation, one message: the picture message, or (only when WhatsApp refused it) the ordinary one.
+    const card = await sendWhatsAppQuoteCard(env, phone, { ...quoteCard, staticBannerUrl: WHATSAPP_BRAND_HEADER_URL });
+    logEvent("whatsapp_quote_card", phone, {
+      sent: card.sent,
+      header: card.header,
+      renderMs: card.renderMs,
+      uploadMs: card.uploadMs,
+      pictureBytes: card.pictureBytes,
+      pictureError: card.pictureError,
+      error: card.error,
+    });
+    if (card.sent) {
+      await recordDiag(store, { lastReplyOkAt: nowIso() });
+      await appendWhatsAppChat(store, phone, {
+        from: "assistant",
+        text: `${card.body}\n[${card.header === "picture" ? "Quotation picture" : "Banner"} | Button: Book now]`,
+      });
+      return;
+    }
+    if (!card.safeToFallBack) {
+      // No answer from WhatsApp: it may have arrived, so nothing else is sent.
+      await appendWhatsAppChat(store, phone, { from: "assistant", text: card.body, failed: true });
+      return;
+    }
+  }
   if (text) await reply(env, phone, text, buttons, list, quoteBanner ? WHATSAPP_BRAND_HEADER_URL : undefined);
 }
 
@@ -1478,6 +1561,8 @@ async function createWhatsAppDiscountOffer(
   bookingUrl: string;
   amountLabel: string;
   quoteId: string;
+  /** The discounted journey as priced (for the benefits listed with the offer). */
+  journey: WhatsAppBenefitsJourney;
   optionalExpressFeeLabel: string | null;
   linkHours: number;
 } | null> {
@@ -1504,7 +1589,7 @@ async function createWhatsAppDiscountOffer(
       airportCode: pricedJourney.airportCode,
       fromAirport: pricedJourney.fromAirport,
       returnJourney: pricedJourney.returnJourney,
-      selected: false,
+      selected: pricedJourney.terminalAccessIncluded === true,
       feesGbp: pricedJourney.terminalAccessFeesGbp,
     });
     const expressFee = express.legs.filter((leg) => !leg.selected).reduce((sum, leg) => sum + leg.feeIfSelectedGbp, 0);
@@ -1514,6 +1599,7 @@ async function createWhatsAppDiscountOffer(
       quotedAmount: priced.record.quotedAmount,
     });
     return {
+      journey: pickQuotedJourneyFacts(pricedJourney),
       optionalExpressFeeLabel,
       linkHours: whatsAppQuoteLinkHours(conversation.draft),
       bookingUrl: priced.bookingUrl,
@@ -1560,7 +1646,7 @@ export async function checkWhatsAppAvailability(
       if (!date || !time) continue;
       // Too soon: under the short-notice lead time, or overnight (22:00–07:00) when the owner
       // can't confirm an early short-notice pickup in time. Tell them the real earliest time
-      // at once, with a button for it (11 Dec 2026: Aaron tried 02:10, 02:12, 02:14 first).
+      // at once, with a button for it (a customer once tried three times a few minutes apart first).
       const belowLead = isBelowMinimumShortNoticeLead(date, time, now, settings.minimumShortNoticeLeadHours);
       const overnight =
         leg === "outbound" &&
@@ -1838,6 +1924,18 @@ export async function whatsAppAsksSchedule(store: KVNamespace): Promise<boolean>
   }
 }
 
+/**
+ * The owner's "Always include Belfast airport access charges" switch, so the assistant never says
+ * terminal access is extra while it is in every price (or the other way round). Off if unreadable.
+ */
+async function whatsAppBelfastTerminalAccessIncluded(store: KVNamespace): Promise<boolean> {
+  try {
+    return isTerminalAccessAlwaysIncluded((await getOwnerPricingSettings(store)).terminalAccess);
+  } catch {
+    return false;
+  }
+}
+
 /** The earliest bookable pickup right now, for Claude (undefined if settings can't be read). */
 async function whatsAppEarliestPickupLabel(store: KVNamespace, now = new Date()): Promise<string | undefined> {
   try {
@@ -1885,6 +1983,7 @@ async function decideWithClaude(
       quoteFormAvailable: whatsAppQuoteFormEnabled(env, phone),
       scheduleUpFront,
       earliestPickupLabel: await whatsAppEarliestPickupLabel(store),
+      belfastTerminalAccessIncluded: await whatsAppBelfastTerminalAccessIncluded(store),
     });
     const turn = await claudeLedClient.turn(env, context);
     if (!turn) return null;
@@ -1917,6 +2016,8 @@ async function answerCustomerQuestion(
     const answer = await answerWhatsAppQuestion(env, message, {
       recentChat,
       booking,
+      belfastTerminalAccessIncluded: await whatsAppBelfastTerminalAccessIncluded(store),
+      cancellationNote: freeCancellationClosedAssistantNote(draft),
       journey: collected
         ? {
             collected,
@@ -2042,7 +2143,9 @@ async function replyWithPickupInfo(
   try {
     if (bookingRef) {
       const paid = await getPaidBookingRecordByCustomerReference(store, bookingRef);
-      if (paid) bookings = [paid];
+      // Only for the number the booking was made with: a reference alone must not reveal when and
+      // where someone is being collected (a reference from another phone looks like no booking).
+      if (paid && sameCustomerPhone(paid.mobileNumber, phone)) bookings = [paid];
     } else {
       const upcoming = await listUpcomingPaidBookings(store, { pastDays: 1, futureDays: 120, limit: 250 });
       bookings = upcoming.filter((b) => sameCustomerPhone(b.mobileNumber, phone));
@@ -2196,36 +2299,165 @@ export async function isWhatsAppAssistantPaused(store: KVNamespace, rawPhone: st
   return Boolean(phone) && Boolean(await store.get(pausedKey(phone)));
 }
 
+/** A follow-up handed to the customer's reply runner (stored there like a webhook, run by its alarm). */
+export type WhatsAppFollowUpJob = { kind: "whatsapp-follow-up"; record: WhatsAppFollowUp };
+
+export function isWhatsAppFollowUpJob(value: unknown): value is WhatsAppFollowUpJob {
+  const job = value as Partial<WhatsAppFollowUpJob> | null;
+  return job?.kind === "whatsapp-follow-up" && typeof job.record?.phone === "string" && typeof job.record?.quoteId === "string";
+}
+
+/** One reminder per quotation, ever: set just before sending (a second cron pass or runner retry finds it). */
+const followUpSentKey = (quoteId: string) => `whatsapp:followup:sent:${quoteId}`;
+
 /**
- * Cron: one reminder to customers who got a WhatsApp quote but haven't booked,
- * 5 minutes after their last message and inside the 24h service window.
+ * Why this reminder must not go now, or null when it may. Checked when the cron picks it up and
+ * again just before it is sent (the reply runner may run it a little later).
+ */
+async function whatsAppFollowUpBlocked(
+  env: WhatsAppEnv,
+  store: KVNamespace,
+  record: WhatsAppFollowUp,
+  now: Date,
+  options: { checkChat: boolean },
+): Promise<{ reason: string } | { quote: QuickQuoteRecord }> {
+  if (env.WHATSAPP_BOT_ENABLED?.trim().toLowerCase() === "false") return { reason: "bot_off" };
+  if (!whatsAppFollowUpDelayMs(env.WHATSAPP_FOLLOW_UP_MINUTES)) return { reason: "follow_ups_off" };
+  if (!isInsideWhatsAppServiceWindow(record, now)) return { reason: "outside_service_window" };
+  if (await store.get(pausedKey(record.phone))) return { reason: "owner_paused" };
+  if (await store.get(followUpSentKey(record.quoteId))) return { reason: "already_sent" };
+  // A newer quotation has its own reminder: this one is superseded.
+  const current = await getWhatsAppFollowUp(store, record.phone);
+  if (current && current.quoteId !== record.quoteId) return { reason: "superseded" };
+  const quote = await getQuickQuote(store, record.quoteId).catch(() => null);
+  if (!quote) return { reason: "quote_missing" };
+  if (quote.status === "paid" || quote.status === "cancelled" || quote.status === "expired") return { reason: `quote_${quote.status}` };
+  const expires = Date.parse(quote.expiresAt ?? "");
+  if (Number.isFinite(expires) && expires - now.getTime() < WHATSAPP_FOLLOW_UP_MIN_REMAINING_MS) return { reason: "quote_expiring" };
+  if (options.checkChat) {
+    // The customer has written since the reminder was scheduled (a question, "stop", a new quote):
+    // they are talking to us, so the reminder is dropped rather than sent over the conversation.
+    const chat = await getWhatsAppChat(store, record.phone).catch(() => null);
+    const since = Date.parse(record.lastCustomerAt);
+    const spoke = chat?.messages.some((m) => m.from === "customer" && Date.parse(m.at) > since);
+    if (spoke) return { reason: "customer_active" };
+  }
+  return { quote };
+}
+
+/**
+ * Sends one due reminder: the branded quotation message (personal picture, "Book now" button) with
+ * reminder wording, else the text reminder. `picture` is true only inside the reply runner, which has
+ * the processing time to draw it; elsewhere the brand banner is used.
+ */
+export async function sendWhatsAppFollowUpNow(
+  env: WhatsAppEnv,
+  record: WhatsAppFollowUp,
+  options: { picture: boolean; now?: Date },
+): Promise<{ sent: boolean; reason?: string; header?: string }> {
+  const store = env.TRACKING_STORE;
+  const now = options.now ?? new Date();
+  if (!store) return { sent: false, reason: "no_store" };
+  const checked = await whatsAppFollowUpBlocked(env, store, record, now, { checkChat: true });
+  if ("reason" in checked) {
+    logEvent("whatsapp_follow_up_skipped", record.phone, { idSuffix: record.quoteId.slice(-6), reason: checked.reason });
+    return { sent: false, reason: checked.reason };
+  }
+  const quote = checked.quote;
+  // Claimed before sending: never twice, even if the send below fails or the runner retries.
+  await store.put(followUpSentKey(record.quoteId), now.toISOString(), { expirationTtl: 60 * 60 * 24 * 3 });
+  const phone = record.phone;
+  // The stored quotation, exactly as quoted: no re-pricing, the original link, the time it really has left.
+  const words = { journey: quote.journey, expiresAt: quote.expiresAt, now };
+  if (whatsAppQuoteCardEnabledFor(env, phone)) {
+    const card = await sendWhatsAppQuoteCard(env, phone, {
+      amountLabel: record.amountLabel,
+      journey: quote.journey,
+      now,
+      linkHours: 0,
+      bookingUrl: record.bookingUrl,
+      staticBannerUrl: WHATSAPP_BRAND_HEADER_URL,
+      picture: options.picture,
+      messageText: (withPicture) => buildWhatsAppFollowUpCardText(record, words, withPicture),
+    });
+    logEvent("whatsapp_follow_up_card", phone, {
+      sent: card.sent,
+      header: card.header,
+      renderMs: card.renderMs,
+      uploadMs: card.uploadMs,
+      pictureError: card.pictureError,
+      error: card.error,
+    });
+    if (card.sent) {
+      await recordDiag(store, { lastReplyOkAt: nowIso() });
+      await appendWhatsAppChat(store, phone, {
+        from: "assistant",
+        text: `${card.body}\n[Reminder | ${card.header === "picture" ? "Quotation picture" : "Banner"} | Button: Book now]`,
+      });
+      logEvent("whatsapp_follow_up_sent", phone, { idSuffix: record.quoteId.slice(-6), discount: false, header: card.header });
+      return { sent: true, header: card.header };
+    }
+    if (!card.safeToFallBack) {
+      // No answer from WhatsApp: it may have arrived, so nothing else is sent.
+      await appendWhatsAppChat(store, phone, { from: "assistant", text: card.body, failed: true });
+      return { sent: false, reason: "card_unconfirmed" };
+    }
+  }
+  // Picture quotations switched off, or WhatsApp refused the branded message: the text reminder.
+  // No 5% "book now" offer here — the owner stopped discounting customers who simply haven't booked (11 Nov 2026).
+  await reply(env, phone, buildWhatsAppFollowUpText(record, words));
+  logEvent("whatsapp_follow_up_sent", phone, { idSuffix: record.quoteId.slice(-6), discount: false, header: "text" });
+  return { sent: true, header: "text" };
+}
+
+/**
+ * Cron: one reminder to customers who got a WhatsApp quote but haven't booked, an hour after their
+ * last message and inside the 24h service window. The cron only picks reminders up: each one is
+ * handed to that customer's reply runner, which has the processing time to draw the personal picture
+ * (the cron has about 10 ms) and answers that customer one message at a time.
  */
 export async function processWhatsAppFollowUps(
   env: WhatsAppEnv,
   now: Date = new Date(),
-): Promise<{ sent: number; skipped: number }> {
-  const result = { sent: 0, skipped: 0 };
+): Promise<{ sent: number; queued: number; skipped: number }> {
+  const result = { sent: 0, queued: 0, skipped: 0 };
   const store = env.TRACKING_STORE;
   if (!store || !whatsAppCloudConfigured(env) || !whatsAppFollowUpDelayMs(env.WHATSAPP_FOLLOW_UP_MINUTES)) return result;
   if (env.WHATSAPP_BOT_ENABLED?.trim().toLowerCase() === "false") return result;
   for (const phone of await listDueWhatsAppFollowUps(store, now)) {
     const record = await getWhatsAppFollowUp(store, phone);
-    // Claim first: a reminder is sent at most once, even if the send below fails.
+    // Claim first: a reminder is picked up at most once, even if what follows fails.
     await cancelWhatsAppFollowUp(store, phone);
-    if (!record || !isInsideWhatsAppServiceWindow(record, now) || (await store.get(pausedKey(phone)))) {
+    if (!record) {
       result.skipped += 1;
       continue;
     }
-    const quote = await getQuickQuote(store, record.quoteId).catch(() => null);
-    if (!quote || quote.status === "paid" || quote.status === "cancelled" || quote.status === "expired" || Date.parse(quote.expiresAt ?? "") <= now.getTime()) {
+    const checked = await whatsAppFollowUpBlocked(env, store, record, now, { checkChat: false });
+    if ("reason" in checked) {
+      logEvent("whatsapp_follow_up_skipped", phone, { idSuffix: record.quoteId.slice(-6), reason: checked.reason });
       result.skipped += 1;
       continue;
     }
-    // Still not booked after the wait: a plain reminder only. No 5% "book now" offer here —
-    // the owner stopped discounting customers who simply haven't booked yet (11 Nov 2026).
-    await reply(env, phone, buildWhatsAppFollowUpText(record));
-    logEvent("whatsapp_follow_up_sent", phone, { idSuffix: record.quoteId.slice(-6), discount: false });
-    result.sent += 1;
+    if (env.WHATSAPP_REPLY_RUNNER && whatsAppQuoteCardEnabledFor(env, phone)) {
+      try {
+        const runner = env.WHATSAPP_REPLY_RUNNER.get(env.WHATSAPP_REPLY_RUNNER.idFromName(phone));
+        const job: WhatsAppFollowUpJob = { kind: "whatsapp-follow-up", record };
+        const queued = await runner.fetch("https://whatsapp-runner/enqueue", { method: "POST", body: JSON.stringify(job) });
+        if (queued.ok) {
+          logEvent("whatsapp_follow_up_queued", phone, { idSuffix: record.quoteId.slice(-6) });
+          result.queued += 1;
+          continue;
+        }
+      } catch (err) {
+        console.error(
+          JSON.stringify({ event: "whatsapp_follow_up_enqueue_failed", error: err instanceof Error ? err.message : String(err) }),
+        );
+      }
+    }
+    // No runner (or it could not take the job): sent here, with the brand banner instead of the picture.
+    const sent = await sendWhatsAppFollowUpNow(env, record, { picture: false, now });
+    if (sent.sent) result.sent += 1;
+    else result.skipped += 1;
   }
   return result;
 }

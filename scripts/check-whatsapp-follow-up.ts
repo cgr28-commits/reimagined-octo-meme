@@ -107,7 +107,7 @@ async function main() {
   assert.ok(isInsideWhatsAppServiceWindow(record, new Date(t0.getTime() + 20 * HOUR)));
   assert.ok(!isInsideWhatsAppServiceWindow(record, new Date(t0.getTime() + 25 * HOUR)), "never outside the free window");
   const text = buildWhatsAppFollowUpText(record);
-  assert.match(text, /^Hi Sam, just checking in on your quote for Europa Hotel → Belfast International Airport/);
+  assert.match(text, /^Hi Sam, just checking in to see if you would still like to book your journey \(Europa Hotel → Belfast International Airport/);
   assert.match(text, /\*£51\*/);
   assert.match(text, /book-quote\/\?id=abc/);
   const offer = buildWhatsAppFollowUpDiscountText(record, {
@@ -118,7 +118,7 @@ async function main() {
   assert.match(offer, /^Hi Sam, just checking in on your quote for Europa Hotel/);
   assert.match(offer, /happy to book now.*\*5% off\*.*\*£48\.45\* \(was £51\)/s);
   // No journey details passed: the generic (address pickup) waiting line.
-  assert.match(offer, /10 minutes' complimentary waiting at pickup/);
+  assert.match(offer, /10 minutes' complimentary waiting at your pickup address/);
   assert.doesNotMatch(offer, /60 minutes/);
   assert.match(offer, /cancellation up to 24 hours/);
   assert.match(offer, /id=disc/);

@@ -26,32 +26,32 @@ const check = (name: string, fn: () => void) => {
   console.log(`ok - ${name}`);
 };
 const at = (iso: string) => new Date(iso); // December: UK time = UTC
-const aaron = at("2026-12-11T01:08:00Z");
+const lateChat = at("2026-12-04T01:08:00Z");
 
 check("Default is 07:00 — nothing changes until the owner saves a new time", () => {
   assert.equal(ownerMorningStartMinutes(), 7 * 60);
   assert.equal(normalizeOwnerMorningStartTime(undefined), "07:00");
-  assert.equal(earliestWhatsAppPickup(aaron, 1, 12).tripTime, "07:30");
-  assert.deepEqual(earliestOvernightPickup(aaron), { time: "07:30", tomorrow: false });
-  assert.equal(isOvernight(at("2026-12-11T06:59:00Z")), true);
-  assert.equal(isOvernight(at("2026-12-11T07:00:00Z")), false);
+  assert.equal(earliestWhatsAppPickup(lateChat, 1, 12).tripTime, "07:30");
+  assert.deepEqual(earliestOvernightPickup(lateChat), { time: "07:30", tomorrow: false });
+  assert.equal(isOvernight(at("2026-12-04T06:59:00Z")), true);
+  assert.equal(isOvernight(at("2026-12-04T07:00:00Z")), false);
 });
 
 check("06:00 start: earliest overnight-booked pickup becomes 06:30 everywhere", () => {
   setOwnerMorningStart("06:00");
-  assert.equal(earliestWhatsAppPickup(aaron, 1, 12).tripTime, "06:30");
-  assert.deepEqual(earliestOvernightPickup(aaron), { time: "06:30", tomorrow: false });
-  assert.equal(isOvernight(at("2026-12-11T06:00:00Z")), false);
-  assert.equal(isOwnerQuietTime(at("2026-12-11T06:10:00Z")), false);
-  assert.equal(nextApprovalClockStart(aaron).toISOString(), "2026-12-11T06:00:00.000Z");
-  assert.equal(nextOwnerAwakeAt(aaron).toISOString(), "2026-12-11T06:00:00.000Z");
+  assert.equal(earliestWhatsAppPickup(lateChat, 1, 12).tripTime, "06:30");
+  assert.deepEqual(earliestOvernightPickup(lateChat), { time: "06:30", tomorrow: false });
+  assert.equal(isOvernight(at("2026-12-04T06:00:00Z")), false);
+  assert.equal(isOwnerQuietTime(at("2026-12-04T06:10:00Z")), false);
+  assert.equal(nextApprovalClockStart(lateChat).toISOString(), "2026-12-04T06:00:00.000Z");
+  assert.equal(nextOwnerAwakeAt(lateChat).toISOString(), "2026-12-04T06:00:00.000Z");
 });
 
 check("08:15 start (quarter hours work): earliest becomes 08:45", () => {
   setOwnerMorningStart("08:15");
-  assert.equal(earliestWhatsAppPickup(aaron, 1, 12).tripTime, "08:45");
-  assert.equal(isOvernight(at("2026-12-11T08:14:00Z")), true);
-  assert.equal(isOvernight(at("2026-12-11T08:15:00Z")), false);
+  assert.equal(earliestWhatsAppPickup(lateChat, 1, 12).tripTime, "08:45");
+  assert.equal(isOvernight(at("2026-12-04T08:14:00Z")), true);
+  assert.equal(isOvernight(at("2026-12-04T08:15:00Z")), false);
 });
 
 check("Summer time: the start is UK local time (06:00 BST = 05:00 UTC)", () => {
@@ -62,10 +62,10 @@ check("Summer time: the start is UK local time (06:00 BST = 05:00 UTC)", () => {
 
 check("Night start (23:00) and evening quiet start (22:00) are unchanged", () => {
   setOwnerMorningStart("06:00");
-  assert.equal(isOvernight(at("2026-12-11T22:59:00Z")), false);
-  assert.equal(isOvernight(at("2026-12-11T23:00:00Z")), true);
-  assert.equal(isOwnerQuietTime(at("2026-12-11T21:59:00Z")), false);
-  assert.equal(isOwnerQuietTime(at("2026-12-11T22:00:00Z")), true);
+  assert.equal(isOvernight(at("2026-12-04T22:59:00Z")), false);
+  assert.equal(isOvernight(at("2026-12-04T23:00:00Z")), true);
+  assert.equal(isOwnerQuietTime(at("2026-12-04T21:59:00Z")), false);
+  assert.equal(isOwnerQuietTime(at("2026-12-04T22:00:00Z")), true);
 });
 
 check("Only 04:00–11:00 in 15-minute steps is accepted; anything else keeps 07:00", () => {
