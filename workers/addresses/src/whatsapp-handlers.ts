@@ -150,6 +150,8 @@ import {
 import { buildManageBookingUrl } from "../shared/manage-booking-token";
 import { consumeQuickQuoteCreateQuota, getQuickQuote } from "./quick-quote-store";
 import {
+  WHATSAPP_FOLLOW_UP_MIN_REMAINING_MS,
+  buildWhatsAppFollowUpCardText,
   buildWhatsAppFollowUpText,
   cancelWhatsAppFollowUp,
   deferWhatsAppFollowUp,
@@ -159,7 +161,9 @@ import {
   listDueWhatsAppFollowUps,
   scheduleWhatsAppFollowUp,
   whatsAppFollowUpDelayMs,
+  type WhatsAppFollowUp,
 } from "./whatsapp-follow-up";
+import type { QuickQuoteRecord } from "../shared/quick-quote";
 import { formatUkDate, todayLondonDate } from "../shared/uk-time";
 import { addCalendarDays } from "../shared/quick-quote-parse";
 import {
@@ -2295,37 +2299,165 @@ export async function isWhatsAppAssistantPaused(store: KVNamespace, rawPhone: st
   return Boolean(phone) && Boolean(await store.get(pausedKey(phone)));
 }
 
+/** A follow-up handed to the customer's reply runner (stored there like a webhook, run by its alarm). */
+export type WhatsAppFollowUpJob = { kind: "whatsapp-follow-up"; record: WhatsAppFollowUp };
+
+export function isWhatsAppFollowUpJob(value: unknown): value is WhatsAppFollowUpJob {
+  const job = value as Partial<WhatsAppFollowUpJob> | null;
+  return job?.kind === "whatsapp-follow-up" && typeof job.record?.phone === "string" && typeof job.record?.quoteId === "string";
+}
+
+/** One reminder per quotation, ever: set just before sending (a second cron pass or runner retry finds it). */
+const followUpSentKey = (quoteId: string) => `whatsapp:followup:sent:${quoteId}`;
+
 /**
- * Cron: one reminder to customers who got a WhatsApp quote but haven't booked,
- * 5 minutes after their last message and inside the 24h service window.
+ * Why this reminder must not go now, or null when it may. Checked when the cron picks it up and
+ * again just before it is sent (the reply runner may run it a little later).
+ */
+async function whatsAppFollowUpBlocked(
+  env: WhatsAppEnv,
+  store: KVNamespace,
+  record: WhatsAppFollowUp,
+  now: Date,
+  options: { checkChat: boolean },
+): Promise<{ reason: string } | { quote: QuickQuoteRecord }> {
+  if (env.WHATSAPP_BOT_ENABLED?.trim().toLowerCase() === "false") return { reason: "bot_off" };
+  if (!whatsAppFollowUpDelayMs(env.WHATSAPP_FOLLOW_UP_MINUTES)) return { reason: "follow_ups_off" };
+  if (!isInsideWhatsAppServiceWindow(record, now)) return { reason: "outside_service_window" };
+  if (await store.get(pausedKey(record.phone))) return { reason: "owner_paused" };
+  if (await store.get(followUpSentKey(record.quoteId))) return { reason: "already_sent" };
+  // A newer quotation has its own reminder: this one is superseded.
+  const current = await getWhatsAppFollowUp(store, record.phone);
+  if (current && current.quoteId !== record.quoteId) return { reason: "superseded" };
+  const quote = await getQuickQuote(store, record.quoteId).catch(() => null);
+  if (!quote) return { reason: "quote_missing" };
+  if (quote.status === "paid" || quote.status === "cancelled" || quote.status === "expired") return { reason: `quote_${quote.status}` };
+  const expires = Date.parse(quote.expiresAt ?? "");
+  if (Number.isFinite(expires) && expires - now.getTime() < WHATSAPP_FOLLOW_UP_MIN_REMAINING_MS) return { reason: "quote_expiring" };
+  if (options.checkChat) {
+    // The customer has written since the reminder was scheduled (a question, "stop", a new quote):
+    // they are talking to us, so the reminder is dropped rather than sent over the conversation.
+    const chat = await getWhatsAppChat(store, record.phone).catch(() => null);
+    const since = Date.parse(record.lastCustomerAt);
+    const spoke = chat?.messages.some((m) => m.from === "customer" && Date.parse(m.at) > since);
+    if (spoke) return { reason: "customer_active" };
+  }
+  return { quote };
+}
+
+/**
+ * Sends one due reminder: the branded quotation message (personal picture, "Book now" button) with
+ * reminder wording, else the text reminder. `picture` is true only inside the reply runner, which has
+ * the processing time to draw it; elsewhere the brand banner is used.
+ */
+export async function sendWhatsAppFollowUpNow(
+  env: WhatsAppEnv,
+  record: WhatsAppFollowUp,
+  options: { picture: boolean; now?: Date },
+): Promise<{ sent: boolean; reason?: string; header?: string }> {
+  const store = env.TRACKING_STORE;
+  const now = options.now ?? new Date();
+  if (!store) return { sent: false, reason: "no_store" };
+  const checked = await whatsAppFollowUpBlocked(env, store, record, now, { checkChat: true });
+  if ("reason" in checked) {
+    logEvent("whatsapp_follow_up_skipped", record.phone, { idSuffix: record.quoteId.slice(-6), reason: checked.reason });
+    return { sent: false, reason: checked.reason };
+  }
+  const quote = checked.quote;
+  // Claimed before sending: never twice, even if the send below fails or the runner retries.
+  await store.put(followUpSentKey(record.quoteId), now.toISOString(), { expirationTtl: 60 * 60 * 24 * 3 });
+  const phone = record.phone;
+  // The stored quotation, exactly as quoted: no re-pricing, the original link, the time it really has left.
+  const words = { journey: quote.journey, expiresAt: quote.expiresAt, now };
+  if (whatsAppQuoteCardEnabledFor(env, phone)) {
+    const card = await sendWhatsAppQuoteCard(env, phone, {
+      amountLabel: record.amountLabel,
+      journey: quote.journey,
+      now,
+      linkHours: 0,
+      bookingUrl: record.bookingUrl,
+      staticBannerUrl: WHATSAPP_BRAND_HEADER_URL,
+      picture: options.picture,
+      messageText: (withPicture) => buildWhatsAppFollowUpCardText(record, words, withPicture),
+    });
+    logEvent("whatsapp_follow_up_card", phone, {
+      sent: card.sent,
+      header: card.header,
+      renderMs: card.renderMs,
+      uploadMs: card.uploadMs,
+      pictureError: card.pictureError,
+      error: card.error,
+    });
+    if (card.sent) {
+      await recordDiag(store, { lastReplyOkAt: nowIso() });
+      await appendWhatsAppChat(store, phone, {
+        from: "assistant",
+        text: `${card.body}\n[Reminder | ${card.header === "picture" ? "Quotation picture" : "Banner"} | Button: Book now]`,
+      });
+      logEvent("whatsapp_follow_up_sent", phone, { idSuffix: record.quoteId.slice(-6), discount: false, header: card.header });
+      return { sent: true, header: card.header };
+    }
+    if (!card.safeToFallBack) {
+      // No answer from WhatsApp: it may have arrived, so nothing else is sent.
+      await appendWhatsAppChat(store, phone, { from: "assistant", text: card.body, failed: true });
+      return { sent: false, reason: "card_unconfirmed" };
+    }
+  }
+  // Picture quotations switched off, or WhatsApp refused the branded message: the text reminder.
+  // No 5% "book now" offer here — the owner stopped discounting customers who simply haven't booked (11 Nov 2026).
+  await reply(env, phone, buildWhatsAppFollowUpText(record, words));
+  logEvent("whatsapp_follow_up_sent", phone, { idSuffix: record.quoteId.slice(-6), discount: false, header: "text" });
+  return { sent: true, header: "text" };
+}
+
+/**
+ * Cron: one reminder to customers who got a WhatsApp quote but haven't booked, an hour after their
+ * last message and inside the 24h service window. The cron only picks reminders up: each one is
+ * handed to that customer's reply runner, which has the processing time to draw the personal picture
+ * (the cron has about 10 ms) and answers that customer one message at a time.
  */
 export async function processWhatsAppFollowUps(
   env: WhatsAppEnv,
   now: Date = new Date(),
-): Promise<{ sent: number; skipped: number }> {
-  const result = { sent: 0, skipped: 0 };
+): Promise<{ sent: number; queued: number; skipped: number }> {
+  const result = { sent: 0, queued: 0, skipped: 0 };
   const store = env.TRACKING_STORE;
   if (!store || !whatsAppCloudConfigured(env) || !whatsAppFollowUpDelayMs(env.WHATSAPP_FOLLOW_UP_MINUTES)) return result;
   if (env.WHATSAPP_BOT_ENABLED?.trim().toLowerCase() === "false") return result;
   for (const phone of await listDueWhatsAppFollowUps(store, now)) {
     const record = await getWhatsAppFollowUp(store, phone);
-    // Claim first: a reminder is sent at most once, even if the send below fails.
+    // Claim first: a reminder is picked up at most once, even if what follows fails.
     await cancelWhatsAppFollowUp(store, phone);
-    if (!record || !isInsideWhatsAppServiceWindow(record, now) || (await store.get(pausedKey(phone)))) {
+    if (!record) {
       result.skipped += 1;
       continue;
     }
-    const quote = await getQuickQuote(store, record.quoteId).catch(() => null);
-    if (!quote || quote.status === "paid" || quote.status === "cancelled" || quote.status === "expired" || Date.parse(quote.expiresAt ?? "") <= now.getTime()) {
+    const checked = await whatsAppFollowUpBlocked(env, store, record, now, { checkChat: false });
+    if ("reason" in checked) {
+      logEvent("whatsapp_follow_up_skipped", phone, { idSuffix: record.quoteId.slice(-6), reason: checked.reason });
       result.skipped += 1;
       continue;
     }
-    // Still not booked after the wait: a plain reminder only. No 5% "book now" offer here —
-    // the owner stopped discounting customers who simply haven't booked yet (11 Nov 2026).
-    // The airport inclusions come from the stored quotation itself, so the reminder matches the quote.
-    await reply(env, phone, buildWhatsAppFollowUpText(record, { journey: pickQuotedJourneyFacts(quote.journey), now }));
-    logEvent("whatsapp_follow_up_sent", phone, { idSuffix: record.quoteId.slice(-6), discount: false });
-    result.sent += 1;
+    if (env.WHATSAPP_REPLY_RUNNER && whatsAppQuoteCardEnabledFor(env, phone)) {
+      try {
+        const runner = env.WHATSAPP_REPLY_RUNNER.get(env.WHATSAPP_REPLY_RUNNER.idFromName(phone));
+        const job: WhatsAppFollowUpJob = { kind: "whatsapp-follow-up", record };
+        const queued = await runner.fetch("https://whatsapp-runner/enqueue", { method: "POST", body: JSON.stringify(job) });
+        if (queued.ok) {
+          logEvent("whatsapp_follow_up_queued", phone, { idSuffix: record.quoteId.slice(-6) });
+          result.queued += 1;
+          continue;
+        }
+      } catch (err) {
+        console.error(
+          JSON.stringify({ event: "whatsapp_follow_up_enqueue_failed", error: err instanceof Error ? err.message : String(err) }),
+        );
+      }
+    }
+    // No runner (or it could not take the job): sent here, with the brand banner instead of the picture.
+    const sent = await sendWhatsAppFollowUpNow(env, record, { picture: false, now });
+    if (sent.sent) result.sent += 1;
+    else result.skipped += 1;
   }
   return result;
 }
