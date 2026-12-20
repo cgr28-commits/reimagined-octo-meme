@@ -219,6 +219,19 @@ async function typeInto(frame, selector, value) {
 }
 
 /** A browser whose every request stays on this machine or goes to the staging Worker / Stripe test mode. */
+// Staging's place-details lookup has answered "Address not found" to the test runner since 20 Dec ~19:47 UTC (the live
+// site answers normally). Address lookup is not what this rehearsal tests, so a 404 for one of its own test places is
+// answered with fixed coordinates, and counted.
+const SUGGESTION_LABELS = new Map();
+const PLACE_FALLBACKS = [
+  [/Lisburn/i, 54.5106, -6.0447, "Market Square, Lisburn BT28 1AG, UK"],
+  [/Newry/i, 54.1746, -6.3383, "Hill St, Newry BT34, UK"],
+  [/Belfast International|Aldergrove/i, 54.6575, -6.2158, "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK"],
+  [/Dublin Airport/i, 53.4264, -6.2499, "Dublin Airport, Co. Dublin, Ireland"],
+  [/City Hall/i, 54.5966, -5.9301, "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK"],
+  [/Glengormley/i, 54.6798, -5.952, "Glengormley, Newtownabbey BT36, UK"],
+];
+let placeFallbacksUsed = 0;
 async function newContext(browser, server, device, slowMs = 0) {
   // slowMs: a slow mobile connection — every website and Worker request waits this long first.
   const context = await browser.newContext({ ...device, locale: "en-GB", timezoneId: "Europe/London" });
@@ -254,7 +267,22 @@ async function newContext(browser, server, device, slowMs = 0) {
     try {
       const reply = await workerRequest(request.method(), request.url(), headers, body && body.length ? body : undefined);
       const upstream = { status: reply.status, headers: { get: (name) => (name.toLowerCase() === "content-type" ? reply.contentType || null : null) } };
-      const upstreamText = reply.buffer.toString("utf8");
+      let upstreamText = reply.buffer.toString("utf8");
+      {
+        const u = new URL(request.url());
+        if (u.pathname.endsWith("/addresses") && u.searchParams.get("q") && reply.status === 200) {
+          try { for (const x of JSON.parse(upstreamText).suggestions ?? []) SUGGESTION_LABELS.set(String(x.id), `${x.label ?? ""} ${x.mainText ?? ""}`); } catch { /* ignore */ }
+        }
+        const pid = u.searchParams.get("id");
+        if (u.pathname.endsWith("/addresses") && pid && reply.status === 404) {
+          const label = SUGGESTION_LABELS.get(pid) ?? u.searchParams.get("suggestionName") ?? "";
+          const f = PLACE_FALLBACKS.find(([re]) => re.test(label));
+          if (f) {
+            placeFallbacksUsed++;
+            return route.fulfill({ status: 200, headers: { ...cors, "content-type": "application/json" }, body: JSON.stringify({ address: f[3], formattedAddress: f[3], displayAddress: f[3], placeName: f[3].split(",")[0], placeId: pid, lat: f[1], lng: f[2], countryCode: /Dublin/.test(f[3]) ? "IE" : "GB" }) });
+          }
+        }
+      }
       if (request.method() === "POST" && /\/payments$/.test(new URL(request.url()).pathname)) {
         let j = null;
         try { j = JSON.parse(upstreamText); } catch { j = null; }
@@ -860,7 +888,11 @@ async function main() {
         record(
           "Cancelled bookings let go of their time (every earlier fictional booking now cancelled, against the ledger)",
           stuck.length === 0 ? "PASS" : "FAIL",
-          `cancelled test bookings: ${gone.size}; live ledger entries still under one of them: ${stuck.length}${stuck.length ? " — " + stuck.slice(0, 8).map((r) => `${r.stage} …${String(r.paymentReference).slice(-6)} ${String(r.idempotencyKey ?? "").split(":")[0]} ${r.leg ?? ""}`).join("; ") : ""}`,
+          `cancelled test bookings: ${gone.size}; live ledger entries still under one of them: ${stuck.length}${stuck.length ? " — " + stuck.slice(0, 8).map((r) => {
+            const bk = (again.json?.bookings ?? []).find((b) => String(b.paymentReference) === String(r.paymentReference)) ?? {};
+            const iso = (v) => (v ? String(typeof v === "number" ? new Date(v).toISOString() : v).slice(0, 16) : "?");
+            return `${r.stage} …${String(r.paymentReference).slice(-6)} ${String(r.idempotencyKey ?? "").split(":")[0]} trip ${bk.tripDate ?? "?"} ${bk.tripTime ?? ""}; booking ${bk.status ?? "?"}/${bk.operationalStatus ?? "?"} paid ${iso(bk.createdAt ?? bk.paidAt)} cancelled ${iso(bk.cancelledAt ?? bk.refundedAt ?? bk.updatedAt)} via ${bk.cancellation?.actionKind ?? bk.refundActionKind ?? "?"}; entry made ${iso(r.createdAtMs)} confirmed ${iso(r.confirmedAtMs ?? r.updatedAtMs)} entry ${new Date(r.startMs).toISOString().slice(0, 16)}`;
+          }).join(" | ") : ""}`,
         );
       }
       // Owner-approval requests left open by earlier runs' fictional customers (they sit in the diary as
@@ -1899,6 +1931,7 @@ async function main() {
     server?.server?.close?.();
     const logs = finishedLogs.join("\n");
     const refusals = (logs.match(/\[reservations\] enforce [^\n"\\]{0,200}/g) ?? []).length;
+    record("Test setup: staging address-detail 404s answered with fixed test coordinates in the browser tests", "INFO", String(placeFallbacksUsed));
     record("Worker log: enforcement refusals logged", "INFO", String(refusals));
     const summary = `${results.filter((r) => r.outcome === "PASS").length} PASS, ${results.filter((r) => r.outcome === "FAIL").length} FAIL, ${results.filter((r) => r.outcome === "INFO").length} INFO`;
     console.log(`\n${summary}`);
