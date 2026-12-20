@@ -7,6 +7,7 @@
 import { useEffect, useState } from "react";
 import {
   DEFAULT_SAVE_OUR_DETAILS_SETTINGS,
+  SAVE_OUR_DETAILS_DEFAULT_TEXT,
   SAVE_OUR_DETAILS_BUTTON,
   SAVE_OUR_DETAILS_HEADING,
   SAVE_OUR_DETAILS_TEXT_MAX,
@@ -21,6 +22,16 @@ import {
   type SaveOurDetailsHistoryRow,
   type SaveOurDetailsReport,
 } from "@/lib/whatsapp-centre-api";
+import { CentreCosts, CentreHistory, CentreMessages, CentreSafety } from "@/components/OwnerWhatsAppCentreSections";
+import { fetchCentreOverview, type CentreOverview } from "@/lib/whatsapp-message-centre-api";
+
+type CentreTab = "messages" | "history" | "costs" | "safety";
+const TABS: { id: CentreTab; label: string }[] = [
+  { id: "messages", label: "Messages" },
+  { id: "history", label: "History" },
+  { id: "costs", label: "Costs" },
+  { id: "safety", label: "Safety" },
+];
 
 
 const STATUS: Record<SaveOurDetailsHistoryRow["status"], { label: string; tone: string }> = {
@@ -97,6 +108,23 @@ export default function OwnerWhatsAppMessageCentre({ ownerKey }: { ownerKey: str
   const [busy, setBusy] = useState(false);
   /** A resend messages a real customer: the first tap asks, the second sends. */
   const [confirmId, setConfirmId] = useState("");
+  const [tab, setTab] = useState<CentreTab>("messages");
+  const [overview, setOverview] = useState<CentreOverview | null>(null);
+  const [overviewError, setOverviewError] = useState("");
+
+  async function loadOverview() {
+    try {
+      setOverview(await fetchCentreOverview(ownerKey));
+      setOverviewError("");
+    } catch (error) {
+      setOverviewError(error instanceof Error ? error.message : "Could not load the message list.");
+    }
+  }
+  useEffect(() => {
+    void loadOverview();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ownerKey]);
+  const labels = Object.fromEntries((overview?.messages ?? []).map((m) => [m.name, m.label]));
 
   async function load() {
     try {
@@ -134,8 +162,40 @@ export default function OwnerWhatsAppMessageCentre({ ownerKey }: { ownerKey: str
     <section data-owner-whatsapp-centre className="space-y-4">
       <header className="space-y-1">
         <h2 className="text-lg font-bold text-white">WhatsApp Message Centre</h2>
-        <p className="text-sm text-white/65">Automatic WhatsApp messages to customers, with their own switches.</p>
+        <p className="text-sm text-white/65">Every automatic WhatsApp message: its switch, its wording, how it’s doing and what it costs.</p>
+        {overview ? (
+          <p>
+            <span
+              className="inline-block rounded-full px-3 py-1 text-xs font-bold"
+              style={overview.settings.emergencyStop.on ? { backgroundColor: "#B91C1C", color: "#FFFFFF", WebkitTextFillColor: "#FFFFFF" } : { backgroundColor: "#2FBF4A", color: "#071C38", WebkitTextFillColor: "#071C38" }}
+            >
+              {overview.settings.emergencyStop.on ? "Emergency stop ON: automatic messages are not being sent" : "Automatic messages running"}
+            </span>
+          </p>
+        ) : null}
       </header>
+
+      <div role="tablist" aria-label="WhatsApp Message Centre" className="flex gap-1 overflow-x-auto rounded-xl bg-white/5 p-1">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            type="button"
+            aria-selected={tab === t.id}
+            onClick={() => setTab(t.id)}
+            className={`min-h-11 flex-1 whitespace-nowrap rounded-lg px-3 text-sm font-bold ${tab === t.id ? "bg-[#2FBF4A] text-[#071C38]" : "text-white"}`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      {overviewError ? <p role="alert" className="rounded-xl bg-[#B91C1C] px-3 py-2 text-sm font-semibold text-white">{overviewError}</p> : null}
+      {tab === "messages" && overview ? <CentreMessages ownerKey={ownerKey} overview={overview} reload={loadOverview} /> : null}
+      {tab === "history" ? <CentreHistory ownerKey={ownerKey} labels={labels} /> : null}
+      {tab === "costs" && overview ? <CentreCosts ownerKey={ownerKey} overview={overview} labels={labels} reload={loadOverview} /> : null}
+      {tab === "safety" && overview ? <CentreSafety ownerKey={ownerKey} overview={overview} reload={loadOverview} /> : null}
+      {tab !== "messages" ? null : (
+      <>
 
       <form
         data-save-details
@@ -192,6 +252,15 @@ export default function OwnerWhatsAppMessageCentre({ ownerKey }: { ownerKey: str
           <button type="submit" disabled={!report || busy || !dirty || tooLong || !settings.text.trim()} className="min-h-11 rounded-lg bg-[#2FBF4A] px-4 text-sm font-bold text-[#071C38] disabled:opacity-50">
             Save
           </button>
+          <button
+            type="button"
+            disabled={!report || busy || settings.text === SAVE_OUR_DETAILS_DEFAULT_TEXT}
+            onClick={() => setSettings({ ...settings, text: SAVE_OUR_DETAILS_DEFAULT_TEXT })}
+            className="min-h-11 rounded-lg border border-white/25 px-4 text-sm font-semibold text-white disabled:opacity-50"
+          >
+            Restore default wording
+          </button>
+          {dirty ? <span className="self-center text-xs text-white/65">Preview shows the change; not saved yet</span> : null}
         </div>
 
         <div className="space-y-2 border-t border-white/10 pt-4">
@@ -256,6 +325,8 @@ export default function OwnerWhatsAppMessageCentre({ ownerKey }: { ownerKey: str
           </ul>
         )}
       </div>
+      </>
+      )}
     </section>
   );
 }
