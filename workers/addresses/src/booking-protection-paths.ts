@@ -243,6 +243,27 @@ function lastRefundFlowChangeMs(record: unknown): number {
 }
 
 /**
+ * Whether `copy` is the Driver page's copy of `of` (driver-assignment-handlers.ts, bookingJobFromTracking): when a driver is
+ * emailed for a job paid under a receipt number, the Driver page makes a second paid job from that journey's driver job.
+ * It is told by what the Driver page writes: its id is the reference, it is one-way, it is at the time of one of `of`'s
+ * journeys, and it carries the time its driver job was made (`madeAt`: when the reference's driver jobs were made), which
+ * a booking made any other way never does. An older job sharing the reference (from before references were checked) is
+ * another booking, even for the same customer at the same time (independent review of #1283, rounds 4 to 6).
+ */
+function isDriverPageCopy(copy: BookingJobRecord, of: BookingJobRecord, reference: string, madeAt: ReadonlySet<string>): boolean {
+  if (copy.id !== reference || copy.id === of.id || copy.returnJourney) return false;
+  if (!madeAt.has(String(copy.createdAt ?? "").trim())) return false;
+  const at = `${copy.tripDate} ${copy.tripTime}`;
+  return at === `${of.tripDate} ${of.tripTime}` || Boolean(of.returnJourney && at === `${of.returnDate} ${of.returnTime}`);
+}
+
+/** When the driver jobs on a reference were made (a Driver-page copy carries the time of the one it was made from). */
+async function driverJobsMadeAt(store: KVNamespace, reference: string): Promise<Set<string>> {
+  const legs = await findTrackingJobsByPaymentReference(store, reference);
+  return new Set(legs.map((l) => String(l.createdAt ?? "").trim()).filter(Boolean));
+}
+
+/**
  * Where a Booking job stands after a cancellation through the refund flow (follow-up to #1246, 20 Dec 2026). The refund
  * flow saves a cancelled paid booking record under the job's reference, marks its driver jobs refunded, and leaves the
  * Booking job itself showing "paid".
@@ -255,9 +276,9 @@ function lastRefundFlowChangeMs(record: unknown): number {
  * "cancelled" is deliberately narrow, so a job that still needs its time is never left out:
  *  - the record under the job's OWN reference is cancelled and shows when (a record on another reference, such as an
  *    online booking the job was linked to, never cancels the job);
- *  - the reference belongs to one booking: at most one job on it besides a Driver-page copy (when a driver is emailed for
- *    a job paid under a receipt number, the Driver page makes a second job whose id is that receipt number). Older jobs
- *    sharing a reference ("cash") can't say which one was cancelled, so those stay as before;
+ *  - the reference belongs to one booking: at most one job on it besides the Driver page's copy of that job
+ *    (isDriverPageCopy). Older jobs sharing a reference ("cash", or another job's id) can't say which one was cancelled,
+ *    so those stay as before;
  *  - every job on the reference was last marked paid at or before the cancellation;
  *  - every driver job on the reference is cancelled, with one for each journey: a single journey cancelled through the
  *    refund flow leaves the other journey's driver job running, and that journey keeps its time.
@@ -275,7 +296,10 @@ async function refundFlowState(store: KVNamespace, job: BookingJobRecord, all?: 
   if (!Number.isFinite(cancelledAt)) return null;
   const holders = (all ?? (await listAllBookingJobs(store))).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference);
   if (!holders.some((j) => j.id === job.id)) return null;
-  if (holders.filter((j) => j.id !== reference).length > 1) return null;
+  const named = holders.filter((j) => j.id !== reference);
+  if (named.length > 1) return null;
+  const copy = holders.find((j) => j.id === reference);
+  if (copy && named.length === 1 && !isDriverPageCopy(copy, named[0], reference, await driverJobsMadeAt(store, reference))) return null;
   const paidBefore = (j: BookingJobRecord) => {
     const at = Date.parse(String(j.paidAt ?? ""));
     return Number.isFinite(at) && at <= cancelledAt;
@@ -472,9 +496,10 @@ export async function releaseOldReferenceEntries(
  * A booking cancelled through the refund flow lets go of the time held under its payment reference, but never another
  * booking's (independent review of #1246, 20 Dec 2026). A reference saved before each booking needed its own can be
  * shared by older paid Booking jobs: the entries over their journeys are kept, and only the cancelled booking's are
- * released. A job whose journeys overlap the cancelled booking's is taken to be that booking itself. Never throws: if
- * the Booking jobs can't be read, nothing is released (the time stays held, which can only turn a customer away, and
- * the hourly self-check reports it).
+ * released. A job whose journeys overlap the cancelled booking's is taken to be that booking itself, and so is the Driver
+ * page's copy of that job (follow-up to #1246: a copy made for the return kept the cancelled booking's return held).
+ * Never throws: if the Booking jobs can't be read, nothing is released (the time stays held, which can only turn a
+ * customer away, and the hourly self-check reports it).
  */
 export async function releaseCancelledBookingTime(env: StoreEnv, cancelled: LedgerBooking, why: string, log: Log = defaultLog): Promise<number> {
   const reference = String(cancelled.paymentReference ?? "").trim();
@@ -483,11 +508,13 @@ export async function releaseCancelledBookingTime(env: StoreEnv, cancelled: Ledg
     // Its journeys as booked (the record is cancelled now, so its status is set aside to read them).
     const own = windowsOf({ ...cancelled, paymentReference: reference, status: "confirmed", operationalStatus: "confirmed", cancelled: false } as LedgerBooking);
     const overlaps = (a: { startMs: number; endMs: number }, b: { startMs: number; endMs: number }) => a.startMs < b.endMs && b.startMs < a.endMs;
-    const others = env.TRACKING_STORE
-      ? (await listAllBookingJobs(env.TRACKING_STORE)).filter(
-          (j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference && !windowsOf(bookingJobLedgerBooking(j)).some((w) => own.some((o) => overlaps(w, o))),
-        )
+    const onReference = env.TRACKING_STORE
+      ? (await listAllBookingJobs(env.TRACKING_STORE)).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference)
       : [];
+    const isTheBooking = (j: BookingJobRecord) => windowsOf(bookingJobLedgerBooking(j)).some((w) => own.some((o) => overlaps(w, o)));
+    const theBooking = onReference.filter(isTheBooking);
+    const madeAt = env.TRACKING_STORE && onReference.length > theBooking.length ? await driverJobsMadeAt(env.TRACKING_STORE, reference) : new Set<string>();
+    const others = onReference.filter((j) => !isTheBooking(j) && !theBooking.some((b) => isDriverPageCopy(j, b, reference, madeAt)));
     if (!others.length) return releaseEntriesOfPayment(env, reference, why, log);
     log(`cancelled ${reference}: the reference is also another booking's; its journeys keep their time`);
     return releaseEntriesWithin(env, reference, { keep: others.map((j) => windowsOf(bookingJobLedgerBooking(j))).flat() }, why);
