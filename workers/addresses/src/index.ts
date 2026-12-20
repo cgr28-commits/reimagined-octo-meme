@@ -37,7 +37,7 @@ import {
 import { indexEmptyRunCheckout, indexEmptyRunRequest, retryEmptyRunSourceActions } from "./empty-run-dependents";
 import { decideSmartJourneyCheckout, findSmartJourneyOffer, shownTransferGbp, SJ_OFFER_GONE_MESSAGE, type SjCheckoutDecision } from "./smart-journey-offers";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
-import { attachCheckout, releaseCheckout, reserveForCheckout, withHoldRoadTimes } from "./booking-reservations-wiring";
+import { attachCheckout, attachCheckoutChecked, releaseCheckout, reserveForCheckout, RESERVATION_TAKEN_MESSAGE, withHoldRoadTimes } from "./booking-reservations-wiring";
 import { replaceableCheckoutReferences, supersedeEarlierCheckouts } from "./supersede-checkout";
 import { processFlightWatch } from "./flight-watch-handlers";
 import {
@@ -49,6 +49,7 @@ import {
   cleanSecretValue,
   verifyStripeWebhook,
   isStripeCheckoutId,
+  expireStripeCheckoutSession,
 } from "../shared/stripe-payments";
 import {
   noteShortNoticeHoldAuthorised,
@@ -4638,7 +4639,23 @@ async function handlePaymentRequest(
       if (reservation?.ok) await releaseCheckout(env as never, checkoutReference, "payment page not created");
       throw error;
     }
-    if (reservation?.ok) await attachCheckout(env as never, reservation, checkout.checkoutId, checkoutPayableUntilMs);
+    // The hold is tied to the page. If it was released while the page was being made (time paid for by another booking,
+    // or an owner's journey added over it, closes the unpaid holds there), the page is closed at once and never handed
+    // out, as for a quotation's page (review of #1246): otherwise it could be paid with nothing holding the time. The
+    // customer is told the time is no longer available. Enforced only: watch-only never refuses or closes a page.
+    const pageHeld = reservation?.ok ? await attachCheckoutChecked(env as never, reservation, checkout.checkoutId, checkoutPayableUntilMs) : true;
+    if (!pageHeld && reservation?.ok && reservation.mode === "enforce") {
+      if (isStripeCheckoutId(checkout.checkoutId)) await expireStripeCheckoutSession(checkout.checkoutId).catch(() => undefined);
+      await releaseCheckout(env as never, checkoutReference, "payment page closed: its hold was released while it was made");
+      if (personalQuoteCode && personalQuoteReservationAttemptId) {
+        await clearPersonalQuoteReservation(env.TRACKING_STORE, personalQuoteCode, { attemptId: personalQuoteReservationAttemptId });
+      }
+      return json(
+        smartJourneyCheckout ? { error: SJ_OFFER_GONE_MESSAGE, code: "smart_journey_unavailable" } : { error: RESERVATION_TAKEN_MESSAGE, code: "reservation_unavailable" },
+        409,
+        origin,
+      );
+    }
 
     timing.sumup = performance.now() - sumupStarted;
     const persistenceStarted = performance.now();
