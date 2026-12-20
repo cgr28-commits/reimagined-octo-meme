@@ -322,11 +322,13 @@ async function persistRecord(
   // A cancelled booking holds no time at all under its payment (19 Dec 2026). bookingChanged finds entries by the
   // journeys the record shows; a booking with no paid booking record of its own (a job the owner marked paid in
   // Booking jobs, read back here from one of its driver jobs) can hold time the record doesn't show, such as its
-  // return. Never blocks the cancellation; if it can't be released the time stays held and the self-check says so.
+  // return. Another booking's time under the same reference is kept (independent review of #1246, 20 Dec 2026: older
+  // Booking jobs can share a reference). Never blocks the cancellation; if it can't be released the time stays held
+  // and the self-check says so.
   const cancelledNow = (b: PaidBookingRecord | null | undefined) => Boolean(b && (b.operationalStatus === "cancelled" || b.status === "cancelled"));
   if (cancelledNow(record) && !cancelledNow(existing)) {
-    await import("./booking-reservations-wiring")
-      .then(({ releaseEntriesOfPayment }) => releaseEntriesOfPayment(env as never, record.paymentReference, "booking cancelled"))
+    await import("./booking-protection-paths")
+      .then(({ releaseCancelledBookingTime }) => releaseCancelledBookingTime(env as never, record as never, "booking cancelled"))
       .catch(() => undefined);
   }
   const becameCancelled =

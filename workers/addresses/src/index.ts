@@ -1,3 +1,6 @@
+import { handleOwnerPictureCards } from "./whatsapp-picture-card-settings";
+import { handleOwnerWhatsAppCentre, isWhatsAppCentrePath } from "./whatsapp-message-centre";
+import { handleOwnerSaveOurDetails, processDueSaveOurDetails } from "./save-our-details";
 import { logFlightyFlightEvents } from "./flighty-calendar";
 // Must stay first: disables all outbound requests on the dashboard staging build only.
 import { runSiteWatch } from "./site-watch";
@@ -4642,25 +4645,24 @@ async function handlePaymentRequest(
       if (reservation?.ok) await releaseCheckout(env as never, checkoutReference, "payment page not created");
       throw error;
     }
-    const attached = reservation?.ok ? await attachCheckoutChecked(env as never, reservation, checkout.checkoutId, checkoutPayableUntilMs) : true;
-    if (smartJourneyCheckout && !attached) {
-      // The discounted hold was released while the page was being made (the emergency stop closes unpaid
-      // discounted pages): this page is closed at once and the customer keeps their normal quote (18 Dec 2026).
-      if (isStripeCheckoutId(checkout.checkoutId)) await expireStripeCheckoutSession(checkout.checkoutId).catch(() => undefined);
-      await releaseCheckout(env as never, checkoutReference, "discounted page closed: hold released while it was made");
-      return json({ error: "Sorry, that Smart Journey fare is no longer available. Your normal quote is still available.", code: "smart_journey_unavailable" }, 409, origin);
-    }
     // The hold is tied to the page. If it was released while the page was being made (time paid for by another booking,
     // or an owner's journey added over it, closes the unpaid holds there), the page is closed at once and never handed
     // out, as for a quotation's page (review of #1246): otherwise it could be paid with nothing holding the time. The
     // customer is told the time is no longer available. Enforced only: watch-only never refuses or closes a page.
-    if (!attached && reservation?.ok && reservation.mode === "enforce") {
+    const pageHeld = reservation?.ok ? await attachCheckoutChecked(env as never, reservation, checkout.checkoutId, checkoutPayableUntilMs) : true;
+    // A discounted page is closed in any mode (pilot emergency stop, #1227): the stop must hold even if a discounted
+    // page could ever be made without enforcement.
+    if (!pageHeld && reservation?.ok && (reservation.mode === "enforce" || smartJourneyCheckout)) {
       if (isStripeCheckoutId(checkout.checkoutId)) await expireStripeCheckoutSession(checkout.checkoutId).catch(() => undefined);
-      await releaseCheckout(env as never, checkoutReference, "payment page closed: its hold was released while it was made");
+      await releaseCheckout(env as never, checkoutReference, smartJourneyCheckout ? "discounted page closed: hold released while it was made" : "payment page closed: its hold was released while it was made");
       if (personalQuoteCode && personalQuoteReservationAttemptId) {
         await clearPersonalQuoteReservation(env.TRACKING_STORE, personalQuoteCode, { attemptId: personalQuoteReservationAttemptId });
       }
-      return json({ error: RESERVATION_TAKEN_MESSAGE, code: "reservation_unavailable" }, 409, origin);
+      return json(
+        smartJourneyCheckout ? { error: SJ_OFFER_GONE_MESSAGE, code: "smart_journey_unavailable" } : { error: RESERVATION_TAKEN_MESSAGE, code: "reservation_unavailable" },
+        409,
+        origin,
+      );
     }
 
     timing.sumup = performance.now() - sumupStarted;
@@ -5986,6 +5988,45 @@ export default {
       url.pathname === "/api/owner/tap-metrics"
     ) {
       return handleTapPublicRequest(request, env, origin);
+    }
+    // WhatsApp Message Centre → "Save our details" (owner key only): settings, history, test, resend.
+    if (
+      url.pathname === "/owner/whatsapp-centre/save-details" ||
+      url.pathname === "/api/owner/whatsapp-centre/save-details" ||
+      url.pathname === "/owner/whatsapp-centre/save-details/test" ||
+      url.pathname === "/api/owner/whatsapp-centre/save-details/test" ||
+      url.pathname === "/owner/whatsapp-centre/save-details/resend" ||
+      url.pathname === "/api/owner/whatsapp-centre/save-details/resend"
+    ) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
+      const res = await handleOwnerSaveOurDetails(request, env as never, url.pathname);
+      const headers = new Headers(res.headers);
+      for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
+      return new Response(res.body, { status: res.status, headers });
+    }
+    // WhatsApp Message Centre: switches, emergency stop, history, costs, owner test, manual retry (owner key only).
+    if (isWhatsAppCentrePath(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
+      const res = await handleOwnerWhatsAppCentre(request, env as never, url.pathname);
+      const headers = new Headers(res.headers);
+      for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
+      return new Response(res.body, { status: res.status, headers });
+    }
+    // WhatsApp Message Centre → personalised picture cards switch and preview (owner key only).
+    if (
+      url.pathname === "/owner/whatsapp-centre/picture-cards" ||
+      url.pathname === "/api/owner/whatsapp-centre/picture-cards" ||
+      url.pathname === "/owner/whatsapp-centre/picture-cards/preview" ||
+      url.pathname === "/api/owner/whatsapp-centre/picture-cards/preview"
+    ) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
+      const res = await handleOwnerPictureCards(request, env as never, url.pathname);
+      const headers = new Headers(res.headers);
+      for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
+      return new Response(res.body, { status: res.status, headers });
     }
     // Guest Wi-Fi controlled test email (owner key only): to the business mailbox only, marked Test.
     if (url.pathname === "/owner/tap-wifi/test-email" || url.pathname === "/api/owner/tap-wifi/test-email") {
@@ -7986,6 +8027,10 @@ export default {
       ctx.waitUntil(processDueReviewStages(env, new Date(event.scheduledTime), { emailDeps: emailCentreDeps(env) }).then(result => {
         if (result.checked || result.stopped) console.log("Review sequence cron", JSON.stringify(result));
       }).catch(error => console.error("Review sequence cron failed", error)));
+      // "Save our details" (off by default): due messages whose customer has an open 24-hour window.
+      ctx.waitUntil(processDueSaveOurDetails(env as never, new Date(event.scheduledTime)).then(result => {
+        if (result.sent || result.failed || result.dropped) console.log("Save our details cron", JSON.stringify(result));
+      }).catch(error => console.error("Save our details cron failed", error)));
       ctx.waitUntil(processWhatsAppFollowUps(env, new Date(event.scheduledTime)).then(result => {
         if (result.sent) console.log("WhatsApp follow-up cron", JSON.stringify(result));
       }).catch(error => console.error("WhatsApp follow-up cron failed", error)));

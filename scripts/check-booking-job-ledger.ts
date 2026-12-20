@@ -739,6 +739,37 @@ async function main() {
     ok("19. the 'Booking jobs not updated' alert says the new time is reserved only when it was (not in watch-only mode with the ledger down, nor with reservations off)");
   }
 
+  // ── 21. Older jobs sharing one payment reference: cancelling one keeps the other's time ──────────────────────────
+  {
+    const t = setup();
+    // Two jobs paid under the same reference before each booking needed its own (saved as they were then).
+    const a = await t.newJob("10:00");
+    assert.equal((await t.markPaid(a.id, { paymentReference: "CASH-OLD-21" })).status, 200);
+    const b = await t.newJob("15:00");
+    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: "CASH-OLD-21", paidAt: new Date().toISOString() });
+    assert.equal((await activate(t)).status, 200);
+    assert.deepEqual((await pickups(t, "CASH-OLD-21")).map((x) => x[1]).sort(), ["10:00", "15:00"], "both jobs hold their time under the shared reference");
+    // The first job is cancelled through the refund flow, from its own driver job.
+    const leg = (await findTrackingJobsByPaymentReference(t.kv, "CASH-OLD-21")).find((j) => j.tripTime === "10:00")!;
+    const done = await processBookingRefundOrCancel(t.env as never, {
+      paymentReference: "CASH-OLD-21",
+      trackingToken: leg.token,
+      cancelBooking: true,
+      refundFullRemaining: false,
+      actionKind: "cancel_no_refund",
+      reasonCategory: "other",
+      ownerNotes: "Customer cancelled by phone",
+      idempotencyKey: "cancel-shared-21",
+      confirmOwnerKey: OWNER_KEY,
+      initiatedBy: "owner",
+    } as never);
+    assert.equal(done.ok, true, JSON.stringify(done));
+    assert.deepEqual((await pickups(t, "CASH-OLD-21")).map((x) => x[1]), ["15:00"], "only the cancelled job's time is let go");
+    assert.equal(await t.rival("15:00"), false, "the other job's time stays held: a rival is refused");
+    assert.equal(await t.rival("10:00"), true, "the cancelled job's time is free again");
+    ok("21. two older jobs sharing one payment reference: cancelling one through the refund flow keeps the other's time");
+  }
+
   console.log(`\nAll booking-job protection checks passed (${passed}). Fictional jobs; no network.`);
 }
 

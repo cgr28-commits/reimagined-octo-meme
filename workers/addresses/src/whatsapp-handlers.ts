@@ -23,6 +23,7 @@
 import { sendWhatsAppQuoteCard, whatsAppQuoteCardEnabledFor } from "../shared/whatsapp-quote-card-send";
 import type { QuoteCardMessageInput } from "../shared/whatsapp-quote-card";
 import { recordWhatsAppOptOutMessage } from "./tap-wifi-invite";
+import { recordCentreStatus, whatsAppAutomaticMessagesHeld } from "./whatsapp-centre-store";
 import { handleReviewWhatsAppReply, recordReviewWhatsAppStatus } from "./review-sequence";
 import { emailCentreDeps } from "./email-centre-wiring";
 import { applyWhatsAppGolfRule } from "../shared/whatsapp-golf";
@@ -676,6 +677,8 @@ export async function processWhatsAppWebhook(
     // Google review reminders (staged sequence, off by default): delivered / read / failed for a
     // reminder it sent. Any other message is ignored. Never throws.
     await recordReviewWhatsAppStatus(env, update, failure, { emailDeps: emailCentreDeps(env as never) });
+    // WhatsApp Message Centre: delivery status of logged messages and WhatsApp's own pricing. Never throws.
+    await recordCentreStatus(store, update, failure);
   }
 
   for (const failure of failures) {
@@ -2324,6 +2327,7 @@ async function whatsAppFollowUpBlocked(
   if (env.WHATSAPP_BOT_ENABLED?.trim().toLowerCase() === "false") return { reason: "bot_off" };
   if (!whatsAppFollowUpDelayMs(env.WHATSAPP_FOLLOW_UP_MINUTES)) return { reason: "follow_ups_off" };
   if (!isInsideWhatsAppServiceWindow(record, now)) return { reason: "outside_service_window" };
+  if (await whatsAppAutomaticMessagesHeld(env as never)) return { reason: "emergency_stop_or_unknown" };
   if (await store.get(pausedKey(record.phone))) return { reason: "owner_paused" };
   if (await store.get(followUpSentKey(record.quoteId))) return { reason: "already_sent" };
   // A newer quotation has its own reminder: this one is superseded.

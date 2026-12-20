@@ -21,6 +21,7 @@ export type OwnerDashboardToolTab =
   | "enquiries"
   | "tracking"
   | "whatsapp"
+  | "whatsapp-centre"
   | "inbox"
   | "marketing"
   | "google-ads"
@@ -63,6 +64,11 @@ export const OWNER_MORE_DESTINATIONS: {
   { id: "requests", label: "Requests", hint: "Approvals that need a decision, and deposit cash" },
   { id: "enquiries", label: "Enquiries", hint: "Quotes and enquiry jobs" },
   { id: "whatsapp", label: "WhatsApp chats", hint: "What customers asked the WhatsApp assistant and its replies" },
+  {
+    id: "whatsapp-centre",
+    label: "WhatsApp Message Centre",
+    hint: "Automatic WhatsApp messages: Save our details (switch, wording, preview, test, history)",
+  },
   { id: "marketing", label: "Promo Codes & Email Marketing", hint: "10% email codes, redemptions and customers who opted in to marketing" },
   { id: "google-ads", label: "Google Ads", hint: "Ad spend on Money, and the daily booking file Google Ads collects" },
   { id: "tracking", label: "Tracking", hint: "Driver tracking jobs and acceptance" },

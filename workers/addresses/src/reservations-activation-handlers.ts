@@ -79,6 +79,7 @@ export async function handleReservationsActivation(request: Request, env: Env, d
     pending: pending as never,
     stored: (b) => storedBookingJob(store, b as never) as never,
   });
+  // The owner's journeys come from the ledger with their version (#1231), so an older sync can never undo a newer one.
   const journeys = dryRun ? null : await manualJourneysNow(env, now);
   const manual = dryRun ? null : journeys ? await syncManualJourneys(env, journeys.commitments, now.getTime(), undefined, journeys.version) : { claimed: 0, released: 0, clashes: [], notSynced: "the owner's journeys could not be read from the ledger; nothing was changed" };
   return { status: 200, body: { ...report, manualJourneys: manual } };
