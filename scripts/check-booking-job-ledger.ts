@@ -1175,32 +1175,82 @@ async function main() {
     ok("33. a Driver-page copy made for the return journey, then the booking cancelled through the refund flow: no false alert, and nothing is held again");
   }
 
-  // ── 34. Enforced: cancelling a job keeps the time of an older job paid under that job's id as its reference ─────────
+  // ── 34. Enforced: a job paid under another job's id is cancelled; that other job keeps its time, even at the same time ─
   {
     const t = setup();
-    const a = await t.newJob("10:00");
-    assert.equal((await t.markPaid(a.id)).status, 200);
-    const b = await t.newJob("15:00");
-    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: a.id, paidAt: new Date().toISOString() });
+    // C, another customer's one-way trip, paid under its own id.
+    const c = await t.newJob("17:00", { tripDate: DAY(33), customerName: "Casey Example", customerEmail: "casey.customer@example.invalid", mobileNumber: "07700900789" });
+    assert.equal((await t.markPaid(c.id)).status, 200);
+    // B, a return whose return is at C's time, paid under C's id before references were checked, with its own driver jobs.
+    const b = await t.newJob("10:00", { returnJourney: true, returnDate: DAY(33), returnTime: "17:00" });
+    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: c.id, paidAt: new Date().toISOString() });
+    const made = await createTrackingJobFromBooking(t.kv, { ...bookingJobLedgerBooking({ ...b, status: "paid", paymentReference: c.id }), customerName: b.customerName, customerEmail: b.customerEmail, mobileNumber: b.customerMobile } as never, "TMP-34");
+    assert.ok(made);
+    for (const leg of await findTrackingJobsByPaymentReference(t.kv, "TMP-34")) await saveTrackingJob(t.kv, { ...leg, paymentReference: c.id });
     assert.equal((await activate(t)).status, 200);
-    assert.deepEqual((await pickups(t, a.id)).map((x) => x[1]).sort(), ["10:00", "15:00"], "both jobs hold their time under the shared reference");
-    const [leg] = await findTrackingJobsByPaymentReference(t.kv, a.id);
+    const bOut = (await findTrackingJobsByPaymentReference(t.kv, c.id)).find((l) => l.tripDate === D && l.tripTime === "10:00")!;
+    assert.ok(bOut, "B's outward driver job is under C's id");
     const done = await processBookingRefundOrCancel(t.env as never, {
-      paymentReference: a.id,
-      trackingToken: leg.token,
+      paymentReference: c.id,
+      trackingToken: bOut.token,
       cancelBooking: true,
       refundFullRemaining: false,
       actionKind: "cancel_no_refund",
       reasonCategory: "other",
       ownerNotes: "Customer cancelled by phone",
-      idempotencyKey: `cancel-34-${a.id}`,
+      idempotencyKey: `cancel-34-${b.id}`,
       confirmOwnerKey: OWNER_KEY,
       initiatedBy: "owner",
     } as never);
     assert.equal(done.ok, true, JSON.stringify(done));
-    assert.deepEqual((await pickups(t, a.id)).map((x) => x[1]), ["15:00"], "only the cancelled job's time is let go");
-    assert.equal(await t.rival("15:00"), false, "the other job's time stays held: a rival is refused");
-    ok("34. enforced: cancelling a job keeps the time of an older job paid under that job's id as its reference");
+    assert.equal(await t.rival("17:00", DAY(33)), false, "C's time stays held at the cancellation: a rival is refused");
+    assert.equal((await activate(t)).status, 200);
+    assert.equal(await t.rival("17:00", DAY(33)), false, "and after the backfill");
+    ok("34. enforced: a job paid under another job's id is cancelled; that other customer's job isn't taken for a Driver-page copy, even at the same time, and keeps its time");
+  }
+
+  // ── 35. A Driver-page copy made for the outward journey, then the booking cancelled from its return: nothing stays held ──
+  {
+    const t = setup();
+    const job = await t.newJob("10:00", { returnJourney: true, returnDate: DAY(33), returnTime: "17:00" });
+    assert.equal((await t.markPaid(job.id, { paymentReference: "RCPT-35" })).status, 200);
+    const legs = await findTrackingJobsByPaymentReference(t.kv, "RCPT-35");
+    const outbound = legs.find((l) => l.journeyLeg !== "return")!;
+    const back = legs.find((l) => l.journeyLeg === "return")!;
+    const assigned = await handleDriverAssignRequest(
+      new Request("https://worker.example/driver/assign", {
+        method: "POST",
+        headers: { "X-Driver-Key": OWNER_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ token: outbound.token, driverFirstName: "Sam", driverEmail: "driver.sam@example.invalid", driverMobile: "07700900123", driverCarMake: "Skoda", driverCarModel: "Octavia", driverCarColour: "Grey", driverReg: "AB12 CDE", driverPayAmount: "25" }),
+      }),
+      t.env as never,
+      null,
+    );
+    assert.equal(assigned.status, 200, await assigned.clone().text());
+    const copy = await getBookingJob(t.kv, "RCPT-35");
+    assert.deepEqual([copy?.status, copy?.tripDate, copy?.tripTime], ["paid", D, "10:00"], "the Driver page's copy is at the outward time");
+    await new Promise((r) => setTimeout(r, 5));
+    const done = await processBookingRefundOrCancel(t.env as never, {
+      paymentReference: "RCPT-35",
+      trackingToken: back.token,
+      cancelBooking: true,
+      refundFullRemaining: false,
+      actionKind: "cancel_no_refund",
+      reasonCategory: "other",
+      ownerNotes: "Customer cancelled by phone",
+      idempotencyKey: "cancel-35",
+      confirmOwnerKey: OWNER_KEY,
+      initiatedBy: "owner",
+    } as never);
+    assert.equal(done.ok, true, JSON.stringify(done));
+    assert.deepEqual(await t.live("RCPT-35"), [], "nothing stays held under the cancelled booking");
+    assert.equal(await t.rival("10:00"), true, "the outward time is free");
+    await scheduledSmartJourneySelfCheck(t.env as never, new Date());
+    const report = (await lastSelfCheckReport(t.kv))!;
+    assert.deepEqual(report.issues.filter((i) => protectionIssueTypes.has(i.type)), [], `no false alert: ${JSON.stringify(report.issues)}`);
+    assert.equal((await activate(t)).status, 200);
+    assert.deepEqual(await t.live("RCPT-35"), [], "the backfill doesn't hold it again");
+    ok("35. a Driver-page copy made for the outward journey, then the booking cancelled from its return: the copy's time is let go too (no false alert, nothing held again)");
   }
 
   console.log(`\nAll booking-job protection checks passed (${passed}). Fictional jobs; no network.`);

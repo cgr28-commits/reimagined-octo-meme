@@ -245,14 +245,25 @@ function lastRefundFlowChangeMs(record: unknown): number {
 /**
  * Whether `copy` is the Driver page's copy of `of` (driver-assignment-handlers.ts, bookingJobFromTracking): when a driver is
  * emailed for a job paid under a receipt number, the Driver page makes a second paid job whose id is that reference,
- * one-way, at the time of the journey the driver was emailed for. An older job paid under its own id that another job
- * later shared (from before references were checked) is a different trip, so it is not taken for a copy (independent
- * review of #1283, round 4).
+ * one-way, at the time of the journey the driver was emailed for, for the same customer (copied from the driver job). An
+ * older job paid under its own id that another job later shared (from before references were checked) is another
+ * booking, so it is not taken for a copy (independent review of #1283, rounds 4 and 5: not even at the same time).
  */
 function isDriverPageCopy(copy: BookingJobRecord, of: BookingJobRecord, reference: string): boolean {
   if (copy.id !== reference || copy.id === of.id || copy.returnJourney) return false;
   const at = `${copy.tripDate} ${copy.tripTime}`;
-  return at === `${of.tripDate} ${of.tripTime}` || Boolean(of.returnJourney && at === `${of.returnDate} ${of.returnTime}`);
+  const sameTime = at === `${of.tripDate} ${of.tripTime}` || Boolean(of.returnJourney && at === `${of.returnDate} ${of.returnTime}`);
+  return sameTime && sameCustomer(copy, of);
+}
+
+/** The same customer on two jobs: the same mobile number (its digits), or the same name (case and spacing aside). */
+function sameCustomer(a: BookingJobRecord, b: BookingJobRecord): boolean {
+  const mobile = (v: unknown) => String(v ?? "").replace(/\D/g, "").slice(-10);
+  const name = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  const am = mobile(a.customerMobile);
+  if (am.length === 10 && am === mobile(b.customerMobile)) return true;
+  const an = name(a.customerName);
+  return an !== "" && an === name(b.customerName);
 }
 
 /**
