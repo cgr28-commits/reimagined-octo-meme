@@ -1,3 +1,6 @@
+import { handleOwnerPictureCards } from "./whatsapp-picture-card-settings";
+import { handleOwnerWhatsAppCentre, isWhatsAppCentrePath } from "./whatsapp-message-centre";
+import { handleOwnerSaveOurDetails, processDueSaveOurDetails } from "./save-our-details";
 import { logFlightyFlightEvents } from "./flighty-calendar";
 // Must stay first: disables all outbound requests on the dashboard staging build only.
 import { runSiteWatch } from "./site-watch";
@@ -5961,6 +5964,45 @@ export default {
     ) {
       return handleTapPublicRequest(request, env, origin);
     }
+    // WhatsApp Message Centre → "Save our details" (owner key only): settings, history, test, resend.
+    if (
+      url.pathname === "/owner/whatsapp-centre/save-details" ||
+      url.pathname === "/api/owner/whatsapp-centre/save-details" ||
+      url.pathname === "/owner/whatsapp-centre/save-details/test" ||
+      url.pathname === "/api/owner/whatsapp-centre/save-details/test" ||
+      url.pathname === "/owner/whatsapp-centre/save-details/resend" ||
+      url.pathname === "/api/owner/whatsapp-centre/save-details/resend"
+    ) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
+      const res = await handleOwnerSaveOurDetails(request, env as never, url.pathname);
+      const headers = new Headers(res.headers);
+      for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
+      return new Response(res.body, { status: res.status, headers });
+    }
+    // WhatsApp Message Centre: switches, emergency stop, history, costs, owner test, manual retry (owner key only).
+    if (isWhatsAppCentrePath(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
+      const res = await handleOwnerWhatsAppCentre(request, env as never, url.pathname);
+      const headers = new Headers(res.headers);
+      for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
+      return new Response(res.body, { status: res.status, headers });
+    }
+    // WhatsApp Message Centre → personalised picture cards switch and preview (owner key only).
+    if (
+      url.pathname === "/owner/whatsapp-centre/picture-cards" ||
+      url.pathname === "/api/owner/whatsapp-centre/picture-cards" ||
+      url.pathname === "/owner/whatsapp-centre/picture-cards/preview" ||
+      url.pathname === "/api/owner/whatsapp-centre/picture-cards/preview"
+    ) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
+      const res = await handleOwnerPictureCards(request, env as never, url.pathname);
+      const headers = new Headers(res.headers);
+      for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
+      return new Response(res.body, { status: res.status, headers });
+    }
     // Guest Wi-Fi controlled test email (owner key only): to the business mailbox only, marked Test.
     if (url.pathname === "/owner/tap-wifi/test-email" || url.pathname === "/api/owner/tap-wifi/test-email") {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
@@ -7790,7 +7832,12 @@ export default {
     await applyOwnerMorningStart(env.TRACKING_STORE);
     // Shared reservations (Stage 2c): keep manual journeys protected 60 days ahead. Off in production.
     await scheduledManualJourneySync(env as never, new Date());
+    // Reservation recovery (18 Dec 2026): what the ledger missed during an outage (a payment's confirmation, a
+    // booking change, a job going back to the owner) is put right within minutes, even if nobody checks out.
+    // Inert while reservations are off. Never throws.
     const cron = event.cron;
+    // Once per 5 minutes: the hourly :30 trigger fires at the same moment and must not run a second pass.
+    if (cron !== SELF_CHECK_CRON) ctx.waitUntil(import("./booking-reservations-wiring").then((m) => m.scheduledReconcile(env as never)).catch(() => undefined));
     // Smart Journey self-check (read-only; hourly, daily summary at 19:30 UK). Off unless SMART_JOURNEY_SELF_CHECK = "1".
     if (cron === SELF_CHECK_CRON) ctx.waitUntil(scheduledSmartJourneySelfCheck(env as never, new Date(event.scheduledTime)));
     // Social Media Centre: hourly check that the read-only Facebook connection still works, with an owner alert if not.
@@ -7932,6 +7979,10 @@ export default {
       ctx.waitUntil(processDueReviewStages(env, new Date(event.scheduledTime), { emailDeps: emailCentreDeps(env) }).then(result => {
         if (result.checked || result.stopped) console.log("Review sequence cron", JSON.stringify(result));
       }).catch(error => console.error("Review sequence cron failed", error)));
+      // "Save our details" (off by default): due messages whose customer has an open 24-hour window.
+      ctx.waitUntil(processDueSaveOurDetails(env as never, new Date(event.scheduledTime)).then(result => {
+        if (result.sent || result.failed || result.dropped) console.log("Save our details cron", JSON.stringify(result));
+      }).catch(error => console.error("Save our details cron failed", error)));
       ctx.waitUntil(processWhatsAppFollowUps(env, new Date(event.scheduledTime)).then(result => {
         if (result.sent) console.log("WhatsApp follow-up cron", JSON.stringify(result));
       }).catch(error => console.error("WhatsApp follow-up cron failed", error)));

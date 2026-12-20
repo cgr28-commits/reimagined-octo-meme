@@ -209,10 +209,16 @@ async function websiteCommitments(store: KVNamespace, fromYmd: string, toYmd: st
     listOpenShortNoticeBookings(store).catch(() => []),
   ]);
   const assignments = new Map<string, { assignmentStatus?: string; assignedDriverName?: string }>();
+  // A job the owner accepts (or is offered) through his own driver profile stays in HIS diary (18 Dec 2026): it is
+  // his time and his car, so no Smart Journey offer may be built on him being free then. When that can't be
+  // worked out, it stays his too.
+  const { createOwnerDriverCheck, identityOfTrackingJob } = await import("./owner-driver-identity");
+  const ownersOwn = createOwnerDriverCheck(store);
   for (const j of jobs) {
     const ref = j.paymentReference?.trim();
     if (!ref) continue;
-    assignments.set(j.journeyLeg === "return" ? `${ref}:return` : ref, j);
+    const own = j.assignedDriverName?.trim() ? await ownersOwn(identityOfTrackingJob(j)).catch(() => true) : false;
+    assignments.set(j.journeyLeg === "return" ? `${ref}:return` : ref, own ? { assignmentStatus: j.assignmentStatus } : j);
   }
   const out: SjCommitment[] = [];
   for (const b of bookings) {

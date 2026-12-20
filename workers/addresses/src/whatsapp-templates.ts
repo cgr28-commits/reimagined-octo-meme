@@ -40,12 +40,26 @@ import {
 import { formatPartialRegistration } from "../shared/partial-registration";
 import { DEFAULT_GOOGLE_REVIEW_URL } from "../shared/google-business-profile";
 import { appendWhatsAppChat } from "./whatsapp-chat-log";
+import type { MessageContext } from "./whatsapp-message-check";
+import { centreSendDecision, recordCentreSend } from "./whatsapp-centre-store";
+import { centreMessage } from "../shared/whatsapp-message-centre";
+import { isPictureCardKind, pictureCardAllowed } from "../shared/whatsapp-picture-cards";
+import {
+  TEMPLATE_CARD_JOB_KIND,
+  queueTemplateCard,
+  readPictureCardSettings,
+  templateCardClaimValue,
+} from "./whatsapp-template-card-queue";
 
 export type WhatsAppTemplateEnv = WhatsAppCloudEnv & {
   TRACKING_STORE?: KVNamespace;
   /** "false" stops every template message (emails are unaffected). */
   WHATSAPP_TEMPLATES_ENABLED?: string;
   GOOGLE_REVIEW_URL?: string;
+  /** Runs picture-card sends (see whatsapp-template-card-queue.ts). Missing: banner as before. */
+  WHATSAPP_REPLY_RUNNER?: DurableObjectNamespace;
+  /** Verified owner mobile: the only number that gets picture cards in "Owner only" mode. */
+  OWNER_APPROVAL_WHATSAPP?: string;
 };
 
 export type WhatsAppTemplateName =
@@ -701,7 +715,8 @@ async function templateApproved(
 // ---------------------------------------------------------------------------
 
 export type TemplateSendResult =
-  | { sent: true; messageId?: string }
+  /** queued: handed to the picture-card runner, which checks the booking again and sends within seconds. */
+  | { sent: true; messageId?: string; queued?: true }
   | { sent: false; reason: "disabled_or_not_approved" | "no_mobile" | "already_sent" | "no_store" | "send_failed"; error?: string };
 
 export function buildTemplatePayload(
@@ -750,6 +765,11 @@ async function sendTemplate(
     mobile: string | null | undefined;
     bodyParams: string[];
     urlButtonParam?: string;
+    /**
+     * What the message is about and the booking facts its words quote (20 Dec 2026), so a late send
+     * (picture card queue) or an owner's manual resend can check them against the booking again.
+     */
+    context?: MessageContext;
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<TemplateSendResult> {
@@ -764,6 +784,59 @@ async function sendTemplate(
 
   const markerKey = `whatsapp:tpl:${input.name}:${input.jobKey}`;
   if (await store.get(markerKey)) return { sent: false, reason: "already_sent" };
+  // WhatsApp Message Centre: this message's switch and the emergency stop (20 Dec 2026). With no
+  // saved settings every message is on, exactly as before. Owner alerts are not in the Centre.
+  const centre = centreMessage(input.name);
+  if (centre) {
+    const decision = await centreSendDecision(env, input.name, centre.essential);
+    if (!decision.allowed) {
+      console.log(JSON.stringify({ event: "whatsapp_template_held", template: input.name, why: decision.why, phoneSuffix: to.slice(-4) }));
+      return { sent: false, reason: "disabled_or_not_approved" };
+    }
+  }
+
+  // Personalised picture card (owner switch, off by default): claimed, then sent by the runner.
+  if (branded && input.context && isPictureCardKind(input.context.kind) && env.WHATSAPP_REPLY_RUNNER) {
+    const settings = await readPictureCardSettings(store);
+    if (pictureCardAllowed(settings, input.context.kind, to, env.OWNER_APPROVAL_WHATSAPP)) {
+      const claim = crypto.randomUUID();
+      await store.put(markerKey, templateCardClaimValue(claim), { expirationTtl: SENT_MARKER_TTL_SECONDS });
+      const queued = await queueTemplateCard(env.WHATSAPP_REPLY_RUNNER, {
+        kind: TEMPLATE_CARD_JOB_KIND,
+        name: input.name,
+        to,
+        bodyParams: input.bodyParams,
+        urlButtonParam: input.urlButtonParam,
+        markerKey,
+        claim,
+        queuedAt: new Date().toISOString(),
+        source: input.context,
+      });
+      if (queued) {
+        console.log(JSON.stringify({ event: "whatsapp_template_card_queued", template: input.name, phoneSuffix: to.slice(-4) }));
+        return { sent: true, queued: true };
+      }
+      // Not queued: sent here with the banner. The marker no longer holds the claim, so even a job
+      // that did reach the runner sends nothing.
+      await store.put(markerKey, `inline:${new Date().toISOString()}`, { expirationTtl: SENT_MARKER_TTL_SECONDS });
+      const fallback = await postWhatsAppMessage(
+        env,
+        to,
+        buildTemplatePayload(brandedTemplateName(input.name), input.bodyParams, input.urlButtonParam, WHATSAPP_BRAND_HEADER_URL),
+        fetchImpl,
+      );
+      if (!fallback.sent) {
+        if (/^HTTP \d{3}/.test(fallback.error ?? "")) await store.delete(markerKey);
+        console.log(JSON.stringify({ event: "whatsapp_template_failed", template: input.name, phoneSuffix: to.slice(-4), error: fallback.error }));
+        return { sent: false, reason: "send_failed", error: fallback.error };
+      }
+      await store.put(markerKey, new Date().toISOString(), { expirationTtl: SENT_MARKER_TTL_SECONDS });
+      console.log(JSON.stringify({ event: "whatsapp_template_sent", template: input.name, branded, header: "banner", phoneSuffix: to.slice(-4) }));
+      await recordCentreSend(store, { messageId: fallback.messageId, name: input.name, to, body: input.bodyParams, button: input.urlButtonParam, branded, context: input.context });
+      await appendWhatsAppChat(store, to, { from: "assistant", text: templateChatText(input.name, input.bodyParams) });
+      return { sent: true, messageId: fallback.messageId };
+    }
+  }
 
   // Send via the shared Cloud API helper (360dialog or Meta). Marker is written only after
   // a successful accept so intra-send HTTP retries cannot double-notify a customer.
@@ -788,6 +861,7 @@ async function sendTemplate(
   }
   await store.put(markerKey, new Date().toISOString(), { expirationTtl: SENT_MARKER_TTL_SECONDS });
   console.log(JSON.stringify({ event: "whatsapp_template_sent", template: input.name, branded, phoneSuffix: to.slice(-4) }));
+  await recordCentreSend(store, { messageId: result.messageId, name: input.name, to, body: input.bodyParams, button: input.urlButtonParam, branded, context: input.context });
   // In the chat too, so the assistant knows what the customer was sent (e.g. their booking confirmation).
   await appendWhatsAppChat(store, to, { from: "assistant", text: templateChatText(input.name, input.bodyParams) });
   return { sent: true, messageId: result.messageId };
@@ -882,6 +956,11 @@ export function sendBookingConfirmedWhatsApp(
         name: "mat_booking_confirmed",
         jobKey: input.paymentReference,
         mobile: input.mobile,
+        context: {
+          kind: "booking_confirmed",
+          paymentReference: input.paymentReference,
+          facts: { date: input.tripDate, time: input.tripTime, pickup: input.pickupLabel, dropoff: input.dropoffLabel },
+        },
         bodyParams: [
           firstNameOf(input.customerName),
           input.customerReference || input.paymentReference,
@@ -911,6 +990,8 @@ export function sendAddFlightNumberWhatsApp(
     collectionDate?: string | null;
     collectionTime?: string | null;
     manageToken?: string | null;
+    /** Which leg is the airport collection (the way back on some returns). Optional. */
+    collectionLeg?: "outbound" | "return" | null;
   },
   fetchImpl?: typeof fetch,
 ): Promise<TemplateSendResult> {
@@ -921,6 +1002,12 @@ export function sendAddFlightNumberWhatsApp(
         name: "mat_add_flight_number",
         jobKey: input.paymentReference,
         mobile: input.mobile,
+        context: {
+          kind: "add_flight_number",
+          paymentReference: input.paymentReference,
+          journeyLeg: input.collectionLeg ?? null,
+          facts: { date: input.collectionDate, time: input.collectionTime },
+        },
         bodyParams: [
           firstNameOf(input.customerName),
           input.customerReference || input.paymentReference,
@@ -942,7 +1029,13 @@ export function sendDriverOnTheWayWhatsApp(
     // Newest wording first (once Meta has approved it). Not approved yet: the original template.
     const live = await sendTemplate(
       env,
-      { name: "mat_driver_on_the_way_live", jobKey: input.jobKey, mobile: input.mobile, bodyParams: [firstNameOf(input.customerName)] },
+      {
+        name: "mat_driver_on_the_way_live",
+        jobKey: input.jobKey,
+        mobile: input.mobile,
+        bodyParams: [firstNameOf(input.customerName)],
+        context: { kind: "driver_on_the_way", trackingToken: input.jobKey },
+      },
       fetchImpl,
     );
     if (live.sent || live.reason !== "disabled_or_not_approved") return live;
@@ -952,6 +1045,7 @@ export function sendDriverOnTheWayWhatsApp(
         name: "mat_driver_on_the_way",
         jobKey: input.jobKey,
         mobile: input.mobile,
+        context: { kind: "driver_on_the_way", trackingToken: input.jobKey, facts: { pickup: input.pickupLabel, time: input.tripTime } },
         bodyParams: [firstNameOf(input.customerName), input.pickupLabel ?? "", input.tripTime ?? ""],
       },
       fetchImpl,
@@ -973,6 +1067,9 @@ export function sendDriverDetailsWhatsApp(
     carMake?: string | null;
     carModel?: string | null;
     registration?: string | null;
+    /** The booking and leg these driver details are for (never shown as text). */
+    paymentReference?: string | null;
+    journeyLeg?: "outbound" | "return" | null;
   },
   fetchImpl?: typeof fetch,
 ): Promise<TemplateSendResult> {
@@ -986,6 +1083,19 @@ export function sendDriverDetailsWhatsApp(
         name: "mat_driver_details",
         jobKey: input.jobKey,
         mobile: input.mobile,
+        context: {
+          kind: "driver_details",
+          paymentReference: input.paymentReference ?? null,
+          journeyLeg: input.journeyLeg ?? null,
+          facts: { date: input.tripDate, time: input.tripTime },
+          driver: {
+            name: input.driverName,
+            carColour: input.carColour,
+            carMake: input.carMake,
+            carModel: input.carModel,
+            registration: input.registration,
+          },
+        },
         bodyParams: [
           firstNameOf(input.customerName),
           tripWhen(input.tripDate, input.tripTime),
@@ -1011,6 +1121,7 @@ export function sendReviewRequestWhatsApp(
         name: "mat_review_request",
         jobKey: input.jobKey,
         mobile: input.mobile,
+        context: { kind: "review_request" },
         bodyParams: [firstNameOf(input.customerName), shortTripDate(input.tripDate) || "your recent trip"],
       },
       fetchImpl,
@@ -1031,6 +1142,7 @@ export function sendTipRequestWhatsApp(
         name: "mat_tip_request",
         jobKey: input.jobKey,
         mobile: input.mobile,
+        context: { kind: "tip_request" },
         bodyParams: [firstNameOf(input.customerName)],
         urlButtonParam: input.tipToken,
       },
@@ -1060,6 +1172,11 @@ export function sendJourneyReminderWhatsApp(
         name: "mat_journey_reminder",
         jobKey: input.jobKey,
         mobile: input.mobile,
+        context: {
+          kind: "journey_reminder",
+          trackingToken: input.jobKey,
+          facts: { date: input.tripDate, time: input.tripTime, pickup: input.pickupLabel, dropoff: input.dropoffLabel },
+        },
         bodyParams: [
           firstNameOf(input.customerName),
           tripWhen(input.tripDate, input.tripTime),
@@ -1094,6 +1211,7 @@ export function sendAirportPickupWhatsApp(
         name: "mat_airport_pickup",
         jobKey: input.jobKey,
         mobile: input.mobile,
+        context: { kind: "airport_pickup", trackingToken: input.jobKey, facts: { date: input.tripDate, time: input.tripTime } },
         bodyParams: [firstNameOf(input.customerName), tripWhen(input.tripDate, input.tripTime), input.airportName ?? "the airport", input.directions],
         urlButtonParam: input.linkPath,
       },
@@ -1126,6 +1244,7 @@ export function sendDriverArrivedWhatsApp(
           name: "mat_driver_arrived_airport",
           jobKey: input.jobKey,
           mobile: input.mobile,
+          context: { kind: "driver_arrived", trackingToken: input.jobKey },
           bodyParams: [firstNameOf(input.customerName), airport.airportName, airport.directions],
           urlButtonParam: airport.linkPath,
         },
@@ -1140,6 +1259,7 @@ export function sendDriverArrivedWhatsApp(
         name: "mat_driver_arrived",
         jobKey: input.jobKey,
         mobile: input.mobile,
+        context: { kind: "driver_arrived", trackingToken: input.jobKey, facts: { pickup: input.pickupLabel } },
         bodyParams: [firstNameOf(input.customerName), input.pickupLabel ?? "your pickup address"],
       },
       fetchImpl,
@@ -1251,6 +1371,7 @@ export function sendQuoteLinkWhatsApp(
         name: "mat_quote_link",
         jobKey: input.quoteId,
         mobile: input.mobile,
+        context: { kind: "quote_link" },
         bodyParams: [
           firstNameOf(input.customerName) || "there",
           input.journeyLabel,
@@ -1288,6 +1409,7 @@ export function sendWebQuoteLinkWhatsApp(
         name: "mat_web_quote_link",
         jobKey: input.savedQuoteToken,
         mobile: input.mobile,
+        context: { kind: "web_quote_link", savedQuoteToken: input.savedQuoteToken },
         bodyParams: [
           templateParam(input.journeyLabel, 200),
           templateParam(input.whenLabel, 60),
@@ -1346,6 +1468,7 @@ export function sendCallFollowUpWhatsApp(
         name: "mat_call_followup",
         jobKey: `${whatsAppRecipient(input.mobile)}:${input.dayKey}`,
         mobile: input.mobile,
+        context: { kind: "call_followup" },
         bodyParams: [firstNameOf(input.customerName) || "there", input.enquiry],
       },
       fetchImpl,

@@ -432,7 +432,9 @@ const REPLACED_PAGE_CONFLICT = "paid while the same time was already paid (a rep
 function decidePayment(state: LedgerState, input: PaymentInput, target: "processing" | "confirmed", nowMs: number, newId: () => string): { state: LedgerState; result: ConfirmResult } {
   const paymentReference = str(input.paymentReference, 160);
   if (!paymentReference) return { state, result: { ok: false, code: "invalid", message: "A payment reference is required." } };
-  let r = findClaim(state, input);
+  // An entry already recorded for this payment under its fallback key is the same claim (independent review of
+  // #1243): two recoveries running at once must find it rather than each recording another.
+  let r = findClaim(state, input) ?? (input.fallback?.idempotencyKey ? findClaim(state, { idempotencyKey: input.fallback.idempotencyKey }) : null);
 
   if (!r && input.fallback) {
     // A paid booking with no claim: record it so later checks see the time as taken.
