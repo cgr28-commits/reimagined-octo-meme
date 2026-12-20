@@ -831,6 +831,22 @@ async function main() {
         if (r.status === 200) cancelled++;
       }
       record("Housekeeping: earlier runs' fictional staging bookings cancelled", "INFO", `${cancelled} of ${old.length} (listing HTTP ${listed.status})`);
+      // Does a cancellation really let go of the time? Every fictional test booking now cancelled, against the live
+      // entries in the ledger over the next year (reference tails only; fictional data).
+      {
+        await sleep(5000);
+        const again = await api("GET", "/paid-bookings?mode=upcoming&pastDays=0&futureDays=330&limit=250", { owner: true });
+        const isTestB = (b) => /^(Pilot Test|Enforce Test|Watch-only Test|Watch-only Baseline)\b/.test(String(b.customerName ?? ""));
+        const gone = new Set((again.json?.bookings ?? []).filter((b) => isTestB(b) && (b.status === "refunded" || b.operationalStatus === "cancelled" || b.status === "cancelled")).map((b) => String(b.paymentReference)));
+        const live = [];
+        for (let k = 0; k < 330; k += 60) live.push(...((await api("GET", `/owner/reservations?from=${isoDate(k)}&to=${isoDate(Math.min(k + 59, 330))}`, { owner: true })).json?.reservations ?? []));
+        const stuck = live.filter((r) => r.stage !== "released" && r.stage !== "invalidated" && r.endMs > Date.now() && gone.has(String(r.paymentReference)));
+        record(
+          "Cancelled bookings let go of their time (every earlier fictional booking now cancelled, against the ledger)",
+          stuck.length === 0 ? "PASS" : "FAIL",
+          `cancelled test bookings: ${gone.size}; live ledger entries still under one of them: ${stuck.length}${stuck.length ? " — " + stuck.slice(0, 8).map((r) => `${r.stage} …${String(r.paymentReference).slice(-6)} ${String(r.idempotencyKey ?? "").split(":")[0]} ${r.leg ?? ""}`).join("; ") : ""}`,
+        );
+      }
       // Owner-approval requests left open by earlier runs' fictional customers (they sit in the diary as
       // tentative jobs and can leave a test day with no fit). Only test customers' requests are archived.
       const open = await api("GET", "/owner/short-notice", { owner: true });
@@ -868,7 +884,7 @@ async function main() {
       for (const d of [r?.booking?.tripDate, r?.booking?.returnDate]) if (typeof d === "string") busy.add(d);
     }
     const seasonal = (d) => { const md = d.slice(5); return md >= "12-14" || md <= "01-03"; };
-    const free0 = Array.from({ length: 160 }, (_, i) => isoDate(14 + i)).filter((d) => !busy.has(d) && !seasonal(d));
+    const free0 = Array.from({ length: 320 }, (_, i) => isoDate(14 + i)).filter((d) => !busy.has(d) && !seasonal(d));
     // Only days whose owner diary is completely empty (no bookings, requests or journeys of any kind, the day
     // either side included), so nothing left by earlier runs can change a fit.
     // ...and no reservation of any kind in the ledger that day either: an earlier run's unpaid page still holds
