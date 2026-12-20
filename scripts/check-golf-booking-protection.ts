@@ -375,7 +375,7 @@ const baseEnv = {
   RESEND_API_KEY: "re_test_mock",
   GOOGLE_CALENDAR_ID: "owner-calendar@example.com",
   GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON: JSON.stringify({
-    client_email: "calendar@test.iam.gserviceaccount.com",
+    client_email: "alex.example@example.com",
     private_key: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
     token_uri: "https://oauth2.googleapis.com/token",
   }),
@@ -435,7 +435,7 @@ async function quotedRequest(amountGbp = 150, validityHours = 48, extra: Record<
   const date = isoDate(20 + requestCounter);
   const res = await call("/bespoke-quotes/request", {
     category: "event",
-    customerName: "Pat Customer",
+    customerName: "Alex Example",
     customerEmail: `pay${requestCounter}@example.com`,
     customerPhone: "07700 900123",
     pickupAddress: `${requestCounter} High Street, Lisburn BT27 4AA`,
@@ -495,7 +495,7 @@ function severalDays(extra: Record<string, unknown> = {}) {
     golfBags: 4,
     suitcases: 4,
     vehiclePreference: "none",
-    customerName: "Chris Golfer",
+    customerName: "Casey Example",
     customerEmail: `golfer${golfCounter}@example.com`,
     phoneRegion: "US",
     phoneNumber: "(212) 555-0147",

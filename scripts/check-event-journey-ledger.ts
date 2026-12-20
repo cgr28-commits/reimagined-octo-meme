@@ -41,7 +41,7 @@ const ok = (name: string) => {
 const realNow = Date.now();
 const isoDate = (daysAhead: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(realNow + daysAhead * 86_400_000));
 const VENUE = "The SSE Arena, 2 Queens Quay, Belfast BT3 9QQ";
-const HOME = "5 Glen Road, Lisburn BT27 4AA";
+const HOME = "12 Example Street, Lisburn BT28 1AA";
 
 // ── Fakes: KV, Durable Objects ─────────────────────────────────────────────────────────────────────
 const kv = new Map<string, string>();
@@ -302,7 +302,7 @@ function eventBody(day: number, over: Record<string, unknown> = {}): Record<stri
   customerCounter += 1;
   return {
     category: "event",
-    customerName: "Erin Concertgoer",
+    customerName: "Alex Example",
     customerEmail: `event-ledger-${customerCounter}@example.com`,
     customerPhone: "07700 900456",
     pickupAddress: HOME,
