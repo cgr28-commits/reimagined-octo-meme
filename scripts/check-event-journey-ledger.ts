@@ -31,7 +31,7 @@ import { callCoordinator } from "../workers/addresses/src/bespoke-quote-handlers
 import { getPaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { processBookingRefundOrCancel } from "../workers/addresses/src/refund-handlers";
 import { eventJourneyReference } from "../shared/event-journeys";
-import { withHeldRoadTime } from "../workers/addresses/src/event-journeys";
+import { eventLedgerJourneys, withHeldRoadTime } from "../workers/addresses/src/event-journeys";
 import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
 import { readFileSync } from "node:fs";
 import { configureStripe } from "../shared/stripe-payments";
@@ -536,6 +536,13 @@ async function main() {
     assert.equal(minutesOf(withHeldRoadTime(first, 1, 2, pendingBooking)), heldMin("outbound"), "journey 1 likewise");
     assert.equal(withHeldRoadTime({ ...collection, routeDurationMinutes: 30 }, 2, 2, pendingBooking).routeDurationMinutes, 30, "a time the journey already has is never replaced");
     assert.equal(withHeldRoadTime(collection, 3, 3, pendingBooking), collection, "a third journey had no hold of its own: unchanged");
+    // Through the real path: a paid event's saved journey bookings (no road time of their own here) get the
+    // checkout's measured times, journey 1 the outward and the collection the return.
+    const rec = (await detail(a.ref)).request;
+    const plain = await eventLedgerJourneys(KV, rec, a.master);
+    assert.ok(plain.every((j) => !(Number((j.booking as { routeDurationMinutes?: number }).routeDurationMinutes) > 0)), "the saved journey bookings carry no road time (as on staging)");
+    const viaPath = await eventLedgerJourneys(KV, rec, a.master, { routeDurationMinutes: 8, returnRouteDurationMinutes: 9 });
+    assert.deepEqual(viaPath.map((j) => [j.paymentReference, (j.booking as { routeDurationMinutes?: number }).routeDurationMinutes]), [[a.master, 8], [a.child, 9]], "each journey gets the time measured for its own hold");
     // Both places that confirm event journeys pass the checkout's booking.
     assert.match(readFileSync("workers/addresses/src/bespoke-payment.ts", "utf8"), /eventLedgerJourneys\(rawEnv\.TRACKING_STORE, record, done\.paymentReference, pending\.booking\)/);
     assert.match(readFileSync("workers/addresses/src/event-journeys.ts", "utf8"), /eventLedgerJourneys\(store, record, master, pendingCheckout\?\.booking\)/);

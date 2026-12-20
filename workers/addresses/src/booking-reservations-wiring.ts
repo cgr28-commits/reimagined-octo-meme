@@ -659,7 +659,7 @@ export type ChangeSummary = { released: number; reclaimed: number; offersWithdra
  * The owner's phone alert for a clash found outside a payment (a reschedule, or a job coming back
  * to the owner): the same notification a clashing payment sends. Never throws and never blocks.
  */
-export async function alertOwnerOfClash(env: ReservationsEnv, lines: string[], log: Log = defaultLog): Promise<void> {
+export async function alertOwnerOfClash(env: ReservationsEnv, lines: string[], log: Log = defaultLog, title = "Check this booking's time"): Promise<void> {
   if (!lines.length) return;
   if (alertHookForTests) {
     alertHookForTests(lines);
@@ -669,7 +669,7 @@ export async function alertOwnerOfClash(env: ReservationsEnv, lines: string[], l
     const { notifyOwnerPush } = await import("./owner-push");
     await notifyOwnerPush(env as never, {
       category: "bookings",
-      title: "Check this booking's time",
+      title,
       body: lines.join("; ").slice(0, 140),
       url: "/owner/?ui=mobile#bookings",
     });
@@ -1575,7 +1575,7 @@ export function setAlertHookForTests(hook: ((lines: string[]) => void) | undefin
 export async function recoverPending(env: StoreEnv, nowMs = Date.now(), log: Log = defaultLog, opts: { alert?: boolean } = {}): Promise<RecoveryState> {
   // An owner's journey whose protection is still waiting (#1231) counts like a booking waiting to be recovered: while
   // enforced, a payment is refused until it is protected (independent review, 19 Dec 2026).
-  const manual = await manualSyncRecovery(env, nowMs, log);
+  const manual = await manualSyncRecovery(env, nowMs, log, opts.alert === true);
   const state = await recoverBookings(env, nowMs, log, opts);
   if (!manual.ok) return { ...state, done: false };
   return manual.holds.length ? { ...state, holds: [...state.holds, ...manual.holds] } : state;
@@ -1584,15 +1584,16 @@ export async function recoverPending(env: StoreEnv, nowMs = Date.now(), log: Log
 type ManualRetryNote = { since: string; failures: number; alertedAt?: string };
 
 /**
- * The owner's-journeys retry, narrowed like a stuck booking (independent review, 20 Dec 2026). A retry that keeps
+ * The owner's-journeys retry, narrowed like a stuck booking (independent reviews, 20 Dec 2026). A retry that keeps
  * failing used to refuse every payment for up to 14 days with no alert. Now:
- *   - while it is new (under 3 failures or 15 minutes): every payment is refused, as before;
- *   - once stuck: Colin is alerted once, and only the times of his journeys as last saved (the copy, which is updated
- *     after every confirmed change) stay refused; other times can be booked again. If even the copy can't be read,
- *     everything stays refused.
+ *   - while it is new (under 3 failures, or under 15 minutes): every payment is refused, as before;
+ *   - once stuck, and only if the ledger can still be READ: the times of his journeys as the ledger holds them stay
+ *     refused (the ledger's own list, never the KV copy, which can miss a change whose answer was lost); other times
+ *     can be booked again. If the ledger can't be read, everything stays refused.
+ *   - the scheduled pass alerts Colin once when it becomes stuck.
  * Never throws.
  */
-async function manualSyncRecovery(env: StoreEnv, nowMs: number, log: Log): Promise<{ ok: boolean; holds: Array<HeldWindow & { ref: string }> }> {
+async function manualSyncRecovery(env: StoreEnv, nowMs: number, log: Log, alert: boolean): Promise<{ ok: boolean; holds: Array<HeldWindow & { ref: string }> }> {
   if (await retryManualSync(env, nowMs, log)) return { ok: true, holds: [] };
   const store = env.TRACKING_STORE;
   if (!store) return { ok: false, holds: [] };
@@ -1602,33 +1603,38 @@ async function manualSyncRecovery(env: StoreEnv, nowMs: number, log: Log): Promi
     let note: ManualRetryNote;
     try {
       const parsed = JSON.parse(raw) as Partial<ManualRetryNote>;
-      note = { since: String(parsed.since ?? new Date(nowMs).toISOString()), failures: Number(parsed.failures) || 0, ...(parsed.alertedAt ? { alertedAt: String(parsed.alertedAt) } : {}) };
+      note = { since: String(parsed.since ?? ""), failures: Number(parsed.failures) || 0, ...(parsed.alertedAt ? { alertedAt: String(parsed.alertedAt) } : {}) };
     } catch {
-      note = { since: Date.parse(raw) ? raw : new Date(nowMs).toISOString(), failures: 0 }; // older plain timestamp
+      note = { since: raw, failures: 0 }; // older plain timestamp
     }
+    if (!Number.isFinite(Date.parse(note.since))) note.since = new Date(nowMs).toISOString();
     note.failures += 1;
     const stuck = note.failures >= STUCK_AFTER_FAILURES && nowMs - Date.parse(note.since) >= STUCK_AFTER_MS;
-    if (stuck && !note.alertedAt) {
+    const doc = stuck ? await readManualJourneys(env).catch(() => null) : null;
+    const readable = !!doc && doc.fromLedger;
+    if (stuck && alert && !note.alertedAt) {
+      const watchOnly = reservationsMode(env) !== "enforce";
       await alertOwnerOfClash(env as never, [
-        "Your own journeys (owner diary) could not be re-protected after a change: the booking system keeps failing to save them.",
-        "Until it succeeds, only the times of your journeys as last saved are kept free; please check your diary.",
-      ], log).catch(() => undefined);
+        watchOnly
+          ? "Your diary journeys couldn't be re-protected after a change (watch-only: nothing is refused). Please check your diary."
+          : readable
+            ? "Your diary journeys aren't fully protected yet. Customers can't book over them, but please check your diary."
+            : "Your diary journeys can't be checked right now, so online bookings are paused. Please check your diary.",
+      ], log, "Check your diary").catch(() => undefined);
       note.alertedAt = new Date(nowMs).toISOString();
     }
     await store.put(MANUAL_SYNC_RETRY_KEY, JSON.stringify(note), { expirationTtl: 14 * 86_400 }).catch(() => undefined);
-    if (!stuck) return { ok: false, holds: [] };
-    const copy = await journeysCopy(store).catch(() => null);
-    if (!copy) return { ok: false, holds: [] };
+    if (!stuck || !readable || !doc) return { ok: false, holds: [] };
     const { expandManualJourneys, addDays } = await import("../shared/smart-journey-records");
     const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(nowMs));
     const holds: Array<HeldWindow & { ref: string }> = [];
-    for (const c of expandManualJourneys(copy.items, addDays(today, -1), addDays(today, MANUAL_SYNC_DAYS + 1))) {
+    for (const c of expandManualJourneys(doc.items, addDays(today, -1), addDays(today, MANUAL_SYNC_DAYS + 1))) {
       const startMs = parseLondonLocalDateTime(c.date, c.time)?.getTime();
       if (!startMs || startMs < nowMs - 86_400_000) continue;
       const { fromMs, endMs } = manualClaimWindow(c, startMs);
       holds.push({ startMs: fromMs, endMs, ref: `manual:${c.id}` });
     }
-    log(`owner journeys: re-sync stuck (${note.failures} failures since ${note.since}); ${holds.length} journey time(s) kept refused, others bookable`);
+    log(`owner journeys: re-sync stuck (${note.failures} failures since ${note.since}); ${holds.length} journey time(s) kept refused from the ledger's list, others bookable`);
     return { ok: true, holds };
   } catch {
     return { ok: false, holds: [] };
