@@ -35,6 +35,7 @@ import {
   confirmHoldForPayment,
   confirmPaid,
   holdBookingChange,
+  listReservationsForMonitoring,
   markForReconcile,
   protectPaidJourneys,
   reconcileBookingNow,
@@ -44,7 +45,6 @@ import {
   type ReservationsEnv,
   releaseEntriesOfPayment,
 } from "./booking-reservations-wiring";
-import { reservationLedger } from "./booking-reservations-do";
 import { getA2aQuoteByReference } from "./a2a-quote-store";
 import { getBookingJob, listAllBookingJobs } from "./booking-job-store";
 import { getPaidBookingRecord } from "./paid-booking-store";
@@ -446,7 +446,7 @@ export async function repairCancelledBookingTime(env: StoreEnv, nowMs = Date.now
   const out = { checked: 0, released: 0 };
   if (reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS || !env.TRACKING_STORE) return out;
   try {
-    const { reservations } = await reservationLedger(env.BOOKING_RESERVATIONS).list(nowMs - 2 * 86_400_000, nowMs + 400 * 86_400_000);
+    const { reservations } = await listReservationsForMonitoring(env, nowMs - 2 * 86_400_000, nowMs + 400 * 86_400_000);
     const refs = new Set<string>();
     for (const r of reservations as Array<{ stage?: string; endMs?: number; paymentReference?: string | null }>) {
       if ((r.stage === "confirmed" || r.stage === "processing") && Number(r.endMs) > nowMs && r.paymentReference) refs.add(String(r.paymentReference));
