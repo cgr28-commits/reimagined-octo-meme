@@ -65,7 +65,7 @@ console.log("=== side-effect gate: when to mark tracking ===");
 
 console.log("=== simulate refund-test isolation after mark ===");
 {
-  const paymentRef = "TAAA4VFZVLT";
+  const paymentRef = "TAAATEST008";
   const decoyRef = refundTestIsolationDecoyPaymentReference(paymentRef);
   const primary = baseJob({
     token: "tok-primary-test",
@@ -110,7 +110,7 @@ console.log("=== simulate refund-test isolation after mark ===");
 
 console.log("=== reproduce pre-fix symptom (primary never marked) ===");
 {
-  const paymentRef = "TAAA4VFZVLT";
+  const paymentRef = "TAAATEST008";
   const decoyRef = refundTestIsolationDecoyPaymentReference(paymentRef);
   // Old gate: cancelBooking=false && !mark → primary stays without refundedAt
   const oldWouldMark = shouldMarkTrackingJobsOnRefundSideEffects({

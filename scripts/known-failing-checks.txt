@@ -56,7 +56,6 @@ scripts/check-mobile-result-action-browser.cjs | Error [ERR_MODULE_NOT_FOUND]: C
 scripts/check-no-public-from-prices.ts | AssertionError [ERR_ASSERTION]: Forbidden public price marketing: src<path>/page.tsx matches /from\s*£\s*\d+/i @ scripts/check-no-public-from-prices.ts:79
 scripts/check-ots-pricing-daily.ts | exit 1: Summary: # pass / # fail / # error / # skipped
 scripts/check-owner-daily-driver-layout.ts | AssertionError [ERR_ASSERTION]: The input was expected to not match the regular expression <path>/. Input: '"use client";\n' + @ scripts/check-owner-daily-driver-layout.ts:206
-scripts/check-owner-dashboard-today-sections.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /setAwaitingOpen\(true\)/. Input: '"use client";\n' + @ scripts/check-owner-dashboard-today-sections.ts:583
 scripts/check-owner-mobile-ui.ts | AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Driver updates/. Input: '"use client";\n' + @ scripts/check-owner-mobile-ui.ts:82
 scripts/check-owner-name-board-browser.ts | exit 1: }
 scripts/check-payment-confirmation-browser.mjs | Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'playwright' imported from <path>/check-payment-confirmation-browser.mjs

@@ -11,7 +11,7 @@ import {
 
 const now = Date.parse("2026-10-30T18:00:00Z");
 const base = {
-  paymentReference: "TAAA6Z7Q2C3",
+  paymentReference: "TAAATEST007",
   createdAt: "2026-10-20T12:00:35.669Z",
   status: "confirmed",
   amount: 70,
@@ -23,7 +23,7 @@ const row = offlineFeedRowFor(base, now);
 assert.ok(row);
 assert.equal(row.conversionTime, "2026-10-20 12:00:35+0000");
 assert.equal(row.value, 70);
-assert.equal(row.orderId, "TAAA6Z7Q2C3");
+assert.equal(row.orderId, "TAAATEST007");
 
 const variants: Array<[string, Record<string, unknown>]> = [
   ["no click id", { attribution: { utm_source: "google" } }],
@@ -43,7 +43,7 @@ const totalFare = offlineFeedRowFor({ ...base, totalFare: 140, amount: 70 } as t
 assert.equal(totalFare?.value, 140, "Return bookings report the full fare");
 
 const { csv, rows } = buildOfflineFeedCsv(
-  [base, base, { ...base, paymentReference: "TAAA66P3ZVT", attribution: undefined } as typeof base],
+  [base, base, { ...base, paymentReference: "TAAATEST005", attribution: undefined } as typeof base],
   now,
 );
 assert.equal(rows, 1, "Duplicates and bookings without a click are left out");
@@ -55,7 +55,7 @@ assert.equal(
 );
 assert.equal(
   lines[1],
-  `Cj0KCQjwexampleGCLID_abc-123,${OFFLINE_FEED_CONVERSION_NAME},2026-10-20 12:00:35+0000,70.00,GBP,TAAA6Z7Q2C3,Granted,Granted,WEB`,
+  `Cj0KCQjwexampleGCLID_abc-123,${OFFLINE_FEED_CONVERSION_NAME},2026-10-20 12:00:35+0000,70.00,GBP,TAAATEST007,Granted,Granted,WEB`,
 );
 assert.equal(buildOfflineFeedCsv([], now).rows, 0);
 console.log("OK  CSV headers on the first line for Data Manager; zone inside each time");

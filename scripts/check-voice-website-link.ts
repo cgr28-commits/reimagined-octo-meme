@@ -53,7 +53,7 @@ async function main() {
   const env = { TRACKING_STORE: store as unknown as KVNamespace, D360_API_KEY: "k", RESEND_API_KEY: "re_test" };
 
   // WhatsApp to the UK mobile the caller is calling from (fonio wraps fields in parameters).
-  let r = await (await handleVoiceWebsiteLink(req({ parameters: { channel: "whatsapp", mobile: "07700 900321", callerNumber: "+447700900321", pickup: "26 Lockdown Manor, BT67 0LU", dropoff: "Dublin Airport" } }), env, t0)).json();
+  let r = await (await handleVoiceWebsiteLink(req({ parameters: { channel: "whatsapp", mobile: "07700 900321", callerNumber: "+447700900321", pickup: "26 Brookdown Manor, BT67 9ZZ", dropoff: "Dublin Airport" } }), env, t0)).json();
   assert.equal(r.ok, true);
   assert.equal(r.channel, "whatsapp");
   assert.match(r.say, /WhatsApp/);
@@ -61,7 +61,7 @@ async function main() {
   const msg = JSON.stringify(waSent[0]);
   assert.match(msg, /mat_call_followup/);
   assert.match(msg, /447700900321/);
-  assert.match(msg, /Lockdown Manor to Dublin Airport/);
+  assert.match(msg, /Brookdown Manor to Dublin Airport/);
   console.log("OK  WhatsApp website link to caller's UK mobile (approved template, no price needed)");
 
   // The after-call follow-up must not send the same link again.

@@ -230,7 +230,8 @@
     "check:paid-another-way": "tsx scripts/check-paid-another-way.ts",
     "check:refund-status": "tsx scripts/check-refund-status.ts",
     "check:unsuccessful-pickup": "npx tsx scripts/check-unsuccessful-pickup.ts",
-    "check:golf-release": "node scripts/sync-worker-shared.mjs && npm run -s check:golf-ads-isolation && npm run -s check:golf-enquiry && npm run -s check:golf-booking && npm run -s check:golf-manual-payment && npm run -s check:golf-cancel-refund && npm run -s check:email-foundations && npm run -s check:duplicate-quote-autoreply && npx tsx scripts/check-email-stage1-golf-ack.ts && npm run -s check:google-review-branded && npm run -s check:review-duplicates && npm run -s check:review-email-centre && npm run -s check:email-stage2a && npm run -s check:email-centre-relevance && npm run -s check:email-stage2b && npm run -s check:event-ack-journeys && npm run -s check:inbound-ack && npm run -s check:quotation-emails && npm run -s check:quote-reminders && npm run -s check:paid-confirmation && npm run -s check:journey-emails && npm run -s check:airport-collection-email && npm run -s check:cancellation-emails && npm run -s check:booking-update-emails && npm run -s check:transactional-emails && npm run -s check:whatsapp-golf && npm run -s check:bespoke-quote && npm run -s check:bespoke-payment && npm run -s check:bespoke-isolation && npm run -s check:christmas-pricing && npm run -s check:special-date-fares && npx tsx scripts/check-whatsapp-claude-led.ts && npx tsx scripts/check-whatsapp-quote-bot.ts && npx tsx scripts/check-review-request.ts && npx tsx scripts/check-quote-selected-state.ts && npx tsx scripts/check-desktop-quote-layout.ts && npm run -s check:events-release",
+    "check:golf-release": "node scripts/sync-worker-shared.mjs && npm run -s check:golf-ads-isolation && npm run -s check:golf-enquiry && npm run -s check:golf-booking && npm run -s check:golf-manual-payment && npm run -s check:golf-cancel-refund && npm run -s check:email-foundations && npm run -s check:duplicate-quote-autoreply && npx tsx scripts/check-email-stage1-golf-ack.ts && npm run -s check:google-review-branded && npm run -s check:review-duplicates && npm run -s check:review-email-centre && npm run -s check:email-stage2a && npm run -s check:email-centre-relevance && npm run -s check:email-stage2b && npm run -s check:event-ack-journeys && npm run -s check:inbound-ack && npm run -s check:quotation-emails && npm run -s check:quote-reminders && npm run -s check:paid-confirmation && npm run -s check:journey-emails && npm run -s check:airport-collection-email && npm run -s check:cancellation-emails && npm run -s check:booking-update-emails && npm run -s check:transactional-emails && npm run -s check:whatsapp-golf && npm run -s check:bespoke-quote && npm run -s check:bespoke-payment && npm run -s check:bespoke-isolation && npm run -s check:christmas-pricing && npm run -s check:special-date-fares && npx tsx scripts/check-whatsapp-claude-led.ts && npx tsx scripts/check-whatsapp-quote-bot.ts && npx tsx scripts/check-review-request.ts && npx tsx scripts/check-quote-selected-state.ts && npx tsx scripts/check-desktop-quote-layout.ts && npm run -s check:events-release && npm run -s check:review-sequence",
+    "check:review-sequence": "npx tsx scripts/check-review-sequence-rules.ts && npx tsx scripts/check-review-sequence-engine.ts && npx tsx scripts/check-review-sequence-site.ts",
     "check:event-tour-link": "npx tsx scripts/check-event-tour-link.ts",
     "check:event-tours": "npx tsx scripts/check-event-tours.ts",
     "check:event-journeys": "npx tsx scripts/check-event-journeys.ts",
@@ -251,7 +252,11 @@
     "check:journey-durations": "npx tsx scripts/check-journey-durations.ts",
     "check:enforcement-fixes": "tsx scripts/check-enforcement-fixes.ts",
     "check:journey-duration-apply": "tsx scripts/check-journey-duration-apply.ts",
-    "check:reservation-length": "tsx scripts/check-reservation-length.ts"
+    "check:reservation-length": "tsx scripts/check-reservation-length.ts",
+    "prepare": "node scripts/install-git-hooks.mjs",
+    "guard:install": "node scripts/install-git-hooks.mjs",
+    "guard:customer-data": "node scripts/customer-data-guard.mjs --range origin/main",
+    "check:no-customer-data": "npx tsx scripts/check-no-customer-data.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.5.0",

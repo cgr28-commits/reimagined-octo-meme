@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardTerminalAccessFees } from "@/lib/use-dashboard-terminal-access";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import AddressInput from "@/components/AddressInput";
 import FiniteOptionSelect, {
@@ -69,6 +70,7 @@ function parseMoney(value: string): number | null {
 }
 
 export default function OwnerPersonalQuotesPanel({ ownerKey }: OwnerPersonalQuotesPanelProps) {
+  const dashboardTerminalAccess = useDashboardTerminalAccessFees();
   const [quotes, setQuotes] = useState<PersonalQuoteOwnerView[]>([]);
   const [recentCustomers, setRecentCustomers] = useState<PersonalQuoteRecentCustomer[]>([]);
   const [customerSearch, setCustomerSearch] = useState("");
@@ -120,12 +122,13 @@ export default function OwnerPersonalQuotesPanel({ ownerKey }: OwnerPersonalQuot
   const expressSelection = useMemo(
     () =>
       resolveExpressDropOff({
+        feesGbp: dashboardTerminalAccess,
         airportCode: journeyIntent?.airportCode ?? null,
         fromAirport: journeyIntent?.fromAirport ?? false,
         returnJourney: false,
         selected: expressDropOffSelected,
       }),
-    [journeyIntent, expressDropOffSelected],
+    [dashboardTerminalAccess, journeyIntent, expressDropOffSelected],
   );
 
   const expressPersisted = useMemo(
@@ -756,6 +759,7 @@ export default function OwnerPersonalQuotesPanel({ ownerKey }: OwnerPersonalQuot
           <div className="min-w-0 space-y-2 sm:col-span-2">
             <ExpressDropOffSelector
               airportCode={expressSelection.airportCode}
+              feeGbp={expressSelection.legs[0]?.feeIfSelectedGbp}
               service={expressSelection.service ?? "drop-off"}
               allowFreeAlternative={expressSelection.freeAlternativeAvailable}
               selected={expressDropOffSelected}

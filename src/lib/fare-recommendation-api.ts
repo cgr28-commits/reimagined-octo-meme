@@ -33,7 +33,7 @@ export type FareRecommendationView = {
       key: string; label: string; pickup: string; dropoff: string; date: string; time: string; returnDate?: string; returnTime?: string;
       routeMiles: number | null; routeMinutes: number | null; farePerVehicleGbp: number; fareGbp: number;
       lines: Array<{ label: string; value: string }>;
-      legs: Array<{ leg: string; rate: number; normalRate: number; premium: { kind: string; ruleName: string } | null }>;
+      legs: Array<{ leg: string; date: string; time: string; rate: number; normalRate: number; premium: { kind: string; ruleName: string } | null }>;
     }>;
     recommendedFareGbp: number | null;
     incompleteFare: boolean;

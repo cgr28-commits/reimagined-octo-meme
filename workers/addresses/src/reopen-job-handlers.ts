@@ -19,6 +19,7 @@ import {
   deleteUnpaidTipRequest,
 } from "./journey-tip-handlers";
 import { buildReviewRequestSummary } from "./review-request-handlers";
+import { stopReviewSequence } from "./review-sequence";
 import {
   getPaidBookingRecord,
   paidBookingStoreConfigured,
@@ -192,6 +193,9 @@ export async function handleReopenJobRequest(
   if (pay.changed) mutateDriverPayFields(jobToSave, pay.job);
   await saveTrackingJob(store, jobToSave);
   await syncDurableDriverPayFromTracking(store, jobToSave);
+  // Staged Google review sequence: a reopened journey cancels every message still waiting.
+  // No-op (and no storage call) unless the sequence store is bound. Never throws.
+  await stopReviewSequence(env, { journeyToken: job.token }, "journey_reopened");
 
   const paid = await getPaidBookingRecord(store, paymentReference);
   if (paid && reopened.completionTimestamp) {
