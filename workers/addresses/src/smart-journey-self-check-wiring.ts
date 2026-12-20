@@ -71,7 +71,11 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
   // entries being reported as reservations for an unknown payment. Their entries stay on the owner whoever drives
   // them (driver changes are not followed for these jobs), so no accepted driver is looked up for them.
   const day = (offset: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(nowMs + offset * 86_400_000));
-  const paidJobs = await paidBookingJobsForLedger(store, { fromYmd: day(-1), toYmd: day(180) }).catch(() => []);
+  const paidAgain = new Set<string>();
+  const paidJobs = await paidBookingJobsForLedger(store, { fromYmd: day(-1), toYmd: day(180) }, { paidAgain }).catch(() => {
+    paidAgain.clear();
+    return [];
+  });
   const manual: NonNullable<SelfCheckInputs["manual"]> = [];
   for (const c of await manualCommitments(store, new Date(nowMs)).catch(() => [])) {
     const startMs = parseLondonLocalDateTime(c.date, c.time)?.getTime();
@@ -84,21 +88,21 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
     mode: reservationsMode(env),
     expectedMode: String(env.SMART_JOURNEY_EXPECTED_MODE ?? "").trim() || "shadow",
     offers: { enabled: Boolean(switchState.enabled), allowed: offersAllowedHere(env) },
-    bookings: [...withoutRecordsSupersededByJobs(bookings as unknown as SelfCheckBooking[], paidJobs as SelfCheckBooking[]), ...(paidJobs as SelfCheckBooking[])],
+    bookings: [...withoutRecordsPaidAgain(bookings as unknown as SelfCheckBooking[], paidAgain), ...(paidJobs as SelfCheckBooking[])],
     ledger: listed.reservations as never,
     acceptedDrivers,
   };
 }
 
 /**
- * A cancelled or refunded paid record under a reference that a paid Booking job holds now is left out (follow-up to
- * #1246, 20 Dec 2026): the job was paid again after the booking was cancelled through the refund flow, so the time held
- * under that reference is the job's, not the cancelled booking's ("cancelled, but its time is still reserved" was a
- * false alert that invited letting real paid time go). The job itself is checked as any paid booking.
+ * A cancelled or refunded paid record is left out when the Booking job on its reference was marked paid after the record
+ * was last cancelled or refunded (follow-up to #1246, 20 Dec 2026; booking-protection-paths.ts, refundFlowState): the time
+ * held under that reference is the job's, which is checked as any paid booking. Otherwise "cancelled, but its time is
+ * still reserved" was a false alert that invited letting real paid time go. Every other cancelled record is checked as
+ * before, so a cancelled booking's time that is really still held is still reported.
  */
-function withoutRecordsSupersededByJobs(records: SelfCheckBooking[], jobs: SelfCheckBooking[]): SelfCheckBooking[] {
-  const held = new Set(jobs.map((j) => j.paymentReference).filter(Boolean));
-  return records.filter((r) => !(r?.paymentReference && held.has(r.paymentReference) && bookingInactive(r)));
+function withoutRecordsPaidAgain(records: SelfCheckBooking[], paidAgain: Set<string>): SelfCheckBooking[] {
+  return records.filter((r) => !(r?.paymentReference && paidAgain.has(r.paymentReference) && bookingInactive(r)));
 }
 
 /** Called from the Worker's scheduled handler on the hourly trigger. Never throws. */
