@@ -1,6 +1,7 @@
 name: Saved quote booking suppression
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'workers/addresses/src/saved-quote-*.ts'
       - 'workers/addresses/src/paid-booking-store.ts'
@@ -17,6 +18,7 @@ concurrency:
 jobs:
   saved-quote-reminders:
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -76,7 +76,7 @@ export default function CombinedAirportAccessSelector({
               {combinedQuoteExpressTitle(totalFeeGbp, selected)}
             </span>
             <span className={`mt-0.5 block text-xs font-normal ${styles.hint}`}>
-              {combinedQuoteExpressHint(airportCode)}
+              {combinedQuoteExpressHint(airportCode, totalFeeGbp / 2)}
             </span>
           </span>
         </label>

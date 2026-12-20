@@ -162,7 +162,7 @@ const hrefs = (html: string) => [...html.matchAll(/href="([^"]+)"/g)].map((m) =>
 const noWa = (v: string) => v.replace(/https:\/\/wa\.me\/[^"\s<]+/g, "");
 
 const d = (o: Partial<CancellationEmailDetails>): CancellationEmailDetails => ({
-  customerName: "Jordan Ellis", paymentReference: "TAAA6RTCVM2", customerReference: "MAT-9100", refundAmount: "£0.00", refundAmountValue: 0,
+  customerName: "Jordan Ellis", paymentReference: "TAAATEST006", customerReference: "MAT-9100", refundAmount: "£0.00", refundAmountValue: 0,
   originalAmount: "£35.00", originalAmountValue: 35, cumulativeRefunded: "£0.00", remainingPaid: "£35.00", tripLabel: "Airport pickup",
   pickupLabel: "Belfast City Centre", dropoffLabel: "George Best Belfast City Airport", tripDate: "2026-10-06", tripTime: "12:55",
   cancelBooking: true, within24h: true, reasonCategory: "customer_cancelled_under_24h", bookingRemainsActive: false, actionKind: "cancel_no_refund",

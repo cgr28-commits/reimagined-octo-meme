@@ -1,5 +1,6 @@
 "use client";
 
+import { useDashboardTerminalAccessFees } from "@/lib/use-dashboard-terminal-access";
 import { useEffect, useMemo, useRef, useState } from "react";
 import AddressInput from "@/components/AddressInput";
 import { ownerFareBreakdownLines, type OwnerFareBreakdown } from "@/lib/owner-fare-breakdown";
@@ -154,6 +155,7 @@ function resolveJourneyAddresses(
 }
 
 export default function QuickQuoteOwnerClient() {
+  const dashboardTerminalAccess = useDashboardTerminalAccessFees();
   const [ownerKey, setOwnerKey] = useState(() => {
     if (typeof window === "undefined") return "";
     return localStorage.getItem(OWNER_KEY_STORAGE)?.trim() ?? "";
@@ -205,12 +207,14 @@ export default function QuickQuoteOwnerClient() {
   const expressSelection = useMemo(
     () =>
       resolveExpressDropOff({
+        feesGbp: dashboardTerminalAccess,
         airportCode: draft.airportCode || null,
         fromAirport: draft.fromAirport,
         returnJourney: draft.returnJourney,
         selected: expressDropOffSelected,
       }),
     [
+      dashboardTerminalAccess,
       draft.airportCode,
       draft.fromAirport,
       draft.returnJourney,
@@ -316,6 +320,7 @@ export default function QuickQuoteOwnerClient() {
     const composed = composeFareWithExpressDropOff({
       transferFareGbp: discounted.customerFare,
       expressDropOffFeeGbp: resolveExpressDropOff({
+        feesGbp: dashboardTerminalAccess,
         airportCode: draft.airportCode || null,
         fromAirport: draft.fromAirport,
         returnJourney: draft.returnJourney,
@@ -362,6 +367,7 @@ export default function QuickQuoteOwnerClient() {
       const composed = composeFareWithExpressDropOff({
         transferFareGbp: next.customerFare,
         expressDropOffFeeGbp: resolveExpressDropOff({
+          feesGbp: dashboardTerminalAccess,
           airportCode: draft.airportCode || null,
           fromAirport: draft.fromAirport,
           returnJourney: draft.returnJourney,
@@ -711,6 +717,7 @@ export default function QuickQuoteOwnerClient() {
         discountValue,
       );
       const express = resolveExpressDropOff({
+        feesGbp: dashboardTerminalAccess,
         airportCode: airportCode,
         fromAirport,
         returnJourney: draft.returnJourney,
@@ -1477,6 +1484,7 @@ onSelectedChange={(selected) => {
                     discountValue,
                   );
                   const fee = resolveExpressDropOff({
+                    feesGbp: dashboardTerminalAccess,
                     airportCode: draft.airportCode || null,
                     fromAirport: draft.fromAirport,
                     returnJourney: draft.returnJourney,
@@ -1498,6 +1506,7 @@ onSelectedChange={(selected) => {
           ) : expressSelection.eligible && expressSelection.airportCode ? (
             <ExpressDropOffSelector
               airportCode={expressSelection.airportCode as ExpressDropOffAirportCode}
+              feeGbp={expressSelection.legs[0]?.feeIfSelectedGbp}
               service={expressSelection.service ?? "drop-off"}
               allowFreeAlternative={expressSelection.freeAlternativeAvailable}
               selected={expressDropOffSelected}
@@ -1514,6 +1523,7 @@ onSelectedChange={(selected) => {
                     discountValue,
                   );
                   const fee = resolveExpressDropOff({
+                    feesGbp: dashboardTerminalAccess,
                     airportCode: draft.airportCode || null,
                     fromAirport: draft.fromAirport,
                     returnJourney: draft.returnJourney,

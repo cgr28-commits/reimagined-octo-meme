@@ -1,6 +1,6 @@
 import { defaultSpecialDateFares, validateSpecialDateFares, type SpecialDateFare } from "./special-date-fares";
 import type { EventVenuePickup } from "./event-venue-pickups";
-import { DEFAULT_TERMINAL_ACCESS_FEES } from "./terminal-access-config";
+import { DEFAULT_TERMINAL_ACCESS_FEES, type TerminalAccessSettings } from "./terminal-access-config";
 import { defaultMeetGreetEmailSettings, type MeetGreetEmailSettings } from "./meet-greet-upgrade";
 import { validatePostcodeRules, postcodePricingIsEnabled, postcodeRuleApproved, type PostcodePricingRule } from "./postcode-pricing";
 /**
@@ -189,8 +189,8 @@ export type OwnerPricingSettings = {
     surchargeRate: number;
     days: number[];
   };
-  /** Fixed Meet & Greet pickup fees. Missing stored values use the approved defaults. */
-  terminalAccess: { bfsGbp: number; bhdGbp: number };
+  /** Belfast terminal access fees, and whether they are always added (see TerminalAccessSettings). */
+  terminalAccess: TerminalAccessSettings;
   meetGreet: MeetGreetFeesGbp;
   meetGreetEmail?: MeetGreetEmailSettings;
   bankHoliday: {
@@ -693,6 +693,9 @@ export function validateOwnerPricingInput(
     if (amount != null && amount >= 0 && amount <= 100) terminalAccess[key] = Math.round(amount * 100) / 100;
     else reject(errors, `terminalAccess.${key}`, "Terminal access must be between £0.00 and £100.00.");
   }
+  // Owner, 19 Dec 2026: only stored when switched on, so saved settings are unchanged while off.
+  if (terminalRaw.alwaysIncluded === true) terminalAccess.alwaysIncluded = true;
+  else delete terminalAccess.alwaysIncluded;
   let meetGreet = defaultMeetGreetFees();
   if (meetGreetExplicit) {
     const bfsGbp = readRate(meetGreetRaw.bfsGbp, "meetGreet.bfsGbp", errors);
@@ -1041,6 +1044,7 @@ export function describeOwnerPricingValue(path: string, settings: OwnerPricingSe
         .join(", ");
     case "terminalAccess.bfsGbp": return `£${settings.terminalAccess.bfsGbp.toFixed(2)}`;
     case "terminalAccess.bhdGbp": return `£${settings.terminalAccess.bhdGbp.toFixed(2)}`;
+    case "terminalAccess.alwaysIncluded": return settings.terminalAccess.alwaysIncluded === true ? "ON" : "OFF";
     case "meetGreet.bfsGbp":
       return `£${settings.meetGreet.bfsGbp.toFixed(2)}`;
     case "meetGreet.bhdGbp":
@@ -1096,6 +1100,7 @@ const DIFF_PATHS = [
   "meetGreetEmail.DUB",
   "terminalAccess.bfsGbp",
   "terminalAccess.bhdGbp",
+  "terminalAccess.alwaysIncluded",
   "meetGreet.bfsGbp",
   "meetGreet.bhdGbp",
   "meetGreet.dubGbp",
@@ -1145,6 +1150,7 @@ const DIFF_LABELS: Record<(typeof DIFF_PATHS)[number], string> = {
   "meetGreetEmail.DUB": "Dublin Meet & Greet email",
   "terminalAccess.bfsGbp": "Terminal Access Belfast International",
   "terminalAccess.bhdGbp": "Terminal Access Belfast City",
+  "terminalAccess.alwaysIncluded": "Always include Belfast airport access charges",
   "meetGreet.bfsGbp": "Meet & Greet Belfast International",
   "meetGreet.bhdGbp": "Meet & Greet Belfast City",
   "meetGreet.dubGbp": "Meet & Greet Dublin Airport",

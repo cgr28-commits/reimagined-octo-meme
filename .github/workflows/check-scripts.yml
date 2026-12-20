@@ -12,6 +12,7 @@ name: Check scripts (all, in six parts)
 
 "on":
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -26,6 +27,7 @@ jobs:
   checks:
     name: Check scripts ${{ matrix.part }}/6
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -49,6 +51,7 @@ jobs:
   live-settings-report:
     name: Live settings report (not a gate)
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 15
     continue-on-error: true
     steps:

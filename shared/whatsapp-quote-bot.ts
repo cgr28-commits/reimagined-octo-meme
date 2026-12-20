@@ -19,6 +19,12 @@ import {
   type QuickQuoteAirportCode,
 } from "./quick-quote-parse";
 import { QUICK_QUOTE_MINIBUS_MAX_PASSENGERS, QUICK_QUOTE_SALOON_MAX_PASSENGERS } from "./quick-quote";
+import {
+  formatQuoteBenefitLines,
+  quoteBenefitsForQuotedJourney,
+  type QuoteWaitingKind,
+  type QuotedJourneyFacts,
+} from "./quote-benefits";
 import { findKnownPlaces, normaliseForKnownPlaces } from "./belfast-landmarks";
 import { parseLondonLocalDateTime, todayLondonDate } from "./uk-time";
 
@@ -698,7 +704,7 @@ export function isWhatsAppTownOnlyAddress(value: string | undefined): boolean {
 }
 
 /**
- * "My drop off is 122D Steeple Road, Antrim", "My destination from the airport would be:
+ * "My drop off is 14D Sample Road, Antrim", "My destination from the airport would be:
  * <address>", "Pickup address: 12 Main St": the address after a labelled pickup / drop-off.
  */
 function applyLabelledAddresses(draft: WhatsAppQuoteDraft, text: string) {
@@ -1075,42 +1081,30 @@ function linkValidityLabel(hours: number): string {
   return `${hours} hour${hours === 1 ? "" : "s"}`;
 }
 
-/** Which pickups the booking has: at an airport, at an address, or one of each (returns). */
-export type WhatsAppPickupWaiting = "airport" | "address" | "both";
+/**
+ * Which pickups the booking has: at an airport, at an address, or one of each (returns).
+ * "unverified": flagged as an airport pickup, but the pickup address is somewhere else.
+ */
+export type WhatsAppPickupWaiting = QuoteWaitingKind;
 
-export function whatsAppPickupWaiting(
-  draft: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney">,
-): WhatsAppPickupWaiting {
-  if (!draft.airportCode) return "address";
-  if (draft.returnJourney) return "both";
-  return draft.fromAirport ? "airport" : "address";
+/**
+ * The quoted journey as the benefits need it: both addresses as well as the airport code and
+ * direction, the pickup date and time (for the cancellation window) and what the fare contains.
+ * A WhatsApp draft and a priced Quick Quote journey both fit.
+ */
+export type WhatsAppBenefitsJourney = QuotedJourneyFacts;
+
+/** Worked out by shared/quote-benefits.ts, from the addresses first and the flags second. */
+export function whatsAppPickupWaiting(journey: WhatsAppBenefitsJourney, now: Date = new Date()): WhatsAppPickupWaiting {
+  return quoteBenefitsForQuotedJourney(journey, now).waiting;
 }
 
-/** Waiting-time lines for this booking only: 60 minutes at airports, 10 minutes elsewhere. */
-function waitingLines(waiting: WhatsAppPickupWaiting): string[] {
-  if (waiting === "airport") {
-    return [`✈️ We monitor your flight, with up to 60 minutes' waiting included`];
-  }
-  if (waiting === "address") {
-    return [`⏱️ 10 minutes' complimentary waiting at pickup`];
-  }
-  return [
-    `✈️ Airport pickup: we monitor your flight, with up to 60 minutes' waiting included`,
-    `⏱️ Address pickup: 10 minutes' complimentary waiting`,
-  ];
-}
-
-/** What this booking includes — shown with the price and when a customer says it's too much. */
-export function buildWhatsAppBookingBenefits(
-  draft: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney">,
-): string {
-  return [
-    `*What's included:*`,
-    `✅ Fixed price — it won't change with traffic or delays`,
-    `🚘 Pre-booked driver`,
-    ...waitingLines(whatsAppPickupWaiting(draft)),
-    `↩️ Cancel up to 24 hours before pickup for a full refund`,
-  ].join("\n");
+/**
+ * What this booking includes — shown with the price and when a customer says it's too much.
+ * The lines come from shared/quote-benefits.ts, the one source every quotation channel uses.
+ */
+export function buildWhatsAppBookingBenefits(journey: WhatsAppBenefitsJourney, now: Date = new Date()): string {
+  return [`*What's included:*`, ...formatQuoteBenefitLines(quoteBenefitsForQuotedJourney(journey, now))].join("\n");
 }
 
 /** Largest group the chat prices itself: a 7 Seater carries up to 7. */
@@ -1234,7 +1228,7 @@ export function isWhatsAppSendQuoteMessage(text: string): boolean {
   return /^\s*hi,?\s+please send me this quote\b/i.test(text);
 }
 
-function shortNoticeNote(linkHours?: number): string {
+export function shortNoticeNote(linkHours?: number): string {
   return linkHours === WHATSAPP_SHORT_NOTICE_LINK_HOURS
     ? `⏳ Your pickup is less than 24 hours away and availability changes quickly, so this price is held for ${linkValidityLabel(linkHours)}.\n\n`
     : "";
@@ -1244,7 +1238,9 @@ export function buildWhatsAppQuoteReply(input: {
   amountLabel: string;
   bookingUrl: string;
   /** The quoted journey: decides which waiting time is shown. */
-  journey?: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney">;
+  journey?: WhatsAppBenefitsJourney;
+  /** For tests: the time the quotation is made (decides whether free cancellation is still open). */
+  now?: Date;
   /** How long the booking link lasts (24, or 2 for pickups under 24 hours away). */
   linkHours?: number;
   /** Kept for callers; the optional Express fee is shown on the booking page, not in the chat. */
@@ -1266,7 +1262,7 @@ export function buildWhatsAppQuoteReply(input: {
   if (input.requestOnly) {
     return (
       `${priceLine}\n\n` +
-      `${buildWhatsAppBookingBenefits(input.journey ?? {})}\n\n` +
+      `${buildWhatsAppBookingBenefits(input.journey ?? {}, input.now)}\n\n` +
       `⏳ Book now and we'll confirm your booking shortly. Your card is held for the fare and only charged once we confirm. If we can't do it, the funds are released right away.\n\n` +
       `${toBook} (link valid for ${linkValidityLabel(input.linkHours ?? WHATSAPP_QUOTE_LINK_HOURS)}):\n${input.bookingUrl}\n\n` +
       `Need to change something? Just tell me. Reply *NEW* for a new quote.`
@@ -1274,7 +1270,7 @@ export function buildWhatsAppQuoteReply(input: {
   }
   return (
     `${priceLine}\n\n` +
-    `${buildWhatsAppBookingBenefits(input.journey ?? {})}\n\n` +
+    `${buildWhatsAppBookingBenefits(input.journey ?? {}, input.now)}\n\n` +
     shortNoticeNote(input.linkHours) +
     `${toBook} (link valid for ${linkValidityLabel(input.linkHours ?? WHATSAPP_QUOTE_LINK_HOURS)}):\n${input.bookingUrl}\n\n` +
     `Need to change something? Just tell me (e.g. "3 passengers" or "make it a return"). Reply *NEW* for a new quote.`
@@ -1295,7 +1291,9 @@ export function buildWhatsAppSplitQuoteReply(input: {
     sevenSeater: boolean;
     linkHours: number;
   }>;
-  journey?: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney">;
+  journey?: WhatsAppBenefitsJourney;
+  /** For tests: the time the quotation is made (decides whether free cancellation is still open). */
+  now?: Date;
   requestOnly?: boolean;
   scheduleChosen?: boolean;
 }): string {
@@ -1321,7 +1319,7 @@ export function buildWhatsAppSplitQuoteReply(input: {
   return (
     `${howTo}\n\n` +
     `${blocks.join("\n\n")}\n\n` +
-    `${buildWhatsAppBookingBenefits(input.journey ?? {})}\n\n` +
+    `${buildWhatsAppBookingBenefits(input.journey ?? {}, input.now)}\n\n` +
     request +
     hold +
     `Need to change something? Just tell me. Reply *NEW* for a new quote.`
@@ -1473,11 +1471,13 @@ export function buildWhatsAppDiscountOfferReply(input: {
   amountLabel: string;
   bookingUrl: string;
   optionalExpressFeeLabel?: string | null;
-  journey?: Pick<WhatsAppQuoteDraft, "airportCode" | "fromAirport" | "returnJourney">;
+  journey?: WhatsAppBenefitsJourney;
+  /** For tests: the time the quotation is made (decides whether free cancellation is still open). */
+  now?: Date;
   linkHours?: number;
 }): string {
   const was = input.previousAmountLabel ? ` (was ${input.previousAmountLabel})` : "";
-  const included = buildWhatsAppBookingBenefits(input.journey ?? {})
+  const included = buildWhatsAppBookingBenefits(input.journey ?? {}, input.now)
     .split("\n")
     .slice(1)
     .join("\n");
@@ -1489,19 +1489,31 @@ export function buildWhatsAppDiscountOfferReply(input: {
   );
 }
 
-/** Fixed reply to a price objection (the AI writes its own version when available). */
-export function buildWhatsAppPriceValueReply(draft: WhatsAppQuoteDraft): string {
-  const waiting = whatsAppPickupWaiting(draft);
+/**
+ * Fixed reply to a price objection (the AI writes its own version when available).
+ * The same facts as the "What's included" list, from shared/quote-benefits.ts.
+ */
+export function buildWhatsAppPriceValueReply(journey: WhatsAppBenefitsJourney, now: Date = new Date()): string {
+  const facts = quoteBenefitsForQuotedJourney(journey, now);
+  const waiting = facts.waiting;
+  const access = facts.benefits.filter((benefit) =>
+    ["meet-greet", "terminal-access", "dublin-airport", "derry-airport", "tolls"].includes(benefit.id),
+  );
   return (
-    `I understand. Just so you know what's included: it's a *fixed price*, so it won't change with traffic or delays, ` +
+    `I understand. Just so you know what's included: it's a *fixed fare*, with no extra charge for traffic delays, ` +
     `and you have a *pre-booked driver* waiting for you. ` +
+    access.map((benefit) => `${benefit.text}. `).join("") +
     (waiting === "airport"
       ? `We monitor your flight, and up to *60 minutes' waiting time* from landing is included. `
       : waiting === "address"
-        ? `*10 minutes'* complimentary waiting is included at your pickup. `
-        : `At the airport we monitor your flight with up to *60 minutes' waiting time* included, and your address pickup includes *10 minutes'* complimentary waiting. `) +
-    `You can cancel up to 24 hours before pickup for a full refund, so you can book with confidence.\n\n` +
-    `If you'd like to go ahead, your booking link is above.`
+        ? `*10 minutes'* complimentary waiting is included at your pickup address. `
+        : waiting === "both"
+          ? `At the airport we monitor your flight with up to *60 minutes' waiting time* from landing included, and your address pickup includes *10 minutes'* complimentary waiting. `
+          : `Airport collections include up to *60 minutes' waiting time* from landing, and other pickups *10 minutes'* complimentary waiting. `) +
+    (facts.freeCancellationAvailable
+      ? `You can cancel up to 24 hours before pickup for a full refund, so you can book with confidence.`
+      : `You can book with confidence.`) +
+    `\n\nIf you'd like to go ahead, your booking link is above.`
   );
 }
 
@@ -1536,7 +1548,7 @@ export function decideWhatsAppReply(
         return { ...stripKind(decision), action: "discount", buttons: undefined };
       }
       return isWhatsAppPriceObjection(text)
-        ? { ...stripKind(decision), action: "answer", reply: buildWhatsAppPriceValueReply(decision.conversation.draft), ai: { priceObjection: true } }
+        ? { ...stripKind(decision), action: "answer", reply: buildWhatsAppPriceValueReply(decision.conversation.draft, options.now), ai: { priceObjection: true } }
         : { ...stripKind(decision), action: "answer", ai: {} };
     case "confirmNoChange":
       return { ...stripKind(decision), action: "answer", ai: {} };

@@ -100,6 +100,12 @@ export type TrackingJobRecord = {
   /** Last review-request send error (Resend/provider) — does not affect journey completion */
   reviewRequestLastError?: string;
   /**
+   * Set when this journey was completed while the staged Google review sequence was switched on
+   * (shared/review-sequence.ts). The sequence then owns its review requests: the single-request
+   * sender above never sends for a job that has this, even if the sequence is later switched off.
+   */
+  reviewSequenceAt?: string;
+  /**
    * Whether the last successful review email included the hidden owner BCC.
    * False means the customer email was accepted and the owner copy was not.
    * Absent on older sends, where the outcome was not recorded.
@@ -495,6 +501,9 @@ export function reopenCompletedJourney(
     delete next.tipToken;
     delete next.tipWhatsappPreparedAt;
   }
+
+  // The staged review sequence (if any) is stopped by the caller; a later completion may start again.
+  delete next.reviewSequenceAt;
 
   let reviewOutcome: JourneyReopenReviewOutcome = "none";
   if (job.reviewRequestSentAt?.trim()) {

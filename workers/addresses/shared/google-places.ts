@@ -1255,10 +1255,68 @@ export async function searchGoogleEstablishments(
   return suggestions.slice(0, 6);
 }
 
+/**
+ * Each geocodeAddress call is a paid Google Text Search. Remember answers per Worker instance so
+ * the same address is not paid for again: found places for 24 hours, "not found" for 1 hour.
+ * Failed requests (quota, network) are never remembered.
+ */
+const GEOCODE_CACHE_FOUND_MS = 24 * 60 * 60 * 1000;
+const GEOCODE_CACHE_MISS_MS = 60 * 60 * 1000;
+const GEOCODE_CACHE_MAX = 500;
+const geocodeCache = new Map<string, { at: number; value: { lat: number; lng: number } | null }>();
+const geocodeInFlight = new Map<string, Promise<{ lat: number; lng: number } | null>>();
+
+function geocodeCacheKey(address: string): string {
+  return address.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/** Test hook: forget remembered geocodes. */
+export function clearGeocodeCache(): void {
+  geocodeCache.clear();
+  geocodeInFlight.clear();
+}
+
 export async function geocodeAddress(
   apiKey: string,
   address: string,
 ): Promise<{ lat: number; lng: number } | null> {
+  const key = geocodeCacheKey(address);
+  if (!key) return null;
+  const hit = geocodeCache.get(key);
+  if (hit && Date.now() - hit.at < (hit.value ? GEOCODE_CACHE_FOUND_MS : GEOCODE_CACHE_MISS_MS)) {
+    return hit.value;
+  }
+  const pending = geocodeInFlight.get(key);
+  if (pending) return pending;
+  const lookup = geocodeAddressUncached(apiKey, address)
+    .then(({ value, remember }) => {
+      if (remember) {
+        if (geocodeCache.size >= GEOCODE_CACHE_MAX) {
+          const oldest = geocodeCache.keys().next().value;
+          if (oldest !== undefined) geocodeCache.delete(oldest);
+        }
+        geocodeCache.set(key, { at: Date.now(), value });
+      }
+      return value;
+    })
+    .finally(() => geocodeInFlight.delete(key));
+  geocodeInFlight.set(key, lookup);
+  return lookup;
+}
+
+async function geocodeAddressUncached(
+  apiKey: string,
+  address: string,
+): Promise<{ value: { lat: number; lng: number } | null; remember: boolean }> {
+  const result = await geocodeAddressFromGoogle(apiKey, address);
+  return result === undefined ? { value: null, remember: false } : { value: result, remember: true };
+}
+
+/** undefined = the request failed (not cached); null = Google found nothing (cached briefly). */
+async function geocodeAddressFromGoogle(
+  apiKey: string,
+  address: string,
+): Promise<{ lat: number; lng: number } | null | undefined> {
   const response = await fetch("https://places.googleapis.com/v1/places:searchText", {
     method: "POST",
     headers: {
@@ -1274,7 +1332,7 @@ export async function geocodeAddress(
   });
 
   if (!response.ok) {
-    return null;
+    return undefined;
   }
 
   const data = (await response.json()) as {

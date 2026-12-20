@@ -209,6 +209,7 @@ export async function createPersonalQuote(
     expressDropOffSelected?: boolean;
     expressDropOffFee?: number;
     expressDropOffAirport?: "BFS" | "BHD" | null;
+    terminalAccessFeesGbp?: { bfsGbp: number; bhdGbp: number };
     airportCode?: "BFS" | "BHD" | "DUB" | "LDY" | null;
     fromAirport?: boolean;
     /** Live-priced quotes: discount applied to the public quote tool's price. */
@@ -272,6 +273,7 @@ export async function createPersonalQuote(
     ...(typeof input.expressDropOffFee === "number"
       ? { expressDropOffFee: Math.round(input.expressDropOffFee * 100) / 100 }
       : {}),
+    ...(input.terminalAccessFeesGbp ? { terminalAccessFeesGbp: input.terminalAccessFeesGbp } : {}),
     ...(input.expressDropOffAirport !== undefined
       ? { expressDropOffAirport: input.expressDropOffAirport }
       : {}),

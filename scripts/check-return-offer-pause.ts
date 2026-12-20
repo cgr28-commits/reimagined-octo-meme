@@ -1,7 +1,8 @@
 /**
- * Owner pause: the hourly job sends no automatic Return Journey Offer emails.
+ * Default owner pause: the hourly job sends no automatic Return Journey Offer emails.
  * Run: tsx scripts/check-return-offer-pause.ts
  */
+import { getBookingSettings, updateReturnOfferEmails, updateOwnerMorningStartTime } from "../workers/addresses/src/booking-settings-store";
 import assert from "node:assert/strict";
 import { RETURN_OFFER_CONFIG, resolveReturnOfferConfig } from "../shared/return-offer";
 import { processDueReturnOffers } from "../workers/addresses/src/return-offer-handlers";
@@ -9,16 +10,29 @@ import { processDueReturnOffers } from "../workers/addresses/src/return-offer-ha
 assert.equal(RETURN_OFFER_CONFIG.automaticEmailsPaused, true, "automatic offer emails are paused");
 assert.equal(resolveReturnOfferConfig({}).automaticEmailsPaused, true, "env delay overrides keep the pause");
 
-// A store that fails the test if the job touches bookings, offers or email.
-const untouchable = new Proxy({}, {
-  get() {
-    throw new Error("paused job must not read or write the store");
-  },
-}) as unknown as KVNamespace;
-
 async function main() {
-  const result = await processDueReturnOffers({ TRACKING_STORE: untouchable } as never);
-  assert.deepEqual(result, { scanned: 0, scheduled: 0, sent: 0, skipped: 0, errors: 0 });
+  let value: string | null = null;
+  const store = {
+    async get(key: string) {
+      assert.equal(key, "booking:settings");
+      return value ? JSON.parse(value) : null;
+    },
+    async put(key: string, next: string) {
+      assert.equal(key, "booking:settings");
+      value = next;
+    },
+  } as unknown as KVNamespace;
+  const run = () => processDueReturnOffers({ TRACKING_STORE: store } as never);
+  const empty = { scanned: 0, scheduled: 0, sent: 0, skipped: 0, errors: 0 };
+  assert.deepEqual(await run(), empty);
+  await assert.rejects(updateReturnOfferEmails(store, "true"));
+  const on = await updateReturnOfferEmails(store, true);
+  assert.ok(on.returnOffersEnabledSince);
+  await updateOwnerMorningStartTime(store, "08:00");
+  assert.equal((await getBookingSettings(store)).returnOffersEnabledSince, on.returnOffersEnabledSince);
+  await updateReturnOfferEmails(store, false);
+  assert.equal((await getBookingSettings(store)).returnOffersEnabledSince, null);
+  assert.deepEqual(await run(), empty);
   console.log("PASS");
 }
 

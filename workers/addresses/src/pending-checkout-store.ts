@@ -26,6 +26,14 @@ export type PendingCheckoutRecord = {
   unsuccessfulEmailSentAt?: string;
   /** Owner alerted + customer sent a "finish your booking" email (unfinished payment, ~10 min). */
   unfinishedAlertSentAt?: string;
+  /** Unfinished-payment run that could send neither email (backs off, gives up after a few). */
+  unfinishedAlertFailedAt?: string;
+  unfinishedAlertFailures?: number;
+  /** Resume link priced on the first try, reused on retries so the journey is not re-priced. */
+  unfinishedResumeUrl?: string;
+  unfinishedResumePriceLabel?: string;
+  /** When a freshly priced resume link stops holding its price (null/absent: no expiry of its own). */
+  unfinishedResumeExpiresAt?: string;
   /** Short-notice payment token — same booking after Owner approval. */
   shortNoticeToken?: string;
   shortNoticeReference?: string;
@@ -136,7 +144,19 @@ export async function patchPendingCheckout(
   store: KVNamespace,
   checkoutId: string,
   patch: Partial<
-    Pick<PendingCheckoutRecord, "attemptEmailSentAt" | "unsuccessfulEmailSentAt" | "unfinishedAlertSentAt" | "finalizedAt" | "paymentReference">
+    Pick<
+      PendingCheckoutRecord,
+      | "attemptEmailSentAt"
+      | "unsuccessfulEmailSentAt"
+      | "unfinishedAlertSentAt"
+      | "unfinishedAlertFailedAt"
+      | "unfinishedAlertFailures"
+      | "unfinishedResumeUrl"
+      | "unfinishedResumePriceLabel"
+      | "unfinishedResumeExpiresAt"
+      | "finalizedAt"
+      | "paymentReference"
+    >
   >,
 ): Promise<PendingCheckoutRecord | null> {
   const existing = await getPendingCheckout(store, checkoutId);

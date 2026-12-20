@@ -3,7 +3,7 @@
  * and area classification.
  *
  * Fixes polluted strings such as:
- * - "22 Sunnyside Drive, 22 Sunnyside Dr, Belfast…" → "22 Sunnyside Dr, Belfast…"
+ * - "22 Samplehill Drive, 22 Samplehill Dr, Belfast…" → "22 Samplehill Dr, Belfast…"
  * - "11 1-11 May St, Belfast…" → "1-11 May St, Belfast…"
  */
 
@@ -104,7 +104,7 @@ function streetLinesEquivalent(a: string, b: string): boolean {
 /**
  * Drop a redundant standalone number before an existing number/range:
  * "11 1-11 May St, Belfast…" → "1-11 May St, Belfast…"
- * "18 18 Collingwood Ave…" → "18 Collingwood Ave…"
+ * "18 18 Exampleton Ave…" → "18 Exampleton Ave…"
  */
 export function stripRedundantLeadingNumberPrefix(label: string): string {
   const trimmed = label.replace(/\s+/g, " ").trim();

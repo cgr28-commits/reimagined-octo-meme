@@ -199,7 +199,7 @@ export function buildDisplayAddress(
     return formatted;
   }
 
-  // "18 Collingwood Avenue" + "18 Collingwood Ave, Belfast…" → use formatted only.
+  // "18 Exampleton Avenue" + "18 Exampleton Ave, Belfast…" → use formatted only.
   if (looksLikeStreetAddressLine(name) && looksLikeStreetAddressLine(formatted)) {
     const nameNum = name.match(/^(\d+[a-zA-Z]?)\b/i)?.[1]?.toLowerCase();
     const formattedNum = formatted.match(/^(\d+[a-zA-Z]?)\b/i)?.[1]?.toLowerCase();

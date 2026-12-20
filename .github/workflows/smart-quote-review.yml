@@ -3,6 +3,7 @@
 name: Smart Quote review
 "on":
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'shared/fare-recommendation.ts'
       - 'src/components/OwnerFareRecommendation.tsx'
@@ -20,6 +21,7 @@ concurrency:
 jobs:
   smart-quote-browsers:
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4

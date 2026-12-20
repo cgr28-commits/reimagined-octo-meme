@@ -371,16 +371,21 @@ assertSharedLogo(
   /£39\.00/,
 );
 
-assertSharedLogo(
-  "return offer",
-  buildReturnOfferEmail({
-    direction: "to-airport",
+for (const direction of ["local_to_airport", "airport_to_local"] as const) {
+  const ctaUrl = "https://www.myairporttaxini.co.uk/book/?returnOffer=example&source=email";
+  const offer = buildReturnOfferEmail({
+    direction,
     customerName: "Alex Example",
     airportName: "Belfast International Airport",
-    ctaUrl: "https://www.myairporttaxini.co.uk/return-offer/example",
-  }).html,
-  /return/i,
-);
+    ctaUrl,
+  });
+  assert.equal(offer.html.split("/email/header-navy.png").length, 2);
+  assert.ok(offer.html.includes('href="' + ctaUrl.replace("&", "&amp;") + '"'));
+  assert.ok(offer.text.includes(ctaUrl));
+  assert.match(offer.html, /Belfast International Airport/);
+  assert.match(offer.text, /5% return saving will be applied automatically/);
+  assert.doesNotMatch(offer.html, /matni-light/);
+}
 
 const shortNotice = {
   customerName: "Alex Example",
@@ -463,7 +468,11 @@ for (const rel of customerSources) {
   const worker = rel.startsWith("shared/")
     ? read(rel.replace("shared/", "workers/addresses/shared/"))
     : null;
-  assert.match(source, /businessEmailLogoHtml/);
+  if (rel === "shared/return-offer-emails.ts") {
+    assert.match(source, /renderBrandedEmail/);
+  } else {
+    assert.match(source, /businessEmailLogoHtml/);
+  }
   assert.doesNotMatch(source, /google-business-logo\.png/);
   if (worker != null) {
     assert.equal(worker, source, `${rel} is out of sync with the worker copy`);

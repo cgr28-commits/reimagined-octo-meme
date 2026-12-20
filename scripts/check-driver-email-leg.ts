@@ -1,11 +1,11 @@
-/** Return-leg driver assignment emails must show the return journey (Neill Thompson, 15 Nov 2026). */
+/** Return-leg driver assignment emails must show the return journey (Morgan Example, 15 Nov 2026). */
 import assert from "node:assert/strict";
 import { buildDriverAssignmentEmail, driverEmailJobForLeg, type BookingJobRecord } from "../shared/booking-job";
 
 const job = {
   id: "pi_test",
-  customerName: "Neill Thompson",
-  pickupLabel: "51 Ravara Rd, Ballygowan, Newtownards BT23 6NW, UK",
+  customerName: "Morgan Example",
+  pickupLabel: "51 Example Rd, Ballygowan, Newtownards BT23 6AA, UK",
   dropoffLabel: "Dublin Airport, Co. Dublin, Ireland",
   tripDate: "2026-11-11",
   tripTime: "06:20",
@@ -24,14 +24,14 @@ const job = {
 const ret = driverEmailJobForLeg(job, {
   journeyLeg: "return",
   pickupLabel: "Dublin Airport, Co. Dublin, Ireland",
-  dropoffLabel: "51 Ravara Rd, Ballygowan, Newtownards BT23 6NW, UK",
+  dropoffLabel: "51 Example Rd, Ballygowan, Newtownards BT23 6AA, UK",
   tripDate: "2026-11-15",
   tripTime: "17:50",
 });
 const email = buildDriverAssignmentEmail({ job: ret, acceptUrl: "https://example.test/accept" });
 assert.match(email.subject, /15-11-2026 17:50/);
 assert.match(email.text, /Pickup: Dublin Airport/);
-assert.match(email.text, /Drop-off: 51 Ravara Rd/);
+assert.match(email.text, /Drop-off: 51 Example Rd/);
 assert.match(email.text, /Flight: IB1885/);
 assert.doesNotMatch(email.text, /06:20|11-11-2026/);
 assert.doesNotMatch(email.text, /Return:/);
