@@ -150,8 +150,13 @@ export async function sendWhatsAppQuoteCard(
     result.header = "banner";
   }
 
-  const send = (withHeader: typeof header) =>
-    postWhatsAppMessage(env, to, buildQuoteCardInteractive({ ...text, url: input.bookingUrl, header: withHeader }), fetchImpl);
+  // With the picture the text drops what the picture already shows; with the banner it carries everything.
+  const pictureText = buildQuoteCardMessageText(input, { withPicture: true });
+  const send = (withHeader: typeof header) => {
+    const words = withHeader && "mediaId" in withHeader ? pictureText : text;
+    result.body = words.body;
+    return postWhatsAppMessage(env, to, buildQuoteCardInteractive({ ...words, url: input.bookingUrl, header: withHeader }), fetchImpl);
+  };
 
   let outcome = await send(header);
   if (!outcome.sent && result.header === "picture" && refused(outcome.error) && input.staticBannerUrl) {
