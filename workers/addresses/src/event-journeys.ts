@@ -241,7 +241,7 @@ export async function createEventBookingRecords(
   const pendingCheckout = payment.checkoutId ? await getPendingCheckout(store, payment.checkoutId).catch(() => null) : null;
   await protectEventJourneys(env as never, {
     checkoutReference: pendingCheckout?.checkoutReference ?? null,
-    journeys: await eventLedgerJourneys(store, record, master),
+    journeys: await eventLedgerJourneys(store, record, master, pendingCheckout?.booking),
   }).catch(() => null);
 
   return {
@@ -259,19 +259,42 @@ export async function createEventBookingRecords(
  * it (journey 1 = the outward hold, the collection = the return hold). The saved journey booking is used when it
  * exists (its road time may have been measured); before that, the journey as quoted.
  */
-export async function eventLedgerJourneys(store: KVNamespace | undefined, record: BespokeQuoteRecord, master: string): Promise<EventLedgerJourney[]> {
+export async function eventLedgerJourneys(
+  store: KVNamespace | undefined,
+  record: BespokeQuoteRecord,
+  master: string,
+  measured?: { routeDurationMinutes?: unknown; returnRouteDurationMinutes?: unknown } | null,
+): Promise<EventLedgerJourney[]> {
   const journeys = eventJourneysOf(record);
   const out: EventLedgerJourney[] = [];
   for (const journey of journeys) {
     const ref = eventJourneyReference(master, journey.number);
     const saved = store ? await getPaidBookingRecord(store, ref).catch(() => null) : null;
+    const booking = saved ?? buildEventJourneyBookingDetails(record, journey, journeys.length);
     out.push({
       paymentReference: ref,
       leg: journey.number === 1 ? "outbound" : "return",
-      booking: saved ?? buildEventJourneyBookingDetails(record, journey, journeys.length),
+      booking: withHeldRoadTime(booking, journey.number, journeys.length, measured),
     });
   }
   return out;
+}
+
+/**
+ * The road time measured for the checkout's hold, given to the journey it was measured for (journey 1 = the outward
+ * hold, the collection of a two-journey booking = the return hold), so each journey is confirmed at the length it was
+ * held (20 Dec 2026: the collection was held at 62 min but confirmed at 90, its booking carrying no road time). A time
+ * the journey's booking already has is never replaced.
+ */
+export function withHeldRoadTime<T extends { routeDurationMinutes?: unknown }>(
+  booking: T,
+  number: number,
+  count: number,
+  measured?: { routeDurationMinutes?: unknown; returnRouteDurationMinutes?: unknown } | null,
+): T {
+  if (!measured || Number(booking.routeDurationMinutes) > 0) return booking;
+  const minutes = number === 1 ? Number(measured.routeDurationMinutes) : number === 2 && count === 2 ? Number(measured.returnRouteDurationMinutes) : NaN;
+  return minutes > 0 ? { ...booking, routeDurationMinutes: minutes } : booking;
 }
 
 /** Calendar event ids of every journey of a confirmed multi-journey event booking. */
