@@ -7,7 +7,14 @@
 // with a "Release gate" job that calls decideGate() below.
 
 export const GATE_JOB_NAME = "Release gate";
+export const PAUSE_LABEL = "release-paused";
 export const RECHECK_STEP_NAME = "Release re-check";
+export const POST_DEPLOY_WARNING_STEP = "Non-critical post-deploy warning";
+
+/** True when a deployed run's non-critical post-deploy steps failed (the warning step ran). */
+export function postDeployWarning(jobs) {
+  return (jobs || []).some((job) => (job.steps || []).some((step) => step.name === POST_DEPLOY_WARNING_STEP && step.conclusion === "success"));
+}
 
 const FAILED = new Set(["failure", "cancelled", "timed_out", "startup_failure", "action_required", "stale"]);
 
@@ -57,12 +64,24 @@ export function byFinishedDesc(a, b) {
  * @param {string} input.override       "none" | "recover" | "watchdog"
  * @param {Array<{workflowFile:string, run:object, kind:string, automated?:boolean}>} input.history finished runs of every release workflow on the release branch
  * @param {string[]} [input.incomplete]  workflows whose last real release wasn't found (fail safe: hold)
+ * @param {boolean} [input.paused]       the release-paused label is on the coordination issue
  * @param {(base:string, head:string) => Promise<string>} input.compare  GitHub compare status of head relative to base: "ahead" | "behind" | "identical" | "diverged"
  * @returns {Promise<{deploy:boolean, state:"deploy"|"held"|"superseded", reason:string, blocking?:object, lastDeployed?:object}>}
  */
-export async function decideGate({ currentRunId, currentSha, workflowFile, override = "none", history, incomplete = [], compare }) {
+export async function decideGate({ currentRunId, currentSha, workflowFile, override = "none", history, incomplete = [], compare, paused = false }) {
   const others = (history || []).filter((entry) => entry.run.id !== currentRunId);
   const overriding = override === "recover" || override === "watchdog";
+
+  // A deliberate pause (the release-paused label on the coordination issue), for hosting changes,
+  // migrations and emergency rollbacks. Nothing overrides it: remove the label to resume.
+  if (paused) {
+    return {
+      deploy: false,
+      state: "held",
+      paused: true,
+      reason: `Releases are paused (the "${PAUSE_LABEL}" label is on the coordination issue). Nothing deploys until the label is removed; then re-run this or merge again.`,
+    };
+  }
 
   // 0. Fail safe: if a release workflow has runs but its last real release couldn't be found
   //    (more held runs than the history search covers), don't guess.
@@ -136,6 +155,7 @@ const STATE_TEXT = {
   failed: "❌ Failed: release hold is on",
   "start-failed": "❌ Could not start (workflow error): nothing deployed",
   held: "⏸️ Held: an earlier release failed, nothing deployed",
+  paused: "⏸️ Paused: releases are paused, nothing deployed",
   stopped: "⊘ Stopped by its re-check: nothing deployed",
   "gate-error": "⚠️ Gate error: nothing deployed, re-run it",
   superseded: "↷ Skipped: newer code already live",
@@ -215,6 +235,7 @@ export function statusState(kind, run, jobs, previous = {}) {
     const stoppedByRecheck = (jobs || []).some((job) => (job.steps || []).some((step) => step.name === RECHECK_STEP_NAME && step.conclusion === "failure"));
     if (stoppedByRecheck) return "stopped";
     // The gate records "held" before it stops a run; a failed gate that recorded nothing errored.
+    if (previous.state === "paused") return "paused";
     return previous.state === "held" ? "held" : "gate-error";
   }
   return "not-started";

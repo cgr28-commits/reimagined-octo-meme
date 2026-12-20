@@ -9,13 +9,14 @@
 //   RELEASE_BRANCH     the release branch (main)
 //   RELEASE_OVERRIDE   none | recover | watchdog (workflow_dispatch input)
 //   STATUS_ISSUE       coordination issue number for the status comment (1208); empty to skip
+//   RELEASE_PAUSE_ISSUE issue whose "release-paused" label pauses every release (defaults to STATUS_ISSUE)
 //   RELEASE_RECHECK    "1" in the deploy job itself: re-checks just before deploying and fails
 //                      the job (without updating #1208) if the release may no longer deploy. This
 //                      covers "Re-run failed jobs", which re-runs a failed deploy job without its gate.
 import { github, setOutput, summary } from "./github.mjs";
 import { partLabel, releaseWorkflows } from "./config.mjs";
 import { loadHistory } from "./history.mjs";
-import { decideGate } from "./release-logic.mjs";
+import { PAUSE_LABEL, decideGate } from "./release-logic.mjs";
 import { updateStatus } from "./status-comment.mjs";
 
 const env = process.env;
@@ -48,7 +49,11 @@ async function compare(base, head) {
 let decision;
 try {
   const { history, incomplete } = await loadHistory(gh, { workflows, branch, currentRunId, workflowFile });
-  decision = await decideGate({ currentRunId, currentSha, workflowFile, override, history, incomplete, compare });
+  const pauseIssue = env.RELEASE_PAUSE_ISSUE || issue;
+  const paused = pauseIssue
+    ? (await gh.get(`/repos/{repo}/issues/${pauseIssue}/labels?per_page=100`)).some((label) => label.name === PAUSE_LABEL)
+    : false;
+  decision = await decideGate({ currentRunId, currentSha, workflowFile, override, history, incomplete, compare, paused });
 } catch (error) {
   // If GitHub can't be read, fail safe: do not deploy blind. The run shows red; re-run it.
   console.log(`::error::Release gate could not check the release history: ${error.message}`);
@@ -74,7 +79,7 @@ await updateStatus(gh, {
   mutate(data) {
     data.parts[workflowFile] = {
       label,
-      state: decision.deploy ? "deploying" : decision.state,
+      state: decision.deploy ? "deploying" : decision.paused ? "paused" : decision.state,
       runId: currentRunId,
       at: now,
       note: decision.deploy ? (override !== "none" ? decision.reason : undefined) : decision.reason,

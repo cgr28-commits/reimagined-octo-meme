@@ -7,7 +7,7 @@
 // Environment: RUN_ID (the finished run), STATUS_ISSUE, RELEASE_BRANCH, RELEASE_WORKFLOWS/RELEASE_LABELS (optional).
 import { partLabel, releaseWorkflows } from "./config.mjs";
 import { github } from "./github.mjs";
-import { RECOVERY_TEXT, classifyRun, parseStatus, short, statusState } from "./release-logic.mjs";
+import { RECOVERY_TEXT, classifyRun, parseStatus, postDeployWarning, short, statusState } from "./release-logic.mjs";
 import { findStatusComment, postAlert, updateStatus } from "./status-comment.mjs";
 
 const gh = github();
@@ -36,7 +36,8 @@ await updateStatus(gh, {
   issue,
   sha: run.head_sha,
   mutate(data) {
-    data.parts[workflowFile] = { label, state, runId, at: run.updated_at, note: NOTES[state] || previous.note };
+    const warning = state === "deployed" && postDeployWarning(jobs) ? "deployed, but a non-critical post-deploy step failed (see the warning on this issue)." : undefined;
+    data.parts[workflowFile] = { label, state, runId, at: run.updated_at, note: warning || NOTES[state] || previous.note };
   },
 });
 
@@ -66,7 +67,22 @@ if (state === "failed") {
       "_Posted by the release queue_",
     ].join("\n"),
   });
-} else if (state === "deployed" && /clears the hold/.test(previous.note || "")) {
+}
+
+if (state === "deployed" && postDeployWarning(jobs)) {
+  await postAlert(gh, {
+    issue,
+    body: [
+      `⚠️ **Deployed with a warning: ${label}, commit \`${short(run.head_sha)}\`** (${link}).`,
+      "",
+      "A non-critical step after the deploy failed (the test-fixture seeding or the paid-confirmation resend; the run's warnings say which). The release itself succeeded and the queue is **not** on hold, but someone should check that step.",
+      "",
+      "_Posted by the release queue_",
+    ].join("\n"),
+  });
+}
+
+if (state === "deployed" && /clears the hold/.test(previous.note || "")) {
   // A recovery release cleared the hold. Remind about any other part whose latest run was held.
   const waiting = [];
   for (const file of releaseWorkflows()) {

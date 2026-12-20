@@ -9,6 +9,7 @@ import { loadHistory } from "./release/history.mjs";
 import { updateStatus } from "./release/status-comment.mjs";
 import {
   GATE_JOB_NAME,
+  postDeployWarning,
   safeName,
   statusState,
   auditCommit,
@@ -159,6 +160,18 @@ await check("R12 rollout: a legacy failed run still holds, a legacy run cancelle
   assert.equal((await gate({ sha: "c3", file: PAGES }, [[PAGES, deployed(1, "a1")], [PAGES, cancelledLegacy]])).state, "deploy");
 });
 
+await check("R15 the release-paused label stops every release, recovery and watchdog included", async () => {
+  for (const override of ["none", "recover", "watchdog"]) {
+    const d = await decideGate({ currentRunId: 999, currentSha: "e5", workflowFile: PAGES, override, history: history([[PAGES, deployed(1, "d4")]]), compare, paused: true });
+    assert.equal(d.state, "held");
+    assert.match(d.reason, /release-paused/);
+  }
+  const pausedRun = run(5, "e5", "failure", [job(GATE_JOB_NAME, "failure"), job("build", "skipped")]);
+  assert.equal(classifyRun(pausedRun.run, pausedRun.jobs), "held", "a paused run never counts as a failed release");
+  // After the label is removed, the next release deploys normally (no recovery needed).
+  assert.equal((await gate({ sha: "f6", file: PAGES }, [[PAGES, deployed(1, "d4")], [PAGES, pausedRun]])).state, "deploy");
+});
+
 await check("R13 a successful automated redeploy (watchdog, health check) does not clear a hold", async () => {
   const entries = history([[WORKER, failedDeploy(1, "c3")], [PAGES, deployed(2, "d4")]]);
   entries[1].automated = true;
@@ -246,6 +259,7 @@ await check("T1 status states, including runs that couldn't start and gate error
   assert.equal(statusState("real", r("failure"), []), "failed");
   assert.equal(statusState("superseded", r("success"), []), "superseded");
   assert.equal(statusState("held", r("failure"), [job(GATE_JOB_NAME, "failure")], { state: "held" }), "held");
+  assert.equal(statusState("held", r("failure"), [job(GATE_JOB_NAME, "failure")], { state: "paused" }), "paused");
   assert.equal(statusState("held", r("failure"), [job(GATE_JOB_NAME, "failure")], {}), "gate-error", "a failed gate that recorded no decision is an error, not a hold");
   assert.equal(statusState("held", r("failure"), [{ name: "deploy", conclusion: "failure", steps: [{ name: "Release re-check", conclusion: "failure" }] }], { state: "deploying" }), "stopped");
 });
@@ -296,6 +310,21 @@ await check("T2 status comment: concurrent writers don't lose updates; duplicate
   assert.equal(merged.parts["b.yml"].state, "queued", "the duplicate's row was kept");
   assert.equal(merged.parts["a.yml"].state, "deployed");
   assert.deepEqual(merged.audit, { findings: [] });
+});
+
+await check("T4 a failed non-critical post-deploy step warns but the release counts as deployed", () => {
+  const steps = [{ name: "Deploy main worker (reimagined-octo-meme)", conclusion: "success" }, { name: "Resend latest paid confirmation when trigger requests it", conclusion: "success" }, { name: "Non-critical post-deploy warning", conclusion: "success" }];
+  const jobs = [job(GATE_JOB_NAME, "success"), job("build", "success"), { name: "deploy", conclusion: "success", steps }];
+  const r = { status: "completed", conclusion: "success" };
+  assert.equal(classifyRun(r, jobs), "real");
+  assert.equal(statusState("real", r, jobs), "deployed");
+  assert.equal(postDeployWarning(jobs), true);
+  assert.equal(postDeployWarning([{ name: "deploy", steps: [{ name: "Non-critical post-deploy warning", conclusion: "skipped" }] }]), false);
+  // In the workflow: both optional steps continue on error, and the warning step names them.
+  const text = readFileSync(".github/workflows/deploy-worker.yml", "utf8");
+  for (const id of ["seed_fixture", "resend_confirmation"]) assert.match(text, new RegExp(`id: ${id}\\n\\s+continue-on-error: true`));
+  assert.match(text, /- name: Non-critical post-deploy warning\n\s+if: \$\{\{ steps\.seed_fixture\.outcome == 'failure' \|\| steps\.resend_confirmation\.outcome == 'failure' \}\}/);
+  assert.doesNotMatch(text.slice(text.indexOf("- name: Deploy main worker"), text.indexOf("- name: Check for PAID")), /continue-on-error/, "the deploy itself is never allowed to fail quietly");
 });
 
 await check("T3 names from GitHub can't mention people or break code spans in public comments", () => {
@@ -414,7 +443,7 @@ await check("W2 every job has a time limit; the gate runs first and decides", ()
     assert.match(deploy.text, /needs: build/, `${file}: deploy follows build`);
     const recheckAt = deploy.text.indexOf("name: Release re-check\n");
     assert.ok(recheckAt > 0, `${file}: the deploy job re-checks before deploying`);
-    assert.match(deploy.text, /RELEASE_RECHECK: "1"/);
+    assert.match(deploy.text, /RELEASE_RECHECK: "1"\n\s+RELEASE_PAUSE_ISSUE: "1208"/, `${file}: the re-check also honours a pause`);
     assert.match(deploy.text, /actions: read/, `${file}: the re-check can read run history`);
     const firstDeployStep = Math.min(...["deploy-pages@", "wrangler", "npm ci"].map((t) => deploy.text.indexOf(t)).filter((i) => i >= 0));
     assert.ok(recheckAt < firstDeployStep, `${file}: the re-check comes before any deploy step`);

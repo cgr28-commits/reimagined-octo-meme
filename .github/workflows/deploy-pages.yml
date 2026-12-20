@@ -184,6 +184,7 @@ jobs:
           RELEASE_BRANCH: main
           RELEASE_OVERRIDE: ${{ inputs.release_override || 'none' }}
           RELEASE_RECHECK: "1"
+          RELEASE_PAUSE_ISSUE: "1208"
         run: node .release-check/scripts/release/release-gate.mjs
       - uses: actions/deploy-pages@v4
         id: deployment

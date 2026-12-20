@@ -114,6 +114,7 @@ jobs:
           RELEASE_BRANCH: main
           RELEASE_OVERRIDE: ${{ inputs.release_override || 'none' }}
           RELEASE_RECHECK: "1"
+          RELEASE_PAUSE_ISSUE: "1208"
         run: node .release-check/scripts/release/release-gate.mjs
       - uses: actions/checkout@v4
 
@@ -326,7 +327,11 @@ jobs:
             echo "Read-only pending checkout candidates: 0."
           fi
 
+      # Non-critical (owner decision 20 Dec 2026): manual QA after the deploy. A failure here
+      # warns prominently on #1208 but doesn't fail the release or hold the queue.
       - name: Seed same-fare amendment test fixture
+        id: seed_fixture
+        continue-on-error: true
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.seed_same_fare_amendment_test }}
         env:
           OWNER_ACCESS_KEY: ${{ secrets.OWNER_ACCESS_KEY }}
@@ -374,7 +379,11 @@ jobs:
           echo "::notice::MAT=$MAT schedule=$DATE $TIME paid=$PAID"
           echo "::notice::Manage=$URL"
 
+      # Non-critical (owner decision 20 Dec 2026): a one-off resend, only when the trigger file
+      # asks for it. A failure warns prominently on #1208 but doesn't fail the release.
       - name: Resend latest paid confirmation when trigger requests it
+        id: resend_confirmation
+        continue-on-error: true
         env:
           OWNER_ACCESS_KEY: ${{ secrets.OWNER_ACCESS_KEY }}
           DRIVER_ACCESS_KEY: ${{ secrets.DRIVER_ACCESS_KEY }}
@@ -403,3 +412,14 @@ jobs:
             sleep 15
           done
           node scripts/resend-latest-paid-confirmation.mjs
+
+      - name: Non-critical post-deploy warning
+        if: ${{ steps.seed_fixture.outcome == 'failure' || steps.resend_confirmation.outcome == 'failure' }}
+        env:
+          SEED: ${{ steps.seed_fixture.outcome }}
+          RESEND: ${{ steps.resend_confirmation.outcome }}
+        run: |
+          # The Worker deployed. The release status job sees this step ran and posts a warning on #1208.
+          [ "$SEED" = "failure" ] && echo "::warning title=Post-deploy step failed::Seeding the same-fare amendment test fixture failed (the Worker itself deployed)."
+          [ "$RESEND" = "failure" ] && echo "::warning title=Post-deploy step failed::Resending the latest paid confirmation failed: the customer may not have received it (the Worker itself deployed)."
+          exit 0
