@@ -41,12 +41,18 @@ import { formatPartialRegistration } from "../shared/partial-registration";
 import { DEFAULT_GOOGLE_REVIEW_URL } from "../shared/google-business-profile";
 import { appendWhatsAppChat } from "./whatsapp-chat-log";
 import type { MessageContext } from "./whatsapp-message-check";
+import { centreSendDecision, recordCentreSend } from "./whatsapp-centre-store";
+import { centreMessage } from "../shared/whatsapp-message-centre";
 
 export type WhatsAppTemplateEnv = WhatsAppCloudEnv & {
   TRACKING_STORE?: KVNamespace;
   /** "false" stops every template message (emails are unaffected). */
   WHATSAPP_TEMPLATES_ENABLED?: string;
   GOOGLE_REVIEW_URL?: string;
+  /** Runs picture-card sends (see whatsapp-template-card-queue.ts). Missing: banner as before. */
+  WHATSAPP_REPLY_RUNNER?: DurableObjectNamespace;
+  /** Verified owner mobile: the only number that gets picture cards in "Owner only" mode. */
+  OWNER_APPROVAL_WHATSAPP?: string;
 };
 
 export type WhatsAppTemplateName =
@@ -770,6 +776,16 @@ async function sendTemplate(
 
   const markerKey = `whatsapp:tpl:${input.name}:${input.jobKey}`;
   if (await store.get(markerKey)) return { sent: false, reason: "already_sent" };
+  // WhatsApp Message Centre: this message's switch and the emergency stop (20 Dec 2026). With no
+  // saved settings every message is on, exactly as before. Owner alerts are not in the Centre.
+  const centre = centreMessage(input.name);
+  if (centre) {
+    const decision = await centreSendDecision(env, input.name, centre.essential);
+    if (!decision.allowed) {
+      console.log(JSON.stringify({ event: "whatsapp_template_held", template: input.name, why: decision.why, phoneSuffix: to.slice(-4) }));
+      return { sent: false, reason: "disabled_or_not_approved" };
+    }
+  }
 
   // Send via the shared Cloud API helper (360dialog or Meta). Marker is written only after
   // a successful accept so intra-send HTTP retries cannot double-notify a customer.
@@ -794,6 +810,7 @@ async function sendTemplate(
   }
   await store.put(markerKey, new Date().toISOString(), { expirationTtl: SENT_MARKER_TTL_SECONDS });
   console.log(JSON.stringify({ event: "whatsapp_template_sent", template: input.name, branded, phoneSuffix: to.slice(-4) }));
+  await recordCentreSend(store, { messageId: result.messageId, name: input.name, to, body: input.bodyParams, button: input.urlButtonParam, branded, context: input.context });
   // In the chat too, so the assistant knows what the customer was sent (e.g. their booking confirmation).
   await appendWhatsAppChat(store, to, { from: "assistant", text: templateChatText(input.name, input.bodyParams) });
   return { sent: true, messageId: result.messageId };

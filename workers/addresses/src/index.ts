@@ -1,3 +1,4 @@
+import { handleOwnerWhatsAppCentre, isWhatsAppCentrePath } from "./whatsapp-message-centre";
 import { handleOwnerSaveOurDetails, processDueSaveOurDetails } from "./save-our-details";
 import { logFlightyFlightEvents } from "./flighty-calendar";
 // Must stay first: disables all outbound requests on the dashboard staging build only.
@@ -5972,6 +5973,15 @@ export default {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
       if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
       const res = await handleOwnerSaveOurDetails(request, env as never, url.pathname);
+      const headers = new Headers(res.headers);
+      for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
+      return new Response(res.body, { status: res.status, headers });
+    }
+    // WhatsApp Message Centre: switches, emergency stop, history, costs, owner test, manual retry (owner key only).
+    if (isWhatsAppCentrePath(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
+      const res = await handleOwnerWhatsAppCentre(request, env as never, url.pathname);
       const headers = new Headers(res.headers);
       for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
       return new Response(res.body, { status: res.status, headers });

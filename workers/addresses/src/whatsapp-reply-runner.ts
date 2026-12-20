@@ -22,6 +22,27 @@ export class WhatsAppReplyRunner implements DurableObject {
 
   /** POST /enqueue with the webhook payload: stored, then run by the alarm straight away. */
   async fetch(request: Request): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    // WhatsApp Message Centre (one instance, "whatsapp-centre"): the emergency stop and one-time
+    // resend claims, in storage that is consistent everywhere at once (20 Dec 2026).
+    if (path === "/centre/stop") {
+      if (request.method === "POST") {
+        const stop = (await request.json().catch(() => null)) as { on?: unknown; at?: unknown; reason?: unknown } | null;
+        if (typeof stop?.on !== "boolean") return new Response("bad request", { status: 400 });
+        await this.ctx.storage.put("centre:stop", { on: stop.on, at: String(stop.at ?? ""), reason: String(stop.reason ?? "") });
+        return Response.json({ ok: true });
+      }
+      return Response.json((await this.ctx.storage.get("centre:stop")) ?? { on: false });
+    }
+    if (path === "/centre/claim") {
+      const body = (await request.json().catch(() => null)) as { key?: unknown } | null;
+      const key = typeof body?.key === "string" && body.key ? `centre:claim:${body.key}` : "";
+      if (!key) return new Response("bad request", { status: 400 });
+      // Read and write with nothing else in between: a Durable Object runs one request at a time here.
+      if (await this.ctx.storage.get(key)) return new Response("claimed", { status: 409 });
+      await this.ctx.storage.put(key, new Date().toISOString());
+      return new Response("ok", { status: 200 });
+    }
     const payload = await request.text();
     const key = `${JOB_PREFIX}${Date.now().toString().padStart(15, "0")}:${crypto.randomUUID()}`;
     await this.ctx.storage.put(key, payload);
