@@ -1,3 +1,4 @@
+import { handleOwnerPictureCards } from "./whatsapp-picture-card-settings";
 import { handleOwnerWhatsAppCentre, isWhatsAppCentrePath } from "./whatsapp-message-centre";
 import { handleOwnerSaveOurDetails, processDueSaveOurDetails } from "./save-our-details";
 import { logFlightyFlightEvents } from "./flighty-calendar";
@@ -5984,6 +5985,20 @@ export default {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
       if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
       const res = await handleOwnerWhatsAppCentre(request, env as never, url.pathname);
+      const headers = new Headers(res.headers);
+      for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
+      return new Response(res.body, { status: res.status, headers });
+    }
+    // WhatsApp Message Centre → personalised picture cards switch and preview (owner key only).
+    if (
+      url.pathname === "/owner/whatsapp-centre/picture-cards" ||
+      url.pathname === "/api/owner/whatsapp-centre/picture-cards" ||
+      url.pathname === "/owner/whatsapp-centre/picture-cards/preview" ||
+      url.pathname === "/api/owner/whatsapp-centre/picture-cards/preview"
+    ) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      if (!ownerAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401, headers: corsHeaders(origin) });
+      const res = await handleOwnerPictureCards(request, env as never, url.pathname);
       const headers = new Headers(res.headers);
       for (const [k, v] of Object.entries(corsHeaders(origin))) headers.set(k, v as string);
       return new Response(res.body, { status: res.status, headers });

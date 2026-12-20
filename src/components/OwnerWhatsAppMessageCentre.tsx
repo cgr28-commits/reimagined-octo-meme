@@ -32,6 +32,7 @@ const TABS: { id: CentreTab; label: string }[] = [
   { id: "costs", label: "Costs" },
   { id: "safety", label: "Safety" },
 ];
+import { OwnerWhatsAppPictureCards } from "@/components/OwnerWhatsAppPictureCards";
 
 
 const STATUS: Record<SaveOurDetailsHistoryRow["status"], { label: string; tone: string }> = {
@@ -196,6 +197,7 @@ export default function OwnerWhatsAppMessageCentre({ ownerKey }: { ownerKey: str
       {tab === "safety" && overview ? <CentreSafety ownerKey={ownerKey} overview={overview} reload={loadOverview} /> : null}
       {tab !== "messages" ? null : (
       <>
+      <OwnerWhatsAppPictureCards ownerKey={ownerKey} />
 
       <form
         data-save-details
