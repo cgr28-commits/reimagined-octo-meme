@@ -7888,6 +7888,9 @@ export default {
     if (cron !== SELF_CHECK_CRON) ctx.waitUntil(import("./booking-reservations-wiring").then((m) => m.scheduledReconcile(env as never)).catch(() => undefined));
     // Smart Journey self-check (read-only; hourly, daily summary at 19:30 UK). Off unless SMART_JOURNEY_SELF_CHECK = "1".
     if (cron === SELF_CHECK_CRON) ctx.waitUntil(scheduledSmartJourneySelfCheck(env as never, new Date(event.scheduledTime)));
+    // Hourly: a cancelled booking that still holds time is let go (20 Dec 2026); the self-check reports anything left.
+    // Inert while reservations are off. Never throws.
+    if (cron === SELF_CHECK_CRON) ctx.waitUntil(import("./booking-protection-paths").then((m) => m.repairCancelledBookingTime(env as never)).catch(() => undefined));
     // Social Media Centre: hourly check that the read-only Facebook connection still works, with an owner alert if not.
     // Reads only. Inert unless SOCIAL_CENTRE_ENABLED = "1" and SOCIAL_FACEBOOK_READ = "1". Never throws.
     if (cron === SOCIAL_WATCH_CRON) ctx.waitUntil(runSocialConnectionWatch(env as never, new Date(event.scheduledTime)));
