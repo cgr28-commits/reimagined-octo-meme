@@ -262,6 +262,73 @@ async function main() {
     ok("first use takes over the existing journeys and version from KV; the KV copy follows each change; with the ledger unreachable a change is refused (503) and nothing is written, reading falls back to the copy, and no sync is made from it; a ledger that never answers holds no reader up (copy after 2.5 s) and a change it does not confirm within 8 s is reported as not confirmed");
   }
 
+  // ── 6. A journey saved but its ledger sync failed: retried automatically before the next checkout ──
+  {
+    const { ledger, kv, at, call, claims } = setUp();
+    let failSync = false;
+    const flaky = {
+      idFromName: (n: string) => ledger.ns.idFromName(n),
+      get: (id: unknown) => {
+        const stub = ledger.ns.get(id as never);
+        return {
+          fetch: async (url: string, init: RequestInit) => {
+            if (failSync && JSON.parse(String(init.body ?? "{}")).op === "manual_sync") return new Response("unavailable", { status: 503 });
+            return stub.fetch(url, init);
+          },
+        };
+      },
+    };
+    const env = { ...at(), BOOKING_RESERVATIONS: flaky };
+    failSync = true;
+    assert.equal((await call(env, "POST", "/owner/smart-journey/journeys", job("Saved, sync failed", 9, "07:00"))).status, 201, "the journey itself is saved");
+    assert.equal((await claims()).length, 0, "its protection could not be recorded");
+    assert.ok(kv.backing.has("reservations:manual-sync-retry"), "and a retry is marked");
+    failSync = false;
+    const { reconcilePending } = await import("../workers/addresses/src/booking-reservations-wiring");
+    assert.equal(await reconcilePending(env as never, Date.now(), () => undefined), true, "the pass before the next checkout retries it");
+    assert.equal((await claims()).length, 1, "the journey is now protected");
+    assert.ok(!kv.backing.has("reservations:manual-sync-retry"), "the retry mark is cleared");
+    ok("a journey saved while its ledger sync failed is marked, and the pass that runs before every checkout retries the sync from the ledger's journeys and version, protecting it");
+  }
+
+  // ── 7. A change the ledger saved but did not confirm in time (independent review, 19 Dec 2026) ─────────
+  // The owner is told it couldn't be confirmed; it landed anyway. It must still be protected, and while its
+  // protection can't be re-synced an enforced checkout is refused.
+  {
+    const { ledger, kv, at, call, claims } = setUp();
+    let mode: "lostAnswer" | "unreachable" | "ok" = "lostAnswer";
+    const flaky = {
+      idFromName: (n: string) => ledger.ns.idFromName(n),
+      get: (id: unknown) => {
+        const stub = ledger.ns.get(id as never);
+        return {
+          fetch: async (url: string, init: RequestInit) => {
+            const op = JSON.parse(String(init.body ?? "{}")).op;
+            if (mode === "unreachable" && (op === "journeys_get" || op === "manual_sync" || op === "list")) return new Response("unavailable", { status: 503 });
+            const res = await stub.fetch(url, init);
+            // The change is applied by the ledger, but its answer never arrives.
+            if (mode === "lostAnswer" && op === "journeys_change") return new Response("unavailable", { status: 503 });
+            return res;
+          },
+        };
+      },
+    };
+    const env = { ...at(), BOOKING_RESERVATIONS: flaky, BOOKING_RESERVATIONS_MODE: "enforce" };
+    const r = await call(env, "POST", "/owner/smart-journey/journeys", job("Landed, not confirmed", 9, "07:00"));
+    assert.equal(r.status, 503, "the owner is told it could not be confirmed");
+    assert.equal((await call({ ...at(), BOOKING_RESERVATIONS: ledger.ns }, "GET", "/owner/smart-journey/journeys")).body.journeys.length, 1, "but it was saved");
+    assert.equal((await claims()).length, 0, "and it is not protected yet");
+    assert.ok(kv.backing.has("reservations:manual-sync-retry"), "so a re-sync is marked");
+    const { reconcilePending } = await import("../workers/addresses/src/booking-reservations-wiring");
+    mode = "unreachable";
+    assert.equal(await reconcilePending(env as never, Date.now(), () => undefined), false, "while it can't be re-synced, enforced checkouts are refused");
+    mode = "ok";
+    assert.equal(await reconcilePending(env as never, Date.now(), () => undefined), true);
+    assert.equal((await claims()).length, 1, "the journey is protected");
+    assert.ok(!kv.backing.has("reservations:manual-sync-retry"), "the mark is cleared");
+    ok("a change the ledger saved without confirming in time is marked for a re-sync; until it is protected, enforced checkouts are refused; then it is protected");
+  }
+
   console.log(`\nAll ${passed} owner-journey checks passed. Fictional journeys only; no network.`);
 }
 

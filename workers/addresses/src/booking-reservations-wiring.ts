@@ -1491,6 +1491,33 @@ function readNote(raw: string | null): ReconcileNote {
  * yet aren't counted (they only hold their times). Most markers read per call: beyond that, what the rest need can't be
  * known, so the call is not done.
  */
+/** Set when a change to the owner's journeys was saved but its ledger sync failed (18 Dec 2026). */
+export const MANUAL_SYNC_RETRY_KEY = "reservations:manual-sync-retry";
+
+/**
+ * A journey change whose ledger sync failed is synced again here, from the journeys in the ledger and their
+ * version (so it can never undo a newer sync). Runs with the pending pass before every checkout and amendment.
+ * True when nothing was waiting or the retry succeeded. Never throws.
+ */
+export async function retryManualSync(env: StoreEnv, nowMs = Date.now(), log: Log = defaultLog): Promise<boolean> {
+  const store = env.TRACKING_STORE;
+  if (!store || !env.BOOKING_RESERVATIONS || reservationsMode(env) === "off") return true;
+  try {
+    if (!(await store.get(MANUAL_SYNC_RETRY_KEY))) return true;
+    const doc = await readManualJourneys(env);
+    if (!doc.fromLedger) return false; // never sync from a copy that could be out of date
+    const { expandManualJourneys, addDays } = await import("../shared/smart-journey-records");
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(nowMs));
+    await syncManualJourneys(env, expandManualJourneys(doc.items, addDays(today, -1), addDays(today, 61)), nowMs, log, doc.version);
+    await store.delete(MANUAL_SYNC_RETRY_KEY);
+    log(`owner journeys: an earlier failed ledger sync was retried and succeeded (version ${doc.version})`);
+    return true;
+  } catch (error) {
+    log(`owner journeys: retry of a failed ledger sync failed again: ${error instanceof Error ? error.message : error}`);
+    return false;
+  }
+}
+
 const RECONCILE_BATCH = 20;
 const RECONCILE_READ_LIMIT = 200;
 /** Most list pages followed per call (a page can come back empty while deleted keys are still counted). */
@@ -1545,6 +1572,14 @@ export function setAlertHookForTests(hook: ((lines: string[]) => void) | undefin
  * this pass ran (a newer change) is kept for the next pass.
  */
 export async function recoverPending(env: StoreEnv, nowMs = Date.now(), log: Log = defaultLog, opts: { alert?: boolean } = {}): Promise<RecoveryState> {
+  // An owner's journey whose protection is still waiting (#1231) counts like a booking waiting to be recovered: while
+  // enforced, a payment is refused until it is protected (independent review, 19 Dec 2026).
+  const manualOk = await retryManualSync(env, nowMs, log);
+  const state = await recoverBookings(env, nowMs, log, opts);
+  return manualOk ? state : { ...state, done: false };
+}
+
+async function recoverBookings(env: StoreEnv, nowMs: number, log: Log, opts: { alert?: boolean }): Promise<RecoveryState> {
   const store = env.TRACKING_STORE;
   if (!store || reservationsMode(env) === "off") return { done: true, holds: [] };
   const keys: string[] = [];
@@ -1956,13 +1991,24 @@ export async function changeManualJourneys(env: StoreEnv, change: JourneysChange
     });
     const res = await Promise.race([apply(), late]);
     if (timer) clearTimeout(timer);
-    if (!res) return null;
+    if (!res) {
+      // Not confirmed in time, but the change may still land (independent review, 19 Dec 2026). The retry mark makes
+      // the next checkout or pass re-sync protection from the ledger's own journeys, whatever happened.
+      await markManualSyncRetry(store);
+      return null;
+    }
     // The copy for read-only reports. It can trail the ledger briefly; nothing decides on it.
     if (res.ok) await store?.put(JOURNEYS_COPY_KEY, JSON.stringify({ version: res.version, items: res.items })).catch(() => undefined);
     return res;
   } catch {
+    await markManualSyncRetry(store);
     return null;
   }
+}
+
+/** Marks the owner's journeys for a ledger re-sync (MANUAL_SYNC_RETRY_KEY, 14 days). Never throws. */
+export async function markManualSyncRetry(store: KVNamespace | undefined): Promise<void> {
+  await store?.put(MANUAL_SYNC_RETRY_KEY, new Date().toISOString(), { expirationTtl: 14 * 86_400 }).catch(() => undefined);
 }
 
 export async function syncManualJourneys(env: StoreEnv, commitments: SjCommitment[], nowMs: number, log: Log = defaultLog, version?: number): Promise<{ claimed: number; released: number; clashes: string[]; skipped?: boolean }> {
