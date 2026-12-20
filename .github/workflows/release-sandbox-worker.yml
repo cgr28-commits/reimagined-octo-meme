@@ -43,7 +43,7 @@ jobs:
           RELEASE_BRANCH: ${{ github.ref_name }}
           RELEASE_OVERRIDE: ${{ (contains(github.event.head_commit.message, '[sandbox-recover]') || contains(github.event.head_commit.message, '[sandbox-recover-worker]')) && 'recover' || 'none' }}
           RELEASE_LABELS: '{"release-sandbox-site.yml":"Sandbox website","release-sandbox-worker.yml":"Sandbox Worker"}'
-          STATUS_ISSUE: "${{ vars.RELEASE_SANDBOX_ISSUE }}"
+          STATUS_ISSUE: "1271"
         run: node scripts/release/release-gate.mjs
 
   build:
