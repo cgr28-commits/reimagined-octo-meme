@@ -96,7 +96,9 @@ export function paidBookingToOccupiedJob(booking: PaidBookingRecord): SmartOccup
 }
 
 export function paidBookingToParent(booking: PaidBookingRecord): SmartReturnParent | null {
-  const job = paidBookingToOccupiedJob(booking);
+  // A Smart Return rests on the booking's outward journey: none when that journey was cancelled on its own (review of
+  // #1286, 20 Dec 2026).
+  const job = runningJobsFromPaidBooking(booking).find((j) => j.leg !== "return") ?? null;
   if (!job) return null;
   return {
     ...job,
