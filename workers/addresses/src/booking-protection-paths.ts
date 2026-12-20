@@ -47,7 +47,7 @@ import {
 import { getA2aQuoteByReference } from "./a2a-quote-store";
 import { getBookingJob, listAllBookingJobs } from "./booking-job-store";
 import { getPaidBookingRecord } from "./paid-booking-store";
-import { findTrackingJobsByPaymentReference } from "./tracking-store";
+import { findTrackingJobsByPaymentReference, isTrackingJobCancelled } from "./tracking-store";
 import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
 import type { BookingJobRecord } from "../shared/booking-job";
 import type { PaidBookingLikeForJobs } from "../shared/smart-conflict";
@@ -222,6 +222,71 @@ function recordStillHoldsTime(record: unknown, reference: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** A paid booking record that no longer needs any time: cancelled, refunded or a no-show. */
+function recordInactive(record: unknown): boolean {
+  const r = record as { cancelled?: unknown; status?: unknown; operationalStatus?: unknown } | null;
+  if (!r) return false;
+  const status = String(r.status ?? "").toLowerCase();
+  return Boolean(r.cancelled) || String(r.operationalStatus ?? "").toLowerCase() === "cancelled" || ["cancelled", "refunded", "unsuccessful_pickup"].includes(status);
+}
+
+/** The last time the refund flow changed this record: a cancellation or a refund, the latest of them. NaN if none shows. */
+function lastRefundFlowChangeMs(record: unknown): number {
+  const r = record as { cancelledAt?: unknown; refundedAt?: unknown; refundHistory?: unknown };
+  const history = Array.isArray(r.refundHistory) ? (r.refundHistory as Array<Record<string, unknown> | null>) : [];
+  const times = [r.cancelledAt, r.refundedAt, ...history.flatMap((e) => [e?.requestedAt, e?.processorAcceptedAt, e?.completedAt])]
+    .map((v) => Date.parse(String(v ?? "")))
+    .filter((t) => Number.isFinite(t));
+  return times.length ? Math.max(...times) : NaN;
+}
+
+/**
+ * Where a Booking job stands after a cancellation through the refund flow (follow-up to #1246, 20 Dec 2026). The refund
+ * flow saves a cancelled paid booking record under the job's reference, marks its driver jobs refunded, and leaves the
+ * Booking job itself showing "paid".
+ *  - "cancelled": the job's booking was cancelled in full and nothing was marked paid on its reference since. It holds no
+ *    time: the self-check doesn't report its journeys as missing, and the activation backfill doesn't hold them again.
+ *  - "paid_again": the job was marked paid after the record was last cancelled or refunded. It is paid, and the cancelled
+ *    record under its reference is the old booking's: the self-check checks the job and leaves that record out.
+ *  - null: anything else (no such record, or a case below). The job holds its time as before, and the record is checked
+ *    as before.
+ * "cancelled" is deliberately narrow, so a job that still needs its time is never left out:
+ *  - the record under the job's OWN reference is cancelled and shows when (a record on another reference, such as an
+ *    online booking the job was linked to, never cancels the job);
+ *  - the reference belongs to one booking: at most one job on it besides a Driver-page copy (when a driver is emailed for
+ *    a job paid under a receipt number, the Driver page makes a second job whose id is that receipt number). Older jobs
+ *    sharing a reference ("cash") can't say which one was cancelled, so those stay as before;
+ *  - every job on the reference was last marked paid at or before the cancellation;
+ *  - every driver job on the reference is cancelled, with one for each journey: a single journey cancelled through the
+ *    refund flow leaves the other journey's driver job running, and that journey keeps its time.
+ * Throws if it can't be read.
+ */
+async function refundFlowState(store: KVNamespace, job: BookingJobRecord, all?: BookingJobRecord[]): Promise<"cancelled" | "paid_again" | null> {
+  const reference = bookingJobLedgerReference(job);
+  if (!reference) return null;
+  const record = await getPaidBookingRecord(store, reference);
+  if (!record || !recordInactive(record)) return null;
+  const paidAt = Date.parse(String(job.paidAt ?? ""));
+  const lastChange = lastRefundFlowChangeMs(record);
+  if (Number.isFinite(paidAt) && Number.isFinite(lastChange) && paidAt > lastChange) return "paid_again";
+  const cancelledAt = Date.parse(String((record as { cancelledAt?: unknown }).cancelledAt ?? ""));
+  if (!Number.isFinite(cancelledAt)) return null;
+  const holders = (all ?? (await listAllBookingJobs(store))).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference);
+  if (!holders.some((j) => j.id === job.id)) return null;
+  if (holders.filter((j) => j.id !== reference).length > 1) return null;
+  const paidBefore = (j: BookingJobRecord) => {
+    const at = Date.parse(String(j.paidAt ?? ""));
+    return Number.isFinite(at) && at <= cancelledAt;
+  };
+  if (!holders.every(paidBefore)) return null;
+  const days = [...new Set(holders.flatMap((j) => [j.tripDate, j.returnJourney ? j.returnDate ?? "" : ""]).filter(Boolean))];
+  const legs = await findTrackingJobsByPaymentReference(store, reference, days);
+  if (!legs.length || !legs.every((l) => isTrackingJobCancelled(l))) return null;
+  if (!legs.some((l) => l.journeyLeg !== "return")) return null;
+  if (holders.some((j) => j.returnJourney) && !legs.some((l) => l.journeyLeg === "return")) return null;
+  return "cancelled";
 }
 
 /**
@@ -538,9 +603,15 @@ export async function bookingJobForReference(
  * Round 3: each job is loaded at the times its driver jobs show (bookingJobAsDriven), so the backfill never records a
  * record's old time and releases the time the owner will drive, and the self-check checks what he will drive. If its
  * driver jobs can't be read, its record's times are loaded `addOnly` (added to, never released). A job that is a booking
- * paid online is left to that booking's record (bookingPaidOnline), also once given a receipt number.
+ * paid online is left to that booking's record (bookingPaidOnline), also once given a receipt number. A job cancelled in
+ * full through the refund flow is left out; the reference of one marked paid again since goes in `notes.paidAgain`
+ * (refundFlowState).
  */
-export async function paidBookingJobsForLedger(store: KVNamespace, range: { fromYmd: string; toYmd: string }): Promise<LedgerBookingJob[]> {
+export async function paidBookingJobsForLedger(
+  store: KVNamespace,
+  range: { fromYmd: string; toYmd: string },
+  notes?: { paidAgain?: Set<string> },
+): Promise<LedgerBookingJob[]> {
   const jobs = (await listAllBookingJobs(store)).filter(bookingJobHoldsTime);
   const holders = new Map<string, number>();
   for (const job of jobs) holders.set(bookingJobLedgerReference(job), (holders.get(bookingJobLedgerReference(job)) ?? 0) + 1);
@@ -551,6 +622,11 @@ export async function paidBookingJobsForLedger(store: KVNamespace, range: { from
     const reference = bookingJobLedgerReference(job);
     if (!reference) continue;
     if (await bookingPaidOnline(store, job).catch(() => null)) continue;
+    // After a cancellation through the refund flow (refundFlowState): a job cancelled in full holds no time (no false
+    // "missing", no re-hold); a job marked paid again since is noted, so the self-check leaves the old record out.
+    const refundState = await refundFlowState(store, job, jobs).catch(() => null);
+    if (refundState === "cancelled") continue;
+    if (refundState === "paid_again") notes?.paidAgain?.add(reference);
     const sharedReference = (holders.get(reference) ?? 0) > 1;
     // A shared reference's driver jobs can't be told apart: its record's times are loaded (and only added to).
     const driven = sharedReference ? null : await bookingJobAsDriven(store, job).catch(() => null);
