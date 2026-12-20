@@ -40,7 +40,31 @@ const PROTECTED: Array<[string, string]> = [
   // imports and <FestivePricingNotice /> elements (full notice under each fare layout: price panel, result card
   // holidayNote slot, under the selected vehicle card on phones; short reminder on the booking summary). Display only: no tracking,
   // attribution, conversion, pricing, payment or golf changes; scripts/check-festive-pricing-notice.ts asserts it.
-  ["src/components/QuoteCard.tsx", "ce2bff15100e20a2f2d2c1d00ffa85515fe9782646bc878769897bda90d3e747"],
+  // Owner request 19 Dec 2026 ("Always include Belfast airport access charges" switch, off by default; go-live
+  // needs Colin's approval): two props on <TerminalAccessOptions> so the free Long Stay choice is hidden and the
+  // terminal charge shown as included when the switch is on. No tracking, attribution, conversion, payment or golf
+  // changes; scripts/check-terminal-access-always-included.ts asserts the wiring.
+  // Owner request 19 Dec 2026 ("I want it to look right for the customer", return-offer price breakdown; go-live
+  // needs Colin's approval): the phone "Price details" sheet line reads "Return journey saving" without a percentage. Label
+  // text only: no tracking, attribution, conversion, pricing, payment or golf changes.
+  // Owner request 19 Dec 2026 (5 percent return-offer page on phones, PR #1254; go-live approved by Colin): the
+  // return page uses the homepage-style quote on phones/tablets, so HomepageQuoteFields gets lockedJourney/
+  // lockedAddresses for a return offer (addresses hidden only when both are confirmed and complete), Save my quote
+  // is hidden for a return offer, and the heading stays "Get Your Fixed Quote". Display only: no tracking,
+  // attribution, conversion, pricing, payment or golf changes.
+  // Owner request 19 Dec 2026 (Book with confidence inclusions): journey inclusion lines (terminal pick-up /
+  // drop-off, Dublin parking and tolls) passed to <QuoteVehicleCategories>, and on phones the included list,
+  // Book with confidence and expected demand moved under the selected vehicle; waiting time moved into Book with confidence and the duplicate free-cancellation lines dropped there; the same on the desktop homepage (useDesktopWide). Wording and layout only: no
+  // tracking, attribution, conversion, pricing, payment or golf changes; check-quote-confidence-inclusions asserts it.
+  // Owner decision 19 Dec 2026 (Google review sequence, his option A: a review line with a "No thanks" box on
+  // the booking forms; not built into the site until he approves the wording, NEXT_PUBLIC_REVIEW_NOTICE): two
+  // imports, <ReviewRequestNotice /> under the marketing tick box, and two noteReviewNotice(...) calls that do
+  // nothing unless that line was on the customer's screen. No tracking, attribution, conversion, pricing,
+  // payment or golf changes; scripts/check-review-sequence-site.ts asserts the wiring.
+  // Owner approval 19 Dec 2026 (#1260): the line goes live, and its choice also travels inside the booking
+  // (one ...reviewNoticeFields() in buildConfirmedBookingDetails, one import) so a "No thanks" cannot be
+  // lost. No tracking, attribution, conversion, pricing, payment or golf changes.
+  ["src/components/QuoteCard.tsx", "d83b976e7f6fecf24ef4c1af2819f713077cae7aee62549977695d6542a087be"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
@@ -64,7 +88,13 @@ const PROTECTED: Array<[string, string]> = [
   // to this two-line change, 17 Dec 2026; merge still needs his approval):
   // two added lines only, an import and one <OwnerFareRecommendation /> element, which shows nothing while the
   // Worker switch is off. No tracking, pricing, payment or Ads code; scripts/check-fare-recommendation.ts.
-  ["src/components/OwnerBespokeRequestsPanel.tsx", "d388d8ad6836270722d8ef8d0631f2c5e53c3b8eec358119a4c1412cae618b88"],
+  // Smart Quote into the quotation (owner's brief, 18 Dec 2026): the Costs and quotation form can take the
+  // recommended fare and explanation on his press, and shows the email before sending. The same send action,
+  // duplicate protection and email; nothing new while the switch is off except the preview step.
+  // No tracking, pricing, payment or Ads code; scripts/check-smart-quote-quotation.ts and the browser review.
+  // After sending (owner's request, 18 Dec 2026): the form forgets the fare it used once the quotation is accepted,
+  // and notes beside the quotation when the recommended fare has since moved. Display only.
+  ["src/components/OwnerBespokeRequestsPanel.tsx", "9bc08c16bd80ffc9277190bc730f9a7e53f34aa515969d686b354c74786356a9"],
   // tracking-store.ts carries two owner-approved changes, and the fingerprint covers both:
   // - Unsuccessful pickups (#1195, live): isTrackingJobCancelled() also skips a leg closed as an
   //   unsuccessful pickup, so it gets no reviews or reminders.
@@ -83,7 +113,9 @@ const PROTECTED: Array<[string, string]> = [
   ["shared/empty-run-pricing.ts", "4a282d304861934fe86fde54a98b8b681e0e9fe2786e3ddf7afc41611af588ad"],
   ["shared/night-weekend-surcharge.ts", "486ef945dd1a473dfb256b1008bd2ad3130dcf8d9961bfe52cd722bc681e6e3d"],
   ["shared/open-website-payment-fares.ts", "5462889a6c52db7056a977f9324b1a7dbbca824bba3dc5768024921ab9250004"],
-  ["shared/owner-pricing-config.ts", "b1348c21acd927813ac4a812da24b5ed2c6045605c2ef0d6530c288c11b35653"],
+  // Owner request 19 Dec 2026 (same switch): adds terminalAccess.alwaysIncluded (stored only when on, so saved
+  // settings are unchanged while off) and its change-history row. No other pricing value or rule changed.
+  ["shared/owner-pricing-config.ts", "52a4c895995215207c5209d1d9eb9053ab062aeaa9226eda89121a15ead25618"],
   ["shared/postcode-pricing.ts", "80722a0448d1560d33fcf9187254d8e70f2a045119fe1bc5531fc48bdfae593e"],
   ["shared/special-date-fares.ts", "60922b30be6a5a67bd2e6bb26a6bc8a19a8cbf1658f8dfd16fb5f743ee1d42d2"],
   ["shared/universal-distance-pricing.ts", "62b7e5fdef40f0f875417304f746fdc25cd6986fd931ea088585316ed5352716"],
@@ -91,7 +123,9 @@ const PROTECTED: Array<[string, string]> = [
     // Owner-approved 9 Dec 2026 (PR #1154, confirmation display): customer invoice row formatters only
   // (no Evening/Night/Weekend row, Meet & Greet once after Journey fare, two-decimal amounts).
   // No fare calculation, payment or Ads code changed; scripts/check-no-surcharge-in-confirmation.ts asserts the rows.
-  ["shared/website-promo-pricing.ts", "68d94cf25f96572dfc6ce96f74cbcffa09e74a9bc6ba7008d1c7ee600148eed1"],
+  // Owner request 19 Dec 2026 (return-offer price breakdown; go-live needs Colin's approval): the invoice row label
+  // "Return journey saving 5%" becomes "Return journey saving". Label text only: amounts and fare calculation unchanged.
+  ["shared/website-promo-pricing.ts", "1f31fdaf973db464a853e8caeed3cffcf15c015b91208261f911dc0a3550d9d3"],
   // Owner-approved 14 Dec 2026 (Smart Journey Stage 2c, staging only until activated): QuoteCard shows an
   // optional Smart Journey fare beside the normal quote (off unless the server allows offers); finalisation
   // confirms the shared reservation once per payment; Stripe sessions can be given a 30-minute life when

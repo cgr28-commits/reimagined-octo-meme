@@ -35,6 +35,8 @@ export type TransferBookingEvent = {
   returnFlightNumber?: string;
   marketingOptIn?: boolean;
   marketingOptInAt?: string;
+  /** Google review line on the booking form ("shown" / "no_thanks"); recorded, never put in the diary. */
+  reviewNotice?: unknown;
   marketingConsentVersion?: string;
   attribution?: AdsAttribution;
 };
@@ -50,6 +52,8 @@ export type TourBookingEvent = {
   notes?: string;
   marketingOptIn?: boolean;
   marketingOptInAt?: string;
+  /** Google review line on the booking form ("shown" / "no_thanks"); recorded, never put in the diary. */
+  reviewNotice?: unknown;
   marketingConsentVersion?: string;
 };
 

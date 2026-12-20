@@ -1,0 +1,99 @@
+/* Extend the site's standalone desktop form colours to this mobile booking page. */
+html main[data-customer-standalone][data-return-book] {
+  background: #fff !important;
+  color: #071c38;
+  color-scheme: light;
+}
+
+@media (max-width: 1199.98px) {
+  /* Text. */
+  main[data-return-book] :is(h1, h2, h3, h4) { color: #071c38 !important; font-family: var(--font-sans), system-ui, sans-serif !important; letter-spacing: -0.02em; }
+  main[data-return-book] :is(.text-white, [class*="text-white/"], [class*="text-mist"], .text-slate-200, .text-slate-300):not(h1, h2, h3, h4):not(:is(button, a)[class*="bg-emerald"], :is(button, a)[class*="bg-emerald"] *, .btn-primary, .btn-primary *, [class*="bg-[#25D366]"], [class*="bg-[#25D366]"] *, [data-stripe-pay] *) { color: #33445a !important; }
+  main[data-return-book] :is(strong, b, dt, label, summary) { color: #071c38 !important; }
+  main[data-return-book] :is(.text-emerald, [class*="text-emerald/"], .text-emerald-light, .text-emerald-dark):not([class*="bg-emerald"]):not(h1, h2) { color: #1a7f2e !important; }
+  main[data-return-book] :is(.text-amber-200, .text-amber-300, .text-yellow-200, .text-yellow-300) { color: #8a5a00 !important; }
+  main[data-return-book] :is(.text-red-200, .text-red-300, .text-red-400) { color: #c62828 !important; }
+
+  /* Cards and panels: white, subtle border, soft shadow. */
+  main[data-return-book] :is(section, div, article, aside, details, li, form):is([class*="bg-white/"], .glass-card, .bg-navy, .bg-navy-light, .bg-navy-dark, [class*="bg-navy/"], [class*="bg-navy-light/"], [class*="bg-[#0b"], [class*="bg-[#071c38]"]):not([data-stripe-pay]) {
+    background-color: #ffffff !important; border-color: #dde4ec !important;
+    box-shadow: 0 1px 2px rgba(7, 28, 56, 0.05), 0 18px 40px -30px rgba(7, 28, 56, 0.4);
+  }
+  /* Cards inside cards stay flat and pale, so the hierarchy reads. */
+  main[data-return-book] :is([class*="bg-white/"], .glass-card, .bg-navy, .bg-navy-light, [class*="bg-navy/"]) :is(section, div, li, details, p, span):is([class*="bg-white/"], .bg-navy, .bg-navy-light, .bg-navy-dark, [class*="bg-navy/"], [class*="bg-navy-light/"]) {
+    background-color: #f7f9fc !important; box-shadow: none !important;
+  }
+  main[data-return-book] [class*="border-white/"] { border-color: #dde4ec !important; }
+  main[data-return-book] :is(hr, [class*="divide-white/"] > *) { border-color: #e3e9f0 !important; }
+  main[data-return-book] [class*="bg-emerald/"]:not(button):not(a) { background-color: #eaf7ed !important; border-color: #bfe5c7 !important; }
+  main[data-return-book] [class*="bg-amber-"]:not(button):not(a) { background-color: #fff7e6 !important; border-color: #f3d9a4 !important; }
+  main[data-return-book] [class*="bg-red-"]:not(button):not(a) { background-color: #fef2f2 !important; border-color: #fecaca !important; }
+
+  /* Form fields: light grey, navy text, emerald focus. */
+  main[data-return-book] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea) {
+    background-color: #f4f6fa !important; border: 1px solid #cfd8e3 !important; color: #071c38 !important; -webkit-text-fill-color: #071c38;
+  }
+  main[data-return-book] :is(input, select, textarea)::placeholder { color: #7a8799 !important; -webkit-text-fill-color: #7a8799; }
+  main[data-return-book] :is(input:not([type="checkbox"]):not([type="radio"]), select, textarea):focus {
+    border-color: #2fbf4a !important; box-shadow: 0 0 0 3px rgba(47, 191, 74, 0.22) !important; outline: none !important; background-color: #fff !important;
+  }
+  main[data-return-book] :is(input[type="checkbox"], input[type="radio"]) { accent-color: #2fbf4a; }
+
+  /* Buttons: emerald with navy text; secondary white with a navy outline. */
+  main[data-return-book] :is(.btn-primary, button[class*="bg-emerald"], a[class*="bg-emerald"]):not([class*="bg-emerald/"]) {
+    background-color: #2fbf4a !important; color: #071c38 !important; -webkit-text-fill-color: #071c38; box-shadow: none !important;
+  }
+  main[data-return-book] :is(.btn-primary, button[class*="bg-emerald"], a[class*="bg-emerald"]):not([class*="bg-emerald/"]) * { color: #071c38 !important; -webkit-text-fill-color: #071c38; }
+  main[data-return-book] :is(.btn-primary, button[class*="bg-emerald"], a[class*="bg-emerald"]):not([class*="bg-emerald/"]):hover:not(:disabled) { background-color: #29ab42 !important; }
+  main[data-return-book] :is(.btn-secondary, :is(a, button)[class*="border-white/"]:not([class*="bg-emerald"])) {
+    background-color: #ffffff !important; color: #071c38 !important; -webkit-text-fill-color: #071c38; border: 1.5px solid rgba(7, 28, 56, 0.3) !important;
+  }
+  main[data-return-book] :is(.btn-secondary, :is(a, button)[class*="border-white/"]:not([class*="bg-emerald"])):hover { border-color: #071c38 !important; background-color: #f4f7fa !important; }
+  main[data-return-book] :is(a, button, input, select, textarea, summary):focus-visible { outline: 2px solid #2fbf4a !important; outline-offset: 2px; }
+  main[data-return-book] a:not([class*="bg-"]):not([class*="border"]):is(.underline, [class*="text-emerald"], [class*="hover:text-emerald"]) { color: #1a7f2e !important; }
+}
+
+/* Every width: the active step pill sits on pale green here, so its label must be navy, not white. */
+main[data-return-book] .quote-flow li.quote-step-active,
+main[data-return-book] .quote-flow li.quote-step-active * { color: #071c38 !important; -webkit-text-fill-color: #071c38; }
+/* A finished step: readable green on its pale green pill. */
+main[data-return-book] .quote-flow li.quote-step-done,
+main[data-return-book] .quote-flow li.quote-step-done * { color: #1a7f2e !important; -webkit-text-fill-color: #1a7f2e; }
+
+/* Desktop (1200px+): the shared desktop quote card is drawn for a navy background, but this page is
+   white. Keep its secondary text, labels and passenger / suitcase buttons readable. Colour only —
+   layout is unchanged and no other page is affected. The navy fare panel
+   ([data-quote-result-card]) and price-breakdown pop-up ([data-quote-breakdown-panel]) keep their own
+   light-on-navy colours. */
+@media (min-width: 1200px) {
+  main[data-return-book] .quote-flow :is(.quote-secondary, .quote-helper-text, .form-label, p, span, small, dt, dd, li):not(:is(button, a, .btn-primary, .quote-step, [data-quote-result-card], [data-quote-breakdown-panel]) *):not(.text-emerald):not([class*="text-emerald/"]):not(.quote-step) {
+    color: #33445a !important; -webkit-text-fill-color: #33445a;
+  }
+  main[data-return-book] .quote-flow :is(.form-label, label, strong, b):not(:is([data-quote-result-card], [data-quote-breakdown-panel]) *) { color: #071c38 !important; -webkit-text-fill-color: #071c38; }
+  main[data-return-book] .quote-flow :is(.text-emerald, [class*="text-emerald/"]):not(button):not(a):not(:is([data-quote-result-card], [data-quote-breakdown-panel]) *) { color: #1a7f2e !important; -webkit-text-fill-color: #1a7f2e; }
+
+  /* Price-breakdown pop-up: navy panel, so light text (site-wide standalone rules would make the labels navy). */
+  main[data-return-book] [data-quote-breakdown-panel] :is(dt, dd, p, span, li, h2, h3, h4, div) {
+    color: rgba(255, 255, 255, 0.88) !important; -webkit-text-fill-color: rgba(255, 255, 255, 0.88);
+  }
+  main[data-return-book] [data-quote-breakdown-panel] :is(.text-emerald, [class*="text-emerald/"]) {
+    color: #4cd964 !important; -webkit-text-fill-color: #4cd964;
+  }
+  main[data-return-book] [data-quote-breakdown-panel] .line-through { color: rgba(255, 255, 255, 0.6) !important; -webkit-text-fill-color: rgba(255, 255, 255, 0.6); }
+  main[data-return-book] [data-quote-breakdown-panel] [data-breakdown-amount-payable] :is(dt, dd) { color: #ffffff !important; -webkit-text-fill-color: #ffffff; }
+  main[data-return-book] [data-quote-breakdown-panel] :is(button, a) :is(span, div) { color: inherit !important; -webkit-text-fill-color: currentColor; }
+
+  /* "Book with confidence": this card is narrower than the homepage, so let long lines wrap, not cut off. */
+  main[data-return-book] [data-vehicle-confidence-list] li { white-space: normal !important; min-width: 0 !important; overflow: visible !important; }
+  main[data-return-book] [data-vehicle-confidence-list] li > span { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; min-width: 0 !important; }
+
+  /* Passenger and suitcase choices: white tiles with green numbers; the chosen one solid emerald. */
+  main[data-return-book] .quote-flow [role="group"] > button[aria-pressed="false"] {
+    background-color: #ffffff !important; border: 1px solid #cfd8e3 !important; color: #1a7f2e !important;
+    -webkit-text-fill-color: #1a7f2e; box-shadow: 0 1px 2px rgba(7, 28, 56, 0.06) !important;
+  }
+  main[data-return-book] .quote-flow [role="group"] > button[aria-pressed="false"]:hover { border-color: #2fbf4a !important; background-color: #f4fbf6 !important; }
+  main[data-return-book] .quote-flow [role="group"] > button[aria-pressed="true"] {
+    background-color: #2fbf4a !important; border-color: #2fbf4a !important; color: #071c38 !important; -webkit-text-fill-color: #071c38;
+  }
+}

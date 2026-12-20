@@ -1,6 +1,7 @@
 name: Airport collection email checks
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'shared/airport-pickup-reminder.ts'
       - 'workers/addresses/shared/airport-pickup-reminder.ts'
@@ -16,6 +17,7 @@ concurrency:
 jobs:
   collection-email:
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

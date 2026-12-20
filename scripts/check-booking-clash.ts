@@ -25,8 +25,8 @@ const MONDAY = "2026-09-07";
 const NOW = new Date("2026-09-06T12:00:00+01:00");
 
 const larneAt0700: SmartOccupiedJob = {
-  id: "TAAA4672EAN",
-  pickupLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+  id: "TAAATEST002",
+  pickupLabel: "12 Example Gardens, Larne BT40 2AA",
   dropoffLabel: "George Best Belfast City Airport",
   pickup: LARNE,
   dropoff: BHD,

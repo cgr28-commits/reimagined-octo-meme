@@ -65,11 +65,15 @@ function assertLinesAddUp(j: Json) {
 async function main() {
   saveSettings(settings());
 
-  await check("off by default: every route answers 404 and wrangler.toml keeps it off", async () => {
+  await check("off unless switched on: every route answers 404 at \"0\" and \"check\"", async () => {
     env.OWNER_FARE_RECOMMENDATIONS = "0";
     for (const [p, b] of [["/owner/fare-recommendation/status", undefined], ["/owner/fare-recommendation", {}], ["/api/owner/fare-recommendation/decision", {}]] as const) assert.equal((await call(p, b)).status, 404);
+    // "check" (owner-approved 18 Dec 2026) still keeps every enquiry route closed.
+    env.OWNER_FARE_RECOMMENDATIONS = "check";
+    for (const [p, b] of [["/owner/fare-recommendation/status", undefined], ["/owner/fare-recommendation", {}], ["/api/owner/fare-recommendation/decision", {}]] as const) assert.equal((await call(p, b)).status, 404);
     env.OWNER_FARE_RECOMMENDATIONS = "1";
-    assert.match(readFileSync("workers/addresses/wrangler.toml", "utf8"), /^OWNER_FARE_RECOMMENDATIONS = "0"$/m);
+    // Switched on by the owner on 18 Dec 2026; any of the three positions is a valid setting.
+    assert.match(readFileSync("workers/addresses/wrangler.toml", "utf8"), /^OWNER_FARE_RECOMMENDATIONS = "(0|check|1)"$/m);
   });
 
   await check("owner key in the header only", async () => {
@@ -335,7 +339,15 @@ async function main() {
     // Nothing that builds a customer page, email, message, checkout or public view refers to it.
     const { execFileSync } = await import("node:child_process");
     const files = execFileSync("git", ["grep", "--untracked", "-lE", "fare-recommendation|premium-explanation|FareRecommendation", "--", "src", "shared", "workers/addresses/src"], { encoding: "utf8" }).trim().split("\n").sort();
-    assert.deepEqual(files.filter((f) => !/^src\/components\/Owner\w+\.tsx$/.test(f)), ["shared/fare-recommendation.ts", "src/lib/fare-recommendation-api.ts", "workers/addresses/src/bespoke-quote-coordinator.ts", "workers/addresses/src/index.ts", "workers/addresses/src/owner-fare-recommendation.ts"]);
+    // Since 18 Dec 2026 the quotation form can use the fare and wording, but only through the owner's own price and
+    // message fields: bespoke-quote-handlers asks for the fare again only to refuse a stale quotation, and the
+    // form's helper only decides what he must look at. No email builder or customer view is on this list.
+    assert.deepEqual(files.filter((f) => !/^src\/components\/Owner\w+\.tsx$/.test(f)), [
+      "shared/fare-recommendation.ts", "src/lib/fare-recommendation-api.ts", "src/lib/quotation-from-recommendation.ts", "workers/addresses/src/bespoke-quote-coordinator.ts",
+      "workers/addresses/src/bespoke-quote-handlers.ts", "workers/addresses/src/index.ts", "workers/addresses/src/owner-fare-recommendation.ts",
+    ]);
+    const handlers = readFileSync("workers/addresses/src/bespoke-quote-handlers.ts", "utf8");
+    assert.deepEqual(handlers.match(/owner-fare-recommendation/g), ["owner-fare-recommendation"], "one use: the check before sending");
   });
 
   await check("no second pricing engine: no fare, rate or fee is written in the new files", () => {
@@ -359,12 +371,14 @@ async function main() {
       assert.equal(p.premium, null, `${date} ${time}`);
       assert.equal(p.rate, 0.14);
     }
-    for (const [date, kind] of [["2026-12-24", "christmas_eve"], ["2026-12-25", "christmas_day"], ["2026-12-26", "boxing_day"], ["2026-12-27", "christmas_period"], ["2026-12-31", "new_years_eve"], ["2027-01-01", "new_years_day"]]) {
+    for (const [date, kind] of [["2026-12-24", "christmas_eve"], ["2026-12-25", "christmas_day"], ["2026-12-26", "boxing_day"], ["2026-12-27", "christmas_period"], ["2026-12-31", "new_years_eve"], ["2027-01-01", "new_years_night"]]) {
       const p = one(date!, "00:15");
       assert.equal(p.premium?.kind, kind);
       assert.equal(p.rate, tripSurchargeRate(date!, "00:15", priced));
       assert.equal(p.normalRate, 0.14);
     }
+    // 18 Dec 2026: the small hours of 1 January are New Year's Eve night; later that day is New Year's Day.
+    assert.equal(one("2027-01-01", "12:00").premium?.kind, "new_years_day");
     assert.equal(one("2027-08-21", "23:30", CP, CH).premium?.kind, "event");
     assert.equal(one("2027-08-21", "14:00", CH, CP).premium, null, "no event rate on the way there");
     const lower = { ...priced, christmas: { ...priced.christmas!, surchargeRate: 0.1 } };
@@ -376,7 +390,7 @@ async function main() {
     assert.equal(suggestPremiumWording([{ leg: "single", premium: null }]), null);
     assert.equal(suggestPremiumWording([{ leg: "outbound", premium: null }, { leg: "return", premium: box }]), RETURN_ONLY_FESTIVE_WORDING);
     assert.match(suggestPremiumWording([{ leg: "single", premium: eve }])!, /New Year’s Eve/);
-    for (const kind of ["christmas_eve", "christmas_day", "boxing_day", "christmas_period", "new_years_eve", "new_years_day", "event"] as const) assert.ok(!/%|guarantee/i.test(suggestPremiumWording([{ leg: "single", premium: { kind, ruleName: "x" } }])!));
+    for (const kind of ["christmas_eve", "christmas_day", "boxing_day", "christmas_period", "new_years_eve", "new_years_night", "new_years_day", "st_patricks_day", "event"] as const) assert.ok(!/%|guarantee/i.test(suggestPremiumWording([{ leg: "single", premium: { kind, ruleName: "x" } }])!));
     assert.equal(suggestPremiumWording([{ leg: "single", premium: { kind: "special_date", ruleName: "x" } }]), null, "an unnamed special date gets no invented reason");
   });
 

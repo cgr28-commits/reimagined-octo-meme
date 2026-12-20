@@ -4,6 +4,7 @@ name: Events automation checks
 # fare rules that read published events. Read-only: no deploy, no secrets, no network calls.
 "on":
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "shared/belfast-events.ts"
       - "shared/events-automation.ts"
@@ -29,6 +30,7 @@ concurrency:
 jobs:
   checks:
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

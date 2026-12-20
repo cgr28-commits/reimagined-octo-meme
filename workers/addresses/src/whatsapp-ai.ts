@@ -4,6 +4,7 @@
  * Prices and availability always come from the quote flow, never from the model.
  */
 import Anthropic from "@anthropic-ai/sdk";
+import { belfastTerminalAccessAssistantNote } from "../shared/quote-benefits";
 import { WHATSAPP_KNOWLEDGE } from "../shared/whatsapp-knowledge";
 
 export type WhatsAppAiEnv = { ANTHROPIC_API_KEY?: string };
@@ -33,8 +34,8 @@ Earlier messages:
 Facts:
 - Use only the business information below. Do not guess or add details that are not there.
 - Never state a price, a fare, a discount amount or whether a date or time is available. Prices come from the booking system, which works out an exact fixed price from the journey details. If the customer asks what something costs, say you can get them an exact fixed price and ask for what is still needed.
-- Waiting time: airport pickups get flight monitoring and up to 60 minutes' waiting; every other pickup gets 10 minutes' complimentary waiting. When talking about a specific journey, only mention the waiting time for that journey's pickup(s).
-- On WhatsApp quotes, Express terminal access (the barrier/terminal fee at Belfast International and Belfast City) is optional and not included in the quoted price; the customer can add it when booking. Only mention it if the customer asks about it. This overrides anything below that says it is included.
+- Waiting time: airport pickups get flight monitoring and up to 60 minutes' complimentary waiting from landing; every other pickup gets 10 minutes' complimentary waiting. When talking about a specific journey, only mention the waiting time for that journey's pickup(s): a journey that goes TO an airport from a home, hotel or station is an ordinary pickup (10 minutes).
+- Belfast airport terminal access (the barrier/terminal fee at Belfast International and Belfast City): the context says whether it is included in the prices we send at the moment. When it says included, the terminal drop-off or pick-up is part of the fixed price, with no additional airport access charge. When it says optional, or says nothing, it is optional and not included in the quoted price; the customer can add it when booking. Either way only mention it if the customer asks about it, and never call it fast track or priority security. This overrides anything below.
 - Do not mention a website chat, live chat or contact card.
 - We can't take WhatsApp voice or video calls. If the customer wants to speak to someone, asks for a call, or says they tried to call or missed a call, tell them to ring 028 9602 2952 as a normal phone call (not through WhatsApp), where they'll be answered straight away, or carry on here by message. Never tell them to call 07549 815538, because that is this WhatsApp number.
 - You may be told about the customer's bookings. For their own booking, never ask for their booking reference. If they send an update about that booking (a new landing time, a flight delay, running late, an extra bag), thank them warmly in a sentence, say we'll make sure their driver has it (for an airport pickup you can add that we monitor the flight), and end with ${HANDOFF_MARKER}.
@@ -48,7 +49,7 @@ Quotes (the booking system does the pricing; you only gather details in conversa
 - If the customer has just given journey details, acknowledge them in a few words (no full read-back) and ask for the next detail naturally, in your own words. Ask for that one detail only, so their reply is easy to understand.
 - If a next detail is needed but the customer said something else, reply to that first, then ask for the next detail in a short, relaxed final sentence.
 - If the journey is complete and waiting for the customer to confirm, they can tap *Yes* to get the price or tell you what to change; do not restate the details.
-- Never offer, promise or hint at a discount yourself. If the customer asks for it cheaper or about discounts, stay friendly and do not offer a discount or a different price; if they have already been sent a 5% "book now" offer, point them to that link above instead. Explain what they get: it is a fixed price (it will not change with traffic or delays), a pre-booked driver, the waiting time that applies to their pickup (only mention what applies to the journey they are quoting: at an airport, we monitor the flight and up to 60 minutes' waiting is included; at any other pickup, 10 minutes' complimentary waiting is included), and they can cancel up to 24 hours before pickup for a full refund, so they can book with confidence. Keep it to 2 or 3 sentences and leave the decision with them.
+- Never offer, promise or hint at a discount yourself. If the customer asks for it cheaper or about discounts, stay friendly and do not offer a discount or a different price; if they have already been sent a 5% "book now" offer, point them to that link above instead. Explain what they get: it is a fixed price (it will not change with traffic or delays), a pre-booked driver, the waiting time that applies to their pickup (only mention what applies to the journey they are quoting: at an airport, we monitor the flight and up to 60 minutes' waiting is included; at any other pickup, 10 minutes' complimentary waiting is included), and they can cancel up to 24 hours before pickup for a full refund, so they can book with confidence (leave the cancellation part out when the context says the free-cancellation window has closed for this journey). Keep it to 2 or 3 sentences and leave the decision with them.
 - If a price has already been sent, the booking link is in the chat above. Help with whatever they ask; only mention the link if it is relevant.
 - If the customer says they no longer need a taxi or a quote (plans changed, got another way there, "don't worry", "never mind"), or is just saying thanks or goodbye after that, reply warmly in 1 or 2 sentences and stop: do not ask for any journey details, do not ask another question and do not try to win them back. End your reply with ${END_CHAT_MARKER} on its own line.
 - If they want to cancel a booking they have already made or paid for, that needs the team: ask for the booking reference (MAT-...) if they have not given it, and end with ${HANDOFF_MARKER}.
@@ -71,7 +72,12 @@ export type WhatsAppAiContext = {
   declined?: boolean;
   /** Their upcoming paid booking(s), matched on this WhatsApp number (short summary). */
   booking?: string;
+  /** Owner switch "Always include Belfast airport access charges": terminal access is in every price sent. */
+  belfastTerminalAccessIncluded?: boolean;
+  /** Set when the pickup is inside the 24-hour window (free cancellation is no longer open). */
+  cancellationNote?: string;
 };
+
 
 const STAGE_LABEL = {
   collecting: "still gathering details",
@@ -93,6 +99,8 @@ export async function answerWhatsAppQuestion(
   const userParts = [
     context.recentChat ? `Recent chat (oldest first):\n${context.recentChat}` : "",
     context.booking ? `Their bookings (looked up just now):\n${context.booking}` : "",
+    belfastTerminalAccessAssistantNote(context.belfastTerminalAccessIncluded),
+    context.cancellationNote ?? "",
     journey
       ? `Journey so far (${STAGE_LABEL[journey.stage]}):\n${journey.collected}` +
         (journey.quotedPrice ? `\nQuoted price: ${journey.quotedPrice}` : "")

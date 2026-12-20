@@ -4,6 +4,8 @@ import { emailAddressProblem } from "../../../shared/email-typo";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import BookingTermsConsent from "@/components/BookingTermsConsent";
+import ReviewRequestNotice from "@/components/ReviewRequestNotice";
+import { noteReviewNotice, reviewNoticeFields } from "@/lib/review-link-api";
 import FiniteOptionSelect, {
   ONLINE_PASSENGER_OPTIONS,
   PERSONAL_QUOTE_SUITCASE_OPTIONS,
@@ -209,8 +211,10 @@ function PersonalQuoteInner() {
         fromAirport: journeyIntent?.fromAirport ?? false,
         returnJourney,
         selected: expressDropOffSelected,
+        // Amounts stored on the quote from the owner dashboard (same as checkout charges).
+        feesGbp: quote?.terminalAccessFeesGbp,
       }),
-    [journeyIntent, quote?.expressDropOffAirport, returnJourney, expressDropOffSelected],
+    [journeyIntent, quote?.expressDropOffAirport, quote?.terminalAccessFeesGbp, returnJourney, expressDropOffSelected],
   );
 
   // Airport pickup one-way stores Express as ineligible/false. Enabling return makes the
@@ -479,13 +483,16 @@ function PersonalQuoteInner() {
         throw new Error(blockers[0]);
       }
 
+      // Review line (owner approval 19 Dec 2026): note what the customer saw. Never blocks the booking.
+      noteReviewNotice(customerEmail, mobileNumber);
       // Amount here is display-only — Worker recalculates from KV + returnJourney + Express choice.
       const returnToken = createPaymentReturnToken();
       const checkout = await createPaymentCheckout({
         amount: isLive && livePayment ? livePayment.amount : paymentDisplay!.paymentAmount,
         description: `Personal quote ${quote.code}`,
         redirectUrl: buildPaymentRedirectUrl(returnToken),
-        booking,
+        // The review line's choice goes with the booking (see reviewNoticeFields).
+        booking: { ...booking, ...reviewNoticeFields() },
         personalQuoteCode: quote.code,
         expressDropOffSelected: expressSelection.eligible
           ? expressDropOffSelected
@@ -622,6 +629,7 @@ function PersonalQuoteInner() {
                 expressSelection.airportCode,
                 expressDropOffSelected,
                 expressSelection.service ?? "drop-off",
+                expressSelection.legs[0]?.feeIfSelectedGbp,
               )}
             </p>
           ) : null}
@@ -687,6 +695,7 @@ function PersonalQuoteInner() {
                 expressSelection.airportCode,
                 expressDropOffSelected,
                 expressSelection.service ?? "drop-off",
+                expressSelection.legs[0]?.feeIfSelectedGbp,
               )}
             </p>
           </div>
@@ -702,6 +711,7 @@ function PersonalQuoteInner() {
       {expressSelection.eligible && expressSelection.airportCode ? (
         <div className="mt-5">
           <ExpressDropOffChoice
+            feeGbp={expressSelection.legs[0]?.feeIfSelectedGbp}
             mode="summary"
             editing={expressEditing}
             onEditingChange={setExpressEditing}
@@ -905,6 +915,7 @@ function PersonalQuoteInner() {
           mode="card-payment"
           paymentAmountLabel={paymentDisplay.paymentAmountLabel}
         />
+        <ReviewRequestNotice />
 
         {isOwnerNoAvailabilityMessage(error) ? (
           <OwnerNoAvailabilityBlocked

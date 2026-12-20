@@ -43,6 +43,8 @@ type Props = {
   fareTotalGbp?: number | null;
   /** Terminal access is already in the fare. No free/express or Meet & Greet choice. */
   terminalAccessIncluded?: boolean;
+  /** Per-visit Terminal Access amount from the owner dashboard (falls back to the built-in amount). */
+  feeGbp?: number;
   className?: string;
   /** Light card (quote result) vs dark glass card. */
   tone?: AirportAccessTone;
@@ -69,6 +71,7 @@ export default function ExpressDropOffSelector({
   className = "",
   tone = "on-dark",
   terminalAccessIncluded = false,
+  feeGbp: dashboardFeeGbp,
 }: Props) {
   const groupName = `${idPrefix ? `${idPrefix}-` : ""}express-airport-${service}-${airportCode}`;
   const freeAvailable =
@@ -78,7 +81,11 @@ export default function ExpressDropOffSelector({
   const light = tone === "on-light";
   const styles = accessChoiceStyles(light);
   const legend = heading || expressAirportOptionHeading(service);
-  const feeGbp = airportCode === "DUB" ? 0 : getExpressDropOffFeeGbp(airportCode);
+  const feeGbp = airportCode === "DUB"
+    ? 0
+    : typeof dashboardFeeGbp === "number" && Number.isFinite(dashboardFeeGbp)
+      ? dashboardFeeGbp
+      : getExpressDropOffFeeGbp(airportCode);
   const choice: AirportAccessChoice =
     accessChoice === "meet-greet" ? "express" : (accessChoice ?? (selected ? "express" : "free"));
   const choose = (next: AirportAccessChoice) => {
@@ -152,7 +159,7 @@ export default function ExpressDropOffSelector({
             />
             <span className="min-w-0 flex-1 leading-snug">
               <span className="block break-words font-semibold">
-                {expressQuoteExpressTitle(airportCode, service, choice === "express")}
+                {expressQuoteExpressTitle(airportCode, service, choice === "express", feeGbp)}
               </span>
               <span className={`mt-0.5 block break-words text-xs font-normal ${styles.hint}`}>
                 {expressQuoteExpressHint(service)}

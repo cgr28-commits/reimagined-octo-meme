@@ -90,7 +90,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY || secrets.GOOGLE_API_KEY || secrets.GOOGLE_MAPS_API_KEY }}
+          # Never the live key on previews (18 Dec 2026): only the separate, capped staging key.
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY_STAGING }}
           IDEAL_POSTCODES_API_KEY: ${{ secrets.IDEAL_POSTCODES_API_KEY }}
           GETADDRESS_API_KEY: ${{ secrets.GETADDRESS_API_KEY }}
           WEB3FORMS_ACCESS_KEY: ${{ secrets.WEB3FORMS_ACCESS_KEY }}
@@ -118,6 +119,8 @@ jobs:
           # (preview run failed on this, 23 Nov 2026). Deploy first; the final deploy below still runs.
           npx wrangler deploy --env preview
           put_secret GOOGLE_PLACES_API_KEY "${GOOGLE_PLACES_API_KEY:-}"
+          # No staging key: remove any Google key left from older deploys (it was the live one until 18 Dec 2026).
+          if [ -z "${GOOGLE_PLACES_API_KEY:-}" ]; then bash "$GITHUB_WORKSPACE/scripts/ensure-no-preview-google-key.sh" --env preview; fi
           put_secret IDEAL_POSTCODES_API_KEY "${IDEAL_POSTCODES_API_KEY:-}"
           put_secret GETADDRESS_API_KEY "${GETADDRESS_API_KEY:-}"
           put_secret WEB3FORMS_ACCESS_KEY "${WEB3FORMS_ACCESS_KEY:-}"
@@ -184,9 +187,10 @@ jobs:
 
       - name: Build static site (preview)
         env:
-          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY }}
-          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
-          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+          # Never the live key on previews (18 Dec 2026): only the separate, capped staging key.
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY_STAGING }}
+          GOOGLE_API_KEY: ""
+          GOOGLE_MAPS_API_KEY: ""
           GETADDRESS_DOMAIN_TOKEN: ${{ secrets.GETADDRESS_DOMAIN_TOKEN }}
           BOOKINGS_API_URL: ${{ secrets.BOOKINGS_API_URL }}
           WEB3FORMS_ACCESS_KEY: ${{ secrets.WEB3FORMS_ACCESS_KEY }}

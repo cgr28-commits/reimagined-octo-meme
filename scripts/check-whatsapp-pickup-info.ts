@@ -3,6 +3,7 @@
  * Run: npx tsx scripts/check-whatsapp-pickup-info.ts
  */
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import type { PaidBookingRecord } from "../shared/paid-booking-record";
 import {
   WHATSAPP_TEAM_NUMBER_DEFAULT,
@@ -143,5 +144,13 @@ assert.equal(resolveWhatsAppTeamNumber("2360"), WHATSAPP_TEAM_NUMBER_DEFAULT);
 assert.equal(resolveWhatsAppTeamNumber(""), WHATSAPP_TEAM_NUMBER_DEFAULT);
 assert.equal(resolveWhatsAppTeamNumber("+44 7549 815538"), "447549815538");
 assert.equal(WHATSAPP_TEAM_NUMBER_DEFAULT, "447549815538");
+
+// A booking reference alone never reveals a pickup: the sender's number must match the booking (19 Dec 2026).
+{
+  const handlers = fs.readFileSync("workers/addresses/src/whatsapp-handlers.ts", "utf8");
+  const fn = handlers.slice(handlers.indexOf("async function replyWithPickupInfo("), handlers.indexOf("async function reply(", handlers.indexOf("async function replyWithPickupInfo(")));
+  assert.match(fn, /if \(paid && sameCustomerPhone\(paid\.mobileNumber, phone\)\) bookings = \[paid\];/, "pickup by reference checks the sender's number");
+  assert.doesNotMatch(fn, /if \(paid\) bookings = \[paid\];/, "no reference-only pickup look-up");
+}
 
 console.log("All WhatsApp pickup info checks passed.");
