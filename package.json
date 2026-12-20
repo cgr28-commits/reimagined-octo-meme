@@ -252,6 +252,7 @@
     "check:journey-durations": "npx tsx scripts/check-journey-durations.ts",
     "check:enforcement-fixes": "tsx scripts/check-enforcement-fixes.ts",
     "check:journey-duration-apply": "tsx scripts/check-journey-duration-apply.ts",
+    "check:manual-journeys-ledger": "tsx scripts/check-manual-journeys-ledger.ts",
     "check:reservation-length": "tsx scripts/check-reservation-length.ts",
     "prepare": "node scripts/install-git-hooks.mjs",
     "guard:install": "node scripts/install-git-hooks.mjs",

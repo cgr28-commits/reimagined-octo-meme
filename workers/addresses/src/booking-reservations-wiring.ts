@@ -33,6 +33,7 @@ import { expireStripeCheckoutSession, isStripeCheckoutId } from "../shared/strip
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { returnLegFieldsIfMissing, routeFieldsForUnmeasuredBooking, type Measure } from "./route-remeasure";
 import { closeUnpaidPages, type CloseOutcome, type PageOps } from "./close-unpaid-pages";
+import { JOURNEYS_COPY_KEY, type JourneysChange, type JourneysChangeResult, type JourneysDoc } from "../shared/manual-journeys-store";
 
 export type ReservationsMode = "off" | "shadow" | "enforce";
 
@@ -1405,6 +1406,33 @@ function readNote(raw: string | null): ReconcileNote {
  * yet aren't counted (they only hold their times). Most markers read per call: beyond that, what the rest need can't be
  * known, so the call is not done.
  */
+/** Set when a change to the owner's journeys was saved but its ledger sync failed (18 Dec 2026). */
+export const MANUAL_SYNC_RETRY_KEY = "reservations:manual-sync-retry";
+
+/**
+ * A journey change whose ledger sync failed is synced again here, from the journeys in the ledger and their
+ * version (so it can never undo a newer sync). Runs with the pending pass before every checkout and amendment.
+ * True when nothing was waiting or the retry succeeded. Never throws.
+ */
+export async function retryManualSync(env: StoreEnv, nowMs = Date.now(), log: Log = defaultLog): Promise<boolean> {
+  const store = env.TRACKING_STORE;
+  if (!store || !env.BOOKING_RESERVATIONS || reservationsMode(env) === "off") return true;
+  try {
+    if (!(await store.get(MANUAL_SYNC_RETRY_KEY))) return true;
+    const doc = await readManualJourneys(env);
+    if (!doc.fromLedger) return false; // never sync from a copy that could be out of date
+    const { expandManualJourneys, addDays } = await import("../shared/smart-journey-records");
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(nowMs));
+    await syncManualJourneys(env, expandManualJourneys(doc.items, addDays(today, -1), addDays(today, 61)), nowMs, log, doc.version);
+    await store.delete(MANUAL_SYNC_RETRY_KEY);
+    log(`owner journeys: an earlier failed ledger sync was retried and succeeded (version ${doc.version})`);
+    return true;
+  } catch (error) {
+    log(`owner journeys: retry of a failed ledger sync failed again: ${error instanceof Error ? error.message : error}`);
+    return false;
+  }
+}
+
 const RECONCILE_BATCH = 20;
 const RECONCILE_READ_LIMIT = 200;
 /** Most list pages followed per call (a page can come back empty while deleted keys are still counted). */
@@ -1459,6 +1487,14 @@ export function setAlertHookForTests(hook: ((lines: string[]) => void) | undefin
  * this pass ran (a newer change) is kept for the next pass.
  */
 export async function recoverPending(env: StoreEnv, nowMs = Date.now(), log: Log = defaultLog, opts: { alert?: boolean } = {}): Promise<RecoveryState> {
+  // An owner's journey whose protection is still waiting (#1231) counts like a booking waiting to be recovered: while
+  // enforced, a payment is refused until it is protected (independent review, 19 Dec 2026).
+  const manualOk = await retryManualSync(env, nowMs, log);
+  const state = await recoverBookings(env, nowMs, log, opts);
+  return manualOk ? state : { ...state, done: false };
+}
+
+async function recoverBookings(env: StoreEnv, nowMs: number, log: Log, opts: { alert?: boolean }): Promise<RecoveryState> {
   const store = env.TRACKING_STORE;
   if (!store || reservationsMode(env) === "off") return { done: true, holds: [] };
   const keys: string[] = [];
@@ -1807,10 +1843,109 @@ export function manualClaimWindow(c: SjCommitment, startMs: number): { fromMs: n
   };
 }
 
-export async function syncManualJourneys(env: StoreEnv, commitments: SjCommitment[], nowMs: number, log: Log = defaultLog): Promise<{ claimed: number; released: number; clashes: string[] }> {
+// ── The owner's journeys, kept in the ledger (18 Dec 2026) ─────────────────────────────────────
+
+async function journeysCopy(store: KVNamespace | undefined): Promise<JourneysDoc> {
+  const raw = (await store?.get(JOURNEYS_COPY_KEY, "json").catch(() => null)) as JourneysDoc | null;
+  return raw && Array.isArray(raw.items) ? { version: Number(raw.version) || 0, items: raw.items } : { version: 0, items: [] };
+}
+
+/**
+ * The owner's journeys as they stand. From the ledger (strongly consistent) whenever it has a binding; the KV
+ * copy only when there is no ledger binding, or, for reading, when the ledger cannot be reached
+ * (`fromLedger: false`): a reader then sees what it saw before this change.
+ */
+/** A read of the journeys from the ledger that takes longer than this falls back to the copy. */
+export const JOURNEYS_READ_TIMEOUT_MS = 2500;
+/** A change not confirmed by the ledger within this is reported as not confirmed (it may still land). */
+export const JOURNEYS_WRITE_TIMEOUT_MS = 8000;
+
+export async function readManualJourneys(env: StoreEnv): Promise<JourneysDoc & { fromLedger: boolean }> {
+  if (!env.BOOKING_RESERVATIONS) return { ...(await journeysCopy(env.TRACKING_STORE)), fromLedger: false };
+  const fromLedger = async (): Promise<JourneysDoc | null> => {
+    const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+    let r = await ledger.journeysGet();
+    if (!r.ok) r = await ledger.journeysGet(await journeysCopy(env.TRACKING_STORE));
+    return r.ok ? { version: r.version, items: r.items } : null;
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), JOURNEYS_READ_TIMEOUT_MS);
+  });
+  const doc = await Promise.race([fromLedger().catch(() => null), late]);
+  if (timer) clearTimeout(timer);
+  if (doc) return { ...doc, fromLedger: true };
+  // A reader (the diary, an offer) is never held up by the ledger: it sees the copy instead.
+  return { ...(await journeysCopy(env.TRACKING_STORE)), fromLedger: false };
+}
+
+/**
+ * One change applied to the newest journeys in the ledger, then copied to KV. Null if the ledger cannot be
+ * reached: the change is NOT saved and the owner is told (never written to the copy alone, which could lose it).
+ * Without a ledger binding (tests, old set-ups) the change is applied to the KV document as before.
+ */
+export async function changeManualJourneys(env: StoreEnv, change: JourneysChange, ifVersion?: number | null): Promise<JourneysChangeResult | null> {
+  const store = env.TRACKING_STORE;
+  if (!env.BOOKING_RESERVATIONS) {
+    const { applyJourneysChange } = await import("../shared/manual-journeys-store");
+    const { SJ_MAX_MANUAL_JOURNEYS } = await import("../shared/smart-journey-records");
+    const r = applyJourneysChange(await journeysCopy(store), change, ifVersion, SJ_MAX_MANUAL_JOURNEYS);
+    if (r.ok) await store?.put(JOURNEYS_COPY_KEY, JSON.stringify({ version: r.version, items: r.items }));
+    return r;
+  }
+  try {
+    const ledger = reservationLedger(env.BOOKING_RESERVATIONS);
+    const apply = async () => {
+      let r = await ledger.journeysChange(change, ifVersion);
+      if (!r.ok && r.code === "needs_seed") r = await ledger.journeysChange(change, ifVersion, await journeysCopy(store));
+      return !r.ok && r.code === "needs_seed" ? null : (r as JourneysChangeResult);
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => {
+      timer = setTimeout(() => resolve(null), JOURNEYS_WRITE_TIMEOUT_MS);
+    });
+    const res = await Promise.race([apply(), late]);
+    if (timer) clearTimeout(timer);
+    if (!res) {
+      // Not confirmed in time, but the change may still land (independent review, 19 Dec 2026). The retry mark makes
+      // the next checkout or pass re-sync protection from the ledger's own journeys, whatever happened.
+      await markManualSyncRetry(store);
+      return null;
+    }
+    // The copy for read-only reports. It can trail the ledger briefly; nothing decides on it.
+    if (res.ok) await store?.put(JOURNEYS_COPY_KEY, JSON.stringify({ version: res.version, items: res.items })).catch(() => undefined);
+    return res;
+  } catch {
+    await markManualSyncRetry(store);
+    return null;
+  }
+}
+
+/** Marks the owner's journeys for a ledger re-sync (MANUAL_SYNC_RETRY_KEY, 14 days). Never throws. */
+export async function markManualSyncRetry(store: KVNamespace | undefined): Promise<void> {
+  await store?.put(MANUAL_SYNC_RETRY_KEY, new Date().toISOString(), { expirationTtl: 14 * 86_400 }).catch(() => undefined);
+}
+
+export async function syncManualJourneys(env: StoreEnv, commitments: SjCommitment[], nowMs: number, log: Log = defaultLog, version?: number): Promise<{ claimed: number; released: number; clashes: string[]; skipped?: boolean }> {
   const out = { claimed: 0, released: 0, clashes: [] as string[] };
   if (reservationsMode(env) === "off" || !env.TRACKING_STORE) return out;
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  if (typeof version === "number") {
+    // One step in the ledger, from one version of the journeys: an older sync can never undo a newer one.
+    const wanted: Array<{ key: string; startMs: number; endMs: number }> = [];
+    for (const c of commitments) {
+      if (!PROTECTING_KINDS.has(c.kind)) continue;
+      const startMs = parseLondonLocalDateTime(c.date, c.time)?.getTime();
+      if (!startMs || startMs < nowMs - 86_400_000 || startMs > nowMs + MANUAL_SYNC_DAYS * 86_400_000) continue;
+      const { fromMs, endMs } = manualClaimWindow(c, startMs);
+      if (endMs <= nowMs) continue;
+      wanted.push({ key: `manual:${c.id}:${fromMs}:${endMs}`.slice(0, 160), startMs: fromMs, endMs });
+    }
+    const r = await ledger.manualSync({ version, wanted, horizonEndMs: nowMs + MANUAL_SYNC_DAYS * 86_400_000, driver: OWNER_DRIVER, vehicle: "owner-car" });
+    await closeOverlappingPages(env, r, "owner journey added over this time", log);
+    if (!r.skipped) await env.TRACKING_STORE.put(MANUAL_SYNC_KEY, JSON.stringify({ keys: wanted.map((w) => w.key), syncedAt: new Date(nowMs).toISOString(), version })).catch(() => undefined);
+    return { claimed: r.claimed, released: r.released, clashes: r.clashes, ...(r.skipped ? { skipped: true } : {}) };
+  }
   const previous = ((await env.TRACKING_STORE.get(MANUAL_SYNC_KEY, "json").catch(() => null)) as { keys?: string[] } | null)?.keys ?? [];
   const wanted = new Map<string, { startMs: number; endMs: number }>();
   for (const c of commitments) {

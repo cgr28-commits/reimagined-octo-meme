@@ -94,6 +94,8 @@ export type LedgerState = {
   invalidSources: InvalidSource[];
   /** Bumped whenever a driver's committed time changes; guards travel-time calculations. */
   driverVersions: Record<string, number>;
+  /** The owner's-journeys version last synced into the ledger: an older sync is ignored (18 Dec 2026). */
+  manualSyncVersion?: number;
 };
 
 export type SourceChange = "cancelled" | "rescheduled" | "reassigned";
@@ -611,6 +613,56 @@ function withOpenPages<T extends { state: LedgerState; result: unknown }>(d: T, 
   return pages.length ? ({ ...d, result: { ...(d.result as object), openPagesToClose: pages } } as T) : d;
 }
 
+/* ---------------------------------------------------------------- owner's journeys */
+
+export type ManualSyncInput = {
+  /** The owner's-journeys version these claims were worked out from. */
+  version: number;
+  wanted: Array<{ key: string; startMs: number; endMs: number }>;
+  /** Entries starting after this are outside the sync window and are left alone. */
+  horizonEndMs: number;
+  driver: string;
+  vehicle: string;
+};
+
+/**
+ * The owner's journeys brought into the ledger in ONE step, from one version of the journeys (18 Dec 2026).
+ * Each wanted journey is claimed; a manual entry no longer wanted is released. A sync worked out from an
+ * OLDER version than one already applied is ignored, so a slow request can never release the protection of
+ * a journey added after it.
+ */
+export function decideManualSync(state: LedgerState, input: ManualSyncInput, nowMs: number, newId: () => string) {
+  const last = state.manualSyncVersion ?? -1;
+  if (!(Number.isFinite(input.version) && input.version >= last)) {
+    return { state, result: { ok: true as const, skipped: true, appliedVersion: last, claimed: 0, released: 0, clashes: [] as string[], openPagesToClose: [] as OpenPageToClose[] } };
+  }
+  const wanted = new Map(input.wanted.map((w) => [w.key, w]));
+  let next = state;
+  let released = 0;
+  let claimed = 0;
+  const clashes: string[] = [];
+  const pages: OpenPageToClose[] = [];
+  for (const r of state.reservations) {
+    if (!r.idempotencyKey?.startsWith("manual:") || wanted.has(r.idempotencyKey)) continue;
+    if (r.stage === "released" || r.stage === "invalidated" || r.endMs <= nowMs || r.startMs > input.horizonEndMs) continue;
+    const d = decideRelease(next, { id: r.id }, "manual journey changed", nowMs);
+    if (d.result.ok) {
+      next = d.state;
+      released++;
+    }
+  }
+  for (const [key, w] of wanted) {
+    const d = decideConfirm(next, { idempotencyKey: key, paymentReference: key, fallback: { idempotencyKey: key, kind: "booking", driver: input.driver, vehicle: input.vehicle, startMs: w.startMs, endMs: w.endMs } }, nowMs, newId);
+    next = d.state;
+    const res = d.result as { ok?: boolean; outcome?: string; ownerAlert?: boolean; openPagesToClose?: OpenPageToClose[] };
+    if (res.ok && res.outcome !== "already_confirmed") claimed++;
+    if (res.ownerAlert) clashes.push(key);
+    if (res.openPagesToClose?.length) pages.push(...res.openPagesToClose);
+  }
+  next = { ...next, manualSyncVersion: input.version };
+  return { state: next, result: { ok: true as const, skipped: false, appliedVersion: input.version, claimed, released, clashes, openPagesToClose: pages } };
+}
+
 /* ---------------------------------------------------------------- release */
 
 /**
@@ -691,7 +743,7 @@ export function decideSourceChanged(state: LedgerState, sourceRef: string, chang
   });
   const invalidSources = [...state.invalidSources.filter((s) => s.sourceRef !== ref), { sourceRef: ref, reason: change, atMs: nowMs }];
   return {
-    state: { reservations, invalidSources, driverVersions: bump(state.driverVersions, ...invalidated.map((r) => r.driver)) },
+    state: { ...state, reservations, invalidSources, driverVersions: bump(state.driverVersions, ...invalidated.map((r) => r.driver)) },
     result: { invalidated, confirmedAffected },
   };
 }
@@ -738,7 +790,7 @@ export function sweepLedger(
   const invalidSources = state.invalidSources.filter((s) => s.atMs > nowMs - RESERVATION_LIMITS.retentionMs);
   const staleProcessing = kept.filter((r) => r.stage === "processing" && nowMs - r.updatedAtMs > RESERVATION_LIMITS.processingReviewMs);
   return {
-    state: { reservations: kept, invalidSources, driverVersions: lapsed.length ? bump(state.driverVersions, ...lapsed.map((r) => r.driver)) : state.driverVersions },
+    state: { ...state, reservations: kept, invalidSources, driverVersions: lapsed.length ? bump(state.driverVersions, ...lapsed.map((r) => r.driver)) : state.driverVersions },
     nextExpiryMs: expiries.length ? Math.min(...expiries) : null,
     lapsed,
     pruned,

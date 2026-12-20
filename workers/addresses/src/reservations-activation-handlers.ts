@@ -15,7 +15,7 @@ import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { bookingInactive } from "./smart-journey-self-check";
 import { listUpcomingPaidBookings } from "./paid-booking-store";
 import { listRecentPendingCheckouts } from "./pending-checkout-store";
-import { backfillReservations, reservationsMode, syncManualJourneys, MANUAL_SYNC_KEY, type ReservationsEnv } from "./booking-reservations-wiring";
+import { backfillReservations, readManualJourneys, reservationsMode, syncManualJourneys, MANUAL_SYNC_KEY, type ReservationsEnv } from "./booking-reservations-wiring";
 import { offersAllowedHere, offersSwitch, setOffersSwitch, type SjOffersEnv } from "./smart-journey-offers";
 import { expandManualJourneys, addDays, type SjManualJourney } from "../shared/smart-journey-records";
 import { SJ_JOURNEYS_KEY } from "./smart-journey-handlers";
@@ -34,6 +34,17 @@ export async function manualCommitments(store: KVNamespace, now: Date) {
   const doc = (await store.get(SJ_JOURNEYS_KEY, "json").catch(() => null)) as { items?: SjManualJourney[] } | null;
   const today = londonToday(now);
   return expandManualJourneys(doc?.items ?? [], addDays(today, -1), addDays(today, 61));
+}
+
+/**
+ * The owner's journeys from the reservation ledger (strongly consistent) with their version, for a sync that an
+ * older one can never undo. Null version: the ledger could not be read, so the caller does not sync from a copy.
+ */
+export async function manualJourneysNow(env: Env, now: Date): Promise<{ commitments: ReturnType<typeof expandManualJourneys>; version: number } | null> {
+  const doc = await readManualJourneys(env as never);
+  if (!doc.fromLedger && env.BOOKING_RESERVATIONS) return null;
+  const today = londonToday(now);
+  return { commitments: expandManualJourneys(doc.items, addDays(today, -1), addDays(today, 61)), version: doc.version };
 }
 
 export async function handleReservationsActivation(request: Request, env: Env, deps: { now?: () => Date } = {}): Promise<Result> {
@@ -68,7 +79,9 @@ export async function handleReservationsActivation(request: Request, env: Env, d
     pending: pending as never,
     stored: (b) => storedBookingJob(store, b as never) as never,
   });
-  const manual = dryRun ? null : await syncManualJourneys(env, await manualCommitments(env.TRACKING_STORE, now), now.getTime());
+  // The owner's journeys come from the ledger with their version (#1231), so an older sync can never undo a newer one.
+  const journeys = dryRun ? null : await manualJourneysNow(env, now);
+  const manual = dryRun ? null : journeys ? await syncManualJourneys(env, journeys.commitments, now.getTime(), undefined, journeys.version) : { claimed: 0, released: 0, clashes: [], notSynced: "the owner's journeys could not be read from the ledger; nothing was changed" };
   return { status: 200, body: { ...report, manualJourneys: manual } };
 }
 
@@ -92,7 +105,9 @@ export async function scheduledManualJourneySync(env: Env, now: Date): Promise<v
     if (reservationsMode(env) === "off" || !env.TRACKING_STORE) return;
     const sync = (await env.TRACKING_STORE.get(MANUAL_SYNC_KEY, "json").catch(() => null)) as { syncedAt?: string } | null;
     if (sync?.syncedAt && now.getTime() - Date.parse(sync.syncedAt) < 12 * 3_600_000) return;
-    await syncManualJourneys(env, await manualCommitments(env.TRACKING_STORE, now), now.getTime());
+    const journeys = await manualJourneysNow(env, now);
+    if (!journeys) return; // never sync from a copy that could be out of date
+    await syncManualJourneys(env, journeys.commitments, now.getTime(), undefined, journeys.version);
   } catch (error) {
     console.warn(`[reservations] manual sync: ${error instanceof Error ? error.message : error}`);
   }
