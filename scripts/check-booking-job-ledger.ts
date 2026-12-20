@@ -1348,6 +1348,68 @@ async function main() {
     ok("39. an older one-way job that looks like another job's Driver-page copy, moved on the Driver page: only that job moves (the other job's outward time stays held)");
   }
 
+  // ── 40. A journey with a copy, moved when its job record can't be saved: saving again puts both right, later moves held ──
+  {
+    const t = setup();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const { job, driverJob } = await withDriverPageCopy(t, "RCPT-40", "outbound");
+    kvCtl.failPut = (key) => key === `booking-job:${job.id}`;
+    const res = await t.edit(driverJob.token, { tripTime: "14:00" });
+    kvCtl.failPut = null;
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, job.id))?.tripTime, "10:00", "the job record is behind its driver job");
+    assert.equal(await t.rival("14:00"), false, "the driver job's time is held all the same");
+    // Saving again on the Driver page puts the job and its copy right.
+    const again = await t.edit(driverJob.token, { tripTime: "14:00" });
+    assert.equal(again.status, 200, JSON.stringify(again.json));
+    assert.equal(again.json.warnings, undefined, JSON.stringify(again.json));
+    assert.equal((await getBookingJob(t.kv, job.id))?.tripTime, "14:00", "the job record is put right");
+    assert.equal((await getBookingJob(t.kv, "RCPT-40"))?.tripTime, "14:00", "and its copy follows");
+    // A later move is held.
+    const later = await t.edit(driverJob.token, { tripTime: "20:00" });
+    assert.equal(later.status, 200, JSON.stringify(later.json));
+    assert.equal(await t.rival("20:00"), false, "the later move's time is held");
+    assert.equal((await getBookingJob(t.kv, "RCPT-40"))?.tripTime, "20:00");
+    assert.deepEqual((await pickups(t, "RCPT-40")).map((x) => x[1]).sort(), ["17:00", "20:00"], "the outward time moved, the return kept");
+    setAlertHookForTests(undefined);
+    ok("40. a journey with a Driver-page copy, moved when the job record couldn't be saved: saving again puts the job and its copy right, and a later move is held");
+  }
+
+  // ── 41. A copy made for the other journey stays where it is when this one moves ───────────────────────────────────
+  {
+    const t = setup();
+    const { job } = await withDriverPageCopy(t, "RCPT-41", "return");
+    const outbound = (await findTrackingJobsByPaymentReference(t.kv, "RCPT-41")).find((l) => l.journeyLeg !== "return")!;
+    const res = await t.edit(outbound.token, { tripTime: "12:00" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, job.id))?.tripTime, "12:00", "the outward journey moves");
+    const copy = await getBookingJob(t.kv, "RCPT-41");
+    assert.deepEqual([copy?.tripDate, copy?.tripTime], [DAY(33), "17:00"], "the return's copy stays at the return");
+    assert.deepEqual((await pickups(t, "RCPT-41")).map((x) => x[1]).sort(), ["12:00", "17:00"]);
+    ok("41. a Driver-page copy made for the return stays at the return when the outward journey is moved");
+  }
+
+  // ── 42. A move with a copy whose second step misses the ledger is recovered automatically ─────────────────────────
+  {
+    const t = setup();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const { job, driverJob } = await withDriverPageCopy(t, "RCPT-42", "outbound");
+    t.ctl.failOp = (op) => op !== "hold";
+    const res = await t.edit(driverJob.token, { tripTime: "15:00" });
+    t.ctl.failOp = null;
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, job.id))?.tripTime, "15:00");
+    assert.ok(await t.kv.get("reservations:reconcile:RCPT-42"), "the move is on the recovery list");
+    await scheduledReconcile(t.env as never, Date.now(), quiet);
+    assert.equal(await t.kv.get("reservations:reconcile:RCPT-42"), null, "recovered");
+    assert.deepEqual((await pickups(t, "RCPT-42")).map((x) => x[1]).sort(), ["15:00", "17:00"], "the new time confirmed, the old one let go");
+    assert.ok(!alerts.some((a) => /more than one booking job/.test(a)), `not taken for a shared reference: ${JSON.stringify(alerts)}`);
+    setAlertHookForTests(undefined);
+    ok("42. a move with a Driver-page copy whose second step misses the ledger is recovered automatically (the copy isn't taken for another booking)");
+  }
+
   console.log(`\nAll booking-job protection checks passed (${passed}). Fictional jobs; no network.`);
 }
 

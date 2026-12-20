@@ -552,7 +552,8 @@ export async function bookingJobForRecovery(
   if (!job) return null;
   if (!bookingJobHoldsTime(job) || bookingJobLedgerReference(job) !== reference) return { gone: true };
   const all = (await (seen.all ??= listAllBookingJobs(store))) as BookingJobRecord[];
-  if (all.some((j) => j.id !== job.id && bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference)) return { sharedReference: true };
+  // The Driver page's copy of this job is part of its booking (follow-up to #1283): only another booking makes it shared.
+  if (all.some((j) => j.id !== job.id && bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference && !isDriverPageCopy(j, job, reference))) return { sharedReference: true };
   if ((await bookingJobAsDriven(store, job)).behind) return { behind: true };
   return { booking: bookingJobLedgerBooking(job), stored: storedBookingJob(store, { paymentReference: reference, bookingJobId: job.id })! };
 }
@@ -611,8 +612,8 @@ export async function bookingJobBehindDriverJob(
  *
  * The Driver page's copy of a job (isDriverPageCopy: made when a driver is emailed for a job paid under a receipt number)
  * is part of that job's booking, not another booking (follow-up to #1283, 20 Dec 2026): the job was matched twice, neither
- * was moved, and the new time of a moved journey wasn't held. The job is returned, not shared, when the journey being
- * edited is its own, with its copies in `copies` (they follow the job).
+ * was moved, and the new time of a moved journey wasn't held. The job is returned, not shared, with its copies in `copies`
+ * (they follow the job), when the journey being edited is the job's own or no job's (its record is behind its driver job).
  */
 export async function bookingJobForReference(
   store: KVNamespace,
@@ -623,13 +624,13 @@ export async function bookingJobForReference(
   if (!ref) return { job: null, sharedReference: false };
   const holders = (await listAllBookingJobs(store)).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === ref);
   if (holders.length <= 1) return { job: holders[0] ?? null, sharedReference: false };
-  const own = holders.filter((j) => !holders.some((o) => isDriverPageCopy(j, o, ref)));
   const onJourney = (j: BookingJobRecord) =>
-    !journey || (journey.leg === "return" ? Boolean(j.returnJourney) && j.returnDate === journey.date && j.returnTime === journey.time : j.tripDate === journey.date && j.tripTime === journey.time);
-  if (own.length === 1 && onJourney(own[0])) return { job: own[0], sharedReference: false, copies: holders.filter((j) => j.id !== own[0].id) };
-  const same = journey
-    ? holders.filter((j) => (journey.leg === "return" ? j.returnJourney && j.returnDate === journey.date && j.returnTime === journey.time : j.tripDate === journey.date && j.tripTime === journey.time))
-    : [];
+    Boolean(journey) && (journey!.leg === "return" ? Boolean(j.returnJourney) && j.returnDate === journey!.date && j.returnTime === journey!.time : j.tripDate === journey!.date && j.tripTime === journey!.time);
+  const own = holders.filter((j) => !holders.some((o) => isDriverPageCopy(j, o, ref)));
+  // The job and its copies: when the journey being edited is the job's own, or no job's at all (the job's record is behind
+  // its driver job, as a lone job's may be). If it is only another job's, that job is told apart as before.
+  if (own.length === 1 && (!journey || onJourney(own[0]) || !holders.some(onJourney))) return { job: own[0], sharedReference: false, copies: holders.filter((j) => j.id !== own[0].id) };
+  const same = journey ? holders.filter(onJourney) : [];
   return { job: same.length === 1 ? same[0] : null, sharedReference: true };
 }
 
