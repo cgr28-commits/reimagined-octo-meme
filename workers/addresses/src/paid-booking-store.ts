@@ -549,7 +549,14 @@ async function loadPaidBookingsForTripDays(
 
 export async function listUpcomingPaidBookings(
   store: KVNamespace,
-  options?: { pastDays?: number; futureDays?: number; limit?: number },
+  options?: {
+    pastDays?: number;
+    futureDays?: number;
+    limit?: number;
+    /** Optional: keep only these records BEFORE the limit is applied, so records the caller would skip
+     *  (cancelled, refund tests) do not use up the limit. Callers that leave it out are unchanged. */
+    keep?: (record: PaidBookingRecord) => boolean;
+  },
 ): Promise<PaidBookingRecord[]> {
   const pastDays = Math.min(Math.max(options?.pastDays ?? 2, 0), 120);
   const futureDays = Math.min(Math.max(options?.futureDays ?? 90, 1), 180);
@@ -578,6 +585,7 @@ export async function listUpcomingPaidBookings(
   return [...byRef.values()]
     .filter((record) => !isOwnerOperationalTestBooking(record))
     .filter((record) => bookingInUpcomingHorizon(record, horizonStart, horizonEnd))
+    .filter((record) => (options?.keep ? options.keep(record) : true))
     .sort((a, b) => tripSortKey(a).localeCompare(tripSortKey(b)))
     .slice(0, limit);
 }

@@ -408,14 +408,23 @@ export type ConfirmResult =
       reservation: Reservation;
       outcome: "confirmed" | "already_confirmed" | "processing" | "already_processing" | "confirmed_late" | "confirmed_with_conflict";
       ownerAlert: boolean;
+      /** Set when the entry was brought to the booking's current time (see decidePayment). Minutes held before and after. */
+      resized?: { fromMinutes: number; toMinutes: number };
     }
   | { ok: false; code: "invalid" | "different_payment"; message: string; reservation?: Reservation };
 
 type PaymentInput = Ref & {
   paymentReference: string;
-  /** Used only when no claim exists at all (e.g. a booking made before reservations existed). */
+  /**
+   * The booking as it stands now. Creates the claim when none exists (e.g. a booking made before reservations
+   * existed), and gives an ordinary booking's claim its current time (see decidePayment).
+   */
   fallback?: Omit<HoldInput, "holdMs" | "stage" | "ifDriverVersion" | "payableUntilMs">;
 };
+
+/** Recorded on a paid entry whose corrected journey time runs into another paid booking. */
+export const LONGER_JOURNEY_CONFLICT = "the journey takes longer than the time first held, and the extra time overlaps another booking";
+const REPLACED_PAGE_CONFLICT = "paid while the same time was already paid (a replaced payment page)";
 
 /** Takes a claim to "processing" or "confirmed", honouring a payment that arrived late. */
 function decidePayment(state: LedgerState, input: PaymentInput, target: "processing" | "confirmed", nowMs: number, newId: () => string): { state: LedgerState; result: ConfirmResult } {
@@ -463,28 +472,73 @@ function decidePayment(state: LedgerState, input: PaymentInput, target: "process
     r = withEvent({ ...r, startMs: fw.startMs, endMs: fw.endMs }, nowMs, "window_updated", `${Math.round((r.endMs - r.startMs) / 60_000)}→${Math.round((fw.endMs - fw.startMs) / 60_000)} min`);
   }
 
+  // The same rule for an ordinary booking's claim in EVERY stage (owner decision, 17 Dec 2026). A hold is made
+  // with what was known at checkout; by payment the booking may carry its measured road time, and a later re-sync
+  // may carry a corrected one. Confirming at the first length left entries too long (free time refused) or too
+  // short (real driving unprotected). A Smart Journey claim is left alone: its interval is the whole driver
+  // commitment the fare was offered on, not the ordinary booking window.
+  const madeWith = { startMs: r.startMs, endMs: r.endMs };
+  const current =
+    r.kind === "booking" &&
+    r.stage !== "released" &&
+    fw &&
+    Number.isFinite(fw.startMs) &&
+    Number.isFinite(fw.endMs) &&
+    fw.endMs > fw.startMs &&
+    fw.endMs - fw.startMs <= RESERVATION_LIMITS.maxDurationMs &&
+    (fw.startMs !== r.startMs || fw.endMs !== r.endMs)
+      ? { startMs: fw.startMs, endMs: fw.endMs }
+      : null;
+  const resized = current ? { fromMinutes: Math.round((madeWith.endMs - madeWith.startMs) / 60_000), toMinutes: Math.round((current.endMs - current.startMs) / 60_000) } : undefined;
+  const toCurrent = (x: Reservation): Reservation => (current ? withEvent({ ...x, ...current }, nowMs, "window_updated", `${resized!.fromMinutes}→${resized!.toMinutes} min`) : x);
+  const paid = (o: Reservation) => o.stage === "confirmed" || o.stage === "processing";
+  /** Paid bookings the corrected time runs into that the first time did not. The payment is never refused. */
+  const grownInto = (x: Reservation) => (current ? findConflicts(state, x, nowMs).time.filter((o) => paid(o) && !competes(o, { ...x, ...madeWith })) : []);
+  const withGrowth = (x: Reservation, into: Reservation[]): Reservation =>
+    into.length ? { ...x, conflict: { withIds: [...new Set([...(x.conflict?.withIds ?? []), ...into.map((o) => o.id)])], reason: x.conflict?.reason && !x.conflict.reason.includes(LONGER_JOURNEY_CONFLICT) ? `${x.conflict.reason}; ${LONGER_JOURNEY_CONFLICT}` : LONGER_JOURNEY_CONFLICT } } : x;
+
   if (r.stage === "confirmed" || r.stage === "processing") {
     if (r.paymentReference && r.paymentReference !== paymentReference) {
       // A second, different payment for the same claim: never a second booking. The owner decides.
       return { state, result: { ok: false, code: "different_payment", message: "This reservation already has a different payment.", reservation: r } };
     }
-    if (r.stage === "confirmed") return { state, result: { ok: true, reservation: r, outcome: "already_confirmed", ownerAlert: false } };
-    if (target === "processing") return { state, result: { ok: true, reservation: r, outcome: "already_processing", ownerAlert: false } };
-    // processing → confirmed: the time has been protected throughout.
-    const next = withEvent({ ...r, stage: "confirmed", paymentReference }, nowMs, "confirmed");
-    return { state: replace(state, next), result: { ok: true, reservation: next, outcome: "confirmed", ownerAlert: !!r.conflict } };
+    if (!current) {
+      if (r.stage === "confirmed") return { state, result: { ok: true, reservation: r, outcome: "already_confirmed", ownerAlert: false } };
+      if (target === "processing") return { state, result: { ok: true, reservation: r, outcome: "already_processing", ownerAlert: false } };
+      // processing → confirmed: the time has been protected throughout.
+      const next = withEvent({ ...r, stage: "confirmed", paymentReference }, nowMs, "confirmed");
+      return { state: replace(state, next), result: { ok: true, reservation: next, outcome: "confirmed", ownerAlert: !!r.conflict } };
+    }
+    // The paid entry takes the booking's current time. Driving it newly covers that another paid booking already
+    // holds is flagged for the owner; nothing is refused, moved or charged.
+    const moved = toCurrent(r);
+    const into = grownInto(moved);
+    const flagged = withGrowth(moved, into);
+    if (r.stage === "confirmed" || target === "processing") {
+      const outcome = into.length && r.stage === "confirmed" ? "confirmed_with_conflict" : r.stage === "confirmed" ? "already_confirmed" : "already_processing";
+      return { state: replace(state, flagged, [r.driver]), result: { ok: true, reservation: flagged, outcome, ownerAlert: into.length > 0, resized } };
+    }
+    const next = withEvent({ ...flagged, stage: "confirmed", paymentReference }, nowMs, "confirmed");
+    return { state: replace(state, next, [r.driver]), result: { ok: true, reservation: next, outcome: into.length ? "confirmed_with_conflict" : "confirmed", ownerAlert: !!r.conflict || into.length > 0, resized } };
   }
 
   const stillHeld = isLive(r, nowMs) && (r.stage === "held" || r.stage === "requested");
   const bad = invalidSourceOf(state, r.sourceRefs);
+  r = toCurrent(r);
   if (stillHeld && !bad) {
-    // Holds are normally exclusive. The one exception is a customer's replacement page, held alongside their
-    // earlier page (17 Dec 2026): if BOTH get paid (a race), the second payment is flagged for the owner,
-    // never recorded silently as a second booking for that time.
-    const overlapping = findConflicts(state, r, nowMs).time.filter((o) => o.stage === "confirmed" || o.stage === "processing");
-    const flagged = overlapping.length ? { conflict: { withIds: [...new Set([...(r.conflict?.withIds ?? []), ...overlapping.map((o) => o.id)])], reason: "paid while the same time was already paid (a replaced payment page)" } } : {};
+    // Holds are normally exclusive. Two exceptions end in a payment for time that is already paid, and both are
+    // flagged for the owner, never recorded silently as a second booking for that time:
+    //  - a customer's replacement page, held alongside their earlier page (17 Dec 2026), when BOTH get paid (a race);
+    //  - a journey that takes longer than the time first held (above), where the extra time is already paid.
+    const overlapping = findConflicts(state, r, nowMs).time.filter(paid);
+    const fromGrowth = current ? overlapping.filter((o) => !competes(o, { ...r, ...madeWith })) : [];
+    const reason = !overlapping.length ? "" : fromGrowth.length === overlapping.length ? LONGER_JOURNEY_CONFLICT : fromGrowth.length ? `${REPLACED_PAGE_CONFLICT}; ${LONGER_JOURNEY_CONFLICT}` : REPLACED_PAGE_CONFLICT;
+    const flagged = overlapping.length ? { conflict: { withIds: [...new Set([...(r.conflict?.withIds ?? []), ...overlapping.map((o) => o.id)])], reason } } : {};
     const next = withEvent({ ...r, ...flagged, stage: target, paymentReference, expiresAtMs: null }, nowMs, target);
-    return { state: replace(state, next), result: { ok: true, reservation: next, outcome: overlapping.length && target === "confirmed" ? "confirmed_with_conflict" : target, ownerAlert: overlapping.length > 0 } };
+    return {
+      state: replace(state, next, current ? [r.driver] : []),
+      result: { ok: true, reservation: next, outcome: overlapping.length && target === "confirmed" ? "confirmed_with_conflict" : target, ownerAlert: overlapping.length > 0, ...(resized ? { resized } : {}) },
+    };
   }
 
   // Late payment (hold lapsed, released, invalidated, or the source changed): honour it.
@@ -508,7 +562,7 @@ function decidePayment(state: LedgerState, input: PaymentInput, target: "process
     reasons.join("; ") || undefined,
   );
   const outcome = target === "processing" ? "processing" : flagged ? "confirmed_with_conflict" : "confirmed_late";
-  return { state: replace(state, next, [r.driver]), result: { ok: true, reservation: next, outcome, ownerAlert: flagged } };
+  return { state: replace(state, next, [r.driver]), result: { ok: true, reservation: next, outcome, ownerAlert: flagged, ...(resized ? { resized } : {}) } };
 }
 
 /**
@@ -529,7 +583,30 @@ export function decideProcessing(state: LedgerState, input: PaymentInput, nowMs:
  * changes a price or charges anyone.
  */
 export function decideConfirm(state: LedgerState, input: PaymentInput, nowMs: number, newId: () => string) {
-  return decidePayment(state, input, "confirmed", nowMs, newId);
+  return withOpenPages(decidePayment(state, input, "confirmed", nowMs, newId), nowMs);
+}
+
+/** An unpaid payment page whose hold overlaps time that is now paid for: it must be closed (18 Dec 2026). */
+export type OpenPageToClose = { id: string; idempotencyKey: string; checkoutId: string | null; kind: Reservation["kind"] };
+
+/**
+ * Unpaid pages (live holds of OTHER payments) that overlap the entry as it now stands. Holds are normally
+ * exclusive, so this is empty except where protection just grew or was restored: a journey found longer at
+ * payment, a re-sync with a corrected time, recovery after an outage, or a same-customer replacement page.
+ * Left open, such a page could be paid and the driver booked twice. The caller closes them.
+ */
+export function openPagesOverlapping(state: LedgerState, entry: Reservation, nowMs: number): OpenPageToClose[] {
+  if (entry.stage !== "confirmed" && entry.stage !== "processing") return [];
+  return findConflicts(state, entry, nowMs)
+    .time.filter((o) => o.stage === "held" && (!entry.paymentReference || o.paymentReference !== entry.paymentReference))
+    .map((o) => ({ id: o.id, idempotencyKey: o.idempotencyKey, checkoutId: o.checkoutId ?? null, kind: o.kind }));
+}
+
+function withOpenPages<T extends { state: LedgerState; result: unknown }>(d: T, nowMs: number): T {
+  const res = d.result as { ok?: boolean; reservation?: Reservation };
+  if (!res?.ok || !res.reservation) return d;
+  const pages = openPagesOverlapping(d.state, res.reservation, nowMs);
+  return pages.length ? ({ ...d, result: { ...(d.result as object), openPagesToClose: pages } } as T) : d;
 }
 
 /* ---------------------------------------------------------------- release */

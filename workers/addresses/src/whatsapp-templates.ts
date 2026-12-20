@@ -41,6 +41,8 @@ import { formatPartialRegistration } from "../shared/partial-registration";
 import { DEFAULT_GOOGLE_REVIEW_URL } from "../shared/google-business-profile";
 import { appendWhatsAppChat } from "./whatsapp-chat-log";
 import type { MessageContext } from "./whatsapp-message-check";
+import { centreSendDecision, recordCentreSend } from "./whatsapp-centre-store";
+import { centreMessage } from "../shared/whatsapp-message-centre";
 import { isPictureCardKind, pictureCardAllowed } from "../shared/whatsapp-picture-cards";
 import {
   TEMPLATE_CARD_JOB_KIND,
@@ -782,6 +784,16 @@ async function sendTemplate(
 
   const markerKey = `whatsapp:tpl:${input.name}:${input.jobKey}`;
   if (await store.get(markerKey)) return { sent: false, reason: "already_sent" };
+  // WhatsApp Message Centre: this message's switch and the emergency stop (20 Dec 2026). With no
+  // saved settings every message is on, exactly as before. Owner alerts are not in the Centre.
+  const centre = centreMessage(input.name);
+  if (centre) {
+    const decision = await centreSendDecision(env, input.name, centre.essential);
+    if (!decision.allowed) {
+      console.log(JSON.stringify({ event: "whatsapp_template_held", template: input.name, why: decision.why, phoneSuffix: to.slice(-4) }));
+      return { sent: false, reason: "disabled_or_not_approved" };
+    }
+  }
 
   // Personalised picture card (owner switch, off by default): claimed, then sent by the runner.
   if (branded && input.context && isPictureCardKind(input.context.kind) && env.WHATSAPP_REPLY_RUNNER) {
@@ -820,6 +832,7 @@ async function sendTemplate(
       }
       await store.put(markerKey, new Date().toISOString(), { expirationTtl: SENT_MARKER_TTL_SECONDS });
       console.log(JSON.stringify({ event: "whatsapp_template_sent", template: input.name, branded, header: "banner", phoneSuffix: to.slice(-4) }));
+      await recordCentreSend(store, { messageId: fallback.messageId, name: input.name, to, body: input.bodyParams, button: input.urlButtonParam, branded, context: input.context });
       await appendWhatsAppChat(store, to, { from: "assistant", text: templateChatText(input.name, input.bodyParams) });
       return { sent: true, messageId: fallback.messageId };
     }
@@ -848,6 +861,7 @@ async function sendTemplate(
   }
   await store.put(markerKey, new Date().toISOString(), { expirationTtl: SENT_MARKER_TTL_SECONDS });
   console.log(JSON.stringify({ event: "whatsapp_template_sent", template: input.name, branded, phoneSuffix: to.slice(-4) }));
+  await recordCentreSend(store, { messageId: result.messageId, name: input.name, to, body: input.bodyParams, button: input.urlButtonParam, branded, context: input.context });
   // In the chat too, so the assistant knows what the customer was sent (e.g. their booking confirmation).
   await appendWhatsAppChat(store, to, { from: "assistant", text: templateChatText(input.name, input.bodyParams) });
   return { sent: true, messageId: result.messageId };

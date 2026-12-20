@@ -17,6 +17,8 @@ import { renderQuoteCardPng } from "../shared/whatsapp-quote-card";
 import { buildBookingCardFacts, sampleBookingCardInput, type BookingCardInput } from "../shared/whatsapp-booking-card";
 import { URGENT_PICTURE_CARD_KINDS, isPictureCardKind, type PictureCardKind } from "../shared/whatsapp-picture-cards";
 import { checkMessageStillValid } from "./whatsapp-message-check";
+import { centreSendDecision, recordCentreSend } from "./whatsapp-centre-store";
+import { centreMessage } from "../shared/whatsapp-message-centre";
 import { appendWhatsAppChat } from "./whatsapp-chat-log";
 import { templateCardClaimValue, type TemplateCardJob } from "./whatsapp-template-card-queue";
 import {
@@ -129,6 +131,16 @@ export async function sendTemplateCardJob(
   const doneKey = `tplcard:done:${job.markerKey}`;
   if (await local.get(doneKey)) return { sent: false, header: "none", skipped: "already_sent" };
 
+  // WhatsApp Message Centre: switched off or emergency stop since the trigger → not sent.
+  const centre = centreMessage(job.name);
+  if (centre) {
+    const decision = await centreSendDecision(env, job.name, centre.essential);
+    if (!decision.allowed) {
+      await store.delete(job.markerKey);
+      return { sent: false, header: "none", skipped: "no_longer_valid", reason: decision.why };
+    }
+  }
+
   // Checked again now: a booking cancelled, refunded or changed since the trigger is not sent at all
   // (not with the banner either). The marker is freed so a fresh trigger can send current details.
   const valid = await checkMessageStillValid(env, { context: job.source, to: job.to, purpose: "send" }, new Date(now()));
@@ -170,6 +182,7 @@ export async function sendTemplateCardJob(
     await local.delete(postingKey);
     await store.put(job.markerKey, new Date(now()).toISOString(), { expirationTtl: SENT_MARKER_TTL_SECONDS });
     await appendWhatsAppChat(store, job.to, { from: "assistant", text: templateChatText(job.name as WhatsAppTemplateName, job.bodyParams) });
+    await recordCentreSend(store, { messageId: result.messageId, name: job.name, to: job.to, body: job.bodyParams, button: job.urlButtonParam, branded: true, context: job.source }, new Date(now()));
     console.log(
       JSON.stringify({ event: "whatsapp_template_sent", template: job.name, branded: true, header: sentHeader, pictureError, phoneSuffix: job.to.slice(-4) }),
     );

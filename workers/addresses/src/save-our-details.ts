@@ -33,6 +33,7 @@ import { whatsAppCustomerOptedOut } from "./tap-wifi-invite";
 import { getPaidBookingRecord } from "./paid-booking-store";
 import { paidBookingCreatedDayIndexKey } from "../shared/paid-booking-record";
 import { isOwnerOperationalTestBooking } from "../shared/upcoming-jobs";
+import { whatsAppAutomaticMessagesHeld } from "./whatsapp-centre-store";
 
 export type SaveOurDetailsEnv = WhatsAppCloudEnv & {
   TRACKING_STORE?: KVNamespace;
@@ -311,6 +312,8 @@ export async function processDueSaveOurDetails(
   const run: SaveOurDetailsRun = { queued: 0, checked: 0, sent: 0, failed: 0, waiting: 0, dropped: 0 };
   const store = env.TRACKING_STORE;
   if (!store || !resolveWhatsAppProvider(env)) return run;
+  // WhatsApp Message Centre emergency stop: nothing automatic goes out (waiting customers stay waiting).
+  if (await whatsAppAutomaticMessagesHeld(env as never)) return run;
   const settings = await readSaveOurDetailsSettings(store);
   if (!settings.enabled) return run;
   run.queued = await discoverConfirmedBookings(env, settings, now);
