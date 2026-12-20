@@ -1998,6 +1998,24 @@ async function journeysCopy(store: KVNamespace | undefined): Promise<JourneysDoc
 }
 
 /**
+ * The copy to seed a ledger that has never held the journeys. Null when the copy can't be read (independent review of
+ * #1284, 20 Dec 2026): seeding from a failed read would start the ledger with no journeys, which it would then report
+ * as the truth. A copy that was never written is a real empty list.
+ */
+async function seedCopy(store: KVNamespace | undefined): Promise<JourneysDoc | null> {
+  if (!store) return { version: 0, items: [] };
+  let raw: unknown;
+  try {
+    raw = await store.get(JOURNEYS_COPY_KEY, "json");
+  } catch {
+    return null;
+  }
+  if (raw === null || raw === undefined) return { version: 0, items: [] };
+  const doc = raw as Partial<JourneysDoc>;
+  return Array.isArray(doc.items) ? { version: Number(doc.version) || 0, items: doc.items } : null;
+}
+
+/**
  * The owner's journeys as they stand. From the ledger (strongly consistent) whenever it has a binding; the KV
  * copy only when there is no ledger binding, or, for reading, when the ledger cannot be reached
  * (`fromLedger: false`): a reader then sees what it saw before this change.
@@ -2012,7 +2030,11 @@ export async function readManualJourneys(env: StoreEnv): Promise<JourneysDoc & {
   const fromLedger = async (): Promise<JourneysDoc | null> => {
     const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
     let r = await ledger.journeysGet();
-    if (!r.ok) r = await ledger.journeysGet(await journeysCopy(env.TRACKING_STORE));
+    if (!r.ok) {
+      const seed = await seedCopy(env.TRACKING_STORE);
+      if (!seed) return null;
+      r = await ledger.journeysGet(seed);
+    }
     return r.ok ? { version: r.version, items: r.items } : null;
   };
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -2044,7 +2066,11 @@ export async function changeManualJourneys(env: StoreEnv, change: JourneysChange
     const ledger = reservationLedger(env.BOOKING_RESERVATIONS);
     const apply = async () => {
       let r = await ledger.journeysChange(change, ifVersion);
-      if (!r.ok && r.code === "needs_seed") r = await ledger.journeysChange(change, ifVersion, await journeysCopy(store));
+      if (!r.ok && r.code === "needs_seed") {
+        const seed = await seedCopy(store);
+        if (!seed) return null;
+        r = await ledger.journeysChange(change, ifVersion, seed);
+      }
       return !r.ok && r.code === "needs_seed" ? null : (r as JourneysChangeResult);
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
