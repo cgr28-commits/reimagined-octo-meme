@@ -550,7 +550,11 @@ export async function bookingJobForRecovery(
   if (!bookingJobHoldsTime(job) || bookingJobLedgerReference(job) !== reference) return { gone: true };
   const all = (await (seen.all ??= listAllBookingJobs(store))) as BookingJobRecord[];
   // The Driver page's copy of this job is part of its booking (follow-up to #1283): only another booking makes it shared.
-  if (all.some((j) => j.id !== job.id && bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference && !isDriverPageCopy(j, job, reference))) return { sharedReference: true };
+  const others = all.filter((j) => j.id !== job.id && bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference);
+  if (others.length) {
+    const madeAt = await driverJobsMadeAt(store, reference);
+    if (others.some((j) => !isDriverPageCopy(j, job, reference, madeAt))) return { sharedReference: true };
+  }
   if ((await bookingJobAsDriven(store, job)).behind) return { behind: true };
   return { booking: bookingJobLedgerBooking(job), stored: storedBookingJob(store, { paymentReference: reference, bookingJobId: job.id })! };
 }
@@ -623,7 +627,8 @@ export async function bookingJobForReference(
   if (holders.length <= 1) return { job: holders[0] ?? null, sharedReference: false };
   const onJourney = (j: BookingJobRecord) =>
     Boolean(journey) && (journey!.leg === "return" ? Boolean(j.returnJourney) && j.returnDate === journey!.date && j.returnTime === journey!.time : j.tripDate === journey!.date && j.tripTime === journey!.time);
-  const own = holders.filter((j) => !holders.some((o) => isDriverPageCopy(j, o, ref)));
+  const madeAt = await driverJobsMadeAt(store, ref);
+  const own = holders.filter((j) => !holders.some((o) => isDriverPageCopy(j, o, ref, madeAt)));
   // The job and its copies: when the journey being edited is the job's own, or no job's at all (the job's record is behind
   // its driver job, as a lone job's may be). If it is only another job's, that job is told apart as before.
   if (own.length === 1 && (!journey || onJourney(own[0]) || !holders.some(onJourney))) return { job: own[0], sharedReference: false, copies: holders.filter((j) => j.id !== own[0].id) };

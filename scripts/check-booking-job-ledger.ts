@@ -1411,6 +1411,46 @@ async function main() {
     ok("42. a move with a Driver-page copy whose second step misses the ledger is recovered automatically (the copy isn't taken for another booking)");
   }
 
+  // ── 43. An older look-alike of a Driver-page copy, whose record is behind its driver job, saved again: the other job stays ─
+  {
+    const t = setup();
+    // A (one-way, at B's return time, the same customer) paid under its own id; B paid under A's id before references were
+    // checked. A looks like B's copy but was booked like any job.
+    const a = await t.newJob("17:00", { tripDate: DAY(33) });
+    assert.equal((await t.markPaid(a.id)).status, 200);
+    const b = await t.newJob("10:00", { returnJourney: true, returnDate: DAY(33), returnTime: "17:00" });
+    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: a.id, paidAt: new Date().toISOString() });
+    assert.equal((await activate(t)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, a.id);
+    // A's driver job is moved but its record can't be saved, then the owner saves again on the Driver page.
+    kvCtl.failPut = (key) => key === `booking-job:${a.id}`;
+    const res = await t.edit(leg.token, { tripTime: "18:00" });
+    kvCtl.failPut = null;
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    const again = await t.edit(leg.token, { tripTime: "18:00" });
+    assert.equal(again.status, 200, JSON.stringify(again.json));
+    const after = await getBookingJob(t.kv, b.id);
+    assert.deepEqual([after?.tripDate, after?.tripTime, after?.returnDate, after?.returnTime], [D, "10:00", DAY(33), "17:00"], "the other job is unchanged");
+    assert.equal(await t.rival("10:00"), false, "the other job's outward time stays held");
+    ok("43. an older look-alike of a Driver-page copy, its record behind its driver job, saved again on the Driver page: the other job isn't moved (its outward time stays held)");
+  }
+
+  // ── 44. Two older jobs for one customer at the same time on one reference: moving one doesn't move the other ────────
+  {
+    const t = setup();
+    const a = await t.newJob("10:00");
+    assert.equal((await t.markPaid(a.id)).status, 200);
+    const b = await t.newJob("10:00");
+    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: a.id, paidAt: new Date().toISOString() });
+    assert.equal((await activate(t)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, a.id);
+    const res = await t.edit(leg.token, { tripTime: "11:00" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, b.id))?.tripTime, "10:00", "the other job isn't moved");
+    assert.equal(await t.rival("10:00"), false, "the other job's time stays held");
+    ok("44. two older jobs for one customer at the same time on one reference: moving one on the Driver page doesn't move the other, whose time stays held");
+  }
+
   console.log(`\nAll booking-job protection checks passed (${passed}). Fictional jobs; no network.`);
 }
 
