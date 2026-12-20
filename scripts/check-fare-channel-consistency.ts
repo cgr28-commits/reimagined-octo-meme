@@ -190,6 +190,7 @@ async function quickQuote(j: Journey): Promise<number> {
 }
 
 let checks = 0;
+const mismatches: string[] = [];
 const rows: string[] = [];
 async function main() {
   if (process.env.PRICING_FILE) await saveOwnerPricingSettings(store, settings);
@@ -206,8 +207,8 @@ async function main() {
         const w = await website(base);
         const i = await internal(base);
         const qq = await quickQuote(base);
-        assert.equal(i.amount, w.amount, `${town.name} ${airport} ${fromAirport ? "from" : "to"}: WhatsApp/Smart Quote/Smart Journey = website`);
-        assert.equal(qq, w.amount, `${town.name} ${airport}: owner Quick Quote = website`);
+        assert.equal(i.amount, w.amount, `${town.name} ${airport} ${fromAirport ? "from" : "to"}: WhatsApp/Smart Quote/Smart Journey £${i.amount} vs website £${w.amount}`);
+        if (qq !== w.amount) mismatches.push(`${town.name} ${airport} ${fromAirport ? "from" : "to"}: owner Quick Quote £${qq} vs website £${w.amount} (journey £${w.journeyFareGbp}, airport costs £${w.airportFixedCostsGbp})`);
         assert.ok(w.amount >= settings.saloon!.minimumFareGbp! - 0.001 || w.amount > 0, "a fare is produced");
         if (airport === "DUB") assert.ok((w.airportFixedCostsGbp ?? 0) > 0, `${town.name} ↔ Dublin: the toll/parking allowance is inside the fare`);
         checks += 3;
@@ -254,6 +255,11 @@ async function main() {
   }
 
   for (const row of rows) console.log("  " + row);
+  if (mismatches.length) {
+    console.log(`\nQuick Quote differs from the website in ${mismatches.length} case(s):`);
+    for (const m of mismatches) console.log("  " + m);
+    throw new Error("Quick Quote and website prices differ");
+  }
   console.log(`\nAll fare channel consistency checks passed (${checks}).`);
 }
 
