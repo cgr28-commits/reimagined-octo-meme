@@ -362,7 +362,10 @@ async function main() {
     // The picture is drawn only inside the reply runner (long allowance), never in the webhook's own request.
     assert.match(handlers, /picture: options\.insideReplyRunner === true,/);
     const runner = fs.readFileSync(path.join(process.cwd(), "workers/addresses/src/whatsapp-reply-runner.ts"), "utf8");
-    assert.match(runner, /processWhatsAppWebhook\(JSON\.parse\(raw\), this\.env, \{ insideReplyRunner: true \}\)/);
+    // Webhooks run in the runner with the picture allowed; so do quote reminders the cron hands over (20 Dec 2026).
+    assert.match(runner, /const job: unknown = JSON\.parse\(raw\);/);
+    assert.match(runner, /else await processWhatsAppWebhook\(job, this\.env, \{ insideReplyRunner: true \}\)/);
+    assert.match(runner, /if \(isWhatsAppFollowUpJob\(job\)\) await sendWhatsAppFollowUpNow\(this\.env, job\.record, \{ picture: true \}\)/);
     assert.match(handlers, /const work = processWhatsAppWebhook\(payload, env\)\.catch/, "the webhook's own request never asks for a picture");
     const wrangler = fs.readFileSync(path.join(process.cwd(), "workers/addresses/wrangler.toml"), "utf8");
     // Owner approval 20 Dec 2026: on for every customer, with the banner and text quotation as fallbacks.

@@ -42,6 +42,7 @@ import {
   whatsAppPickupWaiting,
   type WhatsAppQuoteDraft,
 } from "../shared/whatsapp-quote-bot";
+import { quoteCardBenefitLines } from "../shared/whatsapp-quote-card";
 import { buildWhatsAppFollowUpDiscountText, buildWhatsAppFollowUpText } from "../workers/addresses/src/whatsapp-follow-up";
 
 let checks = 0;
@@ -430,7 +431,11 @@ check("every WhatsApp quotation message lists the same benefits for the same jou
   for (const [name, message] of Object.entries(messages)) assert.ok(message.includes(block), `${name} carries the shared list`);
   // The reminder repeats only what the fare contains at the airport.
   const record = { phone: "1", quoteId: "q", amountLabel: "£54", bookingUrl: "https://example.test/q", dueAt: "", lastCustomerAt: "" };
-  assert.match(buildWhatsAppFollowUpText(record, { journey, now: NOW }), /\*£54\* fixed price\.\n\n✓ Terminal pick-up included – no extra airport access fee\n\nIt only takes/);
+  // The reminder (20 Dec 2026) carries the quotation's own "What's included" list, from the same source.
+  const reminder = buildWhatsAppFollowUpText(record, { journey, now: NOW });
+  assert.match(reminder, /Your fixed fare is \*£54\*\./);
+  assert.ok(reminder.includes(quoteCardBenefitLines(quoteBenefitsForQuotedJourney(journey, NOW)).join("\n")), "reminder carries the shared list");
+  assert.match(reminder, /✓ Terminal pick-up included – no extra airport access fee/);
   assert.doesNotMatch(buildWhatsAppFollowUpText(record), /✓/, "no journey, no claim");
   // Sentences (price objection, 5% reminder) state the same facts.
   assert.match(buildWhatsAppPriceValueReply(journey, NOW), /Terminal pick-up included – no extra airport access fee\. We monitor your flight, and up to \*60 minutes' waiting time\* from landing is included\. You can cancel up to 24 hours before pickup/);
@@ -495,7 +500,9 @@ check("the Worker writes every WhatsApp quotation from the priced journey", () =
   const handlers = readFileSync("workers/addresses/src/whatsapp-handlers.ts", "utf8");
   assert.match(handlers, /journey: pickQuotedJourneyFacts\(pricedJourney\)/, "automatic quote");
   assert.match(handlers, /buildWhatsAppDiscountOfferReply\(\{ \.\.\.offer, previousAmountLabel, journey: offer\.journey \}\)/, "5% offer");
-  assert.match(handlers, /buildWhatsAppFollowUpText\(record, \{ journey: pickQuotedJourneyFacts\(quote\.journey\), now \}\)/, "reminder");
+  assert.match(handlers, /const words = \{ journey: quote\.journey, expiresAt: quote\.expiresAt, now \};/, "reminder: the stored quotation");
+  assert.match(handlers, /buildWhatsAppFollowUpCardText\(record, words, withPicture\)/, "reminder (picture message)");
+  assert.match(handlers, /buildWhatsAppFollowUpText\(record, words\)/, "reminder (text)");
   assert.doesNotMatch(handlers, /buildWhatsAppDiscountOfferReply\([^)]*journey: conversation\.draft/, "never the chat draft's own flags");
   const quickQuote = readFileSync("workers/addresses/src/quick-quote-handlers.ts", "utf8");
   assert.match(quickQuote, /buildQuickQuoteWhatsAppReply\(\{\s*journey: record\.journey,/, "manual quotation");

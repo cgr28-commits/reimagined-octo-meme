@@ -107,7 +107,7 @@ async function main() {
   assert.ok(isInsideWhatsAppServiceWindow(record, new Date(t0.getTime() + 20 * HOUR)));
   assert.ok(!isInsideWhatsAppServiceWindow(record, new Date(t0.getTime() + 25 * HOUR)), "never outside the free window");
   const text = buildWhatsAppFollowUpText(record);
-  assert.match(text, /^Hi Sam, just checking in on your quote for Europa Hotel → Belfast International Airport/);
+  assert.match(text, /^Hi Sam, just checking in to see if you would still like to book your journey \(Europa Hotel → Belfast International Airport/);
   assert.match(text, /\*£51\*/);
   assert.match(text, /book-quote\/\?id=abc/);
   const offer = buildWhatsAppFollowUpDiscountText(record, {

@@ -5,9 +5,12 @@
  * the response. That forced the assistant to answer in a hurry. An alarm can run for minutes, so
  * the assistant can take its time to think. One object per customer number also means a
  * customer's messages are answered one at a time, in the order they were sent.
+ *
+ * The quote reminder (follow-up) is run here too (20 Dec 2026): the cron hands it to the customer's
+ * runner, so the reminder gets the same personal picture as the quotation and never overlaps a reply.
  */
 
-import { processWhatsAppWebhook, type WhatsAppEnv } from "./whatsapp-handlers";
+import { isWhatsAppFollowUpJob, processWhatsAppWebhook, sendWhatsAppFollowUpNow, type WhatsAppEnv } from "./whatsapp-handlers";
 
 const JOB_PREFIX = "job:";
 
@@ -35,7 +38,10 @@ export class WhatsAppReplyRunner implements DurableObject {
         // Removed first: a job is never run twice (message ids are deduped as well).
         await this.ctx.storage.delete(key);
         try {
-          await processWhatsAppWebhook(JSON.parse(raw), this.env, { insideReplyRunner: true });
+          const job: unknown = JSON.parse(raw);
+          // A quote reminder from the cron: drawn here, where there is time to make the personal picture.
+          if (isWhatsAppFollowUpJob(job)) await sendWhatsAppFollowUpNow(this.env, job.record, { picture: true });
+          else await processWhatsAppWebhook(job, this.env, { insideReplyRunner: true });
         } catch (err) {
           console.error(
             JSON.stringify({ event: "whatsapp_runner_error", error: err instanceof Error ? err.message : String(err) }),
