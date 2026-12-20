@@ -36,7 +36,7 @@ import {
 import { indexEmptyRunCheckout, indexEmptyRunRequest, retryEmptyRunSourceActions } from "./empty-run-dependents";
 import { decideSmartJourneyCheckout, findSmartJourneyOffer, shownTransferGbp, SJ_OFFER_GONE_MESSAGE, type SjCheckoutDecision } from "./smart-journey-offers";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
-import { attachCheckout, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
+import { attachCheckout, releaseCheckout, reserveForCheckout, withHoldRoadTimes } from "./booking-reservations-wiring";
 import { replaceableCheckoutReferences, supersedeEarlierCheckouts } from "./supersede-checkout";
 import { processFlightWatch } from "./flight-watch-handlers";
 import {
@@ -709,6 +709,7 @@ import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, handleOffersSwitch, handleReserv
 import { handleSelfCheckRoutes, scheduledSmartJourneySelfCheck, SELF_CHECK_CRON } from "./smart-journey-self-check-wiring";
 import { DURATION_PREVIEW_PATHS, handleJourneyDurationPreview } from "./journey-duration-preview";
 import { DURATION_APPLY_PATHS, handleJourneyDurationApply } from "./journey-duration-apply";
+import { DURATION_RESIZE_PATHS, handleJourneyDurationResize } from "./journey-duration-resize";
 import {
   emptyRunPreviewForced,
   evaluateEmptyRunSafely,
@@ -4667,7 +4668,8 @@ async function handlePaymentRequest(
       checkoutId: checkout.checkoutId,
       checkoutReference: checkout.checkoutReference,
       amount: Math.round(amount * 100) / 100,
-      booking,
+      // Road times measured for the hold are kept, so the payment confirms the same reservation (19 Dec 2026).
+      booking: withHoldRoadTimes(booking, reservation),
       createdAt: new Date().toISOString(),
       ...(shortNoticeCheckoutAdmittedAt
         ? { checkoutStartedAt: shortNoticeCheckoutAdmittedAt }
@@ -6373,6 +6375,14 @@ export default {
     if (DURATION_APPLY_PATHS.has(url.pathname)) {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
       const result = await handleJourneyDurationApply(request, env as never);
+      return json(result.body, result.status, origin);
+    }
+
+    // Owner-approved resize of an existing reservation to the time its booking needs (dry run by default; the booking
+    // record is never written).
+    if (DURATION_RESIZE_PATHS.has(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      const result = await handleJourneyDurationResize(request, env as never);
       return json(result.body, result.status, origin);
     }
 
