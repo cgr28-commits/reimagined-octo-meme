@@ -805,7 +805,13 @@ async function main() {
       const list = await api("GET", `/addresses?q=${encodeURIComponent(q)}`);
       const hit = (list.json?.suggestions ?? []).find((x) => re.test(`${x.label} ${x.mainText ?? ""}`));
       need(hit?.id, `address search on staging found nothing for "${q}" (HTTP ${list.status})`);
-      const d = (await api("GET", `/addresses?id=${encodeURIComponent(hit.id)}`)).json ?? {};
+      // The place-details lookup is an outside service and sometimes answers without coordinates: ask up to 4 times.
+      let d = {};
+      for (let i = 0; i < 4; i++) {
+        d = (await api("GET", `/addresses?id=${encodeURIComponent(hit.id)}`)).json ?? {};
+        if (Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lng))) break;
+        await sleep(3000 * (i + 1));
+      }
       need(Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lng)), `no coordinates for "${q}"`);
       return { label: d.formattedAddress || d.address || hit.label, lat: Number(d.lat), lng: Number(d.lng), placeId: hit.id };
     };
