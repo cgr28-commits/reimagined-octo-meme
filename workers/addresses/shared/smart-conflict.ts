@@ -1386,6 +1386,21 @@ function finiteCoord(lat?: number | null, lng?: number | null): SmartCoords | nu
  * Return bookings emit BOTH legs. Cancelled operational bookings are omitted.
  * Refund / payment state alone does not remove an operational booking.
  */
+/**
+ * The journeys of a booking that still run: a journey cancelled on its own (cancel_leg_partial_refund) is left out
+ * (owner decision, 20 Dec 2026: the Smart Journey diary and the quote-time availability check counted it as busy,
+ * though the ledger had let it go). Callers that need the booking's shape as booked keep occupiedJobsFromPaidBooking.
+ */
+export function runningJobsFromPaidBooking(booking: PaidBookingLikeForJobs): SmartOccupiedJob[] {
+  const b = booking as { cancelledLegs?: unknown; outboundCancelledAt?: unknown; returnCancelledAt?: unknown };
+  const gone = new Set<string>();
+  if (Array.isArray(b.cancelledLegs)) for (const l of b.cancelledLegs) gone.add(String(l));
+  if (typeof b.outboundCancelledAt === "string" && b.outboundCancelledAt.trim()) gone.add("outbound");
+  if (typeof b.returnCancelledAt === "string" && b.returnCancelledAt.trim()) gone.add("return");
+  const jobs = occupiedJobsFromPaidBooking(booking);
+  return gone.size ? jobs.filter((j) => !gone.has(j.leg === "return" ? "return" : "outbound")) : jobs;
+}
+
 export function occupiedJobsFromPaidBooking(
   booking: PaidBookingLikeForJobs,
 ): SmartOccupiedJob[] {

@@ -35,7 +35,7 @@ import { listTrackingJobsForDateRange } from "./tracking-store";
 import { listOpenShortNoticeBookings } from "./short-notice-store";
 import { getSmartOpsState } from "./smart-ops-store";
 import { getBookingSettings } from "./booking-settings-store";
-import { occupiedJobsFromPaidBooking, type SmartOccupiedJob } from "../shared/smart-conflict";
+import { occupiedJobsFromPaidBooking, runningJobsFromPaidBooking, type SmartOccupiedJob } from "../shared/smart-conflict";
 import { isOwnerOperationalTestBooking } from "../shared/upcoming-jobs";
 import { PRIMARY_DRIVER_LABEL } from "../shared/paid-booking-record";
 import { expandSmartAvailabilityIntervals } from "../shared/smart-availability";
@@ -230,7 +230,7 @@ async function websiteCommitments(store: KVNamespace, fromYmd: string, toYmd: st
   const out: SjCommitment[] = [];
   for (const b of bookings) {
     if (isOwnerOperationalTestBooking(b)) continue;
-    for (const job of occupiedJobsFromPaidBooking(b)) {
+    for (const job of runningJobsFromPaidBooking(b)) {
       out.push(fromOccupied(job, "confirmed", assignmentFor(assignments.get(job.id)), `Website booking ${b.customerReference ?? b.paymentReference}${job.leg === "return" ? " (return)" : ""}`));
     }
   }

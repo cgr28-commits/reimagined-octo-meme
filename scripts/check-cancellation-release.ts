@@ -17,6 +17,11 @@ import { repairCancelledBookingTime } from "../workers/addresses/src/booking-pro
 // reference is tested in check-booking-job-ledger; the source check below pins that the repair uses it.
 import { readFileSync } from "node:fs";
 import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
+import { createBookingJobFromSubmission } from "../workers/addresses/src/booking-job-handlers";
+import { saveBookingJob } from "../workers/addresses/src/booking-job-store";
+import { bookingJobLedgerBooking } from "../workers/addresses/src/booking-protection-paths";
+import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
+import { runningJobsFromPaidBooking, occupiedJobsFromPaidBooking } from "../shared/smart-conflict";
 
 let passed = 0;
 const ok = (name: string) => {
@@ -206,6 +211,53 @@ async function main() {
     assert.equal(left.length, 1);
     assert.deepEqual([left[0].id, left[0].driver], [(ret as unknown as { id: string }).id, "sam-test"], "the return keeps its entry and its driver");
     ok("S1. cancelling one journey leaves the other journey's entry and its accepted driver exactly as they were");
+  }
+
+  // ── M6. The repair keeps the time of another Booking job sharing the cancelled booking's reference ───
+  {
+    const { env, kv, ledger } = set();
+    const b = booking("pi_test_shared1", "10:00");
+    await paid(env as never, kv, b);
+    // An older Booking job saved under the same reference (as some were before each booking had its own), at 15:00.
+    const job = await createBookingJobFromSubmission(kv, {
+      bookingReference: "MATNI-SHARED-1",
+      kind: "booking-request",
+      booking: { customerName: "Alex Example", customerEmail: "phone.customer@example.invalid", mobileNumber: "07700900456", tripLabel: "Airport transfer", pickupLabel: "Lisburn BT28 1AA", dropoffLabel: "Belfast City Hall, Belfast BT1 5GS", tripDate: DAY, tripTime: "15:00", passengers: 2, suitcases: 1, vehicle: "Standard Saloon (1–4 passengers)" },
+    } as never);
+    assert.ok(job);
+    const paidJob = { ...job!, status: "paid", paymentReference: "pi_test_shared1", paidAt: new Date().toISOString() };
+    await saveBookingJob(kv, paidJob as never);
+    for (const c of occupancyClaimsForBooking(bookingJobLedgerBooking(paidJob as never) as never, { reference: "pi_test_shared1" })) {
+      const key = `paid:pi_test_shared1:${c.leg}:${c.startMs}`;
+      await ledger.confirm({ idempotencyKey: key, paymentReference: "pi_test_shared1", fallback: { idempotencyKey: key, kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs } } as never);
+    }
+    assert.equal((await mine(ledger, "pi_test_shared1")).length, 2, "the booking and the job both hold time under the one reference");
+    // The online booking is cancelled, but its release never reached the ledger.
+    await savePaidBookingRecord(kv, { ...b, operationalStatus: "cancelled" } as never);
+    const r = await repairCancelledBookingTime(env as never, Date.now() + 10 * 60_000, quiet);
+    const left = await mine(ledger, "pi_test_shared1");
+    assert.equal(r.released, 1, "only the cancelled booking's own entry is let go");
+    assert.equal(left.length, 1);
+    assert.ok(new Date(left[0].startMs + 30 * 60_000).toISOString().length > 0);
+    const rival = await reserveForCheckout(env as never, { booking: booking("pi_test_rival15", "15:00") as never, reference: "CK-rival15", channel: "website" }, quiet);
+    assert.equal(rival.ok, false, "the Booking job's 15:00 stays held: a rival is refused");
+    const free = await reserveForCheckout(env as never, { booking: booking("pi_test_rival10", "10:00") as never, reference: "CK-rival10", channel: "website" }, quiet);
+    assert.ok(free.ok, "the cancelled booking's 10:00 is free again");
+    ok("M6. the repair keeps another Booking job's time under the same reference; only the cancelled booking's own time is let go");
+  }
+
+  // ── S2. The Smart Journey diary and the quote-time availability check skip a journey cancelled on its own ──
+  {
+    const b = booking("pi_test_diary1", "09:00", { returnJourney: true, returnDate: RET, returnTime: "15:00" });
+    assert.equal(occupiedJobsFromPaidBooking(b as never).length, 2, "as booked: both journeys");
+    assert.deepEqual(runningJobsFromPaidBooking({ ...b, cancelledLegs: ["outbound"] } as never).map((j) => j.leg), ["return"], "outbound cancelled: only the return runs");
+    assert.deepEqual(runningJobsFromPaidBooking({ ...b, returnCancelledAt: new Date().toISOString() } as never).map((j) => j.leg), ["outbound"], "return cancelled by its time alone");
+    const ops = readFileSync(new URL("../workers/addresses/src/smart-ops-handlers.ts", import.meta.url), "utf8");
+    const diary = readFileSync(new URL("../workers/addresses/src/smart-journey-handlers.ts", import.meta.url), "utf8");
+    assert.match(ops, /const jobs = runningJobsFromPaidBooking\(booking\);\s*occupied\.push/, "quote-time availability uses only running journeys");
+    assert.match(ops, /return runningJobsFromPaidBooking\(booking\)\.map/, "Smart Journey sources use only running journeys");
+    assert.match(diary, /for \(const job of runningJobsFromPaidBooking\(b\)\)/, "the Smart Journey diary uses only running journeys");
+    ok("S2. the Smart Journey diary, its sources and the quote-time availability check skip a journey cancelled on its own");
   }
 
   // ── C. A payment confirmed just after its booking was cancelled ──────────────────────────────

@@ -112,16 +112,15 @@ const short = (ref: string | null | undefined) => String(ref ?? "").slice(-8) ||
 const fmt = (ms: number) =>
   new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
 
-/** Cancelled, refunded or unsuccessful: such a booking should hold no time. */
+/**
+ * Cancelled or unsuccessful: such a booking should hold no time. A refund alone does not end a booking (owner
+ * decision, 20 Dec 2026: a booking refunded but still driving stays protected), the same rule the ledger's claims
+ * follow (occupiedJobsFromPaidBooking); a refund made with the cancellation marks it cancelled as well.
+ */
 export function bookingInactive(b: SelfCheckBooking): boolean {
   const s = String(b.status ?? "").toLowerCase();
-  return Boolean(
-    b.cancelled ||
-      String(b.operationalStatus ?? "").toLowerCase() === "cancelled" ||
-      s === "cancelled" ||
-      s === "refunded" ||
-      s === "unsuccessful_pickup",
-  );
+  const op = String(b.operationalStatus ?? "").toLowerCase();
+  return Boolean(b.cancelled || op === "cancelled" || op === "unsuccessful_pickup" || s === "cancelled" || s === "unsuccessful_pickup");
 }
 
 const overlaps = (a: { startMs: number; endMs: number }, b: { startMs: number; endMs: number }) => a.startMs < b.endMs && b.startMs < a.endMs;

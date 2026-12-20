@@ -28,6 +28,7 @@ import {
   customerAvailabilityMessage,
   evaluateSmartAvailability,
   occupiedJobsFromPaidBooking,
+  runningJobsFromPaidBooking,
   type SmartOccupiedJob,
 } from "../shared/smart-conflict";
 import {
@@ -128,7 +129,8 @@ export async function loadOccupied(
   const occupied: SmartOccupiedJob[] = [];
   const parents: SmartReturnParent[] = [];
   for (const booking of bookings.values()) {
-    const jobs = occupiedJobsFromPaidBooking(booking);
+    // Journeys cancelled on their own no longer make the driver busy (20 Dec 2026).
+    const jobs = runningJobsFromPaidBooking(booking);
     occupied.push(...jobs);
     const parent = paidBookingToParent(booking);
     if (parent) parents.push(parent);
@@ -143,7 +145,7 @@ export async function loadOccupied(
  */
 export function emptyLegSourceJobsFromBooking(booking: PaidBookingRecord): EmptyLegSourceJob[] {
   const reference = String(booking.customerReference || booking.paymentReference || "").trim();
-  return occupiedJobsFromPaidBooking(booking).map((job) => {
+  return runningJobsFromPaidBooking(booking).map((job) => {
     const legFare = booking.returnJourney
       ? job.leg === "return"
         ? booking.returnFare
