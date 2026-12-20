@@ -18,6 +18,7 @@ import { renderBrandedEmail, type BrandedEmailJourney, type RenderedBrandedEmail
 import { buildCustomerConfirmationEmail, type PaidBookingReceipt } from "./booking-notifications";
 import { CANCELLATION_POLICY_PATH, CONFIRMATION_EMAIL_CANCELLATION_POLICY } from "./cancellation-policy";
 import { BUSINESS_WEBSITE } from "./business-email";
+import { SAVE_OUR_DETAILS_DEFAULT_TEXT, SAVE_OUR_DETAILS_HEADING } from "./save-our-details";
 
 export const PAID_CONFIRMATION_EMAIL_TYPE = "paid_confirmation";
 
@@ -68,9 +69,8 @@ const labelled = (line: string): [string, string] | null => {
  * wording as the WhatsApp message, and a button opening the existing TAP contact card (the .vcf the
  * plain-text email already links to). Replaces the old "Save My Airport Taxi NI to Contacts" text link.
  */
-export const SAVE_OUR_DETAILS_EMAIL_HEADING = "📲 Save our details";
-export const SAVE_OUR_DETAILS_EMAIL_TEXT =
-  "Save My Airport Taxi NI to your contacts so you can easily recognise our messages, contact us about your journey and book with us again.";
+export const SAVE_OUR_DETAILS_EMAIL_HEADING = SAVE_OUR_DETAILS_HEADING;
+export const SAVE_OUR_DETAILS_EMAIL_TEXT = SAVE_OUR_DETAILS_DEFAULT_TEXT;
 export const SAVE_OUR_DETAILS_EMAIL_BUTTON = "Save our details";
 
 export function saveOurDetailsEmailBox(vcardUrl: string): { heading: string; text: string; label: string; url: string } {
