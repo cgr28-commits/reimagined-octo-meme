@@ -274,15 +274,19 @@ export async function buildOwnerDiary(
   fromYmd: string,
   toYmd: string,
   deps: SmartJourneyDeps = {},
-): Promise<{ diary: SjDiary; blocked: SjBlockedPeriod[]; settings: SmartJourneySettings; routes: SjRouteProvider }> {
+): Promise<{ diary: SjDiary; blocked: SjBlockedPeriod[]; settings: SmartJourneySettings; routes: SjRouteProvider; journeysFromLedger: boolean }> {
   const store = env.TRACKING_STORE;
   // One day either side so drives across midnight and the next morning's first job are known.
   const loadFrom = addDays(fromYmd, -1);
   const loadTo = addDays(toYmd, 1);
+  const tJourneys = Date.now();
   const [settings, website, journeys, choices, blocked] = await Promise.all([
     loadSmartJourneySettings(store),
     websiteCommitments(store, loadFrom, loadTo, deps.onTiming),
-    readJourneys(env),
+    readJourneys(env).then((doc) => {
+      deps.onTiming?.("journeys", Date.now() - tJourneys);
+      return doc;
+    }),
     readDoc<Record<string, SjStoredChoice>>(store, SJ_CHOICES_KEY, {}),
     blockedPeriods(store, loadFrom, loadTo),
   ]);
@@ -291,7 +295,9 @@ export async function buildOwnerDiary(
   const tBuild = Date.now();
   const diary = await buildSmartJourneyDiary({ commitments, base: { ...OPERATING_BASE }, settings, routes, choices: choices.items });
   deps.onTiming?.("build", Date.now() - tBuild);
-  return { diary, blocked, settings, routes };
+  // Whether the owner's journeys came from the ledger (true) or, the ledger being slow, from the copy (false), which
+  // can trail an unconfirmed change: a customer offer is never made on the copy (independent review, 20 Dec 2026).
+  return { diary, blocked, settings, routes, journeysFromLedger: journeys.fromLedger };
 }
 
 function validRange(from: string, to: string): string | null {

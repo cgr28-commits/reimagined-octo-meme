@@ -429,6 +429,9 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     // Saved pricing that can't be read also means no offer, refused as "pricing_version": the loader doesn't fail, it
     // falls back to the default settings (version 1), which never match a receipt made from the owner's saved settings
     // (every save raises the version). "pricing_unreadable" is only for the loader itself failing unexpectedly.
+    // The owner's journeys must come from the reservation ledger: on the copy (ledger slow) a discounted offer could
+    // be made over a journey whose last change the copy doesn't have yet (independent review, 20 Dec 2026).
+    if (!built.journeysFromLedger) return { offer: null, reason: "diary_unverified" };
     if (!fares) return { offer: null, reason: "pricing_unreadable" };
     if (fares.version !== r.pricingVersion) return { offer: null, reason: "pricing_version" };
     mark("match");
