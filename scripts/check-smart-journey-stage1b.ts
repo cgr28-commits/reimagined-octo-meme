@@ -348,6 +348,7 @@ async function main() {
     const src = readFileSync("workers/addresses/src/smart-journey-handlers.ts", "utf8");
     const imports = [...src.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]).sort();
     assert.deepEqual(imports, [
+      "../shared/manual-journeys-store", // the owner's journeys document rules (kept in the ledger since 18 Dec 2026)
       "../shared/paid-booking-record", // PRIMARY_DRIVER_LABEL only
       "../shared/smart-availability", // reading blocked times only
       "../shared/smart-conflict", // turning bookings into journey legs (read-only)

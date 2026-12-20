@@ -362,9 +362,10 @@ async function main() {
     const src = (f: string) => readFileSync(`workers/addresses/src/${f}.ts`, "utf8");
     assert.match(src("driver-assignment-handlers"), /driverAssigned\(env as never, paidRecord/, "accepted in the driver portal");
     assert.equal((src("driver-assignment-handlers").match(/await returnJobToOwnerOnLedger\(env, record\);/g) ?? []).length, 2, "offered to a driver, and taken back");
-    assert.match(src("booking-job-handlers"), /await driverAssigned\(env as never, paidRecord, leg === "return" \? "return" : "outbound", acceptedBy\)/, "accepted from the emailed link");
+    // 18 Dec 2026: each path passes who accepted (name, profile, email, mobile, car), so the owner's own driver profile is recognised.
+    assert.match(src("booking-job-handlers"), /await driverAssigned\(env as never, paidRecord, leg === "return" \? "return" : "outbound", \{\s*name: acceptedBy,/, "accepted from the emailed link");
     assert.match(src("booking-job-handlers"), /await jobReturnedToOwner\(env as never, stored, leg\)/, "a whole booking offered to a driver");
-    assert.match(src("driver-jobs-wiring"), /wiring\.driverAssigned\(env as never, paid, leg, driver\.firstName\.trim\(\)\)/, "confirmed in the Driver Portal");
+    assert.match(src("driver-jobs-wiring"), /wiring\.driverAssigned\(env as never, paid, leg, \{ name: driver\.firstName\.trim\(\), email: driver\.email, mobile: driver\.mobile, registration: driver\.vehicleReg \}\)/, "confirmed in the Driver Portal");
     assert.match(src("driver-jobs-wiring"), /wiring\.jobReturnedToOwner\(env as never, paid, leg\)/, "released in the Driver Portal");
     assert.match(src("supersede-checkout"), /supersededReferences\.push\(oldReference\)/);
     // 17 Dec 2026: released once the old page is closed, and only while still unpaid (a page paid in a race keeps its time).
@@ -417,7 +418,8 @@ async function main() {
     const shadow = await reserveForCheckout({ ...broken, BOOKING_RESERVATIONS_MODE: "shadow" }, { booking: booking("B", "10:00"), reference: "B", channel: "website" }, quiet);
     assert.equal(shadow.ok, true, "shadow: never blocks a booking");
     const paid = await confirmPaid(broken, { booking: booking("B", "10:00"), checkoutReference: "B", paymentReference: "PAY-B" }, quiet);
-    assert.deepEqual(paid, { confirmed: 0, late: 0, conflicts: [] }, "a paid booking is never refused because of the ledger");
+    // 18 Dec 2026: it goes on the recovery list when there is storage for it; here there is none, so the owner is told.
+    assert.deepEqual([paid.confirmed, paid.late, paid.retrying, paid.conflicts.length], [0, 0, undefined, 1], "a paid booking is never refused because of the ledger");
     const changed = await bookingChanged(broken, { ...booking("B", "10:00") }, { ...booking("B", "10:00"), operationalStatus: "cancelled" }, quiet);
     assert.equal(changed.released, 0, "a cancellation never fails because of the ledger");
     ok("fail safe: enforced refuses a new payment page if the check can't run; payments and cancellations never fail");

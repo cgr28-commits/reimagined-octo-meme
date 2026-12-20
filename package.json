@@ -252,12 +252,14 @@
     "check:journey-durations": "npx tsx scripts/check-journey-durations.ts",
     "check:enforcement-fixes": "tsx scripts/check-enforcement-fixes.ts",
     "check:journey-duration-apply": "tsx scripts/check-journey-duration-apply.ts",
-    "check:smart-journey-pilot": "tsx scripts/check-smart-journey-pilot.ts",
-    "check:smart-journey-offer-speed": "tsx scripts/check-smart-journey-offer-speed.ts",
+    "check:manual-journeys-ledger": "tsx scripts/check-manual-journeys-ledger.ts",
+    "check:reservation-length": "tsx scripts/check-reservation-length.ts",
     "prepare": "node scripts/install-git-hooks.mjs",
     "guard:install": "node scripts/install-git-hooks.mjs",
     "guard:customer-data": "node scripts/customer-data-guard.mjs --range origin/main",
-    "check:no-customer-data": "npx tsx scripts/check-no-customer-data.ts"
+    "check:no-customer-data": "npx tsx scripts/check-no-customer-data.ts",
+    "check:smart-journey-pilot": "tsx scripts/check-smart-journey-pilot.ts",
+    "check:smart-journey-offer-speed": "tsx scripts/check-smart-journey-offer-speed.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.5.0",

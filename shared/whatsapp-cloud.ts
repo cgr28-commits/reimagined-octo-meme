@@ -97,6 +97,12 @@ export type WhatsAppStatusUpdate = {
   status: "sent" | "delivered" | "read" | "failed";
   to: string;
   timestamp: number;
+  /**
+   * What WhatsApp says it charges for this message (status webhooks' "pricing" object), when given:
+   * billable, pricing category (marketing, utility, service…) and type (regular, free_customer_service…).
+   * Recorded for the WhatsApp Message Centre's actual-usage figures (20 Dec 2026).
+   */
+  pricing?: { billable: boolean; category: string; type: string };
 };
 
 export type ParsedWhatsAppWebhook = {
@@ -324,6 +330,7 @@ export function parseWhatsAppWebhook(payload: unknown): ParsedWhatsAppWebhook {
             recipient_id?: string;
             timestamp?: string;
             errors?: Array<{ code?: number; title?: string; message?: string; error_data?: { details?: string } }>;
+            pricing?: { billable?: boolean; category?: string; type?: string; pricing_model?: string };
           }>;
         };
       }>;
@@ -369,6 +376,15 @@ export function parseWhatsAppWebhook(payload: unknown): ParsedWhatsAppWebhook {
               status: status.status,
               to: normalizeWhatsAppNumber(status.recipient_id ?? ""),
               timestamp: Number(status.timestamp) || 0,
+              ...(status.pricing && typeof status.pricing.billable === "boolean"
+                ? {
+                    pricing: {
+                      billable: status.pricing.billable,
+                      category: String(status.pricing.category ?? "unknown").slice(0, 40),
+                      type: String(status.pricing.type ?? "").slice(0, 40),
+                    },
+                  }
+                : {}),
             });
           }
           if (status.status !== "failed" || !status.id) continue;
