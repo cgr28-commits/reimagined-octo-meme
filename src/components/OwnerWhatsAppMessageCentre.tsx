@@ -21,6 +21,7 @@ import {
   type SaveOurDetailsHistoryRow,
   type SaveOurDetailsReport,
 } from "@/lib/whatsapp-centre-api";
+import { OwnerWhatsAppPictureCards } from "@/components/OwnerWhatsAppPictureCards";
 
 
 const STATUS: Record<SaveOurDetailsHistoryRow["status"], { label: string; tone: string }> = {
@@ -136,6 +137,8 @@ export default function OwnerWhatsAppMessageCentre({ ownerKey }: { ownerKey: str
         <h2 className="text-lg font-bold text-white">WhatsApp Message Centre</h2>
         <p className="text-sm text-white/65">Automatic WhatsApp messages to customers, with their own switches.</p>
       </header>
+
+      <OwnerWhatsAppPictureCards ownerKey={ownerKey} />
 
       <form
         data-save-details

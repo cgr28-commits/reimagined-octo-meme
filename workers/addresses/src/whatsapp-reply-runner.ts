@@ -8,9 +8,14 @@
  *
  * The quote reminder (follow-up) is run here too (20 Dec 2026): the cron hands it to the customer's
  * runner, so the reminder gets the same personal picture as the quotation and never overlaps a reply.
+ *
+ * Booking template messages with a picture card are run here too (20 Dec 2026), in a separate object
+ * per phone ("cards:<phone>") so they never wait behind the assistant's replies.
  */
 
 import { isWhatsAppFollowUpJob, processWhatsAppWebhook, sendWhatsAppFollowUpNow, type WhatsAppEnv } from "./whatsapp-handlers";
+import { isTemplateCardJob } from "./whatsapp-template-card-queue";
+import { pictureCardPreviewResponse, sendTemplateCardJob } from "./whatsapp-template-cards";
 
 const JOB_PREFIX = "job:";
 
@@ -22,6 +27,8 @@ export class WhatsAppReplyRunner implements DurableObject {
 
   /** POST /enqueue with the webhook payload: stored, then run by the alarm straight away. */
   async fetch(request: Request): Promise<Response> {
+    // Owner dashboard preview of a picture card (made-up booking): drawn here, where there is time.
+    if (new URL(request.url).pathname === "/card-preview") return pictureCardPreviewResponse(request);
     const payload = await request.text();
     const key = `${JOB_PREFIX}${Date.now().toString().padStart(15, "0")}:${crypto.randomUUID()}`;
     await this.ctx.storage.put(key, payload);
@@ -41,6 +48,7 @@ export class WhatsAppReplyRunner implements DurableObject {
           const job: unknown = JSON.parse(raw);
           // A quote reminder from the cron: drawn here, where there is time to make the personal picture.
           if (isWhatsAppFollowUpJob(job)) await sendWhatsAppFollowUpNow(this.env, job.record, { picture: true });
+          else if (isTemplateCardJob(job)) await sendTemplateCardJob(this.env, job, this.ctx.storage);
           else await processWhatsAppWebhook(job, this.env, { insideReplyRunner: true });
         } catch (err) {
           console.error(
