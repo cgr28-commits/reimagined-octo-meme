@@ -215,6 +215,22 @@ async function main() {
     ok("R. the owner's repair route: owner only, a dry run lists reference tails and changes nothing; applied, only the stuck cancelled booking is let go");
   }
 
+  // ── F2. A same-day return with a quick turnaround doesn't clash with itself ─────────────────────
+  {
+    const { env, kv, ledger } = set();
+    const b = booking("pi_test_quick1", "08:00", { returnJourney: true, returnDate: DAY, returnTime: "08:45", returnRouteDurationMinutes: 30 });
+    const r = await reserveForCheckout(env as never, { booking: b as never, reference: "CK-pi_test_quick1", channel: "website" }, quiet);
+    assert.ok(r.ok, `enforced: the page opens (${JSON.stringify(r)})`);
+    await savePaidBookingRecord(kv, b as never);
+    const c = await confirmPaid(env as never, { booking: b as never, checkoutReference: "CK-pi_test_quick1", paymentReference: "pi_test_quick1" }, quiet);
+    assert.equal(c.confirmed, 2, "both journeys confirmed");
+    assert.deepEqual(c.conflicts, [], "no clash alert for the booking's own two journeys");
+    assert.equal((await mine(ledger, "pi_test_quick1")).length, 2);
+    const rival = await reserveForCheckout(env as never, { booking: booking("pi_test_rivalq", "08:30") as never, reference: "CK-rivalq", channel: "website" }, quiet);
+    assert.equal(rival.ok, false, "someone else is still refused at that time");
+    ok("F2. a same-day return with a quick turnaround is held and paid without clashing with itself; another customer is still refused");
+  }
+
   // ── A2. The return cancelled on its own, and a cancellation recorded by its time alone ──────
   {
     const { env, kv, ledger } = set();
