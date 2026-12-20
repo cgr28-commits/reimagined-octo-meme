@@ -807,12 +807,22 @@ async function main() {
       need(hit?.id, `address search on staging found nothing for "${q}" (HTTP ${list.status})`);
       // The place-details lookup is an outside service and sometimes answers without coordinates: ask up to 4 times.
       let d = {};
+      let last = null;
       for (let i = 0; i < 4; i++) {
-        d = (await api("GET", `/addresses?id=${encodeURIComponent(hit.id)}`)).json ?? {};
+        last = await api("GET", `/addresses?id=${encodeURIComponent(hit.id)}`);
+        d = last.json ?? {};
         if (Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lng))) break;
         await sleep(3000 * (i + 1));
       }
-      need(Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lng)), `no coordinates for "${q}"`);
+      if (!(Number.isFinite(Number(d.lat)) && Number.isFinite(Number(d.lng)))) {
+        // Address lookup is not what this rehearsal tests: fall back to fixed coordinates for its own test places,
+        // and say so (20 Dec: staging's place details kept answering without coordinates from the test runner).
+        const FIXED = { "Market Square Lisburn": [54.5106, -6.0447, "Market Square, Lisburn BT28 1AG, UK"], "Hill Street Newry": [54.1746, -6.3383, "Hill St, Newry BT34, UK"], "Belfast International Airport": [54.6575, -6.2158, "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK"], "Dublin Airport": [53.4264, -6.2499, "Dublin Airport, Co. Dublin, Ireland"], "Belfast City Hall": [54.5966, -5.9301, "Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK"], "Glengormley": [54.6798, -5.952, "Glengormley, Newtownabbey BT36, UK"] };
+        const f = FIXED[q];
+        record(`Test setup: place details for "${q}" came back without coordinates`, "INFO", `HTTP ${last?.status}; keys: ${Object.keys(d).slice(0, 12).join(",")}; ${String(d.error ?? d.reason ?? "").slice(0, 120)}${f ? "; fixed coordinates used" : ""}`);
+        need(!!f, `no coordinates for "${q}"`);
+        return { label: f[2], lat: f[0], lng: f[1], placeId: hit.id };
+      }
       return { label: d.formattedAddress || d.address || hit.label, lat: Number(d.lat), lng: Number(d.lng), placeId: hit.id };
     };
     const pricing = await api("GET", "/owner/pricing", { owner: true });
