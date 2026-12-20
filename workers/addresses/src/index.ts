@@ -707,7 +707,7 @@ import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
 import { handleOwnerSmartJourney, isOwnerSmartJourneyPath } from "./smart-journey-handlers";
 import { handleFareRecommendationRoute, isFareRecommendationPath } from "./owner-fare-recommendation";
 import { handleOwnerReservations, isOwnerReservationsPath } from "./booking-reservations-handlers";
-import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, handleOffersSwitch, handleReservationsActivation, scheduledManualJourneySync } from "./reservations-activation-handlers";
+import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, REPAIR_CANCELLED_PATHS, handleOffersSwitch, handleRepairCancelled, handleReservationsActivation, scheduledManualJourneySync } from "./reservations-activation-handlers";
 import { handleSelfCheckRoutes, scheduledSmartJourneySelfCheck, SELF_CHECK_CRON } from "./smart-journey-self-check-wiring";
 import { DURATION_PREVIEW_PATHS, handleJourneyDurationPreview } from "./journey-duration-preview";
 import { DURATION_APPLY_PATHS, handleJourneyDurationApply } from "./journey-duration-apply";
@@ -6470,6 +6470,13 @@ export default {
       const result = ACTIVATION_PATHS.has(url.pathname)
         ? await handleReservationsActivation(request, env as never)
         : await handleOffersSwitch(request, env as never);
+      return json(result.body, result.status, origin);
+    }
+
+    // Cancelled bookings that still hold time: owner-only, a dry run unless told otherwise (20 Dec 2026).
+    if (REPAIR_CANCELLED_PATHS.has(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      const result = await handleRepairCancelled(request, env as never);
       return json(result.body, result.status, origin);
     }
 

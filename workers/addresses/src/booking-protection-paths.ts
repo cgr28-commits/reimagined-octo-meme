@@ -536,8 +536,13 @@ export async function releaseCancelledBookingTime(env: StoreEnv, cancelled: Ledg
  * still runs keeps its time. Never throws; anything that can't be read is left held (which can only turn a customer
  * away) and the self-check keeps reporting it.
  */
-export async function repairCancelledBookingTime(env: StoreEnv, nowMs = Date.now(), log: Log = defaultLog): Promise<{ checked: number; released: number }> {
-  const out = { checked: 0, released: 0 };
+export async function repairCancelledBookingTime(
+  env: StoreEnv,
+  nowMs = Date.now(),
+  log: Log = defaultLog,
+  opts: { dryRun?: boolean } = {},
+): Promise<{ checked: number; released: number; found: string[] }> {
+  const out = { checked: 0, released: 0, found: [] as string[] };
   if (reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS || !env.TRACKING_STORE) return out;
   try {
     const { reservations } = await listReservationsForMonitoring(env, nowMs - 2 * 86_400_000, nowMs + 400 * 86_400_000);
@@ -565,6 +570,9 @@ export async function repairCancelledBookingTime(env: StoreEnv, nowMs = Date.now
       const cancelled = (record as { operationalStatus?: string }).operationalStatus === "cancelled" || (record as { status?: string }).status === "cancelled";
       if (!cancelled) continue;
       if (occupancyClaimsForBooking(record as never, { reference: ref }).length) continue;
+      // Reference tails only (the repository and its reports are public): enough for the owner to match his diary.
+      out.found.push(`…${ref.slice(-6)}`);
+      if (opts.dryRun) continue;
       const n = await releaseCancelledBookingTime(env, record as unknown as LedgerBooking, "repair: cancelled booking still held", log);
       if (n > 0) {
         out.released += n;

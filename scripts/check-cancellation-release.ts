@@ -158,7 +158,7 @@ async function main() {
     await paid(env as never, kv, running);
     const refunded = booking("pi_test_refunded1", "18:00");
     await paid(env as never, kv, refunded);
-    await savePaidBookingRecord(kv, { ...refunded, status: "refunded" } as never); // refunded but still running
+    await savePaidBookingRecord(kv, { ...refunded, status: "refunded_active", paymentStatus: "fully_refunded" } as never); // refunded but still running
     const jobConfirm = await ledger.confirm({ idempotencyKey: "paid:BJ-test-1:outbound:1", paymentReference: "BJ-test-1", fallback: { idempotencyKey: "paid:BJ-test-1:outbound:1", kind: "booking", driver: "owner", vehicle: "owner-car", startMs: Date.now() + 20 * 86_400_000, endMs: Date.now() + 20 * 86_400_000 + 3_600_000 } } as never);
     assert.ok((jobConfirm as { ok: boolean }).ok, "a Booking job's time (no paid record)");
     // Off: nothing happens.
@@ -167,7 +167,7 @@ async function main() {
     const early = await repairCancelledBookingTime(env as never, Date.now(), quiet);
     assert.equal(early.released, 0, "a booking changed in the last few minutes is left for a later pass");
     const off = await repairCancelledBookingTime({ ...env, BOOKING_RESERVATIONS_MODE: "off" } as never, LATER, quiet);
-    assert.deepEqual(off, { checked: 0, released: 0 }, "inert while reservations are off");
+    assert.deepEqual(off, { checked: 0, released: 0, found: [] }, "inert while reservations are off");
     assert.equal((await mine(ledger, "pi_test_stuck1")).length, 1);
     // Watch-only and enforced both repair (a cancelled booking needs no time either way).
     const r = await repairCancelledBookingTime({ ...env, BOOKING_RESERVATIONS_MODE: "shadow" } as never, LATER, quiet);
@@ -179,6 +179,40 @@ async function main() {
     const again = await repairCancelledBookingTime(env as never, LATER, quiet);
     assert.equal(again.released, 0, "a second pass changes nothing");
     ok("B. a cancelled booking still holding time is let go by the hourly repair (once settled); running, refunded-but-running and Booking-job time is kept; nothing while off");
+  }
+
+  // ── R. The owner's repair route: owner only, a dry run unless told otherwise ───────────────
+  {
+    const { env, kv, ledger } = set();
+    const { handleRepairCancelled } = await import("../workers/addresses/src/reservations-activation-handlers");
+    const b = booking("pi_test_route1", "10:00");
+    await paid(env as never, kv, b);
+    const keep = booking("pi_test_route2", "14:00");
+    await paid(env as never, kv, keep);
+    await savePaidBookingRecord(kv, { ...b, operationalStatus: "cancelled" } as never);
+    const KEY = "owner-test-key";
+    const e = { ...env, OWNER_ACCESS_KEY: KEY } as never;
+    const call = (body: unknown, key = KEY, method = "POST") =>
+      handleRepairCancelled(new Request("https://w.invalid/owner/reservations/repair-cancelled", { method, headers: { "X-Owner-Key": key, "Content-Type": "application/json" }, ...(method === "POST" ? { body: JSON.stringify(body) } : {}) }), e);
+    assert.equal((await call({}, "wrong")).status, 401, "owner only");
+    assert.equal((await call({}, KEY, "GET")).status, 405);
+    const realNow = Date.now;
+    Date.now = () => realNow() + 10 * 60_000; // settled
+    try {
+      const dry = await call({});
+      assert.equal(dry.status, 200);
+      assert.deepEqual([(dry.body as { dryRun: boolean }).dryRun, (dry.body as { cancelledStillHeld: string[] }).cancelledStillHeld, (dry.body as { released: number }).released], [true, ["…route1"], 0], "a dry run lists it and changes nothing");
+      assert.equal((await mine(ledger, "pi_test_route1")).length, 1);
+      const applied = await call({ dryRun: false });
+      assert.equal((applied.body as { released: number }).released, 1, "applied: the stuck entry is let go");
+    } finally {
+      Date.now = realNow;
+    }
+    assert.equal((await mine(ledger, "pi_test_route1")).length, 0);
+    assert.equal((await mine(ledger, "pi_test_route2")).length, 1, "a running booking keeps its time");
+    const off = await handleRepairCancelled(new Request("https://w.invalid/owner/reservations/repair-cancelled", { method: "POST", headers: { "X-Owner-Key": KEY }, body: "{}" }), { ...env, OWNER_ACCESS_KEY: KEY, BOOKING_RESERVATIONS_MODE: "off" } as never);
+    assert.equal(off.status, 409, "nothing while reservations are off");
+    ok("R. the owner's repair route: owner only, a dry run lists reference tails and changes nothing; applied, only the stuck cancelled booking is let go");
   }
 
   // ── A2. The return cancelled on its own, and a cancellation recorded by its time alone ──────
@@ -257,7 +291,10 @@ async function main() {
     assert.match(ops, /const jobs = runningJobsFromPaidBooking\(booking\);\s*occupied\.push/, "quote-time availability uses only running journeys");
     assert.match(ops, /return runningJobsFromPaidBooking\(booking\)\.map/, "Smart Journey sources use only running journeys");
     assert.match(diary, /for \(const job of runningJobsFromPaidBooking\(b\)\)/, "the Smart Journey diary uses only running journeys");
-    ok("S2. the Smart Journey diary, its sources and the quote-time availability check skip a journey cancelled on its own");
+    const { paidBookingToParent } = await import("../workers/addresses/src/smart-ops-handlers");
+    assert.ok(paidBookingToParent(b as never), "a booking's outward journey can carry a Smart Return");
+    assert.equal(paidBookingToParent({ ...b, cancelledLegs: ["outbound"] } as never), null, "not once that journey is cancelled on its own");
+    ok("S2. the Smart Journey diary, its sources, Smart Return and the quote-time availability check skip a journey cancelled on its own");
   }
 
   // ── C. A payment confirmed just after its booking was cancelled ──────────────────────────────
