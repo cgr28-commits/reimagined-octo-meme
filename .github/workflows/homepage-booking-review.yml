@@ -1,6 +1,7 @@
 name: Homepage booking review
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'shared/executive-vehicle.ts'
       - 'shared/booking-notifications.ts'
@@ -43,6 +44,7 @@ jobs:
   compact-schedule-browser:
     runs-on: ubuntu-24.04
     # Two Next builds + Playwright install can exceed 25m when browser download stalls.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -121,6 +123,7 @@ jobs:
   browser-review:
     runs-on: ubuntu-24.04
     # Browser dependency installation alone took 28 minutes on run 44422448347.
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

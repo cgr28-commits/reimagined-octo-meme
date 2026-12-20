@@ -546,7 +546,7 @@ async function main() {
       paymentReference: "MONEY1",
       checkoutId: "booking-checkout-1",
       transactionId: "booking-txn-1",
-      transactionCode: "TAAA6PZMBA7",
+      transactionCode: "TAAATEST001",
       amount: 67,
       amountPaidLabel: "£67.00",
       amountRefunded: 10,
@@ -593,7 +593,7 @@ async function main() {
     assert.deepEqual(paidAfter, expected);
     assert.equal(paidAfter?.amount, 67);
     assert.equal(paidAfter?.amountRefunded, 10);
-    assert.equal(paidAfter?.transactionCode, "TAAA6PZMBA7");
+    assert.equal(paidAfter?.transactionCode, "TAAATEST001");
     assert.deepEqual(paidAfter?.additionalPayments, moneyPaid.additionalPayments);
     assert.deepEqual(paidAfter?.refundHistory, moneyPaid.refundHistory);
     assert.notEqual(memory.data.get(paidBookingRefKey("MONEY1")), paidBefore);
@@ -770,15 +770,15 @@ async function main() {
     console.log("OK  anonymous and driver rejected, other booking and ambiguous legs refused");
   }
 
-  console.log("\n=== 6. Charlotte Baker replica — in memory only ===");
+  console.log("\n=== 6. Taylor Example replica — in memory only ===");
   {
     const charlotte = job({
       token: "charlotte-token",
-      paymentReference: "TAAA6PZMBA7",
-      customerName: "Charlotte Baker",
+      paymentReference: "TAAATEST001",
+      customerName: "Taylor Example",
       customerEmail: "customer@example.com",
       customerMobile: "+447000000000",
-      pickupLabel: "Mediq, Unit 3, Curran Business Park, Portland Rd, Larne BT40 1DH, UK",
+      pickupLabel: "Sample Ltd, Unit 3, Example Business Park, Sample Rd, Larne BT40 9ZZ, UK",
       dropoffLabel: "George Best Belfast City Airport, Airport Rd, Belfast BT3 9JH, UK",
       tripDate: "2026-10-05",
       tripTime: "15:40",
@@ -795,10 +795,10 @@ async function main() {
     assert.equal(charlotte.journeyStartedAt, undefined);
     assert.equal(charlotte.arrivedDestinationAt, undefined);
     const charlottePaid = paid({
-      paymentReference: "TAAA6PZMBA7",
+      paymentReference: "TAAATEST001",
       checkoutId: "bcfce629-c690-4dd3-b435-37c675a0c731",
       transactionId: "dec6374f-134e-46b5-b89e-8f9082648ef2",
-      customerName: "Charlotte Baker",
+      customerName: "Taylor Example",
       amount: 67,
       amountPaidLabel: "£67.00",
       pickupLabel: charlotte.pickupLabel,
@@ -808,7 +808,7 @@ async function main() {
     const memory = await seed(charlotte, charlottePaid);
     const result = await call(memory.store, {
       key: OWNER,
-      body: { paymentReference: "TAAA6PZMBA7", trackingToken: "charlotte-token" },
+      body: { paymentReference: "TAAATEST001", trackingToken: "charlotte-token" },
     });
     assert.equal(result.status, 200);
     assert.equal(result.payload.restoredStatus, "idle");
@@ -817,8 +817,8 @@ async function main() {
     const stored = await getTrackingJob(memory.store, "charlotte-token");
     assert.equal(stored?.journeyStatus, "idle");
     assert.equal(stored?.journeyCompletedAt, undefined);
-    assert.equal(stored?.customerName, "Charlotte Baker");
-    const paidAfter = await getPaidBookingRecord(memory.store, "TAAA6PZMBA7");
+    assert.equal(stored?.customerName, "Taylor Example");
+    const paidAfter = await getPaidBookingRecord(memory.store, "TAAATEST001");
     assert.equal(paidAfter?.amount, 67);
     assert.equal(paidAfter?.amountPaidLabel, "£67.00");
     assert.equal(paidAfter?.status, "confirmed");

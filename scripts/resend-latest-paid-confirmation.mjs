@@ -25,8 +25,9 @@ async function main() {
     },
   });
   const listBody = await listRes.json().catch(() => null);
-  console.log("List status", listRes.status);
-  console.log(JSON.stringify(listBody, null, 2));
+  // This runs in GitHub Actions, whose logs are public: never print booking records, names,
+  // addresses, phone numbers or email addresses here. Counts and statuses only.
+  console.log("List status", listRes.status, "bookings:", Array.isArray(listBody?.bookings) ? listBody.bookings.length : 0);
 
   if (!listRes.ok) {
     process.exit(1);
@@ -46,8 +47,7 @@ async function main() {
     ),
   });
   const resendBody = await resendRes.json().catch(() => null);
-  console.log("Resend status", resendRes.status);
-  console.log(JSON.stringify(resendBody, null, 2));
+  console.log("Resend status", resendRes.status, "customer email sent:", Boolean(resendBody?.customerEmailSent));
 
   if (!resendRes.ok || !resendBody?.customerEmailSent) {
     process.exit(1);
@@ -59,9 +59,7 @@ async function main() {
   }
 
   console.log(
-    "OK resent to",
-    resendBody.customerEmail,
-    "and bookings@ copy:",
+    "OK resent to the customer and bookings@ copy:",
     Boolean(resendBody.bookingsCopySent || resendBody.ownerEmailSent),
   );
 }

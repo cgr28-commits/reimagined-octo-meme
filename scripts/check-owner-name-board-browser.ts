@@ -150,6 +150,23 @@ function ok(label: string) {
   console.log(`OK  ${label}`);
 }
 
+/**
+ * Fill the passenger name and wait until the editor's preview shows it. WebKit occasionally drops
+ * a Playwright fill() into the textarea (the field keeps the previous value), so clear and fill
+ * once more before failing. The check still fails if the app itself loses the name.
+ */
+async function fillPassengerName(page: import("playwright").Page, name: string) {
+  const want = name.replace(/\s*\n\s*/g, "\n");
+  const shows = (timeout: number) =>
+    page.waitForFunction((w) => document.querySelector("[data-testid=name-board-preview-name]")?.textContent === w, want, { timeout });
+  await page.getByLabel("Passenger name").fill(name);
+  await shows(5_000).catch(async () => {
+    await page.getByLabel("Passenger name").fill("");
+    await page.getByLabel("Passenger name").fill(name);
+    await shows(5_000);
+  });
+}
+
 async function main() {
   const outDir = mkdtempSync(join(tmpdir(), "name-board-"));
   mkdirSync(shotsDir, { recursive: true });
@@ -182,15 +199,24 @@ async function main() {
       await page.goto(origin);
       const sizes: Record<string, number> = {};
       for (const sample of CASES) {
-        await page.getByLabel("Passenger name").fill(sample.name);
         const expectedText = sample.name.replace(/\s*\n\s*/g, "\n");
-        // The editor's live preview proves the typed name is in state before Display is tapped.
-        try {
-          await page.waitForFunction(
+        const previewShows = (timeout: number) =>
+          page.waitForFunction(
             (want) => document.querySelector("[data-testid=name-board-preview-name]")?.textContent === want,
             expectedText,
-            { timeout: 5_000 },
+            { timeout },
           );
+        // The editor's live preview proves the typed name is in state before Display is tapped.
+        // WebKit occasionally drops a Playwright fill() of multi-line text into the textarea (the
+        // field keeps the previous name; seen on the third iPhone size only). Clear and fill once
+        // more before failing; the check still fails if the app itself loses the name.
+        await page.getByLabel("Passenger name").fill(sample.name);
+        try {
+          await previewShows(5_000).catch(async () => {
+            await page.getByLabel("Passenger name").fill("");
+            await page.getByLabel("Passenger name").fill(sample.name);
+            await previewShows(5_000);
+          });
         } catch (error) {
           const state = await page.evaluate(() => ({
             textarea: (document.querySelector("textarea") as HTMLTextAreaElement).value,
@@ -455,15 +481,15 @@ async function main() {
       await page.getByLabel("Passenger name").fill("Manual Name");
       await page.getByTestId("harness-job-button").click();
       await page.waitForFunction(() => (document.querySelector("textarea") as HTMLTextAreaElement).value !== "Manual Name");
-      assert.equal(await page.getByLabel("Passenger name").inputValue(), "Mrs Aoife Gallagher", "prefilled from booking");
+      assert.equal(await page.getByLabel("Passenger name").inputValue(), "Mrs Casey Example", "prefilled from booking");
       assert.match((await page.getByTestId("name-board-status").textContent()) ?? "", /filled in from the booking/);
-      await page.getByLabel("Passenger name").fill("Aoife Gallagher\nHoliday Group");
+      await page.getByLabel("Passenger name").fill("Casey Example\nHoliday Group");
       await page.getByRole("button", { name: "Display Name Board" }).click();
-      assert.equal(await page.getByTestId("name-board-name").textContent(), "Aoife Gallagher\nHoliday Group", "driver edit wins");
+      assert.equal(await page.getByTestId("name-board-name").textContent(), "Casey Example\nHoliday Group", "driver edit wins");
       await page.getByRole("button", { name: "Exit name board and return to editing" }).click();
       await page.getByTestId("harness-job-button").click();
-      await page.waitForFunction(() => (document.querySelector("textarea") as HTMLTextAreaElement).value === "Mrs Aoife Gallagher");
-      assert.equal(await page.getByLabel("Passenger name").inputValue(), "Mrs Aoife Gallagher", "tapping the booking again re-applies its name");
+      await page.waitForFunction(() => (document.querySelector("textarea") as HTMLTextAreaElement).value === "Mrs Casey Example");
+      assert.equal(await page.getByLabel("Passenger name").inputValue(), "Mrs Casey Example", "tapping the booking again re-applies its name");
       await context.close();
     }
     ok("booking name fills the input, driver can edit or type manually, re-tap re-applies");
@@ -480,14 +506,16 @@ async function main() {
       await page.goto(origin);
       const startUrl = page.url();
       const startTitle = await page.title();
-      await page.getByLabel("Passenger name").fill(PRIVATE_NAME);
+      await fillPassengerName(page, PRIVATE_NAME);
       await page.getByRole("button", { name: "Display Name Board" }).click();
       await page.getByTestId("name-board-theme-toggle").click();
       await page.getByRole("button", { name: "Exit name board and return to editing" }).click();
       assert.equal(page.url(), startUrl, "URL unchanged");
       assert.equal(await page.title(), startTitle, "title unchanged");
 
-      // Saved locally, restored after reload.
+      // Saved locally, restored after reload. Wait for the save first (WebKit can reload before
+      // the editor's state reaches localStorage).
+      await page.waitForFunction((want) => (localStorage.getItem("matni-name-board-v1") || "").includes(want), PRIVATE_NAME, { timeout: 5_000 });
       await page.reload();
       assert.equal(await page.getByLabel("Passenger name").inputValue(), PRIVATE_NAME, "last name restored on this device");
       const storage = await page.evaluate(() => ({

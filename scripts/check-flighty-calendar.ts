@@ -9,12 +9,12 @@ import {
 assert.equal(airportForLabel("Dublin Airport, Co. Dublin, Ireland")?.code, "DUB");
 assert.equal(airportForLabel("George Best Belfast City Airport, Airport Rd")?.code, "BHD");
 assert.equal(airportForLabel("Belfast International Airport, Aldergrove")?.code, "BFS");
-assert.equal(airportForLabel("51 Ravara Rd, Ballygowan"), null);
+assert.equal(airportForLabel("51 Example Rd, Ballygowan"), null);
 
-// Neill Thompson: home -> Dublin, return collected at Dublin on IB1885.
+// Morgan Example: home -> Dublin, return collected at Dublin on IB1885.
 const neill = airportCollectionLegs({
-  customerName: "Neill Thompson",
-  pickupLabel: "51 Ravara Rd, Ballygowan",
+  customerName: "Morgan Example",
+  pickupLabel: "51 Example Rd, Ballygowan",
   dropoffLabel: "Dublin Airport, Co. Dublin, Ireland",
   tripDate: "2026-11-11",
   tripTime: "05:00",

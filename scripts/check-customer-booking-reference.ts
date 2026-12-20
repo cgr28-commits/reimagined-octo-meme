@@ -32,7 +32,7 @@ assert.equal(formatCustomerBookingReference(4827), "MAT-4827");
 assert.equal(formatCustomerBookingReference(7), "MAT-0007");
 assert.equal(normalizeCustomerBookingReference(" mat-4827 "), "MAT-4827");
 assert.equal(normalizeCustomerBookingReference("MAT-4827"), "MAT-4827");
-assert.equal(normalizeCustomerBookingReference("TAAA4VBCPZ9"), null);
+assert.equal(normalizeCustomerBookingReference("TAAATEST004"), null);
 assert.equal(normalizeCustomerBookingReference("matni-123-abc"), null);
 assert.ok(isCustomerBookingReference("mat-9999"));
 assert.ok(!isCustomerBookingReference("MATNI-1001"));
@@ -52,8 +52,8 @@ assert.equal(
   "MAT-1234",
 );
 assert.equal(
-  displayBookingReference({ paymentReference: "TAAA4VBCPZ9" }),
-  "TAAA4VBCPZ9",
+  displayBookingReference({ paymentReference: "TAAATEST004" }),
+  "TAAATEST004",
 );
 
 console.log("=== 4. KV key helper ===");
@@ -61,7 +61,7 @@ assert.equal(paidBookingCustomerRefKey("mat-4827"), "booking:customer-ref:MAT-48
 
 console.log("=== 5. Confirmation email surfaces MAT-####, not SumUp code as booking ref ===");
 const record: PaidBookingRecord = {
-  paymentReference: "TAAA4VBCPZ9",
+  paymentReference: "TAAATEST004",
   customerReference: "MAT-4827",
   checkoutId: "chk_1",
   amount: 70,
@@ -85,7 +85,7 @@ const email = buildCustomerConfirmationEmail(paidBookingRecordToReceipt(record),
 });
 assert.match(email.subject, /MAT-4827/);
 assert.match(email.text, /Booking reference: MAT-4827/);
-assert.doesNotMatch(email.text, /Invoice \/ payment reference: TAAA4VBCPZ9/);
+assert.doesNotMatch(email.text, /Invoice \/ payment reference: TAAATEST004/);
 assert.match(email.html, /Booking reference/);
 assert.match(email.html, /MAT-4827/);
 assert.match(email.html, /Manage Your Booking/);

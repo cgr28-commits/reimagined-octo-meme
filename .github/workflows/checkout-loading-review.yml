@@ -1,6 +1,7 @@
 name: Checkout loading review
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'src/components/QuoteCard.tsx'
       - 'src/lib/create-payment.ts'
@@ -19,6 +20,7 @@ concurrency:
 jobs:
   checkout-loading:
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 20
     env:
       NEXT_PUBLIC_BOOKINGS_API_URL: https://mock.invalid/bookings

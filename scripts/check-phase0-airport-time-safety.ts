@@ -101,7 +101,7 @@ async function main() {
     });
     const larne = (tripDate: string): SmartOccupiedJob => ({
       id: `LARNE-${tripDate}`,
-      pickupLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+      pickupLabel: "12 Example Gardens, Larne BT40 2AA",
       dropoffLabel: "George Best Belfast City Airport",
       pickup: LARNE,
       dropoff: BHD,

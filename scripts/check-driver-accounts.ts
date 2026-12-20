@@ -389,7 +389,7 @@ async function refinements() {
 
   // Booking matcher (read-only, by driver email or mobile; confirmed and upcoming only).
   const jobs: any[] = [
-    { id: "j1", paymentReference: "MATNI-1", status: "paid", driverAssignmentStatus: "accepted", driverEmail: "AINE@example.com", tripDate: "2026-11-12", tripTime: "09:00", customerName: "Niamh Smith", pickupLabel: "BT36", returnJourney: false },
+    { id: "j1", paymentReference: "MATNI-1", status: "paid", driverAssignmentStatus: "accepted", driverEmail: "AINE@example.com", tripDate: "2026-11-12", tripTime: "09:00", customerName: "Alex Example", pickupLabel: "BT36", returnJourney: false },
     { id: "j2", paymentReference: "MATNI-2", status: "cancelled", driverAssignmentStatus: "accepted", driverEmail: "aine@example.com", tripDate: "2026-11-12", tripTime: "09:00", customerName: "X", pickupLabel: "", returnJourney: false },
     { id: "j3", paymentReference: "MATNI-3", status: "paid", driverAssignmentStatus: "declined", driverEmail: "aine@example.com", tripDate: "2026-11-12", tripTime: "09:00", customerName: "X", pickupLabel: "", returnJourney: false },
     { id: "j4", paymentReference: "MATNI-4", status: "paid", driverAssignmentStatus: "pending", driverMobile: "+44 7700 900201", tripDate: "2026-11-01", tripTime: "09:00", customerName: "Paul", pickupLabel: "", returnJourney: true, returnDate: "2026-11-15", returnTime: "18:00" },
