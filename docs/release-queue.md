@@ -15,6 +15,8 @@ different sessions, cancelled each other's website deploy.
 | Never older code over newer | The gate skips a deploy if newer code from the same workflow is already live (GitHub does not strictly guarantee queue order). |
 | Status on #1208 | One comment per released commit, edited in place: waiting, deploying, deployed, failed, held, skipped. A failure posts one separate alert, which notifies. |
 | Detect process bypasses | `release-audit.yml` (every push to main, and daily) flags commits on main without a pull request, and merges with failing or unfinished checks. `release-status.yml` flags production-capable deploy workflows that ran from another branch. Report only, never blocks. Alerts name no commit message text (it could hold customer details) and can't @-mention anyone. |
+| Deliberate pause | Put the `release-paused` label on #1208: every release waits out (shown as "Paused", nothing deployed, not a failure) until the label is removed. Nothing overrides it, not even recovery or the watchdog. For hosting changes, migrations and rollbacks. |
+| Order across website and Worker | One release at a time, in queue order. Each part never goes backwards (the superseded check, tested with releases entering the queue in either order and with re-runs). Within one merge, the two parts may go in either order, one after the other; before the queue they ran at the same time. |
 | Other workflows that change the Worker | `restore-worker-email.yml`, `sync-worker-address-secrets.yml` and `set-quote-receipt-secret.yml` wait in the same queue (no gate), with time limits. |
 | Safe recovery | Every job has a time limit, so an abandoned deploy fails (and holds) instead of blocking the queue forever. Recovery: a recovery release on `main` (`release_override = recover`), which deploys the latest `main`. Each deploy job re-checks just before deploying, so "Re-run failed jobs" on an old release can't put older code live. If the history search can't find the last release (a very long hold), the gate holds rather than guess. |
 | Cloudflare migration, private repo | Nothing here depends on GitHub Pages: any production workflow joins by using the same group, the gate job and its file name in `scripts/release/config.mjs`. Everything uses only the workflow token, so it works the same in a private repo. |
@@ -43,6 +45,32 @@ the hold. The same goes for the daily health check's and the Cursor auto-merge's
 A GitHub Pages deploy stuck in "deployment_queued" used to clear itself on the next push. Now it
 times out after 15 minutes and holds the queue, and needs a recovery release (the watchdog won't
 step in, because the previous site is still live).
+
+## Migrations and emergency rollbacks
+
+- **Pause first.** Add the `release-paused` label to #1208 before hosting or DNS work; remove it
+  afterwards. Merges made while paused are not lost: merge again or run the workflow on `main`.
+- **Emergency rollback is outside the queue, so a hold or pause never blocks it.** For the Worker:
+  Cloudflare dashboard → Workers → the Worker → Deployments → roll back (or
+  `wrangler rollback`). For the website: switch back to the fallback (GitHub Pages while it
+  remains) or roll back the Cloudflare deployment in its dashboard. Then **pause releases**, so the
+  next merge doesn't redeploy the broken code before the fix.
+- The queue never deploys older code by itself, so a rollback through GitHub Actions isn't
+  possible; rollbacks are deliberately done in Cloudflare (or DNS), and are instant there.
+
+## Non-critical steps after the Worker deploy
+
+Two optional steps run after the Worker itself has deployed (owner decision 20 Dec 2026: warn,
+don't hold):
+
+- **Seed same-fare amendment test fixture:** only when someone runs the workflow by hand with that
+  box ticked. Creates a test booking for checking the Manage Booking amendment flow.
+- **Resend latest paid confirmation:** only when `scripts/trigger-resend-latest-paid.txt` says
+  `RUN_RESEND=1` (currently 0). Re-sends the latest paid booking's confirmation email.
+
+If either fails, the release still counts as deployed (no hold), the run shows a warning, and
+#1208 gets a "Deployed with a warning" alert. The Worker deploy step itself is never allowed to
+fail quietly. The read-only pending-checkout check already only warns.
 
 ## Adding a production workflow (for the Cloudflare migration)
 
