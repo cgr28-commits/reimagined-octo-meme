@@ -137,21 +137,21 @@ section("Start tracking enables sharing; stop keeps payment link fields");
     tripTime: "07:15",
     pickupAt: "2026-08-17T07:15",
     sharingActive: false,
-    paymentReference: "TAAA4T2D47S",
+    paymentReference: "TAAATEST003",
   };
   const started = applyJourneyAction(job, "start_tracking");
   assert.ok(started.ok);
   if (started.ok) {
     assert.equal(started.job.sharingActive, true);
     assert.ok(started.job.trackingStartedAt);
-    assert.equal(started.job.paymentReference, "TAAA4T2D47S");
+    assert.equal(started.job.paymentReference, "TAAATEST003");
   }
   const stopped = applyJourneyAction(started.ok ? started.job : job, "stop_tracking");
   assert.ok(stopped.ok);
   if (stopped.ok) {
     assert.equal(stopped.job.sharingActive, false);
     assert.ok(stopped.job.trackingStoppedAt);
-    assert.equal(stopped.job.paymentReference, "TAAA4T2D47S");
+    assert.equal(stopped.job.paymentReference, "TAAATEST003");
     // Live pin cleared; history fields on job are not wiped by applyJourneyAction
     assert.equal(stopped.job.driverLat, undefined);
   }

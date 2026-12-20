@@ -40,6 +40,8 @@ type Props = {
   fareTotalGbp?: number | null;
   /** Terminal access is in the fare. Hide free/express and Meet & Greet choices. */
   terminalAccessIncluded?: boolean;
+  /** Per-visit Terminal Access amount from the owner dashboard (falls back to the built-in amount). */
+  feeGbp?: number;
   className?: string;
   tone?: AirportAccessTone;
 };
@@ -67,6 +69,7 @@ export default function ExpressDropOffChoice({
   heading,
   fareTotalGbp = null,
   terminalAccessIncluded = false,
+  feeGbp,
   className = "",
   tone = "on-dark",
 }: Props) {
@@ -99,7 +102,7 @@ export default function ExpressDropOffChoice({
                 ? `Meet & Greet — ${formatMeetGreetGbp(meetGreetFeeGbp)}. ${MEET_GREET_DESCRIPTION}`
                 : airportCode === "DUB"
                   ? "Standard pickup"
-                  : expressDropOffBreakdownLabel(airportCode, selected, service)}
+                  : expressDropOffBreakdownLabel(airportCode, selected, service, feeGbp)}
             </p>
             <p className="text-xs quote-secondary">{EXPRESS_DROP_OFF_PASSED_ON_NOTE}</p>
           </div>
@@ -135,6 +138,7 @@ export default function ExpressDropOffChoice({
         heading={heading}
         fareTotalGbp={fareTotalGbp}
         terminalAccessIncluded={terminalAccessIncluded}
+        feeGbp={feeGbp}
         tone={tone}
       />
       {mode === "summary" && editing ? (

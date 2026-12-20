@@ -19,6 +19,8 @@ type Props = {
   dropoff?: string;
   /** Short-notice / request bookings: no "secure your driver" line. */
   needsApproval?: boolean;
+  /** Phones (owner, 19 Dec 2026): the free-cancellation line is already in Book with confidence. */
+  hideFreeCancellation?: boolean;
 };
 
 function TrendingUpIcon({ color }: { color: string }) {
@@ -45,7 +47,7 @@ function ShieldIcon() {
  * No percentages and no "booked" wording: the underlying figures are a calendar table, not live bookings.
  * See src/lib/availability-indicator-view.ts for the rules.
  */
-export default function SeasonalBookingMessage({ tripDate, returnDate, pickup, dropoff, needsApproval }: Props) {
+export default function SeasonalBookingMessage({ tripDate, returnDate, pickup, dropoff, needsApproval, hideFreeCancellation = false }: Props) {
   const message = seasonalBookingMessage(tripDate, { needsApproval });
   const demand = demandIndicatorFor({ tripDate, returnDate, pickup, dropoff, needsApproval });
   if (!message || !demand) return null;
@@ -55,6 +57,7 @@ export default function SeasonalBookingMessage({ tripDate, returnDate, pickup, d
       dateLabel={message.travelDateLabel}
       season={message.season}
       level={demand.level}
+      hideFreeCancellation={hideFreeCancellation}
     />
   );
 }
@@ -64,14 +67,19 @@ export function AvailabilityIndicatorCard({
   dateLabel,
   season,
   level,
+  hideFreeCancellation = false,
 }: {
   view: AvailabilityView;
   dateLabel: string;
   season?: string;
   level?: string;
+  hideFreeCancellation?: boolean;
 }) {
   const palette = AVAILABILITY_PALETTE[view.tone];
   const hasStatus = view.kind === "bar";
+  // Phones: with the free-cancellation line in Book with confidence, a date with no demand bar
+  // and no note would be an empty card, so show nothing.
+  if (hideFreeCancellation && !hasStatus && !view.bookEarly && !view.note) return null;
 
   return (
     <div
@@ -125,10 +133,12 @@ export function AvailabilityIndicatorCard({
       ) : null}
       {view.note ? <p className="mt-1 text-[0.8rem] font-medium leading-snug text-[#071C38]/80">{view.note}</p> : null}
 
-      <p className="mt-2 flex items-center gap-1.5 text-[0.75rem] font-semibold leading-snug text-[#147a2a]">
-        <ShieldIcon />
-        <span>{AVAILABILITY_FREE_CANCELLATION}</span>
-      </p>
+      {hideFreeCancellation ? null : (
+        <p className="mt-2 flex items-center gap-1.5 text-[0.75rem] font-semibold leading-snug text-[#147a2a]">
+          <ShieldIcon />
+          <span>{AVAILABILITY_FREE_CANCELLATION}</span>
+        </p>
+      )}
     </div>
   );
 }

@@ -94,14 +94,14 @@ async function main() {
   try {
     // 1) The 07:35 call on 14 Dec: address not found, caller hung up. fonio's After Call body.
     let out = await afterCall(store, {
-      fromNumber: "+447843169093",
+      fromNumber: "+447700900093",
       conversationId: "c3c5079b-test",
       summary: "Caller requested a taxi quote, but repeated address-matching problems prevented a quote before they hung up.",
       followUpConsent: "no",
       bookingLinkSent: "no",
       existingBooking: "no",
       name: "{{name}}",
-      pickup: "26 Lockdown Manor, BT67 0LU (caller also initially said Accolade; address not confirmed)",
+      pickup: "26 Brookdown Manor, BT67 9ZZ (caller also initially said Accolade; address not confirmed)",
       destination: "Dublin Airport",
       quoteId: "{{quoteId}}",
       bookingReference: "",
@@ -110,16 +110,16 @@ async function main() {
     assert.equal(out.ownerAlerted, true);
     assert.equal(sent.length, 1);
     const notice = await phone.decrypt(sent[0]!.body);
-    assert.equal(notice.title, "No price given — ring back 07843 169093");
-    assert.match(notice.body, /07843 169093/);
-    assert.match(notice.body, /26 Lockdown Manor → Dublin Airport/);
+    assert.equal(notice.title, "No price given — ring back 07700 900093");
+    assert.match(notice.body, /07700 900093/);
+    assert.match(notice.body, /26 Brookdown Manor → Dublin Airport/);
     assert.match(notice.body, /Why: Caller requested a taxi quote, but repeated address-matching problems/);
     assert.ok(notice.body.length <= 220);
     console.log(`OK  missed quote → owner phone: "${notice.title}" / "${notice.body}"`);
 
     // 2) An Irish mobile, with the reason fonio extracts.
     out = await afterCall(store, {
-      fromNumber: "+353834648832",
+      fromNumber: "+353830000456",
       conversationId: "8f97f2f0-test",
       summary: "Caller wanted a one-way taxi from Belfast International Airport to Dublin today.",
       bookingLinkSent: "no",
@@ -131,7 +131,7 @@ async function main() {
     });
     assert.equal(out.ownerAlerted, true);
     const notice2 = await phone.decrypt(sent[1]!.body);
-    assert.equal(notice2.title, "No price given — ring back +353 83 464 8832");
+    assert.equal(notice2.title, "No price given — ring back +353 83 000 0456");
     assert.match(notice2.body, /Belfast International Airport → Dublin/);
     assert.match(notice2.body, /Why: Hung up while choosing/);
     console.log(`OK  Irish number → "${notice2.title}"`);

@@ -38,7 +38,9 @@ function compactPanelFooterHtml(s: BrandedEmailSpec): string {
     `<div style="font:700 15px/1.4 ${BRAND_SANS};color:${INK};">My Airport Taxi NI</div>` +
     `<div style="font:13px/1.7 ${SANS};color:${INK};margin-top:4px;"><a href="${BRAND_WEBSITE_URL}/" style="color:${GREEN_TEXT};text-decoration:none;font-weight:700;">${BRAND_WEBSITE_LABEL}</a></div>` +
     `<div style="font:12px/1.6 ${SANS};color:${MUTED};margin-top:8px;">${escapeEmailHtml(s.footnote ?? "")}<br>` +
-    `<a href="${BRAND_WEBSITE_URL}/terms/" style="color:${MUTED};">Terms</a> · <a href="${BRAND_WEBSITE_URL}/privacy/" style="color:${MUTED};">Privacy</a></div></div>`;
+    `<a href="${BRAND_WEBSITE_URL}/terms/" style="color:${MUTED};">Terms</a> · <a href="${BRAND_WEBSITE_URL}/privacy/" style="color:${MUTED};">Privacy</a>` +
+    (s.unsubscribeUrl ? ` · <a href="${escapeEmailHtml(safeUrl(s.unsubscribeUrl))}" style="color:${MUTED};">${escapeEmailHtml(s.unsubscribeLabel ?? "Unsubscribe")}</a>` : "") +
+    `</div></div>`;
 }
 const SURROUND_LIGHT = "#E9EEF4";
 const LIGHT_FIXED = `background-color:${SURROUND_LIGHT};background-image:linear-gradient(${SURROUND_LIGHT},${SURROUND_LIGHT});`;
@@ -90,11 +92,18 @@ export type BrandedEmailSpec = {
    */
   sections?: Array<{ title: string; paragraphs: string[]; images?: Array<{ src: string; alt: string; title?: string; caption?: string }> }>;
   button?: { label: string; url: string };
+  /**
+   * Titled sections shown immediately below the button, in the same panel style as `sections`
+   * (e.g. "Phone Charging Available" under the guest Wi-Fi button). Optional; unused by other emails.
+   */
+  sectionsAfterButton?: Array<{ title: string; paragraphs: string[] }>;
   secondaryLink?: { label: string; url: string };
   showPaymentBadges?: boolean;
   closingParagraphs?: string[];
   /** Marketing emails must carry an unsubscribe link. */
   unsubscribeUrl?: string;
+  /** Words for that link (default "Unsubscribe"), e.g. "Stop review reminders". */
+  unsubscribeLabel?: string;
   footnote?: string;
   /** Review-request layout: one full-width centred button, no WhatsApp line in the footer. */
   prominentButton?: boolean;
@@ -275,6 +284,11 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
       ),
     )
     .join("");
+  const afterButton = (s.sectionsAfterButton ?? [])
+    .map((sec) =>
+      panel(sec.title, sec.paragraphs.map((p) => `<p style="margin:6px 0 8px;font:14px/1.6 ${SANS};color:${INK};${WRAP}">${escapeEmailHtml(p)}</p>`).join("")),
+    )
+    .join("");
   const note = s.note
     ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:4px 0 18px;"><tr><td style="border-left:4px solid ${BRAND_EMERALD};background:#F7FBF8;padding:12px 14px;font:14px/1.55 ${SANS};color:${INK};${WRAP}">${escapeEmailHtml(s.note)}</td></tr></table>`
     : "";
@@ -284,13 +298,13 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
     ? `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:6px 0 18px;"><tr><td style="background:${BRAND_EMERALD};border-radius:12px;" bgcolor="${BRAND_EMERALD}"><a href="${escapeEmailHtml(safeUrl(s.button.url))}" style="display:inline-block;padding:15px 28px;font:700 16px/1.2 ${SANS};color:${BRAND_NAVY};-webkit-text-fill-color:${BRAND_NAVY};text-decoration:none;">${escapeEmailHtml(s.button.label)}</a></td></tr></table>`
     : "";
   const secondary = s.secondaryLink
-    ? `<p style="margin:0 0 18px;font:14px/1.5 ${SANS};"><a href="${escapeEmailHtml(safeUrl(s.secondaryLink.url))}" style="color:${GREEN_TEXT};font-weight:700;text-decoration:underline;">${escapeEmailHtml(s.secondaryLink.label)}</a></p>`
+    ? `<p style="margin:0 0 ${s.compactSans ? 12 : 18}px;${s.compactSans ? "text-align:center;" : ""}font:${s.compactSans ? 13 : 14}px/1.5 ${SANS};"><a href="${escapeEmailHtml(safeUrl(s.secondaryLink.url))}" style="color:${GREEN_TEXT};font-weight:700;text-decoration:underline;">${escapeEmailHtml(s.secondaryLink.label)}</a></p>`
     : "";
   const badges = s.showPaymentBadges
     ? `<p style="margin:0 0 16px;"><img src="${BRAND_PAYMENT_BADGES_URL}" alt="Visa, Mastercard, American Express, Apple Pay, Google Pay" width="240" style="display:block;width:240px;max-width:100%;height:auto;border:0;"></p>`
     : "";
   const unsubscribe = s.unsubscribeUrl
-    ? ` · <a href="${escapeEmailHtml(safeUrl(s.unsubscribeUrl))}" style="color:#C9D4E2;">Unsubscribe</a>`
+    ? ` · <a href="${escapeEmailHtml(safeUrl(s.unsubscribeUrl))}" style="color:#C9D4E2;">${escapeEmailHtml(s.unsubscribeLabel ?? "Unsubscribe")}</a>`
     : "";
   const html = `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"><title>${escapeEmailHtml(s.subject)}</title>
@@ -304,7 +318,7 @@ export function renderBrandedEmail(spec: BrandedEmailSpec): RenderedBrandedEmail
 <a href="${BRAND_WEBSITE_URL}/" style="text-decoration:none;display:block;"><img src="${BRAND_HEADER_IMAGE_URL}" alt="My Airport Taxi NI" width="600" style="display:block;width:100%;max-width:600px;height:auto;margin:0 auto;border:0;color:${BRAND_WHITE};font:700 16px ${SANS};"></a></td></tr>
 <tr><td class="pad" style="padding:${s.compactSans ? "22px 28px 6px" : "30px 36px 8px"};">
 ${s.compactSans ? compactHeadHtml(s) : defaultHeadHtml(s)}
-${status}${s.paragraphs.map(s.compactSans ? paraCompact : para).join("")}${journeys}${summary}${payment}${sections}${note}${button}${secondary}${badges}${s.compactSans ? compactClosingHtml(s.closingParagraphs ?? []) : (s.closingParagraphs ?? []).map(para).join("")}
+${status}${s.paragraphs.map(s.compactSans ? paraCompact : para).join("")}${journeys}${summary}${payment}${sections}${note}${button}${afterButton}${secondary}${badges}${s.compactSans ? compactClosingHtml(s.closingParagraphs ?? []) : (s.closingParagraphs ?? []).map(para).join("")}
 ${s.compactSans ? compactPanelFooterHtml(s) : ""}${s.compactSans ? "" : s.omitSignoff ? `<div style="height:${s.compactSans ? 6 : 18}px;line-height:${s.compactSans ? 6 : 18}px;font-size:0;">&nbsp;</div>` : `<p style="margin:8px 0 26px;font:15px/1.6 ${SANS};color:${INK};">Kind regards,<br><strong>My Airport Taxi NI</strong></p>`}
 </td></tr>
 ${s.compactSans ? "" : `<tr><td align="center" style="background:${BRAND_NAVY};padding:24px 24px 26px;" bgcolor="${BRAND_NAVY}">
@@ -334,11 +348,12 @@ WhatsApp <a href="${WHATSAPP_HREF}" style="color:${BRAND_EMERALD};text-decoratio
   }
   if (s.note) lines.push(s.note, "");
   if (s.button) lines.push(textLink(s.button.label, s.button.url), "");
+  for (const sec of s.sectionsAfterButton ?? []) lines.push(sec.title, ...sec.paragraphs, "");
   if (s.secondaryLink) lines.push(textLink(s.secondaryLink.label, s.secondaryLink.url), "");
   for (const p of s.closingParagraphs ?? []) lines.push(p, "");
   if (!s.omitSignoff) lines.push("Kind regards,");
   lines.push("My Airport Taxi NI", BRAND_WEBSITE_LABEL);
   if (!s.hideWhatsApp) lines.push(`WhatsApp ${BRAND_WHATSAPP_HANDLE}`);
-  if (s.unsubscribeUrl) lines.push("", `Unsubscribe: ${safeUrl(s.unsubscribeUrl)}`);
+  if (s.unsubscribeUrl) lines.push("", `${s.unsubscribeLabel ?? "Unsubscribe"}: ${safeUrl(s.unsubscribeUrl)}`);
   return { subject: s.subject, html: finalHtml, text: lines.join("\n") };
 }

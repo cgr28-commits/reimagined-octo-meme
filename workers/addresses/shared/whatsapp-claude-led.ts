@@ -26,6 +26,7 @@ import {
   type WhatsAppQuoteDraft,
   type WhatsAppQuoteField,
 } from "./whatsapp-quote-bot";
+import { belfastTerminalAccessAssistantNote, freeCancellationClosedAssistantNote } from "./quote-benefits";
 import { todayLondonDate } from "./uk-time";
 import { isWhatsAppOutOfAreaJourney } from "./whatsapp-service-area";
 
@@ -446,6 +447,8 @@ export function buildClaudeLedContext(input: {
   scheduleUpFront?: boolean;
   /** The earliest pickup bookable right now, e.g. "07:30 tomorrow (Sat 12 Dec)". */
   earliestPickupLabel?: string;
+  /** Owner switch "Always include Belfast airport access charges": terminal access is in every price sent. */
+  belfastTerminalAccessIncluded?: boolean;
   now?: Date;
 }): string {
   const now = input.now ?? new Date();
@@ -484,6 +487,8 @@ export function buildClaudeLedContext(input: {
     isWhatsAppOutOfAreaJourney(draft)
       ? "Service area: neither end of this journey is in Greater Belfast or at an airport, so there is no instant price. Still collect the details as normal, but don't promise a fixed price or a booking; once everything is known, the system passes it to the team to check and reply."
       : "",
+    belfastTerminalAccessAssistantNote(input.belfastTerminalAccessIncluded),
+    freeCancellationClosedAssistantNote(draft, now),
     c?.lastQuoteAmountLabel ? `Price already sent: ${c.lastQuoteAmountLabel}.` : "",
     c?.discountOffered ? "The one-time 5% book-now offer has already been sent for this journey." : "",
     input.bookingInfo ? `Their bookings (looked up just now):\n${input.bookingInfo}` : "",

@@ -23,7 +23,7 @@ function read(rel: string): string {
 }
 
 const milesToKm = (miles: number) => miles / 0.621371;
-const KNOCKNAGONEY = "66 Knocknagoney Park, Belfast";
+const KNOCKNAGONEY = "66 Example Park, Belfast";
 /** Real-world Knocknagoney → BFS driving distance is above the 20-mile floor. */
 const KNOCK_BFS_METRICS = {
   distanceKm: milesToKm(22),

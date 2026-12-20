@@ -47,6 +47,7 @@ import { syncDurableDriverPayFromTracking } from "./driver-pay-sync";
 import { authorizeDriverJobAction, sequentialDriverJourneyActions } from "../shared/driver-portal-access";
 import { tapWifiCollectedStepEnabled } from "../shared/tap-wifi";
 import { readTapWifiOwnerSettings, scheduleTapWifiInvite } from "./tap-wifi-invite";
+import { reviewSequenceEngineOn, startReviewSequenceForJob } from "./review-sequence";
 
 /** Customer collected for an assigned driver: only when the guest Wi-Fi invitation covers this job. */
 async function tapWifiCollectedStepEnabledForJob(env: Env, record: TrackingJobRecord): Promise<boolean> {
@@ -667,6 +668,7 @@ export async function handleJourneyTransitionRequest(
   }
 
   let tipPayload: TipCompletionPayload | null = null;
+  let reviewSequenceOn = false;
   if (action === "complete_journey") {
     const postJourney = env.TRACKING_STORE
       ? (await getBookingSettings(env.TRACKING_STORE)).postJourneyRequests
@@ -696,7 +698,12 @@ export async function handleJourneyTransitionRequest(
         }
       }
     }
-    if (postJourney.googleReviewRequestsEnabled) {
+    // Staged Google review sequence (owner switch, off by default). When it is on it owns this
+    // journey's review requests, so today's single request is not scheduled for it as well.
+    reviewSequenceOn = await reviewSequenceEngineOn(env);
+    if (reviewSequenceOn) {
+      next = { ...next, reviewSequenceAt: next.reviewSequenceAt ?? (next.journeyCompletedAt?.trim() || new Date().toISOString()) };
+    } else if (postJourney.googleReviewRequestsEnabled) {
       next = ensureReviewRequestScheduled(next, postJourneyDelayMs(postJourney));
     }
     const owed = oweDriverPayOnCompletion(next, {
@@ -736,6 +743,9 @@ export async function handleJourneyTransitionRequest(
   await saveTrackingJob(env.TRACKING_STORE, next);
   if (action === "complete_journey") {
     await syncDurableDriverPayFromTracking(env.TRACKING_STORE, next);
+    // Completion is saved. Start the booking's review sequence if this was its final journey.
+    // Never throws and never changes this response.
+    if (reviewSequenceOn) await startReviewSequenceForJob(env, next);
   }
   if (action === "start_journey" && journeyStatusOf(next) === "en_route") {
     // Customer collected is saved. Queue the guest Wi-Fi invitation (off unless the owner switched it

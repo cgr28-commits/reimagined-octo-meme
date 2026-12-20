@@ -188,6 +188,9 @@ async function main() {
   assert.match(prompt, /Speak (that|the) greeting exactly once|once only/i);
   assert.match(prompt, /Do (\*\*)?not(\*\*)? volunteer the cancellation policy|non-refundable within 24 hours/i);
   assert.match(prompt, /Stripe Checkout|secure website booking link/i);
+  // Never claim the link was sent before the tool says so (December 2026 safety-net change).
+  assert.match(prompt, /call Send Booking Link straight away/);
+  assert.match(prompt, /Never say "I'm sending it".*unless Send Booking Link has just come back with messageStatus=accepted/);
   assert.doesNotMatch(prompt, /SumUp/i);
   assert.match(prompt, /Belfast International|Dublin|return journey|urgent|interrupt/i);
   const toolConfig = readFileSync("docs/fonio-tool-config.md", "utf8");
