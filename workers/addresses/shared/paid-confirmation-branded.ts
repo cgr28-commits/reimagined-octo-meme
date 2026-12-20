@@ -63,6 +63,20 @@ const labelled = (line: string): [string, string] | null => {
  * The journeys, booking rows, payment / invoice rows, notes and links of an existing confirmation
  * text (the paid confirmation, or the updated booking confirmation, which share this layout).
  */
+/**
+ * "Save our details" box for the booking confirmation emails (owner, 20 Dec 2026): the same heading and
+ * wording as the WhatsApp message, and a button opening the existing TAP contact card (the .vcf the
+ * plain-text email already links to). Replaces the old "Save My Airport Taxi NI to Contacts" text link.
+ */
+export const SAVE_OUR_DETAILS_EMAIL_HEADING = "📲 Save our details";
+export const SAVE_OUR_DETAILS_EMAIL_TEXT =
+  "Save My Airport Taxi NI to your contacts so you can easily recognise our messages, contact us about your journey and book with us again.";
+export const SAVE_OUR_DETAILS_EMAIL_BUTTON = "Save our details";
+
+export function saveOurDetailsEmailBox(vcardUrl: string): { heading: string; text: string; label: string; url: string } {
+  return { heading: SAVE_OUR_DETAILS_EMAIL_HEADING, text: SAVE_OUR_DETAILS_EMAIL_TEXT, label: SAVE_OUR_DETAILS_EMAIL_BUTTON, url: vcardUrl };
+}
+
 export function confirmationParts(existingText: string, details: PaidBookingReceipt) {
   const existing = { text: existingText };
   const s = sections(existing.text);
@@ -168,7 +182,7 @@ export function buildPaidConfirmationBrandedEmail(
     payment: { title: "Payment / invoice", rows: payRows },
     ...(notes.length ? { note: notes.join(" ") } : {}),
     ...(manage ? { button: { label: "Manage Your Booking", url: manage } } : {}),
-    ...(vcard ? { secondaryLink: { label: `Save ${businessName} to Contacts`, url: vcard } } : {}),
+    ...(vcard ? { saveContact: saveOurDetailsEmailBox(vcard) } : {}),
     closingParagraphs: [
       ...(manage ? ["Need to change pickup, destination, date, time, or passenger details? Use Manage Your Booking above."] : []),
       `Cancellation policy: ${CONFIRMATION_EMAIL_CANCELLATION_POLICY} Full details: ${BUSINESS_WEBSITE}${CANCELLATION_POLICY_PATH} and ${BUSINESS_WEBSITE}/terms/`,
