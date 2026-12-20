@@ -415,17 +415,42 @@ export async function releaseCancelledBookingTime(env: StoreEnv, cancelled: Ledg
   const reference = String(cancelled.paymentReference ?? "").trim();
   if (!reference || reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS) return 0;
   try {
+    const jobs = env.TRACKING_STORE
+      ? (await listAllBookingJobs(env.TRACKING_STORE)).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference)
+      : [];
+    if (!jobs.length) return releaseEntriesOfPayment(env, reference, why, log);
+    // Which job is the cancelled booking (review of #1246, 20 Dec 2026: picked by overlap alone, another job at an
+    // overlapping time under the same reference was taken for it and lost its time). First the job whose trip is
+    // exactly the one the cancelled record shows (the record is read from that job's own driver job); failing that,
+    // the one job whose journeys overlap it. Two or more that can't be told apart: nothing is released.
+    const norm = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+    const sameTrip = (j: BookingJobRecord) =>
+      norm(j.tripDate) === norm(cancelled.tripDate) &&
+      norm(j.tripTime) === norm(cancelled.tripTime) &&
+      norm(j.pickupLabel) === norm(cancelled.pickupLabel) &&
+      norm(j.dropoffLabel) === norm(cancelled.dropoffLabel);
     // Its journeys as booked (the record is cancelled now, so its status is set aside to read them).
     const own = windowsOf({ ...cancelled, paymentReference: reference, status: "confirmed", operationalStatus: "confirmed", cancelled: false } as LedgerBooking);
     const overlaps = (a: { startMs: number; endMs: number }, b: { startMs: number; endMs: number }) => a.startMs < b.endMs && b.startMs < a.endMs;
-    const others = env.TRACKING_STORE
-      ? (await listAllBookingJobs(env.TRACKING_STORE)).filter(
-          (j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference && !windowsOf(bookingJobLedgerBooking(j)).some((w) => own.some((o) => overlaps(w, o))),
-        )
-      : [];
+    const exact = jobs.filter(sameTrip);
+    const self = exact.length ? exact : jobs.filter((j) => windowsOf(bookingJobLedgerBooking(j)).some((w) => own.some((o) => overlaps(w, o))));
+    if (self.length > 1) {
+      log(`cancelled ${reference}: more than one booking job matches it; nothing is released (its time stays held)`);
+      return 0;
+    }
+    const others = jobs.filter((j) => !self.includes(j));
     if (!others.length) return releaseEntriesOfPayment(env, reference, why, log);
     log(`cancelled ${reference}: the reference is also another booking's; its journeys keep their time`);
-    return releaseEntriesWithin(env, reference, { keep: others.map((j) => windowsOf(bookingJobLedgerBooking(j))).flat() }, why);
+    const released = await releaseEntriesWithin(env, reference, { keep: others.map((j) => windowsOf(bookingJobLedgerBooking(j))).flat() }, why);
+    // The cancellation itself (bookingChanged, which finds entries by the cancelled booking's journeys) may already have
+    // let go of an entry it shared with another job: the ledger can hold two overlapping jobs under one reference as one
+    // entry. Their time is put back at once, adding only (review of #1246, 20 Dec 2026). If that fails, the hourly
+    // self-check reports the job's missing time.
+    for (const j of others) {
+      const r = await protectBookingJob(env, j, { sharedReference: true, log }).catch(() => null);
+      if (!r?.ok) log(`cancelled ${reference}: another job's time on the same reference could not be put back (${r?.error ?? "unknown"}); the self-check will report it`);
+    }
+    return released;
   } catch (error) {
     log(`cancelled ${reference}: ${error instanceof Error ? error.message : error}; its time stays held`);
     return 0;

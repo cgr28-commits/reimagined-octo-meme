@@ -770,6 +770,35 @@ async function main() {
     ok("21. two older jobs sharing one payment reference: cancelling one through the refund flow keeps the other's time");
   }
 
+  // ── 22. Older jobs sharing one reference at OVERLAPPING times: cancelling one keeps the other's time ──────────────
+  {
+    const t = setup();
+    const a = await t.newJob("10:00");
+    assert.equal((await t.markPaid(a.id, { paymentReference: "CASH-OLD-22" })).status, 200);
+    const b = await t.newJob("10:30");
+    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: "CASH-OLD-22", paidAt: new Date().toISOString() });
+    assert.equal((await activate(t)).status, 200);
+    // The two jobs' times overlap, so the ledger may hold them as one entry; what matters is that the second job's time
+    // (to 11:30) is held: a rival whose journey overlaps only that job is refused.
+    assert.equal(await t.rival("11:15"), false, "the second job's time is held under the shared reference");
+    const leg = (await findTrackingJobsByPaymentReference(t.kv, "CASH-OLD-22")).find((j) => j.tripTime === "10:00")!;
+    const done = await processBookingRefundOrCancel(t.env as never, {
+      paymentReference: "CASH-OLD-22",
+      trackingToken: leg.token,
+      cancelBooking: true,
+      refundFullRemaining: false,
+      actionKind: "cancel_no_refund",
+      reasonCategory: "other",
+      ownerNotes: "Customer cancelled by phone",
+      idempotencyKey: "cancel-shared-22",
+      confirmOwnerKey: OWNER_KEY,
+      initiatedBy: "owner",
+    } as never);
+    assert.equal(done.ok, true, JSON.stringify(done));
+    assert.equal(await t.rival("11:15"), false, "the other job's time is still held: a rival over its journey is refused");
+    ok("22. two older jobs sharing one reference at overlapping times: cancelling one keeps the other's time (picked out by its own trip, not by overlap)");
+  }
+
   console.log(`\nAll booking-job protection checks passed (${passed}). Fictional jobs; no network.`);
 }
 
