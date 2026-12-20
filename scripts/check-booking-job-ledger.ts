@@ -28,9 +28,9 @@
  *
  * Follow-up to #1246 (20 Dec 2026): the refund flow cancels a job's booking but leaves the job showing "paid". A job whose
  * booking was cancelled in full (every driver job cancelled, nothing marked paid since) holds no time: no false "missing"
- * from the self-check, and the backfill doesn't hold it again. A job marked paid again holds its time, one journey cancelled
- * leaves the other held, older jobs sharing a reference stay as before, and a cancelled booking's time still held is
- * reported.
+ * from the self-check, and the backfill doesn't hold it again; the same with the Driver page's copy of the job. A job
+ * marked paid again holds its time, one journey cancelled leaves the other held, older jobs sharing a reference stay as
+ * before, and a cancelled booking's time still held is reported.
  *
  * Real ledger class, in-memory KV, fictional jobs, no network.
  *
@@ -1099,6 +1099,108 @@ async function main() {
     assert.equal((await activate(t)).status, 200);
     assert.equal(await t.rival("17:00", DAY(33)), false, "the return is held by the backfill: a rival is refused");
     ok("31. a return job whose return driver job can't be found, outbound cancelled through the refund flow: not taken as cancelled (the return keeps its time)");
+  }
+
+  // ── 32. An older job paid under another job's id as its reference: cancelling that job keeps this one's time ───────
+  {
+    // From before references were checked: B (15:00) was paid under A's own id. Reservations were off, so only the
+    // backfill decides what is held.
+    const t = setup("off");
+    const a = await t.newJob("10:00");
+    assert.equal((await t.markPaid(a.id)).status, 200);
+    const b = await t.newJob("15:00");
+    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: a.id, paidAt: new Date().toISOString() });
+    await new Promise((r) => setTimeout(r, 5));
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, a.id);
+    const done = await processBookingRefundOrCancel(t.env as never, {
+      paymentReference: a.id,
+      trackingToken: leg.token,
+      cancelBooking: true,
+      refundFullRemaining: false,
+      actionKind: "cancel_no_refund",
+      reasonCategory: "other",
+      ownerNotes: "Customer cancelled by phone",
+      idempotencyKey: `cancel-32-${a.id}`,
+      confirmOwnerKey: OWNER_KEY,
+      initiatedBy: "owner",
+    } as never);
+    assert.equal(done.ok, true, JSON.stringify(done));
+    t.env.BOOKING_RESERVATIONS_MODE = "enforce";
+    t.env.SMART_JOURNEY_EXPECTED_MODE = "enforce";
+    assert.equal((await activate(t)).status, 200);
+    assert.equal(await t.rival("15:00"), false, "the other job's time is held by the backfill: a rival is refused");
+    ok("32. an older job paid under another job's id as its reference: that job isn't taken for a Driver-page copy, so cancelling it keeps this job's time");
+  }
+
+  // ── 33. A Driver-page copy made for the return journey, then the booking cancelled: nothing is held again ───────────
+  {
+    const t = setup();
+    const job = await t.newJob("10:00", { returnJourney: true, returnDate: DAY(33), returnTime: "17:00" });
+    assert.equal((await t.markPaid(job.id, { paymentReference: "RCPT-33" })).status, 200);
+    const legs = await findTrackingJobsByPaymentReference(t.kv, "RCPT-33");
+    const outbound = legs.find((l) => l.journeyLeg !== "return")!;
+    const back = legs.find((l) => l.journeyLeg === "return")!;
+    const assigned = await handleDriverAssignRequest(
+      new Request("https://worker.example/driver/assign", {
+        method: "POST",
+        headers: { "X-Driver-Key": OWNER_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ token: back.token, driverFirstName: "Sam", driverEmail: "driver.sam@example.invalid", driverMobile: "07700900123", driverCarMake: "Skoda", driverCarModel: "Octavia", driverCarColour: "Grey", driverReg: "AB12 CDE", driverPayAmount: "25" }),
+      }),
+      t.env as never,
+      null,
+    );
+    assert.equal(assigned.status, 200, await assigned.clone().text());
+    const copy = await getBookingJob(t.kv, "RCPT-33");
+    assert.deepEqual([copy?.status, copy?.tripDate, copy?.tripTime], ["paid", DAY(33), "17:00"], "the Driver page's copy is at the return's time");
+    await new Promise((r) => setTimeout(r, 5));
+    const done = await processBookingRefundOrCancel(t.env as never, {
+      paymentReference: "RCPT-33",
+      trackingToken: outbound.token,
+      cancelBooking: true,
+      refundFullRemaining: false,
+      actionKind: "cancel_no_refund",
+      reasonCategory: "other",
+      ownerNotes: "Customer cancelled by phone",
+      idempotencyKey: "cancel-33",
+      confirmOwnerKey: OWNER_KEY,
+      initiatedBy: "owner",
+    } as never);
+    assert.equal(done.ok, true, JSON.stringify(done));
+    await scheduledSmartJourneySelfCheck(t.env as never, new Date());
+    const report = (await lastSelfCheckReport(t.kv))!;
+    assert.deepEqual(report.issues.filter((i) => protectionIssueTypes.has(i.type)), [], `no false alert: ${JSON.stringify(report.issues)}`);
+    assert.equal((await activate(t)).status, 200);
+    assert.deepEqual(await t.live("RCPT-33"), [], "the backfill doesn't hold it again");
+    assert.equal(await t.rival("17:00", DAY(33)), true, "the return's time stays free");
+    ok("33. a Driver-page copy made for the return journey, then the booking cancelled through the refund flow: no false alert, and nothing is held again");
+  }
+
+  // ── 34. Enforced: cancelling a job keeps the time of an older job paid under that job's id as its reference ─────────
+  {
+    const t = setup();
+    const a = await t.newJob("10:00");
+    assert.equal((await t.markPaid(a.id)).status, 200);
+    const b = await t.newJob("15:00");
+    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: a.id, paidAt: new Date().toISOString() });
+    assert.equal((await activate(t)).status, 200);
+    assert.deepEqual((await pickups(t, a.id)).map((x) => x[1]).sort(), ["10:00", "15:00"], "both jobs hold their time under the shared reference");
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, a.id);
+    const done = await processBookingRefundOrCancel(t.env as never, {
+      paymentReference: a.id,
+      trackingToken: leg.token,
+      cancelBooking: true,
+      refundFullRemaining: false,
+      actionKind: "cancel_no_refund",
+      reasonCategory: "other",
+      ownerNotes: "Customer cancelled by phone",
+      idempotencyKey: `cancel-34-${a.id}`,
+      confirmOwnerKey: OWNER_KEY,
+      initiatedBy: "owner",
+    } as never);
+    assert.equal(done.ok, true, JSON.stringify(done));
+    assert.deepEqual((await pickups(t, a.id)).map((x) => x[1]), ["15:00"], "only the cancelled job's time is let go");
+    assert.equal(await t.rival("15:00"), false, "the other job's time stays held: a rival is refused");
+    ok("34. enforced: cancelling a job keeps the time of an older job paid under that job's id as its reference");
   }
 
   console.log(`\nAll booking-job protection checks passed (${passed}). Fictional jobs; no network.`);
