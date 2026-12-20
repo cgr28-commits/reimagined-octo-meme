@@ -515,6 +515,8 @@ async function main() {
         "workers/addresses/src/smart-journey-offers.ts",
         "workers/addresses/src/booking-reservations-wiring.ts",
         "workers/addresses/src/reservations-activation-handlers.ts",
+        // 17 Dec 2026: the customer-offer road-route budget (remembered routes, time limits). Offer path only.
+        "workers/addresses/src/smart-journey-route-budget.ts",
         // 18 Dec 2026: the owner's journeys are kept in the reservation ledger (one writer), with their rules.
         "workers/addresses/src/booking-reservations-do.ts",
         "shared/manual-journeys-store.ts",

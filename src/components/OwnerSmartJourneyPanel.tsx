@@ -10,7 +10,7 @@
  * NEXT_PUBLIC_SMART_JOURNEY_DASHBOARD=1.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { getServedAirport } from "../../shared/served-airports";
+import { getServedAirport, matchServedAirportCode } from "../../shared/served-airports";
 import { fetchWorkerAddressDetails, fetchWorkerAddressSuggestions, type WorkerAddressSuggestion } from "@/lib/addresses-api";
 import {
   smartJourneyApi,
@@ -37,6 +37,8 @@ import {
   type SjActivationReport,
   type SjActivationStatus,
   type SjOffersSwitch,
+  type SjCorridorPilot,
+  type SjCorridorReport,
 } from "@/lib/smart-journey-api";
 import s from "./OwnerSmartJourneyPanel.module.css";
 
@@ -229,6 +231,19 @@ const AIRPORT_PICKS = ["BFS", "BHD", "DUB", "LDY"] as const;
 function airportPlace(code: string): SjStoredPlace | null {
   const a = getServedAirport(code);
   return a ? { label: a.label, lat: a.lat, lng: a.lng, airportCode: a.code } : null;
+}
+
+/** A chosen place's airport: picked as an airport, or named by its address (as customer offers read addresses). */
+function airportByName(p: SjStoredPlace | null): string | null {
+  return p ? (p.airportCode ?? matchServedAirportCode(p.label)) : null;
+}
+
+/**
+ * The kind of journey, by the rule customer offers use: a pickup at an airport is an airport collection (its time is
+ * the flight's landing time), airport to airport included; otherwise a drop-off at an airport is an airport drop-off.
+ */
+function journeyType(pickupAirport: string | null | undefined, dropoffAirport: string | null | undefined): SjEnquiryType {
+  return pickupAirport ? "airport_collection" : dropoffAirport ? "airport_dropoff" : "standard";
 }
 
 function PlacePicker({
@@ -887,7 +902,7 @@ function DiaryView({ ownerKey, onCheckFrom }: { ownerKey: string; onCheckFrom: (
 /* ---------------------------------------------------------------- check an enquiry */
 
 /** "Not the collection time": landing vs planned and latest collection, from the owner's settings. */
-function collectionNote(time: string, settings: SmartJourneySettings | null): string {
+function collectionNote(time: string, settings: SmartJourneySettings | null, toAirport = false): string {
   const ready = settings?.airportCollectionReadyMinutes ?? 30;
   const wait = settings?.airportCollectionWaitMinutes ?? 60;
   const m = /^(\d{2}):(\d{2})$/.exec(time);
@@ -896,7 +911,10 @@ function collectionNote(time: string, settings: SmartJourneySettings | null): st
     const t = (Number(m[1]) * 60 + Number(m[2]) + add) % 1440;
     return `${String(Math.floor(t / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
   };
-  return `This is the landing time, not the collection time. Collection is planned for about ${at(ready)} (landing + ${ready} min), latest ${at(wait)}. Planning assumptions, not guarantees. Only the landing time or later is ever suggested.`;
+  const suggested = toAirport
+    ? "Airport to airport: only the landing time itself is suggested, never later, to protect an onward flight."
+    : "Only the landing time or later is ever suggested.";
+  return `This is the landing time, not the collection time. Collection is planned for about ${at(ready)} (landing + ${ready} min), latest ${at(wait)}. Planning assumptions, not guarantees. ${suggested}`;
 }
 
 function MatchCard({ m, settings }: { m: Match; settings: SmartJourneySettings | null }) {
@@ -972,10 +990,8 @@ function CheckView({ ownerKey, home, initialDate, settings, onSaved }: { ownerKe
 
   useEffect(() => setDate(initialDate), [initialDate]);
   useEffect(() => {
-    // Airport type follows the places chosen.
-    if (from?.airportCode && !to?.airportCode) setType("airport_collection");
-    else if (to?.airportCode && !from?.airportCode) setType("airport_dropoff");
-    else setType("standard");
+    // Airport type follows the places chosen, by the customer-offer rule: airport to airport is an airport collection.
+    setType(journeyType(from?.airportCode, to?.airportCode));
   }, [from?.airportCode, to?.airportCode]);
 
   const enquiry = (): SjEnquiryInput | null => (from && to ? { from, to, date, time, type, ...(label.trim() ? { label: label.trim() } : {}) } : null);
@@ -1035,7 +1051,7 @@ function CheckView({ ownerKey, home, initialDate, settings, onSaved }: { ownerKe
         {type !== "standard" ? (
           <p className={s.reason} style={{ marginTop: -4, marginBottom: 12 }}>
             {type === "airport_collection"
-              ? collectionNote(time, settings)
+              ? collectionNote(time, settings, Boolean(airportByName(to)))
               : "Airport drop-off: the time the passenger must be collected to make the flight. Never suggested later."}
           </p>
         ) : null}
@@ -1761,6 +1777,7 @@ function SettingsView({ ownerKey, data, onSaved }: { ownerKey: string; data: SjS
         ) : null}
       </div>
       <CustomerOffersControls ownerKey={ownerKey} />
+      <BelfastDublinPilotControls ownerKey={ownerKey} />
       <section className={s.card}>
         <div className={s.switchRow}>
           <span>
@@ -1942,7 +1959,8 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
   const [result, setResult] = useState<SjPricingPreview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const type: SjEnquiryType = from?.airportCode && !to?.airportCode ? "airport_collection" : to?.airportCode && !from?.airportCode ? "airport_dropoff" : "standard";
+  // Labels the time. The Worker ignores the type sent and works it out itself, by the same rule as for customers.
+  const type = journeyType(airportByName(from), airportByName(to));
 
   const run = async () => {
     if (!from || !to) return setError("Choose where the passenger starts and finishes.");
@@ -2210,6 +2228,134 @@ function PricingView({ ownerKey, home }: { ownerKey: string; home: SjPlace | nul
         )}
       </section>
     </>
+  );
+}
+
+/* ---------------------------------------------------------------- Belfast–Dublin pilot (17 Dec 2026) */
+
+function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
+  const [data, setData] = useState<SjCorridorPilot | null>(null);
+  const [report, setReport] = useState<SjCorridorReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [confirmStop, setConfirmStop] = useState(false);
+  const monthStart = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date()).slice(0, 8) + "01";
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date());
+  const later = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + 180 * 86_400_000));
+
+  const load = useCallback(() => {
+    smartJourneyApi.pilot(ownerKey).then(setData).catch((e) => setError(errorText(e)));
+    smartJourneyApi.pilotReport(ownerKey, monthStart, later).then((r) => setReport(r.report)).catch(() => undefined);
+  }, [ownerKey, monthStart, later]);
+  useEffect(load, [load]);
+
+  const run = async (fn: () => Promise<SjCorridorPilot>) => {
+    setBusy(true);
+    setError("");
+    try {
+      const next = await fn();
+      setData((d) => ({ ...(d ?? next), ...next }));
+      setConfirmStop(false);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const st = data?.settings;
+  const money = (n: number) => `£${n.toFixed(2)}`;
+  void today;
+  return (
+    <section className={s.card} data-sj="corridor-pilot">
+      <h3 className={s.cardTitle}>Belfast–Dublin pilot</h3>
+      <p className={s.fieldHint} style={{ marginTop: 0 }}>
+        Smart Journey fares only for one-way journeys between the Belfast area (including Belfast International and Belfast City airports) and Dublin Airport or Dublin city, in either direction. Everyone else gets the normal instant quote. Customers see pilot fares only when this AND the customer fares switch above are on.
+      </p>
+      {st?.emergencyStop ? (
+        <Notice kind="error">Emergency stop is ON: no pilot fares are offered and unpaid ones cannot be paid.</Notice>
+      ) : null}
+      <div className={s.switchRow}>
+        <span>
+          <span className={s.fieldLabel}>Pilot</span>
+          <span className={s.fieldHint} style={{ marginTop: 0 }}>{st ? (data?.pilotLive ? "On" : st.emergencyStop ? "Stopped" : "Off") : "…"}</span>
+        </span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={Boolean(st?.enabled)}
+          aria-label="Belfast–Dublin pilot"
+          className={`${s.toggle} ${st?.enabled ? s.toggleOn : ""}`}
+          disabled={busy || !st}
+          onClick={() => run(() => smartJourneyApi.savePilot(ownerKey, { enabled: !st?.enabled }))}
+          data-sj="pilot-toggle"
+        />
+      </div>
+      <div className={s.actions}>
+        {st?.emergencyStop ? (
+          <button type="button" className={`${s.btn} ${s.btnSmall}`} disabled={busy} onClick={() => run(() => smartJourneyApi.stopPilot(ownerKey, true))} data-sj="pilot-resume">
+            Lift emergency stop
+          </button>
+        ) : confirmStop ? (
+          <button type="button" className={`${s.btn} ${s.btnSmall} ${s.btnDanger}`} disabled={busy} onClick={() => run(() => smartJourneyApi.stopPilot(ownerKey))} data-sj="pilot-stop">
+            Confirm emergency stop
+          </button>
+        ) : (
+          <button type="button" className={`${s.btn} ${s.btnSmall} ${s.btnDanger}`} disabled={busy} onClick={() => setConfirmStop(true)} data-sj="pilot-stop-ask">
+            Emergency stop
+          </button>
+        )}
+      </div>
+      {data?.coverage ? (
+        <div data-sj="pilot-coverage" style={{ marginTop: 12 }}>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>
+            <strong>Belfast side (always included):</strong> {data.coverage.belfastSide.join(", ")}.
+          </p>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>
+            <strong>Dublin side (always included):</strong> {data.coverage.dublinSide.join(", ")}.
+          </p>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>
+            <strong>Not included:</strong> {data.coverage.notIncluded.join(", ")} and anywhere else, unless a town below is switched on.
+          </p>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>{data.coverage.rules.join(" · ")}.</p>
+        </div>
+      ) : null}
+      <h4 className={s.fieldLabel} style={{ marginTop: 14 }}>Extra towns along the corridor</h4>
+      <p className={s.fieldHint} style={{ marginTop: 0 }}>Off until you turn them on. Each switch only adds places; it never removes the areas above. A pilot journey always runs between the Belfast side and the Dublin side, never within one side.</p>
+      {st?.towns.map((t) => (
+        <div key={t.id} className={s.switchRow}>
+          <span>
+            <span className={s.fieldLabel}>{t.name}</span>
+            <span className={s.fieldHint} style={{ marginTop: 0 }}>
+              {t.side === "north" ? "Belfast side" : "Dublin side"} · {t.radiusKm} km
+              {data?.coverage?.townsPartlyCovered.includes(t.id) ? " · the part nearest Dublin Airport is already included" : ""}
+            </span>
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={t.enabled}
+            aria-label={`${t.name} in the pilot`}
+            className={`${s.toggle} ${t.enabled ? s.toggleOn : ""}`}
+            disabled={busy}
+            onClick={() => run(() => smartJourneyApi.savePilot(ownerKey, { towns: [{ id: t.id, enabled: !t.enabled }] }))}
+            data-sj={`pilot-town-${t.id}`}
+          />
+        </div>
+      ))}
+      {report ? (
+        <div data-sj="pilot-report" style={{ marginTop: 14 }}>
+          <h4 className={s.fieldLabel}>This month (pickups from {report.from})</h4>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>
+            Offers shown to customers: {report.offersDisplayed} (generated: {report.offersGenerated}) · Booked: {report.acceptedBookings}
+            {report.acceptanceRatePercent !== null ? ` (${report.acceptanceRatePercent}% of those shown)` : ""} · Revenue on otherwise-empty drives: {money(report.additionalRevenueGbp)} · Estimated contribution after extra costs: {money(report.estimatedContributionGbp)} · Extra miles: {report.extraMiles} · Empty miles now carrying a passenger: {report.emptyMilesSaved} · Customer savings: {money(report.customerSavingsGbp)}
+          </p>
+          <p className={s.fieldHint} style={{ marginTop: 0 }}>
+            Belfast → Dublin: {report.byDirection.southbound.displayed} shown, {report.byDirection.southbound.accepted} booked · Dublin → Belfast: {report.byDirection.northbound.displayed} shown, {report.byDirection.northbound.accepted} booked
+          </p>
+        </div>
+      ) : null}
+      {error ? <Notice kind="error">{error}</Notice> : null}
+    </section>
   );
 }
 

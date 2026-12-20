@@ -257,7 +257,9 @@
     "prepare": "node scripts/install-git-hooks.mjs",
     "guard:install": "node scripts/install-git-hooks.mjs",
     "guard:customer-data": "node scripts/customer-data-guard.mjs --range origin/main",
-    "check:no-customer-data": "npx tsx scripts/check-no-customer-data.ts"
+    "check:no-customer-data": "npx tsx scripts/check-no-customer-data.ts",
+    "check:smart-journey-pilot": "tsx scripts/check-smart-journey-pilot.ts",
+    "check:smart-journey-offer-speed": "tsx scripts/check-smart-journey-offer-speed.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.5.0",
