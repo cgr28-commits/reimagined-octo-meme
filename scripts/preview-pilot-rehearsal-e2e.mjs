@@ -1067,6 +1067,64 @@ async function main() {
     // Before: an owner-quoted payment gave the ledger no road time, so its hold was the fixed 2-hour allowance
     // (too long for a short drive, too short for a long one) until payment measured the road. Now the road is
     // measured BEFORE the hold. Proof: the hold at checkout already equals what the booking holds once paid.
+    // ══ CANCELLATIONS, FAILED PAYMENTS AND AIRPORT WAITING (Colin, 20 Dec 10:18) ═══════════════════════
+    // Each on the one clean day no other part of the run uses (spare[3]); times far apart, so the three never touch.
+    await section("Cancellation, failed payment, airport waiting", async () => {
+      const day = spare[3];
+      need(!!day, "no fourth spare clean day for these three scenarios");
+      const confirmedOf = async (d, ref) => (await claimsOn(d)).filter((r) => r.paymentReference === ref && r.stage === "confirmed").sort((x, y) => x.startMs - y.startMs);
+      // 1. Cancellation frees the time; until then nobody else can take it.
+      const C1 = await openPage(day, "08:00", "CAN-1");
+      const paidC1 = C1.ok ? await payPage(C1.checkoutId, "can-1") : { ok: false, error: describe(C1) };
+      need(paidC1.ok, `the booking to cancel: ${paidC1.error}`);
+      await sleep(3000);
+      const c1Entry = (await confirmedOf(day, paidC1.paymentReference))[0];
+      const before = await openPage(day, "08:15", "CAN-2");
+      const cancelled = await cancelBooking(paidC1.paymentReference);
+      await sleep(3000);
+      const c1After = await confirmedOf(day, paidC1.paymentReference);
+      const after = await openPage(day, "08:15", "CAN-3", { fresh: true });
+      record(
+        "Cancellation: a paid booking's time is protected until it is cancelled; the cancellation frees it, and the next customer can book that time",
+        c1Entry && noPage(before) && cancelled.status === 200 && c1After.length === 0 && after.ok ? "PASS" : "FAIL",
+        `entry ${span(c1Entry)}; rival before: ${describe(before)}; cancel HTTP ${cancelled.status}; entries after: ${c1After.length}; rival after: ${describe(after)}`,
+      );
+
+      // 2. A failed payment: nothing is confirmed, the page keeps the time while the customer can still pay, and a
+      // second attempt on the same page confirms exactly once.
+      const P1 = await openPage(day, "13:00", "DEC-1");
+      need(P1.ok, `the page for the failed payment: ${describe(P1)}`);
+      const declined = await payPage(P1.checkoutId, "dec-1", DECLINED_CARD);
+      await sleep(3000);
+      const confirmedAfterDecline = (await claimsOn(day)).filter((r) => r.stage === "confirmed" && londonTime(r.startMs + 30 * 60_000) === "13:00");
+      const rivalDuring = await openPage(day, "13:00", "DEC-2");
+      const retry = await payPage(P1.checkoutId, "dec-1-retry");
+      await sleep(3000);
+      const finalEntries = retry.ok ? await confirmedOf(day, retry.paymentReference) : [];
+      record(
+        "Failed payment: a declined card confirms nothing; the time stays held for that customer while the page is payable; paying again on the same page confirms it once",
+        declined.declined && declined.stillOnCardPage && confirmedAfterDecline.length === 0 && noPage(rivalDuring) && retry.ok && finalEntries.length === 1 ? "PASS" : "FAIL",
+        `declined: ${declined.declined} (${declined.message ?? declined.error ?? ""}); confirmed after decline: ${confirmedAfterDecline.length}; rival meanwhile: ${describe(rivalDuring)}; second attempt: ${retry.ok ? "paid" : retry.error}; entries: ${finalEntries.length}`,
+      );
+
+      // 3. Airport waiting: an airport collection holds the hour's waiting as well; a customer inside it is refused.
+      need(!!AIRPORT, "Belfast International Airport could not be looked up on staging");
+      const A1 = await openPage(day, "17:00", "AIR-1", { airport: true });
+      const paidA1 = A1.ok ? await payPage(A1.checkoutId, "air-1") : { ok: false, error: describe(A1) };
+      need(paidA1.ok, `the airport booking: ${paidA1.error}`);
+      await sleep(3000);
+      const aEntryAir = (await confirmedOf(day, paidA1.paymentReference))[0];
+      const pickupMs = aEntryAir ? aEntryAir.startMs + 30 * 60_000 : 0;
+      const afterPickupMin = aEntryAir ? Math.round((aEntryAir.endMs - pickupMs) / 60_000) : 0;
+      // 50 minutes after the flight's pickup time: still inside the hour's waiting.
+      const rivalInWait = await openPage(day, "17:50", "AIR-2");
+      record(
+        "Airport waiting: an airport collection holds 30 minutes before, the hour's waiting, the drive and 30 minutes after; a booking inside the waiting hour is refused",
+        aEntryAir && londonTime(pickupMs) === "17:00" && afterPickupMin >= 60 + 30 + 5 && noPage(rivalInWait) ? "PASS" : "FAIL",
+        `entry ${span(aEntryAir)} (${afterPickupMin} min after pickup); rival at 17:50: ${describe(rivalInWait)}`,
+      );
+    });
+
     await section("Owner-issued quotation", async () => {
       const day = ownerQuoteDay;
       need(day && TESTER, "a spare day about six weeks ahead and the preview tester inbox");
