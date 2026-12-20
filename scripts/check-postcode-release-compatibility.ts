@@ -1,3 +1,4 @@
+import { ordinaryFareDay } from "./ordinary-fare-day";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { defaultOwnerPricingSettings, normalizeOwnerPricingSettings, toPublicOwnerPricingConfig } from "../shared/owner-pricing-config";
@@ -47,7 +48,7 @@ async function main() {
   const oldConfig=(await historical.call({path:"/pricing/public"})).body.config;
   // Pin a UK-daytime clock (tomorrow 12:00 UTC): overnight requests need owner approval under the 24/7 policy.
   Date.now=()=>pinnedNow;
-  const date=new Date(Date.now()+10*86400000).toISOString().slice(0,10);
+  const date=ordinaryFareDay(Date.now()+10*86400000); // not "today + 10": that can land on a special-date rate
   for(const district of ["BT1","BT2"])for(const [airport,saloon] of [["BHD",35],["BFS",55],["DUB",245]] as const)for(const vehicle of [S,E]){
    const address=district==="BT1"?"Belfast City Hall, Belfast BT1 5GS":"Grand Central Hotel, Belfast BT2 7FF";
    const airportAddress=airport==="BHD"?"Belfast City Airport (BHD)":airport==="BFS"?"Belfast International Airport (BFS)":"Dublin Airport (DUB)";

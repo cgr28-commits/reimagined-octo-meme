@@ -14,11 +14,8 @@ const store={async get(k,t){const v=data.get(k);return v==null?null:t==='json'?J
 const env={TRACKING_STORE:store,OWNER_ACCESS_KEY:'isolated-owner',DRIVER_ACCESS_KEY:'isolated-driver',GOOGLE_PLACES_API_KEY:'isolated-test-google'};
 const server=spawn(process.execPath,[path.join(root,'node_modules/next/dist/bin/next'),'dev','--hostname','127.0.0.1','--port','3098'],{cwd:root,stdio:['ignore','pipe','pipe']});
  let log='',browser,activePage,historical,oldServer,frontendVersion='new',backendVersion='new';server.stdout.on('data',b=>log+=b);server.stderr.on('data',b=>log+=b);
-// An ordinary day: "today + 10" used to land on the New Year special-date rate from 21 Dec, where the
-// fixed postcode fare correctly costs more (see check-postcode-pricing.ts). Skip days any rule covers.
-const {defaultSpecialDateFares,matchingSpecialDateFare}=require('../shared/special-date-fares.ts');
-const ordinaryDay=from=>{for(let i=0;i<400;i++){const d=new Date(from+i*86400000).toISOString().slice(0,10);if(!defaultSpecialDateFares().some(r=>r.direction==='all'&&matchingSpecialDateFare([r],d,'12:00',{})))return d}throw new Error('no ordinary day')};
-const date=ordinaryDay(Date.now()+10*86400000), failures=[], api=[];
+const {ordinaryFareDay}=require('./ordinary-fare-day.ts'); // not "today + 10": that can land on a special-date rate
+const date=ordinaryFareDay(Date.now()+10*86400000), failures=[], api=[];
 const realFetch=globalThis.fetch;
 globalThis.fetch=async(input,init)=>{
  const url=String(input instanceof Request?input.url:input);
