@@ -171,4 +171,4 @@ VOICE_ENABLE_BOOKING_TOOLS = "0"
 # Only the 5-minute job (bespoke expiry sweep). No hourly job: no review requests,
 # quote reports or reminders from preview.
 [triggers]
-crons = ["*/5 * * * *", "30 * * * *"]
+crons = ["*/5 * * * *"]

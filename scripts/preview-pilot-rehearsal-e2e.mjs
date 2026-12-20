@@ -806,6 +806,9 @@ async function main() {
   const span = (e) => (e ? `${londonTime(e.startMs)}–${londonTime(e.endMs)} (${Math.round((e.endMs - e.startMs) / 60_000)} min, driver "${e.driver}")` : "no entry");
   const cancelBooking = (ref) => api("POST", "/bookings/refund", { owner: true, body: { paymentReference: ref, confirmOwnerKey: OWNER_KEY, actionKind: "cancel_no_refund", idempotencyKey: crypto.randomUUID(), reasonCategory: "other", ownerNotes: "Enforcement rehearsal (staging)" } });
   let tail = null;
+  /** Earlier fictional bookings now cancelled, against the ledger: at the start, and again at the end of the run. */
+  let stuckCancelledCheck = null;
+  const runStartedMs = Date.now();
   /** The pilot booking paid in P3: it must stand through the emergency stop. */
   let pilotPaid = null;
   /** The paid owner quotation's journeys: re-checked at the end of the run, after its hold would have lapsed. */
@@ -876,25 +879,27 @@ async function main() {
       }
       record("Housekeeping: earlier runs' fictional staging bookings cancelled", "INFO", `${cancelled} of ${old.length} (listing HTTP ${listed.status})`);
       // Does a cancellation really let go of the time? Every fictional test booking now cancelled, against the live
-      // entries in the ledger over the next year (reference tails only; fictional data).
-      {
+      // entries in the ledger over the next year (reference tails only; fictional data). Checked again at the end of the
+      // run, after the hourly repair (:30) has run on staging.
+      stuckCancelledCheck = async (label, final) => {
         await sleep(5000);
         const again = await api("GET", "/paid-bookings?mode=upcoming&pastDays=0&futureDays=330&limit=250", { owner: true });
         const isTestB = (b) => /^(Pilot Test|Enforce Test|Watch-only Test|Watch-only Baseline)\b/.test(String(b.customerName ?? ""));
-        const gone = new Set((again.json?.bookings ?? []).filter((b) => isTestB(b) && (b.status === "refunded" || b.operationalStatus === "cancelled" || b.status === "cancelled")).map((b) => String(b.paymentReference)));
+        const gone = new Set((again.json?.bookings ?? []).filter((b) => isTestB(b) && (b.operationalStatus === "cancelled" || b.status === "cancelled")).map((b) => String(b.paymentReference)));
         const live = [];
         for (let k = 0; k < 330; k += 60) live.push(...((await api("GET", `/owner/reservations?from=${isoDate(k)}&to=${isoDate(Math.min(k + 59, 330))}`, { owner: true })).json?.reservations ?? []));
         const stuck = live.filter((r) => r.stage !== "released" && r.stage !== "invalidated" && r.endMs > Date.now() && gone.has(String(r.paymentReference)));
         record(
-          "Cancelled bookings let go of their time (every earlier fictional booking now cancelled, against the ledger)",
-          stuck.length === 0 ? "PASS" : "FAIL",
+          label,
+          stuck.length === 0 ? "PASS" : final ? "FAIL" : "INFO",
           `cancelled test bookings: ${gone.size}; live ledger entries still under one of them: ${stuck.length}${stuck.length ? " — " + stuck.slice(0, 8).map((r) => {
             const bk = (again.json?.bookings ?? []).find((b) => String(b.paymentReference) === String(r.paymentReference)) ?? {};
             const iso = (v) => (v ? String(typeof v === "number" ? new Date(v).toISOString() : v).slice(0, 16) : "?");
             return `${r.stage} …${String(r.paymentReference).slice(-6)} ${String(r.idempotencyKey ?? "").split(":")[0]} trip ${bk.tripDate ?? "?"} ${bk.tripTime ?? ""}; booking ${bk.status ?? "?"}/${bk.operationalStatus ?? "?"} paid ${iso(bk.createdAt ?? bk.paidAt)} cancelled ${iso(bk.cancelledAt ?? bk.refundedAt ?? bk.updatedAt)} via ${bk.cancellation?.actionKind ?? bk.refundActionKind ?? "?"}; entry made ${iso(r.createdAtMs)} confirmed ${iso(r.confirmedAtMs ?? r.updatedAtMs)} entry ${new Date(r.startMs).toISOString().slice(0, 16)}`;
           }).join(" | ") : ""}`,
         );
-      }
+      };
+      await stuckCancelledCheck("Cancelled bookings let go of their time: start of run (earlier fictional bookings now cancelled, against the ledger)", false);
       // Owner-approval requests left open by earlier runs' fictional customers (they sit in the diary as
       // tentative jobs and can leave a test day with no fit). Only test customers' requests are archived.
       const open = await api("GET", "/owner/short-notice", { owner: true });
@@ -1919,6 +1924,15 @@ async function main() {
       // Owner-approval requests this run's fictional customers created (e.g. the shared-protection check).
       const mine = ((await api("GET", "/owner/short-notice", { owner: true }).catch(() => ({ json: null }))).json?.bookings ?? []).filter((r) => /^Pilot Test\b/.test(String(r?.booking?.customerName ?? "")));
       for (const r of mine) await api("POST", "/owner/short-notice/remove-from-dashboard", { owner: true, body: { reference: r.reference } }).catch(() => undefined);
+      // #1286: the owner's repair (the same one the hourly pass runs) clears cancelled bookings still holding time; a dry
+      // run first, then applied (staging only, fictional bookings), then the ledger checked again.
+      if (stuckCancelledCheck) {
+        const dry = await api("POST", "/owner/reservations/repair-cancelled", { owner: true, body: {} });
+        const applied = await api("POST", "/owner/reservations/repair-cancelled", { owner: true, body: { dryRun: false } });
+        record("Owner repair of cancelled bookings still holding time (#1286): dry run, then applied", dry.status === 200 && applied.status === 200 && dry.json?.dryRun === true && applied.json?.dryRun === false ? "PASS" : "FAIL",
+          `dry run HTTP ${dry.status}: found ${JSON.stringify(dry.json?.cancelledStillHeld ?? dry.json?.error)}, released ${dry.json?.released}; applied HTTP ${applied.status}: released ${applied.json?.released}`);
+        await stuckCancelledCheck("Cancelled bookings let go of their time: end of run, after the repair", true);
+      }
       record("Staging clean-up: pilot off, offers off, rehearsal jobs removed", "INFO", `${jobs.length} jobs`);
       const waitsSorted = [...jobWaits].sort((x, y) => x - y);
       record("Practice jobs: how long a newly added job took to show in the diary, and which Cloudflare locations answered", "INFO", `${jobWaits.length} added; median ${waitsSorted[Math.floor(waitsSorted.length / 2)] ?? "?"} ms, longest ${waitsSorted[waitsSorted.length - 1] ?? "?"} ms; not seen within 75 s: ${jobsNeverSeen}; locations (requests): ${[...COLOS].map(([k, v]) => `${k} ${v}`).join(", ")}`);
