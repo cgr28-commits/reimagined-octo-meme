@@ -23,6 +23,13 @@ const branch = env.RELEASE_BRANCH || "main";
 const issue = env.STATUS_ISSUE || "";
 const workflows = releaseWorkflows(env);
 
+/** The workflow behind a check, from its details link (…/actions/runs/<id>/job/…), filled in below. */
+const runNames = new Map();
+function suiteName(check) {
+  const id = String(check.details_url || "").match(/actions\/runs\/(\d+)/)?.[1];
+  return (id && runNames.get(id)) || "workflow";
+}
+
 async function latestCheckRuns(sha) {
   const all = [];
   for (let page = 1; page <= 5; page += 1) {
@@ -30,13 +37,21 @@ async function latestCheckRuns(sha) {
     all.push(...(data.check_runs || []));
     if ((data.check_runs || []).length < 100) break;
   }
-  // A re-run makes a new check run with the same name: only the latest one counts.
+  // A re-run makes a new check run with the same name in the same check suite: only the latest
+  // counts. Different workflows can share a job name ("validate"), so the suite is part of the key.
   const latest = new Map();
   for (const check of all) {
-    const prev = latest.get(check.name);
-    if (!prev || String(check.started_at) > String(prev.started_at)) latest.set(check.name, check);
+    const key = `${check.check_suite?.id || ""}:${check.name}`;
+    const prev = latest.get(key);
+    if (!prev || String(check.started_at) > String(prev.started_at)) latest.set(key, check);
   }
-  return [...latest.values()];
+  for (const check of latest.values()) {
+    const id = String(check.details_url || "").match(/actions\/runs\/(\d+)/)?.[1];
+    if (id && !runNames.has(id) && check.conclusion && !["success", "skipped", "neutral"].includes(check.conclusion)) {
+      runNames.set(id, (await gh.get(`/repos/{repo}/actions/runs/${id}`).catch(() => ({}))).name || "workflow");
+    }
+  }
+  return [...latest.values()].map((check) => ({ ...check, name: check.app?.slug === "github-actions" ? `${check.name} (${suiteName(check)})` : check.name }));
 }
 
 /** First-parent commits on main, newest first, from `head` back to (not including) `stopAt` or `since`. */
