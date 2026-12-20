@@ -30,7 +30,8 @@
  * booking was cancelled in full (every driver job cancelled, nothing marked paid since) holds no time: no false "missing"
  * from the self-check, and the backfill doesn't hold it again; the same with the Driver page's copy of the job. A job
  * marked paid again holds its time, one journey cancelled leaves the other held, older jobs sharing a reference stay as
- * before, and a cancelled booking's time still held is reported.
+ * before, and a cancelled booking's time still held is reported. A journey moved on the Driver page moves the job and its
+ * Driver-page copy, and its new time is held.
  *
  * Real ledger class, in-memory KV, fictional jobs, no network.
  *
@@ -1251,6 +1252,100 @@ async function main() {
     assert.equal((await activate(t)).status, 200);
     assert.deepEqual(await t.live("RCPT-35"), [], "the backfill doesn't hold it again");
     ok("35. a Driver-page copy made for the outward journey, then the booking cancelled from its return: the copy's time is let go too (no false alert, nothing held again)");
+  }
+
+  // A job paid under a receipt number with a driver emailed for one journey from the Driver page (which makes its copy).
+  const withDriverPageCopy = async (t: ReturnType<typeof setup>, reference: string, leg: "outbound" | "return") => {
+    const job = await t.newJob("10:00", { returnJourney: true, returnDate: DAY(33), returnTime: "17:00" });
+    assert.equal((await t.markPaid(job.id, { paymentReference: reference })).status, 200);
+    const legs = await findTrackingJobsByPaymentReference(t.kv, reference);
+    const driverJob = legs.find((l) => (leg === "return" ? l.journeyLeg === "return" : l.journeyLeg !== "return"))!;
+    const assigned = await handleDriverAssignRequest(
+      new Request("https://worker.example/driver/assign", {
+        method: "POST",
+        headers: { "X-Driver-Key": OWNER_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ token: driverJob.token, driverFirstName: "Sam", driverEmail: "driver.sam@example.invalid", driverMobile: "07700900123", driverCarMake: "Skoda", driverCarModel: "Octavia", driverCarColour: "Grey", driverReg: "AB12 CDE", driverPayAmount: "25" }),
+      }),
+      t.env as never,
+      null,
+    );
+    assert.equal(assigned.status, 200, await assigned.clone().text());
+    assert.equal((await getBookingJob(t.kv, reference))?.status, "paid", "the Driver page made its copy");
+    return { job, driverJob };
+  };
+
+  // ── 36. A journey with a Driver-page copy moved on the Driver page: the new time is held, and the copy follows ──────
+  {
+    const t = setup();
+    const { job, driverJob } = await withDriverPageCopy(t, "RCPT-36", "outbound");
+    const res = await t.edit(driverJob.token, { tripTime: "14:00" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, job.id))?.tripTime, "14:00", "the job moves");
+    assert.equal((await getBookingJob(t.kv, "RCPT-36"))?.tripTime, "14:00", "its copy moves with it");
+    assert.equal(await t.rival("14:00"), false, "the new time is held: a rival is refused");
+    assert.equal(await t.rival("10:00"), true, "the old time is free");
+    await scheduledSmartJourneySelfCheck(t.env as never, new Date());
+    const report = (await lastSelfCheckReport(t.kv))!;
+    assert.deepEqual(report.issues.filter((i) => protectionIssueTypes.has(i.type)), [], `nothing reported: ${JSON.stringify(report.issues)}`);
+    assert.equal((await activate(t)).status, 200);
+    // (The rival accepted at 10:00 above now holds 10:00 itself, so the ledger is read instead of asking again.)
+    assert.deepEqual((await pickups(t, "RCPT-36")).map((x) => x[1]).sort(), ["14:00", "17:00"], "after the backfill: the new outward time and the return, not the old time");
+    ok("36. a journey with a Driver-page copy, moved on the Driver page: the job and its copy move, the new time is held and the old one let go (the self-check and backfill agree)");
+  }
+
+  // ── 37. The same for a copy made for the return ──────────────────────────────────────────────────────────────────
+  {
+    const t = setup();
+    const { job, driverJob } = await withDriverPageCopy(t, "RCPT-37", "return");
+    const res = await t.edit(driverJob.token, { tripTime: "18:30" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, job.id))?.returnTime, "18:30", "the job's return moves");
+    assert.equal((await getBookingJob(t.kv, "RCPT-37"))?.tripTime, "18:30", "its copy moves with it");
+    assert.equal(await t.rival("18:30", DAY(33)), false, "the new return time is held: a rival is refused");
+    assert.equal(await t.rival("17:00", DAY(33)), true, "the old return time is free");
+    assert.equal(await t.rival("10:00"), false, "the outward journey stays held");
+    await scheduledSmartJourneySelfCheck(t.env as never, new Date());
+    const report = (await lastSelfCheckReport(t.kv))!;
+    assert.deepEqual(report.issues.filter((i) => protectionIssueTypes.has(i.type)), [], `nothing reported: ${JSON.stringify(report.issues)}`);
+    ok("37. a return with a Driver-page copy, moved on the Driver page: the job's return and its copy move, and the new time is held");
+  }
+
+  // ── 38. An older job paid under another job's id: moving that job still moves only that job ─────────────────────────
+  {
+    const t = setup();
+    const a = await t.newJob("10:00", { customerName: "Casey Example", customerEmail: "casey.customer@example.invalid", mobileNumber: "07700900789" });
+    assert.equal((await t.markPaid(a.id)).status, 200);
+    const b = await t.newJob("15:00");
+    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: a.id, paidAt: new Date().toISOString() });
+    assert.equal((await activate(t)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, a.id);
+    const res = await t.edit(leg.token, { tripTime: "11:00" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, a.id))?.tripTime, "11:00", "the job moves");
+    assert.equal((await getBookingJob(t.kv, b.id))?.tripTime, "15:00", "the other job doesn't");
+    assert.equal(await t.rival("11:00"), false, "the new time is held");
+    assert.equal(await t.rival("15:00"), false, "the other job's time stays held");
+    ok("38. an older job paid under another job's id: moving that job on the Driver page moves only it, and the other keeps its time");
+  }
+
+  // ── 39. An older one-way job that looks like another job's Driver-page copy, moved: only that job moves ──────────────
+  {
+    const t = setup();
+    // A (one-way, at B's return time, the same customer) paid under its own id; B paid under A's id before references
+    // were checked. A looks like B's copy, but its driver job is its own outward journey, not B's return.
+    const a = await t.newJob("17:00", { tripDate: DAY(33) });
+    assert.equal((await t.markPaid(a.id)).status, 200);
+    const b = await t.newJob("10:00", { returnJourney: true, returnDate: DAY(33), returnTime: "17:00" });
+    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: a.id, paidAt: new Date().toISOString() });
+    assert.equal((await activate(t)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, a.id);
+    const res = await t.edit(leg.token, { tripTime: "18:00" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, a.id))?.tripTime, "18:00", "the job whose driver job moved moves");
+    const after = await getBookingJob(t.kv, b.id);
+    assert.deepEqual([after?.tripDate, after?.tripTime, after?.returnTime], [D, "10:00", "17:00"], "the other job is unchanged");
+    assert.equal(await t.rival("10:00"), false, "the other job's outward time stays held");
+    ok("39. an older one-way job that looks like another job's Driver-page copy, moved on the Driver page: only that job moves (the other job's outward time stays held)");
   }
 
   console.log(`\nAll booking-job protection checks passed (${passed}). Fictional jobs; no network.`);

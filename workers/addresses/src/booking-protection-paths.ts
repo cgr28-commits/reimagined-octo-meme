@@ -608,16 +608,25 @@ export async function bookingJobBehindDriverJob(
  * marked paid under one reference before references were checked (review of #1246) are told apart by the journey being
  * edited, as it was before the edit; if that still matches more than one, none is returned. `sharedReference` says the
  * reference is not one job's alone.
+ *
+ * The Driver page's copy of a job (isDriverPageCopy: made when a driver is emailed for a job paid under a receipt number)
+ * is part of that job's booking, not another booking (follow-up to #1283, 20 Dec 2026): the job was matched twice, neither
+ * was moved, and the new time of a moved journey wasn't held. The job is returned, not shared, when the journey being
+ * edited is its own, with its copies in `copies` (they follow the job).
  */
 export async function bookingJobForReference(
   store: KVNamespace,
   reference: string,
   journey?: { leg: "outbound" | "return"; date: string; time: string },
-): Promise<{ job: BookingJobRecord | null; sharedReference: boolean }> {
+): Promise<{ job: BookingJobRecord | null; sharedReference: boolean; copies?: BookingJobRecord[] }> {
   const ref = String(reference ?? "").trim();
   if (!ref) return { job: null, sharedReference: false };
   const holders = (await listAllBookingJobs(store)).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === ref);
   if (holders.length <= 1) return { job: holders[0] ?? null, sharedReference: false };
+  const own = holders.filter((j) => !holders.some((o) => isDriverPageCopy(j, o, ref)));
+  const onJourney = (j: BookingJobRecord) =>
+    !journey || (journey.leg === "return" ? Boolean(j.returnJourney) && j.returnDate === journey.date && j.returnTime === journey.time : j.tripDate === journey.date && j.tripTime === journey.time);
+  if (own.length === 1 && onJourney(own[0])) return { job: own[0], sharedReference: false, copies: holders.filter((j) => j.id !== own[0].id) };
   const same = journey
     ? holders.filter((j) => (journey.leg === "return" ? j.returnJourney && j.returnDate === journey.date && j.returnTime === journey.time : j.tripDate === journey.date && j.tripTime === journey.time))
     : [];
