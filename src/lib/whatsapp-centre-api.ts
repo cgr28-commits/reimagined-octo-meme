@@ -21,6 +21,8 @@ export type SaveOurDetailsReport = {
   waiting: number;
   contact: BusinessContactFacts | null;
   whatsAppConnected: boolean;
+  /** The verified owner mobile, masked; tests only ever go there. */
+  ownerTest: { ready: boolean; phone: string };
 };
 
 const PATH = "/owner/whatsapp-centre/save-details";
@@ -48,6 +50,10 @@ export async function fetchSaveOurDetails(ownerKey: string): Promise<SaveOurDeta
     waiting: typeof payload?.waiting === "number" ? payload.waiting : 0,
     contact: (payload?.contact as BusinessContactFacts) ?? null,
     whatsAppConnected: payload?.whatsAppConnected === true,
+    ownerTest: {
+      ready: (payload?.ownerTest as { ready?: unknown } | undefined)?.ready === true,
+      phone: String((payload?.ownerTest as { phone?: unknown } | undefined)?.phone ?? ""),
+    },
   };
 }
 
@@ -58,8 +64,9 @@ export async function saveSaveOurDetails(ownerKey: string, settings: SaveOurDeta
   return saved;
 }
 
-export async function sendSaveOurDetailsTest(ownerKey: string, phone: string): Promise<string> {
-  const { ok, payload } = await call(ownerKey, `${PATH}/test`, { method: "POST", body: { phone } });
+/** Always to the verified owner mobile set on the server; no number is sent from the page. */
+export async function sendSaveOurDetailsTest(ownerKey: string): Promise<string> {
+  const { ok, payload } = await call(ownerKey, `${PATH}/test`, { method: "POST", body: {} });
   if (!ok) throw new Error(String(payload?.error ?? "Test not sent."));
   return String(payload?.message ?? "Test sent");
 }

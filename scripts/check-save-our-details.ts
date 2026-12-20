@@ -16,6 +16,7 @@ import {
 import { buildSaveOurDetailsContactsMessage, businessContactFacts } from "../shared/save-our-details-contact";
 import { paidBookingCreatedDayIndexKey } from "../shared/paid-booking-record";
 import {
+  handleOwnerSaveOurDetails,
   processDueSaveOurDetails,
   queueSaveOurDetails,
   readSaveOurDetailsSettings,
@@ -238,19 +239,39 @@ async function main() {
     assert.equal(q.calls.length, 2, "and no automatic retry");
   });
 
-  await check("send test to owner: only inside the window, never marks a customer as done", async () => {
+  await check("send test: only to the verified owner mobile (server secret), never a typed number; window needed; never marks a customer done", async () => {
     const { store, env, ready } = setUp(false);
     await ready;
     const p = provider();
-    const closed = await sendSaveOurDetailsTest(env, "07700 900202", T0, p.fetchImpl);
-    assert.equal(closed.status, 409);
+    // No verified owner mobile on the server: no test at all.
+    assert.equal((await sendSaveOurDetailsTest(env, T0, p.fetchImpl)).status, 409);
+    const ownerEnv = { ...env, OWNER_APPROVAL_WHATSAPP: "07700 900202" };
+    const closed = await sendSaveOurDetailsTest(ownerEnv, T0, p.fetchImpl);
+    assert.equal(closed.status, 409, "owner's window closed");
     assert.equal(p.calls.length, 0);
-    await customerWrote(store, at(-5 * MIN), "447700900202");
-    const sent = await sendSaveOurDetailsTest(env, "07700 900202", T0, p.fetchImpl);
-    assert.equal(sent.ok, true, "works while switched off (preview before go-live)");
-    assert.equal(p.calls.length, 2);
+    // The route reads the real clock, so these messages are dated just before now (and before T0).
+    await customerWrote(store, new Date(Math.min(Date.now(), T0.getTime()) - 5 * MIN), "447700900202");
+    await customerWrote(store, new Date(Math.min(Date.now(), T0.getTime()) - 5 * MIN), "447700900999"); // someone else with an open window
+    // A number in the request is ignored: the route has no way to pick the recipient.
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = p.fetchImpl;
+    const res = await handleOwnerSaveOurDetails(
+      new Request("https://w/owner/whatsapp-centre/save-details/test", { method: "POST", body: JSON.stringify({ phone: "07700 900999" }) }),
+      ownerEnv as never,
+      "/owner/whatsapp-centre/save-details/test",
+    );
+    globalThis.fetch = realFetch;
+    assert.equal(res.status, 200);
+    assert.deepEqual(p.calls.map((c) => c.json.to), ["447700900202", "447700900202"], "the typed number got nothing");
+    p.calls.length = 0;
+    const history = (await saveOurDetailsReport(store)).history;
+    assert.equal(history[0]!.test, true);
+    assert.equal(history[0]!.phone, "•••0202", "sent to the owner mobile, not the typed number");
     assert.equal(await store.get("whatsapp:save-details:done:447700900202"), null);
-    assert.equal((await saveOurDetailsReport(store)).history[0]!.test, true);
+    const sent = await sendSaveOurDetailsTest(ownerEnv, new Date(), p.fetchImpl);
+    assert.equal(sent.ok, true, "works while switched off (preview before go-live)");
+    assert.deepEqual(p.calls.map((c) => c.json.to), ["447700900202", "447700900202"]);
+    assert.doesNotMatch(readFileSync("src/components/OwnerWhatsAppMessageCentre.tsx", "utf8"), /type="tel"|testPhone/, "no number box on the dashboard");
   });
 
   await check("manual resend from the history: window and opt-out respected", async () => {

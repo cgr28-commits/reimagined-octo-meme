@@ -22,7 +22,6 @@ import {
   type SaveOurDetailsReport,
 } from "@/lib/whatsapp-centre-api";
 
-const TEST_PHONE_KEY = "owner:save-details:test-phone";
 
 const STATUS: Record<SaveOurDetailsHistoryRow["status"], { label: string; tone: string }> = {
   waiting: { label: "Waiting for 24-hour window", tone: "bg-white/10 text-white/80" },
@@ -96,7 +95,6 @@ export default function OwnerWhatsAppMessageCentre({ ownerKey }: { ownerKey: str
   const [settings, setSettings] = useState<SaveOurDetailsSettings>({ ...DEFAULT_SAVE_OUR_DETAILS_SETTINGS });
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
-  const [testPhone, setTestPhone] = useState("");
   /** A resend messages a real customer: the first tap asks, the second sends. */
   const [confirmId, setConfirmId] = useState("");
 
@@ -112,11 +110,6 @@ export default function OwnerWhatsAppMessageCentre({ ownerKey }: { ownerKey: str
 
   useEffect(() => {
     void load();
-    try {
-      setTestPhone(window.localStorage.getItem(TEST_PHONE_KEY) ?? "");
-    } catch {
-      /* private mode */
-    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ownerKey]);
 
@@ -203,36 +196,20 @@ export default function OwnerWhatsAppMessageCentre({ ownerKey }: { ownerKey: str
 
         <div className="space-y-2 border-t border-white/10 pt-4">
           <p className="text-sm font-bold text-white">Send test to owner</p>
-          <p className="text-xs text-white/65">Message @belfasttaxi from your phone first (WhatsApp only allows it inside the 24-hour window). Uses the wording saved above, even while switched off.</p>
-          <div className="flex flex-wrap gap-2">
-            <input
-              id="save-details-test-phone"
-              type="tel"
-              inputMode="tel"
-              autoComplete="tel"
-              placeholder="Your WhatsApp number"
-              value={testPhone}
-              onChange={(event) => setTestPhone(event.target.value)}
-              className="min-h-11 flex-1 rounded-lg border border-white/20 bg-[#071c38] px-3 text-base text-white"
-            />
-            <button
-              type="button"
-              disabled={busy || !testPhone.trim() || !report?.whatsAppConnected}
-              onClick={() =>
-                void run(async () => {
-                  try {
-                    window.localStorage.setItem(TEST_PHONE_KEY, testPhone.trim());
-                  } catch {
-                    /* private mode */
-                  }
-                  return sendSaveOurDetailsTest(ownerKey, testPhone);
-                })
-              }
-              className="min-h-11 rounded-lg border border-[#2FBF4A] px-4 text-sm font-bold text-white disabled:opacity-50"
-            >
-              Send test
-            </button>
-          </div>
+          <p className="text-xs text-white/65">
+            Goes only to your verified owner mobile{report?.ownerTest.phone ? ` (${report.ownerTest.phone})` : ""}, never to a typed number. Message @belfasttaxi from that phone first (WhatsApp only allows it inside the 24-hour window). Uses the wording saved above, even while switched off.
+          </p>
+          {report && !report.ownerTest.ready ? (
+            <p className="rounded-lg border border-[#e0b44c] bg-[#fff4d6] px-3 py-2 text-xs font-semibold text-[#5c3d00]">Your verified owner mobile isn’t set on the server, so tests are unavailable.</p>
+          ) : null}
+          <button
+            type="button"
+            disabled={busy || !report?.whatsAppConnected || !report?.ownerTest.ready}
+            onClick={() => void run(() => sendSaveOurDetailsTest(ownerKey))}
+            className="min-h-11 rounded-lg border border-[#2FBF4A] px-4 text-sm font-bold text-white disabled:opacity-50"
+          >
+            Send test to my phone
+          </button>
         </div>
 
         {status ? <p role="status" className="rounded-lg bg-white/10 px-3 py-2 text-sm text-white">{status}</p> : null}

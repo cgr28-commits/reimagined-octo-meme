@@ -34,7 +34,11 @@ import { getPaidBookingRecord } from "./paid-booking-store";
 import { paidBookingCreatedDayIndexKey } from "../shared/paid-booking-record";
 import { isOwnerOperationalTestBooking } from "../shared/upcoming-jobs";
 
-export type SaveOurDetailsEnv = WhatsAppCloudEnv & { TRACKING_STORE?: KVNamespace };
+export type SaveOurDetailsEnv = WhatsAppCloudEnv & {
+  TRACKING_STORE?: KVNamespace;
+  /** Worker secret: the owner's own verified mobile (kept out of the repo). The only test recipient. */
+  OWNER_APPROVAL_WHATSAPP?: string;
+};
 
 const SETTINGS_KEY = "whatsapp:save-details:settings";
 const DONE_PREFIX = "whatsapp:save-details:done:";
@@ -360,23 +364,30 @@ export async function processDueSaveOurDetails(
   return run;
 }
 
-/** Owner: one test to a number the owner enters (window must be open: message the business first). */
+/** The owner's verified mobile (Worker secret OWNER_APPROVAL_WHATSAPP), or "" when it is not set. */
+export function ownerTestRecipient(env: SaveOurDetailsEnv): string {
+  return whatsAppRecipient(env.OWNER_APPROVAL_WHATSAPP);
+}
+
+/**
+ * Owner: one test, only ever to the owner's verified mobile (never a number typed on the page).
+ * WhatsApp needs the owner's 24-hour window open: message @belfasttaxi from that phone first.
+ */
 export async function sendSaveOurDetailsTest(
   env: SaveOurDetailsEnv,
-  rawPhone: string,
   now: Date = new Date(),
   fetchImpl: typeof fetch = fetch,
 ): Promise<{ ok: boolean; status: number; message: string }> {
   const store = env.TRACKING_STORE;
   if (!store) return { ok: false, status: 503, message: "Storage not available" };
   if (!resolveWhatsAppProvider(env)) return { ok: false, status: 503, message: "Business WhatsApp is not connected" };
-  const phone = whatsAppRecipient(rawPhone);
-  if (!phone) return { ok: false, status: 400, message: "Enter a UK or Irish mobile number" };
+  const phone = ownerTestRecipient(env);
+  if (!phone) return { ok: false, status: 409, message: "Your verified owner mobile isn't set on the server (OWNER_APPROVAL_WHATSAPP), so no test can be sent." };
   if (!(await serviceWindowOpen(store, phone, now))) {
     return {
       ok: false,
       status: 409,
-      message: "WhatsApp only allows this inside the 24-hour window. Send any message from that phone to @belfasttaxi first, then try again.",
+      message: "WhatsApp only allows this inside the 24-hour window. Send any message from your phone to @belfasttaxi first, then try again.",
     };
   }
   const settings = await readSaveOurDetailsSettings(store);
@@ -384,7 +395,7 @@ export async function sendSaveOurDetailsTest(
   await writeLog(store, { id: newLogId(now), at: nowIso(now), phone, status: outcome.status, detail: outcome.detail, test: true });
   return outcome.status === "failed"
     ? { ok: false, status: 502, message: outcome.detail }
-    : { ok: true, status: 200, message: outcome.status === "sent" ? "Test sent: intro and contact card" : "Test sent with the Save contact button (contact card refused)" };
+    : { ok: true, status: 200, message: outcome.status === "sent" ? "Test sent to your phone: intro and contact card" : "Test sent with the Save contact button (contact card refused)" };
 }
 
 /** Owner: resend to a customer from the history (their window must be open; opt-outs respected). */
@@ -431,8 +442,8 @@ export async function handleOwnerSaveOurDetails(request: Request, env: SaveOurDe
   if (!store) return Response.json({ error: "Storage not available" }, { status: 503, headers });
   if (path.endsWith("/test")) {
     if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405, headers });
-    const body = (await request.json().catch(() => null)) as { phone?: string } | null;
-    const result = await sendSaveOurDetailsTest(env, String(body?.phone ?? ""));
+    // Any number in the request is ignored: the test only goes to the verified owner mobile.
+    const result = await sendSaveOurDetailsTest(env);
     return Response.json(result.ok ? { ok: true, message: result.message } : { error: result.message }, { status: result.status, headers });
   }
   if (path.endsWith("/resend")) {
@@ -450,5 +461,15 @@ export async function handleOwnerSaveOurDetails(request: Request, env: SaveOurDe
   }
   if (request.method !== "GET") return Response.json({ error: "Method not allowed" }, { status: 405, headers });
   const [settings, report] = await Promise.all([readSaveOurDetailsSettings(store), saveOurDetailsReport(store)]);
-  return Response.json({ settings, ...report, contact: businessContactFacts(), whatsAppConnected: Boolean(resolveWhatsAppProvider(env)) }, { headers });
+  const owner = ownerTestRecipient(env);
+  return Response.json(
+    {
+      settings,
+      ...report,
+      contact: businessContactFacts(),
+      whatsAppConnected: Boolean(resolveWhatsAppProvider(env)),
+      ownerTest: owner ? { ready: true, phone: maskPhone(owner) } : { ready: false, phone: "" },
+    },
+    { headers },
+  );
 }
