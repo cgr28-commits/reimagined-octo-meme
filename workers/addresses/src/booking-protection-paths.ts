@@ -224,6 +224,51 @@ function recordStillHoldsTime(record: unknown, reference: string): boolean {
   }
 }
 
+/** A paid booking record that no longer needs any time: cancelled, refunded or a no-show. */
+function recordInactive(record: unknown): boolean {
+  const r = record as { cancelled?: unknown; status?: unknown; operationalStatus?: unknown } | null;
+  if (!r) return false;
+  const status = String(r.status ?? "").toLowerCase();
+  return Boolean(r.cancelled) || String(r.operationalStatus ?? "").toLowerCase() === "cancelled" || ["cancelled", "refunded", "unsuccessful_pickup"].includes(status);
+}
+
+const plainText = (v: unknown) => String(v ?? "").toLowerCase().replace(/[.,;]/g, " ").replace(/\s+/g, " ").trim();
+const plainTime = (v: unknown) => {
+  const m = /^(\d{1,2}):(\d{2})/.exec(String(v ?? "").trim());
+  return m ? `${m[1].padStart(2, "0")}:${m[2]}` : plainText(v);
+};
+
+/**
+ * Is this job the trip a paid booking record shows? The record the refund flow saves for a Booking job is read from one
+ * of that job's driver jobs: its outward journey, or its return (then with the addresses the other way round). Compared
+ * without case, punctuation or spacing differences.
+ */
+function jobIsRecordTrip(job: BookingJobRecord, record: { tripDate?: unknown; tripTime?: unknown; pickupLabel?: unknown; dropoffLabel?: unknown }): boolean {
+  const same = (date: unknown, time: unknown, from: unknown, to: unknown) =>
+    plainText(date) === plainText(record.tripDate) && plainTime(time) === plainTime(record.tripTime) && plainText(from) === plainText(record.pickupLabel) && plainText(to) === plainText(record.dropoffLabel);
+  return same(job.tripDate, job.tripTime, job.pickupLabel, job.dropoffLabel) || (Boolean(job.returnJourney) && same(job.returnDate, job.returnTime, job.dropoffLabel, job.pickupLabel));
+}
+
+/**
+ * A Booking job whose own payment was cancelled through the refund flow (review of #1246 and its follow-up, 20 Dec 2026).
+ * The refund flow saves a cancelled paid booking record under the job's reference but leaves the Booking job itself
+ * showing "paid", so without this the hourly self-check reported its journeys as missing (a false alert) and the
+ * activation backfill would hold its time again. It counts as cancelled when the record under its OWN reference no
+ * longer needs time and the record is this job's: the only paid job on that reference, or, with an older reference
+ * shared by several jobs, the one job whose trip the record shows. A record on another reference (an online booking the
+ * job was linked to) never cancels the job. Throws if it can't be read.
+ */
+export async function bookingJobCancelledByRefund(store: KVNamespace, job: BookingJobRecord, all?: BookingJobRecord[]): Promise<boolean> {
+  const reference = bookingJobLedgerReference(job);
+  if (!reference) return false;
+  const record = await getPaidBookingRecord(store, reference);
+  if (!record || !recordInactive(record)) return false;
+  const holders = (all ?? (await listAllBookingJobs(store))).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference);
+  if (holders.length <= 1) return true;
+  const matching = holders.filter((j) => jobIsRecordTrip(j, record as never));
+  return matching.length === 1 && matching[0].id === job.id;
+}
+
 /**
  * Reads a booking job back as the ledger sees it, for reconcileBooking's `stored` (review of #1246): the job as it is
  * saved now, under the same reference, if it still holds time, at the times its driver jobs show (round 3). A reference
@@ -405,56 +450,55 @@ export async function releaseOldReferenceEntries(
 
 /**
  * A booking cancelled through the refund flow lets go of the time held under its payment reference, but never another
- * booking's (independent review of #1246, 20 Dec 2026). A reference saved before each booking needed its own can be
- * shared by older paid Booking jobs: the entries over their journeys are kept, and only the cancelled booking's are
- * released. A job whose journeys overlap the cancelled booking's is taken to be that booking itself. Never throws: if
- * the Booking jobs can't be read, nothing is released (the time stays held, which can only turn a customer away, and
- * the hourly self-check reports it).
+ * booking's (independent review of #1246 and of its follow-up, 20 Dec 2026). An older reference can be shared by several
+ * paid Booking jobs:
+ *   - the cancelled booking's own job is the one bookingJobCancelledByRefund picks out (the only job on the reference,
+ *     or the one whose trip the cancelled record shows); every other paid job on the reference keeps its time;
+ *   - the cancellation itself (bookingChanged, by the cancelled booking's journeys) may already have let go of an entry
+ *     it shared with another job (the ledger can hold two overlapping jobs as one entry): the time of every other job
+ *     overlapping the cancelled journeys is put back at once, adding only, whatever else happens here;
+ *   - jobs that can't be told apart (more than one shows the cancelled trip) all keep their time, and the owner is told
+ *     once to check Booking jobs: holding it can only turn a customer away.
+ * Never throws: if the Booking jobs can't be read, nothing is released (the time stays held; the self-check reports it).
  */
 export async function releaseCancelledBookingTime(env: StoreEnv, cancelled: LedgerBooking, why: string, log: Log = defaultLog): Promise<number> {
   const reference = String(cancelled.paymentReference ?? "").trim();
   if (!reference || reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS) return 0;
+  let jobs: BookingJobRecord[];
   try {
-    const jobs = env.TRACKING_STORE
-      ? (await listAllBookingJobs(env.TRACKING_STORE)).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference)
-      : [];
-    if (!jobs.length) return releaseEntriesOfPayment(env, reference, why, log);
-    // Which job is the cancelled booking (review of #1246, 20 Dec 2026: picked by overlap alone, another job at an
-    // overlapping time under the same reference was taken for it and lost its time). First the job whose trip is
-    // exactly the one the cancelled record shows (the record is read from that job's own driver job); failing that,
-    // the one job whose journeys overlap it. Two or more that can't be told apart: nothing is released.
-    const norm = (v: unknown) => String(v ?? "").trim().replace(/\s+/g, " ").toLowerCase();
-    const sameTrip = (j: BookingJobRecord) =>
-      norm(j.tripDate) === norm(cancelled.tripDate) &&
-      norm(j.tripTime) === norm(cancelled.tripTime) &&
-      norm(j.pickupLabel) === norm(cancelled.pickupLabel) &&
-      norm(j.dropoffLabel) === norm(cancelled.dropoffLabel);
-    // Its journeys as booked (the record is cancelled now, so its status is set aside to read them).
-    const own = windowsOf({ ...cancelled, paymentReference: reference, status: "confirmed", operationalStatus: "confirmed", cancelled: false } as LedgerBooking);
-    const overlaps = (a: { startMs: number; endMs: number }, b: { startMs: number; endMs: number }) => a.startMs < b.endMs && b.startMs < a.endMs;
-    const exact = jobs.filter(sameTrip);
-    const self = exact.length ? exact : jobs.filter((j) => windowsOf(bookingJobLedgerBooking(j)).some((w) => own.some((o) => overlaps(w, o))));
-    if (self.length > 1) {
-      log(`cancelled ${reference}: more than one booking job matches it; nothing is released (its time stays held)`);
-      return 0;
+    jobs = env.TRACKING_STORE ? (await listAllBookingJobs(env.TRACKING_STORE)).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference) : [];
+  } catch (error) {
+    log(`cancelled ${reference}: Booking jobs can't be read (${error instanceof Error ? error.message : error}); its time stays held`);
+    return 0;
+  }
+  if (jobs.length <= 1) return releaseEntriesOfPayment(env, reference, why, log);
+  const matching = jobs.filter((j) => jobIsRecordTrip(j, cancelled));
+  const others = matching.length === 1 ? jobs.filter((j) => j.id !== matching[0].id) : jobs;
+  // Only a job whose journeys overlap the cancelled booking's can have lost time to the cancellation (bookingChanged
+  // lets go of entries by the cancelled journeys): only those are put back, so a job cancelled earlier on the same
+  // reference, at another time, isn't held again.
+  const own = windowsOf({ ...cancelled, paymentReference: reference, status: "confirmed", operationalStatus: "confirmed", cancelled: false } as LedgerBooking);
+  const overlaps = (a: { startMs: number; endMs: number }, b: { startMs: number; endMs: number }) => a.startMs < b.endMs && b.startMs < a.endMs;
+  const putBack = others.filter((j) => windowsOf(bookingJobLedgerBooking(j)).some((w) => own.some((o) => overlaps(w, o))));
+  let released = 0;
+  try {
+    if (matching.length === 1) {
+      log(`cancelled ${reference}: the reference is also another booking's; its journeys keep their time`);
+      released = await releaseEntriesWithin(env, reference, { keep: others.map((j) => windowsOf(bookingJobLedgerBooking(j))).flat() }, why);
+    } else {
+      log(`cancelled ${reference}: ${matching.length ? "more than one" : "no"} Booking job shows this trip; every job on the reference keeps its time`);
+      await alertOwner(env, [`${reference}: a booking was cancelled, but its Booking job can't be told apart from another on the same payment reference. Their time is still held; please check Booking jobs.`]);
     }
-    const others = jobs.filter((j) => !self.includes(j));
-    if (!others.length) return releaseEntriesOfPayment(env, reference, why, log);
-    log(`cancelled ${reference}: the reference is also another booking's; its journeys keep their time`);
-    const released = await releaseEntriesWithin(env, reference, { keep: others.map((j) => windowsOf(bookingJobLedgerBooking(j))).flat() }, why);
-    // The cancellation itself (bookingChanged, which finds entries by the cancelled booking's journeys) may already have
-    // let go of an entry it shared with another job: the ledger can hold two overlapping jobs under one reference as one
-    // entry. Their time is put back at once, adding only (review of #1246, 20 Dec 2026). If that fails, the hourly
-    // self-check reports the job's missing time.
-    for (const j of others) {
+  } catch (error) {
+    log(`cancelled ${reference}: ${error instanceof Error ? error.message : error}`);
+  } finally {
+    // Put back any time the cancellation took from the other jobs (adding only).
+    for (const j of putBack) {
       const r = await protectBookingJob(env, j, { sharedReference: true, log }).catch(() => null);
       if (!r?.ok) log(`cancelled ${reference}: another job's time on the same reference could not be put back (${r?.error ?? "unknown"}); the self-check will report it`);
     }
-    return released;
-  } catch (error) {
-    log(`cancelled ${reference}: ${error instanceof Error ? error.message : error}; its time stays held`);
-    return 0;
   }
+  return released;
 }
 
 /**
@@ -482,6 +526,7 @@ export async function bookingJobForRecovery(
   if (!job) return null;
   if (!bookingJobHoldsTime(job) || bookingJobLedgerReference(job) !== reference) return { gone: true };
   const all = (await (seen.all ??= listAllBookingJobs(store))) as BookingJobRecord[];
+  if (await bookingJobCancelledByRefund(store, job, all)) return { gone: true };
   if (all.some((j) => j.id !== job.id && bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference)) return { sharedReference: true };
   if ((await bookingJobAsDriven(store, job)).behind) return { behind: true };
   return { booking: bookingJobLedgerBooking(job), stored: storedBookingJob(store, { paymentReference: reference, bookingJobId: job.id })! };
@@ -576,6 +621,8 @@ export async function paidBookingJobsForLedger(store: KVNamespace, range: { from
     const reference = bookingJobLedgerReference(job);
     if (!reference) continue;
     if (await bookingPaidOnline(store, job).catch(() => null)) continue;
+    // Cancelled through the refund flow: it holds no time (the self-check doesn't expect it, the backfill doesn't hold it).
+    if (await bookingJobCancelledByRefund(store, job, jobs).catch(() => false)) continue;
     const sharedReference = (holders.get(reference) ?? 0) > 1;
     // A shared reference's driver jobs can't be told apart: its record's times are loaded (and only added to).
     const driven = sharedReference ? null : await bookingJobAsDriven(store, job).catch(() => null);
