@@ -303,11 +303,12 @@ async function main() {
     }
   });
 
-  await check("production config: test mode only, never on for everyone; the test number is a secret, not in the repo", () => {
+  await check("production config: a known mode (on since the owner's approval of 20 Dec); a test number is never in the repo", () => {
     const toml = fs.readFileSync(path.join(process.cwd(), "workers/addresses/wrangler.toml"), "utf8");
     const top = toml.split(/^\[env\./m)[0];
     const mode = top.match(/^WHATSAPP_QUOTE_CARD\s*=\s*"([^"]*)"/m)?.[1];
-    assert.ok(mode === undefined || mode === "test" || mode === "off", `WHATSAPP_QUOTE_CARD is "${mode}"`);
+    // Owner approval 20 Dec 2026: on for every customer. Any other value must still be a known mode.
+    assert.ok(mode === undefined || mode === "on" || mode === "test" || mode === "off", `WHATSAPP_QUOTE_CARD is "${mode}"`);
     assert.doesNotMatch(top, /^WHATSAPP_QUOTE_CARD_TEST_NUMBERS\s*=/m, "the owner's number must never be written in the public repo");
   });
 
@@ -323,8 +324,8 @@ async function main() {
     assert.match(runner, /processWhatsAppWebhook\(JSON\.parse\(raw\), this\.env, \{ insideReplyRunner: true \}\)/);
     assert.match(handlers, /const work = processWhatsAppWebhook\(payload, env\)\.catch/, "the webhook's own request never asks for a picture");
     const wrangler = fs.readFileSync(path.join(process.cwd(), "workers/addresses/wrangler.toml"), "utf8");
-    // Owner approval 19 Dec 2026: test mode for his own number is allowed; "on" for everyone is not.
-    assert.doesNotMatch(wrangler, /WHATSAPP_QUOTE_CARD\s*=\s*"on"/, "not switched on for everyone in configuration");
+    // Owner approval 20 Dec 2026: on for every customer, with the banner and text quotation as fallbacks.
+    assert.match(wrangler, /WHATSAPP_QUOTE_CARD\s*=\s*"(on|test|off)"/, "the switch is a known mode");
   });
 
   await check("place names with accents and punctuation have glyphs in both weights", () => {
