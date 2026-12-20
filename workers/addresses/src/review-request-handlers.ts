@@ -1,4 +1,6 @@
-import { sendReviewRequestWhatsApp } from "./whatsapp-templates";
+import { sendReviewRequestWhatsApp, whatsAppRecipient } from "./whatsapp-templates";
+import { whatsAppCustomerOptedOut } from "./tap-wifi-invite";
+import { legacyReviewGuards, noteManualReviewRequest, reviewRequestsBlockedForCustomer, type LegacyReviewGuards } from "./review-sequence";
 import { buildGoogleReviewRequestEmail } from "../shared/booking-notifications";
 import { resolveGoogleReviewUrl } from "../shared/business-links";
 import { corsHeaders } from "../shared/google-places";
@@ -86,6 +88,10 @@ export const GOOGLE_REVIEW_EMAIL_TYPE = "google_review";
  * more than this long after it fell due (for example an old failed one being retried).
  */
 export const REVIEW_EMAIL_LATEST_AFTER_DUE_MS = 24 * 60 * 60 * 1000;
+/** Shown on a booking whose automatic request was cancelled by a stop from the Google reviews screen. */
+export const REVIEW_STOPPED_NOTE = "Not sent: review automation was stopped before this request was due.";
+/** Shown on the booking when the customer said no ("No thanks", a stop link, STOP) or is on the do-not-send list. */
+export const REVIEW_OPTED_OUT_NOTE = "Not sent: the customer asked not to get review requests (or is on your do-not-send list).";
 
 function jsonResponse(body: unknown, status: number, origin: string | null) {
   return new Response(JSON.stringify(body), {
@@ -359,11 +365,21 @@ export async function processDueReviewRequests(env: Env): Promise<ReviewRequestR
     return result;
   }
 
+  // The do-not-send list and the date of the last stop from the Google reviews screen, read fresh
+  // for this run. If they cannot be read nothing is sent this hour; the next run tries again.
+  let guards: LegacyReviewGuards;
+  try {
+    guards = await legacyReviewGuards(env);
+  } catch {
+    console.warn("Review request run skipped: the review settings or stop records could not be read. Nothing was sent; the next run tries again.");
+    return result;
+  }
+
   const jobs = await listTrackingJobsForRecentDays(env.TRACKING_STORE, 7);
   result.scanned = jobs.length;
 
   for (const job of jobs) {
-    const outcome = await maybeProcessReviewRequest(env, job, reviewUrl, settings);
+    const outcome = await maybeProcessReviewRequest(env, job, reviewUrl, settings, guards);
     if (outcome === "sent") {
       result.sent += 1;
       result.eligible += 1;
@@ -386,8 +402,14 @@ async function maybeProcessReviewRequest(
   job: TrackingJobRecord,
   reviewUrl: string,
   settings: PostJourneyRequestSettings,
+  guards: LegacyReviewGuards,
 ): Promise<"not_eligible" | "scheduled" | "eligible_skipped" | "sent" | "eligible_error"> {
   if (reviewSendGuard(job) === "already_sent") {
+    return "not_eligible";
+  }
+  // Completed while the staged review sequence was on: that sequence owns this journey's
+  // requests, even if it has since been switched off. Never sent from here as well.
+  if (job.reviewSequenceAt?.trim()) {
     return "not_eligible";
   }
   // Golf bookings: one automatic review request, after the final journey only.
@@ -419,6 +441,33 @@ async function maybeProcessReviewRequest(
     return "not_eligible";
   }
 
+  // Review automation was stopped (or switched off and on) from the Google reviews screen after
+  // this journey was completed: its request was cancelled then, for good. Said once on the booking,
+  // so its review status does not go on reading "scheduled".
+  if (guards.notBeforeMs !== null) {
+    // Dated by its completion, or (an older record without one) by when its request was first
+    // scheduled. A journey that cannot be dated at all is treated as older than the stop.
+    const datedMs = [job.journeyCompletedAt, job.reviewRequestScheduledAt].map((iso) => Date.parse(iso ?? "")).find((ms) => Number.isFinite(ms));
+    if (datedMs === undefined || datedMs < guards.notBeforeMs) {
+      if (job.reviewRequestLastError !== REVIEW_STOPPED_NOTE) {
+        // Written onto the newest saved copy, and only if nothing has happened to it meanwhile (the
+        // owner may have just sent this request by hand, or reopened the journey).
+        const latest = await getTrackingJob(env.TRACKING_STORE!, job.token);
+        if (
+          latest &&
+          journeyStatusOf(latest) === "completed" &&
+          reviewSendGuard(latest) === "send" &&
+          !latest.reviewSequenceAt?.trim() &&
+          latest.reviewRequestLastError !== REVIEW_STOPPED_NOTE &&
+          (latest.journeyCompletedAt ?? "") === (job.journeyCompletedAt ?? "")
+        ) {
+          await saveTrackingJob(env.TRACKING_STORE!, { ...latest, reviewRequestFailedAt: new Date().toISOString(), reviewRequestLastError: REVIEW_STOPPED_NOTE });
+        }
+      }
+      return "not_eligible";
+    }
+  }
+
   let current = job;
   const beforeScheduled = Boolean(current.reviewRequestScheduledAt?.trim());
   if (!beforeScheduled) {
@@ -435,6 +484,45 @@ async function maybeProcessReviewRequest(
     return beforeScheduled ? "not_eligible" : "scheduled";
   }
 
+  // The customer said no to review requests (booking-form line, a stop link, STOP, or the owner's
+  // do-not-send list). Checked only now, when a request is really about to go, and the store is
+  // asked nothing until the line, the sequence or that list has ever been used. If the answer
+  // cannot be read, nothing is sent this hour (nothing has been saved, so the next run tries again).
+  try {
+    if (await reviewRequestsBlockedForCustomer(env, flags.email || current.customerEmail, current.customerMobile, guards)) {
+      // Said once on the booking, so the dashboard shows why (rather than "waiting"). Written onto the
+      // newest saved copy, and only if nothing has happened to it meanwhile.
+      if (current.reviewRequestLastError !== REVIEW_OPTED_OUT_NOTE) {
+        const latest = await getTrackingJob(env.TRACKING_STORE!, current.token);
+        if (
+          latest &&
+          journeyStatusOf(latest) === "completed" &&
+          reviewSendGuard(latest) === "send" &&
+          !latest.reviewSequenceAt?.trim() &&
+          latest.reviewRequestLastError !== REVIEW_OPTED_OUT_NOTE &&
+          (latest.journeyCompletedAt ?? "") === (current.journeyCompletedAt ?? "")
+        ) {
+          await saveTrackingJob(env.TRACKING_STORE!, { ...latest, reviewRequestFailedAt: new Date().toISOString(), reviewRequestLastError: REVIEW_OPTED_OUT_NOTE });
+        }
+      }
+      return "not_eligible";
+    }
+  } catch {
+    console.warn("Review request held: the stop list could not be read", current.token);
+    return "not_eligible";
+  }
+
+  // Has this number replied STOP on WhatsApp (the marker the guest Wi-Fi invitation already
+  // honours)? Read BEFORE the claim below is saved, and never allowed to fail the run: a storage
+  // error here must not leave the job claimed with nothing sent. If it cannot be read, the WhatsApp
+  // message is left out and the email still goes.
+  let whatsAppStopped = false;
+  try {
+    whatsAppStopped = await whatsAppCustomerOptedOut(env.TRACKING_STORE!, whatsAppRecipient(current.customerMobile));
+  } catch {
+    whatsAppStopped = true;
+  }
+
   // Duplicate-send lock. Read the newest saved copy, refuse if it was sent or already claimed,
   // then save a claim BEFORE anything is handed to WhatsApp or the mail provider. If the worker
   // stops after sending but before saving "sent", the claim stays and the job is never retried.
@@ -449,12 +537,15 @@ async function maybeProcessReviewRequest(
   await saveTrackingJob(env.TRACKING_STORE!, current);
 
   // WhatsApp review request (approved template only; once per job, even if the email retries).
-  await sendReviewRequestWhatsApp(env, {
-    jobKey: current.token,
-    customerName: current.customerName,
-    mobile: current.customerMobile,
-    tripDate: current.tripDate,
-  });
+  // Not sent to a number that replied STOP (read above, before the claim).
+  if (!whatsAppStopped) {
+    await sendReviewRequestWhatsApp(env, {
+      jobKey: current.token,
+      customerName: current.customerName,
+      mobile: current.customerMobile,
+      tripDate: current.tripDate,
+    });
+  }
 
   const recipient = await resolveReviewRequestRecipient(env.TRACKING_STORE!, current);
   if (!recipient) {
@@ -585,6 +676,52 @@ export async function handleReviewRequestSendRequest(
     );
   }
 
+  // Asked not to get review requests (a stop link, STOP, "No thanks" when booking, your own
+  // do-not-send list) or said they have already left a review. A resend does not override this.
+  let blocked: boolean;
+  // Read once for this request: used for the check here and for the note after sending.
+  let guards: LegacyReviewGuards;
+  try {
+    guards = await legacyReviewGuards(env);
+    blocked = await reviewRequestsBlockedForCustomer(env, flags.email || job.customerEmail, job.customerMobile, guards);
+  } catch {
+    const onPreview = !(env as { REVIEW_SEQUENCES?: unknown }).REVIEW_SEQUENCES;
+    return jsonResponse(
+      {
+        error: onPreview
+          ? "The do-not-send list cannot be checked from the preview server, so nothing was sent. Send it from the live dashboard."
+          : "The do-not-send list could not be checked just now, so nothing was sent. Please try again in a minute.",
+      },
+      503,
+      origin,
+    );
+  }
+  if (blocked) {
+    return jsonResponse(
+      {
+        error:
+          "This customer asked not to get review requests, said they have already left a review, or is on your do-not-send list. Review request not sent.",
+      },
+      400,
+      origin,
+    );
+  }
+  // Completed while the staged review sequence was on: that sequence sends this journey's
+  // requests. From here an email only goes as a deliberate extra copy.
+  if (job.reviewSequenceAt?.trim() && !forceResend) {
+    return jsonResponse(
+      {
+        ok: false,
+        sequenceOwned: true,
+        error:
+          "This journey's review requests are sent by the Google reviews sequence, so nothing was sent from here. See Google reviews in the dashboard for what has gone and what is waiting.",
+        reviewRequest: buildReviewRequestSummary(job),
+      },
+      409,
+      origin,
+    );
+  }
+
   if (reviewSendGuard(job) === "claimed_needs_review" && !forceResend) {
     return jsonResponse(
       {
@@ -689,6 +826,8 @@ export async function handleReviewRequestSendRequest(
   delete current.reviewRequestFailedAt;
   delete current.reviewRequestLastError;
   await saveTrackingJob(env.TRACKING_STORE, current);
+  // Counts towards the customer's review cooldown once the sequence has ever been used. Never throws.
+  await noteManualReviewRequest(env, current, recipient.email, guards);
 
   return jsonResponse(
     {

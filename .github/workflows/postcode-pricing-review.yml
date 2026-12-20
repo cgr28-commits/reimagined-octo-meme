@@ -1,6 +1,7 @@
 name: Postcode pricing review
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'shared/postcode-pricing.ts'
       - 'shared/owner-pricing-config.ts'
@@ -30,6 +31,7 @@ concurrency:
 jobs:
   postcode-review:
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4

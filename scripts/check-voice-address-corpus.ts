@@ -77,13 +77,13 @@ type Case = {
 
 const CASES: Case[] = [
   // ——— Housing developments, misheard street names, postcodes ———
-  { name: "misheard street + town + postcode (live call 14 Dec)", query: "26 Lockdown Manor, Aghalee, BT67 0LU", status: "confirm", say: /^Is that 26 Lockvale Manor, Aghalee\?$/, never: /Manor Court|BT67 0BJ|Lockdown/ },
-  { name: "misheard street + postcode, no town (live call 07:35)", query: "26 Lockdown Manor, BT67 0LU", status: "confirm", say: /^Is that 26 Lockvale Manor, Aghalee\?$/, never: /Manor Court|Moira|BT67 0BJ/ },
-  { name: "misheard street + town, no postcode", query: "26 Lockdown Manor, Aghalee", status: "not_found", never: /Waterford|Cork|Monaghan|Kerry|Dublin/ },
-  { name: "correct street + town", query: "26 Lockvale Manor, Aghalee", status: "confirm", say: /^Is that 26 Lockvale Manor, Aghalee\?$/ },
-  { name: "correct street + postcode", query: "26 Lockvale Manor, BT67 0LU", status: "confirm", say: /^Is that 26 Lockvale Manor, Aghalee\?$/ },
-  { name: "spoken postcode letter by letter", query: "26 Lockvale Manor, B T 6 7, 0 L U", status: "confirm", say: /^Is that 26 Lockvale Manor, Aghalee\?$/ },
-  { name: "full address with postcode", query: "382 Firmount Drive, Antrim BT41 1JJ", status: "confirm", say: /^Is that 382 Firmount Drive, Antrim\?$/ },
+  { name: "misheard street + town + postcode (live call 14 Dec)", query: "26 Brookdown Manor, Aghalee, BT67 9ZZ", status: "confirm", say: /^Is that 26 Brookvale Manor, Aghalee\?$/, never: /Manor Court|BT67 9ZY|Brookdown/ },
+  { name: "misheard street + postcode, no town (live call 07:35)", query: "26 Brookdown Manor, BT67 9ZZ", status: "confirm", say: /^Is that 26 Brookvale Manor, Aghalee\?$/, never: /Manor Court|Moira|BT67 9ZY/ },
+  { name: "misheard street + town, no postcode", query: "26 Brookdown Manor, Aghalee", status: "not_found", never: /Waterford|Cork|Monaghan|Kerry|Dublin/ },
+  { name: "correct street + town", query: "26 Brookvale Manor, Aghalee", status: "confirm", say: /^Is that 26 Brookvale Manor, Aghalee\?$/ },
+  { name: "correct street + postcode", query: "26 Brookvale Manor, BT67 9ZZ", status: "confirm", say: /^Is that 26 Brookvale Manor, Aghalee\?$/ },
+  { name: "spoken postcode letter by letter", query: "26 Brookvale Manor, B T 6 7, 9 Z Z", status: "confirm", say: /^Is that 26 Brookvale Manor, Aghalee\?$/ },
+  { name: "full address with postcode", query: "382 Exampleview Drive, Antrim BT41 1JJ", status: "confirm", say: /^Is that 382 Exampleview Drive, Antrim\?$/ },
   { name: "Park vs Road: a different street is never accepted", query: "14 Ashgrove Park, Glengormley", status: "not_found", never: /Ashgrove Road/ },
   { name: "postcode matches house, others in postcode not read out", query: "9 Church Road, Holywood BT18 9BU", status: "confirm", say: /^Is that 9 Church Road, Holywood\?$/, never: /\b(5|27|22|33|18) Church/ },
   { name: "wrong postcode given: town wins, other postcode never offered", query: "12 Station Road, Moira BT29 4AB", status: "confirm", say: /Station Road, Moira/, never: /Crumlin|BT29 4DA/ },
@@ -121,7 +121,7 @@ const CASES: Case[] = [
   { name: "rural road", query: "12 Ballyrobert Road, Ballyclare", status: "confirm", say: /^Is that 12 Ballyrobert Road, Ballyclare\?$/ },
   { name: "flat number kept", query: "Flat 2, 15 University Street, Belfast", status: "confirm", say: /^Is that Flat 2, 15 University Street, Belfast\?$/, never: /Avenue|University Road|Square/ },
   { name: "University Street, not Avenue / Road / Square", query: "15 University Street, Belfast", status: "confirm", say: /^Is that 15 University Street, Belfast\?$/, never: /Avenue|University Road|Square/ },
-  { name: "postcode without a space", query: "26 Lockvale Manor BT670LU", status: "confirm", say: /^Is that 26 Lockvale Manor, Aghalee\?$/ },
+  { name: "postcode without a space", query: "26 Brookvale Manor BT679ZZ", status: "confirm", say: /^Is that 26 Brookvale Manor, Aghalee\?$/ },
   { name: "postcode that doesn't exist: only the house with no conflicting postcode", query: "9 Church Road, Holywood BT18 9ZZ", status: "confirm", say: /^Is that 9 Church Road, Holywood\?$/, never: /Church (Green|heights|Avenue|Court)/ },
   { name: "Road, not Court", query: "12 Ballynahinch Road, Carryduff", status: "confirm", say: /^Is that 12 Ballynahinch Road, Carryduff\?$/, never: /Court/ },
   { name: "rural road", query: "5 Glenavy Road, Crumlin", status: "confirm", say: /^Is that 5 Glenavy Road, Crumlin\?$/ },
@@ -161,10 +161,10 @@ const CASES: Case[] = [
 
 async function main() {
   // Spoken postcode helper
-  assert.equal(collapseSpokenPostcode("26 Lockvale Manor, B T 6 7, 0 L U"), "26 Lockvale Manor, BT67 0LU");
-  assert.equal(collapseSpokenPostcode("bt67 0 l u"), "BT67 0LU");
+  assert.equal(collapseSpokenPostcode("26 Brookvale Manor, B T 6 7, 9 Z Z"), "26 Brookvale Manor, BT67 9ZZ");
+  assert.equal(collapseSpokenPostcode("bt67 9 z z"), "BT67 9ZZ");
   assert.equal(collapseSpokenPostcode("BT41 1JJ Antrim"), "BT41 1JJ Antrim");
-  assert.equal(parseSpokenAddress("number 26 Lockvale Manor, Aghalee").houseNumber, "26");
+  assert.equal(parseSpokenAddress("number 26 Brookvale Manor, Aghalee").houseNumber, "26");
   assert.equal(parseSpokenAddress("27 St Stephen's Green, Dublin 2, D02 K224").code?.kind, "eircode");
 
   setVoiceAddressSuggestionSourceForTests(async (q) => suggestionsFor(q));

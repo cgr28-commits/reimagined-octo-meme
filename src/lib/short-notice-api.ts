@@ -128,6 +128,7 @@ export type BookingSettings = {
   /** When short-notice approvals start each morning, "HH:MM" (default "07:00"). */
   ownerMorningStartTime?: string;
   /** Messages after a completed journey. Tips default off; Google reviews default on; delay defaults to 2 hours. */
+  returnOffersEnabledSince?: string | null;
   postJourneyRequests?: {
     tipRequestsEnabled: boolean;
     googleReviewRequestsEnabled: boolean;
@@ -933,4 +934,18 @@ export async function updateSaveQuoteSettings(ownerKey: string, saveQuote: SaveQ
   const payload = await parseJson(response);
   if (!response.ok) throw new Error(String(payload.error || "Could not save settings"));
   return payload.settings as BookingSettings;
+}
+
+export async function setReturnOfferEmails(ownerKey: string, enabled: boolean): Promise<BookingSettings> {
+  const response = await fetch(`${WORKER_BASE}/owner/booking-settings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Owner-Key": ownerKey.trim() },
+    body: JSON.stringify({ action: "set-return-offer-emails", enabled }),
+  });
+  const payload = await parseJson(response);
+  const saved = payload.settings as BookingSettings | undefined;
+  if (!response.ok || !saved || Boolean(saved.returnOffersEnabledSince) !== enabled) {
+    throw new Error("Could not confirm the return offer setting. Refresh to check.");
+  }
+  return saved;
 }

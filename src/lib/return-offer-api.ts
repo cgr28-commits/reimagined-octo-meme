@@ -3,8 +3,10 @@ import type { ReturnOfferPublicSnapshot } from "../../shared/return-offer";
 
 const WORKER_BASE = resolveWorkerBaseUrl();
 
+export type ReturnOfferDetails = ReturnOfferPublicSnapshot & { firstName?: string };
+
 export type ReturnOfferLookupResult =
-  | { ok: true; quote: ReturnOfferPublicSnapshot }
+  | { ok: true; quote: ReturnOfferDetails }
   | { ok: false; error: string; reason?: string };
 
 export async function fetchReturnOfferByToken(
@@ -18,10 +20,11 @@ export async function fetchReturnOfferByToken(
   url.searchParams.set("t", trimmed);
   const response = await fetch(url.toString(), {
     method: "GET",
+    cache: "no-store",
     headers: { Accept: "application/json" },
   });
   const payload = (await response.json().catch(() => null)) as
-    | { ok?: boolean; quote?: ReturnOfferPublicSnapshot; error?: string; reason?: string }
+    | { ok?: boolean; quote?: ReturnOfferDetails; error?: string; reason?: string }
     | null;
   if (!response.ok || !payload?.ok || !payload.quote) {
     return {

@@ -50,7 +50,7 @@ export default function OwnerAmendmentTestPanel({ ownerKey }: OwnerAmendmentTest
       <h2 className="text-base font-semibold">Same-fare amendment test</h2>
       <p className="mt-1 text-sm text-white/60">
         Preview/test only. Creates a fully-paid Five Corners → BFS fixture at the live website
-        fare — no SumUp / no card charge. Does not change MAT-3817 or pricing.
+        fare — no SumUp / no card charge. Does not change the payment-difference test booking or pricing.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <button

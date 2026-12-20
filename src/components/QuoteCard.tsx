@@ -10,6 +10,7 @@ import { saveQuote, type SaveQuoteResult } from "@/lib/saved-quote-api";
 
 import { formatMeetGreetGbp, meetGreetFeeGbp, MEET_GREET_CHECKOUT_BENEFITS, normaliseMeetGreetAirport, standardPickupExplanation } from "../../shared/meet-greet";
 import { airportVisitKey, listTerminalAccessVisits, type TerminalAccessChoices } from "../../shared/meet-greet";
+import { listQuoteAirportVisits, quoteConfidenceInclusionLines, quoteWaitingLines } from "../../shared/quote-confidence-inclusions";
 import TerminalAccessOptions from "@/components/TerminalAccessOptions";
 
 
@@ -27,6 +28,8 @@ import {
 } from "../../shared/quote-display-gate";
 import BookingTermsConsent from "@/components/BookingTermsConsent";
 import MarketingOptIn from "@/components/MarketingOptIn";
+import ReviewRequestNotice from "@/components/ReviewRequestNotice";
+import { noteReviewNotice, reviewNoticeFields } from "@/lib/review-link-api";
 import { HEARD_ABOUT_OPTIONS } from "../../shared/heard-about";
 import {
   BookingErrorHelpCluster,
@@ -268,6 +271,7 @@ import QuoteResultShowcase, {
 import QuoteVehicleCategories from "@/components/QuoteVehicleCategories";
 import { useMobileDesign2 } from "@/lib/use-mobile-design2";
 import { useMobileDesign3 } from "@/lib/use-mobile-design3";
+import { useDesktopWide } from "@/lib/use-desktop-wide";
 import QuoteCheckoutSummary from "@/components/QuoteCheckoutSummary";
 import FestivePricingNotice from "@/components/FestivePricingNotice";
 import { holidayPricingNotices } from "@/lib/festive-pricing-notice";
@@ -1083,6 +1087,7 @@ function QuoteCard({
   // then journey type, date and time on the Vehicle step before any price is shown.
   const mobileDesign2 = useMobileDesign2();
   const mobileDesign3 = useMobileDesign3();
+  const desktopWide = useDesktopWide();
   const design2Home = mobileDesign2 && presentation === "homepage";
   // A venue collection needs a schedule to distinguish event dates, even with time premiums off.
   const [scheduleUpFrontPreview, setScheduleUpFrontPreview] = useState<boolean | null>(null);
@@ -2460,6 +2465,22 @@ function QuoteCard({
     (suitcases !== 5 || homepageCapacityConfirmed);
 
   const tripDetailsReady = hasQuoteRoute && isScheduleComplete;
+
+  /**
+   * 5% return offer on the homepage-style quote (phones/tablets): hide the address boxes only when both
+   * places are confirmed and complete. An offer can arrive without confirmed places (address lookup
+   * unavailable) or without a house number; then the boxes stay so the customer can fix them and see why.
+   */
+  const lockReturnOfferAddresses =
+    Boolean(returnOfferToken) &&
+    isQuoteReadyPlace(pickupPlace) &&
+    isQuoteReadyPlace(dropoffPlace) &&
+    addressTextMatchesPlace(pickupAddress, pickupPlace) &&
+    addressTextMatchesPlace(dropoffAddress, dropoffPlace) &&
+    !isIncompletePickupAddress &&
+    !isIncompleteDropoffAddress &&
+    !pickupPlaceError &&
+    !dropoffPlaceError;
 
   function syncScheduleFieldsFromInputs() {
     const nextDate = tripDateInputRef.current?.value?.trim() || "";
@@ -4900,6 +4921,7 @@ function QuoteCard({
       termsVersion: TERMS_LAST_UPDATED,
       cancellationPolicyVersion: CANCELLATION_POLICY_VERSION,
       ...buildMarketingOptInFields(marketingOptIn),
+      ...reviewNoticeFields(),
       ...(heardAbout ? { heardAbout } : {}),
     };
   }
@@ -5472,6 +5494,8 @@ function QuoteCard({
       setPaymentError(blockers[0]);
       return;
     }
+    // Review line (off unless built in and switched on by the owner): note what the customer saw. Never blocks.
+    noteReviewNotice(bookingDetails.customerEmail, bookingDetails.mobileNumber);
 
     // Persist draft + pending payment, then open SumUp. Mobile stays same-tab;
     // desktop shows the payment-ready panel and opens SumUp from Continue.
@@ -6195,6 +6219,7 @@ function QuoteCard({
     });
 
     const details = buildConfirmedBookingDetails();
+    noteReviewNotice(details.customerEmail, details.mobileNumber);
     const isMobile = isMobileDevice ?? detectMobileDevice();
     setSubmitted(true);
     setSubmitError("");
@@ -7329,7 +7354,8 @@ function QuoteCard({
         return <TerminalAccessOptions key={`${leg.leg}-${leg.airportCode}-${leg.service}`}
           leg={leg.leg} airportCode={leg.airportCode} service={leg.service}
           choice={included ? "meet-greet" : choice} onChange={change}
-          freeAvailable={true} meetGreetIncluded={included}
+          freeAvailable={publicPricing.terminalAccess.alwaysIncluded !== true} meetGreetIncluded={included}
+          terminalIncluded={publicPricing.terminalAccess.alwaysIncluded === true}
           terminalFee={leg.airportCode === "BFS" ? publicPricing.terminalAccess.bfsGbp : publicPricing.terminalAccess.bhdGbp}
           meetGreetFee={leg.airportCode === "BFS" ? publicPricing.meetGreet.bfsGbp : publicPricing.meetGreet.bhdGbp}
           meetGreetOfferedEarlier={leg.service === "pick-up" && offeredAtVehicleStep(airportVisitKey(leg))}
@@ -8401,6 +8427,7 @@ function QuoteCard({
           {isTooSoonCheckout ? null : (
           <MarketingOptIn checked={marketingOptIn} onCheckedChange={setMarketingOptIn} />
           )}
+          {isTooSoonCheckout ? null : <ReviewRequestNotice />}
 
           {ownerClosed ? (
             <div id="owner-no-availability-blocked">
@@ -9202,7 +9229,7 @@ function QuoteCard({
       [fare.returnJourney ? `${vehicleName} fare, both journeys` : `${vehicleName} fare`, formatQuote(vehicleFare)],
       ...(specialSaving > 0 ? [["Special price saving", `−${formatQuote(specialSaving)}`] as [string, string]] : []),
       ...(returnSaving > 0 ? [["Return discount", `−${formatQuote(returnSaving)}`] as [string, string]] : []),
-      ...(offerSaving > 0 ? [[`Return saving (${fare.returnOfferDiscountPercentLabel})`, `−${formatQuote(offerSaving)}`] as [string, string]] : []),
+      ...(offerSaving > 0 ? [["Return journey saving", `−${formatQuote(offerSaving)}`] as [string, string]] : []),
       ...(promoSaving > 0 && fare.promoCode ? [[`Promo code (${fare.promoCode})`, `−${formatQuote(promoSaving)}`] as [string, string]] : []),
       ...(fixed > 0 ? [["Airport charges", `+${formatQuote(fixed)}`] as [string, string]] : []),
       ...(access > 0 ? [["Airport access", `+${formatQuote(access)}`] as [string, string]] : []),
@@ -9420,15 +9447,21 @@ function QuoteCard({
     if (presentation !== "homepage") return null;
     const requestOnly = vehicleNeedsPersonalQuote(quoteVehicle) || isEnquiryOnly;
     const airportPickup = checkoutTimeLabel("outbound") !== "Pickup time";
+    if (requestOnly && desktopWide) return null;
     return (
       <ul className="hidden" data-results-included>
         {requestOnly ? null : <li>Fixed price, confirmed before you pay</li>}
-        <li>
-          {airportPickup
-            ? "Up to 60 minutes’ complimentary waiting from your flight’s actual landing time"
-            : "Up to 10 minutes’ complimentary waiting at pickup"}
-        </li>
-        <li>Free cancellation up to 24 hours before pickup</li>
+        {/* Owner, 19 Dec 2026: waiting time and free cancellation are in Book with confidence. */}
+        {desktopWide ? null : (
+          <>
+            <li>
+              {airportPickup
+                ? "Up to 60 minutes’ complimentary waiting from your flight’s actual landing time"
+                : "Up to 10 minutes’ complimentary waiting at pickup"}
+            </li>
+            <li>Free cancellation up to 24 hours before pickup</li>
+          </>
+        )}
       </ul>
     );
   }
@@ -9550,8 +9583,24 @@ function QuoteCard({
     return typeof total === "number" && Number.isFinite(total) ? total : null;
   }
 
+  /** Design 3 (?mobile=d3) only, shown by its stylesheet: what the fare includes, with the
+   *  waiting time that applies to this pickup. */
+  function renderD3IncludedList() {
+    if (!design2Home) return null;
+    return (
+      <ul className="hidden" data-d3-included>
+        <li>
+          {isFromAirport
+            ? "Up to 60 minutes’ free waiting from your flight’s landing time"
+            : "10 minutes’ complimentary waiting at pickup"}
+        </li>
+        <li>Free cancellation up to 24 hours before pickup</li>
+      </ul>
+    );
+  }
+
   /** Date-specific booking message — only with a real instant price for the chosen vehicle. */
-  function renderSeasonalBookingMessage() {
+  function renderSeasonalBookingMessage(options: { hideFreeCancellation?: boolean } = {}) {
     // Demand level depends only on the journey date, so this must not depend on the selected vehicle's
     // price state (pending/updating/personal quote): the card sits above the vehicle heading, and
     // mounting/unmounting it while a fare reprices would shift the vehicle choices below it.
@@ -9563,6 +9612,7 @@ function QuoteCard({
         pickup={pickupAddress}
         dropoff={dropoffAddress}
         needsApproval={isAvailabilityRequest}
+        hideFreeCancellation={options.hideFreeCancellation}
       />
     );
   }
@@ -9571,10 +9621,14 @@ function QuoteCard({
     if (passengers == null || suitcases == null) {
       return null;
     }
+    // Homepage quote (owner, 19 Dec 2026): Book with confidence (waiting time, terminal / tolls
+    // lines) and expected demand sit straight under the vehicle the system picked, with free
+    // cancellation mentioned once. Phones and tablets (Design 3, below 1200px) and desktop (1200px+).
+    const benefitsUnderSelected = presentation === "homepage" && ((design2Home && mobileDesign3) || desktopWide);
     return (
       <>
       {renderEmptyRunNotice()}
-      {renderSeasonalBookingMessage()}
+      {benefitsUnderSelected ? null : renderSeasonalBookingMessage()}
       <QuoteVehicleCategories
         passengers={passengers}
         suitcases={suitcases}
@@ -9592,6 +9646,29 @@ function QuoteCard({
         // Phones and tablets (below 1200px, homepage): the holiday notice directly under the selected
         // vehicle card and its price. Only the selected card renders it, so it shows once. Desktop keeps
         // it in the result panel under the total (holidayNote), so there is no second copy.
+        // Phones, tablets and desktop homepage quote (owner, 19 Dec 2026).
+        confidenceInclusions={benefitsUnderSelected ? quoteConfidenceInclusionLines({
+          visits: listQuoteAirportVisits({ airportCode: effectiveAirportCode || null, fromAirport: isFromAirport,
+            returnJourney, isAirportToAirport: isAirportToAirportJourney, pickupAirportCode, dropoffAirportCode }),
+          belfastTerminalAlwaysIncluded: publicPricing.terminalAccess.alwaysIncluded === true,
+          executive: isExecutiveVehicle(quoteVehicle),
+          // No price shown yet (personal quote, hand-priced or enquiry-only journey): claim nothing.
+          requestOnly: isVehiclePersonalQuote || Boolean(appliedPersonalQuote) || isManualQuoteJourney ||
+            pricingConfirmationRequired || isEnquiryOnly,
+          tollsGbp: Number(currentServerFareParts?.dublinTollsGbp ?? liveQuote?.dublinTollsGbp ?? 0) || 0,
+        }) : []}
+        benefitsUnderSelected={benefitsUnderSelected}
+        benefitsAnchorVehicle={selectVehicleForParty(passengers, suitcases)}
+        // All sizes (owner, 19 Dec 2026): the waiting time moves into Book with confidence, which already
+        // says 100% refund 24+ hours before pickup, so the separate included list and the demand box's
+        // free-cancellation line are not shown there.
+        confidenceWaiting={benefitsUnderSelected ? quoteWaitingLines({
+          visits: listQuoteAirportVisits({ airportCode: effectiveAirportCode || null, fromAirport: isFromAirport,
+            returnJourney, isAirportToAirport: isAirportToAirportJourney, pickupAirportCode, dropoffAirportCode }),
+          returnJourney,
+          isAirportToAirport: isAirportToAirportJourney,
+        }) : []}
+        benefitsAfter={benefitsUnderSelected ? renderSeasonalBookingMessage({ hideFreeCancellation: true }) : null}
         selectedFooter={
           design2Home && liveQuote && !isVehiclePersonalQuote && !appliedPersonalQuote && testChargeAmount === null &&
           !authoritativeQuoteFailed && holidayPricingNotices({ outboundDate: tripDate, returnJourney, returnDate }).length ? (
@@ -10174,6 +10251,8 @@ function QuoteCard({
         >
           {quoteStep >= 2
             ? "COMPLETE YOUR BOOKING"
+            : returnOfferToken
+              ? "Get Your Fixed Quote"
             : presentation === "homepage"
               ? design2Home
                 ? initialAirportCode && /^(BFS|BHD|DUB|LDY)$/.test(initialAirportCode)
@@ -10500,6 +10579,8 @@ function QuoteCard({
                 onQuickPickAirport={applyHomepageQuickPick}
                 formResetKey={formResetKey}
                 journeyMode={journeyMode === "return" ? "return" : "one-way"}
+                lockedJourney={Boolean(returnOfferToken)}
+                lockedAddresses={lockReturnOfferAddresses}
                 onJourneyModeChange={(value) => {
                   if (returnOfferToken) return;
                   markQuoteFunnelStarted();
@@ -10833,18 +10914,7 @@ function QuoteCard({
                       <PromoQuoteBanner config={promoConfig} className="mt-3" />
                     ) : null}
                     {renderDesktopMeetGreetUpgrades()}
-                    {design2Home ? (
-                      /* Design 3 (?mobile=d3) only, shown by its stylesheet: what the fare includes,
-                         with the waiting time that applies to this pickup. */
-                      <ul className="hidden" data-d3-included>
-                        <li>
-                          {isFromAirport
-                            ? "Up to 60 minutes’ free waiting from your flight’s landing time"
-                            : "10 minutes’ complimentary waiting at pickup"}
-                        </li>
-                        <li>Free cancellation up to 24 hours before pickup</li>
-                      </ul>
-                    ) : null}
+                    {design2Home && !mobileDesign3 ? renderD3IncludedList() : null}
                     {presentation === "homepage" && returnJourney && openWebsiteFareBreakdown ? (
                       <div className="hidden rounded-xl border border-white/15 bg-white/5 px-3 py-2.5 md:block" data-homepage-return-breakdown-desktop>
                         <PromotionalPriceBreakdown
@@ -10890,6 +10960,7 @@ function QuoteCard({
                             {renderStep1BookButton({ instantTransferLabel: true })}
                             {mobileDesign3 &&
                             liveQuote &&
+                            !returnOfferToken &&
                             !isVehiclePersonalQuote &&
                             !appliedPersonalQuote &&
                             saveQuoteSettings.enabled &&

@@ -91,7 +91,7 @@ async function main() {
       expiresAt: "2026-12-01T10:00:00.000Z",
       discountRate: 0.1,
       minimumVehicleFareGbp: 100,
-      name: "jill matchett",
+      name: "casey example",
       hasExcludedDates: true,
       unsubscribeUrl: "https://www.myairporttaxini.co.uk/unsubscribe/?t=abc",
     });
@@ -99,7 +99,7 @@ async function main() {
     for (const part of [m.text, m.html]) {
       assert.ok(part.includes("MATNI-7KQ4-X9PR"));
       assert.ok(part.includes("1 December 2026"), "expiry date shown");
-      assert.ok(part.includes("Hi Jill,"));
+      assert.ok(part.includes("Hi Casey,"));
       assert.ok(part.includes("unsubscribe/?t=abc"));
       assert.ok(part.includes("Minimum eligible vehicle fare £100"));
       assert.ok(part.includes("peak travel dates are excluded"));
@@ -144,7 +144,7 @@ async function main() {
     ...extra,
   });
   const bookings = [
-    booking("MAT-1", "Jill Matchett", "jill@example.com"),
+    booking("MAT-1", "Casey Example", "jill@example.com"),
     booking("MAT-2", "Ron Marsh", "ron@example.com"),
     booking("MAT-3", "Faith Miller", "faith@example.com", { operationalStatus: "cancelled" }),
     booking("MAT-4", "colin rice", "bookings@myairporttaxini.co.uk"),
@@ -275,7 +275,7 @@ async function main() {
       assert.equal(row.marketing_opt_in, 0, "a thank-you offer is not a marketing opt-in");
       const jillMail = sent.find((m) => JSON.stringify(m.to).includes("jill@example.com"))!;
       assert.ok(jillMail.text.includes(jillCode));
-      assert.ok(jillMail.text.includes("Hi Jill,"));
+      assert.ok(jillMail.text.includes("Hi Casey,"));
       assert.match(jillMail.text, /unsubscribe\/\?t=[a-f0-9]{36}/);
       sent.length = 0;
     });

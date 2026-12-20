@@ -85,6 +85,7 @@ import {
   type BookingSettings,
   updateDepositCashSettings,
   updateCardBalanceDepositSettings,
+  updateReturnOfferEmails,
   updatePostJourneyRequestSettings,
   updateMinimumBookingNoticeHours,
   updateMinibusMinimumBookingNoticeHours,
@@ -2527,6 +2528,10 @@ export async function handleOwnerSaveBookingSettings(
         env.TRACKING_STORE,
         body.cardBalanceDeposit ?? body,
       );
+      return { ok: true, settings: bookingSettingsPublicView(settings) };
+    }
+    if (action === "set-return-offer-emails") {
+      const settings = await updateReturnOfferEmails(env.TRACKING_STORE, body.enabled);
       return { ok: true, settings: bookingSettingsPublicView(settings) };
     }
     if (action === "set-post-journey-requests") {

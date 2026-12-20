@@ -7,6 +7,8 @@ import { emailAddressProblem } from "../../../shared/email-typo";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import BookingTermsConsent from "@/components/BookingTermsConsent";
+import ReviewRequestNotice from "@/components/ReviewRequestNotice";
+import { noteReviewNotice, reviewNoticeFields } from "@/lib/review-link-api";
 import { CustomerSmartAvailabilityBlocked } from "@/components/CustomerSmartAvailabilityBlocked";
 import { OwnerNoAvailabilityBlocked } from "@/components/OwnerNoAvailabilityBlocked";
 import { isCustomerSmartAvailabilityBlockMessage } from "@/lib/customer-smart-availability-client";
@@ -267,6 +269,8 @@ function BookQuoteInner() {
       fromAirport: journey.fromAirport,
       returnJourney: journey.returnJourney,
       selected: expressDropOffSelected,
+      // Amounts stored on the quote from the owner dashboard (same as checkout charges).
+      feesGbp: journey.terminalAccessFeesGbp,
     });
   }, [journey, expressDropOffSelected]);
 
@@ -449,6 +453,8 @@ function BookQuoteInner() {
       return;
     }
 
+    // Review line (owner approval 19 Dec 2026): note what the customer saw. Never blocks the booking.
+    noteReviewNotice(customerEmail, mobileNumber);
     setPaying(true);
     try {
       const returnToken = createPaymentReturnToken();
@@ -456,7 +462,8 @@ function BookQuoteInner() {
         amount: displayPricing.totalGbp,
         description: `My Airport Taxi NI booking`,
         redirectUrl: buildPaymentRedirectUrl(returnToken),
-        booking,
+        // The review line's choice goes with the booking (see reviewNoticeFields).
+        booking: { ...booking, ...reviewNoticeFields() },
         quickQuoteId: quote.id,
         standardWebsiteAmount: displayPricing.transferFareGbp,
         expressDropOffSelected: expressSelection.eligible
@@ -603,6 +610,7 @@ function BookQuoteInner() {
                 expressSelection.airportCode,
                 expressDropOffSelected,
                 expressSelection.service ?? "drop-off",
+                expressSelection.legs[0]?.feeIfSelectedGbp,
               )}
             </p>
           </div>
@@ -629,6 +637,7 @@ function BookQuoteInner() {
           editing={expressEditing}
           onEditingChange={setExpressEditing}
           airportCode={expressSelection.airportCode}
+          feeGbp={expressSelection.legs[0]?.feeIfSelectedGbp}
           service={expressSelection.service ?? "drop-off"}
           allowFreeAlternative={expressOptional}
           selected={expressDropOffSelected}
@@ -856,6 +865,7 @@ function BookQuoteInner() {
           error={!termsAccepted && error.includes("Terms") ? error : undefined}
         />
         )}
+        {isTooSoonPickup ? null : <ReviewRequestNotice />}
       </div>
 
       {isOwnerNoAvailabilityMessage(error) ? (

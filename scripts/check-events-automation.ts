@@ -8,10 +8,12 @@ import { readFileSync } from "node:fs";
 import { applyBelfastEventAction, toBelfastEventPublic, todayInLondon, type BelfastEventRecord } from "../shared/belfast-events";
 import { publishedVenuePickup } from "../shared/event-venue-pickups";
 import {
+  DEFAULT_EVENTS_FEED_API_URL,
   DEFAULT_EVENTS_FEED_URL,
   addDays,
   applyPlannedUpdate,
   buildChangePlan,
+  titleContains,
   dedupeCandidates,
   isOfficialSourceUrl,
   normaliseAutomationSettings,
@@ -99,6 +101,33 @@ async function main() {
     const toml = readFileSync("workers/addresses/wrangler.toml", "utf8");
     assert.match(toml, /crons = \["\*\/5 \* \* \* \*", "30 \* \* \* \*"\]/, "existing cron triggers only");
     assert.equal(DEFAULT_EVENTS_FEED_URL, "https://raw.githubusercontent.com/cgr28-commits/reimagined-octo-meme/events-feed/events-feed/latest.json");
+  });
+  await test("feed location: raw file by default; GitHub's API with the read-only token (works when the repo is private)", async () => {
+    assert.equal(DEFAULT_EVENTS_FEED_API_URL, "https://api.github.com/repos/cgr28-commits/reimagined-octo-meme/contents/events-feed/latest.json?ref=events-feed");
+    const seen: Array<{ url: string; auth: string | null; accept: string | null }> = [];
+    const spy = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const h = new Headers(init?.headers);
+      seen.push({ url: String(input), auth: h.get("authorization"), accept: h.get("accept") });
+      return new Response("Not Found", { status: 404 });
+    }) as typeof fetch;
+    const store = new Map<string, string>();
+    const kv = { get: async (k: string) => store.get(k) ?? null, put: async (k: string, v: string) => void store.set(k, v), delete: async (k: string) => void store.delete(k), list: async () => ({ keys: [], list_complete: true }) };
+    const run = (extra: Record<string, string>) => runEventsAutomationTick({ TRACKING_STORE: kv, EVENTS_AUTOMATION: "1", ...extra } as never, NOW, { fetch: spy, sendEmail: async () => true });
+    await run({});
+    const first = seen.find((s) => s.url.includes("latest.json"))!;
+    assert.ok(first.url.startsWith(DEFAULT_EVENTS_FEED_URL), "no token: the public raw file, as before");
+    assert.equal(first.auth, null, "no token sent anywhere");
+    seen.length = 0;
+    await run({ EVENTS_FEED_TOKEN: "ghp_fictionalTEST" });
+    const viaApi = seen.find((s) => s.url.includes("latest.json"))!;
+    assert.ok(viaApi.url.startsWith(DEFAULT_EVENTS_FEED_API_URL), "token: GitHub's contents API");
+    assert.equal(viaApi.auth, "Bearer ghp_fictionalTEST");
+    assert.equal(viaApi.accept, "application/vnd.github.raw+json", "the API returns the file itself");
+    seen.length = 0;
+    await run({ EVENTS_FEED_TOKEN: "ghp_fictionalTEST", EVENTS_FEED_URL: "https://feeds.example.com/latest.json" });
+    const other = seen.find((s) => s.url.includes("latest.json"))!;
+    assert.ok(other.url.startsWith("https://feeds.example.com/"), "an override is still honoured");
+    assert.equal(other.auth, null, "the token never goes to a host other than api.github.com");
   });
   await test("feed: schema, age and runId are checked", () => {
     const base = { schema: 1, generatedAt: NOW.toISOString(), runId: "2026-12-07", events: [] };
@@ -586,6 +615,34 @@ async function main() {
   });
   await test("check now is refused while the production switch is off", async () => {
     assert.equal((await call("POST", { action: "check-now" }, "owner-key-123", { ...(env as object), EVENTS_AUTOMATION: undefined })).status, 409);
+  });
+
+  console.log("=== Owner safeguards, 19 Dec 2026 ===");
+  await test("never publishes an expired event: today only with a start time at least an hour away", () => {
+    // NOW is 06:02 London. d(0) is today.
+    const today = d(0);
+    assert.equal(buildChangePlan([], [verified({ dates: [today], startTime: undefined })], opts).filter((p) => p.kind === "create").length, 0, "no start time → not published today");
+    assert.equal(buildChangePlan([], [verified({ dates: [today], startTime: "06:30" })], opts).filter((p) => p.kind === "create").length, 0, "less than an hour away → not published");
+    assert.equal(buildChangePlan([], [verified({ dates: [today], startTime: "19:30" })], opts).filter((p) => p.kind === "create").length, 1, "this evening → published");
+    assert.equal(buildChangePlan([], [verified({ dates: [d(-1)] })], opts).length, 0, "yesterday → never");
+    assert.equal(buildChangePlan([], [verified({ dates: [d(4)], startTime: undefined })], opts).filter((p) => p.kind === "create").length, 1, "future without a time → published");
+  });
+  await test("duplicates under another spelling or venue name go to owner review, never a second listing", () => {
+    const listed = ownerRecord({ id: "two-door", title: "Two Door Cinema Club", category: "concert", venueId: "other", venueName: "SSE Arena Belfast", date: d(4) });
+    const v = verified({ title: "Two Door Cinema Club: UK Tour 2027", category: "concert", venueId: "the-o2-belfast", venueName: "The O2 Belfast", officialUrl: "https://www.theo2belfast.com/events/two-door" });
+    const plan = buildChangePlan([listed], [v], opts);
+    assert.equal(plan.filter((p) => p.kind === "create").length, 0);
+    assert.equal(plan.filter((p) => p.kind === "owner-review").length, 1);
+    assert.equal(titleContains("Live", "Live at the Waterfront"), false, "one word alone never matches");
+  });
+  await test("the dashboard switch stops publishing at once, including an update already running", async () => {
+    const { kv: store, store: kv } = memoryKv();
+    store.set("evauto:settings", JSON.stringify({ enabled: false, horizonDays: 56 }));
+    store.set("evauto:run", JSON.stringify({ id: "r1", trigger: "feed", feedRunId: "f1", feedGeneratedAt: NOW.toISOString(), startedAt: NOW.toISOString(), step: "apply", errors: [] }));
+    const before = [...store.keys()].filter((k) => k.startsWith("bevt:")).length;
+    assert.equal(await runEventsAutomationTick({ TRACKING_STORE: kv, EVENTS_AUTOMATION: "1" } as never, NOW, { fetch: (async () => { throw new Error("no fetch while off"); }) as typeof fetch, sendEmail: async () => true }), "stopped");
+    assert.equal([...store.keys()].filter((k) => k.startsWith("bevt:")).length, before, "no event written");
+    assert.equal(await runEventsAutomationTick({ TRACKING_STORE: kv, EVENTS_AUTOMATION: "1" } as never, NOW, { fetch: (async () => { throw new Error("no fetch while off"); }) as typeof fetch, sendEmail: async () => true }), "switched-off");
   });
 
   console.log(`\nAll events automation checks passed (${passed}).`);

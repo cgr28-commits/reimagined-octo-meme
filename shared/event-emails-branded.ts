@@ -74,7 +74,8 @@ export function buildEventQuotationBrandedEmail(record: BespokeQuoteRecord, quot
       both
         ? `Thank you for your request. We can offer both journeys for ${amount} in total. One payment covers both.`
         : `Thank you for your request. We can offer this journey for ${amount}.`,
-      ...(message ? [message] : []),
+      // The owner's blank lines start a new paragraph, as he typed them (18 Dec 2026).
+      ...(message ? message.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean) : []),
       `This quotation is valid until ${expires}.`,
     ],
     journeys: { title: both ? "Your journeys" : "Your journey", items: journeys },

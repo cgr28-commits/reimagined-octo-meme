@@ -1,6 +1,7 @@
 name: Long-distance pricing review
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - 'src/lib/long-distance-pricing.ts'
       - 'src/components/OwnerPricingPanel.tsx'
@@ -16,6 +17,7 @@ concurrency:
 jobs:
   pricing-review:
     runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4

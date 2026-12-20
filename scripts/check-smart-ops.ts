@@ -1571,9 +1571,9 @@ console.log("\n=== Add unavailable time: tomorrow 00:00–10:00 one-off ===");
 console.log("\n=== Geographical positioning: City Centre → Larne after 05:45 ===");
 {
   assert.equal(labelsLikelySamePlace("Belfast", "George Best Belfast City Airport"), false);
-  assert.equal(labelsLikelySamePlace("Belfast City Centre", "12 Wyncairn Gardens, Larne"), false);
+  assert.equal(labelsLikelySamePlace("Belfast City Centre", "12 Example Gardens, Larne"), false);
   const cityCentre = coordsFromPlaceLabel("Belfast City Centre");
-  const larnePlace = coordsFromPlaceLabel("12 Wyncairn Gardens, Larne");
+  const larnePlace = coordsFromPlaceLabel("12 Example Gardens, Larne");
   assert.ok(cityCentre);
   assert.ok(larnePlace);
   assert.ok(Math.abs(cityCentre.lat - BELFAST.lat) < 0.02);
@@ -1581,14 +1581,14 @@ console.log("\n=== Geographical positioning: City Centre → Larne after 05:45 =
 
   const cityToLarne = repositionMinutes(BELFAST, LARNE, {
     fromLabel: "Belfast City Centre",
-    toLabel: "12 Wyncairn Gardens, Larne",
+    toLabel: "12 Example Gardens, Larne",
   });
   assert.ok(cityToLarne > 30, `City→Larne should be a real drive, got ${cityToLarne}`);
   assert.notEqual(cityToLarne, 0);
 
   const larneAt0700: SmartOccupiedJob = {
     id: "JOB-LARNE-0700",
-    pickupLabel: "12 Wyncairn Gardens, Larne",
+    pickupLabel: "12 Example Gardens, Larne",
     dropoffLabel: "George Best Belfast City Airport",
     pickup: LARNE,
     dropoff: BHD,
@@ -1621,7 +1621,7 @@ console.log("\n=== Geographical positioning: City Centre → Larne after 05:45 =
   );
   assert.equal(proposed0545.diagnostics.positioningMinutes, cityToLarne);
   assert.equal(proposed0545.diagnostics.positioningFromLabel, "Belfast City Centre");
-  assert.equal(proposed0545.diagnostics.positioningToLabel, "12 Wyncairn Gardens, Larne");
+  assert.equal(proposed0545.diagnostics.positioningToLabel, "12 Example Gardens, Larne");
   assert.equal(proposed0545.diagnostics.positioningCoordsKnown, true);
   assert.ok(proposed0545.diagnostics.positioningMinutes !== 0);
 
@@ -1711,11 +1711,11 @@ console.log("\n=== Geographical positioning: previous booking destination → pr
   };
   const cityToLarne = repositionMinutes(BELFAST, LARNE, {
     fromLabel: "Belfast City Centre",
-    toLabel: "12 Wyncairn Gardens, Larne",
+    toLabel: "12 Example Gardens, Larne",
   });
   const proposed0700 = evaluateSmartAvailability({
     requested: {
-      pickupLabel: "12 Wyncairn Gardens, Larne",
+      pickupLabel: "12 Example Gardens, Larne",
       dropoffLabel: "George Best Belfast City Airport",
       pickup: LARNE,
       dropoff: BHD,
@@ -1733,7 +1733,7 @@ console.log("\n=== Geographical positioning: previous booking destination → pr
   assert.equal(proposed0700.diagnostics.previousPositioningMinutes, cityToLarne);
   assert.equal(proposed0700.diagnostics.positioningMinutes, cityToLarne);
   assert.equal(proposed0700.diagnostics.positioningFromLabel, "Belfast City Centre");
-  assert.equal(proposed0700.diagnostics.positioningToLabel, "12 Wyncairn Gardens, Larne");
+  assert.equal(proposed0700.diagnostics.positioningToLabel, "12 Example Gardens, Larne");
   assert.equal(proposed0700.available, false);
   console.log("OK  previous-booking City→Larne positioning");
 }
@@ -1746,20 +1746,20 @@ console.log("\n=== Live 05:45 case: airport code must not move Larne onto BHD ==
   });
   const cityToLarne = repositionMinutes(BELFAST, LARNE, {
     fromLabel: "Belfast City Centre",
-    toLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+    toLabel: "12 Example Gardens, Larne BT40 2AA",
   });
   assert.ok(cityToBhd > 0 && cityToBhd < 25, `City→BHD should be the short ~14 min hop, got ${cityToBhd}`);
   assert.ok(cityToLarne >= 40, `City→Larne must stay a real drive, got ${cityToLarne}`);
   assert.notEqual(cityToLarne, cityToBhd);
 
-  assert.equal(coordsFromAirportHint("12 Wyncairn Gardens, Larne BT40 2EB", "BHD"), null);
-  const recovered = resolveSmartOpsPoint(BHD, "12 Wyncairn Gardens, Larne BT40 2EB", "BHD");
+  assert.equal(coordsFromAirportHint("12 Example Gardens, Larne BT40 2AA", "BHD"), null);
+  const recovered = resolveSmartOpsPoint(BHD, "12 Example Gardens, Larne BT40 2AA", "BHD");
   assert.ok(recovered);
   assert.ok(Math.abs(recovered.lat - LARNE.lat) < 0.02);
 
   const fromPaid = occupiedJobsFromPaidBooking({
     id: "JOB-LARNE-0700-LIVE",
-    pickupLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+    pickupLabel: "12 Example Gardens, Larne BT40 2AA",
     dropoffLabel: "George Best Belfast City Airport",
     tripDate: MONDAY,
     tripTime: "07:00",
@@ -1827,7 +1827,7 @@ console.log("\n=== Live 05:45 case: airport code must not move Larne onto BHD ==
 
   const reverse = evaluateSmartAvailability({
     requested: {
-      pickupLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+      pickupLabel: "12 Example Gardens, Larne BT40 2AA",
       dropoffLabel: "George Best Belfast City Airport",
       tripDate: MONDAY,
       tripTime: "07:00",
@@ -1853,7 +1853,7 @@ console.log("\n=== Live 05:45 case: airport code must not move Larne onto BHD ==
   assert.equal(reverse.available, false);
   assert.equal(reverse.diagnostics.positioningMinutes, cityToLarne);
   assert.equal(reverse.diagnostics.positioningFromLabel, "Belfast City Centre");
-  assert.equal(reverse.diagnostics.positioningToLabel, "12 Wyncairn Gardens, Larne BT40 2EB");
+  assert.equal(reverse.diagnostics.positioningToLabel, "12 Example Gardens, Larne BT40 2AA");
   console.log(`OK  live 05:45 trap: City→BHD ${cityToBhd} min vs City→Larne ${cityToLarne} min; 05:45 unavailable`);
 }
 
@@ -1861,7 +1861,7 @@ console.log("\n=== Decision must enforce 58-minute City→Larne need after 05:45
 {
   const larneAt0700 = occupiedJobsFromPaidBooking({
     id: "JOB-LARNE-0700-DECISION",
-    pickupLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+    pickupLabel: "12 Example Gardens, Larne BT40 2AA",
     dropoffLabel: "George Best Belfast City Airport",
     tripDate: MONDAY,
     tripTime: "07:00",
@@ -1935,7 +1935,7 @@ console.log("\n=== Same-morning 6 Sep 05:45 vs 6 Sep 07:00 Larne uses full dates
 
   const sameMorning = occupiedJobsFromPaidBooking({
     id: "JOB-LARNE-6SEP-0700",
-    pickupLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+    pickupLabel: "12 Example Gardens, Larne BT40 2AA",
     dropoffLabel: "George Best Belfast City Airport",
     tripDate: "2026-09-06T00:00:00.000Z",
     tripTime: "07:00:00",
@@ -1989,7 +1989,7 @@ console.log("\n=== Same-morning 6 Sep 05:45 vs 6 Sep 07:00 Larne uses full dates
     occupied: [
       {
         id: "JOB-LARNE-7SEP-0700",
-        pickupLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+        pickupLabel: "12 Example Gardens, Larne BT40 2AA",
         dropoffLabel: "George Best Belfast City Airport",
         pickup: LARNE,
         dropoff: BHD,
@@ -2023,7 +2023,7 @@ console.log("\n=== Same-morning 6 Sep 05:45 vs 6 Sep 07:00 Larne uses full dates
     occupied: [
       {
         id: "JOB-LARNE-DMY",
-        pickupLabel: "12 Wyncairn Gardens, Larne",
+        pickupLabel: "12 Example Gardens, Larne",
         dropoffLabel: "George Best Belfast City Airport",
         pickup: LARNE,
         dropoff: BHD,
@@ -2048,7 +2048,7 @@ console.log("\n=== 7 Sep 05:30 vs 07:00 Larne: 58 already includes the 10-minute
 {
   const larneAt0700: SmartOccupiedJob = {
     id: "JOB-LARNE-0700-BOUNDARY",
-    pickupLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+    pickupLabel: "12 Example Gardens, Larne BT40 2AA",
     dropoffLabel: "George Best Belfast City Airport",
     pickup: LARNE,
     dropoff: BHD,
@@ -2069,7 +2069,7 @@ console.log("\n=== 7 Sep 05:30 vs 07:00 Larne: 58 already includes the 10-minute
   };
   const travel = repositionMinutes(BELFAST, LARNE, {
     fromLabel: "Belfast City Centre",
-    toLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+    toLabel: "12 Example Gardens, Larne BT40 2AA",
   });
   assert.equal(travel, 48);
   assert.equal(positioningTimeNeededMinutes(travel, 10), 58);
@@ -2109,8 +2109,8 @@ console.log("\n=== After-Larne 07:40: previous-booking conflict math (do not loo
 {
   const THURSDAY = "2026-09-10";
   const larneAt0700: SmartOccupiedJob = {
-    id: "TAAA4672EAN",
-    pickupLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+    id: "TAAATEST002",
+    pickupLabel: "12 Example Gardens, Larne BT40 2AA",
     dropoffLabel: "George Best Belfast City Airport",
     pickup: LARNE,
     dropoff: BHD,
@@ -2159,7 +2159,7 @@ console.log("\n=== After-Larne 07:40: previous-booking conflict math (do not loo
   });
 
   // Identification
-  assert.equal(at0740.diagnostics.previousBookingId, "TAAA4672EAN");
+  assert.equal(at0740.diagnostics.previousBookingId, "TAAATEST002");
   assert.equal(at0740.diagnostics.previousBookingTripDate, MONDAY);
   assert.equal(at0740.diagnostics.previousBookingTripTime, "07:00");
   assert.equal(at0740.diagnostics.previousBookingPickupLocal, `${MONDAY}T07:00`);
@@ -2186,8 +2186,8 @@ console.log("\n=== After-Larne 07:40: previous-booking conflict math (do not loo
   assert.equal(at0740.available, false);
   assert.equal(at0740.reason, SMART_OPS_REASON.CONFLICT_EXISTING_BOOKING);
   assert.equal(at0740.diagnostics.conflictKind, "overlap");
-  assert.equal(at0740.diagnostics.conflictBookingId, "TAAA4672EAN");
-  assert.match(String(at0740.diagnostics.conflictSummary), /Overlaps operational window of booking TAAA4672EAN/);
+  assert.equal(at0740.diagnostics.conflictBookingId, "TAAATEST002");
+  assert.match(String(at0740.diagnostics.conflictSummary), /Overlaps operational window of booking TAAATEST002/);
 
   // Banner must talk about the previous hop, not the 10 September next booking.
   assert.equal(at0740.diagnostics.nextBookingId, "JOB-10SEP-NEXT");
@@ -2219,8 +2219,8 @@ console.log("\n=== After-Larne 07:40: previous-booking conflict math (do not loo
   // Pickup is recovered to Larne; stored duration 14 is still used. Overlap
   // remains the first reason — do not rewrite duration just to change 07:40.
   const fromPaid = occupiedJobsFromPaidBooking({
-    id: "TAAA4672EAN-LIVE",
-    pickupLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+    id: "TAAATEST002-LIVE",
+    pickupLabel: "12 Example Gardens, Larne BT40 2AA",
     dropoffLabel: "George Best Belfast City Airport",
     tripDate: MONDAY,
     tripTime: "07:00",
@@ -2238,7 +2238,7 @@ console.log("\n=== After-Larne 07:40: previous-booking conflict math (do not loo
     searchAlternatives: false,
     now: new Date("2026-09-06T12:00:00+01:00"),
   });
-  assert.equal(live0740.diagnostics.previousBookingId, "TAAA4672EAN-LIVE");
+  assert.equal(live0740.diagnostics.previousBookingId, "TAAATEST002-LIVE");
   assert.equal(live0740.diagnostics.previousBookingDurationMinutes, 14);
   assert.equal(live0740.diagnostics.previousBookingCompletionLocal, `${MONDAY}T07:14`);
   assert.equal(live0740.diagnostics.previousBookingOperationalEndLocal, `${MONDAY}T07:29`);
@@ -2247,7 +2247,7 @@ console.log("\n=== After-Larne 07:40: previous-booking conflict math (do not loo
   assert.equal(live0740.available, false);
   assert.equal(live0740.reason, SMART_OPS_REASON.CONFLICT_EXISTING_BOOKING);
   assert.equal(live0740.diagnostics.conflictKind, "overlap");
-  assert.equal(live0740.diagnostics.conflictBookingId, "TAAA4672EAN-LIVE");
+  assert.equal(live0740.diagnostics.conflictBookingId, "TAAATEST002-LIVE");
   assert.equal(live0740.diagnostics.sameCalendarDayAsNext, false);
   console.log(
     `OK  live-shaped 14-min stored duration still overlap (finish 07:14, operational end 07:29, ready ${live0740.diagnostics.earliestReadyAfterPreviousLocal})`,
@@ -2260,8 +2260,8 @@ console.log("\n=== After-Larne positioning starts at 07:33 completion, not 07:48
   // Intended rule (unchanged): drive + turnaround starts at drop-off.
   // 07:33 + 39 + 10 = 08:22. 07:48 + 39 + 10 = 08:37 would double-count the 15-min pad.
   const larneAt0700: SmartOccupiedJob = {
-    id: "TAAA4672EAN-33",
-    pickupLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+    id: "TAAATEST002-33",
+    pickupLabel: "12 Example Gardens, Larne BT40 2AA",
     dropoffLabel: "George Best Belfast City Airport",
     pickup: LARNE,
     dropoff: BHD,
@@ -2360,8 +2360,8 @@ console.log("\n=== Next validation: house, same-airport, sandwich, reverse hop (
   assert.equal(DEFAULT_SMART_OPS_CONFIG.flags.smartAvailability, true);
 
   const larneAt0700: SmartOccupiedJob = {
-    id: "TAAA4672EAN-33",
-    pickupLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+    id: "TAAATEST002-33",
+    pickupLabel: "12 Example Gardens, Larne BT40 2AA",
     dropoffLabel: "George Best Belfast City Airport",
     pickup: LARNE,
     dropoff: BHD,
@@ -2492,7 +2492,7 @@ console.log("\n=== Next validation: house, same-airport, sandwich, reverse hop (
     now,
   });
   assert.equal(sandwich0852.available, true);
-  assert.equal(sandwich0852.diagnostics.previousBookingId, "TAAA4672EAN-33");
+  assert.equal(sandwich0852.diagnostics.previousBookingId, "TAAATEST002-33");
   assert.equal(sandwich0852.diagnostics.nextBookingId, "JOB-CITY-1000");
 
   const sandwich0851 = evaluateSmartAvailability({

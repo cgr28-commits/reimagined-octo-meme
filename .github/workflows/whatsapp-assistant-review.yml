@@ -1,6 +1,7 @@
 name: WhatsApp assistant review
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
     paths:
       - 'shared/**'
@@ -26,6 +27,7 @@ on:
       - 'scripts/check-voice-website-link.ts'
       - 'scripts/check-voice-recipient.ts'
       - 'scripts/check-voice-inbound-provisional.ts'
+      - 'scripts/check-voice-promised-link.ts'
       - 'docs/fonio-*.md'
       - 'scripts/check-unfinished-payment.ts'
       - 'scripts/check-quote-contact-followup.ts'
@@ -42,6 +44,7 @@ concurrency:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +85,7 @@ jobs:
       - run: node --import tsx scripts/check-voice-followup.ts
       - run: node --import tsx scripts/check-voice-website-link.ts
       - run: node --import tsx scripts/check-voice-recipient.ts
+      - run: node --import tsx scripts/check-voice-promised-link.ts
       - run: node --import tsx scripts/check-voice-auth.ts
       - run: node --import tsx scripts/check-unfinished-payment.ts
       - run: node --import tsx scripts/check-quote-contact-followup.ts

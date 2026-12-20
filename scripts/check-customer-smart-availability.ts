@@ -78,8 +78,8 @@ const config = normalizeSmartOpsConfig({
 });
 
 const larneAt0700: SmartOccupiedJob = {
-  id: "TAAA4672EAN",
-  pickupLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+  id: "TAAATEST002",
+  pickupLabel: "12 Example Gardens, Larne BT40 2AA",
   dropoffLabel: "George Best Belfast City Airport",
   pickup: LARNE,
   dropoff: BHD,
@@ -685,7 +685,7 @@ console.log("\n=== 05:18 BFS alternative fits before 07:00 Larne ===");
   assert.equal(owner.diagnostics.positioningGapMinutes! - owner.diagnostics.positioningNeededMinutes!, 14);
   const cityToLarne = repositionMinutes(BELFAST, LARNE, {
     fromLabel: "Belfast City Centre",
-    toLabel: "12 Wyncairn Gardens, Larne BT40 2EB",
+    toLabel: "12 Example Gardens, Larne BT40 2AA",
   });
   assert.equal(cityToLarne, 48);
   assert.equal(positioningTimeNeededMinutes(48, 10), 58);
@@ -1291,7 +1291,9 @@ console.log("\n=== Preview Worker is isolated from production ===");
   assert.match(wrangler, /\[env\.preview\]/);
   assert.match(wrangler, /name = "reimagined-octo-meme-sa-preview"/);
   const preview = wrangler.slice(wrangler.indexOf("[env.preview]"));
-  assert.doesNotMatch(preview, /crons/);
+  // An environment without its own triggers inherits the live schedules, so the preview must set none explicitly.
+  assert.match(preview.slice(0, preview.indexOf("[[")), /^triggers = \{ crons = \[\] \}$/m, "preview Worker sets no schedules");
+  assert.doesNotMatch(preview, /crons = \["/, "preview Worker never has a schedule");
   assert.match(preview, /CUSTOMER_SMART_AVAILABILITY_PREVIEW_ENFORCE = "1"/);
   const productionVars = wrangler.slice(wrangler.indexOf("[vars]"), wrangler.indexOf("[triggers]"));
   assert.doesNotMatch(

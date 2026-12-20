@@ -7,7 +7,9 @@
 #
 # Uses existing secrets:
 #   STAGING_CLOUDFLARE_API_TOKEN   staging-account token (already used by dashboard staging)
-#   GOOGLE_PLACES_API_KEY          optional: real address suggestions on the preview
+#   GOOGLE_PLACES_API_KEY_STAGING  optional: a separate, quota-capped staging key for address suggestions.
+#                                  Never the live GOOGLE_PLACES_API_KEY: a stuck staging job ran up live
+#                                  Google charges on 15-18 Dec 2026.
 #   "staging" environment: STAGING_STRIPE_SECRET_KEY / STAGING_STRIPE_PUBLISHABLE_KEY (Stripe sandbox),
 #   added by the small "stripe-sandbox" job after the owner approves it
 # Optional owner-added secrets (the preview works without them; see docs):
@@ -137,7 +139,8 @@ jobs:
           PREVIEW_OWNER_KEY: ${{ secrets.BESPOKE_PREVIEW_OWNER_KEY }}
           LIVE_OWNER_ACCESS_KEY: ${{ secrets.OWNER_ACCESS_KEY }}
           LIVE_DRIVER_ACCESS_KEY: ${{ secrets.DRIVER_ACCESS_KEY }}
-          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY || secrets.GOOGLE_API_KEY || secrets.GOOGLE_MAPS_API_KEY }}
+          # Never the live key: staging previews may only use a separate, capped staging key (18 Dec 2026).
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY_STAGING }}
           STRIPE_TEST_SECRET_KEY: ${{ secrets.BESPOKE_PREVIEW_STRIPE_SECRET_KEY }}
           STRIPE_TEST_PUBLISHABLE_KEY: ${{ secrets.BESPOKE_PREVIEW_STRIPE_PUBLISHABLE_KEY }}
           STRIPE_TEST_WEBHOOK_SECRET: ${{ secrets.BESPOKE_PREVIEW_STRIPE_WEBHOOK_SECRET }}
@@ -193,6 +196,8 @@ jobs:
           # Cloudflare's published always-pass Turnstile TEST secret (not a real secret).
           put_secret TURNSTILE_SECRET_KEY "1x0000000000000000000000000000000AA"
           put_secret GOOGLE_PLACES_API_KEY "${GOOGLE_PLACES_API_KEY:-}"
+          # No staging key: remove any Google key left from older deploys (it was the live one until 18 Dec 2026).
+          if [ -z "${GOOGLE_PLACES_API_KEY:-}" ]; then bash "$GITHUB_WORKSPACE/scripts/ensure-no-preview-google-key.sh" -c "$WRANGLER_CONFIG"; fi
           put_secret STRIPE_SECRET_KEY "${STRIPE_TEST_SECRET_KEY:-}"
           put_secret STRIPE_PUBLISHABLE_KEY "${STRIPE_TEST_PUBLISHABLE_KEY:-}"
           put_secret STRIPE_WEBHOOK_SECRET "${STRIPE_TEST_WEBHOOK_SECRET:-}"

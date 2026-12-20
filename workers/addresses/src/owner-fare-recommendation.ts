@@ -56,10 +56,10 @@ import { matchServedAirportCode } from "../shared/served-airports";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import type { EventVenuePickup } from "../shared/event-venue-pickups";
 import { ownerFareBreakdownLines, type OwnerFareBreakdown } from "../../../src/lib/owner-fare-breakdown";
-import { explainLegPremium, lateEventCollection, suggestPremiumWording, type LegPremium, type PremiumLeg } from "../../../src/lib/premium-explanation";
+import { explainLegPremium, lateEventCollection, suggestQuotationExplanation, type LegPremium, type PremiumLeg } from "../../../src/lib/premium-explanation";
 import { ESTATE_VEHICLE, EXECUTIVE_VEHICLE, MINIBUS_VEHICLE, SALOON_VEHICLE, vehicleFitsParty } from "../../../src/lib/vehicle-selection";
 import { getA2aQuoteByReference } from "./a2a-quote-store";
-import { sha256Hex } from "../shared/bespoke-quote";
+import { sha256Hex, type BespokeQuoteSmartBasis } from "../shared/bespoke-quote";
 import { getBespokeQuoteRecord, type BespokeQuoteEnv } from "./bespoke-quote-handlers";
 import { getBookingJob } from "./booking-job-store";
 import { driverAuthStatus, ownerAuthorized } from "./driver-auth";
@@ -549,7 +549,6 @@ export async function recommendFare(
   }
 
   const total = roundGbp(journeys.reduce((s, j) => s + j.fareGbp, 0));
-  const allLegs = journeys.flatMap((j) => j.legs.map((l) => ({ leg: l.leg, premium: l.premium })));
   const diff = e.customerPriceGbp === undefined ? null : fareDifference(e.customerPriceGbp, total);
   // Whether a route was remembered says nothing about the fare, so it can't make a saved price look out of date.
   const priced = journeys.map(({ routeReused: _routeReused, ...j }) => j);
@@ -563,8 +562,82 @@ export async function recommendFare(
     customerPrice: e.customerPriceGbp === undefined ? null : { gbp: e.customerPriceGbp, differenceGbp: diff!.gbp, differencePercent: diff!.percent },
     // Short notice: the card is held for the price the customer saw, so there is nothing to amend.
     decisionAllowed: e.source !== "short_notice",
-    premiumWording: ordinaryVenueRate ? null : suggestPremiumWording(allLegs),
+    // Only premiums the calculator's own per-leg fares proved (others were cleared above), and never a venue rate that
+    // may not be the customer's own event.
+    premiumWording: ordinaryVenueRate ? null : suggestQuotationExplanation(journeys.map((j) => j.legs.map((l) => ({ leg: l.leg, date: l.date, time: l.time, premium: l.premium })))),
   };
+}
+
+export type QuotationBasis = {
+  /** The recommendation's revision when the owner used it in the quotation form. */
+  revision: string;
+  /** His choices on the card (vehicle, passengers, luggage, airport access) when it was worked out. */
+  overrides: unknown;
+  /** The suggested explanation he put in the message, exactly as suggested, if he did. */
+  explanation?: string;
+  /** He confirmed the explanation still applies at a price other than the recommended fare. */
+  explanationAtOwnPrice?: boolean;
+};
+
+/**
+ * Checked on the server just before a Concerts & Events or Business Class quotation is sent, when the owner filled it
+ * in from the recommended fare: the fare is worked out again now, and it must be the one he used. Nothing is saved.
+ */
+export async function revalidateQuotationBasis(
+  env: FareRecommendationEnv,
+  request: Request,
+  reference: string,
+  basis: QuotationBasis,
+  quotation: { amountGbp: number; customerMessage: string },
+  now = new Date(),
+): Promise<{ ok: true; basis: BespokeQuoteSmartBasis } | { ok: false; code: string; error: string }> {
+  if (!fareRecommendationsEnabled(env)) {
+    return { ok: false, code: "recommendation_off", error: "Recommended fares are switched off, so the fare you used can't be checked. Nothing was sent. Type the price yourself to send it." };
+  }
+  const overrides = parseRecommendationOverrides(basis.overrides);
+  const enquiry = await loadEnquiry(env, "bespoke", reference);
+  if (!overrides.ok || !enquiry) return { ok: false, code: "recommendation_changed", error: "The recommended fare couldn't be checked again. Nothing was sent." };
+  const r = await recommendFare(enquiry, overrides.value, env, request, now);
+  if (r.status !== "ready" || r.recommendedFareGbp === null || !r.revision || r.revision !== basis.revision) {
+    return {
+      ok: false, code: "recommendation_changed",
+      error: "The recommended fare, or the customer's details behind it, changed since you used it. Nothing was sent. Check the new fare and send again.",
+    };
+  }
+  // Kept with the quotation, so the dashboard reopens the fare with the choices it was sent with.
+  const kept: BespokeQuoteSmartBasis = {
+    revision: r.revision, recommendedFareGbp: r.recommendedFareGbp, enquiryDigest: await sha256Hex(enquiryIdentity(enquiry)),
+    overrides: overrides.value as BespokeQuoteSmartBasis["overrides"],
+  };
+  const message = quotation.customerMessage;
+  const offPrice = Math.round(quotation.amountGbp * 100) !== Math.round(r.recommendedFareGbp * 100);
+  if (basis.explanation) {
+    if (!message.includes(basis.explanation)) return { ok: true, basis: kept }; // he removed or rewrote it: it's his own wording
+    if (basis.explanation !== r.premiumWording) {
+      return { ok: false, code: "explanation_changed", error: "The suggested explanation in your message no longer matches this fare. Nothing was sent. Remove or edit it, then send again." };
+    }
+    if (offPrice && basis.explanationAtOwnPrice !== true) {
+      return { ok: false, code: "explanation_price", error: `The suggested explanation was for the recommended fare of £${r.recommendedFareGbp.toFixed(2)}. Nothing was sent. Confirm it still applies to your price, or remove it.` };
+    }
+  }
+  return { ok: true, basis: kept };
+}
+
+/** The enquiry, and for Concerts & Events or Business Class the recommended fare its latest quotation was sent from. */
+async function loadEnquiryAndSent(
+  env: FareRecommendationEnv,
+  source: RecommendationSource,
+  reference: string,
+): Promise<{ enquiry: RecommendationEnquiry; sent: { issuedAt: string; basis: BespokeQuoteSmartBasis } | null } | null> {
+  if (source !== "bespoke") {
+    const enquiry = await loadEnquiry(env, source, reference);
+    return enquiry ? { enquiry, sent: null } : null;
+  }
+  if (!env.BESPOKE_QUOTE_COORDINATOR) return null;
+  const record = await getBespokeQuoteRecord(env.BESPOKE_QUOTE_COORDINATOR, reference);
+  if (!record) return null;
+  const q = record.quote;
+  return { enquiry: enquiryFromBespoke(record), sent: q?.smartQuote ? { issuedAt: q.issuedAt, basis: q.smartQuote } : null };
 }
 
 async function loadEnquiry(env: FareRecommendationEnv, source: RecommendationSource, reference: string): Promise<RecommendationEnquiry | null> {
@@ -654,16 +727,24 @@ export async function handleFareRecommendationRoute(
   const overrides = parseRecommendationOverrides(body.overrides);
   if (!overrides.ok) return respond({ error: overrides.error }, 400);
 
-  const enquiry = await loadEnquiry(env, source, reference);
+  const loaded = await loadEnquiryAndSent(env, source, reference);
+  const enquiry = loaded?.enquiry ?? null;
   if (!enquiry) return respond({ error: "Enquiry not found.", code: "enquiry_not_found" }, 404);
   const key = fareDecisionKey(source, reference);
   const saved = (await decisionStore<{ decision: FareDecisionRecord | null }>(env, key, "get")).decision;
   // Re-open with the choices the owner made last time, or the ones on his screen, but only while the customer's
-  // details are still the ones he made them for. Otherwise start again from the new details.
+  // details are still the ones he made them for. Otherwise start again from the new details. "Last time" is the
+  // later of his saved private price and the quotation he sent from the recommended fare (19 Dec 2026).
   const digest = await sha256Hex(enquiryIdentity(enquiry));
   const asked = body.overrides !== undefined;
-  const basis = asked ? body.enquiryDigest ?? digest : saved?.current?.enquiryDigest ?? digest;
-  const choices = asked ? overrides.value : saved?.current?.overrides ?? {};
+  const sent = loaded?.sent ?? null;
+  const sentChoices = sent ? parseRecommendationOverrides(sent.basis.overrides) : null;
+  const sentIsLatest = Boolean(sentChoices?.ok) && (!saved?.current || Date.parse(sent!.issuedAt) >= Date.parse(saved.current.at));
+  const last = sentIsLatest && sentChoices?.ok
+    ? { enquiryDigest: sent!.basis.enquiryDigest, overrides: sentChoices.value }
+    : saved?.current ? { enquiryDigest: saved.current.enquiryDigest, overrides: saved.current.overrides } : null;
+  const basis = asked ? body.enquiryDigest ?? digest : last?.enquiryDigest ?? digest;
+  const choices = asked ? overrides.value : last?.overrides ?? {};
   const choicesDropped = basis !== digest && Object.keys(choices).length > 0;
   const inputs = choicesDropped ? {} : choices;
   const recommendation = await recommendFare(enquiry, inputs, env, request, now);
