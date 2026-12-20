@@ -162,6 +162,7 @@ jobs:
           IDEAL_POSTCODES_API_KEY: ${{ secrets.IDEAL_POSTCODES_API_KEY }}
           GETADDRESS_API_KEY: ${{ secrets.GETADDRESS_API_KEY }}
           EVENTS_FEED_TOKEN: ${{ secrets.EVENTS_FEED_TOKEN }}
+          WHATSAPP_QUOTE_CARD_TEST_NUMBERS: ${{ secrets.WHATSAPP_QUOTE_CARD_TEST_NUMBERS }}
           CI: "true"
           WORKERS_CI: "1"
         run: |
@@ -196,6 +197,12 @@ jobs:
             printf '%s' "$GETADDRESS_API_KEY" | npx wrangler secret put GETADDRESS_API_KEY
           else
             echo "::notice::GETADDRESS_API_KEY not set — getAddress.io is discontinued; use IDEAL_POSTCODES_API_KEY."
+          fi
+          if [ -n "$WHATSAPP_QUOTE_CARD_TEST_NUMBERS" ]; then
+            echo "Syncing WHATSAPP_QUOTE_CARD_TEST_NUMBERS secret (owner's test phone for #1259)…"
+            printf '%s' "$WHATSAPP_QUOTE_CARD_TEST_NUMBERS" | npx wrangler secret put WHATSAPP_QUOTE_CARD_TEST_NUMBERS
+          else
+            echo "::notice::WHATSAPP_QUOTE_CARD_TEST_NUMBERS not set: picture quotations stay off for everyone."
           fi
           if [ -n "$EVENTS_FEED_TOKEN" ]; then
             echo "Syncing EVENTS_FEED_TOKEN secret (read-only, events feed via GitHub API)…"

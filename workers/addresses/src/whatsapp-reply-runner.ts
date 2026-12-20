@@ -35,7 +35,7 @@ export class WhatsAppReplyRunner implements DurableObject {
         // Removed first: a job is never run twice (message ids are deduped as well).
         await this.ctx.storage.delete(key);
         try {
-          await processWhatsAppWebhook(JSON.parse(raw), this.env);
+          await processWhatsAppWebhook(JSON.parse(raw), this.env, { insideReplyRunner: true });
         } catch (err) {
           console.error(
             JSON.stringify({ event: "whatsapp_runner_error", error: err instanceof Error ? err.message : String(err) }),
