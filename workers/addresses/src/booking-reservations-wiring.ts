@@ -941,7 +941,8 @@ export async function reconcileBooking(
       if (!stale.length && strict) throw error;
     }
     if (!stale.length) {
-      await markForReconcile(env, b.paymentReference);
+      // Retries keep the time the recovery note was written (independent review, 20 Dec 2026), as the branch below does.
+      await markForReconcile(env, b.paymentReference, { windows: claims, keepAt: strict });
       return false;
     }
     // Not recorded and verified: the old time stays protected, the owner is told, and the booking stays on the
