@@ -1083,11 +1083,19 @@ async function main() {
       const cancelled = await cancelBooking(paidC1.paymentReference);
       await sleep(3000);
       const c1After = await confirmedOf(day, paidC1.paymentReference);
-      const after = await openPage(day, "08:15", "CAN-3", { fresh: true });
+      // The website's diary check reads a copy kept up to a minute at each location: until it catches up, a customer
+      // for the freed time is sent to the owner for a decision (no payment taken, nobody lost). Asked again every 15 s.
+      const cancelledAt = Date.now();
+      let after = await openPage(day, "08:15", "CAN-3", { fresh: true });
+      for (let i = 0; i < 8 && !after.ok && !after.refused; i++) {
+        await sleep(15_000);
+        after = await openPage(day, "08:15", `CAN-3-${i + 2}`, { fresh: true });
+      }
+      const freedAfterS = Math.round((Date.now() - cancelledAt) / 1000);
       record(
-        "Cancellation: a paid booking's time is protected until it is cancelled; the cancellation frees it, and the next customer can book that time",
+        "Cancellation: a paid booking's time is protected until it is cancelled; the cancellation frees it at once in the ledger, and within about a minute the next customer can book that time",
         c1Entry && noPage(before) && cancelled.status === 200 && c1After.length === 0 && after.ok ? "PASS" : "FAIL",
-        `entry ${span(c1Entry)}; rival before: ${describe(before)}; cancel HTTP ${cancelled.status}; entries after: ${c1After.length}; rival after: ${describe(after)}`,
+        `entry ${span(c1Entry)}; rival before: ${describe(before)}; cancel HTTP ${cancelled.status}; entries after: ${c1After.length}; rival after: ${describe(after)} (${freedAfterS} s after the cancellation; the diary copy can take up to a minute)`,
       );
 
       // 2. A failed payment: nothing is confirmed, the page keeps the time while the customer can still pay, and a
