@@ -43,6 +43,13 @@ import { appendWhatsAppChat } from "./whatsapp-chat-log";
 import type { MessageContext } from "./whatsapp-message-check";
 import { centreSendDecision, recordCentreSend } from "./whatsapp-centre-store";
 import { centreMessage } from "../shared/whatsapp-message-centre";
+import { isPictureCardKind, pictureCardAllowed } from "../shared/whatsapp-picture-cards";
+import {
+  TEMPLATE_CARD_JOB_KIND,
+  queueTemplateCard,
+  readPictureCardSettings,
+  templateCardClaimValue,
+} from "./whatsapp-template-card-queue";
 
 export type WhatsAppTemplateEnv = WhatsAppCloudEnv & {
   TRACKING_STORE?: KVNamespace;
@@ -708,7 +715,8 @@ async function templateApproved(
 // ---------------------------------------------------------------------------
 
 export type TemplateSendResult =
-  | { sent: true; messageId?: string }
+  /** queued: handed to the picture-card runner, which checks the booking again and sends within seconds. */
+  | { sent: true; messageId?: string; queued?: true }
   | { sent: false; reason: "disabled_or_not_approved" | "no_mobile" | "already_sent" | "no_store" | "send_failed"; error?: string };
 
 export function buildTemplatePayload(
@@ -784,6 +792,49 @@ async function sendTemplate(
     if (!decision.allowed) {
       console.log(JSON.stringify({ event: "whatsapp_template_held", template: input.name, why: decision.why, phoneSuffix: to.slice(-4) }));
       return { sent: false, reason: "disabled_or_not_approved" };
+    }
+  }
+
+  // Personalised picture card (owner switch, off by default): claimed, then sent by the runner.
+  if (branded && input.context && isPictureCardKind(input.context.kind) && env.WHATSAPP_REPLY_RUNNER) {
+    const settings = await readPictureCardSettings(store);
+    if (pictureCardAllowed(settings, input.context.kind, to, env.OWNER_APPROVAL_WHATSAPP)) {
+      const claim = crypto.randomUUID();
+      await store.put(markerKey, templateCardClaimValue(claim), { expirationTtl: SENT_MARKER_TTL_SECONDS });
+      const queued = await queueTemplateCard(env.WHATSAPP_REPLY_RUNNER, {
+        kind: TEMPLATE_CARD_JOB_KIND,
+        name: input.name,
+        to,
+        bodyParams: input.bodyParams,
+        urlButtonParam: input.urlButtonParam,
+        markerKey,
+        claim,
+        queuedAt: new Date().toISOString(),
+        source: input.context,
+      });
+      if (queued) {
+        console.log(JSON.stringify({ event: "whatsapp_template_card_queued", template: input.name, phoneSuffix: to.slice(-4) }));
+        return { sent: true, queued: true };
+      }
+      // Not queued: sent here with the banner. The marker no longer holds the claim, so even a job
+      // that did reach the runner sends nothing.
+      await store.put(markerKey, `inline:${new Date().toISOString()}`, { expirationTtl: SENT_MARKER_TTL_SECONDS });
+      const fallback = await postWhatsAppMessage(
+        env,
+        to,
+        buildTemplatePayload(brandedTemplateName(input.name), input.bodyParams, input.urlButtonParam, WHATSAPP_BRAND_HEADER_URL),
+        fetchImpl,
+      );
+      if (!fallback.sent) {
+        if (/^HTTP \d{3}/.test(fallback.error ?? "")) await store.delete(markerKey);
+        console.log(JSON.stringify({ event: "whatsapp_template_failed", template: input.name, phoneSuffix: to.slice(-4), error: fallback.error }));
+        return { sent: false, reason: "send_failed", error: fallback.error };
+      }
+      await store.put(markerKey, new Date().toISOString(), { expirationTtl: SENT_MARKER_TTL_SECONDS });
+      console.log(JSON.stringify({ event: "whatsapp_template_sent", template: input.name, branded, header: "banner", phoneSuffix: to.slice(-4) }));
+      await recordCentreSend(store, { messageId: fallback.messageId, name: input.name, to, body: input.bodyParams, button: input.urlButtonParam, branded, context: input.context });
+      await appendWhatsAppChat(store, to, { from: "assistant", text: templateChatText(input.name, input.bodyParams) });
+      return { sent: true, messageId: fallback.messageId };
     }
   }
 
