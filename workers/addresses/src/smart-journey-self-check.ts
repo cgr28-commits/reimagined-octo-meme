@@ -14,6 +14,8 @@
  *   - stale_hold    a hold / request still open well after it should have lapsed;
  *   - false_clash   an entry flagged as clashing although no live entry on that driver overlaps it;
  *   - real_clash    a flagged clash that is real (two live entries on one driver overlap);
+ *   - quote_monitoring  prices customers were shown are not being recorded (quote-monitoring.ts). Kept apart from
+ *                   the bookings: "not known" is reported as that, and never as normal;
  *   - estimated_duration  a booking with no stored road time, protected by a cautious estimate instead
  *                   (16 Dec 2026). Reported until the booking's real road time is recorded.
  * New discrepancies are emailed to the owner on the first hourly run that sees them: within about an
@@ -27,6 +29,7 @@
  */
 import { occupancyClaimsForBooking, ledgerKey, OWNER_DRIVER, type OccupancyClaim } from "../shared/booking-occupancy";
 import type { Reservation } from "../shared/booking-reservations";
+import { quoteMonitoringLine, type QuoteMonitoring } from "./quote-monitoring";
 
 export const SELF_CHECK_LAST_KEY = "smart-journey:self-check:last";
 export const SELF_CHECK_HEARTBEAT_KEY = "smart-journey:self-check:heartbeat";
@@ -52,6 +55,7 @@ export type IssueType =
   | "false_clash"
   | "real_clash"
   | "estimated_duration"
+  | "quote_monitoring"
   | "check_failed";
 
 export type SelfCheckIssue = {
@@ -82,6 +86,8 @@ export type SelfCheckReport = {
     falseAlerts: number;
   };
   issues: SelfCheckIssue[];
+  /** Separate from `ok`, which is about bookings and reservations, except that a gap is also an issue. */
+  quoteMonitoring?: QuoteMonitoring;
 };
 
 /** The booking fields the check reads (a subset of PaidBookingRecord). */
@@ -102,6 +108,7 @@ export type SelfCheckInputs = {
   offers: { enabled: boolean; allowed: boolean };
   bookings: SelfCheckBooking[];
   ledger: SelfCheckLedgerEntry[];
+  quoteMonitoring?: QuoteMonitoring;
   /** Accepted driver per booking leg, keyed `${paymentReference}:${leg}`; absent = the owner. */
   acceptedDrivers: Map<string, string>;
   /** Owner-entered journeys (own jobs, external bookings) and the window each should hold. */
@@ -144,6 +151,9 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
       ref: "-",
       detail: `Smart Journey customer offers are ${input.offers.enabled ? "ON" : "off"} and ${input.offers.allowed ? "ALLOWED" : "not allowed"} on this server; both should be off.`,
     });
+
+  if (input.quoteMonitoring?.status === "gap")
+    add({ type: "quote_monitoring", key: `quote_monitoring:${new Date(nowMs).toISOString().slice(0, 10)}`, ref: "-", detail: `${input.quoteMonitoring.detail} Prices and bookings are not affected.` });
 
   const open = input.ledger.filter(isOpen);
   const bookingEntries = open.filter((r) => r.kind === "booking");
@@ -299,6 +309,7 @@ export function compareBookingsWithLedger(input: SelfCheckInputs): SelfCheckRepo
       falseAlerts,
     },
     issues,
+    ...(input.quoteMonitoring ? { quoteMonitoring: input.quoteMonitoring } : {}),
   };
 }
 
@@ -314,6 +325,7 @@ const LABEL: Record<IssueType, string> = {
   false_clash: "False clash alert",
   real_clash: "Real clash",
   estimated_duration: "Journey time estimated",
+  quote_monitoring: "Prices not recorded",
   check_failed: "Self-check failed",
 };
 
@@ -323,14 +335,19 @@ export function issueLine(i: SelfCheckIssue): string {
 
 export function summaryEmail(report: SelfCheckReport, missedNote?: string): { subject: string; body: string } {
   const c = report.counts;
-  const subject = report.ok ? "Smart Journey daily check: all normal" : `Smart Journey daily check: ${report.issues.length} to look at`;
+  const q = report.quoteMonitoring;
+  // "All normal" is only said when recording was seen working and no sample is missing, unchecked or left out.
+  // Even then the quote records are a sample: the line below says so.
+  const unproved = Boolean(q) && q!.status !== "off" && !(q!.status === "ok" && q!.nothingMissing);
+  const subject = report.ok ? `Smart Journey daily check: ${unproved ? "bookings normal, quote monitoring not confirmed" : "all normal"}` : `Smart Journey daily check: ${report.issues.length} to look at`;
   const lines = [
-    report.ok ? "All normal." : `${report.issues.length} thing${report.issues.length === 1 ? "" : "s"} to look at:`,
+    report.ok ? (unproved ? "Bookings and reservations are normal. Quote monitoring is not confirmed." : "All normal.") : `${report.issues.length} thing${report.issues.length === 1 ? "" : "s"} to look at:`,
     ...report.issues.map(issueLine),
     "",
     `Mode: ${report.mode} (watch-only). Customer offers: ${report.offers.enabled ? "ON" : "off"}${report.offers.allowed ? ", ALLOWED" : ", not allowed"}.`,
     `Active bookings: ${c.activeBookings}. Journeys checked: ${c.legsChecked}. Live reservations: ${c.liveEntries}.`,
     `Clash flags: ${c.flaggedClashes} (real ${c.realClashes}, false alerts ${c.falseAlerts}).`,
+    ...(q ? [`Quote monitoring: ${quoteMonitoringLine(q)}`] : []),
     ...(missedNote ? ["", missedNote] : []),
     "",
     `Checked at ${fmt(Date.parse(report.ranAt))} UK time, automatically on Cloudflare. Read-only: nothing was changed.`,
