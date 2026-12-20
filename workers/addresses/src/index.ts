@@ -4650,9 +4650,11 @@ async function handlePaymentRequest(
     // out, as for a quotation's page (review of #1246): otherwise it could be paid with nothing holding the time. The
     // customer is told the time is no longer available. Enforced only: watch-only never refuses or closes a page.
     const pageHeld = reservation?.ok ? await attachCheckoutChecked(env as never, reservation, checkout.checkoutId, checkoutPayableUntilMs) : true;
-    if (!pageHeld && reservation?.ok && reservation.mode === "enforce") {
+    // A discounted page is closed in any mode (pilot emergency stop, #1227): the stop must hold even if a discounted
+    // page could ever be made without enforcement.
+    if (!pageHeld && reservation?.ok && (reservation.mode === "enforce" || smartJourneyCheckout)) {
       if (isStripeCheckoutId(checkout.checkoutId)) await expireStripeCheckoutSession(checkout.checkoutId).catch(() => undefined);
-      await releaseCheckout(env as never, checkoutReference, "payment page closed: its hold was released while it was made");
+      await releaseCheckout(env as never, checkoutReference, smartJourneyCheckout ? "discounted page closed: hold released while it was made" : "payment page closed: its hold was released while it was made");
       if (personalQuoteCode && personalQuoteReservationAttemptId) {
         await clearPersonalQuoteReservation(env.TRACKING_STORE, personalQuoteCode, { attemptId: personalQuoteReservationAttemptId });
       }

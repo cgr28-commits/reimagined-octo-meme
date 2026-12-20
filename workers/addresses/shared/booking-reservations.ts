@@ -88,6 +88,13 @@ export type Reservation = {
 
 export type InvalidSource = { sourceRef: string; reason: SourceChange; atMs: number };
 
+/**
+ * The owner's emergency stop for discounted (Smart Journey) checkouts, kept in the ledger so it is the same
+ * everywhere at once (owner decision, 17 Dec 2026). While set, no NEW Smart Journey claim can be made, so no
+ * discounted payment page can be created. Existing claims, confirmed bookings and payments are not touched.
+ */
+export type DiscountStop = { atMs: number; note?: string };
+
 export type LedgerState = {
   reservations: Reservation[];
   /** Sources that were cancelled, rescheduled or reassigned: no new claims may rest on them. */
@@ -96,6 +103,8 @@ export type LedgerState = {
   driverVersions: Record<string, number>;
   /** The owner's-journeys version last synced into the ledger: an older sync is ignored (18 Dec 2026). */
   manualSyncVersion?: number;
+  /** Set while discounted checkouts are stopped. Absent or null: not stopped. */
+  discountStop?: DiscountStop | null;
 };
 
 export type SourceChange = "cancelled" | "rescheduled" | "reassigned";
@@ -244,7 +253,7 @@ export type HoldResult =
   | { ok: true; reservation: Reservation; reused: boolean; driverVersion: number }
   | {
       ok: false;
-      code: "invalid" | "time_taken" | "opportunity_taken" | "source_changed" | "diary_changed";
+      code: "invalid" | "time_taken" | "opportunity_taken" | "source_changed" | "diary_changed" | "discounts_stopped";
       message: string;
       conflictIds?: string[];
       driverVersion?: number;
@@ -290,6 +299,13 @@ export function decideHold(state: LedgerState, input: HoldInput, nowMs: number, 
       existing.driver === driver && existing.vehicle === vehicle && existing.startMs === input.startMs && existing.endMs === input.endMs && existing.opportunityId === opportunityId;
     if (sameClaim) return { state, result: { ok: true, reservation: existing, reused: true, driverVersion: version } };
     return invalid("This checkout already holds a different time. Start a new checkout to change it.");
+  }
+
+  // The owner's emergency stop: no NEW discounted claim, so no discounted payment page. Decided here, in the one
+  // place every discounted checkout must pass, in the same step as the claim itself. A customer who already
+  // holds their claim (above) is not affected: a payment already under way is honoured.
+  if (kind === "smart_journey" && state.discountStop) {
+    return { state, result: { ok: false, code: "discounts_stopped", message: "Smart Journey fares are stopped by the owner.", driverVersion: version } };
   }
 
   // The occupancy period (travel, waiting, buffers) was worked out against the neighbours the
@@ -661,6 +677,25 @@ export function decideManualSync(state: LedgerState, input: ManualSyncInput, now
   }
   next = { ...next, manualSyncVersion: input.version };
   return { state: next, result: { ok: true as const, skipped: false, appliedVersion: input.version, claimed, released, clashes, openPagesToClose: pages } };
+}
+
+/* ---------------------------------------------------------------- emergency stop for discounted checkouts */
+
+export type DiscountStopResult = { ok: true; stopped: boolean; atMs: number | null; changed: boolean };
+
+/**
+ * Sets or lifts the emergency stop. Stopping twice keeps the first time; lifting when not stopped does nothing.
+ * Nothing else in the ledger changes: no claim is released, moved or flagged.
+ */
+export function decideDiscountStop(state: LedgerState, stopped: boolean, nowMs: number, note?: string): { state: LedgerState; result: DiscountStopResult } {
+  const current = state.discountStop ?? null;
+  if (stopped) {
+    if (current) return { state, result: { ok: true, stopped: true, atMs: current.atMs, changed: false } };
+    const text = str(note, 120);
+    return { state: { ...state, discountStop: { atMs: nowMs, ...(text ? { note: text } : {}) } }, result: { ok: true, stopped: true, atMs: nowMs, changed: true } };
+  }
+  if (!current) return { state, result: { ok: true, stopped: false, atMs: null, changed: false } };
+  return { state: { ...state, discountStop: null }, result: { ok: true, stopped: false, atMs: null, changed: true } };
 }
 
 /* ---------------------------------------------------------------- release */

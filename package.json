@@ -259,7 +259,8 @@
     "guard:customer-data": "node scripts/customer-data-guard.mjs --range origin/main",
     "check:no-customer-data": "npx tsx scripts/check-no-customer-data.ts",
     "check:smart-journey-pilot": "tsx scripts/check-smart-journey-pilot.ts",
-    "check:smart-journey-offer-speed": "tsx scripts/check-smart-journey-offer-speed.ts"
+    "check:smart-journey-offer-speed": "tsx scripts/check-smart-journey-offer-speed.ts",
+    "check:pilot-emergency-stop": "tsx scripts/check-pilot-emergency-stop.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.5.0",

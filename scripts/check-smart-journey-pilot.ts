@@ -232,7 +232,8 @@ async function main() {
   // ── 2. Owner controls and the emergency stop ─────────────────────────────────────────────────
   {
     const { kv } = fakeKv();
-    const env = { TRACKING_STORE: kv, OWNER_ACCESS_KEY: "pilot-owner-key" };
+    // The emergency stop is kept in the reservation ledger (17 Dec 2026), so the controls need it, as production has.
+    const env = { TRACKING_STORE: kv, OWNER_ACCESS_KEY: "pilot-owner-key", BOOKING_RESERVATIONS: fakeNamespace().ns };
     const call = (method: string, path: "settings" | "stop" | "report", body?: unknown, key = "pilot-owner-key", qs = "") =>
       handleOwnerCorridorPilot(new Request(`https://w.invalid/owner/smart-journey/pilot${path === "settings" ? "" : `/${path}`}${qs}`, { method, headers: { "Content-Type": "application/json", ...(key ? { "X-Owner-Key": key } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) }), env as never, path, { offersLive: async () => true });
     assert.equal((await call("GET", "settings", undefined, "")).status, 401, "owner only");
@@ -246,6 +247,9 @@ async function main() {
     assert.equal((r as { pilotLive: boolean }).pilotLive, false, "switching the pilot on again does NOT lift the emergency stop");
     const resume = (await call("POST", "stop", { resume: true })).body as { settings: { emergencyStop: boolean } };
     assert.equal(resume.settings.emergencyStop, false);
+    // Without a ledger the stop cannot be verified, so the pilot is never reported as live.
+    const unverified = (await handleOwnerCorridorPilot(new Request("https://w.invalid/owner/smart-journey/pilot", { headers: { "X-Owner-Key": "pilot-owner-key" } }), { TRACKING_STORE: kv, OWNER_ACCESS_KEY: "pilot-owner-key" } as never, "settings", { offersLive: async () => true })).body as { settings: { enabled: boolean }; pilotLive: boolean; offersLive: boolean; central: { verified: boolean } };
+    assert.deepEqual([unverified.settings.enabled, unverified.pilotLive, unverified.offersLive, unverified.central.verified], [true, false, false, false], "a stop that cannot be verified counts as on");
     const rep = (await call("GET", "report", undefined, "pilot-owner-key", `?from=${DAY}&to=${DAY}`)).body as { report: { offersGenerated: number } };
     assert.equal(rep.report.offersGenerated, 0);
     ok("2. owner-only controls: pilot off by default; towns enabled individually; the emergency stop overrides everything and is lifted only deliberately");
