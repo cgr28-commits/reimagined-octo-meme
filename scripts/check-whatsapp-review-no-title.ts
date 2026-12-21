@@ -61,15 +61,23 @@ async function check(name: string, run: () => Promise<void> | void) {
 }
 
 async function main() {
-  await check("the prepared copy has exactly the same banner, words and button as the approved one; only Meta's automatic changes are switched off", () => {
+  await check("the prepared copy keeps the banner, words and button label; only the button's page is ours (straight on to Google); Meta's no-changes setting is sent only where accepted", () => {
     const v2 = allWhatsAppTemplateDefinitions().find((d) => d.name === "mat_review_request_v2")!;
-    const v3 = reviewRequestNoTitleDefinition();
-    assert.equal(v3.name, "mat_review_request_v3");
-    assert.equal(v3.category, "MARKETING");
-    assert.deepEqual(v3.components, v2.components);
-    const spec = (v3.degrees_of_freedom_spec as any).creative_features_spec;
-    assert.equal(spec.text_extraction_for_tap_target.enroll_status, "OPT_OUT");
-    assert.ok(Object.values(spec).every((f: any) => f.enroll_status === "OPT_OUT"));
+    for (const provider of ["meta", "360dialog"] as const) {
+      const v3 = reviewRequestNoTitleDefinition(undefined, provider);
+      assert.equal(v3.name, "mat_review_request_v3");
+      assert.equal(v3.category, "MARKETING");
+      assert.deepEqual(v3.components.filter((c) => c.type !== "BUTTONS"), v2.components.filter((c) => c.type !== "BUTTONS"), "banner and words unchanged");
+      const button = (v3.components.find((c) => c.type === "BUTTONS") as any).buttons[0];
+      assert.equal(button.text, "Leave a review");
+      assert.equal(button.url, "https://www.myairporttaxini.co.uk/review/?go=google");
+      if (provider === "meta") {
+        const spec = (v3.degrees_of_freedom_spec as any).creative_features_spec;
+        assert.ok(Object.values(spec).every((f: any) => f.enroll_status === "OPT_OUT"));
+      } else {
+        assert.equal(v3.degrees_of_freedom_spec, undefined, "360dialog refuses that field");
+      }
+    }
     assert.ok(!allWhatsAppTemplateDefinitions().some((d) => d.name === REVIEW_REQUEST_NO_TITLE_TEMPLATE), "never in the bulk submission");
   });
 
@@ -144,7 +152,8 @@ async function main() {
       assert.equal(done.ok, true);
       assert.equal(wa.posts.length, 1);
       assert.equal(wa.posts[0]!.body.name, "mat_review_request_v3");
-      assert.equal(wa.posts[0]!.body.degrees_of_freedom_spec.creative_features_spec.text_extraction_for_tap_target.enroll_status, "OPT_OUT");
+      assert.equal(wa.posts[0]!.body.degrees_of_freedom_spec, undefined, "360dialog: field left out");
+      assert.equal(wa.posts[0]!.body.components.find((c: any) => c.type === "BUTTONS").buttons[0].url, "https://www.myairporttaxini.co.uk/review/?go=google");
       const again = (await (await handleOwnerWhatsAppCentre(new Request(`https://x${path}`, { method: "POST", body: JSON.stringify({ confirm: true }) }), env as never, path)).json()) as any;
       assert.match(again.detail, /Already with Meta/);
       assert.equal(wa.posts.length, 1, "never resubmitted");
