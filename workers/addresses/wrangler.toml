@@ -291,17 +291,19 @@ FLIGHT_WATCH_ENABLED = "false"
 # Private count of website prices shown without the drive-to-pickup charge because the drive could not be
 # measured. Never changes a fare. "1" turns it on; only with the owner's approval.
 DRIVE_CHARGE_MONITOR_ENABLED = "0"
-# Shared booking reservations, watch-only (Smart Journey Stage 2c, step 2; owner approval needed
-# before this is merged). "shadow" records each booking's time in the reservation ledger and logs
-# what enforcement would have refused. It never refuses a booking, never closes or shortens a
-# payment page and never makes a customer offer. Enforcement and customer offers are separate,
-# later approvals with their own switches, which stay unset here. To go back: delete this line.
-BOOKING_RESERVATIONS_MODE = "shadow"
+# Shared booking reservations, ENFORCED (Colin's approval 21 Dec 2026: activation brought forward to
+# 21 Dec at 15:37 UK, merged only after his final go once every pre-activation condition on #1208 is met). A customer payment
+# for time the driver is already committed to is refused and sent to the owner instead. Customer
+# Smart Journey offers stay a separate approval with their own switch, unset here.
+# EMERGENCY ROLLBACK: change "enforce" back to "shadow" (watch-only) and deploy, or revert this PR.
+BOOKING_RESERVATIONS_MODE = "enforce"
 # Smart Journey self-check (owner approved building it 16 Dec 2026; live only once this is merged with his
 # approval). Read-only: every hour it compares upcoming bookings with the reservation ledger and emails the
 # owner new discrepancies at once, a daily summary at 19:30 UK time, and an alert if the check fails.
 # It never changes a booking or reservation and never contacts a customer. To stop it: set to "0".
 SMART_JOURNEY_SELF_CHECK = "1"
+# The mode the owner has approved (the self-check reports any other). Change together with BOOKING_RESERVATIONS_MODE.
+SMART_JOURNEY_EXPECTED_MODE = "enforce"
 # Google review sequence, booking-form line ("After your journey we may email or WhatsApp you to ask
 # for a Google review." with a "No thanks" box). Owner approval 19 Dec 2026: the line and its
 # privacy-policy paragraph are built into the website (NEXT_PUBLIC_REVIEW_NOTICE=1 in deploy-pages.yml).
