@@ -233,11 +233,16 @@ function recordInactive(record: unknown): boolean {
   return Boolean(r.cancelled) || String(r.operationalStatus ?? "").toLowerCase() === "cancelled" || ["cancelled", "refunded", "unsuccessful_pickup"].includes(status);
 }
 
-/** The last time the refund flow changed this record: a cancellation or a refund, the latest of them. NaN if none shows. */
+/**
+ * The last time the refund flow changed this record: a cancellation or a refund, the latest of them, by when each was
+ * asked for or accepted. Not when its side effects finished (completedAt): an accepted cancellation whose emails or
+ * calendar steps finish after the job was marked paid again would otherwise look newer than the payment (independent
+ * re-review of #1291, R-1). NaN if none shows.
+ */
 function lastRefundFlowChangeMs(record: unknown): number {
   const r = record as { cancelledAt?: unknown; refundedAt?: unknown; refundHistory?: unknown };
   const history = Array.isArray(r.refundHistory) ? (r.refundHistory as Array<Record<string, unknown> | null>) : [];
-  const times = [r.cancelledAt, r.refundedAt, ...history.flatMap((e) => [e?.requestedAt, e?.processorAcceptedAt, e?.completedAt])]
+  const times = [r.cancelledAt, r.refundedAt, ...history.flatMap((e) => [e?.requestedAt, e?.processorAcceptedAt])]
     .map((v) => Date.parse(String(v ?? "")))
     .filter((t) => Number.isFinite(t));
   return times.length ? Math.max(...times) : NaN;
@@ -252,7 +257,8 @@ function lastRefundFlowChangeMs(record: unknown): number {
 function lastCancelledAtMs(record: unknown): number {
   const r = record as { cancelledAt?: unknown; refundHistory?: unknown } | null;
   const history = Array.isArray(r?.refundHistory) ? (r!.refundHistory as Array<Record<string, unknown> | null>) : [];
-  const times = [r?.cancelledAt, ...history.filter((e) => e?.cancelBooking === true && e?.success === true).flatMap((e) => [e?.requestedAt, e?.processorAcceptedAt, e?.completedAt])]
+  // When it was asked for or accepted, not when its side effects finished (R-1, as lastRefundFlowChangeMs).
+  const times = [r?.cancelledAt, ...history.filter((e) => e?.cancelBooking === true && e?.success === true).flatMap((e) => [e?.requestedAt, e?.processorAcceptedAt])]
     .map((v) => Date.parse(String(v ?? "")))
     .filter((t) => Number.isFinite(t));
   return times.length ? Math.max(...times) : 0;

@@ -9,14 +9,18 @@
  *   time through the repair, as does one whose paid time can't be read; one cancelled and not paid again is let go;
  *   S7. one cancelled again after being paid again is let go (counted from the latest cancellation that went through: not
  *   a failed attempt or a part refund); and the repair keeps the time when the cancellation time or the Booking jobs
- *   can't be read, while a job on another reference never holds up another booking's repair.
+ *   can't be read, while a job on another reference never holds up another booking's repair;
+ *   R1. a cancellation accepted before the job was paid again whose side effects finished afterwards still counts from
+ *   when it was accepted (the job keeps its time, and the self-check takes it as paid again); and recovery, given a note
+ *   naming a Booking job, lets a cancelled booking's time go when that job was cancelled again, isn't paid, or is on
+ *   another reference, and keeps it when the job was paid again.
  * Runs the real ledger class with an in-process Durable Object stand-in. Fictional bookings, no network.
  *
  * Run: npx tsx scripts/check-cancellation-release.ts
  */
 import assert from "node:assert/strict";
 import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
-import { bookingChanged, confirmPaid, reserveForCheckout } from "../workers/addresses/src/booking-reservations-wiring";
+import { bookingChanged, confirmPaid, markForReconcile, reserveForCheckout, scheduledReconcile } from "../workers/addresses/src/booking-reservations-wiring";
 import { repairCancelledBookingTime } from "../workers/addresses/src/booking-protection-paths";
 // The repair lets go through releaseCancelledBookingTime, whose keeping of another Booking job's time under the same
 // reference is tested in check-booking-job-ledger; the source check below pins that the repair uses it.
@@ -24,7 +28,7 @@ import { readFileSync } from "node:fs";
 import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { createBookingJobFromSubmission } from "../workers/addresses/src/booking-job-handlers";
 import { saveBookingJob } from "../workers/addresses/src/booking-job-store";
-import { bookingJobLedgerBooking } from "../workers/addresses/src/booking-protection-paths";
+import { bookingJobLedgerBooking, paidBookingJobsForLedger } from "../workers/addresses/src/booking-protection-paths";
 import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
 import { runningJobsFromPaidBooking, occupiedJobsFromPaidBooking } from "../shared/smart-conflict";
 
@@ -451,6 +455,55 @@ async function main() {
     assert.equal((await mine(ledger, "pi_test_unreadable1")).length, 1, "the Booking jobs can't be read: the time is kept");
     assert.equal(r3.released, 0);
     ok("S7. cancelled again after being paid again is let go (the latest cancellation that went through counts; not a failed attempt or a part refund); the time is kept when the cancellation time or the Booking jobs can't be read; a job under another reference never holds up another booking's repair");
+  }
+
+  // ── R1. When a cancellation counts, and recovery given a note naming a Booking job ────────────────────────────
+  {
+    const { env, kv, ledger } = set();
+    const HOUR = 3_600_000;
+    const T = Date.now();
+    const at = (ms: number) => new Date(ms).toISOString();
+    const cancelStep = (accepted: number, completed = accepted) => ({ id: `rf-${accepted}-${Math.random().toString(36).slice(2, 7)}`, cancelBooking: true, success: true, fullOrPartial: "none", refundAmount: 0, requestedAt: at(accepted), processorAcceptedAt: at(accepted), completedAt: at(completed) });
+    /** A paid Booking job holding its time, and a cancelled paid record under its reference (as the refund flow leaves). */
+    const job = async (ref: string, time: string, opts: { paidAt: string; record: Record<string, unknown>; status?: string; reference?: string }) => {
+      const made = await createBookingJobFromSubmission(kv, {
+        bookingReference: ref,
+        kind: "booking-request",
+        booking: { customerName: "Alex Example", customerEmail: "phone.customer@example.invalid", mobileNumber: "07700900456", tripLabel: "Airport transfer", pickupLabel: "Lisburn BT28 1AA", dropoffLabel: "Belfast City Hall, Belfast BT1 5GS", tripDate: DAY, tripTime: time, passengers: 2, suitcases: 1, vehicle: "Standard Saloon (1–4 passengers)" },
+      } as never);
+      assert.ok(made);
+      const held = { ...made!, status: "paid", paymentReference: made!.id, paidAt: opts.paidAt };
+      for (const c of occupancyClaimsForBooking(bookingJobLedgerBooking(held as never) as never, { reference: made!.id })) {
+        const key = `paid:${made!.id}:${c.leg}:${c.startMs}`;
+        await ledger.confirm({ idempotencyKey: key, paymentReference: made!.id, fallback: { idempotencyKey: key, kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs } } as never);
+      }
+      await saveBookingJob(kv, { ...held, status: opts.status ?? "paid", paymentReference: opts.reference ?? made!.id } as never);
+      const { bookingJobId: _id, ...trip } = bookingJobLedgerBooking(held as never) as Record<string, unknown>;
+      void _id;
+      await savePaidBookingRecord(kv, { ...trip, status: "cancelled", operationalStatus: "cancelled", ...opts.record } as never);
+      return made!.id;
+    };
+    // Cancelled 3 hours ago (accepted then), its emails and calendar steps finished an hour ago; paid again 2 hours ago.
+    const late = await job("MATNI-LATE-R1", "09:00", { paidAt: at(T - 2 * HOUR), record: { cancelledAt: at(T - 3 * HOUR), refundHistory: [cancelStep(T - 3 * HOUR, T - HOUR)] } });
+    const r = await repairCancelledBookingTime(env as never, T + 10 * 60_000, quiet);
+    assert.equal((await mine(ledger, late)).length, 1, "accepted before the job was paid again: the repair keeps the time");
+    assert.equal(r.released, 0);
+    const paidAgain = new Set<string>();
+    const listed = await paidBookingJobsForLedger(kv, { fromYmd: DAY, toYmd: DAY }, { paidAgain });
+    assert.ok(listed.some((b) => b.bookingJobId === late), "the backfill and self-check still take the job as live");
+    assert.ok(paidAgain.has(late), "and as paid again, so the self-check leaves the old cancelled record out");
+
+    // Recovery given a note naming the job.
+    const again = await job("MATNI-AGAIN-R1", "12:00", { paidAt: at(T - 2 * HOUR), record: { cancelledAt: at(T - 3 * HOUR), refundHistory: [cancelStep(T - 3 * HOUR), cancelStep(T - HOUR)] } });
+    const unpaid = await job("MATNI-UNPAID-R1", "15:00", { paidAt: at(T - 2 * HOUR), status: "awaiting_payment", record: { cancelledAt: at(T - 3 * HOUR) } });
+    const elsewhere = await job("MATNI-ELSEWHERE-R1", "18:00", { paidAt: at(T - 2 * HOUR), reference: "RCPT-ELSEWHERE-R1", record: { cancelledAt: at(T - 3 * HOUR) } });
+    for (const ref of [late, again, unpaid, elsewhere]) assert.equal(await markForReconcile(env as never, ref, { bookingJobId: ref }), true);
+    await scheduledReconcile(env as never, T + 10 * 60_000, quiet);
+    assert.equal((await mine(ledger, late)).length, 1, "recovery: the job paid again keeps its time");
+    assert.equal((await mine(ledger, again)).length, 0, "recovery: the job cancelled again lets its time go");
+    assert.equal((await mine(ledger, unpaid)).length, 0, "recovery: a named job that isn't paid doesn't keep the cancelled booking's time");
+    assert.equal((await mine(ledger, elsewhere)).length, 0, "recovery: a named job on another reference doesn't keep this one's time");
+    ok("R1. a cancellation counts from when it was accepted, not when its side effects finished (a job paid again in between keeps its time and is taken as paid again); recovery lets a cancelled booking's time go when the named job was cancelled again, isn't paid, or is on another reference, and keeps it when the job was paid again");
   }
 
   {
