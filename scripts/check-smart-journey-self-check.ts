@@ -336,7 +336,9 @@ function wiring() {
   const toml = readFileSync("workers/addresses/wrangler.toml", "utf8");
   assert.match(toml, /^SMART_JOURNEY_SELF_CHECK = "1"$/m);
   assert.match(toml, /^crons = \[.*"30 \* \* \* \*".*\]$/m, "runs on the existing hourly trigger");
-  assert.match(toml, /^BOOKING_RESERVATIONS_MODE = "shadow"$/m, "watch-only unchanged");
+  // Reservations enforced from 22 Dec (Colin's approval); the self-check expects exactly that mode.
+  assert.match(toml, /^BOOKING_RESERVATIONS_MODE = "enforce"$/m, "reservations enforced");
+  assert.match(toml, /^SMART_JOURNEY_EXPECTED_MODE = "enforce"$/m, "the self-check expects the enforced mode");
   const idx = readFileSync("workers/addresses/src/index.ts", "utf8");
   assert.match(idx, /if \(cron === SELF_CHECK_CRON\) ctx\.waitUntil\(scheduledSmartJourneySelfCheck/);
   const w = readFileSync("workers/addresses/src/smart-journey-self-check-wiring.ts", "utf8");
