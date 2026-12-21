@@ -231,6 +231,29 @@ async function main() {
     ok("F2. a same-day return with a quick turnaround is held and paid without clashing with itself; another customer is still refused");
   }
 
+  // ── D. A journey another driver accepted keeps that driver when its time moves (review of #1285) ──
+  {
+    const { env, kv, ledger } = set();
+    const b = booking("pi_test_move1", "10:00");
+    await paid(env as never, kv, b);
+    const [entry] = (await mine(ledger, "pi_test_move1")) as unknown as Array<{ id: string }>;
+    assert.ok((await ledger.reassign({ id: entry.id }, { driver: "sam-test", vehicle: "sam-test-car" }) as { ok: boolean }).ok, "accepted by another driver");
+    await bookingChanged(env as never, b as never, { ...b, tripTime: "13:00" } as never, quiet);
+    const moved = (await mine(ledger, "pi_test_move1")) as unknown as Array<{ driver: string; vehicle: string; startMs: number }>;
+    assert.equal(moved.length, 1, "the old time is let go and the new one held");
+    assert.deepEqual([moved[0].driver, moved[0].vehicle], ["sam-test", "sam-test-car"], "the new time stays with the driver who accepted it");
+    // The owner is free at the new time (another driver is doing that journey); a booking for him there is accepted.
+    const owner = await reserveForCheckout(env as never, { booking: booking("pi_test_ownerfree", "13:00") as never, reference: "CK-ownerfree", channel: "website" }, quiet);
+    assert.ok(owner.ok, "the owner's diary is not blocked by another driver's journey");
+    // The owner's own journey moved: still his.
+    const o = booking("pi_test_move2", "16:00");
+    await paid(env as never, kv, o);
+    await bookingChanged(env as never, o as never, { ...o, tripTime: "18:00" } as never, quiet);
+    const om = (await mine(ledger, "pi_test_move2")) as unknown as Array<{ driver: string }>;
+    assert.deepEqual(om.map((x) => x.driver), ["owner"], "the owner's own journey stays his");
+    ok("D. a moved journey another driver accepted keeps that driver and car; the owner's diary is free there; the owner's own journey stays his");
+  }
+
   // ── A2. The return cancelled on its own, and a cancellation recorded by its time alone ──────
   {
     const { env, kv, ledger } = set();
