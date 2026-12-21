@@ -30,7 +30,7 @@ console.log("\n=== 2. Wording is unchanged ===");
   assert.doesNotMatch(hero, /Premium Private Travel/);
   assert.match(
     hero,
-    /Professional, pre-booked airport transfers and private travel across Northern Ireland and beyond\. Whether you’re travelling to the airport, attending an event or planning a longer journey, enjoy comfortable, reliable transport at a fixed price\./,
+    /Professional, pre-booked private transfers across Northern Ireland and beyond\. Whether you’re travelling to the airport, attending an event or planning a longer journey, you get your own vehicle and driver at a fixed price\./,
   );
   const fields = read("src/components/HomepageQuoteFields.tsx");
   assert.match(fields, /"Get Your Fixed Price"/);
