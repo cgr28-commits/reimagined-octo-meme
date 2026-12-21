@@ -191,7 +191,7 @@ const AIRPORT_PAGES_ALL: AirportPage[] = [
     metaDescription:
       "Fixed-fare taxi to or from George Best Belfast City Airport. Instant online quote, secure booking, 100% refund if you cancel 24+ hours before pickup.",
     intro:
-      `Book a Belfast City Airport taxi to or from George Best Belfast City Airport (BHD), the airport beside the harbour, close to the city centre and Titanic Quarter. It suits short business trips, hotel stays and flights to Great Britain, and we also collect from homes in Holywood, Bangor, Lisburn and beyond. Enter your pickup and destination, travel date, time, passengers and suitcases for your fixed-price quote, with applicable airport access charges included. The Sydenham Bypass is the usual approach, so allow extra time at peak periods. ${FLIGHT_MONITORING_SHORT}`,
+      `Book a Belfast City Airport taxi to or from George Best Belfast City Airport (BHD), the airport beside the harbour, close to the city centre and Titanic Quarter. Every transfer is private, with the vehicle reserved exclusively for you and your travelling party. It suits short business trips, hotel stays and flights to Great Britain, and we also collect from homes in Holywood, Bangor, Lisburn and beyond. Enter your pickup and destination, travel date, time, passengers and suitcases for your fixed-price quote, with applicable airport access charges included. The Sydenham Bypass is the usual approach, so allow extra time at peak periods. ${FLIGHT_MONITORING_SHORT}`,
     highlights: [
       "Short transfer times from Belfast city centre, Holywood, and Bangor",
       "Up to 60 minutes complimentary waiting time on airport pickups",
