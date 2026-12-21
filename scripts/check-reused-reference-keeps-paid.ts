@@ -10,7 +10,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
-import { attachCheckoutChecked, confirmPaid, releaseCheckout, reserveForCheckout } from "../workers/addresses/src/booking-reservations-wiring";
+import { attachCheckoutChecked, confirmPaid, releaseAmendment, releaseCheckout, reserveForCheckout } from "../workers/addresses/src/booking-reservations-wiring";
 
 globalThis.fetch = (async (input: RequestInfo | URL) => {
   throw new Error(`Unexpected network call ${String(input)}`);
@@ -133,7 +133,21 @@ async function main() {
   assert.match(idx, /const checkoutReference = buildCheckoutReference\(\);/, "the server always makes the reference");
   assert.ok(!/body\.checkoutReference/.test(idx), "a browser-sent reference is ignored");
   console.log("OK  R4. /payments always makes its own reference (a browser-sent one is ignored)");
-  console.log("\nAll 5 reused-reference checks passed. Fictional bookings; no network.");
+  // R5. An amendment's clean-up never takes a hold that is being paid (independent re-review of #1297, nit 1).
+  {
+    const { ns } = fakeNamespace();
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce" } as never;
+    const ledger = reservationLedger(ns as never);
+    const start = Date.now() + 40 * 86_400_000;
+    const mk = async (key: string) => ledger.hold({ idempotencyKey: key, kind: "booking", driver: "owner", vehicle: "owner-car", startMs: start, endMs: start + 3_600_000, stage: "held", holdMs: 45 * 60_000 } as never);
+    await mk("paid:AMEND1:outbound:1");
+    await ledger.processing({ idempotencyKey: "paid:AMEND1:outbound:1", paymentReference: "pi_test_amend1" } as never);
+    await releaseAmendment(env, { ok: true, mode: "enforce", keys: ["paid:AMEND1:outbound:1"] } as never);
+    const one = ((await ledger.list(Date.now(), start + 86_400_000)).reservations as Array<{ stage: string; idempotencyKey: string }>).find((r) => r.idempotencyKey === "paid:AMEND1:outbound:1");
+    assert.equal(one?.stage, "processing", "an amendment top-up being paid keeps its time");
+    console.log("OK  R5. an amendment's clean-up never releases a hold that is being paid");
+  }
+  console.log("\nAll 6 reused-reference checks passed. Fictional bookings; no network.");
 }
 main().catch((e) => {
   console.error(e);
