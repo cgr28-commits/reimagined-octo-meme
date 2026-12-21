@@ -63,7 +63,7 @@ const localTrip = (from: string, to: string, when = date, time = "15:00") => ({
 });
 const premium = (from: string, to = hotel) => applyTripPremium(100, localTrip(from, to), undefined, { pricing: eventPricing });
 assert.equal(premium(stadium).total, 125);
-assert.equal(eventFareShareLabel(premium(stadium).total, { eventTransfer: true, passengers: 4 }), "£31.25 each for 4 sharing");
+assert.equal(eventFareShareLabel(premium(stadium).total, { eventTransfer: true, passengers: 4 }), "£31.25 each for your group of 4");
 assert.equal(premium("Gate 7 Collection Point, Croke Park, Dublin 3").total, 125);
 assert.equal(premium("Gate 7 Collection Point, Dublin").total, 100);
 
@@ -79,7 +79,7 @@ const fooReturn = { ...fooDrop, returnJourney: true, returnDate: fooDate, return
 const fooFare = (trip: typeof fooPick) => applyTripPremium(100, trip, undefined, { pricing: fooPricing });
 assert.equal(specialFareLabel(fooPick, fooPricing), "Foo Fighters at Croke Park venue pickup 30% surcharge");
 assert.equal(fooFare(fooPick).total, 130);
-assert.equal(eventFareShareLabel(fooFare(fooPick).total, { eventTransfer: true, passengers: 4 }), "£32.50 each for 4 sharing");
+assert.equal(eventFareShareLabel(fooFare(fooPick).total, { eventTransfer: true, passengers: 4 }), "£32.50 each for your group of 4");
 assert.equal(fooFare(fooReturn).premiumAmount, 30, "only the stadium pickup on the way home");
 assert.equal(specialFareLabel(fooDrop, fooPricing), undefined);
 assert.equal(specialFareLabel(localTrip(hotel, belfast, fooDate), fooPricing), undefined);

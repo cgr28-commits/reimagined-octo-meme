@@ -20,7 +20,7 @@ for (const [name, engine] of Object.entries(process.env.PLAYWRIGHT_BROWSER ? {[p
       assert.equal((await page.locator('h1').innerText()).replace(/\s+/g,' ').trim(),'Belfast & Dublin Airport Transfers');
       // The "Private airport transfers" eyebrow was removed from the hero (PR #699).
       assert.equal(await page.locator('.homepage-hero .section-eyebrow').count(), 0, 'hero has no eyebrow line');
-      assert.equal((await page.locator('[data-homepage-intro]:visible, [data-d3-intro-sub]:visible, [data-d2-intro-sub]:visible').first().innerText()).replace(/\s+/g,' ').trim(),width===768 ? 'Professional, pre-booked airport transfers and private travel across Northern Ireland and beyond.' : 'Professional, pre-booked airport transfers across Northern Ireland and the Republic of Ireland.');
+      assert.equal((await page.locator('[data-homepage-intro]:visible, [data-d3-intro-sub]:visible, [data-d2-intro-sub]:visible').first().innerText()).replace(/\s+/g,' ').trim(),width===768 ? 'Professional, pre-booked private transfers across Northern Ireland and beyond.' : 'Professional, pre-booked private airport transfers across Northern Ireland and Ireland.');
       assert.equal(await page.locator('h1').evaluate(el=>getComputedStyle(el).fontWeight),'800');
       assert.equal(await page.locator('h1').evaluate(el=>getComputedStyle(el).textAlign),'left');
       assert.equal(await page.locator('[data-desktop-quote-benefits]').isVisible(),width>=1200);

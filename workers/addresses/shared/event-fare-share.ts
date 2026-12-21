@@ -12,5 +12,5 @@ export function eventFareShareLabel(
 
   const pennies = gbpToPence(totalGbp);
   const each = formatGbpAmount(penceToGbp(Math.round(pennies / passengers)));
-  return `${pennies % passengers === 0 ? "" : "About "}${each} each for ${passengers} sharing`;
+  return `${pennies % passengers === 0 ? "" : "About "}${each} each for your group of ${passengers}`;
 }

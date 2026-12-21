@@ -233,14 +233,60 @@ function recordInactive(record: unknown): boolean {
   return Boolean(r.cancelled) || String(r.operationalStatus ?? "").toLowerCase() === "cancelled" || ["cancelled", "refunded", "unsuccessful_pickup"].includes(status);
 }
 
-/** The last time the refund flow changed this record: a cancellation or a refund, the latest of them. NaN if none shows. */
+/**
+ * The last time the refund flow changed this record: a cancellation or a refund, the latest of them, by when each was
+ * asked for or accepted. Not when its side effects finished (completedAt): an accepted cancellation whose emails or
+ * calendar steps finish after the job was marked paid again would otherwise look newer than the payment (independent
+ * re-review of #1291, R-1). NaN if none shows.
+ */
 function lastRefundFlowChangeMs(record: unknown): number {
   const r = record as { cancelledAt?: unknown; refundedAt?: unknown; refundHistory?: unknown };
   const history = Array.isArray(r.refundHistory) ? (r.refundHistory as Array<Record<string, unknown> | null>) : [];
-  const times = [r.cancelledAt, r.refundedAt, ...history.flatMap((e) => [e?.requestedAt, e?.processorAcceptedAt, e?.completedAt])]
+  const times = [r.cancelledAt, r.refundedAt, ...history.flatMap((e) => [e?.requestedAt, e?.processorAcceptedAt])]
     .map((v) => Date.parse(String(v ?? "")))
     .filter((t) => Number.isFinite(t));
   return times.length ? Math.max(...times) : NaN;
+}
+
+/**
+ * When the booking was last cancelled: its cancellation time, or a later cancellation in its refund history. A booking can
+ * be cancelled again after a Booking job on it was marked paid again, and the refund flow keeps the first cancelledAt
+ * (independent review of #1291, S-1). Only cancellations that went through count: a part refund, a refund that kept the
+ * booking running, a single journey cancelled, or an attempt that failed never do. 0 if none shows.
+ */
+function lastCancelledAtMs(record: unknown): number {
+  const r = record as { cancelledAt?: unknown; refundHistory?: unknown } | null;
+  const history = Array.isArray(r?.refundHistory) ? (r!.refundHistory as Array<Record<string, unknown> | null>) : [];
+  // When it was asked for or accepted, not when its side effects finished (R-1, as lastRefundFlowChangeMs).
+  const times = [r?.cancelledAt, ...history.filter((e) => e?.cancelBooking === true && e?.success === true).flatMap((e) => [e?.requestedAt, e?.processorAcceptedAt])]
+    .map((v) => Date.parse(String(v ?? "")))
+    .filter((t) => Number.isFinite(t));
+  return times.length ? Math.max(...times) : 0;
+}
+
+/** A paid booking record cancelled outright (the rule the hourly repair uses). */
+function recordCancelled(record: unknown): boolean {
+  const r = record as { operationalStatus?: unknown; status?: unknown } | null;
+  return Boolean(r) && (r!.operationalStatus === "cancelled" || r!.status === "cancelled");
+}
+
+/**
+ * Whether the Booking job `jobId` holding time under `reference` was marked paid after the booking under that reference
+ * was last cancelled: the customer paid after all, so the time under the reference is the job's now, not the cancelled
+ * booking's. True when that can't be told (no paid or cancellation time), so the job's time is kept. False when the
+ * record isn't cancelled or the job doesn't hold time under the reference. Throws if the job can't be read.
+ */
+export async function bookingJobPaidSinceCancellation(store: KVNamespace, record: unknown, reference: string, jobId: string): Promise<boolean> {
+  if (!recordCancelled(record)) return false;
+  const job = await getBookingJob(store, jobId);
+  if (!bookingJobHoldsTime(job) || bookingJobLedgerReference(job) !== reference) return false;
+  return paidSinceCancellation(job, lastCancelledAtMs(record));
+}
+
+/** A job marked paid after `cancelledAtMs`, or one whose paid time (or the cancellation's) can't be read. */
+function paidSinceCancellation(job: BookingJobRecord, cancelledAtMs: number): boolean {
+  const at = Date.parse(String(job.paidAt ?? ""));
+  return !Number.isFinite(at) || !cancelledAtMs || at > cancelledAtMs;
 }
 
 /**
@@ -280,7 +326,7 @@ async function driverJobsMadeAt(store: KVNamespace, reference: string): Promise<
  *  - the reference belongs to one booking: at most one job on it besides the Driver page's copy of that job
  *    (isDriverPageCopy). Older jobs sharing a reference ("cash", or another job's id) can't say which one was cancelled,
  *    so those stay as before;
- *  - every job on the reference was last marked paid at or before the cancellation;
+ *  - every job on the reference was last marked paid at or before the latest cancellation (lastCancelledAtMs);
  *  - every driver job on the reference is cancelled, with one for each journey: a single journey cancelled through the
  *    refund flow leaves the other journey's driver job running, and that journey keeps its time.
  * Throws if it can't be read.
@@ -293,8 +339,9 @@ async function refundFlowState(store: KVNamespace, job: BookingJobRecord, all?: 
   const paidAt = Date.parse(String(job.paidAt ?? ""));
   const lastChange = lastRefundFlowChangeMs(record);
   if (Number.isFinite(paidAt) && Number.isFinite(lastChange) && paidAt > lastChange) return "paid_again";
-  const cancelledAt = Date.parse(String((record as { cancelledAt?: unknown }).cancelledAt ?? ""));
-  if (!Number.isFinite(cancelledAt)) return null;
+  // The latest cancellation that went through (S-1: cancelled again after being paid again counts from then).
+  const cancelledAt = lastCancelledAtMs(record);
+  if (!cancelledAt) return null;
   const holders = (all ?? (await listAllBookingJobs(store))).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference);
   if (!holders.some((j) => j.id === job.id)) return null;
   const named = holders.filter((j) => j.id !== reference);
@@ -533,8 +580,8 @@ export async function releaseCancelledBookingTime(env: StoreEnv, cancelled: Ledg
  * switched off, or a payment confirmed just after the cancellation could leave time held, and cancelling again does
  * nothing. Only bookings whose own record says they need no time at all (the same rule the ledger uses) are let go,
  * through releaseCancelledBookingTime, so another booking sharing the reference keeps its time. A refunded booking that
- * still runs keeps its time. Never throws; anything that can't be read is left held (which can only turn a customer
- * away) and the self-check keeps reporting it.
+ * still runs keeps its time, and so does a Booking job marked paid again after its booking was cancelled. Never throws;
+ * anything that can't be read is left held (which can only turn a customer away) and the self-check keeps reporting it.
  */
 export async function repairCancelledBookingTime(
   env: StoreEnv,
@@ -561,15 +608,35 @@ export async function repairCancelledBookingTime(
     // At most 300 a pass, taking a different slice each hour so every booking is reached.
     const all = [...refs].sort();
     const from = all.length > 300 ? (Math.floor(nowMs / 3_600_000) * 300) % all.length : 0;
+    /** Booking jobs: read at most once a pass, and only once a cancelled booking still holding time is found. */
+    let jobs: Promise<BookingJobRecord[] | null> | undefined;
     for (const ref of [...all.slice(from), ...all.slice(0, from)].slice(0, 300)) {
       const record = await getPaidBookingRecord(env.TRACKING_STORE, ref).catch(() => null);
       if (!record) continue; // a Booking job, or not readable: left to its own path
       out.checked++;
-      const cancelledAt = Date.parse(String((record as { cancelledAt?: string }).cancelledAt ?? "")) || 0;
+      // The latest cancellation that went through (S-1: a booking cancelled again after a Booking job on it was marked
+      // paid again counts from the second cancellation; the record keeps the first cancelledAt).
+      const cancelledAt = lastCancelledAtMs(record);
       if (nowMs - Math.max(lastChange.get(ref) ?? 0, cancelledAt) < SETTLE_MS) continue;
-      const cancelled = (record as { operationalStatus?: string }).operationalStatus === "cancelled" || (record as { status?: string }).status === "cancelled";
-      if (!cancelled) continue;
+      if (!recordCancelled(record)) continue;
       if (occupancyClaimsForBooking(record as never, { reference: ref }).length) continue;
+      // A Booking job for this same trip on the reference, marked paid after the booking was last cancelled: the customer
+      // paid after all and the owner marked the job paid again, so the time under the reference is that job's now, not the
+      // cancelled booking's (independent test session, 21 Dec 2026: the repair let it go, and under enforcement a rival
+      // was accepted). It is left held, and so is the time when that can't be told (no paid or cancellation time, or the
+      // Booking jobs can't be read): the self-check reports time a cancelled booking still holds. A job at another time on
+      // the reference is kept by releaseCancelledBookingTime, as before.
+      jobs ??= listAllBookingJobs(env.TRACKING_STORE).catch(() => null);
+      const listed = await jobs;
+      if (!listed) continue;
+      const asBooked = windowsOf({ ...(record as unknown as LedgerBooking), paymentReference: ref, status: "confirmed", operationalStatus: "confirmed", cancelled: false, cancelledLegs: [], outboundCancelledAt: undefined, returnCancelledAt: undefined } as LedgerBooking);
+      const sameTrip = listed.filter(
+        (j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === ref && windowsOf(bookingJobLedgerBooking(j)).some((w) => asBooked.some((o) => w.startMs < o.endMs && o.startMs < w.endMs)),
+      );
+      if (sameTrip.some((j) => paidSinceCancellation(j, cancelledAt))) {
+        log(`repair ${ref}: a Booking job for this trip was marked paid after the cancellation, or that can't be told; its time is left held`);
+        continue;
+      }
       // Reference tails only (the repository and its reports are public): enough for the owner to match his diary.
       out.found.push(`…${ref.slice(-6)}`);
       if (opts.dryRun) continue;
@@ -610,7 +677,12 @@ export async function bookingJobForRecovery(
   if (!job) return null;
   if (!bookingJobHoldsTime(job) || bookingJobLedgerReference(job) !== reference) return { gone: true };
   const all = (await (seen.all ??= listAllBookingJobs(store))) as BookingJobRecord[];
-  if (all.some((j) => j.id !== job.id && bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference)) return { sharedReference: true };
+  // The Driver page's copy of this job is part of its booking (follow-up to #1283): only another booking makes it shared.
+  const others = all.filter((j) => j.id !== job.id && bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference);
+  if (others.length) {
+    const madeAt = await driverJobsMadeAt(store, reference);
+    if (others.some((j) => !isDriverPageCopy(j, job, reference, madeAt))) return { sharedReference: true };
+  }
   if ((await bookingJobAsDriven(store, job)).behind) return { behind: true };
   return { booking: bookingJobLedgerBooking(job), stored: storedBookingJob(store, { paymentReference: reference, bookingJobId: job.id })! };
 }
@@ -666,19 +738,29 @@ export async function bookingJobBehindDriverJob(
  * marked paid under one reference before references were checked (review of #1246) are told apart by the journey being
  * edited, as it was before the edit; if that still matches more than one, none is returned. `sharedReference` says the
  * reference is not one job's alone.
+ *
+ * The Driver page's copy of a job (isDriverPageCopy: made when a driver is emailed for a job paid under a receipt number)
+ * is part of that job's booking, not another booking (follow-up to #1283, 20 Dec 2026): the job was matched twice, neither
+ * was moved, and the new time of a moved journey wasn't held. The job is returned, not shared, with its copies in `copies`
+ * (they follow the job), when the journey being edited is the job's own or no job's (its record is behind its driver job).
  */
 export async function bookingJobForReference(
   store: KVNamespace,
   reference: string,
   journey?: { leg: "outbound" | "return"; date: string; time: string },
-): Promise<{ job: BookingJobRecord | null; sharedReference: boolean }> {
+): Promise<{ job: BookingJobRecord | null; sharedReference: boolean; copies?: BookingJobRecord[] }> {
   const ref = String(reference ?? "").trim();
   if (!ref) return { job: null, sharedReference: false };
   const holders = (await listAllBookingJobs(store)).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === ref);
   if (holders.length <= 1) return { job: holders[0] ?? null, sharedReference: false };
-  const same = journey
-    ? holders.filter((j) => (journey.leg === "return" ? j.returnJourney && j.returnDate === journey.date && j.returnTime === journey.time : j.tripDate === journey.date && j.tripTime === journey.time))
-    : [];
+  const onJourney = (j: BookingJobRecord) =>
+    Boolean(journey) && (journey!.leg === "return" ? Boolean(j.returnJourney) && j.returnDate === journey!.date && j.returnTime === journey!.time : j.tripDate === journey!.date && j.tripTime === journey!.time);
+  const madeAt = await driverJobsMadeAt(store, ref);
+  const own = holders.filter((j) => !holders.some((o) => isDriverPageCopy(j, o, ref, madeAt)));
+  // The job and its copies: when the journey being edited is the job's own, or no job's at all (the job's record is behind
+  // its driver job, as a lone job's may be). If it is only another job's, that job is told apart as before.
+  if (own.length === 1 && (!journey || onJourney(own[0]) || !holders.some(onJourney))) return { job: own[0], sharedReference: false, copies: holders.filter((j) => j.id !== own[0].id) };
+  const same = journey ? holders.filter(onJourney) : [];
   return { job: same.length === 1 ? same[0] : null, sharedReference: true };
 }
 
@@ -701,10 +783,23 @@ export async function paidBookingJobsForLedger(
   notes?: { paidAgain?: Set<string> },
 ): Promise<LedgerBookingJob[]> {
   const jobs = (await listAllBookingJobs(store)).filter(bookingJobHoldsTime);
+  const byReference = new Map<string, BookingJobRecord[]>();
+  for (const job of jobs) byReference.set(bookingJobLedgerReference(job), [...(byReference.get(bookingJobLedgerReference(job)) ?? []), job]);
+  // The Driver page's copy of a job is part of that job's booking (independent review of #1285): it isn't loaded on its
+  // own, and it doesn't make the job's reference shared, so the job is loaded at the times its driver jobs show and a
+  // moved journey's old time can be let go. If the reference's driver jobs can't be read, no copy is recognised and the
+  // reference is treated as shared, as before (its time is only added to).
+  const copies = new Set<string>();
+  for (const [reference, list] of byReference) {
+    if (list.length < 2 || !reference) continue;
+    const madeAt = await driverJobsMadeAt(store, reference).catch(() => new Set<string>());
+    for (const j of list) if (list.some((o) => isDriverPageCopy(j, o, reference, madeAt))) copies.add(j.id);
+  }
   const holders = new Map<string, number>();
-  for (const job of jobs) holders.set(bookingJobLedgerReference(job), (holders.get(bookingJobLedgerReference(job)) ?? 0) + 1);
+  for (const job of jobs) if (!copies.has(job.id)) holders.set(bookingJobLedgerReference(job), (holders.get(bookingJobLedgerReference(job)) ?? 0) + 1);
   const out: LedgerBookingJob[] = [];
   for (const job of jobs) {
+    if (copies.has(job.id)) continue;
     const days = [job.tripDate, job.returnJourney ? job.returnDate ?? "" : ""].filter(Boolean);
     if (!days.some((d) => d >= range.fromYmd && d <= range.toYmd)) continue;
     const reference = bookingJobLedgerReference(job);

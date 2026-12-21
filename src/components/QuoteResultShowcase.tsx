@@ -28,6 +28,8 @@ type QuoteResultShowcaseProps = {
   desktopPriceLabel?: string;
   formattedPrice: string;
   fareShare?: string | null;
+  /** Instant prices only: one short private transfer line directly below the fare (C1). */
+  privateTransferNote?: string | null;
   hasAirportCollection?: boolean;
   bookButton: ReactNode;
   /** Compact Business Class inclusions, directly under the book button. */
@@ -96,6 +98,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
       desktopPriceLabel,
       formattedPrice,
       fareShare,
+      privateTransferNote = null,
       hasAirportCollection = false,
       bookButton,
       businessClassInclusions = null,
@@ -217,6 +220,7 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
               <QuoteReassurance hasAirportCollection={hasAirportCollection} />
               <p className="text-[0.72rem] font-bold uppercase tracking-[0.16em]">{priceLabel}</p>
               <p className="mt-0.5 min-h-[2.35rem]" />
+              {privateTransferNote ? <p className="mt-0.5 text-[0.84rem] font-semibold leading-tight">{privateTransferNote}</p> : null}
             </div>
           </div>
           <div data-quote-changing-info key={vehicleType}>
@@ -282,6 +286,11 @@ const QuoteResultShowcase = forwardRef<HTMLDivElement, QuoteResultShowcaseProps>
           </>
           )}
         </div>
+        {privateTransferNote && !requestQuote && !priceUnavailable ? (
+          <p data-private-transfer-note className="mt-1 text-[0.84rem] font-semibold leading-tight text-navy">
+            {privateTransferNote}
+          </p>
+        ) : null}
         {fareShare ? <p data-event-fare-share className="mt-1 text-sm font-semibold">{fareShare}</p> : null}
         {depositNote ? (
           <button
