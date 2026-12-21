@@ -17,12 +17,17 @@ import {
   type D1PreparedLike,
 } from "../workers/addresses/src/driver-accounts";
 
+/** When set, the session-renewal UPDATE fails, to prove renewal is best effort. */
+let failSessionRenewal = false;
 function d1(db: DatabaseSync): D1Like {
   const make = (sql: string, values: unknown[] = []): D1PreparedLike & { _run(): unknown } => ({
     bind: (...v: unknown[]) => make(sql, v),
     first: async <T>() => (db.prepare(sql).get(...(values as never[])) as T) ?? null,
     all: async <T>() => ({ results: db.prepare(sql).all(...(values as never[])) as T[] }),
-    run: async () => db.prepare(sql).run(...(values as never[])),
+    run: async () => {
+      if (failSessionRenewal && sql.startsWith("UPDATE driver_sessions SET expires_at")) throw new Error("D1 unavailable");
+      return db.prepare(sql).run(...(values as never[]));
+    },
     _run: () => db.prepare(sql).run(...(values as never[])),
   });
   return {
@@ -222,6 +227,22 @@ async function main() {
     clock = new Date(clock.getTime() + 29 * day);
     assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(token))).status, 200);
     assert.equal(expiry(), new Date(clock.getTime() + 30 * day).toISOString(), "renewed while in use");
+    // A failed renewal write never blocks the driver; the session keeps its expiry.
+    {
+      const before = expiry();
+      failSessionRenewal = true;
+      clock = new Date(clock.getTime() + 2 * day);
+      const warn = console.warn;
+      console.warn = () => undefined;
+      try {
+        assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(token))).status, 200, "renewal failure does not block");
+      } finally {
+        console.warn = warn;
+        failSessionRenewal = false;
+      }
+      assert.equal(expiry(), before, "expiry unchanged when renewal fails");
+      clock = new Date(clock.getTime() - 2 * day);
+    }
     // Another 29 days: past the original 30, still signed in because it was used.
     clock = new Date(clock.getTime() + 29 * day);
     assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(token))).status, 200);

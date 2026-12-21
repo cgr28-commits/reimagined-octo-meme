@@ -1316,8 +1316,14 @@ async function renewSessionIfDue(ctx: Ctx, tokenHash: string, expiresAt: string)
   const remaining = Date.parse(expiresAt) - now;
   if (!(remaining < SESSION_TTL_MS - SESSION_RENEW_AFTER_MS)) return;
   const renewed = new Date(now + SESSION_TTL_MS).toISOString();
-  await ctx.db
-    .prepare("UPDATE driver_sessions SET expires_at = ? WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?")
-    .bind(renewed, tokenHash, ctx.now().toISOString())
-    .run();
+  try {
+    await ctx.db
+      .prepare("UPDATE driver_sessions SET expires_at = ? WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?")
+      .bind(renewed, tokenHash, ctx.now().toISOString())
+      .run();
+  } catch (error) {
+    // Best effort: a failed renewal must never block a driver who is signed in. The session
+    // keeps its current expiry and the next request tries again.
+    console.warn("driver session renewal failed", error instanceof Error ? error.message : "unknown");
+  }
 }
