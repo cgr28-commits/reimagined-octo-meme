@@ -64,7 +64,10 @@ const PROTECTED: Array<[string, string]> = [
   // Owner approval 19 Dec 2026 (#1260): the line goes live, and its choice also travels inside the booking
   // (one ...reviewNoticeFields() in buildConfirmedBookingDetails, one import) so a "No thanks" cannot be
   // lost. No tracking, attribution, conversion, pricing, payment or golf changes.
-  ["src/components/QuoteCard.tsx", "d83b976e7f6fecf24ef4c1af2819f713077cae7aee62549977695d6542a087be"],
+  // Owner approval 21 Dec 2026 (#1290, private transfer wording C1): the instant price label becomes
+  // PRIVATE_TRANSFER_PRICE_LABEL and one privateTransferNote prop is passed to QuoteResultShowcase (one import).
+  // Wording only. No tracking, attribution, conversion, pricing, payment or golf changes.
+  ["src/components/QuoteCard.tsx", "4624932a37d3758daa420b65aa345d45eff423550a35e83c326a216b0a2171a9"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.
@@ -117,7 +120,10 @@ const PROTECTED: Array<[string, string]> = [
   // settings are unchanged while off) and its change-history row. No other pricing value or rule changed.
   ["shared/owner-pricing-config.ts", "52a4c895995215207c5209d1d9eb9053ab062aeaa9226eda89121a15ead25618"],
   ["shared/postcode-pricing.ts", "80722a0448d1560d33fcf9187254d8e70f2a045119fe1bc5531fc48bdfae593e"],
-  ["shared/special-date-fares.ts", "60922b30be6a5a67bd2e6bb26a6bc8a19a8cbf1658f8dfd16fb5f743ee1d42d2"],
+  // Owner request 20 Dec 2026 (pricing investigation, go-live needs Colin's approval): a 0% special-date rule
+  // (his "City Hall normal price" rule for 22 Dec) is no longer skipped, so it can lift the Christmas rate.
+  // No Ads, golf or tracking code changed; scripts/check-special-date-fares.ts asserts the behaviour.
+  ["shared/special-date-fares.ts", "63f7664ca7809cdbb056d88c671911444e6564445f6d25bd2a5cdbd9df08df74"],
   ["shared/universal-distance-pricing.ts", "62b7e5fdef40f0f875417304f746fdc25cd6986fd931ea088585316ed5352716"],
   ["shared/website-fare-breakdown.ts", "d91f577b9e9965be3e2b1765ad67d41b7c1c3c656b5b37bdade5e3f121bd8a47"],
     // Owner-approved 9 Dec 2026 (PR #1154, confirmation display): customer invoice row formatters only

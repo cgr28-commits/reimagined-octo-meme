@@ -116,7 +116,17 @@ try {
   }
   // Phones and tablets must match the baseline exactly. From 1200px the unified desktop
   // journey restyles the price panel on purpose, so only its behaviour is checked there.
-  if(beforeDimensions && width<1200) assert.deepEqual(q.dimensions,beforeDimensions,"existing fare, button and vehicle sizes/styles must remain unchanged");
+  if(beforeDimensions && width<1200) {
+   // The chosen vehicle's card grows by the owner-approved private transfer line (C1, PR #1290, 21 Dec 2026):
+   // "Your own vehicle. Your party only." under the fare, and under 340px its price on its own row.
+   // Everything else about the fare, button and card must match the baseline exactly.
+   const [fare,button,chosen]=q.dimensions,[fareBefore,buttonBefore,chosenBefore]=beforeDimensions;
+   assert.deepEqual([fare,button],[fareBefore,buttonBefore],"existing fare and button sizes/styles must remain unchanged");
+   assert.deepEqual({...chosen,height:0},{...chosenBefore,height:0},"the chosen vehicle card's width, type and colours must remain unchanged");
+   const grew=chosen.height-chosenBefore.height;
+   console.log(`chosen vehicle card at ${width}px: +${Math.round(grew)}px (private transfer label and line)`);
+   assert.ok(grew>=0 && grew<=64,`the chosen vehicle card may grow only by the private transfer line (grew ${grew}px at ${width}px)`);
+  }
   await card.screenshot({path:`${output}/${width}-quote.png`});
   await q.book.click();
   await page.locator('#name').waitFor();

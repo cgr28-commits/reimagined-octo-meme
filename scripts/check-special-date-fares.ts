@@ -63,7 +63,7 @@ const localTrip = (from: string, to: string, when = date, time = "15:00") => ({
 });
 const premium = (from: string, to = hotel) => applyTripPremium(100, localTrip(from, to), undefined, { pricing: eventPricing });
 assert.equal(premium(stadium).total, 125);
-assert.equal(eventFareShareLabel(premium(stadium).total, { eventTransfer: true, passengers: 4 }), "£31.25 each for 4 sharing");
+assert.equal(eventFareShareLabel(premium(stadium).total, { eventTransfer: true, passengers: 4 }), "£31.25 each for your group of 4");
 assert.equal(premium("Gate 7 Collection Point, Croke Park, Dublin 3").total, 125);
 assert.equal(premium("Gate 7 Collection Point, Dublin").total, 100);
 
@@ -79,7 +79,7 @@ const fooReturn = { ...fooDrop, returnJourney: true, returnDate: fooDate, return
 const fooFare = (trip: typeof fooPick) => applyTripPremium(100, trip, undefined, { pricing: fooPricing });
 assert.equal(specialFareLabel(fooPick, fooPricing), "Foo Fighters at Croke Park venue pickup 30% surcharge");
 assert.equal(fooFare(fooPick).total, 130);
-assert.equal(eventFareShareLabel(fooFare(fooPick).total, { eventTransfer: true, passengers: 4 }), "£32.50 each for 4 sharing");
+assert.equal(eventFareShareLabel(fooFare(fooPick).total, { eventTransfer: true, passengers: 4 }), "£32.50 each for your group of 4");
 assert.equal(fooFare(fooReturn).premiumAmount, 30, "only the stadium pickup on the way home");
 assert.equal(specialFareLabel(fooDrop, fooPricing), undefined);
 assert.equal(specialFareLabel(localTrip(hotel, belfast, fooDate), fooPricing), undefined);
@@ -184,3 +184,29 @@ async function checkSavedRules() {
   console.log("Special date fare, return leg, fixed fee and owner settings checks passed.");
 }
 void checkSavedRules();
+// Regression (20 Dec 2026): a 0% special-date rule is the owner's "normal price" rule (17 Dec decision:
+// normal pricing for collections from Belfast City Hall on 22 Dec). It used to be skipped, so the
+// Christmas rate still applied. Now it lifts the Christmas rate for matching journeys only.
+{
+  const normal = {
+    ...settings,
+    christmas: { enabled: true, surchargeRate: 0.17, startMonthDay: "12-14", endMonthDay: "12-31" },
+    specialDateFares: [
+      ...(settings.specialDateFares ?? []),
+      { name: "City Hall normal price", venue: "Belfast City Hall", direction: "from" as const, start: "2026-12-22T00:00", end: "2026-12-22T23:59", rate: 0, annual: true, enabled: true },
+    ],
+  };
+  const cityHall = "Belfast City Hall, Donegall Square N, Belfast BT1 5GS";
+  const r = (date: string, time: string, pickup: string, dropoff: string) => tripSurchargeRate(date, time, normal, { pickup, dropoff });
+  const year = new Date().getUTCFullYear() + 1; // any year: the rule is annual here
+  const everyday = r(`${year}-01-12`, "12:00", cityHall, "Dublin Airport");
+  assert.equal(r(`${year}-12-21`, "12:00", cityHall, "Dublin Airport"), Math.max(everyday, 0.17), "21 Dec: Christmas rate");
+  assert.equal(r(`${year}-12-22`, "12:00", cityHall, "Dublin Airport"), everyday, "22 Dec from City Hall: normal price, Christmas lifted");
+  assert.equal(r(`${year}-12-22`, "20:00", cityHall, "Dublin Airport"), r(`${year}-01-12`, "20:00", cityHall, "Dublin Airport"), "evening rules still apply as on a normal day");
+  assert.equal(r(`${year}-12-22`, "12:00", "1 Example Street, Belfast BT1 9ZZ", "Dublin Airport"), Math.max(everyday, 0.17), "22 Dec elsewhere: Christmas rate");
+  assert.equal(r(`${year}-12-22`, "12:00", "Dublin Airport", cityHall), Math.max(everyday, 0.17), "22 Dec drop-off at City Hall: the rule is collections only");
+  const positive = { ...normal, specialDateFares: [...normal.specialDateFares, { name: "Busy night", venue: "", direction: "all" as const, start: "2026-12-22T00:00", end: "2026-12-22T23:59", rate: 0.3, annual: true, enabled: true }] };
+  assert.equal(tripSurchargeRate(`${year}-12-22`, "12:00", positive, { pickup: cityHall, dropoff: "Dublin Airport" }), 0.3, "a positive rule still wins over a 0% rule");
+  console.log("0% special-date rule (normal price) lifts the Christmas rate for matching collections only.");
+}
+

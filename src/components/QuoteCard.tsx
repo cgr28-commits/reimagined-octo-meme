@@ -265,6 +265,7 @@ import SaveQuoteModal from "@/components/SaveQuoteModal";
 
 import QuoteAirportBenefits from "@/components/QuoteAirportBenefits";
 import GoogleReviewsBadge from "@/components/GoogleReviewsBadge";
+import { PRIVATE_TRANSFER_NOTE, PRIVATE_TRANSFER_PRICE_LABEL } from "@/lib/private-transfer-copy";
 import QuoteResultShowcase, {
   preloadQuoteResultVehicleImages,
 } from "@/components/QuoteResultShowcase";
@@ -9782,7 +9783,8 @@ function QuoteCard({
         vehicleType={quoteVehicle}
         passengers={effectivePassengers as number}
         suitcases={suitcases as number}
-        priceLabel={effectiveAirportCode ? "Your fixed airport transfer price" : "Your fixed transfer price"}
+        priceLabel={PRIVATE_TRANSFER_PRICE_LABEL}
+        privateTransferNote={PRIVATE_TRANSFER_NOTE}
         desktopPriceLabel={presentation === "homepage" && quoteStep === 1 ? "Your current total" : undefined}
         formattedPrice={authoritativeQuoteFailed ? "Calculating…" : amountLabel}
         priceUpdating={priceUpdating}
