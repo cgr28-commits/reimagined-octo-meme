@@ -606,11 +606,7 @@ async function main() {
   let T = null;
   let AIRPORT = null;
 
-  // One passenger and luggage count per run (21 Dec): the payment guard keys a payment on email, route, day, time and
-  // these counts, so with only 80 test addresses an earlier run's page for the same day could block this run's.
-  const RUN_PAX = 1 + Math.floor(Math.random() * 3);
-  const RUN_BAGS = Math.floor(Math.random() * 3);
-  const quoteBody = (day, time, o = {}) => ({ pickupAddress: CITY.label, dropoffAddress: NEWRY.label, pickupLat: CITY.lat, pickupLng: CITY.lng, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, pickupPlaceId: CITY.placeId, dropoffPlaceId: NEWRY.placeId, returnJourney: false, journeyMode: "one-way", outboundDate: day, outboundTime: time, passengers: RUN_PAX, suitcases: RUN_BAGS, quoteProtocol: "optional-terminal-access-v4", ...o });
+  const quoteBody = (day, time, o = {}) => ({ pickupAddress: CITY.label, dropoffAddress: NEWRY.label, pickupLat: CITY.lat, pickupLng: CITY.lng, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, pickupPlaceId: CITY.placeId, dropoffPlaceId: NEWRY.placeId, returnJourney: false, journeyMode: "one-way", outboundDate: day, outboundTime: time, passengers: 2, suitcases: 1, quoteProtocol: "optional-terminal-access-v4", ...o });
   const airportBody = (day, time) => ({ ...quoteBody(day, time), pickupAddress: AIRPORT.label, pickupLat: AIRPORT.lat, pickupLng: AIRPORT.lng, pickupPlaceId: AIRPORT.placeId, dropoffAddress: CITY.label, dropoffLat: CITY.lat, dropoffLng: CITY.lng, dropoffPlaceId: CITY.placeId, fromAirport: true, airportCode: "BFS" });
 
   /** A customer asks for a payment page through the API, exactly as the website does (the browser's own request is the template). */
@@ -636,7 +632,7 @@ async function main() {
       amount: q.json.amount,
       acceptedFinalAmountGbp: accepted,
       ...(who.replaces ? { supersedesCheckoutId: who.replaces } : {}),
-      booking: { ...T.booking, ...labels, passengers: RUN_PAX, suitcases: RUN_BAGS, tripDate: day, tripTime: time, customerName: `Pilot Test ${label}`, customerEmail: email, ...own },
+      booking: { ...T.booking, ...labels, passengers: 2, suitcases: 1, tripDate: day, tripTime: time, customerName: `Pilot Test ${label}`, customerEmail: email, ...own },
     });
     let accepted = round2((who.offerPrice ?? Math.round(q.json.amount)) + EXTRAS);
     let r = await api("POST", "/payments", { body: build(accepted), fresh: who.fresh === true });
@@ -972,8 +968,10 @@ async function main() {
     // (runs 30, 32 and 33: with staging's diary crowded, the days left over for them were 190+ days ahead, beyond what
     // the audit reads, so its rows were missing). The latest such days outside the pilot's 60-day window are taken.
     const auditable = (d) => Date.parse(`${d}T12:00:00Z`) < Date.now() + 170 * 86_400_000;
-    const lenDays = rest.filter((d) => !withinWindow(d) && auditable(d)).slice(-2);
-    const restIn = rest.filter(withinWindow);
+    const outside = rest.filter((d) => !withinWindow(d) && auditable(d));
+    // Prefer days outside the pilot's window; if fewer than two, take the latest days inside it.
+    const lenDays = [...outside.slice(-2), ...rest.filter(withinWindow).slice(-(2 - Math.min(2, outside.length)) || rest.length)].slice(0, 2);
+    const restIn = rest.filter((d) => withinWindow(d) && !lenDays.includes(d));
     const restOut = rest.filter((d) => !withinWindow(d) && !lenDays.includes(d));
     const turn = restIn.length ? Math.floor(Date.now() / 60_000) % restIn.length : 0;
     const D = [];
