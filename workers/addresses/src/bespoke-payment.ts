@@ -407,7 +407,7 @@ async function confirmEventJourneysInLedger(rawEnv: BespokePaymentEnv, pending: 
   if (!done.paymentReference || pending.isRefundTest) return true;
   await protectEventJourneys(rawEnv as never, {
     checkoutReference: pending.checkoutReference ?? null,
-    journeys: await eventLedgerJourneys(rawEnv.TRACKING_STORE, record, done.paymentReference).catch(() => []),
+    journeys: await eventLedgerJourneys(rawEnv.TRACKING_STORE, record, done.paymentReference, pending.booking).catch(() => []),
   }).catch(() => null);
   return true;
 }

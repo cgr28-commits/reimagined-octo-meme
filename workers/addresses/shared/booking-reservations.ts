@@ -563,7 +563,8 @@ function decidePayment(state: LedgerState, input: PaymentInput, target: "process
 
   // Late payment (hold lapsed, released, invalidated, or the source changed): honour it.
   const conflicts = findConflicts(state, r, nowMs);
-  const clashing = [...conflicts.time, ...conflicts.opportunity];
+  // The same booking's other journey (a same-day return with a quick turnaround) is not a clash (review of #1286).
+  const clashing = [...conflicts.time.filter((o) => !paymentReference || o.paymentReference !== paymentReference), ...conflicts.opportunity];
   const reasons: string[] = [];
   if (clashing.length) reasons.push("the time or empty journey was taken by another booking");
   if (bad) reasons.push(`the source journey was ${bad.reason}`);

@@ -61,7 +61,9 @@ export function matchingSpecialDateFare(
     (" " + addressWords(address ?? "") + " ").includes(" " + addressWords(venue) + " ");
   let highest: SpecialDateFare | undefined;
   for (const rule of rules) {
-    if (!rule.enabled || rule.rate <= (highest?.rate ?? 0)) continue;
+    // A 0% rule is a deliberate "normal price" rule (owner, 17 Dec 2026: City Hall collections on 22 Dec):
+    // it must match too, so the seasonal rate can be lifted. Any positive rule still wins over it.
+    if (!rule.enabled || (highest && rule.rate <= highest.rate)) continue;
     const start = rule.annual ? rule.start.slice(5) : rule.start;
     const end = rule.annual ? rule.end.slice(5) : rule.end;
     const key = rule.annual ? minute.slice(5) : minute;

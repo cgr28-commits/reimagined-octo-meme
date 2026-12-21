@@ -22,6 +22,25 @@ import { SJ_JOURNEYS_KEY } from "./smart-journey-handlers";
 import { paidBookingJobsForLedger, storedBookingJob } from "./booking-protection-paths";
 
 export const ACTIVATION_PATHS = new Set(["/owner/reservations/activation", "/api/owner/reservations/activation"]);
+/**
+ * POST /owner/reservations/repair-cancelled  owner key. Cancelled bookings that still hold time (the same repair the
+ * hourly pass runs, 20 Dec 2026). A dry run unless { "dryRun": false } is sent; then only those bookings' own time is
+ * let go. Shows reference tails only.
+ */
+export const REPAIR_CANCELLED_PATHS = new Set(["/owner/reservations/repair-cancelled", "/api/owner/reservations/repair-cancelled"]);
+export async function handleRepairCancelled(request: Request, env: Env): Promise<Result> {
+  if (!ownerAuthorized(request, env)) return { status: 401, body: { error: "Unauthorized" } };
+  if (request.method !== "POST") return { status: 405, body: { error: "Method not allowed" } };
+  if (!env.TRACKING_STORE || !env.BOOKING_RESERVATIONS) return { status: 503, body: { error: "Reservations are not configured" } };
+  const mode = reservationsMode(env);
+  if (mode === "off") return { status: 409, body: { error: "Reservations are switched off on this server.", mode } };
+  const body = (await request.json().catch(() => ({}))) as { dryRun?: unknown };
+  const dryRun = body.dryRun !== false;
+  const { repairCancelledBookingTime } = await import("./booking-protection-paths");
+  const r = await repairCancelledBookingTime(env as never, Date.now(), undefined, { dryRun });
+  return { status: 200, body: { mode, dryRun, checked: r.checked, cancelledStillHeld: r.found, released: r.released } };
+}
+
 export const OFFERS_SWITCH_PATHS = new Set(["/owner/smart-journey/offers", "/api/owner/smart-journey/offers"]);
 
 type Env = DriverAuthEnv & ReservationsEnv & SjOffersEnv & { TRACKING_STORE?: KVNamespace };

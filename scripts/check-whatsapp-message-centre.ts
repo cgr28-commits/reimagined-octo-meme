@@ -35,6 +35,7 @@ import {
   setEmergencyStop,
 } from "../workers/addresses/src/whatsapp-message-centre";
 import { processDueSaveOurDetails } from "../workers/addresses/src/save-our-details";
+import { recordCentreSend } from "../workers/addresses/src/whatsapp-centre-store";
 
 const CUSTOMER = "447700900101"; // Alex Example
 const OWNER_MOBILE = "07700 900199"; // Owner Sample (made up)
@@ -261,6 +262,90 @@ async function main() {
     rows = await centreHistory(s.store, {});
     assert.equal(rows[0]!.status, "failed");
     assert.equal(rows[0]!.error, "Message undeliverable (code 131026)");
+  });
+
+  await check("history shows how each message went: picture, banner or text, the reason for a fallback, picture time, delivered and read times", async () => {
+    const s = setUp();
+    const wa = whatsApp();
+    await sendBookingConfirmedWhatsApp(s.env as never, confirm(), wa.fetchImpl);
+    let rows = await centreHistory(s.store, {});
+    assert.equal(rows[0]!.header, "banner", "approved banner copy, picture cards off");
+    assert.equal(rows[0]!.headerNote, undefined);
+    const at = new Date("2026-12-20T21:02:16Z");
+    await recordCentreSend(s.store, { messageId: "wamid.pic", name: "mat_driver_on_the_way_live", to: CUSTOMER, body: ["Alex"], branded: true, header: "picture", pictureMs: 1840, prepared: true }, at);
+    await recordCentreSend(s.store, { messageId: "wamid.ban", name: "mat_driver_arrived_airport", to: CUSTOMER, body: ["Alex"], branded: true, header: "banner", headerNote: "picture took longer than 6 seconds", pictureMs: 6003 }, at);
+    await recordCentreSend(s.store, { messageId: "wamid.txt", name: "mat_review_request", to: CUSTOMER, body: ["Alex", "Sun 20 Dec"], branded: false, headerNote: "banner copy not approved by Meta" }, at);
+    await recordCentreStatus(s.store, status("wamid.pic", "delivered", {}, Date.parse("2026-12-20T21:02:18Z") / 1000));
+    await recordCentreStatus(s.store, status("wamid.pic", "read", {}, Date.parse("2026-12-20T21:05:00Z") / 1000));
+    // A read report that arrives without a delivered one stands in for both.
+    await recordCentreStatus(s.store, status("wamid.ban", "read", {}, Date.parse("2026-12-20T21:30:00Z") / 1000));
+    rows = await centreHistory(s.store, {});
+    const by = Object.fromEntries(rows.map((r) => [r.id, r]));
+    assert.equal(by["wamid.pic"]!.header, "picture");
+    assert.equal(by["wamid.pic"]!.pictureMs, 1840);
+    assert.equal(by["wamid.pic"]!.prepared, true);
+    assert.equal(by["wamid.pic"]!.deliveredAt, "2026-12-20T21:02:18.000Z");
+    assert.equal(by["wamid.pic"]!.readAt, "2026-12-20T21:05:00.000Z");
+    assert.equal(by["wamid.ban"]!.header, "banner");
+    assert.equal(by["wamid.ban"]!.headerNote, "picture took longer than 6 seconds");
+    assert.equal(by["wamid.ban"]!.deliveredAt, "2026-12-20T21:30:00.000Z");
+    assert.equal(by["wamid.txt"]!.header, "text");
+    assert.equal(by["wamid.txt"]!.headerNote, "banner copy not approved by Meta");
+    // KV metadata stays well under Cloudflare's 1024-byte limit.
+    for (const r of rows) assert.ok(JSON.stringify(r).length < 600, JSON.stringify(r));
+  });
+
+  await check("Google review button title: owner-only route reads Meta's setting and switches off only the automatic title; words, banner and button untouched", async () => {
+    const store = memoryKv();
+    const calls: { url: string; method: string; body?: any }[] = [];
+    const templates: Record<string, { id: string; status: string; enroll?: string }> = {
+      mat_review_request_v2: { id: "9001", status: "APPROVED" },
+      mat_review_request: { id: "9002", status: "APPROVED", enroll: "OPT_IN" },
+      mat_review_reminder: { id: "9003", status: "APPROVED", enroll: "OPT_OUT" },
+    };
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
+      const u = new URL(String(url));
+      const method = init.method ?? "GET";
+      calls.push({ url: u.pathname + u.search, method, ...(init.body ? { body: JSON.parse(String(init.body)) } : {}) });
+      if (u.pathname.endsWith("/message_templates")) {
+        const t = templates[u.searchParams.get("name") ?? ""];
+        const name = u.searchParams.get("name");
+        return Response.json({
+          data: t ? [{ id: t.id, name, status: t.status, ...(t.enroll ? { degrees_of_freedom_spec: { creative_features_spec: { text_extraction_for_tap_target: { enroll_status: t.enroll } } } } : {}) }] : [],
+        });
+      }
+      const hit = Object.values(templates).find((t) => u.pathname.endsWith(`/${t.id}`));
+      if (hit && method === "POST") {
+        hit.enroll = "OPT_OUT";
+        return Response.json({ success: true });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+    try {
+      const env = { TRACKING_STORE: store, WHATSAPP_PROVIDER: "meta", WHATSAPP_ACCESS_TOKEN: "test-token", WHATSAPP_PHONE_NUMBER_ID: "100", WHATSAPP_APP_SECRET: "test-secret", WHATSAPP_VERIFY_TOKEN: "test-verify", WHATSAPP_BUSINESS_ACCOUNT_ID: "200" };
+      const path = "/owner/whatsapp-centre/review-button-title";
+      const read = (await (await handleOwnerWhatsAppCentre(new Request(`https://x${path}`), env as never, path)).json()) as any;
+      assert.equal(read.ok, true);
+      assert.deepEqual(read.templates.map((t: any) => t.tapTargetTitle), ["unknown", "OPT_IN", "OPT_OUT"]);
+      assert.ok(calls.every((c) => c.method === "GET"), "reading changes nothing");
+      const unconfirmed = await handleOwnerWhatsAppCentre(new Request(`https://x${path}`, { method: "POST", body: "{}" }), env as never, path);
+      assert.equal(unconfirmed.status, 400);
+      calls.length = 0;
+      const done = (await (await handleOwnerWhatsAppCentre(new Request(`https://x${path}`, { method: "POST", body: JSON.stringify({ confirm: true }) }), env as never, path)).json()) as any;
+      assert.equal(done.ok, true);
+      const posts = calls.filter((c) => c.method === "POST");
+      assert.equal(posts.length, 2, "the one already off is left alone");
+      for (const p of posts) {
+        assert.deepEqual(p.body, { degrees_of_freedom_spec: { creative_features_spec: { text_extraction_for_tap_target: { enroll_status: "OPT_OUT" } } } }, "only that one setting is sent");
+      }
+      assert.deepEqual(done.after.map((t: any) => [t.tapTargetTitle, t.status]), [["OPT_OUT", "APPROVED"], ["OPT_OUT", "APPROVED"], ["OPT_OUT", "APPROVED"]]);
+      // 360dialog: refused, nothing sent.
+      const other = await handleOwnerWhatsAppCentre(new Request(`https://x${path}`), { TRACKING_STORE: store, D360_API_KEY: "k" } as never, path);
+      assert.equal(other.status, 502);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 
   await check("history search and filters: name, last digits, message type, status and dates", async () => {

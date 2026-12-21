@@ -707,7 +707,7 @@ import { resolveDublinTollAllowance } from "../shared/dublin-tolls";
 import { handleOwnerSmartJourney, isOwnerSmartJourneyPath } from "./smart-journey-handlers";
 import { handleFareRecommendationRoute, isFareRecommendationPath } from "./owner-fare-recommendation";
 import { handleOwnerReservations, isOwnerReservationsPath } from "./booking-reservations-handlers";
-import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, handleOffersSwitch, handleReservationsActivation, scheduledManualJourneySync } from "./reservations-activation-handlers";
+import { ACTIVATION_PATHS, OFFERS_SWITCH_PATHS, REPAIR_CANCELLED_PATHS, handleOffersSwitch, handleRepairCancelled, handleReservationsActivation, scheduledManualJourneySync } from "./reservations-activation-handlers";
 import { handleSelfCheckRoutes, scheduledSmartJourneySelfCheck, SELF_CHECK_CRON } from "./smart-journey-self-check-wiring";
 import { DURATION_PREVIEW_PATHS, handleJourneyDurationPreview } from "./journey-duration-preview";
 import { DURATION_APPLY_PATHS, handleJourneyDurationApply } from "./journey-duration-apply";
@@ -6473,6 +6473,13 @@ export default {
       return json(result.body, result.status, origin);
     }
 
+    // Cancelled bookings that still hold time: owner-only, a dry run unless told otherwise (20 Dec 2026).
+    if (REPAIR_CANCELLED_PATHS.has(url.pathname)) {
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+      const result = await handleRepairCancelled(request, env as never);
+      return json(result.body, result.status, origin);
+    }
+
     if (isOwnerReservationsPath(url.pathname)) {
       const result = await handleOwnerReservations(request, env);
       return json(result.body, result.status, origin);
@@ -7888,6 +7895,9 @@ export default {
     if (cron !== SELF_CHECK_CRON) ctx.waitUntil(import("./booking-reservations-wiring").then((m) => m.scheduledReconcile(env as never)).catch(() => undefined));
     // Smart Journey self-check (read-only; hourly, daily summary at 19:30 UK). Off unless SMART_JOURNEY_SELF_CHECK = "1".
     if (cron === SELF_CHECK_CRON) ctx.waitUntil(scheduledSmartJourneySelfCheck(env as never, new Date(event.scheduledTime)));
+    // Hourly: a cancelled booking that still holds time is let go (20 Dec 2026); the self-check reports anything left.
+    // Inert while reservations are off. Never throws.
+    if (cron === SELF_CHECK_CRON) ctx.waitUntil(import("./booking-protection-paths").then((m) => m.repairCancelledBookingTime(env as never)).catch(() => undefined));
     // Social Media Centre: hourly check that the read-only Facebook connection still works, with an owner alert if not.
     // Reads only. Inert unless SOCIAL_CENTRE_ENABLED = "1" and SOCIAL_FACEBOOK_READ = "1". Never throws.
     if (cron === SOCIAL_WATCH_CRON) ctx.waitUntil(runSocialConnectionWatch(env as never, new Date(event.scheduledTime)));
