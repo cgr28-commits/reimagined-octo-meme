@@ -1,4 +1,3 @@
-import { ordinaryFareDay } from "./ordinary-fare-day";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { defaultOwnerPricingSettings, normalizeOwnerPricingSettings, toPublicOwnerPricingConfig } from "../shared/owner-pricing-config";
@@ -12,6 +11,7 @@ import { resolveExpressDropOff } from "../shared/express-drop-off";
 import { getOwnerPricingSettings } from "../workers/addresses/src/owner-pricing-store";
 import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-store";
 import worker from "../workers/addresses/src/index";
+import { standardFareTestDate } from "./lib/standard-fare-date";
 const { startLegacyHarness } = createRequire(import.meta.url)("./postcode-legacy-harness.cjs");
 
 async function main() {
@@ -48,7 +48,9 @@ async function main() {
   const oldConfig=(await historical.call({path:"/pricing/public"})).body.config;
   // Pin a UK-daytime clock (tomorrow 12:00 UTC): overnight requests need owner approval under the 24/7 policy.
   Date.now=()=>pinnedNow;
-  const date=ordinaryFareDay(Date.now()+10*86400000); // not "today + 10": that can land on a special-date rate
+  // Ten days ahead, moved to the first date with standard fares (no Christmas, New Year,
+  // St Patrick's Day, bank holiday, weekend or special-date pricing): see standard-fare-date.ts.
+  const date=standardFareTestDate(10);
   for(const district of ["BT1","BT2"])for(const [airport,saloon] of [["BHD",35],["BFS",55],["DUB",245]] as const)for(const vehicle of [S,E]){
    const address=district==="BT1"?"Belfast City Hall, Belfast BT1 5GS":"Grand Central Hotel, Belfast BT2 7FF";
    const airportAddress=airport==="BHD"?"Belfast City Airport (BHD)":airport==="BFS"?"Belfast International Airport (BFS)":"Dublin Airport (DUB)";

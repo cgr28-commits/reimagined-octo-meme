@@ -14,7 +14,9 @@
  *  I6  Nothing here issues a refund.
  */
 
-import { attachCheckout, releaseCheckout, reserveForCheckout } from "./booking-reservations-wiring";
+import { attachCheckoutChecked, confirmQuotationPayment, releaseCheckout, reservationsMode, reserveForCheckout, RESERVATION_TAKEN_MESSAGE, withHoldRoadTimes } from "./booking-reservations-wiring";
+import { protectEventJourneys } from "./booking-protection-paths";
+import { notifyOwnerPush } from "./owner-push";
 import { stripeActiveFor, type PaymentProviderEnv } from "./payment-provider";
 import {
   createStripeCheckoutSession,
@@ -56,7 +58,7 @@ import { createTrackingJobForPaidBooking } from "./tracking-handlers";
 import { attachCalendarEventIdToTrackingJob, findTrackingJobsByPaymentReference } from "./tracking-store";
 import { calendarConfiguredFor, logBespokeBookingCalendar } from "./bespoke-calendar";
 import { createGolfBookingRecords, golfJourneyReference, retryGolfCalendar } from "./golf-booking";
-import { createEventBookingRecords, eventCalendarEventIds, retryEventCalendar } from "./event-journeys";
+import { createEventBookingRecords, eventCalendarEventIds, eventLedgerJourneys, retryEventCalendar } from "./event-journeys";
 import { trySendOwnerOperationalEmail } from "./worker-email";
 import { runPaymentOperation, PaymentOperationBusy, paymentOperationHash } from "./payment-operation";
 import {
@@ -290,8 +292,20 @@ export async function startBespokeCheckout(
     return fail(503, "checkout_failed", "We couldn't start the payment just now. Please try again in a moment.");
   }
 
-  await attachCheckout(env as never, reservation, created.checkoutId, reservedPayableUntilMs);
-  const booking = reservationBooking;
+  // The hold is tied to the page. If it was released while the page was being made (for example the owner added
+  // his own journey over that time, or a paid booking moved onto it: either closes the unpaid holds there), the
+  // page is closed at once and never handed out, as for a Smart Journey page (19 Dec 2026): otherwise it could be
+  // paid with nothing holding the time. The attempt is let go, so a later "Accept and pay" starts afresh (and is
+  // refused while the time is taken). Watch-only never refuses.
+  const held = await attachCheckoutChecked(env as never, reservation, created.checkoutId, reservedPayableUntilMs);
+  if (!held && reservationsMode(env as never) === "enforce") {
+    await expireStripeCheckoutSession(created.checkoutId).catch(() => undefined);
+    await releaseCheckout(env as never, attempt.checkoutReference, "payment page closed: its hold was released while it was made");
+    await applyAction(env, deps, reference, { type: "system_release_payment_attempt", attemptId: attempt.attemptId, reason: "time no longer held for this payment page" }).catch(() => undefined);
+    return fail(409, "reservation_unavailable", RESERVATION_TAKEN_MESSAGE);
+  }
+  // The road times the hold was measured with are kept, so the payment confirms the same reservation (19 Dec 2026).
+  const booking = withHoldRoadTimes(reservationBooking, reservation);
   await savePendingCheckout(env.TRACKING_STORE!, {
     checkoutId: created.checkoutId,
     checkoutReference: attempt.checkoutReference,
@@ -360,11 +374,42 @@ export async function finalizeBespokeCheckout(input: {
   // later retry — including the recovery sweep — for this checkout. A failure
   // instead returns paid:false, which releases the claim so the next call retries.
   try {
-    return await finalizeBespokeCheckoutUnsafe(input);
+    const done = await finalizeBespokeCheckoutUnsafe(input);
+    // The payment confirms the quotation's reservation like any other payment (18 Dec 2026), as soon as it is
+    // recorded, also while its booking is still to be created (paymentRecorded, below).
+    if (!(await confirmEventJourneysInLedger(input.env, input.pending, done))) {
+      await confirmQuotationPayment(input.env as never, input.pending, done, (body) =>
+        notifyOwnerPush(input.env as never, { category: "bookings", title: "Check this booking's time", body, url: "/owner/?ui=mobile#bookings" }),
+        // Its payment reference is set once the payment is verified and recorded; not paid then means only the booking
+        // step failed and is retried. Its time is confirmed now, so it can't lapse with the page's hold meanwhile (#1246).
+        { paymentRecorded: Boolean(done.paymentReference) },
+      );
+    }
+    return done;
   } catch (error) {
     console.error("bespoke finalize failed; will retry", input.pending.bespokeQuoteReference, error instanceof Error ? error.message : "unknown");
     return result({ ok: false, paid: false, error: "Bespoke payment not yet recorded (temporary error); will retry" });
   }
+}
+
+/**
+ * A Concerts & Events booking with more than one journey (19 Dec 2026): its payment holds every journey under that
+ * journey's own booking reference (journey 1 = the master payment, the collection = "-J02"), adopting the hold its
+ * checkout made, as soon as the payment is recorded, also while the booking is under review or still being created
+ * (the time is protected now; the booking follows). True when this was such a payment (then the quotation's hold
+ * is not confirmed as one booking); false for every other quotation. Never throws.
+ */
+async function confirmEventJourneysInLedger(rawEnv: BespokePaymentEnv, pending: PendingCheckoutRecord, done: FinalizePaidCheckoutResult): Promise<boolean> {
+  const env = ready(rawEnv);
+  const reference = pending.bespokeQuoteReference ?? "";
+  const record = env && reference ? ((await getBespokeQuoteState(env.BESPOKE_QUOTE_COORDINATOR, reference).catch(() => null))?.record ?? null) : null;
+  if (!record || !isMultiJourneyEvent(record)) return false;
+  if (!done.paymentReference || pending.isRefundTest) return true;
+  await protectEventJourneys(rawEnv as never, {
+    checkoutReference: pending.checkoutReference ?? null,
+    journeys: await eventLedgerJourneys(rawEnv.TRACKING_STORE, record, done.paymentReference, pending.booking).catch(() => []),
+  }).catch(() => null);
+  return true;
 }
 
 async function finalizeBespokeCheckoutUnsafe(input: {

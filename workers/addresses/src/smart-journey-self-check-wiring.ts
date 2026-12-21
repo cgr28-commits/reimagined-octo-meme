@@ -8,7 +8,9 @@ import { listUpcomingPaidBookings } from "./paid-booking-store";
 import { findTrackingJobsByPaymentReference } from "./tracking-store";
 import { listReservationsForMonitoring, manualClaimWindow, reservationsMode, type ReservationsEnv } from "./booking-reservations-wiring";
 import { manualCommitments } from "./reservations-activation-handlers";
+import { paidBookingJobsForLedger } from "./booking-protection-paths";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
+import { createOwnerDriverCheck, identityOfTrackingJob } from "./owner-driver-identity";
 import { offersAllowedHere, offersSwitch, type SjOffersEnv } from "./smart-journey-offers";
 import { trySendOwnerOperationalEmail, type WorkerEmailEnv } from "./worker-email";
 import { BUSINESS_MAILBOX } from "../shared/business-email";
@@ -51,15 +53,25 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
     listReservationsForMonitoring(env, nowMs - 2 * 86_400_000, nowMs + 182 * 86_400_000),
   ]);
   const acceptedDrivers = new Map<string, string>();
+  // A job the owner accepts through his own driver profile is still his (18 Dec 2026): expected on the owner.
+  // If that can't be worked out, it is expected on the owner too, as the ledger does.
+  const ownersOwn = createOwnerDriverCheck(store);
+  const isOwner = (j: Parameters<typeof identityOfTrackingJob>[0]) => ownersOwn(identityOfTrackingJob(j)).catch(() => true);
   for (const b of bookings as unknown as SelfCheckBooking[]) {
     if (!b?.paymentReference || bookingInactive(b)) continue;
     const days = [String((b as { tripDate?: string }).tripDate ?? ""), String((b as { returnDate?: string }).returnDate ?? "")].filter(Boolean);
     const jobs = await findTrackingJobsByPaymentReference(store, b.paymentReference, days.length ? days : undefined).catch(() => []);
     for (const j of jobs) {
-      if (j.assignmentStatus === "accepted" && j.assignedDriverName?.trim())
+      if (j.assignmentStatus === "accepted" && j.assignedDriverName?.trim() && !(await isOwner(j)))
         acceptedDrivers.set(`${b.paymentReference}:${j.journeyLeg === "return" ? "return" : "outbound"}`, j.assignedDriverName.trim());
     }
   }
+  // Jobs the owner marked paid in Booking jobs have no paid booking record. Their time is in the ledger under the
+  // job's own reference (booking-protection-paths.ts), so they are checked like any booking rather than their
+  // entries being reported as reservations for an unknown payment. Their entries stay on the owner whoever drives
+  // them (driver changes are not followed for these jobs), so no accepted driver is looked up for them.
+  const day = (offset: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(nowMs + offset * 86_400_000));
+  const paidJobs = await paidBookingJobsForLedger(store, { fromYmd: day(-1), toYmd: day(180) }).catch(() => []);
   const manual: NonNullable<SelfCheckInputs["manual"]> = [];
   for (const c of await manualCommitments(store, new Date(nowMs)).catch(() => [])) {
     const startMs = parseLondonLocalDateTime(c.date, c.time)?.getTime();
@@ -72,7 +84,7 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
     mode: reservationsMode(env),
     expectedMode: String(env.SMART_JOURNEY_EXPECTED_MODE ?? "").trim() || "shadow",
     offers: { enabled: Boolean(switchState.enabled), allowed: offersAllowedHere(env) },
-    bookings: bookings as unknown as SelfCheckBooking[],
+    bookings: [...(bookings as unknown as SelfCheckBooking[]), ...(paidJobs as SelfCheckBooking[])],
     ledger: listed.reservations as never,
     acceptedDrivers,
   };

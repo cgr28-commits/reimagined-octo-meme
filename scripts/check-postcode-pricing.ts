@@ -17,6 +17,7 @@ import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-st
 import { matchingSpecialDateFare } from "../shared/special-date-fares";
 import { roundCustomerPayableGbp } from "../shared/gbp";
 
+import { standardFareTestDate } from "./lib/standard-fare-date";
 function kv() {
   const data = new Map<string,string>();
   const store = { async get(k:string,t?:string){const v=data.get(k);return v==null?null:t==="json"?JSON.parse(v):v}, async put(k:string,v:string){data.set(k,v)}, async delete(k:string){data.delete(k)}, async list(){return {keys:[],list_complete:true}} } as unknown as KVNamespace;
@@ -28,17 +29,6 @@ baseline.minibus.publicEnabled=true;
 const pricing={...baseline, postcodePricingEnabled:true, postcodeRules:PROPOSED_POSTCODE_RULES.map(r=>({...r}))};
 const addresses=["Belfast City Hall, Donegall Square N, Belfast BT1 5GS, UK", "The Grand Central Hotel, 9-15 Bedford Street, Belfast BT2 7FF, UK"];
 const quote=(a:string,vehicle:VehicleType=S,airport="DUB",fromAirport=false,returning=false,p:OwnerPricingSettings=pricing)=>calculateQuote(a,airport,vehicle,returning,{},metrics,fromAirport,p)!;
-
-/** The first day on or after `fromMs` that no special-date rule covers at 12:00 (UK), in either direction. */
-function ordinaryDateFrom(fromMs:number,p:OwnerPricingSettings):string{
-  const rules=p.specialDateFares??[];
-  for(let i=0;i<400;i++){
-    const day=new Date(fromMs+i*86400000).toISOString().slice(0,10);
-    const covered=[...addresses,"Dublin Airport (DUB)"].some(a=>matchingSpecialDateFare(rules,day,"12:00",{pickup:a,dropoff:"DUB"})||matchingSpecialDateFare(rules,day,"12:00",{pickup:"DUB",dropoff:a}));
-    if(!covered)return day;
-  }
-  throw new Error("no ordinary day found within 400 days");
-}
 
 async function main(){
   assert.deepEqual(defaultOwnerPricingSettings().postcodeRules,[],"No automatic production activation");
@@ -169,11 +159,9 @@ async function main(){
     const payEnv={TRACKING_STORE:payments.store,SUMUP_API_KEY:"test-only",SUMUP_MERCHANT_CODE:"test-merchant",GOOGLE_PLACES_API_KEY:"test-google",OWNER_ACCESS_KEY:"test-owner",PUBLIC_SITE_ORIGIN:"https://www.myairporttaxini.co.uk"};
     // Pin a UK-daytime clock: overnight (23:00–07:00) requests need owner approval under the 24/7 policy.
     Date.now=()=>pinnedNow;
-    // Root cause of the 20 Dec 2026 failure: this used "today + 10 days" and assumed an ordinary day, so
-    // from 20 Dec it landed on 31 Dec, where the owner's New Year special-date rate (+50%) correctly applies
-    // to fixed postcode fares. The ordinary-day prices below need an ordinary day; the special date has its
-    // own check further down.
-    const date=ordinaryDateFrom(Date.now()+10*86400000,approvedPricing);
+    // Ten days ahead, moved to the first date with standard fares (no Christmas, New Year,
+    // St Patrick's Day, bank holiday, weekend or special-date pricing): see standard-fare-date.ts.
+    const date=standardFareTestDate(10);
     for(const address of addresses)for(const [airportCode,saloon] of [["DUB",245],["BFS",55],["BHD",35]] as const)for(const vehicle of [S,E]){
       const fare=saloon+(vehicle===E?approvedPricing.estate.upliftGbp:0);
       const q=quote(address,vehicle,airportCode,false,false,approvedPricing);

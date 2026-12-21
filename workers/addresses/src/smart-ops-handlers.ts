@@ -262,11 +262,16 @@ export async function withoutJobsAcceptedByOtherDrivers(store: KVNamespace, occu
   const near = occupied.filter((j) => days.has(String(j.tripDate || "")));
   const refs = [...new Set(near.map((j) => String(j.id || "").replace(/:return$/, "")).filter(Boolean))];
   const elsewhere = new Set<string>();
+  // A job the owner accepts through his own driver profile still takes his time (18 Dec 2026). If that can't be
+  // worked out, the job is kept (cautious), like a failed lookup.
+  const { createOwnerDriverCheck, identityOfTrackingJob } = await import("./owner-driver-identity");
+  const ownersOwn = createOwnerDriverCheck(store);
   for (const ref of refs.slice(0, 40)) {
     try {
       const { findTrackingJobsByPaymentReference } = await import("./tracking-store");
       for (const t of await findTrackingJobsByPaymentReference(store, ref, [...days])) {
-        if (t.assignmentStatus === "accepted" && t.assignedDriverName?.trim()) elsewhere.add(`${ref}:${t.journeyLeg === "return" ? "return" : "outbound"}`);
+        if (t.assignmentStatus === "accepted" && t.assignedDriverName?.trim() && !(await ownersOwn(identityOfTrackingJob(t)).catch(() => true)))
+          elsewhere.add(`${ref}:${t.journeyLeg === "return" ? "return" : "outbound"}`);
       }
     } catch {
       // keep the job
