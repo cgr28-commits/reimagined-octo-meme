@@ -151,12 +151,14 @@ const booking = (ref: string, time: string, extra: Record<string, unknown> = {})
 });
 
 async function main() {
-  // ── Production: reservations watch-only at most, never enforced, no customer offers ─────────
+  // ── Production: reservations enforced (Colin's approval for 22 Dec), set once; no customer offers ─────────
   {
     const live = readFileSync("workers/addresses/wrangler.toml", "utf8");
     // Every uncommented setting of the switch anywhere in the live config (any section).
     const liveModes = [...live.matchAll(/^[ \t]*BOOKING_RESERVATIONS_MODE[ \t]*=[ \t]*(.*)$/gm)].map((m) => m[1].trim());
-    assert.deepEqual(liveModes, ['"shadow"'], "the live Worker sets reservations to watch-only, exactly once, and never to enforce");
+    assert.deepEqual(liveModes, ['"enforce"'], "the live Worker sets reservations exactly once, to enforce (approved 21 Dec for 22 Dec)");
+    const expected = [...live.matchAll(/^[ \t]*SMART_JOURNEY_EXPECTED_MODE[ \t]*=[ \t]*(.*)$/gm)].map((m) => m[1].trim());
+    assert.deepEqual(expected, ['"enforce"'], "the self-check expects the same mode, set once");
     assert.ok(!/SMART_JOURNEY_OFFERS/.test(live), "the live Worker never mentions the customer-offers switch");
     const staging = readFileSync("workers/addresses/wrangler.bespoke-preview.toml", "utf8");
     assert.match(staging, /^BOOKING_RESERVATIONS_MODE = "enforce"$/m);
