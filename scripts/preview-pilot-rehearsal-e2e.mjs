@@ -1467,7 +1467,8 @@ async function main() {
       record("Pilot off: a Dublin Airport → Belfast quote that fits an empty drive gets the normal quote only", !off.offer && off.reason === "pilot_off" ? "PASS" : "FAIL", `offer: ${off.offer ? "yes" : "no"}; reason: ${off.reason}`);
 
       // P2. Pilot on: offered on the corridor; Lisburn → Newry is not.
-      const on = await pilotSet({ enabled: true });
+      // The corridor steps below use the "Belfast–Dublin only" area (#1299 adds the whole service area, tested later).
+      const on = await pilotSet({ enabled: true, area: "belfast_dublin" });
       need(on.status === 200 && on.json?.pilotLive === true, `pilot on: HTTP ${on.status}`);
       const onEverywhereMs = await settleAll("pilot on", liveEverywhere);
       record("Test setup: the pilot switch (an ordinary setting) reached every Cloudflare location that answers here", "INFO", `${onEverywhereMs} ms after it was switched on`);
@@ -1484,7 +1485,7 @@ async function main() {
       if (!P2.offer) record("Diagnosis: why no offer on the first test day", "INFO", `${P2.reason}; timing ${JSON.stringify(P2.timing)}; ${await why(D[1])}`);
       record("Pilot on: a Dublin Airport → Belfast City Hall passenger on the empty drive home gets a pilot fare below the normal price", P2.offer && P2.offer.priceGbp < P2.q.json.amount ? "PASS" : "FAIL", P2.offer ? `normal £${P2.q.json.amount} → pilot £${P2.offer.priceGbp}; pickup ${P2.offer.pickupTime}` : `reason: ${P2.reason}`);
       const newry = await askOffer(quoteBody(D[1], "11:00"));
-      record("Pilot on: a Lisburn → Newry quote (outside the corridor) gets the normal quote only", !newry.offer && /^outside_pilot/.test(newry.reason) ? "PASS" : "FAIL", `reason: ${newry.reason}`);
+      record("Pilot on: a Lisburn → Newry quote (outside the corridor) gets the normal quote only", !newry.offer && /^outside_(pilot|area)/.test(newry.reason) ? "PASS" : "FAIL", `reason: ${newry.reason}`);
 
       // P3. Paying a pilot fare with Stripe's test card.
       // The owner's journeys can never lose a change (#1231, 18 Dec 2026): six added at the same instant, each
@@ -1959,6 +1960,43 @@ async function main() {
           still.length === 2 && past ? "PASS" : "FAIL",
           `${Math.round((Date.now() - ownerQuotePaid.paidAtMs) / 60_000)} min after payment; the checkout hold would have ended ${past ? "before now" : "AFTER now (not yet shown)"}; confirmed: ${still.length} of 2`,
         );
+      });
+
+      // #1299 (21 Dec 2026): Smart Journey across the owner's whole service area, local airport runs included.
+      await section("Whole service area", async () => {
+        const day = spare[spare.length - 1];
+        need(day, "no spare day for the whole-area steps");
+        const set = await pilotSet({ enabled: true, area: "service" });
+        need(set.status === 200 && set.json?.settings?.area === "service", `area: HTTP ${set.status} ${JSON.stringify(set.json?.settings ?? {}).slice(0, 120)}`);
+        await sleep(65_000); // an ordinary setting: up to a minute to reach every location
+        const j = await api("POST", "/owner/smart-journey/journeys", { owner: true, body: { kind: "planned_empty", label: "Rehearsal local airport run", date: day, time: "13:30", from: at(GLEN), to: at(AIRPORT) } });
+        need(j.status === 201 && j.json?.journey?.id, `local empty drive: HTTP ${j.status}`);
+        jobs.push(j.json.journey.id);
+        await sleep(3000);
+        const localBody = { ...quoteBody(day, "13:40"), pickupAddress: CH.label, pickupLat: CH.lat, pickupLng: CH.lng, pickupPlaceId: CH.placeId, dropoffAddress: AIRPORT.label, dropoffLat: AIRPORT.lat, dropoffLng: AIRPORT.lng, dropoffPlaceId: AIRPORT.placeId, airportCode: "BFS" };
+        let local = await askOffer(localBody);
+        for (let i = 0; i < 3 && !local.offer && /diary|unverified/.test(String(local.reason)); i++) {
+          await sleep(5000);
+          local = await askOffer(localBody);
+        }
+        record(
+          "Whole service area: a local Belfast City Hall → Belfast International journey on the owner's empty drive gets a Smart Journey fare (no Belfast–Dublin pilot needed)",
+          local.offer && local.offer.priceGbp < local.q.json.amount ? "PASS" : "FAIL",
+          local.offer ? `normal £${local.q.json.amount} → £${local.offer.priceGbp}; pickup ${local.offer.pickupTime ?? "as asked"}` : `reason: ${local.reason}`,
+        );
+        if (local.offer) {
+          const page = await openPage(day, "13:40", "AREA-1", { quote: local.q, offerToken: local.offer.token, offerPrice: local.offer.priceGbp, places: { pickupPlaceId: CH.placeId, dropoffPlaceId: AIRPORT.placeId }, labels: { pickupLabel: CH.label, dropoffLabel: AIRPORT.label, airportCode: "BFS" } });
+          const paid = page.ok ? await payPage(page.checkoutId, "area-1") : { ok: false };
+          const entry = paid.ok ? (await claimsOn(day)).find((r) => r.paymentReference === paid.paymentReference && r.stage === "confirmed") : null;
+          record("Whole service area: the local fare is paid with Stripe's test card at the fare and confirmed; its driver time is reserved", page.ok && paid.ok && entry ? "PASS" : "FAIL", `page: ${describe(page)}; paid: ${paid.ok}; ledger: ${span(entry)}`);
+          const rival = await openPage(day, "13:50", "AREA-rival", { quote: null });
+          record("Whole service area: an ordinary booking cannot take that local fare's reserved time", entry ? (noPage(rival) ? "PASS" : "FAIL") : "INFO", describe(rival));
+        }
+        const narrowed = await pilotSet({ area: "belfast_dublin" });
+        need(narrowed.status === 200, `narrow: HTTP ${narrowed.status}`);
+        await sleep(65_000);
+        const after = await askOffer(localBody);
+        record("Belfast–Dublin only again: the same local journey gets the normal quote", !after.offer && /^outside_area/.test(String(after.reason)) ? "PASS" : "FAIL", `reason: ${after.reason}`);
       });
 
       await section("Report", async () => {
