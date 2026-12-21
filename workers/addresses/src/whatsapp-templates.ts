@@ -832,7 +832,17 @@ async function sendTemplate(
       }
       await store.put(markerKey, new Date().toISOString(), { expirationTtl: SENT_MARKER_TTL_SECONDS });
       console.log(JSON.stringify({ event: "whatsapp_template_sent", template: input.name, branded, header: "banner", phoneSuffix: to.slice(-4) }));
-      await recordCentreSend(store, { messageId: fallback.messageId, name: input.name, to, body: input.bodyParams, button: input.urlButtonParam, branded, context: input.context });
+      await recordCentreSend(store, {
+        messageId: fallback.messageId,
+        name: input.name,
+        to,
+        body: input.bodyParams,
+        button: input.urlButtonParam,
+        branded,
+        context: input.context,
+        header: "banner",
+        headerNote: "picture runner unavailable",
+      });
       await appendWhatsAppChat(store, to, { from: "assistant", text: templateChatText(input.name, input.bodyParams) });
       return { sent: true, messageId: fallback.messageId };
     }
@@ -861,7 +871,16 @@ async function sendTemplate(
   }
   await store.put(markerKey, new Date().toISOString(), { expirationTtl: SENT_MARKER_TTL_SECONDS });
   console.log(JSON.stringify({ event: "whatsapp_template_sent", template: input.name, branded, phoneSuffix: to.slice(-4) }));
-  await recordCentreSend(store, { messageId: result.messageId, name: input.name, to, body: input.bodyParams, button: input.urlButtonParam, branded, context: input.context });
+  await recordCentreSend(store, {
+    messageId: result.messageId,
+    name: input.name,
+    to,
+    body: input.bodyParams,
+    button: input.urlButtonParam,
+    branded,
+    context: input.context,
+    ...(!branded && !UNBRANDED_TEMPLATES.has(input.name) ? { headerNote: "banner copy not approved by Meta" } : {}),
+  });
   // In the chat too, so the assistant knows what the customer was sent (e.g. their booking confirmation).
   await appendWhatsAppChat(store, to, { from: "assistant", text: templateChatText(input.name, input.bodyParams) });
   return { sent: true, messageId: result.messageId };

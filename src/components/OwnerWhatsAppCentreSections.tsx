@@ -48,6 +48,21 @@ const STATUS_TONE: Record<CentreHistoryRow["status"], { label: string; bg: strin
   failed: { label: "Failed", bg: "#FFD9D6", fg: "#7A1410" },
 };
 
+const HEADER_TONE: Record<NonNullable<CentreHistoryRow["header"]>, { label: string; bg: string; fg: string }> = {
+  picture: { label: "Picture sent", bg: "#2FBF4A", fg: "#071C38" },
+  banner: { label: "Banner sent", bg: "#E2E8F0", fg: "#071C38" },
+  text: { label: "Text fallback", bg: "#FFE8B3", fg: "#5A3B00" },
+};
+
+function seconds(ms: number): string {
+  return `${(ms / 1000).toFixed(1)} s`;
+}
+
+function clock(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
+}
+
 function when(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
@@ -317,12 +332,31 @@ export function CentreHistory({ ownerKey, labels }: { ownerKey: string; labels: 
               <Pill {...STATUS_TONE[r.status]} />
               {r.test ? <Pill label="Test" bg="#E2E8F0" fg="#071C38" /> : null}
               {r.retryOf ? <Pill label="Manual resend" bg="#E2E8F0" fg="#071C38" /> : null}
+              {r.header ? <Pill {...HEADER_TONE[r.header]} /> : null}
               <span className="text-xs text-white/55">{labels[r.name] ?? r.name}</span>
               <span className="ml-auto text-xs text-white/55">{when(r.at)}</span>
             </div>
             <p className="mt-1 text-sm font-semibold text-white">
               {r.test ? "Your phone" : r.first || "Customer"} {r.phone}
             </p>
+            {r.header && r.header !== "picture" && r.headerNote ? (
+              <p data-centre-fallback className="mt-1 break-words text-xs text-white/75">
+                Reason for fallback: {r.headerNote}
+              </p>
+            ) : null}
+            {typeof r.pictureMs === "number" && (r.header === "picture" || r.headerNote) ? (
+              <p className="mt-1 text-xs text-white/75">
+                {r.header === "picture" ? `Picture ready in ${seconds(r.pictureMs)}` : `Picture stopped after ${seconds(r.pictureMs)}`}
+                {r.prepared ? " (prepared in advance)" : ""}
+              </p>
+            ) : null}
+            {r.deliveredAt || r.readAt ? (
+              <p className="mt-1 text-xs text-white/75">
+                {r.deliveredAt ? `Delivered ${clock(r.deliveredAt)}` : ""}
+                {r.deliveredAt && r.readAt ? " · " : ""}
+                {r.readAt ? `Read ${clock(r.readAt)}` : ""}
+              </p>
+            ) : null}
             {r.error ? <p className="mt-2 break-words rounded-lg px-2 py-1 text-xs font-semibold" style={{ backgroundColor: "#FFD9D6", color: "#7A1410", WebkitTextFillColor: "#7A1410" }}>Reason: {r.error}</p> : null}
             {r.status === "failed" && !r.test && !r.retried ? (
               <button

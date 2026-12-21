@@ -12,6 +12,7 @@
  * Owner key checked in index.ts. The dashboard only ever gets masked numbers (•••1234).
  */
 export { readCentreSettings, recordCentreSend, recordCentreStatus, whatsAppAutomaticMessagesHeld } from "./whatsapp-centre-store";
+import { optOutReviewTapTargets, readReviewTapTargets } from "./whatsapp-review-tap-target";
 import { postWhatsAppMessage, resolveWhatsAppProvider } from "../shared/whatsapp-cloud";
 import { checkMessageStillValid } from "./whatsapp-message-check";
 import {
@@ -339,7 +340,7 @@ export async function retryCentreMessage(env: CentreEnv, id: string, fetchImpl: 
 // ---------------------------------------------------------------------------
 
 export function isWhatsAppCentrePath(pathname: string): boolean {
-  return /^\/(api\/)?owner\/whatsapp-centre\/(messages|emergency-stop|history|usage|test|retry)$/.test(pathname);
+  return /^\/(api\/)?owner\/whatsapp-centre\/(messages|emergency-stop|history|usage|test|retry|review-button-title)$/.test(pathname);
 }
 
 export async function handleOwnerWhatsAppCentre(request: Request, env: CentreEnv, pathname: string): Promise<Response> {
@@ -397,6 +398,16 @@ export async function handleOwnerWhatsAppCentre(request: Request, env: CentreEnv
   if (route === "usage") {
     const month = /^\d{4}-\d{2}$/.test(url.searchParams.get("month") ?? "") ? url.searchParams.get("month")! : new Date().toISOString().slice(0, 7);
     return Response.json(await centreUsage(store, month, await readCentreSettings(store)), { headers });
+  }
+  if (route === "review-button-title") {
+    // Google review messages: Meta's automatic title above "Leave a review" (owner request, 20 Dec 2026).
+    if (request.method === "POST") {
+      if (body.confirm !== true) return Response.json({ error: "Please confirm." }, { status: 400, headers });
+      const r = await optOutReviewTapTargets(env);
+      return Response.json(r, { status: r.ok ? 200 : 502, headers });
+    }
+    const r = await readReviewTapTargets(env);
+    return Response.json(r, { status: r.ok ? 200 : 502, headers });
   }
   if (request.method !== "POST") return Response.json({ error: "Method not allowed" }, { status: 405, headers });
   if (route === "test") {
