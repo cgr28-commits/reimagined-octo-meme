@@ -30,9 +30,18 @@ export type CorridorTown = {
   enabled: boolean;
 };
 
+/**
+ * Where Smart Journey fares may be offered (owner decision, 21 Dec 2026, 19:33): "service" = any compatible journey the
+ * website quotes in his service area, local airport runs included (journeys wholly within the Republic stay excluded
+ * by the matcher until licensing is confirmed); "belfast_dublin" = the original corridor pilot only.
+ */
+export type SjOfferArea = "service" | "belfast_dublin";
+
 export type CorridorPilotSettings = {
-  /** The pilot is switched on by the owner (off by default). */
+  /** Smart Journey customer fares are switched on by the owner (off by default). */
   enabled: boolean;
+  /** Where fares may be offered (default: the whole service area). */
+  area: SjOfferArea;
   /** Emergency stop: no new offers, and unpaid offers cannot be paid. Overrides `enabled`. */
   emergencyStop: boolean;
   /** Extra towns along the corridor; all off until the owner enables them. */
@@ -87,6 +96,7 @@ export const DEFAULT_CORRIDOR_TOWNS: CorridorTown[] = [
 
 export const DEFAULT_CORRIDOR_PILOT: CorridorPilotSettings = {
   enabled: false,
+  area: "service",
   emergencyStop: false,
   towns: DEFAULT_CORRIDOR_TOWNS,
   extraCostsGbp: 0,
@@ -141,6 +151,7 @@ export function normalizeCorridorPilot(raw: unknown): CorridorPilotSettings {
   });
   return {
     enabled: r.enabled === true,
+    area: r.area === "belfast_dublin" ? "belfast_dublin" : "service",
     emergencyStop: r.emergencyStop === true,
     towns,
     extraCostsGbp: Math.round(num(r.extraCostsGbp, 0, 50, 0) * 100) / 100,
@@ -163,7 +174,49 @@ export function townCoverage(t: Pick<CorridorTown, "lat" | "lng" | "radiusKm">):
   return { centreAlreadyCovered: inCorridorCore(t), partlyCovered: ring.some(inCorridorCore) };
 }
 
-/** The pilot can make offers right now. */
+export type SjAreaEligibility =
+  | { eligible: true; scope: "belfast-dublin"; direction: "southbound" | "northbound"; from: string; to: string }
+  | { eligible: true; scope: "service-area"; direction: "local"; from: string; to: string }
+  | { eligible: false; reason: string; explanation: string };
+
+/**
+ * Whether a journey may get a Smart Journey fare in the owner's chosen area. In the whole service area every
+ * journey the website quotes (it already applies the service-area rules) and that is placed on the map qualifies
+ * here; the matcher still refuses journeys wholly within the Republic, and every price and diary safeguard still
+ * applies. In "belfast_dublin" only the corridor rule above.
+ */
+/**
+ * An end confirmed to be in Northern Ireland: the Belfast area or its airports by position, or an address the website's
+ * search marks as UK / a BT postcode / Northern Ireland. Unknown is never assumed to be Northern Ireland.
+ */
+export function confirmedNorthernIrelandEnd(point: CorridorPoint, label: string | null | undefined): boolean {
+  if (corridorSideOf(point, { towns: [] })?.side === "north") return true;
+  const l = String(label ?? "").trim();
+  if (/\bBT\d{1,2}\b/i.test(l) || /\bNorthern Ireland\b/i.test(l)) return true;
+  return /(?:,\s*|\b)(UK|United Kingdom)\s*$/i.test(l) && point.lat > 54.0 && point.lat < 55.32 && point.lng < -5.42 && point.lng > -8.2;
+}
+
+export function offerAreaEligibility(
+  from: CorridorPoint | null | undefined,
+  to: CorridorPoint | null | undefined,
+  settings: Pick<CorridorPilotSettings, "towns" | "area">,
+  labels: { from?: string | null; to?: string | null } = {},
+): SjAreaEligibility {
+  if (settings.area === "belfast_dublin") {
+    const c = corridorEligibility(from, to, settings);
+    return c.eligible ? { eligible: true, scope: "belfast-dublin", direction: c.direction, from: c.from, to: c.to } : c;
+  }
+  if (!finitePoint(from) || !finitePoint(to)) return { eligible: false, reason: "not_located", explanation: "the journey could not be placed on the map" };
+  // At least one end must be confirmed in Northern Ireland: a journey wholly within the Republic is never offered (standing
+  // licensing rule), and an end that can't be placed is never assumed to be in Northern Ireland.
+  if (!confirmedNorthernIrelandEnd(from, labels.from) && !confirmedNorthernIrelandEnd(to, labels.to)) {
+    return { eligible: false, reason: "no_ni_end", explanation: "neither end is confirmed in Northern Ireland" };
+  }
+  const label = (p: CorridorPoint) => corridorSideOf(p, { towns: [] })?.area ?? "service area";
+  return { eligible: true, scope: "service-area", direction: "local", from: label(from), to: label(to) };
+}
+
+/** Smart Journey fares can be offered right now (switched on, no emergency stop). */
 export function corridorPilotLive(s: Pick<CorridorPilotSettings, "enabled" | "emergencyStop">): boolean {
   return s.enabled && !s.emergencyStop;
 }

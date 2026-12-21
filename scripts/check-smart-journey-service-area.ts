@@ -1,0 +1,252 @@
+/**
+ * Smart Journey across the whole service area (owner request, 21 Dec 2026, 19:33). Fictional journeys, no network, no Stripe.
+ * The real ledger class and the real offer engine; stand-in roads (straight line x 1.3).
+ *
+ * Run: npx tsx scripts/check-smart-journey-service-area.ts
+ */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
+import { attachCheckout, bookingChanged, confirmPaid, driverAssigned, reserveForCheckout } from "../workers/addresses/src/booking-reservations-wiring";
+import { normalizeCorridorPilot, DEFAULT_CORRIDOR_PILOT, offerAreaEligibility } from "../shared/smart-journey-corridor";
+import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
+import { straightLineMiles, type SjRouteProvider } from "../shared/smart-journey-core";
+import { signQuoteReceipt, verifyQuoteReceipt, type QuoteReceiptClaims } from "../workers/addresses/src/quote-receipt";
+import { decideSmartJourneyCheckout, findSmartJourneyOffer, premiumDateRule, setOffersSwitch, shownTransferGbp, verifyOffer } from "../workers/addresses/src/smart-journey-offers";
+import { handleOwnerSmartJourney } from "../workers/addresses/src/smart-journey-handlers";
+import { handleOwnerCorridorPilot, PILOT_KEY } from "../workers/addresses/src/smart-journey-pilot";
+import { priceSmartJourneyLeg, DEFAULT_SJ_PRICING_SETTINGS } from "../shared/smart-journey-pricing";
+
+let passed = 0;
+const ok = (name: string) => {
+  passed++;
+  console.log(`OK  ${name}`);
+};
+globalThis.fetch = (async (input: RequestInfo | URL) => {
+  throw new Error(`Unexpected network call ${String(input)}`);
+}) as typeof fetch;
+
+// ── Stand-ins ─────────────────────────────────────────────────────────────────────────────
+function fakeNamespace() {
+  const storage = new Map<string, unknown>();
+  let chain: Promise<unknown> = Promise.resolve();
+  let alarm: number | null = null;
+  const state = {
+    storage: {
+      async list<T>({ prefix }: { prefix: string }) {
+        return new Map([...storage].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k, structuredClone(v) as T]));
+      },
+      async get<T>(key: string) {
+        return storage.has(key) ? (structuredClone(storage.get(key)) as T) : undefined;
+      },
+      async put(entries: Record<string, unknown>) {
+        for (const [k, v] of Object.entries(entries)) storage.set(k, structuredClone(v));
+      },
+      async delete(keys: string[]) {
+        for (const k of keys) storage.delete(k);
+      },
+      async getAlarm() {
+        return alarm;
+      },
+      async setAlarm(at: number) {
+        alarm = at;
+      },
+    },
+    blockConcurrencyWhile<T>(fn: () => Promise<T>): Promise<T> {
+      const next = chain.then(fn, fn);
+      chain = next.catch(() => undefined);
+      return next;
+    },
+  };
+  const instance = new BookingReservations(state as never, {});
+  return {
+    ns: {
+      idFromName: (n: string) => n,
+      get: () => ({ fetch: (url: string, init: RequestInit) => instance.fetch(new Request(url, init)) }),
+    } as unknown as DurableObjectNamespace,
+    storage,
+  };
+}
+
+function fakeKv() {
+  const data = new Map<string, string>();
+  return {
+    data,
+    kv: {
+      async get(key: string, type?: string) {
+        const v = data.get(key);
+        return v == null ? null : type === "json" ? JSON.parse(v) : v;
+      },
+      async put(key: string, value: string) {
+        data.set(key, value);
+      },
+      async delete(key: string) {
+        data.delete(key);
+      },
+      async list(opts?: { prefix?: string }) {
+        return { keys: [...data.keys()].filter((k) => !opts?.prefix || k.startsWith(opts.prefix)).map((name) => ({ name })), list_complete: true, cursor: "" };
+      },
+    } as unknown as KVNamespace,
+  };
+}
+
+
+const P = {
+  cityHall: { label: "Belfast City Hall, Belfast BT1 5GS", lat: 54.5964, lng: -5.9301 },
+  glengormley: { label: "Glengormley, Newtownabbey", lat: 54.6825, lng: -5.9522 },
+  lisburn: { label: "Market Square, Lisburn", lat: 54.5112, lng: -6.0432 },
+  bfs: { label: "Belfast International Airport", lat: 54.6575, lng: -6.2158 },
+  bhd: { label: "George Best Belfast City Airport", lat: 54.6181, lng: -5.8725 },
+  newry: { label: "Hill St, Newry", lat: 54.1751, lng: -6.3402 },
+  armagh: { label: "Armagh", lat: 54.3503, lng: -6.6528 },
+  dundalk: { label: "Dundalk", lat: 54.009, lng: -6.4049 },
+  dub: { label: "Dublin Airport", lat: 53.4264, lng: -6.2499 },
+  dubCity: { label: "Trinity College Dublin, Dublin 2", lat: 53.3438, lng: -6.2546 },
+  galway: { label: "Galway", lat: 53.2707, lng: -9.0568 },
+};
+// A test day at least 10 days ahead and outside the default Christmas–New Year surcharge period (14 Dec – 3 Jan),
+// so the real owner-pricing defaults apply (ordinary 14% surcharges only) unless a check sets its own.
+const DAY = (() => {
+  for (let i = 10; i < 60; i++) {
+    const d = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + i * 86_400_000));
+    const md = d.slice(5);
+    if (!(md >= "12-14" || md <= "01-03")) return d;
+  }
+  throw new Error("no test day");
+})();
+const NOW = new Date();
+
+// Addresses as the website's address search gives them (", UK" places them in Northern Ireland).
+const NEWRY_UK = { label: "Hill Street, Newry BT34 1AE, UK", lat: 54.1751, lng: -6.3402 };
+
+async function main() {
+  const { ns } = fakeNamespace();
+  const { kv } = fakeKv();
+  const SECRET = "area-receipt-secret";
+  const OWNER_KEY = "area-owner-key";
+  const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce", TRACKING_STORE: kv, SMART_JOURNEY_OFFERS: "1", QUOTE_RECEIPT_SECRET: SECRET, OWNER_ACCESS_KEY: OWNER_KEY };
+  const roads: SjRouteProvider = async (a, b) => {
+    const miles = Math.round(straightLineMiles(a, b) * 1.3 * 10) / 10;
+    return { miles, minutes: miles < 0.05 ? 0 : Math.round((miles / 50) * 60) + 3, source: "road" };
+  };
+  const owner = (method: string, path: string, body?: unknown) =>
+    handleOwnerSmartJourney(new Request(`https://w.invalid${path}`, { method, headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: body === undefined ? undefined : JSON.stringify(body) }), env as never, { routes: roads, now: () => NOW });
+  const pilot = (method: string, path: string, body?: unknown, route = "settings") =>
+    handleOwnerCorridorPilot(new Request(`https://w.invalid${path}`, { method, headers: { "Content-Type": "application/json", "X-Owner-Key": OWNER_KEY }, body: body === undefined ? undefined : JSON.stringify(body) }), env as never, route as never);
+  await owner("POST", "/owner/smart-journey/settings", { activated: true });
+  // A local airport run: the owner drives Glengormley → Belfast International empty for a 15:00 collection, then home.
+  assert.equal((await owner("POST", "/owner/smart-journey/journeys", { kind: "planned_empty", label: "Empty to Belfast International", date: DAY, time: "13:30", from: P.glengormley, to: P.bfs })).status, 201);
+  // A Belfast → Newry empty drive.
+  assert.equal((await owner("POST", "/owner/smart-journey/journeys", { kind: "planned_empty", label: "Empty to Newry", date: DAY, time: "18:00", from: P.cityHall, to: NEWRY_UK })).status, 201);
+  await setOffersSwitch(kv, true, NOW);
+  const receipt = (from: typeof P.cityHall, to: typeof P.cityHall, time: string, over: Partial<QuoteReceiptClaims> = {}) =>
+    signQuoteReceipt({ pricingVersion: 1, pickupPlaceId: "p1", dropoffPlaceId: "p2", pickupAddress: from.label, dropoffAddress: to.label,
+      vehicleType: "Standard Saloon (1–4 passengers)", passengers: 2, suitcases: 1, outboundDate: DAY, outboundTime: time,
+      returnJourney: false, returnDate: "", returnTime: "", journeyFareGbp: 60, airportFixedCostsGbp: 0, nightWeekendSurchargeGbp: 0,
+      transferAmountGbp: 60, preserveBfsMinimumPence: false, distanceKm: 20, durationMinutes: 30, ...over }, SECRET, NOW.getTime());
+  const deps = (from: typeof P.cityHall, to: typeof P.cityHall) => ({ routes: roads, now: () => NOW, locate: async () => ({ pickup: { lat: from.lat, lng: from.lng }, dropoff: { lat: to.lat, lng: to.lng } }) });
+  const offerFor = async (from: typeof P.cityHall, to: typeof P.cityHall, time: string, over: Partial<QuoteReceiptClaims> = {}) => {
+    const rec = await receipt(from, to, time, over);
+    return { rec, out: await findSmartJourneyOffer(env as never, rec, deps(from, to)) };
+  };
+
+  // ── A1. Default area is the whole service area, but nothing is offered until the owner switches fares on ─────────
+  {
+    assert.equal(DEFAULT_CORRIDOR_PILOT.area, "service");
+    assert.equal(normalizeCorridorPilot({}).area, "service", "stored settings without an area mean the whole service area");
+    assert.equal(normalizeCorridorPilot({ area: "belfast_dublin" }).area, "belfast_dublin");
+    assert.equal(normalizeCorridorPilot({ area: "anywhere-else" }).area, "service", "an unknown value falls back to the service area");
+    const { out } = await offerFor(P.cityHall, P.bfs, "13:45");
+    assert.deepEqual([out.offer, out.reason], [null, "pilot_off"], "fares off: normal quote only");
+    ok("A1. whole service area by default; nothing offered until the owner switches Smart Journey fares on");
+  }
+
+  // Owner switches fares on (no Belfast–Dublin pilot needed).
+  const on = await pilot("POST", "/owner/smart-journey/pilot", { enabled: true });
+  assert.equal(on.status, 200);
+
+  // ── A2. A local journey to Belfast International on the owner's empty drive gets a fare; it can be paid ─────────
+  {
+    const { rec, out } = await offerFor(P.cityHall, P.bfs, "13:45");
+    assert.ok(out.offer, `City Hall → Belfast International on the empty drive gets a fare (got ${out.reason})`);
+    assert.ok(out.offer!.priceGbp < 60, "below the normal fare");
+    const v = await verifyOffer(out.offer!.token, SECRET, NOW.getTime());
+    assert.ok(v.ok && v.claims.corridor === "service-area", "made as a whole-area fare");
+    const r = (await verifyQuoteReceipt(rec, SECRET, NOW.getTime())) as { ok: true; claims: QuoteReceiptClaims };
+    const d = await decideSmartJourneyCheckout(env as never, { token: out.offer!.token, receipt: r.claims, nowMs: NOW.getTime() + 60_000 });
+    assert.ok(d.ok, `the fare can be paid (got ${!d.ok && d.reason})`);
+    assert.equal(d.ok && d.amountGbp, out.offer!.priceGbp, "at the offered price");
+    ok(`A2. local airport run: City Hall → Belfast International on the empty drive offered £${out.offer!.priceGbp} (normal £60) and payable`);
+  }
+
+  // ── A3. Belfast → Newry (outside the old corridor) now qualifies; wholly-Republic journeys never do ──────────────
+  {
+    const newry = await offerFor(P.cityHall, NEWRY_UK, "18:15", { transferAmountGbp: 140, journeyFareGbp: 140 });
+    assert.ok(newry.out.offer, `Belfast → Newry on the empty drive gets a fare in the whole area (got ${newry.out.reason})`);
+    const roi = await offerFor(P.dubCity, P.dub, "09:15", { transferAmountGbp: 60, journeyFareGbp: 60 });
+    assert.deepEqual([roi.out.offer, roi.out.reason], [null, "outside_area:no_ni_end"], "a journey wholly within the Republic is never offered (licensing)");
+    // Even with "Ireland" missing from the address, and with only unknown ends: never assumed to be Northern Ireland.
+    assert.equal(offerAreaEligibility({ lat: 53.35, lng: -6.26 }, { lat: 53.43, lng: -6.25 }, { area: "service", towns: [] }, { from: "Trinity College", to: "Dublin Airport" }).eligible, false);
+    assert.equal(offerAreaEligibility({ lat: 54.18, lng: -6.34 }, { lat: 54.0, lng: -6.4 }, { area: "service", towns: [] }, { from: "Hill Street, Newry BT34 1AE, UK", to: "Dundalk, Co. Louth, Ireland" }).eligible, true, "a cross-border journey with a Northern Ireland end qualifies");
+    ok("A3. Belfast → Newry now qualifies; a journey wholly within the Republic never does");
+  }
+
+  // ── A4. Profit and fare floors hold on every whole-area fare ──────────────────────────────────────────────────────
+  {
+    const pricing = DEFAULT_SJ_PRICING_SETTINGS;
+    const { out } = await offerFor(P.cityHall, P.bfs, "13:45");
+    const o = out.offer! as unknown as { priceGbp: number; savingGbp?: number };
+    assert.ok(o.priceGbp >= pricing.minimumFareGbp.standard, "never below the saloon minimum fare");
+    assert.ok(o.priceGbp >= 60 * (1 - pricing.maxDiscountPercent / 100) - 0.01, "never more than the maximum discount");
+    assert.ok(60 - o.priceGbp >= pricing.minimumSavingGbp - 0.01, "the customer saves at least the minimum saving");
+    // A short local fare whose discount would fall under the minimum fare: no fare (normal quote only).
+    const short = await offerFor(P.cityHall, P.bfs, "13:45", { transferAmountGbp: 42, journeyFareGbp: 42 });
+    assert.equal(short.out.offer, null, "a £42 fare can't be discounted below the £40 minimum by the £5 minimum saving: normal quote only");
+    ok("A4. whole-area fares keep the minimum fare, maximum discount and minimum saving; a short fare that can't meet them gets the normal quote");
+  }
+
+  // ── A5. Owner narrows the area: whole-area fares stop at once, offers and unpaid payments ─────────────────────────
+  {
+    const { rec, out } = await offerFor(P.cityHall, P.bfs, "13:45");
+    assert.ok(out.offer);
+    assert.equal((await pilot("POST", "/owner/smart-journey/pilot", { area: "belfast_dublin" })).status, 200);
+    const local = await offerFor(P.cityHall, P.bfs, "13:45");
+    assert.equal(local.out.reason, "outside_area:same_side", "Belfast–Dublin only: a local journey gets the normal quote");
+    const r = (await verifyQuoteReceipt(rec, SECRET, NOW.getTime())) as { ok: true; claims: QuoteReceiptClaims };
+    const d = await decideSmartJourneyCheckout(env as never, { token: out.offer!.token, receipt: r.claims, nowMs: NOW.getTime() + 60_000 });
+    assert.deepEqual([d.ok, !d.ok && d.reason], [false, "outside_area"], "an unpaid whole-area fare can no longer be paid");
+    assert.equal((await pilot("POST", "/owner/smart-journey/pilot", { area: "service" })).status, 200);
+    ok("A5. narrowing the area to Belfast–Dublin stops local fares and their unpaid payments at once");
+  }
+
+  // ── A6. The emergency stop stops every Smart Journey fare, whole area included ────────────────────────────────────
+  {
+    const { rec, out } = await offerFor(P.cityHall, P.bfs, "13:45");
+    assert.ok(out.offer);
+    const stop = await pilot("POST", "/owner/smart-journey/pilot/stop", {}, "stop");
+    assert.equal(stop.status, 200);
+    const after = await offerFor(P.cityHall, P.bfs, "13:45");
+    assert.equal(after.out.offer, null, "no fare while stopped");
+    const r = (await verifyQuoteReceipt(rec, SECRET, NOW.getTime())) as { ok: true; claims: QuoteReceiptClaims };
+    const d = await decideSmartJourneyCheckout(env as never, { token: out.offer!.token, receipt: r.claims, nowMs: NOW.getTime() + 60_000 });
+    assert.equal(d.ok, false, "an unpaid fare can't be paid while stopped");
+    ok("A6. the emergency stop stops whole-area fares and their unpaid payments");
+  }
+
+  // ── A7. No stacking and no returns: unchanged rules apply in the whole area ──────────────────────────────────────
+  {
+    const src = readFileSync("workers/addresses/src/smart-journey-offers.ts", "utf8");
+    assert.match(src, /if \(hasReturnOffer\(request\.returnOfferToken\)\) return \{ offer: null, reason: "return_offer" \}/, "never with the 5% return-offer link");
+    assert.match(src, /if \(r\.returnJourney\) return \{ offer: null, reason: "return_journey" \}/, "never on a return journey quote");
+    assert.match(src, /if \(r\.emptyRun\) return \{ offer: null, reason: "special_price" \}/, "never on an Empty Run special price");
+    assert.match(src, /requestedMs - now\.getTime\(\) < SJ_SHORT_NOTICE_MS\) return \{ offer: null, reason: "short_notice" \}/, "never inside 24 hours");
+    ok("A7. no stacking (return offer, Empty Run), no return-journey quotes, nothing inside 24 hours: unchanged in the whole area");
+  }
+
+  console.log(`\nAll ${passed} whole-area Smart Journey checks passed. Fictional journeys; no network.`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

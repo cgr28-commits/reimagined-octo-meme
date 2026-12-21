@@ -116,7 +116,7 @@ const quiet = () => undefined;
 // owner-pricing defaults here (no settings are stored): their receipts carry version 1, and the Christmas rate applies
 // all day, so the pickups these tests move stay in the same fare period. Surcharge periods are tested end to end in
 // check-smart-journey-surcharge-periods.ts.
-const PILOT_ANYWHERE = () => ({ eligible: true as const, direction: "southbound" as const, from: "test", to: "test" });
+const PILOT_ANYWHERE = () => ({ eligible: true as const, scope: "belfast-dublin" as const, direction: "southbound" as const, from: "test", to: "test" });
 const pilotOn = (kv: KVNamespace) => kv.put("smart-journey:pilot:belfast-dublin:v1", JSON.stringify({ enabled: true }));
 const DAY = "2026-12-20";
 const NOW = new Date("2026-12-14T09:00:00Z");

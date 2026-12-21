@@ -2295,10 +2295,29 @@ export function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
   void today;
   return (
     <section className={s.card} data-sj="corridor-pilot">
-      <h3 className={s.cardTitle}>Belfast–Dublin pilot</h3>
+      <h3 className={s.cardTitle}>Smart Journey fares</h3>
       <p className={s.fieldHint} style={{ marginTop: 0 }}>
-        Smart Journey fares only for one-way journeys between the Belfast area (including Belfast International and Belfast City airports) and Dublin Airport or Dublin city, in either direction. Everyone else gets the normal instant quote. Customers see pilot fares only when this AND the customer fares switch above are on.
+        {(st?.area ?? "service") === "service"
+          ? "Smart Journey fares for one-way journeys anywhere in your service area that fit a drive you would otherwise make empty, local airport runs included (never journeys wholly within the Republic). Everyone else gets the normal instant quote."
+          : "Smart Journey fares only for one-way journeys between the Belfast area (including Belfast International and Belfast City airports) and Dublin Airport or Dublin city, in either direction. Everyone else gets the normal instant quote."}{" "}
+        Customers see these fares only when this AND the customer fares switch above are on.
       </p>
+      <div className={s.switchRow} data-sj="offer-area">
+        <span>
+          <span className={s.fieldLabel}>Where fares are offered</span>
+          <span className={s.fieldHint} style={{ marginTop: 0 }}>{(st?.area ?? "service") === "service" ? "My whole service area" : "Belfast–Dublin only"}</span>
+        </span>
+        <select
+          aria-label="Where Smart Journey fares are offered"
+          value={st?.area ?? "service"}
+          disabled={busy || !st}
+          onChange={(e) => run(() => smartJourneyApi.savePilot(ownerKey, { area: e.target.value === "belfast_dublin" ? "belfast_dublin" : "service" }))}
+          data-sj="offer-area-select"
+        >
+          <option value="service">My whole service area</option>
+          <option value="belfast_dublin">Belfast–Dublin only</option>
+        </select>
+      </div>
       {stopEverywhere ? (
         <Notice kind="error">
           <span data-sj="pilot-stop-on">Emergency stop is ON everywhere: no pilot fares are offered, no new discounted payment can be started and unpaid discounted payment pages are closed. Bookings already confirmed and payments already being made are honoured. Ordinary bookings are not affected.</span>
@@ -2325,14 +2344,14 @@ export function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
       ) : null}
       <div className={s.switchRow}>
         <span>
-          <span className={s.fieldLabel}>Pilot</span>
+          <span className={s.fieldLabel}>Smart Journey fares</span>
           <span className={s.fieldHint} style={{ marginTop: 0 }}>{st ? (data?.pilotLive ? "On" : st.emergencyStop ? "Stopped" : stopUnreadable && st.enabled ? "Paused" : "Off") : "…"}</span>
         </span>
         <button
           type="button"
           role="switch"
           aria-checked={Boolean(st?.enabled)}
-          aria-label="Belfast–Dublin pilot"
+          aria-label="Smart Journey fares"
           className={`${s.toggle} ${st?.enabled ? s.toggleOn : ""}`}
           disabled={busy || !st}
           onClick={() => run(() => smartJourneyApi.savePilot(ownerKey, { enabled: !st?.enabled }))}

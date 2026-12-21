@@ -167,7 +167,7 @@ async function callRoot<T>(path: string, ownerKey: string, init?: { method?: str
 
 export type SjCorridorTown = { id: string; name: string; side: "north" | "south"; radiusKm: number; enabled: boolean };
 export type SjCorridorPilot = {
-  settings: { enabled: boolean; emergencyStop: boolean; towns: SjCorridorTown[]; extraCostsGbp: number; updatedAt: string | null };
+  settings: { enabled: boolean; area?: "service" | "belfast_dublin"; emergencyStop: boolean; towns: SjCorridorTown[]; extraCostsGbp: number; updatedAt: string | null };
   pilotLive: boolean;
   offersLive?: boolean;
   /**
@@ -196,7 +196,7 @@ export type SjCorridorReport = {
 
 export const smartJourneyApi = {
   pilot: (k: string) => call<SjCorridorPilot>("pilot", k),
-  savePilot: (k: string, body: { enabled?: boolean; towns?: Array<{ id: string; enabled: boolean }>; extraCostsGbp?: number }) =>
+  savePilot: (k: string, body: { enabled?: boolean; area?: "service" | "belfast_dublin"; towns?: Array<{ id: string; enabled: boolean }>; extraCostsGbp?: number }) =>
     call<SjCorridorPilot>("pilot", k, { method: "POST", body }),
   stopPilot: (k: string, resume = false) => call<SjCorridorPilot>("pilot/stop", k, { method: "POST", body: resume ? { resume: true } : {} }),
   pilotReport: (k: string, from: string, to: string) =>

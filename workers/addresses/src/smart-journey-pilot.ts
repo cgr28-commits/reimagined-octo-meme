@@ -65,7 +65,7 @@ export type PilotOfferEvent = {
   offerId: string;
   at: string;
   pickupDate: string;
-  direction: "southbound" | "northbound";
+  direction: "southbound" | "northbound" | "local";
   fromArea: string;
   toArea: string;
   movementKind: string;
@@ -307,6 +307,7 @@ export async function handleOwnerCorridorPilot(
   const merged: CorridorPilotSettings = {
     ...current,
     ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
+    ...(body.area === "service" || body.area === "belfast_dublin" ? { area: body.area } : {}),
     ...(Array.isArray(body.towns)
       ? { towns: current.towns.map((t) => { const b = (body.towns as Array<{ id?: string; enabled?: boolean; radiusKm?: number }>).find((x) => x?.id === t.id); return b ? { ...t, enabled: b.enabled === true, ...(typeof b.radiusKm === "number" ? { radiusKm: b.radiusKm } : {}) } : t; }) }
       : {}),

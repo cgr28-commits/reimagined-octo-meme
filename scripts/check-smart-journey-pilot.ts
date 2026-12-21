@@ -283,12 +283,12 @@ async function main() {
 
     const off = await findSmartJourneyOffer(env as never, await receipt(P.cityHall, P.dub, "11:15"), deps(P.cityHall, P.dub));
     assert.deepEqual([off.offer, off.reason], [null, "pilot_off"], "pilot off: no offer anywhere, normal quote only");
-    await kv.put(PILOT_KEY, JSON.stringify({ enabled: true }));
+    await kv.put(PILOT_KEY, JSON.stringify({ enabled: true, area: "belfast_dublin" }));
     const found = await findSmartJourneyOffer(env as never, await receipt(P.cityHall, P.dub, "11:15"), deps(P.cityHall, P.dub));
     assert.ok(found.offer, `a Belfast → Dublin Airport passenger on the empty drive gets an offer (got ${found.reason})`);
     assert.ok(found.offer!.priceGbp < 267.8 && found.offer!.priceGbp >= 4, "below the normal fare");
     const newry = await findSmartJourneyOffer(env as never, await receipt(P.cityHall, P.newry, "18:15", { transferAmountGbp: 140, journeyFareGbp: 140, airportFixedCostsGbp: 0 }), deps(P.cityHall, P.newry));
-    assert.deepEqual([newry.offer, newry.reason], [null, "outside_pilot:outside_corridor"], "Belfast → Newry fits an empty drive but is outside the pilot: normal quote only");
+    assert.deepEqual([newry.offer, newry.reason], [null, "outside_area:outside_corridor"], "Belfast → Newry fits an empty drive but is outside the Belfast–Dublin setting: normal quote only");
     // The report records the corridor offer (areas, prices, mileage; no customer details).
     const rep = (await handleOwnerCorridorPilot(new Request(`https://w.invalid/owner/smart-journey/pilot/report?from=${DAY}&to=${DAY}`, { headers: { "X-Owner-Key": OWNER_KEY } }), env as never, "report")).body as { report: { offersGenerated: number; byDirection: { southbound: { offers: number } } } };
     assert.equal(rep.report.offersGenerated, 1);
@@ -768,7 +768,9 @@ async function main() {
     const at = offers.indexOf("const pilot = await readCorridorPilot(env.TRACKING_STORE);");
     assert.ok(at > 0 && at < offers.indexOf("buildOwnerDiary(env, r.outboundDate"), "the corridor is checked before any diary work");
     assert.ok(offers.indexOf("if (r.returnJourney) return { offer: null") < at, "return-journey quotes still get the normal quote only");
-    assert.match(offers, /if \(c\.corridor !== "belfast-dublin"\) return gone\("not_pilot"\)/, "until the wider rollout only pilot offers can be paid");
+    assert.match(offers, /if \(c\.corridor !== "belfast-dublin" && c\.corridor !== "service-area"\) return gone\("not_pilot"\)/, "only offers made under the area rules can be paid");
+    assert.match(offers, /if \(c\.corridor === "service-area" && pilot\.area !== "service"\) return gone\("outside_area"\)/, "a whole-area offer is refused once the owner narrows the area");
+    assert.match(offers, /if \(!corridorPilotLive\(pilot\)\) return gone\("pilot_stopped"\)/, "every Smart Journey fare stops with the switch or the emergency stop");
     assert.match(offers, /offersAllowedHere[\s\S]*reservationsMode\(env\) === "enforce"/, "offers still require enforced reservations");
     const live = readFileSync("workers/addresses/wrangler.toml", "utf8");
     assert.ok(!/SMART_JOURNEY_OFFERS/.test(live), "production never allows offers (separate approval)");
