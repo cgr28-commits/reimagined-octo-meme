@@ -757,7 +757,7 @@ async function main() {
       } catch (e) {
         const alert = await page.locator('[role="alert"]').first().innerText().catch(() => "");
         const where = page.url().replace(/[?#].*$/, "");
-        throw new Error(`no card page: url ${where}; message: ${alert.slice(0, 200)}; /payments answers: ${JSON.stringify(seen.paymentAnswers ?? [])}; payment requests sent: ${seen.payments.length}`);
+        throw new Error(`no card page: /payments answers: ${JSON.stringify(seen.paymentAnswers ?? [])}; payment requests sent: ${seen.payments.length}; url ${where}; message: ${alert.slice(0, 120)}`);
       }
       const sent = seen.payments.at(-1);
       need(sent && typeof sent === "object", "the browser's payment request was not seen");
@@ -1152,6 +1152,17 @@ async function main() {
       const cancelled = await cancelBooking(paidC1.paymentReference);
       await sleep(3000);
       const c1After = await confirmedOf(day, paidC1.paymentReference);
+      // The customer sent to the owner before the cancellation (CAN-2) is waiting for his decision: once the time is
+      // free, that waiting request holds it, so a newcomer is refused meanwhile (by design: #1283's check 7). The owner
+      // declines it here; its time is then free.
+      const waitingRef = String(before.json?.reference ?? "");
+      let waitingNote = "no waiting request";
+      if (before.request && waitingRef) {
+        await sleep(3000);
+        const held = (await claimsOn(day)).some((r) => r.stage === "requested" && String(r.idempotencyKey ?? "").includes(`${waitingRef}-HOLD`));
+        const dec = await api("POST", "/owner/short-notice/decline", { owner: true, body: { reference: waitingRef } });
+        waitingNote = `waiting request held the freed time: ${held ? "yes" : "no"}; declined HTTP ${dec.status}`;
+      }
       // The website's diary check reads a copy kept up to a minute at each location: until it catches up, a customer
       // for the freed time is sent to the owner for a decision (no payment taken, nobody lost). Asked again every 15 s.
       const cancelledAt = Date.now();
@@ -1168,7 +1179,7 @@ async function main() {
       record(
         "Cancellation: a paid booking's time is protected until it is cancelled; the cancellation frees it at once in the ledger, and within about a minute the next customer can book that time",
         c1Entry && noPage(before) && cancelled.status === 200 && c1After.length === 0 && after.ok ? "PASS" : "FAIL",
-        `entry ${span(c1Entry)}; rival before: ${describe(before)}; cancel HTTP ${cancelled.status}; entries after: ${c1After.length}; rival after: ${describe(after)} (${freedAfterS} s after the cancellation; the diary copy can take up to a minute)`,
+        `entry ${span(c1Entry)}; rival before: ${describe(before)}; cancel HTTP ${cancelled.status}; entries after: ${c1After.length}; ${waitingNote}; rival after: ${describe(after)} (${freedAfterS} s after the cancellation; the diary copy can take up to a minute)`,
       );
 
       // 2. A failed payment: nothing is confirmed, the page keeps the time while the customer can still pay, and a
