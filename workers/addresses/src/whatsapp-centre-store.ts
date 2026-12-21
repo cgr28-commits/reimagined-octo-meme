@@ -43,7 +43,19 @@ export type CentreLogMeta = {
   retryOf?: string;
   retried?: string;
   updatedAt?: string;
+  /** What the message went with (20 Dec 2026): its picture, the logo banner, or text only. */
+  header?: CentreHeader;
+  /** Why it did not go with its picture (or why text only). */
+  headerNote?: string;
+  /** How long the picture took, in milliseconds (or finding a prepared one). */
+  pictureMs?: number;
+  /** The picture was prepared in advance. */
+  prepared?: true;
+  deliveredAt?: string;
+  readAt?: string;
 };
+
+export type CentreHeader = "picture" | "banner" | "text";
 
 export type CentreLogValue = {
   to: string;
@@ -157,6 +169,11 @@ export async function recordCentreSend(
     test?: boolean;
     retryOf?: string;
     context?: import("./whatsapp-message-check").MessageContext;
+    /** Defaults: banner when branded, else text. */
+    header?: CentreHeader;
+    headerNote?: string;
+    pictureMs?: number;
+    prepared?: boolean;
   },
   now: Date = new Date(),
 ): Promise<void> {
@@ -174,6 +191,10 @@ export async function recordCentreSend(
       status: "accepted",
       ...(input.test ? { test: true as const } : {}),
       ...(input.retryOf ? { retryOf: input.retryOf } : {}),
+      header: input.header ?? (input.branded ? "banner" : "text"),
+      ...(input.headerNote ? { headerNote: input.headerNote.slice(0, 80) } : {}),
+      ...(typeof input.pictureMs === "number" && Number.isFinite(input.pictureMs) ? { pictureMs: Math.round(input.pictureMs) } : {}),
+      ...(input.prepared ? { prepared: true as const } : {}),
     };
     const value: CentreLogValue = {
       to: input.to,
@@ -223,7 +244,16 @@ export async function recordCentreStatus(
     const status = nextDeliveryStatus(entry.meta.status, update.status);
     if (status === entry.meta.status) return;
     const error = status === "failed" ? `${failure?.error ?? "Delivery failed"}${failure?.code ? ` (code ${failure.code})` : ""}`.slice(0, 200) : undefined;
-    const meta: CentreLogMeta = { ...entry.meta, status, ...(error ? { error } : {}), updatedAt: new Date().toISOString() };
+    const reportedAt = update.timestamp ? new Date(update.timestamp * 1000).toISOString() : new Date().toISOString();
+    const meta: CentreLogMeta = {
+      ...entry.meta,
+      status,
+      ...(error ? { error } : {}),
+      // Read implies delivered: a read report that arrives first stands in for both.
+      ...((status === "delivered" || status === "read") && !entry.meta.deliveredAt ? { deliveredAt: reportedAt } : {}),
+      ...(status === "read" && !entry.meta.readAt ? { readAt: reportedAt } : {}),
+      updatedAt: new Date().toISOString(),
+    };
     await store.put(key, JSON.stringify(entry.value), { metadata: meta, expirationTtl: KEEP_SECONDS });
   } catch (err) {
     console.error(JSON.stringify({ event: "whatsapp_centre_status_error", error: err instanceof Error ? err.message : String(err) }));

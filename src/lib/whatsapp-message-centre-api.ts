@@ -20,6 +20,12 @@ export type CentreHistoryRow = {
   test?: true;
   retryOf?: string;
   retried?: string;
+  header?: "picture" | "banner" | "text";
+  headerNote?: string;
+  pictureMs?: number;
+  prepared?: true;
+  deliveredAt?: string;
+  readAt?: string;
 };
 export type CentreUsage = {
   month: string;

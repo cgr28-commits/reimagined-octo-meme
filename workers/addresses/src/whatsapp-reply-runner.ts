@@ -14,8 +14,8 @@
  */
 
 import { isWhatsAppFollowUpJob, processWhatsAppWebhook, sendWhatsAppFollowUpNow, type WhatsAppEnv } from "./whatsapp-handlers";
-import { isTemplateCardJob } from "./whatsapp-template-card-queue";
-import { pictureCardPreviewResponse, sendTemplateCardJob } from "./whatsapp-template-cards";
+import { isTemplateCardJob, isTemplateCardPrepareJob } from "./whatsapp-template-card-queue";
+import { pictureCardPreviewResponse, prepareJobsAfter, prepareTemplateCard, sendTemplateCardJob } from "./whatsapp-template-cards";
 
 const JOB_PREFIX = "job:";
 
@@ -63,13 +63,25 @@ export class WhatsAppReplyRunner implements DurableObject {
       const jobs = await this.ctx.storage.list<string>({ prefix: JOB_PREFIX, limit: 20 });
       if (jobs.size === 0) return;
       for (const [key, raw] of jobs) {
+        // A message that arrived while this batch ran goes before any picture still to be prepared.
+        if (key.startsWith(`${JOB_PREFIX}zprep:`)) {
+          const waiting = await this.ctx.storage.list<string>({ prefix: JOB_PREFIX, end: `${JOB_PREFIX}zprep:`, limit: 1 });
+          if (waiting.size > 0) break;
+        }
         // Removed first: a job is never run twice (message ids are deduped as well).
         await this.ctx.storage.delete(key);
         try {
           const job: unknown = JSON.parse(raw);
           // A quote reminder from the cron: drawn here, where there is time to make the personal picture.
           if (isWhatsAppFollowUpJob(job)) await sendWhatsAppFollowUpNow(this.env, job.record, { picture: true });
-          else if (isTemplateCardJob(job)) await sendTemplateCardJob(this.env, job, this.ctx.storage);
+          else if (isTemplateCardJob(job)) {
+            const outcome = await sendTemplateCardJob(this.env, job, this.ctx.storage);
+            // The driver updates still to come: their pictures drawn now, after this message has gone.
+            for (const prepare of prepareJobsAfter(job, outcome, new Date().toISOString())) {
+              // "z" sorts after every timestamp key: a message waiting to go always runs before a picture is prepared.
+              await this.ctx.storage.put(`${JOB_PREFIX}zprep:${Date.now().toString().padStart(15, "0")}:${crypto.randomUUID()}`, JSON.stringify(prepare));
+            }
+          } else if (isTemplateCardPrepareJob(job)) await prepareTemplateCard(this.env, job, this.ctx.storage);
           else await processWhatsAppWebhook(job, this.env, { insideReplyRunner: true });
         } catch (err) {
           console.error(

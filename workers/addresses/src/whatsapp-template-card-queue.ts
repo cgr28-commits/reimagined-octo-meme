@@ -31,6 +31,22 @@ export type TemplateCardJob = {
   source: TemplateCardSource;
 };
 
+export const TEMPLATE_CARD_PREPARE_JOB_KIND = "whatsapp-template-card-prepare";
+
+/** Draw and upload a driver-update picture in advance (never sends anything). */
+export type TemplateCardPrepareJob = {
+  kind: typeof TEMPLATE_CARD_PREPARE_JOB_KIND;
+  to: string;
+  cardKind: string;
+  source: TemplateCardSource;
+  queuedAt: string;
+};
+
+export function isTemplateCardPrepareJob(value: unknown): value is TemplateCardPrepareJob {
+  const job = value as Partial<TemplateCardPrepareJob> | null;
+  return Boolean(job && job.kind === TEMPLATE_CARD_PREPARE_JOB_KIND && typeof job.to === "string" && typeof job.cardKind === "string" && job.source && typeof job.source.kind === "string");
+}
+
 export function isTemplateCardJob(value: unknown): value is TemplateCardJob {
   const job = value as Partial<TemplateCardJob> | null;
   return Boolean(
