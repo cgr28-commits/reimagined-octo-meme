@@ -716,10 +716,23 @@ export async function paidBookingJobsForLedger(
   notes?: { paidAgain?: Set<string> },
 ): Promise<LedgerBookingJob[]> {
   const jobs = (await listAllBookingJobs(store)).filter(bookingJobHoldsTime);
+  const byReference = new Map<string, BookingJobRecord[]>();
+  for (const job of jobs) byReference.set(bookingJobLedgerReference(job), [...(byReference.get(bookingJobLedgerReference(job)) ?? []), job]);
+  // The Driver page's copy of a job is part of that job's booking (independent review of #1285): it isn't loaded on its
+  // own, and it doesn't make the job's reference shared, so the job is loaded at the times its driver jobs show and a
+  // moved journey's old time can be let go. If the reference's driver jobs can't be read, no copy is recognised and the
+  // reference is treated as shared, as before (its time is only added to).
+  const copies = new Set<string>();
+  for (const [reference, list] of byReference) {
+    if (list.length < 2 || !reference) continue;
+    const madeAt = await driverJobsMadeAt(store, reference).catch(() => new Set<string>());
+    for (const j of list) if (list.some((o) => isDriverPageCopy(j, o, reference, madeAt))) copies.add(j.id);
+  }
   const holders = new Map<string, number>();
-  for (const job of jobs) holders.set(bookingJobLedgerReference(job), (holders.get(bookingJobLedgerReference(job)) ?? 0) + 1);
+  for (const job of jobs) if (!copies.has(job.id)) holders.set(bookingJobLedgerReference(job), (holders.get(bookingJobLedgerReference(job)) ?? 0) + 1);
   const out: LedgerBookingJob[] = [];
   for (const job of jobs) {
+    if (copies.has(job.id)) continue;
     const days = [job.tripDate, job.returnJourney ? job.returnDate ?? "" : ""].filter(Boolean);
     if (!days.some((d) => d >= range.fromYmd && d <= range.toYmd)) continue;
     const reference = bookingJobLedgerReference(job);

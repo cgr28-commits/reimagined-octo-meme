@@ -124,8 +124,8 @@ function ledgerNamespace() {
   } as unknown as DurableObjectNamespace;
   return { ns, ctl, ledger: reservationLedger(ns) };
 }
-/** `failPut`: writes of matching keys fail (KV failing for a moment). */
-const kvCtl = { failPut: null as null | ((key: string) => boolean) };
+/** `failPut`: writes of matching keys fail (KV failing for a moment). `afterPut`: runs after a write (something else saving meanwhile). */
+const kvCtl = { failPut: null as null | ((key: string) => boolean), afterPut: null as null | ((key: string) => void | Promise<void>) };
 function memoryKv() {
   const data = new Map<string, string>();
   return {
@@ -138,6 +138,7 @@ function memoryKv() {
     async put(key: string, value: string) {
       if (kvCtl.failPut?.(key)) throw new Error("KV write failed (simulated)");
       data.set(key, value);
+      await kvCtl.afterPut?.(key);
     },
     async delete(key: string) {
       data.delete(key);
@@ -1449,6 +1450,50 @@ async function main() {
     assert.equal((await getBookingJob(t.kv, b.id))?.tripTime, "10:00", "the other job isn't moved");
     assert.equal(await t.rival("10:00"), false, "the other job's time stays held");
     ok("44. two older jobs for one customer at the same time on one reference: moving one on the Driver page doesn't move the other, whose time stays held");
+  }
+
+  // ── 45. A job with a Driver-page copy, moved while the ledger was down: the activation backfill lets the old time go ──
+  {
+    // Watch-only, the ledger unreachable at the move: the job and its copy move, the ledger keeps the old time.
+    const t = setup("shadow");
+    const { driverJob } = await withDriverPageCopy(t, "RCPT-45", "outbound");
+    t.ctl.down = true;
+    const res = await t.edit(driverJob.token, { tripTime: "14:00" });
+    t.ctl.down = false;
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, "RCPT-45"))?.tripTime, "14:00", "the copy moved with the job");
+    // Then protection is switched on: the backfill takes the job and its copy as one booking (not a shared reference).
+    t.env.BOOKING_RESERVATIONS_MODE = "enforce";
+    t.env.SMART_JOURNEY_EXPECTED_MODE = "enforce";
+    shiftMs += 2 * 60 * 60_000; // past any recovery and hold windows
+    await scheduledReconcile(t.env as never, Date.now(), quiet);
+    assert.equal((await activate(t)).status, 200);
+    assert.deepEqual((await pickups(t, "RCPT-45")).map((x) => x[1]).sort(), ["14:00", "17:00"], "the moved outward time and the return are held; the old 10:00 is let go");
+    await scheduledSmartJourneySelfCheck(t.env as never, new Date(Date.now()));
+    const report = (await lastSelfCheckReport(t.kv))!;
+    assert.deepEqual(report.issues.filter((i) => protectionIssueTypes.has(i.type) && i.ref === "RCPT-45"), [], `nothing reported: ${JSON.stringify(report.issues)}`);
+    shiftMs = 0;
+    ok("45. a job with a Driver-page copy, moved while the ledger was down: the activation backfill holds the new time and lets the old one go (the copy doesn't make the reference shared)");
+  }
+
+  // ── 46. A driver's answer saved while the journey is being moved is kept on the copy ──────────────────────────────
+  {
+    const t = setup();
+    const { job, driverJob } = await withDriverPageCopy(t, "RCPT-46", "outbound");
+    assert.equal((await getBookingJob(t.kv, "RCPT-46"))?.driverAssignmentStatus, "pending");
+    // The driver accepts from the email while the owner's move is being saved (just after the job record is saved).
+    kvCtl.afterPut = async (key) => {
+      if (key !== `booking-job:${job.id}`) return;
+      kvCtl.afterPut = null;
+      const copy = (await getBookingJob(t.kv, "RCPT-46"))!;
+      await saveBookingJob(t.kv, { ...copy, driverAssignmentStatus: "accepted", driverAcceptedAt: new Date().toISOString() });
+    };
+    const res = await t.edit(driverJob.token, { tripTime: "14:00" });
+    kvCtl.afterPut = null;
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    const copy = await getBookingJob(t.kv, "RCPT-46");
+    assert.deepEqual([copy?.tripTime, copy?.driverAssignmentStatus], ["14:00", "accepted"], "the copy moved and kept the driver's answer");
+    ok("46. a driver's answer saved while the journey is being moved is kept on the Driver-page copy (only its journey changes)");
   }
 
   console.log(`\nAll booking-job protection checks passed (${passed}). Fictional jobs; no network.`);
