@@ -95,7 +95,45 @@ async function main() {
   assert.match(bespoke, /releaseCheckout\(env as never, attempt\.checkoutReference, "payment page closed: its hold was released while it was made", undefined, \{ onlyIfHeld: true \}\)/, "owner quotations: page closed after attach failed");
   assert.match(bespoke, /releaseCheckout\(env as never, attempt\.checkoutReference, "payment page not created", undefined, \{ onlyIfHeld: true \}\)/, "owner quotations: page not created");
   console.log("OK  R2. every page-creation clean-up releases only unpaid holds");
-  console.log("\nAll 3 reused-reference checks passed. Fictional bookings; no network.");
+  // R3. The reservation step's own failure clean-up (independent review of #1297, finding 1): a reused paid outbound is
+  // never released when the return leg fails, whether the return's time is taken or differs from what was paid.
+  {
+    const { ns } = fakeNamespace();
+    const env = { BOOKING_RESERVATIONS: ns, BOOKING_RESERVATIONS_MODE: "enforce" } as never;
+    const ledger = reservationLedger(ns as never);
+    const liveOf = async () => ((await ledger.list(Date.now() - 86_400_000, Date.now() + 90 * 86_400_000)).reservations as Array<{ stage: string; idempotencyKey?: string }>).filter((r) => r.stage !== "released" && r.stage !== "invalidated");
+    const RET = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(Date.now() + 33 * 86_400_000));
+    // A: paid one-way; the same reference re-sent with a return at a time another paid booking has.
+    const other = { ...b, paymentReference: "pi_test_other", tripDate: RET, tripTime: "15:00" };
+    const o = await reserveForCheckout(env, { booking: other as never, reference: "CK-OTHER", channel: "website" }, quiet);
+    assert.ok(o.ok);
+    await confirmPaid(env, { booking: other as never, checkoutReference: "CK-OTHER", paymentReference: "pi_test_other" }, quiet);
+    const p = await reserveForCheckout(env, { booking: b as never, reference: "CK-A", channel: "website" }, quiet);
+    assert.ok(p.ok);
+    await confirmPaid(env, { booking: b as never, checkoutReference: "CK-A", paymentReference: "pi_test_reuse1" }, quiet);
+    const crafted = { ...b, returnJourney: true, returnDate: RET, returnTime: "15:10", returnRouteDurationMinutes: 30 };
+    const again = await reserveForCheckout(env, { booking: crafted as never, reference: "CK-A", channel: "website" }, quiet);
+    assert.equal(again.ok, false, "the return's time is taken: refused");
+    assert.ok((await liveOf()).some((r) => r.idempotencyKey === "chk:CK-A:outbound" && r.stage === "confirmed"), "A: the paid outbound keeps its time");
+    // B: paid return; the same reference re-sent with the return moved.
+    const retBooking = { ...b, paymentReference: "pi_test_retpaid", tripTime: "13:00", returnJourney: true, returnDate: RET, returnTime: "19:00", returnRouteDurationMinutes: 30 };
+    assert.ok((await reserveForCheckout(env, { booking: retBooking as never, reference: "CK-B", channel: "website" }, quiet)).ok);
+    await confirmPaid(env, { booking: retBooking as never, checkoutReference: "CK-B", paymentReference: "pi_test_retpaid" }, quiet);
+    const moved = await reserveForCheckout(env, { booking: { ...retBooking, returnTime: "20:00" } as never, reference: "CK-B", channel: "website" }, quiet);
+    assert.equal(moved.ok, false, "a different time under a paid reference: refused");
+    const left = (await liveOf()).filter((r) => String(r.idempotencyKey).startsWith("chk:CK-B:"));
+    assert.deepEqual(left.map((r) => r.stage).sort(), ["confirmed", "confirmed"], "B: both paid legs keep their time");
+    // A fresh partial hold is still let go when its second leg fails (nothing reused).
+    const fresh = await reserveForCheckout(env, { booking: { ...crafted, paymentReference: "pi_test_fresh", tripTime: "17:00" } as never, reference: "CK-FRESH", channel: "website" }, quiet);
+    assert.equal(fresh.ok, false);
+    assert.equal((await liveOf()).filter((r) => String(r.idempotencyKey).startsWith("chk:CK-FRESH:")).length, 0, "a fresh failed checkout frees its own first leg");
+    console.log("OK  R3. the reservation step's failure clean-up never releases a reused paid leg; a fresh partial hold is still freed");
+  }
+  // R4. The root cause: /payments never takes a reference from the browser.
+  assert.match(idx, /const checkoutReference = buildCheckoutReference\(\);/, "the server always makes the reference");
+  assert.ok(!/body\.checkoutReference/.test(idx), "a browser-sent reference is ignored");
+  console.log("OK  R4. /payments always makes its own reference (a browser-sent one is ignored)");
+  console.log("\nAll 5 reused-reference checks passed. Fictional bookings; no network.");
 }
 main().catch((e) => {
   console.error(e);

@@ -4447,8 +4447,10 @@ async function handlePaymentRequest(
       }
     }
 
-    const checkoutReference =
-      String(body.checkoutReference ?? "").trim() || buildCheckoutReference();
+    // Always a new reference made here (independent review of #1297, 21 Dec 2026): a reference sent by the browser could
+    // name a journey already paid, or another customer's open page, and the reservation ledger keys its holds by it. No
+    // page on the website sends one, so nothing legitimate changes.
+    const checkoutReference = buildCheckoutReference();
     const returnUrl = new URL("/payments/webhook", request.url).toString();
     const payDescription =
       description ||
