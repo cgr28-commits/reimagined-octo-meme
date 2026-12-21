@@ -116,8 +116,14 @@ async function api(method, route, { body, owner, noOrigin, headers: extra, fresh
   } catch {
     json = null;
   }
+  // Diagnostics only (21 Dec, run 50907004616: quotes answered HTTP 500 with nothing to say why): what a 5xx said and where.
+  if (r.status >= 500) {
+    const said = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, 220);
+    SERVER_ERRORS.push(`${new Date().toISOString().slice(11, 19)} ${method} ${route.split("?")[0]} HTTP ${r.status} at ${colo}${fresh ? " (own connection)" : ""}: ${said || "(empty)"}`);
+  }
   return { status: r.status, json, colo };
 }
+const SERVER_ERRORS = [];
 
 function startStaticServer(root) {
   const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".ico": "image/x-icon", ".woff2": "font/woff2", ".txt": "text/plain" };
@@ -2045,6 +2051,10 @@ async function main() {
     record("Test setup: staging address-detail 404s answered with fixed test coordinates in the browser tests", "INFO", String(placeFallbacksUsed));
     record("Test setup: pilot pages asked again as another fictional customer because an earlier run's payment answered first", "INFO", String(typeof guardRetries === "number" ? guardRetries : "n/a"));
     record("Worker log: enforcement refusals logged", "INFO", String(refusals));
+    if (SERVER_ERRORS.length) record("Diagnosis: 5xx answers from the staging Worker", "INFO", `${SERVER_ERRORS.length}: ${SERVER_ERRORS.slice(0, 6).join(" | ")}`);
+    const oddOutcomes = [...logs.matchAll(/"outcome":\s*"([a-zA-Z]+)"/g)].map((m) => m[1]).filter((o) => o !== "ok");
+    const thrown = [...logs.matchAll(/"exceptions":\s*\[\s*\{[^\]]{0,400}?"message":\s*"([^"]{0,200})"/g)].map((m) => m[1].replace(/\S+@\S+/g, "[email]"));
+    record("Diagnosis: Worker log outcomes other than ok, and exceptions", "INFO", `log characters ${logs.length}; outcomes ${JSON.stringify(oddOutcomes.reduce((t, o) => ({ ...t, [o]: (t[o] ?? 0) + 1 }), {}))}; exceptions ${JSON.stringify([...new Set(thrown)].slice(0, 5))}`);
     const summary = `${results.filter((r) => r.outcome === "PASS").length} PASS, ${results.filter((r) => r.outcome === "FAIL").length} FAIL, ${results.filter((r) => r.outcome === "INFO").length} INFO`;
     console.log(`\n${summary}`);
     if (process.env.GITHUB_STEP_SUMMARY) {
