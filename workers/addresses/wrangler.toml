@@ -291,8 +291,8 @@ FLIGHT_WATCH_ENABLED = "false"
 # Private count of website prices shown without the drive-to-pickup charge because the drive could not be
 # measured. Never changes a fare. "1" turns it on; only with the owner's approval.
 DRIVE_CHARGE_MONITOR_ENABLED = "0"
-# Shared booking reservations, ENFORCED (Colin's conditional approval 21 Dec 2026, 11:21 UK, for
-# activation on 22 Dec once every pre-activation condition on issue #1208 is met). A customer payment
+# Shared booking reservations, ENFORCED (Colin's approval 21 Dec 2026: activation brought forward to
+# 21 Dec at 15:37 UK, merged only after his final go once every pre-activation condition on #1208 is met). A customer payment
 # for time the driver is already committed to is refused and sent to the owner instead. Customer
 # Smart Journey offers stay a separate approval with their own switch, unset here.
 # EMERGENCY ROLLBACK: change "enforce" back to "shadow" (watch-only) and deploy, or revert this PR.
