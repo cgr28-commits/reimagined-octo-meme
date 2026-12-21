@@ -964,8 +964,13 @@ async function main() {
     const rest = free.filter((d) => !early.includes(d));
     // Pilot days inside the 60-day window first: a pilot fare rests on an owner journey, and owner journeys are only
     // protected in the ledger for 60 days ahead, so a fare on a later day has no protected source.
+    // Two clean days inside the journey-time audit's 180-day window are set aside for the reservation-length checks
+    // (runs 30, 32 and 33: with staging's diary crowded, the days left over for them were 190+ days ahead, beyond what
+    // the audit reads, so its rows were missing). The latest such days outside the pilot's 60-day window are taken.
+    const auditable = (d) => Date.parse(`${d}T12:00:00Z`) < Date.now() + 170 * 86_400_000;
+    const lenDays = rest.filter((d) => !withinWindow(d) && auditable(d)).slice(-2);
     const restIn = rest.filter(withinWindow);
-    const restOut = rest.filter((d) => !withinWindow(d));
+    const restOut = rest.filter((d) => !withinWindow(d) && !lenDays.includes(d));
     const turn = restIn.length ? Math.floor(Date.now() / 60_000) % restIn.length : 0;
     const D = [];
     for (const d of [...restIn.slice(turn), ...restIn.slice(0, turn), ...restOut]) {
@@ -1017,7 +1022,9 @@ async function main() {
     // The owner's journeys need days inside their 60-day protection window; the owner-issued quotation takes the
     // farthest of those; everything else (reservation length, emergency stop) takes what is left.
     const pool = [...nonD];
-    const spare = pool.length >= 6 ? pool : [...pool].reverse();
+    const spare0 = pool.length >= 6 ? pool : [...pool].reverse();
+    // The reservation-length checks use spare[0] and spare[1]: the days set aside inside the audit window come first.
+    const spare = [...lenDays.filter((d) => !D.includes(d)), ...spare0.filter((d) => !lenDays.includes(d))];
     record("Test days handed out", "INFO", `pilot ${D.length}; owner journeys ${journeyDays.length}; owner quotation ${ownerQuoteDay ? 1 : 0}; spare ${spare.length}`);
     await section("Reservation length", async () => {
       need(spare.length >= 3, `only ${spare.length} spare clean days for the reservation-length bookings`);
