@@ -71,7 +71,11 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
   // entries being reported as reservations for an unknown payment. Their entries stay on the owner whoever drives
   // them (driver changes are not followed for these jobs), so no accepted driver is looked up for them.
   const day = (offset: number) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London" }).format(new Date(nowMs + offset * 86_400_000));
-  const paidJobs = await paidBookingJobsForLedger(store, { fromYmd: day(-1), toYmd: day(180) }).catch(() => []);
+  const paidAgain = new Set<string>();
+  const paidJobs = await paidBookingJobsForLedger(store, { fromYmd: day(-1), toYmd: day(180) }, { paidAgain }).catch(() => {
+    paidAgain.clear();
+    return [];
+  });
   const manual: NonNullable<SelfCheckInputs["manual"]> = [];
   for (const c of await manualCommitments(store, new Date(nowMs)).catch(() => [])) {
     const startMs = parseLondonLocalDateTime(c.date, c.time)?.getTime();
@@ -84,10 +88,21 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
     mode: reservationsMode(env),
     expectedMode: String(env.SMART_JOURNEY_EXPECTED_MODE ?? "").trim() || "shadow",
     offers: { enabled: Boolean(switchState.enabled), allowed: offersAllowedHere(env) },
-    bookings: [...(bookings as unknown as SelfCheckBooking[]), ...(paidJobs as SelfCheckBooking[])],
+    bookings: [...withoutRecordsPaidAgain(bookings as unknown as SelfCheckBooking[], paidAgain), ...(paidJobs as SelfCheckBooking[])],
     ledger: listed.reservations as never,
     acceptedDrivers,
   };
+}
+
+/**
+ * A cancelled or refunded paid record is left out when the Booking job on its reference was marked paid after the record
+ * was last cancelled or refunded (follow-up to #1246, 20 Dec 2026; booking-protection-paths.ts, refundFlowState): the time
+ * held under that reference is the job's, which is checked as any paid booking. Otherwise "cancelled, but its time is
+ * still reserved" was a false alert that invited letting real paid time go. Every other cancelled record is checked as
+ * before, so a cancelled booking's time that is really still held is still reported.
+ */
+function withoutRecordsPaidAgain(records: SelfCheckBooking[], paidAgain: Set<string>): SelfCheckBooking[] {
+  return records.filter((r) => !(r?.paymentReference && paidAgain.has(r.paymentReference) && bookingInactive(r)));
 }
 
 /** Called from the Worker's scheduled handler on the hourly trigger. Never throws. */
