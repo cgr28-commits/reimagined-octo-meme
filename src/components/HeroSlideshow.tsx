@@ -212,7 +212,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
             {/* Desktop homepage (owner, 17 Nov 2026): the shorter wording; shown by desktop-home-premium.css from 1200px. */}
             {introSplit ? (
               <span data-intro-desktop hidden>
-                Professional, pre-booked private airport transfers across Northern Ireland and the Republic of Ireland.
+                Professional, pre-booked private airport transfers across Northern Ireland and Ireland.
               </span>
             ) : null}
           </p>
@@ -229,7 +229,7 @@ export default function HeroSlideshow({ heading, headingSubject, intro, introFro
                 Tablet and desktop keep the wording above. */}
             {introSplit ? (
               <span data-d3-intro-phone hidden>
-                Professional, pre-booked private airport transfers across Northern Ireland and the Republic of Ireland.
+                Professional, pre-booked private airport transfers across Northern Ireland and Ireland.
               </span>
             ) : null}
           </p>

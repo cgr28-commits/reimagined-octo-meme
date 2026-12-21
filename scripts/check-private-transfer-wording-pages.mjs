@@ -24,7 +24,7 @@ const PAGES = [
   { id: 'prices', path: '/airport-transfer-prices/', find: /The price for your journey comes from the quote/, now: /It covers the whole vehicle for you and your travelling party, not a price per passenger\./, was: /suitcases\. This page explains/ },
   { id: 'events', path: '/events/', find: /We.ll take you there and bring you home afterwards/, now: /bring you home afterwards, in a vehicle reserved exclusively for your group\./, was: /bring you home afterwards\. / },
 ];
-const WIDTHS = [320, 375, 390, 430, 820, 1440];
+const WIDTHS = [320, 375, 390, 430, 768, 1024, 1440];
 const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1';
 const browser = await pw[engine].launch(engine === 'chromium' ? { args: ['--no-sandbox'], ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) } : {});
 const results = [];

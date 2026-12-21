@@ -70,7 +70,8 @@ including its page, enquiry tool, SEO and internal links as agreed) and the site
 only. Body copy, no H1, title, meta description, URL, canonical, structured data, internal link, FAQ, town page
 or Belfast International change, and no keyword stuffing. The wider freeze and the 7 January review stay in place
 for every other proposal.
-- S1 homepage intro (`HOMEPAGE_INTRO` and the shorter phone/desktop sentence in `src/components/HeroSlideshow.tsx`).
+- S1 homepage intro (`HOMEPAGE_INTRO` for tablets and the phone/desktop sentence "…private airport transfers across
+  Northern Ireland and Ireland." in `src/components/HeroSlideshow.tsx`).
 - S3a `/airports/belfast-city/` intro (also shown on its `/airports/` card): one sentence that every transfer is private.
 - S4 `/airport-transfer-prices/` header: the price covers the whole vehicle, not each passenger.
 - S5 `/events/` intro (`EVENTS_HUB_INTRO` and `EVENTS_HUB_INSTANT_INTRO`): the vehicle is reserved for the group.
