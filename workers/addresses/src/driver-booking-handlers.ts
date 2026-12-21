@@ -438,13 +438,13 @@ export async function handleDriverUpdateBookingRequest(
     record.tripDate !== previousDate ||
     record.tripTime !== previousTime ||
     (!isReturnLeg && (record.pickupLabel !== previousPickup || record.dropoffLabel !== previousDropoff));
-  let jobChange: { before: BookingJobRecord; after: BookingJobRecord; sharedReference: boolean; held: boolean } | null = null;
+  let jobChange: { before: BookingJobRecord; after: BookingJobRecord; sharedReference: boolean; held: boolean; copies: BookingJobRecord[] } | null = null;
   if (!paidBefore && record.paymentReference && journeyChanged) {
     const found = await bookingJobForReference(env.TRACKING_STORE, record.paymentReference, {
       leg: isReturnLeg ? "return" : "outbound",
       date: previousDate,
       time: previousTime,
-    }).catch(() => ({ job: null, sharedReference: false }));
+    }).catch(() => ({ job: null, sharedReference: false, copies: [] as BookingJobRecord[] }));
     const job = found.job;
     if (bookingJobHoldsTime(job)) {
       let jobAfter: BookingJobRecord;
@@ -474,7 +474,7 @@ export async function handleDriverUpdateBookingRequest(
           origin,
         );
       }
-      jobChange = { before: job, after: jobAfter, sharedReference: found.sharedReference, held: protection.ok };
+      jobChange = { before: job, after: jobAfter, sharedReference: found.sharedReference, held: protection.ok, copies: found.copies ?? [] };
     }
   }
 
@@ -500,6 +500,22 @@ export async function handleDriverUpdateBookingRequest(
     if (saved) {
       // Its reserved time then moves: the old time released, the new one confirmed (adopting what was held above).
       if (jobChange.held) await settleBookingJobChange(env as never, jobChange.before, jobChange.after, { sharedReference: jobChange.sharedReference });
+      // The Driver page's copy made for this journey moves with it, so it stays the job's copy (follow-up to #1283): the copy
+      // at the job's time for this journey before the change. It is read again first and only its journey changes, so a
+      // driver's answer saved meanwhile is kept. Best effort: a copy left at the old time is only held there again by the
+      // backfill (and reported), never less.
+      const before = jobChange.before;
+      const beforeAt = isReturnLeg ? `${before.returnDate} ${before.returnTime}` : `${before.tripDate} ${before.tripTime}`;
+      for (const copy of jobChange.copies) {
+        if (`${copy.tripDate} ${copy.tripTime}` !== beforeAt) continue;
+        try {
+          const fresh = await getBookingJob(env.TRACKING_STORE, copy.id);
+          if (!fresh || `${fresh.tripDate} ${fresh.tripTime}` !== beforeAt) continue;
+          await saveBookingJob(env.TRACKING_STORE, { ...fresh, tripDate: record.tripDate, tripTime: record.tripTime, pickupLabel: record.pickupLabel, dropoffLabel: record.dropoffLabel });
+        } catch {
+          warnings.push("Driver-page copy of the booking job could not be updated");
+        }
+      }
     } else {
       // The driver job, which the owner will drive, is saved: its time is confirmed all the same, and he is told the job
       // record is behind and how to put it right (review of #1246, round 2: only a 45-minute hold kept the new time).

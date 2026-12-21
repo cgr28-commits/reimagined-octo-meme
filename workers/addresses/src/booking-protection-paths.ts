@@ -610,7 +610,12 @@ export async function bookingJobForRecovery(
   if (!job) return null;
   if (!bookingJobHoldsTime(job) || bookingJobLedgerReference(job) !== reference) return { gone: true };
   const all = (await (seen.all ??= listAllBookingJobs(store))) as BookingJobRecord[];
-  if (all.some((j) => j.id !== job.id && bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference)) return { sharedReference: true };
+  // The Driver page's copy of this job is part of its booking (follow-up to #1283): only another booking makes it shared.
+  const others = all.filter((j) => j.id !== job.id && bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference);
+  if (others.length) {
+    const madeAt = await driverJobsMadeAt(store, reference);
+    if (others.some((j) => !isDriverPageCopy(j, job, reference, madeAt))) return { sharedReference: true };
+  }
   if ((await bookingJobAsDriven(store, job)).behind) return { behind: true };
   return { booking: bookingJobLedgerBooking(job), stored: storedBookingJob(store, { paymentReference: reference, bookingJobId: job.id })! };
 }
@@ -666,19 +671,29 @@ export async function bookingJobBehindDriverJob(
  * marked paid under one reference before references were checked (review of #1246) are told apart by the journey being
  * edited, as it was before the edit; if that still matches more than one, none is returned. `sharedReference` says the
  * reference is not one job's alone.
+ *
+ * The Driver page's copy of a job (isDriverPageCopy: made when a driver is emailed for a job paid under a receipt number)
+ * is part of that job's booking, not another booking (follow-up to #1283, 20 Dec 2026): the job was matched twice, neither
+ * was moved, and the new time of a moved journey wasn't held. The job is returned, not shared, with its copies in `copies`
+ * (they follow the job), when the journey being edited is the job's own or no job's (its record is behind its driver job).
  */
 export async function bookingJobForReference(
   store: KVNamespace,
   reference: string,
   journey?: { leg: "outbound" | "return"; date: string; time: string },
-): Promise<{ job: BookingJobRecord | null; sharedReference: boolean }> {
+): Promise<{ job: BookingJobRecord | null; sharedReference: boolean; copies?: BookingJobRecord[] }> {
   const ref = String(reference ?? "").trim();
   if (!ref) return { job: null, sharedReference: false };
   const holders = (await listAllBookingJobs(store)).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === ref);
   if (holders.length <= 1) return { job: holders[0] ?? null, sharedReference: false };
-  const same = journey
-    ? holders.filter((j) => (journey.leg === "return" ? j.returnJourney && j.returnDate === journey.date && j.returnTime === journey.time : j.tripDate === journey.date && j.tripTime === journey.time))
-    : [];
+  const onJourney = (j: BookingJobRecord) =>
+    Boolean(journey) && (journey!.leg === "return" ? Boolean(j.returnJourney) && j.returnDate === journey!.date && j.returnTime === journey!.time : j.tripDate === journey!.date && j.tripTime === journey!.time);
+  const madeAt = await driverJobsMadeAt(store, ref);
+  const own = holders.filter((j) => !holders.some((o) => isDriverPageCopy(j, o, ref, madeAt)));
+  // The job and its copies: when the journey being edited is the job's own, or no job's at all (the job's record is behind
+  // its driver job, as a lone job's may be). If it is only another job's, that job is told apart as before.
+  if (own.length === 1 && (!journey || onJourney(own[0]) || !holders.some(onJourney))) return { job: own[0], sharedReference: false, copies: holders.filter((j) => j.id !== own[0].id) };
+  const same = journey ? holders.filter(onJourney) : [];
   return { job: same.length === 1 ? same[0] : null, sharedReference: true };
 }
 
@@ -701,10 +716,23 @@ export async function paidBookingJobsForLedger(
   notes?: { paidAgain?: Set<string> },
 ): Promise<LedgerBookingJob[]> {
   const jobs = (await listAllBookingJobs(store)).filter(bookingJobHoldsTime);
+  const byReference = new Map<string, BookingJobRecord[]>();
+  for (const job of jobs) byReference.set(bookingJobLedgerReference(job), [...(byReference.get(bookingJobLedgerReference(job)) ?? []), job]);
+  // The Driver page's copy of a job is part of that job's booking (independent review of #1285): it isn't loaded on its
+  // own, and it doesn't make the job's reference shared, so the job is loaded at the times its driver jobs show and a
+  // moved journey's old time can be let go. If the reference's driver jobs can't be read, no copy is recognised and the
+  // reference is treated as shared, as before (its time is only added to).
+  const copies = new Set<string>();
+  for (const [reference, list] of byReference) {
+    if (list.length < 2 || !reference) continue;
+    const madeAt = await driverJobsMadeAt(store, reference).catch(() => new Set<string>());
+    for (const j of list) if (list.some((o) => isDriverPageCopy(j, o, reference, madeAt))) copies.add(j.id);
+  }
   const holders = new Map<string, number>();
-  for (const job of jobs) holders.set(bookingJobLedgerReference(job), (holders.get(bookingJobLedgerReference(job)) ?? 0) + 1);
+  for (const job of jobs) if (!copies.has(job.id)) holders.set(bookingJobLedgerReference(job), (holders.get(bookingJobLedgerReference(job)) ?? 0) + 1);
   const out: LedgerBookingJob[] = [];
   for (const job of jobs) {
+    if (copies.has(job.id)) continue;
     const days = [job.tripDate, job.returnJourney ? job.returnDate ?? "" : ""].filter(Boolean);
     if (!days.some((d) => d >= range.fromYmd && d <= range.toYmd)) continue;
     const reference = bookingJobLedgerReference(job);
