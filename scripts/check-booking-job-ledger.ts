@@ -30,7 +30,8 @@
  * booking was cancelled in full (every driver job cancelled, nothing marked paid since) holds no time: no false "missing"
  * from the self-check, and the backfill doesn't hold it again; the same with the Driver page's copy of the job. A job
  * marked paid again holds its time, one journey cancelled leaves the other held, older jobs sharing a reference stay as
- * before, and a cancelled booking's time still held is reported.
+ * before, and a cancelled booking's time still held is reported. A journey moved on the Driver page moves the job and its
+ * Driver-page copy, and its new time is held.
  *
  * Real ledger class, in-memory KV, fictional jobs, no network.
  *
@@ -123,8 +124,8 @@ function ledgerNamespace() {
   } as unknown as DurableObjectNamespace;
   return { ns, ctl, ledger: reservationLedger(ns) };
 }
-/** `failPut`: writes of matching keys fail (KV failing for a moment). */
-const kvCtl = { failPut: null as null | ((key: string) => boolean) };
+/** `failPut`: writes of matching keys fail (KV failing for a moment). `afterPut`: runs after a write (something else saving meanwhile). */
+const kvCtl = { failPut: null as null | ((key: string) => boolean), afterPut: null as null | ((key: string) => void | Promise<void>) };
 function memoryKv() {
   const data = new Map<string, string>();
   return {
@@ -137,6 +138,7 @@ function memoryKv() {
     async put(key: string, value: string) {
       if (kvCtl.failPut?.(key)) throw new Error("KV write failed (simulated)");
       data.set(key, value);
+      await kvCtl.afterPut?.(key);
     },
     async delete(key: string) {
       data.delete(key);
@@ -1254,7 +1256,247 @@ async function main() {
     ok("35. a Driver-page copy made for the outward journey, then the booking cancelled from its return: the copy's time is let go too (no false alert, nothing held again)");
   }
 
-  // ── 36. Cancelled, marked paid again, cancelled again: the hourly repair lets the time go, and nothing holds it again ──
+  // A job paid under a receipt number with a driver emailed for one journey from the Driver page (which makes its copy).
+  const withDriverPageCopy = async (t: ReturnType<typeof setup>, reference: string, leg: "outbound" | "return") => {
+    const job = await t.newJob("10:00", { returnJourney: true, returnDate: DAY(33), returnTime: "17:00" });
+    assert.equal((await t.markPaid(job.id, { paymentReference: reference })).status, 200);
+    const legs = await findTrackingJobsByPaymentReference(t.kv, reference);
+    const driverJob = legs.find((l) => (leg === "return" ? l.journeyLeg === "return" : l.journeyLeg !== "return"))!;
+    const assigned = await handleDriverAssignRequest(
+      new Request("https://worker.example/driver/assign", {
+        method: "POST",
+        headers: { "X-Driver-Key": OWNER_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ token: driverJob.token, driverFirstName: "Sam", driverEmail: "driver.sam@example.invalid", driverMobile: "07700900123", driverCarMake: "Skoda", driverCarModel: "Octavia", driverCarColour: "Grey", driverReg: "AB12 CDE", driverPayAmount: "25" }),
+      }),
+      t.env as never,
+      null,
+    );
+    assert.equal(assigned.status, 200, await assigned.clone().text());
+    assert.equal((await getBookingJob(t.kv, reference))?.status, "paid", "the Driver page made its copy");
+    return { job, driverJob };
+  };
+
+  // ── 36. A journey with a Driver-page copy moved on the Driver page: the new time is held, and the copy follows ──────
+  {
+    const t = setup();
+    const { job, driverJob } = await withDriverPageCopy(t, "RCPT-36", "outbound");
+    const res = await t.edit(driverJob.token, { tripTime: "14:00" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, job.id))?.tripTime, "14:00", "the job moves");
+    assert.equal((await getBookingJob(t.kv, "RCPT-36"))?.tripTime, "14:00", "its copy moves with it");
+    assert.equal(await t.rival("14:00"), false, "the new time is held: a rival is refused");
+    assert.equal(await t.rival("10:00"), true, "the old time is free");
+    await scheduledSmartJourneySelfCheck(t.env as never, new Date());
+    const report = (await lastSelfCheckReport(t.kv))!;
+    assert.deepEqual(report.issues.filter((i) => protectionIssueTypes.has(i.type)), [], `nothing reported: ${JSON.stringify(report.issues)}`);
+    assert.equal((await activate(t)).status, 200);
+    // (The rival accepted at 10:00 above now holds 10:00 itself, so the ledger is read instead of asking again.)
+    assert.deepEqual((await pickups(t, "RCPT-36")).map((x) => x[1]).sort(), ["14:00", "17:00"], "after the backfill: the new outward time and the return, not the old time");
+    ok("36. a journey with a Driver-page copy, moved on the Driver page: the job and its copy move, the new time is held and the old one let go (the self-check and backfill agree)");
+  }
+
+  // ── 37. The same for a copy made for the return ──────────────────────────────────────────────────────────────────
+  {
+    const t = setup();
+    const { job, driverJob } = await withDriverPageCopy(t, "RCPT-37", "return");
+    const res = await t.edit(driverJob.token, { tripTime: "18:30" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, job.id))?.returnTime, "18:30", "the job's return moves");
+    assert.equal((await getBookingJob(t.kv, "RCPT-37"))?.tripTime, "18:30", "its copy moves with it");
+    assert.equal(await t.rival("18:30", DAY(33)), false, "the new return time is held: a rival is refused");
+    assert.equal(await t.rival("17:00", DAY(33)), true, "the old return time is free");
+    assert.equal(await t.rival("10:00"), false, "the outward journey stays held");
+    await scheduledSmartJourneySelfCheck(t.env as never, new Date());
+    const report = (await lastSelfCheckReport(t.kv))!;
+    assert.deepEqual(report.issues.filter((i) => protectionIssueTypes.has(i.type)), [], `nothing reported: ${JSON.stringify(report.issues)}`);
+    ok("37. a return with a Driver-page copy, moved on the Driver page: the job's return and its copy move, and the new time is held");
+  }
+
+  // ── 38. An older job paid under another job's id: moving that job still moves only that job ─────────────────────────
+  {
+    const t = setup();
+    const a = await t.newJob("10:00", { customerName: "Casey Example", customerEmail: "casey.customer@example.invalid", mobileNumber: "07700900789" });
+    assert.equal((await t.markPaid(a.id)).status, 200);
+    const b = await t.newJob("15:00");
+    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: a.id, paidAt: new Date().toISOString() });
+    assert.equal((await activate(t)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, a.id);
+    const res = await t.edit(leg.token, { tripTime: "11:00" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, a.id))?.tripTime, "11:00", "the job moves");
+    assert.equal((await getBookingJob(t.kv, b.id))?.tripTime, "15:00", "the other job doesn't");
+    assert.equal(await t.rival("11:00"), false, "the new time is held");
+    assert.equal(await t.rival("15:00"), false, "the other job's time stays held");
+    ok("38. an older job paid under another job's id: moving that job on the Driver page moves only it, and the other keeps its time");
+  }
+
+  // ── 39. An older one-way job that looks like another job's Driver-page copy, moved: only that job moves ──────────────
+  {
+    const t = setup();
+    // A (one-way, at B's return time, the same customer) paid under its own id; B paid under A's id before references
+    // were checked. A looks like B's copy, but its driver job is its own outward journey, not B's return.
+    const a = await t.newJob("17:00", { tripDate: DAY(33) });
+    assert.equal((await t.markPaid(a.id)).status, 200);
+    const b = await t.newJob("10:00", { returnJourney: true, returnDate: DAY(33), returnTime: "17:00" });
+    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: a.id, paidAt: new Date().toISOString() });
+    assert.equal((await activate(t)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, a.id);
+    const res = await t.edit(leg.token, { tripTime: "18:00" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, a.id))?.tripTime, "18:00", "the job whose driver job moved moves");
+    const after = await getBookingJob(t.kv, b.id);
+    assert.deepEqual([after?.tripDate, after?.tripTime, after?.returnTime], [D, "10:00", "17:00"], "the other job is unchanged");
+    assert.equal(await t.rival("10:00"), false, "the other job's outward time stays held");
+    ok("39. an older one-way job that looks like another job's Driver-page copy, moved on the Driver page: only that job moves (the other job's outward time stays held)");
+  }
+
+  // ── 40. A journey with a copy, moved when its job record can't be saved: saving again puts both right, later moves held ──
+  {
+    const t = setup();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const { job, driverJob } = await withDriverPageCopy(t, "RCPT-40", "outbound");
+    kvCtl.failPut = (key) => key === `booking-job:${job.id}`;
+    const res = await t.edit(driverJob.token, { tripTime: "14:00" });
+    kvCtl.failPut = null;
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, job.id))?.tripTime, "10:00", "the job record is behind its driver job");
+    assert.equal(await t.rival("14:00"), false, "the driver job's time is held all the same");
+    // Saving again on the Driver page puts the job and its copy right.
+    const again = await t.edit(driverJob.token, { tripTime: "14:00" });
+    assert.equal(again.status, 200, JSON.stringify(again.json));
+    assert.equal(again.json.warnings, undefined, JSON.stringify(again.json));
+    assert.equal((await getBookingJob(t.kv, job.id))?.tripTime, "14:00", "the job record is put right");
+    assert.equal((await getBookingJob(t.kv, "RCPT-40"))?.tripTime, "14:00", "and its copy follows");
+    // A later move is held.
+    const later = await t.edit(driverJob.token, { tripTime: "20:00" });
+    assert.equal(later.status, 200, JSON.stringify(later.json));
+    assert.equal(await t.rival("20:00"), false, "the later move's time is held");
+    assert.equal((await getBookingJob(t.kv, "RCPT-40"))?.tripTime, "20:00");
+    assert.deepEqual((await pickups(t, "RCPT-40")).map((x) => x[1]).sort(), ["17:00", "20:00"], "the outward time moved, the return kept");
+    setAlertHookForTests(undefined);
+    ok("40. a journey with a Driver-page copy, moved when the job record couldn't be saved: saving again puts the job and its copy right, and a later move is held");
+  }
+
+  // ── 41. A copy made for the other journey stays where it is when this one moves ───────────────────────────────────
+  {
+    const t = setup();
+    const { job } = await withDriverPageCopy(t, "RCPT-41", "return");
+    const outbound = (await findTrackingJobsByPaymentReference(t.kv, "RCPT-41")).find((l) => l.journeyLeg !== "return")!;
+    const res = await t.edit(outbound.token, { tripTime: "12:00" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, job.id))?.tripTime, "12:00", "the outward journey moves");
+    const copy = await getBookingJob(t.kv, "RCPT-41");
+    assert.deepEqual([copy?.tripDate, copy?.tripTime], [DAY(33), "17:00"], "the return's copy stays at the return");
+    assert.deepEqual((await pickups(t, "RCPT-41")).map((x) => x[1]).sort(), ["12:00", "17:00"]);
+    ok("41. a Driver-page copy made for the return stays at the return when the outward journey is moved");
+  }
+
+  // ── 42. A move with a copy whose second step misses the ledger is recovered automatically ─────────────────────────
+  {
+    const t = setup();
+    const alerts: string[] = [];
+    setAlertHookForTests((lines) => alerts.push(...lines));
+    const { job, driverJob } = await withDriverPageCopy(t, "RCPT-42", "outbound");
+    t.ctl.failOp = (op) => op !== "hold";
+    const res = await t.edit(driverJob.token, { tripTime: "15:00" });
+    t.ctl.failOp = null;
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, job.id))?.tripTime, "15:00");
+    assert.ok(await t.kv.get("reservations:reconcile:RCPT-42"), "the move is on the recovery list");
+    await scheduledReconcile(t.env as never, Date.now(), quiet);
+    assert.equal(await t.kv.get("reservations:reconcile:RCPT-42"), null, "recovered");
+    assert.deepEqual((await pickups(t, "RCPT-42")).map((x) => x[1]).sort(), ["15:00", "17:00"], "the new time confirmed, the old one let go");
+    assert.ok(!alerts.some((a) => /more than one booking job/.test(a)), `not taken for a shared reference: ${JSON.stringify(alerts)}`);
+    setAlertHookForTests(undefined);
+    ok("42. a move with a Driver-page copy whose second step misses the ledger is recovered automatically (the copy isn't taken for another booking)");
+  }
+
+  // ── 43. An older look-alike of a Driver-page copy, whose record is behind its driver job, saved again: the other job stays ─
+  {
+    const t = setup();
+    // A (one-way, at B's return time, the same customer) paid under its own id; B paid under A's id before references were
+    // checked. A looks like B's copy but was booked like any job.
+    const a = await t.newJob("17:00", { tripDate: DAY(33) });
+    assert.equal((await t.markPaid(a.id)).status, 200);
+    const b = await t.newJob("10:00", { returnJourney: true, returnDate: DAY(33), returnTime: "17:00" });
+    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: a.id, paidAt: new Date().toISOString() });
+    assert.equal((await activate(t)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, a.id);
+    // A's driver job is moved but its record can't be saved, then the owner saves again on the Driver page.
+    kvCtl.failPut = (key) => key === `booking-job:${a.id}`;
+    const res = await t.edit(leg.token, { tripTime: "18:00" });
+    kvCtl.failPut = null;
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    const again = await t.edit(leg.token, { tripTime: "18:00" });
+    assert.equal(again.status, 200, JSON.stringify(again.json));
+    const after = await getBookingJob(t.kv, b.id);
+    assert.deepEqual([after?.tripDate, after?.tripTime, after?.returnDate, after?.returnTime], [D, "10:00", DAY(33), "17:00"], "the other job is unchanged");
+    assert.equal(await t.rival("10:00"), false, "the other job's outward time stays held");
+    ok("43. an older look-alike of a Driver-page copy, its record behind its driver job, saved again on the Driver page: the other job isn't moved (its outward time stays held)");
+  }
+
+  // ── 44. Two older jobs for one customer at the same time on one reference: moving one doesn't move the other ────────
+  {
+    const t = setup();
+    const a = await t.newJob("10:00");
+    assert.equal((await t.markPaid(a.id)).status, 200);
+    const b = await t.newJob("10:00");
+    await saveBookingJob(t.kv, { ...b, status: "paid", paymentReference: a.id, paidAt: new Date().toISOString() });
+    assert.equal((await activate(t)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, a.id);
+    const res = await t.edit(leg.token, { tripTime: "11:00" });
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, b.id))?.tripTime, "10:00", "the other job isn't moved");
+    assert.equal(await t.rival("10:00"), false, "the other job's time stays held");
+    ok("44. two older jobs for one customer at the same time on one reference: moving one on the Driver page doesn't move the other, whose time stays held");
+  }
+
+  // ── 45. A job with a Driver-page copy, moved while the ledger was down: the activation backfill lets the old time go ──
+  {
+    // Watch-only, the ledger unreachable at the move: the job and its copy move, the ledger keeps the old time.
+    const t = setup("shadow");
+    const { driverJob } = await withDriverPageCopy(t, "RCPT-45", "outbound");
+    t.ctl.down = true;
+    const res = await t.edit(driverJob.token, { tripTime: "14:00" });
+    t.ctl.down = false;
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    assert.equal((await getBookingJob(t.kv, "RCPT-45"))?.tripTime, "14:00", "the copy moved with the job");
+    // Then protection is switched on: the backfill takes the job and its copy as one booking (not a shared reference).
+    t.env.BOOKING_RESERVATIONS_MODE = "enforce";
+    t.env.SMART_JOURNEY_EXPECTED_MODE = "enforce";
+    shiftMs += 2 * 60 * 60_000; // past any recovery and hold windows
+    await scheduledReconcile(t.env as never, Date.now(), quiet);
+    assert.equal((await activate(t)).status, 200);
+    assert.deepEqual((await pickups(t, "RCPT-45")).map((x) => x[1]).sort(), ["14:00", "17:00"], "the moved outward time and the return are held; the old 10:00 is let go");
+    await scheduledSmartJourneySelfCheck(t.env as never, new Date(Date.now()));
+    const report = (await lastSelfCheckReport(t.kv))!;
+    assert.deepEqual(report.issues.filter((i) => protectionIssueTypes.has(i.type) && i.ref === "RCPT-45"), [], `nothing reported: ${JSON.stringify(report.issues)}`);
+    shiftMs = 0;
+    ok("45. a job with a Driver-page copy, moved while the ledger was down: the activation backfill holds the new time and lets the old one go (the copy doesn't make the reference shared)");
+  }
+
+  // ── 46. A driver's answer saved while the journey is being moved is kept on the copy ──────────────────────────────
+  {
+    const t = setup();
+    const { job, driverJob } = await withDriverPageCopy(t, "RCPT-46", "outbound");
+    assert.equal((await getBookingJob(t.kv, "RCPT-46"))?.driverAssignmentStatus, "pending");
+    // The driver accepts from the email while the owner's move is being saved (just after the job record is saved).
+    kvCtl.afterPut = async (key) => {
+      if (key !== `booking-job:${job.id}`) return;
+      kvCtl.afterPut = null;
+      const copy = (await getBookingJob(t.kv, "RCPT-46"))!;
+      await saveBookingJob(t.kv, { ...copy, driverAssignmentStatus: "accepted", driverAcceptedAt: new Date().toISOString() });
+    };
+    const res = await t.edit(driverJob.token, { tripTime: "14:00" });
+    kvCtl.afterPut = null;
+    assert.equal(res.status, 200, JSON.stringify(res.json));
+    const copy = await getBookingJob(t.kv, "RCPT-46");
+    assert.deepEqual([copy?.tripTime, copy?.driverAssignmentStatus], ["14:00", "accepted"], "the copy moved and kept the driver's answer");
+    ok("46. a driver's answer saved while the journey is being moved is kept on the Driver-page copy (only its journey changes)");
+  }
+
+  // ── 47. Cancelled, marked paid again, cancelled again: the hourly repair lets the time go, and nothing holds it again ──
   {
     const t = setup();
     const job = await t.newJob("13:00");
@@ -1295,10 +1537,10 @@ async function main() {
     assert.equal((await activate(t)).status, 200);
     assert.deepEqual(await t.live(job.id), [], "the activation backfill doesn't hold it again");
     shiftMs = 0;
-    ok("36. cancelled, marked paid again, cancelled again: the hourly repair lets the time go (it kept it while paid again); no false alert, and the backfill doesn't hold it again");
+    ok("47. cancelled, marked paid again, cancelled again: the hourly repair lets the time go (it kept it while paid again); no false alert, and the backfill doesn't hold it again");
   }
 
-  // ── 37. Recovery of a job marked paid again after a cancellation keeps its time (independent review of #1291, S-2) ──
+  // ── 48. Recovery of a job marked paid again after a cancellation keeps its time (independent review of #1291, S-2) ──
   {
     const t = setup();
     const job = await t.newJob("13:00");
@@ -1355,7 +1597,7 @@ async function main() {
     assert.deepEqual(await t.live(other.id), [], "the job cancelled (and not paid again) holds nothing");
     assert.equal(await t.rival("17:00"), true);
     shiftMs = 0;
-    ok("37. recovery of a job marked paid again after a cancellation recovers the job and keeps its time; a cancelled job that wasn't paid again still holds nothing");
+    ok("48. recovery of a job marked paid again after a cancellation recovers the job and keeps its time; a cancelled job that wasn't paid again still holds nothing");
   }
 
   console.log(`\nAll booking-job protection checks passed (${passed}). Fictional jobs; no network.`);
