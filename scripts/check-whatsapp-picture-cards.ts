@@ -22,7 +22,7 @@ import {
   sendDriverArrivedWhatsApp,
   sendDriverOnTheWayWhatsApp,
 } from "../workers/addresses/src/whatsapp-templates";
-import { sendTemplateCardJob } from "../workers/addresses/src/whatsapp-template-cards";
+import { URGENT_BUDGET_MS, prepareJobsAfter, prepareTemplateCard, sendTemplateCardJob } from "../workers/addresses/src/whatsapp-template-cards";
 import { isTemplateCardJob, type TemplateCardJob } from "../workers/addresses/src/whatsapp-template-card-queue";
 import { handleOwnerPictureCards, savePictureCardSettings } from "../workers/addresses/src/whatsapp-picture-card-settings";
 
@@ -66,6 +66,9 @@ function localStore() {
     },
     async delete(key: string) {
       return data.delete(key);
+    },
+    async list({ prefix }: { prefix: string }) {
+      return new Map([...data].filter(([k]) => k.startsWith(prefix)));
     },
   };
 }
@@ -523,15 +526,26 @@ async function main() {
     assert.equal(wa.posts().length, 1);
   });
 
-  await check("driver updates are never held up: a slow picture gives way to the banner within 3 seconds", async () => {
+  await check("driver updates: the picture now has 6 seconds; a slower picture gives way to the banner, once", async () => {
+    assert.equal(URGENT_BUDGET_MS, 6000);
+    // 4.5 seconds (longer than the old 3-second allowance): the picture goes.
+    const q0 = await queued("arrived");
+    const medium = () => new Promise<Response>((resolve) => setTimeout(() => resolve(new Response(JSON.stringify({ id: "media-medium" }), { status: 200 })), 4500));
+    const wa0 = whatsApp({ media: [medium] });
+    const out0 = await sendTemplateCardJob(q0.env as never, q0.job, localStore(), { fetchImpl: wa0.fetchImpl });
+    assert.equal(out0.header, "picture");
+    assert.ok((out0.pictureMs ?? 0) >= 4400, `picture time recorded: ${out0.pictureMs}`);
+    // 9 seconds: the banner within 6 seconds and a bit, sent once, with the reason recorded.
     const q = await queued("arrived");
-    const slow = () => new Promise<Response>((resolve) => setTimeout(() => resolve(new Response(JSON.stringify({ id: "late" }), { status: 200 })), 6000));
+    const slow = () => new Promise<Response>((resolve) => setTimeout(() => resolve(new Response(JSON.stringify({ id: "late" }), { status: 200 })), 9000));
     const wa = whatsApp({ media: [slow] });
     const started = Date.now();
     const out = await sendTemplateCardJob(q.env as never, q.job, localStore(), { fetchImpl: wa.fetchImpl });
     const took = Date.now() - started;
     assert.equal(out.header, "banner");
-    assert.ok(took < 3600, `${took} ms`);
+    assert.equal(out.pictureError, "picture took longer than 6 seconds");
+    assert.ok(took < 6600, `${took} ms`);
+    assert.equal(wa.posts().length, 1, "one message");
     // Already waited 20 seconds in the queue: straight out with the banner, no picture attempted.
     const q2 = await queued("on_the_way");
     const wa2 = whatsApp();
@@ -539,6 +553,86 @@ async function main() {
     const out2 = await sendTemplateCardJob(q2.env as never, old, localStore(), { fetchImpl: wa2.fetchImpl });
     assert.equal(out2.header, "banner");
     assert.equal(wa2.uploads().length, 0);
+  });
+
+  await check("prepared in advance: after a booking card goes, both driver pictures are drawn (nothing sent); the driver update then goes at once with the picture", async () => {
+    const q = await queued();
+    const local = localStore();
+    const wa = whatsApp();
+    const first = await sendTemplateCardJob(q.env as never, q.job, local, { fetchImpl: wa.fetchImpl });
+    assert.equal(first.sent, true);
+    const prepares = prepareJobsAfter(q.job, first, new Date().toISOString());
+    assert.deepEqual(prepares.map((p) => p.cardKind), ["driver_on_the_way", "driver_arrived"]);
+    const postsBefore = wa.posts().length;
+    for (const p of prepares) assert.equal((await prepareTemplateCard(q.env as never, p, local, { fetchImpl: wa.fetchImpl })).prepared, true);
+    assert.equal(wa.posts().length, postsBefore, "preparing sends nothing");
+    assert.equal(wa.uploads().length, 3, "booking card + two driver pictures");
+    // Preparing again reuses them: nothing drawn twice.
+    assert.equal((await prepareTemplateCard(q.env as never, prepares[0]!, local, { fetchImpl: wa.fetchImpl })).reused, true);
+    assert.equal(wa.uploads().length, 3);
+
+    // The driver taps "on the way": same runner store, the prepared picture goes, no upload, no waiting.
+    const s = setUp();
+    await s.ready;
+    const wa2 = whatsApp();
+    await sendDriverOnTheWayWhatsApp(s.env as never, { jobKey: TOKEN, customerName: "Alex Example", mobile: "07700 900101" }, wa2.fetchImpl);
+    const job = s.runner.jobs[0]!;
+    // The job is run against the runner store that holds the prepared pictures (same made-up booking).
+    await q.store.put(job.markerKey, `card:${job.claim}`);
+    const sent = await sendTemplateCardJob(q.env as never, job, local, { fetchImpl: wa2.fetchImpl });
+    assert.equal(sent.sent, true);
+    assert.equal(sent.header, "picture");
+    assert.equal(sent.prepared, true);
+    assert.equal(wa2.uploads().length, 0, "no upload at the moment of sending");
+    assert.ok((sent.pictureMs ?? 99) < 500, `picture ready in ${sent.pictureMs} ms`);
+    assert.deepEqual(prepareJobsAfter(job, sent, "x").map((p) => p.cardKind), ["driver_arrived"]);
+  });
+
+  await check("prepared pictures are only used while still exactly right; switched off or cancelled means nothing drawn", async () => {
+    const q = await queued();
+    const local = localStore();
+    const wa = whatsApp();
+    const first = await sendTemplateCardJob(q.env as never, q.job, local, { fetchImpl: wa.fetchImpl });
+    for (const p of prepareJobsAfter(q.job, first, new Date().toISOString())) await prepareTemplateCard(q.env as never, p, local, { fetchImpl: wa.fetchImpl });
+    const uploads = wa.uploads().length;
+    // The collection time changes after the pictures were prepared: a fresh picture, never the old one.
+    await q.store.put(`track:job:${TOKEN}`, JSON.stringify({ ...TRACKED, tripDate: "2027-02-11" }));
+    await q.store.put(`booking:ref:${REF}`, JSON.stringify({ ...BOOKING, tripDate: "2027-02-11" }));
+    const s = setUp();
+    await s.ready;
+    await sendDriverOnTheWayWhatsApp(s.env as never, { jobKey: TOKEN, customerName: "Alex Example", mobile: "07700 900101" }, whatsApp().fetchImpl);
+    const job = s.runner.jobs[0]!;
+    await q.store.put(job.markerKey, `card:${job.claim}`);
+    const out = await sendTemplateCardJob(q.env as never, job, local, { fetchImpl: wa.fetchImpl });
+    assert.equal(out.header, "picture");
+    assert.equal(out.prepared, false, "drawn again from the changed booking");
+    assert.equal(wa.uploads().length, uploads + 1);
+    // Picture cards switched off: nothing prepared.
+    const off = setUp(runnerNamespace(), "off");
+    await off.ready;
+    const p = prepareJobsAfter(q.job, first, "x")[0]!;
+    assert.equal((await prepareTemplateCard(off.env as never, p, localStore(), { fetchImpl: wa.fetchImpl })).skipped, "picture cards off");
+    // Cancelled: nothing prepared, nothing sent.
+    const c = setUp();
+    await c.ready;
+    await c.store.put(`booking:ref:${REF}`, JSON.stringify({ ...BOOKING, status: "cancelled" }));
+    const wa3 = whatsApp();
+    assert.equal((await prepareTemplateCard(c.env as never, p, localStore(), { fetchImpl: wa3.fetchImpl })).skipped, "no longer valid");
+    assert.equal(wa3.calls.length, 0);
+  });
+
+  await check("a prepared picture WhatsApp refuses: the banner goes once, and that picture is forgotten", async () => {
+    const q = await queued("on_the_way");
+    const local = localStore();
+    const wa = whatsApp();
+    await prepareTemplateCard(q.env as never, { kind: "whatsapp-template-card-prepare", to: q.job.to, cardKind: "driver_on_the_way", source: q.job.source, queuedAt: "x" }, local, { fetchImpl: wa.fetchImpl });
+    assert.equal([...local.data.keys()].filter((k) => k.startsWith("tplcard:media:")).length, 1);
+    const wa2 = whatsApp({ messages: [refuse()] });
+    const out = await sendTemplateCardJob(q.env as never, q.job, local, { fetchImpl: wa2.fetchImpl });
+    assert.equal(out.sent, true);
+    assert.equal(out.header, "banner");
+    assert.equal(wa2.posts().length, 2);
+    assert.equal([...local.data.keys()].filter((k) => k.startsWith("tplcard:media:")).length, 0);
   });
 
   await check("owner switch: Off, Owner only or On only; every change is logged; preview needs no customer data", async () => {
