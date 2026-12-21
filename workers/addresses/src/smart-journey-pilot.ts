@@ -65,7 +65,7 @@ export type PilotOfferEvent = {
   offerId: string;
   at: string;
   pickupDate: string;
-  direction: "southbound" | "northbound";
+  direction: "southbound" | "northbound" | "local";
   fromArea: string;
   toArea: string;
   movementKind: string;
@@ -147,7 +147,7 @@ export type PilotReport = {
   emptyMilesSaved: number;
   /** After the extra running costs, airport charges and card fees (an estimate; never called guaranteed). */
   estimatedContributionGbp: number;
-  byDirection: Record<"southbound" | "northbound", { offers: number; displayed: number; accepted: number }>;
+  byDirection: Record<"southbound" | "northbound" | "local", { offers: number; displayed: number; accepted: number }>;
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -184,7 +184,7 @@ export async function pilotReport(store: KVNamespace, from: string, to: string):
     return sj?.offerId && byOffer.has(sj.offerId) && !cancelled;
   });
   const acc = accepted.map((b) => byOffer.get((b as { smartJourney: { offerId: string } }).smartJourney.offerId)!);
-  const dir = (d: "southbound" | "northbound") => ({ offers: events.filter((e) => e.direction === d).length, displayed: displayed.filter((e) => e.direction === d).length, accepted: acc.filter((e) => e.direction === d).length });
+  const dir = (d: "southbound" | "northbound" | "local") => ({ offers: events.filter((e) => e.direction === d).length, displayed: displayed.filter((e) => e.direction === d).length, accepted: acc.filter((e) => e.direction === d).length });
   return {
     from,
     to,
@@ -197,7 +197,7 @@ export async function pilotReport(store: KVNamespace, from: string, to: string):
     extraMiles: Math.round(acc.reduce((s, e) => s + e.extraMiles, 0) * 10) / 10,
     emptyMilesSaved: Math.round(acc.reduce((s, e) => s + e.emptyMilesCovered, 0) * 10) / 10,
     estimatedContributionGbp: r2(acc.reduce((s, e) => s + e.contributionGbp, 0)),
-    byDirection: { southbound: dir("southbound"), northbound: dir("northbound") },
+    byDirection: { southbound: dir("southbound"), northbound: dir("northbound"), local: dir("local") },
   };
 }
 
@@ -307,6 +307,7 @@ export async function handleOwnerCorridorPilot(
   const merged: CorridorPilotSettings = {
     ...current,
     ...(typeof body.enabled === "boolean" ? { enabled: body.enabled } : {}),
+    ...(body.area === "service" || body.area === "belfast_dublin" ? { area: body.area } : {}),
     ...(Array.isArray(body.towns)
       ? { towns: current.towns.map((t) => { const b = (body.towns as Array<{ id?: string; enabled?: boolean; radiusKm?: number }>).find((x) => x?.id === t.id); return b ? { ...t, enabled: b.enabled === true, ...(typeof b.radiusKm === "number" ? { radiusKm: b.radiusKm } : {}) } : t; }) }
       : {}),
