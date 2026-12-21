@@ -441,8 +441,8 @@ export async function releaseCancelledBookingTime(env: StoreEnv, cancelled: Ledg
  * switched off, or a payment confirmed just after the cancellation could leave time held, and cancelling again does
  * nothing. Only bookings whose own record says they need no time at all (the same rule the ledger uses) are let go,
  * through releaseCancelledBookingTime, so another booking sharing the reference keeps its time. A refunded booking that
- * still runs keeps its time. Never throws; anything that can't be read is left held (which can only turn a customer
- * away) and the self-check keeps reporting it.
+ * still runs keeps its time, and so does a Booking job marked paid again after its booking was cancelled. Never throws;
+ * anything that can't be read is left held (which can only turn a customer away) and the self-check keeps reporting it.
  */
 export async function repairCancelledBookingTime(
   env: StoreEnv,
@@ -469,6 +469,8 @@ export async function repairCancelledBookingTime(
     // At most 300 a pass, taking a different slice each hour so every booking is reached.
     const all = [...refs].sort();
     const from = all.length > 300 ? (Math.floor(nowMs / 3_600_000) * 300) % all.length : 0;
+    /** Booking jobs: read at most once a pass, and only once a cancelled booking still holding time is found. */
+    let jobs: Promise<BookingJobRecord[] | null> | undefined;
     for (const ref of [...all.slice(from), ...all.slice(0, from)].slice(0, 300)) {
       const record = await getPaidBookingRecord(env.TRACKING_STORE, ref).catch(() => null);
       if (!record) continue; // a Booking job, or not readable: left to its own path
@@ -478,6 +480,27 @@ export async function repairCancelledBookingTime(
       const cancelled = (record as { operationalStatus?: string }).operationalStatus === "cancelled" || (record as { status?: string }).status === "cancelled";
       if (!cancelled) continue;
       if (occupancyClaimsForBooking(record as never, { reference: ref }).length) continue;
+      // A Booking job for this same trip on the reference, marked paid after the booking was cancelled: the customer paid
+      // after all and the owner marked the job paid again, so the time under the reference is that job's now, not the
+      // cancelled booking's (independent test session, 21 Dec 2026: the repair let it go, and under enforcement a rival
+      // was accepted). It is left held, and so is the time when that can't be told (no paid or cancellation time, or the
+      // Booking jobs can't be read): the self-check reports time a cancelled booking still holds. A job at another time on
+      // the reference is kept by releaseCancelledBookingTime, as before.
+      jobs ??= listAllBookingJobs(env.TRACKING_STORE).catch(() => null);
+      const listed = await jobs;
+      if (!listed) continue;
+      const asBooked = windowsOf({ ...(record as unknown as LedgerBooking), paymentReference: ref, status: "confirmed", operationalStatus: "confirmed", cancelled: false, cancelledLegs: [], outboundCancelledAt: undefined, returnCancelledAt: undefined } as LedgerBooking);
+      const sameTrip = listed.filter(
+        (j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === ref && windowsOf(bookingJobLedgerBooking(j)).some((w) => asBooked.some((o) => w.startMs < o.endMs && o.startMs < w.endMs)),
+      );
+      const paidSince = (j: BookingJobRecord) => {
+        const at = Date.parse(String(j.paidAt ?? ""));
+        return !Number.isFinite(at) || !cancelledAt || at > cancelledAt;
+      };
+      if (sameTrip.some(paidSince)) {
+        log(`repair ${ref}: a Booking job for this trip was marked paid after the cancellation, or that can't be told; its time is left held`);
+        continue;
+      }
       // Reference tails only (the repository and its reports are public): enough for the owner to match his diary.
       out.found.push(`…${ref.slice(-6)}`);
       if (opts.dryRun) continue;

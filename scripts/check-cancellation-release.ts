@@ -4,7 +4,9 @@
  *   B. a release that failed part-way (the booking is cancelled, its time still held) is put right by the hourly repair;
  *   C. a payment confirmed just after its booking was cancelled lets the time go again at once;
  *   and the repair leaves alone a booking that still runs (even refunded), a Booking job with no record, and does
- *   nothing while reservations are off.
+ *   nothing while reservations are off;
+ *   P. a Booking job cancelled through the refund flow and then marked paid again (the customer paid after all) keeps its
+ *   time through the repair, as does one whose paid time can't be read; one cancelled and not paid again is let go.
  * Runs the real ledger class with an in-process Durable Object stand-in. Fictional bookings, no network.
  *
  * Run: npx tsx scripts/check-cancellation-release.ts
@@ -329,6 +331,45 @@ async function main() {
     await paid(env as never, kv, d);
     assert.equal((await mine(ledger, "pi_test_normal1")).length, 1, "an ordinary paid booking keeps its time");
     ok("C. a payment confirmed just after its booking was cancelled lets the time go at once; an ordinary payment keeps it");
+  }
+
+  // ── P. A Booking job cancelled and then marked paid again keeps its time through the repair ─────────────────
+  {
+    const { env, kv, ledger } = set();
+    const HOUR = 3_600_000;
+    const at = (ms: number) => new Date(ms).toISOString();
+    // The refund flow leaves a cancelled paid record under a Booking job's reference and the job itself "paid"; the
+    // owner may then mark the job paid again (here: an hour after the cancellation), holding its time again.
+    const job = async (ref: string, time: string, paidAt: string | undefined) => {
+      const made = await createBookingJobFromSubmission(kv, {
+        bookingReference: ref,
+        kind: "booking-request",
+        booking: { customerName: "Alex Example", customerEmail: "phone.customer@example.invalid", mobileNumber: "07700900456", tripLabel: "Airport transfer", pickupLabel: "Lisburn BT28 1AA", dropoffLabel: "Belfast City Hall, Belfast BT1 5GS", tripDate: DAY, tripTime: time, passengers: 2, suitcases: 1, vehicle: "Standard Saloon (1–4 passengers)" },
+      } as never);
+      assert.ok(made);
+      const paidJob = { ...made!, status: "paid", paymentReference: made!.id, ...(paidAt ? { paidAt } : { paidAt: undefined }) };
+      await saveBookingJob(kv, paidJob as never);
+      for (const c of occupancyClaimsForBooking(bookingJobLedgerBooking(paidJob as never) as never, { reference: made!.id })) {
+        const key = `paid:${made!.id}:${c.leg}:${c.startMs}`;
+        await ledger.confirm({ idempotencyKey: key, paymentReference: made!.id, fallback: { idempotencyKey: key, kind: "booking", driver: c.driver, vehicle: c.vehicle, startMs: c.startMs, endMs: c.endMs } } as never);
+      }
+      const { bookingJobId: _id, ...trip } = bookingJobLedgerBooking(paidJob as never) as Record<string, unknown>;
+      void _id;
+      await savePaidBookingRecord(kv, { ...trip, status: "cancelled", operationalStatus: "cancelled", cancelledAt: at(Date.now() - 2 * HOUR) } as never);
+      return made!.id;
+    };
+    const repaid = await job("MATNI-REPAID-P1", "13:00", at(Date.now() - HOUR)); // marked paid again after the cancellation
+    const stuck = await job("MATNI-STUCK-P2", "17:00", at(Date.now() - 3 * HOUR)); // cancelled after it was paid; release failed
+    const unknown = await job("MATNI-NOPAID-P3", "20:00", undefined); // no paid time to tell by
+    const r = await repairCancelledBookingTime(env as never, Date.now() + 10 * 60_000, quiet);
+    assert.equal((await mine(ledger, repaid)).length, 1, "the job marked paid again keeps its time");
+    const rival = await reserveForCheckout(env as never, { booking: booking("pi_test_rivalP", "13:00") as never, reference: "CK-rivalP", channel: "website" }, quiet);
+    assert.equal(rival.ok, false, "a rival is refused at the job's time");
+    assert.equal((await mine(ledger, stuck)).length, 0, "a job cancelled and not paid again is let go");
+    assert.equal((await mine(ledger, unknown)).length, 1, "a job whose paid time can't be read is left held");
+    assert.equal(r.released, 1, "only the cancelled job's entry is let go");
+    assert.deepEqual(r.found, [`…${stuck.slice(-6)}`], "only the cancelled job is listed as still holding time");
+    ok("P. a Booking job cancelled and then marked paid again keeps its time through the repair (a rival is refused); one cancelled and not paid again is let go; one whose paid time can't be read is left held");
   }
 
   {
