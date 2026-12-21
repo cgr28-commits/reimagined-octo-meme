@@ -15,7 +15,12 @@ const header = fs.readFileSync(path.join(root, "src/components/Header.tsx"), "ut
 const logo = fs.readFileSync(path.join(root, "src/components/Logo.tsx"), "utf8");
 const why = fs.readFileSync(path.join(root, "src/lib/data.ts"), "utf8");
 
-assert.match(hero, /Belfast &amp; Dublin<\/span>\{\" \"\}[\s\S]*?Airport Transfers/);
+// Since PR #1218 (20 Dec 2026) the green "Airport Transfers" sits inside the white heading span.
+assert.match(
+  hero,
+  /<span className="text-white">Belfast &amp; Dublin <span data-hero-green className="text-emerald">Airport Transfers<\/span><\/span>\{" "\}/,
+  "homepage heading must keep Belfast & Dublin in white and Airport Transfers in green",
+);
 assert.doesNotMatch(
   hero,
   /Pre-Booked 24\/7/,
@@ -32,11 +37,16 @@ assert.doesNotMatch(
   /(?<!md:)whitespace-nowrap/,
   "H1 should wrap naturally on mobile",
 );
-assert.match(
-  hero,
-  /text-emerald md:whitespace-nowrap">Airport Transfers<\/span>/,
-  "desktop green heading stays on one line",
-);
+// Since PR #1218 the one-line desktop heading comes from the roomy desktop block in globals.css
+// (1200px+, homepage hero before a price is shown), not from a Tailwind class on the span.
+{
+  const css = fs.readFileSync(path.join(root, "src/app/globals.css"), "utf8");
+  assert.match(
+    css,
+    /section\.homepage-hero\[data-desktop-roomy\]:not\(:has\(\[data-quote-results\], \[data-checkout-aside\]\)\) #homepage-booking-intro > h1 \{[^}]*white-space: nowrap !important;/,
+    "desktop green heading stays on one line",
+  );
+}
 assert.match(hero, /text-balance/, "H1 should use text-balance for clean wraps");
 assert.doesNotMatch(
   hero,
@@ -49,18 +59,21 @@ assert.doesNotMatch(
   /section-eyebrow[\s\S]{0,240}taxi/i,
   "hero eyebrow must not say Taxi",
 );
+// The owner-approved homepage intro (PR #1294, 21 Dec 2026) on phones and desktop.
 assert.match(
   hero,
-  /Reliable, pre-booked airport transfers at a fixed price\. Travel with confidence across Northern Ireland and beyond\./,
-  "hero supporting copy must name Belfast International, Belfast City and Dublin Airport",
+  /Professional, pre-booked private airport transfers across Northern Ireland and Ireland\./,
+  "homepage supporting copy must keep the approved private-transfer intro",
 );
-assert.match(hero, /baseName="belfast-international-homepage"/);
-assert.match(hero, /widths=\{\[960, 1280\]\}/);
+// Since PR #1218 the homepage photo is the default when a page passes no heroBackground.
+assert.match(hero, /baseName=\{heroBackground\?\.baseName \?\? "belfast-international-homepage"\}/);
+assert.match(hero, /widths=\{heroBackground\?\.widths \?\? \[960, 1280\]\}/);
 assert.doesNotMatch(hero, /baseName="belfast-international"(?!-homepage)/);
 assert.doesNotMatch(hero, /belfast-international-arrivals-2025/);
 assert.match(
   hero,
-  /<h1[\s\S]*?>[\s\S]*Belfast &amp; Dublin[\s\S]*?Airport Transfers<\/span>\s*<\/h1>/,
+  // Nothing else is rendered in the H1 after the heading (only the fragment and branch close).
+  /<h1[\s\S]*?>[\s\S]*Belfast &amp; Dublin <span data-hero-green[^>]*>Airport Transfers<\/span><\/span>\{" "\}\s*<\/>\s*\)\}\s*<\/h1>/,
   "homepage H1 must read Belfast & Dublin Airport Transfers",
 );
 assert.match(hero, /HeroBenefitsRow/, "compact benefits row must sit by the quote panel");
