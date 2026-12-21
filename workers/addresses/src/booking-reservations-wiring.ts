@@ -1796,6 +1796,14 @@ async function recoverBookings(env: StoreEnv, nowMs: number, log: Log, opts: { a
     let stored: (() => Promise<BookingSnapshot | null>) | undefined;
     try {
       booking = (await getPaidBookingRecord(store, ref)) as (BookingSnapshot & { checkoutReference?: string }) | null;
+      // A cancelled paid record whose Booking job (named by the marker) was marked paid again since: the customer paid
+      // after all, so the time under the reference is the job's, and the job is recovered, not the cancelled booking
+      // (independent review of #1291, S-2: recovery read the old cancelled record and let the re-paid job's time go).
+      // When that can't be read, the job is recovered too: its time is kept.
+      if (booking && note.bookingJobId) {
+        const paths = await import("./booking-protection-paths");
+        if (await paths.bookingJobPaidSinceCancellation(store, booking, ref, note.bookingJobId).catch(() => true)) booking = null;
+      }
       // No paid booking record: a job the owner marked paid in Booking jobs is recovered from the job itself, like any
       // booking (review of #1246, round 2: it never was, and he was told its booking wasn't recorded yet).
       const job = booking || !note.bookingJobId ? null : await (await import("./booking-protection-paths")).bookingJobForRecovery(store, ref, note.bookingJobId, jobsSeen);

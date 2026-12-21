@@ -39,7 +39,7 @@
  */
 import assert from "node:assert/strict";
 import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
-import { confirmPaid, reserveForCheckout, scheduledReconcile, setAlertHookForTests } from "../workers/addresses/src/booking-reservations-wiring";
+import { confirmPaid, markForReconcile, reserveForCheckout, scheduledReconcile, setAlertHookForTests } from "../workers/addresses/src/booking-reservations-wiring";
 import { saveA2aQuoteRequest } from "../workers/addresses/src/a2a-quote-store";
 import { createBookingJobFromSubmission, handleBookingJobMarkPaidRequest } from "../workers/addresses/src/booking-job-handlers";
 import { getBookingJob } from "../workers/addresses/src/booking-job-store";
@@ -52,7 +52,7 @@ import { lastSelfCheckReport } from "../workers/addresses/src/smart-journey-self
 import { handleReservationsActivation } from "../workers/addresses/src/reservations-activation-handlers";
 import { saveBookingJob } from "../workers/addresses/src/booking-job-store";
 import { getPaidBookingRecord, savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
-import { bookingJobLedgerBooking } from "../workers/addresses/src/booking-protection-paths";
+import { bookingJobLedgerBooking, repairCancelledBookingTime } from "../workers/addresses/src/booking-protection-paths";
 import { occupancyClaimsForBooking } from "../shared/booking-occupancy";
 
 let passed = 0;
@@ -1494,6 +1494,110 @@ async function main() {
     const copy = await getBookingJob(t.kv, "RCPT-46");
     assert.deepEqual([copy?.tripTime, copy?.driverAssignmentStatus], ["14:00", "accepted"], "the copy moved and kept the driver's answer");
     ok("46. a driver's answer saved while the journey is being moved is kept on the Driver-page copy (only its journey changes)");
+  }
+
+  // ── 47. Cancelled, marked paid again, cancelled again: the hourly repair lets the time go, and nothing holds it again ──
+  {
+    const t = setup();
+    const job = await t.newJob("13:00");
+    assert.equal((await t.markPaid(job.id)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, job.id);
+    const cancel = (key: string) =>
+      processBookingRefundOrCancel(t.env as never, {
+        paymentReference: job.id,
+        trackingToken: leg.token,
+        cancelBooking: true,
+        refundFullRemaining: false,
+        actionKind: "cancel_no_refund",
+        reasonCategory: "other",
+        ownerNotes: "Customer cancelled by phone",
+        idempotencyKey: key,
+        confirmOwnerKey: OWNER_KEY,
+        initiatedBy: "owner",
+      } as never);
+    assert.equal((await cancel(`cancel-36a-${job.id}`)).ok, true);
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal((await t.markPaid(job.id)).status, 200);
+    assert.equal((await t.live(job.id)).length, 1, "paid again: held again");
+    // The hourly repair leaves a job paid again alone.
+    shiftMs += 10 * 60_000;
+    assert.equal((await repairCancelledBookingTime(t.env as never, Date.now(), quiet)).released, 0);
+    assert.equal(await t.rival("13:00"), false, "paid again: a rival is refused");
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal((await cancel(`cancel-36b-${job.id}`)).ok, true);
+    // The second cancellation keeps the first cancellation time on the record; the repair counts from the latest one.
+    shiftMs += 10 * 60_000;
+    const r = await repairCancelledBookingTime(t.env as never, Date.now(), quiet);
+    assert.equal(r.released, 1, "cancelled again: the repair lets the time go");
+    assert.deepEqual(await t.live(job.id), []);
+    assert.equal(await t.rival("13:00"), true, "its time is free");
+    await scheduledSmartJourneySelfCheck(t.env as never, new Date(Date.now()));
+    const report = (await lastSelfCheckReport(t.kv))!;
+    assert.deepEqual(report.issues.filter((i) => protectionIssueTypes.has(i.type) && i.ref === job.id), [], `no false alert: ${JSON.stringify(report.issues)}`);
+    assert.equal((await activate(t)).status, 200);
+    assert.deepEqual(await t.live(job.id), [], "the activation backfill doesn't hold it again");
+    shiftMs = 0;
+    ok("47. cancelled, marked paid again, cancelled again: the hourly repair lets the time go (it kept it while paid again); no false alert, and the backfill doesn't hold it again");
+  }
+
+  // ── 48. Recovery of a job marked paid again after a cancellation keeps its time (independent review of #1291, S-2) ──
+  {
+    const t = setup();
+    const job = await t.newJob("13:00");
+    assert.equal((await t.markPaid(job.id)).status, 200);
+    const [leg] = await findTrackingJobsByPaymentReference(t.kv, job.id);
+    assert.equal(
+      (
+        await processBookingRefundOrCancel(t.env as never, {
+          paymentReference: job.id,
+          trackingToken: leg.token,
+          cancelBooking: true,
+          refundFullRemaining: false,
+          actionKind: "cancel_no_refund",
+          reasonCategory: "other",
+          ownerNotes: "Customer cancelled by phone",
+          idempotencyKey: `cancel-37-${job.id}`,
+          confirmOwnerKey: OWNER_KEY,
+          initiatedBy: "owner",
+        } as never)
+      ).ok,
+      true,
+    );
+    // A cancelled job with a recovery note naming it (not paid again): recovered as the cancelled booking.
+    const other = await t.newJob("17:00");
+    assert.equal((await t.markPaid(other.id)).status, 200);
+    const [otherLeg] = await findTrackingJobsByPaymentReference(t.kv, other.id);
+    assert.equal(
+      (
+        await processBookingRefundOrCancel(t.env as never, {
+          paymentReference: other.id,
+          trackingToken: otherLeg.token,
+          cancelBooking: true,
+          refundFullRemaining: false,
+          actionKind: "cancel_no_refund",
+          reasonCategory: "other",
+          ownerNotes: "Customer cancelled by phone",
+          idempotencyKey: `cancel-37b-${other.id}`,
+          confirmOwnerKey: OWNER_KEY,
+          initiatedBy: "owner",
+        } as never)
+      ).ok,
+      true,
+    );
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal((await t.markPaid(job.id)).status, 200, "the first job is marked paid again");
+    assert.equal((await t.live(job.id)).length, 1);
+    // Recovery notes naming each job, as a change missed while the ledger couldn't be told would leave.
+    assert.equal(await markForReconcile(t.env as never, job.id, { bookingJobId: job.id }), true);
+    assert.equal(await markForReconcile(t.env as never, other.id, { bookingJobId: other.id }), true);
+    shiftMs += 10 * 60_000;
+    await scheduledReconcile(t.env as never, Date.now(), quiet);
+    assert.equal((await t.live(job.id)).length, 1, "recovered from the job paid again: its time is kept");
+    assert.equal(await t.rival("13:00"), false, "a rival is refused");
+    assert.deepEqual(await t.live(other.id), [], "the job cancelled (and not paid again) holds nothing");
+    assert.equal(await t.rival("17:00"), true);
+    shiftMs = 0;
+    ok("48. recovery of a job marked paid again after a cancellation recovers the job and keeps its time; a cancelled job that wasn't paid again still holds nothing");
   }
 
   console.log(`\nAll booking-job protection checks passed (${passed}). Fictional jobs; no network.`);
