@@ -677,7 +677,7 @@ async function main() {
     const src = (f: string) => readFileSync(f, "utf8");
     const index = src("workers/addresses/src/index.ts");
     assert.match(index, /const reservation = booking\s*\? await reserveForCheckout/, "main checkout path reserves first");
-    assert.match(index, /if \(reservation\?\.ok\) await releaseCheckout\(env as never, checkoutReference, "payment page not created"\)/);
+    assert.match(index, /if \(reservation\?\.ok\) await releaseCheckout\(env as never, checkoutReference, "payment page not created", undefined, \{ onlyIfHeld: true \}\)/, "a page that wasn't made frees its own unpaid hold, never a paid one (#1296 review, finding 8)");
     assert.match(index, /reference: `\$\{created\.record\.reference\}-HOLD`/, "short-notice requests hold their time");
     assert.match(index, /await releaseCheckout\(env as never, `\$\{reference\.trim\(\)\}-HOLD`/, "declines free it");
     assert.match(src("workers/addresses/src/bespoke-payment.ts"), /reserveForCheckout\(env as never, \{ booking: reservationBooking/);

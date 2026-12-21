@@ -4447,8 +4447,10 @@ async function handlePaymentRequest(
       }
     }
 
-    const checkoutReference =
-      String(body.checkoutReference ?? "").trim() || buildCheckoutReference();
+    // Always a new reference made here (independent review of #1297, 21 Dec 2026): a reference sent by the browser could
+    // name a journey already paid, or another customer's open page, and the reservation ledger keys its holds by it. No
+    // page on the website sends one, so nothing legitimate changes.
+    const checkoutReference = buildCheckoutReference();
     const returnUrl = new URL("/payments/webhook", request.url).toString();
     const payDescription =
       description ||
@@ -4642,7 +4644,7 @@ async function handlePaymentRequest(
           attemptId: personalQuoteReservationAttemptId,
         });
       }
-      if (reservation?.ok) await releaseCheckout(env as never, checkoutReference, "payment page not created");
+      if (reservation?.ok) await releaseCheckout(env as never, checkoutReference, "payment page not created", undefined, { onlyIfHeld: true });
       throw error;
     }
     // The hold is tied to the page. If it was released while the page was being made (time paid for by another booking,
@@ -4654,7 +4656,7 @@ async function handlePaymentRequest(
     // page could ever be made without enforcement.
     if (!pageHeld && reservation?.ok && (reservation.mode === "enforce" || smartJourneyCheckout)) {
       if (isStripeCheckoutId(checkout.checkoutId)) await expireStripeCheckoutSession(checkout.checkoutId).catch(() => undefined);
-      await releaseCheckout(env as never, checkoutReference, smartJourneyCheckout ? "discounted page closed: hold released while it was made" : "payment page closed: its hold was released while it was made");
+      await releaseCheckout(env as never, checkoutReference, smartJourneyCheckout ? "discounted page closed: hold released while it was made" : "payment page closed: its hold was released while it was made", undefined, { onlyIfHeld: true });
       if (personalQuoteCode && personalQuoteReservationAttemptId) {
         await clearPersonalQuoteReservation(env.TRACKING_STORE, personalQuoteCode, { attemptId: personalQuoteReservationAttemptId });
       }
