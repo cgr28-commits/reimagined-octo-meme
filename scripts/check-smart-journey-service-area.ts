@@ -243,6 +243,40 @@ async function main() {
     ok("A7. no stacking (return offer, Empty Run), no return-journey quotes, nothing inside 24 hours: unchanged in the whole area");
   }
 
+  // ── A8. A booking saved without map positions is placed from its addresses; the booking is never written ───────
+  {
+    const { ns: ns2 } = fakeNamespace();
+    const { kv: kv2, data: data2 } = fakeKv();
+    const nonSj = () => JSON.stringify([...data2].filter(([k]) => !k.startsWith("smart-journey:")).sort());
+    const env2 = { ...env, BOOKING_RESERVATIONS: ns2, TRACKING_STORE: kv2 };
+    const booking = { paymentReference: "pi_test_noplace", checkoutId: "cs_test_noplace", amount: 55, currency: "GBP", status: "confirmed", tripDate: DAY, tripTime: "13:45",
+      pickupLabel: "Glebe Gardens, Moira BT67 0FE, UK", dropoffLabel: "Belfast International Airport, Airport Rd, Aldergrove BT29 4AB, UK", vehicle: "Standard Saloon (1–4 passengers)",
+      routeDurationMinutes: 25, airportCode: "BFS", isFromAirport: false, customerName: "Fictional Test", customerEmail: "fictional@example.test" };
+    await savePaidBookingRecord(kv2 as never, booking as never);
+    const before = nonSj();
+    let lookups = 0;
+    const locateAddresses = async () => {
+      lookups++;
+      return { pickup: { lat: 54.4566, lng: -6.2386 }, dropoff: { lat: 54.6575, lng: -6.2158 } };
+    };
+    const ownerDiary = (extra: Record<string, unknown>) =>
+      handleOwnerSmartJourney(new Request(`https://w.invalid/owner/smart-journey/diary?from=${DAY}&to=${DAY}`, { headers: { "X-Owner-Key": OWNER_KEY } }), env2 as never, { routes: roads, now: () => NOW, ...extra } as never);
+    // Customer path (remembered positions only): not looked up, still skipped.
+    const cold = (await ownerDiary({ locateAddresses, cachedPlacesOnly: true })).body as { skipped: Array<{ reason: string }>; segments: unknown[] };
+    assert.equal(lookups, 0, "no address lookup while a customer waits");
+    assert.ok(cold.skipped.some((x) => /no map position/.test(x.reason)), "unplaced: skipped as before");
+    // Owner diary: placed from the addresses, and remembered.
+    const warm = (await ownerDiary({ locateAddresses })).body as { skipped: unknown[]; segments: Array<{ type: string; commitment?: { time?: string } }> };
+    assert.equal(lookups, 1);
+    assert.equal(warm.skipped.length, 0, "placed: no longer skipped");
+    assert.ok(warm.segments.some((x) => x.type === "commitment" && x.commitment?.time === "13:45"), "the booking is in the diary");
+    const again = (await ownerDiary({ locateAddresses, cachedPlacesOnly: true })).body as { skipped: unknown[] };
+    assert.equal(lookups, 1, "remembered: no second lookup");
+    assert.equal(again.skipped.length, 0, "the customer path now sees it too");
+    assert.equal(nonSj(), before, "nothing but Smart Journey's own remembered positions is written: the booking record is untouched");
+    ok("A8. a booking saved without map positions is placed from its stored addresses (owner view), remembered for customer offers; the booking itself is never changed");
+  }
+
   console.log(`\nAll ${passed} whole-area Smart Journey checks passed. Fictional journeys; no network.`);
 }
 

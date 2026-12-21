@@ -85,6 +85,13 @@ import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv, type M
 export type SmartJourneyEnv = DriverAuthEnv & { TRACKING_STORE: KVNamespace };
 export type SmartJourneyDeps = {
   now?: () => Date;
+  /**
+   * Places a booking saved without map positions from its stored addresses (21 Dec 2026). Tests pass a stand-in;
+   * production uses the website's own address lookup. Never changes the booking.
+   */
+  /** Customer offers: use only positions already remembered (no address lookup while a customer waits). */
+  cachedPlacesOnly?: boolean;
+  locateAddresses?: (pickup: string, dropoff: string) => Promise<{ pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number } } | null>;
   routes?: SjRouteProvider;
   newId?: () => string;
   fetchImpl?: typeof fetch;
@@ -268,6 +275,57 @@ export function routesFor(deps: SmartJourneyDeps): SjRouteProvider {
   }) as SjRouteProvider;
 }
 
+/** Where a booking saved without map positions is remembered, by its two stored addresses (never the booking itself). */
+export const SJ_LOCATED_PREFIX = "smart-journey:located:v1:";
+const LOCATED_TTL_SECONDS = 60 * 86_400;
+const LOCATE_TIMEOUT_MS = 4_000;
+
+async function addressesKey(pickup: string, dropoff: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${pickup.trim().toLowerCase()}|${dropoff.trim().toLowerCase()}`));
+  return SJ_LOCATED_PREFIX + Array.from(new Uint8Array(digest).slice(0, 16), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const pointOk = (p: unknown): p is { lat: number; lng: number } =>
+  !!p && typeof p === "object" && Number.isFinite((p as { lat: number }).lat) && Number.isFinite((p as { lng: number }).lng) &&
+  (p as { lat: number }).lat > 51 && (p as { lat: number }).lat < 56 && (p as { lng: number }).lng < -5 && (p as { lng: number }).lng > -11;
+
+/**
+ * Bookings saved without map positions (e.g. the 27 Dec Moira → Belfast International booking, made 4 Dec) are placed
+ * from their stored addresses so Smart Journey can see them (owner request, 21 Dec 2026, 19:33). The booking record
+ * is never written: its addresses, price, times, assignment and payment are untouched. The positions are remembered
+ * under the two addresses (so a changed address is looked up afresh), for 60 days. A booking that can't be placed
+ * stays skipped, as before. Double-booking protection never depends on this: it uses the booking's own times.
+ */
+async function placeUnlocatedBookings(env: SmartJourneyEnv, commitments: SjCommitment[], deps: SmartJourneyDeps): Promise<void> {
+  const store = env.TRACKING_STORE;
+  const missing = commitments.filter((c) => (!c.from.point || !c.to.point) && c.from.label?.trim() && c.to.label?.trim());
+  if (!missing.length) return;
+  const keys = env as unknown as { GOOGLE_PLACES_API_KEY?: string; GETADDRESS_API_KEY?: string };
+  const locate =
+    deps.locateAddresses ??
+    (async (pickup: string, dropoff: string) => {
+      const { resolveProtectedQuoteRoute } = await import("./quote-handlers");
+      const route = await resolveProtectedQuoteRoute({ pickupAddress: pickup, dropoffAddress: dropoff, pickupPlaceId: null, dropoffPlaceId: null, googlePlacesApiKey: keys.GOOGLE_PLACES_API_KEY, getAddressApiKey: keys.GETADDRESS_API_KEY });
+      return route?.pickup && route.dropoff ? { pickup: route.pickup, dropoff: route.dropoff } : null;
+    });
+  for (const c of missing.slice(0, 20)) {
+    const key = await addressesKey(c.from.label, c.to.label);
+    let found = (await store.get(key, "json").catch(() => null)) as { pickup?: unknown; dropoff?: unknown } | null;
+    if (!found || !pointOk(found.pickup) || !pointOk(found.dropoff)) {
+      if (deps.cachedPlacesOnly) continue;
+      const looked = await Promise.race([locate(c.from.label, c.to.label).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), LOCATE_TIMEOUT_MS))]);
+      if (!looked || !pointOk(looked.pickup) || !pointOk(looked.dropoff)) continue;
+      found = looked;
+      await store.put(key, JSON.stringify({ pickup: looked.pickup, dropoff: looked.dropoff, at: new Date().toISOString() }), { expirationTtl: LOCATED_TTL_SECONDS }).catch(() => undefined);
+    }
+    const pickup = found.pickup as { lat: number; lng: number };
+    const dropoff = found.dropoff as { lat: number; lng: number };
+    if (!c.from.point) c.from.point = { lat: pickup.lat, lng: pickup.lng };
+    if (!c.to.point) c.to.point = { lat: dropoff.lat, lng: dropoff.lng };
+    (c as SjCommitment & { placedFromAddress?: boolean }).placedFromAddress = true;
+  }
+}
+
 /** The owner's diary for a date range: website bookings + requests + manual journeys + choices. */
 export async function buildOwnerDiary(
   env: SmartJourneyEnv,
@@ -291,6 +349,7 @@ export async function buildOwnerDiary(
     blockedPeriods(store, loadFrom, loadTo),
   ]);
   const routes = routesFor(deps);
+  await placeUnlocatedBookings(env, website, deps).catch(() => undefined);
   const commitments = [...website, ...expandManualJourneys(journeys.items, loadFrom, loadTo)];
   const tBuild = Date.now();
   const diary = await buildSmartJourneyDiary({ commitments, base: { ...OPERATING_BASE }, settings, routes, choices: choices.items });

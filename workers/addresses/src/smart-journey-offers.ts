@@ -420,7 +420,7 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     mark("diary");
     const tDiary = Date.now();
     const [built, pricing, fares] = await Promise.all([
-      buildOwnerDiary(env, r.outboundDate, r.outboundDate, { ...deps, routes, onTiming: (step, ms) => { timing.marks![`diary.${step}_ms`] = ms; } }),
+      buildOwnerDiary(env, r.outboundDate, r.outboundDate, { ...deps, routes, cachedPlacesOnly: true, onTiming: (step, ms) => { timing.marks![`diary.${step}_ms`] = ms; } }),
       readPricing(env.TRACKING_STORE),
       // The owner's fares, read the way the quote tool reads them, and only for a journey that could get an offer.
       loadOwnerPricingOrDefault(env as Parameters<typeof loadOwnerPricingOrDefault>[0]).catch(() => null),
