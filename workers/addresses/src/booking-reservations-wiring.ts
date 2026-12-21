@@ -221,8 +221,11 @@ export async function reserveForCheckout(
   }
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
   const held: string[] = [];
+  // Holds this call actually created (review of #1297, finding 1): on failure only these are let go. An entry the ledger
+  // handed back unchanged ("reused": the same reference held or paid before) is never released here.
+  const created: string[] = [];
   const fail = async (code: Extract<ReserveOutcome, { ok: false }>["code"], message: string, detail: string): Promise<ReserveOutcome> => {
-    for (const key of held) await ledger.release({ idempotencyKey: key }, "checkout not started").catch(() => undefined);
+    for (const key of created) await ledger.release({ idempotencyKey: key }, "checkout not started").catch(() => undefined);
     log(`${mode} ${input.channel} ${input.reference}: ${detail}`);
     // Shadow mode records what would have happened, but never stops a booking.
     return mode === "shadow" ? { ok: true, mode, keys: [], payableMinutes: null } : { ok: false, mode, code, message };
@@ -259,6 +262,7 @@ export async function reserveForCheckout(
         return fail("unavailable", RESERVATION_UNAVAILABLE_MESSAGE, `${r.code}: ${r.message}`);
       }
       held.push(key);
+      if (!r.reused) created.push(key);
     } catch (error) {
       return fail("unavailable", RESERVATION_UNAVAILABLE_MESSAGE, error instanceof Error ? error.message : "ledger error");
     }
@@ -651,7 +655,7 @@ export async function reserveAmendment(
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
   const held: string[] = [];
   const fail = async (code: "time_taken" | "unavailable", detail: string): Promise<AmendmentReservation> => {
-    for (const key of held) await ledger.release({ idempotencyKey: key }, "amendment not made").catch(() => undefined);
+    for (const key of held) await ledger.release({ idempotencyKey: key }, "amendment not made", { onlyIfHeld: true }).catch(() => undefined);
     log(`${mode} amendment ${current.paymentReference}: ${detail}`);
     if (mode === "shadow") return { ok: true, mode, keys: [] };
     return { ok: false, mode, code, message: code === "time_taken" ? AMENDMENT_TAKEN_MESSAGE : AMENDMENT_UNAVAILABLE_MESSAGE };
@@ -708,7 +712,7 @@ export async function releaseAbandonedAmendment(env: ReservationsEnv, current: B
 export async function releaseAmendment(env: ReservationsEnv, outcome: AmendmentReservation | null): Promise<void> {
   if (!outcome?.ok || !outcome.keys.length) return;
   const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
-  for (const key of outcome.keys) await ledger.release({ idempotencyKey: key }, "amendment not saved").catch(() => undefined);
+  for (const key of outcome.keys) await ledger.release({ idempotencyKey: key }, "amendment not saved", { onlyIfHeld: true }).catch(() => undefined);
 }
 
 function isCancelled(b: BookingSnapshot | null | undefined): boolean {

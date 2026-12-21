@@ -287,7 +287,7 @@ export async function startBespokeCheckout(
   }
   if (!created.ok) {
     // The attempt is kept (not released): a retry re-uses the same reference.
-    await releaseCheckout(env as never, attempt.checkoutReference, "payment page not created");
+    await releaseCheckout(env as never, attempt.checkoutReference, "payment page not created", undefined, { onlyIfHeld: true });
     console.error("bespoke checkout creation failed", reference, created.error);
     return fail(503, "checkout_failed", "We couldn't start the payment just now. Please try again in a moment.");
   }
@@ -300,7 +300,7 @@ export async function startBespokeCheckout(
   const held = await attachCheckoutChecked(env as never, reservation, created.checkoutId, reservedPayableUntilMs);
   if (!held && reservationsMode(env as never) === "enforce") {
     await expireStripeCheckoutSession(created.checkoutId).catch(() => undefined);
-    await releaseCheckout(env as never, attempt.checkoutReference, "payment page closed: its hold was released while it was made");
+    await releaseCheckout(env as never, attempt.checkoutReference, "payment page closed: its hold was released while it was made", undefined, { onlyIfHeld: true });
     await applyAction(env, deps, reference, { type: "system_release_payment_attempt", attemptId: attempt.attemptId, reason: "time no longer held for this payment page" }).catch(() => undefined);
     return fail(409, "reservation_unavailable", RESERVATION_TAKEN_MESSAGE);
   }
