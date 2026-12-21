@@ -66,6 +66,17 @@ pass; if a date-dependent test fails, fix how it picks its date.
 including its page, enquiry tool, SEO and internal links as agreed) and the site-wide emerald colour change
 (visual only). Everything else stays frozen, including decision 32, until the owner lifts the freeze.
 
+**Private transfer wording (owner, 21 Dec 2026):** a limited exception for four supporting-wording changes
+only. Body copy, no H1, title, meta description, URL, canonical, structured data, internal link, FAQ, town page
+or Belfast International change, and no keyword stuffing. The wider freeze and the 7 January review stay in place
+for every other proposal.
+- S1 homepage intro (`HOMEPAGE_INTRO` and the shorter phone/desktop sentence in `src/components/HeroSlideshow.tsx`).
+- S3a `/airports/belfast-city/` intro (also shown on its `/airports/` card): one sentence that every transfer is private.
+- S4 `/airport-transfer-prices/` header: the price covers the whole vehicle, not each passenger.
+- S5 `/events/` intro (`EVENTS_HUB_INTRO` and `EVENTS_HUB_INSTANT_INTRO`): the vehicle is reserved for the group.
+Exact before/after wording and the live date are recorded in the pull request, so the change can be measured in
+Search Console. Quote-result wording C1/C2 (PR #1290) is a separate conversion change, not part of this exception.
+
 **Concerts & Events (owner, 7–8 Dec 2026):** the freeze is lifted only for (1) the artist / tour landing
 pages the owner publishes himself from Owner Dashboard → Tour pages, and (2) the `/events/` meta description
 used while the Events request pages are switched on (its title and H1 do not change). Both are off until the
