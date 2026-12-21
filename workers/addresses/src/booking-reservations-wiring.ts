@@ -405,6 +405,42 @@ export async function releaseExpiredCheckout(
   return released;
 }
 
+/**
+ * The time the payment page may tell the customer their journey is reserved until, or null (no notice). Only when the
+ * hold is genuinely held AND knows when its page stops being payable, and that is not before Stripe's own expiry
+ * (a minute's tolerance): a hold that would lapse while its page could still be paid never shows the notice
+ * (independent review of #1296, finding 1). Pure.
+ */
+export function reservedUntilForPage(input: {
+  status: { held: true; payableUntilMs: number | null } | { held: false };
+  stripeExpiresAtMs: number | null;
+  nowMs: number;
+}): number | null {
+  if (!input.status.held || input.status.payableUntilMs === null) return null;
+  const held = input.status.payableUntilMs;
+  const stripe = input.stripeExpiresAtMs;
+  if (stripe !== null && stripe > held + 60_000) return null;
+  const until = stripe ?? held;
+  return until > input.nowMs ? until : null;
+}
+
+/**
+ * Which page's holds a signed Stripe event lets go: only checkout.session.expired for a session Stripe reports
+ * expired AND unpaid, naming its reference. Anything else: null. Pure (independent review of #1296, finding 2).
+ */
+export function expiredPageFromStripeEvent(event: {
+  type?: string;
+  data?: { object?: { object?: string; id?: string; status?: string; payment_status?: string; client_reference_id?: string | null } };
+}): { reference: string; checkoutId: string } | null {
+  const obj = event.data?.object;
+  if (event.type !== "checkout.session.expired" || obj?.object !== "checkout.session") return null;
+  if (obj.status !== "expired" || obj.payment_status !== "unpaid") return null;
+  const reference = String(obj.client_reference_id ?? "").trim();
+  const checkoutId = String(obj.id ?? "").trim();
+  if (!reference || !/^cs_(test|live)_[A-Za-z0-9]+$/.test(checkoutId)) return null;
+  return { reference, checkoutId };
+}
+
 /** No payment page after all (creation failed, replaced or closed): free the time. */
 export async function releaseCheckout(env: ReservationsEnv, reference: string, reason: string, log: Log = defaultLog, opts: { onlyIfHeld?: boolean } = {}): Promise<void> {
   if (reservationsMode(env) === "off") return;

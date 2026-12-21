@@ -301,15 +301,26 @@ export default function StripeCardPayClient() {
     const until = info?.reservedUntil ? Date.parse(info.reservedUntil) : NaN;
     if (!Number.isFinite(until) || view !== "ready") return;
     const checkoutId = new URLSearchParams(window.location.search).get("checkout")?.trim() ?? "";
-    const timer = window.setTimeout(() => {
+    let timer = 0;
+    let stopped = false;
+    // Stripe can close a page a little after its stated time, so keep asking every 30 seconds until it has.
+    const ask = () => {
       void fetchStripeSession(checkoutId)
         .then((s) => {
+          if (stopped) return;
           if (s.status === "complete") window.location.replace(confirmedUrl(checkoutId));
           else if (s.status !== "open") setView((v) => (v === "ready" ? "expired" : v));
+          else timer = window.setTimeout(ask, 30_000);
         })
-        .catch(() => undefined);
-    }, Math.max(0, until - Date.now()) + 5_000);
-    return () => window.clearTimeout(timer);
+        .catch(() => {
+          if (!stopped) timer = window.setTimeout(ask, 30_000);
+        });
+    };
+    timer = window.setTimeout(ask, Math.max(0, until - Date.now()) + 5_000);
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
   }, [info?.reservedUntil, view]);
 
   const amountLabel = formatGbp(info?.amount ?? null);
@@ -463,7 +474,7 @@ export default function StripeCardPayClient() {
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-white/85">
             {view === "expired"
-              ? "No payment has been taken. Availability and the price will be checked again before a new payment: please get a new quote on our website, or contact us and we'll help."
+              ? "No payment has been taken. Please get a new quote on our website, or contact us and we'll help."
               : message || "Please try again in a few minutes, or contact us and we'll help."}
           </p>
           <Link href="/" className="btn-primary mt-4 inline-flex min-h-11 items-center px-6" data-pay-error-home>

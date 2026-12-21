@@ -37,7 +37,7 @@ import {
 import { indexEmptyRunCheckout, indexEmptyRunRequest, retryEmptyRunSourceActions } from "./empty-run-dependents";
 import { decideSmartJourneyCheckout, findSmartJourneyOffer, markSmartJourneyOfferShown, shownTransferGbp, SJ_OFFER_GONE_MESSAGE, type SjCheckoutDecision } from "./smart-journey-offers";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
-import { attachCheckout, attachCheckoutChecked, checkoutReservationStatus, releaseCheckout, releaseExpiredCheckout, reserveForCheckout, RESERVATION_TAKEN_MESSAGE, withHoldRoadTimes } from "./booking-reservations-wiring";
+import { attachCheckout, attachCheckoutChecked, checkoutReservationStatus, expiredPageFromStripeEvent, releaseCheckout, releaseExpiredCheckout, reservedUntilForPage, reserveForCheckout, RESERVATION_TAKEN_MESSAGE, withHoldRoadTimes } from "./booking-reservations-wiring";
 import { replaceableCheckoutReferences, supersedeEarlierCheckouts } from "./supersede-checkout";
 import { processFlightWatch } from "./flight-watch-handlers";
 import {
@@ -5327,9 +5327,8 @@ async function handleStripeSessionRequest(
         const pending = await getPendingCheckout(env.TRACKING_STORE, checkoutId);
         if (pending && !pending.isRefundTest && pending.checkoutKind !== "short-notice-hold") {
           const st = await checkoutReservationStatus(env as never, { reference: session.client_reference_id, checkoutId, booking: pending.booking });
-          const stripeUntilMs = typeof session.expires_at === "number" ? session.expires_at * 1000 : null;
-          const untilMs = st.held ? stripeUntilMs ?? st.payableUntilMs : null;
-          if (untilMs && untilMs > Date.now()) reservedUntil = new Date(untilMs).toISOString();
+          const untilMs = reservedUntilForPage({ status: st, stripeExpiresAtMs: typeof session.expires_at === "number" ? session.expires_at * 1000 : null, nowMs: Date.now() });
+          if (untilMs) reservedUntil = new Date(untilMs).toISOString();
         }
       } catch (error) {
         console.warn("Reservation status lookup failed", error instanceof Error ? error.message : "");
@@ -5395,11 +5394,9 @@ async function handleStripeWebhookRequest(request: Request, env: Env): Promise<R
   // 30-minute payment window (21 Dec 2026): Stripe has expired the page unpaid, so it can no longer be paid. Its own
   // unpaid holds are let go now rather than 15 minutes later. "expired" is final at Stripe, so a late or repeated
   // event is harmless; only entries still unpaid and attached to this page are released. Never fails the webhook.
-  if (event.type === "checkout.session.expired") {
-    const obj = event.data?.object as { status?: string; payment_status?: string; client_reference_id?: string | null } | undefined;
-    if (obj?.status === "expired" && obj.payment_status === "unpaid" && obj.client_reference_id) {
-      await releaseExpiredCheckout(env as never, { reference: String(obj.client_reference_id), checkoutId: sessionId }).catch(() => 0);
-    }
+  const expiredPage = expiredPageFromStripeEvent(event as never);
+  if (expiredPage && expiredPage.checkoutId === sessionId) {
+    await releaseExpiredCheckout(env as never, expiredPage).catch(() => 0);
   }
   // 5xx asks Stripe to retry later; anything else is acknowledged.
   return new Response(await response.text(), {

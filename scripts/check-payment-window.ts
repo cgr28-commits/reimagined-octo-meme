@@ -28,7 +28,9 @@ import {
   checkoutReservationStatus,
   confirmPaid,
   RESERVATION_GRACE_MINUTES,
+  expiredPageFromStripeEvent,
   releaseExpiredCheckout,
+  reservedUntilForPage,
   reserveForCheckout,
 } from "../workers/addresses/src/booking-reservations-wiring";
 import { configureStripe, createStripeCheckoutSession } from "../shared/stripe-payments";
@@ -231,14 +233,10 @@ async function main() {
   // ── W5. Wiring and customer wording ─────────────────────────────────────────────────────────────
   {
     const idx = readFileSync("workers/addresses/src/index.ts", "utf8");
-    assert.match(
-      idx,
-      /if \(event\.type === "checkout\.session\.expired"\) \{[\s\S]{0,400}obj\?\.status === "expired" && obj\.payment_status === "unpaid" && obj\.client_reference_id[\s\S]{0,200}releaseExpiredCheckout\(env as never, \{ reference: String\(obj\.client_reference_id\), checkoutId: sessionId \}\)/,
-      "the webhook releases only for a session Stripe reports expired AND unpaid",
-    );
+    assert.match(idx, /const expiredPage = expiredPageFromStripeEvent\(event as never\);\s*if \(expiredPage && expiredPage\.checkoutId === sessionId\) \{\s*await releaseExpiredCheckout\(env as never, expiredPage\)/, "the webhook uses the tested decision");
     assert.match(idx, /if \(!base\.holdKind && session\.client_reference_id && env\.TRACKING_STORE\)/, "short-notice card holds never get the 30-minute wording");
     assert.match(idx, /pending && !pending\.isRefundTest && pending\.checkoutKind !== "short-notice-hold"/, "nor refund tests");
-    assert.match(idx, /const untilMs = st\.held \? stripeUntilMs \?\? st\.payableUntilMs : null;/, "the time shown is Stripe's own expiry");
+    assert.match(idx, /const untilMs = reservedUntilForPage\(\{ status: st, stripeExpiresAtMs:/, "the session lookup uses the tested decision");
     const page = readFileSync("src/app/pay/card/StripeCardPayClient.tsx", "utf8");
     const wording =
       "Your journey is reserved for 30 minutes. Please complete your secure payment within this time to confirm\n              your booking. After this time, availability will need to be checked again.";
@@ -249,7 +247,7 @@ async function main() {
     assert.match(page, /\{view !== "loading" && elementsReady && info\?\.reservedUntil \? \(\s*<p/, "shown only when the server says the journey is reserved");
     assert.ok(page.includes("Secured by Stripe — we never see your card details."), "the Stripe reassurance stays");
     assert.ok(!page.includes("Payment links last 24 hours"), "no 24-hour promise any more");
-    assert.match(page, /else if \(s\.status !== "open"\) setView\(\(v\) => \(v === "ready" \? "expired" : v\)\);/, "an ended page shows as expired, never during a payment in progress");
+    assert.match(page, /else if \(s\.status !== "open"\) setView\(\(v\) => \(v === "ready" \? "expired" : v\)\);\s*else timer = window\.setTimeout\(ask, 30_000\);/, "an ended page shows as expired (asking again every 30 s), never during a payment in progress");
     ok("W5. the webhook, the session lookup and the payment page are wired as intended; the wording is exact, above the button, only when reserved");
   }
 
@@ -269,6 +267,80 @@ async function main() {
     const c = await confirmPaid(env, { booking: b as never, checkoutReference: "PW-W6", paymentReference: "pi_test_w6" }, quiet);
     assert.equal(c.confirmed, 1, "the retry's payment confirms the same reservation once");
     ok("W6. after a declined card the same page stays reserved for a retry; the retry confirms it once");
+  }
+
+  // ── W7. Release on expiry never beats a payment: processing, a payment between look-up and release, no page id ──
+  {
+    const { env, ledger } = set();
+    const b = booking("pi_test_w7", "12:00");
+    assert.ok((await openPage(env, b, "PW-W7", "cs_test_w7")).ok);
+    await ledger.processing({ idempotencyKey: "chk:PW-W7:outbound", paymentReference: "pi_test_w7" } as never);
+    assert.equal(await releaseExpiredCheckout(env, { reference: "PW-W7", checkoutId: "cs_test_w7" }, quiet), 0, "a payment in progress keeps its time");
+    assert.equal(live(await entries(ledger, "PW-W7"))[0].stage, "processing");
+    // A payment confirmed between the look-up and the release: the release must not take it.
+    const racy = set();
+    const rb = booking("pi_test_w7r", "15:00");
+    assert.ok((await openPage(racy.env, rb, "PW-W7R", "cs_test_w7r")).ok);
+    const ns = (racy.env as { BOOKING_RESERVATIONS: { get: (id: unknown) => { fetch: (u: string, i: RequestInit) => Promise<Response> }; idFromName: (n: string) => unknown } }).BOOKING_RESERVATIONS;
+    const realGet = ns.get.bind(ns);
+    let paidInBetween = false;
+    ns.get = (id: unknown) => {
+      const stub = realGet(id);
+      return {
+        fetch: async (u: string, init: RequestInit) => {
+          const op = JSON.parse(String(init.body ?? "{}")) as { op?: string };
+          if (op.op === "release" && !paidInBetween) {
+            paidInBetween = true;
+            await confirmPaid(racy.env, { booking: rb as never, checkoutReference: "PW-W7R", paymentReference: "pi_test_w7r" }, quiet);
+          }
+          return stub.fetch(u, init);
+        },
+      };
+    };
+    assert.equal(await releaseExpiredCheckout(racy.env, { reference: "PW-W7R", checkoutId: "cs_test_w7r" }, quiet), 0, "paid in between: nothing released");
+    assert.ok(paidInBetween);
+    ns.get = realGet;
+    assert.equal(live(await entries(racy.ledger, "PW-W7R"))[0].stage, "confirmed", "the payment keeps its time");
+    // No page named: nothing, and no notice.
+    assert.equal(await releaseExpiredCheckout(env, { reference: "PW-W7", checkoutId: "" }, quiet), 0);
+    assert.equal((await checkoutReservationStatus(env, { reference: "PW-W7", checkoutId: "", booking: b }, quiet)).held, false);
+    ok("W7. an expiry never releases a payment in progress or one confirmed between look-up and release; no page id does nothing");
+  }
+
+  // ── W8. The time shown to the customer ──────────────────────────────────────────────────────────
+  {
+    const now = Date.now();
+    const held = (p: number | null) => ({ held: true as const, payableUntilMs: p });
+    assert.equal(reservedUntilForPage({ status: held(now + 31 * 60_000), stripeExpiresAtMs: now + 31 * 60_000, nowMs: now }), now + 31 * 60_000, "Stripe's own expiry is shown");
+    assert.equal(reservedUntilForPage({ status: { held: false }, stripeExpiresAtMs: now + 31 * 60_000, nowMs: now }), null, "not held: nothing");
+    assert.equal(reservedUntilForPage({ status: held(null), stripeExpiresAtMs: now + 31 * 60_000, nowMs: now }), null, "a hold that doesn't know when its page closes: nothing");
+    assert.equal(reservedUntilForPage({ status: held(now + 31 * 60_000), stripeExpiresAtMs: now + 23 * 3_600_000, nowMs: now }), null, "a page that outlives its hold: nothing");
+    assert.equal(reservedUntilForPage({ status: held(now - 1000), stripeExpiresAtMs: now - 1000, nowMs: now }), null, "already ended: nothing");
+    // The review's case: a hold attached in watch-only to a 23-hour page, then enforcement switched on.
+    const { env } = set("shadow");
+    const sb = booking("pi_test_w8", "08:00");
+    const page = await openPage(env, sb, "PW-W8", "cs_test_w8", now + 23 * 3_600_000);
+    assert.ok(page.ok);
+    (env as { BOOKING_RESERVATIONS_MODE: string }).BOOKING_RESERVATIONS_MODE = "enforce";
+    const st = await checkoutReservationStatus(env, { reference: "PW-W8", checkoutId: "cs_test_w8", booking: sb }, quiet);
+    assert.equal(reservedUntilForPage({ status: st, stripeExpiresAtMs: now + 23 * 3_600_000, nowMs: now }), null, "a watch-only page's short hold never shows the 30-minute notice");
+    ok("W8. the notice time is Stripe's expiry, and only when the hold lasts at least that long");
+  }
+
+  // ── W9. Which Stripe events release ─────────────────────────────────────────────────────────────
+  {
+    const ev = (type: string, o: Record<string, unknown>) => ({ type, data: { object: { object: "checkout.session", id: "cs_test_w9", status: "expired", payment_status: "unpaid", client_reference_id: "PW-W9", ...o } } });
+    assert.deepEqual(expiredPageFromStripeEvent(ev("checkout.session.expired", {})), { reference: "PW-W9", checkoutId: "cs_test_w9" });
+    assert.equal(expiredPageFromStripeEvent(ev("checkout.session.completed", {})), null, "completed: never");
+    assert.equal(expiredPageFromStripeEvent(ev("checkout.session.async_payment_failed", {})), null, "async failure: not this path");
+    assert.equal(expiredPageFromStripeEvent(ev("checkout.session.expired", { payment_status: "paid" })), null, "paid: never");
+    assert.equal(expiredPageFromStripeEvent(ev("checkout.session.expired", { payment_status: "no_payment_required" })), null);
+    assert.equal(expiredPageFromStripeEvent(ev("checkout.session.expired", { status: "open" })), null, "still open: never");
+    assert.equal(expiredPageFromStripeEvent(ev("checkout.session.expired", { status: "complete" })), null);
+    assert.equal(expiredPageFromStripeEvent(ev("checkout.session.expired", { client_reference_id: null })), null, "no reference: nothing");
+    assert.equal(expiredPageFromStripeEvent(ev("checkout.session.expired", { id: "not-a-session" })), null, "not a session id: nothing");
+    assert.equal(expiredPageFromStripeEvent({ type: "checkout.session.expired", data: { object: { object: "payment_intent", id: "cs_test_x", status: "expired", payment_status: "unpaid", client_reference_id: "X" } } }), null);
+    ok("W9. only a session Stripe reports expired AND unpaid, with its reference, lets its holds go");
   }
 
   console.log(`\nAll ${passed} payment-window checks passed. Fictional bookings; no network.`);
