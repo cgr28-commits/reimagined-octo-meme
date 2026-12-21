@@ -64,7 +64,10 @@ const PROTECTED: Array<[string, string]> = [
   // Owner approval 19 Dec 2026 (#1260): the line goes live, and its choice also travels inside the booking
   // (one ...reviewNoticeFields() in buildConfirmedBookingDetails, one import) so a "No thanks" cannot be
   // lost. No tracking, attribution, conversion, pricing, payment or golf changes.
-  ["src/components/QuoteCard.tsx", "d83b976e7f6fecf24ef4c1af2819f713077cae7aee62549977695d6542a087be"],
+  // Owner approval 21 Dec 2026 (#1290, private transfer wording C1): the instant price label becomes
+  // PRIVATE_TRANSFER_PRICE_LABEL and one privateTransferNote prop is passed to QuoteResultShowcase (one import).
+  // Wording only. No tracking, attribution, conversion, pricing, payment or golf changes.
+  ["src/components/QuoteCard.tsx", "4624932a37d3758daa420b65aa345d45eff423550a35e83c326a216b0a2171a9"],
   // Email migration stage 3 (owner order, 8 Dec 2026: branded paid confirmations): one routing hook
   // around the existing customer confirmation send, plus two imports. No tracking, pricing,
   // payment or Ads code changed; scripts/check-paid-confirmation.ts asserts the hook.

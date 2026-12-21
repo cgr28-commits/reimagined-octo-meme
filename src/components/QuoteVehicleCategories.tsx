@@ -349,7 +349,7 @@ export default function QuoteVehicleCategories({
                     </span>
                   ) : fits && desktopPrices[option.vehicle] ? (
                     <span className="hidden" data-vehicle-desktop-price>
-                      {desktopPrices[option.vehicle]}
+                      <span data-vehicle-price-amount>{desktopPrices[option.vehicle]}</span>
                       {/* C1: the chosen vehicle carries the private transfer label; the others keep the short one. */}
                       <small data-vehicle-price-label>{isSelected ? PRIVATE_TRANSFER_PRICE_LABEL : "fixed price"}</small>
                     </span>

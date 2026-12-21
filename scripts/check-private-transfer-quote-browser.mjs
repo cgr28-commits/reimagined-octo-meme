@@ -49,6 +49,10 @@ pricing.minibus = { ...pricing.minibus, publicEnabled: true };
 const token = 'b'.repeat(48);
 const browser = await browserType.launch(engine === 'chromium' ? { args: ['--no-sandbox'], ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}) } : {});
 const report = [];
+// BASELINE_REPORT: report.json from a run against the unchanged base build (EXPECT_PRIVATE_NOTE=0).
+const baseline = process.env.BASELINE_REPORT
+  ? Object.fromEntries(JSON.parse(await fs.readFile(process.env.BASELINE_REPORT, 'utf8')).map((r) => [r.name, r]))
+  : {};
 try {
   for (const sc of SCENARIOS) {
     const amountLabel = `£${sc.amount.toFixed(2)}`;
@@ -135,7 +139,8 @@ try {
         });
         const name2 = name;
         assert.equal(r.overflow, false, `${name2}: horizontal overflow`);
-        if (expectNote) assert.deepEqual(r.squeezed, [], `${name2}: a vehicle card's passenger line wraps`);
+        // No new wrapping compared with the unchanged base build (some lines already wrap on main with real fonts).
+        if (expectNote) assert.deepEqual(r.squeezed.filter((t) => !(baseline[name2]?.squeezed ?? []).includes(t)), [], `${name2}: a vehicle card's passenger line wraps that didn't before`);
         if (expectNote) {
           assert.equal(r.note, 'Your own vehicle. Your party only.', `${name2}: note`);
           assert.equal(r.noteLines, 1, `${name2}: note on one line`);

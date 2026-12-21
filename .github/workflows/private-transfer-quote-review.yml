@@ -42,6 +42,19 @@ jobs:
             sleep $((attempt * 5))
           done
           exit 1
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || 'main' }}
+          path: baseline
+      - name: Build unchanged base for comparison
+        working-directory: baseline
+        run: |
+          for attempt in 1 2 3; do
+            npm ci && npm run build && exit 0
+            echo "baseline build attempt ${attempt} failed; retrying..."
+            sleep $((attempt * 5))
+          done
+          exit 1
       - run: npm install --no-save --package-lock=false playwright@1.58.2
       - name: Reuse the test browsers downloaded by earlier runs
         uses: actions/cache@v4
@@ -53,7 +66,9 @@ jobs:
         run: |
           status=0
           for engine in chromium webkit; do
-            PLAYWRIGHT_BROWSER=$engine node --import tsx scripts/check-private-transfer-quote-browser.mjs out after || status=1
+            suffix=$([ "$engine" = chromium ] && echo "" || echo "-$engine")
+            EXPECT_PRIVATE_NOTE=0 PLAYWRIGHT_BROWSER=$engine node --import tsx scripts/check-private-transfer-quote-browser.mjs baseline/out before || status=1
+            BASELINE_REPORT="test-results/private-transfer-quote/before${suffix}/report.json" PLAYWRIGHT_BROWSER=$engine node --import tsx scripts/check-private-transfer-quote-browser.mjs out after || status=1
           done
           exit "$status"
       - uses: actions/upload-artifact@v4
