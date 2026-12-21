@@ -151,7 +151,9 @@ export function normalizeCorridorPilot(raw: unknown): CorridorPilotSettings {
   });
   return {
     enabled: r.enabled === true,
-    area: r.area === "belfast_dublin" ? "belfast_dublin" : "service",
+    // Settings saved before the area existed and already switched on stay on the corridor they were switched on for
+    // (independent review of #1299, finding 4); otherwise the whole service area.
+    area: r.area === "belfast_dublin" || r.area === "service" ? r.area : r.enabled === true ? "belfast_dublin" : "service",
     emergencyStop: r.emergencyStop === true,
     towns,
     extraCostsGbp: Math.round(num(r.extraCostsGbp, 0, 50, 0) * 100) / 100,
@@ -186,14 +188,40 @@ export type SjAreaEligibility =
  * applies. In "belfast_dublin" only the corridor rule above.
  */
 /**
- * An end confirmed to be in Northern Ireland: the Belfast area or its airports by position, or an address the website's
- * search marks as UK / a BT postcode / Northern Ireland. Unknown is never assumed to be Northern Ireland.
+ * Northern Ireland, drawn a little INSIDE its land border (independent review of #1299, finding 1): a point inside this
+ * outline is in Northern Ireland. Border towns on the line itself (e.g. Strabane, Crossmaglen, Castlederg) fall outside,
+ * so they never qualify on their own; that only ever withholds a fare. Checked against 24 Northern Ireland and 22
+ * Republic places near the border in the tests. Lat/lng pairs, clockwise from the north coast.
  */
-export function confirmedNorthernIrelandEnd(point: CorridorPoint, label: string | null | undefined): boolean {
+export const NI_INNER_OUTLINE: ReadonlyArray<readonly [number, number]> = [
+  [55.25, -6.1], [55.25, -6.55], [55.2, -6.85], [55.13, -6.95], [55.05, -7.25], [54.98, -7.4], [54.86, -7.42], [54.7, -7.52],
+  [54.58, -7.7], [54.47, -7.95], [54.33, -7.85], [54.23, -7.55], [54.24, -7.3], [54.38, -7.05], [54.33, -6.88], [54.26, -6.72],
+  [54.1, -6.62], [54.08, -6.45], [54.095, -6.3], [54.095, -6.2], [54.03, -6.1], [54.02, -5.98], [54.2, -5.8], [54.4, -5.45],
+  [54.7, -5.5], [55.0, -5.9],
+];
+
+export function insideNorthernIreland(point: CorridorPoint): boolean {
+  let inside = false;
+  const n = NI_INNER_OUTLINE.length;
+  for (let i = 0; i < n; i++) {
+    const [y1, x1] = NI_INNER_OUTLINE[i];
+    const [y2, x2] = NI_INNER_OUTLINE[(i + 1) % n];
+    if (y1 > point.lat !== y2 > point.lat) {
+      const x = x1 + ((point.lat - y1) * (x2 - x1)) / (y2 - y1);
+      if (point.lng < x) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/**
+ * An end confirmed to be in Northern Ireland, by its map position only: the Belfast area or its airports, or inside the
+ * outline above. Address text never decides it (a typed "BT1" on a Dublin street must not count). Unknown is never
+ * assumed to be Northern Ireland.
+ */
+export function confirmedNorthernIrelandEnd(point: CorridorPoint): boolean {
   if (corridorSideOf(point, { towns: [] })?.side === "north") return true;
-  const l = String(label ?? "").trim();
-  if (/\bBT\d{1,2}\b/i.test(l) || /\bNorthern Ireland\b/i.test(l)) return true;
-  return /(?:,\s*|\b)(UK|United Kingdom)\s*$/i.test(l) && point.lat > 54.0 && point.lat < 55.32 && point.lng < -5.42 && point.lng > -8.2;
+  return insideNorthernIreland(point);
 }
 
 export function offerAreaEligibility(
@@ -209,7 +237,8 @@ export function offerAreaEligibility(
   if (!finitePoint(from) || !finitePoint(to)) return { eligible: false, reason: "not_located", explanation: "the journey could not be placed on the map" };
   // At least one end must be confirmed in Northern Ireland: a journey wholly within the Republic is never offered (standing
   // licensing rule), and an end that can't be placed is never assumed to be in Northern Ireland.
-  if (!confirmedNorthernIrelandEnd(from, labels.from) && !confirmedNorthernIrelandEnd(to, labels.to)) {
+  void labels;
+  if (!confirmedNorthernIrelandEnd(from) && !confirmedNorthernIrelandEnd(to)) {
     return { eligible: false, reason: "no_ni_end", explanation: "neither end is confirmed in Northern Ireland" };
   }
   const label = (p: CorridorPoint) => corridorSideOf(p, { towns: [] })?.area ?? "service area";

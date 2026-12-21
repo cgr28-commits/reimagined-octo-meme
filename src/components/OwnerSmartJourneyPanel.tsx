@@ -2381,9 +2381,9 @@ export function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
         </div>
       ) : null}
       <p className={s.fieldHint} data-sj="pilot-stop-hint">
-        The emergency stop works everywhere at once. The pilot switch and the town switches are ordinary settings and can take up to a minute to reach everywhere.
+        The emergency stop works everywhere at once. The fares switch, the area choice and the town switches are ordinary settings and can take up to a minute to reach everywhere.
       </p>
-      {data?.coverage ? (
+      {(st?.area ?? "service") === "belfast_dublin" && data?.coverage ? (
         <div data-sj="pilot-coverage" style={{ marginTop: 12 }}>
           <p className={s.fieldHint} style={{ marginTop: 0 }}>
             <strong>Belfast side (always included):</strong> {data.coverage.belfastSide.join(", ")}.
@@ -2397,6 +2397,8 @@ export function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
           <p className={s.fieldHint} style={{ marginTop: 0 }}>{data.coverage.rules.join(" · ")}.</p>
         </div>
       ) : null}
+      {(st?.area ?? "service") === "belfast_dublin" ? (
+        <>
       <h4 className={s.fieldLabel} style={{ marginTop: 14 }}>Extra towns along the corridor</h4>
       <p className={s.fieldHint} style={{ marginTop: 0 }}>Off until you turn them on. Each switch only adds places; it never removes the areas above. A pilot journey always runs between the Belfast side and the Dublin side, never within one side.</p>
       {st?.towns.map((t) => (
@@ -2420,6 +2422,8 @@ export function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
           />
         </div>
       ))}
+        </>
+      ) : null}
       {report ? (
         <div data-sj="pilot-report" style={{ marginTop: 14 }}>
           <h4 className={s.fieldLabel}>This month (pickups from {report.from})</h4>

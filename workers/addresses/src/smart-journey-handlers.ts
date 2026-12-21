@@ -308,18 +308,39 @@ async function placeUnlocatedBookings(env: SmartJourneyEnv, commitments: SjCommi
       const route = await resolveProtectedQuoteRoute({ pickupAddress: pickup, dropoffAddress: dropoff, pickupPlaceId: null, dropoffPlaceId: null, googlePlacesApiKey: keys.GOOGLE_PLACES_API_KEY, getAddressApiKey: keys.GETADDRESS_API_KEY });
       return route?.pickup && route.dropoff ? { pickup: route.pickup, dropoff: route.dropoff } : null;
     });
-  for (const c of missing.slice(0, 20)) {
-    const key = await addressesKey(c.from.label, c.to.label);
-    let found = (await store.get(key, "json").catch(() => null)) as { pickup?: unknown; dropoff?: unknown } | null;
-    if (!found || !pointOk(found.pickup) || !pointOk(found.dropoff)) {
-      if (deps.cachedPlacesOnly) continue;
-      const looked = await Promise.race([locate(c.from.label, c.to.label).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), LOCATE_TIMEOUT_MS))]);
-      if (!looked || !pointOk(looked.pickup) || !pointOk(looked.dropoff)) continue;
-      found = looked;
-      await store.put(key, JSON.stringify({ pickup: looked.pickup, dropoff: looked.dropoff, at: new Date().toISOString() }), { expirationTtl: LOCATED_TTL_SECONDS }).catch(() => undefined);
-    }
-    const pickup = found.pickup as { lat: number; lng: number };
-    const dropoff = found.dropoff as { lat: number; lng: number };
+  // All at once, within one overall deadline (independent review of #1299, finding 3). A failed lookup is remembered for
+  // six hours, so a diary is never held up by the same address again and again.
+  const placed: Array<{ c: SjCommitment; pickup: { lat: number; lng: number }; dropoff: { lat: number; lng: number } }> = [];
+  let done = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<"late">((r) => {
+    timer = setTimeout(() => r("late"), LOCATE_TIMEOUT_MS);
+  });
+  await Promise.race([
+    deadline,
+    Promise.all(
+      missing.slice(0, 20).map(async (c) => {
+        const key = await addressesKey(c.from.label, c.to.label);
+        let found = (await store.get(key, "json").catch(() => null)) as { pickup?: unknown; dropoff?: unknown; failed?: boolean } | null;
+        if (found?.failed) return;
+        if (!found || !pointOk(found.pickup) || !pointOk(found.dropoff)) {
+          if (deps.cachedPlacesOnly) return;
+          const looked = await locate(c.from.label, c.to.label).catch(() => null);
+          if (!looked || !pointOk(looked.pickup) || !pointOk(looked.dropoff)) {
+            await store.put(key, JSON.stringify({ failed: true, at: new Date().toISOString() }), { expirationTtl: 6 * 3600 }).catch(() => undefined);
+            return;
+          }
+          found = looked;
+          await store.put(key, JSON.stringify({ pickup: looked.pickup, dropoff: looked.dropoff, at: new Date().toISOString() }), { expirationTtl: LOCATED_TTL_SECONDS }).catch(() => undefined);
+        }
+        if (!done) placed.push({ c, pickup: found.pickup as { lat: number; lng: number }, dropoff: found.dropoff as { lat: number; lng: number } });
+      }),
+    ),
+  ]);
+  if (timer) clearTimeout(timer);
+  // Only what was ready before the deadline is used; anything later is remembered for next time, never applied mid-build.
+  done = true;
+  for (const { c, pickup, dropoff } of placed) {
     if (!c.from.point) c.from.point = { lat: pickup.lat, lng: pickup.lng };
     if (!c.to.point) c.to.point = { lat: dropoff.lat, lng: dropoff.lng };
     (c as SjCommitment & { placedFromAddress?: boolean }).placedFromAddress = true;

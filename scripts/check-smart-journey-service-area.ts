@@ -8,7 +8,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
 import { attachCheckout, bookingChanged, confirmPaid, driverAssigned, reserveForCheckout } from "../workers/addresses/src/booking-reservations-wiring";
-import { normalizeCorridorPilot, DEFAULT_CORRIDOR_PILOT, offerAreaEligibility } from "../shared/smart-journey-corridor";
+import { normalizeCorridorPilot, DEFAULT_CORRIDOR_PILOT, offerAreaEligibility, insideNorthernIreland } from "../shared/smart-journey-corridor";
+import { SJ_LOCATED_PREFIX } from "../workers/addresses/src/smart-journey-handlers";
 import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { straightLineMiles, type SjRouteProvider } from "../shared/smart-journey-core";
 import { signQuoteReceipt, verifyQuoteReceipt, type QuoteReceiptClaims } from "../workers/addresses/src/quote-receipt";
@@ -156,6 +157,8 @@ async function main() {
     assert.equal(normalizeCorridorPilot({}).area, "service", "stored settings without an area mean the whole service area");
     assert.equal(normalizeCorridorPilot({ area: "belfast_dublin" }).area, "belfast_dublin");
     assert.equal(normalizeCorridorPilot({ area: "anywhere-else" }).area, "service", "an unknown value falls back to the service area");
+    assert.equal(normalizeCorridorPilot({ enabled: true }).area, "belfast_dublin", "settings saved ON before the area existed stay on the corridor they were switched on for");
+    assert.equal(normalizeCorridorPilot({ enabled: false }).area, "service");
     const { out } = await offerFor(P.cityHall, P.bfs, "13:45");
     assert.deepEqual([out.offer, out.reason], [null, "pilot_off"], "fares off: normal quote only");
     ok("A1. whole service area by default; nothing offered until the owner switches Smart Journey fares on");
@@ -185,6 +188,14 @@ async function main() {
     assert.ok(newry.out.offer, `Belfast → Newry on the empty drive gets a fare in the whole area (got ${newry.out.reason})`);
     const roi = await offerFor(P.dubCity, P.dub, "09:15", { transferAmountGbp: 60, journeyFareGbp: 60 });
     assert.deepEqual([roi.out.offer, roi.out.reason], [null, "outside_area:no_ni_end"], "a journey wholly within the Republic is never offered (licensing)");
+    // The outline: Northern Ireland places in, Republic places near the border out.
+    const ni: Array<[string, number, number]> = [["Belfast", 54.597, -5.93], ["Belfast International", 54.6575, -6.2158], ["Belfast City Airport", 54.618, -5.8725], ["Glengormley", 54.672, -5.959], ["Moira", 54.475, -6.232], ["Newry", 54.175, -6.34], ["Derry", 54.997, -7.31], ["Enniskillen", 54.345, -7.64], ["Armagh", 54.35, -6.653], ["Omagh", 54.6, -7.3], ["Ballycastle", 55.2, -6.24], ["Coleraine", 55.13, -6.67], ["Bangor", 54.66, -5.67], ["Kilkeel", 54.06, -6.0], ["Newcastle", 54.21, -5.89], ["Dungannon", 54.5, -6.77], ["Cookstown", 54.64, -6.74], ["Larne", 54.85, -5.82], ["Portrush", 55.2, -6.65], ["Warrenpoint", 54.1, -6.25], ["Portaferry", 54.38, -5.55], ["Donaghadee", 54.64, -5.54], ["Limavady", 55.05, -6.95]];
+    const roiPlaces: Array<[string, number, number]> = [["Dublin", 53.34, -6.25], ["Dublin Airport", 53.426, -6.25], ["Dundalk", 54.0, -6.4], ["Monaghan", 54.25, -6.97], ["Clones", 54.18, -7.23], ["Carrickmacross", 53.98, -6.72], ["Letterkenny", 54.95, -7.73], ["Lifford", 54.83, -7.48], ["Buncrana", 55.13, -7.45], ["Moville", 55.19, -7.04], ["Belturbet", 54.1, -7.45], ["Ballyshannon", 54.5, -8.19], ["Bundoran", 54.48, -8.28], ["Castleblayney", 54.12, -6.74], ["Omeath", 54.088, -6.26], ["Muff", 55.07, -7.27], ["Bridgend", 55.04, -7.39], ["Pettigo", 54.55, -7.83], ["Greencastle", 55.2, -6.99], ["Carlingford", 54.04, -6.19], ["Emyvale", 54.34, -6.96], ["Glaslough", 54.32, -6.89]];
+    assert.deepEqual(ni.filter(([, a, b]) => !insideNorthernIreland({ lat: a, lng: b })).map(([n]) => n), [], "Northern Ireland places are inside");
+    assert.deepEqual(roiPlaces.filter(([, a, b]) => insideNorthernIreland({ lat: a, lng: b })).map(([n]) => n), [], "Republic places are outside");
+    // Address text never decides it: a Dublin street typed with a BT postcode is still in Dublin (review of #1299, finding 1).
+    assert.equal(offerAreaEligibility({ lat: 53.3438, lng: -6.2546 }, { lat: 53.4264, lng: -6.2499 }, { area: "service", towns: [] }, { from: "Grafton St, Dublin BT1", to: "Dublin Airport, Northern Ireland, UK" }).eligible, false, "text can't make a Dublin journey Northern Irish");
+    assert.equal(offerAreaEligibility({ lat: 54.66, lng: -8.45 }, { lat: 54.95, lng: -7.73 }, { area: "service", towns: [] }, { from: "Killybegs, UK", to: "Letterkenny, UK" }).eligible, false, "nor a Donegal journey");
     // Even with "Ireland" missing from the address, and with only unknown ends: never assumed to be Northern Ireland.
     assert.equal(offerAreaEligibility({ lat: 53.35, lng: -6.26 }, { lat: 53.43, lng: -6.25 }, { area: "service", towns: [] }, { from: "Trinity College", to: "Dublin Airport" }).eligible, false);
     assert.equal(offerAreaEligibility({ lat: 54.18, lng: -6.34 }, { lat: 54.0, lng: -6.4 }, { area: "service", towns: [] }, { from: "Hill Street, Newry BT34 1AE, UK", to: "Dundalk, Co. Louth, Ireland" }).eligible, true, "a cross-border journey with a Northern Ireland end qualifies");
@@ -274,7 +285,34 @@ async function main() {
     assert.equal(lookups, 1, "remembered: no second lookup");
     assert.equal(again.skipped.length, 0, "the customer path now sees it too");
     assert.equal(nonSj(), before, "nothing but Smart Journey's own remembered positions is written: the booking record is untouched");
+    const sjKeysWritten = [...data2.keys()].filter((k) => k.startsWith("smart-journey:") && !k.startsWith("smart-journey:settings") && !k.startsWith("smart-journey:journeys"));
+    assert.ok(sjKeysWritten.every((k) => k.startsWith(SJ_LOCATED_PREFIX)), `only remembered positions are written (got ${sjKeysWritten.join(", ")})`);
     ok("A8. a booking saved without map positions is placed from its stored addresses (owner view), remembered for customer offers; the booking itself is never changed");
+  }
+
+  // ── A9. Fares switched off (no stop): an unpaid whole-area fare can't be paid; the customer path never looks addresses up ──
+  {
+    assert.equal((await pilot("POST", "/owner/smart-journey/pilot/stop", { resume: true }, "stop")).status, 200, "the stop from A6 is lifted deliberately");
+    const { rec, out } = await offerFor(P.cityHall, P.bfs, "13:45");
+    assert.ok(out.offer, `offered (got ${out.reason})`);
+    assert.equal((await pilot("POST", "/owner/smart-journey/pilot", { enabled: false })).status, 200);
+    const r = (await verifyQuoteReceipt(rec, SECRET, NOW.getTime())) as { ok: true; claims: QuoteReceiptClaims };
+    const d = await decideSmartJourneyCheckout(env as never, { token: out.offer!.token, receipt: r.claims, nowMs: NOW.getTime() + 60_000 });
+    assert.deepEqual([d.ok, !d.ok && d.reason], [false, "pilot_stopped"], "fares switched off: an unpaid fare can no longer be paid");
+    assert.equal((await pilot("POST", "/owner/smart-journey/pilot", { enabled: true })).status, 200);
+    const src = readFileSync("workers/addresses/src/smart-journey-offers.ts", "utf8");
+    assert.match(src, /buildOwnerDiary\(env, r\.outboundDate, r\.outboundDate, \{ \.\.\.deps, routes, cachedPlacesOnly: true,/, "customer offers use remembered positions only");
+    assert.match(src, /if \(built\.diary\.skipped\.some\(\(x\) => \/no map position\/\.test\(x\.reason\)\)\) return \{ offer: null, reason: "unplaced_booking" \}/, "no fare around a booking the diary can't place");
+    ok("A9. switching fares off stops unpaid whole-area fares; customer offers never look addresses up; no fare around an unplaced booking");
+  }
+
+  // ── A10. No fare around a booking the diary can't place (review of #1299, finding 2) ──────────────────────────────
+  {
+    await savePaidBookingRecord(kv as never, { paymentReference: "pi_test_unplaced", checkoutId: "cs_test_unplaced", amount: 50, currency: "GBP", status: "confirmed", tripDate: DAY, tripTime: "16:30",
+      pickupLabel: "Somewhere unplaceable, UK", dropoffLabel: "Belfast International Airport, Aldergrove BT29 4AB, UK", vehicle: "Standard Saloon (1–4 passengers)", routeDurationMinutes: 25, airportCode: "BFS", isFromAirport: false, customerName: "Fictional", customerEmail: "fictional@example.test" } as never);
+    const { out } = await offerFor(P.cityHall, P.bfs, "13:45");
+    assert.deepEqual([out.offer, out.reason], [null, "unplaced_booking"], "an unplaced booking that day: normal quote only");
+    ok("A10. a booking the diary can't place on the map stops fares that day (the drive to it can't be checked)");
   }
 
   console.log(`\nAll ${passed} whole-area Smart Journey checks passed. Fictional journeys; no network.`);

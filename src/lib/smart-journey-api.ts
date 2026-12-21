@@ -191,7 +191,7 @@ export type SjCorridorReport = {
   extraMiles: number;
   emptyMilesSaved: number;
   estimatedContributionGbp: number;
-  byDirection: Record<"southbound" | "northbound", { offers: number; displayed: number; accepted: number }>;
+  byDirection: Record<"southbound" | "northbound" | "local", { offers: number; displayed: number; accepted: number }>;
 };
 
 export const smartJourneyApi = {

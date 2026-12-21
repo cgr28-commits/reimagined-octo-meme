@@ -11,7 +11,7 @@
  * reservation ledger against the diary version the offer was made from, and the price is the
  * offer's, never the browser's.
  *
- * Off unless all of these hold: SMART_JOURNEY_OFFERS=1 on this Worker (production: unset), shared
+ * Off unless all of these hold: SMART_JOURNEY_OFFERS=1 on this Worker (production: only once Colin approves), shared
  * reservations enforced, Smart Journey switched on, and the owner's emergency switch on.
  * The emergency switch stops new offers and new Smart Journey payments only; confirmed bookings and
  * payments already in progress are untouched.
@@ -69,7 +69,7 @@ export type SjOffersEnv = SmartJourneyEnv &
     GETADDRESS_API_KEY?: string;
   };
 
-/** This Worker may make offers at all (production leaves SMART_JOURNEY_OFFERS unset). */
+/** This Worker may make offers at all (SMART_JOURNEY_OFFERS=1; production only once Colin approves). */
 export function offersAllowedHere(env: SjOffersEnv): boolean {
   return String(env.SMART_JOURNEY_OFFERS ?? "").trim() === "1" && reservationsMode(env) === "enforce";
 }
@@ -434,6 +434,10 @@ async function findSmartJourneyOfferInner(env: SjOffersEnv, quoteReceipt: unknow
     // The owner's journeys must come from the reservation ledger: on the copy (ledger slow) a discounted offer could
     // be made over a journey whose last change the copy doesn't have yet (independent review, 20 Dec 2026).
     if (!built.journeysFromLedger) return { offer: null, reason: "diary_unverified" };
+    // A booking the diary could not place on the map is still a real job: no fare is offered around it, because the
+    // drive to and from it can't be checked (independent review of #1299, finding 2). The owner's diary places such
+    // bookings from their addresses, after which fares can be offered again.
+    if (built.diary.skipped.some((x) => /no map position/.test(x.reason))) return { offer: null, reason: "unplaced_booking" };
     if (!fares) return { offer: null, reason: "pricing_unreadable" };
     if (fares.version !== r.pricingVersion) return { offer: null, reason: "pricing_version" };
     mark("match");
