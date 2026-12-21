@@ -1457,7 +1457,9 @@ async function main() {
       return { page, found, why };
     };
     const enforcedNormal = await priceTable();
+    const reportAsked = Date.now();
     const displayedBefore = (await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(0)}&to=${isoDate(340)}`, { owner: true })).json?.report?.offersDisplayed ?? 0;
+    record("Owner's fares report answers on staging's long history", "INFO", `${((Date.now() - reportAsked) / 1000).toFixed(1)} s`);
 
     try {
       const sj = await api("POST", "/owner/smart-journey/settings", { owner: true, body: { activated: true } });
