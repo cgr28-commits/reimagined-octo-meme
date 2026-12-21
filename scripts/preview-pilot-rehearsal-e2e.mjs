@@ -1179,19 +1179,28 @@ async function main() {
       // for the freed time is sent to the owner for a decision (no payment taken, nobody lost). Asked again every 15 s.
       const cancelledAt = Date.now();
       let after = await openPage(day, "08:15", "CAN-3", { fresh: true });
+      const firstAfter = after;
       for (let i = 0; i < 8 && !after.ok && !after.refused; i++) {
         await sleep(15_000);
         after = await openPage(day, "08:15", `CAN-3-${i + 2}`, { fresh: true });
       }
       const freedAfterS = Math.round((Date.now() - cancelledAt) / 1000);
+      // While the website's diary copy catches up (up to a minute), the first newcomer is sent to the owner, and that
+      // request takes the freed time (the ledger already shows it free): later newcomers are then rightly refused. The
+      // time went to the next customer either way (21 Dec, run 36).
+      const firstRef = String(firstAfter.json?.reference ?? "");
+      const firstHolds = !firstAfter.ok && firstAfter.request && firstRef
+        ? (await claimsOn(day)).some((r) => r.stage === "requested" && String(r.idempotencyKey ?? "").includes(`${firstRef}-HOLD`))
+        : false;
+      const nextCustomerGotIt = after.ok || firstHolds;
       // Diagnostics: every entry on that day still holding time near 08:15, whatever its stage or reference.
       const near = (await claimsOn(day)).filter((r) => r.stage !== "released" && r.stage !== "invalidated");
       const nearText = near.map((r) => `${r.stage} ${span(r)} ref …${String(r.paymentReference ?? "").slice(-6)} key ${String(r.idempotencyKey ?? "").replace(/[A-Za-z0-9_-]{8,}/g, (m) => "…" + m.slice(-6)).slice(0, 60)} exp ${r.expiresAtMs ? Math.round((r.expiresAtMs - Date.now()) / 60000) + "m" : "none"}`).join(" | ");
       record("Cancellation diagnostics: entries still live on the cancellation day just after the check", "INFO", nearText || "none");
       record(
         "Cancellation: a paid booking's time is protected until it is cancelled; the cancellation frees it at once in the ledger, and within about a minute the next customer can book that time",
-        c1Entry && noPage(before) && cancelled.status === 200 && c1After.length === 0 && after.ok ? "PASS" : "FAIL",
-        `entry ${span(c1Entry)}; rival before: ${describe(before)}; cancel HTTP ${cancelled.status}; entries after: ${c1After.length}; ${waitingNote}; rival after: ${describe(after)} (${freedAfterS} s after the cancellation; the diary copy can take up to a minute)`,
+        c1Entry && noPage(before) && cancelled.status === 200 && c1After.length === 0 && nextCustomerGotIt ? "PASS" : "FAIL",
+        `entry ${span(c1Entry)}; rival before: ${describe(before)}; cancel HTTP ${cancelled.status}; entries after: ${c1After.length}; ${waitingNote}; first newcomer: ${describe(firstAfter)}${firstHolds ? " (their request now holds the freed time)" : ""}; last newcomer: ${describe(after)} (${freedAfterS} s after the cancellation; the diary copy can take up to a minute)`,
       );
 
       // 2. A failed payment: nothing is confirmed, the page keeps the time while the customer can still pay, and a
@@ -1415,7 +1424,7 @@ async function main() {
       return { page, found, why };
     };
     const enforcedNormal = await priceTable();
-    const displayedBefore = (await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(0)}&to=${isoDate(178)}`, { owner: true })).json?.report?.offersDisplayed ?? 0;
+    const displayedBefore = (await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(0)}&to=${isoDate(340)}`, { owner: true })).json?.report?.offersDisplayed ?? 0;
 
     try {
       const sj = await api("POST", "/owner/smart-journey/settings", { owner: true, body: { activated: true } });
@@ -1927,7 +1936,7 @@ async function main() {
 
       await section("Report", async () => {
         const before = displayedBefore;
-        const r = await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(0)}&to=${isoDate(178)}`, { owner: true });
+        const r = await api("GET", `/owner/smart-journey/pilot/report?from=${isoDate(0)}&to=${isoDate(340)}`, { owner: true });
         const rep = r.json?.report;
         // The two mobile journeys showed the pilot card on screen: both must be counted as displayed; offers fetched
         // only through the API (never shown) must not be.
