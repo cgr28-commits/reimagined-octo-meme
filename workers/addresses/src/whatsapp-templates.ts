@@ -88,7 +88,45 @@ const SITE = "https://www.myairporttaxini.co.uk";
  * approves the branded one.
  */
 export const WHATSAPP_BRAND_HEADER_URL = `${SITE}/whatsapp/header.jpg`;
-export type WhatsAppTemplateId = WhatsAppTemplateName | `${WhatsAppTemplateName}_v2`;
+export type WhatsAppTemplateId = WhatsAppTemplateName | `${WhatsAppTemplateName}_v2` | typeof REVIEW_REQUEST_NO_TITLE_TEMPLATE;
+
+/**
+ * Google review request without Meta's automatic changes (owner request, 21 Dec 2026).
+ * Meta added a title above "Leave a review" taken from Google's page ("Update your browser to manage
+ * your Business Profile"). This copy has the same banner, words and button as mat_review_request_v2;
+ * it differs only in asking Meta not to add titles, headlines or other automatic changes. Kept out of
+ * the bulk definitions: only the owner's own submit action sends it to Meta. Until Meta approves it,
+ * mat_review_request_v2 goes exactly as before.
+ */
+export const REVIEW_REQUEST_NO_TITLE_TEMPLATE = "mat_review_request_v3" as const;
+/** "owner" (default): only the owner's mobile gets v3. "on": every customer (owner switch, after his test). */
+export const REVIEW_NO_TITLE_MODE_KEY = "whatsapp:review-template:mode";
+export const REVIEW_NO_TITLE_TESTED_KEY = "whatsapp:review-template:tested";
+
+function ownerMobileDigits(env: WhatsAppTemplateEnv): string {
+  const digits = (env.OWNER_APPROVAL_WHATSAPP ?? "").replace(/\D/g, "").replace(/^00/, "").replace(/^0(?=7)/, "44");
+  return /^[1-9]\d{9,14}$/.test(digits) ? digits : "";
+}
+
+async function reviewNoTitleAllowedFor(env: WhatsAppTemplateEnv, to: string): Promise<boolean> {
+  const mode = await env.TRACKING_STORE?.get(REVIEW_NO_TITLE_MODE_KEY).catch(() => null);
+  if (mode === "on") return true;
+  const owner = ownerMobileDigits(env);
+  return Boolean(owner) && to === owner;
+}
+const NO_AUTOMATIC_CHANGES = {
+  creative_features_spec: Object.fromEntries(
+    [
+      "image_touchups",
+      "add_text_overlay",
+      "auto_promotion_tag",
+      "text_extraction_for_headline",
+      "text_extraction_for_tap_target",
+      "product_extensions",
+      "text_formatting_optimization",
+    ].map((feature) => [feature, { enroll_status: "OPT_OUT" }]),
+  ),
+};
 const UNBRANDED_TEMPLATES: ReadonlySet<WhatsAppTemplateName> = new Set(["mat_owner_booking_approval"]);
 
 export function brandedTemplateName(name: WhatsAppTemplateName): `${WhatsAppTemplateName}_v2` {
@@ -128,7 +166,15 @@ type TemplateDefinition = {
   name: WhatsAppTemplateId;
   category: "UTILITY" | "MARKETING";
   components: Array<Record<string, unknown>>;
+  /** Meta's automatic creative changes (Marketing templates): sent with the submission when set. */
+  degrees_of_freedom_spec?: Record<string, unknown>;
 };
+
+/** Exactly what would be submitted for mat_review_request_v3: the branded v2 copy, no automatic changes. */
+export function reviewRequestNoTitleDefinition(reviewUrl: string = DEFAULT_GOOGLE_REVIEW_URL): TemplateDefinition {
+  const plain = whatsAppTemplateDefinitions(reviewUrl).find((d) => d.name === "mat_review_request")!;
+  return { ...brandedTemplateDefinition(plain), name: REVIEW_REQUEST_NO_TITLE_TEMPLATE, degrees_of_freedom_spec: NO_AUTOMATIC_CHANGES };
+}
 
 /** Exactly what is submitted to Meta. Keep wording in sync with the senders below. */
 export function whatsAppTemplateDefinitions(reviewUrl: string = DEFAULT_GOOGLE_REVIEW_URL): TemplateDefinition[] {
@@ -780,6 +826,14 @@ async function sendTemplate(
   if (!resolveWhatsAppProvider(env)) return { sent: false, reason: "disabled_or_not_approved" };
   // The branded copy (logo banner) once Meta has approved it; until then the plain template.
   const branded = !UNBRANDED_TEMPLATES.has(input.name) && (await templateApproved(env, brandedTemplateName(input.name), fetchImpl));
+  // Review request: the copy without Meta's automatic title, once approved (same banner, words, button).
+  // Owner check first (21 Dec 2026): only the owner's own mobile gets it until he switches customers over.
+  const noTitle =
+    input.name === "mat_review_request" &&
+    branded &&
+    (await reviewNoTitleAllowedFor(env, to)) &&
+    (await templateApproved(env, REVIEW_REQUEST_NO_TITLE_TEMPLATE, fetchImpl));
+  const brandedName: WhatsAppTemplateId = noTitle ? REVIEW_REQUEST_NO_TITLE_TEMPLATE : brandedTemplateName(input.name);
   if (!branded && !(await templateApproved(env, input.name, fetchImpl))) return { sent: false, reason: "disabled_or_not_approved" };
 
   const markerKey = `whatsapp:tpl:${input.name}:${input.jobKey}`;
@@ -854,7 +908,7 @@ async function sendTemplate(
     env,
     to,
     branded
-      ? buildTemplatePayload(brandedTemplateName(input.name), input.bodyParams, input.urlButtonParam, WHATSAPP_BRAND_HEADER_URL)
+      ? buildTemplatePayload(brandedName, input.bodyParams, input.urlButtonParam, WHATSAPP_BRAND_HEADER_URL)
       : buildTemplatePayload(input.name, input.bodyParams, input.urlButtonParam),
     fetchImpl,
   );
@@ -898,6 +952,7 @@ export async function submitTemplateDefinition(
     category: def.category,
     language: WHATSAPP_TEMPLATE_LANGUAGE,
     components: def.components,
+    ...(def.degrees_of_freedom_spec ? { degrees_of_freedom_spec: def.degrees_of_freedom_spec } : {}),
   });
   if (provider === "360dialog") {
     const apiKey = env.D360_API_KEY!.trim();
@@ -1493,4 +1548,61 @@ export function sendCallFollowUpWhatsApp(
       fetchImpl,
     ),
   );
+}
+
+/**
+ * Owner-only: mat_review_request_v3 (the review request without Meta's automatic title).
+ * GET: what is prepared and where it stands. Submit: only with the owner's confirmation, once;
+ * if WhatsApp already has it, nothing is sent again. Submitting sends no message to anyone.
+ */
+export async function reviewRequestNoTitleState(env: WhatsAppTemplateEnv, fetchImpl: typeof fetch = fetch) {
+  const statuses = resolveWhatsAppProvider(env) ? await getTemplateStatuses(env, { refresh: true, fetchImpl }) : null;
+  const def = reviewRequestNoTitleDefinition(env.GOOGLE_REVIEW_URL?.trim() || DEFAULT_GOOGLE_REVIEW_URL);
+  return {
+    connected: Boolean(resolveWhatsAppProvider(env)),
+    current: statuses?.mat_review_request_v2 ?? "unknown",
+    prepared: statuses?.[REVIEW_REQUEST_NO_TITLE_TEMPLATE] ?? "not_submitted",
+    customers: (await env.TRACKING_STORE?.get(REVIEW_NO_TITLE_MODE_KEY).catch(() => null)) === "on" ? "on" : "owner only",
+    ownerTested: (await env.TRACKING_STORE?.get(REVIEW_NO_TITLE_TESTED_KEY).catch(() => null)) ?? null,
+    definition: def,
+  };
+}
+
+export async function submitReviewRequestNoTitle(env: WhatsAppTemplateEnv, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; status: string; detail: string }> {
+  const provider = resolveWhatsAppProvider(env);
+  if (!provider) return { ok: false, status: "whatsapp_not_configured", detail: "The business WhatsApp is not connected. Nothing was sent to Meta." };
+  const before = await getTemplateStatuses(env, { refresh: true, fetchImpl });
+  if (before === null) return { ok: false, status: "unknown", detail: "Could not read the template list from WhatsApp. Nothing was sent to Meta." };
+  const held = before[REVIEW_REQUEST_NO_TITLE_TEMPLATE];
+  if (held) return { ok: true, status: held, detail: "Already with Meta. Nothing was sent again." };
+  const result = await submitTemplateDefinition(env, provider, reviewRequestNoTitleDefinition(env.GOOGLE_REVIEW_URL?.trim() || DEFAULT_GOOGLE_REVIEW_URL), fetchImpl);
+  const after = await getTemplateStatuses(env, { refresh: true, fetchImpl });
+  const detail = result.ok ? "Sent to Meta for approval." : `Meta did not accept it. ${result.detail.replace(/\+?\d[\d\s]{8,}/g, "[number]").slice(0, 300)}`;
+  return { ok: result.ok, status: after?.[REVIEW_REQUEST_NO_TITLE_TEMPLATE] ?? (result.ok ? "pending" : "not_submitted"), detail };
+}
+
+/** Owner test: v3 to the owner's own mobile only, made-up name and date. Needs Meta's approval first. */
+export async function testReviewRequestNoTitle(env: WhatsAppTemplateEnv, fetchImpl: typeof fetch = fetch): Promise<{ ok: boolean; detail: string }> {
+  const owner = ownerMobileDigits(env);
+  if (!owner) return { ok: false, detail: "Your verified owner mobile isn't set on the server." };
+  if (!resolveWhatsAppProvider(env)) return { ok: false, detail: "WhatsApp isn't connected." };
+  const fresh = await getTemplateStatuses(env, { refresh: true, fetchImpl });
+  if (fresh?.[REVIEW_REQUEST_NO_TITLE_TEMPLATE] !== "approved") return { ok: false, detail: "Meta hasn't approved the new review message yet, so nothing was sent." };
+  const result = await postWhatsAppMessage(env, owner, buildTemplatePayload(REVIEW_REQUEST_NO_TITLE_TEMPLATE, ["Sam", "Sat 31 Oct"], undefined, WHATSAPP_BRAND_HEADER_URL), fetchImpl);
+  if (!result.sent) return { ok: false, detail: `WhatsApp didn't accept the test: ${result.error ?? "no answer"}` };
+  await env.TRACKING_STORE?.put(REVIEW_NO_TITLE_TESTED_KEY, new Date().toISOString());
+  return { ok: true, detail: "Test sent to your own phone (made-up name and date)." };
+}
+
+/** Owner switch: customers get v3 only after his own test has gone; switching back is always allowed. */
+export async function setReviewRequestNoTitleForCustomers(env: WhatsAppTemplateEnv, on: boolean): Promise<{ ok: boolean; detail: string }> {
+  const store = env.TRACKING_STORE;
+  if (!store) return { ok: false, detail: "Storage not available." };
+  if (!on) {
+    await store.delete(REVIEW_NO_TITLE_MODE_KEY);
+    return { ok: true, detail: "Customers get the current review message again; the new one goes to your phone only." };
+  }
+  if (!(await store.get(REVIEW_NO_TITLE_TESTED_KEY))) return { ok: false, detail: "Send yourself the test first." };
+  await store.put(REVIEW_NO_TITLE_MODE_KEY, "on");
+  return { ok: true, detail: "Customers now get the new review message." };
 }
