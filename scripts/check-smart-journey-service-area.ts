@@ -189,8 +189,8 @@ async function main() {
     const roi = await offerFor(P.dubCity, P.dub, "09:15", { transferAmountGbp: 60, journeyFareGbp: 60 });
     assert.deepEqual([roi.out.offer, roi.out.reason], [null, "outside_area:no_ni_end"], "a journey wholly within the Republic is never offered (licensing)");
     // The outline: Northern Ireland places in, Republic places near the border out.
-    const ni: Array<[string, number, number]> = [["Belfast", 54.597, -5.93], ["Belfast International", 54.6575, -6.2158], ["Belfast City Airport", 54.618, -5.8725], ["Glengormley", 54.672, -5.959], ["Moira", 54.475, -6.232], ["Newry", 54.175, -6.34], ["Derry", 54.997, -7.31], ["Enniskillen", 54.345, -7.64], ["Armagh", 54.35, -6.653], ["Omagh", 54.6, -7.3], ["Ballycastle", 55.2, -6.24], ["Coleraine", 55.13, -6.67], ["Bangor", 54.66, -5.67], ["Kilkeel", 54.06, -6.0], ["Newcastle", 54.21, -5.89], ["Dungannon", 54.5, -6.77], ["Cookstown", 54.64, -6.74], ["Larne", 54.85, -5.82], ["Portrush", 55.2, -6.65], ["Warrenpoint", 54.1, -6.25], ["Portaferry", 54.38, -5.55], ["Donaghadee", 54.64, -5.54], ["Limavady", 55.05, -6.95]];
-    const roiPlaces: Array<[string, number, number]> = [["Dublin", 53.34, -6.25], ["Dublin Airport", 53.426, -6.25], ["Dundalk", 54.0, -6.4], ["Monaghan", 54.25, -6.97], ["Clones", 54.18, -7.23], ["Carrickmacross", 53.98, -6.72], ["Letterkenny", 54.95, -7.73], ["Lifford", 54.83, -7.48], ["Buncrana", 55.13, -7.45], ["Moville", 55.19, -7.04], ["Belturbet", 54.1, -7.45], ["Ballyshannon", 54.5, -8.19], ["Bundoran", 54.48, -8.28], ["Castleblayney", 54.12, -6.74], ["Omeath", 54.088, -6.26], ["Muff", 55.07, -7.27], ["Bridgend", 55.04, -7.39], ["Pettigo", 54.55, -7.83], ["Greencastle", 55.2, -6.99], ["Carlingford", 54.04, -6.19], ["Emyvale", 54.34, -6.96], ["Glaslough", 54.32, -6.89]];
+    const ni: Array<[string, number, number]> = [["Belfast", 54.597, -5.93], ["Belfast International", 54.6575, -6.2158], ["Belfast City Airport", 54.618, -5.8725], ["Glengormley", 54.672, -5.959], ["Moira", 54.475, -6.232], ["Newry", 54.175, -6.34], ["Derry", 54.997, -7.31], ["Enniskillen", 54.345, -7.64], ["Armagh", 54.35, -6.653], ["Omagh", 54.6, -7.3], ["Ballycastle", 55.2, -6.24], ["Coleraine", 55.13, -6.67], ["Bangor", 54.66, -5.67], ["Kilkeel", 54.06, -6.0], ["Newcastle", 54.21, -5.89], ["Dungannon", 54.5, -6.77], ["Cookstown", 54.64, -6.74], ["Larne", 54.85, -5.82], ["Portrush", 55.2, -6.65], ["Portaferry", 54.38, -5.55], ["Donaghadee", 54.64, -5.54], ["Limavady", 55.05, -6.95]];
+    const roiPlaces: Array<[string, number, number]> = [["Dublin", 53.34, -6.25], ["Dublin Airport", 53.426, -6.25], ["Dundalk", 54.0, -6.4], ["Monaghan", 54.25, -6.97], ["Clones", 54.18, -7.23], ["Carrickmacross", 53.98, -6.72], ["Letterkenny", 54.95, -7.73], ["Lifford", 54.83, -7.48], ["Buncrana", 55.13, -7.45], ["Moville", 55.19, -7.04], ["Belturbet", 54.1, -7.45], ["Ballyshannon", 54.5, -8.19], ["Bundoran", 54.48, -8.28], ["Castleblayney", 54.12, -6.74], ["Omeath", 54.088, -6.26], ["Muff", 55.07, -7.27], ["Bridgend", 55.04, -7.39], ["Pettigo", 54.55, -7.83], ["Greencastle", 55.2, -6.99], ["Carlingford", 54.04, -6.19], ["Emyvale", 54.34, -6.96], ["Glaslough", 54.32, -6.89], ["Mullan, Co. Monaghan (re-review)", 54.3644, -6.9217], ["north of Emyvale", 54.4, -6.99], ["Louth shore north of Omeath", 54.1, -6.28]];
     assert.deepEqual(ni.filter(([, a, b]) => !insideNorthernIreland({ lat: a, lng: b })).map(([n]) => n), [], "Northern Ireland places are inside");
     assert.deepEqual(roiPlaces.filter(([, a, b]) => insideNorthernIreland({ lat: a, lng: b })).map(([n]) => n), [], "Republic places are outside");
     // Address text never decides it: a Dublin street typed with a BT postcode is still in Dublin (review of #1299, finding 1).
@@ -313,6 +313,68 @@ async function main() {
     const { out } = await offerFor(P.cityHall, P.bfs, "13:45");
     assert.deepEqual([out.offer, out.reason], [null, "unplaced_booking"], "an unplaced booking that day: normal quote only");
     ok("A10. a booking the diary can't place on the map stops fares that day (the drive to it can't be checked)");
+  }
+
+  // ── A11. Address lookups: one deadline, nothing applied late, failures remembered (re-review of #1299, 4d) ──────────
+  {
+    const mk = () => {
+      const { ns: n3 } = fakeNamespace();
+      const { kv: k3 } = fakeKv();
+      return { ...env, BOOKING_RESERVATIONS: n3, TRACKING_STORE: k3 };
+    };
+    const book = async (e: { TRACKING_STORE: KVNamespace }, ref: string, pickup: string) =>
+      savePaidBookingRecord(e.TRACKING_STORE as never, { paymentReference: ref, checkoutId: `cs_${ref}`, amount: 50, currency: "GBP", status: "confirmed", tripDate: DAY, tripTime: "13:45",
+        pickupLabel: pickup, dropoffLabel: "Belfast International Airport, Aldergrove BT29 4AB, UK", vehicle: "Standard Saloon (1–4 passengers)", routeDurationMinutes: 25, airportCode: "BFS", isFromAirport: false, customerName: "Fictional", customerEmail: "fictional@example.test" } as never);
+    const diaryWith = (e: unknown, locateAddresses: unknown) =>
+      handleOwnerSmartJourney(new Request(`https://w.invalid/owner/smart-journey/diary?from=${DAY}&to=${DAY}`, { headers: { "X-Owner-Key": OWNER_KEY } }), e as never, { routes: roads, now: () => NOW, locateAddresses } as never);
+    // Slow: beyond the 4 s deadline, nothing is applied to this build; the result is remembered for the next one.
+    {
+      const e = mk();
+      await book(e, "pi_test_slow", "Slow Lane, Moira BT67 0AA, UK");
+      let calls = 0;
+      const slow = async () => {
+        calls++;
+        await new Promise((r) => setTimeout(r, 4_600));
+        return { pickup: { lat: 54.4752, lng: -6.2319 }, dropoff: { lat: 54.6575, lng: -6.2158 } };
+      };
+      const t0 = Date.now();
+      const first = (await diaryWith(e, slow)).body as { skipped: unknown[] };
+      assert.ok(Date.now() - t0 < 4_500, "the diary never waits past the deadline");
+      assert.equal(first.skipped.length, 1, "a late answer is not applied to this build");
+      await new Promise((r) => setTimeout(r, 800));
+      const second = (await diaryWith(e, slow)).body as { skipped: unknown[] };
+      assert.equal(second.skipped.length, 0, "the late answer was remembered and is used next time");
+      assert.equal(calls, 1, "no second lookup");
+    }
+    // Not found: remembered (no repeat lookups); an error: remembered briefly; one bad address never loses the others.
+    {
+      const e = mk();
+      await book(e, "pi_test_nf", "Nowhere Road, BT99 9ZZ, UK");
+      await book(e, "pi_test_ok", "Glebe Gardens, Moira BT67 0FE, UK");
+      let calls = 0;
+      const mixed = async (pickup: string) => {
+        calls++;
+        if (pickup.startsWith("Nowhere")) return null;
+        return { pickup: { lat: 54.4752, lng: -6.2319 }, dropoff: { lat: 54.6575, lng: -6.2158 } };
+      };
+      const one = (await diaryWith(e, mixed)).body as { skipped: unknown[] };
+      assert.equal(one.skipped.length, 1, "the placeable booking is placed; the other stays skipped");
+      await diaryWith(e, mixed);
+      assert.equal(calls, 2, "a 'not found' address isn't looked up again on every diary");
+      const e2 = mk();
+      await book(e2, "pi_test_err", "Error Street, BT1 1AA, UK");
+      let errCalls = 0;
+      await diaryWith(e2, async () => {
+        errCalls++;
+        throw new Error("quota");
+      });
+      await diaryWith(e2, async () => {
+        errCalls++;
+        throw new Error("quota");
+      });
+      assert.equal(errCalls, 1, "an error is remembered too (for 15 minutes), so it isn't retried on every diary");
+    }
+    ok("A11. address lookups: one 4 s deadline, late answers remembered not applied, 'not found' and errors remembered, one bad address never loses the others");
   }
 
   console.log(`\nAll ${passed} whole-area Smart Journey checks passed. Fictional journeys; no network.`);

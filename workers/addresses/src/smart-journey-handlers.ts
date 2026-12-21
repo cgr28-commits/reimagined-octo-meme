@@ -320,20 +320,31 @@ async function placeUnlocatedBookings(env: SmartJourneyEnv, commitments: SjCommi
     deadline,
     Promise.all(
       missing.slice(0, 20).map(async (c) => {
+        // One address failing never discards the others (independent re-review of #1299, 4a).
+        try {
         const key = await addressesKey(c.from.label, c.to.label);
         let found = (await store.get(key, "json").catch(() => null)) as { pickup?: unknown; dropoff?: unknown; failed?: boolean } | null;
         if (found?.failed) return;
         if (!found || !pointOk(found.pickup) || !pointOk(found.dropoff)) {
           if (deps.cachedPlacesOnly) return;
-          const looked = await locate(c.from.label, c.to.label).catch(() => null);
+          let errored = false;
+          const looked = await locate(c.from.label, c.to.label).catch(() => {
+            errored = true;
+            return null;
+          });
           if (!looked || !pointOk(looked.pickup) || !pointOk(looked.dropoff)) {
-            await store.put(key, JSON.stringify({ failed: true, at: new Date().toISOString() }), { expirationTtl: 6 * 3600 }).catch(() => undefined);
+            // A definite "not found" is remembered for 6 hours; a lookup error (outage, quota) only for 15 minutes, so a
+            // short outage never blocks a day's fares for long (independent re-review of #1299, 4b).
+            await store.put(key, JSON.stringify({ failed: true, at: new Date().toISOString() }), { expirationTtl: errored ? 15 * 60 : 6 * 3600 }).catch(() => undefined);
             return;
           }
           found = looked;
           await store.put(key, JSON.stringify({ pickup: looked.pickup, dropoff: looked.dropoff, at: new Date().toISOString() }), { expirationTtl: LOCATED_TTL_SECONDS }).catch(() => undefined);
         }
         if (!done) placed.push({ c, pickup: found.pickup as { lat: number; lng: number }, dropoff: found.dropoff as { lat: number; lng: number } });
+        } catch {
+          return;
+        }
       }),
     ),
   ]);

@@ -190,13 +190,14 @@ export type SjAreaEligibility =
 /**
  * Northern Ireland, drawn a little INSIDE its land border (independent review of #1299, finding 1): a point inside this
  * outline is in Northern Ireland. Border towns on the line itself (e.g. Strabane, Crossmaglen, Castlederg) fall outside,
- * so they never qualify on their own; that only ever withholds a fare. Checked against 24 Northern Ireland and 22
+ * so they never qualify on their own; that only ever withholds a fare. The Monaghan salient and Narrow Water edges were
+ * pulled in after the independent re-review (Mullan, Co. Monaghan, had been inside). Checked against Northern Ireland and
  * Republic places near the border in the tests. Lat/lng pairs, clockwise from the north coast.
  */
 export const NI_INNER_OUTLINE: ReadonlyArray<readonly [number, number]> = [
   [55.25, -6.1], [55.25, -6.55], [55.2, -6.85], [55.13, -6.95], [55.05, -7.25], [54.98, -7.4], [54.86, -7.42], [54.7, -7.52],
-  [54.58, -7.7], [54.47, -7.95], [54.33, -7.85], [54.23, -7.55], [54.24, -7.3], [54.38, -7.05], [54.33, -6.88], [54.26, -6.72],
-  [54.1, -6.62], [54.08, -6.45], [54.095, -6.3], [54.095, -6.2], [54.03, -6.1], [54.02, -5.98], [54.2, -5.8], [54.4, -5.45],
+  [54.58, -7.7], [54.47, -7.95], [54.33, -7.85], [54.23, -7.55], [54.24, -7.3], [54.44, -7.02], [54.41, -6.92], [54.26, -6.72],
+  [54.1, -6.62], [54.08, -6.45], [54.12, -6.33], [54.105, -6.24], [54.03, -6.1], [54.02, -5.98], [54.2, -5.8], [54.4, -5.45],
   [54.7, -5.5], [55.0, -5.9],
 ];
 
