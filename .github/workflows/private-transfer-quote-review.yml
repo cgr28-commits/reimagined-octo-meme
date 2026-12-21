@@ -1,0 +1,64 @@
+name: Private transfer quote wording review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'src/components/QuoteVehicleCategories.tsx'
+      - 'src/components/QuoteResultShowcase.tsx'
+      - 'src/lib/private-transfer-copy.ts'
+      - 'shared/event-fare-share.ts'
+      - 'scripts/check-private-transfer-*'
+      - '.github/workflows/private-transfer-quote-review.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    timeout-minutes: 40
+    env:
+      NEXT_PUBLIC_ADDRESSES_API_URL: http://localhost:8787/addresses
+      NEXT_PUBLIC_BOOKINGS_API_URL: http://localhost:8787/bookings
+      GITHUB_PAGES: 'true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Wording checks
+        run: npx tsx scripts/check-private-transfer-copy.ts
+      - name: Build Next.js app
+        run: |
+          for attempt in 1 2 3; do
+            npm run build && exit 0
+            echo "build attempt ${attempt} failed; retrying..."
+            sleep $((attempt * 5))
+          done
+          exit 1
+      - run: npm install --no-save --package-lock=false playwright@1.58.2
+      - name: Reuse the test browsers downloaded by earlier runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-ms-playwright-${{ github.workflow }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install --with-deps chromium webkit
+      - name: Quote results at 320/375/390/430/820/1440 in Chromium and WebKit
+        run: |
+          status=0
+          for engine in chromium webkit; do
+            PLAYWRIGHT_BROWSER=$engine node --import tsx scripts/check-private-transfer-quote-browser.mjs out after || status=1
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: private-transfer-quote-review
+          path: test-results/private-transfer-quote/
+          if-no-files-found: warn
