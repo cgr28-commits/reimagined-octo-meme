@@ -1,5 +1,6 @@
 "use client";
 
+import { PRIVATE_TRANSFER_NOTE, PRIVATE_TRANSFER_PRICE_LABEL } from "@/lib/private-transfer-copy";
 import { DRIVER_UPDATES_CONFIDENCE_LINE } from "@/components/DriverUpdatesBenefits";
 import type { ReactNode } from "react";
 import { LockKeyhole, ShieldCheck, Star, MessageCircle, PlaneLanding, PlaneTakeoff, UserCheck, Route, Clock } from "lucide-react";
@@ -349,6 +350,8 @@ export default function QuoteVehicleCategories({
                   ) : fits && desktopPrices[option.vehicle] ? (
                     <span className="hidden" data-vehicle-desktop-price>
                       {desktopPrices[option.vehicle]}
+                      {/* C1: the chosen vehicle carries the private transfer label; the others keep the short one. */}
+                      <small data-vehicle-price-label>{isSelected ? PRIVATE_TRANSFER_PRICE_LABEL : "fixed price"}</small>
                     </span>
                   ) : null}
                   {fits ? (
@@ -387,6 +390,11 @@ export default function QuoteVehicleCategories({
                     {VEHICLE_NOT_SUITABLE_CARD_MESSAGE}
                   </span>
                 )}
+                {/* C1 (owner, 21 Dec 2026): phones and tablets only, on the chosen vehicle with an instant price.
+                    Desktop shows the same line under the fare in the journey panel. */}
+                {isSelected && desktopPrices[option.vehicle] && !requestQuoteVehicles.includes(option.vehicle) ? (
+                  <span data-vehicle-private-note>{PRIVATE_TRANSFER_NOTE}</span>
+                ) : null}
               </button>
               {isSelected && selectedFooter ? (
                 <div data-vehicle-selected-footer>{selectedFooter}</div>

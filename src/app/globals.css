@@ -3888,7 +3888,11 @@ body:has(.cookie-consent-banner--modal) {
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-option-copy] > span.flex:has(svg) svg { width: 1rem; height: 1rem; }
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-desktop-price] { display: flex !important; flex-direction: column; align-items: flex-end; line-height: 1.05; }
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-desktop-price]::after {
-    content: "fixed price"; margin-top: 0.2rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0; color: var(--u-muted);
+    content: none;
+  }
+  /* C1 (owner, 21 Dec 2026): the label is real text now ("Fixed private transfer price"), styled like the old "fixed price". */
+  :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-desktop-price] > [data-vehicle-price-label] {
+    margin-top: 0.2rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0; color: var(--u-muted);
   }
   :is(.homepage-hero, [data-hub-quote]) #quote-results-summary [data-quote-vehicle-categories] [data-vehicle-desktop-request] {
     display: block; grid-column: 3; font-size: 0.95rem; font-weight: 800; color: #1f4f86; white-space: nowrap;
@@ -5929,7 +5933,7 @@ mark[data-suggestion-match] { background: none; color: inherit; }
   html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-option-copy] > span:not([data-vehicle-name]):not([data-vehicle-desktop-desc]) { font-size: .78rem !important; font-weight: 600 !important; color: #1c2d49 !important; }
   html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-on-request] { display: none !important; }
   html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-desktop-price] { display: flex !important; flex-direction: column; align-items: flex-end; font-size: 1.4rem; font-weight: 800; color: #071c38; line-height: 1.1; }
-  html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-desktop-price]::after { content: "fixed price"; font-size: .72rem; font-weight: 600; color: var(--d2-muted); margin-top: .2rem; }
+  html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-desktop-price] > [data-vehicle-price-label] { font-size: .72rem; font-weight: 600; color: var(--d2-muted); margin-top: .2rem; }
   html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-desktop-request] { display: flex !important; flex-direction: column-reverse; align-items: flex-end; gap: .3rem; text-align: right; }
   html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-desktop-request-action] { font-size: 0; border: 1.5px solid #071c38; border-radius: .6rem; padding: .45rem .8rem; }
   html[data-mobile-light] [data-d2="vehicle"] [data-vehicle-desktop-request-action]::before { content: "Request"; font-size: .85rem; font-weight: 800; color: #071c38; }
@@ -10758,4 +10762,53 @@ html[data-mobile-light] [data-promo-saving] { color: #1a7f31 !important; }
   html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 { font-size: clamp(3rem, calc(1.9rem + 2.9vh), 3.75rem) !important; line-height: 1.08 !important; white-space: nowrap !important; }
   html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-hero-green] { color: #2fbf4a !important; }
 }
+}
+
+/* C1 (owner, 21 Dec 2026): private transfer wording on the quote results. Wording only.
+   The label under each vehicle price may wrap to two short lines rather than widen the price column. */
+[data-vehicle-desktop-price] > [data-vehicle-price-label] {
+  display: block;
+  max-width: 6.75rem;
+  white-space: normal;
+  text-align: right;
+  line-height: 1.15;
+}
+/* Phones and tablets: one line inside the chosen vehicle's card, under its price. Desktop shows it under the fare
+   in the journey panel instead. */
+[data-vehicle-private-note] {
+  display: block;
+  margin-top: 0.5rem;
+  text-align: right;
+  font-size: 0.84rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #071c38;
+}
+@media (min-width: 1200px) {
+  [data-vehicle-private-note] { display: none !important; }
+}
+@media (max-width: 1199.98px) {
+  /* Two short lines ("Fixed private" / "transfer price") keep the price column as narrow as possible. */
+  [data-vehicle-desktop-price] > [data-vehicle-price-label] { max-width: 5.75rem; }
+}
+/* Narrowest phones: the chosen vehicle's price and its two-line label sit on their own row under the details,
+   so the longer label never squeezes the passenger and luggage lines. */
+@media (max-width: 339.98px) {
+  @layer base {
+    html:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category][aria-pressed="true"] [data-vehicle-option-layout] {
+      grid-template-columns: minmax(0, 1fr) !important;
+      grid-template-areas: "art" "copy" "action" !important;
+    }
+    html:root:root:root:root:root:root:root[data-mobile-d3] [data-d2="vehicle"] [data-vehicle-category][aria-pressed="true"] [data-vehicle-option-layout] > [data-vehicle-desktop-price] {
+      justify-self: end !important;
+    }
+  }
+}
+/* C2: the longer per-person line ("£63.75 each for your group of 4") wraps inside the sticky bar's summary
+   instead of widening it, so "Continue to booking details" stays on the same row. */
+[data-d2-sticky] [data-d2-sticky-summary] > [data-event-fare-share] {
+  display: block;
+  width: 0;
+  min-width: 100%;
+  text-wrap: balance;
 }
