@@ -149,7 +149,8 @@ try {
           assert.equal(r.label, 'Fixed private transfer price', `${name2}: label`);
           for (const other of r.otherLabels) assert.equal(other, 'fixed price', `${name2}: other vehicles keep their label`);
         }
-        if (sc.share) for (const s of r.shares) assert.equal(s, expectNote ? sc.share : sc.oldShare, `${name2}: event share`);
+        // The baseline run only records layout for comparison: since #1290 is on main, the base build may already have the new wording.
+        if (sc.share && expectNote) for (const s of r.shares) assert.equal(s, sc.share, `${name2}: event share`);
         // Screens: the chosen vehicle on phones and tablets (with the sticky bar), the journey panel on desktop.
         await page.evaluate(() => {
           const el = window.innerWidth >= 1200 ? document.querySelector('[data-vehicle-category][aria-pressed="true"]') : [...document.querySelectorAll('[data-vehicle-category][aria-pressed="true"]')].find((e) => e.getClientRects().length);
@@ -158,7 +159,7 @@ try {
         });
         await page.waitForTimeout(300);
         await page.screenshot({ path: path.join(shots, `${name}.png`) });
-        if (sc.share && width === 375) {
+        if (sc.share && width === 375 && expectNote) {
           await page.getByRole('button', { name: /^(send me my quote|save my quote|email (?:my )?quote)$/i }).first().click();
           const dialog = page.getByRole('dialog', { name: 'Send Me My Quote', exact: true });
           await dialog.waitFor();
@@ -167,7 +168,7 @@ try {
           const shareLink = dialog.getByRole('link', { name: 'Open WhatsApp to Share' });
           await shareLink.waitFor();
           whatsappText = new URL(await shareLink.getAttribute('href')).searchParams.get('text');
-          assert.ok(whatsappText.includes(expectNote ? sc.share : sc.oldShare), `${name}: WhatsApp share line`);
+          assert.ok(whatsappText.includes(sc.share), `${name}: WhatsApp share line`);
           assert.ok(whatsappText.includes(amountLabel), `${name}: WhatsApp keeps the total`);
         }
         assert.deepEqual(errors, [], `${name}: page errors`);
