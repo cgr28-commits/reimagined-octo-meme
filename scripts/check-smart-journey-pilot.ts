@@ -774,7 +774,7 @@ async function main() {
     assert.match(offers, /offersAllowedHere[\s\S]*reservationsMode\(env\) === "enforce"/, "offers still require enforced reservations");
     const live = readFileSync("workers/addresses/wrangler.toml", "utf8");
     const liveOffers = [...live.matchAll(/^[ \t]*SMART_JOURNEY_OFFERS[ \t]*=[ \t]*(.*)$/gm)].map((m) => m[1].trim());
-    assert.deepEqual(liveOffers, ['"1"'], "production allows offers once, for the pilot (Colin's approval); the corridor rule above still limits them");
+    assert.deepEqual(liveOffers, ['"1"'], "production allows fares once (Colin's approval); the owner's area setting and switches still decide where and when");
     // The pricing engine is unchanged: floors still apply on corridor fares.
     const priced = priceSmartJourneyLeg({ settings: DEFAULT_SJ_PRICING_SETTINGS, match: { rating: "good", matchType: "full_route", extraMiles: 3, discountEligible: true, provisional: false, routesVerified: true }, fare: { normalFareGbp: 267.8, airportChargesGbp: 4, vehicle: "standard" } });
     assert.ok(priced.offer && priced.priceGbp >= 4 + 263.8 * 0.7, "never more than the 30% maximum discount; airport charges never discounted");

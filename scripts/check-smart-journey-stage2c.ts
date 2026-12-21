@@ -159,9 +159,9 @@ async function main() {
     assert.deepEqual(liveModes, ['"enforce"'], "the live Worker sets reservations exactly once, to enforce (approved 21 Dec for 22 Dec)");
     const expected = [...live.matchAll(/^[ \t]*SMART_JOURNEY_EXPECTED_MODE[ \t]*=[ \t]*(.*)$/gm)].map((m) => m[1].trim());
     assert.deepEqual(expected, ['"enforce"'], "the self-check expects the same mode, set once");
-    // Customer offers on production: Colin's approval for the Belfast–Dublin pilot only (set exactly once, to "1").
+    // Customer fares on production: Colin's approval (set exactly once, to "1"); the dashboard switches decide when and where.
     const liveOffers = [...live.matchAll(/^[ \t]*SMART_JOURNEY_OFFERS[ \t]*=[ \t]*(.*)$/gm)].map((m) => m[1].trim());
-    assert.deepEqual(liveOffers, ['"1"'], "the live Worker allows customer offers exactly once (pilot approval)");
+    assert.deepEqual(liveOffers, ['"1"'], "the live Worker allows customer fares exactly once (Colin's approval)");
     const staging = readFileSync("workers/addresses/wrangler.bespoke-preview.toml", "utf8");
     assert.match(staging, /^BOOKING_RESERVATIONS_MODE = "enforce"$/m);
     assert.match(staging, /^SMART_JOURNEY_OFFERS = "1"$/m);
