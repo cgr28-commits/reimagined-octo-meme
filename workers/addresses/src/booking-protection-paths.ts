@@ -244,6 +244,46 @@ function lastRefundFlowChangeMs(record: unknown): number {
 }
 
 /**
+ * When the booking was last cancelled: its cancellation time, or a later cancellation in its refund history. A booking can
+ * be cancelled again after a Booking job on it was marked paid again, and the refund flow keeps the first cancelledAt
+ * (independent review of #1291, S-1). Only cancellations that went through count: a part refund, a refund that kept the
+ * booking running, a single journey cancelled, or an attempt that failed never do. 0 if none shows.
+ */
+function lastCancelledAtMs(record: unknown): number {
+  const r = record as { cancelledAt?: unknown; refundHistory?: unknown } | null;
+  const history = Array.isArray(r?.refundHistory) ? (r!.refundHistory as Array<Record<string, unknown> | null>) : [];
+  const times = [r?.cancelledAt, ...history.filter((e) => e?.cancelBooking === true && e?.success === true).flatMap((e) => [e?.requestedAt, e?.processorAcceptedAt, e?.completedAt])]
+    .map((v) => Date.parse(String(v ?? "")))
+    .filter((t) => Number.isFinite(t));
+  return times.length ? Math.max(...times) : 0;
+}
+
+/** A paid booking record cancelled outright (the rule the hourly repair uses). */
+function recordCancelled(record: unknown): boolean {
+  const r = record as { operationalStatus?: unknown; status?: unknown } | null;
+  return Boolean(r) && (r!.operationalStatus === "cancelled" || r!.status === "cancelled");
+}
+
+/**
+ * Whether the Booking job `jobId` holding time under `reference` was marked paid after the booking under that reference
+ * was last cancelled: the customer paid after all, so the time under the reference is the job's now, not the cancelled
+ * booking's. True when that can't be told (no paid or cancellation time), so the job's time is kept. False when the
+ * record isn't cancelled or the job doesn't hold time under the reference. Throws if the job can't be read.
+ */
+export async function bookingJobPaidSinceCancellation(store: KVNamespace, record: unknown, reference: string, jobId: string): Promise<boolean> {
+  if (!recordCancelled(record)) return false;
+  const job = await getBookingJob(store, jobId);
+  if (!bookingJobHoldsTime(job) || bookingJobLedgerReference(job) !== reference) return false;
+  return paidSinceCancellation(job, lastCancelledAtMs(record));
+}
+
+/** A job marked paid after `cancelledAtMs`, or one whose paid time (or the cancellation's) can't be read. */
+function paidSinceCancellation(job: BookingJobRecord, cancelledAtMs: number): boolean {
+  const at = Date.parse(String(job.paidAt ?? ""));
+  return !Number.isFinite(at) || !cancelledAtMs || at > cancelledAtMs;
+}
+
+/**
  * Whether `copy` is the Driver page's copy of `of` (driver-assignment-handlers.ts, bookingJobFromTracking): when a driver is
  * emailed for a job paid under a receipt number, the Driver page makes a second paid job from that journey's driver job.
  * It is told by what the Driver page writes: its id is the reference, it is one-way, it is at the time of one of `of`'s
@@ -280,7 +320,7 @@ async function driverJobsMadeAt(store: KVNamespace, reference: string): Promise<
  *  - the reference belongs to one booking: at most one job on it besides the Driver page's copy of that job
  *    (isDriverPageCopy). Older jobs sharing a reference ("cash", or another job's id) can't say which one was cancelled,
  *    so those stay as before;
- *  - every job on the reference was last marked paid at or before the cancellation;
+ *  - every job on the reference was last marked paid at or before the latest cancellation (lastCancelledAtMs);
  *  - every driver job on the reference is cancelled, with one for each journey: a single journey cancelled through the
  *    refund flow leaves the other journey's driver job running, and that journey keeps its time.
  * Throws if it can't be read.
@@ -293,8 +333,9 @@ async function refundFlowState(store: KVNamespace, job: BookingJobRecord, all?: 
   const paidAt = Date.parse(String(job.paidAt ?? ""));
   const lastChange = lastRefundFlowChangeMs(record);
   if (Number.isFinite(paidAt) && Number.isFinite(lastChange) && paidAt > lastChange) return "paid_again";
-  const cancelledAt = Date.parse(String((record as { cancelledAt?: unknown }).cancelledAt ?? ""));
-  if (!Number.isFinite(cancelledAt)) return null;
+  // The latest cancellation that went through (S-1: cancelled again after being paid again counts from then).
+  const cancelledAt = lastCancelledAtMs(record);
+  if (!cancelledAt) return null;
   const holders = (all ?? (await listAllBookingJobs(store))).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference);
   if (!holders.some((j) => j.id === job.id)) return null;
   const named = holders.filter((j) => j.id !== reference);
@@ -567,13 +608,14 @@ export async function repairCancelledBookingTime(
       const record = await getPaidBookingRecord(env.TRACKING_STORE, ref).catch(() => null);
       if (!record) continue; // a Booking job, or not readable: left to its own path
       out.checked++;
-      const cancelledAt = Date.parse(String((record as { cancelledAt?: string }).cancelledAt ?? "")) || 0;
+      // The latest cancellation that went through (S-1: a booking cancelled again after a Booking job on it was marked
+      // paid again counts from the second cancellation; the record keeps the first cancelledAt).
+      const cancelledAt = lastCancelledAtMs(record);
       if (nowMs - Math.max(lastChange.get(ref) ?? 0, cancelledAt) < SETTLE_MS) continue;
-      const cancelled = (record as { operationalStatus?: string }).operationalStatus === "cancelled" || (record as { status?: string }).status === "cancelled";
-      if (!cancelled) continue;
+      if (!recordCancelled(record)) continue;
       if (occupancyClaimsForBooking(record as never, { reference: ref }).length) continue;
-      // A Booking job for this same trip on the reference, marked paid after the booking was cancelled: the customer paid
-      // after all and the owner marked the job paid again, so the time under the reference is that job's now, not the
+      // A Booking job for this same trip on the reference, marked paid after the booking was last cancelled: the customer
+      // paid after all and the owner marked the job paid again, so the time under the reference is that job's now, not the
       // cancelled booking's (independent test session, 21 Dec 2026: the repair let it go, and under enforcement a rival
       // was accepted). It is left held, and so is the time when that can't be told (no paid or cancellation time, or the
       // Booking jobs can't be read): the self-check reports time a cancelled booking still holds. A job at another time on
@@ -585,11 +627,7 @@ export async function repairCancelledBookingTime(
       const sameTrip = listed.filter(
         (j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === ref && windowsOf(bookingJobLedgerBooking(j)).some((w) => asBooked.some((o) => w.startMs < o.endMs && o.startMs < w.endMs)),
       );
-      const paidSince = (j: BookingJobRecord) => {
-        const at = Date.parse(String(j.paidAt ?? ""));
-        return !Number.isFinite(at) || !cancelledAt || at > cancelledAt;
-      };
-      if (sameTrip.some(paidSince)) {
+      if (sameTrip.some((j) => paidSinceCancellation(j, cancelledAt))) {
         log(`repair ${ref}: a Booking job for this trip was marked paid after the cancellation, or that can't be told; its time is left held`);
         continue;
       }
