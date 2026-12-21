@@ -123,14 +123,18 @@ const types = (r: ReturnType<typeof compareBookingsWithLedger>) => r.issues.map(
     "on another driver although nobody accepted it");
   ok("wrong driver (accepted by Gary but on the owner; on Gary with no acceptance); right driver passes");
 
-  // The entry was made while the booking was active; then it was refunded / cancelled.
-  const c = booking("PAY-CANC-0001", "10:00", { status: "refunded" });
+  // The entry was made while the booking was active; then it was cancelled (and refunded).
+  const c = booking("PAY-CANC-0001", "10:00", { status: "refunded" }); // legacy: cancelled and fully refunded
   const cEntry = entryFor(booking("PAY-CANC-0001", "10:00"));
   assert.deepEqual(types(compareBookingsWithLedger(base({ bookings: [c] as never, ledger: [cEntry] }))), ["cancelled"]);
   assert.equal(compareBookingsWithLedger(base({ bookings: [c] as never, ledger: [{ ...cEntry, stage: "released" }] })).ok, true);
   const oc = booking("PAY-CANC-0002", "10:00", { operationalStatus: "cancelled" });
   assert.deepEqual(types(compareBookingsWithLedger(base({ bookings: [oc] as never, ledger: [entryFor(booking("PAY-CANC-0002", "10:00"))] }))), ["cancelled"]);
-  ok("cancelled or refunded booking still reserved; released entry passes");
+  // Refunded but still driving (a goodwill refund, 20 Dec 2026: "refunded_active"): it keeps its time and nothing is flagged.
+  const rr = booking("PAY-RFND-0001", "10:00", { status: "refunded_active", paymentStatus: "fully_refunded" });
+  assert.equal(compareBookingsWithLedger(base({ bookings: [rr] as never, ledger: [entryFor(booking("PAY-RFND-0001", "10:00"))] })).ok, true, "a refunded booking that still runs is not flagged");
+  assert.deepEqual(types(compareBookingsWithLedger(base({ bookings: [rr] as never, ledger: [] }))), ["missing"], "and its time is expected to be held");
+  ok("cancelled booking still reserved; released entry passes; a refunded booking that still runs keeps its time");
 
   const ghost = entryFor(booking("PAY-GHST-0001", "10:00"));
   assert.deepEqual(types(compareBookingsWithLedger(base({ ledger: [ghost] }))), ["unknown"]);

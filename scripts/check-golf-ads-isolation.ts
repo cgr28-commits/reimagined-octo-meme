@@ -117,7 +117,10 @@ const PROTECTED: Array<[string, string]> = [
   // settings are unchanged while off) and its change-history row. No other pricing value or rule changed.
   ["shared/owner-pricing-config.ts", "52a4c895995215207c5209d1d9eb9053ab062aeaa9226eda89121a15ead25618"],
   ["shared/postcode-pricing.ts", "80722a0448d1560d33fcf9187254d8e70f2a045119fe1bc5531fc48bdfae593e"],
-  ["shared/special-date-fares.ts", "60922b30be6a5a67bd2e6bb26a6bc8a19a8cbf1658f8dfd16fb5f743ee1d42d2"],
+  // Owner request 20 Dec 2026 (pricing investigation, go-live needs Colin's approval): a 0% special-date rule
+  // (his "City Hall normal price" rule for 22 Dec) is no longer skipped, so it can lift the Christmas rate.
+  // No Ads, golf or tracking code changed; scripts/check-special-date-fares.ts asserts the behaviour.
+  ["shared/special-date-fares.ts", "63f7664ca7809cdbb056d88c671911444e6564445f6d25bd2a5cdbd9df08df74"],
   ["shared/universal-distance-pricing.ts", "62b7e5fdef40f0f875417304f746fdc25cd6986fd931ea088585316ed5352716"],
   ["shared/website-fare-breakdown.ts", "d91f577b9e9965be3e2b1765ad67d41b7c1c3c656b5b37bdade5e3f121bd8a47"],
     // Owner-approved 9 Dec 2026 (PR #1154, confirmation display): customer invoice row formatters only

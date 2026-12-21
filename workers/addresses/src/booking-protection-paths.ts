@@ -35,6 +35,7 @@ import {
   confirmHoldForPayment,
   confirmPaid,
   holdBookingChange,
+  listReservationsForMonitoring,
   markForReconcile,
   protectPaidJourneys,
   reconcileBookingNow,
@@ -506,7 +507,9 @@ export async function releaseCancelledBookingTime(env: StoreEnv, cancelled: Ledg
   if (!reference || reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS) return 0;
   try {
     // Its journeys as booked (the record is cancelled now, so its status is set aside to read them).
-    const own = windowsOf({ ...cancelled, paymentReference: reference, status: "confirmed", operationalStatus: "confirmed", cancelled: false } as LedgerBooking);
+    // Every journey as booked, including any cancelled on its own (review of #1286): the booking itself is still told
+    // apart from another job sharing the reference.
+    const own = windowsOf({ ...cancelled, paymentReference: reference, status: "confirmed", operationalStatus: "confirmed", cancelled: false, cancelledLegs: [], outboundCancelledAt: undefined, returnCancelledAt: undefined } as LedgerBooking);
     const overlaps = (a: { startMs: number; endMs: number }, b: { startMs: number; endMs: number }) => a.startMs < b.endMs && b.startMs < a.endMs;
     const onReference = env.TRACKING_STORE
       ? (await listAllBookingJobs(env.TRACKING_STORE)).filter((j) => bookingJobHoldsTime(j) && bookingJobLedgerReference(j) === reference)
@@ -522,6 +525,64 @@ export async function releaseCancelledBookingTime(env: StoreEnv, cancelled: Ledg
     log(`cancelled ${reference}: ${error instanceof Error ? error.message : error}; its time stays held`);
     return 0;
   }
+}
+
+/**
+ * Hourly repair (independent review, 20 Dec 2026): a paid booking that is cancelled but still holds time. A cancellation
+ * lets go of its time when it is made, but a release that failed part-way, a cancellation made while the ledger was
+ * switched off, or a payment confirmed just after the cancellation could leave time held, and cancelling again does
+ * nothing. Only bookings whose own record says they need no time at all (the same rule the ledger uses) are let go,
+ * through releaseCancelledBookingTime, so another booking sharing the reference keeps its time. A refunded booking that
+ * still runs keeps its time. Never throws; anything that can't be read is left held (which can only turn a customer
+ * away) and the self-check keeps reporting it.
+ */
+export async function repairCancelledBookingTime(
+  env: StoreEnv,
+  nowMs = Date.now(),
+  log: Log = defaultLog,
+  opts: { dryRun?: boolean } = {},
+): Promise<{ checked: number; released: number; found: string[] }> {
+  const out = { checked: 0, released: 0, found: [] as string[] };
+  if (reservationsMode(env) === "off" || !env.BOOKING_RESERVATIONS || !env.TRACKING_STORE) return out;
+  try {
+    const { reservations } = await listReservationsForMonitoring(env, nowMs - 2 * 86_400_000, nowMs + 400 * 86_400_000);
+    // Each live entry's newest change: a booking whose entries or record changed in the last few minutes is left for a
+    // later pass (review of #1286: a copy still reading "cancelled" just after a payment brought the booking back must
+    // not free its time; the same settle time the recovery pass waits).
+    const SETTLE_MS = 5 * 60_000;
+    const lastChange = new Map<string, number>();
+    for (const r of reservations as Array<{ stage?: string; endMs?: number; paymentReference?: string | null; createdAtMs?: number; updatedAtMs?: number; timeToldAtMs?: number }>) {
+      if (!((r.stage === "confirmed" || r.stage === "processing") && Number(r.endMs) > nowMs && r.paymentReference)) continue;
+      const ref = String(r.paymentReference);
+      const at = Math.max(Number(r.createdAtMs) || 0, Number(r.updatedAtMs) || 0, Number(r.timeToldAtMs) || 0);
+      lastChange.set(ref, Math.max(lastChange.get(ref) ?? 0, at));
+    }
+    const refs = new Set(lastChange.keys());
+    // At most 300 a pass, taking a different slice each hour so every booking is reached.
+    const all = [...refs].sort();
+    const from = all.length > 300 ? (Math.floor(nowMs / 3_600_000) * 300) % all.length : 0;
+    for (const ref of [...all.slice(from), ...all.slice(0, from)].slice(0, 300)) {
+      const record = await getPaidBookingRecord(env.TRACKING_STORE, ref).catch(() => null);
+      if (!record) continue; // a Booking job, or not readable: left to its own path
+      out.checked++;
+      const cancelledAt = Date.parse(String((record as { cancelledAt?: string }).cancelledAt ?? "")) || 0;
+      if (nowMs - Math.max(lastChange.get(ref) ?? 0, cancelledAt) < SETTLE_MS) continue;
+      const cancelled = (record as { operationalStatus?: string }).operationalStatus === "cancelled" || (record as { status?: string }).status === "cancelled";
+      if (!cancelled) continue;
+      if (occupancyClaimsForBooking(record as never, { reference: ref }).length) continue;
+      // Reference tails only (the repository and its reports are public): enough for the owner to match his diary.
+      out.found.push(`…${ref.slice(-6)}`);
+      if (opts.dryRun) continue;
+      const n = await releaseCancelledBookingTime(env, record as unknown as LedgerBooking, "repair: cancelled booking still held", log);
+      if (n > 0) {
+        out.released += n;
+        log(`repaired ${ref}: cancelled, ${n} entr${n === 1 ? "y" : "ies"} let go`);
+      }
+    }
+  } catch (error) {
+    log(`cancelled-booking repair: ${error instanceof Error ? error.message : error}; nothing changed`);
+  }
+  return out;
 }
 
 /**
