@@ -13,7 +13,7 @@
  */
 export { readCentreSettings, recordCentreSend, recordCentreStatus, whatsAppAutomaticMessagesHeld } from "./whatsapp-centre-store";
 import { optOutReviewTapTargets, readReviewTapTargets } from "./whatsapp-review-tap-target";
-import { reviewRequestNoTitleState, submitReviewRequestNoTitle } from "./whatsapp-templates";
+import { reviewRequestNoTitleState, setReviewRequestNoTitleForCustomers, submitReviewRequestNoTitle, testReviewRequestNoTitle } from "./whatsapp-templates";
 import { postWhatsAppMessage, resolveWhatsAppProvider } from "../shared/whatsapp-cloud";
 import { checkMessageStillValid } from "./whatsapp-message-check";
 import {
@@ -403,6 +403,15 @@ export async function handleOwnerWhatsAppCentre(request: Request, env: CentreEnv
   if (route === "review-template") {
     // Review request without Meta's automatic title (owner request, 21 Dec 2026): submit only when confirmed.
     if (request.method === "POST") {
+      if (body.action === "test") {
+        const r = await testReviewRequestNoTitle(env);
+        return Response.json(r, { status: r.ok ? 200 : 409, headers });
+      }
+      if (body.action === "customers") {
+        if (body.confirm !== true) return Response.json({ error: "Please confirm." }, { status: 400, headers });
+        const r = await setReviewRequestNoTitleForCustomers(env, body.on === true);
+        return Response.json(r, { status: r.ok ? 200 : 409, headers });
+      }
       if (body.confirm !== true) return Response.json({ error: "Please confirm." }, { status: 400, headers });
       const r = await submitReviewRequestNoTitle(env);
       return Response.json(r, { status: r.ok ? 200 : 502, headers });

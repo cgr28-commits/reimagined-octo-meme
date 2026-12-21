@@ -73,19 +73,55 @@ async function main() {
     assert.ok(!allWhatsAppTemplateDefinitions().some((d) => d.name === REVIEW_REQUEST_NO_TITLE_TEMPLATE), "never in the bulk submission");
   });
 
-  await check("until Meta approves it, the review request goes exactly as now (v2); once approved, v3 with the same words, banner and button; once only", async () => {
-    for (const [v3, expected] of [["pending", "mat_review_request_v2"], ["approved", "mat_review_request_v3"]] as const) {
+  await check("customers keep the current message (v2) until the owner switches over; before approval nobody gets v3; the owner's own phone gets v3 once approved; once only each", async () => {
+    const cases = [
+      { v3: "pending", mobile: "07700 900101", on: false, expected: "mat_review_request_v2" },
+      { v3: "approved", mobile: "07700 900101", on: false, expected: "mat_review_request_v2" },
+      { v3: "approved", mobile: "07700 900199", on: false, expected: "mat_review_request_v3" },
+      { v3: "pending", mobile: "07700 900199", on: false, expected: "mat_review_request_v2" },
+      { v3: "approved", mobile: "07700 900101", on: true, expected: "mat_review_request_v3" },
+    ];
+    for (const c of cases) {
       const store = memoryKv();
-      const env = { TRACKING_STORE: store, D360_API_KEY: "test-key" };
-      const wa = provider({ mat_review_request: "approved", mat_review_request_v2: "approved", mat_review_request_v3: v3 });
-      const input = { jobKey: "tok-0201-example", customerName: "Alex Example", mobile: "07700 900101", tripDate: "2027-02-10" };
+      if (c.on) await store.put("whatsapp:review-template:mode", "on");
+      const env = { TRACKING_STORE: store, D360_API_KEY: "test-key", OWNER_APPROVAL_WHATSAPP: "07700 900199" };
+      const wa = provider({ mat_review_request: "approved", mat_review_request_v2: "approved", mat_review_request_v3: c.v3 });
+      const input = { jobKey: "tok-0201-example", customerName: "Alex Example", mobile: c.mobile, tripDate: "2027-02-10" };
       await sendReviewRequestWhatsApp(env as never, input, wa.fetchImpl);
       await sendReviewRequestWhatsApp(env as never, input, wa.fetchImpl);
       assert.equal(wa.posts.length, 1, "once");
       const t = wa.posts[0]!.body.template;
-      assert.equal(t.name, expected);
+      assert.equal(t.name, c.expected, JSON.stringify(c));
       assert.equal(t.components[0].parameters[0].image.link, "https://www.myairporttaxini.co.uk/whatsapp/header.jpg");
       assert.deepEqual(t.components[1].parameters.map((p: any) => p.text), ["Alex", "Wed 10 Feb"]);
+    }
+  });
+
+  await check("owner test and switch: test goes only to the owner and only once approved; customers can't be switched over before the test; switching back always works", async () => {
+    const statuses: Record<string, string> = { mat_review_request: "approved", mat_review_request_v2: "approved", mat_review_request_v3: "pending" };
+    const wa = provider(statuses);
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = wa.fetchImpl;
+    try {
+      const store = memoryKv();
+      const env = { TRACKING_STORE: store, D360_API_KEY: "test-key", OWNER_APPROVAL_WHATSAPP: "07700 900199" };
+      const path = "/owner/whatsapp-centre/review-template";
+      const post = async (b: unknown) => (await handleOwnerWhatsAppCentre(new Request(`https://x${path}`, { method: "POST", body: JSON.stringify(b) }), env as never, path)).json() as Promise<any>;
+      assert.equal((await post({ action: "test" })).ok, false, "not before approval");
+      assert.equal((await post({ action: "customers", on: true, confirm: true })).ok, false, "not before a test");
+      assert.equal(wa.posts.length, 0);
+      statuses.mat_review_request_v3 = "approved";
+      assert.equal((await post({ action: "test" })).ok, true);
+      assert.equal(wa.posts.length, 1);
+      assert.equal(wa.posts[0]!.body.to, "447700900199", "owner's own phone only");
+      assert.equal(wa.posts[0]!.body.template.name, "mat_review_request_v3");
+      assert.equal((await post({ action: "customers", on: true })).ok ?? false, false, "needs confirmation");
+      assert.equal((await post({ action: "customers", on: true, confirm: true })).ok, true);
+      assert.equal(await store.get("whatsapp:review-template:mode"), "on");
+      assert.equal((await post({ action: "customers", on: false, confirm: true })).ok, true);
+      assert.equal(await store.get("whatsapp:review-template:mode"), null);
+    } finally {
+      globalThis.fetch = realFetch;
     }
   });
 
