@@ -1384,7 +1384,18 @@ async function main() {
       await sleep(1300);
       return r;
     };
-    const pilotPage = (day, label, found, extra = {}) => openPage(day, "11:00", label, { quote: found.q, offerToken: found.offer?.token, offerPrice: found.offer?.priceGbp, ...pilotPlaces, ...extra });
+    // The payment guard keys a payment on email, route, day and time; with 80 fictional addresses an earlier run's
+    // payment for the same pilot day and 11:00 can answer first ("payment_in_progress"), before the check under test.
+    // Only then is the same request made again as another fictional customer (21 Dec); every retry is counted.
+    let guardRetries = 0;
+    const pilotPage = async (day, label, found, extra = {}) => {
+      let r = await openPage(day, "11:00", label, { quote: found.q, offerToken: found.offer?.token, offerPrice: found.offer?.priceGbp, ...pilotPlaces, ...extra });
+      for (let i = 2; i <= 4 && !r.ok && r.status === 409 && r.code === "payment_in_progress"; i++) {
+        guardRetries++;
+        r = await openPage(day, "11:00", `${label}-r${i}`, { quote: found.q, offerToken: found.offer?.token, offerPrice: found.offer?.priceGbp, ...pilotPlaces, ...extra, fresh: true });
+      }
+      return r;
+    };
     /**
      * Wait until the pilot's state is the same at every Cloudflare location that answers here: eight reads on
      * separate connections, twice running. (Ordinary settings can take up to a minute to reach every location.)
@@ -1549,7 +1560,7 @@ async function main() {
         await sleep(3000);
         const after = (await claimsOn(dayX)).find((r) => r.checkoutId === page.checkoutId)?.stage;
         const again = await pilotPage(dayX, "PILOT-2b", f);
-        record("Source job removed: the open pilot page stops holding the time, and the old offer link cannot start a new payment", before === "held" && del.status === 200 && after === "invalidated" && noPage(again) ? "PASS" : "FAIL", `hold before: ${before}; owner delete HTTP ${del.status}; hold after: ${after}; reopening: ${describe(again)}`);
+        record("Source job removed: the open pilot page stops holding the time, and the old offer link cannot start a new payment", before === "held" && del.status === 200 && after === "invalidated" && again.refused && /no longer available/i.test(again.error) ? "PASS" : "FAIL", `hold before: ${before}; owner delete HTTP ${del.status}; hold after: ${after}; reopening: ${describe(again)}`);
       });
 
       // P5/P6. Emergency stop, kept in the reservation ledger (#1227): the same at every Cloudflare location at
@@ -1978,6 +1989,7 @@ async function main() {
     const logs = finishedLogs.join("\n");
     const refusals = (logs.match(/\[reservations\] enforce [^\n"\\]{0,200}/g) ?? []).length;
     record("Test setup: staging address-detail 404s answered with fixed test coordinates in the browser tests", "INFO", String(placeFallbacksUsed));
+    record("Test setup: pilot pages asked again as another fictional customer because an earlier run's payment answered first", "INFO", String(typeof guardRetries === "number" ? guardRetries : "n/a"));
     record("Worker log: enforcement refusals logged", "INFO", String(refusals));
     const summary = `${results.filter((r) => r.outcome === "PASS").length} PASS, ${results.filter((r) => r.outcome === "FAIL").length} FAIL, ${results.filter((r) => r.outcome === "INFO").length} INFO`;
     console.log(`\n${summary}`);
