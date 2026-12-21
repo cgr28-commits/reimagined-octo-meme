@@ -3525,6 +3525,26 @@ export default function DriverPageClient({
               <h2 className="mt-1 text-xl font-bold text-white">
                 {isOwnerPortal ? "Enter your owner access key" : "Or use the company driver key"}
               </h2>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void unlock();
+                }}
+              >
+              {/*
+                A fixed account name beside the key lets the iPhone's Passwords app save the key and
+                fill it with Face ID next time (owner, 21 Dec 2026). It is not secret and never sent.
+              */}
+              <input
+                type="text"
+                name="username"
+                autoComplete="username"
+                value={isOwnerPortal ? "My Airport Taxi NI owner" : "My Airport Taxi NI driver"}
+                readOnly
+                tabIndex={-1}
+                aria-hidden="true"
+                className="sr-only"
+              />
               <label htmlFor="owner-access-key" className="mt-5 block text-sm font-medium text-white/70">
                 {isOwnerPortal
                   ? "Owner access key"
@@ -3540,12 +3560,6 @@ export default function DriverPageClient({
                 autoFocus={isOwnerPortal}
                 value={driverKey}
                 onChange={(event) => setDriverKey(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    void unlock();
-                  }
-                }}
                 className="mt-2 w-full rounded-xl border border-white/15 bg-navy px-4 py-3 text-white outline-none focus:border-emerald"
                 placeholder={isOwnerPortal ? "Paste your owner key" : "Paste your access key"}
               />
@@ -3583,13 +3597,13 @@ export default function DriverPageClient({
                 </p>
               )}
               <button
-                type="button"
-                onClick={() => void unlock()}
+                type="submit"
                 disabled={loading || !driverKey.trim()}
                 className="mt-5 w-full rounded-xl bg-emerald px-5 py-3.5 text-sm font-bold text-navy transition-colors hover:bg-emerald/90 disabled:opacity-60 sm:w-auto"
               >
                 {loading ? "Checking key…" : isOwnerPortal ? "Open dashboard" : "Open with access key"}
               </button>
+              </form>
             </section>
             )
           ) : (

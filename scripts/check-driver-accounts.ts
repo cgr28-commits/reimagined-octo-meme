@@ -204,6 +204,40 @@ async function main() {
   assert.equal((await call("POST", "/driver-portal/account/sign-out", {}, asDriver(signIn.body.sessionToken))).status, 200);
   assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(signIn.body.sessionToken))).status, 401);
 
+  // Stay signed in while in use (owner, 21 Dec 2026): a session renews to 30 days at most once a day.
+  {
+    const renewLink = await call("POST", "/owner/driver-accounts/sign-in-link", { driverId }, owner);
+    const renewSignIn = await call("POST", "/driver-portal/account/sign-in", { token: renewLink.body.signInToken });
+    assert.equal(renewSignIn.status, 200);
+    const token = renewSignIn.body.sessionToken as string;
+    const expiry = () => (sqlite.prepare("SELECT expires_at FROM driver_sessions ORDER BY created_at DESC, rowid DESC LIMIT 1").get() as { expires_at: string }).expires_at;
+    const first = expiry();
+    assert.equal(first, renewSignIn.body.expiresAt);
+    const day = 24 * 60 * 60 * 1000;
+    // Same day: no write.
+    clock = new Date(clock.getTime() + 2 * 60 * 60 * 1000);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(token))).status, 200);
+    assert.equal(expiry(), first, "not renewed within the first day");
+    // 29 days later, still valid: renewed to 30 days from now.
+    clock = new Date(clock.getTime() + 29 * day);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(token))).status, 200);
+    assert.equal(expiry(), new Date(clock.getTime() + 30 * day).toISOString(), "renewed while in use");
+    // Another 29 days: past the original 30, still signed in because it was used.
+    clock = new Date(clock.getTime() + 29 * day);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(token))).status, 200);
+    // Unused for 31 days: expires as before, and an expired session is never renewed.
+    clock = new Date(clock.getTime() + 31 * day);
+    const stale = expiry();
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(token))).status, 401);
+    assert.equal(expiry(), stale, "expired session not renewed");
+    // A signed-out session stays out even inside its renewal window.
+    const outLink = await call("POST", "/owner/driver-accounts/sign-in-link", { driverId }, owner);
+    const outSignIn = await call("POST", "/driver-portal/account/sign-in", { token: outLink.body.signInToken });
+    clock = new Date(clock.getTime() + 2 * day);
+    assert.equal((await call("POST", "/driver-portal/account/sign-out", {}, asDriver(outSignIn.body.sessionToken))).status, 200);
+    assert.equal((await call("GET", "/driver-portal/account/me", undefined, asDriver(outSignIn.body.sessionToken))).status, 401);
+  }
+
   // Remove.
   assert.equal((await call("POST", "/owner/driver-accounts/status", { driverId, action: "remove", reason: "Left" }, owner)).status, 200);
   assert.equal((await call("GET", "/owner/driver-accounts", undefined, owner)).body.drivers.length, 0);
