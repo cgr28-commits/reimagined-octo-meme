@@ -517,7 +517,14 @@ async function main() {
       // the editor's state reaches localStorage).
       await page.waitForFunction((want) => (localStorage.getItem("matni-name-board-v1") || "").includes(want), PRIVATE_NAME, { timeout: 5_000 });
       await page.reload();
-      assert.equal(await page.getByLabel("Passenger name").inputValue(), PRIVATE_NAME, "last name restored on this device");
+      // The saved name is read in an effect after the first render, so WebKit can report the
+      // input before it is filled. Wait (up to 5 s) for the restore, then assert as before.
+      const passengerName = page.getByLabel("Passenger name");
+      await passengerName.waitFor();
+      for (let tries = 0; tries < 50 && (await passengerName.inputValue()) !== PRIVATE_NAME; tries++) {
+        await page.waitForTimeout(100);
+      }
+      assert.equal(await passengerName.inputValue(), PRIVATE_NAME, "last name restored on this device");
       const storage = await page.evaluate(() => ({
         local: Object.fromEntries(Object.keys(localStorage).map((k) => [k, localStorage.getItem(k)])),
         session: JSON.stringify(sessionStorage),
