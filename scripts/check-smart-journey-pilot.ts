@@ -771,11 +771,12 @@ async function main() {
     assert.match(offers, /if \(c\.corridor !== "belfast-dublin"\) return gone\("not_pilot"\)/, "until the wider rollout only pilot offers can be paid");
     assert.match(offers, /offersAllowedHere[\s\S]*reservationsMode\(env\) === "enforce"/, "offers still require enforced reservations");
     const live = readFileSync("workers/addresses/wrangler.toml", "utf8");
-    assert.ok(!/SMART_JOURNEY_OFFERS/.test(live), "production never allows offers (separate approval)");
+    const liveOffers = [...live.matchAll(/^[ \t]*SMART_JOURNEY_OFFERS[ \t]*=[ \t]*(.*)$/gm)].map((m) => m[1].trim());
+    assert.deepEqual(liveOffers, ['"1"'], "production allows offers once, for the pilot (Colin's approval); the corridor rule above still limits them");
     // The pricing engine is unchanged: floors still apply on corridor fares.
     const priced = priceSmartJourneyLeg({ settings: DEFAULT_SJ_PRICING_SETTINGS, match: { rating: "good", matchType: "full_route", extraMiles: 3, discountEligible: true, provisional: false, routesVerified: true }, fare: { normalFareGbp: 267.8, airportChargesGbp: 4, vehicle: "standard" } });
     assert.ok(priced.offer && priced.priceGbp >= 4 + 263.8 * 0.7, "never more than the 30% maximum discount; airport charges never discounted");
-    ok("5. wiring: corridor checked first, return journeys unchanged, only pilot offers payable, offers still need enforcement, production offers stay off, pricing floors unchanged");
+    ok("5. wiring: corridor checked first, return journeys unchanged, only pilot offers payable, offers still need enforcement, production offers allowed for the pilot only, pricing floors unchanged");
   }
 
   console.log(`\nAll Belfast–Dublin pilot checks passed (${passed}). Fictional journeys only; no network.`);
