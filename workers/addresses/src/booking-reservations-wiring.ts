@@ -228,11 +228,16 @@ export async function reserveForCheckout(
     return mode === "shadow" ? { ok: true, mode, keys: [], payableMinutes: null } : { ok: false, mode, code, message };
   };
   const holdMs = (input.holdMinutes ?? CHECKOUT_PAGE_MINUTES + RESERVATION_GRACE_MINUTES) * 60_000;
-  const replacesKeys = (input.replacesReferences ?? []).flatMap((ref) => [checkoutKey(ref, "outbound"), checkoutKey(ref, "return")]);
+  const replacesKeysOfOthers = (input.replacesReferences ?? []).flatMap((ref) => [checkoutKey(ref, "outbound"), checkoutKey(ref, "return")]);
   for (const c of claims) {
     const key = checkoutKey(input.reference, c.leg);
     const sj = input.smartJourney && c.leg === "outbound" ? input.smartJourney : null;
     const span = sj && input.interval ? input.interval : { startMs: c.startMs, endMs: c.endMs };
+    // The booking's other journey, held a moment ago on this same page, is not someone else's booking (independent
+    // review of #1286, 20 Dec 2026): a same-day return with a quick turnaround overlapped its own outbound, margins
+    // included, and was refused as "just been booked by someone else". Its key only ever names this page's own hold.
+    const siblings = claims.filter((o) => o.leg !== c.leg).map((o) => checkoutKey(input.reference, o.leg));
+    const replacesKeys = [...replacesKeysOfOthers, ...siblings];
     try {
       const r = await ledger.hold({
         idempotencyKey: key,
@@ -272,7 +277,7 @@ export async function reserveForCheckout(
     mode,
     keys: held,
     payableMinutes: mode === "enforce" ? CHECKOUT_PAGE_MINUTES : null,
-    ...(replacesKeys.length ? { replacesKeys } : {}),
+    ...(replacesKeysOfOthers.length ? { replacesKeys: replacesKeysOfOthers } : {}),
     ...(Object.keys(measured).length ? { measured } : {}),
   };
 }
