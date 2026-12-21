@@ -184,3 +184,29 @@ async function checkSavedRules() {
   console.log("Special date fare, return leg, fixed fee and owner settings checks passed.");
 }
 void checkSavedRules();
+// Regression (20 Dec 2026): a 0% special-date rule is the owner's "normal price" rule (17 Dec decision:
+// normal pricing for collections from Belfast City Hall on 22 Dec). It used to be skipped, so the
+// Christmas rate still applied. Now it lifts the Christmas rate for matching journeys only.
+{
+  const normal = {
+    ...settings,
+    christmas: { enabled: true, surchargeRate: 0.17, startMonthDay: "12-14", endMonthDay: "12-31" },
+    specialDateFares: [
+      ...(settings.specialDateFares ?? []),
+      { name: "City Hall normal price", venue: "Belfast City Hall", direction: "from" as const, start: "2026-12-22T00:00", end: "2026-12-22T23:59", rate: 0, annual: true, enabled: true },
+    ],
+  };
+  const cityHall = "Belfast City Hall, Donegall Square N, Belfast BT1 5GS";
+  const r = (date: string, time: string, pickup: string, dropoff: string) => tripSurchargeRate(date, time, normal, { pickup, dropoff });
+  const year = new Date().getUTCFullYear() + 1; // any year: the rule is annual here
+  const everyday = r(`${year}-01-12`, "12:00", cityHall, "Dublin Airport");
+  assert.equal(r(`${year}-12-21`, "12:00", cityHall, "Dublin Airport"), Math.max(everyday, 0.17), "21 Dec: Christmas rate");
+  assert.equal(r(`${year}-12-22`, "12:00", cityHall, "Dublin Airport"), everyday, "22 Dec from City Hall: normal price, Christmas lifted");
+  assert.equal(r(`${year}-12-22`, "20:00", cityHall, "Dublin Airport"), r(`${year}-01-12`, "20:00", cityHall, "Dublin Airport"), "evening rules still apply as on a normal day");
+  assert.equal(r(`${year}-12-22`, "12:00", "1 Example Street, Belfast BT1 9ZZ", "Dublin Airport"), Math.max(everyday, 0.17), "22 Dec elsewhere: Christmas rate");
+  assert.equal(r(`${year}-12-22`, "12:00", "Dublin Airport", cityHall), Math.max(everyday, 0.17), "22 Dec drop-off at City Hall: the rule is collections only");
+  const positive = { ...normal, specialDateFares: [...normal.specialDateFares, { name: "Busy night", venue: "", direction: "all" as const, start: "2026-12-22T00:00", end: "2026-12-22T23:59", rate: 0.3, annual: true, enabled: true }] };
+  assert.equal(tripSurchargeRate(`${year}-12-22`, "12:00", positive, { pickup: cityHall, dropoff: "Dublin Airport" }), 0.3, "a positive rule still wins over a 0% rule");
+  console.log("0% special-date rule (normal price) lifts the Christmas rate for matching collections only.");
+}
+

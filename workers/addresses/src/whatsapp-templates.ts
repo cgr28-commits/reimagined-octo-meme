@@ -171,10 +171,25 @@ type TemplateDefinition = {
 };
 
 /** Exactly what would be submitted for mat_review_request_v3: the branded v2 copy, no automatic changes. */
-export function reviewRequestNoTitleDefinition(reviewUrl: string = DEFAULT_GOOGLE_REVIEW_URL): TemplateDefinition {
+export function reviewRequestNoTitleDefinition(reviewUrl: string = DEFAULT_GOOGLE_REVIEW_URL, provider: WhatsAppProvider = "meta"): TemplateDefinition {
+  // The button opens our own review page, which goes straight on to Google: Meta then reads our page
+  // ("Google review | My Airport Taxi NI"), not Google's sign-in page. 360dialog refuses Meta's
+  // degrees_of_freedom_spec field (HTTP 400 "Unknown field", 21 Dec 2026), so it is sent to Meta only.
   const plain = whatsAppTemplateDefinitions(reviewUrl).find((d) => d.name === "mat_review_request")!;
-  return { ...brandedTemplateDefinition(plain), name: REVIEW_REQUEST_NO_TITLE_TEMPLATE, degrees_of_freedom_spec: NO_AUTOMATIC_CHANGES };
+  const branded = brandedTemplateDefinition(plain);
+  const components = branded.components.map((c) =>
+    c.type === "BUTTONS" ? { type: "BUTTONS", buttons: [{ type: "URL", text: "Leave a review", url: REVIEW_LANDING_URL }] } : c,
+  );
+  return {
+    ...branded,
+    name: REVIEW_REQUEST_NO_TITLE_TEMPLATE,
+    components,
+    ...(provider === "meta" ? { degrees_of_freedom_spec: NO_AUTOMATIC_CHANGES } : {}),
+  };
 }
+
+/** Our own page for the review button: goes on to the Google review box at once. */
+export const REVIEW_LANDING_URL = `${SITE}/review/?go=google`;
 
 /** Exactly what is submitted to Meta. Keep wording in sync with the senders below. */
 export function whatsAppTemplateDefinitions(reviewUrl: string = DEFAULT_GOOGLE_REVIEW_URL): TemplateDefinition[] {
@@ -1557,7 +1572,7 @@ export function sendCallFollowUpWhatsApp(
  */
 export async function reviewRequestNoTitleState(env: WhatsAppTemplateEnv, fetchImpl: typeof fetch = fetch) {
   const statuses = resolveWhatsAppProvider(env) ? await getTemplateStatuses(env, { refresh: true, fetchImpl }) : null;
-  const def = reviewRequestNoTitleDefinition(env.GOOGLE_REVIEW_URL?.trim() || DEFAULT_GOOGLE_REVIEW_URL);
+  const def = reviewRequestNoTitleDefinition(env.GOOGLE_REVIEW_URL?.trim() || DEFAULT_GOOGLE_REVIEW_URL, resolveWhatsAppProvider(env) ?? "meta");
   return {
     connected: Boolean(resolveWhatsAppProvider(env)),
     current: statuses?.mat_review_request_v2 ?? "unknown",
@@ -1575,7 +1590,7 @@ export async function submitReviewRequestNoTitle(env: WhatsAppTemplateEnv, fetch
   if (before === null) return { ok: false, status: "unknown", detail: "Could not read the template list from WhatsApp. Nothing was sent to Meta." };
   const held = before[REVIEW_REQUEST_NO_TITLE_TEMPLATE];
   if (held) return { ok: true, status: held, detail: "Already with Meta. Nothing was sent again." };
-  const result = await submitTemplateDefinition(env, provider, reviewRequestNoTitleDefinition(env.GOOGLE_REVIEW_URL?.trim() || DEFAULT_GOOGLE_REVIEW_URL), fetchImpl);
+  const result = await submitTemplateDefinition(env, provider, reviewRequestNoTitleDefinition(env.GOOGLE_REVIEW_URL?.trim() || DEFAULT_GOOGLE_REVIEW_URL, provider), fetchImpl);
   const after = await getTemplateStatuses(env, { refresh: true, fetchImpl });
   const detail = result.ok ? "Sent to Meta for approval." : `Meta did not accept it. ${result.detail.replace(/\+?\d[\d\s]{8,}/g, "[number]").slice(0, 300)}`;
   return { ok: result.ok, status: after?.[REVIEW_REQUEST_NO_TITLE_TEMPLATE] ?? (result.ok ? "pending" : "not_submitted"), detail };

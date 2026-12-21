@@ -14,6 +14,8 @@ import worker from "../workers/addresses/src/index";
 import { composeWebsiteFareBreakdown } from "../shared/website-fare-breakdown";
 import { resolveOpenWebsitePaymentTransferFares, resolveSumUpChargeAmountGbp } from "../shared/open-website-payment-fares";
 import { getPendingCheckout } from "../workers/addresses/src/pending-checkout-store";
+import { matchingSpecialDateFare } from "../shared/special-date-fares";
+import { roundCustomerPayableGbp } from "../shared/gbp";
 
 import { standardFareTestDate } from "./lib/standard-fare-date";
 function kv() {
@@ -186,6 +188,31 @@ async function main(){
       const b=await response.json() as {checkoutId:string};assert.equal(response.status,200,JSON.stringify(b));assert.equal(checkoutAmounts.at(-1),fare);assert.equal((await getPendingCheckout(payments.store,b.checkoutId))?.amount,fare);
     }
     assert.deepEqual(checkoutAmounts.slice(12),[123.45,133.45,123.45,133.45,123.45,133.45]);
+
+    // Regression (20 Dec 2026): on a special date the fixed postcode fare takes the owner's special-date
+    // rate, and the quote, the checkout and the SumUp amount all agree. A fare quoted for an ordinary day
+    // can never be paid for a special date (409), so no customer is undercharged or silently repriced.
+    await saveOwnerPricingSettings(payments.store,approvedPricing);
+    const year=new Date(Date.now()).getUTCFullYear();
+    const newYear=new Date(Date.UTC(year,11,31)).getTime()>Date.now()+86400000?`${year}-12-31`:`${year+1}-12-31`;
+    const nyQuote=calculateQuote(addresses[0],"DUB",S,false,{outboundDate:newYear,outboundTime:"12:00"},metrics,false,approvedPricing)!;
+    const nyRule=matchingSpecialDateFare(approvedPricing.specialDateFares??[],newYear,"12:00",{pickup:addresses[0],dropoff:"DUB"});
+    assert.ok(nyRule,"31 Dec is a special date in the owner's default rules");
+    const ordinaryJourney=245-4; // the fixed fare less the £4 Dublin toll included in it
+    assert.equal(nyQuote.journeyFareGbp,roundGbp(ordinaryJourney*(1+nyRule!.rate)),"special-date rate applies to the fixed journey part only");
+    assert.equal(nyQuote.airportFixedCostsGbp,4,"the Dublin toll is not surcharged");
+    const nyPayable=roundCustomerPayableGbp(nyQuote.amount);
+    const nyBooking=(accepted:number)=>({booking:{outboundAirportAccessOption:"express",returnAirportAccessOption:"express",customerName:"Test Customer",customerEmail:"test@example.com",mobileNumber:"07700900123",pickupLabel:addresses[0],dropoffLabel:"Dublin Airport (DUB)",tripLabel:"Airport drop-off",tripDate:newYear,tripTime:"12:00",returnJourney:false,passengers:2,suitcases:1,vehicle:S,isAirportTrip:true,isFromAirport:false,airportCode:"DUB",termsAcceptedAt:new Date().toISOString()},pickupPlaceId:"ChIJ-isolated-test",dropoffPlaceId:"quickselect-DUB",amount:nyQuote.amount,acceptedFinalAmountGbp:accepted,journeyFareGbp:nyQuote.journeyFareGbp,airportFixedCostsGbp:nyQuote.airportFixedCostsGbp,description:"Airport transfer",redirectUrl:"https://www.myairporttaxini.co.uk/booking-confirmed/"});
+    const post=(body:unknown)=>worker.fetch(new Request("https://worker.example/payments",{method:"POST",headers:{"Content-Type":"application/json",Origin:"https://www.myairporttaxini.co.uk"},body:JSON.stringify(body)}),payEnv as never);
+    const stale=await post(nyBooking(245));
+    assert.equal(stale.status,409,"an ordinary-day fare cannot be paid for New Year's Eve");
+    assert.equal(((await stale.json()) as {serverAmountGbp:number}).serverAmountGbp,nyPayable,"the server names the same price the quote gives");
+    const before=checkoutAmounts.length;
+    const nyOk=await post(nyBooking(nyPayable));
+    assert.equal(nyOk.status,200,"the special-date fare quoted is the fare charged");
+    assert.equal(checkoutAmounts.length,before+1);
+    assert.equal(checkoutAmounts.at(-1),nyPayable,"SumUp receives exactly the quoted special-date fare");
+    console.log(`OK special date (${newYear}): fixed BT1 → Dublin £245 becomes £${nyPayable} with the New Year rate; quote, checkout and payment agree; the ordinary £245 is refused (409)`);
   } finally {globalThis.fetch=realFetch;}
   console.log("OK BT1/BT2 actual /payments → exact totals Dublin £245/£255, International £55/£65, City £35/£45 (Estate = Saloon + £10 default), with terminal charges once; persisted amounts and mismatch rejection; no live payments");
   console.log("OK independently configured reverse test fares reach exact pence SumUp amounts for all three airports/Saloon/Estate; included arrival charges not duplicated");
