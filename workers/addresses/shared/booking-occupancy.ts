@@ -62,6 +62,16 @@ export function ledgerKey(value: string, fallback: string): string {
   return /^[a-z0-9]/.test(k) ? k : fallback;
 }
 
+/** The journeys of a booking cancelled on their own (the rest of the booking stands). */
+export function cancelledLegsOf(booking: unknown): Set<"outbound" | "return"> {
+  const b = (booking ?? {}) as { cancelledLegs?: unknown; outboundCancelledAt?: unknown; returnCancelledAt?: unknown };
+  const out = new Set<"outbound" | "return">();
+  if (Array.isArray(b.cancelledLegs)) for (const l of b.cancelledLegs) if (l === "outbound" || l === "return") out.add(l);
+  if (typeof b.outboundCancelledAt === "string" && b.outboundCancelledAt.trim()) out.add("outbound");
+  if (typeof b.returnCancelledAt === "string" && b.returnCancelledAt.trim()) out.add("return");
+  return out;
+}
+
 export function occupancyClaimsForBooking(
   booking: PaidBookingLikeForJobs,
   opts: { reference: string; driver?: string | null; returnDriver?: string | null; settings?: Partial<typeof OCCUPANCY_DEFAULTS> } ,
@@ -69,7 +79,11 @@ export function occupancyClaimsForBooking(
   const s = { ...OCCUPANCY_DEFAULTS, ...(opts.settings ?? {}) };
   const jobs = occupiedJobsFromPaidBooking({ ...booking, paymentReference: opts.reference });
   const out: OccupancyClaim[] = [];
+  // One journey of a return cancelled on its own (cancel_leg_partial_refund) no longer needs its time (independent
+  // review, 20 Dec 2026: a one-journey cancellation released neither journey, because the claims were unchanged).
+  const gone = cancelledLegsOf(booking);
   for (const job of jobs) {
+    if (gone.has(job.leg === "return" ? "return" : "outbound")) continue;
     const pickupMs = parseLondonLocalDateTime(job.tripDate, job.tripTime)?.getTime() ?? NaN;
     if (!Number.isFinite(pickupMs)) continue;
     const { journey, source } = journeyTimeFor(job, s);

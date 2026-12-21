@@ -28,6 +28,7 @@ import {
   customerAvailabilityMessage,
   evaluateSmartAvailability,
   occupiedJobsFromPaidBooking,
+  runningJobsFromPaidBooking,
   type SmartOccupiedJob,
 } from "../shared/smart-conflict";
 import {
@@ -95,7 +96,9 @@ export function paidBookingToOccupiedJob(booking: PaidBookingRecord): SmartOccup
 }
 
 export function paidBookingToParent(booking: PaidBookingRecord): SmartReturnParent | null {
-  const job = paidBookingToOccupiedJob(booking);
+  // A Smart Return rests on the booking's outward journey: none when that journey was cancelled on its own (review of
+  // #1286, 20 Dec 2026).
+  const job = runningJobsFromPaidBooking(booking).find((j) => j.leg !== "return") ?? null;
   if (!job) return null;
   return {
     ...job,
@@ -128,7 +131,8 @@ export async function loadOccupied(
   const occupied: SmartOccupiedJob[] = [];
   const parents: SmartReturnParent[] = [];
   for (const booking of bookings.values()) {
-    const jobs = occupiedJobsFromPaidBooking(booking);
+    // Journeys cancelled on their own no longer make the driver busy (20 Dec 2026).
+    const jobs = runningJobsFromPaidBooking(booking);
     occupied.push(...jobs);
     const parent = paidBookingToParent(booking);
     if (parent) parents.push(parent);
@@ -143,7 +147,7 @@ export async function loadOccupied(
  */
 export function emptyLegSourceJobsFromBooking(booking: PaidBookingRecord): EmptyLegSourceJob[] {
   const reference = String(booking.customerReference || booking.paymentReference || "").trim();
-  return occupiedJobsFromPaidBooking(booking).map((job) => {
+  return runningJobsFromPaidBooking(booking).map((job) => {
     const legFare = booking.returnJourney
       ? job.leg === "return"
         ? booking.returnFare

@@ -228,11 +228,16 @@ export async function reserveForCheckout(
     return mode === "shadow" ? { ok: true, mode, keys: [], payableMinutes: null } : { ok: false, mode, code, message };
   };
   const holdMs = (input.holdMinutes ?? CHECKOUT_PAGE_MINUTES + RESERVATION_GRACE_MINUTES) * 60_000;
-  const replacesKeys = (input.replacesReferences ?? []).flatMap((ref) => [checkoutKey(ref, "outbound"), checkoutKey(ref, "return")]);
+  const replacesKeysOfOthers = (input.replacesReferences ?? []).flatMap((ref) => [checkoutKey(ref, "outbound"), checkoutKey(ref, "return")]);
   for (const c of claims) {
     const key = checkoutKey(input.reference, c.leg);
     const sj = input.smartJourney && c.leg === "outbound" ? input.smartJourney : null;
     const span = sj && input.interval ? input.interval : { startMs: c.startMs, endMs: c.endMs };
+    // The booking's other journey, held a moment ago on this same page, is not someone else's booking (independent
+    // review of #1286, 20 Dec 2026): a same-day return with a quick turnaround overlapped its own outbound, margins
+    // included, and was refused as "just been booked by someone else". Its key only ever names this page's own hold.
+    const siblings = claims.filter((o) => o.leg !== c.leg).map((o) => checkoutKey(input.reference, o.leg));
+    const replacesKeys = [...replacesKeysOfOthers, ...siblings];
     try {
       const r = await ledger.hold({
         idempotencyKey: key,
@@ -272,7 +277,7 @@ export async function reserveForCheckout(
     mode,
     keys: held,
     payableMinutes: mode === "enforce" ? CHECKOUT_PAGE_MINUTES : null,
-    ...(replacesKeys.length ? { replacesKeys } : {}),
+    ...(replacesKeysOfOthers.length ? { replacesKeys: replacesKeysOfOthers } : {}),
     ...(Object.keys(measured).length ? { measured } : {}),
   };
 }
@@ -362,7 +367,7 @@ async function closePaymentPages(withdrawn: Array<{ checkoutId?: string | null }
  * `conflicts`: everything the owner should hear about. `clashes`: just the payments recorded onto time something else
  * already had (flagged on their entries), as opposed to a payment the ledger refused to record.
  */
-export type ConfirmSummary = { confirmed: number; late: number; conflicts: string[]; clashes?: string[]; pagesClosed?: number; retrying?: boolean };
+export type ConfirmSummary = { confirmed: number; late: number; conflicts: string[]; clashes?: string[]; pagesClosed?: number; retrying?: boolean; cancelledMeanwhile?: boolean };
 
 /** Tests only: stands in for Stripe when pages are closed. */
 let pageOpsForTests: PageOps | undefined;
@@ -466,6 +471,24 @@ export async function confirmPaid(
     const held = input.checkoutReference && input.checkoutLeg ? { checkoutLeg: input.checkoutLeg } : {};
     if (await markForReconcile(env as StoreEnv, input.paymentReference, { checkoutReference: input.checkoutReference || undefined, windows: every, ...held, keepAt: input.recovering === true, ...bookingJobOf(input.booking) })) summary.retrying = true;
     else summary.conflicts.push(`${input.paymentReference}: paid, but its time could not be recorded or queued for a retry; please check it`);
+  }
+  // Cancelled while its payment was being confirmed (independent review, 20 Dec 2026): the cancellation let go of the
+  // time first, then this confirmation held it again ("late payment, honoured"). The saved record is read once more;
+  // if it now says cancelled, the time just confirmed is let go again. Anything unreadable leaves it held, and the
+  // hourly repair (repairCancelledBookingTime) looks again.
+  // Only a checkout's own confirmation (the race is the website's: the record is saved, then the ledger told). Recovery
+  // and the activation backfill confirm what the booking's records say holds time now; for a Booking job marked paid
+  // again after a cancellation, the old "cancelled" record under its reference is out of date (#1283's test 24).
+  if (summary.confirmed > 0 && input.checkoutReference && !input.recovering && (env as { TRACKING_STORE?: KVNamespace }).TRACKING_STORE) {
+    const now = await getPaidBookingRecord((env as { TRACKING_STORE: KVNamespace }).TRACKING_STORE, input.paymentReference).catch(() => null);
+    if (now && (now.operationalStatus === "cancelled" || now.status === "cancelled")) {
+      // The same release a cancellation makes: another Booking job sharing the reference keeps its time.
+      const released = await import("./booking-protection-paths")
+        .then(({ releaseCancelledBookingTime }) => releaseCancelledBookingTime(env as never, now as never, "cancelled while its payment was confirmed", log))
+        .catch(() => 0);
+      log(`confirm ${input.paymentReference}: the booking was cancelled meanwhile; ${released} entr${released === 1 ? "y" : "ies"} let go`);
+      summary.cancelledMeanwhile = true;
+    }
   }
   return summary;
 }
@@ -700,18 +723,29 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
     const why = cancelled ? "booking cancelled" : "booking rescheduled";
     const done = new Set<string>();
     // The booking's own entries, found by payment reference, then any stored under its keys.
-    for (const entry of await entriesOfPayment(ledger, previous.paymentReference, before).catch(() => [])) {
+    const entries = await entriesOfPayment(ledger, previous.paymentReference, before).catch(() => []);
+    // Only the journeys that changed are let go and recorded again (independent review of #1286, 20 Dec 2026): a
+    // journey left as it was keeps its entry, its accepted driver and its car. Before, every entry of the payment was
+    // released and the unchanged journey recorded again on the owner, so a one-journey cancel or move took the other
+    // journey off the driver who had accepted it. When an entry can't be told apart (it overlaps a changed and an
+    // unchanged journey), everything is done as before.
+    const overlapsAny = (e: { startMs: number; endMs: number }, list: OccupancyClaim[]) => list.some((c) => e.startMs < c.endMs && c.startMs < e.endMs);
+    const changedBefore = changedLegs ? before.filter((c) => changedLegs.includes(c.leg)) : before;
+    const keptBefore = changedLegs ? before.filter((c) => !changedLegs.includes(c.leg)) : [];
+    const scoped = keptBefore.length > 0 && !entries.some((e) => overlapsAny(e, keptBefore) && overlapsAny(e, changedBefore));
+    const toRelease = scoped ? entries.filter((e) => !overlapsAny(e, keptBefore)) : entries;
+    for (const entry of toRelease) {
       const r = (await ledger.release({ id: entry.id }, why).catch(() => null)) as { ok?: boolean } | null;
       if (r?.ok) {
         summary.released++;
         done.add(entry.id);
       }
     }
-    for (const key of keysFor(previous, before)) {
+    for (const key of keysFor(previous, scoped ? changedBefore : before)) {
       const r = (await ledger.release({ idempotencyKey: key }, why).catch(() => null)) as { ok?: boolean; reservation?: { id?: string } } | null;
       if (r?.ok && !done.has(String(r.reservation?.id ?? ""))) summary.released++;
     }
-    for (const c of after) {
+    for (const c of scoped ? after.filter((x) => changedLegs!.includes(x.leg)) : after) {
       const r = (await ledger.confirm({
         idempotencyKey: paidKey(current.paymentReference, c.leg, c.startMs),
         paymentReference: current.paymentReference,
@@ -722,12 +756,16 @@ export async function bookingChanged(env: ReservationsEnv, previous: BookingSnap
       if (r?.ownerAlert) summary.clashes.push(`${current.paymentReference} (${c.leg}): new time clashes with another booking`);
     }
     // Smart Journey offers name the diary commitment ids: the payment reference and "<ref>:return".
-    for (const sourceRef of new Set(before.map((c) => c.legId))) {
-      const r = await ledger.sourceChanged(sourceRef, cancelled ? "cancelled" : "rescheduled");
+    // Offers resting on a journey: a journey that no longer runs (the booking, or that journey alone, cancelled) is
+    // gone for good; a moved one is withdrawn and restored; with the scoped change, an unchanged journey's are left alone.
+    const afterLegIds = new Set(after.map((c) => c.legId));
+    for (const sourceRef of new Set((scoped ? changedBefore : before).map((c) => c.legId))) {
+      const gone = cancelled || !afterLegIds.has(sourceRef);
+      const r = await ledger.sourceChanged(sourceRef, gone ? "cancelled" : "rescheduled");
       summary.offersWithdrawn += r.invalidated.length;
       await closePaymentPages(r.invalidated, log);
       summary.smartJourneyBookingsAffected.push(...r.confirmedAffected.map((x) => x.paymentReference ?? x.id));
-      if (!cancelled) await ledger.sourceRestored(sourceRef).catch(() => undefined);
+      if (!gone) await ledger.sourceRestored(sourceRef).catch(() => undefined);
     }
     told = true;
   } catch (error) {

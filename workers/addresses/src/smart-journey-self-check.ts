@@ -27,6 +27,7 @@
  */
 import { occupancyClaimsForBooking, ledgerKey, OWNER_DRIVER, type OccupancyClaim } from "../shared/booking-occupancy";
 import type { Reservation } from "../shared/booking-reservations";
+import { resolveOperationalStatus } from "../shared/refund-ops";
 
 export const SELF_CHECK_LAST_KEY = "smart-journey:self-check:last";
 export const SELF_CHECK_HEARTBEAT_KEY = "smart-journey:self-check:heartbeat";
@@ -112,16 +113,14 @@ const short = (ref: string | null | undefined) => String(ref ?? "").slice(-8) ||
 const fmt = (ms: number) =>
   new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }).format(new Date(ms));
 
-/** Cancelled, refunded or unsuccessful: such a booking should hold no time. */
+/**
+ * Cancelled or unsuccessful: such a booking should hold no time. By the booking's own status rule
+ * (resolveOperationalStatus): an explicit operational status wins; a booking refunded but still running is
+ * "refunded_active" and stays active; the legacy combined "refunded" meant cancelled and fully refunded (review of
+ * #1286, 20 Dec 2026).
+ */
 export function bookingInactive(b: SelfCheckBooking): boolean {
-  const s = String(b.status ?? "").toLowerCase();
-  return Boolean(
-    b.cancelled ||
-      String(b.operationalStatus ?? "").toLowerCase() === "cancelled" ||
-      s === "cancelled" ||
-      s === "refunded" ||
-      s === "unsuccessful_pickup",
-  );
+  return Boolean(b.cancelled) || resolveOperationalStatus(b as never) !== "confirmed";
 }
 
 const overlaps = (a: { startMs: number; endMs: number }, b: { startMs: number; endMs: number }) => a.startMs < b.endMs && b.startMs < a.endMs;
