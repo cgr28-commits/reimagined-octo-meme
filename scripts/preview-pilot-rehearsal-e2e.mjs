@@ -1026,10 +1026,13 @@ async function main() {
       const auditRows = async (paymentReference) => {
         const audit = await api("GET", "/owner/smart-journey/durations?measure=0", { owner: true });
         need(audit.status === 200, `the read-only audit: HTTP ${audit.status}`);
+        const sum = audit.json?.summary ?? {};
+        lastAuditNote = `audit rows ${(audit.json?.rows ?? []).length}; list limit reached ${sum.listLimitReached ?? "?"}; test days ${spare[0]}, ${spare[1]} (${Math.round((Date.parse(`${spare[0]}T12:00:00Z`) - Date.now()) / 86_400_000)} and ${Math.round((Date.parse(`${spare[1]}T12:00:00Z`) - Date.now()) / 86_400_000)} days ahead; the audit reads 180)`;
         return (audit.json?.rows ?? []).filter((r) => r.kind === "booking" && String(paymentReference).endsWith(String(r.ref)));
       };
+      let lastAuditNote = "";
       const confirmedOf = async (day, ref) => (await claimsOn(day)).filter((r) => r.paymentReference === ref && r.stage === "confirmed").sort((a, b) => a.startMs - b.startMs);
-      const row = (r) => (r ? `audit "${r.verdict}", road time ${r.protectedJourneyMinutes} min (${r.source}), reservation holds ${r.reservedJourneyMinutes} min of driving` : "no audit row");
+      const row = (r) => (r ? `audit "${r.verdict}", road time ${r.protectedJourneyMinutes} min (${r.source}), reservation holds ${r.reservedJourneyMinutes} min of driving` : `no audit row (${lastAuditNote})`);
 
       // L1. A return booking. At checkout only the outbound road time is known, so the return leg is held on a
       // cautious estimate. The return's own road time is measured when the booking is paid: the reservation takes it.
