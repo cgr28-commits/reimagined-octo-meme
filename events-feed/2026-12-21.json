@@ -1,0 +1,1106 @@
+{
+  "schema": 1,
+  "generatedAt": "2026-12-21T06:03:33Z",
+  "runId": "2026-12-21",
+  "events": [
+    {
+      "title": "Belfast Christmas Market",
+      "category": "festival",
+      "venueId": "belfast-city-hall",
+      "dates": [
+        "2026-11-14",
+        "2026-12-22"
+      ],
+      "runStart": "2026-11-14",
+      "runEnd": "2026-12-22",
+      "officialUrl": "https://www.belfastcity.gov.uk/events/belfast-christmas-market",
+      "status": "scheduled",
+      "summary": "The festive market in the grounds of City Hall, with food, drink and gift stalls. Its last day is Tuesday 22 December.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Belfast Christmas Market",
+        "Saturday 14 November to Tuesday 22 December 2026",
+        "The market will close on Tuesday 22 December 2026 at 6pm."
+      ]
+    },
+    {
+      "title": "The Little Mermaid",
+      "category": "theatre",
+      "venueId": "grand-opera-house",
+      "dates": [
+        "2026-11-28",
+        "2027-01-10"
+      ],
+      "runStart": "2026-11-28",
+      "runEnd": "2027-01-10",
+      "officialUrl": "https://www.goh.co.uk/whats-on/the-little-mermaid",
+      "status": "scheduled",
+      "summary": "The Grand Opera House's big family pantomime, running through Christmas until 10 January.",
+      "taxiDemand": "high",
+      "evidence": [
+        "The Little Mermaid",
+        "Sat 28 Nov 2026 - Sun 10 Jan 2027",
+        "Performance times vary"
+      ]
+    },
+    {
+      "title": "Sleeping Beauty",
+      "category": "theatre",
+      "venueId": "waterfront-hall",
+      "dates": [
+        "2026-11-20",
+        "2027-01-10"
+      ],
+      "runStart": "2026-11-20",
+      "runEnd": "2027-01-10",
+      "officialUrl": "https://www.ulsterhall.co.uk/what-s-on/sleeping-beauty-cms/",
+      "status": "scheduled",
+      "summary": "A family pantomime in the Waterfront Studio, running over Christmas until 10 January.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "Sleeping Beauty",
+        "20 Nov 2026 - 10 Jan 2027",
+        "Please note, show times are approximate and subject to change."
+      ]
+    },
+    {
+      "title": "Little Women",
+      "category": "theatre",
+      "venueId": "lyric-theatre",
+      "dates": [
+        "2026-11-28",
+        "2027-01-09"
+      ],
+      "runStart": "2026-11-28",
+      "runEnd": "2027-01-09",
+      "officialUrl": "https://lyrictheatre.co.uk/whats-on/little-women-2",
+      "status": "scheduled",
+      "summary": "The Lyric's Christmas show on the main stage, a stage version of the classic story, running until 9 January.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "LITTLE WOMEN",
+        "Sat 28 Nov 2026 - Sat 9 Jan 2027"
+      ]
+    },
+    {
+      "title": "How Grimes & McKee Stole Christmas",
+      "category": "comedy",
+      "venueId": "lyric-theatre",
+      "dates": [
+        "2026-12-10",
+        "2026-12-30"
+      ],
+      "runStart": "2026-12-10",
+      "runEnd": "2026-12-30",
+      "officialUrl": "https://lyrictheatre.co.uk/whats-on/how-grimes-mckee-stole-christmas",
+      "status": "scheduled",
+      "summary": "Comedy duo Grimes & McKee in their own Christmas show at the Lyric, mostly evening performances, until 30 December.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "HOW GRIMES & MCKEE STOLE CHRISTMAS",
+        "Thu 10 - Wed 30 Dec 2026",
+        "15:00 | 20:00"
+      ]
+    },
+    {
+      "title": "Geppetto",
+      "category": "theatre",
+      "venueId": "lyric-theatre",
+      "dates": [
+        "2026-12-16",
+        "2026-12-31"
+      ],
+      "runStart": "2026-12-16",
+      "runEnd": "2026-12-31",
+      "officialUrl": "https://lyrictheatre.co.uk/whats-on/geppetto",
+      "status": "scheduled",
+      "summary": "A children's Christmas show in the Lyric's small studio, with morning and lunchtime performances until 31 December.",
+      "taxiDemand": "low",
+      "evidence": [
+        "GEPPETTO",
+        "Wed 16 - Thu 31 Dec 2026"
+      ]
+    },
+    {
+      "title": "Robin Hood – The Gaiety Panto",
+      "category": "theatre",
+      "venueId": "other",
+      "venueName": "The Gaiety Theatre",
+      "venueAddress": "South King Street, Dublin 2",
+      "dates": [
+        "2026-11-22",
+        "2027-01-17"
+      ],
+      "runStart": "2026-11-22",
+      "runEnd": "2027-01-17",
+      "officialUrl": "https://www.gaietytheatre.ie/events/robin-hood/",
+      "status": "scheduled",
+      "summary": "The Gaiety's long-running Christmas pantomime, on until 17 January.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Robin Hood – The Gaiety Panto",
+        "22nd Nov. - 17th Jan.",
+        "performances from 22 November 2026."
+      ]
+    },
+    {
+      "title": "MRS. DOUBTFIRE",
+      "category": "theatre",
+      "venueId": "other",
+      "venueName": "Bord Gáis Energy Theatre",
+      "venueAddress": "Grand Canal Square, Dublin 2",
+      "dates": [
+        "2026-12-02",
+        "2027-01-03"
+      ],
+      "runStart": "2026-12-02",
+      "runEnd": "2027-01-03",
+      "officialUrl": "https://www.bordgaisenergytheatre.ie/show/mrs-doubtfire/",
+      "status": "scheduled",
+      "summary": "The hit musical comedy at the Bord Gáis Energy Theatre over Christmas, until 3 January.",
+      "taxiDemand": "high",
+      "evidence": [
+        "MRS. DOUBTFIRE",
+        "02 December - 03 January 2027",
+        "Tuesday 22 December 2026 2:30pm"
+      ]
+    },
+    {
+      "title": "Cinderella: Olly And The Glass Slipper",
+      "category": "theatre",
+      "venueId": "other",
+      "venueName": "3Olympia Theatre",
+      "venueAddress": "72 Dame Street, Dublin 2",
+      "dates": [
+        "2026-12-19",
+        "2027-01-03"
+      ],
+      "runStart": "2026-12-19",
+      "runEnd": "2027-01-03",
+      "officialUrl": "https://www.3olympia.ie/whats-on/cinderella",
+      "status": "scheduled",
+      "summary": "The 3Olympia family panto, with several shows a day until 3 January (none on 24 and 25 December).",
+      "taxiDemand": "high",
+      "evidence": [
+        "Cinderella: Olly And The Glass Slipper",
+        "Date Sat 19th Dec 2026 - Sun 3rd Jan 2027",
+        "No shows on 24th & 25th December 2026."
+      ]
+    },
+    {
+      "title": "Home Alone In Concert",
+      "category": "concert",
+      "venueId": "3arena",
+      "dates": [
+        "2026-12-21"
+      ],
+      "officialUrl": "https://3arena.ie/events/home-alone-in-concert",
+      "status": "scheduled",
+      "summary": "The film shown on a big screen with a live orchestra at 3Arena. This extra date is sold out. Doors 6pm.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Home Alone In Concert",
+        "Dates and Door Times Mon 21 Dec 2026 – 6:00 pm [Sold Out]",
+        "Extra show added Monday, 21st December following phenomenal demand"
+      ]
+    },
+    {
+      "title": "Belfast Giants vs Sheffield Steelers",
+      "category": "sport",
+      "venueId": "the-o2-belfast",
+      "dates": [
+        "2026-12-22"
+      ],
+      "startTime": "19:00",
+      "officialUrl": "https://www.belfastgiants.com/game-centre",
+      "status": "scheduled",
+      "summary": "Belfast Giants take on Sheffield Steelers in the Elite League at The O2 Belfast. Ice hockey nights draw big crowds, so book lifts home early.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Tuesday 22nd December, 7:00pm",
+        "The O2 Belfast",
+        "Sheffield Steelers"
+      ]
+    },
+    {
+      "title": "Belfast Giants vs Glasgow Clan",
+      "category": "sport",
+      "venueId": "the-o2-belfast",
+      "dates": [
+        "2026-12-26"
+      ],
+      "startTime": "19:00",
+      "officialUrl": "https://www.belfastgiants.com/game-centre",
+      "status": "scheduled",
+      "summary": "Belfast Giants take on Glasgow Clan in the Elite League at The O2 Belfast. Ice hockey nights draw big crowds, so book lifts home early.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Saturday 26th December, 7:00pm",
+        "The O2 Belfast",
+        "Glasgow Clan"
+      ]
+    },
+    {
+      "title": "The Comedians' Comedy 2026",
+      "category": "comedy",
+      "venueId": "the-o2-belfast",
+      "dates": [
+        "2026-12-27"
+      ],
+      "officialUrl": "https://theo2belfast.com/events/comedians-comedy-2026",
+      "status": "scheduled",
+      "summary": "A big Christmas comedy line-up at The O2 Belfast on 27 December. Doors open at 6:30pm.",
+      "taxiDemand": "high",
+      "evidence": [
+        "The Comedians' Comedy 2026",
+        "Sunday 27 December 2026",
+        "Doors open 6:30PM"
+      ]
+    },
+    {
+      "title": "Ulster v Connacht Rugby",
+      "category": "sport",
+      "venueId": "kingspan-stadium",
+      "dates": [
+        "2026-12-27"
+      ],
+      "startTime": "17:30",
+      "officialUrl": "https://ulster.rugby/content/ulsters-urc-fixtures-for-202627-confirmed",
+      "status": "scheduled",
+      "summary": "The Christmas derby: Ulster host Connacht in the URC at the Ravenhill stadium, kicking off at 5.30pm.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Round 8 | Connacht Rugby (H)",
+        "Sunday 27th December, 5.30pm",
+        "Ulster will welcome Connacht to Affidea Stadium on Sunday 27th December"
+      ]
+    },
+    {
+      "title": "Belfast Giants vs Fife Flyers",
+      "category": "sport",
+      "venueId": "the-o2-belfast",
+      "dates": [
+        "2026-12-28"
+      ],
+      "startTime": "19:00",
+      "officialUrl": "https://www.belfastgiants.com/game-centre",
+      "status": "scheduled",
+      "summary": "Belfast Giants take on Fife Flyers in the Elite League at The O2 Belfast. Ice hockey nights draw big crowds, so book lifts home early.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Monday 28th December, 7:00pm",
+        "The O2 Belfast",
+        "Fife Flyers"
+      ]
+    },
+    {
+      "title": "NYF Dublin",
+      "category": "festival",
+      "venueId": "dublin-city-centre",
+      "dates": [
+        "2026-12-30",
+        "2026-12-31"
+      ],
+      "officialUrl": "https://www.mcd.ie/artists/nyf-dublin",
+      "status": "scheduled",
+      "summary": "Dublin's New Year Festival, with gigs including New Year's Eve concerts at Dublin Castle.",
+      "taxiDemand": "high",
+      "evidence": [
+        "NYF Dublin",
+        "Wed 30th Dec 2026 | The Scratch @ The Academy, Dublin | Sold Out",
+        "Thu 31st Dec 2026 | The Academic @ Dublin Castle | Tickets Available"
+      ]
+    },
+    {
+      "title": "Nashville Live",
+      "category": "concert",
+      "venueId": "ulster-hall",
+      "dates": [
+        "2027-01-01"
+      ],
+      "officialUrl": "https://www.ulsterhall.co.uk/what-s-on/nashville-live-3",
+      "status": "scheduled",
+      "summary": "A New Year's Day night of classic country music at the Ulster Hall.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "Nashville Live",
+        "01 January 2027"
+      ]
+    },
+    {
+      "title": "The High Kings",
+      "category": "concert",
+      "venueId": "waterfront-hall",
+      "dates": [
+        "2027-01-02"
+      ],
+      "officialUrl": "https://www.ulsterhall.co.uk/what-s-on/the-high-kings-3/",
+      "status": "scheduled",
+      "summary": "The popular Irish folk group play the Waterfront Hall on 2 January.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "High Kings",
+        "The Power of The People",
+        "coming to Waterfront Hall on 02 January 2027"
+      ]
+    },
+    {
+      "title": "Belfast Giants vs Dundee Stars",
+      "category": "sport",
+      "venueId": "the-o2-belfast",
+      "dates": [
+        "2027-01-02"
+      ],
+      "startTime": "19:00",
+      "officialUrl": "https://www.belfastgiants.com/game-centre",
+      "status": "scheduled",
+      "summary": "Belfast Giants take on Dundee Stars in the Elite League at The O2 Belfast. Ice hockey nights draw big crowds, so book lifts home early.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Saturday 2nd January, 7:00pm",
+        "The O2 Belfast",
+        "Dundee Stars"
+      ]
+    },
+    {
+      "title": "Leinster Rugby v Ulster Rugby",
+      "category": "sport",
+      "venueId": "other",
+      "venueName": "Laya Arena",
+      "venueAddress": "Anglesea Road, Ballsbridge, Dublin 4",
+      "dates": [
+        "2027-01-02"
+      ],
+      "startTime": "19:45",
+      "officialUrl": "https://www.leinsterrugby.ie/tickets",
+      "status": "scheduled",
+      "summary": "The interprovincial derby: Leinster host Ulster in the URC at the Laya Arena, kicking off at 7.45pm. Popular with travelling Ulster fans.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Leinster Rugby v Ulster Rugby",
+        "2 Jan 2027 - 19:45",
+        "Laya Arena"
+      ]
+    },
+    {
+      "title": "Stephen Lynch",
+      "category": "comedy",
+      "venueId": "ulster-hall",
+      "dates": [
+        "2027-01-05"
+      ],
+      "officialUrl": "https://www.waterfront.co.uk/what-s-on/stephen-lynch-2/",
+      "status": "scheduled",
+      "summary": "American comedy songwriter Stephen Lynch brings The Me Tour to the Ulster Hall.",
+      "taxiDemand": "low",
+      "evidence": [
+        "Stephen Lynch",
+        "The Me Tour",
+        "05 January 2027"
+      ]
+    },
+    {
+      "title": "Thunder Rolls",
+      "category": "concert",
+      "venueId": "ulster-hall",
+      "dates": [
+        "2027-01-06"
+      ],
+      "officialUrl": "https://www.waterfront.co.uk/what-s-on/thunder-rolls-the-garth-brooks-tribute-show/",
+      "status": "scheduled",
+      "summary": "A Garth Brooks tribute show at the Ulster Hall.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "Thunder Rolls",
+        "The Garth Brooks Tribute Show",
+        "06 January 2027"
+      ]
+    },
+    {
+      "title": "Paul Smith: Happy",
+      "category": "comedy",
+      "venueId": "the-o2-belfast",
+      "dates": [
+        "2027-01-08",
+        "2027-01-09"
+      ],
+      "startTime": "20:00",
+      "officialUrl": "https://theo2belfast.com/events/paul-smith-happy",
+      "status": "scheduled",
+      "summary": "Liverpool comedian Paul Smith plays two arena nights at The O2 Belfast, with the show starting at 8pm.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Paul Smith: Happy",
+        "Friday 8 & Saturday 9 January 2027",
+        "Show Starts: 8PM"
+      ]
+    },
+    {
+      "title": "Leinster Rugby v Section Paloise",
+      "category": "sport",
+      "venueId": "other",
+      "venueName": "Laya Arena",
+      "venueAddress": "Anglesea Road, Ballsbridge, Dublin 4",
+      "dates": [
+        "2027-01-09"
+      ],
+      "startTime": "17:30",
+      "officialUrl": "https://www.leinsterrugby.ie/tickets",
+      "status": "scheduled",
+      "summary": "Leinster play French side Section Paloise in the Champions Cup at the Laya Arena, kicking off at 5.30pm.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Leinster RugbyvsSection Paloise",
+        "Champions Cup",
+        "9 Jan 2027 - 17:30"
+      ]
+    },
+    {
+      "title": "IIHF Continental Cup Final 2027",
+      "category": "sport",
+      "venueId": "the-o2-belfast",
+      "dates": [
+        "2027-01-14",
+        "2027-01-15",
+        "2027-01-16",
+        "2027-01-17"
+      ],
+      "officialUrl": "https://theo2belfast.com/events/iihf-continental-cup-final",
+      "status": "scheduled",
+      "summary": "A four-day European ice hockey tournament at The O2 Belfast, with the Belfast Giants taking part. Several games a day.",
+      "taxiDemand": "high",
+      "evidence": [
+        "IIHF Continental Cup Final 2027",
+        "Thursday 14 - Sunday 17 January 2027",
+        "Doors open one hour before face-off."
+      ]
+    },
+    {
+      "title": "PAW PATROL LIVE! HEROES UNITE",
+      "category": "theatre",
+      "venueId": "other",
+      "venueName": "Bord Gáis Energy Theatre",
+      "venueAddress": "Grand Canal Square, Dublin 2",
+      "dates": [
+        "2027-01-15",
+        "2027-01-16",
+        "2027-01-17"
+      ],
+      "officialUrl": "https://www.bordgaisenergytheatre.ie/show/paw-patrol-live/",
+      "status": "scheduled",
+      "summary": "The children's live stage show visits the Bord Gáis Energy Theatre for a weekend, with several shows a day.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "PAW PATROL LIVE! HEROES UNITE",
+        "15 - 17 January 2027",
+        "Friday 15 January 2027 5:30pm"
+      ]
+    },
+    {
+      "title": "Ulster v Dragons",
+      "category": "sport",
+      "venueId": "kingspan-stadium",
+      "dates": [
+        "2027-01-16"
+      ],
+      "startTime": "15:15",
+      "officialUrl": "https://ulster.rugby/fixture/list/2",
+      "status": "scheduled",
+      "summary": "Ulster play Dragons at home at the Ravenhill stadium on a Saturday afternoon, kicking off at 3.15pm.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "Ulster RugbyvsDragons",
+        "16/01/2027",
+        "15:15"
+      ]
+    },
+    {
+      "title": "Five Finger Death Punch",
+      "category": "concert",
+      "venueId": "3arena",
+      "dates": [
+        "2027-01-19"
+      ],
+      "officialUrl": "https://3arena.ie/events/five-finger-death-punch",
+      "status": "scheduled",
+      "summary": "The American metal band play 3Arena. Doors open at 6:30pm.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Five Finger Death Punch",
+        "Dates and Door Times Tue 19 Jan 2027 – 6:30 pm"
+      ]
+    },
+    {
+      "title": "MILLION DOLLAR QUARTET",
+      "category": "theatre",
+      "venueId": "other",
+      "venueName": "Bord Gáis Energy Theatre",
+      "venueAddress": "Grand Canal Square, Dublin 2",
+      "dates": [
+        "2027-01-20",
+        "2027-01-21",
+        "2027-01-22",
+        "2027-01-23"
+      ],
+      "officialUrl": "https://www.bordgaisenergytheatre.ie/show/million-dollar-quartet/",
+      "status": "scheduled",
+      "summary": "A rock and roll musical about Elvis, Johnny Cash, Jerry Lee Lewis and Carl Perkins, for four days at the Bord Gáis Energy Theatre.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "MILLION DOLLAR QUARTET",
+        "20 - 23 January 2027",
+        "Wednesday 20 January 2027 7:30pm"
+      ]
+    },
+    {
+      "title": "Electric Callboy",
+      "category": "concert",
+      "venueId": "3arena",
+      "dates": [
+        "2027-01-21"
+      ],
+      "officialUrl": "https://3arena.ie/events/electric-callboy",
+      "status": "scheduled",
+      "summary": "The German party-metal band play 3Arena. Doors open at 6pm.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "Electric Callboy",
+        "Dates and Door Times Thu 21 Jan 2027 – 6:00 pm"
+      ]
+    },
+    {
+      "title": "Ulster v Hollywoodbets Sharks",
+      "category": "sport",
+      "venueId": "kingspan-stadium",
+      "dates": [
+        "2027-01-22"
+      ],
+      "startTime": "19:45",
+      "officialUrl": "https://ulster.rugby/content/ulsters-urc-fixtures-for-202627-confirmed",
+      "status": "scheduled",
+      "summary": "Ulster host the Sharks from South Africa in the URC on a Friday night, kicking off at 7.45pm.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Round 10 | Hollywoodbets Sharks (H)",
+        "Friday 22nd January, 7.45pm"
+      ]
+    },
+    {
+      "title": "Belfast Giants vs Sheffield Steelers",
+      "category": "sport",
+      "venueId": "the-o2-belfast",
+      "dates": [
+        "2027-01-22"
+      ],
+      "startTime": "19:00",
+      "officialUrl": "https://www.belfastgiants.com/game-centre",
+      "status": "scheduled",
+      "summary": "Belfast Giants take on Sheffield Steelers in the Elite League at The O2 Belfast. Ice hockey nights draw big crowds, so book lifts home early.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Friday 22nd January, 7:00pm",
+        "The O2 Belfast",
+        "Sheffield Steelers"
+      ]
+    },
+    {
+      "title": "Belfast Giants vs Sheffield Steelers",
+      "category": "sport",
+      "venueId": "the-o2-belfast",
+      "dates": [
+        "2027-01-23"
+      ],
+      "startTime": "19:00",
+      "officialUrl": "https://www.belfastgiants.com/game-centre",
+      "status": "scheduled",
+      "summary": "Belfast Giants take on Sheffield Steelers in the Elite League at The O2 Belfast. Ice hockey nights draw big crowds, so book lifts home early.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Saturday 23rd January, 7:00pm",
+        "The O2 Belfast",
+        "Sheffield Steelers"
+      ]
+    },
+    {
+      "title": "Paddy McDonnell",
+      "category": "comedy",
+      "venueId": "waterfront-hall",
+      "dates": [
+        "2027-01-23"
+      ],
+      "officialUrl": "https://www.waterfront.co.uk/what-s-on/paddy-mcdonnell-paddy-power-full/",
+      "status": "scheduled",
+      "summary": "Irish comedian Paddy McDonnell brings his Paddy Power Full show to the Waterfront Hall.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "Paddy McDonnell",
+        "Paddy Power Full",
+        "23 January 2027"
+      ]
+    },
+    {
+      "title": "Two Door Cinema Club",
+      "category": "concert",
+      "venueId": "3arena",
+      "dates": [
+        "2027-01-23"
+      ],
+      "officialUrl": "https://3arena.ie/events/two-door-cinema-club",
+      "status": "scheduled",
+      "summary": "The Northern Irish band play 3Arena the night before their Belfast show. Doors open at 6:30pm.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Two Door Cinema Club",
+        "Dates and Door Times Sat 23 Jan 2027 – 6:30 pm"
+      ]
+    },
+    {
+      "title": "Leinster Rugby v Dragons",
+      "category": "sport",
+      "venueId": "other",
+      "venueName": "Laya Arena",
+      "venueAddress": "Anglesea Road, Ballsbridge, Dublin 4",
+      "dates": [
+        "2027-01-23"
+      ],
+      "startTime": "17:30",
+      "officialUrl": "https://www.leinsterrugby.ie/tickets",
+      "status": "scheduled",
+      "summary": "Leinster host Dragons in the URC at the Laya Arena, kicking off at 5.30pm.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "Leinster Rugby v Dragons",
+        "23 Jan 2027 - 17:30",
+        "Laya Arena, Dublin, KO 17.30"
+      ]
+    },
+    {
+      "title": "Two Door Cinema Club",
+      "category": "concert",
+      "venueId": "the-o2-belfast",
+      "dates": [
+        "2027-01-24"
+      ],
+      "officialUrl": "https://theo2belfast.com/events/two-door-cinema-club",
+      "status": "scheduled",
+      "summary": "The Bangor band play a big hometown-area arena show at The O2 Belfast. Doors open at 6:30pm.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Two Door Cinema Club",
+        "Sunday 24 January 2027",
+        "Doors open: 6:30PM"
+      ]
+    },
+    {
+      "title": "WWE Monday Night RAW",
+      "category": "sport",
+      "venueId": "3arena",
+      "dates": [
+        "2027-01-25"
+      ],
+      "officialUrl": "https://3arena.ie/events/wwe-live",
+      "status": "scheduled",
+      "summary": "WWE wrestling comes to 3Arena for a live Monday Night RAW. Doors open at 6pm.",
+      "taxiDemand": "high",
+      "evidence": [
+        "WWE Monday Night RAW",
+        "Dates and Door Times Mon 25 Jan 2027 – 6:00 pm"
+      ]
+    },
+    {
+      "title": "Belfast Giants vs Guildford Flames",
+      "category": "sport",
+      "venueId": "the-o2-belfast",
+      "dates": [
+        "2027-01-27"
+      ],
+      "startTime": "19:00",
+      "officialUrl": "https://www.belfastgiants.com/game-centre",
+      "status": "scheduled",
+      "summary": "Belfast Giants take on Guildford Flames in the Challenge Cup at The O2 Belfast. Ice hockey nights draw big crowds, so book lifts home early.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Wednesday 27th January, 7:00pm",
+        "The O2 Belfast",
+        "Guildford Flames"
+      ]
+    },
+    {
+      "title": "Belfast Giants vs Fife Flyers",
+      "category": "sport",
+      "venueId": "the-o2-belfast",
+      "dates": [
+        "2027-01-29"
+      ],
+      "startTime": "19:00",
+      "officialUrl": "https://www.belfastgiants.com/game-centre",
+      "status": "scheduled",
+      "summary": "Belfast Giants take on Fife Flyers in the Elite League at The O2 Belfast. Ice hockey nights draw big crowds, so book lifts home early.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Friday 29th January, 7:00pm",
+        "The O2 Belfast",
+        "Fife Flyers"
+      ]
+    },
+    {
+      "title": "Leinster Rugby v Vodacom Bulls",
+      "category": "sport",
+      "venueId": "other",
+      "venueName": "Laya Arena",
+      "venueAddress": "Anglesea Road, Ballsbridge, Dublin 4",
+      "dates": [
+        "2027-01-30"
+      ],
+      "startTime": "17:30",
+      "officialUrl": "https://www.leinsterrugby.ie/tickets",
+      "status": "scheduled",
+      "summary": "Leinster host the Bulls from South Africa in the URC at the Laya Arena, kicking off at 5.30pm.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Leinster Rugby v Vodacom Bulls",
+        "30 Jan 2027 - 17:30"
+      ]
+    },
+    {
+      "title": "RORY O'HANLON: MORNING GUYS!!!- THE FINAL SHOW",
+      "category": "comedy",
+      "venueId": "other",
+      "venueName": "Bord Gáis Energy Theatre",
+      "venueAddress": "Grand Canal Square, Dublin 2",
+      "dates": [
+        "2027-01-30"
+      ],
+      "startTime": "20:00",
+      "officialUrl": "https://www.bordgaisenergytheatre.ie/show/rory-ohanlon/",
+      "status": "scheduled",
+      "summary": "Comedian Rory O'Hanlon's final Morning Guys show at the Bord Gáis Energy Theatre, starting at 8pm.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "DOORS 7PM | SHOW 8PM",
+        "30 January 2027",
+        "Saturday 30 January 2027 8:00pm"
+      ]
+    },
+    {
+      "title": "Jersey Boys",
+      "category": "theatre",
+      "venueId": "grand-opera-house",
+      "dates": [
+        "2027-02-02",
+        "2027-02-13"
+      ],
+      "runStart": "2027-02-02",
+      "runEnd": "2027-02-13",
+      "officialUrl": "https://www.goh.co.uk/whats-on/jersey-boys",
+      "status": "scheduled",
+      "summary": "The hit musical about Frankie Valli and The Four Seasons runs at the Grand Opera House for two weeks, with matinee and evening shows.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Jersey Boys",
+        "Tue 2 Feb - Sat 13 Feb 2027",
+        "2:30pm / 7:30pm"
+      ]
+    },
+    {
+      "title": "Nothing But Thieves",
+      "category": "concert",
+      "venueId": "3arena",
+      "dates": [
+        "2027-02-02"
+      ],
+      "officialUrl": "https://3arena.ie/events/nothing-but-thieves",
+      "status": "scheduled",
+      "summary": "The English rock band bring The Stray Dogs World Tour to 3Arena. Doors open at 6:30pm.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "Nothing But Thieves",
+        "Dates and Door Times Tue 2 Feb 2027 – 6:30 pm",
+        "Support from grandson and Tom A Smith"
+      ]
+    },
+    {
+      "title": "Dan & Phil",
+      "category": "comedy",
+      "venueId": "waterfront-hall",
+      "dates": [
+        "2027-02-03"
+      ],
+      "officialUrl": "https://www.waterfront.co.uk/what-s-on/dan-and-phil-hard-launch-world-tour/",
+      "status": "scheduled",
+      "summary": "YouTube stars Dan and Phil bring their Hard Launch World Tour to the Waterfront Hall.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "Dan & Phil",
+        "Hard Launch World Tour",
+        "03 February 2027"
+      ]
+    },
+    {
+      "title": "DAN & PHIL",
+      "category": "comedy",
+      "venueId": "other",
+      "venueName": "Bord Gáis Energy Theatre",
+      "venueAddress": "Grand Canal Square, Dublin 2",
+      "dates": [
+        "2027-02-04"
+      ],
+      "startTime": "20:00",
+      "officialUrl": "https://www.bordgaisenergytheatre.ie/show/dan-phil/",
+      "status": "scheduled",
+      "summary": "YouTube stars Dan and Phil play the Bord Gáis Energy Theatre, starting at 8pm.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "DAN & PHIL",
+        "04 February 2027",
+        "Thursday 04 February 2027 8:00pm"
+      ]
+    },
+    {
+      "title": "Belfast Giants vs Manchester Storm",
+      "category": "sport",
+      "venueId": "the-o2-belfast",
+      "dates": [
+        "2027-02-05"
+      ],
+      "startTime": "19:00",
+      "officialUrl": "https://www.belfastgiants.com/game-centre",
+      "status": "scheduled",
+      "summary": "Belfast Giants take on Manchester Storm in the Elite League at The O2 Belfast. Ice hockey nights draw big crowds, so book lifts home early.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Friday 5th February, 7:00pm",
+        "The O2 Belfast",
+        "Manchester Storm"
+      ]
+    },
+    {
+      "title": "Jake O'Kane",
+      "category": "comedy",
+      "venueId": "ulster-hall",
+      "dates": [
+        "2027-02-05",
+        "2027-02-06"
+      ],
+      "startTime": "19:30",
+      "officialUrl": "https://www.ulsterhall.co.uk/what-s-on/jake-okane-6/",
+      "status": "scheduled",
+      "summary": "Local comedian Jake O'Kane plays two nights at the Ulster Hall, starting at 7.30pm.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "Jake O'Kane",
+        "05 Feb 2027 - 06 Feb 2027",
+        "7:30pm"
+      ]
+    },
+    {
+      "title": "Guinness 6 Nations 2027 - Ireland v England",
+      "category": "sport",
+      "venueId": "aviva-stadium",
+      "dates": [
+        "2027-02-05"
+      ],
+      "startTime": "20:10",
+      "officialUrl": "https://www.avivastadium.ie/whats-on/guinness-6-nations-2027-ireland-v-england",
+      "status": "scheduled",
+      "summary": "The opening night of the Six Nations: Ireland v England at the Aviva Stadium on a Friday night, kick-off 8.10pm. Expect very heavy demand.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Guinness 6 Nations 2027 - Ireland v England",
+        "will kick off in the Aviva Stadium on Friday 5th Feburary 2027 with Ireland set to face England!",
+        "Kick Off: 20:10"
+      ]
+    },
+    {
+      "title": "MOVIES & MUSICALS",
+      "category": "concert",
+      "venueId": "other",
+      "venueName": "Bord Gáis Energy Theatre",
+      "venueAddress": "Grand Canal Square, Dublin 2",
+      "dates": [
+        "2027-02-05",
+        "2027-02-06"
+      ],
+      "startTime": "19:30",
+      "officialUrl": "https://www.bordgaisenergytheatre.ie/show/movies-musicals/",
+      "status": "scheduled",
+      "summary": "The RTÉ Concert Orchestra plays favourite film and musical theatre songs over two evenings, starting at 7.30pm.",
+      "taxiDemand": "low",
+      "evidence": [
+        "MOVIES & MUSICALS",
+        "05 - 06 February 2027",
+        "Friday 05 February 2027 7:30pm"
+      ]
+    },
+    {
+      "title": "Belfast Giants vs Manchester Storm",
+      "category": "sport",
+      "venueId": "the-o2-belfast",
+      "dates": [
+        "2027-02-06"
+      ],
+      "startTime": "19:00",
+      "officialUrl": "https://www.belfastgiants.com/game-centre",
+      "status": "scheduled",
+      "summary": "Belfast Giants take on Manchester Storm in the Elite League at The O2 Belfast. Ice hockey nights draw big crowds, so book lifts home early.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Saturday 6th February, 7:00pm",
+        "The O2 Belfast",
+        "Manchester Storm"
+      ]
+    },
+    {
+      "title": "Disney Descendants, ZOMBIES & Camp Rock:",
+      "category": "concert",
+      "venueId": "3arena",
+      "dates": [
+        "2027-02-06",
+        "2027-02-07"
+      ],
+      "officialUrl": "https://3arena.ie/events/disney-descendants-zombies-camp-rock",
+      "status": "scheduled",
+      "summary": "A family concert of songs from the Disney films at 3Arena over two evenings. Doors open at 6pm.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "Disney Descendants, ZOMBIES & Camp Rock:",
+        "Sat 6 Feb 2027 – 6:00 pm [Limited Availability]",
+        "Sun 7 Feb 2027 – 6:00 pm [Limited Availability]"
+      ]
+    },
+    {
+      "title": "Tommy Fleming",
+      "category": "concert",
+      "venueId": "ulster-hall",
+      "dates": [
+        "2027-02-07"
+      ],
+      "officialUrl": "https://www.ulsterhall.co.uk/what-s-on/tommy-fleming-3/",
+      "status": "scheduled",
+      "summary": "Irish singer Tommy Fleming brings The Encore Tour to the Ulster Hall.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "Tommy Fleming",
+        "The Encore Tour",
+        "07 February 2027"
+      ]
+    },
+    {
+      "title": "Andrew Ryan",
+      "category": "comedy",
+      "venueId": "waterfront-hall",
+      "dates": [
+        "2027-02-12"
+      ],
+      "officialUrl": "https://www.ulsterhall.co.uk/what-s-on/andrew-ryan-honest-capacity-2",
+      "status": "scheduled",
+      "summary": "Cork comedian Andrew Ryan plays an extra date of his Honest Capacity show at the Waterfront Hall.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "Andrew Ryan",
+        "Honest Capacity",
+        "12 February 2027"
+      ]
+    },
+    {
+      "title": "Charli XCX",
+      "category": "concert",
+      "venueId": "3arena",
+      "dates": [
+        "2027-02-13"
+      ],
+      "officialUrl": "https://3arena.ie/events/charli-xcx",
+      "status": "scheduled",
+      "summary": "The pop star plays a sold-out show at 3Arena. Doors open at 6:30pm.",
+      "taxiDemand": "high",
+      "evidence": [
+        "Charli XCX",
+        "Dates and Door Times Sat 13 Feb 2027 – 6:30 pm [Sold Out]"
+      ]
+    },
+    {
+      "title": "Titanic Live in Concert",
+      "category": "concert",
+      "venueId": "3arena",
+      "dates": [
+        "2027-02-14"
+      ],
+      "officialUrl": "https://3arena.ie/events/titanic-live-in-concert",
+      "status": "scheduled",
+      "summary": "The film Titanic shown on a big screen with a live orchestra at 3Arena on Valentine's night. Doors open at 6pm.",
+      "taxiDemand": "medium",
+      "evidence": [
+        "Titanic Live in Concert",
+        "Dates and Door Times Sun 14 Feb 2027 – 6:00 pm"
+      ]
+    }
+  ],
+  "skipped": [
+    {
+      "title": "The Highstool Prophets",
+      "city": "belfast",
+      "reason": "Only seen in the venue's own listing this week; its event page was not opened, so the details were not confirmed.",
+      "url": "https://www.ulsterhall.co.uk/"
+    },
+    {
+      "title": "Springsteen Spectacular",
+      "city": "belfast",
+      "reason": "Only seen in the venue's own listing this week; its event page was not opened, so the details were not confirmed.",
+      "url": "https://www.ulsterhall.co.uk/what-s-on/springsteen-spectacular/"
+    },
+    {
+      "title": "Rachel Tucker: Coming Home For Christmas",
+      "city": "belfast",
+      "reason": "Only seen in the venue's own listing this week; its event page was not opened, so the details were not confirmed.",
+      "url": "https://www.ulsterhall.co.uk/what-s-on/rachel-tucker/"
+    },
+    {
+      "title": "Tinderella",
+      "city": "belfast",
+      "reason": "Only seen in the venue's own listing this week; its event page was not opened, so the details were not confirmed.",
+      "url": "https://www.waterfront.co.uk/what-s-on/tinderella-2/"
+    },
+    {
+      "title": "Deirdre O'Kane",
+      "city": "belfast",
+      "reason": "Only seen in the venue's own listing this week; its event page was not opened, so the details were not confirmed. The listing shows it as sold out (10 January).",
+      "url": "https://www.waterfront.co.uk/what-s-on/deirdre-okane-all-the-rage/"
+    },
+    {
+      "title": "Jarlath Regan",
+      "city": "belfast",
+      "reason": "Only seen in the venue's own listing this week; its event page was not opened, so the details were not confirmed. (16 January).",
+      "url": "https://www.waterfront.co.uk/what-s-on/jarlath-regan-6/"
+    },
+    {
+      "title": "BBC Radio 3 Concert",
+      "city": "belfast",
+      "reason": "Only seen in the venue's own listing this week; its event page was not opened, so the details were not confirmed. (21 January).",
+      "url": "https://www.ulsterhall.co.uk/what-s-on/bbc-radio-3-concert-echoes-of-the-past/"
+    },
+    {
+      "title": "An Enchanted Betwixtmas",
+      "city": "belfast",
+      "reason": "Shown as cancelled in the Waterfront listing (was 29 December, Ulster Hall); not added.",
+      "url": "https://www.waterfront.co.uk/what-s-on/an-enchanted-betwixtmas/"
+    },
+    {
+      "title": "Rock N Christmas, Ulster Orchestra: Wild Echoes, Barry Douglas & Michael Collins",
+      "city": "belfast",
+      "reason": "In last week's list, but their pages could not be re-opened this week (the checking tool would not open links it had not found in a fresh search).",
+      "url": "https://www.waterfront.co.uk/"
+    },
+    {
+      "title": "John Mulaney, Deirdre O'Kane, Jarlath Regan, Jake Bugg, Emeli Sandé (3Olympia)",
+      "city": "dublin",
+      "reason": "Only seen in the venue's own listing this week; its event page was not opened, so the details were not confirmed.",
+      "url": "https://www.3olympia.ie/whats-on"
+    },
+    {
+      "title": "Twelve Angry Men, São Paulo Dance Company, We've Only Just Begun, Nos",
+      "city": "dublin",
+      "reason": "Only seen in a side panel on the Bord Gáis Energy Theatre site; their own pages were not opened.",
+      "url": "https://www.bordgaisenergytheatre.ie/"
+    }
+  ]
+}
