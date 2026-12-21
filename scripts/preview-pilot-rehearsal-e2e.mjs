@@ -96,7 +96,7 @@ function workerRequest(method, url, headers, body, { fresh = false, attempt = 0 
       if (!fresh && attempt === 0 && req.reusedSocket && (error.code === "ECONNRESET" || error.code === "EPIPE")) return resolve(workerRequest(method, url, headers, body, { fresh, attempt: 1 }));
       return reject(error);
     });
-    req.setTimeout(120_000, () => req.destroy(new Error("request timed out")));
+    req.setTimeout(120_000, () => req.destroy(new Error(`request timed out after 120 s with no answer: ${method} ${new URL(url).pathname}`)));
     if (hasBody) req.write(body);
     req.end();
   });
