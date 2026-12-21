@@ -1015,6 +1015,22 @@ async function main() {
     const aEntry = await entryOf(D[0], A.paymentReference);
     record("Enforced: a normal website booking is quoted, paid with Stripe's test card and confirmed; its time is reserved once", A.ok && aEntry && A.offerCards === 0 ? "PASS" : "FAIL", `pay button "${A.label}"; Smart Journey cards: ${A.offerCards}; ledger: ${span(aEntry)}`);
     record("Booking step opens with no contact field focused (no automatic keyboard)", A.focusedContact === false ? "PASS" : "FAIL", `contact field focused on arrival: ${A.focusedContact}`);
+    // #1297 (21 Dec 2026): a payment request re-sent under the reference of a journey ALREADY PAID (as a stored draft
+    // or a crafted request could) must never release that booking's reservation. The Worker now ignores a
+    // browser-sent reference; whatever it answers, the paid booking's entry must still be confirmed afterwards.
+    {
+      const paidKey = aEntry?.idempotencyKey ?? "";
+      const paidRef = /^chk:(.+):outbound$/.exec(paidKey)?.[1] ?? "";
+      const again = paidRef ? await api("POST", "/payments", { body: { ...A.sent, checkoutReference: paidRef } }) : null;
+      await sleep(1500);
+      const stillPaid = await entryOf(D[0], A.paymentReference);
+      const sameRef = again?.json?.checkoutReference && again.json.checkoutReference === paidRef;
+      record(
+        "Repeated payment request under a paid booking's reference (#1297): the paid booking keeps its reservation; the Worker never reuses the browser's reference",
+        paidRef && stillPaid && !sameRef ? "PASS" : "FAIL",
+        `paid entry key found: ${Boolean(paidRef)}; re-sent request answered HTTP ${again?.status ?? "-"} ${again?.json?.code ?? ""}; reference reused: ${Boolean(sameRef)}; paid entry afterwards: ${stillPaid ? span(stillPaid) + " confirmed" : "MISSING"}`,
+      );
+    }
 
     // ══ RESERVATION LENGTH (#1226) ═════════════════════════════════════════════════════════════
     // A booking's reservation must be the booking's own time: at payment, and whenever the journey changes.
