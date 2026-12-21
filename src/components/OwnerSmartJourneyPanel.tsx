@@ -2432,7 +2432,7 @@ export function BelfastDublinPilotControls({ ownerKey }: { ownerKey: string }) {
             {report.acceptanceRatePercent !== null ? ` (${report.acceptanceRatePercent}% of those shown)` : ""} · Revenue on otherwise-empty drives: {money(report.additionalRevenueGbp)} · Estimated contribution after extra costs: {money(report.estimatedContributionGbp)} · Extra miles: {report.extraMiles} · Empty miles now carrying a passenger: {report.emptyMilesSaved} · Customer savings: {money(report.customerSavingsGbp)}
           </p>
           <p className={s.fieldHint} style={{ marginTop: 0 }}>
-            Belfast → Dublin: {report.byDirection.southbound.displayed} shown, {report.byDirection.southbound.accepted} booked · Dublin → Belfast: {report.byDirection.northbound.displayed} shown, {report.byDirection.northbound.accepted} booked
+            Belfast → Dublin: {report.byDirection.southbound.displayed} shown, {report.byDirection.southbound.accepted} booked · Dublin → Belfast: {report.byDirection.northbound.displayed} shown, {report.byDirection.northbound.accepted} booked · Local: {report.byDirection.local?.displayed ?? 0} shown, {report.byDirection.local?.accepted ?? 0} booked
           </p>
         </div>
       ) : null}
