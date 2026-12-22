@@ -334,7 +334,7 @@ check("24-hour rule now refunds the amount actually paid", () => {
   assert.match(CHECKOUT_CANCELLATION_SUMMARY, /non-refundable/);
   assert.match(MORE_THAN_24H_REFUND, /amount actually paid/);
   assert.doesNotMatch(MORE_THAN_24H_REFUND, /full refund of the fare paid/);
-  assert.equal(CANCELLATION_POLICY_VERSION, "September 2026 v2");
+  assert.equal(CANCELLATION_POLICY_VERSION, "December 2026");
   assert.equal(DEPOSIT_CASH_POLICY_TITLE, "Deposit + Cash bookings");
   assert.ok(DEPOSIT_CASH_POLICY_PARAGRAPHS.some((line) => line.includes("card deposit")));
   assert.ok(

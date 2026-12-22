@@ -172,7 +172,7 @@ export default function EventTourPageView({ tour, published, heroOverride }: { t
         </div>
       </section>
 
-      <section id="request" className="mt-14 max-w-3xl scroll-mt-24" aria-label="Request a personalised quote">
+      <section id="request" className="mt-14 max-w-3xl scroll-mt-24" aria-label={instant ? "Get your price and book" : "Request a personalised quote"}>
         <EventTourRequestClient tour={tour} />
       </section>
 

@@ -8,6 +8,8 @@
  * Owner rules:
  *  - Saloon and Estate are one driver (the owner) and one diary, never two cars. No discounts of any kind.
  *  - 20 minutes' race traffic on every racecourse journey, on top of the usual buffers.
+ *  - 10 minutes' waiting at each pickup (the strict maximum, shared/race-day-waiting.ts), also at his other address
+ *    pickups that day when these journeys are checked against them.
  *  - The 7-Seater follows the owner's "Block 7-Seater only" dates. Business Class stays an enquiry.
  *
  * Pure: no storage, no network.
@@ -17,6 +19,7 @@ import type { SmartAvailabilityException, SmartAvailabilityRule } from "./smart-
 import type { SmartOpsConfig } from "./smart-ops-config";
 import type { UnavailablePeriod } from "./booking-notice";
 import { OCCUPANCY_DEFAULTS } from "./booking-occupancy";
+import { RACE_DAY_WAITING_MINUTES, RACE_DAY_WAITING_VERSION, type WaitingPolicyRecord } from "./race-day-waiting";
 import { parseLondonLocalDateTime } from "./uk-time";
 
 export type InstantEvent = {
@@ -27,6 +30,8 @@ export type InstantEvent = {
   venuePattern: RegExp;
   date: string;
   trafficMinutes: number;
+  /** Allowed at each pickup, and the most the driver waits. */
+  waitingMinutes: number;
 };
 
 export const INSTANT_EVENTS: readonly InstantEvent[] = [
@@ -37,6 +42,7 @@ export const INSTANT_EVENTS: readonly InstantEvent[] = [
     venuePattern: /\bdown\s*royal\b/i,
     date: "2026-12-26",
     trafficMinutes: 20,
+    waitingMinutes: RACE_DAY_WAITING_MINUTES,
   },
 ];
 
@@ -47,6 +53,13 @@ export function instantEventById(eventId: unknown): InstantEvent | null {
 /** A journey to or from one of these events on its day: never discounted, wherever it is booked. */
 export function isInstantEventJourney(pickup: string, dropoff: string, date: string): boolean {
   return INSTANT_EVENTS.some((e) => e.date === date && (e.venuePattern.test(pickup) || e.venuePattern.test(dropoff)));
+}
+
+/** The policy a new event request comes under: only this event, and only when the form that sent it showed the policy. */
+export function waitingPolicyFor(event: { venue?: string; date?: string } | undefined, shownVersion: unknown): WaitingPolicyRecord | null {
+  if (shownVersion !== RACE_DAY_WAITING_VERSION || !event) return null;
+  const e = INSTANT_EVENTS.find((x) => x.date === event.date && x.venuePattern.test(event.venue ?? ""));
+  return e ? { minutes: e.waitingMinutes, version: RACE_DAY_WAITING_VERSION } : null;
 }
 
 /** Days the owner is the only driver working: his Business Class jobs take his Saloon and Estate time too. */
@@ -68,7 +81,7 @@ export const INSTANT_MAX_PASSENGERS = 4;
 
 export type InstantLegKind = "to_event" | "from_event";
 
-/** One priced journey as the server measured it. `minutes` already includes the traffic allowance. */
+/** One priced journey as the server measured it. `minutes` already includes the traffic and waiting allowances. */
 export type InstantLeg = {
   kind: InstantLegKind;
   pickup: string;
@@ -86,6 +99,8 @@ export type InstantBookingDetails = {
   vehicle: InstantVehicle;
   vehicleLabel: string;
   trafficMinutes: number;
+  /** Waiting already inside each leg's minutes. Missing on bookings made before 22 Dec 2026: 0. */
+  waitingMinutes?: number;
   legs: Array<InstantLeg & { fareGbp: number }>;
 };
 
@@ -146,10 +161,13 @@ export function legFits(leg: InstantLeg, diary: DiaryInput, sibling?: InstantLeg
   }).available;
 }
 
+/** How much later than asked another time may be. */
+const LATEST_ALTERNATIVE_MINUTES: Record<InstantLegKind, number> = { to_event: 120, from_event: 180 };
+
 const hhmm = (total: number) => `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 
 /**
- * Other times the owner could do, nearest first, up to four: up to an hour earlier or later, then later the same day.
+ * Other times the owner could do, nearest first, up to four: up to an hour earlier or later, then a little later the same day.
  * `allowed` is the owner's notice and request-only rules. The fare is not changed: it is worked out again for the time chosen.
  */
 export async function alternativeTimes(
@@ -163,7 +181,8 @@ export async function alternativeTimes(
   const siblingAt = sibling ? minutesOf(sibling.date, sibling.time) : null;
   const offsets: number[] = [];
   for (let s = 15; s <= 60; s += 15) offsets.push(-s, s);
-  for (let s = 75; s <= 18 * 60; s += 15) offsets.push(s);
+  // Not hours later: a journey there must still be worth making, and nobody waits all evening to be collected.
+  for (let s = 75; s <= LATEST_ALTERNATIVE_MINUTES[leg.kind]; s += 15) offsets.push(s);
   const found: string[] = [];
   for (const off of offsets) {
     if (found.length >= 4) break;

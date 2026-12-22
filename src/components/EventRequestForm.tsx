@@ -18,7 +18,9 @@ import { FormEvent, useEffect, useId, useRef, useState } from "react";
 import AddressInput from "@/components/AddressInput";
 import TurnstileWidget from "@/components/TurnstileWidget";
 import ScheduleField from "@/components/EventScheduleField";
-import EventInstantPrice from "@/components/EventInstantPrice";
+import RaceDayWaitingPolicy from "@/components/RaceDayWaitingPolicy";
+import { RACE_DAY_WAITING_VERSION } from "../../shared/race-day-waiting";
+import EventInstantPrice, { INSTANT_COPY } from "@/components/EventInstantPrice";
 import { bookInstant, fetchInstantQuote, InstantBookError, isInstantEventId, type InstantLegs, type InstantQuoteView } from "@/lib/event-instant-api";
 import type { InstantLegKind, InstantVehicle } from "../../shared/event-instant-booking";
 import { useMobileDesign3 } from "@/lib/use-mobile-design3";
@@ -174,13 +176,15 @@ export default function EventRequestForm({ event = null }: Props) {
   // Instant price (only the events listed in shared/event-instant-booking.ts, and only while switched on). Anything it
   // can't price or check leaves this form exactly as it was: a personalised quotation request.
   const instantId = isInstantEventId(event?.id) ? event!.id : null;
-  const [instant, setInstant] = useState<{ enabled: boolean; sevenSeater: string | null }>({ enabled: false, sevenSeater: null });
+  const [instant, setInstant] = useState<{ enabled: boolean | null; sevenSeater: string | null }>({ enabled: null, sevenSeater: null });
   const [quote, setQuote] = useState<{ key: string; view: InstantQuoteView | null } | null>(null);
   const [vehicle, setVehicle] = useState<InstantVehicle>("saloon");
   useEffect(() => {
     if (!instantId) return;
     const c = new AbortController();
-    void fetchInstantQuote({ eventId: instantId }, c.signal).then((s) => s && setInstant({ enabled: s.enabled, sevenSeater: s.sevenSeater }));
+    void fetchInstantQuote({ eventId: instantId }, c.signal).then((s) => {
+      if (!c.signal.aborted) setInstant({ enabled: s?.enabled ?? false, sevenSeater: s?.sevenSeater ?? null });
+    });
     return () => c.abort();
   }, [instantId]);
 
@@ -209,16 +213,18 @@ export default function EventRequestForm({ event = null }: Props) {
     ...(fields.needFrom ? { from_event: { address: fields.collectAddress, placeId: placeIds.collect, date: fields.collectDate, time: fields.collectTime } } : {}),
   };
   const asked = Object.values(instantLegs);
-  const instantOn = Boolean(instantId) && instant.enabled && !airportSelected && passengerCount <= 4 && asked.every((l) => !l.date || l.date === fields.eventDate);
+  const instantOn = Boolean(instantId) && instant.enabled !== false && !airportSelected && passengerCount <= 4 && asked.every((l) => !l.date || l.date === fields.eventDate);
   const waitingFor = !asked.length
     ? "Choose the transport you need to see your price."
     : asked.some((l) => !l.address || !l.placeId)
-      ? "Choose your address from the list to see your price."
+      ? "Choose your address from the list to see your price. If you can't find it, please WhatsApp us."
       : asked.some((l) => !l.time)
         ? "Choose your time to see your price."
         : !passengerCount
           ? "Choose how many passengers to see your price."
           : null;
+  /** Eligible for a fixed price, which is still to come: the form can't be sent as a request by mistake. */
+  const priceToCome = instantOn && Boolean(waitingFor);
   const quoteKey = instantOn && !waitingFor ? JSON.stringify([instantLegs, passengerCount]) : "";
   const current = quote && quote.key === quoteKey ? quote.view : null;
   const quoteLoading = Boolean(quoteKey) && quote?.key !== quoteKey;
@@ -337,6 +343,7 @@ export default function EventRequestForm({ event = null }: Props) {
       groupVehicleRequested: passengerCount >= GROUP_VEHICLE_FROM_PASSENGERS,
       serviceLegs: [...(f.needTo ? ["to_event"] : []), ...(f.needFrom ? ["from_event"] : [])],
       ...(event ? { eventId: event.id } : {}),
+      ...(instantId ? { waitingPolicyVersion: RACE_DAY_WAITING_VERSION } : {}),
       termsAccepted: f.termsAccepted,
       privacyAcknowledged: f.privacyAcknowledged,
       termsVersion: TERMS_LAST_UPDATED,
@@ -419,6 +426,10 @@ export default function EventRequestForm({ event = null }: Props) {
       setErrors({ passengers: `${sevenSeaterFull}.` });
       setFormError("Please check the highlighted fields.");
       focusFirst({ passengers: sevenSeaterFull });
+      return;
+    }
+    if (priceToCome) {
+      setFormError(waitingFor!);
       return;
     }
     if (holdSubmit) {
@@ -635,11 +646,16 @@ export default function EventRequestForm({ event = null }: Props) {
             <div>
               <ScheduleField id={id("collectTime")} kind="time" label="Collection time" value={fields.collectTime} onChange={(v) => set("collectTime", v)} design3={design3} invalid={Boolean(errors.collectTime)} describedBy={describedBy("collectTime", true)} />
               <span id={id("collectTime-hint")} className={hintClass}>
-                {raceDay ? "Choose a time after the last race. Your best guess is fine; we agree the exact meeting point and time with you." : "After midnight? Use the next day’s date. Your best guess is fine; we agree the exact meeting point and time with you."}
+                {instantId ? "Choose a time after the last race, when you will be ready to leave." : raceDay ? "Choose a time after the last race. Your best guess is fine; we agree the exact meeting point and time with you." : "After midnight? Use the next day’s date. Your best guess is fine; we agree the exact meeting point and time with you."}
               </span>
               {err("collectTime")}
             </div>
           </div>
+          {instantId ? (
+            <p className="rounded-xl border border-amber-300/30 bg-amber-400/10 p-4 text-sm font-semibold leading-relaxed text-white" role="note" data-race-day-waiting-reminder>
+              Your driver waits a maximum of 10 minutes. Please choose a time you will be ready to leave.
+            </p>
+          ) : null}
         </fieldset>
       ) : null}
 
@@ -730,7 +746,7 @@ export default function EventRequestForm({ event = null }: Props) {
         <label className="flex min-h-11 items-start gap-3 text-sm leading-relaxed text-white/80" htmlFor={id("termsAccepted")}>
           <input id={id("termsAccepted")} type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-emerald" checked={fields.termsAccepted} onChange={(e) => set("termsAccepted", e.target.checked)} aria-invalid={Boolean(errors.termsAccepted)} aria-describedby={describedBy("termsAccepted")} />
           <span>
-            I accept the <Link href="/terms/" className="text-emerald underline" target="_blank">terms</Link> and{" "}
+            {instantId ? "I accept the 10-minute waiting policy, the " : "I accept the "}<Link href="/terms/" className="text-emerald underline" target="_blank">terms</Link> and{" "}
             <Link href="/cancellation/" className="text-emerald underline" target="_blank">cancellation policy</Link>.
           </span>
         </label>
@@ -738,13 +754,14 @@ export default function EventRequestForm({ event = null }: Props) {
         <label className="flex min-h-11 items-start gap-3 text-sm leading-relaxed text-white/80" htmlFor={id("privacyAcknowledged")}>
           <input id={id("privacyAcknowledged")} type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-emerald" checked={fields.privacyAcknowledged} onChange={(e) => set("privacyAcknowledged", e.target.checked)} aria-invalid={Boolean(errors.privacyAcknowledged)} aria-describedby={describedBy("privacyAcknowledged")} />
           <span>
-            I have read the <Link href="/privacy/" className="text-emerald underline" target="_blank">privacy notice</Link>. {bookable ? "We use your details only to arrange this journey." : "We use your details only to reply to this request."}
+            I have read the <Link href="/privacy/" className="text-emerald underline" target="_blank">privacy notice</Link>. {bookable || priceToCome || holdSubmit ? "We use your details only to arrange this journey." : "We use your details only to reply to this request."}
           </span>
         </label>
         {err("privacyAcknowledged")}
       </fieldset>
 
       <div className="space-y-4">
+        {instantId ? <RaceDayWaitingPolicy afterRaces={fields.needFrom} /> : null}
         <TurnstileWidget siteKey={TURNSTILE_SITE_KEY} action={BESPOKE_TURNSTILE_ACTION} onToken={setToken} resetSignal={resetSignal} />
         <button
           type="submit"
@@ -752,11 +769,15 @@ export default function EventRequestForm({ event = null }: Props) {
           data-event-request-submit
           className="inline-flex min-h-12 w-full items-center justify-center rounded-full bg-[#2fbf4a] px-6 py-3 text-base font-extrabold text-[#071c38] [-webkit-text-fill-color:#071c38] transition-colors hover:bg-[#28a842] disabled:opacity-60 sm:w-auto"
         >
-          {bookable ? (submitting ? "Opening secure payment…" : `Book and pay £${bookable.totalGbp.toFixed(2).replace(/\.00$/, "")}`) : submitting ? "Sending your request…" : REQUEST_CTA}
+          {bookable ? (submitting ? "Opening secure payment…" : `Book and pay £${bookable.totalGbp.toFixed(2).replace(/\.00$/, "")}`) : sevenSeaterFull ? INSTANT_COPY.sevenSeaterFull : priceToCome ? INSTANT_COPY.seePrice : holdSubmit ? (quoteLoading ? INSTANT_COPY.checking : INSTANT_COPY.chooseTime) : submitting ? "Sending your request…" : REQUEST_CTA}
         </button>
         <p className="text-sm text-white/55">
           {bookable
             ? "You pay securely by card on the next page. Your booking is confirmed once your payment is complete."
+            : sevenSeaterFull
+              ? INSTANT_COPY.sevenSeaterHelp
+              : priceToCome || holdSubmit
+              ? INSTANT_COPY.help
             : "No payment now and no booking yet. We reply with a personal quotation; your transport is confirmed only when you accept it and pay online."}
         </p>
       </div>

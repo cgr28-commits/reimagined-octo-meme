@@ -20,6 +20,7 @@
  * will call through applyBespokeSystemAction.
  */
 
+import { waitingPolicyFor } from "../shared/event-instant-booking";
 import type { BespokePaymentEntry } from "../shared/bespoke-quote";
 import { buildGolfCancellationBrandedEmail, GOLF_CANCELLATION_EMAIL_TYPE } from "../shared/cancellation-emails-branded";
 import { buildBookingConfirmationBrandedEmail, BUSINESS_CLASS_BOOKING_CONFIRMATION_EMAIL_TYPE, GOLF_BOOKING_CONFIRMATION_EMAIL_TYPE } from "../shared/quotation-emails-branded";
@@ -1072,7 +1073,8 @@ async function publicRequest(
     return respond({ error: "This service is temporarily unavailable." }, 503, origin);
   }
 
-  const record = createBespokeQuoteRecord({ reference, request: validated.value, fingerprint });
+  const policy = waitingPolicyFor(validated.value.event, body.waitingPolicyVersion);
+  const record = { ...createBespokeQuoteRecord({ reference, request: validated.value, fingerprint }), ...(policy ? { waitingPolicy: policy } : {}) };
   const created = await callCoordinator<{ created?: boolean; record?: BespokeQuoteRecord }>(
     ns,
     `quote:${reference}`,

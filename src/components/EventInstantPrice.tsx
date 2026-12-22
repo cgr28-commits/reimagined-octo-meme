@@ -9,6 +9,16 @@ const CAR: Record<InstantVehicle, { name: string; note: string }> = {
   saloon: { name: "Saloon", note: "Up to 4 passengers" },
   estate: { name: "Estate", note: "Up to 4 passengers. More room for comfort" },
 };
+/** Button and helper wording for an eligible journey before its price is ready. Every other journey keeps the request wording. */
+export const INSTANT_COPY = {
+  seePrice: "See Your Fixed Price",
+  checking: "Checking your price…",
+  chooseTime: "Choose an available time",
+  help: "Complete your journey details to see your fixed price, then book and pay securely online.",
+  sevenSeaterFull: "No 7-Seater availability",
+  sevenSeaterHelp: "Choose up to 4 passengers to see your fixed price for a Saloon or Estate.",
+} as const;
+
 const gbp = (n: number) => `£${n.toFixed(2).replace(/\.00$/, "")}`;
 
 type Props = {
@@ -68,7 +78,7 @@ export default function EventInstantPrice({ card, legend, loading, quote, waitin
               </dl>
             ) : null}
             <FestivePricingNotice outboundDate={date} returnJourney={false} />
-            <p className="text-sm text-white/70">Fixed price for the whole car. 10 minutes&apos; complimentary waiting included at each pickup.</p>
+            <p className="text-sm text-white/70">Fixed price for the whole car, including up to 10 minutes&apos; waiting at each pickup. This is a strict maximum.</p>
           </>
         ) : null}
         {!waitingFor && !loading && quote?.mode === "unavailable" ? (

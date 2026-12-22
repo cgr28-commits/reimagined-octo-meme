@@ -27,10 +27,13 @@ import { handleBespokeQuoteRoute, type BespokeQuoteEnv } from "../workers/addres
 import { finalizeBespokeCheckoutViaSharedPath } from "../workers/addresses/src/bespoke-payment";
 import { BookingReservations, reservationLedger } from "../workers/addresses/src/booking-reservations-do";
 import { confirmPaid } from "../workers/addresses/src/booking-reservations-wiring";
+import { estimateDurationMinutes } from "../shared/smart-conflict";
 import { getPaidBookingRecord, savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { handleOwnerSmartJourney } from "../workers/addresses/src/smart-journey-handlers";
 import { defaultOwnerPricingSettings } from "../shared/owner-pricing-config";
-import { isInstantEventJourney, withSingleDriverJobs } from "../shared/event-instant-booking";
+import { INSTANT_VEHICLES, isInstantEventJourney, withSingleDriverJobs } from "../shared/event-instant-booking";
+import { INSTANT_EVENTS } from "../workers/addresses/shared/event-instant-booking"; // the copy the server uses
+import { RACE_DAY_WAITING_PARAGRAPHS, RACE_DAY_WAITING_TITLE, RACE_DAY_WAITING_VERSION } from "../shared/race-day-waiting";
 import { eventJourneyReference } from "../shared/event-journeys";
 import { configureStripe } from "../shared/stripe-payments";
 
@@ -48,6 +51,7 @@ const POINTS: Array<[RegExp, number, number]> = [
 ];
 let mapDown = false;
 const mails: string[] = [];
+const mailBodies: string[] = [];
 
 // ── Fakes: KV, Durable Objects ─────────────────────────────────────────────────────────────────────
 const kv = new Map<string, string>();
@@ -189,6 +193,7 @@ function pay(id: string) {
   if (url === "https://api.resend.com/emails") {
     const m = JSON.parse(String(init.body ?? "{}")) as { to?: string | string[]; subject?: string };
     mails.push(`${[m.to].flat().join()}|${m.subject}`);
+    mailBodies.push(`${(m as { html?: string }).html ?? ""}\n${(m as { text?: string }).text ?? ""}`);
     return Response.json({ id: "re_test" });
   }
   // A made-up map: the road is 1.25 times the straight line.
@@ -396,7 +401,7 @@ async function price(legs: Json, passengers = 3, eventId = EVENT_ID) {
 const bookBody = (legs: Json, expectedTotalGbp: number, over: Json = {}) => ({
   category: "event", customerName: "Alex Example", customerEmail: `instant-${++n}@example.com`, customerPhone: "07700 900101", passengers: 3,
   eventId: EVENT_ID, eventTitle: "Down Royal Boxing Day Races 2026", eventVenue: "Down Royal Racecourse", eventDate: DAY,
-  legs, vehicle: "saloon", expectedTotalGbp, attemptKey: crypto.randomUUID(), termsAccepted: true, privacyAcknowledged: true, termsVersion: "2026-10", turnstileToken: "x", ...over,
+  legs, vehicle: "saloon", expectedTotalGbp, attemptKey: crypto.randomUUID(), termsAccepted: true, privacyAcknowledged: true, termsVersion: "2026-10", turnstileToken: "x", waitingPolicyVersion: RACE_DAY_WAITING_VERSION, ...over,
 });
 const book = (body: Json) => call("/bespoke-quotes/instant-book", body);
 async function payFor(j: Json) {
@@ -500,8 +505,8 @@ async function main() {
     const [h] = await openHolds();
     const road = Math.ceil((Math.hypot((54.5162 - 54.4806) * 111, (-6.058 + 6.1283) * 111 * Math.cos((54.5 * Math.PI) / 180)) * 1.25 * 70) / 60);
     const held = (h!.endMs - h!.startMs) / 60_000 - 60;
-    assert.ok(Math.abs(held - road - 20) <= 1, `road ${road} + 20 minutes held, got ${held}`);
-    ok("5. 20 minutes of race traffic is held with every racecourse journey");
+    assert.ok(Math.abs(held - road - 30) <= 1, `road ${road} + 20 traffic + 10 waiting held, got ${held}`);
+    ok("5. 20 minutes of race traffic and 10 minutes of waiting are held with every racecourse journey");
   }
 
   fresh();
@@ -636,6 +641,149 @@ async function main() {
     assert.equal(refused.status, 409, "the final check at payment refuses a clash with a Saloon job");
     assert.equal(sessions.size, 0);
     ok("12. Business Class stays a priced request; paying takes the owner's time, after a last check against his other jobs");
+  }
+
+  fresh();
+  {
+    // The waiting policy: on every new booking that was shown it, in the confirmation, and never on an earlier one.
+    const p = (await price(to("11:00"))).quote.fares.saloon.totalGbp;
+    const old = await book(bookBody(to("11:00"), p, { waitingPolicyVersion: undefined }));
+    assert.equal(old.status, 409);
+    assert.equal(old.json.code, "page_outdated", "an older copy of the page, without the policy, is refreshed before anyone pays");
+    assert.equal(sessions.size, 0);
+    mailBodies.length = 0;
+    const b = await book(bookBody(to("11:00"), p));
+    assert.equal(b.status, 201, b.text);
+    await payFor(b.json);
+    const d = await detail(b.json.reference);
+    assert.deepEqual(d.request.waitingPolicy, { minutes: 10, version: RACE_DAY_WAITING_VERSION }, "kept with the booking");
+    const said = (t: string) => mailBodies.some((m) => m.includes(t));
+    assert.ok(said(RACE_DAY_WAITING_TITLE) && said(RACE_DAY_WAITING_PARAGRAPHS[1]), "the confirmation email says it");
+    const request = (over: Json = {}) => call("/bespoke-quotes/request", { category: "event", customerName: "Sam Sample", customerEmail: `req-${++n}@example.com`, customerPhone: "07700 900102", pickupAddress: HOTEL, destinationAddress: "Down Royal Racecourse, Maze, Lisburn BT27 5RW", date: DAY, time: "13:00", passengers: 2, eventTitle: "Races", eventVenue: "Down Royal Racecourse", eventDate: DAY, serviceLegs: ["to_event"], termsAccepted: true, privacyAcknowledged: true, termsVersion: "2026-10", turnstileToken: "x", ...over });
+    const policyOf = async (r: Json) => (await detail(r.json.reference)).request.waitingPolicy;
+    assert.equal((await policyOf(await request({ waitingPolicyVersion: RACE_DAY_WAITING_VERSION })))?.minutes, 10, "a personal quotation from the same page too");
+    assert.equal(await policyOf(await request()), undefined, "never on a request made without seeing it");
+    assert.equal(await policyOf(await request({ eventVenue: "The SSE Arena, Belfast", waitingPolicyVersion: RACE_DAY_WAITING_VERSION })), undefined, "never on another event");
+    ok("13. the 10-minute policy goes with new Down Royal bookings only, is in the confirmation, and is never added to an earlier one");
+  }
+
+  fresh();
+  {
+    // The waiting at his other pickups that day. Belfast to Lisburn, 25 minutes, then about 6 miles to the next customer.
+    await paidJob("10:00", { dropoffLabel: HOTEL, dropoffLat: 54.594, dropoffLng: -5.932 });
+    const first = async () => {
+      for (let m = 10 * 60 + 25; m < 13 * 60; m += 1) {
+        const t = `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+        if (m % 20 === 0) clock += 3_600_000 / 4;
+        if ((await price(to(t, HOTEL))).quote.mode === "book") return m;
+      }
+      return NaN;
+    };
+    const earliest = await first();
+    // 30 min margin in the reservation ledger either side covers more than waiting + turnaround here; both must hold.
+    assert.ok(earliest >= 10 * 60 + 25 + 10 + 10, `the next pickup allows the drive, 10 minutes' waiting and the turnaround: ${earliest}`);
+    // Far apart, the driving time decides, and the waiting is on top of it.
+    fresh();
+    await ownJourney("08:30", ["Belfast", 54.594, -5.932], ["Coleraine", 55.1326, -6.6646]);
+    const far = (await price(to("10:30"))).quote;
+    assert.equal(far.mode, "unavailable");
+    const km = (a: number[], b: number[]) => Math.hypot((a[0]! - b[0]!) * 111, (a[1]! - b[1]!) * 111 * Math.cos((54.5 * Math.PI) / 180));
+    const out = estimateDurationMinutes({ pickup: { lat: 54.594, lng: -5.932 }, dropoff: { lat: 55.1326, lng: -6.6646 }, pickupLabel: "Belfast", dropoffLabel: "Coleraine" });
+    assert.ok(km([55.1326, -6.6646], [54.5162, -6.058]) > 70, "a long way back");
+    for (const t of far.legs[0].alternatives as string[]) {
+      const [h, m] = t.split(":").map(Number);
+      const gap = h! * 60 + m! - (8 * 60 + 30) - out;
+      assert.ok(gap >= 10 + 10 + (km([55.1326, -6.6646], [54.5162, -6.058]) / 1.609 / 40) * 60, `${t} leaves time for the waiting, the drive back and the turnaround (${Math.round(gap)} minutes)`);
+      assert.ok(h! * 60 + m! <= 10 * 60 + 30 + 120, "and is not hours after the time asked for");
+    }
+    // His own personal time has no passenger to wait for; an airport collection keeps its own hour.
+    ok("14. his other pickups that day allow 10 minutes' waiting, and every other time offered can really be driven");
+  }
+  fresh();
+  {
+    // What each allowance is worth, to the minute, where the drive to the next customer decides (not the ledger's margins).
+    const event = INSTANT_EVENTS[0]! as { trafficMinutes: number; waitingMinutes: number };
+    const clockOf = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+    let asks = 0;
+    const free = async (legs: Json) => {
+      if (++asks % 100 === 0) clock += 3_600_000;
+      return (await price(legs)).quote.mode === "book";
+    };
+    // The last time he can take someone to the races and still reach Coleraine for 15:00.
+    await ownJourney("15:00", ["Coleraine", 55.1326, -6.6646], ["Belfast", 54.594, -5.932]);
+    const latest = async () => {
+      for (let m = 15 * 60; m > 9 * 60; m -= 1) if (await free(to(clockOf(m)))) return m;
+      return NaN;
+    };
+    const both = await latest();
+    event.waitingMinutes = 0;
+    const noWait = await latest();
+    event.trafficMinutes = 0;
+    const neither = await latest();
+    event.waitingMinutes = 10;
+    event.trafficMinutes = 20;
+    assert.deepEqual([noWait - both, neither - noWait], [10, 20], "10 minutes for waiting and, separately, 20 for race traffic");
+    const back = (km2: number) => (km2 * 1.25 * 70) / 60;
+    assert.ok(15 * 60 - both > 30 + back(60), `and the drive from the racecourse to the next pickup: ${clockOf(both)} for 15:00`);
+    // A collection, the same way: the first time he can be at the racecourse after a job far away, whose own pickup also waits.
+    fresh();
+    await ownJourney("13:00", ["Belfast", 54.594, -5.932], ["Coleraine", 55.1326, -6.6646]);
+    const earliest = async () => {
+      for (let m = 13 * 60; m < 20 * 60; m += 1) if (await free(from(clockOf(m)))) return m;
+      return NaN;
+    };
+    const withWaiting = await earliest();
+    event.waitingMinutes = 0;
+    const without = await earliest();
+    event.waitingMinutes = 10;
+    assert.equal(withWaiting - without, 10, "the job before it waits up to 10 minutes at its own pickup");
+    console.log(`    (latest to the races before a 15:00 pickup in Coleraine ${clockOf(both)}; first collection after a 13:00 Belfast to Coleraine job ${clockOf(withWaiting)})`);
+    ok("15. the 10 minutes' waiting is on top of the 20 minutes' traffic, with the drive to the next pickup as well");
+  }
+
+  {
+    // One driver, whichever car: every earlier job, either way, and each time offered instead can really be booked.
+    for (const car of ["Standard Saloon (1–4 passengers)", "Estate (1–4 passengers)", "Business Class (1–4 passengers)"]) {
+      for (const [legs, leg] of [[to, "to_event"], [from, "from_event"]] as const) {
+        fresh();
+        await paidJob("15:00", { vehicle: car });
+        const q = (await price(legs("15:10"))).quote;
+        assert.equal(q.mode, "unavailable", `${car}, ${leg}`);
+        const others = q.legs[0].alternatives as string[];
+        assert.ok(others.length > 0, `${car}, ${leg}: other times`);
+        for (const t of others) assert.equal((await price(legs(t))).quote.mode, "book", `${car}, ${leg}: ${t} can be booked`);
+        for (const vehicle of INSTANT_VEHICLES) assert.equal((await book(bookBody(legs("15:10"), 100, { vehicle }))).json.code, "not_available", `${car} then ${vehicle}`);
+        assert.equal(sessions.size, 0, "no payment page for a clash");
+      }
+    }
+    // And the other way round: a paid Down Royal Saloon or Estate refuses a Business Class payment for the same time.
+    for (const vehicle of INSTANT_VEHICLES) {
+      fresh();
+      const r = await call("/bespoke-quotes/request", { category: "business_class", serviceType: "corporate", customerName: "Alex Example", customerEmail: `bc-${++n}@example.com`, customerPhone: "07700 900101", pickupAddress: HOTEL, destinationAddress: HOME, date: DAY, time: "11:10", passengers: 2, termsAccepted: true, privacyAcknowledged: true, termsVersion: "2026-10", turnstileToken: "x" });
+      const issued = await owner(r.json.reference, { type: "owner_issue_quote", amountGbp: 150, validityHours: 48 });
+      const p = (await price(to("11:00"))).quote.fares[vehicle].totalGbp;
+      const b = await book(bookBody(to("11:00"), p, { vehicle }));
+      assert.equal(b.status, 201, b.text);
+      await payFor(b.json);
+      const ck = await call("/bespoke-quotes/checkout", { token: decodeURIComponent(issued.json.customerLink.split("#t=")[1]) });
+      assert.equal(ck.status, 409, `${vehicle} booked: Business Class can't be paid for the same time`);
+    }
+    ok("16. Saloon, Estate and Business Class block each other in both directions, and every time offered instead can be booked");
+  }
+
+  fresh();
+  {
+    // The Estate supplement is whatever the owner's pricing page says.
+    for (const uplift of [15, 22]) {
+      saveSettings((s) => { s.estate.upliftGbp = uplift; });
+      const f = (await price({ ...to("11:00"), ...from("16:30") })).quote.fares;
+      assert.equal(f.estate.totalGbp - f.saloon.totalGbp, uplift * 2, `£${uplift} each way`);
+    }
+    // No discount of any size reaches these fares.
+    const full = (await price({ ...to("11:00"), ...from("16:30") })).quote.fares.saloon.totalGbp;
+    saveSettings((s) => { s.estate.upliftGbp = 22; s.returnDiscount = { rate: 0.25 }; });
+    assert.equal((await price({ ...to("11:00"), ...from("16:30") })).quote.fares.saloon.totalGbp, full, "a bigger return discount changes nothing here");
+    ok("17. the Estate supplement follows the owner's setting, and the return discount never reaches these fares");
   }
   assert.deepEqual(unmocked, [], "nothing left the test");
   console.log(`\n${passed} checks passed`);

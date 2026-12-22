@@ -26,6 +26,9 @@ import { eventJourneysOf } from "../shared/event-journeys";
 import {
   alternativeTimes,
   instantEventById,
+  isInstantEventJourney,
+  waitingPolicyFor,
+  INSTANT_EVENTS,
   INSTANT_MAX_PASSENGERS,
   INSTANT_VEHICLES,
   isSingleDriverDate,
@@ -40,6 +43,7 @@ import {
   type InstantLegKind,
   type InstantVehicle,
 } from "../shared/event-instant-booking";
+import { RACE_DAY_WAITING_VERSION } from "../shared/race-day-waiting";
 import { matchServedAirportCode } from "../shared/served-airports";
 import { timeSuggestionRuleForLeg } from "../shared/airport-time-safety";
 import { filterUnavailablePeriodsForResource } from "../shared/availability-resource";
@@ -52,6 +56,7 @@ import type { SjCommitment } from "../shared/smart-journey-diary";
 import { ESTATE_VEHICLE, MINIBUS_VEHICLE, SALOON_VEHICLE } from "../../../src/lib/vehicle-selection";
 import { ownerReservationsBetween, releaseCheckout, reservationsMode, type ReservationsEnv } from "./booking-reservations-wiring";
 import { getBookingSettings } from "./booking-settings-store";
+import { getPaidBookingRecord } from "./paid-booking-store";
 import { getSmartOpsState } from "./smart-ops-store";
 import { shouldForceShortNotice } from "./short-notice-handlers";
 import { ownerCommitments, type SmartJourneyEnv } from "./smart-journey-handlers";
@@ -131,7 +136,10 @@ export async function sevenSeaterFull(store: KVNamespace | undefined, date: stri
 
 export type OwnerDiary = { diary: DiaryInput; verified: boolean; problem?: string };
 
-function jobFromCommitment(c: SjCommitment): SmartOccupiedJob {
+const NO_PASSENGER: ReadonlySet<SjCommitment["kind"]> = new Set(["personal", "repositioning", "planned_empty"]);
+
+/** `waitingMinutes` is added at an address pickup (0 when its saved time already has it). Airports have their own hour. */
+function jobFromCommitment(c: SjCommitment, waitingMinutes: number): SmartOccupiedJob {
   const collection = c.airport?.role === "collection";
   const drive = c.drivingMinutes && c.drivingMinutes > 0
     ? c.drivingMinutes
@@ -139,7 +147,7 @@ function jobFromCommitment(c: SjCommitment): SmartOccupiedJob {
   return {
     id: c.id, pickupLabel: c.from.label, dropoffLabel: c.to.label, pickup: c.from.point, dropoff: c.to.point, tripDate: c.date, tripTime: c.time,
     // An airport collection can take the whole included wait before the drive starts.
-    durationMinutes: Math.max(drive + (collection ? OCCUPANCY_DEFAULTS.airportWaitMinutes : 0), c.durationMinutes ?? 0),
+    durationMinutes: Math.max(drive + (collection ? OCCUPANCY_DEFAULTS.airportWaitMinutes : NO_PASSENGER.has(c.kind) ? 0 : waitingMinutes), c.durationMinutes ?? 0),
     airportCode: c.airport?.code ?? null, isFromAirport: collection,
     // One driver: his Saloon, Estate and Business Class jobs all take the same time.
     vehicle: "Saloon", resource: "owner",
@@ -148,22 +156,38 @@ function jobFromCommitment(c: SjCommitment): SmartOccupiedJob {
 
 const refOf = (id: string) => id.replace(/:return$/, "");
 
+/** A pickup's waiting for a job read from a booking: an airport collection, or a job with it already saved, gets none. */
+const withWait = (j: SmartOccupiedJob, waitingMinutes: number): SmartOccupiedJob => {
+  if (!waitingMinutes || matchServedAirportCode(j.pickupLabel)) return j;
+  const drive = j.durationMinutes && j.durationMinutes > 0 ? j.durationMinutes : estimateDurationMinutes(j);
+  return { ...j, durationMinutes: drive + waitingMinutes };
+};
+
+/** Has this paid Down Royal journey's waiting already been saved in its time (booked since 22 Dec 2026)? */
+async function waitingSaved(env: Env, c: SjCommitment): Promise<boolean> {
+  if (!isInstantEventJourney(c.from.label ?? "", c.to.label ?? "", c.date)) return false;
+  const booking = await getPaidBookingRecord(env.TRACKING_STORE!, refOf(c.id)).catch(() => null);
+  if (!booking?.bespokeQuoteReference) return false;
+  const record = await getBespokeQuoteRecord(env.BESPOKE_QUOTE_COORDINATOR, booking.bespokeQuoteReference).catch(() => null);
+  return Boolean(record?.instant?.waitingMinutes);
+}
+
 /** The journeys of an unpaid payment page someone else has open (its addresses are only on the pending checkout). */
-async function jobsOfOpenPage(env: Env, checkoutId: string): Promise<SmartOccupiedJob[]> {
+async function jobsOfOpenPage(env: Env, checkoutId: string, wait: number): Promise<SmartOccupiedJob[]> {
   const pending = await getPendingCheckout(env.TRACKING_STORE!, checkoutId).catch(() => null);
   if (!pending) return [];
   if (pending.bespokeQuoteReference) {
     const record = await getBespokeQuoteRecord(env.BESPOKE_QUOTE_COORDINATOR, pending.bespokeQuoteReference).catch(() => null);
     if (record?.instant) {
       return record.instant.legs.map((l, i) => ({
-        id: `${checkoutId}:${i}`, pickupLabel: l.pickup, dropoffLabel: l.dropoff, pickup: l.pickupPoint, dropoff: l.dropoffPoint, tripDate: l.date, tripTime: l.time, durationMinutes: l.minutes, vehicle: "Saloon", resource: "owner" as const,
+        id: `${checkoutId}:${i}`, pickupLabel: l.pickup, dropoffLabel: l.dropoff, pickup: l.pickupPoint, dropoff: l.dropoffPoint, tripDate: l.date, tripTime: l.time, durationMinutes: l.minutes + (record.instant!.waitingMinutes ? 0 : wait), vehicle: "Saloon", resource: "owner" as const,
       }));
     }
     if (record?.category === "event") {
-      return eventJourneysOf(record).map((j) => ({ id: `${checkoutId}:${j.number}`, pickupLabel: j.pickup, dropoffLabel: j.destination, tripDate: j.date, tripTime: j.time, durationMinutes: 0, vehicle: "Saloon", resource: "owner" as const }));
+      return eventJourneysOf(record).map((j) => ({ id: `${checkoutId}:${j.number}`, pickupLabel: j.pickup, dropoffLabel: j.destination, tripDate: j.date, tripTime: j.time, durationMinutes: 0, vehicle: "Saloon", resource: "owner" as const })).map((j) => withWait(j, wait));
     }
   }
-  return occupiedJobsFromPaidBooking({ ...pending.booking, paymentReference: checkoutId } as never).map((j) => ({ ...j, vehicle: "Saloon", resource: "owner" as const }));
+  return occupiedJobsFromPaidBooking({ ...pending.booking, paymentReference: checkoutId } as never).map((j) => withWait({ ...j, vehicle: "Saloon", resource: "owner" as const }, wait));
 }
 
 /**
@@ -185,7 +209,10 @@ export async function ownerDiaryFor(env: Env, date: string, now: Date, excludeCh
       ownerReservationsBetween(renv, minutesOf(date, "00:00") - 86_400_000, minutesOf(date, "23:59") + 86_400_000),
     ]);
     if (!own.journeysFromLedger) return no("journeys_unverified");
-    const occupied = own.commitments.filter((c) => c.assignment?.status !== "other").map(jobFromCommitment);
+    const wait = INSTANT_EVENTS.find((e) => e.date === date)?.waitingMinutes ?? 0;
+    const occupied = await Promise.all(
+      own.commitments.filter((c) => c.assignment?.status !== "other").map(async (c) => jobFromCommitment(c, wait && (await waitingSaved(env, c)) ? 0 : wait)),
+    );
     const known = new Set(occupied.map((j) => refOf(j.id)));
     const mine = excludeCheckoutReference ? `chk:${excludeCheckoutReference}:` : null;
     const live = listed.filter((r) => r.live && !(mine && r.idempotencyKey.startsWith(mine)));
@@ -199,9 +226,9 @@ export async function ownerDiaryFor(env: Env, date: string, now: Date, excludeCh
         if (seen.has(key)) continue;
         seen.add(key);
         const found = r.paymentReference
-          ? byHand.filter((j) => j.paymentReference === r.paymentReference).flatMap((j) => occupiedJobsFromPaidBooking(j)).map((j) => ({ ...j, vehicle: "Saloon", resource: "owner" as const }))
+          ? byHand.filter((j) => j.paymentReference === r.paymentReference).flatMap((j) => occupiedJobsFromPaidBooking(j)).map((j) => withWait({ ...j, vehicle: "Saloon", resource: "owner" as const }, wait))
           : r.checkoutId
-            ? await jobsOfOpenPage(env, r.checkoutId)
+            ? await jobsOfOpenPage(env, r.checkoutId, wait)
             : [];
         // Reserved for something that can't be found: its time is respected (below), but the drive to it can't be checked.
         if (!found.length && r.startMs < minutesOf(date, "23:59") && r.endMs > minutesOf(date, "00:00")) return no("reservation_not_identified");
@@ -267,7 +294,7 @@ export async function quoteInstantJourneys(env: Env, event: InstantEvent, asked:
     if (!r?.pickup || !r.dropoff || !(r.metrics.durationMinutes > 0)) return request("route_not_measured");
     measured.push({
       kind: l.kind, pickup, dropoff, pickupPoint: r.pickup, dropoffPoint: r.dropoff, date: l.date, time: l.time,
-      minutes: Math.ceil(r.metrics.durationMinutes) + event.trafficMinutes, distanceKm: r.metrics.distanceKm,
+      minutes: Math.ceil(r.metrics.durationMinutes) + event.trafficMinutes + event.waitingMinutes, distanceKm: r.metrics.distanceKm,
     });
   }
 
@@ -419,6 +446,11 @@ export async function handleInstantBook(request: Request, env: Env, origin: stri
   const passengers = validated.value.journey.passengers;
   if (passengers > INSTANT_MAX_PASSENGERS) return json({ error: `The Saloon and Estate carry up to ${INSTANT_MAX_PASSENGERS} passengers.`, errors: { passengers: "Up to 4 passengers." } }, 400, origin);
 
+  // Every new booking comes under the waiting policy, so the page must have shown it: an older copy of the page is refreshed first.
+  if (body.waitingPolicyVersion !== RACE_DAY_WAITING_VERSION) {
+    return json({ error: "This page has been updated. Please refresh it and enter your journey again. No payment has been taken.", code: "page_outdated" }, 409, origin);
+  }
+
   // A double press carries the same key: only the first goes on.
   const claim = await callCoordinator<{ claimed?: boolean; value?: string }>(env.BESPOKE_QUOTE_COORDINATOR, `dedupe:instant-${await sha256Hex(nonce)}`, "claim", {
     value: generateBespokeQuoteReference(), ttlSeconds: 86_400,
@@ -440,11 +472,12 @@ export async function handleInstantBook(request: Request, env: Env, origin: stri
   }
 
   const instant: InstantBookingDetails = {
-    vehicle, vehicleLabel: LABEL[vehicle], trafficMinutes: event.trafficMinutes,
+    vehicle, vehicleLabel: LABEL[vehicle], trafficMinutes: event.trafficMinutes, waitingMinutes: event.waitingMinutes,
     legs: quote.measured.map((l, i) => ({ ...l, fareGbp: fare.legs[i]!.fareGbp })),
   };
   const base = createBespokeQuoteRecord({ reference, request: validated.value, fingerprint: `instant:${await sha256Hex(nonce)}`, now: deps.now?.() });
-  const record: BespokeQuoteRecord = { ...base, instant, owner: { ...base.owner, availability: "available", vehicleNote: LABEL[vehicle] } };
+  const waitingPolicy = waitingPolicyFor(base.event, body.waitingPolicyVersion);
+  const record: BespokeQuoteRecord = { ...base, instant, ...(waitingPolicy ? { waitingPolicy } : {}), owner: { ...base.owner, availability: "available", vehicleNote: LABEL[vehicle] } };
   const created = await callCoordinator<{ created?: boolean; record?: BespokeQuoteRecord }>(env.BESPOKE_QUOTE_COORDINATOR, `quote:${reference}`, "create", { record });
   if (!created.created) return json({ error: "Your booking is already being prepared. Please wait a moment.", code: "in_progress" }, 409, origin);
   const minted = await generateBespokeCustomerToken(reference);
@@ -482,7 +515,7 @@ export async function ownerCanDrive(rawEnv: unknown, record: BespokeQuoteRecord,
     const keys = env as unknown as { GOOGLE_PLACES_API_KEY?: string; GETADDRESS_API_KEY?: string };
     const measure = async (kind: InstantLegKind, pickup: string, dropoff: string, pId: string | undefined, dId: string | undefined, date: string, time: string): Promise<InstantLeg | null> => {
       const r = await resolveProtectedQuoteRoute({ pickupAddress: pickup, dropoffAddress: dropoff, pickupPlaceId: pId ?? null, dropoffPlaceId: dId ?? null, googlePlacesApiKey: keys.GOOGLE_PLACES_API_KEY, getAddressApiKey: keys.GETADDRESS_API_KEY }).catch(() => null);
-      return r?.pickup && r.dropoff ? { kind, pickup, dropoff, pickupPoint: r.pickup, dropoffPoint: r.dropoff, date, time, minutes: Math.ceil(r.metrics.durationMinutes) + (matchServedAirportCode(pickup) ? OCCUPANCY_DEFAULTS.airportWaitMinutes : 0) } : null;
+      return r?.pickup && r.dropoff ? { kind, pickup, dropoff, pickupPoint: r.pickup, dropoffPoint: r.dropoff, date, time, minutes: Math.ceil(r.metrics.durationMinutes) + (matchServedAirportCode(pickup) ? OCCUPANCY_DEFAULTS.airportWaitMinutes : (INSTANT_EVENTS.find((e) => e.date === date)?.waitingMinutes ?? 0)) } : null;
     };
     const out = await measure("to_event", j.pickupAddress, j.destinationAddress, j.pickupPlaceId, j.destinationPlaceId, j.date, j.time);
     const back = j.returnJourney && j.returnDate && j.returnTime ? await measure("from_event", j.destinationAddress, j.pickupAddress, j.destinationPlaceId, j.pickupPlaceId, j.returnDate, j.returnTime) : null;
