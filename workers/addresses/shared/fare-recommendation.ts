@@ -128,6 +128,13 @@ export function recommendationVehicleFromLabel(label: string | null | undefined)
   return null;
 }
 
+/**
+ * A concert or event booked both ways with different addresses: two single fares that still earn the return discount
+ * (owner, 22 Dec 2026). Golf trips are not included. An exact out-and-back is one return journey, discounted already.
+ */
+export const isEventReturnPair = (e: Pick<RecommendationEnquiry, "category" | "journeys">): boolean =>
+  e.category === "event" && e.journeys.length === 2 && e.journeys.every((j) => !j.returnJourney);
+
 const NO_ACCESS: RecommendationEnquiry["access"] = { visits: {}, outbound: null, back: null };
 
 /** Concerts & Events, Business Class and Golf quotation requests. */
@@ -177,7 +184,7 @@ export function enquiryFromBespoke(r: BespokeQuoteRecord): RecommendationEnquiry
     date: j.date, time: j.time,
   };
   if (j.returnJourney && j.returnLeg) {
-    // The way back is a different route, so the calculator's out-and-back return does not apply.
+    // The way back is a different route, so each is priced on its own. The return discount is taken off the pair afterwards.
     journeys.push({ key: "outbound", label: "Outbound", ...outward, returnJourney: false });
     journeys.push({
       key: "return", label: "Return",
@@ -185,7 +192,7 @@ export function enquiryFromBespoke(r: BespokeQuoteRecord): RecommendationEnquiry
       dropoff: text(j.returnLeg.destinationAddress), ...(j.returnLeg.destinationPlaceId ? { dropoffPlaceId: j.returnLeg.destinationPlaceId } : {}),
       date: text(j.returnDate), time: text(j.returnTime), returnJourney: false,
     });
-    notes.push("The return follows a different route, so both journeys are priced singly with no return discount.");
+    notes.push("The return uses different addresses, so each journey is priced on its own route.");
   } else {
     journeys.push({
       key: "main", label: j.returnJourney ? "Return journey" : "Journey", ...outward, returnJourney: j.returnJourney,

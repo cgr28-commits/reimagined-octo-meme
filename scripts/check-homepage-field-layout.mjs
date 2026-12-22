@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium, webkit } from 'playwright';
 import { skipCookieConsent } from './playwright-cookie-consent.mjs';
+import { routeWithSchedulePricing } from './playwright-schedule-pricing.mjs';
 const base = process.env.TEST_BASE_URL || 'http://localhost:38845';
 await mkdir('test-results/homepage-fields', { recursive: true });
 for (const [name, engine] of Object.entries(process.env.PLAYWRIGHT_BROWSER ? {[process.env.PLAYWRIGHT_BROWSER]: {chromium, webkit}[process.env.PLAYWRIGHT_BROWSER]} : {chromium, webkit})) {
@@ -12,7 +13,7 @@ for (const [name, engine] of Object.entries(process.env.PLAYWRIGHT_BROWSER ? {[p
     for (const width of [320, 375, 390, 430, 768, 1280]) {
       const context = await browser.newContext({viewport:{width,height:900},isMobile:width<768,hasTouch:width<768,locale:'en-GB'});
       await skipCookieConsent(context);
-      await context.route('**/*', route => new URL(route.request().url()).origin === new URL(base).origin ? route.continue() : route.abort());
+      await routeWithSchedulePricing(context, base);
       const page = await context.newPage();
       await page.goto(base);
       await page.locator('#date').waitFor();

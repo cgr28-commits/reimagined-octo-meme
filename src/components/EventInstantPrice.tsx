@@ -75,6 +75,12 @@ export default function EventInstantPrice({ card, legend, loading, quote, waitin
                     <dd className="font-semibold text-white">{gbp(l.fareGbp)}</dd>
                   </div>
                 ))}
+                {quote.fares[vehicle].returnDiscount ? (
+                  <div className="flex justify-between gap-4" data-instant-return-discount>
+                    <dt>{quote.fares[vehicle].returnDiscount.percent}% return booking discount</dt>
+                    <dd className="font-semibold text-white">−{gbp(quote.fares[vehicle].returnDiscount.savingGbp)}</dd>
+                  </div>
+                ) : null}
               </dl>
             ) : null}
             <FestivePricingNotice outboundDate={date} returnJourney={false} />

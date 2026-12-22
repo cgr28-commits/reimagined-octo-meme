@@ -33,8 +33,8 @@ Use the pull request as the shared record for every development session in this 
 
 ## CI minutes (owner instruction, 19 Dec 2026)
 
-The heavy pull-request checks (the browser reviews, `check-scripts`, booking approval, release
-preflight and events checks) run only when a pull request is **ready for review**, and again on
+The heavy pull-request checks (the browser reviews, `check-scripts`, booking approval and events
+checks) run only when a pull request is **ready for review**, and again on
 every push after that. They don't run on drafts. While a PR is a draft, run the targeted checks
 for what you changed locally. Before asking Colin to approve a merge, mark the PR ready for review
 and wait for the full checks; a draft can't be merged anyway. The customer-data guard and the small
@@ -52,6 +52,16 @@ This repository is public. Nothing that identifies a genuine customer may enter 
 - Run `npm run guard:install` before the first commit in a session (it also runs on `npm install`). It turns on the commit and push hooks in `.githooks/`, which run `scripts/customer-data-guard.mjs`. `npm run guard:customer-data` must pass before every push. Before posting text to GitHub from a file, run `node scripts/customer-data-guard.mjs --text <file>`.
 - Do not bypass the guard (`--no-verify`), and do not add a customer's detail to `scripts/customer-data-allowlist.json`. That list is for public places, service senders and the business's own details; explain every addition in the pull request.
 - If a genuine customer detail turns up anywhere in the repository, on a branch or on GitHub: stop, do not copy it further, do not describe it on GitHub, and tell Colin privately. Do not rewrite shared Git history, contact GitHub, or contact anyone outside the business without his approval.
+
+## Testing safety (owner instruction, 22 Dec 2026 — applies to every agent)
+
+- Automated tests never contact a live or outside service, and previews never change production. The rules,
+  the safeguards and how to write a safe test: [docs/testing-safety.md](./docs/testing-safety.md).
+- Run one check with `npm run test:safe -- scripts/check-<name>.ts`. A "TEST SAFETY" failure means a real call was
+  not mocked: mock it. Never remove or bypass the guard, or add an exception, without Colin's approval.
+- Every pull request job that runs checks uses `scripts/ci/test-shell.sh` as its shell and holds no secrets.
+  `scripts/check-test-safety.ts` enforces this.
+- Never give a preview or test a live payment, email, messaging or advertising key, or live storage it can change.
 
 ## Test dates for standard fares (owner instruction, 20 Dec 2026)
 

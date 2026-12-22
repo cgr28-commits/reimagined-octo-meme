@@ -45,3 +45,14 @@ export function getWebsiteReturnJourneyFare(
   const discountRate = Number.isFinite(rate) ? rate : RETURN_JOURNEY_DISCOUNT_RATE;
   return Math.round(oneWay * 2 * (1 - discountRate) * 100) / 100;
 }
+
+/**
+ * The same discount when the way there and the way back were each priced as a single journey, because their addresses can
+ * differ (Down Royal form, Concerts & Events quotations; owner, 22 Dec 2026). It comes off both vehicle fares together,
+ * after every surcharge, and never off airport charges or tolls: exactly what the calculator does for an out-and-back.
+ */
+export function returnPairDiscountGbp(journeys: ReadonlyArray<{ fareGbp: number; chargesAndTollsGbp: number }>, rate: number): number {
+  if (journeys.length !== 2 || !(rate > 0 && rate < 1)) return 0;
+  const vehicleFares = journeys.reduce((sum, j) => sum + Math.max(0, j.fareGbp - Math.max(0, j.chargesAndTollsGbp || 0)), 0);
+  return Math.round(vehicleFares * rate * 100) / 100;
+}

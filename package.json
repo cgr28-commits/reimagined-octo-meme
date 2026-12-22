@@ -3,6 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "test:safe": "node scripts/test-safety/run.mjs",
+    "check:test-safety": "npx tsx scripts/check-test-safety.ts",
     "dev": "next dev",
     "dev:addresses": "npm --prefix workers/addresses run dev",
     "build": "node scripts/generate-sitemap.mjs && node scripts/snapshot-quote-schedule-default.mjs && rm -f .next/cache/.tsbuildinfo && next build",
