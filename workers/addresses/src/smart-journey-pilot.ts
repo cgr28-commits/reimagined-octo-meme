@@ -76,7 +76,19 @@ export type PilotOfferEvent = {
   /** Miles of the empty drive the passenger's ride uses (what would otherwise be driven empty). */
   emptyMilesCovered: number;
   contributionGbp: number;
+  /** Asked for with the owner key while testing: kept, but reported apart from customers' offers. */
+  test?: true;
 };
+
+/**
+ * The live checks made while Smart Journey was switched on (22 Dec 2026, 07:32 to 07:36 UTC): 27 offers, all made by
+ * those checks (counted one by one against the checks run). They carry no test mark, so they are known by when they were made.
+ */
+const LIVE_CHECKS = { fromMs: Date.parse("2026-12-22T07:32:00Z"), toMs: Date.parse("2026-12-22T07:36:14Z") };
+export function isTestOffer(e: Pick<PilotOfferEvent, "at" | "test">): boolean {
+  const at = Date.parse(e.at);
+  return e.test === true || (at >= LIVE_CHECKS.fromMs && at <= LIVE_CHECKS.toMs);
+}
 
 /**
  * Stores one pilot offer for the report. Returns true only if it was stored. (17 Dec 2026: the offer is shown to
@@ -159,6 +171,8 @@ export type PilotReport = {
   /** After the extra running costs, airport charges and card fees (an estimate; never called guaranteed). */
   estimatedContributionGbp: number;
   byDirection: Record<"southbound" | "northbound" | "local", { offers: number; displayed: number; accepted: number }>;
+  /** Development tests, left out of every figure above. An offer that was booked always counts as a customer's. */
+  testOffers: { generated: number; displayed: number };
 };
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -182,7 +196,6 @@ export async function pilotReport(store: KVNamespace, from: string, to: string):
   events.length = 0;
   events.push(...counted);
   const shown = new Set(await keysFor(store, SHOWN_PREFIX, from, to));
-  const displayed = events.filter((e) => shown.has(e.offerId));
   const byOffer = new Map(events.map((e) => [e.offerId, e]));
   // Bookings on the offers' own trip dates (not a capped "upcoming" list, which a busy store can cut short).
   const tripDays = [...new Set(events.map((e) => e.pickupDate))].sort();
@@ -192,12 +205,18 @@ export async function pilotReport(store: KVNamespace, from: string, to: string):
     const cancelled = b.status === "cancelled" || b.operationalStatus === "cancelled" || b.status === "refunded";
     return sj?.offerId && byOffer.has(sj.offerId) && !cancelled;
   });
+  // Test offers are left out of the customer figures, never deleted. One that a customer booked is not a test.
+  const bookedIds = new Set(bookings.map((b) => (b as { smartJourney?: { offerId?: string } }).smartJourney?.offerId).filter(Boolean));
+  const tests = events.filter((e) => isTestOffer(e) && !bookedIds.has(e.offerId));
+  const testIds = new Set(tests.map((e) => e.offerId));
+  const customers = events.filter((e) => !testIds.has(e.offerId));
+  const displayed = customers.filter((e) => shown.has(e.offerId));
   const acc = accepted.map((b) => byOffer.get((b as { smartJourney: { offerId: string } }).smartJourney.offerId)!);
-  const dir = (d: "southbound" | "northbound" | "local") => ({ offers: events.filter((e) => e.direction === d).length, displayed: displayed.filter((e) => e.direction === d).length, accepted: acc.filter((e) => e.direction === d).length });
+  const dir = (d: "southbound" | "northbound" | "local") => ({ offers: customers.filter((e) => e.direction === d).length, displayed: displayed.filter((e) => e.direction === d).length, accepted: acc.filter((e) => e.direction === d).length });
   return {
     from,
     to,
-    offersGenerated: events.length,
+    offersGenerated: customers.length,
     offersDisplayed: displayed.length,
     acceptedBookings: acc.length,
     acceptanceRatePercent: displayed.length ? Math.round((acc.length / displayed.length) * 100) : null,
@@ -207,6 +226,7 @@ export async function pilotReport(store: KVNamespace, from: string, to: string):
     emptyMilesSaved: Math.round(acc.reduce((s, e) => s + e.emptyMilesCovered, 0) * 10) / 10,
     estimatedContributionGbp: r2(acc.reduce((s, e) => s + e.contributionGbp, 0)),
     byDirection: { southbound: dir("southbound"), northbound: dir("northbound"), local: dir("local") },
+    testOffers: { generated: tests.length, displayed: tests.filter((e) => shown.has(e.offerId)).length },
   };
 }
 

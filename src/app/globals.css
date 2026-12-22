@@ -108,6 +108,10 @@ main {
   font-family: var(--font-display), Georgia, "Times New Roman", serif;
   letter-spacing: -0.02em;
 }
+/* A Smart Journey fare is never shown beside "that time isn't available" (22 Dec 2026). The server already withholds it at such
+   times; this covers the moment the page's own check and the server's differ. */
+:is(section, form, main, .quote-flow):has(#customer-smart-availability-blocked) [data-smart-journey-offer] { display: none !important; }
+
 
 /* Premium surfaces — restrained, not glassy SaaS */
 .glass-card {
