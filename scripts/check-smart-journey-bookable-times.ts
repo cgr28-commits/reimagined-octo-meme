@@ -223,7 +223,8 @@ async function main() {
   {
     const s = await setup("request_only");
     for (const [token, leg] of [["fictional-out", "outbound"], ["fictional-back", "return"]])
-      await saveTrackingJob(s.kv, { token, paymentReference: "pi_test_moira", tripDate: DAY, tripTime: "13:45", journeyLeg: leg, status: "pending", createdAt: NOW.toISOString(), updatedAt: NOW.toISOString() } as never);
+      await saveTrackingJob(s.kv, { token, paymentReference: "pi_test_moira", tripDate: DAY, tripTime: "13:45", journeyLeg: leg, status: "pending", pickupAt: `${DAY}T13:45:00.000Z`, createdAt: NOW.toISOString(), updatedAt: NOW.toISOString() } as never);
+    await s.kv.put(`track:day:${DAY}`, JSON.stringify(["fictional-out", "fictional-back"]));
     await s.kv.delete("track:ref:pi_test_moira");
     const kv = s.kv as unknown as { put: (...a: unknown[]) => Promise<unknown> };
     const put = kv.put.bind(kv);
