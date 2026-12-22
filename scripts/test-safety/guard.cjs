@@ -39,6 +39,9 @@ function install() {
 
   // 2 and 3. Connections.
   const attempts = new Set();
+  // Build steps that ask the live site a question and already carry on without an answer. Still blocked
+  // like everything else; the block just does not fail the build.
+  const hasFallback = LIST.buildStepsWithFallback.includes(who);
   const local = (h) => !h || /^(localhost|.*\.localhost|127(\.\d+){3}|\[?::1\]?|\[?::ffff:127(\.\d+){3}\]?|0\.0\.0\.0|\[?::\]?)$/i.test(h);
   // Reserved names that cannot belong to anyone: harmless, but still not contacted.
   const reserved = (h) => /(^|\.)(test|invalid|example|example\.(com|org|net))$/i.test(h);
@@ -92,6 +95,6 @@ function install() {
   process.on("exit", (code) => {
     if (!attempts.size) return;
     process.stderr.write(`\nTEST SAFETY: ${who} tried to reach outside services. Nothing was sent. Mock these calls (docs/testing-safety.md):\n${[...attempts].map((a) => `  - ${a}`).join("\n")}\n`);
-    if (!code) process.exitCode = 1;
+    if (!code && !hasFallback) process.exitCode = 1;
   });
 }

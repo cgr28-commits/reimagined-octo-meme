@@ -46,6 +46,9 @@ Every job that runs checks on a pull request starts like this, and holds no `sec
 - **tried to reach outside services**: the listed call isn't mocked. Mock it. Don't remove the guard or add an exception.
 - **Production credentials are present**: take the credential out of that environment. A test never needs it.
 
+Two build steps (`buildStepsWithFallback` in `live-systems.json`) ask the live site a question and already have their
+own fallback. They are blocked like everything else, but the build carries on. Never add a check to that list.
+
 A new live service the site starts using goes into `scripts/test-safety/live-systems.json`.
 
 ## Reading live prices on purpose

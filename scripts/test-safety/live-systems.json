@@ -30,6 +30,7 @@
     "hosts": ["reimagined-octo-meme.cgr28.workers.dev", "router.project-osrm.org", "routing.openstreetmap.de", "api.ideal-postcodes.co.uk", "www.airporttaxis-uk.co.uk"],
     "posts": ["reimagined-octo-meme.cgr28.workers.dev/quote/calculate", "www.airporttaxis-uk.co.uk/"]
   },
+  "buildStepsWithFallback": ["scripts/generate-sitemap.mjs", "scripts/snapshot-quote-schedule-default.mjs"],
   "credentials": [
     "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_PAGES_API_TOKEN", "OWNER_ACCESS_KEY", "DRIVER_ACCESS_KEY", "TRACKING_ADMIN_KEY",
     "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "SUMUP_API_KEY", "RESEND_API_KEY", "WEB3FORMS_ACCESS_KEY",

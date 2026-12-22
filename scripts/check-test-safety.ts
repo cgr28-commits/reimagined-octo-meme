@@ -20,6 +20,7 @@ const GUARD = path.join(ROOT, "scripts/test-safety/guard.cjs");
 const LIVE = JSON.parse(readFileSync(path.join(ROOT, "scripts/test-safety/live-systems.json"), "utf8")) as {
   hosts: string[];
   credentials: string[];
+  buildStepsWithFallback: string[];
   liveReadOnly: { hosts: string[]; posts: string[] };
 };
 const read = (file: string) => readFileSync(path.join(ROOT, file), "utf8");
@@ -63,6 +64,19 @@ async function main() {
     assert.match(r.out, /TEST SAFETY/);
   }
   ok("lower-level connections, services nobody has listed yet, and a forced success are all caught");
+
+  // The site build asks the live site two questions and has its own fallback for both. It stays blocked, but builds.
+  {
+    const target = path.join(ROOT, "src/generated/quote-schedule-default.ts");
+    const before = readFileSync(target, "utf8");
+    const base = { PATH: process.env.PATH, HOME: process.env.HOME } as never;
+    const r = spawnSync(process.execPath, [`--require=${GUARD}`, path.join(ROOT, "scripts/snapshot-quote-schedule-default.mjs")], { cwd: ROOT, encoding: "utf8", env: base, timeout: 30_000 });
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /blocked GET .*pricing\/public/);
+    assert.equal(readFileSync(target, "utf8"), before);
+    assert.deepEqual(LIVE.buildStepsWithFallback, ["scripts/generate-sitemap.mjs", "scripts/snapshot-quote-schedule-default.mjs"], "only build steps with a fallback, never a check");
+  }
+  ok("building the site for a test never contacts the live site, and still builds");
 
   const server = http.createServer((_q, s) => s.end("hello")).listen(0, "127.0.0.1");
   await new Promise((r) => server.once("listening", r));
