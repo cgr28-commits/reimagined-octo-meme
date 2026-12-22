@@ -79,7 +79,13 @@ import {
   type SjPricingOverride,
   type SjPricingSettings,
   type SjVehicleClass,
+  DEFAULT_SJ_ONWARD_SETTINGS,
+  normalizeSjOnwardSettings,
+  onwardOverrideFor,
+  priceOnwardLeg,
+  type SjOnwardSettings,
 } from "../shared/smart-journey-pricing";
+import { matchOnwardJourney, ownerPlanAfter } from "../shared/smart-journey-onward";
 import { mainQuoteRequestBody, priceWithMainQuoteTool, type MainQuoteEnv, type MainQuoteResult } from "./main-quote-pricing";
 
 export type SmartJourneyEnv = DriverAuthEnv & { TRACKING_STORE: KVNamespace };
@@ -111,11 +117,12 @@ export const SJ_OPPORTUNITIES_KEY = "smart-journey:opportunities:v1";
 export const SJ_PRICING_KEY = "smart-journey:pricing:v1";
 const SJ_MAX_OVERRIDES = 500;
 
-type SjPricingDoc = { settings: SjPricingSettings; overrides: Record<string, SjPricingOverride> };
+type SjPricingDoc = { settings: SjPricingSettings; overrides: Record<string, SjPricingOverride>; onward: SjOnwardSettings };
 
 export async function readPricing(store: KVNamespace): Promise<Doc<SjPricingDoc>> {
-  const doc = await readDoc<SjPricingDoc>(store, SJ_PRICING_KEY, { settings: { ...DEFAULT_SJ_PRICING_SETTINGS }, overrides: {} });
-  return { version: doc.version, items: { settings: normalizeSjPricingSettings(doc.items.settings), overrides: doc.items.overrides ?? {} } };
+  const doc = await readDoc<SjPricingDoc>(store, SJ_PRICING_KEY, { settings: { ...DEFAULT_SJ_PRICING_SETTINGS }, overrides: {}, onward: { ...DEFAULT_SJ_ONWARD_SETTINGS } });
+  const settings = normalizeSjPricingSettings(doc.items.settings);
+  return { version: doc.version, items: { settings, overrides: doc.items.overrides ?? {}, onward: normalizeSjOnwardSettings(doc.items.onward, settings.maxDiscountPercent) } };
 }
 const MAX_RANGE_DAYS = 31;
 
@@ -124,6 +131,11 @@ export const AIRPORT_ASSUMPTION_NOTE =
   "Airport collection times are planning assumptions (landing + the configured 'ready' and 'latest' minutes), not a guarantee that a passenger will be ready within that time.";
 export const AVAILABILITY_WARNING =
   "Smart Journey never changes customer availability. If this commitment means you cannot take bookings at that time, block it in Availability as well.";
+
+/** Whether the owner has set his own plan for after this job, as saved now (checked again when an onward fare is paid). */
+export async function ownerPlanSetAfter(store: KVNamespace, afterId: string): Promise<boolean> {
+  return ownerPlanAfter((await readDoc<Record<string, SjStoredChoice>>(store, SJ_CHOICES_KEY, {})).items, afterId);
+}
 
 export function isOwnerSmartJourneyPath(pathname: string): boolean {
   return /^\/(api\/)?owner\/smart-journey\/(settings|journeys|choices|diary|check|opportunities|route|pricing|pricing\/preview)$/.test(pathname);
@@ -364,7 +376,7 @@ export async function buildOwnerDiary(
   fromYmd: string,
   toYmd: string,
   deps: SmartJourneyDeps = {},
-): Promise<{ diary: SjDiary; blocked: SjBlockedPeriod[]; settings: SmartJourneySettings; routes: SjRouteProvider; journeysFromLedger: boolean }> {
+): Promise<{ diary: SjDiary; blocked: SjBlockedPeriod[]; settings: SmartJourneySettings; routes: SjRouteProvider; journeysFromLedger: boolean; choices: Record<string, SjStoredChoice> }> {
   const store = env.TRACKING_STORE;
   // One day either side so drives across midnight and the next morning's first job are known.
   const loadFrom = addDays(fromYmd, -1);
@@ -388,7 +400,7 @@ export async function buildOwnerDiary(
   deps.onTiming?.("build", Date.now() - tBuild);
   // Whether the owner's journeys came from the ledger (true) or, the ledger being slow, from the copy (false), which
   // can trail an unconfirmed change: a customer offer is never made on the copy (independent review, 20 Dec 2026).
-  return { diary, blocked, settings, routes, journeysFromLedger: journeys.fromLedger };
+  return { diary, blocked, settings, routes, journeysFromLedger: journeys.fromLedger, choices: choices.items };
 }
 
 function validRange(from: string, to: string): string | null {
@@ -641,12 +653,15 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
     if (request.method === "GET") {
       return {
         status: 200,
-        body: { version: doc.version, settings: doc.items.settings, overrides: doc.items.overrides, defaults: DEFAULT_SJ_PRICING_SETTINGS, vehicles: SJ_VEHICLE_LABELS },
+        body: { version: doc.version, settings: doc.items.settings, overrides: doc.items.overrides, onward: doc.items.onward, defaults: DEFAULT_SJ_PRICING_SETTINGS, onwardDefaults: DEFAULT_SJ_ONWARD_SETTINGS, vehicles: SJ_VEHICLE_LABELS },
       };
     }
     if (request.method === "POST") {
       if (body.settings && typeof body.settings === "object") {
         doc.items.settings = normalizeSjPricingSettings({ ...doc.items.settings, ...(body.settings as object) });
+      }
+      if (body.onward && typeof body.onward === "object") {
+        doc.items.onward = normalizeSjOnwardSettings({ ...doc.items.onward, ...(body.onward as object) }, doc.items.settings.maxDiscountPercent);
       }
       if (body.override && typeof body.override === "object") {
         const r = normalizeSjPricingOverride(body.override, now);
@@ -658,7 +673,7 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
       }
       const saved = await writeDoc(store, SJ_PRICING_KEY, doc, body.ifVersion);
       if (!saved) return { status: 409, body: { error: "Pricing changed since you opened it. Reload and try again." } };
-      return { status: 200, body: { version: saved.version, settings: saved.items.settings, overrides: saved.items.overrides } };
+      return { status: 200, body: { version: saved.version, settings: saved.items.settings, overrides: saved.items.overrides, onward: saved.items.onward } };
     }
   }
 
@@ -733,6 +748,17 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
         };
       });
     const best = bestSmartJourneyOffer(candidates);
+    // The onward fare for the same journey, shown whether or not onward fares are switched on, and marked as which.
+    const onwardSettings = pricing.items.onward;
+    const found = await matchOnwardJourney({ diary: built.diary, enquiry: previewEnquiry, settings: built.settings, routes: built.routes, blocked: built.blocked, choices: built.choices, maxWaitMinutes: onwardSettings.maxWaitMinutes });
+    const onwardPrice = found.match ? priceOnwardLeg({ settings: pricing.items.settings, onward: onwardSettings, match: found.match, fare, override: onwardOverrideFor(pricing.items.overrides, found.match, onwardSettings) }) : null;
+    const onward = {
+      enabled: onwardSettings.enabled,
+      offer: onwardPrice?.offer ? onwardPrice : null,
+      reason: found.match ? (onwardPrice!.offer ? null : onwardPrice!.explanation[onwardPrice!.explanation.length - 1]) : found.reason,
+      explanation: onwardPrice?.explanation ?? [],
+      fit: found.match ? { reasons: found.match.reasons, roiReturn: found.match.onward.roiReturn, fullCostMiles: found.match.onward.fullCostMiles } : null,
+    };
     return {
       status: 200,
       body: {
@@ -749,6 +775,7 @@ export async function handleOwnerSmartJourney(request: Request, env: SmartJourne
                 ? "You set the fitting drive to no offer."
                 : "No fitting drive is a Good, confirmed fit yet.",
         candidates,
+        onward,
         note: "Owner preview only. Customers are not offered Smart Journey prices until Stage 2c is approved.",
       },
     };

@@ -31,6 +31,7 @@ import {
   type SmartJourneySettings,
   type SjPricingCandidate,
   type SjPricingPreview,
+  type SjOnwardSettings,
   type SjPricingResponse,
   type SjPricingSettings,
   type SjVehicleClass,
@@ -1989,12 +1990,15 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
   };
 
   const best = result?.offer ?? null;
+  // One customer sees one fare: the lower of the two, and an onward fare only while it is switched on.
+  const onwardOffer = result?.onward?.enabled ? result.onward.offer : null;
+  const onwardWins = Boolean(onwardOffer && (!best || onwardOffer.priceGbp < best.priceGbp));
   return (
     <>
       <section className={s.card}>
         <h3 className={s.cardTitle}>What would a customer pay?</h3>
         <p className={s.muted} style={{ marginBottom: 12 }}>
-          Try a journey against your diary and these prices. Preview only: customers are not offered Smart Journey prices until you approve the next stage.
+          Try a journey against your diary and these prices. Preview only: nothing is saved or sent.
         </p>
         <PlacePicker id="price-from" label="Passenger pickup" value={from} onChange={setFrom} home={home} />
         <PlacePicker id="price-to" label="Passenger drop-off" value={to} onChange={setTo} home={home} />
@@ -2043,7 +2047,9 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
           <section className={s.card} data-sj="price-result">
             <span className={s.fieldLabel}>Normal fare {result.fare.source === "entered" ? "(entered)" : "(website price)"}</span>
             <div className={s.metricValue} style={{ fontSize: 20 }}>{gbp(result.fare.normalFareGbp)}</div>
-            {best ? (
+            {onwardWins ? (
+              <p className={s.reason} style={{ marginTop: 8 }} data-sj="onward-wins">The customer would be offered the onward fare below: {gbp(onwardOffer!.priceGbp)}.</p>
+            ) : best ? (
               <>
                 <span className={s.fieldLabel} style={{ marginTop: 10, display: "block" }}>Smart Journey price</span>
                 <div className={s.metricValue} style={{ fontSize: 28, color: "#16803C" }}>{gbp(best.priceGbp)}</div>
@@ -2056,6 +2062,26 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
               <p className={s.reason} style={{ marginTop: 8 }}>{result.reason} The customer would see the normal fare.</p>
             )}
           </section>
+          {result.onward ? (
+            <section className={s.card} data-sj="onward-result">
+              <span className={s.fieldLabel}>Onward fare {!result.onward.enabled ? "(switched off: customers don't see it)" : onwardWins || !result.onward.offer ? "" : "(not used: the price above is lower)"}</span>
+              {result.onward.offer ? (
+                <>
+                  <div className={s.metricValue} style={{ fontSize: 22, color: result.onward.enabled ? "#16803C" : undefined }}>{gbp(result.onward.offer.priceGbp)}</div>
+                  <p className={s.reason}>
+                    Saves {gbp(result.onward.offer.savingGbp)} · leaves {gbp(result.onward.offer.contributionGbp)} after every cost, with nobody aboard on the way back
+                  </p>
+                  <ul className={s.reason} style={{ paddingLeft: 18, marginBottom: 0 }}>
+                    {[...(result.onward.fit?.reasons ?? []), ...result.onward.explanation].map((r) => (
+                      <li key={r}>{r.charAt(0).toUpperCase() + r.slice(1)}</li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <p className={s.reason} style={{ marginTop: 6 }}>None: {result.onward.reason}.</p>
+              )}
+            </section>
+          ) : null}
           {result.candidates.length ? <h3 className={s.sectionLabel}>Each fitting drive</h3> : null}
           {result.candidates.map((c) => (
             <CandidateCard
@@ -2071,6 +2097,68 @@ function PricingPreviewCard({ ownerKey, home, onChanged }: { ownerKey: string; h
         </>
       ) : null}
     </>
+  );
+}
+
+/** Onward fares: a discount for a journey starting near where a confirmed job ends. Saved on its own. */
+function OnwardCard({ saved, busy, onSave }: { saved: SjOnwardSettings; busy: boolean; onSave: (v: Partial<SjOnwardSettings>, ok: string) => void }) {
+  const [v, setV] = useState<SjOnwardSettings>(saved);
+  // Shown as saved after a save of these figures; other saves on the page never discard what is being typed here.
+  const savedFigures = JSON.stringify({ ...saved, enabled: false });
+  useEffect(() => setV(JSON.parse(savedFigures) as SjOnwardSettings), [savedFigures]);
+  const set = <K extends keyof SjOnwardSettings>(k: K, n: SjOnwardSettings[K]) => setV((x) => ({ ...x, [k]: n }));
+  const { enabled: _on, ...figures } = v;
+  void _on;
+  return (
+    <section className={s.card} data-sj="pricing-onward">
+      <div className={s.switchRow}>
+        <span>
+          <span className={s.cardTitle} style={{ display: "block" }}>Onward fares</span>
+          <span className={s.fieldHint} style={{ marginTop: 0 }}>
+            {saved.enabled ? "On: customers starting near where a job ends can get a discount." : "Off: customers don't see onward fares."}
+          </span>
+        </span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={saved.enabled}
+          aria-label="Onward fares"
+          disabled={busy}
+          className={`${s.toggle} ${saved.enabled ? s.toggleOn : ""}`}
+          onClick={() => onSave({ enabled: !saved.enabled }, saved.enabled ? "Onward fares are off." : "Onward fares are on.")}
+        />
+      </div>
+      <p className={s.muted} style={{ margin: "10px 0" }}>
+        You stay available after each job unless you block the time or plan the gap yourself. After a job in the Republic, only journeys back to Northern Ireland are offered.
+      </p>
+      <label className={s.field}>
+        <span className={s.fieldLabel}>After a job in Northern Ireland</span>
+        <MoneyInput label="Onward discount" value={v.discountPercent} onChange={(n) => set("discountPercent", n)} suffix="% off" />
+      </label>
+      <label className={s.field}>
+        <span className={s.fieldLabel}>Back from the Republic</span>
+        <MoneyInput label="Return from the Republic discount" value={v.roiReturnDiscountPercent} onChange={(n) => set("roiReturnDiscountPercent", n)} suffix="% off" />
+        <span className={s.fieldHint}>Where your empty drive home already gives a bigger discount, the customer gets that one. Never both.</span>
+      </label>
+      <label className={s.field}>
+        <span className={s.fieldLabel}>Must leave at least</span>
+        <MoneyInput label="Onward minimum contribution" value={v.minimumContributionGbp} onChange={(n) => set("minimumContributionGbp", n)} />
+        <span className={s.fieldHint}>After every cost, including driving back with nobody aboard.</span>
+      </label>
+      <div className={s.twoCol}>
+        <label className={s.field}>
+          <span className={s.fieldLabel}>Tolls, Republic trips</span>
+          <MoneyInput label="Cross-border costs" value={v.crossBorderCostsGbp} onChange={(n) => set("crossBorderCostsGbp", n)} step={0.5} />
+        </label>
+        <label className={s.field}>
+          <span className={s.fieldLabel}>Longest wait</span>
+          <MoneyInput label="Longest wait after a job" value={v.maxWaitMinutes} onChange={(n) => set("maxWaitMinutes", n)} step={15} suffix="min" />
+        </label>
+      </div>
+      <button type="button" className={`${s.btn} ${s.btnPrimary}`} disabled={busy} onClick={() => onSave(figures, "Onward figures saved.")} data-sj="save-onward">
+        Save onward figures
+      </button>
+    </section>
   );
 }
 
@@ -2099,7 +2187,7 @@ function PricingView({ ownerKey, home }: { ownerKey: string; home: SjPlace | nul
     try {
       const r = await smartJourneyApi.savePricing(ownerKey, { ...body, ...(data ? { ifVersion: data.version } : {}) });
       setData((d) => ({ ...(d ?? r), ...r }));
-      setValues(r.settings);
+      if (body.settings) setValues(r.settings);
       setMsg(ok);
     } catch (e) {
       setError(errorText(e));
@@ -2138,6 +2226,8 @@ function PricingView({ ownerKey, home }: { ownerKey: string; home: SjPlace | nul
           <span className={s.fieldHint}>Applies to your own drive prices too.</span>
         </label>
       </section>
+
+      {data.onward ? <OnwardCard saved={data.onward} busy={busy} onSave={(onward, ok) => save({ onward }, ok)} /> : null}
 
       <section className={s.card} data-sj="pricing-vehicles">
         <h3 className={s.cardTitle}>Minimum fares and running costs</h3>
