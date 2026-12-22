@@ -22,6 +22,9 @@ jobs:
   booking-and-mobile:
     if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.head_ref == 'feat/optional-terminal-access')
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
     timeout-minutes: 25
     env:
       NEXT_PUBLIC_ADDRESSES_API_URL: http://127.0.0.1:8787/addresses

@@ -353,6 +353,8 @@ crons = ["*/5 * * * *", "30 * * * *"]
 # jobs are visible. No cron, no production traffic, no production flag changes.
 [env.preview]
 name = "reimagined-octo-meme-sa-preview"
+# Reads the live booking store but can never change it, charge, email or message (owner, 22 Dec 2026).
+main = "src/site-preview-entry.ts"
 workers_dev = true
 preview_urls = true
 # No schedules, ever: without this line the preview inherits the live [triggers] and runs the live

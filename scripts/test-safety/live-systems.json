@@ -1,0 +1,40 @@
+{
+  "_": "Services an automated test must never reach. Add a new live service here when the site starts using one. Used by guard.cjs and block-live-hosts.sh.",
+  "hosts": [
+    "reimagined-octo-meme.cgr28.workers.dev",
+    "reimagined-octo-meme-sa-preview.cgr28.workers.dev",
+    "reimagined-octo-meme-tours.cgr28.workers.dev",
+    "www.myairporttaxini.co.uk",
+    "myairporttaxini.co.uk",
+    "api.stripe.com",
+    "api.sumup.com",
+    "api.resend.com",
+    "api.mailchannels.net",
+    "api.web3forms.com",
+    "formsubmit.co",
+    "waba-v2.360dialog.io",
+    "graph.facebook.com",
+    "googleads.googleapis.com",
+    "www.googleadservices.com",
+    "googleads.g.doubleclick.net",
+    "www.googletagmanager.com",
+    "www.google-analytics.com",
+    "www.googleapis.com",
+    "places.googleapis.com",
+    "maps.googleapis.com",
+    "api.fonio.ai",
+    "app.fonio.ai"
+  ],
+  "liveReadOnly": {
+    "_": "Only for `run-checks.mjs --live` (started by hand). GET, plus the listed POSTs, which only work out an answer.",
+    "hosts": ["reimagined-octo-meme.cgr28.workers.dev", "router.project-osrm.org", "routing.openstreetmap.de", "api.ideal-postcodes.co.uk", "www.airporttaxis-uk.co.uk"],
+    "posts": ["reimagined-octo-meme.cgr28.workers.dev/quote/calculate", "www.airporttaxis-uk.co.uk/"]
+  },
+  "credentials": [
+    "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_PAGES_API_TOKEN", "OWNER_ACCESS_KEY", "DRIVER_ACCESS_KEY", "TRACKING_ADMIN_KEY",
+    "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET", "SUMUP_API_KEY", "RESEND_API_KEY", "WEB3FORMS_ACCESS_KEY",
+    "D360_API_KEY", "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_APP_SECRET", "VOICE_WEBHOOK_SECRET",
+    "GOOGLE_ADS_CLIENT_SECRET", "GOOGLE_ADS_DEVELOPER_TOKEN", "GOOGLE_ADS_REFRESH_TOKEN",
+    "GOOGLE_CALENDAR_SERVICE_ACCOUNT_JSON", "GOOGLE_PLACES_API_KEY", "SOCIAL_FACEBOOK_PAGE_TOKEN", "SOCIAL_FACEBOOK_APP_SECRET"
+  ]
+}

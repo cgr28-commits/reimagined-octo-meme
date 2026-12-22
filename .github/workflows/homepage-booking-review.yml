@@ -43,6 +43,9 @@ concurrency:
 jobs:
   compact-schedule-browser:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
     # Two Next builds + Playwright install can exceed 25m when browser download stalls.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 40
@@ -122,6 +125,9 @@ jobs:
 
   browser-review:
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
     # Browser dependency installation alone took 28 minutes on run 44422448347.
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     timeout-minutes: 60

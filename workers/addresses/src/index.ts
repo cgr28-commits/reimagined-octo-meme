@@ -1,4 +1,5 @@
 import { handleOwnerPictureCards } from "./whatsapp-picture-card-settings";
+import { PREVIEW_WRITE_BLOCKED_CODE, PREVIEW_WRITE_BLOCKED_MESSAGE, previewWriteReachedLive } from "../shared/preview-write-guard";
 import { handleOwnerWhatsAppCentre, isWhatsAppCentrePath } from "./whatsapp-message-centre";
 import { handleOwnerSaveOurDetails, processDueSaveOurDetails } from "./save-our-details";
 import { logFlightyFlightEvents } from "./flighty-calendar";
@@ -5728,6 +5729,10 @@ export default {
     const origin = request.headers.get("Origin");
     const url = new URL(request.url);
     const route = routePath(url.pathname);
+    // A preview copy of the site may look at the live system but never change it.
+    if (previewWriteReachedLive(request)) {
+      return json({ ok: false, error: PREVIEW_WRITE_BLOCKED_MESSAGE, code: PREVIEW_WRITE_BLOCKED_CODE }, 403, origin);
+    }
 
     if (url.pathname === "/staging/sandbox-status" && request.method === "GET") {
       return new Response(
