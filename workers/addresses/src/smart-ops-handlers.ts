@@ -296,6 +296,9 @@ export async function bookingClashNeedsRequest(
   try {
     const state = await getSmartOpsState(store);
     if (state.config.flags.smartAvailability !== true) return false;
+    // Only the "request" setting can take a clash as a request (decideCustomerSmartAvailabilityGate), so with "block" the
+    // answer is no without looking anything up.
+    if (state.config.bookingClash?.whenFull === "block") return false;
     const tripDate = String(booking.tripDate || "");
     if (!tripDate) return false;
     const settings = await getBookingSettings(store);

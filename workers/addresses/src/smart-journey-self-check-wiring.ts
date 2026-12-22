@@ -6,12 +6,14 @@
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import { listUpcomingPaidBookings } from "./paid-booking-store";
 import { findTrackingJobsByPaymentReference } from "./tracking-store";
-import { listReservationsForMonitoring, manualClaimWindow, reservationsMode, type ReservationsEnv } from "./booking-reservations-wiring";
+import { listReservationsForMonitoring, manualClaimWindow, readDiscountStop, reservationsMode, type ReservationsEnv } from "./booking-reservations-wiring";
 import { manualCommitments } from "./reservations-activation-handlers";
 import { paidBookingJobsForLedger } from "./booking-protection-paths";
 import { parseLondonLocalDateTime } from "../shared/uk-time";
 import { createOwnerDriverCheck, identityOfTrackingJob } from "./owner-driver-identity";
-import { offersAllowedHere, offersSwitch, type SjOffersEnv } from "./smart-journey-offers";
+import { offersAllowedHere, offersLive, offersSwitch, type SjOffersEnv } from "./smart-journey-offers";
+import { readCorridorPilot } from "./smart-journey-pilot";
+import { corridorPilotLive } from "../shared/smart-journey-corridor";
 import { trySendOwnerOperationalEmail, type WorkerEmailEnv } from "./worker-email";
 import { BUSINESS_MAILBOX } from "../shared/business-email";
 import {
@@ -33,6 +35,8 @@ export type SelfCheckEnv = DriverAuthEnv &
     SMART_JOURNEY_SELF_CHECK?: string;
     /** The mode the owner has approved; anything else is reported. Default "shadow" (watch-only). */
     SMART_JOURNEY_EXPECTED_MODE?: string;
+    /** "1" once the owner has approved customer fares; otherwise fares being on is reported. */
+    SMART_JOURNEY_EXPECTED_OFFERS?: string;
     BOOKING_NOTIFICATION_EMAIL?: string;
     BOOKING_TO_EMAIL?: string;
   };
@@ -76,6 +80,10 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
     paidAgain.clear();
     return [];
   });
+  // What customers can really get, for the summary's wording only: every switch on, and no emergency stop.
+  const live = await Promise.all([offersLive(env as never), readCorridorPilot(store), readDiscountStop(env)])
+    .then(([switches, pilot, stop]) => switches && corridorPilotLive(pilot) && stop !== null && !stop.stopped)
+    .catch(() => null);
   const manual: NonNullable<SelfCheckInputs["manual"]> = [];
   for (const c of await manualCommitments(store, new Date(nowMs)).catch(() => [])) {
     const startMs = parseLondonLocalDateTime(c.date, c.time)?.getTime();
@@ -87,7 +95,8 @@ async function loadInputs(env: SelfCheckEnv, nowMs: number): Promise<Omit<SelfCh
     manual,
     mode: reservationsMode(env),
     expectedMode: String(env.SMART_JOURNEY_EXPECTED_MODE ?? "").trim() || "shadow",
-    offers: { enabled: Boolean(switchState.enabled), allowed: offersAllowedHere(env) },
+    offers: { enabled: Boolean(switchState.enabled), allowed: offersAllowedHere(env), ...(live === null ? {} : { live }) },
+    offersExpected: String(env.SMART_JOURNEY_EXPECTED_OFFERS ?? "").trim() === "1",
     bookings: [...withoutRecordsPaidAgain(bookings as unknown as SelfCheckBooking[], paidAgain), ...(paidJobs as SelfCheckBooking[])],
     ledger: listed.reservations as never,
     acceptedDrivers,
