@@ -449,6 +449,8 @@ import PromoCodeField from "@/components/PromoCodeField";
 import PromoQuoteBanner from "@/components/PromoQuoteBanner";
 
 const IS_A2A_PRIMARY = SERVICE_FLAGS.addressToAddress;
+/** How long a payment page made at a Smart Journey fare is offered again: its 30-minute window, less a minute in hand. */
+const SMART_JOURNEY_PAGE_PAYABLE_MS = 29 * 60_000;
 
 type TripMode = "airport" | "address";
 type TripDirection = "to-airport" | "from-airport";
@@ -1973,10 +1975,15 @@ function QuoteCard({
       // Browser Back from our payment page restores the page as it was: keep the journey.
       if (event.persisted && hasPaymentHandoff()) {
         consumePaymentHandoff();
-        // A page made at the Smart Journey fare keeps that fare for its whole payment window (owner, 22 Dec 2026):
-        // offer it again rather than a new page, which the 20-minute offer may no longer allow.
+        // The page comes back exactly as it was left: on its way to payment. Free its buttons again (they would stay on
+        // "Opening secure payment…"), and offer the payment page the customer left, as a fresh load does: same journey
+        // and price only (see activeOpenCheckout). A page made at the Smart Journey fare keeps that fare for its whole
+        // payment window (owner, 22 Dec 2026), which the 20-minute offer alone would not (independent review).
+        paymentNavigating.current = false;
+        paymentSubmitLock.current = false;
+        setPaymentLoading(false);
         const existing = readOpenCheckoutSession();
-        if (existing?.smartJourney) setOpenCheckout(existing);
+        if (existing) setOpenCheckout(existing);
         return;
       }
       if (decision.clearStoredAddresses) {
@@ -5325,18 +5332,64 @@ function QuoteCard({
   });
   const openCheckoutJourneyKey = openCheckoutJourneyKeyAt(paymentAmount);
   /**
-   * An unpaid payment page made at the Smart Journey fare for this same journey (the customer came back from it). It
-   * keeps the agreed fare for its whole payment window (owner, 22 Dec 2026): the 20-minute offer only limits when a
-   * page can be MADE, so the page is offered again, and its fare shown, even once the offer has run out here. Not if
-   * the customer has just chosen the original fare on the quote screen: that page is at another price and time.
+   * An unpaid payment page made at the Smart Journey fare keeps that fare for its whole payment window (owner, 22 Dec
+   * 2026): the 20-minute offer only limits when a page can be MADE. The page itself can be paid for 30 minutes; a
+   * minute is kept in hand so the customer is never sent to a page that has just closed.
+   */
+  const openSmartJourneyPage = openCheckout?.smartJourney ? openCheckout : null;
+  const openSmartJourneyPagePayable =
+    openSmartJourneyPage != null && Date.now() - Date.parse(openSmartJourneyPage.openedAt) < SMART_JOURNEY_PAGE_PAYABLE_MS;
+  const openSmartJourneyPageForJourney =
+    openSmartJourneyPage != null && openSmartJourneyPage.smartJourney!.normalKey === openCheckoutJourneyKeyAt(standardPaymentAmount);
+  useEffect(() => {
+    if (!openSmartJourneyPage) return;
+    const left = Date.parse(openSmartJourneyPage.openedAt) + SMART_JOURNEY_PAGE_PAYABLE_MS - Date.now();
+    if (!(left > 0)) return;
+    const timer = window.setTimeout(() => setSmartJourneyClock((n) => n + 1), Math.min(left + 250, 2_000_000_000));
+    return () => window.clearTimeout(timer);
+  }, [openSmartJourneyPage]);
+  /**
+   * The open page for this journey and price. A page made at a Smart Journey fare is the customer's page only while it
+   * can still be paid and while the fare chosen now is that same fare at that same pickup (independent review, 22 Dec
+   * 2026): a different Smart Journey fare, or the normal fare, is a new page, never the old one.
+   */
+  const matchedOpenCheckout = (() => {
+    const page = openCheckoutForJourney(openCheckout, openCheckoutJourneyKey);
+    if (!page?.smartJourney) return page;
+    const held = page.smartJourney;
+    const sameFare =
+      openSmartJourneyPagePayable &&
+      smartJourneyActive &&
+      smartJourneyOffer != null &&
+      held.priceGbp === smartJourneyOffer.priceGbp &&
+      held.normalFareGbp === smartJourneyOffer.normalFareGbp &&
+      (held.pickup?.date ?? null) === (smartJourneyPickup?.date ?? null) &&
+      (held.pickup?.time ?? null) === (smartJourneyPickup?.time ?? null);
+    return sameFare ? page : null;
+  })();
+  /**
+   * Back from a payment page made at the Smart Journey fare, with no Smart Journey fare on offer now (it ran out, or
+   * the page itself holds that drive): the page is offered again with its fare and agreed time while it can be paid.
+   * Never once the customer has chosen the original fare on the quote screen, and never while another fare is on offer
+   * (the customer chooses that one, or the normal fare, on screen).
    */
   const smartJourneyOpenPage =
-    openCheckout?.smartJourney &&
-    !smartJourneyDeclined &&
-    openCheckout.smartJourney.normalKey === openCheckoutJourneyKeyAt(standardPaymentAmount)
-      ? openCheckout
+    openSmartJourneyPage != null &&
+    openSmartJourneyPagePayable &&
+    openSmartJourneyPageForJourney &&
+    !smartJourneyAvailable &&
+    !smartJourneyDeclined
+      ? openSmartJourneyPage
       : null;
-  const activeOpenCheckout = openCheckoutForJourney(openCheckout, openCheckoutJourneyKey) ?? smartJourneyOpenPage;
+  const activeOpenCheckout = matchedOpenCheckout ?? smartJourneyOpenPage;
+  /** The Smart Journey page for this journey can no longer be paid: it is let go, and the customer told why. */
+  const smartJourneyOpenPageEnded = openSmartJourneyPage != null && openSmartJourneyPageForJourney && !openSmartJourneyPagePayable && !smartJourneyActive;
+  useEffect(() => {
+    if (!smartJourneyOpenPageEnded || quoteStep === 1) return;
+    clearOpenCheckoutSession();
+    setOpenCheckout(null);
+    if (!smartJourneyDeclined && !smartJourneyAvailable) setPaymentError(SMART_JOURNEY_FARE_GONE_MESSAGE);
+  }, [smartJourneyOpenPageEnded, quoteStep, smartJourneyDeclined, smartJourneyAvailable]);
   /** The Smart Journey fare that applies on this checkout: the one chosen here, or the one an open payment page holds. */
   const smartJourneyHeldFare =
     smartJourneyActive && smartJourneyOffer
@@ -5739,6 +5792,10 @@ function QuoteCard({
             ...(smartJourneyActive && smartJourneyOffer
               ? { smartJourneyFare: { priceGbp: smartJourneyOffer.priceGbp, normalFareGbp: smartJourneyOffer.normalFareGbp, savingGbp: smartJourneyOffer.savingGbp } }
               : {}),
+            // This browser's copy of what is being paid for (the payment page's journey line, the backup confirmation
+            // email) shows the pickup as booked: the agreed Smart Journey time where the fare moved it. The payment
+            // request itself still sends the time asked for; the server applies the agreed time from the signed offer.
+            ...(smartJourneyPickup ? { tripDate: smartJourneyPickup.date, tripTime: smartJourneyPickup.time } : {}),
           },
         },
         returnToken,
@@ -5924,6 +5981,8 @@ function QuoteCard({
     setPaymentPopupBlocked(false);
     setPaymentError("");
     setPaymentLoading(true);
+    // As the first Pay does: Back from the payment page brings this journey back (independent review, 22 Dec 2026).
+    markPaymentHandoff();
     openSumUpPayment(activeOpenCheckout.paymentUrl);
   }
 
@@ -6628,11 +6687,13 @@ function QuoteCard({
         setHomepageFareChangeAck(false);
       }
       // Smart Journey on the quote screen: carry the customer's choice into booking and payment. Going on with the
-      // original fare (either button) while the offer was showing means it isn't offered again at payment.
+      // original fare (either button) while the offer was showing means it isn't offered again at payment. Back on the
+      // quote screen with the Smart Journey fare already chosen, the normal Book button keeps it: the quote screen's
+      // total shows that fare (independent review, 22 Dec 2026); only "Continue at the original fare" gives it up.
       if (smartJourneyIntent === "chosen" && smartJourneyQuoteOfferVisible) {
         setSmartJourneyChosen(true);
         setSmartJourneyDeclined(false);
-      } else if (smartJourneyQuoteOfferVisible) {
+      } else if (smartJourneyQuoteOfferVisible && (smartJourneyIntent === "original" || !smartJourneyChosen)) {
         setSmartJourneyChosen(false);
         setSmartJourneyDeclined(true);
       }

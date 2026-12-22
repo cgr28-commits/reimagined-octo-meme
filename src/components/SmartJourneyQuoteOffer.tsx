@@ -10,13 +10,14 @@
  * bordered green panel and its glowing button (.empty-run-glow in globals.css, still on unless the device asks for
  * reduced motion), in the brand emerald with navy button text (brand palette, owner 6 Dec 2026).
  *
- * Both buttons submit the quote form, so every existing check of the Book button still runs. QuoteCard keeps the
- * choice and carries the fare and the agreed time through booking and payment; the server checks the signed offer
- * again when the payment page is made. Nothing here prices anything.
+ * Both buttons send the quote form on like the Book button, so every existing check of the Book button still runs
+ * (they are not submit buttons themselves, so Enter in a field never chooses a fare). QuoteCard keeps the choice and
+ * carries the fare and the agreed time through booking and payment; the server checks the signed offer again when the
+ * payment page is made. Nothing here prices anything.
  */
 import { useEffect } from "react";
 import { reportSmartJourneyOfferShown, type SmartJourneyCustomerOffer } from "@/lib/smart-journey-offer-api";
-import { smartJourneyTimeLine } from "@/components/SmartJourneyOfferCard";
+import { smartJourneyReason, smartJourneyTimeLine } from "@/components/SmartJourneyOfferCard";
 
 const gbp = (n: number) => `£${n.toFixed(2).replace(/\.00$/, "")}`;
 
@@ -29,11 +30,24 @@ export function smartJourneySavingPercent(offer: Pick<SmartJourneyCustomerOffer,
   return Math.max(1, Math.round((offer.savingGbp / offer.normalFareGbp) * 100));
 }
 
-/** Why the fare is lower. An onward fare follows on from another job nearby (Smart Journey onward fares). */
-export function smartJourneyReason(offer: SmartJourneyCustomerOffer): string {
-  return (offer as SmartJourneyCustomerOffer & { onward?: boolean }).onward
-    ? "Your driver has another job ending near your pickup."
-    : "Your driver is already heading this way.";
+/**
+ * Sends the quote form on, as its Book button does, from a button that is NOT a submit button: the Smart Journey
+ * buttons must never be the form's default button, which Enter in a field would press (independent review, 22 Dec 2026).
+ */
+function submitQuoteForm(button: HTMLButtonElement) {
+  const form = button.form;
+  if (!form) return;
+  if (typeof form.requestSubmit === "function") {
+    form.requestSubmit();
+    return;
+  }
+  // Older Safari (before 16): a hidden submit button does the same.
+  const proxy = document.createElement("button");
+  proxy.type = "submit";
+  proxy.hidden = true;
+  form.appendChild(proxy);
+  proxy.click();
+  proxy.remove();
 }
 
 export function SmartJourneyQuoteOffer({
@@ -44,9 +58,9 @@ export function SmartJourneyQuoteOffer({
 }: {
   offer: SmartJourneyCustomerOffer;
   disabled?: boolean;
-  /** Runs before the form is submitted: the Smart Journey fare is chosen. */
+  /** Runs just before the form is sent on: the Smart Journey fare is chosen. */
   onChoose: () => void;
-  /** Runs before the form is submitted: the original fare is chosen. */
+  /** Runs just before the form is sent on: the original fare is chosen. */
   onContinueOriginal: () => void;
 }) {
   // The offer is on screen: count it as displayed for the Smart Journey report (once per offer).
@@ -88,9 +102,12 @@ export function SmartJourneyQuoteOffer({
         {smartJourneyReason(offer)} {smartJourneyTimeLine(offer)}
       </p>
       <button
-        type="submit"
+        type="button"
         disabled={disabled}
-        onClick={onChoose}
+        onClick={(event) => {
+          onChoose();
+          submitQuoteForm(event.currentTarget);
+        }}
         data-smart-journey-book
         className="empty-run-glow inline-flex w-full items-center justify-center rounded-xl font-bold disabled:opacity-60"
         style={{ background: "#2FBF4A", color: NAVY, WebkitTextFillColor: NAVY, fontSize: "1rem", lineHeight: 1.25, minHeight: "3rem", padding: "0.5rem 1rem", marginTop: "0.75rem" }}
@@ -100,9 +117,12 @@ export function SmartJourneyQuoteOffer({
         </span>
       </button>
       <button
-        type="submit"
+        type="button"
         disabled={disabled}
-        onClick={onContinueOriginal}
+        onClick={(event) => {
+          onContinueOriginal();
+          submitQuoteForm(event.currentTarget);
+        }}
         data-smart-journey-continue-original
         className="inline-flex w-full items-center justify-center rounded-xl border font-semibold disabled:opacity-60"
         style={{ borderColor: NAVY, background: "#FFFFFF", color: NAVY, WebkitTextFillColor: NAVY, fontSize: "0.875rem", lineHeight: 1.25, minHeight: "2.75rem", padding: "0.5rem 1rem", marginTop: "0.5rem" }}

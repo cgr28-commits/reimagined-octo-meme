@@ -17,6 +17,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { defaultOwnerPricingSettings, toPublicOwnerPricingConfig } from "../shared/owner-pricing-config";
 import { setQuoteCount } from "./playwright-quote-count.mjs";
+import { standardFareTestDate } from "./lib/standard-fare-date";
 
 const { chromium, webkit, devices } = await import(process.env.PLAYWRIGHT_MODULE ? pathToFileURL(`${process.env.PLAYWRIGHT_MODULE}/index.mjs`).href : "playwright");
 const engine = process.env.PLAYWRIGHT_BROWSER || "chromium";
@@ -47,7 +48,8 @@ async function serve(dir) {
 const base = await serve("out");
 const browsers = [];
 
-const DATE = new Date(Date.now() + 9 * 86_400_000).toISOString().slice(0, 10);
+// A standard-fare weekday (no festive, bank-holiday or weekend pricing): AGENTS.md, owner instruction 20 Dec 2026.
+const DATE = standardFareTestDate(9, "11:00");
 const PLACES = {
   city: { placeId: "test-lisburn", formattedAddress: "Market Square, Lisburn BT28 1AG, UK", placeName: "Market Square, Lisburn", lat: 54.5112, lng: -6.0432, countryCode: "GB", postalCode: "BT28 1AG" },
   newry: { placeId: "test-newry", formattedAddress: "Hill Street, Newry BT34 1AR, UK", placeName: "Hill Street, Newry", lat: 54.1751, lng: -6.3402, countryCode: "GB", postalCode: "BT34 1AR" },
@@ -70,16 +72,23 @@ const RECEIPT = "v4-optional-terminal-access.ISOLATED.RECEIPT";
 const ESTATE_RECEIPT = "v4-optional-terminal-access.ISOLATED.ESTATE-RECEIPT";
 
 /** Opens the homepage, asks for a quote and stops on the quote screen (no personal details entered). */
-async function start({ width = 390, offer = OFFER(), payment = "uncertain", offerMode = "normal", offerDelayMs = 0, reducedMotion = "reduce" } = {}) {
+async function start({ width = 390, offer = OFFER(), offerAfterPayment, payment = "uncertain", payPage = "serve", offerMode = "normal", offerDelayMs = 0, reducedMotion = "reduce" } = {}) {
   const browser = await { chromium, webkit }[engine].launch();
   browsers.push(browser);
   const profile = width < 768 ? { ...devices["iPhone 13"], viewport: { width, height: 844 } } : { viewport: { width, height: 900 } };
   const context = await browser.newContext({ ...profile, reducedMotion, locale: "en-GB", timezoneId: "Europe/London" });
-  const seen = { offerRequests: [], payments: [] };
+  const seen = { offerRequests: [], payments: [], payPageLoads: 0 };
   await context.route("**/*", async (route) => {
     const req = route.request();
     const u = new URL(req.url());
-    if (u.origin === base) return route.continue();
+    if (u.origin === base) {
+      if (u.pathname.startsWith("/pay/card")) {
+        seen.payPageLoads += 1;
+        // "204": the browser stays on the booking page, as it was when it left for payment (back-forward cache).
+        if (payPage === "204") return route.fulfill({ status: 204, body: "" });
+      }
+      return route.continue();
+    }
     const json = (body, status = 200) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
     if (u.pathname.includes("/route/v1/driving")) return json({ code: "Ok", routes: [{ distance: 62000, duration: 2900, geometry: { coordinates: [[-5.93, 54.6], [-6.34, 54.18]], type: "LineString" } }] });
     if (u.pathname.endsWith("/addresses")) {
@@ -106,9 +115,11 @@ async function start({ width = 390, offer = OFFER(), payment = "uncertain", offe
         return json({ offer: null }).catch(() => undefined);
       }
       if (offerDelayMs) await new Promise((r) => setTimeout(r, offerDelayMs));
+      // Once a payment page exists the server may offer another drive (the page holds the first one).
+      const current = seen.payments.length && offerAfterPayment !== undefined ? offerAfterPayment : offer;
       // The Estate quote has its own receipt and gets its own offer.
-      const estateOffer = offer ? { ...offer, token: "sjo1.ISOLATED-ESTATE-OFFER.SIGNATURE", priceGbp: 60, normalFareGbp: 75, savingGbp: 15 } : null;
-      return json({ offer: req.postDataJSON().quoteReceipt === ESTATE_RECEIPT ? estateOffer : offer }).catch(() => undefined);
+      const estateOffer = current ? { ...current, token: "sjo1.ISOLATED-ESTATE-OFFER.SIGNATURE", priceGbp: 60, normalFareGbp: 75, savingGbp: 15 } : null;
+      return json({ offer: req.postDataJSON().quoteReceipt === ESTATE_RECEIPT ? estateOffer : current }).catch(() => undefined);
     }
     if (/\/smart-journey\/shown$/.test(u.pathname)) return json({ ok: true });
     if (req.method() === "POST" && /payments$/.test(u.pathname)) {
@@ -170,6 +181,14 @@ async function shot(page, name, locator) {
 const noSideways = async (page) => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "no sideways scrolling");
 const bookingSummaryText = (page) => page.locator("#step2-journey-summary").innerText();
 
+/** Waits (up to 15 s) for something the test's own request handler records. */
+async function until(check, what) {
+  for (const t0 = Date.now(); !check(); ) {
+    if (Date.now() - t0 > 15_000) throw new Error(`timed out: ${what}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
 /** Every total the customer sees at payment is the same amount: summary or desktop total, breakdown, Pay button. */
 async function assertTotals(page, width, amount, saving) {
   if (width < 1200) {
@@ -228,6 +247,13 @@ try {
     assert.match(text, /instead of £70/, "the original fare");
     assert.match(text, /You save £14 \(20%\)/, "saving in pounds and per cent");
     assert.match(text, /Pickup at 10:30 instead of 11:00\./, "the changed pickup time");
+    assert.match(text, /Your driver will already be heading this way\./, "an empty drive's reason, in the future tense");
+    // Enter in a field must never choose a fare: neither offer button is a submit button, so the form's default button
+    // (the first submit button) is the normal Book button.
+    for (const el of [panel.locator("[data-smart-journey-book]"), panel.locator("[data-smart-journey-continue-original]")]) {
+      assert.equal(await el.getAttribute("type"), "button", "not a submit button");
+    }
+    assert.equal(await page.evaluate(() => Boolean(document.querySelector("#quoteForm [type=submit]")?.closest("[data-smart-journey-quote-offer]"))), false, "the form's default button is not a Smart Journey button");
     const book = panel.locator("[data-smart-journey-book]");
     assert.match(await book.innerText(), /Book Smart Journey fare · £56/);
     assert.match((await book.getAttribute("class")) || "", /\bempty-run-glow\b/, "the glowing button reused from the Dublin special price");
@@ -245,6 +271,7 @@ try {
     await card.waitFor();
     assert.equal(await card.getAttribute("data-smart-journey-chosen"), "true", "shown as already chosen at payment");
     assert.equal(await page.locator("[data-smart-journey-choose]:visible").count(), 0, "no second selection needed");
+    assert.match(await card.innerText(), /Save £14\. Your driver will already be heading this way\. Pickup at 10:30 instead of 11:00\./, "the same reason at payment");
     assert.match(await bookingSummaryText(page), /10:30 \(Smart Journey\)/, "the agreed pickup time is carried");
     await assertTotals(page, width, 56, 14);
     assert.equal(await page.getByRole("button", { name: /promo|discount code/i }).count(), 0, "no promo box on top of a Smart Journey fare");
@@ -264,6 +291,27 @@ try {
     assert.equal(body.promoCode, undefined, "no promo code");
     await context.close();
     console.log(`PASS ${engine} ${width}px: offer on the quote screen before details; chosen there, payable at £56 with the agreed time, no second selection`);
+  }
+
+  // 1b. Back on the quote screen after choosing the Smart Journey fare: its total shows that fare, and the normal Book
+  // button keeps it (independent review, 22 Dec 2026). Only "Continue at the original fare" gives it up.
+  for (const width of [390, 1280]) {
+    const { context, page } = await start({ width });
+    await goOn(page, quoteOffer(page).locator("[data-smart-journey-book]"));
+    await page.locator("[data-back-to-quote]:visible").first().click();
+    await quoteOffer(page).waitFor();
+    const sticky = page.locator("[data-d2-sticky-price]:visible");
+    if (await sticky.count()) assert.match(await sticky.first().innerText(), /£56(?!\d)/, "the quote screen's total is the chosen fare");
+    await goOn(page, mainContinue(page));
+    await checkoutCard(page).waitFor();
+    assert.equal(await checkoutCard(page).getAttribute("data-smart-journey-chosen"), "true", "still chosen");
+    assert.match(await bookingSummaryText(page), /10:30 \(Smart Journey\)/);
+    await assertTotals(page, width, 56, 14);
+    await page.locator("[data-back-to-quote]:visible").first().click();
+    await goOn(page, quoteOffer(page).locator("[data-smart-journey-continue-original]"));
+    await assertTotals(page, width, 70, 0);
+    await context.close();
+    console.log(`PASS ${engine} ${width}px: back on the quote screen after choosing: total shows £56 and Book keeps it; "original fare" gives it up`);
   }
 
   // 2. The original fare: by the offer's own button, or by the normal Continue button while the offer shows.
@@ -334,14 +382,21 @@ try {
   // Back from it after the 20-minute offer has run out: that same £56 page is offered, with the agreed time; never a
   // new page at the normal fare, and never "no longer available".
   /** Pays at the Smart Journey fare (a payment page is made), then comes back to the quote screen with Back. */
-  async function payThenComeBack(width, offer) {
-    const run = await start({ width, payment: "page", offer });
+  async function payThenComeBack(width, offer, { beforeBack, ...extra } = {}) {
+    const run = await start({ width, payment: "page", offer, ...extra });
     await goOn(run.page, quoteOffer(run.page).locator("[data-smart-journey-book]"));
     await fillDetails(run.page);
     await payButton(run.page).click();
     await run.page.waitForURL(/\/pay\/card\//);
     assert.equal(run.seen.payments.length, 1);
     assert.equal(run.seen.payments[0].acceptedFinalAmountGbp, 56);
+    // This browser's copy of what is being paid for (the payment page's journey line, the backup confirmation email)
+    // has the pickup as booked: the agreed time. The payment request itself sent the time asked for.
+    const pending = await run.page.evaluate(() => JSON.parse(localStorage.getItem("matni-pending-payment") || "null"));
+    assert.equal(pending?.booking?.tripTime, "10:30", "the payment page shows the agreed pickup time");
+    assert.equal(pending?.booking?.tripDate, DATE);
+    assert.equal(run.seen.payments[0].booking.tripTime, "11:00");
+    if (beforeBack) await beforeBack(run.page);
     await run.page.goBack();
     await mainContinue(run.page).waitFor();
     return run;
@@ -373,6 +428,14 @@ try {
     await noSideways(page);
     await shot(page, `${width}-7-resume-payment`, resumeText(page));
     await continueToSamePage(page, seen);
+    if (width < 1200) {
+      // A second trip to the same page and Back again: the journey and the page are still there.
+      await page.goBack();
+      await mainContinue(page).waitFor();
+      await goOn(page, mainContinue(page));
+      await resumeText(page).waitFor();
+      await continueToSamePage(page, seen);
+    }
     await context.close();
     console.log(`PASS ${engine} ${width}px: back from an open Smart Journey payment page after the offer ran out: the same £56 page is offered, with the agreed time`);
   }
@@ -394,6 +457,76 @@ try {
     await context.close();
     console.log(`PASS ${engine}: back while the offer still runs: chosen again → the same £56 page; original fare chosen → £70 at the asked time`);
   }
+  // The normal fare chosen at payment, with the £56 page open and the offer still running: the page is not offered.
+  {
+    const { context, page } = await payThenComeBack(390, OFFER());
+    await goOn(page, quoteOffer(page).locator("[data-smart-journey-book]"));
+    await resumeText(page).waitFor();
+    await page.locator("[data-smart-journey-use-normal]:visible").click();
+    assert.equal(await resumeText(page).count(), 0, "normal fare chosen: the £56 page is not offered");
+    await assertTotals(page, 390, 70, 0);
+    assert.doesNotMatch(await bookingSummaryText(page), /\(Smart Journey\)|Smart Journey saving/, "nor its time or saving");
+    await context.close();
+  }
+  // A different Smart Journey fare offered on the way back (the open page holds the first drive): choosing it is a new
+  // page at that fare and time, never the old page at the old fare and time.
+  {
+    const later = OFFER({ token: "sjo1.ISOLATED-LATER-OFFER.SIGNATURE", priceGbp: 60, savingGbp: 10, pickupTime: "13:00" });
+    const { context, page, seen } = await payThenComeBack(390, OFFER(), { offerAfterPayment: later });
+    await quoteOffer(page).waitFor();
+    assert.match(await quoteOffer(page).innerText(), /£60[\s\S]*Pickup at 13:00 instead of 11:00/);
+    await goOn(page, quoteOffer(page).locator("[data-smart-journey-book]"));
+    assert.equal(await resumeText(page).count(), 0, "the £56 page is not offered for another fare");
+    assert.match(await bookingSummaryText(page), /13:00 \(Smart Journey\)/);
+    await assertTotals(page, 390, 60, 10);
+    await fillDetails(page);
+    await payButton(page).click();
+    await page.waitForURL(/\/pay\/card\//);
+    assert.equal(seen.payments.length, 2, "a new payment page for the new fare");
+    assert.equal(seen.payments[1].acceptedFinalAmountGbp, 60);
+    assert.equal(seen.payments[1].smartJourneyOffer, "sjo1.ISOLATED-LATER-OFFER.SIGNATURE");
+    assert.equal(seen.payments[1].supersedesCheckoutId, "cs_test_ISOLATED", "the old page is closed by the new one");
+    await context.close();
+  }
+  // The page's own 30-minute payment window has closed: it is not offered; the normal fare, and the customer is told.
+  {
+    const expiresAt = new Date(Date.now() + 20_000).toISOString();
+    const age = async (page) =>
+      page.evaluate(() => {
+        const key = "matni-open-checkout-v1";
+        const open = JSON.parse(sessionStorage.getItem(key));
+        open.openedAt = new Date(Date.now() - 31 * 60_000).toISOString();
+        sessionStorage.setItem(key, JSON.stringify(open));
+      });
+    const { context, page } = await payThenComeBack(390, OFFER({ expiresAt }), { beforeBack: age });
+    await page.waitForTimeout(Math.max(0, Date.parse(expiresAt) - Date.now()) + 1500);
+    await goOn(page, mainContinue(page));
+    await page.getByText(GONE).first().waitFor();
+    assert.equal(await resumeText(page).count(), 0, "a page past its payment window is not offered");
+    await assertTotals(page, 390, 70, 0);
+    await context.close();
+    console.log(`PASS ${engine}: open page with the normal fare chosen, another fare offered, or its window closed: never the old £56 page`);
+  }
+  // Back to a page the browser kept as it was (Safari's back-forward cache): the buttons work again and the same page
+  // is offered, at the Smart Journey fare and at a normal fare.
+  for (const offer of [OFFER(), null]) {
+    const { context, page, seen } = await start({ width: 390, payment: "page", payPage: "204", offer });
+    await goOn(page, offer ? quoteOffer(page).locator("[data-smart-journey-book]") : mainContinue(page));
+    await fillDetails(page);
+    await payButton(page).click();
+    await until(() => seen.payPageLoads === 1, "the payment page was opened");
+    await page.waitForFunction(() => /Preparing your secure payment/.test(document.body.innerText));
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    const saved = page.getByText(offer ? /Your booking details are saved for £56\./ : /Your booking details are saved for £70\./).first();
+    await saved.waitFor();
+    const again = page.getByRole("button", { name: "Continue to secure payment" });
+    assert.equal(await again.isEnabled(), true, "not stuck on 'Opening secure payment…'");
+    await again.click();
+    await until(() => seen.payPageLoads === 2, "the same payment page again");
+    assert.equal(seen.payments.length, 1, "no new payment page");
+    await context.close();
+  }
+  console.log(`PASS ${engine}: back to a page the browser kept: buttons work again and the same page is offered`);
 
   // 5. The fare has gone when the payment page is made: normal quote, readable message, nothing charged.
   for (const width of [390, 1280]) {
@@ -500,7 +633,8 @@ try {
     console.log(`PASS ${engine}: airport collection at the landing time: up to 60 minutes' waiting, no collection at touchdown promised, no Meet & Greet implied`);
   }
 
-  // 10. Other offer types use the same panel: an onward fare explains itself; per cent rounds to whole numbers.
+  // 10. Other offer types use the same panel: an onward fare explains itself; per cent rounds to whole numbers. The
+  // server's `onward` flag arrives with onward fares (#1304); every other offer is an empty drive or a return.
   {
     const { context, page } = await start({ offer: OFFER({ onward: true, priceGbp: 37, normalFareGbp: 47, savingGbp: 10, timeChanged: false, pickupTime: "11:00" }) });
     const text = await quoteOffer(page).innerText();

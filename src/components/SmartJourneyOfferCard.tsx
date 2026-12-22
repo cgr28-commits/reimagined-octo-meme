@@ -25,6 +25,17 @@ export function smartJourneyTimeLine(offer: SmartJourneyCustomerOffer): string {
   return offer.timeChanged ? `Pickup at ${at} instead of ${asked}.` : `Pickup at your chosen time, ${asked}.`;
 }
 
+/**
+ * Why the fare is lower, in words that are true for the offer (owner, 22 Dec 2026). An empty drive or a return journey
+ * is a drive the car will already be making along this way. An onward fare (the server's `onward` flag, #1304) follows
+ * another job that ends near the pickup: the driver is not said to be heading this way.
+ */
+export function smartJourneyReason(offer: SmartJourneyCustomerOffer): string {
+  return (offer as SmartJourneyCustomerOffer & { onward?: boolean }).onward
+    ? "Your driver has another job ending near your pickup."
+    : "Your driver will already be heading this way.";
+}
+
 export function SmartJourneyOfferCard({
   offer,
   chosen,
@@ -55,7 +66,7 @@ export function SmartJourneyOfferCard({
         {gbp(offer.priceGbp)} <span className="text-sm font-semibold" style={{ color: "#4B5B70" }}>instead of {gbp(offer.normalFareGbp)}</span>
       </p>
       <p className="mt-1 text-sm leading-snug">
-        Save {gbp(offer.savingGbp)}: your driver is already heading this way. {smartJourneyTimeLine(offer)}
+        Save {gbp(offer.savingGbp)}. {smartJourneyReason(offer)} {smartJourneyTimeLine(offer)}
       </p>
       {chosen ? (
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
