@@ -94,6 +94,11 @@ function workerRequest(method, url, headers, body, { fresh = false, attempt = 0 
     req.on("error", (error) => {
       // A kept-alive connection the other end closed while it was idle: the request never arrived. Send it once more.
       if (!fresh && attempt === 0 && req.reusedSocket && (error.code === "ECONNRESET" || error.code === "EPIPE")) return resolve(workerRequest(method, url, headers, body, { fresh, attempt: 1 }));
+      // A read that got no answer in two minutes changes nothing, so it is asked once more on a new connection, and said so.
+      if (method === "GET" && attempt === 0 && /timed out after/.test(String(error.message))) {
+        console.log(`INFO       Test setup: a read got no answer in 120 s and was asked again — ${new URL(url).pathname}`);
+        return resolve(workerRequest(method, url, headers, body, { fresh: true, attempt: 1 }));
+      }
       return reject(error);
     });
     req.setTimeout(120_000, () => req.destroy(new Error(`request timed out after 120 s with no answer: ${method} ${new URL(url).pathname}`)));
