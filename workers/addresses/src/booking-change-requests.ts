@@ -11,6 +11,7 @@
  *  - no change ever extends the cancellation deadline or makes a booking refundable again;
  *  - rejected, withdrawn, declined, expired or unpaid: the original booking is untouched.
  */
+import { outstandingBalanceGbp, settleLowerFare } from "../shared/deposit-card-balance";
 import {
   applyBookingChange,
   bookingChangeCustomerMessage,
@@ -157,7 +158,9 @@ function proposedFields(original: BookingChangeJourney, changes: BookingChangeFi
 export async function priceBookingChange(env: ReadyEnv, booking: PaidBookingRecord, changes: BookingChangeFields): Promise<BookingChangePricing> {
   const previousFare = round(Number(booking.amount) || 0);
   const calculatedAt = new Date().toISOString();
-  const same: BookingChangePricing = { ok: true, previousFare, recalculatedFare: previousFare, difference: 0, potentialRefund: 0, calculatedAt };
+  const outstanding = outstandingBalanceGbp(booking);
+  const owed = outstanding > 0 ? { outstandingBalance: outstanding } : {};
+  const same: BookingChangePricing = { ok: true, previousFare, recalculatedFare: previousFare, difference: 0, potentialRefund: 0, ...owed, calculatedAt };
   if (!changesTheJourney(changes)) return same;
   const failed = (message: string): BookingChangePricing => ({ ...same, ok: false, message });
   if (booking.bookingType === "bespoke") return failed("You priced this booking yourself, so set the new fare yourself.");
@@ -203,6 +206,7 @@ export async function priceBookingChange(env: ReadyEnv, booking: PaidBookingReco
       return failed(`${why} They booked: ${booking.vehicle || "vehicle not recorded"}. If you can do it, set the fare yourself.`);
     }
     const recalculatedFare = round(priced.pricing.totalAmount);
+    const settled = settleLowerFare(booking, previousFare, recalculatedFare);
     const note = [
       loyalty ? "Includes their 5% loyalty offer." : "",
       booking.promoCode ? `They paid with promo code ${booking.promoCode}; this price doesn’t include it.` : "",
@@ -215,6 +219,8 @@ export async function priceBookingChange(env: ReadyEnv, booking: PaidBookingReco
       recalculatedFare,
       difference: round(recalculatedFare - previousFare),
       potentialRefund: round(Math.max(0, netAmountRetainedOf(booking) - recalculatedFare)),
+      ...owed,
+      ...(settled.balanceReduction > 0 ? { balanceReduction: settled.balanceReduction } : {}),
       ...(note ? { note } : {}),
       calculatedAt,
     };
@@ -415,7 +421,9 @@ async function carryOutOffer(env: ReadyEnv, request: BookingChangeRequest, offer
     historyNote: by === "Owner" ? "Customer change request approved" : "Alternative accepted by the customer",
     fareNote: refundDue > 0
       ? buildLowerFareAmendmentFareNote({ newFare: offer.newFare, refundDue })
-      : "Your change request has been approved. There is nothing extra to pay.",
+      : offer.balanceReduction
+        ? `Your change request has been approved. The new fare is ${money(offer.newFare)}, and your remaining balance has gone down by ${money(offer.balanceReduction)}.`
+        : "Your change request has been approved. There is nothing extra to pay.",
     acceptsCancellationTerms: request.acceptsCancellationTerms,
     idempotencyKey: `change:${request.paymentReference}:${request.id}`,
     ...(refundDue > 0
@@ -478,6 +486,7 @@ export function publicBookingChange(request: BookingChangeRequest | null | undef
             additionalPayment: offer.additionalPayment,
             additionalPaymentLabel: money(offer.additionalPayment),
             refundLabel: offer.refundAuthorised > 0 ? money(offer.refundAuthorised) : null,
+            balanceReductionLabel: offer.balanceReduction ? money(offer.balanceReduction) : null,
             note: offer.note ?? "",
             respondBy: formatUkInstant(offer.expiresAt),
           },
@@ -729,7 +738,8 @@ export function resolveOwnerFare(
   pricing: BookingChangePricing,
   choice: FareChoice | undefined,
   refundAuthorised: boolean,
-): { ok: true; newFare: number; additionalPayment: number; refundAuthorised: number } | { ok: false; error: string; code: string } {
+  booking: Parameters<typeof settleLowerFare>[0],
+): { ok: true; newFare: number; additionalPayment: number; refundAuthorised: number; balanceReduction: number } | { ok: false; error: string; code: string } {
   const previous = pricing.previousFare;
   let newFare: number;
   if (choice?.mode === "keep") newFare = previous;
@@ -740,13 +750,14 @@ export function resolveOwnerFare(
     if (!pricing.ok) return { ok: false, code: "price_needed", error: pricing.message || "This journey couldn’t be priced. Keep the agreed fare or enter one." };
     newFare = pricing.recalculatedFare;
   }
+  const settled = settleLowerFare(booking, previous, newFare);
   if (newFare < previous - 0.004 && !refundAuthorised) {
-    return { ok: false, code: "refund_not_authorised", error: `The new fare is ${money(previous - newFare)} less. Authorise the refund, or keep the agreed fare.` };
+    return { ok: false, code: "refund_not_authorised", error: `The new fare is ${money(previous - newFare)} less. Authorise ${settled.refund > 0 ? "the refund" : "the lower balance"}, or keep the agreed fare.` };
   }
   const extra = round(newFare - previous);
   // Stripe can't take less than 30p, so a tiny difference is never charged.
-  if (extra > 0 && extra < 0.3) return { ok: true, newFare: previous, additionalPayment: 0, refundAuthorised: 0 };
-  return { ok: true, newFare, additionalPayment: Math.max(0, extra), refundAuthorised: Math.max(0, round(previous - newFare)) };
+  if (extra > 0 && extra < 0.3) return { ok: true, newFare: previous, additionalPayment: 0, refundAuthorised: 0, balanceReduction: 0 };
+  return { ok: true, newFare, additionalPayment: Math.max(0, extra), refundAuthorised: settled.refund, balanceReduction: settled.balanceReduction };
 }
 
 export async function handleOwnerChangeRequests(request: Request, env: ChangeRequestEnv, origin: string | null): Promise<Response> {
@@ -811,7 +822,7 @@ export async function handleOwnerChangeRequests(request: Request, env: ChangeReq
     if ((conflicts.items.length || !conflicts.checked) && !conflictAccepted) {
       return reply(current, { error: conflicts.items.length ? "Something else is already in your diary at the new time." : "Your diary couldn’t be checked just now.", code: "conflict", pricing, conflicts }, 409);
     }
-    const fare = resolveOwnerFare(pricing, body.fare as FareChoice | undefined, body.authoriseRefund === true);
+    const fare = resolveOwnerFare(pricing, body.fare as FareChoice | undefined, body.authoriseRefund === true, booking);
     if (!fare.ok) return reply(current, { error: fare.error, code: fare.code, pricing, conflicts }, 409);
     const note = String(body.note ?? "").trim().slice(0, 600);
     const agreedAt = new Date().toISOString();
@@ -820,6 +831,7 @@ export async function handleOwnerChangeRequests(request: Request, env: ChangeReq
       newFare: fare.newFare,
       additionalPayment: fare.additionalPayment,
       refundAuthorised: fare.refundAuthorised,
+      ...(fare.balanceReduction > 0 ? { balanceReduction: fare.balanceReduction } : {}),
       conflictAccepted,
       recalculatedFare: pricing.ok ? pricing.recalculatedFare : null,
       ...(note ? { note } : {}),

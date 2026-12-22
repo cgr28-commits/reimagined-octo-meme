@@ -68,7 +68,7 @@ import {
   isBelowMinimumShortNoticeLead,
 } from "../../../shared/booking-notice";
 import { useMinimumBookingNoticeHours } from "@/lib/use-minimum-booking-notice-hours";
-import { useCardBalanceDepositEnabled } from "@/lib/use-card-balance-deposit-enabled";
+import { cardBalanceDepositRefused, useCardBalanceDepositEnabled } from "@/lib/use-card-balance-deposit-enabled";
 
 const fieldClass =
   "quote-text-input min-h-12 rounded-xl border border-white/15 bg-navy px-3 text-base text-white placeholder:text-white/35";
@@ -525,6 +525,11 @@ function BookQuoteInner() {
       );
       window.location.assign(checkout.paymentUrl);
     } catch (err) {
+      if ((err as { code?: unknown })?.code === "card_balance_unavailable") {
+        cardBalanceDepositRefused();
+        setPayDeposit(false);
+        setCardBalanceAgreed(false);
+      }
       setError(err instanceof Error ? err.message : "Could not start payment");
       setPaying(false);
       // The stored price may have changed (for example a special price that has ended).

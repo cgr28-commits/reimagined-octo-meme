@@ -289,7 +289,7 @@ import { PREVIEW_NOTIFICATIONS_DISABLED_MESSAGE, previewNotificationsDisabled } 
 import EventDemandNotice from "@/components/EventDemandNotice";
 import SeasonalBookingMessage from "@/components/SeasonalBookingMessage";
 import DriverUpdatesBenefits from "@/components/DriverUpdatesBenefits";
-import { useCardBalanceDepositEnabled } from "@/lib/use-card-balance-deposit-enabled";
+import { cardBalanceDepositRefused, useCardBalanceDepositEnabled } from "@/lib/use-card-balance-deposit-enabled";
 import ShortNoticeCheckoutNotice, {
   MinibusNoticeCheckoutNotice,
   ShortNoticePaymentFollowUp,
@@ -5708,6 +5708,16 @@ function QuoteCard({
       }
       if (isPaymentVehicleUnavailableError(error)) {
         setPaymentError(error.message || PUBLIC_MINIBUS_UNAVAILABLE_MESSAGE);
+        setPaymentLoading(false);
+        return;
+      }
+      if ((error as { code?: unknown })?.code === "card_balance_unavailable") {
+        // Deposits were switched off (or the date is now too close): the full fare is shown, nothing was charged.
+        cardBalanceDepositRefused();
+        setPaymentMethod(PAYMENT_METHOD_FULL_ONLINE);
+        setTermsAccepted(false);
+        setTermsError("The amount to pay today has changed. Please review it and accept the terms again.");
+        setPaymentError((error as Error).message);
         setPaymentLoading(false);
         return;
       }

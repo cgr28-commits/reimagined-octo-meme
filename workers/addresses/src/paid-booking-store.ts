@@ -798,6 +798,7 @@ export type PaidBookingUpdateFields = Partial<
     | "returnAirportAccessOption"
     | "onlineAmountPaid"
     | "totalFare"
+    | "cashBalanceDue"
     | "amendmentHistory"
     | "pendingAmendment"
     | "amount"
@@ -826,6 +827,26 @@ export type PaidBookingUpdateFields = Partial<
   >
 >;
 
+/**
+ * Deposit bookings keep their full fare in step with a changed fare, and Deposit + Cash bookings also keep the
+ * cash still to collect (which is stored; a card balance is always worked out). Card top-ups count as paid.
+ */
+function depositFieldsAfterFareChange(record: PaidBookingRecord, fields: PaidBookingUpdateFields): PaidBookingUpdateFields {
+  const newFare = Number(fields.amount);
+  if (fields.amount === undefined || !(newFare > 0)) return {};
+  const cash = record.paymentMethod === "DEPOSIT_CASH";
+  if (!cash && record.paymentMethod !== "DEPOSIT_CARD_BALANCE") return {};
+  const extras = (list: PaidBookingRecord["additionalPayments"]) => (list ?? []).reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  const change =
+    newFare - Number(record.amount ?? newFare) - (extras(fields.additionalPayments ?? record.additionalPayments) - extras(record.additionalPayments));
+  return {
+    ...(fields.totalFare === undefined && typeof record.totalFare === "number" ? { totalFare: newFare } : {}),
+    ...(cash && fields.cashBalanceDue === undefined && !record.cashCollected && typeof record.cashBalanceDue === "number" && Math.abs(change) >= 0.005
+      ? { cashBalanceDue: Math.max(0, Math.round((record.cashBalanceDue + change) * 100) / 100) }
+      : {}),
+  };
+}
+
 function auditValue(value: unknown): string {
   if (value === undefined || value === null) return "";
   if (typeof value === "boolean") return value ? "Yes" : "No";
@@ -851,6 +872,7 @@ export async function updatePaidBookingFields(
   if (Object.keys(cleaned).length === 0) {
     return record;
   }
+  Object.assign(cleaned, depositFieldsAfterFareChange(record, cleaned));
 
   const previousTripDate = record.tripDate;
   const audit: PaidBookingEditAuditEntry[] = [];

@@ -74,6 +74,8 @@ export type WhatsAppAiContext = {
   booking?: string;
   /** Owner switch "Always include Belfast airport access charges": terminal access is in every price sent. */
   belfastTerminalAccessIncluded?: boolean;
+  /** How new customers can pay today (paymentOptionsAssistantNote). */
+  paymentOptionsNote?: string;
   /** Set when the pickup is inside the 24-hour window (free cancellation is no longer open). */
   cancellationNote?: string;
 };
@@ -100,6 +102,7 @@ export async function answerWhatsAppQuestion(
     context.recentChat ? `Recent chat (oldest first):\n${context.recentChat}` : "",
     context.booking ? `Their bookings (looked up just now):\n${context.booking}` : "",
     belfastTerminalAccessAssistantNote(context.belfastTerminalAccessIncluded),
+    context.paymentOptionsNote ?? "",
     context.cancellationNote ?? "",
     journey
       ? `Journey so far (${STAGE_LABEL[journey.stage]}):\n${journey.collected}` +

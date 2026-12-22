@@ -449,6 +449,8 @@ export function buildClaudeLedContext(input: {
   earliestPickupLabel?: string;
   /** Owner switch "Always include Belfast airport access charges": terminal access is in every price sent. */
   belfastTerminalAccessIncluded?: boolean;
+  /** How new customers can pay today (paymentOptionsAssistantNote). */
+  paymentOptionsNote?: string;
   now?: Date;
 }): string {
   const now = input.now ?? new Date();
@@ -488,6 +490,7 @@ export function buildClaudeLedContext(input: {
       ? "Service area: neither end of this journey is in Greater Belfast or at an airport, so there is no instant price. Still collect the details as normal, but don't promise a fixed price or a booking; once everything is known, the system passes it to the team to check and reply."
       : "",
     belfastTerminalAccessAssistantNote(input.belfastTerminalAccessIncluded),
+    input.paymentOptionsNote ?? "",
     freeCancellationClosedAssistantNote(draft, now),
     c?.lastQuoteAmountLabel ? `Price already sent: ${c.lastQuoteAmountLabel}.` : "",
     c?.discountOffered ? "The one-time 5% book-now offer has already been sent for this journey." : "",

@@ -31,6 +31,8 @@ export type CustomerChangeRequest = {
     additionalPayment: number;
     additionalPaymentLabel: string;
     refundLabel: string | null;
+    /** Deposit bookings: how much the unpaid balance goes down by. */
+    balanceReductionLabel?: string | null;
     note: string;
     respondBy: string;
   };

@@ -64,8 +64,11 @@ export function buildBookingChangeEmail(kind: BookingChangeEmailKind, request: B
         ...(offer?.note ? [offer.note] : []),
         pay > 0
           ? `The new fare would be ${money(offer!.newFare)}, so there would be ${money(pay)} extra to pay.`
-          : offer?.refundAuthorised
-            ? `The new fare would be ${money(offer.newFare)}, and we would refund ${money(offer.refundAuthorised)}.`
+          : offer?.refundAuthorised || offer?.balanceReduction
+            ? `The new fare would be ${money(offer.newFare)}. ${[
+                offer.balanceReduction ? `Your remaining balance would go down by ${money(offer.balanceReduction)}.` : "",
+                offer.refundAuthorised ? `We would refund ${money(offer.refundAuthorised)}.` : "",
+              ].filter(Boolean).join(" ")}`
             : "There is nothing extra to pay.",
         `Please accept or decline by ${until}. Your original booking stays confirmed and unchanged unless you accept.`,
       ],

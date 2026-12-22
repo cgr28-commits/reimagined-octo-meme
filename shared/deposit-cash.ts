@@ -386,3 +386,21 @@ export function publicDepositCashOffer(
     cashDueGbp: quote.cashDueGbp,
   };
 }
+
+/**
+ * What the WhatsApp assistant is told about paying, from today's settings. Bookings already made on a deposit
+ * keep their own arrangements whatever the switches say.
+ */
+export function paymentOptionsAssistantNote(settings: { depositCash: { enabled: boolean }; cardBalanceDeposit: { enabled: boolean } } | null): string {
+  const existing = "Customers who have already booked with a deposit keep that arrangement and still pay their remaining balance as agreed.";
+  if (!settings) {
+    return `How new customers pay right now: the options are shown at checkout. Do not promise that a deposit is available. ${existing}`;
+  }
+  const offered = [
+    settings.cardBalanceDeposit.enabled ? "a 20% card deposit with the balance by card later, on journeys at least 30 days ahead where the checkout offers it" : "",
+    settings.depositCash.enabled ? "Deposit + Cash, on website instant quotes where the checkout offers it" : "",
+  ].filter(Boolean);
+  return offered.length
+    ? `How new customers pay right now: in full online, or ${offered.join("; or ")}. Do not offer any other deposit. ${existing}`
+    : `How new customers pay right now: new online bookings are paid in full when booking. NO deposit option is available, so never offer or suggest one, even if the general information mentions deposits. ${existing}`;
+}

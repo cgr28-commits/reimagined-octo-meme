@@ -531,7 +531,7 @@ export async function fetchPublicBookingNotice(): Promise<{
   minibusMinimumBookingNoticeHours: number;
   minimumShortNoticeLeadHours: number;
   shortNoticeConfirmationWindowHours: number;
-  /** 20% deposit switch from the owner dashboard. True when unknown. */
+  /** 20% deposit switch from the owner dashboard. False when it can't be read: the customer pays in full. */
   cardBalanceDepositEnabled: boolean;
   /** When short-notice approvals start each morning ("07:00" when unknown). */
   ownerMorningStartTime?: string;
@@ -548,7 +548,7 @@ export async function fetchPublicBookingNotice(): Promise<{
         minibusMinimumBookingNoticeHours: DEFAULT_MINIBUS_MINIMUM_BOOKING_NOTICE_HOURS,
         minimumShortNoticeLeadHours: MINIMUM_SHORT_NOTICE_LEAD_HOURS,
         shortNoticeConfirmationWindowHours: SHORT_NOTICE_CONFIRMATION_WINDOW_HOURS,
-        cardBalanceDepositEnabled: true,
+        cardBalanceDepositEnabled: false,
       };
     }
     // Owner's morning start time (dashboard): every short-notice / overnight rule on this page uses it.
@@ -576,7 +576,7 @@ export async function fetchPublicBookingNotice(): Promise<{
       minibusMinimumBookingNoticeHours: DEFAULT_MINIBUS_MINIMUM_BOOKING_NOTICE_HOURS,
       minimumShortNoticeLeadHours: MINIMUM_SHORT_NOTICE_LEAD_HOURS,
       shortNoticeConfirmationWindowHours: SHORT_NOTICE_CONFIRMATION_WINDOW_HOURS,
-      cardBalanceDepositEnabled: true,
+      cardBalanceDepositEnabled: false,
     };
   }
 }

@@ -247,6 +247,7 @@ function ChangeCard({ ownerKey, request: initial, open, onToggle, onDone, onStal
               <dl className="mt-3 space-y-1.5 border-t border-white/10 pt-3">
                 <Row name="Agreed fare">{money(request.offer.newFare)}</Row>
                 {request.offer.additionalPayment > 0 ? <Row name={request.payment?.paidAt ? "Extra paid" : "Extra to pay"}>{money(request.offer.additionalPayment)}</Row> : null}
+                {request.offer.balanceReduction ? <Row name="Off their unpaid balance">{money(request.offer.balanceReduction)}</Row> : null}
                 {request.offer.refundAuthorised > 0 ? <Row name="Refund authorised">{money(request.offer.refundAuthorised)}</Row> : null}
               </dl>
               {request.status === "finalised" && request.offer.refundAuthorised > 0 ? <p className="mt-2 text-sm font-semibold text-white">The refund isn’t sent automatically. Send it from this booking’s refund button.</p> : null}
@@ -333,7 +334,8 @@ function Assessment({ pricing, conflicts }: { pricing: BookingChangePricing | nu
             <Row name="Original fare">{money(pricing.previousFare)}</Row>
             <Row name="Recalculated fare">{pricing.ok ? money(pricing.recalculatedFare) : "Set it yourself"}</Row>
             {pricing.ok && pricing.difference > 0 ? <Row name="Additional payment"><span className="rounded bg-amber-300 px-1.5 py-0.5 text-navy">{money(pricing.difference)}</span></Row> : null}
-            {pricing.ok && pricing.difference < 0 ? <Row name="Potential refund"><span className="rounded bg-amber-300 px-1.5 py-0.5 text-navy">{money(pricing.potentialRefund)}</span></Row> : null}
+            {pricing.ok && pricing.balanceReduction ? <Row name="Off their unpaid balance"><span className="rounded bg-amber-300 px-1.5 py-0.5 text-navy">{money(pricing.balanceReduction)}</span></Row> : null}
+            {pricing.ok && pricing.difference < 0 && (pricing.potentialRefund > 0 || !pricing.balanceReduction) ? <Row name="Potential refund"><span className="rounded bg-amber-300 px-1.5 py-0.5 text-navy">{money(pricing.potentialRefund)}</span></Row> : null}
             {pricing.ok && pricing.difference === 0 ? <Row name="Difference">None</Row> : null}
           </dl>
         ) : <p className="text-sm text-white/75">Not worked out yet.</p>}
@@ -448,6 +450,9 @@ function DecisionForm({ ownerKey, request, mode, onCancel, onDone, onStale }: {
   const pricing = checked?.pricing;
   const chosen = !pricing ? null : fare === "keep" ? pricing.previousFare : fare === "custom" ? Number(custom) || 0 : pricing.recalculatedFare;
   const difference = pricing && chosen !== null ? Math.round((chosen - pricing.previousFare) * 100) / 100 : 0;
+  // A deposit booking still owes a balance: a lower fare comes off that first (the server works out the same).
+  const offBalance = Math.min(Math.max(0, -difference), pricing?.outstandingBalance ?? 0);
+  const refundDue = Math.round((Math.max(0, -difference) - offBalance) * 100) / 100;
   const clash = Boolean(checked && (checked.conflicts.items.length || !checked.conflicts.checked));
   const readyToSend = Boolean(checked) && !busy && (!clash || clashOk) && (difference >= 0 || refund) && (fare !== "custom" || Number(custom) > 0);
 
@@ -558,7 +563,16 @@ function DecisionForm({ ownerKey, request, mode, onCancel, onDone, onStale }: {
                   ? `This is ${money(-difference)} less than the original fare.`
                   : "Nothing extra to pay and no refund."}
           </p>
-          {difference < 0 ? tick(refund, setRefund, `I authorise a refund of ${money(-difference)}. I’ll send it from the booking’s refund button.`) : null}
+          {difference < 0
+            ? tick(
+                refund,
+                setRefund,
+                [
+                  offBalance > 0 ? `I agree to take ${money(offBalance)} off their unpaid balance.` : "",
+                  refundDue > 0 ? `I authorise a refund of ${money(refundDue)}. I’ll send it from the booking’s refund button.` : "",
+                ].filter(Boolean).join(" "),
+              )
+            : null}
           {clash ? tick(clashOk, setClashOk, checked.conflicts.checked ? "I’ve seen the clash in my diary and want to go ahead." : "I’ve checked my calendar myself and want to go ahead.") : null}
           {mode === "propose" ? (
             <label className="block text-sm text-white/85">

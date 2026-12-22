@@ -83,6 +83,10 @@ export type BookingChangePricing = {
   difference: number;
   /** The most that could be refunded at the recalculated fare (never more than was kept). */
   potentialRefund: number;
+  /** Deposit bookings: what the customer still owes on the booking as it stands. */
+  outstandingBalance?: number;
+  /** Deposit bookings: how much of a lower fare comes off the unpaid balance instead of being refunded. */
+  balanceReduction?: number;
   /** Discounts on the booking that today's price can't take into account. */
   note?: string;
   calculatedAt: string;
@@ -98,6 +102,8 @@ export type BookingChangeOffer = {
   additionalPayment: number;
   /** Only set when the owner ticked it. The refund itself is still sent from the refund form. */
   refundAuthorised: number;
+  /** Deposit bookings: taken off the unpaid balance, so not refunded. */
+  balanceReduction?: number;
   /** The owner saw a clash and accepted it. */
   conflictAccepted: boolean;
   recalculatedFare: number | null;

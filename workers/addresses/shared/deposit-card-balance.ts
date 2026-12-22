@@ -234,6 +234,30 @@ export function remainingCardBalanceGbp(record: {
   return Math.max(0, roundGbp(fare - collected));
 }
 
+/** Still to be paid on a deposit booking, by card link or in cash to the driver. 0 for bookings paid in full. */
+export function outstandingBalanceGbp(
+  record: Parameters<typeof remainingCardBalanceGbp>[0] & { cashBalanceDue?: number | null; cashCollected?: boolean | null },
+): number {
+  if (record.paymentMethod === "DEPOSIT_CASH") {
+    return record.cashCollected ? 0 : Math.max(0, roundGbp(Number(record.cashBalanceDue) || 0));
+  }
+  return remainingCardBalanceGbp(record);
+}
+
+/**
+ * A lower fare comes off what the customer still owes first; only money they have really paid is refunded.
+ * Depends on the booking alone, never on whether deposits are offered to new customers today.
+ */
+export function settleLowerFare(
+  record: Parameters<typeof outstandingBalanceGbp>[0],
+  previousFare: number,
+  newFare: number,
+): { refund: number; balanceReduction: number } {
+  const drop = Math.max(0, roundGbp(previousFare - newFare));
+  const balanceReduction = Math.min(drop, outstandingBalanceGbp(record));
+  return { refund: roundGbp(drop - balanceReduction), balanceReduction };
+}
+
 export function cardBalanceOwnerStatusLine(record: {
   paymentMethod?: string | null;
   tripDate?: string | null;

@@ -336,8 +336,11 @@ export default function ManageBookingClient() {
                 <div className="flex justify-between gap-3"><dt>New fare</dt><dd className="font-semibold text-white">{request.offer.newFareLabel}</dd></div>
                 {request.offer.additionalPayment > 0 ? (
                   <div className="flex justify-between gap-3"><dt>{request.status === "finalised" ? "Extra paid" : "Extra to pay"}</dt><dd className="font-semibold text-white">{request.offer.additionalPaymentLabel}</dd></div>
-                ) : request.offer.refundLabel ? (
-                  <div className="flex justify-between gap-3"><dt>Refund</dt><dd className="font-semibold text-white">{request.offer.refundLabel}</dd></div>
+                ) : request.offer.refundLabel || request.offer.balanceReductionLabel ? (
+                  <>
+                    {request.offer.balanceReductionLabel ? <div className="flex justify-between gap-3"><dt>Off your remaining balance</dt><dd className="font-semibold text-white">{request.offer.balanceReductionLabel}</dd></div> : null}
+                    {request.offer.refundLabel ? <div className="flex justify-between gap-3"><dt>Refund</dt><dd className="font-semibold text-white">{request.offer.refundLabel}</dd></div> : null}
+                  </>
                 ) : (
                   <div className="flex justify-between gap-3"><dt>Extra to pay</dt><dd className="font-semibold text-white">Nothing</dd></div>
                 )}

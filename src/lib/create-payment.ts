@@ -493,6 +493,13 @@ export async function createPaymentCheckout(
       unavailable.code = "vehicle_unavailable";
       throw unavailable;
     }
+    if (response.status === 409 && (payload as { code?: unknown }).code === "card_balance_unavailable") {
+      const refused = new Error(
+        "A deposit isn't available for this booking, so the full fare is now shown. Please check it and pay in full. Nothing has been charged.",
+      ) as Error & { code: string };
+      refused.code = "card_balance_unavailable";
+      throw refused;
+    }
     if (response.status === 409 && (payload as { code?: unknown }).code === "smart_journey_unavailable") {
       const gone = new Error(
         typeof (payload as { error?: unknown }).error === "string"
