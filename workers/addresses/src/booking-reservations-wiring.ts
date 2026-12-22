@@ -347,6 +347,68 @@ export async function attachCheckout(env: ReservationsEnv, outcome: ReserveOutco
   return allAttached;
 }
 
+/**
+ * Is this payment page's own reservation genuinely held, on every leg its booking needs? (30-minute payment window,
+ * owner request 21 Dec 2026.) The payment page shows "Your journey is reserved for 30 minutes" only when this says
+ * so: enforced, each leg held (not yet paid, not lapsed or released) and attached to this very page. Anything else,
+ * including the ledger not answering, is "not held", so the wording is never shown without a real reservation.
+ * Read-only.
+ */
+export async function checkoutReservationStatus(
+  env: ReservationsEnv,
+  input: { reference: string; checkoutId: string; booking: unknown },
+  log: Log = defaultLog,
+): Promise<{ held: true; payableUntilMs: number | null } | { held: false }> {
+  if (reservationsMode(env) !== "enforce" || !input.reference || !input.checkoutId) return { held: false };
+  let legs: string[];
+  try {
+    legs = occupancyClaimsForBooking(input.booking as PaidBookingLikeForJobs, { reference: input.reference }).map((c) => c.leg);
+  } catch {
+    return { held: false };
+  }
+  if (!legs.length) return { held: false };
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  let payableUntilMs: number | null = null;
+  for (const leg of legs) {
+    const r = await ledger.check({ idempotencyKey: checkoutKey(input.reference, leg) }).catch((e) => {
+      log(`reservation status ${input.reference}:${leg}: ${e instanceof Error ? e.message : e}`);
+      return null;
+    });
+    if (!r || !r.ok || r.reservation.stage !== "held" || r.reservation.checkoutId !== input.checkoutId) return { held: false };
+    const until = r.reservation.payableUntilMs;
+    if (typeof until === "number") payableUntilMs = payableUntilMs === null ? until : Math.min(payableUntilMs, until);
+  }
+  return { held: true, payableUntilMs };
+}
+
+/**
+ * Stripe has expired this payment page unpaid (checkout.session.expired), so it can no longer be paid: its own
+ * still-unpaid holds are let go at once instead of lapsing 15 minutes later (30-minute payment window, 21 Dec 2026).
+ * Only entries still `held` AND attached to this very page are released: a page paid or being paid keeps its time,
+ * and a newer page under the same reference is never touched. A delayed or repeated event does nothing more.
+ */
+export async function releaseExpiredCheckout(
+  env: ReservationsEnv,
+  input: { reference: string; checkoutId: string },
+  log: Log = defaultLog,
+): Promise<number> {
+  if (reservationsMode(env) === "off" || !input.reference || !input.checkoutId) return 0;
+  const ledger = reservationLedger(env.BOOKING_RESERVATIONS!);
+  let released = 0;
+  for (const leg of ["outbound", "return"]) {
+    const r = await ledger.check({ idempotencyKey: checkoutKey(input.reference, leg) }).catch(() => null);
+    if (!r || !r.ok || r.reservation.stage !== "held" || r.reservation.checkoutId !== input.checkoutId) continue;
+    const out = (await ledger
+      .release({ id: r.reservation.id }, "payment page expired unpaid", { onlyIfHeld: true })
+      .catch((e) => {
+        log(`expired page ${input.reference}:${leg}: ${e instanceof Error ? e.message : e}`);
+        return null;
+      })) as { ok?: boolean; reservation?: { stage?: string } } | null;
+    if (out?.ok && out.reservation?.stage === "released") released++;
+  }
+  return released;
+}
+
 /** No payment page after all (creation failed, replaced or closed): free the time. */
 export async function releaseCheckout(env: ReservationsEnv, reference: string, reason: string, log: Log = defaultLog, opts: { onlyIfHeld?: boolean } = {}): Promise<void> {
   if (reservationsMode(env) === "off") return;
