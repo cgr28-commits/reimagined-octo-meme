@@ -249,8 +249,10 @@ async function main() {
     ok("4. nearby-times box: dark text on a light card, contrast at least 7 to 1 throughout");
   }
 
-  // 5. The page never shows the fare beside "that time isn't available".
-  assert.match(readFileSync("src/components/QuoteCard.tsx", "utf8"), /smartJourneyAvailable && smartJourneyOffer && !isTooSoonCheckout && !checkoutBlocked && !ownerClosed \?/);
+  // 5. If the page's own check refuses the time, the fare is hidden there too.
+  assert.match(readFileSync("src/app/globals.css", "utf8"), /:has\(#customer-smart-availability-blocked\) \[data-smart-journey-offer\] \{ display: none !important; \}/);
+  assert.match(readFileSync("src/components/QuoteCard.tsx", "utf8"), /id="customer-smart-availability-blocked"/);
+  assert.match(readFileSync("src/components/SmartJourneyOfferCard.tsx", "utf8"), /data-smart-journey-offer/);
   ok("5. the page hides the fare while the chosen time can't be booked");
   console.log(`${passed} passed`);
 }

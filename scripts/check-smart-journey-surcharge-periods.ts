@@ -672,7 +672,7 @@ async function main() {
     // Wiring: the Worker passes the link to both, and refuses if a return-offer discount is ever resolved alongside.
     const index = readFileSync("workers/addresses/src/index.ts", "utf8");
     assert.match(index, /decideSmartJourneyCheckout\(env as never, \{ token: body\.smartJourneyOffer, receipt: receiptClaims, nowMs: Date\.now\(\), returnOfferToken \}\)/, "the checkout passes the return-offer link");
-    assert.match(index, /findSmartJourneyOffer\(env as never, sjBody\.quoteReceipt, \{\}, \{ returnOfferToken: sjBody\.returnOfferToken \}\)/, "the offer endpoint passes the return-offer link");
+    assert.match(index, /findSmartJourneyOffer\(env as never, sjBody\.quoteReceipt, \{\}, \{\s*returnOfferToken: sjBody\.returnOfferToken,\s*origin,\s*availabilityPreview: customerSmartAvailabilityPreviewRequested\(request\),\s*ownerTest: ownerAuthorized\(request, env\),?\s*\}\)/, "the offer endpoint passes the return-offer link");
     assert.match(index, /if \(smartJourneyCheckout && returnOfferDiscountRate > 0\) \{/, "a resolved return-offer discount refuses the Smart Journey fare");
     // The website (review of #1244, rounds 2 and 3): the return-offer page (/book?returnOffer=…) sends that link with its
     // offer request, so the offer lookup refuses it and no fare is shown that the checkout would refuse. Only that page:

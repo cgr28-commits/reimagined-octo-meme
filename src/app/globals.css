@@ -10763,3 +10763,7 @@ html[data-mobile-light] [data-promo-saving] { color: #1a7f31 !important; }
   html:root:root:root:root:root:root:root:root:not([data-mobile-d3]) main > section.homepage-hero[data-desktop-roomy]:not(:has([data-quote-results], [data-checkout-aside])) #homepage-booking-intro > h1 [data-hero-green] { color: #2fbf4a !important; }
 }
 }
+
+/* A Smart Journey fare is never shown beside "that time isn't available" (22 Dec 2026). The server already withholds it at such
+   times; this covers the moment the page's own check and the server's differ. */
+:is(section, form, main, .quote-flow):has(#customer-smart-availability-blocked) [data-smart-journey-offer] { display: none !important; }
