@@ -1973,6 +1973,10 @@ function QuoteCard({
       // Browser Back from our payment page restores the page as it was: keep the journey.
       if (event.persisted && hasPaymentHandoff()) {
         consumePaymentHandoff();
+        // A page made at the Smart Journey fare keeps that fare for its whole payment window (owner, 22 Dec 2026):
+        // offer it again rather than a new page, which the 20-minute offer may no longer allow.
+        const existing = readOpenCheckoutSession();
+        if (existing?.smartJourney) setOpenCheckout(existing);
         return;
       }
       if (decision.clearStoredAddresses) {
@@ -3522,14 +3526,6 @@ function QuoteCard({
     smartJourneyActive && smartJourneyOffer?.timeChanged && !smartJourneyOffer.airportCollection
       ? { date: smartJourneyOffer.pickupDate, time: smartJourneyOffer.pickupTime }
       : null;
-  // Chosen, then the fare ran out before payment: back to the normal fare, and the customer is told why, in the
-  // words used when the server finds the fare gone at payment. Nothing is charged at the Smart Journey price.
-  useEffect(() => {
-    if (!smartJourneyLapsed || quoteStep === 1) return;
-    setSmartJourneyChosen(false);
-    setSmartJourneyOffer(null);
-    setPaymentError(SMART_JOURNEY_FARE_GONE_MESSAGE);
-  }, [smartJourneyLapsed, quoteStep]);
 
   const previewSkipsServerQuote =
     isBrowserPricingPreview() && previewMinibusQueryEnabled();
@@ -5300,7 +5296,7 @@ function QuoteCard({
       ? Math.round((standardPaymentAmount - smartJourneyOffer.normalFareGbp + smartJourneyOffer.priceGbp) * 100) / 100
       : standardPaymentAmount;
   // A saved payment link is only offered for the same journey and price (see openCheckoutForJourney).
-  const openCheckoutJourneyKey = buildOpenCheckoutJourneyKey({
+  const openCheckoutJourneyKeyAt = (amount: number | null) => buildOpenCheckoutJourneyKey({
     pickupAddress,
     dropoffAddress,
     tripDate,
@@ -5309,7 +5305,7 @@ function QuoteCard({
     returnDate,
     returnTime,
     vehicle: quoteVehicle == null ? null : String(quoteVehicle),
-    amountLabel: formatQuote(paymentAmount ?? liveQuote?.amount ?? 0),
+    amountLabel: formatQuote(amount ?? liveQuote?.amount ?? 0),
     bookingDetails: {
       passengers: effectivePassengers ?? passengers,
       exactPassengers,
@@ -5327,7 +5323,36 @@ function QuoteCard({
       terminalAccessChoices,
     },
   });
-  const activeOpenCheckout = openCheckoutForJourney(openCheckout, openCheckoutJourneyKey);
+  const openCheckoutJourneyKey = openCheckoutJourneyKeyAt(paymentAmount);
+  /**
+   * An unpaid payment page made at the Smart Journey fare for this same journey (the customer came back from it). It
+   * keeps the agreed fare for its whole payment window (owner, 22 Dec 2026): the 20-minute offer only limits when a
+   * page can be MADE, so the page is offered again, and its fare shown, even once the offer has run out here. Not if
+   * the customer has just chosen the original fare on the quote screen: that page is at another price and time.
+   */
+  const smartJourneyOpenPage =
+    openCheckout?.smartJourney &&
+    !smartJourneyDeclined &&
+    openCheckout.smartJourney.normalKey === openCheckoutJourneyKeyAt(standardPaymentAmount)
+      ? openCheckout
+      : null;
+  const activeOpenCheckout = openCheckoutForJourney(openCheckout, openCheckoutJourneyKey) ?? smartJourneyOpenPage;
+  /** The Smart Journey fare that applies on this checkout: the one chosen here, or the one an open payment page holds. */
+  const smartJourneyHeldFare =
+    smartJourneyActive && smartJourneyOffer
+      ? { priceGbp: smartJourneyOffer.priceGbp, normalFareGbp: smartJourneyOffer.normalFareGbp }
+      : smartJourneyOpenPage?.smartJourney ?? null;
+  /** The pickup as booked: the agreed Smart Journey time where the fare moved it. */
+  const bookedSmartJourneyPickup = smartJourneyPickup ?? (smartJourneyActive ? null : smartJourneyOpenPage?.smartJourney?.pickup ?? null);
+  // Chosen, then the fare ran out before a payment page was made: back to the normal fare, and the customer is told
+  // why, in the words used when the server finds the fare gone at payment. Not while a payment page made at the Smart
+  // Journey fare is still open for this journey: that page keeps the agreed fare.
+  useEffect(() => {
+    if (!smartJourneyLapsed || quoteStep === 1 || smartJourneyOpenPage) return;
+    setSmartJourneyChosen(false);
+    setSmartJourneyOffer(null);
+    setPaymentError(SMART_JOURNEY_FARE_GONE_MESSAGE);
+  }, [smartJourneyLapsed, quoteStep, smartJourneyOpenPage]);
   /** Desktop (1200px+) checkout only: whether the fare breakdown lines are unfolded. */
   const checkoutBreakdownShown =
     checkoutBreakdownOpen ??
@@ -5727,6 +5752,17 @@ function QuoteCard({
         returnToken,
         openedAt: new Date().toISOString(),
         journeyKey: openCheckoutJourneyKey,
+        // Made at the Smart Journey fare: remembered so the page keeps that fare for its whole payment window.
+        ...(smartJourneyActive && smartJourneyOffer
+          ? {
+              smartJourney: {
+                normalKey: openCheckoutJourneyKeyAt(standardPaymentAmount),
+                priceGbp: smartJourneyOffer.priceGbp,
+                normalFareGbp: smartJourneyOffer.normalFareGbp,
+                ...(smartJourneyPickup ? { pickup: smartJourneyPickup } : {}),
+              },
+            }
+          : {}),
       };
       saveOpenCheckoutSession(session);
 
@@ -7773,6 +7809,8 @@ function QuoteCard({
   }
 
   function checkoutPayableLabel(): string | null {
+    // A payment page made at the Smart Journey fare, still open for this journey: its agreed amount stands.
+    if (!smartJourneyActive && smartJourneyOpenPage) return smartJourneyOpenPage.amountLabel;
     if (paymentAmount == null || !Number.isFinite(paymentAmount)) return null;
     return formatQuote(paymentAmount);
   }
@@ -7824,11 +7862,11 @@ function QuoteCard({
     // state; no pricing or booking logic. Waiting wording follows the published Terms
     // (AIRPORT_WAITING_FROM_LANDING: 60 minutes from actual landing, with a valid flight
     // number; other pickups 10 minutes) and only names the pickups this booking has.
-    // A Smart Journey fare at another pickup time is booked at that time (smartJourneyPickup).
+    // A Smart Journey fare at another pickup time is booked at that time (bookedSmartJourneyPickup).
     const checkoutWhenLine =
       tripDate && tripTime
-        ? smartJourneyPickup
-          ? `${formatBookingDate(smartJourneyPickup.date)} · ${formatCustomerClock(smartJourneyPickup.time) || smartJourneyPickup.time} (Smart Journey)`
+        ? bookedSmartJourneyPickup
+          ? `${formatBookingDate(bookedSmartJourneyPickup.date)} · ${formatCustomerClock(bookedSmartJourneyPickup.time) || bookedSmartJourneyPickup.time} (Smart Journey)`
           : `${formatBookingDate(tripDate)} · ${formatCustomerClock(tripTime) || tripTime}`
         : null;
     const checkoutReturnWhenLine =
@@ -8271,8 +8309,8 @@ function QuoteCard({
             totalLabel={amountLabel ? `Total ${amountLabel}` : "Total TBC"}
             whenLine={
               tripDate && tripTime
-                ? smartJourneyPickup
-                  ? `${formatBookingDate(smartJourneyPickup.date)} · ${formatCustomerClock(smartJourneyPickup.time) || smartJourneyPickup.time} (Smart Journey)`
+                ? bookedSmartJourneyPickup
+                  ? `${formatBookingDate(bookedSmartJourneyPickup.date)} · ${formatCustomerClock(bookedSmartJourneyPickup.time) || bookedSmartJourneyPickup.time} (Smart Journey)`
                   : `${formatBookingDate(tripDate)} · ${formatCustomerClock(tripTime) || tripTime}`
                 : null
             }
@@ -8327,7 +8365,13 @@ function QuoteCard({
               >
                 <PromotionalPriceBreakdown
                   alwaysShow
-                  extraLines={bookingMeetGreetActive ? [{ label: "Meet & Greet · Dublin Airport", gbp: bookingMeetGreetCharge }] : []}
+                  extraLines={[
+                    ...(bookingMeetGreetActive ? [{ label: "Meet & Greet · Dublin Airport", gbp: bookingMeetGreetCharge }] : []),
+                    // Smart Journey chosen: the breakdown ends on the same amount as the total and the Pay button.
+                    ...(smartJourneyHeldFare
+                      ? [{ label: "Smart Journey saving", gbp: -Math.round((smartJourneyHeldFare.normalFareGbp - smartJourneyHeldFare.priceGbp) * 100) / 100 }]
+                      : []),
+                  ]}
                   breakdown={openWebsiteFareBreakdown}
                   service={expressSelection.service ?? "drop-off"}
                   freeAirportAccessSelected={

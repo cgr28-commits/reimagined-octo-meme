@@ -15,11 +15,12 @@ export function smartJourneyTimeLine(offer: SmartJourneyCustomerOffer): string {
   const at = formatCustomerClock(offer.pickupTime) || offer.pickupTime;
   const asked = formatCustomerClock(offer.requestedTime) || offer.requestedTime;
   if (offer.airportCollection) {
-    // The landing time is never changed. A later meeting time is shown separately; otherwise no promise of
-    // collection at touchdown: the driver waits in arrivals (airport pickups include up to 60 minutes' waiting).
+    // The landing time is never changed. A later collection time is shown separately; otherwise no promise of
+    // collection at touchdown (airport pickups include up to 60 minutes' waiting). Never implies Meet & Greet, the
+    // paid name-board service in arrivals, on a standard collection (owner, 22 Dec 2026).
     return offer.timeChanged
-      ? `Your flight lands at ${asked}. Your driver meets you in arrivals at ${at}. We still track your flight.`
-      : `Your flight lands at ${asked}. Your driver will be waiting in arrivals, with up to 60 minutes' waiting included. We still track your flight.`;
+      ? `Your flight lands at ${asked}. Airport collection time: ${at}. We still track your flight.`
+      : `Your flight lands at ${asked}. Up to 60 minutes' complimentary waiting from landing is included. We still track your flight.`;
   }
   return offer.timeChanged ? `Pickup at ${at} instead of ${asked}.` : `Pickup at your chosen time, ${asked}.`;
 }
