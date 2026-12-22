@@ -41,6 +41,8 @@ Every job that runs checks on a pull request starts like this, and holds no `sec
         shell: bash ${{ github.workspace }}/scripts/ci/test-shell.sh {0}
 ```
 
+A job with a `container:` uses the relative path instead: `shell: bash scripts/ci/test-shell.sh {0}`.
+
 ## If a test fails with "TEST SAFETY"
 
 - **tried to reach outside services**: the listed call isn't mocked. Mock it. Don't remove the guard or add an exception.

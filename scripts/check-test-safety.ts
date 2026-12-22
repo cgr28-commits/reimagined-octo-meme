@@ -224,7 +224,12 @@ async function main() {
         assert.match(job, /if: github\.event_name == 'workflow_dispatch' && inputs\.live_report$/m, `${name}: live reports are started by hand only`);
         continue;
       }
-      assert.match(job, /^ {8}shell: bash \$\{\{ github\.workspace \}\}\/(?:\w+\/)?scripts\/ci\/test-shell\.sh \{0\}$/m, `${name} must use the test safety shell (docs/testing-safety.md)`);
+      // In a container github.workspace is the folder outside it, so the script would not be found.
+      const shell = /^ {4}container:/m.test(job)
+        ? /^ {8}shell: bash scripts\/ci\/test-shell\.sh \{0\}$/m
+        : /^ {8}shell: bash \$\{\{ github\.workspace \}\}\/(?:\w+\/)?scripts\/ci\/test-shell\.sh \{0\}$/m;
+      assert.match(job, shell, `${name} must use the test safety shell (docs/testing-safety.md)`);
+      if (/^ {4}container:/m.test(job)) assert.ok(!/working-directory:/.test(job), `${name}: the shell's path is relative, so steps must run from the project folder`);
       assert.ok(!/^ {8}shell:/m.test(job.slice(job.indexOf("steps:"))), `${name}: a step must not choose another shell`);
     }
   }
