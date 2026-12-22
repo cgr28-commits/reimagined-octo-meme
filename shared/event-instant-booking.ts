@@ -6,7 +6,8 @@
  * Availability engine and the reservation ledger, payment and booking from the event quotation path.
  *
  * Owner rules:
- *  - Saloon and Estate are one driver (the owner) and one diary, never two cars. No discounts of any kind.
+ *  - Saloon and Estate are one driver (the owner) and one diary, never two cars. Both journeys booked together get the
+ *    website's return discount off the two vehicle fares (owner, 22 Dec 2026). No Smart Journey, Empty Run or promo discount.
  *  - 20 minutes' race traffic on every racecourse journey, on top of the usual buffers.
  *  - 10 minutes' waiting at each pickup (the strict maximum, shared/race-day-waiting.ts), also at his other address
  *    pickups that day when these journeys are checked against them.
@@ -50,7 +51,7 @@ export function instantEventById(eventId: unknown): InstantEvent | null {
   return typeof eventId === "string" ? (INSTANT_EVENTS.find((e) => eventId.startsWith(e.eventIdPrefix)) ?? null) : null;
 }
 
-/** A journey to or from one of these events on its day: never discounted, wherever it is booked. */
+/** A journey to or from one of these events on its day: never given a Smart Journey fare, wherever it is booked. */
 export function isInstantEventJourney(pickup: string, dropoff: string, date: string): boolean {
   return INSTANT_EVENTS.some((e) => e.date === date && (e.venuePattern.test(pickup) || e.venuePattern.test(dropoff)));
 }
@@ -81,6 +82,13 @@ export const INSTANT_MAX_PASSENGERS = 4;
 
 export type InstantLegKind = "to_event" | "from_event";
 
+/** One car's price. `legs` are the one-way fares; the total has the return discount taken off when both ways are booked. */
+export type InstantFare = {
+  totalGbp: number;
+  legs: Array<{ kind: InstantLegKind; fareGbp: number }>;
+  returnDiscount?: { percent: number; savingGbp: number };
+};
+
 /** One priced journey as the server measured it. `minutes` already includes the traffic and waiting allowances. */
 export type InstantLeg = {
   kind: InstantLegKind;
@@ -102,6 +110,8 @@ export type InstantBookingDetails = {
   /** Waiting already inside each leg's minutes. Missing on bookings made before 22 Dec 2026: 0. */
   waitingMinutes?: number;
   legs: Array<InstantLeg & { fareGbp: number }>;
+  /** Taken off the two fares above for booking both ways together. */
+  returnDiscountGbp?: number;
 };
 
 export function sevenSeaterFullMessage(date: string): string {
