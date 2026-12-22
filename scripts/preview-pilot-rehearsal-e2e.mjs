@@ -26,7 +26,7 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import http from "node:http";
 import https from "node:https";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -615,6 +615,7 @@ async function main() {
   const quoteBody = (day, time, o = {}) => ({ pickupAddress: CITY.label, dropoffAddress: NEWRY.label, pickupLat: CITY.lat, pickupLng: CITY.lng, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, pickupPlaceId: CITY.placeId, dropoffPlaceId: NEWRY.placeId, returnJourney: false, journeyMode: "one-way", outboundDate: day, outboundTime: time, passengers: 2, suitcases: 1, quoteProtocol: "optional-terminal-access-v4", ...o });
   const airportBody = (day, time) => ({ ...quoteBody(day, time), pickupAddress: AIRPORT.label, pickupLat: AIRPORT.lat, pickupLng: AIRPORT.lng, pickupPlaceId: AIRPORT.placeId, dropoffAddress: CITY.label, dropoffLat: CITY.lat, dropoffLng: CITY.lng, dropoffPlaceId: CITY.placeId, fromAirport: true, airportCode: "BFS" });
 
+  let customerRetries = 0;
   /** A customer asks for a payment page through the API, exactly as the website does (the browser's own request is the template). */
   const openPage = async (day, time, label, who = {}) => {
     // Each fictional customer gets their own email AND phone, fixed before any await (in run 6 five parallel
@@ -638,7 +639,8 @@ async function main() {
       amount: q.json.amount,
       acceptedFinalAmountGbp: accepted,
       ...(who.replaces ? { supersedesCheckoutId: who.replaces } : {}),
-      booking: { ...T.booking, ...labels, passengers: 2, suitcases: 1, tripDate: day, tripTime: time, customerName: `Pilot Test ${label}`, customerEmail: email, ...own },
+      // The captured request carries Lisburn's and Newry's map positions: a booking for other places needs its own.
+      booking: { ...T.booking, ...labels, ...(who.at ? { pickupLat: who.at[0].lat, pickupLng: who.at[0].lng, dropoffLat: who.at[1].lat, dropoffLng: who.at[1].lng } : {}), passengers: 2, suitcases: 1, tripDate: day, tripTime: time, customerName: `Pilot Test ${label}`, customerEmail: email, ...own },
     });
     let accepted = round2((who.offerPrice ?? Math.round(q.json.amount)) + EXTRAS);
     let r = await api("POST", "/payments", { body: build(accepted), fresh: who.fresh === true });
@@ -650,6 +652,12 @@ async function main() {
     const refused = r.status === 409 && (r.json?.code === "reservation_unavailable" || r.json?.code === "smart_journey_unavailable");
     // HTTP 200 without a payment page: the existing owner-decision path (no payment taken). Its reason is kept.
     const request = r.status === 200 && !ok;
+    // An earlier run's payment for the same fictional email, route, day and time can answer first (the payment guard's
+    // own rule). Only then, and only for a customer this script made up here, is it asked again as someone else.
+    if (r.status === 409 && r.json?.code === "payment_in_progress" && !who.email && !who.own && (who.tries ?? 0) < 4) {
+      customerRetries++;
+      return openPage(day, time, label, { ...who, tries: (who.tries ?? 0) + 1 });
+    }
     const requestWhy = request ? [r.json?.shortNotice ? "owner decision request" : "", r.json?.blockingPeriodLabel || "", r.json?.underMinimumNotice ? "under minimum notice" : "", Array.isArray(r.json?.holdReasons) && r.json.holdReasons.length ? `reasons: ${r.json.holdReasons.join(", ")}` : "", r.json?.code ? `code ${r.json.code}` : "", r.json?.message ? String(r.json.message).slice(0, 120) : "", `fields: ${Object.keys(r.json ?? {}).slice(0, 14).join(",")}`].filter(Boolean).join("; ") : "";
     return { ok, refused, request, requestWhy, json: r.json, status: r.status, code: r.json?.code ?? "", error: String(r.json?.error ?? "").slice(0, 160), checkoutId: ok ? r.json.checkoutId : "", amount: r.json?.amount ?? null, email, own, label, quote: q.json.amount, colo: r.colo };
   };
@@ -801,7 +809,11 @@ async function main() {
     const strip = (o) => JSON.stringify(o, (k, v) => (/lat|lng|place|email|phone|mobile|name/i.test(k) ? undefined : v));
     return `evaluate HTTP ${r.status}: ${JSON.stringify(pick(d.decision ?? d.availability ?? d)).slice(0, 300)} | full: ${strip(d).slice(0, 900)}`;
   };
+  // A focused run (scripts/rehearsal-focus.txt, one section name a line) checks a script fix quickly. It never counts as a full pass.
+  const FOCUS = readFileSync("scripts/rehearsal-focus.txt", "utf8").split("\n").map((x) => x.trim()).filter(Boolean);
+  if (FOCUS.length) record("FOCUSED RUN, not a full rehearsal", "INFO", FOCUS.join("; "));
   const section = async (name, fn) => {
+    if (FOCUS.length && !FOCUS.includes(name)) return;
     try {
       await fn();
     } catch (error) {
@@ -2048,23 +2060,38 @@ async function main() {
           local.offer ? `normal £${local.q.json.amount} → £${local.offer.priceGbp}; pickup ${local.offer.pickupTime ?? "as asked"}` : `reason: ${local.reason}`,
         );
         if (local.offer) {
-          const page = await openPage(day, "13:40", "AREA-1", { quote: local.q, offerToken: local.offer.token, offerPrice: local.offer.priceGbp, places: { pickupPlaceId: CH.placeId, dropoffPlaceId: AIRPORT.placeId }, labels: { pickupLabel: CH.label, dropoffLabel: AIRPORT.label, airportCode: "BFS" } });
+          const page = await openPage(day, "13:40", "AREA-1", { quote: local.q, offerToken: local.offer.token, offerPrice: local.offer.priceGbp, places: { pickupPlaceId: CH.placeId, dropoffPlaceId: AIRPORT.placeId }, labels: { pickupLabel: CH.label, dropoffLabel: AIRPORT.label, airportCode: "BFS", isFromAirport: false }, at: [CH, AIRPORT] });
           const paid = page.ok ? await payPage(page.checkoutId, "area-1") : { ok: false };
           const entry = paid.ok ? (await claimsOn(day)).find((r) => r.paymentReference === paid.paymentReference && r.stage === "confirmed") : null;
           record("Whole service area: the local fare is paid with Stripe's test card at the fare and confirmed; its driver time is reserved", page.ok && paid.ok && entry ? "PASS" : "FAIL", `page: ${describe(page)}; paid: ${paid.ok}; ledger: ${span(entry)}`);
           // Onward fares: off to begin with; on, the next journey starts where that paid job ends.
           const onwardSet = (body) => api("POST", "/owner/smart-journey/pricing", { owner: true, body: { onward: body } });
-          const onwardBody = { ...airportBody(day, "15:45"), dropoffAddress: NEWRY.label, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, dropoffPlaceId: NEWRY.placeId };
+          const onwardAt = (time) => ({ ...airportBody(day, time), dropoffAddress: NEWRY.label, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng, dropoffPlaceId: NEWRY.placeId });
+          let onwardTime = "15:45";
+          let onwardBody = onwardAt(onwardTime);
           const offNow = await askOffer(onwardBody);
           const on = await onwardSet({ enabled: true, discountPercent: 10 });
           await sleep(65_000);
           let next = await askOffer(onwardBody);
           for (let i = 0; i < 3 && !next.offer && /diary|unverified/.test(String(next.reason)); i++) { await sleep(10_000); next = await askOffer(onwardBody); }
+          if (!next.offer) {
+            // Why each time is or isn't on offer, by the customer's own availability check and the owner's preview.
+            const seen = [];
+            for (const t of ["15:15", "15:45", "16:15", "16:45", "17:00"]) {
+              const o = t === onwardTime ? next : await askOffer(onwardAt(t));
+              const av = await api("POST", "/quote/availability", { body: { pickupLabel: AIRPORT.label, dropoffLabel: NEWRY.label, tripDate: day, tripTime: t, returnJourney: false, vehicle: T.booking.vehicle, airportCode: "BFS", isFromAirport: true, routeDurationMinutes: 75, pickupLat: AIRPORT.lat, pickupLng: AIRPORT.lng, dropoffLat: NEWRY.lat, dropoffLng: NEWRY.lng } });
+              const pv = await api("POST", "/owner/smart-journey/pricing/preview", { owner: true, body: { enquiry: { from: { label: AIRPORT.label, lat: AIRPORT.lat, lng: AIRPORT.lng }, to: { label: NEWRY.label, lat: NEWRY.lat, lng: NEWRY.lng }, date: day, time: t }, normalFareGbp: o.q.json.amount } });
+              seen.push(`${t}: ${o.offer ? `£${o.offer.priceGbp}` : o.reason}; availability ${JSON.stringify({ b: av.json?.blocked, r: av.json?.requestOnly, c: av.json?.code ?? av.json?.reason, a: (av.json?.alternativeTimes ?? []).map((x) => x.tripTime).slice(0, 4) })}; preview ${pv.json?.onward?.offer?.priceGbp ?? pv.json?.onward?.reason ?? `HTTP ${pv.status}`}`);
+              if (o.offer?.onward && !next.offer) { next = o; onwardTime = t; }
+            }
+            const led = (await claimsOn(day)).filter((x) => !["released", "invalidated"].includes(x.stage)).map((x) => `${x.stage} ${span(x)}`);
+            record("Diagnosis: onward fare, time by time", "INFO", `${seen.join(" || ")} || ledger: ${led.join(", ")}; labels ${AIRPORT.label} / ${NEWRY.label}`);
+          }
           record("Onward fares: off, the next journey gets the normal quote; on, it gets a discounted onward fare", !offNow.offer && on.status === 200 && next.offer?.onward === true && next.offer.priceGbp < next.q.json.amount ? "PASS" : "FAIL", `off: ${offNow.reason}; on HTTP ${on.status}: ${next.offer ? `£${next.q.json.amount} → £${next.offer.priceGbp}` : next.reason}; lookup ${next.offerMs} ms`);
           if (next.offer) {
-            const who = (label) => ({ quote: next.q, offerToken: next.offer.token, offerPrice: next.offer.priceGbp, places: { pickupPlaceId: AIRPORT.placeId, dropoffPlaceId: NEWRY.placeId }, labels: { pickupLabel: AIRPORT.label, dropoffLabel: NEWRY.label, isFromAirport: true, airportCode: "BFS", flightNumber: "TS1234" } });
-            const op = await openPage(day, "15:45", "ONW-1", who());
-            const rival2 = await openPage(day, "15:45", "ONW-2", who());
+            const who = (label) => ({ quote: next.q, offerToken: next.offer.token, offerPrice: next.offer.priceGbp, places: { pickupPlaceId: AIRPORT.placeId, dropoffPlaceId: NEWRY.placeId }, labels: { pickupLabel: AIRPORT.label, dropoffLabel: NEWRY.label, isFromAirport: true, airportCode: "BFS", flightNumber: "TS1234" }, at: [AIRPORT, NEWRY] });
+            const op = await openPage(day, onwardTime, "ONW-1", who());
+            const rival2 = await openPage(day, onwardTime, "ONW-2", who());
             const opaid = op.ok ? await payPage(op.checkoutId, "onward-1") : { ok: false };
             await sleep(3000);
             const oe = opaid.ok ? (await claimsOn(day)).find((r) => r.paymentReference === opaid.paymentReference && r.stage === "confirmed") : null;
@@ -2145,6 +2172,7 @@ async function main() {
     const refusals = (logs.match(/\[reservations\] enforce [^\n"\\]{0,200}/g) ?? []).length;
     record("Test setup: staging address-detail 404s answered with fixed test coordinates in the browser tests", "INFO", String(placeFallbacksUsed));
     record("Test setup: pilot pages asked again as another fictional customer because an earlier run's payment answered first", "INFO", String(typeof guardRetries === "number" ? guardRetries : "n/a"));
+    record("Test setup: requests made again as another fictional customer because an earlier run's payment answered first", "INFO", String(customerRetries));
     record("Worker log: enforcement refusals logged", "INFO", String(refusals));
     if (SERVER_ERRORS.length) record("Diagnosis: 5xx answers from the staging Worker", "INFO", `${SERVER_ERRORS.length}: ${SERVER_ERRORS.slice(0, 6).join(" | ")}`);
     const oddOutcomes = [...logs.matchAll(/"outcome":\s*"([a-zA-Z]+)"/g)].map((m) => m[1]).filter((o) => o !== "ok");
