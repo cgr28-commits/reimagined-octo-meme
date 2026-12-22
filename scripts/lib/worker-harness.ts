@@ -3,12 +3,15 @@
  * in-memory storage, and stand-ins for Stripe, Resend, Google Places and the road-route service.
  * Any other network call throws, so a check can never reach a live service.
  */
+import { resolveWorkerBaseUrl } from "../../src/lib/worker-api";
 import worker from "../../workers/addresses/src/index";
 import { BookingChanges } from "../../workers/addresses/src/booking-changes-do";
 import { BookingReservations } from "../../workers/addresses/src/booking-reservations-do";
 
 export const ORIGIN = "https://www.myairporttaxini.co.uk";
 export const OWNER_KEY = "owner-key-for-checks";
+
+const API_HOST = new URL(resolveWorkerBaseUrl()).hostname;
 
 export type MockSession = {
   id: string;
@@ -142,6 +145,12 @@ export function createWorkerHarness(extraEnv: Record<string, unknown> = {}) {
   const fetchMock = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const request = new Request(input, init);
     const url = new URL(request.url);
+    // The website's own calls (its API client defaults to the live address) run against this harness instead.
+    if (url.hostname === API_HOST) {
+      const headers = new Headers(request.headers);
+      headers.set("Origin", ORIGIN);
+      return worker.fetch(new Request(request, { headers }), env as never, { waitUntil: () => undefined, passThroughOnException: () => undefined } as never);
+    }
     if (url.hostname === "api.stripe.com") {
       const path = url.pathname.replace("/v1", "");
       stripeCalls.push(`${request.method} ${path}`);

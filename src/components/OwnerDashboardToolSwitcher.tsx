@@ -50,14 +50,14 @@ export const OWNER_MORE_DESTINATIONS: {
   hint: string;
 }[] = [
   {
-    id: "booking-changes",
-    label: "Booking Change Requests",
-    hint: "Approve, reject or answer changes customers have asked for. Nothing changes until you decide",
-  },
-  {
     id: "name-board",
     label: "Name Board",
     hint: "Full-screen passenger name sign for airport arrivals — stays on this phone only",
+  },
+  {
+    id: "booking-changes",
+    label: "Booking Change Requests",
+    hint: "Approve, reject or answer changes customers have asked for. Nothing changes until you decide",
   },
   { id: "inbox", label: "Inbox", hint: "Emails to bookings@ — read and reply with your logo signature" },
   { id: "admin", label: "Job admin", hint: "Awaiting payment, future jobs, refunds, and checkout recovery" },

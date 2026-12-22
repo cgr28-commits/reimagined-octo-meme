@@ -241,20 +241,10 @@ async function run() {
     assert.equal(plan.status, "ELIGIBLE");
   });
 
-  await check("12. Valid return token — reversed journey pre-filled", () => {
-    const snapshot = buildReturnOfferPublicSnapshot({
-      direction: "local_to_airport",
-      airportCode: "BFS",
-      airportName: "Belfast International Airport",
-      reversedPickupLabel: "Belfast International Airport",
-      reversedDropoffLabel: "Newtownabbey, County Antrim",
-    });
-    assert.equal(snapshot.pickupLabel, "Belfast International Airport");
-    assert.equal(snapshot.dropoffLabel, "Newtownabbey, County Antrim");
-    assert.equal(snapshot.localAddressLabel, "Newtownabbey, County Antrim");
-    assert.equal(isConfirmedReturnOfferPlace(snapshot.pickupPlace), true);
-    assert.equal(isConfirmedReturnOfferPlace(snapshot.dropoffPlace), false);
-    assert.equal(returnOfferPlacesReadyForQuote(snapshot), false);
+  await check("12. Valid link — says what it is worth and until when, and nothing personal", () => {
+    const snapshot = buildReturnOfferPublicSnapshot({ expiresAt: "2027-09-01T10:00:00.000Z" } as never);
+    assert.equal(snapshot.expiresAt, "2027-09-01T10:00:00.000Z");
+    assert.equal(snapshot.discountPercentLabel, "5%");
     const url = buildReturnOfferCustomerUrl("https://www.myairporttaxini.co.uk", "abc");
     assert.match(url, /\/book\?returnOffer=/);
     assert.doesNotMatch(url, /pat@example/);
@@ -337,20 +327,20 @@ async function run() {
 
   await check("18. Payment fail — offer not redeemed in checkout create", () => {
     const checkout = read("workers/addresses/src/index.ts");
-    const finalize = read("workers/addresses/src/finalize-paid-checkout.ts");
     assert.match(checkout, /resolveReturnOfferForPayment/);
-    assert.doesNotMatch(checkout, /markReturnOfferRedeemed/);
-    assert.match(finalize, /markReturnOfferRedeemed/);
-    assert.match(finalize, /pending\?\.returnOfferToken/);
+    assert.doesNotMatch(checkout, /markReturnOfferRedeemed|redeemLoyaltyOfferForBooking/);
   });
 
-  await check("19. Successful payment — new booking linked and offer redeemed", () => {
-    const finalize = read("workers/addresses/src/finalize-paid-checkout.ts");
+  await check("19. Successful payment — offer spent only once the new booking is saved, and linked to it", () => {
+    const save = read("workers/addresses/src/refund-handlers.ts");
     const store = read("workers/addresses/src/return-offer-store.ts");
     assert.match(store, /status: "REDEEMED"/);
     assert.match(store, /returnBookingPaymentReference/);
-    assert.match(finalize, /offer\.originalPaymentReference/);
-    assert.match(finalize, /paymentReference/);
+    const from = save.indexOf("export async function savePaidBookingRecordFromConfirm");
+    const saved = save.indexOf("await savePaidBookingRecord(input.env.TRACKING_STORE, record);", from);
+    const spent = save.indexOf("redeemLoyaltyOfferForBooking(", from);
+    assert.ok(from > 0 && saved > from && spent > saved, "saved first, then spent");
+    assert.match(save.slice(spent, spent + 300), /bookingReference: input\.paymentReference/);
   });
 
   await check("20. Scheduler runs twice — only one email via claim", () => {
@@ -440,24 +430,17 @@ async function run() {
     );
   });
 
-  await check("Emails use the agreed copy and no public RETURN5 code", () => {
-    const local = buildReturnOfferEmail({
-      direction: "local_to_airport",
+  await check("Email uses the agreed loyalty wording and no public code", () => {
+    const email = buildReturnOfferEmail({
       customerName: "Pat Murphy",
-      airportName: "Belfast International Airport",
       ctaUrl: "https://www.myairporttaxini.co.uk/book?returnOffer=abc",
+      expiresAt: "2027-09-01T10:00:00.000Z",
     });
-    assert.match(local.subject, /Need your journey home\? Save 5% on your return/);
-    assert.match(local.text, /Book My Return & Save 5%/);
-    assert.doesNotMatch(local.text, /RETURN5/);
-    const visitor = buildReturnOfferEmail({
-      direction: "airport_to_local",
-      customerName: "Pat Murphy",
-      airportName: "Belfast International Airport",
-      ctaUrl: "https://www.myairporttaxini.co.uk/book?returnOffer=abc",
-    });
-    assert.match(visitor.subject, /Need a transfer back to the airport\? Save 5%/);
-    assert.match(visitor.text, /Book My Airport Return & Save 5%/);
+    assert.match(email.subject, /5% off your next airport transfer/);
+    assert.match(email.text, /Whether you’re returning home, flying through a different airport or planning your next trip/);
+    assert.match(email.text, /Your exclusive 5% discount will be applied automatically\./);
+    assert.match(email.text, /used once, until 01-09-2027/);
+    assert.doesNotMatch(email.text, /RETURN5/);
   });
 
   await check("Worker wires hourly cron, token lookup, and SumUp redeem-after-paid", () => {
@@ -470,9 +453,8 @@ async function run() {
     assert.match(worker, /returnOfferToken/);
     assert.match(wrangler, /RETURN_OFFER_LOCAL_TO_AIRPORT_DELAY_HOURS/);
     assert.match(card, /returnOfferToken/);
-    assert.match(card, /Your 5% Return Journey Offer/);
-    assert.match(card, /Your 5% saving has been applied automatically/);
-    assert.match(owner, /Return Offer/);
+    assert.match(card, /Your exclusive 5% discount/);
+    assert.match(owner, /OwnerLoyaltyOffer/);
     assert.match(read("src/app/book/page.tsx"), /returnOffer/);
   });
 
@@ -548,7 +530,8 @@ async function run() {
     });
     assert.equal(airportToCustomer.showAction, true);
     assert.equal(airportToCustomer.enabled, true);
-    assert.equal(airportToCustomer.label, "Send 5% Return Offer Now");
+    assert.equal(airportToCustomer.label, "Email 5% loyalty offer");
+    assert.equal(airportToCustomer.whatsAppEnabled, true);
 
     const customerToAirport = ownerManualReturnOfferUi({
       displayedLegCompleted: true,
@@ -574,7 +557,8 @@ async function run() {
     });
     assert.equal(alreadySent.showAction, true);
     assert.equal(alreadySent.alreadySent, true);
-    assert.match(alreadySent.label, /again/i);
+    assert.equal(alreadySent.enabled, false, "never a second email");
+    assert.equal(alreadySent.whatsAppEnabled, true, "the same offer can still be copied for WhatsApp");
 
     const noEmail = ownerManualReturnOfferUi({
       displayedLegCompleted: true,
@@ -582,6 +566,7 @@ async function run() {
       customerEmail: "",
     });
     assert.equal(noEmail.enabled, false);
+    assert.equal(noEmail.whatsAppEnabled, true);
     assert.match(noEmail.explanation || "", /email/i);
 
     const cancelled = ownerManualReturnOfferUi({
@@ -590,16 +575,6 @@ async function run() {
       customerEmail: "pat@example.com",
     });
     assert.equal(cancelled.showAction, false);
-
-    const alreadyHasReturn = ownerManualReturnOfferUi({
-      displayedLegCompleted: true,
-      cancelledOrRefunded: false,
-      customerEmail: "pat@example.com",
-      returnAlreadyIncluded: true,
-    });
-    assert.equal(alreadyHasReturn.showAction, true);
-    assert.equal(alreadyHasReturn.enabled, false);
-    assert.match(alreadyHasReturn.explanation || "", /already includes a return/i);
 
     assert.equal(
       pickManualJourneyCompletedAt({
@@ -638,31 +613,22 @@ async function run() {
     assert.equal(manual.reason, "offer_already_redeemed");
   });
 
-  await check("Manual send is blocked when a reverse booking already exists", () => {
+  await check("Loyalty offer: having booked their way back, or a return, no longer rules a customer out", () => {
+    const done = { journeyCompletedAt: "2026-09-04T08:45:00.000Z", now: new Date("2026-09-04T09:00:00.000Z") };
     const original = baseBooking();
     const reverse = baseBooking({
       paymentReference: "pay-return-1",
       pickupLabel: original.dropoffLabel,
       dropoffLabel: original.pickupLabel,
     });
+    // The automatic email keeps its own rule (unchanged): not when the way back is already booked.
     assert.equal(hasCorrespondingReturnBooking(original, [original, reverse]), true);
-    const manual = planManualReturnOfferSend({
-      booking: original,
-      correspondingReturnBooked: true,
-      now: new Date("2026-09-04T09:00:00.000Z"),
-    });
-    assert.equal(manual.shouldSend, false);
-    assert.equal(manual.reason, "corresponding_return_booked");
+    assert.equal(planReturnOfferProcessing({ booking: original, correspondingReturnBooked: true, now: done.now }).shouldSend, false);
+    assert.equal(planManualReturnOfferSend({ booking: original, ...done }).shouldSend, true);
+    assert.equal(planManualReturnOfferSend({ booking: baseBooking({ returnJourney: true, returnDate: "2026-09-12" }), ...done }).shouldSend, true);
   });
 
   await check("Manual send is blocked for ineligible original bookings", () => {
-    const withReturn = planManualReturnOfferSend({
-      booking: baseBooking({ returnJourney: true, returnDate: "2026-09-12" }),
-      correspondingReturnBooked: false,
-    });
-    assert.equal(withReturn.shouldSend, false);
-    assert.equal(withReturn.reason, "return_already_included");
-
     const cancelled = planManualReturnOfferSend({
       booking: baseBooking({ operationalStatus: "cancelled" }),
       correspondingReturnBooked: false,
@@ -718,13 +684,12 @@ async function run() {
     const handlers = read("workers/addresses/src/return-offer-handlers.ts");
     const worker = read("workers/addresses/src/index.ts");
     const api = read("src/lib/paid-bookings-api.ts");
-    assert.match(read("shared/return-offer.ts"), /Send 5% Return Offer Now/);
-    assert.match(owner, /returnOfferUi\.label/);
-    assert.match(owner, /ownerManualReturnOfferUi/);
-    assert.match(owner, /returnAlreadyIncluded/);
-    assert.match(owner, /data-owner-manual-return-offer/);
-    assert.match(owner, /window\.confirm/);
-    assert.match(owner, /sendManualReturnOfferNow/);
+    const offer = read("src/components/OwnerLoyaltyOffer.tsx");
+    assert.match(owner, /<OwnerLoyaltyOffer/);
+    assert.match(offer, /ownerManualReturnOfferUi/);
+    assert.match(offer, /\{busy === "email" \? "Sending…" : ui\.label\}/);
+    assert.match(offer, /channel === "email" && !window\.confirm/, "an email needs a second tap");
+    assert.match(offer, /sendManualReturnOfferNow\(ownerKey, booking\.paymentReference, channel\)/);
     assert.match(owner, /openBookingRequest/);
     assert.doesNotMatch(owner, /returnOffer\?\.canSendNow \?/);
     assert.match(api, /paid-bookings\/return-offer\/send/);

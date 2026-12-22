@@ -441,12 +441,13 @@ async function main() {
 
   // ── 6. Amendment top-up pages never outlive their protection ─────────────────────────────────
   {
-    const am = readFileSync("workers/addresses/src/booking-amendment-handlers.ts", "utf8");
+    const am = readFileSync("workers/addresses/src/booking-change-requests.ts", "utf8");
     const wiring = readFileSync("workers/addresses/src/booking-reservations-wiring.ts", "utf8");
     const topup = readFileSync("workers/addresses/src/amendment-topup.ts", "utf8");
     const stripe = readFileSync("shared/stripe-payments.ts", "utf8");
     assert.doesNotMatch(am, /holdMinutes: 24 \* 60/, "no 24-hour amendment holds any more");
-    assert.equal((am.match(/pageMinutes: (?:wiring|payWiring)\.CHECKOUT_PAGE_MINUTES/g) ?? []).length, 2, "both top-up paths limit the page when enforced");
+    assert.equal((am.match(/createOrReuseAmendmentTopUpCheckout\(\{/g) ?? []).length, 1, "one place opens a page for an approved change");
+    assert.equal((am.match(/pageMinutes: wiring\.CHECKOUT_PAGE_MINUTES/g) ?? []).length, 1, "and it always limits the page");
     assert.match(wiring, /holdMinutes \?\? CHECKOUT_PAGE_MINUTES \+ RESERVATION_GRACE_MINUTES/, "the amendment hold is the page plus grace");
     assert.match(topup, /expiresInSeconds: input\.pageMinutes \* 60/);
     assert.match(topup, /input\.pageMinutes && stripeActiveFor\(input\.env/, "the limited page is used whenever Stripe takes the payment");
@@ -462,11 +463,13 @@ async function main() {
   {
     const idx = readFileSync("workers/addresses/src/index.ts", "utf8");
     assert.match(idx, /replacesReferences: await replaceableCheckoutReferences\(env\.TRACKING_STORE/);
-    const am = readFileSync("workers/addresses/src/booking-amendment-handlers.ts", "utf8");
-    const immediate = am.indexOf("const amendmentHold");
-    assert.ok(immediate > 0 && immediate < am.indexOf("const updated = await updatePaidBookingFields(", immediate), "the immediate save checks the new time first");
-    const topUp = am.indexOf("const topUpHold");
-    assert.ok(topUp > 0 && topUp < am.indexOf("createOrReuseAmendmentTopUpCheckout({", topUp), "a top-up change checks the new time before the customer pays");
+    const am = readFileSync("workers/addresses/src/booking-change-requests.ts", "utf8");
+    const approve = am.indexOf("async function carryOutOffer");
+    const held = am.indexOf("wiring.reserveAmendment(", approve);
+    assert.ok(approve > 0 && held > approve && held < am.indexOf("commitBookingAmendment({", approve), "an approved change holds the new time before it is saved");
+    const topUp = am.indexOf("async function payForChange");
+    const topUpHold = am.indexOf("wiring.reserveAmendment(", topUp);
+    assert.ok(topUp > 0 && topUpHold > topUp && topUpHold < am.indexOf("createOrReuseAmendmentTopUpCheckout({", topUp), "a top-up change checks the new time before the customer pays");
     assert.match(am, /releaseAbandonedAmendment\(/);
     const ops = readFileSync("workers/addresses/src/smart-ops-handlers.ts", "utf8");
     assert.match(ops, /occupied: await withoutJobsAcceptedByOtherDrivers\(store, occupied, tripDate\)/);

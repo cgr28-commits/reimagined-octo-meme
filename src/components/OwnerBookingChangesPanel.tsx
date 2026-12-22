@@ -13,7 +13,11 @@ import { formatUkInstant } from "../../shared/uk-time";
 
 const primary = "min-h-12 w-full rounded-xl bg-emerald px-4 py-3 text-sm font-bold text-navy disabled:opacity-60 sm:w-auto";
 const secondary = "inline-flex min-h-12 w-full items-center justify-center rounded-xl border border-white/25 px-4 py-3 text-sm font-semibold text-white disabled:opacity-60 sm:w-auto";
-const danger = "min-h-12 w-full rounded-xl border border-red-300/50 bg-red-500/10 px-4 py-3 text-sm font-semibold text-red-100 disabled:opacity-60 sm:w-auto";
+const danger = "min-h-12 w-full rounded-xl px-4 py-3 text-sm font-bold disabled:opacity-60 sm:w-auto";
+// Set inline: the dashboard is dark on desktop and light on phones, and these must be readable on both.
+const dangerColours = { background: "#B42318", color: "#FFFFFF" };
+const errorBox = "rounded-xl px-4 py-3 text-sm font-semibold";
+const errorColours = { background: "#FEF3F2", color: "#7A271A" };
 const field = "min-h-12 w-full rounded-xl border border-white/20 bg-navy px-3 py-2.5 text-base text-white [color-scheme:dark]";
 const box = "rounded-xl border border-white/10 bg-white/[0.04] p-4";
 const heading = "text-sm font-bold text-white";
@@ -121,7 +125,7 @@ export default function OwnerBookingChangesPanel({ ownerKey }: { ownerKey: strin
         <button type="button" onClick={() => void load()} className="min-h-11 rounded-xl border border-white/25 px-4 text-sm font-semibold text-white">Refresh</button>
       </div>
       {notice ? <p role="status" className="rounded-xl border border-emerald/50 bg-emerald/10 px-4 py-3 text-sm text-white">{notice}</p> : null}
-      {error ? <p role="alert" className="rounded-xl border border-red-300/40 bg-red-500/10 px-4 py-3 text-sm text-red-100">{error}</p> : null}
+      {error ? <p role="alert" className={errorBox} style={errorColours}>{error}</p> : null}
       {requests === null && !error ? <p className="text-sm text-white/75">Loading…</p> : null}
       {requests ? (
         <>
@@ -245,7 +249,7 @@ function ChangeCard({ ownerKey, request: initial, open, onToggle, onDone, onStal
                 {request.offer.additionalPayment > 0 ? <Row name={request.payment?.paidAt ? "Extra paid" : "Extra to pay"}>{money(request.offer.additionalPayment)}</Row> : null}
                 {request.offer.refundAuthorised > 0 ? <Row name="Refund authorised">{money(request.offer.refundAuthorised)}</Row> : null}
               </dl>
-              {request.status === "finalised" && request.offer.refundAuthorised > 0 ? <p className="mt-2 text-sm text-amber-100">The refund isn’t sent automatically. Send it from this booking’s refund button.</p> : null}
+              {request.status === "finalised" && request.offer.refundAuthorised > 0 ? <p className="mt-2 text-sm font-semibold text-white">The refund isn’t sent automatically. Send it from this booking’s refund button.</p> : null}
             </section>
           ) : null}
 
@@ -263,7 +267,7 @@ function ChangeCard({ ownerKey, request: initial, open, onToggle, onDone, onStal
               <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
                 {canDecide ? <button type="button" className={primary} onClick={() => setMode("approve")}>Approve Request</button> : null}
                 {canDecide ? <button type="button" className={secondary} onClick={() => setMode("propose")}>Amend and Propose Alternative</button> : null}
-                {canReject ? <button type="button" className={danger} onClick={() => setMode("reject")}>Reject Request</button> : null}
+                {canReject ? <button type="button" className={danger} style={dangerColours} onClick={() => setMode("reject")}>Reject Request</button> : null}
                 {request.whatsAppUrl ? <a className={secondary} href={request.whatsAppUrl} target="_blank" rel="noopener noreferrer">Contact Customer via WhatsApp</a> : null}
               </div>
             </>
@@ -318,12 +322,12 @@ function Assessment({ pricing, conflicts }: { pricing: BookingChangePricing | nu
           <dl className="space-y-1.5">
             <Row name="Original fare">{money(pricing.previousFare)}</Row>
             <Row name="Recalculated fare">{pricing.ok ? money(pricing.recalculatedFare) : "Set it yourself"}</Row>
-            {pricing.ok && pricing.difference > 0 ? <Row name="Additional payment"><span className="text-amber-200">{money(pricing.difference)}</span></Row> : null}
-            {pricing.ok && pricing.difference < 0 ? <Row name="Potential refund"><span className="text-amber-200">{money(pricing.potentialRefund)}</span></Row> : null}
+            {pricing.ok && pricing.difference > 0 ? <Row name="Additional payment"><span className="rounded bg-amber-300 px-1.5 py-0.5 text-navy">{money(pricing.difference)}</span></Row> : null}
+            {pricing.ok && pricing.difference < 0 ? <Row name="Potential refund"><span className="rounded bg-amber-300 px-1.5 py-0.5 text-navy">{money(pricing.potentialRefund)}</span></Row> : null}
             {pricing.ok && pricing.difference === 0 ? <Row name="Difference">None</Row> : null}
           </dl>
         ) : <p className="text-sm text-white/75">Not worked out yet.</p>}
-        {pricing?.message ? <p className="mt-2 text-sm text-amber-100">{pricing.message}</p> : null}
+        {pricing?.message ? <p className="mt-2 text-sm font-semibold text-white">{pricing.message}</p> : null}
         {pricing?.note ? <p className="mt-2 text-sm text-white/75">{pricing.note}</p> : null}
       </section>
       <section className={`rounded-xl border p-4 ${conflicts.items.length || !conflicts.checked ? "border-amber-300/60 bg-amber-500/10" : "border-white/10 bg-white/[0.04]"}`}>
@@ -374,9 +378,9 @@ function RejectForm({ ownerKey, request, onCancel, onDone, onStale }: { ownerKey
         Reason for the customer (optional)
         <textarea className={`${field} mt-1.5`} rows={3} maxLength={400} value={reason} onChange={(e) => setReason(e.target.value)} />
       </label>
-      {error ? <p role="alert" className="text-sm text-red-100">{error}</p> : null}
+      {error ? <p role="alert" className={errorBox} style={errorColours}>{error}</p> : null}
       <div className="flex flex-col gap-3 sm:flex-row">
-        <button type="submit" disabled={busy} className={danger}>{busy ? "Rejecting…" : "Reject and tell the customer"}</button>
+        <button type="submit" disabled={busy} className={danger} style={dangerColours}>{busy ? "Rejecting…" : "Reject and tell the customer"}</button>
         <button type="button" disabled={busy} onClick={onCancel} className={secondary}>Back</button>
       </div>
     </form>
@@ -405,7 +409,7 @@ function DecisionForm({ ownerKey, request, mode, onCancel, onDone, onStale }: {
 
   const take = useCallback((pricing: BookingChangePricing) => {
     // A cheaper journey keeps the agreed fare unless the owner decides otherwise.
-    setFare(!pricing.ok || pricing.difference < 0 ? "keep" : "recalculated");
+    setFare(!pricing.ok || pricing.difference <= 0 ? "keep" : "recalculated");
     setRefund(false);
     setClashOk(false);
   }, []);
@@ -500,6 +504,7 @@ function DecisionForm({ ownerKey, request, mode, onCancel, onDone, onStale }: {
             returnJourney={journey.returnJourney}
             showFlight
             showMobile={false}
+            dark
             notesLabel="Other arrangements to add to the booking"
           />
           {!checked ? (
@@ -554,7 +559,7 @@ function DecisionForm({ ownerKey, request, mode, onCancel, onDone, onStale }: {
         </>
       ) : null}
 
-      {error ? <p role="alert" className="rounded-xl border border-red-300/40 bg-red-500/10 px-4 py-3 text-sm text-red-100">{error}</p> : null}
+      {error ? <p role="alert" className={errorBox} style={errorColours}>{error}</p> : null}
       <div className="flex flex-col gap-3 sm:flex-row">
         {checked ? (
           <button type="button" disabled={!readyToSend} onClick={() => void send()} className={primary}>

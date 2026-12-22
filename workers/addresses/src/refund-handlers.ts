@@ -2704,6 +2704,18 @@ export async function savePaidBookingRecordFromConfirm(input: {
   };
 
   await savePaidBookingRecord(input.env.TRACKING_STORE, record);
+  // 5% loyalty offer: spent only now, with the booking paid and saved. Read from the booking itself, so a
+  // short-notice request the owner approved later spends it too. Never blocks the confirmation.
+  if (input.booking.returnOfferOriginalPaymentReference) {
+    const { redeemLoyaltyOfferForBooking } = await import("./loyalty-offer-claims");
+    await redeemLoyaltyOfferForBooking(input.env as never, {
+      offerRef: input.booking.returnOfferOriginalPaymentReference,
+      bookingReference: input.paymentReference,
+      alertOwner: async (subject, body) => {
+        await trySendOwnerOperationalEmail(input.env, { to: (input.env as { BOOKING_TO_EMAIL?: string }).BOOKING_TO_EMAIL?.trim() || "bookings@myairporttaxini.co.uk", subject, body });
+      },
+    });
+  }
   if (readEmptyRunBookingFields(record).emptyRunSourceBookingId) {
     try {
       // Empty Run: record it against its source booking; alert the owner at once if that

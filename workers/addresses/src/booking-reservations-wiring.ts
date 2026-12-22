@@ -2440,3 +2440,22 @@ export async function attachCheckoutChecked(env: ReservationsEnv, outcome: Reser
   }
   return all;
 }
+
+/**
+ * Read only: what else is committed during these claims (another booking, an open payment page, a personal
+ * commitment), leaving out one payment's own entries. Used to show the owner a clash before he approves a
+ * booking change. Throws if the ledger can't be reached.
+ */
+export async function clashesDuring(env: ReservationsEnv, claims: OccupancyClaim[], ownPaymentReference: string) {
+  if (!claims.length) return [];
+  if (!env.BOOKING_RESERVATIONS) throw new Error("Reservations unavailable");
+  const { reservations } = await reservationLedger(env.BOOKING_RESERVATIONS).list(
+    Math.min(...claims.map((c) => c.startMs)),
+    Math.max(...claims.map((c) => c.endMs)),
+  );
+  return claims.flatMap((c) =>
+    reservations
+      .filter((r) => r.live && r.paymentReference !== ownPaymentReference && r.startMs < c.endMs && r.endMs > c.startMs && (r.driver === c.driver || r.vehicle === c.vehicle))
+      .map((r) => ({ leg: c.leg, reservation: r })),
+  );
+}

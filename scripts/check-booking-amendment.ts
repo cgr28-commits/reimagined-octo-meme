@@ -72,11 +72,12 @@ function run() {
   }
 
   console.log("=== 4/5. Direct API path rejects within-24h (wiring + bypass protection) ===");
-  const handlers = fs.readFileSync(
-    path.join(root, "workers/addresses/src/booking-amendment-handlers.ts"),
-    "utf8",
-  );
-  assert.match(handlers, /evaluateCustomerAmendmentAccess|evaluateCustomerDateTimeAmendment/);
+  // Customers no longer change a booking themselves (owner, 21 Dec 2026): these rules now live with the
+  // approval workflow. scripts/check-booking-change-requests.ts runs the whole flow through the Worker.
+  const read = (rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
+  const handlers = read("workers/addresses/src/booking-change-requests.ts");
+  const commit = read("workers/addresses/src/booking-amendment-commit.ts");
+  assert.match(handlers, /isWithin24HoursOfPickup\(original\.tripDate, original\.tripTime\)/, "the 24-hour rule uses the confirmed pickup");
   assert.match(handlers, /within_24_hours/);
   assert.match(handlers, /403/);
   // Moving to a later date while inside 24h must still be rejected (cancellation bypass).
@@ -176,19 +177,19 @@ function run() {
   assert.match(record, /dateTimeAmendmentCount/);
   assert.match(record, /originalTripDate/);
   assert.match(record, /amendmentHistory/);
-  assert.match(handlers, /dateTimeAmendmentHistory/);
-  assert.match(handlers, /changedBy: \"Customer\"/);
+  assert.match(commit, /dateTimeAmendmentHistory/);
+  assert.match(handlers, /changedBy: "Owner"/);
   assert.match(handlers, /buildAuthoritativeSavedQuotePricing/);
-  assert.match(handlers, /describeFareDifference/);
-  assert.match(handlers, /sendUpdatedConfirmationForPaymentReference/);
-  assert.match(handlers, /lower_fare_contact_required/);
-  assert.match(handlers, /additional_payment_required/);
-  assert.match(handlers, /amend-abandon|handleCustomerAmendAbandon/);
+  assert.match(commit, /sendUpdatedConfirmationForPaymentReference/);
+  assert.match(handlers, /refund_not_authorised/);
+  assert.match(read("workers/addresses/src/booking-amendment-handlers.ts"), /handleCustomerAmendAbandon/);
   assert.match(handlers, /manageBookingToken|ensureManageBookingToken/);
 
   const index = fs.readFileSync(path.join(root, "workers/addresses/src/index.ts"), "utf8");
   assert.match(index, /isPaidBookingAmendSchedulePath/);
-  assert.match(index, /handleCustomerAmendSchedule/);
+  assert.match(index, /isPaidBookingAmendSchedulePath\(url\.pathname\)[^}]*handleCustomerAmendRetired\(origin\)/, "the old self-change call only refuses");
+  assert.match(index, /handleCustomerChangeRequest/);
+  assert.match(index, /handleOwnerChangeRequests/);
   assert.match(index, /saved-quotes\/requote/);
   assert.match(index, /scheduleChanged/);
   assert.match(index, /buildAuthoritativeSavedQuotePricing/);

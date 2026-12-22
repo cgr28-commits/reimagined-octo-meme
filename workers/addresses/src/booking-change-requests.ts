@@ -59,7 +59,7 @@ import {
   emailCustomerAboutChange,
   type BookingChangeEnv,
 } from "./booking-change-store";
-import { reservationLedger, type ReservationsNamespace } from "./booking-reservations-do";
+import type { ReservationsNamespace } from "./booking-reservations-do";
 import { ownerAuthorized, type DriverAuthEnv } from "./driver-auth";
 import type { MainQuoteEnv } from "./main-quote-pricing";
 import { loadOwnerPricingOrDefault } from "./owner-pricing-handlers";
@@ -234,23 +234,14 @@ export async function findBookingChangeConflicts(env: ChangeRequestEnv, booking:
       ...(routeChanged ? { routeDurationMinutes: null, returnRouteDurationMinutes: null, journeyDuration: "" } : {}),
     };
     const claims = occupancyClaimsForBooking(proposed as never, { reference: booking.paymentReference });
-    if (!claims.length) return { checked: true, items: [] };
-    const { reservations } = await reservationLedger(env.BOOKING_RESERVATIONS).list(
-      Math.min(...claims.map((c) => c.startMs)),
-      Math.max(...claims.map((c) => c.endMs)),
-    );
+    const { clashesDuring } = await import("./booking-reservations-wiring");
     const items: BookingChangeConflicts["items"] = [];
-    for (const c of claims) {
-      for (const r of reservations) {
-        if (!r.live || r.paymentReference === booking.paymentReference) continue;
-        if (r.startMs >= c.endMs || r.endMs <= c.startMs) continue;
-        if (r.driver !== c.driver && r.vehicle !== c.vehicle) continue;
-        let reference = r.paymentReference || r.requestReference || (r.stage === "held" ? "Someone is paying for this time" : "Diary entry");
-        if (r.paymentReference && env.TRACKING_STORE) {
-          reference = (await getPaidBookingRecord(env.TRACKING_STORE, r.paymentReference))?.customerReference || r.paymentReference;
-        }
-        items.push({ reference, from: new Date(r.startMs).toISOString(), to: new Date(r.endMs).toISOString(), leg: c.leg });
+    for (const { leg, reservation: r } of await clashesDuring(env as never, claims, booking.paymentReference)) {
+      let reference = r.paymentReference || r.requestReference || (r.stage === "held" ? "Someone is paying for this time" : "Diary entry");
+      if (r.paymentReference && env.TRACKING_STORE) {
+        reference = (await getPaidBookingRecord(env.TRACKING_STORE, r.paymentReference))?.customerReference || r.paymentReference;
       }
+      items.push({ reference, from: new Date(r.startMs).toISOString(), to: new Date(r.endMs).toISOString(), leg });
     }
     return { checked: true, items: items.slice(0, 10) };
   } catch (error) {

@@ -188,6 +188,8 @@ export function changesTheJourney(changes: BookingChangeFields): boolean {
 
 export const BOOKING_CHANGE_MAX_PASSENGERS = 8;
 export const BOOKING_CHANGE_MAX_SUITCASES = 10;
+/** The same limit as booking online. */
+export const BOOKING_CHANGE_MAX_CHILD_SEATS = 2;
 
 type Parsed = { ok: true; changes: BookingChangeFields } | { ok: false; error: string };
 
@@ -233,7 +235,7 @@ export function parseBookingChange(raw: unknown, original: BookingChangeJourney,
   for (const [key, min, max, error] of [
     ["passengers", 1, BOOKING_CHANGE_MAX_PASSENGERS, "Please choose a valid number of passengers."],
     ["suitcases", 0, BOOKING_CHANGE_MAX_SUITCASES, "Please choose a valid number of suitcases."],
-    ["childSeats", 0, 4, "Please choose a valid number of child seats."],
+    ["childSeats", 0, BOOKING_CHANGE_MAX_CHILD_SEATS, "Please choose a valid number of child seats."],
   ] as const) {
     if (input[key] === undefined) continue;
     const n = Number(input[key]);

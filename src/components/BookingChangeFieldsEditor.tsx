@@ -7,6 +7,7 @@
 import AddressInput from "@/components/AddressInput";
 import { PLACES_LOOKUP_A2A } from "@/lib/selected-place";
 import {
+  BOOKING_CHANGE_MAX_CHILD_SEATS,
   BOOKING_CHANGE_MAX_PASSENGERS,
   BOOKING_CHANGE_MAX_SUITCASES,
   type BookingChangeFields,
@@ -68,7 +69,7 @@ export function changeFormPayload(form: ChangeForm, returnJourney: boolean): Boo
 }
 
 const field =
-  "quote-text-input min-h-12 w-full rounded-xl border border-white/15 bg-navy px-3 text-base text-white placeholder:text-white/35 disabled:opacity-60 [color-scheme:dark]";
+  "quote-text-input min-h-12 w-full rounded-xl border border-white/15 bg-navy px-3 text-base text-white placeholder:text-white/35 disabled:opacity-60";
 const label = "mb-1.5 block text-sm text-white/75";
 const heading = "text-sm font-semibold text-white";
 
@@ -81,6 +82,7 @@ export default function BookingChangeFieldsEditor({
   journeyLocked = false,
   showMobile = true,
   notesLabel = "Any other requirements",
+  dark = false,
 }: {
   idPrefix: string;
   form: ChangeForm;
@@ -92,6 +94,8 @@ export default function BookingChangeFieldsEditor({
   journeyLocked?: boolean;
   showMobile?: boolean;
   notesLabel?: string;
+  /** The dashboard is dark; the customer page is light. Sets the date and time picker icons to suit. */
+  dark?: boolean;
 }) {
   const id = (name: string) => `${idPrefix}-${name}`;
   const set = (patch: Partial<ChangeForm>) => onChange((current) => ({ ...current, ...patch }));
@@ -129,7 +133,7 @@ export default function BookingChangeFieldsEditor({
   };
 
   return (
-    <div className="space-y-5">
+    <div className={`space-y-5 ${dark ? "[&_input]:[color-scheme:dark]" : "[&_.quote-secondary]:!text-[#33445a]"}`}>
       {!journeyLocked ? (
         <>
           <div className="space-y-3">
@@ -153,7 +157,7 @@ export default function BookingChangeFieldsEditor({
           <div className="grid grid-cols-3 gap-3">
             {count("passengers", "Passengers", 1, BOOKING_CHANGE_MAX_PASSENGERS)}
             {count("suitcases", "Suitcases", 0, BOOKING_CHANGE_MAX_SUITCASES)}
-            {count("childSeats", "Child seats", 0, 4)}
+            {count("childSeats", "Child seats", 0, BOOKING_CHANGE_MAX_CHILD_SEATS)}
           </div>
           {form.childSeats > 0 ? input("childSeatNotes", "Child seat details", "text", { placeholder: "e.g. one infant seat, one booster", maxLength: 200 }) : null}
         </>

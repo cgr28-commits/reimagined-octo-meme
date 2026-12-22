@@ -107,9 +107,10 @@ assertSourceContains("workers/addresses/src/booking-amendment-handlers.ts", [
 ]);
 assertSourceContains("src/app/manage-booking/ManageBookingClient.tsx", [
   "Enter the booking reference shown on your confirmation",
-  "placeholder=\"MAT-4827\"",
+  "placeholder=\"e.g. MAT-0101\"",
   "token",
-  "Review Changes",
+  "Request a Booking Change",
+  "Review my request",
 ]);
 // Shown as a prominent "Your booking number" since #603 (e9be1801, 11 Oct 2026).
 assertSourceContains("src/app/booking-confirmed/BookingConfirmedClient.tsx", [

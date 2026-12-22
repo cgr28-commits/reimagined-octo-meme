@@ -59,7 +59,7 @@ export default function OwnerSentQuotes({ ownerKey, refreshKey }: { ownerKey: st
         <input value={link} onChange={(e) => setLink(e.target.value)} aria-label="Quote link" placeholder="Paste any quote link to find it" className={field} />
         <button type="submit" className={secondary}>Find</button>
       </form>
-      {error ? <p role="alert" className="text-sm text-red-200">{error}</p> : null}
+      {error ? <p role="alert" className="rounded-xl px-4 py-3 text-sm font-semibold" style={{ background: "#FEF3F2", color: "#7A271A" }}>{error}</p> : null}
       {quotes === null && !error ? <p className="text-sm text-white/75">Loading…</p> : null}
       {quotes?.length === 0 ? <p className="text-sm text-white/75">Quotes you create will be listed here.</p> : null}
       <ul className="space-y-3">
@@ -220,20 +220,20 @@ function QuoteEditor({ ownerKey, quote, onSaved }: { ownerKey: string; quote: Ow
           {quote.status !== "cancelled" ? (
             confirmCancel ? (
               <div className="flex flex-col gap-2 sm:flex-row">
-                <button type="button" disabled={busy} className="min-h-12 w-full rounded-xl border border-red-300/50 bg-red-500/10 px-4 text-sm font-semibold text-red-100 sm:w-auto" onClick={() => void run(async () => onSaved((await ownerSentQuotes.save(ownerKey, { id: quote.id, cancel: true })).quote))}>
+                <button type="button" disabled={busy} className="min-h-12 w-full rounded-xl px-4 text-sm font-bold sm:w-auto" style={{ background: "#B42318", color: "#FFFFFF" }} onClick={() => void run(async () => onSaved((await ownerSentQuotes.save(ownerKey, { id: quote.id, cancel: true })).quote))}>
                   Yes, cancel this quote
                 </button>
                 <button type="button" className={secondary} onClick={() => setConfirmCancel(false)}>Keep it</button>
               </div>
             ) : (
-              <button type="button" className="min-h-11 text-sm font-semibold text-red-200 underline underline-offset-4" onClick={() => setConfirmCancel(true)}>Cancel this quote</button>
+              <button type="button" className="min-h-11 text-sm font-semibold text-white underline underline-offset-4" onClick={() => setConfirmCancel(true)}>Cancel this quote</button>
             )
           ) : null}
         </>
       ) : (
         <p className="text-sm text-white/75">Paid{quote.paidAt ? ` ${formatUkInstant(quote.paidAt)}` : ""}. Change the booking itself instead.</p>
       )}
-      {error ? <p role="alert" className="text-sm text-red-200">{error}</p> : null}
+      {error ? <p role="alert" className="rounded-xl px-4 py-3 text-sm font-semibold" style={{ background: "#FEF3F2", color: "#7A271A" }}>{error}</p> : null}
       {quote.ownerAmendments.length ? (
         <details className="text-sm text-white/80">
           <summary className="min-h-11 cursor-pointer py-2.5 font-semibold">Changes ({quote.ownerAmendments.length})</summary>

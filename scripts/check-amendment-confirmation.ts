@@ -211,18 +211,20 @@ function run() {
   assert.doesNotMatch(panel, /"Send Updated Confirmation"/);
   assert.doesNotMatch(panel, /Send Updated Booking Confirmation/);
 
-  console.log("=== 7. Customer amend handler reprice + auto email + lower-fare contact ===");
+  console.log("=== 7. Approved change: reprice + one updated confirmation + refund only when authorised ===");
+  // Customers no longer change a booking themselves (owner, 21 Dec 2026): these rules now live with the
+  // approval workflow. scripts/check-booking-change-requests.ts runs the whole flow through the Worker.
   const amendHandlers = fs.readFileSync(
-    path.join(root, "workers/addresses/src/booking-amendment-handlers.ts"),
+    path.join(root, "workers/addresses/src/booking-change-requests.ts"),
     "utf8",
   );
   assert.match(amendHandlers, /buildAuthoritativeSavedQuotePricing/);
-  assert.match(amendHandlers, /additional_payment_required/);
-  assert.match(amendHandlers, /lower_fare_contact_required/);
-  assert.match(amendHandlers, /sendUpdatedConfirmationForPaymentReference/);
-  assert.match(amendHandlers, /farePreserved:/);
-  assert.doesNotMatch(amendHandlers, /amountPaidLabel:\s*`£\$\{newFare/);
-  assert.match(amendHandlers, /LOWER_FARE_CONTACT_BODY|Please contact us to complete this amendment/);
+  assert.match(amendHandlers, /to: "awaiting_payment"/);
+  assert.match(amendHandlers, /refund_not_authorised/);
+  const commit = fs.readFileSync(path.join(root, "workers/addresses/src/booking-amendment-commit.ts"), "utf8");
+  assert.match(commit, /sendUpdatedConfirmationForPaymentReference/);
+  assert.match(commit, /farePreserved:/);
+  assert.doesNotMatch(amendHandlers + commit, /amountPaidLabel:\s*`£\$\{newFare/);
 
   console.log("check-amendment-confirmation: all assertions passed");
 }

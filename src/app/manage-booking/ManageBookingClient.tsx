@@ -282,7 +282,7 @@ export default function ManageBookingClient() {
               onChange={(e) => setPaymentReference(e.target.value)}
               required
               autoComplete="off"
-              placeholder="e.g. MAT-0000"
+              placeholder="e.g. MAT-0101"
               aria-invalid={Boolean(error)}
               aria-describedby={error ? "manage-booking-error" : undefined}
             />

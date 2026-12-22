@@ -39,7 +39,7 @@ assert.equal(Math.round(rows * 100), Math.round(shown.finalAmountPayableGbp * 10
 assert.equal(shown.nightWeekendSurchargeGbp, 0, "no surcharge row is shown");
 
 const trust = readFileSync("src/components/QuoteFareTrust.tsx", "utf8");
-assert.match(trust, /<dt>Return journey saving<\/dt>/, "breakdown row has no percentage");
+assert.match(trust, /<dt>Loyalty offer saving<\/dt>/, "breakdown row has no percentage");
 assert.doesNotMatch(trust, /Return journey saving \(\{breakdown\.returnOfferDiscountPercentLabel\}\)/);
 assert.match(trust, /formatGbpFare\(finalPayableGbp \+ breakdown\.totalPromotionalSavingGbp\)/, "'was' price includes every charge and extra");
 assert.match(trust, /<span className="text-sm font-semibold text-white">\s*\{formatGbpFare\(finalPayableGbp\)\}/, "header 'now' price matches Amount payable, extras included");
@@ -48,8 +48,8 @@ assert.doesNotMatch(trust, /\{breakdown\.returnOfferDiscountPercentLabel\} RETUR
 
 for (const file of ["shared/website-promo-pricing.ts", "workers/addresses/shared/website-promo-pricing.ts"]) {
   const text = readFileSync(file, "utf8");
-  assert.match(text, /label: "Return journey saving",/, `${file}: email row label`);
-  assert.doesNotMatch(text, /Return journey saving 5%/);
+  assert.match(text, /label: "Loyalty offer saving",/, `${file}: email row label`);
+  assert.doesNotMatch(text, /(?:Return journey|Loyalty offer) saving 5%/);
 }
 assert.doesNotMatch(readFileSync("src/components/QuoteCard.tsx", "utf8"), /Return saving \(\$\{fare\.returnOfferDiscountPercentLabel\}\)/);
 
