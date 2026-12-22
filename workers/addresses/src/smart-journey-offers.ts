@@ -325,7 +325,12 @@ export const SJ_OFFER_BUDGET = { locateMs: 2500, routesDeadlineMs: 3500, routeCa
 type InnerResult = { offer: SjCustomerOffer | null; reason: string; event?: PilotOfferEvent };
 export type SjOfferTiming = { totalMs: number; phase?: string; marks?: Record<string, number>; locateMs?: number; diaryMs?: number; matchMs?: number; routes?: RouteBudgetStats };
 
-/** The same store, but each value and list is read once: one offer checks several times against the same settings and bookings. */
+/**
+ * The same store, but each value and list is read once (one offer checks several times against the same settings and
+ * bookings), and nothing is written: some lookups repair an index as they go, and a repair made from remembered values could
+ * save it with a journey missing (independent review of #1302). A price lookup has no business writing; the next ordinary
+ * lookup makes the repair.
+ */
 function readOnce(store: KVNamespace | undefined): KVNamespace | undefined {
   if (!store) return undefined;
   const seen = new Map<string, Promise<unknown>>();
@@ -338,6 +343,7 @@ function readOnce(store: KVNamespace | undefined): KVNamespace | undefined {
     get(target, prop) {
       if (prop === "get") return (...a: unknown[]) => once(`get:${JSON.stringify(a)}`, () => (target.get as (...x: unknown[]) => Promise<unknown>)(...a));
       if (prop === "list") return (...a: unknown[]) => once(`list:${JSON.stringify(a)}`, () => (target.list as (...x: unknown[]) => Promise<unknown>)(...a));
+      if (prop === "put" || prop === "delete") return async () => undefined;
       const v = Reflect.get(target, prop) as unknown;
       return typeof v === "function" ? v.bind(target) : v;
     },

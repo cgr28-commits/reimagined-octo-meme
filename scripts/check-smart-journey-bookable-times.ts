@@ -15,6 +15,7 @@ import { signQuoteReceipt } from "../workers/addresses/src/quote-receipt";
 import { findSmartJourneyOffer, markSmartJourneyOfferShown, setOffersSwitch } from "../workers/addresses/src/smart-journey-offers";
 import { handleOwnerSmartJourney } from "../workers/addresses/src/smart-journey-handlers";
 import { isTestOffer, PILOT_KEY, pilotReport, recordPilotOffer, recordPilotOfferShown } from "../workers/addresses/src/smart-journey-pilot";
+import { findTrackingJobsByPaymentReference, saveTrackingJob } from "../workers/addresses/src/tracking-store";
 import { savePaidBookingRecord } from "../workers/addresses/src/paid-booking-store";
 import { enforceCustomerSmartAvailabilityGate } from "../workers/addresses/src/smart-ops-handlers";
 import { getSmartOpsState, saveSmartOpsState } from "../workers/addresses/src/smart-ops-store";
@@ -215,6 +216,27 @@ async function main() {
     const withCheck = await count({});
     assert.ok(withCheck - without <= 40, `extra reads: ${withCheck - without}`);
     ok(`2a. busy day (13 bookings): the check adds ${withCheck - without} reads to ${without}`);
+  }
+
+  // 2a-ii. The check never writes: a booking with two driver jobs and no index yet is left for an ordinary lookup to index in full
+  // (independent review of #1302: an index repaired from remembered values lost the first job).
+  {
+    const s = await setup("request_only");
+    for (const [token, leg] of [["fictional-out", "outbound"], ["fictional-back", "return"]])
+      await saveTrackingJob(s.kv, { token, paymentReference: "pi_test_moira", tripDate: DAY, tripTime: "13:45", journeyLeg: leg, status: "pending", pickupAt: `${DAY}T13:45:00.000Z`, createdAt: NOW.toISOString(), updatedAt: NOW.toISOString() } as never);
+    await s.kv.put(`track:day:${DAY}`, JSON.stringify(["fictional-out", "fictional-back"]));
+    await s.kv.delete("track:ref:pi_test_moira");
+    const kv = s.kv as unknown as { put: (...a: unknown[]) => Promise<unknown> };
+    const put = kv.put.bind(kv);
+    const written: string[] = [];
+    kv.put = (...a) => { written.push(String(a[0])); return put(...a); };
+    await s.ask(P.glengormley, P.moira, "12:00");
+    kv.put = put;
+    assert.deepEqual(written.filter((k) => !k.startsWith("smart-journey:")), [], "an offer lookup writes only its own Smart Journey records");
+    const jobs = await findTrackingJobsByPaymentReference(s.kv, "pi_test_moira", [DAY]);
+    assert.deepEqual(jobs.map((j) => j.token).sort(), ["fictional-back", "fictional-out"]);
+    assert.deepEqual((JSON.parse(String(await s.kv.get("track:ref:pi_test_moira"))) as string[]).sort(), ["fictional-back", "fictional-out"], "both jobs indexed afterwards");
+    ok("2a-ii. the check writes nothing; both driver jobs of a booking are indexed in full by the next ordinary lookup");
   }
 
   // 2b. A time the owner has closed himself, or takes only as a request: the normal quote only.
