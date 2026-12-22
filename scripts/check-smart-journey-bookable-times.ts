@@ -293,6 +293,9 @@ async function main() {
   assert.match(readFileSync("src/app/globals.css", "utf8"), /:has\(#customer-smart-availability-blocked\) \[data-smart-journey-offer\] \{ display: none !important; \}/);
   assert.match(readFileSync("src/components/QuoteCard.tsx", "utf8"), /id="customer-smart-availability-blocked"/);
   assert.match(readFileSync("src/components/SmartJourneyOfferCard.tsx", "utf8"), /data-smart-journey-offer/);
+  // The fare on the quote screen too (owner decision, 22 Dec 2026).
+  assert.match(readFileSync("src/app/globals.css", "utf8"), /:has\(#customer-smart-availability-blocked\) \[data-smart-journey-quote-offer\] \{ display: none !important; \}/);
+  assert.match(readFileSync("src/components/SmartJourneyQuoteOffer.tsx", "utf8"), /data-smart-journey-quote-offer/);
   ok("5. the page hides the fare while the chosen time can't be booked");
   console.log(`${passed} passed`);
 }
